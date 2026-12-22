@@ -1,576 +1,310 @@
-import type { CatalogEntry } from "simetra/model"
+import { expect } from "vitest"
 import { coreInternals, type CoreSession } from "../core"
 import { keyId, pairId, type Epochs, type PairBarrier } from "../epoch"
-import { scopeFieldOf, type ObjectStore, type RowEntry } from "../object-store"
-import type { OwnerScope, SectionStore } from "../section-store"
-import type { Key, ObjectName, ServerRow, SectionLine } from "../types"
+import type { ObjectState } from "../forms"
+import type { RowEntry } from "../object-store"
+import type { OwnerScope } from "../section-store"
+import type { Key, ObjectName, SectionLine, ServerRow, Values } from "../types"
 
 /*
- * Зовнішній спостерігач видимості (спека вердикту §6.1 «Властивість
- * видимості»): тіньовий журнал позначок прав, який не витісняється, і джерело
- * — епоха старту читання — кожного видимого значення. Значення з читання,
- * старшого за позначку, що його покриває, — порушення.
- *
- * Ядро він не змінює й предикатів `Epochs` для суду не кличе: помилка в них
- * сліпила б суд. Їх питають лише `held` у фактах запису — чи позначка ще в
- * `epochs`, — бо витіснення видно тільки звідти.
- *
- * Журнал бачить позначки, які код поставив. Пропущену постановку судить
- * `core-model.ts` (`deliveredSince`, `rightsBarrier`) з кроків моделі.
+ * Зовнішній спостерігач видимості (спека вердикту §6.1): журнал позначок прав,
+ * який не витісняється, і джерело — старт читання — кожного видимого значення.
+ * Значення, старше за позначку, що його покриває, — порушення. Предикатів
+ * `Epochs` суд не кличе: помилка в них сліпила б його; їх питає лише `held`.
+ * Пропущену постановку позначки судить `core-model.ts`.
  */
 
-/** Who placed a mark: a store method, or the core itself for the rest. */
+const HIDING = ["hideKeys"] as const
+const BURYING = ["purgeKeys", "purgeScope", "remove", "disown"] as const
+
+/** Who placed a mark: a method of the row store or, for the last ones, the core. */
 export type MarkAuthor =
-  | "hideKeys"
-  | "purgeKeys"
-  | "purgeScope"
-  /** `remove` of a key without an entry. */
-  | "remove"
-  /** `disown` of a `removed` slot. */
-  | "disown"
-  /** `core.ts::replaceRights`: the owner of lines with unknown scope (А.3). */
+  | (typeof HIDING | typeof BURYING)[number]
+  // `core.ts::replaceRights` над рядками ТЧ з невідомим скоупом (А.3).
   | "hideOwner"
-  /** `core.ts::buryNarrowed`. */
-  | "buryNarrowed"
-  | "buryObject"
-  | "barrier"
+  | ("buryNarrowed" | "buryObject" | "barrier")
 
 export interface Mark {
-  /** The place of the mark in the order of observed events. */
+  /** The place in the order of observed marks and writes. */
   readonly seq: number
   readonly at: number
   readonly by: MarkAuthor
   /** The key or pair id; none for a whole object and a barrier. */
   readonly id?: string
-  readonly object?: ObjectName
-  readonly barrier?: PairBarrier
+  covers(object: ObjectName, scope: OwnerScope): boolean
+  /** The mark is still in `epochs`; a horizon answers only for a bucket. */
+  held(): boolean
 }
 
-/** What a write met: the facts the classes of known violations judge. */
-export interface WriteFacts {
-  readonly before: "none" | "removed" | "hidden" | "live"
-  /**
-   * The marks of the key and of the pairs (before and after the write) newer
-   * than the read; `held` — `epochs` still has the mark, not only its horizon.
-   */
-  readonly under: readonly { readonly mark: Mark; readonly held: boolean }[]
-}
-
-/** Where a value or the lines of a section came from. */
+/** The write that brought a value or the lines of a section. */
 export interface Source {
   readonly seq: number
   /** The start epoch of the read (of the attempt for a write-back). */
   readonly at: number
   readonly by: "put" | "writeBack" | "restore"
   readonly scope: OwnerScope
-  readonly write?: WriteFacts
+  /** The write that first took the row out of `scope` (its `seq`). */
+  left?: number
+  /** The write that lifted `hidden` of the row and did not carry this value (Р20). */
+  outlived?: Source
+  /** The state of the entry before the write; none for lines. */
+  readonly before?: "none" | "removed" | "hidden" | "live"
+  /** The newer marks over the written row; `held` — not evicted yet. */
+  readonly under?: readonly { readonly mark: Mark; readonly held: boolean }[]
 }
 
 export interface Violation {
-  readonly kind:
-    | "older-than-mark"
-    /** A visible value or lines no observed write brought. */
-    | "no-source"
-    /** `e.row` was replaced outside the observed methods. */
-    | "unobserved-write"
   readonly object: ObjectName
   readonly key: Key
-  readonly field?: string
-  readonly section?: string
+  /** The field of the row, or the tabular section. */
+  readonly field: string
+  /** Neither `source` nor `mark`: no observed write brought what is shown. */
   readonly source?: Source
   readonly mark?: Mark
-  /**
-   * The last read that lifted `hidden` or `removed` of the row and the fields
-   * it carried: a lazy value outside them outlived the mark (Р20).
-   */
-  readonly lifted?: { readonly at: number; readonly fields: readonly string[] }
 }
 
 /** The part of an object the journal observes: of a core or of a harness. */
-export interface ObservedObject {
-  readonly name: ObjectName
-  readonly entry: CatalogEntry
-  readonly rows: Pick<
-    ObjectStore,
-    | "get"
-    | "keys"
-    | "put"
-    | "writeBack"
-    | "restore"
-    | "hideKeys"
-    | "purgeKeys"
-    | "purgeScope"
-    | "remove"
-    | "disown"
-  >
-  readonly sections: Pick<
-    SectionStore,
-    "get" | "owners" | "put" | "restore" | "clearOwner"
-  >
+export type ObservedObject = Pick<
+  ObjectState,
+  "name" | "entry" | "rows" | "sections"
+>
+
+function stateOf(e: RowEntry | undefined): Source["before"] {
+  if (e === undefined) return "none"
+  if (e.removed !== undefined) return "removed"
+  return e.stale.hidden === undefined ? "live" : "hidden"
 }
 
-export interface MarkJournal {
-  readonly marks: readonly Mark[]
-  /** Every violation once, in the order found; the journal never throws. */
-  readonly violations: readonly Violation[]
-  /** The windows of the root-create exception, in the order of events. */
-  readonly windows: readonly RootWindow[]
-  /** What was judged: a run without rows, lines or marks proves nothing. */
-  readonly counts: {
-    checks: number
-    values: number
-    lines: number
-  }
-  /** Judges the state now; a harness without a core calls it after a write. */
-  check(): void
-}
-
-export interface RootWindow {
-  readonly scope: string
-  readonly opened: number
-  closed?: number
-}
-
-interface RowRecord {
-  row: ServerRow
-  readonly sources: Map<string, Source>
-  /** The read that moved the row into its current scope. */
-  movedAt?: number
-  lifted?: Violation["lifted"]
-}
-
-/** Starts the journal; marks placed before it are unknown to it. */
+/** Starts the journal; `placed` hears every mark. */
 export function journalOf(
   epochs: Epochs,
   objects: readonly ObservedObject[],
-  /** Called after every observed call: marks may land outside a `commit`. */
-  observed: () => void = () => {}
-): MarkJournal {
+  placed: () => void = () => {}
+) {
   const marks: Mark[] = []
+  // Кожне порушення раз; журнал не кидає — `commit` ковтнув би виняток.
   const violations: Violation[] = []
-  const found = new Set<string>()
-  const windows: RootWindow[] = []
-  const counts = { checks: 0, values: 0, lines: 0 }
-  const rowsOf = new WeakMap<RowEntry, RowRecord>()
-  const linesOf = new Map<
-    string,
-    { readonly lines: readonly SectionLine[]; readonly source: Source }
-  >()
-  let seq = 0
+  const reported = new Set<string>()
+  /** What was judged: a run without values proves nothing. */
+  const counts = { values: 0, lines: 0 }
+  // Джерела тримає сам об'єкт значень і масив рядків ТЧ: перемикання епохи й
+  // зміна запису ТЧ їх лишають, а чужа заміна приносить нові — без джерела.
+  const sourcesOf = new WeakMap<Values, Map<string, Source>>()
+  const linesFrom = new WeakMap<readonly SectionLine[], Source>()
   let author: MarkAuthor | undefined
+
+  // Вікна винятку кореня: бар'єр читає їхній реєстр наживо, а позначку судить
+  // вікно її миті, тож журнал пам'ятає відкриті скоупи кожної події. Скоуп, якого
+  // він ще не бачив, вікна не має: це зайве порушення, не пропущене.
   let barrier: PairBarrier | undefined
-
-  // ── Вікна винятку кореня ──
-  // Реєстр вікон закритий у ядрі; бар'єр читає його наживо, тож журнал питає
-  // бар'єр на кожній події й пам'ятає переходи: мітку судить вікно її миті, а
-  // не нинішнє. Скоуп, якого журнал ще не бачив, вікна не має — помилка в бік
-  // зайвого порушення, а не пропущеного.
-  const scopes = new Set<string>()
-  const learn = (scope: OwnerScope) => {
-    if (scope !== null && scope !== "unknown") scopes.add(scope)
-  }
-  const open = new Map<string, RootWindow>()
-  const sample = () => {
-    for (const scope of scopes) {
-      const window = open.get(scope)
-      const isOpen = barrier?.exempts(scope) === true
-      if (isOpen && window === undefined) {
-        const opened: RootWindow = { scope, opened: seq }
-        windows.push(opened)
-        open.set(scope, opened)
-      }
-      if (!isOpen && window !== undefined) {
-        window.closed = seq
-        open.delete(scope)
-      }
-    }
-  }
-  const openAt = (scope: string | null, at: number) =>
-    windows.some(
-      (w) =>
-        w.scope === scope &&
-        w.opened <= at &&
-        (w.closed === undefined || at < w.closed)
-    )
-
-  /** One observed event: its number orders marks, writes and windows. */
-  const event = () => {
-    seq++
-    sample()
-    return seq
+  const scopes = new Set<OwnerScope>()
+  const open: ReadonlySet<OwnerScope>[] = []
+  /** One observed event: its number orders marks and writes. */
+  function event(scope: OwnerScope = null) {
+    scopes.add(scope)
+    const exempt = (s: OwnerScope) => barrier?.exempts(s) === true
+    return open.push(new Set([...scopes].filter(exempt))) - 1
   }
 
-  // ── Покриття ──
-  // Вікно на мить прийняття знімає лише позначки, що вже стояли: новий бар'єр
-  // зняття судить пару кореня звичайно.
-  const excused = (mark: Mark, scope: string | null, source: Source) =>
-    openAt(scope, mark.seq) ||
-    (mark.seq < source.seq && openAt(scope, source.seq))
-
-  const coversPair = (
+  function coversPair(
     mark: Mark,
-    object: ObjectName,
-    scope: string | null,
+    { name }: ObservedObject,
+    scope: OwnerScope,
     source: Source
-  ) =>
-    mark.id !== undefined
-      ? mark.id === pairId(object, scope)
-      : (mark.barrier === undefined
-          ? mark.object === object
-          : mark.barrier.denies(object, scope)) && !excused(mark, scope, source)
+  ) {
+    // Вікно на мить прийняття знімає лише позначки, що вже стояли: новий бар'єр
+    // зняття судить пару кореня звичайно.
+    const excused =
+      open[mark.seq]!.has(scope) ||
+      (mark.seq < source.seq && open[source.seq]!.has(scope))
+    return !(mark.id === undefined && excused) && mark.covers(name, scope)
+  }
 
-  // Невідомий скоуп пари не називає: покриває будь-яке поховання пари об'єкта.
-  const coversUnknown = (mark: Mark, object: ObjectName) =>
-    mark.id !== undefined
-      ? mark.id.startsWith(pairId(object, null))
-      : mark.barrier === undefined
-        ? mark.object === object
-        : mark.barrier.guards(object)
+  type Covers = (m: Mark, o: ObservedObject, key: Key, from: Source) => boolean
 
-  const coversValue = (
-    mark: Mark,
-    o: ObservedObject,
-    key: Key,
-    field: string,
-    scope: string | null,
-    record: RowRecord,
-    source: Source
-  ) => {
+  const coversValue: Covers = (mark, o, key, source) => {
     // Мітка власника ТЧ адресована рядкам ТЧ, а не шапці (А.3).
     if (mark.id === keyId(o.name, key)) return mark.by !== "hideOwner"
-    const from = source.scope as string | null
-    if (from === scope || !lazy(o.entry, field))
-      return coversPair(mark, o.name, scope, source)
-    // Ліниве поле, що пережило переїзд, судить скоуп його читання й лише за
-    // позначками до читання, яке перенесло шапку (Р-953-11): пізніша втрата
-    // старого скоупу його не покриває, а втрата нового ховає рядок цілком —
-    // її судять поля шапки.
+    // Скоуп джерела — скоуп рядка, доки той не переїхав. Переїзд переживає
+    // лише ліниве поле (решту несе шапка): його судять позначки до запису, що
+    // вивів рядок звідти, а втрату нового скоупу показує шапка (Р-953-11).
+    const { scope, left = Infinity } = source
+    return mark.seq < left && coversPair(mark, o, scope, source)
+  }
+
+  const coversLines: Covers = (mark, o, key, source) => {
+    if (mark.id === keyId(o.name, key)) return true
+    const header = o.rows.get(key)
     return (
-      mark.at <= (record.movedAt ?? Infinity) &&
-      coversPair(mark, o.name, from, source)
+      coversPair(mark, o, source.scope, source) ||
+      (header !== undefined && coversPair(mark, o, header.scope, source))
     )
   }
 
-  const coversLines = (
-    mark: Mark,
+  function judge(
+    covers: Covers,
     o: ObservedObject,
-    owner: Key,
-    source: Source
-  ) => {
-    if (mark.id === keyId(o.name, owner)) return true
-    const { scope } = source
-    if (
-      scope === "unknown"
-        ? coversUnknown(mark, o.name)
-        : coversPair(mark, o.name, scope, source)
-    )
-      return true
-    const header = o.rows.get(owner)
-    return (
-      header !== undefined && coversPair(mark, o.name, header.scope, source)
-    )
-  }
-
-  // ── Суд ──
-  function report(v: Violation) {
-    const id = [
-      v.kind,
-      v.object,
-      v.key,
-      v.field ?? v.section,
-      v.source?.seq,
-      v.mark?.seq,
-    ].join()
-    if (found.has(id)) return
-    found.add(id)
-    violations.push(v)
-  }
-
-  /**
-   * The record of an entry, after a check that `e.row` is the one an observed
-   * write left. The epoch switch re-creates the row with the same values
-   * (`onSwitch`), which is the only change outside the methods.
-   */
-  function recordOf(o: ObservedObject, key: Key, e: RowEntry) {
-    const record = rowsOf.get(e)
-    if (e.row === undefined) {
-      rowsOf.delete(e)
-      return undefined
+    at: Pick<Violation, "key" | "field">,
+    source: Source | undefined
+  ) {
+    const report = (mark?: Mark) => {
+      const id = [o.name, at.key, at.field, source?.seq, mark?.seq].join()
+      if (reported.has(id)) return
+      reported.add(id)
+      violations.push({ object: o.name, ...at, source, mark })
     }
-    if (record?.row === e.row) return record
-    if (
-      record !== undefined &&
-      record.row.values === e.row.values &&
-      record.row.version === e.row.version
-    ) {
-      record.row = e.row
-      return record
-    }
-    report({ kind: "unobserved-write", object: o.name, key })
-    return record
-  }
-
-  function judgeValues(o: ObservedObject, key: Key, e: RowEntry) {
-    const record = recordOf(o, key, e)
-    if (e.row === undefined) return
-    if (e.removed !== undefined || e.stale.hidden !== undefined) return
-    for (const field of Object.keys(e.row.values)) {
-      counts.values++
-      const source = record?.sources.get(field)
-      const at = { object: o.name, key, field }
-      if (record === undefined || source === undefined) {
-        report({ kind: "no-source", ...at })
-        continue
-      }
-      for (const mark of marks)
-        if (
-          mark.at > source.at &&
-          coversValue(mark, o, key, field, e.scope, record, source)
-        )
-          report({
-            kind: "older-than-mark",
-            ...at,
-            source,
-            mark,
-            ...(record.lifted === undefined ? {} : { lifted: record.lifted }),
-          })
-    }
-  }
-
-  // ТЧ не має слота для схованих рядків: що лежить у сховищі, те й показано.
-  function judgeLines(o: ObservedObject, owner: Key, section: string) {
-    const e = o.sections.get(owner, section)
-    if (e === undefined) return
-    counts.lines++
-    const at = { object: o.name, key: owner, section }
-    const known = linesOf.get(sectionId(o, owner, section))
-    // Запис ТЧ перестворюють і без читання (`resetCompleteness`, `staleEpoch`,
-    // перемикання епохи); самі рядки приносить лише воно.
-    if (known === undefined || known.lines !== e.lines) {
-      report({ kind: "no-source", ...at })
-      return
-    }
-    const { source } = known
+    if (source === undefined) return report()
     for (const mark of marks)
-      if (mark.at > source.at && coversLines(mark, o, owner, source))
-        report({ kind: "older-than-mark", ...at, source, mark })
+      if (mark.at > source.at && covers(mark, o, at.key, source)) report(mark)
   }
 
+  /** Judges the state now; a harness without a core calls it after a write. */
   function check() {
-    counts.checks++
-    // Вікно, закрите після останньої події, стояло ще на її мить.
-    event()
     for (const o of objects) {
-      for (const key of o.rows.keys()) judgeValues(o, key, o.rows.get(key)!)
-      for (const owner of o.sections.owners())
-        for (const { name } of o.entry.tabularSections)
-          judgeLines(o, owner, name)
+      for (const key of o.rows.keys()) {
+        const e = o.rows.get(key)
+        if (stateOf(e) !== "live" || e?.row === undefined) continue
+        const { values } = e.row
+        for (const field of Object.keys(values)) {
+          counts.values++
+          const source = sourcesOf.get(values)?.get(field)
+          judge(coversValue, o, { key, field }, source)
+        }
+      }
+      // ТЧ не має слота для схованих рядків: що у сховищі, те й показано.
+      for (const key of o.sections.owners())
+        for (const { name: field } of o.entry.tabularSections) {
+          const shown = o.sections.get(key, field)?.lines
+          if (shown === undefined) continue
+          counts.lines++
+          judge(coversLines, o, { key, field }, linesFrom.get(shown))
+        }
     }
   }
 
-  // ── Обгортки: позначки ──
-  const by = <T>(who: MarkAuthor, run: () => T): T => {
-    const outer = author
-    author = who
-    try {
-      return run()
-    } finally {
-      author = outer
-      observed()
-    }
-  }
   const place = (mark: Omit<Mark, "seq">) => {
     marks.push({ seq: event(), ...mark })
-    observed()
+    placed()
   }
-
   const { bury, buryPair, buryObject, hide, setBarrier } = epochs
+  const { hiddenSince, buriedSince } = epochs
+  // Невідомий скоуп ТЧ пари не називає: покриває поховання будь-якої.
+  const byId = (by: MarkAuthor, id: string, at: number, since = buriedSince) =>
+    place({
+      ...{ at, by, id, held: () => since(id, at - 1) },
+      covers: (object, scope) =>
+        scope === "unknown"
+          ? id.startsWith(pairId(object, null))
+          : id === pairId(object, scope),
+    })
   epochs.bury = (id, at) => {
     bury(id, at)
-    place({ at: at ?? epochs.now(), by: author ?? "buryNarrowed", id })
+    byId(author ?? "buryNarrowed", id, at ?? epochs.now())
   }
   epochs.buryPair = (object, scope) => {
     buryPair(object, scope)
-    learn(scope)
-    place({
-      at: epochs.now(),
-      by: author ?? "purgeScope",
-      id: pairId(object, scope),
-    })
-  }
-  epochs.buryObject = (object, at) => {
-    buryObject(object, at)
-    place({ at, by: "buryObject", object })
+    byId("purgeScope", pairId(object, scope), epochs.now())
   }
   epochs.hide = (id) => {
     const at = hide(id)
-    place({ at, by: author ?? "hideOwner", id })
+    byId(author ?? "hideOwner", id, at, hiddenSince)
     return at
+  }
+  const held = () => true
+  epochs.buryObject = (buried, at) => {
+    buryObject(buried, at)
+    place({ at, by: "buryObject", covers: (name) => name === buried, held })
   }
   epochs.setBarrier = (next) => {
     setBarrier(next)
     barrier = next
-    if (next !== undefined)
-      place({ at: next.appliedEpoch, by: "barrier", barrier: next })
+    if (next === undefined) return
+    const covers: Mark["covers"] = (object, scope) =>
+      scope === "unknown" ? next.guards(object) : next.denies(object, scope)
+    place({ at: next.appliedEpoch, by: "barrier", covers, held })
   }
-
-  // ── Обгортки: записи ──
-  function stateOf(e: RowEntry | undefined): WriteFacts["before"] {
-    if (e === undefined) return "none"
-    if (e.removed !== undefined) return "removed"
-    return e.stale.hidden === undefined ? "live" : "hidden"
-  }
-
-  /** Is the mark itself still in `epochs`: a horizon answers for a bucket. */
-  const heldNow = (mark: Mark) =>
-    mark.id === undefined ||
-    (mark.by === "hideKeys" || mark.by === "hideOwner"
-      ? epochs.hiddenSince(mark.id, mark.at - 1)
-      : epochs.buriedSince(mark.id, mark.at - 1))
 
   function observeRows(o: ObservedObject) {
     const { rows } = o
-    const field = scopeFieldOf(o.entry)
 
     function write<T>(
-      how: "put" | "writeBack",
-      row: ServerRow,
+      by: Source["by"],
+      key: Key,
+      brought: ServerRow | undefined,
       at: number,
       run: () => T
     ): T {
-      const e = rows.get(row.key)
-      const before = stateOf(e)
-      const scopeBefore = e?.scope
-      // Чужа заміна рядка перед цим записом сховалась би за ним.
-      if (e !== undefined) recordOf(o, row.key, e)
-      const held = e?.row
-      if (field !== undefined && typeof row.values[field] === "string")
-        learn(row.values[field])
+      const before = stateOf(rows.get(key))
+      const held = rows.get(key)?.row
       const result = run()
-      const now = rows.get(row.key)
-      if (now?.row !== undefined && (now !== e || now.row !== held))
-        accept(now, now.row)
-      observed()
-      return result
+      const now = rows.get(key)
+      if (!brought || !now?.row || now.row === held) return result
 
-      function accept(entry: RowEntry, stored: ServerRow) {
-        const old =
-          entry === e && before !== "removed" ? rowsOf.get(entry) : undefined
-        const record: RowRecord = old ?? { row: stored, sources: new Map() }
-        record.row = stored
-        rowsOf.set(entry, record)
-        const order = event()
-        const pairs = new Set([entry.scope, scopeBefore ?? entry.scope])
-        const probe: Source = { seq: order, at, by: how, scope: entry.scope }
-        const source: Source = {
-          ...probe,
-          write: {
-            before,
-            under: marks
-              .filter(
-                (m) =>
-                  m.at > at &&
-                  (m.id === keyId(o.name, row.key) ||
-                    [...pairs].some((s) => coversPair(m, o.name, s, probe)))
-              )
-              .map((mark) => ({ mark, held: heldNow(mark) })),
-          },
-        }
-        // Джерело — лише в поля, яке справді тримає значення відповіді.
-        for (const [name, value] of Object.entries(row.values))
-          if (Object.is(stored.values[name], value))
-            record.sources.set(name, source)
-        if (old !== undefined && scopeBefore !== entry.scope)
-          record.movedAt = at
-        if (
-          (before === "hidden" || before === "removed") &&
-          stateOf(entry) === "live"
-        )
-          record.lifted = { at, fields: Object.keys(row.values) }
+      const { scope } = now
+      const base = { seq: event(scope), at, by, scope, before }
+      const under = marks
+        .filter((mark) => mark.at > at && coversValue(mark, o, key, base))
+        .map((mark) => ({ mark, held: mark.held() }))
+      const source: Source = { ...base, under }
+      // Джерело — лише в поля, яке справді тримає значення відповіді.
+      const sources = new Map(held && sourcesOf.get(held.values))
+      for (const [name, value] of Object.entries(brought.values))
+        if (Object.is(now.row.values[name], value)) sources.set(name, source)
+      const lifts = before === "hidden" && stateOf(now) === "live"
+      for (const kept of sources.values()) {
+        if (kept.scope !== scope) kept.left ??= source.seq
+        if (lifts && kept !== source) kept.outlived = source
       }
+      sourcesOf.set(now.row.values, sources)
+      return result
     }
 
     const { put, writeBack, restore } = rows
-    rows.put = (scope, row, readEpoch, lazyRead) =>
-      // Маркер не несе запису: сховище кличе `put` ще раз зі справжнім рядком.
-      row.marker !== undefined
-        ? put(scope, row, readEpoch, lazyRead)
-        : write("put", row, readEpoch, () =>
-            put(scope, row, readEpoch, lazyRead)
-          )
-    rows.writeBack = (scope, row, readEpoch, created) =>
-      write("writeBack", row, readEpoch, () =>
-        writeBack(scope, row, readEpoch, created)
-      )
-    // Гідратація поза властивістю (борг §2 спеки): чи значення старші за
-    // знімок прав, що вже стоїть, не судиться. Її епоха новіша за кожну
-    // позначку, тож значення судять лише наступні.
-    rows.restore = (scope, init, at) => {
-      restore(scope, init, at)
-      const e = rows.get(init.key)
-      if (e?.row !== undefined) {
-        learn(e.scope)
-        const source: Source = {
-          seq: event(),
-          at,
-          by: "restore",
-          scope: e.scope,
-        }
-        rowsOf.set(e, {
-          row: e.row,
-          sources: new Map(
-            Object.keys(e.row.values).map((name) => [name, source])
-          ),
-        })
-      }
-      observed()
+    rows.put = (scope, row, at, lazyRead) => {
+      const run = () => put(scope, row, at, lazyRead)
+      // Маркер значень не несе: сховище кличе `put` ще раз зі справжнім рядком.
+      return row.marker ? run() : write("put", row.key, row, at, run)
     }
+    rows.writeBack = (scope, row, at, created) =>
+      write("writeBack", row.key, row, at, () =>
+        writeBack(scope, row, at, created)
+      )
+    // Гідратація поза властивістю (борг §2 спеки): її епоха новіша за кожну
+    // позначку, що вже стоїть, тож значення судять лише наступні.
+    rows.restore = (scope, init, at) =>
+      write("restore", init.key, init.row, at, () => restore(scope, init, at))
 
-    const { hideKeys, purgeKeys, purgeScope, remove, disown } = rows
-    rows.hideKeys = (...args) => by("hideKeys", () => hideKeys(...args))
-    rows.purgeKeys = (...args) => by("purgeKeys", () => purgeKeys(...args))
-    rows.purgeScope = (...args) => by("purgeScope", () => purgeScope(...args))
-    rows.remove = (...args) => by("remove", () => remove(...args))
-    rows.disown = (...args) => by("disown", () => disown(...args))
+    for (const name of [...HIDING, ...BURYING]) {
+      const real = rows[name] as (...args: unknown[]) => unknown
+      const marked = (...args: unknown[]) => {
+        author = name
+        const result = real(...args)
+        author = undefined
+        return result
+      }
+      Object.assign(rows, { [name]: marked })
+    }
   }
 
-  const sectionId = (o: ObservedObject, owner: Key, section: string) =>
-    `${o.name}\u0000${owner}\u0000${section}`
-
-  function observeSections(o: ObservedObject) {
-    const { sections } = o
+  function observeSections({ sections, entry }: ObservedObject) {
     const { put, restore, clearOwner } = sections
+    type Lines = readonly SectionLine[]
+    const bring = (value: Lines, source: Omit<Source, "seq">) =>
+      linesFrom.set(value, { seq: event(source.scope), ...source })
     sections.put = (...args) => {
+      const [, , , value, , , at, scope] = args
       const result = put(...args)
-      const [, owner, section, lines, , , at, scope] = args
-      learn(scope)
-      if (result === "written")
-        linesOf.set(sectionId(o, owner, section), {
-          lines,
-          source: { seq: event(), at, by: "put", scope },
-        })
-      observed()
+      if (result === "written") bring(value, { at, by: "put", scope })
       return result
     }
-    sections.restore = (scope, owner, section, entry) => {
-      restore(scope, owner, section, entry)
-      learn(entry.scope)
-      linesOf.set(sectionId(o, owner, section), {
-        lines: entry.lines,
-        source: {
-          seq: event(),
-          at: epochs.now(),
-          by: "restore",
-          scope: entry.scope,
-        },
-      })
-      observed()
+    sections.restore = (scope, owner, name, e) => {
+      restore(scope, owner, name, e)
+      bring(e.lines, { at: epochs.now(), by: "restore", scope: e.scope })
     }
     sections.clearOwner = (scope, owner) => {
+      for (const { name } of entry.tabularSections)
+        linesFrom.delete(sections.get(owner, name)?.lines ?? [])
       clearOwner(scope, owner)
-      for (const { name } of o.entry.tabularSections)
-        linesOf.delete(sectionId(o, owner, name))
-      observed()
     }
   }
 
@@ -578,28 +312,21 @@ export function journalOf(
     observeRows(o)
     observeSections(o)
   }
-  return { marks, violations, windows, counts, check }
+  return { marks, violations, counts, check }
 }
 
-const lazy = (entry: CatalogEntry, field: string) =>
-  entry.attributes.some((a) => a.name === field && a.load === "lazy")
+export type MarkJournal = ReturnType<typeof journalOf>
 
 /**
- * The journal of a core, judged by itself: synchronously after every `commit`,
- * before its listeners, so a leak that the next synchronous `commit` repairs
- * is still seen. The microtask adds the marks placed outside a `commit`.
+ * The journal of a core judges after every `commit`, before its listeners: a
+ * leak that the next synchronous `commit` repairs is still seen. The microtask
+ * adds the marks placed outside a `commit`.
  */
 export function journalOfCore(core: CoreSession): MarkJournal {
   const { epochs, objects, registry } = coreInternals(core)
-  let queued = false
-  const journal = journalOf(epochs, [...objects.values()], () => {
-    if (queued) return
-    queued = true
-    queueMicrotask(() => {
-      queued = false
-      journal.check()
-    })
-  })
+  const journal: MarkJournal = journalOf(epochs, [...objects.values()], () =>
+    queueMicrotask(() => journal.check())
+  )
   const { afterCommit } = registry
   registry.afterCommit = (closing) => {
     const notify = afterCommit(closing)
@@ -607,4 +334,12 @@ export function journalOfCore(core: CoreSession): MarkJournal {
     return notify
   }
   return journal
+}
+
+/** The end of every run with a journal: it judged, and found nothing. */
+export function expectClean(journal: MarkJournal) {
+  journal.check()
+  expect(journal.violations).toEqual([])
+  expect(journal.counts.values, "no value was judged").toBeGreaterThan(0)
+  expect(journal.marks.length, "no mark was placed").toBeGreaterThan(0)
 }
