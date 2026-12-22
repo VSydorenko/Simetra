@@ -21,7 +21,8 @@ import {
   READ_POLICY,
   policyFiles,
 } from "./fixtures/policy-function"
-import { catalog, customTable, uuid } from "./helpers"
+import { rightsFiles } from "./fixtures/rights"
+import { acceptDebt, catalog, customTable, uuid } from "./helpers"
 
 let parse: SqlParser
 let plpgsql: PlpgsqlParser
@@ -376,6 +377,28 @@ describe("policyFunctions: the roles in TO", () => {
   ])("derives EXECUTE for $to", ({ to, purposes, externalRoles }) => {
     expect(judged(fn() + policy(undefined, { to }))).toEqual(
       accepted({ purposes, externalRoles })
+    )
+  })
+
+  // `EXECUTE` однієї функції — об'єднання `TO` усіх її політик.
+  const second = (to: string) =>
+    policy("team_id IN (SELECT sets.f())", { name: "docs_team", to })
+
+  it("unites the roles of every calling policy", () => {
+    expect(
+      judged(fn() + POLICY + second("simetra_command, app_bridge"))
+    ).toEqual(
+      accepted({
+        callers: ["docs.docs_read", "docs.docs_team"],
+        purposes: ["user", "command"],
+        externalRoles: ["app_bridge"],
+      })
+    )
+  })
+
+  it("refuses an unfit role of the second calling policy", () => {
+    expect(judged(fn() + POLICY + second("simetra_anon"))).toEqual(
+      refused("policyRoles")
     )
   })
 
@@ -1044,6 +1067,53 @@ describe("policy functions in a compile", () => {
       ],
     ])
   })
+
+  // Форми метаданих теж дає конвеєр: функція значень виміру відкриває свою
+  // схему, а сама політиці не служить.
+  it.each([
+    ["openSchema", "f", "sets.f", "function:sets.dims()"],
+    ["dimension", "dims", "sets.dims", undefined],
+  ])(
+    "the values function of a dimension beside a policy function is %s",
+    async (reason, called, refusedFunction, detail) => {
+      const debt = policyFiles(
+        POLICY_FUNCTION() +
+          POLICY_FUNCTION({ name: "dims" }) +
+          READ_POLICY(undefined, { fn: called }) +
+          DOCS_GRANT()
+      )
+      const files = rightsFiles({
+        "project.meta.json": {
+          accessDimensions: [
+            {
+              id: uuid(7061),
+              name: "region",
+              target: { kind: "Catalog", name: "Region" },
+              values: { function: { schema: "sets", name: "dims" } },
+            },
+          ],
+        },
+      })
+      files.set(POLICY_SQL, debt.get(POLICY_SQL)!)
+      for (const table of ["Docs", "Members"]) {
+        const file = `custom-tables/${table}/${table}.meta.json`
+        files.set(
+          file,
+          JSON.stringify({ ...JSON.parse(debt.get(file)!), scope: "none" })
+        )
+      }
+      expect(
+        (await compile(await acceptDebt(files))).diagnostics.map((d) => [
+          d.code,
+          d.params?.function,
+          d.params?.reason,
+          d.params?.detail,
+        ])
+      ).toEqual([
+        ["sql.policy-helper-correlated", refusedFunction, reason, detail],
+      ])
+    }
+  )
 
   // Прийнята таблиця — не об'єкт виду: без гранту нею користується лише власник.
   it("an adopted table without a grant leaves the schema closed", async () => {
