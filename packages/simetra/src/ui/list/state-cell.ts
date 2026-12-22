@@ -27,6 +27,18 @@ function StateText(props: { messageKey: MessageKey }) {
 }
 
 /**
+ * The label of an incompatible client (`isStale` of a hook): the card and the
+ * list panel show it alike.
+ */
+export function UpdateRequiredLabel(): ReactElement {
+  return createElement(
+    "span",
+    { "data-app": "update-required" },
+    useMessage("app.updateRequired")
+  )
+}
+
+/**
  * The first cell of a list row: the text name of the row state at a fixed
  * width. A state change is announced politely (`aria-live`); `title` carries
  * a hint, e.g. the error code of a failed save. `stale` (the `RowView.stale`

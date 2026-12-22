@@ -1,6 +1,6 @@
 # ADR-0075: стратегії списку `full` і `window` задають метадані; порядок рядків задає база
 
-Status: accepted 2026-11-06
+Status: accepted 2026-11-06; порядок рядків у `full` — заступлено [ADR-0183](0183-one-string-order-of-database.md)
 Decided by: architect
 Spec: П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §6.1, §6.4, §4.2 (Рд19, Рд20, Рд29 у §2)
 Doc: [Читання даних](../architecture/data-read.md)

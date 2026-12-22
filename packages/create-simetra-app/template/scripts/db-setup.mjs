@@ -5,7 +5,8 @@
 // `better_auth."user"`) → `simetra plan` і `simetra apply` від `simetra_owner`.
 // DSN беруться лише зі змінних оточення: argv видно в `ps`. Пункти плану, які
 // `apply` дозволяє лише явно, — у `SIMETRA_DB_SETUP_ALLOW` (значення `--allow`).
-import { RUNTIME_CATALOG, runDbSetup, runSimetra } from "./db-setup-steps.mjs"
+import { RUNTIME_CATALOG, runDbSetup } from "./db-setup-steps.mjs"
+import { runSimetra } from "./run-process.mjs"
 import config from "../simetra.config.ts"
 
 function requiredEnv(name) {

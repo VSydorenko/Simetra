@@ -1,12 +1,12 @@
 import {
   runtimeObjectSchema,
-  type Filter,
   type RuntimeAttribute,
   type RuntimeObject,
-} from "simetra/model"
+} from "../catalog"
+import type { Filter } from "../read"
 
 /**
- * Фікстура обчислювача фільтра T4: об'єкт з усіма логічними типами й
+ * Фікстура обчислювача фільтра: об'єкт з усіма логічними типами й
  * справжніми `pgType`/`castType` (як їх дає компілятор), і рядки кейсів
  * інваріанта 16. Одна на юніт-тест обчислювача й DB-тест еквівалентності
  * будівнику T3: рядки тут — логічна форма, яку декодер дає з бази.
@@ -348,8 +348,7 @@ export const FILTER_CASES: [name: string, filter: Filter, rows: number[]][] = [
     [1, 2, 3, 4, 9, 13],
   ],
   ["not isNull", { not: { attribute: "name", op: "isNull" } }, range(1, 15)],
-  // Перерахування: `lt` — за міткою (Zulu → "alpha"), рівність — за ім'ям.
-  ["enum lt by label", { attribute: "status", op: "lt", value: "Mid" }, [2]],
+  // Перерахування: рівність за логічним іменем, не за міткою бази.
   ["enum eq by name", { attribute: "status", op: "eq", value: "Alpha" }, [1]],
   [
     "enum in",
@@ -386,40 +385,54 @@ export const FILTER_CASES: [name: string, filter: Filter, rows: number[]][] = [
     { attribute: "owner", op: "eq", value: U2.toUpperCase() },
     [2],
   ],
-  [
-    "Bytes eq ignores hex case",
-    { attribute: "blob", op: "eq", value: "\\x00FF" },
-    [1],
-  ],
   ["Boolean lt", { attribute: "flag", op: "lt", value: true }, [2]],
   [
     "key eq ignores case",
     { attribute: "ref", op: "eq", value: key(16).toUpperCase() },
     [16],
   ],
-  ["version gte", { attribute: "version", op: "gte", value: 15 }, [15, 16]],
+  ["version in", { attribute: "version", op: "in", value: [15, 16] }, [15, 16]],
 ]
 
 /**
- * Відмови обчислювача: невідоме — `DataError`, решта — та сама
- * `command.invalid`, що в будівника (DB-тест звіряє і її).
+ * Відмови обчислювача — та сама `command.invalid` з тим самим `path` і
+ * `reason`, що в будівника (DB-тест звіряє і її).
  */
 export const FILTER_REFUSALS: [name: string, filter: Filter, error: object][] =
   [
     [
       "unknown attribute",
       { attribute: "nope", op: "eq", value: 1 },
-      { code: "data.unsupported-predicate" },
+      {
+        code: "command.invalid",
+        path: "where.attribute",
+        pathKind: "structural",
+      },
     ],
     [
       "unknown operator",
       { attribute: "name", op: "like", value: "a" } as unknown as Filter,
-      { code: "data.unsupported-predicate" },
+      { code: "command.invalid", path: "where.op", pathKind: "structural" },
     ],
     [
       "unknown node",
       { xor: [] } as unknown as Filter,
-      { code: "data.unsupported-predicate" },
+      { code: "command.invalid", path: "where", pathKind: "structural" },
+    ],
+    [
+      "unknown attribute after a refused value",
+      {
+        and: [
+          { attribute: "name", op: "eq", value: null },
+          { attribute: "nope", op: "isNull" },
+        ],
+      },
+      {
+        code: "command.invalid",
+        path: "where.and.0.value",
+        pathKind: "structural",
+        reason: "use-isNull",
+      },
     ],
     [
       "in with null",
@@ -444,12 +457,52 @@ export const FILTER_REFUSALS: [name: string, filter: Filter, error: object][] =
     [
       "lt on a pair",
       { attribute: "subject", op: "lt", value: { type: PROJECT, id: U1 } },
-      { code: "command.invalid", path: "where.op", pathKind: "structural" },
+      {
+        code: "command.invalid",
+        path: "where.op",
+        pathKind: "structural",
+        reason: "equality-only",
+      },
+    ],
+    [
+      "lt on an enumeration",
+      { attribute: "status", op: "lt", value: "Mid" },
+      {
+        code: "command.invalid",
+        path: "where.op",
+        pathKind: "structural",
+        reason: "equality-only",
+      },
+    ],
+    [
+      "gte on the version",
+      { attribute: "version", op: "gte", value: 15 },
+      {
+        code: "command.invalid",
+        path: "where.op",
+        pathKind: "structural",
+        reason: "equality-only",
+      },
+    ],
+    [
+      "eq on Bytes",
+      { attribute: "blob", op: "eq", value: "\\x00ff" },
+      {
+        code: "command.invalid",
+        path: "where.op",
+        pathKind: "structural",
+        reason: "only-isNull",
+      },
     ],
     [
       "contains on a number",
       { attribute: "count", op: "contains", value: "1" },
-      { code: "command.invalid", path: "where.op", pathKind: "structural" },
+      {
+        code: "command.invalid",
+        path: "where.op",
+        pathKind: "structural",
+        reason: "text-only",
+      },
     ],
     [
       "lazy attribute",

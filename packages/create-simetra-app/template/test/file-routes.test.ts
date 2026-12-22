@@ -101,11 +101,11 @@ function memoryStore() {
       options: { contentType: string; maxBytes: number; instance: string }
     ) {
       calls.put.push({ key, maxBytes: options.maxBytes })
-      // Контракт справжнього `put`: межа поза 1..STORAGE_MAX_BYTES — відмова
+      // Контракт справжнього `put`: межа поза 0..STORAGE_MAX_BYTES — відмова
       // до читання
       if (
         !Number.isInteger(options.maxBytes) ||
-        options.maxBytes < 1 ||
+        options.maxBytes < 0 ||
         options.maxBytes > STORAGE_MAX_BYTES
       ) {
         throw new FileStoreError("bad-limit", "maxBytes out of range")
@@ -750,6 +750,9 @@ describe("upload: host limits (І13)", () => {
     )
     expect(response.status).toBe(413)
     expect(await response.json()).toMatchObject({ reason: "file-too-large" })
+    // Відмову дає сам `put` до запису: видаляти нічого
+    expect(store.calls.put).toMatchObject([{ maxBytes: 0 }])
+    expect(store.calls.del).toEqual([])
     expect(store.objects.size).toBe(0)
     expect(attachFile).not.toHaveBeenCalled()
   })

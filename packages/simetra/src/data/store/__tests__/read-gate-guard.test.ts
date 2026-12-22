@@ -1,7 +1,7 @@
-import { readdirSync } from "node:fs"
 import { join, relative } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { STORE, dataProgram, inlineProgram } from "./guard-program"
 
 /*
  * Страж шлюзу читань. Рішення «читати» ухвалює шлюз
@@ -18,19 +18,6 @@ import { describe, expect, it } from "vitest"
  *     сховища, яких вони кличуть транзитивно, не мають читань з (2) і (3),
  *     крім винятків переліку з рішенням, на якому кожен стоїть.
  */
-
-const DATA = join(import.meta.dirname, "..", "..")
-
-const BASE_OPTIONS: ts.CompilerOptions = {
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ESNext,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  allowImportingTsExtensions: true,
-  strict: true,
-  noEmit: true,
-  skipLibCheck: true,
-  types: [],
-}
 
 const GATE_QUERIES = [
   "closed",
@@ -689,28 +676,8 @@ function analyze(
   }
 }
 
-function inlineProgram(sources: Record<string, string>) {
-  const options = { ...BASE_OPTIONS, noLib: true }
-  const host = ts.createCompilerHost(options, true)
-  const files = new Map(
-    Object.entries(sources).map(([name, text]) => [
-      name,
-      ts.createSourceFile(name, text, ts.ScriptTarget.ES2022, true),
-    ])
-  )
-  const original = host.getSourceFile.bind(host)
-  host.getSourceFile = (file, ...rest) =>
-    files.get(file) ?? original(file, ...rest)
-  host.fileExists = (file) => files.has(file)
-  host.readFile = (file) => sources[file]
-  host.directoryExists = (dir) => ["/", "/v", "/v/sync"].includes(dir)
-  host.realpath = (path) => path
-  return ts.createProgram([...files.keys()], options, host)
-}
-
 // ------------------------------------------------------------ реальний код
 
-const STORE = join(DATA, "store")
 const at = (file: string) => join(STORE, file)
 
 const REAL: Anchors = {
@@ -1078,14 +1045,7 @@ const ROOT_READS: readonly (readonly [site: string, reason: string])[] = [
 const isQuery = (site: string) => / gate\.\w+( |$)/.test(site)
 
 function realProgram() {
-  const files = readdirSync(DATA, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith(".ts"))
-    .map((e) => join(e.parentPath, e.name))
-    .filter((f) => !f.includes("/__tests__/"))
-  const program = ts.createProgram(files, {
-    ...BASE_OPTIONS,
-    lib: ["lib.es2022.d.ts"],
-  })
+  const { program, files } = dataProgram()
   return analyze(program, files, REAL, (f) => relative(STORE, f))
 }
 

@@ -120,9 +120,8 @@ issue закрили.
 
 `better-auth` 1.7.12 — рантайм-залежність шаблону
 (`packages/create-simetra-app/template/package.json`) і `devDependencies` пакетів
-`simetra`, `@simetrajs/designer` і `create-simetra-app`; усі піни оновлюють разом.
-Група версій syncpack пакета `@simetrajs/designer` не охоплює (#1059): його пін
-звіряють руками. `kysely` — лише `devDependencies` пакета `simetra`: найновіша версія
+`simetra`, `@simetrajs/designer` і `create-simetra-app`; усі піни оновлюють разом,
+збіг тримає група версій syncpack. `kysely` — лише `devDependencies` пакета `simetra`: найновіша версія
 в межах `^0.28.17 || ^0.29`, опублікована щонайменше за 14 днів до піна. У `simetra`
 обидві потрібні DB-тестам стека `postgres`: хелпер
 `packages/simetra/test/db/better-auth.ts` запускає міграцію Better Auth, щоб
@@ -132,7 +131,8 @@ issue закрили.
 а Postgres перевіряє `CREATE` на базі раніше за `IF NOT EXISTS`. На оновленні —
 звірити `getMigrations`, порядок колонок `user` з `PROVIDER_EVENT_SOURCES.postgres`,
 поведінку `search_path` і перелік дій `ValidateUserInfoAction`: охоронець прив'язки
-шаблону (`server/auth.ts`) судить їх поіменно (#1055).
+шаблону (`server/auth.ts`) судить їх поіменно, а невідому відмовляє; нова дія
+дає помилку типу.
 
 ## `centrifuge` — клієнт Centrifugo
 

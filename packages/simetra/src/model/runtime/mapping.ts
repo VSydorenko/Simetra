@@ -117,6 +117,9 @@ export type Mapped<T> =
   | { ok: false; unknown: MappedUnknown }
   | { ok: false; invalid: CommandError }
 
+/** {@link Mapped} of a mapping that never meets `unknown`: the T4 direction. */
+type ToWire<T> = Exclude<Mapped<T>, { unknown: MappedUnknown }>
+
 type Refused = Exclude<Mapped<never>, { ok: true }>
 
 /**
@@ -766,13 +769,18 @@ const sectionTarget = (
 
 /** Напрям мапінгу запиту: що шукається, що виходить і як перекладається значення. */
 interface ReadWay {
-  entry(index: CatalogIndex, object: unknown): CatalogEntry
+  /**
+   * Ім'я поза каталогом; `path` — логічний шлях вузла. У бік передачі це
+   * відмова входу з тим самим шляхом, що й у T3; назад — `unknown`.
+   */
+  missing(unknown: MappedUnknown, path: string): never
+  entry(index: CatalogIndex, object: unknown, path: string): CatalogEntry
   object(entry: CatalogEntry): unknown
   register(index: CatalogIndex, register: unknown): CatalogEntryRegister
   registerOut(register: CatalogEntryRegister): unknown
-  section(entry: CatalogEntry, key: string): CatalogEntrySection
+  section(entry: CatalogEntry, key: string, path: string): CatalogEntrySection
   sectionOut(section: CatalogEntrySection): string
-  column(target: ReadTarget, key: string): ReadColumn
+  column(target: ReadTarget, key: string, path: string): ReadColumn
   columnOut(column: ReadColumn): string
   /** Одне значення умови (елемент `in` — окремо); `null` сюди не доходить. */
   value(column: ReadColumn, value: unknown, path: string): unknown
@@ -782,21 +790,22 @@ const targetRef = (target: { object: MetadataRef }) =>
   `${target.object.kind}.${target.object.name}`
 
 const toWire: ReadWay = {
-  entry: (index, object) =>
+  missing: (_, path) => refuseInvalid(path, "structural"),
+  entry: (index, object, path) =>
     index.byRef.get(refKey(object as MetadataRef)) ??
-    refuseUnknown({ object: refKey(object as MetadataRef) }),
+    refuseInvalid(path, "structural"),
   object: (entry) => entry.id,
   register: (index, register) =>
     index.registerByRef.get(refKey(register as MetadataRef)) ??
-    refuseUnknown({ object: refKey(register as MetadataRef) }),
+    refuseInvalid("register", "structural"),
   registerOut: (register) => register.id,
-  section: (entry, name) =>
+  section: (entry, name, path) =>
     entry.tabularSections.find((s) => s.name === name) ??
-    refuseUnknown({ object: entry.id, name }),
+    refuseInvalid(path, "structural"),
   sectionOut: (section) => section.id,
-  column: (target, name) =>
+  column: (target, name, path) =>
     target.columns.find((c) => c.name === name) ??
-    refuseUnknown({ ...target.where, name }),
+    refuseInvalid(path, "structural"),
   columnOut: (column) => column.column,
   value: (column, value, path) => {
     const { attribute } = column
@@ -825,6 +834,7 @@ const toWire: ReadWay = {
 }
 
 const fromWire: ReadWay = {
+  missing: refuseUnknown,
   entry: (index, object) =>
     index.byId.get(object as string) ??
     refuseUnknown({ object: object as string }),
@@ -885,7 +895,7 @@ function conditionMap(
   way: ReadWay,
   path: string
 ): FilterCondition {
-  const column = way.column(target, node.attribute)
+  const column = way.column(target, node.attribute, `${path}.attribute`)
   const out: FilterCondition = { attribute: way.columnOut(column), op: node.op }
   if (node.value === undefined) return out
   const valuePath = `${path}.value`
@@ -963,9 +973,11 @@ function mapConditions(
     out.where = filterMap(query.where, target, way, "where")
   }
   if (query.orderBy !== undefined) {
-    out.orderBy = query.orderBy.map((item) => ({
+    out.orderBy = query.orderBy.map((item, i) => ({
       ...item,
-      attribute: way.columnOut(way.column(target, item.attribute)),
+      attribute: way.columnOut(
+        way.column(target, item.attribute, `orderBy.${i}.attribute`)
+      ),
     }))
   }
 }
@@ -978,10 +990,13 @@ function registerQueryMap(
   const register = way.register(index, query.register)
   const columns =
     sourceColumns(register, query.source) ??
-    refuseUnknown({
-      object: register.id,
-      name: (query.source as { virtualTable: string }).virtualTable,
-    })
+    way.missing(
+      {
+        object: register.id,
+        name: (query.source as { virtualTable: string }).virtualTable,
+      },
+      "source.virtualTable"
+    )
   // Поля без імен (`limit`, `offset`, `count`, параметри моменту) — як є.
   const out: Row = { ...query, register: way.registerOut(register) }
   const { source } = query
@@ -992,7 +1007,9 @@ function registerQueryMap(
       ...source,
       recorder: {
         ...source.recorder,
-        object: way.object(way.entry(index, source.recorder.object)),
+        object: way.object(
+          way.entry(index, source.recorder.object, "source.recorder.object")
+        ),
       },
     }
   }
@@ -1011,26 +1028,26 @@ function readQueryMap(
   way: ReadWay
 ): Row {
   if ("register" in query) return registerQueryMap(index, query, way)
-  const entry = way.entry(index, query.object)
+  const entry = way.entry(index, query.object, "object")
   // Поля без імен (`id`, `owner`, `limit`, `offset`, `count`) — як є.
   const out: Row = { ...query, object: way.object(entry) }
   let target = objectTarget(entry)
   if (query.tabularSection !== undefined) {
-    const section = way.section(entry, query.tabularSection)
+    const section = way.section(entry, query.tabularSection, "tabularSection")
     out.tabularSection = way.sectionOut(section)
     target = sectionTarget(entry, section)
   }
   if (Array.isArray(query.tabularSections)) {
-    out.tabularSections = query.tabularSections.map((key) =>
-      way.sectionOut(way.section(entry, key))
+    out.tabularSections = query.tabularSections.map((key, i) =>
+      way.sectionOut(way.section(entry, key, `tabularSections.${i}`))
     )
   }
   mapConditions(query, target, way, out)
   if (query.include !== undefined) {
     // `include` є лише в картці й списку об'єкта: ціль — шапка.
     const header = objectTarget(entry)
-    out.include = query.include.map((key) =>
-      way.columnOut(way.column(header, key))
+    out.include = query.include.map((key, i) =>
+      way.columnOut(way.column(header, key, `include.${i}`))
     )
   }
   return out
@@ -1044,21 +1061,23 @@ function readQueryMap(
  * integer text; the rest stays as is. A register read maps its register and
  * `source.recorder.object` to UUIDs and the names of `where` and `orderBy` to
  * the columns of its source; the moment parameters pass as they are. A name
- * outside the catalog (a register or virtual table too) is `unknown`; an
- * untranslatable value is `invalid` with the logical path.
+ * outside the catalog (a register or virtual table too) and an
+ * untranslatable value are `invalid` with the logical path of the node, as
+ * the server gives it; `unknown` is never returned.
  */
 export function readQueryToWire(
   index: CatalogIndex,
   query: ReadQuery
-): Mapped<WireReadQuery>
+): ToWire<WireReadQuery>
 export function readQueryToWire(
   index: CatalogIndex,
   query: ServerReadQuery
-): Mapped<WireServerReadQuery>
+): ToWire<WireServerReadQuery>
 export function readQueryToWire(
   index: CatalogIndex,
   query: ServerReadQuery
-): Mapped<WireServerReadQuery> {
+): ToWire<WireServerReadQuery> {
+  // `toWire` відмовляє лише `invalid`.
   return mapped(
     () =>
       readQueryMap(
@@ -1066,7 +1085,7 @@ export function readQueryToWire(
         query as QueryShape | RegisterShape,
         toWire
       ) as WireServerReadQuery
-  )
+  ) as ToWire<WireServerReadQuery>
 }
 
 /**
@@ -1108,7 +1127,7 @@ type WireReadQueryPart = Extract<WireReadPart, { type: "query" }>
 export function readPartToWire(
   index: CatalogIndex,
   part: ReadQueryPart<ServerReadQuery>
-): Mapped<WireReadQueryPart> {
+): ToWire<WireReadQueryPart> {
   const query = readQueryToWire(index, part.query)
   if (!query.ok) return query
   return {

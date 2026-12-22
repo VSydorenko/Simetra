@@ -1,5 +1,8 @@
 import {
   PLATFORM_ROLES,
+  compileFilter,
+  fieldInfoOf,
+  filterCollator,
   SEARCH_PREFIX_CHARS,
   quoteIdent,
   runtimeCatalogSchema,
@@ -30,11 +33,6 @@ import {
   type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { buildRuntimeCatalog } from "../../src/compiler/runtime-catalog"
-import {
-  compileFilter,
-  fieldInfoOf,
-  filterCollator,
-} from "../../src/data/store/filter"
 import { executeRead, prepareRead, renderKnown } from "../../src/server/read"
 import { signUp } from "./auth"
 import { claimsFor, queryAs, withRollback } from "./connection"

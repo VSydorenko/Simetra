@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
-import { compileFilter, fieldInfoOf, filterCollator } from "../filter"
 import { commandPackage } from "../command-package"
 import { mutationStatus, onMutationStatus } from "../mutation-status"
 import { bound, createCoreSource, createReadLimiter, readOne } from "../source"
@@ -11,9 +10,8 @@ import {
 } from "../testing/fake-source"
 import type { Mutation, ViewSpec } from "../types"
 import { OBJECTS, TASK, key, seed, settle, setup, watch } from "./core-support"
-import { filterObject } from "./filter-fixture"
 import { K, harness, mounted, rowOf } from "./overlay-harness"
-import type { MetadataRef } from "simetra/model"
+import { CommandFailure, type MetadataRef } from "simetra/model"
 
 /*
  * `what` помилки `DataError` несе лише ідентифікатори: значення
@@ -218,19 +216,7 @@ describe("data.views-limit", () => {
   })
 })
 
-describe("data.unsupported-predicate", () => {
-  it("the evaluator: the operand of an unknown attribute is not in the text", () => {
-    const error = thrown(() =>
-      compileFilter(
-        { attribute: "nope", op: "eq", value: GUARD },
-        fieldInfoOf(filterObject),
-        filterCollator()
-      )
-    )
-    expect(error).toMatchObject({ code: "data.unsupported-predicate" })
-    clean(error)
-  })
-
+describe("command.invalid of a read query", () => {
   it("the wire: the operand of an unknown attribute is not in the text", async () => {
     const fake = createFakeSource({ objects: OBJECTS })
     const source = bound(
@@ -249,8 +235,12 @@ describe("data.unsupported-predicate", () => {
       where: { attribute: "nope", op: "eq", value: GUARD },
       limit: 1,
     }).catch((e: unknown) => e)
-    expect(error).toMatchObject({ code: "data.unsupported-predicate" })
-    clean(error)
+    expect(error).toMatchObject({
+      error: { code: "command.invalid", path: "where.attribute" },
+    })
+    const failure = error as CommandFailure
+    expect(failure.message).not.toContain(GUARD)
+    expect(JSON.stringify(failure.error)).not.toContain(GUARD)
   })
 })
 

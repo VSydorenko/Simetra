@@ -24,7 +24,11 @@ export function appAuth(pool) {
     user: {
       validateUserInfo: ({ user, source }) =>
         source.action === "create-user" && user.emailVerified !== true
-          ? { error: "email_not_verified" }
+          ? {
+              error: "email_not_verified",
+              errorDescription:
+                "The email is not verified, so no user was created. A new user needs a verified email (emailVerified === true); verify the email with the provider, or use a sign-in method that verifies it. (email_not_verified)",
+            }
           : undefined,
     },
     plugins: [anonymous()],

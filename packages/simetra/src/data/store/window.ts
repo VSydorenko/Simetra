@@ -2,11 +2,12 @@ import {
   CommandFailure,
   READ_LIMIT_MAX,
   keysetFilter,
+  nullableOf,
+  nullsFirstOf,
   type Filter,
   type OrderBy,
 } from "simetra/model"
 import type { Form } from "./forms"
-import { nullableOf } from "./filter"
 import {
   includedFrom,
   mergeIncluded,
@@ -133,9 +134,7 @@ export function reversedOrder(orderBy: OrderBy, keyName: string): OrderBy {
           entry.direction === "asc" ? ("desc" as const) : ("asc" as const),
       }
     }
-    const first =
-      (entry.nulls ?? (entry.direction === "asc" ? "last" : "first")) ===
-      "first"
+    const first = nullsFirstOf(entry)
     return {
       attribute: entry.attribute,
       direction:

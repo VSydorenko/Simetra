@@ -266,10 +266,9 @@ export type DocumentAttribute = z.infer<typeof documentAttributeSchema>
 export type CatalogAttribute = z.infer<typeof catalogAttributeSchema>
 
 /**
- * Реквізити регістра: рантайм регістрів ще не читає, тож `load` і
- * `maxBytes` на них нічого б не робили — споживач чекав би ефекту, якого
- * немає. Правила знімуть разом із винятками ратчета полів, коли регістри
- * ввійдуть у каталог рантайму.
+ * Реквізити регістра не задають `load` і `maxBytes`, бо ті нічого б не
+ * робили, а споживач чекав би ефекту: рядок регістра завжди читається
+ * повністю, а рухи пише лише проведення, не вхід команди.
  */
 export const registerAttributesSchema = z
   .array(attributeSchema)
@@ -280,7 +279,7 @@ export const registerAttributesSchema = z
         ctx.addIssue({
           code: "custom",
           message:
-            "A register attribute cannot set load: the runtime does not read registers yet",
+            "A register attribute cannot set load: a register row is always read whole",
           path: [index, "load"],
           params: { rule: "attribute.load-not-allowed" satisfies SchemaRule },
         })
@@ -289,7 +288,7 @@ export const registerAttributesSchema = z
         ctx.addIssue({
           code: "custom",
           message:
-            "A register attribute cannot set maxBytes: the runtime does not read registers yet",
+            "A register attribute cannot set maxBytes: movements are written only by posting, not by command input",
           path: [index, "maxBytes"],
           params: {
             rule: "attribute.max-bytes-not-allowed" satisfies SchemaRule,
