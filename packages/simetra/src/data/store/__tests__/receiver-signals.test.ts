@@ -1132,6 +1132,25 @@ describe("flow control", () => {
     })
   })
 
+  // Діагностика каже, що пачка читає: на прихованій вкладці — нічого.
+  it("reports no re-read and no burst for an invalidate on a hidden tab, and reads once on resume()", async () => {
+    const h = await open(keysView(key(1)))
+    const seen: number[] = []
+    h.inspect.watchSignalReads((_, signal) => seen.push(signal.views.length))
+    h.core.suspend()
+    const logged = h.log.length
+    emit(h, { id: String(++seq), object: task.id, op: "invalidate" })
+    await closeBatch()
+    expect(seen).toEqual([0])
+    expect(
+      h.log.slice(logged).filter((e) => e.kind === "revalidate-burst")
+    ).toEqual([])
+    expect(requestsSince(h, h.from)).toHaveLength(0)
+    h.core.resume()
+    await settle()
+    expect(requestsSince(h, h.from)).toHaveLength(1)
+  })
+
   // `client-data.md` «Ціль і вимога» і спека якості клієнта §5.3: вимога, що лишилась після читання, яке летіло,
   // коли вкладку сховали, — гілка невидимого вигляду: на прихованій вкладці
   // 0 запитів і `needsRefresh`, на `resume()` — одне читання, що її знімає.
