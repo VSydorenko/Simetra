@@ -1496,22 +1496,29 @@ describe("groups of an object", () => {
     })
   })
 
-  it.each<[string, Record<string, unknown>]>([
+  it.each<[string, Record<string, unknown>, string]>([
     [
       "an unknown enumeration label",
       group({ status_col: "archived" }, "1", { big_col: "1", amount_col: "1" }),
+      "malformed wire value in status_col",
     ],
     [
       "a NaN sum",
       group({ status_col: "open" }, "1", { big_col: "1", amount_col: "NaN" }),
+      "malformed wire value in amount_col",
     ],
     [
       "a count that is not an integer",
       group({ status_col: "open" }, null, { big_col: "1", amount_col: "1" }),
+      "command.internal",
     ],
-    ["a missing key column", group({}, "1", { big_col: "1", amount_col: "1" })],
-  ])("throws on %s", async (_, row) => {
-    await expect(answer(byStatus, [row])).rejects.toThrow()
+    [
+      "a missing key column",
+      group({}, "1", { big_col: "1", amount_col: "1" }),
+      "malformed wire value in status_col",
+    ],
+  ])("throws on %s", async (_, row, message) => {
+    await expect(answer(byStatus, [row])).rejects.toThrow(message)
   })
 
   it("1 000 groups pass whole, one more is too-many-groups", async () => {

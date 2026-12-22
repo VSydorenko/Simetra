@@ -1534,7 +1534,6 @@ describe("readResultToWire / readResultFromWire: known markers", () => {
   })
 })
 
-// Форми `groupBy` і `sum` у схемі запиту ще немає, тож запит — приведенням.
 const grouped = (
   fields: Omit<Extract<ReadQuery, { groupBy: unknown }>, "object">
 ): ServerReadQuery => ({ object: TASK, ...fields })

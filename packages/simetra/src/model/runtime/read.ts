@@ -241,17 +241,24 @@ export const SUM_MAX = 16
  */
 export const READ_GROUPS_MAX = 1_000
 
-/** Непорожній перелік імен, кожне — один раз (шлях відмови — на дублі). */
+/** Кожне ім'я — один раз: відмова на кожному дублі, за шляхом `at(i)`. */
+const refineUnique = (
+  names: readonly string[],
+  ctx: z.RefinementCtx,
+  at: (index: number) => (number | string)[]
+): void => {
+  names.forEach((name, i) => {
+    if (names.indexOf(name) !== i) {
+      ctx.addIssue({ code: "custom", path: at(i), message: "repeated name" })
+    }
+  })
+}
+
+/** Непорожній перелік імен, кожне — один раз. */
 const uniqueNames = (max?: number) => {
   const names = z.array(z.string()).min(1)
-  return (max === undefined ? names : names.max(max)).superRefine(
-    (list, ctx) => {
-      list.forEach((name, i) => {
-        if (list.indexOf(name) !== i) {
-          ctx.addIssue({ code: "custom", path: [i], message: "repeated name" })
-        }
-      })
-    }
+  return (max === undefined ? names : names.max(max)).superRefine((list, ctx) =>
+    refineUnique(list, ctx, (i) => [i])
   )
 }
 
@@ -265,18 +272,13 @@ export const includeSchema = uniqueNames(INCLUDE_MAX)
 const groupBySchema = z
   .array(z.strictObject({ attribute: z.string() }))
   .max(GROUP_BY_MAX)
-  .superRefine((list, ctx) => {
-    const names = list.map((item) => item.attribute)
-    names.forEach((name, i) => {
-      if (names.indexOf(name) !== i) {
-        ctx.addIssue({
-          code: "custom",
-          path: [i, "attribute"],
-          message: "repeated name",
-        })
-      }
-    })
-  })
+  .superRefine((list, ctx) =>
+    refineUnique(
+      list.map((item) => item.attribute),
+      ctx,
+      (i) => [i, "attribute"]
+    )
+  )
 
 const cardQuerySchema = z.strictObject({
   object: metadataRefSchema,
