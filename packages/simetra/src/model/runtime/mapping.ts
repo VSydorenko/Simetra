@@ -1383,11 +1383,19 @@ export function readResultFromWire(
       query,
       (path) => new WireDecodeError(path)
     )
+    // Рядок регістра маркером бути не може, а нестрогий декодер прийняв би
+    // частковий маркер за порожній рядок. Колонка з таким іменем — значення.
+    const markable = !columns.some(
+      (c) => c.column === KNOWN_MARKER || c.pair?.typeColumn === KNOWN_MARKER
+    )
     // Один декодер з рядком об'єкта: `BigInt` лишається `bigint`, `Numeric`
     // — рядком зі збереженим масштабом.
     const out: ReadQueryValue = {
       rows: wire.rows.map((row) => {
         if (!isPlainObject(row)) throw new WireDecodeError("row")
+        if (markable && own(row, KNOWN_MARKER)) {
+          throw new WireDecodeError(KNOWN_MARKER)
+        }
         return decodeValues(columns, row)
       }),
     }

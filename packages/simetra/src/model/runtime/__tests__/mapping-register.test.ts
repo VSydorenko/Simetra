@@ -622,3 +622,29 @@ describe("register shortage: errorToWire / errorFromWire", () => {
     )
   })
 })
+
+describe("register row: the marker key", () => {
+  const query = { register: STOCK, source: "movements", limit: 1 } as const
+
+  it("refuses a row with $known: a register row is never a marker", () => {
+    expect(() =>
+      readResultFromWire(index, query, { rows: [{ $known: 0 }] })
+    ).toThrow(WireDecodeError)
+  })
+
+  it("decodes a column physically named $known", () => {
+    const named = catalogEntryAttribute({ name: "flag", column: "$known" })
+    const own = catalogIndex(
+      [],
+      [
+        catalogEntryRegister({
+          movements: { columns: [named], key: ["$known"] },
+          virtualTables: [],
+        }),
+      ]
+    )
+    expect(
+      readResultFromWire(own, query, { rows: [{ $known: "x" }] })
+    ).toStrictEqual({ rows: [{ flag: "x" }] })
+  })
+})

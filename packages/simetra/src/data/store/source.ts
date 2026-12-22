@@ -1,7 +1,6 @@
 import {
   CommandFailure,
   FILTER_IN_MAX,
-  KNOWN_MARKER,
   LIMIT_REASONS,
   READ_BATCH_MAX,
   READ_LIMIT_MAX,
@@ -499,19 +498,6 @@ export function createCoreSource(
         : internal()
     }
     if (!("rows" in item.value)) return internal()
-    // Рядок регістра маркером бути не може, а нестрогий декодер прийняв би
-    // частковий маркер за порожній рядок.
-    if (
-      part.type === "result" &&
-      item.value.rows.some(
-        (row) =>
-          typeof row === "object" &&
-          row !== null &&
-          Object.hasOwn(row, KNOWN_MARKER)
-      )
-    ) {
-      return internal()
-    }
     try {
       const value = readResultFromWire(index, part.query, item.value)
       if (!("rows" in value)) return internal()
