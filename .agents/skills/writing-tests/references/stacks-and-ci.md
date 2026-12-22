@@ -45,6 +45,18 @@ ADR-0124. This file holds the operating details.
   `packages/simetra/test/db/external.ts`) and a Garage bucket of a run is named
   `run-<tag>`; the guard reports both, removes its own containers and its empty
   buckets, and reports a non-empty bucket instead of emptying it.
+- DB tests of the app template run through the parent package:
+  `run-tests db --package e2e --filter <file>` (project `db` in
+  `packages/create-simetra-app/vitest.config.ts`); the package `template` has no
+  `db` level. `--mutate` does not go with `--package`: mutate by hand (replace,
+  run, put back).
+- Check a changed template script live as well: a temporary project name in the
+  template's `metadata/project.meta.json` (it names the compose project and its
+  volume) and your own `SIMETRA_PG_PORT` and `SIMETRA_GARAGE_S3_PORT` (the
+  shared stacks hold the defaults). Afterwards run `pnpm db:dev down --volumes`,
+  put the name back and remove `.env.dev`, `plans/` and the built image. Before
+  you call a behaviour a defect, look for it in
+  `packages/create-simetra-app/template/docs/`.
 - CI (`.github/workflows/ci.yml`) runs the same four gates plus
   `pnpm metadata:check`, a `db` matrix on the postgres stack (each shard starts
   its own stack: base-state pgTAP through the Vitest runner with `simetra`, then

@@ -61,6 +61,13 @@ touch it (§ 6).
   answers differently; a row read after `commandAs` sees the state before the
   call, because the helper rolls back to its savepoint — assert the refusal,
   or read before the rollback.
+- A case or a probe about a state first asserts that the state was reached;
+  without that a green run, or a refuted finding, proves nothing. An
+  intermittent failure is first reproduced (the Vitest `repeats` option under
+  load, with the order of events recorded), then explained.
+- A path of several steps (metadata file → plan → SQL) has one case through its
+  entry point (the tool's `run`): a test that hands a value from one function to
+  the next hides a gap between them.
 - Model tests (property-based, e.g. the T4 core model): each self-check
   mutation runs on a pinned seed (`SELF_CHECK_SEEDS`, `SELF_CHECK_EXAMPLES`)
   found once by a search, not on random runs; its `CAUGHT_BY` names only the
@@ -136,7 +143,9 @@ three sessions — C holds one key, A and B take the others in opposite orders
 — waiting through `waitForLock`, not a timer. A lock case never runs in
 `withRollback`: the deploy in the same transaction already holds table locks,
 so commit the model (`taggedModelDatabase`); the waiting session must contend
-on the row the claim is about. Name stack objects only through
+on the row the claim is about. A probe that a row is locked uses
+`FOR NO KEY UPDATE NOWAIT`: `FOR KEY SHARE` does not conflict with an `UPDATE`
+of non-key columns. Name stack objects only through
 the run-tag helpers (`AGENTS.md` § "Commands and gates"; stacks, the guard
 and CI — [references/stacks-and-ci.md](references/stacks-and-ci.md)).
 DB files (spec `docs/superpowers/specs/2026-11-08-postgres-profile-design.md`
@@ -213,6 +222,8 @@ passes an isolation audit; then it opts into `describe.concurrent`, capped by
   upsert per row).
 - Compile a model once per file: every compile draws fresh ids, so two
   compiles of the same files differ in every id that generated SQL carries. A
+  test that a field changes the model hash therefore builds both sides from one
+  set of files; with two separate fixtures it is always green. A
   variant fixture that a mutation needs (a second resource, a second recorder
   type) lives in the test's own support file, not in the shared default.
 - A catalog of cases (diagnostics of one rule, accepted forms of one schema,
@@ -271,3 +282,17 @@ not a side effect of a feature.
   tool-list budgets) change in the same commit as the generated SQL that moves
   them; check them at the task base with
   `run-tests unit --filter <file> --at <base>`.
+- Before a push, run what `run-tests unit --changed` does not select and what
+  otherwise fails only in CI:
+  - a guard that reads sources as files is outside the import graph:
+    `run-tests unit --package simetra --filter guard`, and
+    `run-tests unit --filter core-error-source` for a new code or refusal
+    reason in the compiler;
+  - a change of generated SQL or of the template metadata: `pnpm generate` in
+    `packages/create-simetra-app/template`, in the same commit
+    (`pnpm metadata:check` does not refresh these catalogs;
+    `generated-fresh.test.ts` compares them);
+  - a change of public types of `simetra`: typecheck of `@simetrajs/designer`;
+  - a T0 wire field that becomes required: `git grep` the exact expectations in
+    the designer `*.db.test.ts` files; a module that moves between entries: the
+    `CHUNKS` list in `published-packages.pack.test.ts`.
