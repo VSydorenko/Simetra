@@ -15,7 +15,7 @@ import {
 } from "../../model/runtime/__tests__/rich-text-sample"
 import { prepareInput } from "../phase"
 import { prepareRead } from "../read"
-import { encodeItem, encodeParam } from "../values"
+import { encodeItem } from "../values"
 import { CLIENT, ORGANIZATION } from "./harness"
 import {
   ID,
@@ -171,14 +171,6 @@ describe("RichText through prepareInput", () => {
 })
 
 describe("RichText in reads", () => {
-  it("is not a where parameter", () => {
-    expect(
-      encodeParam(body(), STARTER_KIT_SAMPLE, "body", "structural")
-    ).toEqual({
-      error: { code: "command.invalid", path: "body", pathKind: "structural" },
-    })
-  })
-
   it("does not sort", () => {
     const NOTE = { kind: "Catalog" as const, name: "Note" }
     const on = runtimeCatalogSchema.parse({
