@@ -47,7 +47,10 @@ export interface JsonCommandResult {
   epoch: string | null
 }
 
-/** A read result for JSON: rows with `bigint` as decimal strings, or a count. */
+/**
+ * A read result for JSON: rows with `bigint` as decimal strings, a count or
+ * groups.
+ */
 export type JsonReadResult =
   | {
       rows: JsonRow[]
@@ -55,6 +58,13 @@ export type JsonReadResult =
       ownerVersion?: number
     }
   | ReadCount
+  | {
+      groups: {
+        key: JsonRow
+        count: number
+        sum?: Record<string, string | null>
+      }[]
+    }
 
 /**
  * Помилка інструмента даних: код T3 і `requestId` виклику — той самий, що в
@@ -68,7 +78,7 @@ export type DataReadData = JsonReadResult | DataError
 export type DataCommandData = { result: JsonCommandResult } | DataError
 
 /**
- * Зведення результату даних для тексту MCP і CLI: кількість рядків чи змін
+ * Зведення результату даних для тексту MCP і CLI: кількість рядків, груп чи змін
  * або код помилки T3 з причиною — повні дані йдуть у структурований вивід.
  */
 export function summarizeData(
@@ -81,6 +91,7 @@ export function summarizeData(
   if ("count" in data)
     return `${name}: ${data.capped === true ? "over " : ""}${count(data.count, "row")} counted`
   if ("rows" in data) return `${name}: ${count(data.rows.length, "row")}`
+  if ("groups" in data) return `${name}: ${count(data.groups.length, "group")}`
   // Id нового рядка людина бачить у тексті: його могли згенерувати designer
   // чи T3 (корінь скоупу), і без нього наступна команда над рядком неможлива.
   const created = data.result.changes

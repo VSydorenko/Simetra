@@ -502,7 +502,24 @@ export interface ReadCount {
   capped?: true
 }
 
-export type ReadResult = ReadRows | ReadCount
+/**
+ * The groups of a read: one entry per distinct key of the grouped attributes,
+ * with the exact row count and the requested sums. The key is complete: an
+ * empty value is `null` and a group of its own. A sum of an `Integer`,
+ * `SmallInt` or `BigInt` attribute is a `bigint` (although an `Integer` value
+ * in a row is a `number`), a sum of a `Numeric` is a string, and a group
+ * without any non-empty value sums to `null`, not to zero. The server promises
+ * no order of the groups: the set is complete and the consumer sorts it.
+ */
+export interface ReadGroups {
+  groups: {
+    key: Record<string, unknown>
+    count: number
+    sum?: Record<string, bigint | string | null>
+  }[]
+}
+
+export type ReadResult = ReadRows | ReadCount | ReadGroups
 
 /** The result shape of a query: a count query counts, any other reads rows. */
 export type ReadResultOf<Q> = Q extends { count: true } ? ReadCount : ReadRows
@@ -621,9 +638,10 @@ export interface KnownMarker {
   copies?: Record<string, unknown>
 }
 
-/** The value of a query part: a count, or rows among which may be markers. */
+/** The value of a query part: a count, groups, or rows among which may be markers. */
 export type ReadQueryValue =
   | ReadCount
+  | ReadGroups
   | (Omit<ReadRows, "rows"> & {
       rows: Array<Record<string, unknown> | KnownMarker>
     })

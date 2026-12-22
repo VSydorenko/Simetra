@@ -1159,6 +1159,28 @@ describe("wire schemas", () => {
       false,
       { rows: [], included: { [OBJECT_ID]: [0] } },
     ],
+    [
+      "groups with sums as text or null",
+      true,
+      { groups: [{ key: { a: null }, count: 0, sum: { b: "1", c: null } }] },
+    ],
+    ["groups without sum", true, { groups: [{ key: {}, count: 1 }] }],
+    [
+      "a group with a numeric sum",
+      false,
+      { groups: [{ key: {}, count: 1, sum: { b: 1 } }] },
+    ],
+    [
+      "a group with a negative count",
+      false,
+      { groups: [{ key: {}, count: -1 }] },
+    ],
+    [
+      "a group with an unknown field",
+      false,
+      { groups: [{ key: {}, count: 1, more: true }] },
+    ],
+    ["groups with more", false, { groups: [], more: true }],
   ])("wireReadResultSchema: %s", (_, ok, value) => {
     expect(wireReadResultSchema.safeParse(value).success).toBe(ok)
   })
