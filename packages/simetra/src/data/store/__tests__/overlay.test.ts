@@ -852,7 +852,7 @@ describe("the key queue (client-write.md «Черга ключа запису й
     expect(h.inspect.mutations()).toEqual([])
   })
 
-  it("a field without a cell behind a live predecessor sends the version the server answered for its write, with a proved base (client-write.md «Черга ключа запису й доказ бази»)", async () => {
+  it("a field without a cell behind a live predecessor sends the version its write left (client-write.md «Черга ключа запису й доказ бази»)", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
