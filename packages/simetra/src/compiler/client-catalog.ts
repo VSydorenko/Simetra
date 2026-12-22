@@ -119,6 +119,7 @@ export function buildClientCatalog(runtime: RuntimeCatalog): ClientCatalog {
   return {
     format: runtime.format,
     snapshotHash: runtime.snapshotHash,
+    sortLanguage: runtime.sortLanguage,
     ...present("rightsSnapshot", runtime.rightsSnapshot),
     ...present("invitations", runtime.invitations),
     ...present("adoptedFacts", runtime.adoptedFacts),

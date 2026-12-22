@@ -105,6 +105,7 @@ export function harness(
   const onStaleClient = vi.fn<(object: string) => void>()
   const core = createCore({
     subject: "u1",
+    sortLanguage: "en-US",
     source,
     index: fake.index,
     log: () => {},

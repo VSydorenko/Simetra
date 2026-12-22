@@ -450,6 +450,12 @@ describe("canonical snapshot and hash", () => {
     expect(await hashOf(changed)).not.toBe(await hashOf(entries))
   })
 
+  it("another sort language changes the hash", async () => {
+    const hash = (sortLanguage: string) =>
+      hashOf({ ...fixture(), "project.meta.json": project({ sortLanguage }) })
+    expect(await hash("uk")).not.toBe(await hash("en-US"))
+  })
+
   it("renaming a logical name changes the hash", async () => {
     const entries = fixture()
     const renamed = clone(entries)

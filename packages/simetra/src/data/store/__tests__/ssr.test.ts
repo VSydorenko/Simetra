@@ -126,6 +126,7 @@ function coreOver(
   )
   const core = createCore({
     subject: "u1",
+    sortLanguage: "en-US",
     source,
     index: fake.index,
     limits,

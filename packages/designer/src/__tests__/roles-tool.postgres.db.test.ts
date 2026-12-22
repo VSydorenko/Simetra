@@ -51,9 +51,9 @@ afterAll(async () => {
 // б їм одні ролі й явний CONNECT до баз одне одного
 let scenarios = 0
 
-function scenario(label: string) {
+function scenario(label: string, sortLanguage?: string) {
   const entry = {
-    set: taggedClusterSet(`${label}${(scenarios += 1)}`),
+    set: taggedClusterSet(`${label}${(scenarios += 1)}`, sortLanguage),
     extra: [] as string[],
   }
   created.add(entry)
@@ -228,7 +228,7 @@ function beforeFirstWrite(hook: () => Promise<void>): ApplyDatabase {
 
 describe("roles: the postgres profile cluster", () => {
   it("creates the roles, the database, the sealed template and the extension schemas", async () => {
-    const { set, extra } = scenario("full")
+    const { set, extra } = scenario("full", "uk")
     const outcome = await mustEnsure(set)
     expect(outcome.created).toEqual(
       expect.arrayContaining([
@@ -405,7 +405,7 @@ describe("roles: the postgres profile cluster", () => {
       )
     ).toEqual([])
 
-    // Колляція ICU en-US у цілі й шаблоні, і копія шаблону її успадковує:
+    // Мова сортування проєкту в цілі й шаблоні, і копія шаблону її успадковує:
     // так створюються тіні й теговані бази (`docs/architecture/data-read.md`
     // «Запит читання»)
     expect(
@@ -418,12 +418,12 @@ describe("roles: the postgres profile cluster", () => {
     ).toEqual(
       [set.database, set.template, copy]
         .sort()
-        .map((datname) => ({ datname, provider: "i", locale: "en-US" }))
+        .map((datname) => ({ datname, provider: "i", locale: "uk" }))
     )
   })
 
   it("is idempotent, also after the template is sealed and after auth owns tables with a TOAST relation in both its schemas", async () => {
-    const { set } = scenario("idem")
+    const { set } = scenario("idem", "uk")
     await mustEnsure(set)
     const state = await clusterState(set)
     expect(await mustEnsure(set)).toEqual({
@@ -663,6 +663,22 @@ describe("roles: the postgres profile cluster", () => {
         },
       ])
     })
+  })
+
+  // DB, бо перелік мов має лише сервер: `uk-PL` приймає `Intl`, а колляції для
+  // неї немає, і `CREATE DATABASE` лише попередив би
+  it("refuses a sort language the server has no collation for, before any write", async () => {
+    const { set } = scenario("nolang", "uk-PL")
+    const before = await clusterState(set)
+    const result = await ensure(set)
+    expect(result.ok ? [] : result.error).toMatchObject([
+      {
+        code: "roles.sort-language-unavailable",
+        params: { language: "uk-PL" },
+      },
+    ])
+    expect(await clusterState(set)).toEqual(before)
+    expect(before.roles).toEqual([])
   })
 
   // Кожна роль входу платформи: рантайм і споживач сигналів

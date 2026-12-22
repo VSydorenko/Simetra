@@ -26,6 +26,7 @@ import {
   type RuntimeRootCreate,
   type RuntimeSection,
   type ObjectTable,
+  sortLanguageOf,
 } from "simetra/model"
 import {
   isSignalObject,
@@ -188,6 +189,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
     format: 1,
     platformVersion: PLATFORM_VERSION,
     snapshotHash: model.hash,
+    sortLanguage: sortLanguageOf(model.project),
     ...(hasRightsFunctions(model.contracts)
       ? { rightsSnapshot: true as const, ...adoptedFactsOf(model) }
       : {}),

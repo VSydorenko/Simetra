@@ -262,6 +262,7 @@ describe("startsWith semantics", () => {
     const { object: semanticsObject, ddl } = await semanticsTable()
     const catalog = runtimeCatalogSchema.parse({
       format: 1,
+      sortLanguage: "en-US",
       platformVersion: "0.0.0-test",
       scopeKinds: false,
       snapshotHash: "search-starts-with",

@@ -11,7 +11,7 @@ import {
   clusterRoles,
   DEV_PASSWORD_VARIABLES,
   devPasswordsFrom,
-  projectRefusal,
+  readRolesProject,
   rolesTool,
   runRoles,
   type RolesData,
@@ -70,7 +70,10 @@ describe("roles: the project file", () => {
         join(only.dir, "project.meta.json"),
         JSON.stringify({ name: "App", title: { en: "App" } })
       )
-      expect(await projectRefusal(only.dir)).toEqual([])
+      expect(await readRolesProject(only.dir)).toEqual({
+        ok: true,
+        sortLanguage: "en-US",
+      })
       let connected = 0
       const run = rolesTool.run(
         {
@@ -170,7 +173,8 @@ describe("roles: the project file", () => {
         database: { provider: "postgres" },
       })
       await writeFile(join(empty.dir, "project.meta.json"), text)
-      const refusal = await projectRefusal(empty.dir)
+      const read = await readRolesProject(empty.dir)
+      const refusal = read.ok ? [] : read.diagnostics
       const compiled = await compile(new Map([["project.meta.json", text]]))
       const codes = (ds: readonly { code: string }[]) => ds.map((d) => d.code)
       expect(codes(refusal)).toEqual(
@@ -188,7 +192,9 @@ describe("roles: the project file", () => {
 // Підготовка кластера: підставний порт бачить, куди й що
 // йшло, без жодної бази
 describe("roles: the cluster", () => {
-  function recordingPort(answers: Record<string, unknown>[] = []) {
+  function recordingPort(
+    answers: (sql: string) => Record<string, unknown>[] = () => []
+  ) {
     const calls: { kind: string; url: string; sql: string[] }[] = []
     const dbs: ApplyDatabase = {
       async transaction(db, _end, fn) {
@@ -197,7 +203,7 @@ describe("roles: the cluster", () => {
         return fn({
           query: (async (sql: string) => {
             call.sql.push(sql)
-            return answers
+            return answers(sql)
           }) as never,
           extract: () => Promise.reject(new Error("no extract")),
         })
@@ -215,8 +221,10 @@ describe("roles: the cluster", () => {
 
   it("prepares the cluster of the postgres profile through the maintenance database", async () => {
     // Сесія не суперкористувач: відмова фази читання, нічого не записано
-    const { dbs, calls } = recordingPort([{ ok: false, database: "postgres" }])
-    const ran = await runRoles(dbs, target)
+    const { dbs, calls } = recordingPort(() => [
+      { ok: false, database: "postgres" },
+    ])
+    const ran = await runRoles(dbs, target, "en-US")
     expect(ran.roles).toEqual([])
     expect(ran.diagnostics.map((d) => d.code)).toEqual([
       "roles.superuser-required",
@@ -224,6 +232,71 @@ describe("roles: the cluster", () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]!.url).toBe("postgres://su:pw@host:5432/postgres")
   })
+
+  // Шлях від тексту файлу до SQL цілком: набір, складений руками, не показав
+  // би, що мову загублено між читачем проєкту і `CREATE DATABASE`
+  it("creates both databases with the sort language of the project file", async () => {
+    const only = await emptyDir()
+    try {
+      await writeFile(
+        join(only.dir, "project.meta.json"),
+        JSON.stringify({ name: "App", sortLanguage: "uk" })
+      )
+      const project = await readRolesProject(only.dir)
+      if (!project.ok) throw new Error("the project file was refused")
+      const { dbs, calls } = recordingPort((sql) => {
+        if (sql.includes("session_user")) return [{ ok: true, database: "x" }]
+        if (sql.includes("server_version_num"))
+          return [{ num: 170000, version: "17.0" }]
+        return sql.includes("AS available") ? [{ available: true }] : []
+      })
+      const ran = await runRoles(dbs, target, project.sortLanguage)
+      expect(ran.diagnostics).toEqual([])
+      const created = calls
+        .flatMap((c) => c.sql)
+        .filter((sql) => sql.startsWith("CREATE DATABASE"))
+      expect(created).toHaveLength(2)
+      for (const sql of created) expect(sql).toMatch(/ ICU_LOCALE 'uk'$/)
+    } finally {
+      await only.dispose()
+    }
+  })
+
+  // Відмова читача проєкту — до ресурсу бази
+  it.each(["xx", "iw", "en-us"])(
+    "refuses the sort language %s and never opens the database",
+    async (sortLanguage) => {
+      const only = await emptyDir()
+      try {
+        await writeFile(
+          join(only.dir, "project.meta.json"),
+          JSON.stringify({ name: "App", sortLanguage })
+        )
+        let connected = 0
+        const outcome = await rolesTool.run(
+          {
+            dir: only.dir,
+            root: only.dir,
+            database: {
+              describe: "host:5432/app",
+              connect: () => {
+                connected++
+                return Promise.reject(new Error("no connection expected"))
+              },
+            },
+          },
+          {}
+        )
+        expect(outcome.ok).toBe(false)
+        expect(outcome.diagnostics.map((d) => [d.code, d.pointer])).toEqual([
+          ["project.sort-language-invalid", "/sortLanguage"],
+        ])
+        expect(connected).toBe(0)
+      } finally {
+        await only.dispose()
+      }
+    }
+  )
 })
 
 // Паролі розробника (спека профілю §3.4): відмови — до будь-якого з'єднання,
@@ -236,7 +309,7 @@ describe("roles: dev passwords", () => {
   const local = "postgres://su:pw@127.0.0.1:5432/app"
 
   it("names a variable for every login role the postgres profile creates", () => {
-    const set = postgresClusterSet("app")
+    const set = postgresClusterSet("app", "en-US")
     expect(DEV_PASSWORD_VARIABLES.map((v) => v.role).sort()).toEqual(
       [set.owner, set.auth, ...set.roles.login.map((l) => l.name)].sort()
     )
@@ -330,6 +403,7 @@ describe("roles: dev passwords", () => {
         target: { url: "postgres://su:pw@db.example.com/app" },
         describe: "db.example.com:5432/app",
       },
+      "en-US",
       { devPasswords: env }
     )
     expect(ran.diagnostics.map((d) => d.code)).toEqual([

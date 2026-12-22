@@ -152,7 +152,12 @@ function coreOver(fake: FakeSource): CoreSession {
     createReadLimiter(DEFAULT_CORE_LIMITS.readParallel),
     fake.server
   )
-  const core = createCore({ subject: "u1", source, index: fake.index })
+  const core = createCore({
+    subject: "u1",
+    sortLanguage: "en-US",
+    source,
+    index: fake.index,
+  })
   collectCore(core, fake)
   return core
 }

@@ -263,6 +263,7 @@ export {
 // Project
 export {
   projectSchema,
+  sortLanguageOf,
   COMMAND_SETTING,
   NUMBER_PREFIX_SETTING,
   TOUCHED_KEYS_SETTING,

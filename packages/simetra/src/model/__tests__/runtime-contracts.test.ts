@@ -622,6 +622,7 @@ describe("runtimeAttributeSchema", () => {
 describe("runtimeCatalogSchema", () => {
   const catalog = {
     format: 1,
+    sortLanguage: "en-US",
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "abc",

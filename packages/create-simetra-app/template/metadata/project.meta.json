@@ -5,6 +5,7 @@
     "en": "Template application"
   },
   "defaultSchema": "app",
+  "sortLanguage": "en-US",
   "selfSignUp": true,
   "naming": {
     "attributeCase": "camelCase"

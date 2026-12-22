@@ -187,6 +187,7 @@ export function setup(
   const log: CoreLogEntry[] = []
   const core = createCore({
     subject: "u1",
+    sortLanguage: "en-US",
     source,
     index: fake.index,
     ...(options.limits === undefined ? {} : { limits: options.limits }),

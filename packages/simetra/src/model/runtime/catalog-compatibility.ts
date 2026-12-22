@@ -115,6 +115,7 @@ export const CATALOG_COMPATIBILITY_RULES = {
   // Хеш знімка рухає будь-яка зміна моделі, зокрема поза каталогом рантайму.
   snapshotHash: notJudged,
   platformVersion: equal,
+  sortLanguage: equal,
   rightsSnapshot: equal,
   selfSignUp: equal,
   invitations: equal,
