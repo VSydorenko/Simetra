@@ -143,11 +143,13 @@ const TEST_ONLY_AUTH_PATTERN = {
 // SDK MCP — необов'язковий peer (спека П4-F §5.4): його імпортує лише
 // `src/shell/mcp`, тож решта `simetra` працює без нього. Відносний `./mcp` чи
 // `../mcp` з іншої теки тягнув би SDK у свій вхід так само.
+const MCP_RELATIVE =
+  "(?:\\./(?:\\.\\./)*|(?:\\.\\./)+)(?:(?:src/)?shell/)?mcp(?:/|$)"
+const MCP_MESSAGE =
+  "MCP zone: only src/shell/mcp imports @modelcontextprotocol/server or the mcp folder; the SDK is an optional peer of simetra (P4-F spec §5.4)."
 const MCP_SDK_PATTERN = {
-  regex:
-    "^(?:@modelcontextprotocol/server(?:/|$)|(?:\\./(?:\\.\\./)*|(?:\\.\\./)+)(?:(?:src/)?shell/)?mcp(?:/|$))",
-  message:
-    "MCP zone: only src/shell/mcp imports @modelcontextprotocol/server or the mcp folder; the SDK is an optional peer of simetra (P4-F spec §5.4).",
+  regex: `^(?:@modelcontextprotocol/server(?:/|$)|${MCP_RELATIVE})`,
+  message: MCP_MESSAGE,
 }
 
 // Чистота T4 (`docs/architecture/client-data.md` «Шари»). Allow-list: нерелятивні імпорти — лише
@@ -222,6 +224,18 @@ function dataPurity(kind) {
     },
   }
 }
+
+// Зовнішні імпорти T5 — дозвільний перелік лише вжитого. Нова бібліотека дістає
+// рядок у блоці, що її приносить, і тільки після того, як її назве платформна
+// спека §9. Збіг точний: субшлях — це окремий вхід зі своїм вмістом.
+const T5_IMPORTS = [
+  "react",
+  "@tanstack/react-form",
+  "@tanstack/react-virtual",
+  "simetra/model",
+  "simetra/data",
+  "simetra/data/react",
+]
 
 export const purityConfigs = [
   {
@@ -303,8 +317,9 @@ export const purityConfigs = [
   dataPurity("store"),
   dataPurity("centrifugo"),
   {
-    // T4 — контракт, а не реалізація: `simetra/data/supabase` підключає host
-    // чи T6, а відносний `../data` вбудував би другу копію T4 в `dist/ui`.
+    // Перелік сам відмовляє все нерелятивне, тож окремих заборон пакетів тут
+    // немає: вони дали б друге повідомлення на той самий імпорт. Відносні
+    // шляхи перелік пропускає, тому їхні заборони лишаються.
     files: PURITY_FILES("ui"),
     ignores: PURITY_IGNORES,
     rules: {
@@ -312,15 +327,17 @@ export const purityConfigs = [
         "error",
         {
           patterns: [
-            DB_ENGINE_PATTERN,
-            TEST_ONLY_AUTH_PATTERN,
-            MCP_SDK_PATTERN,
             {
-              regex:
-                "^(?:centrifuge(?:/|$)|simetra/data/(?:supabase|centrifugo)(?:/|$)|(?:\\./)?(?:\\.\\./)+(?:src/)?data(?:/|$))",
-              message:
-                "T5 purity: src/ui does not import simetra/data/supabase, simetra/data/centrifugo, centrifuge or a relative ../data; the transport is wired by the host or T6 (`docs/architecture/client-data.md` «Шари»).",
+              regex: `^(?!\\.|(?:${T5_IMPORTS.join("|")})$)`,
+              message: `t5.external-import: this module is not on the T5 import list. Rule: src/ui imports only relative paths and ${T5_IMPORTS.join(", ")}. Fix: use an entry of the list (routing, theming and transport belong to T6 or the host); a new library needs platform spec §9 to name it first, then a row in T5_IMPORTS of eslint.tier-zones.js, in the block that brings it.`,
             },
+            {
+              // Відносний `../data` вбудував би другу копію T4 в `dist/ui`.
+              regex: "^(?:\\./)?(?:\\.\\./)+(?:src/)?data(?:/|$)",
+              message:
+                "t5.relative-data: a relative path from src/ui into src/data. Rule: T5 takes T4 through its package entry, a relative path embeds a second copy of T4 in dist/ui. Fix: import from simetra/data or simetra/data/react.",
+            },
+            { regex: `^${MCP_RELATIVE}`, message: MCP_MESSAGE },
           ],
         },
       ],

@@ -939,6 +939,62 @@ describe("tier zones", () => {
     expect(await purity(importOf("../x"), "src/ui/__fixture.ts")).toEqual([])
   })
 
+  // Перелік тест тримає сам, як і таблицю ярусів: рядок, що випав із конфігу
+  // чи тихо додався, інакше пройшов би разом із тестом.
+  describe("T5 import list", () => {
+    const file = "src/ui/__fixture.ts"
+
+    it.each([
+      "react",
+      "@tanstack/react-form",
+      "@tanstack/react-virtual",
+      "simetra/model",
+      "simetra/data",
+      "simetra/data/react",
+      "./x",
+      "../x",
+    ])("allows %s", async (spec) => {
+      expect(await purity(importOf(spec), file)).toEqual([])
+      expect(await restricted(importOf(spec), file)).toEqual([])
+    })
+
+    it.each([
+      "next-themes",
+      "clsx",
+      "@tanstack/react-router",
+      "@tanstack/react-virtual-core",
+      "react-dom/client",
+      "zod",
+      "pg",
+      "centrifuge",
+      "simetra/compiler",
+      "simetra/schema",
+      "simetra/server",
+      "simetra/shell",
+      "simetra/data/supabase",
+      "simetra/data/centrifugo",
+      "simetra/data/react/x",
+      "simetra/model/x",
+    ])("refuses %s with one message that carries the fix", async (spec) => {
+      const msgs = await purity(importOf(spec), file)
+      expect(msgs).toHaveLength(1)
+      for (const part of [`'${spec}'`, "t5.external-import", "§9"])
+        expect(msgs[0]).toContain(part)
+    })
+
+    it("judges type imports, and only production files", async () => {
+      expect(
+        await purity(
+          `import type { X } from "clsx"\nexport type Y = X\n`,
+          "src/ui/list/__fixture.tsx"
+        )
+      ).toHaveLength(1)
+      expect(
+        await purity(importOf("vitest"), "src/ui/__tests__/__fixture.ts")
+      ).toEqual([])
+    })
+  })
+
   // `docs/architecture/realtime.md` «Порт каналу (T0)»: SDK `centrifuge` —
   // необов'язковий peer, тож його імпортує лише `src/data/centrifugo`; решта T4
   // лишається без нього.
