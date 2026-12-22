@@ -153,7 +153,10 @@ export type ReferenceRole =
   | "customAction.requires"
   /** Власна колонка об'єкта в `effects.header` кастомної дії. */
   | "customAction.header"
-  /** Носій прав: власний реквізит об'єкта чи перший крок шляху (Рх21). */
+  /**
+   * Носій прав: власний реквізит об'єкта чи перший крок шляху
+   * (`docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір»).
+   */
   | "rights.carrier"
   /** Другий крок шляху носія — реквізит цілі першого кроку. */
   | "rights.carrierPath"
@@ -189,7 +192,10 @@ export type ReferenceRole =
   | "grant.object"
   /** Вимір доступу проєкту в обсязі гранту (`extent.dimension`). */
   | "grant.dimension"
-  /** Кастомна дія єдиного об'єкта гранту в `actions` (спека прав §4.1). */
+  /**
+   * Кастомна дія єдиного об'єкта гранту в `actions`
+   * (`docs/architecture/rights.md` «Набори, ролі, дельта»).
+   */
   | "grant.customAction"
   /** Реквізит шапки в елементі `field` форми (`presentation.form`). */
   | "presentation.field"
@@ -406,7 +412,10 @@ export interface SubscriptionSpec {
   handler: { schema?: string; name: string }
 }
 
-/** Роль системного довідника прав (спека прав §4.6). */
+/**
+ * Роль системного довідника прав (`docs/architecture/rights-administration.md`
+ * «Системні об'єкти прав»).
+ */
 export type RightsSystemCatalog = "rightsRoles" | "roleAssignments"
 
 /**
@@ -510,8 +519,9 @@ export interface KindDefinition {
   /** The object can be the value catalog of a project access dimension. */
   accessDimensionTarget?: true
   /**
-   * The object declares rights (rights spec §4.1): a rights set or a role.
-   * Only a set can be included; every declaration needs the users catalog.
+   * The object declares rights (`docs/architecture/rights.md` «Набори, ролі,
+   * дельта»): a rights set or a role. Only a set can be included; every
+   * declaration needs the users catalog.
    */
   rightsDeclaration?: "set" | "role"
   /**
@@ -583,10 +593,11 @@ export interface KindDefinition {
   namedElementFields?: readonly string[]
   /**
    * Поля з елементами, що мають лише `id` і `name`, без `physicalName`
-   * (кастомні дії, спека прав §3): у даних елемент називає його UUID, тож фізичної
-   * мітки немає. `id` перевіряється глобально, ім'я ділить простір імен
-   * об'єкта з реквізитами й ТЧ і пишеться в camelCase незалежно від стилю
-   * проєкту — як слова словника дій.
+   * (кастомні дії, `docs/architecture/rights.md` «Словник дій і граф вимог»):
+   * у даних елемент називає його UUID, тож фізичної мітки немає. `id`
+   * перевіряється глобально, ім'я ділить простір імен об'єкта з реквізитами й
+   * ТЧ і пишеться в camelCase незалежно від стилю проєкту — як слова словника
+   * дій.
    */
   idElementFields?: readonly string[]
   /**
@@ -661,8 +672,10 @@ export interface KindDefinition {
    */
   standardTabularSections?(obj: unknown): StandardTabularSectionDef[]
   /**
-   * Об'єкт — системний довідник прав (спека прав §4.6); `undefined` — ні.
-   * Єдине джерело цього факту для контракту прав, селекторів і правила рівня.
+   * Об'єкт — системний довідник прав
+   * (`docs/architecture/rights-administration.md` «Системні об'єкти прав»);
+   * `undefined` — ні. Єдине джерело цього факту для контракту прав, селекторів
+   * і правила рівня.
    */
   rightsSystem?(obj: unknown): RightsSystemCatalog | undefined
   references(obj: unknown): FoundReference[]
@@ -1081,12 +1094,13 @@ export interface CarrierHost {
 }
 
 /**
- * Посилання носія прав (Рх21): рядок чи перший крок шляху — власна колонка,
- * другий крок — колонка цілі першого. Ціль першого кроку — `ref` реквізиту
- * або ціль стандартної колонки-посилання (`parent` — сам об'єкт, єдиний
- * власник, «Користувачі» авторства). Невідома ціль (поліморфне посилання,
- * не посилання) — другий крок в індекс не йде, а перший відхиляє правило
- * носія (`rights.carrier-not-ref`).
+ * Посилання носія прав (`docs/architecture/rights.md` «Обсяг: власність,
+ * контейнер, вимір»): рядок чи перший крок шляху — власна колонка, другий крок
+ * — колонка цілі першого. Ціль першого кроку — `ref` реквізиту або ціль
+ * стандартної колонки-посилання (`parent` — сам об'єкт, єдиний власник,
+ * «Користувачі» авторства). Невідома ціль (поліморфне посилання, не
+ * посилання) — другий крок в індекс не йде, а перший відхиляє правило носія
+ * (`rights.carrier-not-ref`).
  */
 export function carrierReferences(
   carrier: RightsCarrier,

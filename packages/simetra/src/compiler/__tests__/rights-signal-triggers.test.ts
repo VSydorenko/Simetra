@@ -270,7 +270,8 @@ describe("rights signal triggers: the set of tables", () => {
     for (const table of fresh) expect(triggeredTables(model)).toContain(table)
   })
 
-  // Спека прав §4.7: на прийняту таблицю платформа тригерів не ставить.
+  // На прийняту таблицю платформа тригерів не ставить
+  // (`docs/architecture/realtime.md` «Прийнята таблиця»).
   it("puts no trigger on adopted sources and adopted relations", () => {
     const adopted = [
       "public.membership",
@@ -569,7 +570,8 @@ describe("rights signal triggers: channels", () => {
   })
 
   // Членів виду дає довідник членства моделі чи прийняте джерело: прийняту
-  // таблицю тригер лише читає (§4.7).
+  // таблицю тригер лише читає (`docs/architecture/rights.md` «Джерела членства
+  // й призначень»).
   it("an assignment finds the user of its member in the membership of its kind, model or adopted", () => {
     // Вид `team` має довідник членства моделі; `org` — прийняте джерело.
     expect(sources.contracts.membership.map((m) => m.scopeKindId)).toEqual([
