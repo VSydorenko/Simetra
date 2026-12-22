@@ -7,6 +7,7 @@ import {
   useRow,
   type UseRowResult,
 } from "simetra/data/react"
+import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import {
@@ -107,5 +108,34 @@ describe("useCardDraft — сховище чернетки", () => {
     expect(o.draft.current.shown?.version).toBeGreaterThan(base!)
     expect(o.draft.current).toMatchObject({ dirty: true, base })
     expect(o.draft.current.values).toMatchObject({ title: "new" })
+  })
+
+  it("«Повторити» журналу несе старі значення: правка після відмови лишається після його успіху", async () => {
+    const o = await opened()
+    const acted = (run: () => void) =>
+      act(async () => {
+        run()
+        await settle()
+      })
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
+    act(() => o.draft.current.setValue("title", "first"))
+    await acted(() => o.draft.current.save())
+    expect(o.draft.current).toMatchObject({ state: "failed", canRetry: true })
+    const { base } = o.draft.current
+    act(() => o.draft.current.setValue("title", "later"))
+    await acted(() => o.draft.current.retry())
+    expect(o.sent()).toMatchObject([
+      { values: { title: "first" } },
+      { values: { title: "first" } },
+    ])
+    const { shown, values, dirty, base: moved, state } = o.draft.current
+    expect({ state, dirty }).toEqual({ state: "idle", dirty: true })
+    expect(values).toMatchObject({ title: "later" })
+    // Підтверджено стару правку, і база — версія саме цього успіху.
+    expect(shown?.values).toMatchObject({ title: "first" })
+    expect(moved).toBeGreaterThan(base!)
+    expect(moved).toBe(shown?.version)
   })
 })

@@ -359,6 +359,7 @@ describe("властивості чернетки над випадковими 
                 seen.oldGeneration++
             } else {
               for (const e of answered.carries) e.saved = true
+              rebased = false
               if (held().size > 0) seen.laterEdit++
               oracle.base =
                 held().size === 0 ? undefined : (result ?? oracle.base)
@@ -412,11 +413,14 @@ describe("властивості чернетки над випадковими 
       }
     }
 
-    fc.assert(fc.property(fc.array(STEP, { maxLength: 30 }), run), {
-      seed: 475,
-      numRuns: 500,
-    })
+    fc.assert(
+      fc.property(fc.array(STEP, { minLength: 20, maxLength: 60 }), run),
+      {
+        seed: 475,
+        numRuns: 1000,
+      }
+    )
     for (const [what, count] of Object.entries(seen))
-      expect(count, what).toBeGreaterThan(0)
+      expect(count, what).toBeGreaterThanOrEqual(10)
   })
 })
