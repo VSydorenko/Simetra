@@ -16,7 +16,7 @@ import { useNavigation, type ExitBy, type ExitGuard } from "../navigation"
 interface StoppedMove {
   readonly proceed: () => void
   readonly by: ExitBy
-  /** The card has committed a frame since it stopped the move. */
+  /** The card has committed a frame that shows this move. */
   seen?: true
 }
 
@@ -82,8 +82,11 @@ export function useExitQuestion(
   useEffect(() => {
     const move = held.current
     if (move === undefined) return
-    if (exitAnswer(atRisk(), "inApp") !== "leave") move.seen = true
-    else if (purged) close()
+    if (exitAnswer(atRisk(), "inApp") !== "leave") {
+      // Лише перехід, який показав саме цей кадр: перенаправлення на вхід,
+      // зупинене між кадром і його ефектом, ще ніхто не бачив.
+      if (stopped === move) move.seen = true
+    } else if (purged) close()
     else release()
   })
   useEffect(() => {

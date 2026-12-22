@@ -705,6 +705,26 @@ describe("сторож виходу на справжньому роутері",
       await expectLogin(o)
     })
 
+    it("вихід у кадрі питання, до ефекту цього кадру — вхід, а не зависання", async () => {
+      const o = await onCard()
+      type(o, "mine")
+      let left = 0
+      // Мікрозадача між комітом питання й ефектом кадру: перехід на вхід
+      // зупинено раніше, ніж кадр посилання дійшов до своєї мітки.
+      const observer = new MutationObserver(() => {
+        if (question(o) === null) return
+        observer.disconnect()
+        left++
+        o.holder.replace(undefined, "signed-out")
+        toLogin(o)
+      })
+      observer.observe(o.container, { childList: true, subtree: true })
+      await unscheduled(() => void o.router.navigate({ to: "/o" }))
+      await drain()
+      expect(left).toBe(1)
+      await expectLogin(o)
+    })
+
     it("перехід повз сторожів веде на свою адресу", async () => {
       const o = await onCard()
       type(o, "mine")
