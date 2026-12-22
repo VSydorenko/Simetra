@@ -82,7 +82,7 @@ export interface PolicyFunction {
    */
   table: { schema: string; name: string }
   callers: readonly VerbatimUnit[]
-  /** Призначення ролей `TO` політик-викликачів `SELECT`/`ALL` з `USING`. */
+  /** Призначення ролей `TO` усіх політик-викликачів. */
   purposes: readonly GrantPurpose[]
 }
 
@@ -323,9 +323,12 @@ function uuidKey(table: PhysicalTable): string | undefined {
 /**
  * Таблиця атома (ADR-0178 §1): X — голе чи кваліфіковане таблицею P посилання
  * на колонку P. Спершу ключ P, потім носій посилання — колонка рівно одного
- * FK P зі знімка, одноколонкового, на ключ `uuid` таблиці C. Колонка, що й
- * ключ, і FK, — ключ: інакше атом над ключем у перевірці оминув би
- * `checkOwnKey`. Інша колонка — не форма.
+ * одноколонкового FK P зі знімка, на ключ `uuid` таблиці C. Складені FK через
+ * ту саму колонку не рахуються: таблицю атома задає одноколонковий, а
+ * складений лише звужує допустимі рядки. `fieldForeignKey` тут не годиться:
+ * скоуплене посилання виду має тільки складений FK, і там береться саме він.
+ * Колонка, що й ключ, і FK, — ключ: інакше атом над ключем у перевірці
+ * оминув би `checkOwnKey`. Інша колонка — не форма.
  */
 function atomTable(
   fields: Fields,
@@ -345,19 +348,17 @@ function atomTable(
   )
   if (!ofP || column === undefined || own === undefined) return undefined
   if (column === uuidKey(own)) return { table: own, via: "key" }
-  const [fk, ...more] = own.foreignKeys.filter((f) =>
-    f.columns.includes(column)
+  const [fk, ...more] = own.foreignKeys.filter(
+    (f) => f.columns.length === 1 && f.columns[0] === column
   )
-  if (fk === undefined || more.length > 0 || fk.columns.length !== 1) {
-    return undefined
-  }
+  if (fk === undefined || more.length > 0) return undefined
   const target = tables.find(
     (t) => t.schema === fk.references.schema && t.name === fk.references.table
   )
   const key = target === undefined ? undefined : uuidKey(target)
-  // Колонка, на яку посилається X, — за її позицією в FK.
-  const referenced = fk.references.columns[fk.columns.indexOf(column)]
-  return target !== undefined && key !== undefined && referenced === key
+  return target !== undefined &&
+    key !== undefined &&
+    fk.references.columns[0] === key
     ? { table: target, via: "carrier" }
     : undefined
 }
@@ -688,47 +689,111 @@ function connected(
   return inputs.every((i) => seen.has(i.key))
 }
 
+/** Причини форми функції (усі, крім ролей) і вкладені атоми її тіла. */
+interface FormJudgement {
+  reasons: ReadonlySet<PolicyFunctionReason>
+  table: PhysicalTable | undefined
+  /**
+   * Функції політик (`qualifiedName`), чий атом над ключем T — кон'юнкт
+   * верхнього рівня `WHERE`: кожен ключ функції є й у їхніх множинах.
+   */
+  within: readonly string[]
+}
+
+/** Кандидат: функція, її політики-викликачі й суд форми. */
+interface Candidate {
+  unit: VerbatimUnit
+  callers: readonly Policy[]
+  form: FormJudgement
+}
+
 /**
- * Чи роль читає T сама, без функції політики (§5.8): прямий виклик як RPC
- * нешкідливий, лише коли він дає підмножину рядків, які роль і так читає.
- * Тому для кожної ролі, що отримує `EXECUTE`, діють разом три умови, і жодна
- * не виводиться з самого `EXECUTE`:
- * - `SELECT` на T на рівні таблиці за дослівними грантами;
- * - `USAGE` на схему T за дослівними грантами (схема `public` має його
- *   для `PUBLIC` вбудовано, як у `buildSchemaUsageUnits`); згенерований
- *   `USAGE` не рахується — його платформа дала б саме за грантом `EXECUTE`;
- * - PERMISSIVE-політика T `FOR SELECT`/`ALL` `TO` цієї ролі чи `PUBLIC`, чий
- *   `USING` має атом над ключем T саме з цією функцією: лише RESTRICTIVE-
- *   політики рядків не дають, а атом над носієм (і на себе) показує рядки,
- *   що посилаються на рядки функції, а не самі рядки T, — тоді RPC віддав би
- *   ключі, яких роль не бачить. Атом над ключем має таблицю атома P, тож
- *   політика стоїть на T, інакше таблиць атомів дві (`outputKey`).
+ * База доказу читання: PERMISSIVE-політика T `FOR SELECT`/`ALL` `TO` цієї ролі
+ * чи `PUBLIC`, чий `USING` має атом над ключем T саме з цією функцією. Лише
+ * RESTRICTIVE-політики рядків не дають, а атом над носієм (і на себе) показує
+ * рядки, що посилаються на рядки функції, а не самі рядки T, — тоді RPC
+ * віддав би ключі, яких роль не бачить. Атом над ключем має таблицю атома P,
+ * тож політика стоїть на T, інакше таблиць атомів дві (`outputKey`).
  */
 function readsDirectly(
   role: string,
-  table: { schema: string; name: string },
-  context: {
-    unit: VerbatimUnit
-    callers: readonly Policy[]
-    grants: readonly GrantFact[]
-    units: readonly VerbatimUnit[]
-    tables: readonly PhysicalTable[]
-  }
+  { unit, callers }: Candidate,
+  tables: readonly PhysicalTable[]
 ): boolean {
-  const own = qualifiedName(context.unit.schema, context.unit.name)
-  const permissive = context.callers.some(
+  const own = qualifiedName(unit.schema, unit.name)
+  return callers.some(
     (p) =>
       p.tree.permissive === true &&
       p.reading &&
       (p.roles.includes(role) || p.roles.includes(PUBLIC)) &&
       p.tree.qual !== undefined &&
-      atomsOf(p.tree.qual, own, p, context.tables).some((a) => a?.via === "key")
+      atomsOf(p.tree.qual, own, p, tables).some((a) => a?.via === "key")
   )
-  return (
-    permissive &&
-    selectsTable(role, table, context.grants) &&
-    usesSchema(role, table.schema, context.units)
-  )
+}
+
+/**
+ * Чи роль читає кожен рядок T, чий ключ дає функція (§5.8): прямий виклик як
+ * RPC нешкідливий, лише коли він дає підмножину рядків, які роль і так читає.
+ * Доказ — база (`readsDirectly`) самої функції чи включення: функція звужує
+ * іншу функцію політики тієї самої T (`within`), для якої це вже доведено.
+ * Ланка мусить сама бути формою (усі причини, крім `policyRoles`: її ролі
+ * судяться окремо, а тут важить лише роль `role`).
+ * Відвідану ланку обхід не повторює, тож цикл без бази — відмова.
+ */
+function readsKeys(
+  role: string,
+  start: Candidate,
+  candidates: ReadonlyMap<string, Candidate>,
+  tables: readonly PhysicalTable[]
+): boolean {
+  const seen = new Set([start])
+  for (const candidate of seen) {
+    if (readsDirectly(role, candidate, tables)) return true
+    for (const name of candidate.form.within) {
+      const next = candidates.get(name)
+      if (
+        next !== undefined &&
+        next.form.reasons.size === 0 &&
+        next.form.table === start.form.table
+      ) {
+        seen.add(next)
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * Призначення ролей `TO` політик-викликачів; `undefined` — `policyRoles`:
+ * котрась роль — не роль сесії чи не читає T сама. Крім доказу `readsKeys`
+ * роль мусить мати два привілеї, і жоден не виводиться з самого `EXECUTE`:
+ * - `SELECT` на T на рівні таблиці за дослівними грантами;
+ * - `USAGE` на схему T за дослівними грантами (схема `public` має його
+ *   для `PUBLIC` вбудовано, як у `buildSchemaUsageUnits`); згенерований
+ *   `USAGE` не рахується — його платформа дала б саме за грантом `EXECUTE`.
+ */
+function callerPurposes(
+  candidate: Candidate,
+  candidates: ReadonlyMap<string, Candidate>,
+  grants: readonly GrantFact[],
+  { provider, units, tables }: PolicyFunctionsInput
+): GrantPurpose[] | undefined {
+  const { table } = candidate.form
+  if (table === undefined) return undefined
+  const purposes = new Set<GrantPurpose>()
+  for (const role of new Set(candidate.callers.flatMap((p) => p.roles))) {
+    const own = sessionPurposes(role, provider)
+    if (
+      own === undefined ||
+      !readsKeys(role, candidate, candidates, tables) ||
+      !selectsTable(role, table, grants) ||
+      !usesSchema(role, table.schema, units)
+    ) {
+      return undefined
+    }
+    for (const p of own) purposes.add(p)
+  }
+  return SESSION_PURPOSES.filter((p) => purposes.has(p))
 }
 
 /**
@@ -1051,37 +1116,58 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
     diagnostics: [],
     refused: [],
   }
-  for (const [unit, list] of callers) {
-    const judged = dimensions.has(unit.identity)
-      ? { reasons: ["policyShape" as const], table: undefined, purposes: [] }
-      : judge({
-          unit,
-          callers: list,
-          policies,
-          input,
-          candidates,
-          sets: new Set([
-            ...sets,
-            ...[...candidates].filter(
-              (c) => c !== qualifiedName(unit.schema, unit.name)
-            ),
-          ]),
-          actors,
-          grants,
-          bounds,
-          known,
-        })
-    if (judged.reasons.length === 0 && judged.table !== undefined) {
+  // Два проходи: включення спирається на форму іншої функції, тож спершу —
+  // форма кожного кандидата, потім ролі.
+  const judged = [...callers].map(([unit, list]): Candidate => ({
+    unit,
+    callers: list,
+    form: judge({
+      unit,
+      callers: list,
+      policies,
+      input,
+      candidates,
+      sets: new Set([
+        ...sets,
+        ...[...candidates].filter(
+          (c) => c !== qualifiedName(unit.schema, unit.name)
+        ),
+      ]),
+      actors,
+      bounds,
+      known,
+    }),
+  }))
+  const byName = new Map(
+    judged.map((c) => [qualifiedName(c.unit.schema, c.unit.name), c])
+  )
+  for (const candidate of judged) {
+    const { unit, form } = candidate
+    const dimension = dimensions.has(unit.identity)
+    const purposes = dimension
+      ? undefined
+      : callerPurposes(candidate, byName, grants, input)
+    if (
+      form.reasons.size === 0 &&
+      form.table !== undefined &&
+      purposes !== undefined
+    ) {
       result.functions.push({
         function: { schema: unit.schema, name: unit.name },
         unit,
-        table: judged.table,
-        callers: list.map((p) => p.unit),
-        purposes: judged.purposes,
+        table: { schema: form.table.schema, name: form.table.name },
+        callers: candidate.callers.map((p) => p.unit),
+        purposes,
       })
       continue
     }
-    const [reason, ...rest] = REASONS.filter((r) => judged.reasons.includes(r))
+    const [reason, ...rest] = dimension
+      ? (["policyShape"] as const)
+      : REASONS.filter(
+          (r) =>
+            form.reasons.has(r) ||
+            (r === "policyRoles" && purposes === undefined)
+        )
     result.refused.push(unit.identity)
     result.diagnostics.push(
       diagnostic("sql.policy-helper-correlated", unit.file, "", {
@@ -1097,12 +1183,7 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
   return result
 }
 
-interface Judgement {
-  reasons: PolicyFunctionReason[]
-  table: { schema: string; name: string } | undefined
-  purposes: GrantPurpose[]
-}
-
+/** Форма функції: кожна причина, крім ролей (`callerPurposes`). */
 function judge(context: {
   unit: VerbatimUnit
   callers: readonly Policy[]
@@ -1111,10 +1192,9 @@ function judge(context: {
   candidates: ReadonlySet<string>
   sets: ReadonlySet<string>
   actors: ReadonlySet<string>
-  grants: readonly GrantFact[]
   bounds: BoundCheck
   known: ReadonlySet<string>
-}): Judgement {
+}): FormJudgement {
   const { unit, callers, input } = context
   const { tables, parse } = input
   const reasons = new Set<PolicyFunctionReason>()
@@ -1176,15 +1256,15 @@ function judge(context: {
   const key = table === undefined ? undefined : uuidKey(table)
   if (table === undefined || key === undefined) reasons.add("outputKey")
 
+  const within: string[] = []
   const body = language === "sql" ? bodyOf(unit, tables, parse) : undefined
   if (language === "sql") {
     if (body === undefined || !body.shape) reasons.add("actorUnbound")
   }
   // Без розпізнаного атома T — лише запасна таблиця викликачів: вивід тіла
-  // судити нема з чим, а функцію вже відхиляє `policyRoles` (без атома над
-  // ключем T жодна роль не читає T сама) і, для атома не форми, `policyShape`.
-  // Інакше перша причина `outputKey` радила б розділити функцію — хибний
-  // ремонт.
+  // судити нема з чим, а функцію вже відхиляє `policyShape` (жоден вираз
+  // викликача не атом форми). Інакше перша причина `outputKey` радила б
+  // розділити функцію — хибний ремонт.
   const outputKey = () => {
     if (atomTables.size > 0) reasons.add("outputKey")
   }
@@ -1209,6 +1289,20 @@ function judge(context: {
     const bindings = where.flatMap(
       (c) => actorInput(c, inputs, context.actors, context.sets) ?? []
     )
+    // Включення — лише над ключем T: атом над іншою колонкою того самого
+    // входу (`parent_id`) дав би рядки, що посилаються на видимі, а не самі
+    // видимі рядки.
+    for (const c of where) {
+      const atom = setAtom(c)
+      if (
+        atom !== undefined &&
+        tInput !== undefined &&
+        context.candidates.has(atom.fn) &&
+        resolveColumn(atom.column, [inputs]) === `${tInput.key}.${key}`
+      ) {
+        within.push(atom.fn)
+      }
+    }
     const from = tInput?.key ?? inputs[0]?.key
     if (
       bindings.length === 0 ||
@@ -1290,35 +1384,7 @@ function judge(context: {
     }
   }
 
-  // Ролі: кожна роль `TO` політики-викликача — роль сесії, що читає T сама
-  // (`readsDirectly`).
-  const purposes = new Set<GrantPurpose>()
-  for (const role of new Set(callers.flatMap((p) => p.roles))) {
-    const own = sessionPurposes(role, input.provider)
-    if (
-      own === undefined ||
-      table === undefined ||
-      !readsDirectly(role, table, {
-        unit,
-        callers,
-        grants: context.grants,
-        units: input.units,
-        tables,
-      })
-    ) {
-      reasons.add("policyRoles")
-      continue
-    }
-    for (const p of own) purposes.add(p)
-  }
-  return {
-    reasons: [...reasons],
-    table:
-      table === undefined
-        ? undefined
-        : { schema: table.schema, name: table.name },
-    purposes: SESSION_PURPOSES.filter((p) => purposes.has(p)),
-  }
+  return { reasons, table, within }
 }
 
 /**
