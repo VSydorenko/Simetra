@@ -245,12 +245,8 @@ decimal.js і Temporal робить межа полів T5, а не T0 чи T4.
 `"fields"` чи `"version"` (як сервер судив операцію), на позиції іншої дії —
 `null`.
 
-`previousVersions` — теж масив за позиціями операцій: версія, яку рядок мав до
-операції (що саме є «до» — [posting.md](posting.md) «Версія в пакеті»). `null`
-стоїть лише на діях закритого переліку T0
-(`packages/simetra/src/model/runtime/envelope.ts`), на решті — ціле число. Поле
-є лише в результаті: у `changes`, сигнали, журнал платформи й аргументи хуків
-воно не йде. Опис поля — JSDoc `CommandResult`.
+`previousVersions` — теж масив за позиціями операцій; його зміст і де на позиції
+`null` — [Команда сервера](server-command.md) «Результат».
 
 Обробник перевіряє готовий результат схемою `wireRunResultFor` (довжини
 `reconciliation` і `previousVersions`, позиції `null` в `rows` і
