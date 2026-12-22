@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-23
 Decided by: owner
-Spec: [спека профілів провайдера](../superpowers/specs/2026-10-23-provider-profiles-design.md) §2 (ПП5); [спека профілю postgres](../superpowers/specs/2026-11-08-postgres-profile-design.md) §2 (ПГ4, ПГ5), §4; [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт19)
+Spec: [спека профілів провайдера](../superpowers/specs/2026-10-23-provider-profiles-design.md) §2 (ПП5); [спека профілю postgres](../superpowers/specs/2026-11-08-postgres-profile-design.md) §2 (ПГ4, ПГ5), §4; [Команда сервера](../architecture/server-command.md) «Сесія команди»
 Doc: [Шаблон host-а](../architecture/host-template.md)
 
 ## Context

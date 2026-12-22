@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-27
 Decided by: architect
-Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт6, Рт9, Рт10)
+Spec: [Права](../architecture/rights.md) «Політики запису й ядро команди»; [Транзакція сервера](../architecture/server-transaction.md) «Модель загроз»; [Команда сервера](../architecture/server-command.md) «Хуки»
 
 ## Context
 
@@ -28,4 +28,4 @@ Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5
 
 ## Consequences
 
-Правило лінту споживача проти пулу, `SET ROLE` і `simetra.*` поза зв'язуванням рантайму належить частині про хости. `DELETE` основних таблиць довідників прийде з видаленням позначених. Недовірений код у домен довіри додавати не слід.
+Правило лінту споживача проти пулу, `SET ROLE` і `simetra.*` поза зв'язуванням рантайму належить частині про хости. `DELETE` основних таблиць довідників прийде з видаленням позначених. Недовірений код у домен довіри додавати не слід. Два гранти `simetra_command` ширші за перелік рішення: `DELETE` на довіднику членства виду із запрошеннями ([Права](../architecture/rights.md) «Політики запису й ядро команди») і `INSERT (method, payload)` на `simetra.signal_outbox` ([Реалтайм](../architecture/realtime.md) «Outbox і споживач»).

@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-26; частину про звірку хешу знімка з `simetra.marker` при створенні рантайму замінює [ADR-0159](0159-host-catalog-compatibility-judgement.md); рядок про переоцінку позначки «застарілий» на клієнті замінює [ADR-0176](0176-stale-client-mark-sticky.md)
 Decided by: architect
-Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт11); спека П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §2 (Рд12)
+Spec: [Шлях метаданих](../architecture/metadata-pipeline.md) «Каталог рантайму»; спека П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §2 (Рд12)
 Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context

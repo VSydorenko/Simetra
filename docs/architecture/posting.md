@@ -37,14 +37,15 @@
 лише в кінець). «Записати й провести» — пакет `[update, post]` чи `[create,
 post]`; позначка проведеного — `[unpost, markDeletion]`.
 
-**Версія в пакеті** (`packages/simetra/src/server/batch-version.ts`): один
-носій на `run` — мапа «ключ → {версія, `verified`}», фази беруть версію лише
-через `OpVersion`. Власний `expectedVersion` має пріоритет для першої фази
-операції; без нього операція успадковує версію попередньої над ключем лише на
-перевіреному ланцюгу (`chainStep`), інакше — `command.invalid` до бази.
-Операція за полями (`expectedValues`, об'єкт без `beforeWrite`) ланцюг
-знімає; обсяг згортки — `inChain`; `ctx.run` має свою мапу. Ефективну версію
-з того самого носія бере й сувора перевірка масивів ТЧ (`checkTabularRows`).
+**Версія в пакеті** (`packages/simetra/src/server/batch-version.ts`): один носій
+на `run` — мапа «ключ → {версія, `verified`}», фази беруть версію лише через
+`OpVersion`. Власний `expectedVersion` має пріоритет для першої фази операції;
+без нього операція успадковує версію попередньої над ключем лише на перевіреному
+ланцюгу (`chainStep`), інакше — `command.invalid` до бази. Операція за полями
+(`expectedValues`, об'єкт без `beforeWrite`) ланцюг знімає; обсяг згортки —
+`inChain`. `delete` і в пакеті вимагає власного `expectedVersion`; `ctx.run` має
+свою мапу. Ефективну версію з того самого носія бере й сувора перевірка масивів
+ТЧ (`checkTabularRows`).
 
 **Повторне відкриття** (`runLockPhases`, `packages/simetra/src/server/phase.ts`):
 `update` документа починається ядром `<doc>_lock` з контекстом `update`.
