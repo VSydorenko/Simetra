@@ -1500,6 +1500,33 @@ describe("messages catalog", () => {
     }
   })
 
+  // REVOKE членства падає, коли член передав його далі, а вихід із групи не
+  // забирає прямий грант: без цих речень порада не веде до кінця.
+  it("plan.policy-function-reachable tells what to do with dependent and direct grants", () => {
+    for (const [locale, direct] of [
+      ["en", "revoke that grant too"],
+      ["uk", "прямий грант теж відкличте"],
+    ] as const) {
+      const { hint } = localize(
+        {
+          code: "plan.policy-function-reachable",
+          params: {
+            role: "app_login",
+            functions: "sets.f",
+            executeRoles: "feed",
+            usageRoles: "pg_read_all_data",
+            revoke: "REVOKE pg_read_all_data FROM readers;",
+            groups: "readers",
+          },
+        },
+        locale
+      )
+      expect(hint).toContain("dependent privileges exist")
+      expect(hint).toContain("CASCADE")
+      expect(hint).toContain(direct)
+    }
+  })
+
   // Порада мусить бути правдивою для кожного, кого кличуть: функція політики,
   // функція, що сама її кличе, процедура чи агрегат, решта.
   it("sql.closed-function-call names a way out for each called function and the builtin", () => {
