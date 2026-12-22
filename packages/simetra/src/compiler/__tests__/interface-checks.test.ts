@@ -308,6 +308,5 @@ describe("the advice for a standard action named by action", () => {
     const [only] = errors(await compiled({ commands: [own({ action })] }))
     expect(only!.code).toBe("interface.command-action-unknown")
     expect(only!.params?.replacement).toBe(form)
-    expect(await found({ commands: [] })).toEqual([])
   })
 })

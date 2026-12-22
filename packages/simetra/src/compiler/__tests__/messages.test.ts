@@ -370,6 +370,22 @@ describe("messages catalog", () => {
         },
       },
       {
+        code: "interface.target-kind",
+        params: {
+          role: "subsystem.object",
+          kind: "InformationRegister",
+          name: "Rates",
+        },
+        en: {
+          message: ["a subsystem shows only a kind with presentation"],
+          hint: ["a catalog or a document"],
+        },
+        uk: {
+          message: ["підсистема показує лише вид із поданням"],
+          hint: ["довідник або документ"],
+        },
+      },
+      {
         code: "interface.command-action-unknown",
         params: {
           name: "markDeletion",
