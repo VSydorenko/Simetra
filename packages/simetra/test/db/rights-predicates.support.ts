@@ -5,16 +5,20 @@ import { buildClientCatalog, buildRuntimeCatalog } from "simetra/compiler"
 import {
   RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME,
   ZERO_UUID,
+  catalogIndex,
   channelTopic,
   rightsSnapshotSchema,
   type CatalogEntry,
+  type CatalogEntryRegister,
   type RightsSnapshot,
 } from "simetra/model"
 import {
-  ANNOUNCEMENT_ID,
   ORG_KIND_ID,
   ORG_MEMBER_ROLE_ID,
   PROJECT_LEAD_ID,
+  REGION_DIMENSION_ID,
+  REGION_NOTES_TABLE,
+  REGION_WRITER_ID,
   ROLE_FILE,
   SIGNAL_READER_ID,
   TASK_ID,
@@ -22,6 +26,7 @@ import {
   grant,
   objects,
   role,
+  writableRegister,
   type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../../src/compiler/__tests__/helpers"
@@ -57,13 +62,85 @@ const NOTICE_ID = uuid(9720)
 const NOTICE_FILE = "catalogs/Notice/Notice.meta.json"
 const OPEN_ID = uuid(9721)
 const OPEN_FILE = "catalogs/OpenNotice/OpenNotice.meta.json"
+const HOURS_REGION_READER_ID = uuid(9713)
+const SHARED_STOCK_READER_ID = uuid(9714)
+const STOCKTAKE_ID = uuid(9730)
+const SHARED_STOCK_ID = uuid(9731)
+const REGION_NOTES_ID = uuid(6730)
+
+const HOURS_REF = { kind: "AccumulationRegister", name: "TaskHours" }
+const SHARED_STOCK_REF = { kind: "AccumulationRegister", name: "SharedStock" }
+const STOCKTAKE_REF = { kind: "Document", name: "Stocktake" }
+
+/**
+ * Регістри каналу поверх `TaskHours` домену: нескоуплений `SharedStock` з
+ * реєстратором `Stocktake` і глобальною роллю читання, роль читання
+ * `TaskHours` лише з обсягом виміру та `RegionNotes` — регістр без каналу з
+ * роллю читання.
+ */
+function registerLayer(): Layer {
+  return {
+    ...writableRegister(),
+    "documents/Stocktake/Stocktake.meta.json": {
+      id: STOCKTAKE_ID,
+      ...STOCKTAKE_REF,
+      physicalName: "stocktake",
+      kindLabel: "stocktake",
+      scope: "none",
+      numbering: { autonumber: false },
+      registerMovements: [SHARED_STOCK_REF],
+      posting: {
+        movements: [
+          {
+            register: SHARED_STOCK_REF,
+            source: "document",
+            fields: { qty: "1" },
+          },
+        ],
+      },
+    },
+    "accumulation-registers/SharedStock/SharedStock.meta.json": {
+      id: SHARED_STOCK_ID,
+      ...SHARED_STOCK_REF,
+      physicalName: "shared_stock",
+      kindLabel: "shared_stock",
+      scope: "none",
+      registerType: "Turnover",
+      recorderTypes: [STOCKTAKE_REF],
+      resources: [
+        {
+          id: uuid(9732),
+          name: "qty",
+          physicalName: "qty",
+          type: "Numeric",
+          precision: 10,
+          scale: 2,
+        },
+      ],
+    },
+    [ROLE_FILE("SharedStockReader")]: role(
+      SHARED_STOCK_READER_ID,
+      "SharedStockReader",
+      "global",
+      { grants: [grant([SHARED_STOCK_REF], ["read"], "any")] }
+    ),
+    [ROLE_FILE("HoursRegionReader")]: role(
+      HOURS_REGION_READER_ID,
+      "HoursRegionReader",
+      { scopeKind: "org" },
+      { grants: [grant([HOURS_REF], ["read"], { dimension: "region" })] }
+    ),
+  }
+}
 
 /**
  * Доповнення моделі сигналів: роль виміру на `Task`, глобальна роль читання
- * `Announcement` і роль «кожен користувач» на нескоупленому `Notice`.
+ * `Announcement` і роль «кожен користувач» на нескоупленому `Notice`; регістри
+ * — `registerLayer`.
  */
 function predicateLayer(): Layer {
   return {
+    ...registerLayer(),
     [NOTICE_FILE]: catalog(NOTICE_ID, "Notice", "notice", {
       scope: "none",
       trackAuthor: true,
@@ -124,36 +201,6 @@ const GUEST_SNAPSHOT: RightsSnapshot = {
 const ORGS = ["A", "B", "C"] as const
 
 /**
- * Клієнтський каталог поки містить лише довідники, а фікстури сигналів
- * тримають права на документах (`Task`, `Announcement`). Предикати читають із
- * запису лише ідентичність, вид скоупу, прапорці `signal` і `publicRead`, тож
- * запис документа збирається з довідника `Region` (скоуплений, без
- * `publicRead`) з перевизначеними полями; факти — ті самі, що й у моделі
- * сигналів (`signalFacts`).
- */
-function documentEntries(objects: readonly CatalogEntry[]): CatalogEntry[] {
-  const base = objects.find((e) => e.name === "Region")!
-  const document = (
-    over: Pick<CatalogEntry, "id" | "name" | "kindLabel" | "table">
-  ): CatalogEntry => ({ ...base, kind: "Document", ...over })
-  const task = document({
-    id: TASK_ID,
-    name: "Task",
-    kindLabel: "task",
-    table: { schema: "public", name: "task" },
-  })
-  const announcement = document({
-    id: ANNOUNCEMENT_ID,
-    name: "Announcement",
-    kindLabel: "announcement",
-    table: { schema: "public", name: "announcement" },
-  })
-  delete announcement.scopeKindId
-  delete announcement.scopeColumn
-  return [...objects, task, announcement]
-}
-
-/**
  * Користувачі поверх засіву сигналів (`m1`, `m4`, `m5`, `m6`, `o1`, `u9`,
  * `g1`): `d1` — A з роллю виміру й значенням `r1`; `n1` — A з кастомною
  * роллю `OrgMember`, де `deny read@any` + `allow read@own` звужують обсяг;
@@ -161,7 +208,10 @@ function documentEntries(objects: readonly CatalogEntry[]): CatalogEntry[] {
  * `c1` — A лише з `OrgMember` (замикання включень без `SignalReader`);
  * `g2` — глобальна роль читання `Announcement`; `h1` — контейнерна
  * `ProjectLead` без грантів на P1 (A) і на PC (C, поза межею тенанта):
- * рядок проєкту відкриває лише неявне читання контейнера.
+ * рядок проєкту відкриває лише неявне читання контейнера; `t1` — читає
+ * `TaskHours` лише в A, членство ще й в B без ролей; `t2` — A, `TaskHours`
+ * лише з обсягом виміру й `RegionNotes`; `s1` — глобальна роль читання
+ * `SharedStock`.
  */
 async function seedPredicates(client: pg.Client, ids: Seed): Promise<void> {
   const create = async (
@@ -184,7 +234,18 @@ async function seedPredicates(client: pg.Client, ids: Seed): Promise<void> {
       ...assignmentRow(ids[key]!, assignment),
     })
   }
-  for (const user of ["d1", "n1", "c1", "g2", "x1", "i1", "h1"])
+  for (const user of [
+    "d1",
+    "n1",
+    "c1",
+    "g2",
+    "x1",
+    "i1",
+    "h1",
+    "t1",
+    "t2",
+    "s1",
+  ])
     ids[user] = await signUp(client)
   await create("PB", "project", { org_id: ids.B })
   await create("PC", "project", { org_id: ids.C })
@@ -207,6 +268,18 @@ async function seedPredicates(client: pg.Client, ids: Seed): Promise<void> {
   // Права лише в A, членство ще й в B: рядок права чужого скоупу не відкриває B.
   await member("x1", "A", { archetype: SIGNAL_READER_ID })
   await create("x1@B", "org_member", { org_id: ids.B, user_id: ids.x1 })
+  await member("t1", "A", { archetype: ORG_MEMBER_ROLE_ID })
+  await create("t1@B", "org_member", { org_id: ids.B, user_id: ids.t1 })
+  await member("t2", "A", { archetype: HOURS_REGION_READER_ID })
+  await insert(client, "org_role_assignments", {
+    org_id: ids.A,
+    ...assignmentRow(ids["t2@A"]!, { archetype: REGION_WRITER_ID }),
+  })
+  await insert(
+    client,
+    "global_role_assignments",
+    assignmentRow(ids.s1!, { archetype: SHARED_STOCK_READER_ID })
+  )
   await member("h1", "A", { archetype: PROJECT_LEAD_ID, container: ids.P1 })
   await member("h1", "C", { archetype: PROJECT_LEAD_ID, container: ids.PC })
   await create("narrow", "org_roles", {
@@ -295,6 +368,9 @@ const USERS = [
   "x1",
   "i1",
   "h1",
+  "t1",
+  "t2",
+  "s1",
 ]
 
 /** Об'єкти з засіяними рядками: пара «скоуп, об'єкт» для еталона читання. */
@@ -387,11 +463,33 @@ const NAMED_SUBSCRIBE: [
   [null, "Task", "A", false],
 ]
 
+/** Те саме для регістрів: названі пари й відповідь БАЗИ. */
+const NAMED_REGISTER: [
+  user: string | null,
+  register: string,
+  scope: string,
+  v: boolean,
+][] = [
+  ["m1", "TaskHours", "A", true],
+  ["m1", "TaskHours", "B", false],
+  ["m1", "TaskHours", "C", false],
+  ["t1", "TaskHours", "A", true],
+  ["t1", "TaskHours", "B", false],
+  ["t2", "TaskHours", "A", true],
+  ["x1", "TaskHours", "A", false],
+  [null, "TaskHours", "A", false],
+  ["s1", "SharedStock", ZERO_UUID, true],
+  ["s1", "SharedStock", "A", false],
+  ["m1", "SharedStock", ZERO_UUID, false],
+]
+
 export function defineRightsPredicateCases(): void {
   describe("T4 rights predicates equal the database", () => {
     const tx = describeTransaction()
     let ids: Seed = {}
-    let entries: CatalogEntry[] = []
+    let entries: readonly CatalogEntry[] = []
+    let registers: readonly CatalogEntryRegister[] = []
+    let index = catalogIndex([])
     const snapshots = new Map<string | null, RightsSnapshot>()
 
     const key = (name: string) => {
@@ -407,6 +505,11 @@ export function defineRightsPredicateCases(): void {
       const entry = entries.find((e) => e.name === name)
       if (entry === undefined) throw new Error(`no catalog entry ${name}`)
       return entry
+    }
+    const registerOf = (name: string) => {
+      const register = registers.find((r) => r.name === name)
+      if (register === undefined) throw new Error(`no register entry ${name}`)
+      return register
     }
     const asUser = async <T extends pg.QueryResultRow>(
       user: string | null,
@@ -445,9 +548,10 @@ export function defineRightsPredicateCases(): void {
       await deploy(client, model)
       ids = await seedSignals(client)
       await seedPredicates(client, ids)
-      entries = documentEntries(
-        buildClientCatalog(buildRuntimeCatalog(model), model).objects
-      )
+      const catalog = buildClientCatalog(buildRuntimeCatalog(model), model)
+      entries = catalog.objects
+      registers = catalog.registers ?? []
+      index = catalogIndex(entries, registers)
       snapshots.set(GUEST, GUEST_SNAPSHOT)
       for (const user of [...USERS, null]) {
         const rows = await asUser<{ v: unknown }>(
@@ -461,7 +565,6 @@ export function defineRightsPredicateCases(): void {
     afterAll(() => tx.close())
 
     const snapshotOf = (user: string | null) => snapshots.get(user)!
-    const catalogOf = () => ({ objects: entries })
 
     const channelOf = (topic: Topic) =>
       "raw" in topic
@@ -504,23 +607,30 @@ export function defineRightsPredicateCases(): void {
       return rows[0]!.v
     }
 
-    // Пари «користувач, скоуп, сигнальний об'єкт»: правильний вид топіка й
-    // чужий (нескоупленому — вид org, скоупленому — нульовий).
+    // Пари каналу змін: кожен скоуп засіву з правильним видом топіка й чужим
+    // (нескоупленому — вид org, скоупленому — нульовий).
+    const changePairs = (
+      user: string | null,
+      name: string,
+      id: string,
+      scopeKind: string | undefined
+    ): Pair[] =>
+      ["A", "B", "C", ZERO_UUID].flatMap((scope) =>
+        [scopeKind ?? ZERO_UUID, scopeKind ? ZERO_UUID : ORG_KIND_ID].map(
+          (kind): Pair => ({
+            name: `${name} @ ${scope === ZERO_UUID ? "zero" : scope} kind ${kind === ZERO_UUID ? "zero" : "org"}`,
+            user,
+            topic: [kind, scope, id],
+          })
+        )
+      )
     const subscribePairs = (user: string | null): Pair[] =>
       entries
         .filter((e) => e.signal)
-        .flatMap((e) =>
-          ["A", "B", "C", ZERO_UUID].flatMap((scope) =>
-            [
-              e.scopeKindId ?? ZERO_UUID,
-              e.scopeKindId ? ZERO_UUID : ORG_KIND_ID,
-            ].map((kind): Pair => ({
-              name: `${e.name} @ ${scope === ZERO_UUID ? "zero" : scope} kind ${kind === ZERO_UUID ? "zero" : "org"}`,
-              user,
-              topic: [kind, scope, e.id],
-            }))
-          )
-        )
+        .flatMap((e) => changePairs(user, e.name, e.id, e.scopeKindId))
+    // Регістри — окремо: запис регістра поля `signal` не має.
+    const registerPairs = (user: string | null): Pair[] =>
+      registers.flatMap((r) => changePairs(user, r.name, r.id, r.scopeKind))
 
     // Канали прав і користувача (І5; Р11 плану B6-2, перенесено в B6-1):
     // кожен скоуп засіву, глобальний, змішані нулі, вид поза видами скоупу,
@@ -566,27 +676,114 @@ export function defineRightsPredicateCases(): void {
       ["unknown object", { raw: `simetra:${ORG_KIND_ID}:{A}:${uuid(1)}` }],
     ]
 
+    const subscribeMismatches = async (
+      user: string | null,
+      pairs: readonly Pair[]
+    ) => {
+      const mismatches: string[] = []
+      for (const pair of pairs) {
+        const channel = channelOf(pair.topic)
+        const predicate = canSubscribe(snapshotOf(user), channel, index)
+        const db = await dbSubscribes(user, channel)
+        if (predicate !== db)
+          mismatches.push(
+            `${pair.name}: predicate ${predicate}, database ${db}`
+          )
+      }
+      return mismatches
+    }
+
     it.each([...USERS, null])(
       "canSubscribe equals signal_topic_allowed for %s",
       async (user) => {
-        const mismatches: string[] = []
-        const pairs: Pair[] = [
-          ...subscribePairs(user),
-          ...rightsPairs(user),
-          ...RAW.map(([name, topic]): Pair => ({ name, user, topic })),
-        ]
-        for (const pair of pairs) {
-          const channel = channelOf(pair.topic)
-          const predicate = canSubscribe(snapshotOf(user), channel, catalogOf())
-          const db = await dbSubscribes(user, channel)
-          if (predicate !== db)
-            mismatches.push(
-              `${pair.name}: predicate ${predicate}, database ${db}`
-            )
-        }
-        expect(mismatches).toEqual([])
+        expect(
+          await subscribeMismatches(user, [
+            ...subscribePairs(user),
+            ...rightsPairs(user),
+            ...RAW.map(([name, topic]): Pair => ({ name, user, topic })),
+          ])
+        ).toEqual([])
       }
     )
+
+    describe("the register channel", () => {
+      const readRowsOf = (user: string, label: string) =>
+        snapshotOf(user).rights.filter(
+          (r) => r.action === "read" && r.object === label
+        )
+      const scopesOf = (user: string) =>
+        snapshotOf(user)
+          .scopeSets.filter((s) => s.scopeKind === ORG_KIND_ID)
+          .map((s) => s.scope)
+
+      it("the grid holds a scoped and an unscoped register", () => {
+        const names = new Set(
+          registerPairs("m1").map((pair) => pair.name.split(" ")[0])
+        )
+        expect([...names].sort()).toEqual(["SharedStock", "TaskHours"])
+        expect(registerOf("TaskHours").scopeKind).toBe(ORG_KIND_ID)
+        expect(registerOf("SharedStock").scopeKind).toBeUndefined()
+      })
+
+      // Стан, на якому тримаються названі пари: без нього зелена пара нічого
+      // не доводить.
+      it("m1 reads TaskHours in C, a scope outside its scope sets", () => {
+        const { kindLabel } = registerOf("TaskHours")
+        const scopes = readRowsOf("m1", kindLabel).map((r) => r.scope)
+        expect(scopes).toContain(key("C"))
+        expect(scopesOf("m1")).toEqual([key("A")])
+      })
+
+      it("t1 is a member of A and B and reads TaskHours in A only", () => {
+        const { kindLabel } = registerOf("TaskHours")
+        const rows = readRowsOf("t1", kindLabel)
+        // `any` ролі дає ще й рядок обсягу виміру — обидва в A.
+        expect(new Set(rows.map((r) => `${r.level} ${r.scope}`))).toEqual(
+          new Set([`scope ${key("A")}`])
+        )
+        expect(scopesOf("t1").sort()).toEqual([key("A"), key("B")].sort())
+      })
+
+      it("the only read row of t2 on TaskHours is limited by a dimension", () => {
+        const { kindLabel } = registerOf("TaskHours")
+        const rows = readRowsOf("t2", kindLabel)
+        expect(
+          rows.map((r) => [r.level, r.scope, r.extent, r.dimensionId])
+        ).toEqual([["scope", key("A"), "dimension", REGION_DIMENSION_ID]])
+      })
+
+      it.each([...USERS, null])(
+        "canSubscribe equals signal_topic_allowed on registers for %s",
+        async (user) => {
+          expect(await subscribeMismatches(user, registerPairs(user))).toEqual(
+            []
+          )
+        }
+      )
+
+      it.each(NAMED_REGISTER)(
+        "the database lets %s subscribe to %s @ %s: %s",
+        async (user, name, scope, expected) => {
+          const register = registerOf(name)
+          const channel = channelOf([
+            register.scopeKind ?? ZERO_UUID,
+            scope,
+            register.id,
+          ])
+          expect(await dbSubscribes(user, channel)).toBe(expected)
+          expect(canSubscribe(snapshotOf(user), channel, index)).toBe(expected)
+        }
+      )
+
+      it("a register without a channel is refused by both, though its reader has the right", async () => {
+        const rows = readRowsOf("t2", REGION_NOTES_TABLE)
+        expect(rows.map((r) => r.scope)).toEqual([key("A")])
+        expect(registers.map((r) => r.id)).not.toContain(REGION_NOTES_ID)
+        const channel = channelOf([ORG_KIND_ID, "A", REGION_NOTES_ID])
+        expect(await dbSubscribes("t2", channel)).toBe(false)
+        expect(canSubscribe(snapshotOf("t2"), channel, index)).toBe(false)
+      })
+    })
 
     it.each(USERS)(
       "readAllowed equals a visible fixture row for %s",
@@ -661,17 +858,16 @@ export function defineRightsPredicateCases(): void {
     })
 
     it("the database refuses the guest every subscription, as the predicate", async () => {
-      for (const pair of subscribePairs(null)) {
+      for (const pair of [...subscribePairs(null), ...registerPairs(null)]) {
         const channel = channelOf(pair.topic)
         const result = await asAnon<{ v: boolean }>(
           "SELECT simetra.signal_topic_allowed($1, false) AS v",
           [channel]
         )
         expect("code" in result && result.code, pair.name).toBe("42501")
-        expect(
-          canSubscribe(snapshotOf(GUEST), channel, catalogOf()),
-          pair.name
-        ).toBe(false)
+        expect(canSubscribe(snapshotOf(GUEST), channel, index), pair.name).toBe(
+          false
+        )
       }
     })
 
@@ -685,9 +881,7 @@ export function defineRightsPredicateCases(): void {
           entry.id,
         ])
         expect(await dbSubscribes(user, channel)).toBe(expected)
-        expect(canSubscribe(snapshotOf(user), channel, catalogOf())).toBe(
-          expected
-        )
+        expect(canSubscribe(snapshotOf(user), channel, index)).toBe(expected)
       }
     )
 

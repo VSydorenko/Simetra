@@ -388,7 +388,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     }
   }
   const entries = [...ctx.index.byId.values()].filter((e) => e.signal)
-  const catalog = { objects: entries }
   const held = new Map<string, Held>()
   // Канал, відхилений `auth`, не повторюється до наступної заміни знімка.
   const refused = new Set<string>()
@@ -474,7 +473,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         : [channelTopic({ kind: "user", userId: snapshot.userId })]),
     ]
     for (const channel of rights)
-      if (canSubscribe(snapshot, channel, catalog)) channels.add(channel)
+      if (canSubscribe(snapshot, channel, ctx.index)) channels.add(channel)
     const withViews = new Set<CatalogEntry>()
     for (const s of writer.registry.subsets())
       if (s.alive && !s.purged) withViews.add(s.form.object.entry)
@@ -497,7 +496,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
           scope,
           object: entry.id,
         })
-        if (canSubscribe(snapshot, channel, catalog)) channels.add(channel)
+        if (canSubscribe(snapshot, channel, ctx.index)) channels.add(channel)
       }
     }
     return channels

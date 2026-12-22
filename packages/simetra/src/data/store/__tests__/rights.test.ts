@@ -1,5 +1,6 @@
 import {
   ZERO_UUID,
+  catalogIndex,
   channelTopic,
   type CatalogEntry,
   type RightsRow,
@@ -8,6 +9,7 @@ import {
 import { describe, expect, it } from "vitest"
 import {
   catalogEntry,
+  catalogEntryRegister,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import {
@@ -30,6 +32,10 @@ const OBJECT = "00000000-0000-4000-8000-0000000000c4"
 const PLAIN = "00000000-0000-4000-8000-0000000000c5"
 const USER = "00000000-0000-4000-8000-0000000000c6"
 const LABEL = "task"
+const HOURS = "00000000-0000-4000-8000-0000000000d1"
+const SHARED = "00000000-0000-4000-8000-0000000000d2"
+const HOURS_LABEL = "task_hours"
+const SHARED_LABEL = "shared_stock"
 
 const scoped = (over: Partial<CatalogEntry> = {}): CatalogEntry =>
   catalogEntry({
@@ -44,7 +50,10 @@ const unscoped = (over: Partial<CatalogEntry> = {}): CatalogEntry => {
   // Контракт нескоупленого: без межі тенанта й множини скоупів.
   const rights = catalogRights({ readBoundary: [] })
   delete rights.scopeSet
-  const entry: CatalogEntry = { ...scoped({ id: PLAIN, rights }), ...over }
+  const entry: CatalogEntry = {
+    ...scoped({ id: PLAIN, name: "Plain", rights }),
+    ...over,
+  }
   delete entry.scopeKindId
   delete entry.scopeColumn
   return entry
@@ -91,8 +100,27 @@ const holder = (
 const topic = (object = OBJECT, scope = SCOPE, kind = KIND) =>
   channelTopic({ kind: "changes", scopeKindId: kind, scope, object })
 
+/** Регістр виду `KIND` і регістр без скоупу. */
+const registers = () => {
+  const shared = catalogEntryRegister({
+    id: SHARED,
+    name: "SharedStock",
+    kindLabel: SHARED_LABEL,
+  })
+  delete shared.scopeKind
+  return [
+    catalogEntryRegister({
+      id: HOURS,
+      name: "TaskHours",
+      kindLabel: HOURS_LABEL,
+      scopeKind: KIND,
+    }),
+    shared,
+  ]
+}
+
 describe("canSubscribe", () => {
-  const catalog = { objects: [scoped(), unscoped()] }
+  const catalog = catalogIndex([scoped(), unscoped()], registers())
   const cases: [string, RightsSnapshot, string, boolean][] = [
     ["свій скоуп з правом", snap([row()]), topic(), true],
     ["обсяг own", snap([row({ extent: "own" })]), topic(), true],
@@ -279,7 +307,7 @@ describe("canSubscribe", () => {
 
   describe("корінь виду скоупу", () => {
     // Корінь несе скоуп у власному id: топік скоупу — id рядка кореня.
-    const root = { objects: [scoped({ scopeColumn: "id" })] }
+    const root = catalogIndex([scoped({ scopeColumn: "id" })])
     it("свій корінь", () => {
       expect(canSubscribe(snap([row()]), topic(OBJECT, SCOPE), root)).toBe(true)
     })
@@ -291,12 +319,12 @@ describe("canSubscribe", () => {
   })
 
   it("несигнальний об'єкт", () => {
-    const users = { objects: [scoped({ signal: false })] }
+    const users = catalogIndex([scoped({ signal: false })])
     expect(canSubscribe(snap([row()]), topic(), users)).toBe(false)
   })
 
   it("publicRead скоупленого: без скоупу й права, лише користувач", () => {
-    const open = { objects: [scoped({ publicRead: "anon" })] }
+    const open = catalogIndex([scoped({ publicRead: "anon" })])
     expect(canSubscribe(snap([], []), topic(OBJECT, OTHER), open)).toBe(true)
     expect(canSubscribe(snap([], [], null), topic(OBJECT, OTHER), open)).toBe(
       false
@@ -308,13 +336,81 @@ describe("canSubscribe", () => {
   })
 
   it("publicRead нескоупленого: лише нульовий скоуп", () => {
-    const open = { objects: [unscoped({ publicRead: "authenticated" })] }
+    const open = catalogIndex([unscoped({ publicRead: "authenticated" })])
     expect(
       canSubscribe(snap([], []), topic(PLAIN, ZERO_UUID, ZERO_UUID), open)
     ).toBe(true)
     expect(
       canSubscribe(snap([], []), topic(PLAIN, SCOPE, ZERO_UUID), open)
     ).toBe(false)
+  })
+
+  describe("канал регістра", () => {
+    const hours = (over: Partial<RightsRow> = {}) =>
+      row({ object: HOURS_LABEL, ...over })
+    const shared = (over: Partial<RightsRow> = {}) =>
+      row({ object: SHARED_LABEL, level: "global", scope: null, ...over })
+    const plain = topic(SHARED, ZERO_UUID, ZERO_UUID)
+    const registerCases: [string, RightsSnapshot, string, boolean][] = [
+      ["свій скоуп з правом", snap([hours()]), topic(HOURS), true],
+      [
+        "право, обмежене виміром",
+        snap([hours({ extent: "dimension", dimensionId: OTHER })]),
+        topic(HOURS),
+        true,
+      ],
+      ["скоуп поза scopeSets", snap([hours()], []), topic(HOURS), false],
+      [
+        "рядок права чужого скоупу",
+        snap([hours({ scope: OTHER })]),
+        topic(HOURS),
+        false,
+      ],
+      [
+        "лише контейнерний рядок",
+        snap([hours({ level: "container", container: CONTAINER })]),
+        topic(HOURS),
+        false,
+      ],
+      ["право лише на об'єкт", snap([row()]), topic(HOURS), false],
+      [
+        "вид топіка ≠ вид регістра",
+        snap([hours()]),
+        topic(HOURS, SCOPE, OTHER),
+        false,
+      ],
+      // Відоме обмеження: запис регістра не несе `publicRead`, тож клієнт
+      // судить лише рядок права, хоч база такий канал відкрила б.
+      ["без рядка read (зокрема publicRead)", snap([]), topic(HOURS), false],
+      ["нескоуплений з global", snap([shared()], []), plain, true],
+      [
+        "нескоуплений з everyUser",
+        snap([shared({ level: "everyUser" })], []),
+        plain,
+        true,
+      ],
+      [
+        "нескоуплений лише контейнер",
+        snap([shared({ level: "container", container: CONTAINER })], []),
+        plain,
+        false,
+      ],
+      [
+        "нескоуплений, скоуп не нульовий",
+        snap([shared()]),
+        topic(SHARED, SCOPE, ZERO_UUID),
+        false,
+      ],
+      [
+        "нескоуплений, вид не нульовий",
+        snap([shared()]),
+        topic(SHARED, ZERO_UUID, KIND),
+        false,
+      ],
+    ]
+    it.each(registerCases)("%s", (_name, snapshot, channel, expected) => {
+      expect(canSubscribe(snapshot, channel, catalog)).toBe(expected)
+    })
   })
 })
 
