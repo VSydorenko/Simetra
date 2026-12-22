@@ -30,6 +30,7 @@ import {
 } from "../fields"
 import { isTabularTooLarge, type MessageKey } from "simetra/ui/model"
 import { useTexts } from "../messages"
+import { useNavigation } from "../navigation"
 import { Button, type ButtonProps } from "../primitives/button"
 import { Field as FieldFrame } from "../primitives/field"
 import { HostStatus } from "../primitives/host-status"
@@ -300,6 +301,7 @@ function Section(props: {
 }
 
 interface ItemProps {
+  object: string
   card: UseRowResult
   draft: CardDraft
 }
@@ -340,6 +342,14 @@ const ITEMS = {
     }),
   dismiss: ({ draft }: ItemProps) =>
     item("action.dismiss", { onClick: draft.dismiss }),
+  // Рядка більше немає: лишається тільки піти. Чернетку вже скинуто, тож
+  // сторож виходу не питає.
+  openList: ({ object }: ItemProps) => {
+    const navigation = useNavigation()
+    return item("action.openList", {
+      onClick: () => navigation.openList(object),
+    })
+  },
 }
 
 interface CardStateEntry {
@@ -374,8 +384,13 @@ export const CARD_STATES = {
 function Actions(
   props: ItemProps & { actionsRef: RefObject<HTMLDivElement | null> }
 ) {
-  const { card, draft, actionsRef } = props
-  const { items }: CardStateEntry = CARD_STATES[draft.state]
+  const { object, card, draft, actionsRef } = props
+  // `removed` — стан рядка, а не чернетки: її `purged` ділить із винятком
+  // безпеки, чию дію дає смуга стану.
+  const { items }: CardStateEntry =
+    card.row?.state === "removed"
+      ? { items: ["openList"] }
+      : CARD_STATES[draft.state]
   if (card.row === undefined || items.length === 0) return null
   return createElement(
     "div",
@@ -384,7 +399,9 @@ function Actions(
       "data-region": "card-actions",
       className: "simetra-card__actions",
     },
-    items.map((name) => createElement(ITEMS[name], { key: name, card, draft }))
+    items.map((name) =>
+      createElement(ITEMS[name], { key: name, object, card, draft })
+    )
   )
 }
 
@@ -393,7 +410,7 @@ function Actions(
  * the list, so the card passes only its own text, refresh and refusal.
  */
 function Status(
-  props: ItemProps & {
+  props: Pick<ItemProps, "card" | "draft"> & {
     entry: CatalogEntry
     /** The refusal of the write that no field shows. */
     refusal: CardDraft["error"]
@@ -622,7 +639,12 @@ function CardBody(props: CardHostProps): ReactElement {
         entry,
         refusal: atField ? undefined : error,
       }),
-      createElement(Actions, { card, draft: written, actionsRef: actions })
+      createElement(Actions, {
+        object,
+        card,
+        draft: written,
+        actionsRef: actions,
+      })
     ),
     row === undefined && card.status === "loading"
       ? createElement(

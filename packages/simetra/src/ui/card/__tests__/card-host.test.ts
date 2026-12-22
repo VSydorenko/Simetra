@@ -230,6 +230,7 @@ async function opened(
     blocks,
     committedBlocks,
     guards,
+    nav,
     unmount: view.unmount,
     frames,
     c,
@@ -1238,6 +1239,34 @@ describe("useCardDraft — закриття, сховування, несумі�
     expect(status(o.c)).toBe(text("state.removed"))
     expect(o.c.querySelector("[data-field-slot]")).toBeNull()
     expect(button(o.c, "action.save")).toBeUndefined()
+  })
+
+  it("removed: єдина дія «До списку» відкриває список, у DOM немає значень, сторож не питає", async () => {
+    const o = await opened()
+    // Контроль: до видалення значення видно, а з правкою вихід сторож тримає
+    for (const value of ["t1", "body 1"])
+      expect(card(o.c).outerHTML).toContain(value)
+    type(o.c, "title", "secret-draft")
+    expect(card(o.c).outerHTML).toContain("secret-draft")
+    const values = ["secret-draft", "t1", "body 1"]
+    expect(o.guards.at(-1)!.unload()).toBe(true)
+
+    await act(() => o.events.rowRemoved(TASK, K))
+    await flush()
+    for (const value of values) expect(o.c.innerHTML).not.toContain(value)
+    const actions = o.c.querySelectorAll('[data-region="card-actions"] button')
+    expect([...actions].map((node) => node.textContent)).toEqual([
+      text("action.openList"),
+    ])
+    expect(o.nav.openList).not.toHaveBeenCalled()
+    click(o.c, "action.openList")
+    expect(o.nav.openList).toHaveBeenCalledExactlyOnceWith(TASK)
+    const guard = o.guards.at(-1)!
+    expect(guard.unload()).toBe(false)
+    let answer: string | undefined
+    act(() => void (answer = guard.inApp(() => {}, "link")))
+    expect(answer).toBe("leave")
+    expect(o.c.querySelector("dialog")).toBeNull()
   })
 
   it("hidden — ні значень рядка, ні чернетки в DOM; «Зберегти» вимкнено; чернетку збережено", async () => {
