@@ -128,8 +128,6 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
       "a register attribute cannot set maxBytes: registers are not in the runtime catalog yet",
     ],
   ].map(([kind, reason]) => [`${kind}.attributes.maxBytes`, reason]),
-  // `principals` (спека М9 §5.2): kitchen sink налаштування не оголошує, а
-  // другої фікстури ратчет не має. Строки ключів читають функції ключів.
   // Причина зняття команди — примітка розробникові (ADR-0129): каталог несе
   // лише позначку. Види — з реєстру, як і саме поле `presentation`.
   ...Object.values(KIND_REGISTRY)
@@ -138,6 +136,8 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
       `${kind}.presentation.commands.removed.reason`,
       "a note for the developer (ADR-0129); the catalog carries only the mark",
     ]),
+  // `principals` (спека М9 §5.2): kitchen sink налаштування не оголошує, а
+  // другої фікстури ратчет не має. Строки ключів читають функції ключів.
   ["project.principals", "the kitchen sink declares no principals"],
   ["project.principals.keyExpiresInDays", "read by principal keys"],
   ["project.principals.entryKeyExpiresInHours", "read by principal keys"],
