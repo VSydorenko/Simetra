@@ -14,6 +14,7 @@ export default defineConfig({
     "data/react/index": "src/data/react/index.ts",
     "data/centrifugo/index": "src/data/centrifugo/index.ts",
     "ui/index": "src/ui/index.ts",
+    "ui/model/index": "src/ui/model/index.ts",
     "shell/index": "src/shell/index.ts",
     "shell/mcp/index": "src/shell/mcp/index.ts",
     // Не ярус: правила лінту для коду застосунку (спека інтерфейсу §5.12)

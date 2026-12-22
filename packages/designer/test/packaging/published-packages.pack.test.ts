@@ -111,6 +111,7 @@ describe("simetra", () => {
       "./shell",
       "./shell/mcp",
       "./ui",
+      "./ui/model",
     ])
     expect(manifest.private).toBeUndefined()
     expect(JSON.stringify(manifest)).not.toContain("workspace:")
@@ -135,6 +136,8 @@ describe("simetra", () => {
       "dist/server/signals/index.d.ts",
       "dist/ui/index.js",
       "dist/ui/index.d.ts",
+      "dist/ui/model/index.js",
+      "dist/ui/model/index.d.ts",
       "dist/shell/index.js",
       "dist/shell/index.d.ts",
       "dist/shell/mcp/index.js",
@@ -239,7 +242,7 @@ describe("simetra", () => {
       [
         "--input-type=module",
         "-e",
-        'await import("simetra/server"); await import("simetra/server/signals"); await import("simetra/data")',
+        'await import("simetra/server"); await import("simetra/server/signals"); await import("simetra/data"); await import("simetra/ui/model")',
       ],
       { cwd: consumer }
     )
@@ -557,6 +560,8 @@ describe("simetra/data", () => {
       // Межа ярусів дозволяє T5 імпортувати вниз; T0 залежить лише від `zod`,
       // а план вимагає кодек T0 (каталог клієнта) у хостах.
       "simetra/model",
+      // Модулі форми — окремий вхід, а не копія в `dist/ui/index`.
+      "simetra/ui/model",
     ])
     const specifiers = [
       ...(await packedSources(tarballs.simetra, "dist/ui/", ".js")).values(),
@@ -564,6 +569,7 @@ describe("simetra/data", () => {
     expect(specifiers).toContain("@tanstack/react-virtual")
     // Форма картки — peer входу `./ui` (чернетка `CardHost`).
     expect(specifiers).toContain("@tanstack/react-form")
+    expect(specifiers).toContain("simetra/ui/model")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
   })
 

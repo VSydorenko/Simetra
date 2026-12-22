@@ -939,6 +939,7 @@ describe("tier zones", () => {
       "simetra/model",
       "simetra/data",
       "simetra/data/react",
+      "simetra/ui/model",
       "./x",
       "../x",
     ])("allows %s", async (spec) => {
@@ -963,6 +964,8 @@ describe("tier zones", () => {
       "simetra/data/centrifugo",
       "simetra/data/react/x",
       "simetra/model/x",
+      "simetra/ui",
+      "simetra/ui/model/x",
     ])("refuses %s with one message that carries the fix", async (spec) => {
       const msgs = await purity(importOf(spec), file)
       expect(msgs).toHaveLength(1)
@@ -988,6 +991,119 @@ describe("tier zones", () => {
       expect(
         await purity(importOf("vitest"), "src/ui/__tests__/__fixture.ts")
       ).toEqual([])
+    })
+  })
+
+  // Вхід `simetra/ui/model` — модулі форми без React: хости беруть його лише
+  // пакетним шляхом, а з T4 він не дістає записувача.
+  describe("T5 model zone", () => {
+    const inside = "src/ui/model/__fixture.ts"
+    const nested = "src/ui/model/a/__fixture.ts"
+
+    it("allows ./x, simetra/model and other names of simetra/data", async () => {
+      for (const spec of ["./x", "./a/b", "simetra/model"])
+        expect(await purity(importOf(spec), inside), spec).toEqual([])
+      for (const code of [
+        `import { matchState } from "simetra/data"\nexport const used = matchState\n`,
+        `import type { MutationStatus } from "simetra/data"\nexport type Y = MutationStatus\n`,
+      ]) {
+        expect(await purity(code, inside), code).toEqual([])
+        expect(await restricted(code, inside), code).toEqual([])
+      }
+    })
+
+    it.each([
+      "react",
+      "simetra/data/react",
+      "@tanstack/react-form",
+      "@tanstack/react-virtual",
+    ])("refuses %s with the model message", async (spec) => {
+      for (const file of [inside, nested]) {
+        const msgs = await purity(importOf(spec), file)
+        expect(msgs, file).toHaveLength(1)
+        expect(msgs[0]).toContain("t5.model-import")
+        expect(msgs[0]).toContain(`'${spec}'`)
+      }
+    })
+
+    // Вихід із моделі відносним шляхом — друга копія модуля в `dist/ui/model`
+    it.each([
+      "../messages",
+      "./../card/x",
+      "./a/../../x",
+      "../data/x",
+      "../../model",
+      "simetra/ui/model",
+      "simetra/model/x",
+      "simetra/ui",
+      "clsx",
+    ])("refuses %s", async (spec) => {
+      const msgs = await purity(importOf(spec), inside)
+      expect(msgs.some((m) => m.includes("t5.model-import"))).toBe(true)
+    })
+
+    it.each([
+      ["writerOf", `import { writerOf } from "simetra/data"\nwriterOf()\n`],
+      [
+        "createDataRuntime",
+        `import { createDataRuntime } from "simetra/data"\ncreateDataRuntime()\n`,
+      ],
+      [
+        "a DataWriter type",
+        `import type { DataWriter } from "simetra/data"\nexport type Y = DataWriter\n`,
+      ],
+      [
+        "a namespace",
+        `import * as data from "simetra/data"\nexport const used = data\n`,
+      ],
+      ["a re-export of all", `export * from "simetra/data"\n`],
+      ["a named re-export", `export { writerOf } from "simetra/data"\n`],
+    ])("refuses the writer through %s", async (_name, code) => {
+      const msgs = await purity(code, inside)
+      expect(msgs.length).toBeGreaterThan(0)
+      for (const m of msgs) expect(m).toContain("t5.model-writer")
+    })
+
+    it.each([
+      ["src/ui/__fixture.ts", "./model"],
+      ["src/ui/__fixture.ts", "./model/x"],
+      ["src/ui/card/__fixture.ts", "../model"],
+      ["src/ui/card/__fixture.ts", "../model/x"],
+      ["src/ui/card/__fixture.ts", "./../model"],
+      ["src/ui/card/__fixture.ts", "../../ui/model"],
+      ["src/ui/card/__fixture.ts", "../../../src/ui/model/x"],
+    ])("%s: relative %s into the model is refused", async (file, spec) => {
+      const msgs = await purity(importOf(spec), file)
+      expect(msgs).toHaveLength(1)
+      expect(msgs[0]).toContain("t5.relative-model")
+    })
+
+    it("tests of the model import what the other T5 tests do", async () => {
+      for (const spec of ["vitest", "react", "../model", "../../x"])
+        expect(
+          await purity(importOf(spec), "src/ui/model/__tests__/__fixture.ts"),
+          spec
+        ).toEqual([])
+    })
+
+    // Пізніший блок flat config замінює опції правила цілком: кожен патерн
+    // решти T5 мусить лишитися й на файлі моделі.
+    it("the model file keeps every T5 pattern", async () => {
+      const patterns = async (file: string) => {
+        const config = (await eslint.calculateConfigForFile(
+          join(PKG, file)
+        )) as {
+          rules: Record<string, [number, { patterns: { regex: string }[] }]>
+        }
+        return config.rules[
+          "@typescript-eslint/no-restricted-imports"
+        ]![1].patterns.map((p) => p.regex)
+      }
+      const rest = await patterns("src/ui/__fixture.ts")
+      const model = await patterns(inside)
+      // Перелік, відносні data, model і mcp — без цього підмножина порожня
+      expect(rest).toHaveLength(4)
+      expect(model).toEqual(expect.arrayContaining(rest))
     })
   })
 

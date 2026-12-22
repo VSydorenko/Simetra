@@ -228,7 +228,47 @@ const T5_IMPORTS = [
   "simetra/model",
   "simetra/data",
   "simetra/data/react",
+  "simetra/ui/model",
 ]
+
+// Патерни T5 — один перелік на два блоки: зона `src/ui/model` мусить повторити
+// їх усі, бо пізніший блок flat config замінює опції правила цілком.
+const T5_PATTERNS = [
+  {
+    regex: `^(?!\\.|(?:${T5_IMPORTS.join("|")})$)`,
+    message: `t5.external-import: this module is not on the T5 import list. Rule: src/ui imports only relative paths and ${T5_IMPORTS.join(", ")}. Fix: use an entry of the list (routing, theming and transport belong to T6 or the host); a new library needs platform spec §9 to name it first, then a row in T5_IMPORTS of eslint.tier-zones.js, in the block that brings it.`,
+  },
+  {
+    // Відносний `../data` вбудував би другу копію T4 в `dist/ui`.
+    regex: "^(?:\\./)?(?:\\.\\./)+(?:src/)?data(?:/|$)",
+    message:
+      "t5.relative-data: a relative path from src/ui into src/data. Rule: T5 takes T4 through its package entry, a relative path embeds a second copy of T4 in dist/ui. Fix: import from simetra/data or simetra/data/react.",
+  },
+  {
+    // Відносний `../model` вбудував би другу копію `simetra/ui/model` (чи T0)
+    // або дав би спільний чанк.
+    regex: "^(?:\\./(?:\\.\\./)*|(?:\\.\\./)+)(?:(?:src/)?ui/)?model(?:/|$)",
+    message:
+      "t5.relative-model: a relative path into a model folder. Rule: the rest of src/ui takes the form modules through their package entry, a relative path embeds a second copy of them. Fix: import from simetra/ui/model (the metamodel is simetra/model).",
+  },
+  { regex: `^${MCP_RELATIVE}`, message: MCP_MESSAGE },
+]
+
+// Вхід `simetra/ui/model` — модулі форми без React і без записувача
+// (UI-3а, Р-475а-1).
+const UI_MODEL_IMPORT_PATTERN = {
+  // `./` — лише без сегмента `..`, як у T3.
+  regex: "^(?!\\./(?!(?:.*/)?\\.\\.(?:/|$))|(?:simetra/model|simetra/data)$)",
+  message:
+    "t5.model-import: this module is not on the import list of src/ui/model. Rule: src/ui/model imports only ./…, simetra/model and simetra/data — no React, no hooks, no other part of src/ui. Fix: keep React code in the rest of src/ui and pass plain values into the model module.",
+}
+
+const UI_MODEL_WRITER_PATH = {
+  name: "simetra/data",
+  importNames: ["writerOf", "DataWriter", "createDataRuntime"],
+  message:
+    "t5.model-writer: src/ui/model reaches the data writer. Rule: the model modules hold form state and never write. Fix: import only the read contracts of simetra/data; the host writes through the hooks of simetra/data/react.",
+}
 
 export const purityConfigs = [
   {
@@ -320,20 +360,19 @@ export const purityConfigs = [
     rules: {
       "@typescript-eslint/no-restricted-imports": [
         "error",
+        { patterns: T5_PATTERNS },
+      ],
+    },
+  },
+  {
+    files: PURITY_FILES("ui/model"),
+    ignores: PURITY_IGNORES,
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
         {
-          patterns: [
-            {
-              regex: `^(?!\\.|(?:${T5_IMPORTS.join("|")})$)`,
-              message: `t5.external-import: this module is not on the T5 import list. Rule: src/ui imports only relative paths and ${T5_IMPORTS.join(", ")}. Fix: use an entry of the list (routing, theming and transport belong to T6 or the host); a new library needs platform spec §9 to name it first, then a row in T5_IMPORTS of eslint.tier-zones.js, in the block that brings it.`,
-            },
-            {
-              // Відносний `../data` вбудував би другу копію T4 в `dist/ui`.
-              regex: "^(?:\\./)?(?:\\.\\./)+(?:src/)?data(?:/|$)",
-              message:
-                "t5.relative-data: a relative path from src/ui into src/data. Rule: T5 takes T4 through its package entry, a relative path embeds a second copy of T4 in dist/ui. Fix: import from simetra/data or simetra/data/react.",
-            },
-            { regex: `^${MCP_RELATIVE}`, message: MCP_MESSAGE },
-          ],
+          paths: [UI_MODEL_WRITER_PATH],
+          patterns: [...T5_PATTERNS, UI_MODEL_IMPORT_PATTERN],
         },
       ],
     },
