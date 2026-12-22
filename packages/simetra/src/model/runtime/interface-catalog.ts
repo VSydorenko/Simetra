@@ -39,6 +39,10 @@ export type CatalogCondition = z.infer<typeof conditionSchema>
 
 const elementShape = {
   visibleWhen: conditionSchema.optional(),
+  /**
+   * The form layer cannot hide the element. The compiler also sets it on the
+   * `field` of a required attribute that a person must fill in.
+   */
   pinned: z.boolean().optional(),
   movable: z.boolean(),
 }

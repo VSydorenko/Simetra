@@ -1,6 +1,5 @@
 import type {
   CatalogCondition,
-  CatalogEntry,
   CatalogForm,
   CatalogFormElement,
   CatalogFormLeafElement,
@@ -15,6 +14,7 @@ import type {
   InterfaceComponent,
   ListDeclaration,
   Presentation,
+  RuntimeObject,
   SlotContribution,
   Subsystem,
   VisibleWhen,
@@ -26,6 +26,7 @@ import { addressesOf, type Address } from "../reference-targets"
 import { objectCommands } from "./commands"
 import { interfaceDeclarationsOf } from "./declarations"
 import { defaultForm, isFormField } from "./default-form"
+import { personAttributes } from "./person-attributes"
 import { relatedLists } from "./related-lists"
 
 // Розділ бачить кожен, тож поля перелічено явно, а дерево форми й умови
@@ -44,9 +45,20 @@ function conditionOf(tree: VisibleWhen): CatalogCondition {
   }
 }
 
-const commonOf = ({ visibleWhen, pinned, movable }: FormElement) => ({
+/** Що потрібно елементам форми об'єкта: цілі посилань і закріплені поля. */
+interface FormContext {
+  address: Address
+  /** Id реквізитів, чиє поле закріплене (`personAttributes`). */
+  pinned: Pick<ReadonlySet<string>, "has">
+}
+
+const commonOf = (
+  { visibleWhen, pinned, movable }: FormElement,
+  // Обов'язкове поле закріплене й без оголошеного `pinned`.
+  required = false
+) => ({
   ...present("visibleWhen", visibleWhen && conditionOf(visibleWhen)),
-  ...present("pinned", pinned),
+  ...present("pinned", required ? true : pinned),
   movable,
 })
 
@@ -59,16 +71,19 @@ function idOf(element: { id?: string }, pointer: string): string {
 function leafOf(
   element: SlotContribution["element"],
   pointer: string,
-  address: Address
+  context: FormContext
 ): CatalogFormLeafElement {
+  const { address } = context
   switch (element.type) {
-    case "field":
+    case "field": {
+      const attribute = address(`${pointer}/attribute`, "presentation.field")
       return {
         type: "field",
-        attribute: address(`${pointer}/attribute`, "presentation.field"),
+        attribute,
         ...present("editor", element.editor),
-        ...commonOf(element),
+        ...commonOf(element, context.pinned.has(attribute)),
       }
+    }
     case "relatedList":
       return {
         type: "relatedList",
@@ -101,8 +116,9 @@ function leafOf(
 function elementsOf(
   elements: readonly FormElement[],
   base: string,
-  address: Address
+  context: FormContext
 ): CatalogFormElement[] {
+  const { address } = context
   return elements.map((element, index): CatalogFormElement => {
     const pointer = `${base}/${index}`
     const children = `${pointer}/children`
@@ -112,7 +128,7 @@ function elementsOf(
           type: "group",
           id: idOf(element, pointer),
           ...present("collapsible", element.collapsible),
-          children: elementsOf(element.children, children, address),
+          children: elementsOf(element.children, children, context),
           ...commonOf(element),
         }
       case "tabs":
@@ -126,7 +142,7 @@ function elementsOf(
               type: "tab",
               id: idOf(tab, at),
               title: tab.title,
-              children: elementsOf(tab.children, `${at}/children`, address),
+              children: elementsOf(tab.children, `${at}/children`, context),
               ...commonOf(tab),
             }
           }),
@@ -160,7 +176,7 @@ function elementsOf(
       case "column":
         throw misplaced(element, base, index)
       default:
-        return leafOf(element, pointer, address)
+        return leafOf(element, pointer, context)
     }
   })
 }
@@ -169,11 +185,11 @@ function elementsOf(
 const misplaced = (element: FormElement, base: string, index: number) =>
   new Error(`internal: ${element.type} is misplaced at ${base}/${index}`)
 
-const formOf = (form: Form, address: Address): CatalogForm => ({
+const formOf = (form: Form, context: FormContext): CatalogForm => ({
   arrangement: form.arrangement,
   threshold: form.threshold,
   customizable: form.customizable,
-  elements: elementsOf(form.elements, "/presentation/form/elements", address),
+  elements: elementsOf(form.elements, "/presentation/form/elements", context),
 })
 
 function listOf(list: ListDeclaration, address: Address): CatalogList {
@@ -227,17 +243,20 @@ function listOf(list: ListDeclaration, address: Address): CatalogList {
 function objectOf(
   model: CompiledModel,
   object: SourceObject,
-  entry: CatalogEntry,
+  entry: RuntimeObject,
   lists: ReadonlyMap<string, readonly CatalogRelatedList[]>,
   address: Address
 ): CatalogInterfaceObject {
   const { form, contributions, list, openMode } =
     (object.data as { presentation?: Presentation }).presentation ?? {}
   const declared = objectEntity(model, object)!.elements
+  const context = { address, pinned: personAttributes(model, object, entry) }
   return {
     id: entry.id,
     form:
-      form === undefined ? defaultForm(entry, lists) : formOf(form, address),
+      form === undefined
+        ? defaultForm(entry, lists, context.pinned)
+        : formOf(form, context),
     ...present(
       "contributions",
       contributions?.map(({ slot, element }, i) => ({
@@ -245,7 +264,7 @@ function objectOf(
         element: leafOf(
           element,
           `/presentation/contributions/${i}/element`,
-          address
+          context
         ),
       }))
     ),
@@ -327,12 +346,13 @@ function subsystemOf(
 /**
  * Розділ `interface` клієнтського каталогу
  * (`docs/architecture/client-data.md` «Клієнтський каталог») для записів
- * `entries`. Без записів розділу немає; з першим записом він є завжди:
+ * `entries` каталогу рантайму: обов'язковість при проведенні несе лише він.
+ * Без записів розділу немає; з першим записом він є завжди:
  * типову форму будує лише компілятор.
  */
 export function interfaceSection(
   model: CompiledModel,
-  entries: readonly CatalogEntry[]
+  entries: readonly RuntimeObject[]
 ): InterfaceCatalog | undefined {
   if (entries.length === 0) return undefined
   const objects = new Map(model.objects.map((o) => [o.id, o]))

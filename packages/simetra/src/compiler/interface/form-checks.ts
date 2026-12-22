@@ -12,19 +12,14 @@ import {
 } from "simetra/model"
 import type { CompiledModel, SourceObject } from "../compile"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
-import { objectEntity } from "../entity-fields"
 import { objectTarget } from "../reference-targets"
+import { personAttributes } from "./person-attributes"
 import type { IncomingReference } from "./related-lists"
 
 // Перевірки форми (спека UI-1 §5.2). Модель тут уже без помилок: посилання
 // розв'язала стадія 2, і імена вдруге ніхто не шукає.
 
-/**
- * Обов'язкові реквізити, які людина мусить дати при створенні чи до
- * проведення й для яких оголошена форма не має поля. Обов'язковий при
- * проведенні реквізит у схемі nullable, тож `required` каталогу його не несе:
- * факт `requiredOnPost` є лише в записі рантайму.
- */
+/** Реквізити, які мусить дати людина, без поля в оголошеній формі. */
 function missingRequired(
   model: CompiledModel,
   object: SourceObject,
@@ -37,39 +32,19 @@ function missingRequired(
       )
       .map((r) => r.to.id)
   )
-  const elements = objectEntity(model, object)!.elements
-  // Номер з автонумерацією заповнює тригер, хоч би колонка й була NOT NULL
-  // (прийнята таблиця).
-  const numbered = model.contracts.numbering.find(
-    (n) => n.objectId === object.id && n.autonumber
-  )?.column
-  return entry.attributes.flatMap((attribute): Diagnostic[] => {
-    const { id, name, column } = attribute
-    const declared = id === undefined ? undefined : elements.get(id)
-    if (
-      !(attribute.required || attribute.requiredOnPost) ||
-      // За оголошенням: заповнення `fill` каталог рантайму не несе.
-      declared?.defaultValue !== undefined ||
-      column === numbered ||
-      // Носій скоупу — не елемент моделі: його веде платформа.
-      id === undefined ||
-      shown.has(id) ||
-      declared?.filledByCode === true
-    ) {
-      return []
-    }
-    return [
+  return [...personAttributes(model, object, entry)]
+    .filter(([id]) => !shown.has(id))
+    .map(([id, { name, required }]) =>
       diagnostic("form.required-missing", object.file, "/presentation/form", {
         kind: object.kind,
         object: object.name,
         attribute: name,
         // `required` — уже при створенні; інакше відмовить лише проведення.
-        requiredOn: attribute.required ? "create" : "posting",
+        requiredOn: required ? "create" : "posting",
         // Стандартний реквізит `filledByCode` не має: порада — лише поле.
         ...(parseStandardElementId(id) === undefined ? {} : { builtIn: "yes" }),
-      }),
-    ]
-  })
+      })
+    )
 }
 
 function paramDiagnostics(

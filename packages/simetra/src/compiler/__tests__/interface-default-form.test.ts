@@ -102,7 +102,8 @@ const listsOf = (target: string) =>
     return `${source}.${attributeOf(source, attribute)}`
   })
 
-const formOf = (name: string) => defaultForm(entryOf(name), built.lists)
+const NONE: ReadonlySet<string> = new Set()
+const formOf = (name: string) => defaultForm(entryOf(name), built.lists, NONE)
 
 const ofType = <T extends CatalogFormElement["type"]>(name: string, type: T) =>
   formOf(name).elements.filter(
@@ -234,7 +235,7 @@ describe("defaultForm", () => {
 
   it("keeps the ids between two compiles of the same files", async () => {
     const forms = ({ runtime, lists }: Built) =>
-      runtime.objects.map((entry) => defaultForm(entry, lists))
+      runtime.objects.map((entry) => defaultForm(entry, lists, NONE))
     expect(forms(await build())).toStrictEqual(forms(built))
   })
 })

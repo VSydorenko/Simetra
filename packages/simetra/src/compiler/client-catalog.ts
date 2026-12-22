@@ -131,6 +131,6 @@ export function buildClientCatalog(
     ...present("rightsSets", runtime.rightsSets),
     ...present("registers", runtime.registers?.map(registerOf)),
     objects,
-    ...present("interface", interfaceSection(model, objects)),
+    ...present("interface", interfaceSection(model, runtime.objects)),
   } satisfies ClientCatalog)
 }

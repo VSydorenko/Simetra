@@ -14,9 +14,9 @@ import {
  * елементів. Службовий реквізит людині не показують, а стандартне поле, якого
  * не пише жодна команда, веде система.
  */
-export function isFormField(
-  attribute: CatalogEntryAttribute
-): attribute is CatalogEntryAttribute & { id: string } {
+export function isFormField<A extends CatalogEntryAttribute>(
+  attribute: A
+): attribute is A & { id: string } {
   const { id, service, insert, update } = attribute
   if (id === undefined || service === true) return false
   return parseStandardElementId(id) === undefined || insert || update
@@ -25,12 +25,14 @@ export function isFormField(
 /**
  * Форма об'єкта, який її не оголошує: поля шапки в порядку каталогу, таблиця
  * на кожну табличну частину, далі пов'язані списки. `lists` — результат
- * `relatedLists` по всій моделі. Решта властивостей — типові значення
+ * `relatedLists` по всій моделі, `pinned` — id реквізитів, чиє поле
+ * закріплене (`personAttributes`). Решта властивостей — типові значення
  * `formSchema`.
  */
 export function defaultForm(
   entry: Pick<CatalogEntry, "id" | "attributes" | "tabularSections">,
-  lists: ReadonlyMap<string, readonly CatalogRelatedList[]>
+  lists: ReadonlyMap<string, readonly CatalogRelatedList[]>,
+  pinned: Pick<ReadonlySet<string>, "has">
 ): CatalogForm {
   return {
     arrangement: "auto",
@@ -42,6 +44,7 @@ export function defaultForm(
         .map(({ id }): CatalogFormElement => ({
           type: "field",
           attribute: id,
+          ...(pinned.has(id) ? { pinned: true } : {}),
           movable: true,
         })),
       ...entry.tabularSections.map((section): CatalogFormElement => ({

@@ -18,7 +18,7 @@ import {
   REMOVED_REASON,
   interfaceProject,
 } from "./fixtures/interface"
-import { expectClean } from "./helpers"
+import { attribute, expectClean, uuid } from "./helpers"
 
 // Розділ `interface` клієнтського каталогу: склад і інваріанти безпеки
 // Б1 (зайвий ключ — помилка збірки), Б2 (жодного серверного значення), Б4
@@ -318,6 +318,131 @@ describe("the interface section", () => {
     expect(new Set(parameters.map((p) => p.type))).toEqual(
       new Set(LOGICAL_TYPES)
     )
+  })
+})
+
+// Закріплений елемент (спека UI-1 §5.1): ознаку на полі обов'язкового
+// реквізиту ставить компілятор, бо `requiredOnPost` до клієнта не йде.
+describe("the field of a required attribute is pinned", () => {
+  const PARTY = "catalogs/Party/Party.meta.json"
+  const ORDER = "documents/Order/Order.meta.json"
+  const byName: Record<string, string> = {
+    needed: uuid(8201),
+    unpinned: uuid(8202),
+    slotted: uuid(8203),
+    byCode: uuid(8204),
+    preset: uuid(8205),
+    free: uuid(8206),
+    reason: uuid(8207),
+    comment: uuid(8208),
+  }
+  const added = (name: string, rest: Json = {}) =>
+    attribute(name, { id: byName[name], ...rest })
+  const required = { required: true }
+  const field = (name: string, rest: Json = {}) => ({
+    type: "field",
+    attribute: name,
+    ...rest,
+  })
+
+  let section: ClientCatalog["interface"]
+  beforeAll(async () => {
+    const files = interfaceProject()
+    const change = (file: string, edit: (data: Json) => void) => {
+      const data = JSON.parse(files.get(file)!) as Json
+      edit(data)
+      files.set(file, JSON.stringify(data))
+    }
+    change(PARTY, (data) => {
+      ;(data.attributes as Json[]).push(
+        added("needed", required),
+        added("unpinned", required),
+        added("slotted", required),
+        added("byCode", { ...required, filledByCode: true }),
+        added("preset", { ...required, defaultValue: true }),
+        added("free")
+      )
+      data.presentation = {
+        form: {
+          elements: [
+            {
+              type: "group",
+              id: ID.group,
+              children: [
+                field("needed"),
+                field("unpinned", { pinned: false }),
+                field("byCode"),
+                field("preset"),
+                field("free", { pinned: true }),
+              ],
+            },
+            { type: "slot", id: ID.slot, key: "extra" },
+          ],
+        },
+        contributions: [{ slot: "extra", element: field("slotted") }],
+      }
+    })
+    // Документ без подання: форма типова, обов'язковість — при проведенні.
+    change(ORDER, (data) => {
+      ;(data.attributes as Json[]).push(
+        added("reason", required),
+        added("comment")
+      )
+    })
+    // Пункт підсистеми називав команду, яку прибрано разом з поданням `Party`.
+    change("subsystems/Sales/Sales.meta.json", (data) => {
+      data.items = []
+    })
+    const result = await compile(files)
+    expectClean(result)
+    section = buildClientCatalog(
+      buildRuntimeCatalog(result.model!),
+      result.model!
+    ).interface
+  })
+
+  const pinnedOf = (elements: readonly unknown[]): Json => {
+    const found: Json = {}
+    const walk = (value: unknown): void => {
+      if (Array.isArray(value)) return value.forEach(walk)
+      if (!isJson(value)) return
+      if (value.type === "field") {
+        const id = value.attribute as string
+        const name = Object.keys(byName).find((n) => byName[n] === id)
+        found[name ?? id.split("#")[1] ?? id] = value.pinned
+      }
+      walk(value.children)
+    }
+    walk(elements)
+    return found
+  }
+  const party = () => section!.objects.find((o) => o.id === ID.Party)!
+
+  it("in a declared form; a declared pinned stays", () => {
+    expect(pinnedOf(party().form.elements)).toEqual({
+      needed: true,
+      // Оголошене `false` обов'язкового реквізиту не відкріплює.
+      unpinned: true,
+      byCode: undefined,
+      preset: undefined,
+      free: true,
+    })
+  })
+
+  it("in a contribution", () => {
+    expect(pinnedOf(party().contributions!.map((c) => c.element))).toEqual({
+      slotted: true,
+    })
+  })
+
+  it("in the default form, also for an attribute required on posting", () => {
+    const order = section!.objects.find((o) => o.id === ID.Order)!
+    expect(pinnedOf(order.form.elements)).toMatchObject({
+      reason: true,
+      date: true,
+      number: undefined,
+      comment: undefined,
+    })
   })
 })
 
