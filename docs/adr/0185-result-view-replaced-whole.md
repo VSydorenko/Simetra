@@ -1,6 +1,6 @@
 # ADR-0185: Вигляд результату замінюється цілком — виняток з правила стабільності списків
 
-Status: proposed
+Status: accepted 2026-12-22
 Decided by: owner
 Spec: `docs/superpowers/specs/2026-12-20-client-command-batch-design.md` §5.6
 
