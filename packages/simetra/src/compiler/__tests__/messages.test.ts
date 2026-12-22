@@ -1473,6 +1473,33 @@ describe("messages catalog", () => {
     )
   })
 
+  it("plan.policy-function-reachable names the second way out only for a membership of a group", () => {
+    const params = {
+      role: "app_login",
+      functions: "sets.f",
+      executeRoles: "feed",
+      usageRoles: "pg_read_all_data",
+      revoke: "REVOKE pg_read_all_data FROM readers GRANTED BY dba;",
+    }
+    for (const [locale, way] of [
+      ["en", "take app_login out of readers"],
+      ["uk", "вилучити app_login з readers"],
+    ] as const) {
+      const hint = (extra: Record<string, string>) =>
+        localize(
+          {
+            code: "plan.policy-function-reachable",
+            params: { ...params, ...extra },
+          },
+          locale
+        ).hint
+      expect(hint({ groups: "readers" })).toContain(params.revoke)
+      expect(hint({ groups: "readers" })).toContain(way)
+      expect(hint({})).not.toContain("app_login")
+      expect(hint({})).not.toContain("undefined")
+    }
+  })
+
   // Порада мусить бути правдивою для кожного, кого кличуть: функція політики,
   // функція, що сама її кличе, процедура чи агрегат, решта.
   it("sql.closed-function-call names a way out for each called function and the builtin", () => {

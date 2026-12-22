@@ -467,9 +467,15 @@ const USAGE_PAST_ACL = ["pg_read_all_data", "pg_write_all_data"] as const
  * функцію напряму. Ролі з `EXECUTE` — з бажаної моделі: на першому плані функцій
  * у базі ще немає. `MEMBER`, а не успадкування: запит, підготовлений однією
  * роллю, інша роль того самого сеансу виконує без нового розв'язання імені.
- * Поіменний `USAGE` в ACL схеми відкликає план. Поза судом — роль, що досягає
- * `current_user`: сесія плану стане власником функцій. Суперкористувач для
- * `pg_has_role` досягає кожної ролі, тож окремої умови не має.
+ * Поіменний `USAGE` в ACL схеми відкликає план.
+ *
+ * Поза судом — роль, що має права `current_user`: сесія плану стане власником
+ * функцій. Режими різні навмисно: суд бере найширше членство, а виняток — лише
+ * справжнє право (успадкування, `SET` чи `ADMIN`, яким роль може скористатися).
+ * Членство без опцій прав власника не дає. `ADMIN` рахується лише за роллю,
+ * права якої `l` має: `MEMBER WITH ADMIN OPTION` іде й через посередника без
+ * опцій, від імені якого `l` грант не видасть. Суперкористувач має права кожної
+ * ролі, тож окремої умови немає.
  */
 async function policyFunctionGate(
   tx: ApplyTransaction,
@@ -480,7 +486,7 @@ async function policyFunctionGate(
     role: string
     execute: string[]
     usage: string[]
-    memberships: { role: string; member: string }[]
+    memberships: { role: string; member: string; grantor: string | null }[]
   }>(
     [
       "SELECT * FROM (",
@@ -491,14 +497,19 @@ async function policyFunctionGate(
       "    (SELECT jsonb_agg(u.rolname ORDER BY u.rolname) FROM pg_catalog.pg_roles u",
       "      WHERE u.rolname = ANY($2::text[])",
       "        AND pg_catalog.pg_has_role(l.oid, u.oid, 'MEMBER')) AS usage,",
-      "    (SELECT jsonb_agg(DISTINCT jsonb_build_object('role', g.rolname, 'member', x.rolname))",
+      "    (SELECT jsonb_agg(DISTINCT jsonb_build_object('role', g.rolname, 'member', x.rolname,",
+      // Грант початкового суперкористувача (oid 10) `REVOKE` знаходить сам
+      "       'grantor', CASE WHEN m.grantor <> 10 THEN pg_catalog.pg_get_userbyid(m.grantor) END))",
       "       FROM pg_catalog.pg_auth_members m",
       "       JOIN pg_catalog.pg_roles g ON g.oid = m.roleid",
       "       JOIN pg_catalog.pg_roles x ON x.oid = m.member",
       "      WHERE g.rolname = ANY($1::text[] || $2::text[])",
       "        AND pg_catalog.pg_has_role(l.oid, m.member, 'MEMBER')) AS memberships",
       "    FROM pg_catalog.pg_roles l",
-      "   WHERE NOT pg_catalog.pg_has_role(l.oid, current_user, 'MEMBER')",
+      "   WHERE NOT pg_catalog.pg_has_role(l.oid, current_user, 'USAGE, SET')",
+      "     AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members a",
+      "       WHERE a.roleid = (SELECT o.oid FROM pg_catalog.pg_roles o WHERE o.rolname = current_user)",
+      "         AND a.admin_option AND pg_catalog.pg_has_role(l.oid, a.member, 'USAGE, SET'))",
       ") r",
       "WHERE r.execute IS NOT NULL AND r.usage IS NOT NULL",
       "ORDER BY r.role",
@@ -509,6 +520,10 @@ async function policyFunctionGate(
     // Розриває бік `USAGE`; сама вбудована роль його не втратить, тож для неї
     // — бік `EXECUTE`
     const cut = usage.includes(role) ? execute : usage
+    const edges = memberships.filter((m) => cut.includes(m.role))
+    const groups = sortedNames(
+      edges.map((m) => m.member).filter((member) => member !== role)
+    )
     return applyDiagnostic("plan.policy-function-reachable", "error", {
       role,
       functions: functions
@@ -517,12 +532,13 @@ async function policyFunctionGate(
         .join(", "),
       executeRoles: execute.join(", "),
       usageRoles: usage.join(", "),
-      revoke: memberships
-        .filter((m) => cut.includes(m.role))
+      revoke: edges
         .map(
-          (m) => `REVOKE ${quoteIdent(m.role)} FROM ${quoteIdent(m.member)};`
+          (m) =>
+            `REVOKE ${quoteIdent(m.role)} FROM ${quoteIdent(m.member)}${m.grantor === null ? "" : ` GRANTED BY ${quoteIdent(m.grantor)}`};`
         )
         .join(" "),
+      ...(groups.length === 0 ? {} : { groups: groups.join(", ") }),
     })
   })
 }
