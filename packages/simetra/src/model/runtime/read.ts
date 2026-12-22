@@ -282,52 +282,86 @@ const groupBySchema = z
     )
   )
 
-const cardQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  id: z.guid(),
-  /** `true` — every section; otherwise the named ones. */
-  tabularSections: z.union([z.literal(true), uniqueNames()]).optional(),
-  include: includeSchema.optional(),
-})
-const listQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  where: filterSchema.optional(),
-  orderBy: orderBySchema.optional(),
-  offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
-  limit: z.int().min(1).max(READ_LIMIT_MAX),
-  include: includeSchema.optional(),
-})
-const countQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  where: filterSchema.optional(),
-  count: z.literal(true),
-})
-const groupsQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  where: filterSchema.optional(),
-  groupBy: groupBySchema,
-  sum: uniqueNames(SUM_MAX).optional(),
-})
+const cardQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    id: z.guid(),
+    /** `true` — every section; otherwise the named ones. */
+    tabularSections: z.union([z.literal(true), uniqueNames()]).optional(),
+    include: includeSchema.optional(),
+  })
+  .meta({
+    description:
+      "A card: the whole row by `id`, lazy attributes included. `tabularSections` adds its lines, `include` the rows its single-target Ref attributes point to.",
+  })
+const listQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    where: filterSchema.optional(),
+    orderBy: orderBySchema.optional(),
+    offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
+    limit: z.int().min(1).max(READ_LIMIT_MAX),
+    include: includeSchema.optional(),
+  })
+  .meta({
+    description:
+      "A page of rows without lazy attributes. The key sorts last; past the offset limit continue with a `where` on the key.",
+  })
+const countQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    where: filterSchema.optional(),
+    count: z.literal(true),
+  })
+  .meta({
+    description:
+      "A count of rows; past 10000 it stops and comes `capped`. For an exact number use `groupBy: []`.",
+  })
+const groupsQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    where: filterSchema.optional(),
+    groupBy: groupBySchema,
+    sum: uniqueNames(SUM_MAX).optional(),
+  })
+  .meta({
+    description:
+      "Groups with an exact `count` and optional sums, whole or refused with too-many-groups; no order or paging. `groupBy: []` is one total row. A `null` key is a group of its own.",
+  })
 
-const ownerLinesQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  tabularSection: z.string(),
-  owner: z.guid(),
-})
-const sectionListQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  tabularSection: z.string(),
-  where: filterSchema.optional(),
-  orderBy: orderBySchema.optional(),
-  offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
-  limit: z.int().min(1).max(READ_LIMIT_MAX),
-})
-const sectionCountQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  tabularSection: z.string(),
-  where: filterSchema.optional(),
-  count: z.literal(true),
-})
+const ownerLinesQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    tabularSection: z.string(),
+    owner: z.guid(),
+  })
+  .meta({
+    description:
+      "All lines of the tabular section of one owner (`owner` is its id), with `ownerVersion`.",
+  })
+const sectionListQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    tabularSection: z.string(),
+    where: filterSchema.optional(),
+    orderBy: orderBySchema.optional(),
+    offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
+    limit: z.int().min(1).max(READ_LIMIT_MAX),
+  })
+  .meta({
+    description:
+      "A page of lines of a tabular section over all owners; the owner is the attribute `parent`.",
+  })
+const sectionCountQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    tabularSection: z.string(),
+    where: filterSchema.optional(),
+    count: z.literal(true),
+  })
+  .meta({
+    description: "A count of lines of a tabular section over all owners.",
+  })
 
 // Момент параметра — той самий строгий розбирач, що й `ctx.balances`
 // `{ date }`: дата без поясу відмовляє, бо день визначає пояс проєкту.
@@ -354,31 +388,45 @@ const VIRTUAL_TABLE_KEY = "virtualTable"
 // Не суворий union: Zod 4 губить у ньому шлях відмови, тож гілку обирає
 // ключ `virtualTable` до розбору, як `queryFormSchema` обирає форму.
 export function registerSourceSchema<const O extends z.ZodType>(object: O) {
-  const balance = z.strictObject({
-    virtualTable: z.literal("balance"),
-    at: momentSchema.optional(),
-    recorder: z
-      .strictObject({ object, id: z.guid() })
+  const balance = z
+    .strictObject({
+      virtualTable: z.literal("balance"),
+      at: momentSchema.optional(),
+      recorder: z
+        .strictObject({ object, id: z.guid() })
 
-      .optional(),
-    inclusive: z
-      .boolean()
+        .optional(),
+      inclusive: z
+        .boolean()
 
-      .optional(),
-  })
+        .optional(),
+    })
+    .meta({
+      description:
+        "The balance of a balance register: current, or up to and including the moment `at`. With `recorder` the bound is that document at `at`, and `inclusive: true` counts its movements too.",
+    })
   // `from` і `to` обов'язкові: `null` — відкрита межа, відсутній ключ — помилка.
   const turnoverRange = <const K extends "balanceAndTurnovers" | "turnovers">(
-    kind: K
+    kind: K,
+    description: string
   ) =>
-    z.strictObject({
-      virtualTable: z.literal(kind),
-      from: momentSchema.nullable(),
-      to: momentSchema.nullable(),
-    })
+    z
+      .strictObject({
+        virtualTable: z.literal(kind),
+        from: momentSchema.nullable(),
+        to: momentSchema.nullable(),
+      })
+      .meta({ description })
   const branches = {
     balance,
-    balanceAndTurnovers: turnoverRange("balanceAndTurnovers"),
-    turnovers: turnoverRange("turnovers"),
+    balanceAndTurnovers: turnoverRange(
+      "balanceAndTurnovers",
+      "Opening balance, receipt, expense and closing balance of a balance register from `from` to `to`, both included; `null` is an open bound."
+    ),
+    turnovers: turnoverRange(
+      "turnovers",
+      "Turnovers of a turnover register from `from` to `to`, both included; `null` is an open bound."
+    ),
   }
   return z.preprocess(
     (value, ctx) => {
@@ -410,7 +458,9 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       return value
     },
     z.union([
-      z.literal("movements"),
+      z.literal("movements").meta({
+        description: "The movements as they were written, one row each.",
+      }),
       balance,
       branches.balanceAndTurnovers,
       branches.turnovers,
@@ -418,27 +468,44 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
   )
 }
 
-const registerPageQuerySchema = z.strictObject({
-  register: metadataRefSchema,
-  source: registerSourceSchema(metadataRefSchema),
-  where: filterSchema.optional(),
-  orderBy: orderBySchema.optional(),
-  offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
-  limit: z.int().min(1).max(READ_LIMIT_MAX),
+// Одне визначення на три форми: з `id` схема входу інструмента несе джерело раз,
+// у `$defs`, а не в кожній формі регістра.
+const logicalSourceSchema = registerSourceSchema(metadataRefSchema).meta({
+  id: "RegisterSource",
 })
-const registerCountQuerySchema = z.strictObject({
-  register: metadataRefSchema,
-  source: registerSourceSchema(metadataRefSchema),
-  where: filterSchema.optional(),
-  count: z.literal(true),
-})
-const registerGroupsQuerySchema = z.strictObject({
-  register: metadataRefSchema,
-  source: registerSourceSchema(metadataRefSchema),
-  where: filterSchema.optional(),
-  groupBy: groupBySchema,
-  sum: uniqueNames(SUM_MAX).optional(),
-})
+const registerPageQuerySchema = z
+  .strictObject({
+    register: metadataRefSchema,
+    source: logicalSourceSchema,
+    where: filterSchema.optional(),
+    orderBy: orderBySchema.optional(),
+    offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
+    limit: z.int().min(1).max(READ_LIMIT_MAX),
+  })
+  .meta({ description: "A page of an accumulation register `source`." })
+const registerCountQuerySchema = z
+  .strictObject({
+    register: metadataRefSchema,
+    source: logicalSourceSchema,
+    where: filterSchema.optional(),
+    count: z.literal(true),
+  })
+  .meta({
+    description:
+      "A count of the rows of an accumulation register `source`; past 10000 it stops and comes `capped`.",
+  })
+const registerGroupsQuerySchema = z
+  .strictObject({
+    register: metadataRefSchema,
+    source: logicalSourceSchema,
+    where: filterSchema.optional(),
+    groupBy: groupBySchema,
+    sum: uniqueNames(SUM_MAX).optional(),
+  })
+  .meta({
+    description:
+      "Groups of an accumulation register `source`, by the rules of the groups of an object.",
+  })
 
 /** The forms of a read, in the order {@link queryFormSchema} expects. */
 export type QueryForms = readonly [
