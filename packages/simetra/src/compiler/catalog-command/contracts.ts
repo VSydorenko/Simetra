@@ -261,8 +261,9 @@ export function catalogCommandContracts(input: {
       const createKeys = command.insert.filter((c) => !excluded.has(c))
       // Ядро створення кореня не залежить від грантів: право судить
       // `has_right` під час виклику, а `create` кореня може дати й дельта
-      // глобальної кастомної ролі (спека прав Рх7). Ключ — серед колонок
-      // вставки, тож порожній список — лише запобіжник.
+      // глобальної кастомної ролі (`docs/architecture/rights-administration.md`
+      // «Системні об'єкти прав»). Ключ — серед колонок вставки, тож порожній
+      // список — лише запобіжник.
       const { createRoot, ...rest } = found
       const actions: CatalogCommandContract["actions"] =
         createRoot === undefined || createKeys.length === 0
@@ -374,11 +375,12 @@ export function catalogCommandContracts(input: {
 
 /**
  * Дії функцій ядра з реєстру дій об'єкта (спека П4 §6.6): стандартна дія, коли
- * вона є, інакше `administerRights` (системні довідники прав, спека прав §4.6). Без
- * дії зміни ядра немає зовсім; корінь скоупу й «Користувачі» не створюються
- * через `save` (спека П4 §6.6), «Користувачі» — лише `save`. Корінь
- * створює окреме ядро `<корінь>_create_root` (спека П4 §6.13): одна функція —
- * одна дія, а гілки створення `save` кореня не має.
+ * вона є, інакше `administerRights` (системні довідники прав,
+ * `docs/architecture/rights-administration.md` «Що дає `administerRights`»).
+ * Без дії зміни ядра немає зовсім; корінь скоупу й «Користувачі» не
+ * створюються через `save` (спека П4 §6.6), «Користувачі» — лише `save`.
+ * Корінь створює окреме ядро `<корінь>_create_root` (спека П4 §6.13): одна
+ * функція — одна дія, а гілки створення `save` кореня не має.
  */
 function actionsOf(
   rights: RightsContract,

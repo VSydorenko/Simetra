@@ -424,10 +424,11 @@ export function organization(overrides: Record<string, unknown> = {}) {
 }
 
 /**
- * Тека для форм цілі FK прийнятої таблиці (спека прав §4.7): проєкт `scopedProject()`,
- * корінь `Organization`, скоуплений довідник `Note`, довідник без скоупу
- * `Plain`, прийнята `Other` і скоуплена прийнята `Log` (колонки `id`, `org`)
- * з одним FK `log_fk`.
+ * Тека для форм цілі FK прийнятої таблиці (`docs/architecture/rights.md`
+ * «Обсяг: власність, контейнер, вимір»): проєкт `scopedProject()`, корінь
+ * `Organization`, скоуплений довідник `Note`, довідник без скоупу `Plain`,
+ * прийнята `Other` і скоуплена прийнята `Log` (колонки `id`, `org`) з одним FK
+ * `log_fk`.
  */
 export function foreignKeyTargets(
   foreignKey: { columns: string[]; references: Record<string, unknown> },

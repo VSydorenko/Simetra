@@ -482,7 +482,10 @@ export const catalogRightsSubjectSchema = z.union([
   z.strictObject({ scopeKind: z.string() }),
 ])
 
-/** An extent a grant may limit an action to (rights spec §3). */
+/**
+ * An extent a grant may limit an action to (`docs/architecture/rights.md`
+ * «Обсяг: власність, контейнер, вимір»).
+ */
 export const catalogRightsExtentSchema = z.discriminatedUnion("form", [
   z.strictObject({ form: z.literal("any") }),
   z.strictObject({ form: z.literal("own") }),

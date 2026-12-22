@@ -514,8 +514,9 @@ export function measuresOf(
 
 /**
  * Факти прийнятих джерел (`docs/architecture/realtime.md` «Сигнали прав»):
- * тригера сигналу прав на прийнятій таблиці немає (спека прав §4.7), тож клієнт
- * мусить знати, що вони свіжіють за інтервалом. Призначення — будь-якого рівня,
+ * тригера сигналу прав на прийнятій таблиці немає
+ * (`docs/architecture/realtime.md` «Прийнята таблиця»), тож клієнт мусить
+ * знати, що вони свіжіють за інтервалом. Призначення — будь-якого рівня,
  * зокрема контейнера.
  */
 function adoptedFactsOf(
@@ -1017,8 +1018,9 @@ function postingOperations(
 }
 
 /**
- * Довідник членства кореня — лише на виді з роллю `rootCreator` (Рх19): на
- * виді без неї ядро кореня відхиляє `creatorMember`.
+ * Довідник членства кореня — лише на виді з роллю `rootCreator`
+ * (`docs/architecture/rights-administration.md` «Творець кореня»): на виді без
+ * неї ядро кореня відхиляє `creatorMember`.
  */
 function rootCreate(rootId: string, model: CompiledModel): RuntimeRootCreate {
   const creator = model.scopeKinds.find(

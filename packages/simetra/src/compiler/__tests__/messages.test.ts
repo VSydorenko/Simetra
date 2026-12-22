@@ -1132,8 +1132,9 @@ describe("messages catalog", () => {
   })
 
   it("a session write of debt SQL names what to remove from the debt function", () => {
-    // Прийом реальної бази — перша зустріч споживача з правилом (спека прав §5.3):
-    // текст називає оператор чи ім'я налаштування, а не лише форму.
+    // Прийом реальної бази — перша зустріч споживача з правилом
+    // (`docs/architecture/application-sql.md` «`search_path` і динамічний
+    // текст»): текст називає оператор чи ім'я налаштування, а не лише форму.
     const cases: DiagnosticParams[] = [
       { form: "setConfig", setting: COMMAND_SETTING },
       { form: "setStatement", setting: "role" },

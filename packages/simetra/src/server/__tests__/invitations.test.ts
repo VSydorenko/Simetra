@@ -188,9 +188,10 @@ describe("the issue phase", () => {
     expect(db.calls).toEqual([])
   })
 
-  // Хук — довірений код (спека прав §5.3): у сесії без `act` він може
-  // видати запрошення через `ctx.run`; секрет — у рядку його фази й ніде
-  // більше: ні в журналі рантайму, ні в результаті чи `changes` пакета.
+  // Хук — довірений код (`docs/architecture/rights.md` «Політики запису й ядро
+  // команди»): у сесії без `act` він може видати запрошення через `ctx.run`;
+  // секрет — у рядку його фази й ніде більше: ні в журналі рантайму, ні в
+  // результаті чи `changes` пакета.
   it("ctx.run of an issue in a session without act: the secret reaches only the hook", async () => {
     fixedSecret()
     const seen: unknown[] = []

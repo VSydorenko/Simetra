@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-17
 Decided by: owner
-Spec: спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх1, Рх2, Рх10, Рх15, Рх17), §5.1
+Spec: [Права](../architecture/rights.md) «Суть», «Функції прав», «Версія прав»; [Адміністрування прав](../architecture/rights-administration.md) «Аналіз прав»; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх1, Рх2, Рх10, Рх15, Рх17), §5.1
 
 ## Context
 

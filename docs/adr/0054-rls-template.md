@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-17
 Decided by: architect
-Spec: спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх11), §5.2, §5.3, §5.4
+Spec: [Права](../architecture/rights.md) «Політики читання», «Політики запису й ядро команди», «Форма предиката»; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх11), §5.2, §5.3, §5.4
 
 ## Context
 
