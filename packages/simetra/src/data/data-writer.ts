@@ -316,8 +316,8 @@ function inputOf<T>(input: T): T {
  * copied once here, on the public boundary, each field in full: neither a getter
  * nor a later change by the caller, also inside a `Json` value, changes a
  * queued edit or its base. A field that has no full copy (not JSON) stays the
- * caller's value in `values` and is refused by the encoding; in `baseValues` it
- * matches nothing.
+ * caller's value in `values`, judged by the encoding as it is; in `baseValues`
+ * it matches nothing.
  */
 export function createWriter(core: CoreSession): DataWriter {
   const perform = core.perform as (
