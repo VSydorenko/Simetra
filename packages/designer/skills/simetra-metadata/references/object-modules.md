@@ -32,17 +32,19 @@ export const client = defineObjectModule<Catalogs.Client>({
   wrote are under `row.tabularSections.<name>`, never at the top level;
   they are those of the draft `beforeWrite` returned, any other is absent. In the phase that creates a
   scope root, a row its author may not read has only the key and the version.
-- Both run on the operations `create`, `update` and `markDeletion`;
-  `delete` raises no module event. On `markDeletion` the draft is empty and
-  the mark is `ctx.mark`.
+- Both run on the operations `create`, `update`, `markDeletion`, `publish` and
+  `unpublish`; `delete` raises no module event. On `markDeletion`, `publish`
+  and `unpublish` the draft is empty: a returned draft with values fails with
+  `command.invalid`. The mark of `markDeletion` is `ctx.mark`.
 - The host passes modules to `createCommandRuntime` (`simetra/server`) as
   `objectModules`, keyed `"<Kind>.<Name>"` (`"Catalog.Client"`). An unknown
   object or hook key fails runtime creation, not the first command.
 
 ## The context
 
-- `ctx.action` is the operation (`create`, `update`, `markDeletion`),
-  `ctx.isNew` is `create`; `ctx.user` is the current user.
+- `ctx.action` is the operation (`create`, `update`, `markDeletion`,
+  `publish`, `unpublish`), `ctx.isNew` is `create`; `ctx.user` is the current
+  user.
 - `ctx.additionalProperties` is shared by the hooks of one phase only.
 - `ctx.run(operation)` runs a phase of another object in the same
   transaction, with its own rights check and hooks, and returns the written
