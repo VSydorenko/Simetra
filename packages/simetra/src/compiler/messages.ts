@@ -2540,6 +2540,97 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Колонки стандартної табличної частини не адресуються: таблиця показує їх у стандартному порядку. Приберіть елемент column з table "${p.section}".`,
     },
   },
+  "form.required-missing": {
+    en: (p) =>
+      `The form of ${p.kind} "${p.object}" has no field for the required attribute "${p.attribute}", so a person cannot create a record`,
+    uk: (p) =>
+      `У формі ${p.kind} "${p.object}" немає поля обов'язкового реквізиту "${p.attribute}", тож людина не створить запис`,
+    hint: {
+      en: (p) =>
+        `Add { "type": "field", "attribute": "${p.attribute}" } to presentation.form.elements${p.builtIn === "yes" ? "" : `, or set "filledByCode": true on the attribute if a command or hook fills it`}.`,
+      uk: (p) =>
+        `Додайте { "type": "field", "attribute": "${p.attribute}" } у presentation.form.elements${p.builtIn === "yes" ? "" : ` або поставте реквізиту "filledByCode": true, якщо його заповнює команда чи хук`}.`,
+    },
+  },
+  "form.slot-duplicate": {
+    en: (p) => `Slot key "${p.key}" repeats in the form (first at ${p.first})`,
+    uk: (p) =>
+      `Ключ слота "${p.key}" повторюється у формі (перший у ${p.first})`,
+    hint: {
+      en: "A slot key is unique within a form: rename the key of this slot or remove the element.",
+      uk: "Ключ слота унікальний у межах форми: перейменуйте ключ цього слота або приберіть елемент.",
+    },
+  },
+  "form.contribution-slot-unknown": {
+    en: (p) =>
+      `The contribution targets slot "${p.slot}", which the form of ${p.kind} "${p.object}" does not declare`,
+    uk: (p) =>
+      `Внесок цілить у слот "${p.slot}", якого форма ${p.kind} "${p.object}" не оголошує`,
+    hint: {
+      en: (p) =>
+        p.declared === "no-form"
+          ? `A contribution fills a slot of a declared form, and this object has none: declare presentation.form with { "type": "slot", "key": "${p.slot}" } (simetra fix assigns its id) and a field for every required attribute, or remove the contribution.`
+          : `Name a slot of the form (${p.slots || "none"}), add { "type": "slot", "key": "${p.slot}" } to presentation.form.elements (simetra fix assigns its id), or remove the contribution.`,
+      uk: (p) =>
+        p.declared === "no-form"
+          ? `Внесок заповнює слот оголошеної форми, а в цього об'єкта її немає: оголосіть presentation.form з { "type": "slot", "key": "${p.slot}" } (id призначить simetra fix) і полем кожного обов'язкового реквізиту або приберіть внесок.`
+          : `Назвіть слот форми (${p.slots || "немає"}), додайте { "type": "slot", "key": "${p.slot}" } у presentation.form.elements (id призначить simetra fix) або приберіть внесок.`,
+    },
+  },
+  "form.pinned-conditional": {
+    en: () => "An element has both pinned: true and visibleWhen",
+    uk: () => "Елемент має і pinned: true, і visibleWhen",
+    hint: {
+      en: 'A pinned element is always shown: remove "pinned" or "visibleWhen" from this element.',
+      uk: 'Закріплений елемент показано завжди: приберіть у цього елемента "pinned" або "visibleWhen".',
+    },
+  },
+  "form.component-param-unknown": {
+    en: (p) => `Component "${p.component}" declares no parameter "${p.param}"`,
+    uk: (p) => `Компонент "${p.component}" не оголошує параметра "${p.param}"`,
+    hint: {
+      en: (p) =>
+        `params takes only parameters of the component (declared: ${p.declared || "none"}): remove "${p.param}", or declare it in parameters of the component.`,
+      uk: (p) =>
+        `params приймає лише параметри компонента (оголошені: ${p.declared || "немає"}): приберіть "${p.param}" або оголосіть його в parameters компонента.`,
+    },
+  },
+  "form.component-param-missing": {
+    en: (p) =>
+      `The element of component "${p.component}" gives no value to the required parameter "${p.param}"`,
+    uk: (p) =>
+      `Елемент компонента "${p.component}" не дає значення обов'язковому параметру "${p.param}"`,
+    hint: {
+      en: (p) =>
+        p.literal === "none"
+          ? `A ${p.type} parameter takes no literal value: set "required": false on parameter "${p.param}" of the component, or remove the element.`
+          : `Add "${p.param}": a ${p.type} value to params of this element (null means no value), or set "defaultValue" or "required": false on the parameter in the component.`,
+      uk: (p) =>
+        p.literal === "none"
+          ? `Параметр типу ${p.type} літерала не приймає: поставте параметру "${p.param}" компонента "required": false або приберіть елемент.`
+          : `Додайте в params цього елемента "${p.param}" зі значенням типу ${p.type} (null — без значення) або задайте параметру в компоненті "defaultValue" чи "required": false.`,
+    },
+  },
+  "form.component-param-invalid": {
+    en: (p) =>
+      `The value of parameter "${p.param}" of component "${p.component}" does not fit its type ${p.type}`,
+    uk: (p) =>
+      `Значення параметра "${p.param}" компонента "${p.component}" не вміщається в його тип ${p.type}`,
+    hint: {
+      en: (p) =>
+        p.literal === "none"
+          ? `A ${p.type} parameter takes no literal value: remove "${p.param}" from params.`
+          : p.values
+            ? `Use the logical name of a value of the enumeration (${p.values}).`
+            : `Use a value of type ${p.type} within its limits (length, precision, scale).`,
+      uk: (p) =>
+        p.literal === "none"
+          ? `Параметр типу ${p.type} літерала не приймає: приберіть "${p.param}" з params.`
+          : p.values
+            ? `Назвіть значення перерахування логічним ім'ям (${p.values}).`
+            : `Задайте значення типу ${p.type} в його межах (length, precision, scale).`,
+    },
+  },
   "interface.target-kind": {
     en: (p) =>
       `${p.role} names ${p.kind} "${p.name}", but the target must be ${interfaceTargetOf(p.role)}`,

@@ -386,6 +386,153 @@ describe("messages catalog", () => {
         },
       },
       {
+        code: "form.required-missing",
+        params: { kind: "Catalog", object: "Item", attribute: "title" },
+        en: {
+          message: ['required attribute "title"'],
+          hint: ['"attribute": "title"', '"filledByCode": true'],
+        },
+        uk: {
+          message: ['реквізиту "title"'],
+          hint: ['"attribute": "title"', '"filledByCode": true'],
+        },
+      },
+      {
+        code: "form.required-missing",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          attribute: "date",
+          builtIn: "yes",
+        },
+        en: { message: ['"date"'], hint: ['"attribute": "date"'] },
+        uk: { message: ['"date"'], hint: ['"attribute": "date"'] },
+      },
+      {
+        code: "form.slot-duplicate",
+        params: { key: "side", first: "/a" },
+        en: {
+          message: ['"side" repeats', "/a"],
+          hint: ["rename the key", "remove the element"],
+        },
+        uk: { message: ['"side" повторюється'], hint: ["перейменуйте ключ"] },
+      },
+      {
+        code: "form.contribution-slot-unknown",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          slot: "foot",
+          slots: "side",
+        },
+        en: {
+          message: ['slot "foot"', 'Catalog "Item"'],
+          hint: ["(side)", "remove the contribution"],
+        },
+        uk: { message: ['слот "foot"'], hint: ["(side)", "приберіть внесок"] },
+      },
+      {
+        code: "form.contribution-slot-unknown",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          slot: "foot",
+          declared: "no-form",
+        },
+        en: {
+          message: ['slot "foot"'],
+          hint: ["declare presentation.form", '"key": "foot"'],
+        },
+        uk: {
+          message: ['слот "foot"'],
+          hint: ["оголосіть presentation.form", '"key": "foot"'],
+        },
+      },
+      {
+        code: "form.pinned-conditional",
+        params: {},
+        en: {
+          message: ["pinned: true and visibleWhen"],
+          hint: ['remove "pinned" or "visibleWhen"'],
+        },
+        uk: { message: ["pinned: true"], hint: ['"pinned" або "visibleWhen"'] },
+      },
+      {
+        code: "form.component-param-unknown",
+        params: { component: "Panel", param: "tone", declared: "size" },
+        en: {
+          message: ['no parameter "tone"'],
+          hint: ["(declared: size)", 'remove "tone"'],
+        },
+        uk: {
+          message: ['параметра "tone"'],
+          hint: ["(оголошені: size)", 'приберіть "tone"'],
+        },
+      },
+      {
+        code: "form.component-param-missing",
+        params: { component: "Panel", param: "tone", type: "Integer" },
+        en: {
+          message: ['required parameter "tone"'],
+          hint: ['Add "tone"', '"defaultValue"', '"required": false'],
+        },
+        uk: {
+          message: ['параметру "tone"'],
+          hint: ['"tone"', '"defaultValue"', '"required": false'],
+        },
+      },
+      {
+        code: "form.component-param-missing",
+        params: {
+          component: "Panel",
+          param: "tone",
+          type: "Bytes",
+          literal: "none",
+        },
+        en: {
+          message: ['"tone"'],
+          hint: ["takes no literal", '"required": false'],
+        },
+        uk: {
+          message: ['"tone"'],
+          hint: ["літерала не приймає", '"required": false'],
+        },
+      },
+      {
+        code: "form.component-param-invalid",
+        params: {
+          component: "Panel",
+          param: "tone",
+          type: "Ref",
+          values: "Red",
+        },
+        en: {
+          message: ["does not fit its type Ref"],
+          hint: ["enumeration (Red)"],
+        },
+        uk: { message: ["тип Ref"], hint: ["(Red)"] },
+      },
+      {
+        code: "form.component-param-invalid",
+        params: {
+          component: "Panel",
+          param: "tone",
+          type: "Json",
+          literal: "none",
+        },
+        en: {
+          message: ["type Json"],
+          hint: ["takes no literal", 'remove "tone"'],
+        },
+        uk: { message: ["тип Json"], hint: ['приберіть "tone"'] },
+      },
+      {
+        code: "form.component-param-invalid",
+        params: { component: "Panel", param: "tone", type: "Date" },
+        en: { message: ["type Date"], hint: ["a value of type Date"] },
+        uk: { message: ["тип Date"], hint: ["значення типу Date"] },
+      },
+      {
         code: "interface.command-action-unknown",
         params: {
           name: "markDeletion",

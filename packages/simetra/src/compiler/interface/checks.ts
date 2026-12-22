@@ -12,6 +12,7 @@ import type { CompiledModel, SourceObject } from "../compile"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import { customActionsOf } from "../rights/facts"
 import { objectCommands, standardCommands } from "./commands"
+import { formDiagnostics } from "./form-checks"
 
 // Перевірки оголошень подання, які видно лише з каталогу рантайму: перелік
 // стандартних команд виводить компілятор. Читач подання (`objectCommands`)
@@ -199,7 +200,7 @@ function subsystemDiagnostics(
   })
 }
 
-/** Діагностики команд, пунктів підсистем і імен коду застосунку. */
+/** Діагностики команд, форм, пунктів підсистем і імен коду застосунку. */
 export function interfaceDiagnostics(
   model: CompiledModel,
   runtime: RuntimeCatalog
@@ -210,6 +211,9 @@ export function interfaceDiagnostics(
   return model.objects.flatMap((object) =>
     object.kind === "Subsystem"
       ? subsystemDiagnostics(model, object, entries)
-      : objectDiagnostics(model.project, object, entries.get(object.id))
+      : [
+          ...objectDiagnostics(model.project, object, entries.get(object.id)),
+          ...formDiagnostics(model, object, entries.get(object.id)),
+        ]
   )
 }

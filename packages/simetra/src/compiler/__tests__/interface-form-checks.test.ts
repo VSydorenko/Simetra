@@ -1,0 +1,432 @@
+import { describe, expect, it } from "vitest"
+import { buildRuntimeCatalog, compile } from "simetra/compiler"
+import type { CompileResult } from "simetra/compiler"
+import type { CatalogEntry } from "simetra/model"
+// Внутрішній шов компілятора: з `simetra/compiler` навмисно не експортується.
+import { formDiagnostics } from "../interface/form-checks"
+import {
+  PROJECT_FILE,
+  commandCoreLayer,
+  compileRights,
+  policyDomain,
+  writeRoles,
+} from "./fixtures/rights"
+import {
+  attribute,
+  catalog,
+  document,
+  metaFiles,
+  project,
+  uuid,
+} from "./helpers"
+
+// Діагностики форми (спека UI-1 §5.2). Обов'язковість судиться на домені з
+// ролями: її дає запис каталогу клієнта; решта правил — на простому проєкті.
+
+type Json = Record<string, unknown>
+
+const errors = (result: CompileResult) =>
+  result.diagnostics.filter((d) => d.severity === "error")
+
+const found = (result: CompileResult) =>
+  errors(result).map((d) => `${d.code} ${d.file} ${d.pointer}`)
+
+const PARTY = "catalogs/Party/Party.meta.json"
+const PANEL = "interface-components/Panel/Panel.meta.json"
+const COLOR = "enumerations/Color/Color.meta.json"
+
+const party = (presentation: unknown) =>
+  catalog("Party", { attributes: [attribute("title")], presentation })
+
+const files = (entries: Record<string, unknown>) =>
+  metaFiles({
+    "project.meta.json": project({ database: { provider: "postgres" } }),
+    ...entries,
+  })
+
+const form = (elements: unknown[]) => ({ form: { elements } })
+const slot = (n: number, key: string) => ({
+  type: "slot",
+  id: uuid(n),
+  key,
+})
+const AT = "/presentation/form/elements"
+
+describe("slots and contributions", () => {
+  const contribution = (to: string) => ({
+    slot: to,
+    element: { type: "field", attribute: "title" },
+  })
+
+  it.each<[string, Json, string[]]>([
+    [
+      "a key repeated across the form",
+      form([
+        slot(1, "side"),
+        { type: "group", id: uuid(2), children: [slot(3, "side")] },
+      ]),
+      [`form.slot-duplicate ${PARTY} ${AT}/1/children/0/key`],
+    ],
+    [
+      "a contribution into a slot of the form",
+      { ...form([slot(1, "side")]), contributions: [contribution("side")] },
+      [],
+    ],
+    [
+      "a contribution outside the slots",
+      { ...form([slot(1, "side")]), contributions: [contribution("foot")] },
+      [
+        `form.contribution-slot-unknown ${PARTY} /presentation/contributions/0/slot`,
+      ],
+    ],
+    [
+      "a contribution without a declared form",
+      { contributions: [contribution("side")] },
+      [
+        `form.contribution-slot-unknown ${PARTY} /presentation/contributions/0/slot`,
+      ],
+    ],
+  ])("%s", async (_case, presentation, expected) => {
+    expect(
+      found(await compile(files({ [PARTY]: party(presentation) })))
+    ).toEqual(expected)
+  })
+
+  it("tells an object without a form apart", async () => {
+    const [only] = errors(
+      await compile(
+        files({
+          [PARTY]: party({ contributions: [contribution("side")] }),
+        })
+      )
+    )
+    expect(only!.params).toMatchObject({ slot: "side", declared: "no-form" })
+  })
+})
+
+describe("pinned with visibleWhen", () => {
+  const condition = { attribute: "title", op: "isNull" }
+  const field = (extra: Json) => ({
+    type: "field",
+    attribute: "title",
+    ...extra,
+  })
+
+  it.each<[string, Json, string[]]>([
+    ["pinned alone", form([field({ pinned: true })]), []],
+    ["a condition alone", form([field({ visibleWhen: condition })]), []],
+    [
+      "pinned: false with a condition",
+      form([field({ pinned: false, visibleWhen: condition })]),
+      [],
+    ],
+    [
+      "both on an element of the form",
+      form([field({ pinned: true, visibleWhen: condition })]),
+      [`form.pinned-conditional ${PARTY} ${AT}/0/pinned`],
+    ],
+    [
+      "both on a contribution",
+      {
+        ...form([slot(1, "side")]),
+        contributions: [
+          {
+            slot: "side",
+            element: field({ pinned: true, visibleWhen: condition }),
+          },
+        ],
+      },
+      [
+        `form.pinned-conditional ${PARTY} /presentation/contributions/0/element/pinned`,
+      ],
+    ],
+  ])("%s", async (_case, presentation, expected) => {
+    expect(
+      found(await compile(files({ [PARTY]: party(presentation) })))
+    ).toEqual(expected)
+  })
+})
+
+describe("component params", () => {
+  const panel = {
+    id: uuid(10),
+    kind: "InterfaceComponent",
+    name: "Panel",
+    parameters: {
+      count: { type: "Integer", required: true },
+      code: { type: "String", length: 3 },
+      price: { type: "Numeric", precision: 4, scale: 2 },
+      day: { type: "Date" },
+      tone: { type: "Ref", ref: { kind: "Enumeration", name: "Color" } },
+      blob: { type: "Json" },
+      raw: { type: "Bytes", required: true },
+      limit: { type: "Integer", required: true, defaultValue: 5 },
+    },
+  }
+  const color = {
+    id: uuid(11),
+    kind: "Enumeration",
+    name: "Color",
+    physicalName: "color",
+    values: [{ id: uuid(12), name: "Red", physicalName: "red" }],
+  }
+  const compiled = (params: unknown, parameters: Json = panel.parameters) =>
+    compile(
+      files({
+        [PARTY]: party(
+          form([
+            { type: "component", id: uuid(13), component: "Panel", params },
+          ])
+        ),
+        [PANEL]: { ...panel, parameters },
+        [COLOR]: color,
+      })
+    )
+  // Без `raw`: обов'язковий безлітеральний параметр не має чинного значення.
+  const fillable = Object.fromEntries(
+    Object.entries(panel.parameters).filter(([name]) => name !== "raw")
+  )
+  const at = `${AT}/0/params`
+
+  it("accepts fitting values, null and omitted optional parameters", async () => {
+    expect(
+      found(
+        await compiled(
+          {
+            count: 1,
+            code: "abc",
+            price: "12.34",
+            day: "2026-02-28",
+            tone: "Red",
+            blob: null,
+            limit: null,
+          },
+          fillable
+        )
+      )
+    ).toEqual([])
+  })
+
+  it.each<[string, unknown]>([
+    ["code", "abcd"],
+    ["price", 123],
+    ["day", "2026-02-30"],
+    ["count", "1"],
+    ["tone", "Blue"],
+    ["blob", "{}"],
+  ])("refuses %s = %j", async (name, value) => {
+    expect(
+      found(await compiled({ count: 1, [name]: value }, fillable))
+    ).toEqual([`form.component-param-invalid ${PARTY} ${at}/${name}`])
+  })
+
+  it.each<[string, Json]>([
+    ["an absent", {}],
+    ["a null", { count: null }],
+  ])("refuses %s required parameter without a default", async (_c, params) => {
+    expect(found(await compiled(params, fillable))).toEqual([
+      `form.component-param-missing ${PARTY} ${at}`,
+    ])
+  })
+
+  it("its advice compiles clean: add, remove, make optional", async () => {
+    const before = errors(await compiled({ extra: 1, blob: 2, tone: "Blue" }))
+    expect(before.map((d) => [d.code, d.params?.param])).toEqual(
+      expect.arrayContaining([
+        ["form.component-param-unknown", "extra"],
+        ["form.component-param-invalid", "blob"],
+        ["form.component-param-invalid", "tone"],
+        ["form.component-param-missing", "count"],
+        ["form.component-param-missing", "raw"],
+      ])
+    )
+    const of = (param: string) =>
+      before.find((d) => d.params?.param === param)!.params!
+    expect(of("blob").literal).toBe("none")
+    expect(of("raw").literal).toBe("none")
+    expect(of("tone").values).toBe("Red")
+    // Порада: прибрати зайвий і безлітеральний, назвати значення
+    // перерахування, дати число, а безлітеральний обов'язковий зробити
+    // необов'язковим.
+    expect(
+      found(
+        await compiled(
+          { tone: of("tone").values, count: 1 },
+          {
+            ...panel.parameters,
+            raw: { type: "Bytes", required: false },
+          }
+        )
+      )
+    ).toEqual([])
+  })
+})
+
+describe("required attributes of a declared form", () => {
+  const CARD = "catalogs/Card/Card.meta.json"
+  const SCAN = "catalogs/Scan/Scan.meta.json"
+  const NOTE = "documents/Note/Note.meta.json"
+
+  const card = (elements: unknown[], extra: Json = {}) =>
+    catalog("Card", {
+      id: uuid(20),
+      scope: "none",
+      attributes: [
+        attribute("title", { id: uuid(21), type: "Integer", required: true }),
+        attribute("auto", {
+          id: uuid(22),
+          required: true,
+          filledByCode: true,
+        }),
+        attribute("preset", {
+          id: uuid(23),
+          required: true,
+          defaultValue: true,
+        }),
+        attribute("free", { id: uuid(24) }),
+      ],
+      presentation: { form: { elements }, ...extra },
+    })
+
+  /** Домен політик з формою `elements` на кожному довіднику й документі. */
+  const domain = (
+    elements: (file: string) => unknown[] | undefined,
+    extra: Json = {}
+  ) => {
+    const base = policyDomain(
+      {
+        [PROJECT_FILE]: { database: { provider: "postgres" } },
+        [CARD]: card([]),
+        [SCAN]: catalog("Scan", {
+          id: uuid(30),
+          scope: "none",
+          storage: { maxBytes: 2048, mediaTypes: ["image/png"] },
+        }),
+        [NOTE]: document("Note", { id: uuid(40), scope: "none" }),
+      },
+      writeRoles(),
+      commandCoreLayer()
+    )
+    for (const [path, text] of base) {
+      if (!/^(catalogs|documents)\/.*\.meta\.json$/.test(path)) continue
+      const chosen = elements(path)
+      if (chosen === undefined) continue
+      const data = JSON.parse(text) as Json
+      base.set(
+        path,
+        JSON.stringify({
+          ...data,
+          presentation: {
+            ...(data.presentation as Json | undefined),
+            form: { elements: chosen },
+            ...(path === CARD ? extra : {}),
+          },
+        })
+      )
+    }
+    return base
+  }
+  const empty = () => []
+  const required = async (result: CompileResult) =>
+    errors(result).map((d) => ({
+      code: d.code,
+      file: d.file,
+      pointer: d.pointer,
+      params: d.params!,
+    }))
+
+  it("demands declared and standard attributes, and the advised fields compile clean", async () => {
+    const before = await required(await compileRights(domain(empty)))
+    expect(new Set(before.map((d) => `${d.code} ${d.pointer}`))).toEqual(
+      new Set(["form.required-missing /presentation/form"])
+    )
+    const demanded = (file: string) =>
+      before.filter((d) => d.file === file).map((d) => d.params.attribute)
+    expect(demanded(CARD)).toEqual(["title"])
+    expect(demanded(SCAN)).toEqual(["fileName"])
+    expect(demanded(NOTE)).toEqual(["date"])
+    expect(before.find((d) => d.file === CARD)!.params).not.toHaveProperty(
+      "builtIn"
+    )
+    expect(before.find((d) => d.file === NOTE)!.params.builtIn).toBe("yes")
+
+    // Порада про кожен реквізит кожного об'єкта домену, зокрема довідників
+    // прав: поле на нього ставиться, і модель чиста.
+    const after = await compileRights(
+      domain((file) =>
+        demanded(file).map((name) => ({ type: "field", attribute: name }))
+      )
+    )
+    expect(found(after)).toEqual([])
+  })
+
+  it("counts a field of a contribution and a filledByCode", async () => {
+    const result = await compileRights(
+      domain((file) => (file === CARD ? [slot(25, "side")] : undefined), {
+        contributions: [
+          { slot: "side", element: { type: "field", attribute: "title" } },
+        ],
+      })
+    )
+    expect(found(result)).toEqual([])
+  })
+
+  // Типову форму будує компілятор: судиться лише оголошена (тут — Card).
+  it("demands nothing without a declared form", async () => {
+    const result = await compileRights(domain(() => undefined))
+    expect(found(result)).toEqual([
+      `form.required-missing ${CARD} /presentation/form`,
+    ])
+  })
+
+  // NOT NULL колонки номера дає лише прийнята таблиця, тож запис каталогу
+  // тут підмінено: решта — з чистої моделі.
+  it.each([
+    [true, []],
+    [false, ["code"]],
+  ])(
+    "a number is demanded only without autonumbering (autonumber %s)",
+    async (autonumber, expected) => {
+      const result = await compileRights(
+        domain((file) =>
+          file === CARD ? [{ type: "field", attribute: "title" }] : undefined
+        )
+      )
+      const model = result.model!
+      const object = model.objects.find((o) => o.name === "Card")!
+      const entry = buildRuntimeCatalog(model).objects.find(
+        (o) => o.id === object.id
+      )!
+      const patched: CatalogEntry = {
+        ...entry,
+        attributes: entry.attributes.map((a) =>
+          a.name === "code" ? { ...a, required: true } : a
+        ),
+      }
+      const numbering = model.contracts.numbering.map((n) =>
+        n.objectId === object.id ? { ...n, autonumber } : n
+      )
+      const withForm = {
+        ...object,
+        data: {
+          ...(object.data as Json),
+          presentation: {
+            form: {
+              elements: [{ type: "field", attribute: "title" }],
+            },
+          },
+        },
+      }
+      const diagnostics = formDiagnostics(
+        { ...model, contracts: { ...model.contracts, numbering } },
+        withForm,
+        patched
+      )
+      expect(
+        diagnostics
+          .map((d) => d.params?.attribute)
+          .filter((name) => name === "code")
+      ).toEqual(expected)
+    }
+  )
+})
