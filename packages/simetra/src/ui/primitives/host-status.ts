@@ -19,7 +19,7 @@ import { Notice } from "./notice"
 /** What the status reads from `useRows` and `useRow` alike. */
 export type HostStatusView = Pick<
   UseRowsResult,
-  "status" | "error" | "reason" | "needsRefresh" | "isStale" | "refresh"
+  "status" | "error" | "reason" | "isStale" | "refresh"
 >
 
 type Refusal = Parameters<typeof consequenceText>[0]
@@ -31,15 +31,18 @@ type Refusal = Parameters<typeof consequenceText>[0]
  */
 export function HostStatus(props: {
   view: HostStatusView
-  /** The label of the re-read, which names what changed. */
-  refreshLabel: MessageKey
+  /**
+   * «The data changed»: the host passes it while there is something to
+   * re-read; the label names what changed.
+   */
+  dataRefresh?: { readonly label: MessageKey; onClick(): void }
   refusal?: Refusal
   /** The host's own text of the state, said with it. */
   note?: ReactNode
   /** The host's own actions. */
   actions?: ReactNode
 }): ReactElement {
-  const { view, refusal } = props
+  const { view, refusal, dataRefresh } = props
   const { message } = useTexts()
   // Виняток безпеки закриває все інше: ні тексту хоста, ні його дій, ні
   // відмови запису, чиї дані вже приховано.
@@ -81,9 +84,9 @@ export function HostStatus(props: {
         null,
         offersReadRetry(view) ? action("action.retry", view.refresh) : null,
         purged ? null : props.actions,
-        !purged && view.needsRefresh
-          ? action(props.refreshLabel, view.refresh)
-          : null,
+        purged || dataRefresh === undefined
+          ? null
+          : action(dataRefresh.label, dataRefresh.onClick),
         // `isStale` хука — несумісний клієнт
         // (`docs/architecture/client-data.md` «Звірка сумісності й контракт
         // сесії»), не застарілість рядка.

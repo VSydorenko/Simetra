@@ -9,7 +9,6 @@ afterEach(cleanup)
 
 const ready: HostStatusView = {
   status: "ready",
-  needsRefresh: false,
   isStale: false,
   refresh: () => {},
 }
@@ -30,6 +29,8 @@ interface Case {
   name: string
   view: Partial<HostStatusView>
   refusal?: Props["refusal"]
+  /** Хост пропонує перечитати дані. */
+  changed?: true
   polite: string
   assertive: string
   actions: (refresh: MessageKey) => MessageKey[]
@@ -67,7 +68,8 @@ const CASES: readonly Case[] = [
   },
   {
     name: "data changed",
-    view: { needsRefresh: true },
+    view: {},
+    changed: true,
     polite: "",
     assertive: "",
     actions: (refresh) => [refresh],
@@ -82,7 +84,8 @@ const CASES: readonly Case[] = [
   },
   {
     name: "purged",
-    view: { status: "purged", reason: "signed-out", needsRefresh: true },
+    view: { status: "purged", reason: "signed-out" },
+    changed: true,
     refusal: REFUSAL,
     polite: "",
     assertive: en["state.purged"],
@@ -97,14 +100,15 @@ const labels = (c: Element) =>
 
 describe.each(HOSTS)("HostStatus of the $host", ({ refreshLabel }) => {
   const view = (patch: Partial<HostStatusView>, rest: Partial<Props> = {}) =>
-    createElement(HostStatus, {
-      view: { ...ready, ...patch },
-      refreshLabel,
-      ...rest,
-    })
+    createElement(HostStatus, { view: { ...ready, ...patch }, ...rest })
+  const offer = (onClick = () => {}) => ({ label: refreshLabel, onClick })
+  const propsOf = (c: Case): Partial<Props> => ({
+    refusal: c.refusal,
+    dataRefresh: c.changed ? offer() : undefined,
+  })
 
   it.each(CASES)("$name: text, region and actions", (c) => {
-    const { container } = render(view(c.view, { refusal: c.refusal }))
+    const { container } = render(view(c.view, propsOf(c)))
     const polite = region(container, "status")
     const assertive = region(container, "security")
     expect(polite.getAttribute("aria-live")).toBe("polite")
@@ -118,12 +122,25 @@ describe.each(HOSTS)("HostStatus of the $host", ({ refreshLabel }) => {
     expect(container.querySelector("[aria-live] button")).toBeNull()
   })
 
+  // Без властивості кнопки перечитування немає, решта станів та сама
+  it.each(CASES)("$name: without dataRefresh only its button is gone", (c) => {
+    const { container } = render(view(c.view, { refusal: c.refusal }))
+    expect(region(container, "status").textContent).toBe(c.polite)
+    expect(region(container, "security").textContent).toBe(c.assertive)
+    expect(labels(container)).toEqual(
+      c
+        .actions(refreshLabel)
+        .filter((key) => key !== refreshLabel)
+        .map((key) => en[key])
+    )
+  })
+
   it("keeps the two regions in the DOM through every state", () => {
     const { container, rerender } = render(view({}))
     const polite = region(container, "status")
     const assertive = region(container, "security")
     for (const c of CASES) {
-      rerender(view(c.view, { refusal: c.refusal }))
+      rerender(view(c.view, propsOf(c)))
       expect(region(container, "status")).toBe(polite)
       expect(region(container, "security")).toBe(assertive)
     }
@@ -151,13 +168,12 @@ describe.each(HOSTS)("HostStatus of the $host", ({ refreshLabel }) => {
 
   it("re-reads from the retry and from the refresh", () => {
     const refresh = vi.fn()
+    const changed = vi.fn()
     const { container } = render(
-      view({
-        status: "error",
-        error: READ_ERROR,
-        needsRefresh: true,
-        refresh,
-      })
+      view(
+        { status: "error", error: READ_ERROR, refresh },
+        { dataRefresh: offer(changed) }
+      )
     )
     for (const key of ["action.retry", refreshLabel] as const)
       fireEvent.click(
@@ -165,7 +181,8 @@ describe.each(HOSTS)("HostStatus of the $host", ({ refreshLabel }) => {
           (b) => b.textContent === en[key]
         )!
       )
-    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(changed).toHaveBeenCalledTimes(1)
   })
 
   it("says the host's note politely and shows its action, but not after a purge", () => {
