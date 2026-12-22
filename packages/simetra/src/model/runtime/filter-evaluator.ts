@@ -54,13 +54,24 @@ export function fieldInfoOf(entry: CatalogEntry): FieldInfo {
   return fields
 }
 
+/** The sort language of the database with its collator. */
+export interface FilterCollator {
+  // Мова окремо від колатора: без колатора для неї браузер дає колатор своєї
+  // мови, а регістр і тоді вміє згортати потрібною.
+  readonly language: string
+  readonly compare: (a: string, b: string) => number
+}
+
 /**
  * The collator of string comparisons, in filters and in `compareRows`, for the
  * sort language of the database (`docs/architecture/data-read.md` «Запит
  * читання»). `contains` and `startsWith` fold case by the same language.
  */
-export function filterCollator(sortLanguage: string): Intl.Collator {
-  return new Intl.Collator(sortLanguage)
+export function filterCollator(sortLanguage: string): FilterCollator {
+  return {
+    language: sortLanguage,
+    compare: new Intl.Collator(sortLanguage).compare,
+  }
 }
 
 // ---------------------------------------------------------------- значення
@@ -138,7 +149,7 @@ const utf8 = new TextEncoder()
  * Рядки як у детермінованої колляції ICU бази: колатор, а на нічиїй — байти
  * UTF-8 (Postgres розв'язує нічию `strcmp`).
  */
-function compareText(collator: Intl.Collator, a: string, b: string): number {
+function compareText(collator: FilterCollator, a: string, b: string): number {
   if (a === b) return 0
   const c = collator.compare(a, b)
   if (c !== 0) return c
@@ -158,7 +169,7 @@ function compareValues(
   kind: Kind,
   a: unknown,
   b: unknown,
-  collator: Intl.Collator
+  collator: FilterCollator
 ): number {
   switch (kind) {
     case "text":
@@ -235,7 +246,7 @@ function operand(
 function condition(
   node: FilterCondition,
   info: FieldInfo,
-  collator: Intl.Collator,
+  collator: FilterCollator,
   path: string
 ): Predicate {
   const name = node.attribute
@@ -277,14 +288,13 @@ function condition(
     // (`docs/architecture/data-read.md` «Запит читання»).
     // Регістр згортає мова бази, як `lower` у Postgres: у `tr`, `az`, `lt`
     // `toLowerCase` дав би іншу множину.
-    const { locale } = collator.resolvedOptions()
     const text = (
       operand(field, kind, notNull(value, valuePath), valuePath) as string
-    ).toLocaleLowerCase(locale)
+    ).toLocaleLowerCase(collator.language)
     return (row) => {
       const v = rowValue(row)
       if (v === null) return undefined
-      const lower = (v as string).toLocaleLowerCase(locale)
+      const lower = (v as string).toLocaleLowerCase(collator.language)
       return op === "contains" ? lower.includes(text) : lower.startsWith(text)
     }
   }
@@ -313,7 +323,7 @@ const ORDERED: Record<"lt" | "lte" | "gt" | "gte", (c: number) => boolean> = {
 function compileNode(
   filter: Filter,
   info: FieldInfo,
-  collator: Intl.Collator,
+  collator: FilterCollator,
   path: string
 ): Predicate {
   if ("not" in filter) {
@@ -358,7 +368,7 @@ function compileNode(
 export function compileFilter(
   filter: Filter,
   info: FieldInfo,
-  collator: Intl.Collator
+  collator: FilterCollator
 ): (row: Readonly<Record<string, unknown>>) => boolean {
   const parsed = filterSchema.safeParse(filter)
   if (!parsed.success) {
@@ -383,7 +393,7 @@ export function compareRows(
   orderBy: OrderBy,
   info: FieldInfo,
   keyName: string,
-  collator: Intl.Collator
+  collator: FilterCollator
 ): (
   a: Readonly<Record<string, unknown>>,
   b: Readonly<Record<string, unknown>>

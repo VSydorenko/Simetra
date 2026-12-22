@@ -13,6 +13,7 @@ import {
   runtimeCatalogSchema,
   type CommandError,
   type Filter,
+  type FilterCollator,
   type FilterOperator,
   type OrderBy,
 } from "simetra/model"
@@ -94,7 +95,7 @@ async function serverKeys(client: pg.Client, where?: Filter): Promise<Outcome> {
 function clientKeys(
   rows: readonly Record<string, unknown>[],
   where: Filter,
-  by: Intl.Collator = collator
+  by: FilterCollator = collator
 ): Outcome {
   try {
     const test = compileFilter(where, info, by)
