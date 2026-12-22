@@ -619,6 +619,13 @@ export const CELLS: readonly Cell[] = [
         [[mark, "HZ:T"], refuses, REFUSED, { ...lower, divergence: 3 }],
       ]
     }),
+    // Нижча версія переїзду не доводить: лишаються HM і HZ, рядок стоїть з хвостом.
+    [["HM", "P:T"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
+    [["HM", "DP"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
+    [["HZ:K", "P:T"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
+    [["HZ:K", "DP"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
+    [["HZ:S", "P:T"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
+    [["HZ:S", "DP"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
     [[], "stale null-epoch-mark", REFUSED, { epoch: "null" }],
     [[], "stale null-epoch-mark", REFUSED, unordered],
     [[], "reject null-epoch-repeat", KEPT, { epoch: "null again" }],

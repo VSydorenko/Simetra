@@ -54,6 +54,21 @@ const APPROVED: readonly Approved[] = [
       "read; EH<R; DP; pair T; version lower",
     ],
   },
+  // Те саме за HM чи HZ на K чи P_s; хвіст обов'язковий: його перечитує сервер.
+  {
+    n: 29,
+    read: 20,
+    main: seen({ values: { title: 40 }, hidden: true, tail: true }),
+    target: seen({ values: { title: 40 }, tail: true }),
+    cells: [
+      "read; live; HM,P:T; pair T; version lower",
+      "read; live; HM,DP; pair T; version lower",
+      "read; live; HZ:K,P:T; pair T; version lower",
+      "read; live; HZ:K,DP; pair T; version lower",
+      "read; live; HZ:S,P:T; pair T; version lower",
+      "read; live; HZ:S,DP; pair T; version lower",
+    ],
+  },
 ]
 
 interface Exceptions {
