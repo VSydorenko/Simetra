@@ -34,6 +34,7 @@ import { CatalogProvider } from "../../catalog"
 import { en, type MessageKey } from "simetra/ui/model"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
+import { installStyles } from "../../__tests__/stylesheet"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import { ListHost, ListRow, edgeLoader } from "../list-host"
 import { SelectionPanel } from "../selection-panel"
@@ -56,6 +57,7 @@ const text = (key: MessageKey) => en[key]
 // jsdom не має розкладки: область прокрутки має висоту списку, слоти —
 // сталу висоту рядка.
 const scrollTops = new WeakMap<Element, number>()
+beforeAll(() => installStyles("simetra-virtual"))
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollTop", {
     configurable: true,
@@ -178,7 +180,7 @@ const button = (c: Element, label: string) =>
   [...c.querySelectorAll("button")].find((b) => b.textContent === label)
 
 describe("геометрія", () => {
-  it("кожна CSS-змінна в TypeScript src/ui має запасним значення теми", () => {
+  it("CSS-змінна в TypeScript src/ui не має запасного значення", () => {
     const root = join(import.meta.dirname, "../..")
     const files = (
       readdirSync(root, {
@@ -195,14 +197,9 @@ describe("геометрія", () => {
       )
     )
     expect(uses.length).toBeGreaterThan(0)
-    // Перше оголошення токена — у `:root`; щільність і телефон ідуть нижче.
-    const theme = readFileSync(join(root, "styles/theme.css"), "utf8")
-    for (const use of uses) {
-      const [, name, fallback] = /^var\((--[\w-]+), (\d+px)\)$/.exec(use)!
-      expect(new RegExp(`${name}: ([^;]+);`).exec(theme)?.[1], use).toBe(
-        fallback
-      )
-    }
+    // Розмір має одного власника — файл стилів: запасного в розмітці немає. Що
+    // змінну оголошено, звіряє `theme.test.ts`.
+    for (const use of uses) expect(use).toMatch(/^var\(--[\w-]+\)$/)
   })
 })
 
@@ -374,8 +371,8 @@ describe("ListHost", () => {
     // Ні в тексті, ні в атрибутах (підказка, aria-label) значення немає.
     expect(slotOf(c, 1).outerHTML).not.toContain("t1")
     expect(slotOf(c, 1).querySelector("[data-field]")).toBeNull()
-    expect(slotOf(c, 1).style.height).toBe("var(--spacing-row, 40px)")
-    expect(slotOf(c, 1).style.height).toBe(slotOf(c, 2).style.height)
+    expect(getComputedStyle(slotOf(c, 1)).height).toBe("40px")
+    expect(getComputedStyle(slotOf(c, 2)).height).toBe("40px")
     // Рядок 2 підтверджено читанням: його значення видно, прихований лише рядок 1.
     expect(stateOf(rowOf(c, 2))).toBe("synced")
     expect(slotOf(c, 2).textContent).toContain("t2")
@@ -393,7 +390,8 @@ describe("ListHost", () => {
     expect(stateCellOf(row).textContent).toBe(text("state.removed"))
     expect(slotOf(c, 2).outerHTML).not.toContain("t2")
     expect(slotOf(c, 2).querySelector("[data-field]")).toBeNull()
-    expect(slotOf(c, 2).style.height).toBe(slotOf(c, 1).style.height)
+    expect(getComputedStyle(slotOf(c, 2)).height).toBe("40px")
+    expect(getComputedStyle(slotOf(c, 1)).height).toBe("40px")
     // Без незавершеної мутації — лише «Прибрати».
     expect(row.querySelectorAll("button")).toHaveLength(1)
     fireEvent.click(row)

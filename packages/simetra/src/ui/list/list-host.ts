@@ -200,7 +200,8 @@ const isProblem = (row: RowView) =>
  * that ends each row. A click or `Enter` on a row opens its card; `removed` and
  * `hidden` rows open nothing. In a narrow container a row has two lines of text
  * and the height of the theme for that.
- * Needs `CatalogProvider`, `NavigationProvider` and `DataRuntimeProvider`.
+ * Needs `CatalogProvider`, `NavigationProvider`, `DataRuntimeProvider` and the
+ * stylesheet `simetra/ui/styles.css`, the only owner of the sizes.
  */
 export function ListHost(props: ListHostProps): ReactElement {
   const { object } = props

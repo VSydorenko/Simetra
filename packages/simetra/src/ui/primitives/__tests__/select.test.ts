@@ -79,7 +79,6 @@ const enter = (element: Element) =>
   act(async () => void fireEvent.keyDown(element, { key: "Enter" }))
 
 describe("Select", () => {
-  // Без файлу стилів видно текст кнопки, і вибір міняється.
   it("shows the label of the value and takes a choice from the keyboard, the focus back on the trigger", async () => {
     const o = mount()
     expect(o.trigger.tagName).toBe("BUTTON")

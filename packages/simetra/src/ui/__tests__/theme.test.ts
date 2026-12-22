@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
+import { ROW_HEIGHT } from "../list/geometry"
 
 /*
  * Межа гарантії: `var(--…)` читається з тексту джерел `src/ui`, тож ловить
@@ -45,12 +46,17 @@ describe("тема", () => {
       )
     // Сама тема теж читає свої змінні, тож непорожність доводить відомий
     // читач із TypeScript
-    expect(uses.map((u) => u.file)).toContain("list/geometry.ts")
+    expect(uses.map((u) => u.file)).toContain("list/virtual-list.ts")
     expect(
       uses.filter(
         (u) => !declared.has(u.name) && !SET_BY_BASE_UI.includes(u.name)
       )
     ).toEqual([])
+  })
+
+  // Число потрібне серверу й jsdom, де висоти слота ще не прочитати.
+  it("оцінка висоти рядка віртуалізатора — висота з теми", () => {
+    expect(/--spacing-row:\s*(\d+)px/.exec(theme)?.[1]).toBe(String(ROW_HEIGHT))
   })
 
   // «Менше руху» має два входи, а CSS не дає одного правила на медіазапит і

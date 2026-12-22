@@ -474,9 +474,31 @@
   }
 
   /*
+   * Віртуальний список. Висоту слота дає одна змінна, від неї ж розмітка рахує
+   * загальну висоту й зсув.
+   */
+  .simetra-virtual {
+    overflow-y: auto;
+    overflow-anchor: none;
+  }
+
+  .simetra-virtual__rows {
+    position: relative;
+  }
+
+  .simetra-virtual__lift {
+    position: absolute;
+    inset: 0 0 auto;
+  }
+
+  .simetra-virtual__slot {
+    height: var(--spacing-row);
+    overflow: hidden;
+  }
+
+  /*
    * Список. Ширина контейнера, а не вікна вирішує, одна лінія тексту в рядку чи
-   * дві: список стоїть і в панелі. Висоту слотів дає розмітка змінними, тут
-   * вони лише перевизначаються.
+   * дві: список стоїть і в панелі.
    */
   .simetra-list {
     container: simetra-list / inline-size;
@@ -499,9 +521,15 @@
     letter-spacing: var(--tracking-heading);
   }
 
+  /*
+   * Довша за слот смуга прокручується, а не обрізається: дії лишаються доступні
+   * за будь-якої ширини.
+   */
   .simetra-list__panel {
     display: flex;
     box-sizing: border-box;
+    height: var(--spacing-panel);
+    overflow-y: auto;
     padding-inline: var(--spacing-page-x);
   }
 

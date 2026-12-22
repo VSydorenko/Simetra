@@ -243,7 +243,7 @@ describe("скелетон, порожньо й виняток безпеки", 
       ).toBe(false)
   })
 
-  it("висота панелі та сама в кожному стані", async () => {
+  it("висоту панелі дає лише файл стилів, та сама в кожному стані", async () => {
     const o = await open()
     const panel = o.c.querySelector<HTMLElement>("[data-region=panel]")!
     for (const state of [
@@ -255,7 +255,8 @@ describe("скелетон, порожньо й виняток безпеки", 
     ] as const) {
       o.show(state)
       expect(panel.isConnected).toBe(true)
-      expect(panel.style.height).toBe("var(--spacing-panel, 46px)")
+      expect(panel.className).toBe("simetra-list__panel")
+      expect(panel.getAttribute("style")).toBeNull()
     }
   })
 })

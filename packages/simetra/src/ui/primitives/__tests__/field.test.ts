@@ -45,7 +45,6 @@ describe("Field", () => {
 })
 
 describe("Switch", () => {
-  // Без файлу стилів видно рідний прапорець, і він міняється.
   it("is a native checkbox that takes a press", () => {
     function Host() {
       const [on, set] = useState(false)

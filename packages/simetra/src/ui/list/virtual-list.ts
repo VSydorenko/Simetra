@@ -15,7 +15,7 @@ import {
   type ReactNode,
 } from "react"
 import type { RowView } from "simetra/data/react"
-import { ROW_HEIGHT, ROW_SLOT } from "./geometry"
+import { ROW_HEIGHT } from "./geometry"
 import { createRowHeight, slotHeight } from "./row-height"
 
 export interface VirtualListProps {
@@ -41,6 +41,8 @@ export interface VirtualListProps {
 }
 
 const OVERSCAN = 6
+
+const ROW = "var(--spacing-row)"
 
 const noopSubscribe = () => () => {}
 
@@ -72,8 +74,9 @@ function readRowTop(node: HTMLElement, key: string): number | null {
  * A virtualized list over the rows of `useRows` (`docs/architecture/page-hosts.md` «Віртуалізатор списку», spike 4 §6).
  *
  * An application sets the row height with the CSS variable `--spacing-row` on a
- * wrapper of its list (the theme gives 40px, also the value without a
- * stylesheet) and the look with that wrapper; there is no property for either.
+ * wrapper of its list (the theme gives 40px) and the look with that wrapper;
+ * there is no property for either. Needs `simetra/ui/styles.css`: the slots have
+ * no height without it.
  * All rows of one list have the same height. The list reads the height from the
  * page itself, so a change of the variable needs no render, and the first
  * visible row keeps its place (exactly so for a whole number of pixels).
@@ -264,18 +267,12 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
   const start = items[0]?.start ?? 0
   const held = Math.round((items[0]?.index ?? 0) * rowHeight - start)
   const rowsOf = (n: number) =>
-    `calc(${n} * ${ROW_SLOT}${held === 0 ? "" : ` - ${held}px`})`
+    `calc(${n} * ${ROW}${held === 0 ? "" : ` - ${held}px`})`
   const lift: CSSProperties = {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
     transform: `translateY(${measure ? `${start}px` : rowsOf(items[0]?.index ?? 0)})`,
   }
-  const slotStyle: CSSProperties | undefined = measure
-    ? undefined
-    : // Постійна висота: `removed` і `hidden` не рухають сусідів.
-      { height: ROW_SLOT, overflow: "hidden" }
+  // Постійна висота: `removed` і `hidden` не рухають сусідів.
+  const slotClass = measure ? undefined : "simetra-virtual__slot"
 
   // Зміну змінної без рендеру ловить спостерігач загальної висоти: цей елемент
   // стоїть завжди, а слот зміна висоти сама може прибрати.
@@ -298,15 +295,16 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
     {
       ref: setEl,
       "data-scroll": "list",
-      style: { height, overflowY: "auto", overflowAnchor: "none" },
+      className: "simetra-virtual",
+      style: { height },
       onScroll: active ? undefined : rowHeights.activate,
     },
     createElement(
       "div",
       {
+        className: "simetra-virtual__rows",
         style: {
           height: measure ? virtualizer.getTotalSize() : rowsOf(count),
-          position: "relative",
         },
         ref: sizer,
       },
@@ -314,7 +312,7 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
       // намальованих рядків, лише наступні й загальну висоту.
       createElement(
         "div",
-        { style: lift },
+        { className: "simetra-virtual__lift", style: lift },
         items.map((it) => {
           const i = it.index - before
           const ref = measure ? virtualizer.measureElement : undefined
@@ -324,7 +322,7 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
               ref,
               "data-index": it.index,
               "data-loading": i < 0 ? "before" : "after",
-              style: slotStyle,
+              className: slotClass,
             })
           const row = rows[i]!
           return createElement(
@@ -335,7 +333,7 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
               "data-index": it.index,
               "data-row-key": String(row.key),
               "data-state": props.rowState?.(row),
-              style: slotStyle,
+              className: slotClass,
             },
             props.renderRow(row, i)
           )

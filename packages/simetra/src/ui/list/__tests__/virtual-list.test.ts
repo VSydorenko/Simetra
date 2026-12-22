@@ -13,6 +13,7 @@ import {
   vi,
 } from "vitest"
 import type { RowView } from "simetra/data/react"
+import { installStyles } from "../../__tests__/stylesheet"
 import { VirtualList, type VirtualListProps } from "../virtual-list"
 
 // jsdom не має розкладки: виміри підміняються. Висота слота береться з
@@ -43,6 +44,7 @@ function topOf(slot: Element): number {
   return start - (scrollTops.get(scroller) ?? 0)
 }
 
+beforeAll(() => installStyles("simetra-virtual"))
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollTop", {
     configurable: true,
@@ -154,8 +156,8 @@ describe("VirtualList", () => {
     rows[1] = { key: "r1", state: "removed" }
     const { container } = render(createElement(VirtualList, props(rows)))
     const slots = [...container.querySelectorAll<HTMLElement>("[data-row-key]")]
-    expect(slots[1]!.style.height).toBe("var(--spacing-row, 40px)")
-    expect(slots[1]!.style.height).toBe(slots[0]!.style.height)
+    expect(getComputedStyle(slots[1]!).height).toBe("40px")
+    expect(getComputedStyle(slots[0]!).height).toBe("40px")
   })
 
   it("shows loading slots on the edges not reached", () => {
@@ -428,7 +430,7 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
     const row = cssHeight(slots[0]!)
     const lift = slots[0]!.parentElement!.style.transform
     const [, index, held] =
-      /^translateY\(calc\((\d+) \* var\(--spacing-row, 40px\)(?: - (-?\d+)px)?\)\)$/.exec(
+      /^translateY\(calc\((\d+) \* var\(--spacing-row\)(?: - (-?\d+)px)?\)\)$/.exec(
         lift
       )!
     const start =

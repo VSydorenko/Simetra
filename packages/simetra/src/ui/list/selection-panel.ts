@@ -3,7 +3,6 @@ import type { UseRowsResult } from "simetra/data/react"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { HostStatus } from "../primitives/host-status"
-import { PANEL_HEIGHT } from "./geometry"
 
 /** What the panel reads from `useRows`. */
 export type SelectionPanelView = Pick<
@@ -34,9 +33,6 @@ export function SelectionPanel(props: {
     {
       "data-region": "panel",
       className: "simetra-list__panel",
-      // Довша за слот смуга прокручується, а не обрізається: дії лишаються
-      // доступні за будь-якої ширини й без файлу стилів.
-      style: { height: PANEL_HEIGHT, overflowY: "auto" },
     },
     createElement(HostStatus, {
       view,

@@ -1,21 +1,13 @@
 /*
- * Геометрія слотів списку: єдине джерело значень, які стоять у розмітці.
- * Розміри фіксовані, щоб гідратація й прокрутка не рухали видимого. Значення
- * дають токени теми, а запасне в `var()` збігається з ними: без жодного
- * CSS-файлу слот не отримує авто-розміру.
+ * Числа, без яких сервер і jsdom не знають, скільки рядків малювати. Розміри
+ * слотів дає лише `simetra/ui/styles.css`.
  */
 
 /**
- * Row slot height, px, until the real one is read from a slot; equals the
- * fallback of {@link ROW_SLOT}.
+ * Row height, px, until the real one is read from a slot: an estimate for the
+ * virtualizer, not a size. Equals `--spacing-row` of the theme.
  */
 export const ROW_HEIGHT = 40
 
-/** Row slot height in CSS; an application sets `--spacing-row`. */
-export const ROW_SLOT = "var(--spacing-row, 40px)"
-
-/** Visible height of the list scroll area, px. */
+/** Visible height of the list scroll area, px: how many rows the server draws. */
 export const LIST_HEIGHT = 600
-
-/** Height of the panel over the list, the same in every state. */
-export const PANEL_HEIGHT = "var(--spacing-panel, 46px)"
