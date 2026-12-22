@@ -41,6 +41,7 @@ import {
   OWNER,
   params,
   PARTY,
+  plan,
   party,
   planned,
   planPromotion,
@@ -480,9 +481,8 @@ describe.concurrent("buildPlan", () => {
         elsewhere: "yes",
       },
       {
-        name: "schema default privileges and the grant equal to them",
-        drift: `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT INSERT ON TABLES TO ${WRITERS};
-                GRANT INSERT ON ${OLD} TO ${WRITERS}`,
+        name: "schema default privileges",
+        drift: `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT INSERT ON TABLES TO ${WRITERS}`,
         objects: expect.stringMatching(/^units\.defaultPrivileges:/),
         roles: WRITERS,
         elsewhere: "no",
@@ -514,6 +514,46 @@ describe.concurrent("buildPlan", () => {
         })
       }
     )
+
+    // Гранту, рівного типовим привілеям схеми, модель каталогу не показує: його
+    // бачить лише відбиток, тож самої рівності моделей замало
+    it("refuses a grant equal to the schema default privileges by the fingerprint alone", async () => {
+      const outcome = await planPromotion(await promoted(), {
+        settled: `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT INSERT ON TABLES TO ${WRITERS}`,
+        drift: `GRANT INSERT ON ${OLD} TO ${WRITERS}`,
+      })
+      expect(outcome.status).toBe("refused")
+      expect(params(outcome, "plan.promotion-drift")[0]).toMatchObject({
+        cause: "drift",
+        sections: "acl",
+        objects: "",
+        elsewhere: "no",
+      })
+    })
+
+    // Шлях, який радить підказка: застосувати попередній стан, далі — промоція
+    it("applying the state before the promotion revokes the drifted grant and opens the promotion", async () => {
+      await inTarget(EMPTY, async (url) => {
+        const p = await promoted()
+        await establish(url, p.before)
+        const promotionPlan = () =>
+          buildPlan(engine, dbs, p.after, { target: { url } }, [p.input])
+        const holds = () =>
+          query<{ writes: boolean }>(
+            url,
+            `select has_table_privilege('${WRITERS}', '${OLD}', 'INSERT') as writes`
+          )
+        await query(url, `GRANT INSERT ON ${OLD} TO ${WRITERS}`)
+        expect(await holds()).toEqual([{ writes: true }])
+        expect(errors(await promotionPlan())).toEqual(["plan.promotion-drift"])
+
+        const back = planned(await plan(url, p.before))
+        expect(back.requiredPermissions).toContain("drift")
+        await applyArtifact(url, back, p.before)
+        expect(await holds()).toEqual([{ writes: false }])
+        expect((await promotionPlan()).status).toBe("planned")
+      })
+    })
 
     it("refuses when the fingerprints cannot be compared, though the models are equal", async () => {
       const outcome = await planPromotion(await promoted(), {

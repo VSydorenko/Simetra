@@ -512,6 +512,13 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO simetra_us
       "GRANT INSERT ON app.counterparties TO simetra_user;",
       "simetra_user",
     ],
+    // `FOR ROLE` умовою не є: застосовувати може й інший мігратор, а його
+    // привілеї витяг явним грантом таблиці не пише (ADR-0193)
+    [
+      "default privileges FOR ROLE another migrator",
+      "ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA app GRANT INSERT ON TABLES TO simetra_user;",
+      "simetra_user",
+    ],
     [
       "a view of the owner writable by an external role",
       "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;\nGRANT UPDATE ON TABLE app.cp_v TO app_writer;",
@@ -532,14 +539,6 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO simetra_us
     [
       "a grant to the applying role",
       "GRANT INSERT ON app.counterparties TO simetra_owner;",
-    ],
-    [
-      "default privileges of another role",
-      "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_command IN SCHEMA app GRANT INSERT ON TABLES TO simetra_command;",
-    ],
-    [
-      "a view that only default privileges of another role would open",
-      "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;\nALTER DEFAULT PRIVILEGES FOR ROLE simetra_command IN SCHEMA app GRANT INSERT ON TABLES TO simetra_command;",
     ],
     [
       "a write policy without any grant",

@@ -802,22 +802,6 @@ describe("sql.kind-table-verbatim: a view writes a kind table", () => {
     if (withDefaults !== true) expect(found).toEqual(views)
   })
 
-  // Подання створює роль, що застосовує, тож типові привілеї іншої ролі на нього
-  // не діють: письменника вони не дають (ADR-0193).
-  it.each([
-    [`FOR ROLE simetra_owner`, [viewPath("view:public.v", API.user)]],
-    [
-      `FOR ROLE ${COMMAND}, simetra_owner`,
-      [viewPath("view:public.v", API.user)],
-    ],
-    [`FOR ROLE ${COMMAND}`, []],
-  ])("a view under default privileges %s", async (forRole, expected) => {
-    const found = await rule1(
-      `${V} ${OVER};\n${revokeApi}\nALTER DEFAULT PRIVILEGES ${forRole} IN SCHEMA public GRANT INSERT ON TABLES TO ${API.user};`
-    )
-    expect(found.filter((p) => p.form === "view")).toEqual(expected)
-  })
-
   it.each([
     {
       name: "security_invoker",

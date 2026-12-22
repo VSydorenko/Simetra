@@ -1,6 +1,7 @@
 import {
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   symlink,
@@ -36,7 +37,8 @@ import {
   project as projectFile,
   uuid,
 } from "../../../simetra/test/support"
-import { inTarget, query } from "./support/db"
+import { introspectInput } from "./database-tools.support"
+import { asSuperuser, inTarget, query } from "./support/db"
 
 /**
  * Наскрізний цикл промоції інструментами: стан до
@@ -282,7 +284,7 @@ const options = (dir: string, url: string): InvokeOptions => ({
 })
 
 const call = (
-  name: "plan" | "apply" | "promote",
+  name: "plan" | "apply" | "promote" | "introspect",
   input: unknown,
   o: InvokeOptions
 ): Promise<ToolResult> => invoke(toolByName(name)!, input, o)
@@ -374,6 +376,96 @@ const stepMatching = (d: PlanData, pattern: RegExp) =>
 // Конкурентно: кожен тест — у власній цілі й теці проєкту, кластера не
 // змінює, а спільного змінного стану файл не має
 describe.concurrent("promotion lifecycle", () => {
+  // Застосовувати може й інший мігратор, ніж `simetra_owner`. Грант, рівний його
+  // типовим привілеям, витяг не пише, тож письменника видно лише в самому
+  // `ALTER DEFAULT PRIVILEGES FOR ROLE` (ADR-0193): гейт, що звіряв би роль із
+  // `simetra_owner`, пропустив би його, і запис зник би мовчки
+  it("promote names a writer that only the default privileges of another migrator give", async () => {
+    await inTarget(EMPTY, scope, async (url) => {
+      const migrator = asSuperuser(url)
+      const [session] = await query<{ role: string }>(
+        migrator,
+        "select current_user as role"
+      )
+      expect(session!.role).not.toBe("simetra_owner")
+      await query(
+        migrator,
+        `create schema if not exists app;
+         alter default privileges for role "${session!.role}" in schema app grant select, insert on tables to ${USER};
+         create table app.things (id uuid primary key, title text not null, is_deleted boolean not null default false);`
+      )
+      const [holds] = await query<{ writes: boolean }>(
+        migrator,
+        `select has_table_privilege('${USER}', 'app.things', 'INSERT') as writes`
+      )
+      expect(holds!.writes).toBe(true)
+
+      const dir = await projectWith({})
+      const adopted = await call(
+        "introspect",
+        introspectInput,
+        options(dir, migrator)
+      )
+      expect(errors(adopted), JSON.stringify(adopted.diagnostics)).toEqual([])
+      const sql = (
+        await Promise.all(
+          (await readdir(dir, { recursive: true }))
+            .filter((f) => f.endsWith(".sql"))
+            .map((f) => readFile(join(dir, f), "utf8"))
+        )
+      ).join("\n")
+      // Передумова: явного гранту в теці немає, лише типові привілеї
+      expect(sql).toMatch(/ALTER DEFAULT PRIVILEGES FOR ROLE/i)
+      expect(sql).not.toMatch(/GRANT[^;]*things/i)
+
+      const r = await call(
+        "promote",
+        {
+          target: { name: "Things" },
+          into: { kind: "Catalog", name: "Things", data: { numbering: false } },
+          columns: {
+            id: { to: "standard", name: "ref" },
+            title: { to: "standard", name: "description" },
+            isDeleted: { to: "standard", name: "deletionMark" },
+          },
+        },
+        options(dir, migrator)
+      )
+      expect(r.written).toBe(false)
+      expect(
+        r.diagnostics
+          .filter((d) => d.code === "promote.write-path")
+          .map((d) => [d.params?.table, d.params?.writers])
+      ).toEqual([["app.things", USER]])
+    })
+  })
+
+  // Застосовану промоцію пам'ятає база (marker і ledger), а не файл запису
+  it("an applied record of an older format stops the plan; without the file the plan is empty", async () => {
+    await inTarget(EMPTY, scope, async (url) => {
+      const dir = await promoted(url)
+      const data = await planned(dir, url)
+      const rehearsed = await apply(dir, url, data, { rehearse: true })
+      expect(errors(rehearsed), JSON.stringify(rehearsed.diagnostics)).toEqual(
+        []
+      )
+      const committed = await apply(dir, url, data)
+      expect((committed.data as ApplyData).status).toBe("committed")
+
+      const path = join(dirname(dir), RECORD_FILE)
+      const record = JSON.parse(await readFile(path, "utf8")) as object
+      await writeFile(path, JSON.stringify({ ...record, format: 1 }))
+      const refused = await call("plan", {}, options(dir, url))
+      expect(errors(refused)).toEqual(["plan.promotion-record-invalid"])
+
+      await rm(path)
+      const empty = await call("plan", {}, options(dir, url))
+      expect(errors(empty), JSON.stringify(empty.diagnostics)).toEqual([])
+      expect(empty.written).toBe(false)
+      expect(empty.data).toMatchObject({ unchanged: true })
+    })
+  })
+
   it("promote → plan → rehearse on the target → rolled back", async () => {
     await inTarget(EMPTY, scope, async (url) => {
       const dir = await promoted(url)

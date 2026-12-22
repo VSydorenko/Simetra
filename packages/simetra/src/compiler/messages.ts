@@ -5043,8 +5043,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.writers} може писати ${p.table} напряму (${p.detail}; ${p.identity} у рядку ${p.line}), а промоція це право забрала б`,
     hint: {
-      en: "Only commands write a table of a kind. Move the writer to commands of the object first, then remove the privilege from the named statement and promote; or keep the table a CustomTable while something writes it directly. Reading does not stop the promotion.",
-      uk: "Таблицю виду пишуть лише команди. Спершу переведіть письменника на команди об'єкта, потім приберіть привілей із названого оператора й промотуйте; або лишіть таблицю CustomTable, доки хтось пише її напряму. Читання промоції не зупиняє.",
+      en: "Only commands write a table of a kind. Move the writer to commands of the object first, then remove the privilege from the named statement and promote (for ALTER DEFAULT PRIVILEGES remove the statement or narrow it to SELECT, whatever role FOR ROLE names); or keep the table a CustomTable while something writes it directly. Reading does not stop the promotion.",
+      uk: "Таблицю виду пишуть лише команди. Спершу переведіть письменника на команди об'єкта, потім приберіть привілей із названого оператора й промотуйте (ALTER DEFAULT PRIVILEGES приберіть чи звузьте до SELECT, хоч би яку роль називав FOR ROLE); або лишіть таблицю CustomTable, доки хтось пише її напряму. Читання промоції не зупиняє.",
     },
   },
   "promote.debt-writes-table": {
@@ -6291,8 +6291,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `The promotion record ${p.file} is not valid: ${p.detail}`,
     uk: (p) => `Запис промоції ${p.file} невалідний: ${p.detail}`,
     hint: {
-      en: "No plan was written. A record is never repaired by guessing; restore the file written by promote, or promote again on the state before the promotion.",
-      uk: "План не записано. Запис ніколи не виправляється вгадуванням; відновіть файл, записаний promote, або повторіть промоцію на стані до неї.",
+      en: "No plan was written. A record is never repaired by guessing; restore the file written by promote. A record of an older format: when that promotion is already applied on every target, delete the file, because the database keeps the applied promotions; otherwise promote again on the state before the promotion.",
+      uk: "План не записано. Запис ніколи не виправляється вгадуванням; відновіть файл, записаний promote. Запис старого формату: якщо цю промоцію вже застосовано на кожній цілі, видаліть файл, бо застосовані промоції пам'ятає база; інакше повторіть promote на стані до промоції.",
     },
   },
   "plan.promotion-base": {
