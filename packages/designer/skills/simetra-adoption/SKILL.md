@@ -30,9 +30,10 @@ are served by `simetra mcp` with the same input.
   session state behind.
 - `diff` builds the shadow database on the target's server, as a copy of the
   template `simetra_template` that `simetra roles` creates, so the connecting
-  role needs `CREATEDB`. `roles` needs `metadata/project.meta.json` (`name` is
-  enough) and a superuser; it refuses a database that `simetra_owner` does not
-  own.
+  role needs `CREATEDB`. `roles` needs `metadata/project.meta.json` and a
+  superuser; it refuses a database that `simetra_owner` does not own.
+  `introspect` keeps that file, so write its `name`, `defaultSchema` and
+  `naming.attributeCase` as the project will have them.
 - Roles are cluster infrastructure: they are not described in metadata, and
   grants to them are. A role the database grants to is assumed to exist.
 

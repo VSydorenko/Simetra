@@ -67,7 +67,7 @@ Supabase. Після роботи оператор має порядок кро�
 
 **Порядок прийому** (оператор; кроки 1–3 — спека профілю `postgres` §4.2):
 
-1. `simetra roles` від суперкористувача.
+1. `project.meta.json`, далі `simetra roles` від суперкористувача.
 2. Міграція Better Auth від `simetra_auth`.
 3. `simetra roles` ще раз (гранти власника на `better_auth."user"`).
 4. `plan` → `apply` метаданих лише з `project.meta.json` і каталогу

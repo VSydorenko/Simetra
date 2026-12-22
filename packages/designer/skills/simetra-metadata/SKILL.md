@@ -148,10 +148,9 @@ says why a mapping is wrong, so read its diagnostics):
   `plan.property-not-reproduced`, alternatively make the kind recreate the
   element equivalently.
 - Before promoting, check whether server code reads or writes the table with
-  a login of its own. If it does, do not promote the table: the kind gives that
-  login no privileges, so the code loses access; keep the table a `CustomTable`
-  until platform commands exist. An explicit adopted grant to such a role takes
-  the class `removed`.
+  a login of its own. If it does, do not promote the table: a table of a kind
+  takes no grant of yours (`sql.generated-grant`), so the code loses access;
+  keep the table a `CustomTable` until platform commands exist.
 - Closed-shell query functions move to the kind's module; functions reading
   the promoted tables are rewritten in place. Other SQL that reads or writes
   them is refused (`promote.debt-writes-table`): rewrite or drop it first.
