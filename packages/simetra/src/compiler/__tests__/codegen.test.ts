@@ -19,6 +19,7 @@ import {
   uuid,
 } from "./helpers"
 import { compileRights, withRoles } from "./fixtures/rights"
+import { typeDiagnostics } from "../../../test/typecheck"
 
 const PACKAGE_ROOT = fileURLToPath(new URL("../../../", import.meta.url))
 
@@ -87,13 +88,9 @@ const CATALOG_CONSUMER = [
   "export type X = UseModule<Catalogs.Item>",
 ].join("\n")
 
-/** Розібрані файли реального lib, спільні для всіх перевірок типів файлу. */
-const LIB_SOURCES = new Map<string, ts.SourceFile>()
-
 /**
  * Перевірка типів згенерованого `.d.ts` разом із тестовим споживачем у
- * пам'яті: суворі прапорці споживача (isolatedModules, verbatimModuleSyntax),
- * реальний lib. Заглушка споживача живе лише тут.
+ * пам'яті. Заглушка споживача живе лише тут.
  */
 function diagnosticsOf(
   code: string,
@@ -107,38 +104,9 @@ function diagnosticsOf(
       ([name, text]) => [join("/virtual", name), text] as [string, string]
     ),
   ])
-  const options: ts.CompilerOptions = {
-    strict: true,
-    noEmit: true,
-    isolatedModules: true,
-    verbatimModuleSyntax: true,
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    types: [],
-  }
-  const host = ts.createCompilerHost(options)
-  const { getSourceFile, fileExists, readFile } = host
-  host.getSourceFile = (name, languageVersion, ...rest) => {
-    if (files.has(name))
-      return ts.createSourceFile(name, files.get(name)!, languageVersion)
-    // Розбір реального lib — секунди; без кешу кожен виклик платить його
-    // наново, а перший тест упирається в таймаут під навантаженням.
-    let source = LIB_SOURCES.get(name)
-    if (!source) {
-      source = getSourceFile.call(host, name, languageVersion, ...rest)
-      if (source) LIB_SOURCES.set(name, source)
-    }
-    return source
-  }
-  host.fileExists = (name) => files.has(name) || fileExists.call(host, name)
-  // Без цього розв'язання модуля не бачить віртуальної теки.
-  host.directoryExists = () => true
-  host.readFile = (name) => files.get(name) ?? readFile.call(host, name)
-  const program = ts.createProgram(["/virtual/consumer.ts"], options, host)
-  return ts
-    .getPreEmitDiagnostics(program)
-    .map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"))
+  return typeDiagnostics(files, "/virtual/consumer.ts").map((d) =>
+    ts.flattenDiagnosticMessageText(d.messageText, "\n")
+  )
 }
 
 // Кожен тест перевіряє типи згенерованих оголошень справжньою програмою
