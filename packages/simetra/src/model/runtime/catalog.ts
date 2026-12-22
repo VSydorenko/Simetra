@@ -5,7 +5,6 @@ import { metadataKindSchema } from "../schemas/metadata-kind"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { saveModeSchema } from "../schemas/save-mode"
 import { storageSchema } from "../schemas/storage"
-import { DATABASE_PROVIDERS } from "../schemas/project"
 import { EMPTY_VALUES, LOGICAL_TYPES } from "../schemas/value-type"
 import { STANDARD_ACTIONS } from "../kinds/actions"
 import {
@@ -827,7 +826,6 @@ export const runtimeCatalogSchema = z
     /** Версія платформи, що зібрала каталог: суддя сумісності бачить нею оновлення. */
     platformVersion: z.string(),
     snapshotHash: z.string(),
-    provider: z.enum(DATABASE_PROVIDERS),
     /** Проєкт має функції прав: клієнт шле `rights` і підписується на сигнали. */
     rightsSnapshot: z.literal(true).optional(),
     /** Проєкт дозволяє самореєстрацію: host відмовляє старту `open` без нього. */

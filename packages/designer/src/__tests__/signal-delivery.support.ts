@@ -28,7 +28,6 @@ import {
   TICKET_TARGETS_READER_ID,
   TICKET_WRITER_ID,
   runTag,
-  testProvider,
 } from "../../../simetra/test/support"
 import { nodeExec, runContainers } from "../../../simetra/test/db/external"
 import {
@@ -1078,7 +1077,7 @@ export function describeSignalDelivery(mode: "gate" | "bench" = "gate"): void {
           }
         })()
       ).rejects.toThrow("boom")
-      const left = (await runContainers(testProvider(), nodeExec)).filter(
+      const left = (await runContainers(nodeExec)).filter(
         (c) => c.tag === runTag()
       )
       expect(name).not.toBe("")

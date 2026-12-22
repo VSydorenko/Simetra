@@ -18,7 +18,6 @@ describe("scope declarations", () => {
   it("project accepts object and external roots", () => {
     const res = projectSchema.safeParse({
       name: "app",
-      database: { provider: "postgres" },
       scopeKinds: [
         {
           name: "org",
@@ -39,16 +38,12 @@ describe("scope declarations", () => {
     if (!res.success) return
     expect(res.data.scopeKinds[0]?.onRootDelete).toBe("restrict")
     expect(res.data.scopeKinds[1]?.onRootDelete).toBe("cascade")
-    expect(
-      projectSchema.parse({ name: "app", database: { provider: "postgres" } })
-        .scopeKinds
-    ).toEqual([])
+    expect(projectSchema.parse({ name: "app" }).scopeKinds).toEqual([])
   })
 
   it("setFunction accepts the literal membership and nothing else as a string", () => {
     const project = (setFunction: unknown) => ({
       name: "app",
-      database: { provider: "postgres" },
       scopeKinds: [
         {
           name: "org",
@@ -70,7 +65,6 @@ describe("scope declarations", () => {
     expect(
       rules(projectSchema, {
         name: "app",
-        database: { provider: "postgres" },
         scopeKinds: [
           {
             name: "none",
@@ -90,7 +84,6 @@ describe("scope declarations", () => {
     }
     const project = {
       name: "app",
-      database: { provider: "postgres" },
       scopeKinds: [
         {
           name: "org",
@@ -115,7 +108,6 @@ describe("scope declarations", () => {
     expect(
       rules(projectSchema, {
         name: "app",
-        database: { provider: "postgres" },
         defaultSchema: "simetra",
       })
     ).toEqual(["schema.reserved"])

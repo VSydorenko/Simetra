@@ -52,7 +52,6 @@ import {
   profileLayer,
   rightsAdminReadingMembers,
   signUp,
-  testProvider,
 } from "../../../simetra/test/support"
 import {
   heldResource,
@@ -72,7 +71,7 @@ import {
 
 export const SIMETRA = resolve(__dirname, "../../../simetra")
 export const ENV = "SIMETRA_DATABASE_URL"
-export const REQUEST_ROLE = readRoleOf(testProvider())!
+export const REQUEST_ROLE = readRoleOf()!
 
 export const ROLES: MetadataRef = { kind: "Catalog", name: "OrgRoles" }
 export const ASSIGNMENTS: MetadataRef = {

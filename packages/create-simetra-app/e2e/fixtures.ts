@@ -52,10 +52,8 @@ import {
 } from "../../simetra/test/db/external"
 import { s3ConfigOf, s3Of, type S3ClientLike } from "../../simetra/test/db/s3"
 import { INSTANCE_MARKER_KEY } from "simetra/server"
-import {
-  RUNTIME_CATALOG,
-  runSimetraStreamed,
-} from "../template/scripts/db-setup-steps.mjs"
+import { RUNTIME_CATALOG } from "../template/scripts/db-setup-steps.mjs"
+import { runSimetra } from "../template/scripts/run-process.mjs"
 import {
   runObjectPatterns,
   runTag,
@@ -65,7 +63,6 @@ import {
 import {
   LOGIN_SECRETS_FILE,
   devSecret,
-  testProvider,
   testStack,
 } from "../../simetra/test/db/profile"
 import { cookieHeader, send } from "./http"
@@ -360,7 +357,7 @@ async function bringUp(
   if (withSignals) {
     const stand = await startSignals({
       name: `simetra-e2e-signals-${runTag()}`,
-      labels: runContainerLabels(runTag(), testProvider()),
+      labels: runContainerLabels(runTag()),
       origin,
       hostPort: port,
       databaseUrl: signalsDsn(testSuperuserUrl(), database, {
@@ -408,10 +405,10 @@ async function bringUp(
     // Перша прив'язка — командою оператора `simetra files-bind`, як після
     // `db:setup`: без неї завантаження дають `no-binding`. Причину відмови
     // команда друкує сама, як оператору
-    const code = await runSimetraStreamed(
+    const code = await runSimetra(
       ["files-bind", RUNTIME_CATALOG],
       serverEnv.SIMETRA_RUNTIME_DATABASE_URL ?? "",
-      { ...process.env, ...serverEnv }
+      { output: "inherit", env: { ...process.env, ...serverEnv } }
     )
     if (code !== 0) throw new Error(`simetra files-bind exited with ${code}`)
   }

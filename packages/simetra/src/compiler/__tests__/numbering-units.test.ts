@@ -44,7 +44,7 @@ const ITEM = "00000000-0000-4000-8000-0000000a0002"
 const SHARED = "00000000-0000-4000-8000-0000000a0003"
 const LABEL = "00000000-0000-4000-8000-0000000a0004"
 
-/** Профіль `postgres` без ролей, а отже без функцій прав: префікса немає. */
+/** Проєкт без ролей, а отже без функцій прав: префікса немає. */
 let plain: CompiledModel
 /** Домен політик: функції прав і `command_current` є, `Task` — скоупований документ. */
 let rights: CompiledModel
@@ -56,7 +56,7 @@ beforeAll(async () => {
   parse = await loadSqlParser()
   const compiled = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: "postgres" } }),
+      "project.meta.json": project(),
       "documents/Invoice/Invoice.meta.json": document("Invoice", {
         id: INVOICE,
       }),
@@ -75,7 +75,7 @@ beforeAll(async () => {
   rights = withRights.model!
   const sharedProject = await compile(
     metaFiles({
-      "project.meta.json": project({ database: { provider: "postgres" } }),
+      "project.meta.json": project(),
       "numerators/Common/Common.meta.json": numerator("Common", {
         id: SHARED,
         numberType: "Number",
@@ -357,7 +357,7 @@ describe("numbering functions and triggers (нумерація «Тригери 
           )
           .map((u) => u.sql)
           .sort()
-      ).toEqual(executeGrants(`simetra.${name}()`, [], "postgres").sort())
+      ).toEqual(executeGrants(`simetra.${name}()`, []).sort())
     }
   })
 

@@ -13,7 +13,6 @@ import {
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
 import { claimsFor, queryAs, setLocalSetting } from "./connection"
-import { testProvider } from "./profile"
 import {
   deploy,
   describeTransaction,
@@ -34,7 +33,7 @@ import {
  * іншою. Claims — сирим текстом: число з 64 цифр JSON.stringify не передасть.
  */
 
-const ANONYMOUS = PROVIDER_IDENTITY_SOURCES[testProvider()].anonymousClaim!
+const ANONYMOUS = PROVIDER_IDENTITY_SOURCES.anonymousClaim!
 
 type Claims = Record<string, unknown>
 

@@ -331,7 +331,7 @@ function bodyStartLine(unit: VerbatimUnit, plpgsql: PlpgsqlParser): number {
 
 /**
  * Суддя запобіжника виклику над кожною задекларованою definer-функцією з
- * `check` (хоч би які викликачі, зокрема `[]` і лише `service`): функція, чиє тіло не
+ * `check` (хоч би які викликачі, зокрема `[]`): функція, чиє тіло не
  * доводить форму, — `sql.declaration-check-not-applied` (клас ремонту).
  * Судить лише декларації, що пройшли `checkDeclaredChecks`: контракт об'єкта
  * тут існує, а ціль відповідає підпису.
@@ -347,7 +347,7 @@ export function checkDeclaredGuards(
   return declared.flatMap(({ declaration, unit, key }) => {
     const check = declaration.check
     // Викликачів не питаємо: декларація з `check` на definer-функції без
-    // викликачів від імені користувача (`callers: []`, лише `service`) теж
+    // викликачів від імені користувача (`callers: []`) теж
     // мусить довести перевірку — інакше вона мовчки лишається словом без дії,
     // а `withoutFirstGuard` звільняє від `platform-function-call` саме
     // доведений запобіжник.

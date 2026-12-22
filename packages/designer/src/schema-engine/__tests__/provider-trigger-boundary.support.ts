@@ -6,7 +6,6 @@ import {
   acceptDebt,
   metaFiles,
   project,
-  testProvider,
 } from "../../../../simetra/test/support"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
 import { readCensus } from "../census-read"
@@ -24,7 +23,7 @@ import { asSuperuser, inTarget, query } from "../../__tests__/support/db"
 
 const engine = createPgDeltaEngine()
 const reader = createApplyDatabase({ readOnly: true })
-const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
+const scope: EngineScope = { schemas: ["app"] }
 
 /** Таблиця користувачів провайдера, її текстова колонка й власна схема. */
 const SURFACE = {
@@ -146,7 +145,6 @@ async function declaredTrigger(
       metaFiles({
         "project.meta.json": project({
           defaultSchema: "app",
-          database: { provider: testProvider() },
         }),
         "sql/app/functions.sql": FUNCTIONS("app"),
         "sql/private/functions.sql": FUNCTIONS("private"),

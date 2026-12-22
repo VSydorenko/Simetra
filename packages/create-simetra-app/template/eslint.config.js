@@ -67,6 +67,22 @@ const IMPORT_BANS = [
       "The template does not depend on the oracle package (P4-D spec Дх9). Fix: remove the import; tests of the application use @simetrajs/designer/testing",
   },
   {
+    module: "^(?:node:)?child_process$",
+    files: ["scripts/**/*", "src/**/*"],
+    allow: ["scripts/run-process.mjs"],
+    code: "template.child-process",
+    message:
+      "Only scripts/run-process.mjs starts processes, so every failure names the command, the cause and the output tails. Fix: call runSimetra (a simetra command) or runProcess (any other program) of scripts/run-process.mjs",
+  },
+  {
+    // Лише `.mjs`: їх виконує чистий `node`
+    module: "^(?:simetra|@simetrajs/[^/]+)(?:/.*)?$",
+    files: ["scripts/**/*.mjs"],
+    code: "template.script-platform-import",
+    message:
+      "Application scripts reach the platform only through the simetra CLI: one entry, the same in every checkout and install. Fix: run the command with runSimetra of scripts/run-process.mjs; if no command does it, move the code into src/ or a test",
+  },
+  {
     // Тести споживача вхід імпортують, production-код — ніколи (спека
     // тестового входу §4)
     module: "^@simetrajs/designer/testing(?:/.*)?$",

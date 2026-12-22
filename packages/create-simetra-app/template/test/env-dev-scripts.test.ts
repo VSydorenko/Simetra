@@ -54,6 +54,8 @@ describe("scripts that read .env.dev", () => {
     ["dev", "node_modules/vite/bin/vite.js"],
     ["test:db", "node_modules/vitest/vitest.mjs"],
     ["dev-user", "scripts/dev-user.mjs"],
+    ["seed", "scripts/seed.mjs"],
+    ["accounts:import", "scripts/import-accounts.mjs"],
   ])("%s carries the flag and points at a file that exists", (name, file) => {
     const argv = argvOf(name)
     expect(argv[0]).toBe(FLAG)

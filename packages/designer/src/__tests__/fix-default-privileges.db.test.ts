@@ -12,7 +12,6 @@ import { buildPlan, desiredForApply, executePlan } from "simetra/schema"
 import { createApplyDatabase } from "../schema-engine"
 import { acceptDebt } from "../../../simetra/src/compiler/__tests__/helpers"
 import { withRoles } from "../../../simetra/src/compiler/__tests__/fixtures/rights"
-import { testProvider } from "../../../simetra/test/support"
 import {
   engine,
   errors,
@@ -56,7 +55,6 @@ function baseFolder(): Map<string, string> {
     "project.meta.json",
     JSON.stringify({
       ...JSON.parse(files.get("project.meta.json")!),
-      database: { provider: testProvider() },
     })
   )
   return files

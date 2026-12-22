@@ -87,7 +87,7 @@ describe("declareFunction: the record", () => {
     const files = folder(invoker("f"))
     const result = await declare(files, {
       function: { name: "f" },
-      callers: ["service"],
+      callers: [],
     })
     expect(result.ok).toBe(true)
     expect(result.changes.map((c) => c.path)).toEqual([FUNCTIONS])
@@ -99,7 +99,7 @@ describe("declareFunction: the record", () => {
     const [record] = recordsOf(result)
     expect(record).toMatchObject({
       function: { name: "f" },
-      callers: ["service"],
+      callers: [],
     })
     expect(record!.id).toMatch(/^[0-9a-f-]{36}$/)
     expect((await compile(written(files, result as never))).ok).toBe(true)
@@ -108,7 +108,7 @@ describe("declareFunction: the record", () => {
   it("replaces callers and check of an existing record and keeps its id", async () => {
     const id = uuid(881_001)
     const files = folder(definer("f", GUARD), [
-      { id, function: { name: "f" }, callers: ["service"], check: CHECK },
+      { id, function: { name: "f" }, callers: [], check: CHECK },
     ])
     const result = await declare(files, {
       function: { schema: "public", name: "f" },
@@ -133,7 +133,7 @@ describe("declareFunction: the record", () => {
     for (const name of ["c", "a", "b"]) {
       const result = await declareFunction(
         files,
-        { function: { name }, callers: ["service"] },
+        { function: { name }, callers: [] },
         shared
       )
       expect(result.ok).toBe(true)
@@ -339,7 +339,7 @@ describe("declareFunction: the repair class", () => {
       {
         id: uuid(883_002),
         function: { name: "f" },
-        callers: ["service"],
+        callers: [],
         check: CHECK,
       },
     ])
@@ -360,7 +360,7 @@ describe("declareFunction: the repair class", () => {
   // Ціль без `check` дістає нову помилку класу `check-missing`: відмова.
   it("the target declared without a check is refused with check-missing", async () => {
     const files = folder(definer("f") + definer("g"), [
-      { id: uuid(883_003), function: { name: "g" }, callers: ["service"] },
+      { id: uuid(883_003), function: { name: "g" }, callers: [] },
     ])
     expect((await compile(files, { repair: true })).model).toBeDefined()
     // Недекларована `f` лишається як була; нова помилка — `check-missing` `g`.
@@ -411,10 +411,10 @@ describe("declareFunction: other records and verbatim grants", () => {
   // Мутація: `declineWidening` вимкнено — декларація чужої функції видаляє
   // запис `team_ids`, який `fix` свідомо лишив, і `EXECUTE` розширюється.
   it("keeps a record whose platform form would widen EXECUTE", async () => {
-    const files = teamFiles(["service"])
+    const files = teamFiles([])
     const result = await declare(files, {
       function: { name: "other" },
-      callers: ["service"],
+      callers: [],
     })
     expect(result.changes.map((c) => c.path)).toEqual([OTHER_FUNCTIONS])
     expect(applyChanges(files, result.changes).get(TEAM_FUNCTIONS)).toBe(
@@ -428,9 +428,9 @@ describe("declareFunction: other records and verbatim grants", () => {
   })
 
   it("removes a record the platform form covers with the same callers", async () => {
-    const result = await declare(teamFiles(["user", "command", "service"]), {
+    const result = await declare(teamFiles(["user", "command"]), {
       function: { name: "other" },
-      callers: ["service"],
+      callers: [],
     })
     expect(
       result.changes.find((c) => c.path === TEAM_FUNCTIONS)?.content
@@ -468,28 +468,28 @@ describe("declareFunction: the widening note", () => {
   it("a new record names every caller role", async () => {
     const result = await declare(folder(invoker("f")), {
       function: { name: "f" },
-      callers: ["user", "service"],
+      callers: ["user", "command"],
     })
     const [note] = notes(result)
     expect(note).toMatchObject({
       severity: "warning",
       file: FUNCTIONS,
-      params: { function: "public.f", roles: "user, service" },
+      params: { function: "public.f", roles: "user, command" },
     })
   })
 
-  it("replacing service with user names only the user role", async () => {
+  it("adding user to command names only the user role", async () => {
     const files = folder(definer("f", GUARD), [
       {
         id: uuid(882_001),
         function: { name: "f" },
-        callers: ["service"],
+        callers: ["command"],
         check: CHECK,
       },
     ])
     const result = await declare(files, {
       function: { name: "f" },
-      callers: ["user", "service"],
+      callers: ["user", "command"],
       check: CHECK,
     })
     expect(notes(result).map((d) => d.params?.roles)).toEqual(["user"])
@@ -500,13 +500,13 @@ describe("declareFunction: the widening note", () => {
       {
         id: uuid(882_002),
         function: { name: "f" },
-        callers: ["service", "command"],
+        callers: ["command"],
         check: CHECK,
       },
     ])
     const result = await declare(files, {
       function: { name: "f" },
-      callers: ["service"],
+      callers: [],
     })
     expect(notes(result)).toEqual([])
   })

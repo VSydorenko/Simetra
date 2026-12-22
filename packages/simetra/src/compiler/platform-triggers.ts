@@ -1,4 +1,3 @@
-import type { DatabaseProvider } from "simetra/model"
 import {
   AUTHOR_FUNCTION,
   authorTriggerName,
@@ -255,12 +254,11 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
  */
 export function renderModelIndependentLayer(
   table: QualifiedName,
-  provider: DatabaseProvider,
   parse: SqlParser
 ): RenderedUnit[] {
   const key = keyTriggerNames(table.name)
   return [
-    ...renderSharedTriggerFunctions(provider, parse),
+    ...renderSharedTriggerFunctions(parse),
     renderMechanicsTrigger(
       table,
       mechanicsTriggerName(table.name),
@@ -283,14 +281,11 @@ export function renderModelIndependentLayer(
  * шару, що не залежить ні від моделі, ні від таблиці, — еталон зворотної
  * генерації бере її й без жодного тригера.
  */
-export function renderSharedTriggerFunctions(
-  provider: DatabaseProvider,
-  parse: SqlParser
-): RenderedUnit[] {
+export function renderSharedTriggerFunctions(parse: SqlParser): RenderedUnit[] {
   return [
-    ...renderMechanicsFunction(provider, parse),
-    ...renderAuthorFunction(provider, parse),
-    ...renderKeyFunction(provider, parse),
-    ...renderNumberingFunctions(provider, parse),
+    ...renderMechanicsFunction(parse),
+    ...renderAuthorFunction(parse),
+    ...renderKeyFunction(parse),
+    ...renderNumberingFunctions(parse),
   ]
 }

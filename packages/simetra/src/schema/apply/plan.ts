@@ -23,17 +23,12 @@ import {
   PROVIDER_SCHEMAS,
   quoteIdent,
   type CatalogModel,
-  type DatabaseProvider,
   type PhysicalTable,
   type RuntimeCatalog,
   PLATFORM_VERSION,
 } from "simetra/model"
 import {
-  copiesShadowFromTemplate,
-  PROVIDER_EXPECTED_BLIND_FUNCTIONS,
-  PROVIDER_IDENTITY_TRIGGER_LOCKED,
   PROVIDER_INSTALLABLE_EXTENSIONS,
-  PROVIDER_LOCKS,
   type DbConnection,
   type EngineAction,
   type EngineDiagnostic,
@@ -102,7 +97,6 @@ import {
   blindWarning,
   planFunctionChecks,
   readBlindFunctions,
-  type BlindFunctions,
   type PlpgsqlCheckMode,
 } from "./function-checks"
 import {
@@ -122,13 +116,10 @@ import {
   footprintTables,
   planFootprint,
   planLocks,
-  providerStatements,
   readLiveForeignKeys,
   readLockRights,
-  readProviderLocks,
   type FootprintModels,
   type ImplicitLock,
-  type ProviderLockSet,
   type TableLock,
 } from "./locks"
 import { checkOwnerAttributes } from "./owner-gate"
@@ -166,7 +157,6 @@ import {
   preservationTypeRefusals,
   preservationTypeStepRefusals,
   readReservedNames,
-  readServiceAccess,
   readWritePath,
   renameIntent,
   stepConversions,
@@ -239,11 +229,6 @@ export type PlanOutcome =
       status: "planned"
       artifact: PlanArtifact
       diagnostics: EngineDiagnostic[]
-      /**
-       * Скільки сліпих функцій цілі — очікувані пресетом провайдера
-       * (спека промоції §7.2): вивід їх лише лічить, без попередження.
-       */
-      expectedBlindFunctions: number
       rightsOrphans: RightsOrphans
     }
   | {
@@ -310,14 +295,12 @@ function planScope(
     schemas: [...new Set([...model.schemas, ...(marker?.schemas ?? [])])].sort(
       byCodeUnit
     ),
-    provider: model.provider,
   }
 }
 
 const sameScope = (a: EngineScope, b: EngineScope): boolean =>
-  a.provider === b.provider &&
   JSON.stringify([...a.schemas].sort(byCodeUnit)) ===
-    JSON.stringify([...b.schemas].sort(byCodeUnit))
+  JSON.stringify([...b.schemas].sort(byCodeUnit))
 
 /**
  * Секції, що розійшлися між різними базами: без `owner`, бо ролі сесії копії
@@ -689,10 +672,9 @@ export function hasIdentityTriggers(
  */
 export function undeclaredProviderTriggers(
   actions: readonly Pick<EngineAction, "destroyed">[],
-  foreign: ReadonlySet<string>,
-  provider: DatabaseProvider
+  foreign: ReadonlySet<string>
 ): EngineDiagnostic[] {
-  const schemas = new Set(PROVIDER_SCHEMAS[provider])
+  const schemas = new Set(PROVIDER_SCHEMAS)
   return actions.flatMap((action, i) => {
     const step = stepId(i)
     if (!foreign.has(step)) return []
@@ -721,9 +703,7 @@ export interface IdentityTableFacts {
 }
 
 /**
- * Refusal of a plan whose provision triggers cannot be placed, in both profiles. A missing table (or schema) comes
- * first:
- * the provider migration creates it, and only then can grants on it exist.
+ * Refusal of a plan whose provision triggers cannot be placed. A missing table (or schema) comes first: the provider migration creates it, and only then can grants on it exist.
  * `table` is the display name of the identity table.
  */
 export function identityTableRefusal(
@@ -842,22 +822,17 @@ export function storageRefusals(
 }
 
 /**
- * Відмова зняття чи ввімкнення тригерів провізії — лише в профілі, де це
- * може тільки власник таблиці (`PROVIDER_IDENTITY_TRIGGER_LOCKED`).
+ * Відмова зняття чи ввімкнення тригерів провізії: це може лише власник таблиці
+ * ідентичності, а роль застосування має на ній тільки `TRIGGER` (спека профілю
+ * postgres §4.2).
  */
 function lockedIdentityTriggers(
-  steps: Parameters<typeof identityTriggerLocks>[0],
-  provider: DatabaseProvider
+  steps: Parameters<typeof identityTriggerLocks>[0]
 ): EngineDiagnostic[] {
-  if (!PROVIDER_IDENTITY_TRIGGER_LOCKED[provider]) return []
-  const login = PROVIDER_LOGIN_ROLES[provider][0]
+  const login = PROVIDER_LOGIN_ROLES[0]
   if (login === undefined)
-    throw new Error(`internal: no login role of provider ${provider}`)
-  return identityTriggerLocks(
-    steps,
-    PROVIDER_IDENTITY_SOURCES[provider].table,
-    login
-  )
+    throw new Error("internal: the platform data has no provider login role")
+  return identityTriggerLocks(steps, PROVIDER_IDENTITY_SOURCES.table, login)
 }
 
 /**
@@ -939,20 +914,12 @@ export async function buildPlan(
   // 1–2. Бажаний стан і стан застосування цілі; пошкоджений стан лагодять
   // вручну, а не дозволом
   const desired = await desiredForApply(model)
-  // Профіль `postgres` будує тіні з шаблону кластера цілі й окремого сервера
-  // тіней не знає: відмова до платформних ролей і до будь-якого звернення
-  // до бази
-  if (
-    copiesShadowFromTemplate(desired.scope.provider) &&
-    o.shadowBase !== undefined
-  )
-    return refused([applyDiagnostic("plan.shadow-base-unsupported", "error")])
   // Факти сервера й голова ledger — тією самою транзакцією READ ONLY, що й
   // стан: доказ копії репетиції (спека промоції §8) звіряє з ними базу
   // того самого моменту, що й ланцюжок. Сервер, старіший за мінімум
   // платформи, — відмова до версійно залежних читань (`readServerFacts` на
   // Postgres 16 упав би сирим `42703`)
-  const identityTable = PROVIDER_IDENTITY_SOURCES[desired.scope.provider].table
+  const identityTable = PROVIDER_IDENTITY_SOURCES.table
   const read = await dbs.reader.transaction(
     o.target,
     "rollback",
@@ -961,7 +928,7 @@ export async function buildPlan(
       if (unsupported !== undefined) return { ok: false as const, unsupported }
       // Роль без BYPASSRLS читала б стан крізь захист рядків — відмова
       // до будь-якого читання стану й до платформних ролей
-      const ownerGate = await checkOwnerAttributes(tx, desired.scope.provider)
+      const ownerGate = await checkOwnerAttributes(tx)
       if (ownerGate !== undefined)
         return { ok: false as const, unsupported: ownerGate }
       // Тригерам провізії потрібні таблиця ідентичності й `TRIGGER`
@@ -1011,18 +978,11 @@ export async function buildPlan(
     state.status === "applied" ? state.marker.scope : undefined
   const scope = planScope(desired.scope, markerScope)
 
-  // 1а. Ролі, яким бажаний SQL дає гранти (платформні й зовнішні), — на цілі й
-  // на сервері тіні до будь-якої тіні й до гілки промоції (спека designer
+  // 1а. Ролі, яким бажаний SQL дає гранти (платформні й зовнішні), — на цілі
+  // до будь-якої тіні й до гілки промоції (спека designer
   // §3.2): тінь без ролі впала б сирою помилкою гранту, а план промоції будує свої тіні
   const parse = await loadSqlParser()
-  const roles = await checkRoles(
-    dbs.reader,
-    o.target,
-    o.shadowBase,
-    desired.sql,
-    parse,
-    desired.scope.provider
-  )
+  const roles = await checkRoles(dbs.reader, o.target, desired.sql, parse)
   if (roles.refusal !== undefined) return refused(roles.refusal)
 
   // 2а. Власники цілі — до будь-якого витягу: об'єкт ролі, членом якої роль
@@ -1287,15 +1247,11 @@ export async function buildPlan(
       conditionalToPlain: conditionalToPlain(engineActions, applied, 0),
     }
   )
-  const undeclared = undeclaredProviderTriggers(
-    engineActions,
-    foreign,
-    scope.provider
-  )
+  const undeclared = undeclaredProviderTriggers(engineActions, foreign)
   // Зняти тригер провізії з чужої таблиці може лише її власник: відмова з
   // порадою до будь-якого кроку, а не падіння застосування
   const locked = [
-    ...lockedIdentityTriggers(classified, desired.scope.provider),
+    ...lockedIdentityTriggers(classified),
     ...storageRefusals(classified, storage),
   ]
   if (locked.length > 0) return refused([...diagnostics, ...locked])
@@ -1408,7 +1364,6 @@ export async function buildPlan(
   const {
     locks,
     implicitLocks,
-    providerLocks,
     foreignKeys,
     lockWarnings,
     revalidationSearchPath,
@@ -1453,7 +1408,6 @@ export async function buildPlan(
       ...identity,
       locks,
       implicitLocks,
-      providerLocks,
       foreignKeys,
       preamble,
       revalidationSearchPath,
@@ -1489,7 +1443,6 @@ export async function buildPlan(
     ...identity,
     locks,
     implicitLocks,
-    providerLocks,
     foreignKeys,
     preamble,
     revalidationSearchPath,
@@ -1504,7 +1457,6 @@ export async function buildPlan(
   return {
     status: "planned",
     artifact,
-    expectedBlindFunctions: blindFunctions.expected.length,
     rightsOrphans,
     diagnostics: dedupe([
       ...diagnostics,
@@ -1512,7 +1464,7 @@ export async function buildPlan(
       ...undeclared,
       ...lockWarnings,
       ...checkDiagnostics,
-      ...blindWarning(blindFunctions.blind),
+      ...blindWarning(blindFunctions),
       ...proof.diagnostics,
       applyDiagnostic("plan.schema-only-proof", "warning"),
     ]),
@@ -1602,30 +1554,20 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
 
   // Послідовність поза схемою таблиці і шлях запису через API
   // (спека промоції §8) — на живій цілі, до тіні й копій: обидва — відмова з
-  // порадою, і жодна копія тут нічого не уточнить. Привілеї сервісної ролі
-  // (спека промоції §8 «Сервісна роль») — тією самою транзакцією: вид їй
-  // нічого не дає, тож усе прочитане промоція забирає
-  const { blocked, serviceAccess } = await dbs.reader.transaction(
+  // порадою, і жодна копія тут нічого не уточнить
+  const blocked = await dbs.reader.transaction(
     o.target,
     "rollback",
-    async (tx) => ({
-      blocked: [
-        ...(await foreignSequenceRefusals(tx, { record, file: c.file })),
-        ...writePathRefusal(
-          oldTables,
-          await readWritePath(tx, {
-            tables: oldTables,
-            apiRoles: Object.values(PROVIDER_API_ROLES[scope.provider]).filter(
-              (role): role is string => role !== null
-            ),
-          })
-        ),
-      ],
-      serviceAccess: await readServiceAccess(tx, {
-        tables: oldTables,
-        role: PROVIDER_API_ROLES[scope.provider].service,
-      }),
-    })
+    async (tx) => [
+      ...(await foreignSequenceRefusals(tx, { record, file: c.file })),
+      ...writePathRefusal(
+        oldTables,
+        await readWritePath(tx, {
+          tables: oldTables,
+          apiRoles: Object.values(PROVIDER_API_ROLES),
+        })
+      ),
+    ]
   )
   if (blocked.length > 0) return refused(dedupe([...c.diagnostics, ...blocked]))
 
@@ -1810,10 +1752,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
   if (!analysis.ok || hasError(withClone)) return refused(withClone)
   // Той самий гейт тригерів провізії, що й у плані без промоції
   const locked = [
-    ...lockedIdentityTriggers(
-      analysis.steps,
-      c.model.project.database.provider
-    ),
+    ...lockedIdentityTriggers(analysis.steps),
     ...storageRefusals(analysis.steps, c.storage),
   ]
   if (locked.length > 0) return refused([...withClone, ...locked])
@@ -1876,7 +1815,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       // §8): у ній таблиці вже в нових іменах, як у тіні
       clone: cloneModel,
       valueElementColumns: valueElementColumns(c.model),
-      provider: c.model.project.database.provider,
       physical: c.model.physical,
       attributeCase: c.model.project.naming.attributeCase,
       parse,
@@ -2014,13 +1952,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     clone: cloneModel,
     desired: target.extracted.model,
     dependents,
-    serviceAccess: new Map(
-      serviceAccess.map((a) => [
-        tableKey(a.table.schema, a.table.name),
-        a.privileges,
-      ])
-    ),
-    provider: scope.provider,
     parse,
   })
   // `delete:*` — лише з виведених фактів, запис для них не читається
@@ -2035,7 +1966,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
   const {
     locks,
     implicitLocks,
-    providerLocks,
     foreignKeys,
     lockWarnings,
     revalidationSearchPath,
@@ -2113,7 +2043,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       ...c.identity,
       locks,
       implicitLocks,
-      providerLocks,
       foreignKeys,
       preamble: analysis.preamble,
       revalidationSearchPath,
@@ -2146,7 +2075,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     ...c.identity,
     locks,
     implicitLocks,
-    providerLocks,
     foreignKeys,
     preamble: analysis.preamble,
     revalidationSearchPath,
@@ -2161,38 +2089,18 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
   return {
     status: "planned",
     artifact,
-    expectedBlindFunctions: blindFunctions.expected.length,
     rightsOrphans: c.rightsOrphans,
     diagnostics: dedupe([
       ...withClone,
       ...collected.diagnostics,
       ...lockWarnings,
-      ...serviceRoleWarning(serviceAccess),
       ...narrowings,
       ...checkDiagnostics,
-      ...blindWarning(blindFunctions.blind),
+      ...blindWarning(blindFunctions),
       ...proof.diagnostics,
       applyDiagnostic("plan.schema-only-proof", "warning"),
     ]),
   }
-}
-
-/**
- * Втрата доступу сервісного ключа (спека промоції §8 «Сервісна роль»): одне
- * попередження на план з переліком таблиць у старих іменах — так їх знає
- * серверний код, що зараз ходить сервісним ключем.
- */
-function serviceRoleWarning(
-  found: readonly { table: TableName }[]
-): EngineDiagnostic[] {
-  if (found.length === 0) return []
-  return [
-    applyDiagnostic("plan.service-role-access-lost", "warning", {
-      tables: found
-        .map((f) => `${quoteIdent(f.table.schema)}.${quoteIdent(f.table.name)}`)
-        .join(", "),
-    }),
-  ]
 }
 
 /**
@@ -2537,42 +2445,30 @@ async function lockPlan(
      * слідом з першим `d<N>` таблиці.
      */
     data: readonly Pick<PlannedDataTable, "before" | "columns">[]
-    models: Omit<
-      FootprintModels,
-      "live" | "providerStatements" | "providerLocks"
-    >
+    models: Omit<FootprintModels, "live">
   }
 ): Promise<{
   locks: TableLock[]
   implicitLocks: ImplicitLock[]
-  providerLocks: ProviderLockSet[]
   foreignKeys: PlanArtifact["foreignKeys"]
   lockWarnings: EngineDiagnostic[]
   revalidationSearchPath: string
-  blindFunctions: BlindFunctions
+  blindFunctions: string[]
   plpgsqlCheck: PlpgsqlCheckMode
   /** Попередження чи відмова `plan.plpgsql-check-unavailable`. */
   checkDiagnostics: EngineDiagnostic[]
 }> {
   const { scope, steps } = o
-  const statements = providerStatements(steps, o.parse)
-  // Перелік провайдера й FK живої цілі — до сліду: таблиці провайдера й
-  // таблиця поза межею двигуна, що посилається на колонку зі зміною типу,
-  // моделям каталогу невидимі. Права — тією самою транзакцією READ ONLY
+  // FK живої цілі — до сліду: таблиця поза межею двигуна, що посилається на
+  // колонку зі зміною типу, моделям каталогу невидима. Права — тією самою транзакцією READ ONLY
   const {
     footprint,
     rights,
-    providerLocks,
     foreignKeys,
     revalidationSearchPath,
     blindFunctions,
     checks,
   } = await reader.transaction(target, "rollback", async (tx) => {
-    const providerLocks = await readProviderLocks(
-      tx,
-      o.role,
-      PROVIDER_LOCKS[scope.provider]
-    )
     // Таблиці й FK — в артефакт (спека промоції §7.2): раннер звіряє їх
     // тим самим читанням перед блокуваннями
     const subjects = footprintSubjects(steps, o.models)
@@ -2588,20 +2484,14 @@ async function lockPlan(
           },
         ],
       })),
-      ...planFootprint(steps, {
-        ...o.models,
-        live,
-        providerStatements: statements,
-        providerLocks,
-      }),
+      ...planFootprint(steps, { ...o.models, live }),
     ]
     const checks = await planFunctionChecks(tx, {
       promotion: o.promotion,
-      installable: PROVIDER_INSTALLABLE_EXTENSIONS[scope.provider],
+      installable: PROVIDER_INSTALLABLE_EXTENSIONS,
     })
     return {
       footprint,
-      providerLocks,
       foreignKeys: { subjects, live },
       rights: await readLockRights(tx, footprintTables(footprint)),
       revalidationSearchPath: await readSessionSearchPath(tx),
@@ -2609,7 +2499,6 @@ async function lockPlan(
       blindFunctions: await readBlindFunctions(
         tx,
         checks.mode === "unavailable" ? "unavailable" : "available",
-        PROVIDER_EXPECTED_BLIND_FUNCTIONS[scope.provider],
         o.platformFunctions
       ),
     }
@@ -2625,17 +2514,6 @@ async function lockPlan(
           t.name === l.name
       )
     )?.step ?? ""
-  // Таблиця провайдера в попередженні — та, яку провайдер займає через
-  // оператор самого кроку попередження; FK на таблицю провайдера — звичайний
-  // замок кроку
-  const byProvider = (l: TableLock, step: string): boolean => {
-    const ofStep = statements.get(step) ?? []
-    return providerLocks.some(
-      (set) =>
-        set.statements.some((s) => ofStep.includes(s)) &&
-        set.tables.some((t) => t.schema === l.schema && t.name === l.name)
-    )
-  }
   const foreign = [...locks, ...implicitLocks]
     .filter(
       (l) => l.mode === "accessExclusive" && !scope.schemas.includes(l.schema)
@@ -2643,36 +2521,15 @@ async function lockPlan(
     .sort(
       (a, b) => byCodeUnit(a.schema, b.schema) || byCodeUnit(a.name, b.name)
     )
-    .map((l) => ({ lock: l, step: exclusiveStep(l) }))
-  const qualified = (l: TableLock) =>
-    `${quoteIdent(l.schema)}.${quoteIdent(l.name)}`
-  // Таблиці провайдера — одним попередженням на крок: їх займає один
-  // оператор разом, і стоять тоді служби провайдера, а не окрема таблиця
-  const byStep = new Map<string, string[]>()
-  for (const { lock, step } of foreign)
-    if (byProvider(lock, step))
-      byStep.set(step, [...(byStep.get(step) ?? []), qualified(lock)])
-  const lockWarnings = [
-    ...foreign
-      .filter(({ lock, step }) => !byProvider(lock, step))
-      .map(({ lock, step }) =>
-        applyDiagnostic("plan.foreign-exclusive-lock", "warning", {
-          table: qualified(lock),
-          step,
-        })
-      ),
-    ...[...byStep].map(([step, tables]) =>
-      applyDiagnostic("plan.foreign-exclusive-lock", "warning", {
-        table: tables.join(", "),
-        step,
-        services: PROVIDER_LOCKS[scope.provider].services.join(", "),
-      })
-    ),
-  ]
+  const lockWarnings = foreign.map((l) =>
+    applyDiagnostic("plan.foreign-exclusive-lock", "warning", {
+      table: `${quoteIdent(l.schema)}.${quoteIdent(l.name)}`,
+      step: exclusiveStep(l),
+    })
+  )
   return {
     locks,
     implicitLocks,
-    providerLocks,
     foreignKeys,
     lockWarnings,
     revalidationSearchPath,
@@ -2797,8 +2654,7 @@ const environmentFailed = (reason?: string): EngineDiagnostic =>
  * невідтворене середовище, а не стан цілі.
  *
  * Глобальний ADP діє лише на об'єкти, які створює його роль, а кроки на
- * копії створює роль сесії копії (`shadowBase` — інший сервер з іншою роллю
- * адміністрування). Тож за іншої ролі копії засів для ролі плану нічого б не
+ * копії створює роль сесії копії. Тож за іншої ролі копії засів для ролі плану нічого б не
  * дав, і доказ тихо позеленів би; так само власні глобальні ADP ролі копії
  * дали б її об'єктам права, яких на цілі не буде. Інша
  * роль з глобальними ADP хоч з одного боку — гучна відмова, а без них —

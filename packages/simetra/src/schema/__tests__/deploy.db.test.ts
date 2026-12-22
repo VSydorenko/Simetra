@@ -10,7 +10,6 @@ import { renderDesiredState } from "simetra/schema"
 import { readCatalog } from "../../../test/db/catalog"
 import { expectCatalogMatchesSnapshot } from "../../../test/db/compare"
 import { withRollback } from "../../../test/db/connection"
-import { testProvider } from "../../../test/db/profile"
 import {
   accumulationRegisters,
   customTables,
@@ -72,7 +71,7 @@ async function insertOrganization(client: pg.Client): Promise<string> {
 describe("deploy the desired state to the stack database", () => {
   for (const [name, fixture] of FIXTURES) {
     it(name, async () => {
-      const model = await compiled(fixture(testProvider()))
+      const model = await compiled(fixture())
       await withRollback(async (client) => {
         const schemas = await deploy(client, model)
         const catalog = await readCatalog(client, schemas)
@@ -94,8 +93,8 @@ describe("deploy the desired state to the stack database", () => {
   }
 
   it("a foreign key to the identity table deploys without a test-local grant", async () => {
-    const model = await compiled(customTables(testProvider()))
-    const { schema, name } = PROVIDER_IDENTITY_SOURCES[testProvider()].table
+    const model = await compiled(customTables())
+    const { schema, name } = PROVIDER_IDENTITY_SOURCES.table
     await withRollback(async (client) => {
       await deploy(client, model)
       const { rows } = await client.query<{ n: string }>(
@@ -108,7 +107,7 @@ describe("deploy the desired state to the stack database", () => {
   })
 
   it("the comparison notices a snapshot that differs from the catalog", async () => {
-    const model = await compiled(customTables(testProvider()))
+    const model = await compiled(customTables())
     await withRollback(async (client) => {
       const catalog = await readCatalog(client, await deploy(client, model))
       const audit = model.physical.tables.find((t) => t.name === "audit")!
@@ -168,7 +167,7 @@ describe("deploy the desired state to the stack database", () => {
   })
 
   it("the comparison notices enum values in another order", async () => {
-    const model = await compiled(enumerations(testProvider()))
+    const model = await compiled(enumerations())
     await withRollback(async (client) => {
       const catalog = await readCatalog(client, await deploy(client, model))
       expect(model.physical.enumTypes).not.toEqual([])
@@ -184,7 +183,7 @@ describe("deploy the desired state to the stack database", () => {
   })
 
   it("nulls not distinct rejects a second row with null dimension", async () => {
-    const model = await compiled(accumulationRegisters(testProvider()))
+    const model = await compiled(accumulationRegisters())
     await withRollback(async (client) => {
       await deploy(client, model)
       const org = await insertOrganization(client)
@@ -203,7 +202,7 @@ describe("deploy the desired state to the stack database", () => {
   })
 
   it("movement wrapper returns rows", async () => {
-    const model = await compiled(movementQuery(testProvider()))
+    const model = await compiled(movementQuery())
     await withRollback(async (client) => {
       await deploy(client, model)
       // Текст `timestamptz` залежить від поясу сесії — фіксуємо його.

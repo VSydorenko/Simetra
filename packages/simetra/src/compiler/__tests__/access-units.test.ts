@@ -322,7 +322,6 @@ async function units(
     access,
     contracts,
     { tables: [], enumTypes: [] },
-    "postgres",
     "app",
     await loadSqlParser()
   )
@@ -470,7 +469,7 @@ describe("readBoundaries", () => {
 
 describe("buildAccessUnits", () => {
   it("user readers: revoke from PUBLIC and every API role, select to simetra_user and the command role", () => {
-    expect(tableGrants(ITEM, ["user", "command"], "postgres").sort()).toEqual(
+    expect(tableGrants(ITEM, ["user", "command"]).sort()).toEqual(
       [
         "REVOKE ALL ON TABLE public.item FROM PUBLIC;",
         "REVOKE ALL ON TABLE public.item FROM simetra_anon;",
@@ -484,11 +483,7 @@ describe("buildAccessUnits", () => {
   it("anonymous readers keep the revoke from simetra_anon before the grant", () => {
     // Типові привілеї бази могли дати `simetra_anon` більше, зокрема TRUNCATE:
     // грант SELECT сам по собі решти не відкликав би.
-    const grants = tableGrants(
-      ITEM,
-      ["user", "anonymous", "command"],
-      "postgres"
-    )
+    const grants = tableGrants(ITEM, ["user", "anonymous", "command"])
     expect(grants).toContain(
       "REVOKE ALL ON TABLE public.item FROM simetra_anon;"
     )
@@ -578,7 +573,7 @@ describe("buildAccessUnits", () => {
     expect(result.filter((u) => u.class === "policy")).toEqual([])
     expect(result.every((u) => u.class === "grant")).toBe(true)
     expect(result.map((u) => u.sql).sort()).toEqual(
-      tableGrants(ITEM, ["user", "command"], "postgres").sort()
+      tableGrants(ITEM, ["user", "command"]).sort()
     )
   })
 
@@ -795,7 +790,6 @@ describe("conditional publicRead policies (Р-D1-4)", () => {
       conditional,
       domain.contracts,
       domain.physical,
-      domain.project.database.provider,
       domain.project.name,
       await loadSqlParser()
     )
@@ -1893,7 +1887,6 @@ describe("languages role: command grants and published read (Р-B2-3, Р-B2-5)",
     camel = domain.model!
     snake = await compiled({
       "project.meta.json": project({
-        database: { provider: "postgres" },
         naming: { attributeCase: "snake_case" },
         primaryDataLanguage: "uk",
       }),

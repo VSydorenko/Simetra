@@ -19,7 +19,6 @@ import {
   checkPermissions,
   checkOwnerAttributes,
   checkRoles,
-  copiesShadowFromTemplate,
   desiredForApply,
   executePlan,
   FINGERPRINT_VERSION,
@@ -116,11 +115,6 @@ export interface PlanData {
    * ставить на час перевірки й відкочує.
    */
   plpgsqlCheck: PlanArtifact["plpgsqlCheck"]
-  /**
-   * Сліпі функції цілі з переліку пресету провайдера (спека промоції §7.2): не
-   * попередження, лише кількість у виводі.
-   */
-  expectedBlindFunctions: number
   /** Повний перелік сиріт прав цілі: з нього складають пакет очистки (П4 §6.12). */
   rightsOrphans: RightsOrphans
   /**
@@ -148,7 +142,6 @@ type ApplyRun =
     }
   | { shadowFailed: EngineDiagnostic[] }
   | { rolesRefused: EngineDiagnostic[] }
-  | { unsupported: Diagnostic }
 
 export interface ApplyData {
   status: "committed" | "rolledBack"
@@ -210,7 +203,6 @@ function planData(
   file: string,
   artifact: PlanArtifact,
   model: CompiledModel,
-  expectedBlindFunctions: number,
   rightsOrphans: RightsOrphans
 ): PlanData {
   const conversions = new Map(
@@ -248,7 +240,6 @@ function planData(
       defaultPrivileges: artifact.environment.defaultPrivileges,
     },
     plpgsqlCheck: artifact.plpgsqlCheck,
-    expectedBlindFunctions,
     rightsOrphans,
     hostCompatibility: artifact.hostCompatibility,
   }
@@ -351,16 +342,7 @@ export const planTool = defineTool({
       scratch: await applyDatabase({ readOnly: false }),
     }
     const built = await withDatabase(required(database), "plan", (db) =>
-      buildPlan(
-        engine,
-        dbs,
-        model,
-        {
-          target: db.target,
-          ...(db.shadowBase ? { shadowBase: db.shadowBase } : {}),
-        },
-        promotions.records
-      )
+      buildPlan(engine, dbs, model, { target: db.target }, promotions.records)
     )
     if (!built.ok)
       return refusedWith([
@@ -392,13 +374,7 @@ export const planTool = defineTool({
           changes: [],
           diagnostics,
           artifacts: [{ path: file, content: serializePlan(artifact) }],
-          data: planData(
-            file,
-            artifact,
-            model,
-            outcome.expectedBlindFunctions,
-            outcome.rightsOrphans
-          ),
+          data: planData(file, artifact, model, outcome.rightsOrphans),
         }
       }
     }
@@ -608,15 +584,6 @@ export const applyTool = defineTool({
       required(database),
       "apply",
       async (db): Promise<ApplyRun> => {
-        // Профіль `postgres` не має окремого сервера тіней: відмова до
-        // будь-якого звернення до бази, і для застосування, і для репетиції
-        if (
-          copiesShadowFromTemplate(artifact.scope.provider) &&
-          db.shadowBase !== undefined
-        )
-          return {
-            unsupported: diagnostic("plan.shadow-base-unsupported", "", ""),
-          }
         if (input.rehearse !== true)
           return {
             outcome: await executePlan(writer, db.target, artifact, {
@@ -632,18 +599,14 @@ export const applyTool = defineTool({
         // Роль без BYPASSRLS — відмова до платформних ролей і до створення тіні
         const ownerGate = await (
           await applyDatabase({ readOnly: true })
-        ).transaction(db.target, "rollback", (tx) =>
-          checkOwnerAttributes(tx, artifact.scope.provider)
-        )
+        ).transaction(db.target, "rollback", (tx) => checkOwnerAttributes(tx))
         if (ownerGate !== undefined) return { rolesRefused: [ownerGate] }
         // Усі ролі гранту бажаного SQL — до тіні, як у плані (спека designer §3.2)
         const roles = await checkRoles(
           await applyDatabase({ readOnly: true }),
           db.target,
-          db.shadowBase,
           desired.sql,
-          await loadSqlParser(),
-          artifact.scope.provider
+          await loadSqlParser()
         )
         if (roles.refusal !== undefined) return { rolesRefused: roles.refusal }
         // Функції тригерів провайдера поза межею — у тінь до засіву, як у плані
@@ -654,11 +617,7 @@ export const applyTool = defineTool({
         )
         if (!seeds.ok) return { shadowFailed: seeds.diagnostics }
         const shadow = await engine.withDesiredShadow(
-          {
-            target: db.target,
-            ...(db.shadowBase ? { shadowBase: db.shadowBase } : {}),
-            environment: seeds.statements,
-          },
+          { target: db.target, environment: seeds.statements },
           desired.sql,
           artifact.scope,
           (shadowDb) => engine.extract(shadowDb, artifact.scope)
@@ -678,8 +637,6 @@ export const applyTool = defineTool({
     if (!executed.ok) return refusedWith(failureDiagnostics(executed))
     if ("shadowFailed" in executed.value)
       return refusedWith(executed.value.shadowFailed.map(fromEngine))
-    if ("unsupported" in executed.value)
-      return refusedWith([executed.value.unsupported])
     if ("rolesRefused" in executed.value)
       return refusedWith(executed.value.rolesRefused.map(fromEngine))
     const outcome = executed.value.outcome

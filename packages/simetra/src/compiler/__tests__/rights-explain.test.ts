@@ -243,7 +243,6 @@ function withPublishedTask(domain: CompiledModel): CompiledModel {
       ),
     },
     domain.physical,
-    domain.project.database.provider,
     domain.project.name,
     parse
   )
@@ -302,7 +301,7 @@ function rowNamed(rows: Row[], policy: string): Row {
  * (ім'я, `permissive`/`restrictive`) — те, що пояснення мусить назвати.
  */
 function selectPolicies(model: CompiledModel, table: string): string[][] {
-  const user = PROVIDER_API_ROLES.postgres.user
+  const user = PROVIDER_API_ROLES.user
   return model.sqlUnits
     .filter((u) => u.generator === "access" && u.class === "policy")
     .map(
@@ -398,8 +397,8 @@ describe("rights_explain", () => {
     expect(grants).toEqual(
       [
         `REVOKE EXECUTE ON ${target} FROM PUBLIC;`,
-        `REVOKE EXECUTE ON ${target} FROM ${PROVIDER_API_ROLES.postgres.anonymous};`,
-        `GRANT EXECUTE ON ${target} TO ${PROVIDER_API_ROLES.postgres.user};`,
+        `REVOKE EXECUTE ON ${target} FROM ${PROVIDER_API_ROLES.anonymous};`,
+        `GRANT EXECUTE ON ${target} TO ${PROVIDER_API_ROLES.user};`,
         `GRANT EXECUTE ON ${target} TO ${PLATFORM_ROLES.command};`,
       ].sort()
     )
@@ -442,7 +441,6 @@ describe("rights_explain", () => {
         ),
       },
       domain.physical,
-      "postgres",
       domain.project.name,
       parse
     )
@@ -853,7 +851,6 @@ describe("rights_explain", () => {
         ),
       },
       languages.physical,
-      "postgres",
       languages.project.name,
       parse
     )

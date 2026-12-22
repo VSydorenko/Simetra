@@ -2,7 +2,6 @@ import type { Node } from "libpg-query"
 import {
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
-  type DatabaseProvider,
   type GrantPurpose,
   type PhysicalTable,
 } from "simetra/model"
@@ -102,7 +101,6 @@ export interface PolicyFunctionsInput {
   units: readonly VerbatimUnit[]
   /** Таблиці фізичного знімка: ключ T, колонки входів, стан RLS. */
   tables: readonly PhysicalTable[]
-  provider: DatabaseProvider
   /**
    * Інші форми платформи (функції множини, обробники, функції значень
    * виміру): функцією політики вони не бувають.
@@ -114,20 +112,8 @@ export interface PolicyFunctionsInput {
   plpgsql: PlpgsqlParser
 }
 
-/**
- * Явні функції ідентичності провайдера — актор у прив'язці результату. Не
- * весь `PROVIDER_FUNCTIONS`: `auth.role()` і `auth.jwt()` актора не
- * називають, тож рівність з ними прив'язкою не є.
- */
-const PROVIDER_ACTOR_FUNCTIONS: Readonly<
-  Record<DatabaseProvider, readonly string[]>
-> = {
-  supabase: [qualifiedName("auth", "uid")],
-  postgres: [],
-}
-
-/** Призначення, ролі яких мають сесію користувача чи сервісу (§5.8). */
-const SESSION_PURPOSES: readonly GrantPurpose[] = ["user", "service", "command"]
+/** Призначення, ролі яких мають сесію користувача (§5.8). */
+const SESSION_PURPOSES: readonly GrantPurpose[] = ["user", "command"]
 
 /** Функції ролі сесії: у тілі від власника вони означали б іншу роль. */
 const SESSION_ROLE_VALUES: ReadonlySet<string> = new Set([
@@ -776,13 +762,13 @@ function callerPurposes(
   candidate: Candidate,
   candidates: ReadonlyMap<string, Candidate>,
   grants: readonly GrantFact[],
-  { provider, units, tables }: PolicyFunctionsInput
+  { units, tables }: PolicyFunctionsInput
 ): GrantPurpose[] | undefined {
   const { table } = candidate.form
   if (table === undefined) return undefined
   const purposes = new Set<GrantPurpose>()
   for (const role of new Set(candidate.callers.flatMap((p) => p.roles))) {
-    const own = sessionPurposes(role, provider)
+    const own = sessionPurposes(role)
     if (
       own === undefined ||
       !readsKeys(role, candidate, candidates, tables) ||
@@ -898,27 +884,22 @@ function usesSchema(
   )
 }
 
-/** Призначення ролі `TO`, якщо вона — роль сесії профілю; інакше `undefined`. */
-function sessionPurposes(
-  role: string,
-  provider: DatabaseProvider
-): GrantPurpose[] | undefined {
+/** Призначення ролі `TO`, якщо вона — роль сесії; інакше `undefined`. */
+function sessionPurposes(role: string): GrantPurpose[] | undefined {
   if (role === PUBLIC || role === "") return undefined
-  const purposes = callersOfRole(role, provider)
+  const purposes = callersOfRole(role)
   return purposes !== undefined &&
     purposes.every((p) => SESSION_PURPOSES.includes(p))
     ? purposes
     : undefined
 }
 
-/** Роль профілю чи платформи: її відмінність від інших ролей доведена. */
-function knownRoles(provider: DatabaseProvider): ReadonlySet<string> {
-  return new Set(
-    [
-      ...Object.values(PROVIDER_API_ROLES[provider]),
-      ...Object.values(PLATFORM_ROLES),
-    ].filter((r): r is string => typeof r === "string")
-  )
+/** Роль API чи платформи: її відмінність від інших ролей доведена. */
+function knownRoles(): ReadonlySet<string> {
+  return new Set<string>([
+    ...Object.values(PROVIDER_API_ROLES),
+    ...Object.values(PLATFORM_ROLES),
+  ])
 }
 
 /**
@@ -1069,7 +1050,7 @@ const INPUT_MODES: ReadonlySet<string> = new Set([
  * призначеннями; з причинами — одна діагностика класу ремонту.
  */
 export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
-  const { units, provider, forms, parse } = input
+  const { units, forms, parse } = input
   const policies = units.flatMap((u) => policyOf(u) ?? [])
   const formIdentity = (form: PlatformFormSource) =>
     functionIdentity(form.function.schema, form.function.name, [])
@@ -1105,12 +1086,11 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
     ...input.membershipFunctions,
   ])
   const actors = new Set([
-    ...PROVIDER_ACTOR_FUNCTIONS[provider],
     qualifiedName(CURRENT_USER_FUNCTION.schema, CURRENT_USER_FUNCTION.name),
   ])
   const grants = grantFacts(units, parse)
   const bounds = new BoundCheck(input)
-  const known = knownRoles(provider)
+  const known = knownRoles()
   const result: PolicyFunctions = {
     functions: [],
     diagnostics: [],

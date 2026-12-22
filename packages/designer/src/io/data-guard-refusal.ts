@@ -14,7 +14,7 @@ const MESSAGES: Readonly<Record<DataGuardDetail, string>> = {
   "not-development":
     "The database is not marked as a development database: the database-level setting simetra.environment = 'development' is missing. A superuser sets it on the local development database only. Agent access to other databases comes in a later version. Nothing changed.",
   "login-refused":
-    "The connection string must use the runtime login role: a role that is not a superuser, does not bypass row-level security, is neither the migrator nor the provider service role, and may switch to the platform command role. Nothing changed.",
+    "The connection string must use the runtime login role: a role that is not a superuser, does not bypass row-level security, is not the migrator, and may switch to the platform command role. Nothing changed.",
 }
 
 /**

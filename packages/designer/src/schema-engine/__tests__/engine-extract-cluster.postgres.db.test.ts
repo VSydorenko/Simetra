@@ -2,11 +2,7 @@ import type pg from "pg"
 import { PROVIDER_OWNER_ROLES, quoteIdent } from "simetra/model"
 import type { EngineScope } from "simetra/schema"
 import { describe, expect, it } from "vitest"
-import {
-  superuserClient,
-  testProvider,
-  testRoleName,
-} from "../../../../simetra/test/support"
+import { superuserClient, testRoleName } from "../../../../simetra/test/support"
 import { withCopy } from "../../__tests__/support/db"
 import { createPgDeltaEngine } from ".."
 
@@ -25,7 +21,7 @@ import { createPgDeltaEngine } from ".."
  */
 
 const engine = createPgDeltaEngine()
-const OWNER = PROVIDER_OWNER_ROLES[testProvider()]
+const OWNER = PROVIDER_OWNER_ROLES
 const schema = testRoleName("cmtsch")
 const table = "note"
 const view = "note_view"
@@ -47,7 +43,7 @@ describe("extract of a database with cluster object comments", () => {
   it("yields comment units only for the database objects of the control set", async () => {
     await withCopy("template template0", async (url, database) => {
       const admin = await superuserClient(database)
-      const scope: EngineScope = { schemas: [schema], provider: testProvider() }
+      const scope: EngineScope = { schemas: [schema] }
       const errors: unknown[] = []
       let roleCreated = false
       let subscriptionCreated = false

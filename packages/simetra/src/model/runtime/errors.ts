@@ -132,8 +132,6 @@ export const PRIVILEGED_LOGIN_REASONS = {
   databaseOwner: "database-owner",
   /** A login role of the provider (`PROVIDER_LOGIN_ROLES`). */
   providerLogin: "provider-login",
-  /** The service role of the profile (`PROVIDER_API_ROLES[provider].service`). */
-  service: "service",
 } as const
 
 /**

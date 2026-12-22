@@ -9,12 +9,7 @@ import {
   compile,
   type CompiledModel,
 } from "simetra/compiler"
-import {
-  PLATFORM_ROLES,
-  type DatabaseProvider,
-  type MetadataRef,
-  type Operation,
-} from "simetra/model"
+import { PLATFORM_ROLES, type MetadataRef, type Operation } from "simetra/model"
 import { readRoleOf } from "simetra/server"
 import {
   DATA_GUARD_FACTS_SQL,
@@ -33,7 +28,6 @@ import {
   policyDomain,
   profileLayer,
   runtimeValuesLayer,
-  testProvider,
 } from "../../../simetra/test/support"
 import { withObjectModule } from "./helpers/object-module"
 import {
@@ -60,12 +54,11 @@ export const ASSIGNMENTS: MetadataRef = {
   name: "OrgRoleAssignments",
 }
 
-export const REQUEST_ROLE = readRoleOf(testProvider())!
+export const REQUEST_ROLE = readRoleOf()!
 
 export interface Env {
   dir: string
   model: CompiledModel
-  provider: DatabaseProvider
   /** Ціль від імені мігратора (власник схеми `simetra`). */
   url: string
   owner: pg.Client
@@ -136,7 +129,6 @@ export const heldEnv = () =>
               use({
                 dir,
                 model,
-                provider: model.project.database.provider,
                 url,
                 owner,
                 login,
@@ -236,7 +228,7 @@ export function dataToolsHelpers(env: () => Env) {
       await query<GuardFacts>(
         loginUrl,
         DATA_GUARD_FACTS_SQL,
-        dataGuardFactsParams(env().provider)
+        dataGuardFactsParams()
       )
     )[0]!
 

@@ -168,7 +168,6 @@ export const LOGIN_FACTS_NONE = {
   write_all_data: "f",
   database_owner: "f",
   provider_login: "f",
-  service: "f",
 }
 
 /**

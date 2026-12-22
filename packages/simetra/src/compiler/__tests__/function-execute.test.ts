@@ -154,7 +154,6 @@ describe("buildFunctionExecuteUnits", () => {
   it("a declared set function revokes PUBLIC and simetra_anon and grants simetra_user and the command role", () => {
     const units = buildFunctionExecuteUnits(
       sources([{ schema: "public", name: "my_orgs" }], []),
-      "postgres",
       "app",
       parse
     )
@@ -177,7 +176,6 @@ describe("buildFunctionExecuteUnits", () => {
   it("a declared set function is executable by the command role", () => {
     const sql = buildFunctionExecuteUnits(
       sources([{ schema: "public", name: "my_orgs" }], []),
-      "postgres",
       "app",
       parse
     ).map((u) => u.sql)
@@ -199,7 +197,6 @@ describe("buildFunctionExecuteUnits", () => {
     ).toEqual(
       buildFunctionExecuteUnits(
         sources([{ schema: "public", name: "my_orgs" }], []),
-        "postgres",
         "TestApp",
         parse
       )
@@ -220,7 +217,6 @@ describe("buildFunctionExecuteUnits", () => {
   it("a subscription handler is revoked from PUBLIC and every API role", () => {
     const units = buildFunctionExecuteUnits(
       sources([], [{ schema: "public", name: "stamp" }]),
-      "postgres",
       "app",
       parse
     )
@@ -412,8 +408,7 @@ describe("EXECUTE of declared, dimension and module functions", () => {
       ],
     },
     {
-      // Сервісної ролі профіль `postgres` не має: призначення пропускається.
-      callers: ["anonymous", "service", "command"],
+      callers: ["anonymous", "command"],
       expected: [
         "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
         "REVOKE EXECUTE ON FUNCTION public.f() FROM simetra_user;",
@@ -444,12 +439,12 @@ describe("EXECUTE of declared, dimension and module functions", () => {
     }
   )
 
-  it("a declared definer function with callers service is revoked from PUBLIC and every other API role", async () => {
+  it("a declared definer function without callers is revoked from PUBLIC and every API role", async () => {
     const sql = await executeSql({
       "sql/public/fns.sql": closedFn("public.svc", "", true),
       "sql/public/fns.functions.json": functionsFile({
         function: { name: "svc" },
-        callers: ["service"],
+        callers: [],
       }),
     })
     expect(sql).toEqual(
@@ -561,20 +556,20 @@ describe("sql.generated-grant on declared, dimension and module functions", () =
     return result.diagnostics.map((d) => [d.code, d.params?.object])
   }
 
-  const service = {
+  const closed = {
     "sql/public/fns.sql": closedFn("public.svc", "", true),
     "sql/public/fns.functions.json": functionsFile({
       function: { name: "svc" },
-      callers: ["service"],
+      callers: [],
     }),
   }
 
   it.each(["simetra_anon", PLATFORM_ROLES.command])(
-    "a verbatim grant to %s on a declared definer function with callers service",
+    "a verbatim grant to %s on a declared definer function without callers",
     async (role) => {
       expect(
         await generatedGrants(
-          service,
+          closed,
           `GRANT EXECUTE ON FUNCTION public.svc() TO ${role};`
         )
       ).toEqual([["sql.generated-grant", "public.svc()"]])
@@ -584,7 +579,7 @@ describe("sql.generated-grant on declared, dimension and module functions", () =
   it("a verbatim revoke on a declared function", async () => {
     expect(
       await generatedGrants(
-        service,
+        closed,
         "REVOKE EXECUTE ON FUNCTION public.svc() FROM simetra_user;"
       )
     ).toEqual([["sql.generated-grant", "public.svc()"]])
@@ -733,7 +728,6 @@ describe("EXECUTE of functions with quoted identifier parts", () => {
     }))
     const sql = buildFunctionExecuteUnits(
       { forms: [], declared, units, moduleOwners: new Set() },
-      "postgres",
       "app",
       parse
     ).map((u) => u.sql)
@@ -881,7 +875,6 @@ describe("sql.function-argument-type-reference", () => {
     expect(
       buildFunctionExecuteUnits(
         { forms: [], declared, units, moduleOwners: new Set() },
-        "postgres",
         "app",
         parse
       )

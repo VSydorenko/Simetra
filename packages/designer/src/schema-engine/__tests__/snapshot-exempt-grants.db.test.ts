@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
 import { PLATFORM_ROLES } from "simetra/model"
-import {
-  readReferenceDomain,
-  testProvider,
-} from "../../../../simetra/test/support"
+import { readReferenceDomain } from "../../../../simetra/test/support"
 import { query } from "../../__tests__/support/db"
 import {
   applyArtifact,
@@ -31,11 +28,6 @@ const IDENTITIES = "simetra.identities"
 
 async function referenceModel(): Promise<CompiledModel> {
   const files = readReferenceDomain()
-  const project = JSON.parse(files.get("project.meta.json")!) as {
-    database: { provider: string }
-  }
-  project.database.provider = testProvider()
-  files.set("project.meta.json", JSON.stringify(project))
   const compiled = await compile(files)
   expect(compiled.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   // Без каталогів прав знімка актора немає, і `identities` не виняток

@@ -86,11 +86,8 @@ issue закрили.
   `fingerprint-coverage.ts`) — новий вид факту чи ребра ламає typecheck або
   DB-тест на багатому каталозі; невідомий `SET` у преамбулі —
   `engine.preamble-unknown` (`ENGINE_PREAMBLE_ALLOWED`, `port.ts`); переліки
-  ролей, схем і розширень провайдера (`schema/engine/provider/postgres.ts`)
-  тримає контрактний тест адаптера.
-- **Тінь.** Лише тієї самої мажорної версії сервера
-  (`ShadowServerMismatchError`): двигун читає каталог версійно залежними
-  запитами.
+  схем і розширень провайдера (`PROVIDER_SCHEMAS` у T0,
+  `schema/engine/provider/presets.ts`) тримають тести адаптера.
 
 ### Під наглядом
 
@@ -120,9 +117,8 @@ issue закрили.
 
 `better-auth` 1.7.12 — рантайм-залежність шаблону
 (`packages/create-simetra-app/template/package.json`) і `devDependencies` пакетів
-`simetra`, `@simetrajs/designer` і `create-simetra-app`; усі піни оновлюють разом.
-Група версій syncpack пакета `@simetrajs/designer` не охоплює (#1059): його пін
-звіряють руками. `kysely` — лише `devDependencies` пакета `simetra`: найновіша версія
+`simetra`, `@simetrajs/designer` і `create-simetra-app`; усі піни оновлюють разом,
+збіг тримає група версій syncpack. `kysely` — лише `devDependencies` пакета `simetra`: найновіша версія
 в межах `^0.28.17 || ^0.29`, опублікована щонайменше за 14 днів до піна. У `simetra`
 обидві потрібні DB-тестам стека `postgres`: хелпер
 `packages/simetra/test/db/better-auth.ts` запускає міграцію Better Auth, щоб
@@ -130,9 +126,10 @@ issue закрили.
 і `packages/designer/eslint.zones.js`) і тарболи не оголошують (гейт пакування).
 Міграція йде без `schemaName`: з ним Better Auth шле `CREATE SCHEMA IF NOT EXISTS`,
 а Postgres перевіряє `CREATE` на базі раніше за `IF NOT EXISTS`. На оновленні —
-звірити `getMigrations`, порядок колонок `user` з `PROVIDER_EVENT_SOURCES.postgres`,
+звірити `getMigrations`, порядок колонок `user` з `PROVIDER_EVENT_SOURCES`,
 поведінку `search_path` і перелік дій `ValidateUserInfoAction`: охоронець прив'язки
-шаблону (`server/auth.ts`) судить їх поіменно (#1055).
+шаблону (`server/auth.ts`) судить їх поіменно, а невідому відмовляє; нова дія
+дає помилку типу.
 
 ## `centrifuge` — клієнт Centrifugo
 

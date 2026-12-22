@@ -14,7 +14,6 @@ import {
 import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
 import { claimsFor, queryAs, withRollback } from "./connection"
-import { testProvider } from "./profile"
 import { deploy, insert } from "./rights-seed"
 
 /**
@@ -29,8 +28,7 @@ import { deploy, insert } from "./rights-seed"
  * тесту, тож відкат прибирає все, що вона створила.
  */
 
-const provider = testProvider()
-const USER_ROLE = PROVIDER_API_ROLES[provider].user
+const USER_ROLE = PROVIDER_API_ROLES.user
 
 /** Явна функція ідентичності провайдера чи платформи. */
 const ACTOR = "(SELECT simetra.current_user_id())"
@@ -69,7 +67,7 @@ export const files = ({
 }) =>
   acceptDebt(
     metaFiles({
-      "project.meta.json": project({ database: { provider } }),
+      "project.meta.json": project(),
       "catalogs/Users/Users.meta.json": catalog("Users", {
         role: "users",
         scope: "none",

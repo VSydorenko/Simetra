@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../../node_modules/simetra/schemas/roles.schema.json",
+  "$schema": "../../../node_modules/simetra/schemas/roles.schema.json",
   "id": "d5854996-3f68-4e32-828d-da650c176f76",
   "kind": "Role",
   "name": "ClientReader",

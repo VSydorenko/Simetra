@@ -1,7 +1,6 @@
 import {
   CommandFailure,
   wireReadPartsResultSchema,
-  type DatabaseProvider,
   type SourceAdapter,
   type WireReadPart,
   type WireReadParts,
@@ -73,25 +72,10 @@ export function serverFunctionPort(
   }
 }
 
-// Таблиця вибору за профілем (читання даних «Адаптер джерела»): новий профіль у
-// `DATABASE_PROVIDERS` без рядка тут — помилка типів, тож вибір для нього
-// робиться явно. Адаптера PostgREST немає: профіль `supabase` заморожено.
-const DEFAULT_SOURCE: Record<DatabaseProvider, "serverFunction"> = {
-  supabase: "serverFunction",
-  postgres: "serverFunction",
-}
-
-/**
- * Picks the source adapter: the application override, otherwise the default
- * of the database profile (Server Function for every profile).
- */
+/** Picks the source adapter: the application override, otherwise Server Function. */
 export function selectSource(options: {
-  profile: DatabaseProvider
   override?: SourceAdapter
   serverFunction: SourceAdapter
 }): SourceAdapter {
-  if (options.override !== undefined) return options.override
-  return { serverFunction: options.serverFunction }[
-    DEFAULT_SOURCE[options.profile]
-  ]
+  return options.override ?? options.serverFunction
 }

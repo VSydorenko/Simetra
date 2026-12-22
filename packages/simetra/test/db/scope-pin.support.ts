@@ -22,7 +22,6 @@ import {
 import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
 import { member, organization } from "./membership.support"
-import { testProvider } from "./profile"
 import { assignmentRow, deploy, insert } from "./rights-seed"
 
 /**
@@ -59,7 +58,6 @@ export function pinDomain(rights: PinRights): Map<string, string> {
   const users = { kind: "Catalog", name: "Users" }
   const files = metaFiles({
     "project.meta.json": project({
-      database: { provider: testProvider() },
       scopeKinds: [
         {
           id: ORG_KIND,

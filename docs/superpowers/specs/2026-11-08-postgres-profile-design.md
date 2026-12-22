@@ -3,12 +3,12 @@
 > **Ухвалено:** 2026-11-08, рішення — архітекторка. Закриває
 > відкриті питання §5 [спеки профілів провайдера](2026-10-23-provider-profiles-design.md).
 > **Напрям власника (2026-11-08,
-> [ADR-0084](../../adr/0084-postgres-profile-primary.md)).** Профіль `postgres` — основний: чистий
+> [ADR-0084](../../adr/0084-postgres-profile-primary.md)).** Профіль `postgres` — єдиний
+> ([ADR-0184](../../adr/0184-single-provider-postgres.md)): чистий
 > Postgres 17, Centrifugo (сигнали), Garage (файли), Better Auth
-> (ідентичність). Профіль `supabase` лишається. Realtime — частина стеку з
-> першого дня в **обох** профілях; транспорт сигналу один — outbox →
-> вбудований PG-споживач Centrifugo → канал з токеном від сервера. Supabase
-> Realtime не використовується й у профілі `supabase`.
+> (ідентичність). Realtime — частина стеку з першого дня; транспорт сигналу
+> один — outbox → вбудований PG-споживач Centrifugo → канал з токеном від
+> сервера. Supabase Realtime не використовується.
 > **Межа з механізмом реалтайму.** Формат сигналу, канали,
 > `signal_topic_allowed` в обох режимах, `runtime.authorizeChannels`,
 > політика `INSERT` на outbox у режимі відправки, порт каналу з `recovered`
@@ -22,36 +22,32 @@
 
 Спека профілів (ПП1–ПП7) ухвалила форму профілю `postgres`, але лишила
 механізми її §5 відкритими. Ця спека дає їм правило, причину, вплив на код
-і тест, а також стек розробки й CI для обох профілів і порядок блоків.
+і тест, а також стек розробки й CI і порядок блоків.
 
 **Критерії успіху:**
 
 1. Застосунок на `postgres` запускається без жодного компонента Supabase:
    Postgres 17 з contrib, Garage, Better Auth у host-і; Centrifugo поруч зі стендом застосунку.
-2. Застосунок перемикається між профілями зміною `database.provider` і
-   переходом даних; метадані й модулі не змінюються (ПП1).
-3. Шлях сигналу однаковий в обох профілях: та сама таблиця outbox, той самий
-   споживач, ті самі канали й токени.
-4. DB-тести платформи йдуть на стеку `postgres` типово; на стеку `supabase`
-   лишаються регресійні набори прийому й пресета провайдера.
+2. Шлях сигналу один: таблиця outbox, споживач, канали й токени.
+3. DB-тести платформи йдуть на стеку `postgres`.
 
 ## 2. Рішення
 
 | № | Рішення | Чому |
 | --- | --- | --- |
-| ПГ1 | **Ролі запиту `postgres` створює платформа:** `simetra_user` (запит користувача) і `simetra_anon` (анонімна сесія, гість), обидві `NOLOGIN NOINHERIT`; `simetra_runtime` — член обох з `SET`. Сервісної ролі профіль не має: `PROVIDER_API_ROLES.postgres.service` — `null` (§3) | [ADR-0087](../../adr/0087-postgres-profile-roles.md) |
+| ПГ1 | **Ролі запиту `postgres` створює платформа:** `simetra_user` (запит користувача) і `simetra_anon` (анонімна сесія, гість), обидві `NOLOGIN NOINHERIT`; `simetra_runtime` — член обох з `SET`. Сервісної ролі профіль не має (§3) | [ADR-0087](../../adr/0087-postgres-profile-roles.md) |
 | ПГ2 | **Роль-власник `simetra_owner`:** `LOGIN NOSUPERUSER NOINHERIT BYPASSRLS CREATEDB NOCREATEROLE NOREPLICATION`; від неї йде застосування. План у профілі `postgres` відмовляє `plan.owner-not-bypassrls`, коли роль застосування не має `BYPASSRLS` і не суперкористувач (§3.3) | [ADR-0087](../../adr/0087-postgres-profile-roles.md) |
 | ПГ3 | **Кластерні ролі створює один крок `simetra roles` від суперкористувача;** далі `simetra_owner` суперкористувача не потребує (§3.4) | [ADR-0087](../../adr/0087-postgres-profile-roles.md) |
-| ПГ4 | **Пресет ідентичності Better Auth** — запис даних `PROVIDER_IDENTITY_SOURCES.postgres`: схема `better_auth`, таблиця `user`, ключ `id` типу uuid, імена `name` → `email`, анонімність `isAnonymous`, без м'якого видалення, ключ провайдера `better-auth` (§4) | [ADR-0062](../../adr/0062-identity-provider-as-preset.md) |
+| ПГ4 | **Пресет ідентичності Better Auth** — запис даних `PROVIDER_IDENTITY_SOURCES`: схема `better_auth`, таблиця `user`, ключ `id` типу uuid, імена `name` → `email`, анонімність `isAnonymous`, без м'якого видалення, ключ провайдера `better-auth` (§4) | [ADR-0062](../../adr/0062-identity-provider-as-preset.md) |
 | ПГ5 | **Claims із сесії Better Auth формує host:** `{ sub: user.id, is_anonymous }`; JWT для бази немає, claims ставить `set_config` (§4.4) | [ADR-0062](../../adr/0062-identity-provider-as-preset.md) |
-| ПГ6 | **Outbox — `simetra.signal_outbox` у форматі споживача Centrifugo**, один розділ, `id bigserial`, тригер `NOTIFY` рівня оператора; однакова в обох профілях ([Реалтайм](../../architecture/realtime.md) «Outbox і споживач») | [ADR-0083](../../adr/0083-realtime-one-transport-outbox-centrifugo.md) |
+| ПГ6 | **Outbox — `simetra.signal_outbox` у форматі споживача Centrifugo**, один розділ, `id bigserial`, тригер `NOTIFY` рівня оператора ([Реалтайм](../../architecture/realtime.md) «Outbox і споживач») | [ADR-0083](../../adr/0083-realtime-one-transport-outbox-centrifugo.md) |
 | ПГ7 | **Споживач outbox — логін `simetra_signals`** з `SELECT` і `DELETE` лише на outbox через групову роль `simetra_signal_consumer` (членство `SET`, роль ставить `ALTER ROLE … SET role`); обидва DSN споживача — пряме з'єднання або пулер у сесійному режимі, transaction-режим заборонено ([Реалтайм](../../architecture/realtime.md) «Outbox і споживач») | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
 | ПГ8 | **Простори Centrifugo `simetra`, `simetra-rights`, `simetra-user`** з історією й `force_recovery`; клієнт не публікує, не читає історію й не підписується без токена ([Реалтайм](../../architecture/realtime.md) «Простори Centrifugo», «Токени») | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
 | ПГ9 | **Токени Centrifugo — EdDSA (Ed25519), ключі через JWKS host-а**, з `kid` і правилом перекриття під час ротації; TTL токена каналу 5 хв, з'єднання — 15 хв ([Реалтайм](../../architecture/realtime.md) «Токени») | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
 | ПГ10 | **Порт сервера сигналів вузький — лише видача токенів** (з'єднання, канал) і JWKS; публікації йдуть через outbox, присутності немає ([Реалтайм](../../architecture/realtime.md) «Порт сервера сигналів») | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
 | ПГ11 | **Порт сховища файлів** `FileStore` (put, get, delete) зі структурним адаптером S3; файл — рядок об'єкта з властивістю `storage`; ключ виводиться з id об'єкта й рядка (`o/<об'єкт>/<id>`) і в рядку не зберігається; розмір і тип пише лише платформа — тригер вкладення із запису `simetra.file_attach`, який кличе лише роль `simetra_files` (§3.1, §8); облік обсягу — тригер у транзакції запису рядка (§8) | [ADR-0060](../../adr/0060-files-row-plus-store-port.md) |
 | ПГ12 | **Перехідного PostgREST у `postgres` немає.** Джерело читання — лише Server Function (ПП2) (§9) | [ADR-0058](../../adr/0058-read-source-by-profile.md) |
-| ПГ13 | **Стек розробки й CI `postgres` — docker compose:** Postgres 17 (образ репо з pgTAP і `plpgsql_check`), Garage; Centrifugo у стеку немає (§10.1); команди `pnpm db:pg:*`; DB-тести типово йдуть на ньому; стек `supabase` заморожено — лише ручний прогін (§10, ADR-0117) | [ADR-0063](../../adr/0063-tests-without-provider-cli.md) |
+| ПГ13 | **Стек розробки й CI `postgres` — docker compose:** Postgres 17 (образ репо з pgTAP і `plpgsql_check`), Garage; Centrifugo у стеку немає (§10.1); команди `pnpm db:pg:*`; DB-тести йдуть на ньому (§10) | [ADR-0063](../../adr/0063-tests-without-provider-cli.md) |
 
 ## 3. Ролі
 
@@ -66,29 +62,27 @@
 | `simetra_anon` | `NOLOGIN NOINHERIT` | — | `roles` |
 | `simetra_signal_consumer` | `NOLOGIN NOINHERIT` | — | `roles` |
 | `simetra_files` | `NOLOGIN NOINHERIT` | — | `roles`; блок ПГ-5 |
-| `simetra_signals` | `LOGIN NOINHERIT`; `ALTER ROLE simetra_signals SET role = 'simetra_signal_consumer'` | `simetra_signal_consumer` `WITH INHERIT FALSE, SET TRUE` | `roles`, в обох профілях |
+| `simetra_signals` | `LOGIN NOINHERIT`; `ALTER ROLE simetra_signals SET role = 'simetra_signal_consumer'` | `simetra_signal_consumer` `WITH INHERIT FALSE, SET TRUE` | `roles` |
 | `simetra_auth` | `LOGIN NOINHERIT` | — | `roles`; власник схем `better_auth` і `agent_oauth` (сервер авторизації агентів, П4-F §5.4) |
 
 Правила:
 
 - Імена — дані T0 (`packages/simetra/src/model/schemas/project.ts`):
-  - `PROVIDER_API_ROLES.postgres = { user: "simetra_user", anonymous: "simetra_anon", service: null }`;
-  - `LOGIN_ROLE_REQUEST_PURPOSES.postgres = ["user", "anonymous"]`;
+  - `PROVIDER_API_ROLES = { user: "simetra_user", anonymous: "simetra_anon" }`;
+  - `LOGIN_ROLE_REQUEST_PURPOSES = ["user", "anonymous"]`;
   - `PLATFORM_ROLES` дістає `signalConsumer: "simetra_signal_consumer"`;
   - `PLATFORM_ROLES` дістає `files: "simetra_files"` (блок ПГ-5). На
     відміну від `signalConsumer`, це **не** призначення гранту: генератор
     сховища сам пише їй `USAGE ON SCHEMA simetra` і `EXECUTE` явним
-    `GRANT` після `executeGrants(signature, [], provider)`, тож декларація
+    `GRANT` після `executeGrants(signature, [])`, тож декларація
     застосунку її не адресує. Виключення «ключ `PLATFORM_ROLES`, не
     призначення» (тип `PlatformRolePurpose` і фільтр `callersOfRole`) стає
     однією сталою T0. `LOGIN_ROLE_PARENTS.runtime` дістає `files`
-    (`INHERIT FALSE, SET TRUE`): `supabase/roles.sql` — адитивно, `postgres`
-    — `simetra roles`; `inspect()` доводить членство фактом
+    (`INHERIT FALSE, SET TRUE`) через `simetra roles`; `inspect()` доводить членство фактом
     `pg_has_role(session_user, <роль>, 'SET')` через `pg_roles` (відсутня
     роль — `false`, без керування через помилки й другої транзакції), як для
     `simetra_command`, тож рантайм без цього членства не стартує;
-  - `PLATFORM_LOGIN_ROLES` дістає `signals: "simetra_signals"` (в обох
-    профілях);
+  - `PLATFORM_LOGIN_ROLES` дістає `signals: "simetra_signals"`;
   - нова мапа T0 `LOGIN_ROLE_PARENTS` — дозволені батьки кожної ролі входу
     платформи: `runtime` — `simetra_command` і ролі запиту за
     `LOGIN_ROLE_REQUEST_PURPOSES`; рядок `signals` — лише
@@ -97,9 +91,8 @@
     спільною множиною; `PlatformRoleSet.login` стає переліком. Без цього
     `simetra_signals` з членством у `simetra_command` пройшов би гейт, і
     витік DSN споживача дав би роль команд;
-  - `PROVIDER_LOGIN_ROLES.postgres = ["simetra_auth"]`;
-  - нова мапа `PROVIDER_OWNER_ROLES = { supabase: "postgres", postgres: "simetra_owner" }`
-    — очікувана роль застосування.
+  - `PROVIDER_LOGIN_ROLES = ["simetra_auth"]`;
+  - `PROVIDER_OWNER_ROLES = "simetra_owner"` — очікувана роль застосування.
 - Паролі ставить оператор поза платформою (спека П4 §6.2): секретів
   платформа не тримає.
 - Інваріанти членства спеки П4 §6.2 діють без змін і для `simetra_user`:
@@ -131,8 +124,7 @@
   але грантів на її об'єкти не має; це поза межею правила. Спільний стек розробки й тестів цього правила не порушує: тести
   працюють на тегованих іменах ролей (`packages/simetra/test/db/connection.ts`).
   Бази `pnpm demo` і e2e (`prepareDatabase`) тримають те саме правило: `CONNECT` відкликано в `PUBLIC` і виданий лише логінам застосунку (auth, runtime, споживач сигналів; власник і суперкористувач підключаються без гранта). Логіни тих самих імен іншого застосунку Simetra на тому ж стеку підключаються, бо імена загальні для кластера; їх розділяє відкрите рішення про імена ролей платформи на спільному кластері (#354): імена з префіксом застосунку або один застосунок на кластер з перевіркою в `roles`. База `pnpm demo`, створена до цього правила, лишає `CONNECT` у `PUBLIC`, доки її не перестворено командою `pnpm demo:drop`.
-  Імена ролей із префіксом застосунку — окреме рішення разом із ролями
-  `supabase` (там ролі провайдера теж фіксовані).
+  Імена ролей із префіксом застосунку — окреме рішення.
 - **Зовнішній письменник** ([ADR-0160](../../adr/0160-external-writer-outside-project.md)).
   Застосунок, що пише таблиці бази Simetra власним логіном, — не роль
   платформи й не роль проєкту: `project.meta.json` його не оголошує, `roles`
@@ -161,27 +153,16 @@
   - Покроковий опис для споживача — `packages/create-simetra-app/template/docs/external-writer.md`
     (шаблон застосунку) (блок Б3 [спеки М2p](2026-12-11-m2p-host-compatibility-design.md)).
 
-**Тип `ProviderApiRoles`.** Поле `service` стає `string | null`. Генератор
-грантів пропускає отримувача `null`: функції множини скоупу й сесії не
-дістають `EXECUTE` для сервісної ролі, бо її немає. Значення
-`publicRead` (`authenticated`, `anon` у
+**Тип `ProviderApiRoles`** — призначення `user` і `anonymous`: сервісної ролі
+немає. Значення `publicRead` (`authenticated`, `anon` у
 `packages/simetra/src/model/schemas/public-read.ts`) — мітки призначення в
-метаданих, а не імена ролей: генератор мапить їх на `PROVIDER_API_ROLES`
-профілю. Перейменування міток не потрібне й у цю спеку не входить.
+метаданих, а не імена ролей: генератор мапить їх на `PROVIDER_API_ROLES`.
 
 **Вплив на код:**
 
 - `project.ts` — дані вище;
-- `platform-roles.ts` — `platformRoleSet` за профілем, створення ролей
-  запиту, власника й споживача, дозволений батько `simetra_signals`,
-  налаштування ролі, `DEFAULT_REQUEST_NAMES` без `null`;
-- отримувач `null` пропускають усі споживачі `service`:
-  `compiler/access-units.ts`, `compiler/platform/units.ts`
-  (`SESSION_ROLES`), `schema/apply/plan.ts`
-  (`plan.service-role-access-lost`),
-  `packages/simetra/src/schema/apply/promotion/access.ts`,
-  `packages/designer/src/io/data.ts` (`dataGuardFactsParams`). Повний
-  перелік дає `grep -rn "\.service\b" packages/*/src` перед блоком.
+- `platform-roles.ts` — `platformRoleSet`, створення ролей запиту, власника й
+  споживача, дозволений батько `simetra_signals`, налаштування ролі.
 
 **Тест:** DB-тест `roles` на тегованих іменах — атрибути й рядки
 `pg_auth_members` кожної пари за таблицею вище; повторний запуск нічого не
@@ -190,10 +171,9 @@
 
 ### 3.2 Гранти ролей запиту
 
-Генератор грантів (`tableGrants`, `executeGrants`) працює за призначенням,
-тож у `postgres` він видає ті самі гранти, що й у `supabase`, але
-отримувачам `simetra_user` і `simetra_anon`. Окремого коду профілю немає.
-Додаткові гранти профілю — лише для outbox ([Реалтайм](../../architecture/realtime.md) «Outbox і споживач»).
+Генератор грантів (`tableGrants`, `executeGrants`) працює за призначенням:
+отримувачі — `simetra_user` і `simetra_anon`. Додаткові гранти — лише для
+outbox ([Реалтайм](../../architecture/realtime.md) «Outbox і споживач»).
 
 ### 3.3 Власник з `BYPASSRLS`
 
@@ -203,18 +183,10 @@
 `current_user`; без `rolbypassrls` і без `rolsuper` — відмова
 `plan.owner-not-bypassrls` з порадою `ALTER ROLE … BYPASSRLS` від
 суперкористувача. Ще до цього `current_user` зі спільних входів сервісів
-провайдера (`PROVIDER_LOGIN_ROLES` профілю моделі; у `postgres` —
-`simetra_auth`) дає відмову `plan.owner-provider-login` навіть з
+провайдера (`PROVIDER_LOGIN_ROLES` — `simetra_auth`) дає відмову `plan.owner-provider-login` навіть з
 `BYPASSRLS` чи суперкористувачем: власником об'єктів застосунку став би вхід,
 під яким працюють сервіси. Порада — власний вхід мігратора. Те саме рішення
-діє на плані, застосуванні й репетиції. Перелік входів Supabase — усі ролі
-`LOGIN` закріпленого образу, крім ролі-власника `postgres` (нею працюють
-мігратор і пулер Supavisor) і входів платформи; тест стеку падає на кожній
-іншій ролі входу, якої немає ні в переліку, ні серед винятків з причиною.
-Сесії Auth, Storage й Realtime входять ролями переліку, а `authenticator`
-(PostgREST) — член ролей запиту API. Входи, які є лише на хостингу
-провайдера, локальний стек не показує — це залишковий ризик переліку.
-Суперкористувач як роль плану й застосування лишається дозволеним
+діє на плані, застосуванні й репетиції. Суперкористувач як роль плану й застосування лишається дозволеним
 (самостійно розгорнутий мігратор).
 
 **Причина.** Definer-функції платформи йдуть із `SET row_security = off`
@@ -222,14 +194,11 @@
 у такому режимі не пропускає RLS мовчки: запит до відношення, на яке діє
 чужа політика, падає `42501`. Власник таблиці RLS обходить сам, але не на
 прийнятих таблицях-джерелах з іншим власником (спека прав §4.7) і не на
-таблицях з `FORCE ROW LEVEL SECURITY`. У Supabase роль `postgres` має
-`BYPASSRLS`; без того самого атрибута в `postgres` профілі ті самі функції
-поводились би інакше. Fail-closed лишається: функція відмовляє, а не читає
-порожню множину.
+таблицях з `FORCE ROW LEVEL SECURITY`. Тому роль-власник має `BYPASSRLS`;
+без нього функція відмовляє, а не читає порожню множину.
 
-**Вплив на код:** перевірка в `packages/simetra/src/schema/apply/plan.ts`
-за даними профілю (у профілі `supabase` вона теж діє: роль `postgres`
-проходить); діагностика в `compiler/messages.ts`.
+**Вплив на код:** перевірка в `packages/simetra/src/schema/apply/plan.ts`;
+діагностика в `compiler/messages.ts`.
 
 **Тест:** DB-тест — план від тегованої ролі-власника без `BYPASSRLS` дає
 `plan.owner-not-bypassrls` до першого кроку; з атрибутом — план іде.
@@ -310,9 +279,8 @@
   до будь-якого з'єднання: змінна не задана чи порожня —
   `roles.dev-password-missing` (`variable`); хост цілі, який візьме драйвер,
   не ця машина (`localhost`, `127.0.0.0/8`, `::1`, unix-сокет — та сама
-  межа, що в інструментів даних) — `roles.dev-passwords-remote` (`host`);
-  провайдер не `postgres` чи файлу проєкту немає —
-  `roles.dev-passwords-unsupported`. Причина: відомий пароль прийнятний лише
+  межа, що в інструментів даних) — `roles.dev-passwords-remote` (`host`).
+  Причина: відомий пароль прийнятний лише
   в базі розробника, а пароль, поставлений окремою транзакцією після
   створення, лишив би роль без пароля, якої повторний запуск уже не торкнеться.
 
@@ -345,7 +313,7 @@
 попередження `engine.shadow-drop-failed` з іменем тіні й SQLSTATE стоїть у
 діагностиках результату, а на шляху винятку — у полі `shadowDrop` того
 самого винятку, яке межа `io/database.ts` показує поруч із причиною.
-`PROVIDER_INSTALLABLE_EXTENSIONS.postgres` — порожній перелік. Теговані
+`PROVIDER_INSTALLABLE_EXTENSIONS` — порожній перелік. Теговані
 тестові бази стек створює з того самого шаблону.
 
 **Вплив на код:** власна провізія co-located бази в
@@ -360,7 +328,7 @@
 
 ### 4.1 Запис пресету
 
-`PROVIDER_IDENTITY_SOURCES.postgres`:
+`PROVIDER_IDENTITY_SOURCES`:
 
 | Поле `IdentitySource` | Значення | Чому |
 | --- | --- | --- |
@@ -368,10 +336,9 @@
 | `keyColumn` | `id` | з `advanced.database.generateId: "uuid"` колонка має тип `uuid` (С8: ключ облікового запису = `id` «Користувачів») |
 | `nameSources` | `[{ column: "name" }, { column: "email" }]` | `name` у Better Auth обов'язкове, але може бути порожнім; порожні джерела генератор пропускає |
 | `anonymousColumn` | `isAnonymous` | колонка плагіна `anonymous`; без плагіна колонки немає — див. нижче |
-| `deletedAtColumn` | немає | Better Auth видаляє обліковий запис фізично (`deleteUser`) |
 | `providerKey` | `better-auth` | значення `simetra.identities.provider` |
 | `subjectIsUserId` | `true` | `sub` = `user.id` = id «Користувачів» |
-| `anonymousClaim` | `is_anonymous` | той самий claim, що в `supabase` |
+| `anonymousClaim` | `is_anonymous` | claim сесії (§4.4) |
 
 **Імена колонок.** Вбудований адаптер Better Auth (Kysely) створює колонки
 з іменами полів, тобто `"isAnonymous"`, `"emailVerified"` у лапках.
@@ -414,12 +381,12 @@
    `GRANT USAGE ON SCHEMA better_auth TO simetra_owner` і
    `GRANT TRIGGER, REFERENCES ON better_auth."user" TO simetra_owner` — лише
    на цю таблицю, без типових привілеїв схеми. `REFERENCES` потрібен, бо
-   модель споживача може мати зовнішній ключ на таблицю ідентичності, як
-   `auth.users` на `supabase`; межа довіри не змінюється, бо власник і так
+   модель споживача може мати зовнішній ключ на таблицю ідентичності; межа
+   довіри не змінюється, бо власник і так
    дорівнює базі. Таблиці ще немає — `roles` називає
    пропуск.
-4. `simetra apply` від `simetra_owner` ставить функції й тригери провізії
-   так само, як у `supabase`: тригери — частина бажаного стану
+4. `simetra apply` від `simetra_owner` ставить функції й тригери провізії:
+   тригери — частина бажаного стану
    (`packages/simetra/src/compiler/platform/units.ts`), і гейт, план і
    доказ працюють з ними без винятків. Немає `better_auth."user"` на цілі —
    відмова плану `plan.identity-table-missing` з порадою виконати кроки 2–3;
@@ -438,14 +405,14 @@ Auth не можна дешево, і це не мета: `simetra_owner` і т�
 `createCommandRuntime` на першому з'єднанні судить факти `session_user` і
 відмовляє `command.privileged-login`, коли роль входу (сама чи через будь-яке
 членство) досягає: власника схеми `simetra`; ролі з іменем
-`PROVIDER_OWNER_ROLES[provider]`; ролі з `rolsuper`, `rolbypassrls` чи
+`PROVIDER_OWNER_ROLES`; ролі з `rolsuper`, `rolbypassrls` чи
 `rolcreaterole`; вбудованих `pg_execute_server_program`,
 `pg_read_server_files`, `pg_write_server_files`; вбудованих
 `pg_read_all_data` і `pg_write_all_data` (читання й запис повз гранти, зокрема
 токени сесій у `better_auth`, де RLS немає); `pg_database_owner`, тобто
 володіння поточною базою; ролі входу провайдера
-(`PROVIDER_LOGIN_ROLES`, на `postgres` — `simetra_auth`, власник таблиці
-Better Auth); сервісної ролі профілю, коли вона не `null`. Гейт судить факти,
+(`PROVIDER_LOGIN_ROLES` — `simetra_auth`, власник таблиці
+Better Auth). Гейт судить факти,
 а не ім'я, бо `NOINHERIT` не захищає: `SET ROLE` дає владу ролі. Порт
 `CommandDatabase` входить роллю входу напряму; пул, що входить
 суперкористувачем і робить `SET SESSION AUTHORIZATION`, поза моделлю довіри
@@ -457,55 +424,38 @@ Better Auth); сервісної ролі профілю, коли вона не
 `TRIGGER` дає лише створення. Тому план відмовляє
 `plan.identity-trigger-locked` на кроці `DROP TRIGGER` провізії на
 `better_auth."user"`, з порадою виконати цей крок від `simetra_auth`; гейт
-судить дані T2 `PROVIDER_IDENTITY_TRIGGER_LOCKED`, а не факт власності.
+відмовляє завжди, а не за фактом власності.
 `CREATE OR REPLACE TRIGGER` потребує лише привілею `TRIGGER` і проходить.
 Увімкнення вимкненого живого тригера провізії (`ALTER TABLE … ENABLE
 TRIGGER`) теж вимагає власника таблиці, тож той самий гейт відмовляє й на
 ньому, з причиною `disabled` (зняття — `removed`) і порадою ввімкнути тригер
 від `simetra_auth`.
-Це окрема перевірка плану, а не `PROVIDER_LOCKS`: та мапа
-описує замки supautils з налаштуванням цілі, а в чистому Postgres їх
-немає (`PROVIDER_LOCKS.postgres` — порожні `sources` і `services`). Зміна
+Зміна
 тіла провізії тригера не чіпає: тіло — функція `simetra`.
 
 Гейт бачить у схемі `better_auth` лише тригери провізії
-(`PROVIDER_SURFACES.postgres`, клас `trigger`, таблиця `user`); клас `references` лише фіксує привілей власника на цій таблиці, одиниць застосунку не додає.
+(`PROVIDER_SURFACES`, клас `trigger`, таблиця `user`); клас `references` лише фіксує привілей власника на цій таблиці, одиниць застосунку не додає.
 
-**Значення пресету `postgres` у мапах T0 і T2** (виконавцю не вгадувати):
+**Значення пресету в T0 і T2** (виконавцю не вгадувати):
 
-| Мапа | Значення `postgres` |
+| Стала | Значення |
 | --- | --- |
 | `PROVIDER_SCHEMAS` | `agent_oauth`, `better_auth`, `extensions`, `information_schema` (`agent_oauth` — схема сервера авторизації агентів, П4-F §5.4) |
 | `PROVIDER_EVENT_SOURCES` | `better_auth."user"` з колонками `id`, `name`, `email`, `emailVerified`, `image`, `createdAt`, `updatedAt`, `isAnonymous`; джерела `storage.objects` немає |
-| `PROVIDER_FUNCTIONS` | порожньо (`auth.uid` тощо — лише `supabase`) |
-| `PROVIDER_EXPRESSION_FUNCTIONS` | порожньо: `gen_random_uuid()` — ядро Postgres |
-| `PROVIDER_SYSTEM_ROLES` | порожньо: `simetra_auth` не має типових привілеїв у схемах межі |
+| `PROVIDER_FUNCTIONS` | порожньо |
+| `PROVIDER_EXPRESSION_FUNCTIONS` | `extensions.moddatetime`, `extensions.soundex` (`gen_random_uuid()` — ядро Postgres) |
 | `PROVIDER_SURFACES` | `{ schema: "better_auth", table: "user", classes: ["trigger", "references"] }` |
-| `PROVIDER_IDENTITY_TRIGGER_LOCKED` | `true` (`supabase` — `false`: роль `postgres` знімає тригер на `auth.users`, хоч не власник, завдяки supautils) |
-| `PROVIDER_LOCKS` | `{ sources: [], services: [] }`; зняття тригера судить `plan.identity-trigger-locked` (див. вище) |
 | `PROVIDER_INSTALLABLE_EXTENSIONS` | порожньо (§3.5) |
-| `PROVIDER_EXPECTED_BLIND_FUNCTIONS` | порожньо |
 | розширення поза керуванням | `plpgsql`, `plpgsql_check` |
 | гранти схеми `public` у засіві тіні | лише вбудовані Postgres 15+ (`USAGE` для `PUBLIC`, власник — `pg_database_owner`) |
-| засів тіні (`renderProviderSeed("postgres")`) | порожній: заглушку `better_auth."user"` дає профіль pg-delta (нижче) |
-| профіль pg-delta (`scopeProfile`, `packages/designer/src/schema-engine/pg-delta/policy.ts`) | власний `IntegrationProfile` `simetra-postgres`: `assumedSchemas: ["agent_oauth", "better_auth"]` (`PROVIDER_ASSUMED_SCHEMAS.postgres`); схеми `extensions` і `agent_oauth` з об'єктами — жорстке виключення (`agent_oauth` — схема сервера авторизації агентів, П4-F §5.4: її створює `roles`, таблиці — крок налаштування бази шаблону, тож без виключення план бачив би їх дрейфом); ACL, коментарі й мітки безпеки схем `agent_oauth`, `better_auth` і `extensions` виключено; `handlers: []`; без `supabasePolicy`, `assumedRoles`, `assumedPublications`, `assumedExtensions`, `assumedDefaultGrants`, `defaultOwner`. Без `defaultOwner` ребро `owner` до ролі сесії прибирає мапер рушія (`map-model.ts`), а власник, інший за роль сесії, лишається `engine.unrepresentable` з іменем ролі. Ролей кластера політика профілю не виключає: план двигуна йде в межі бази (scope `database`), що прибирає факти ролей і членств з порівнюваного виду, а виключення ролі політикою прибрало б і ребро `owner` до неї, тож чужий власник став би тихим |
+| засів тіні (`renderProviderSeed()`) | порожній: заглушку `better_auth."user"` дає профіль pg-delta (нижче) |
+| профіль pg-delta (`scopeProfile`, `packages/designer/src/schema-engine/pg-delta/policy.ts`) | власний `IntegrationProfile` `simetra-postgres`: `assumedSchemas: ["agent_oauth", "better_auth"]` (`PROVIDER_ASSUMED_SCHEMAS`); схеми `extensions` і `agent_oauth` з об'єктами — жорстке виключення (`agent_oauth` — схема сервера авторизації агентів, П4-F §5.4: її створює `roles`, таблиці — крок налаштування бази шаблону, тож без виключення план бачив би їх дрейфом); ACL, коментарі й мітки безпеки схем `agent_oauth`, `better_auth` і `extensions` виключено; `handlers: []`; без `supabasePolicy`, `assumedRoles`, `assumedPublications`, `assumedExtensions`, `assumedDefaultGrants`, `defaultOwner`. Без `defaultOwner` ребро `owner` до ролі сесії прибирає мапер рушія (`map-model.ts`), а власник, інший за роль сесії, лишається `engine.unrepresentable` з іменем ролі. Ролей кластера політика профілю не виключає: план двигуна йде в межі бази (scope `database`), що прибирає факти ролей і членств з порівнюваного виду, а виключення ролі політикою прибрало б і ребро `owner` до неї, тож чужий власник став би тихим |
 
-Споживачі, що зараз читають `PROVIDER_SCHEMAS.supabase` чи `SUPABASE_*`
-напряму, переходять на `scope.provider`:
-`packages/simetra/src/schema/engine/desired.ts`,
-`packages/designer/src/schema-engine/census-read.ts`,
-`packages/designer/src/schema-engine/pg-delta/policy.ts`,
-`packages/designer/src/schema-engine/pg-delta/map-units.ts`,
-`packages/designer/src/schema-engine/pg-delta/adapter.ts`,
-`packages/designer/src/tools/database-tools.ts`. Перелік перед блоком
-перераховує `grep -rn "\.supabase\b\|SUPABASE_" packages/*/src`.
-
-**Тінь.** Заглушку `better_auth."user"` у тіні дає той самий механізм, що
-й `auth.users` у `supabase`: pg-delta виводить засів припущених схем із
-фактів цілі (`seedAssumedSchemas`). Тож колонки заглушки — колонки
+**Тінь.** Заглушку `better_auth."user"` у тіні дає засів припущених схем:
+pg-delta виводить його з фактів цілі (`seedAssumedSchemas`). Тож колонки заглушки — колонки
 справжньої таблиці цілі, зокрема всі колонки `PROVIDER_EVENT_SOURCES`, і
 рукописного `CREATE TABLE` у пресеті немає. Для цього `scopeProfile` дає
-для `postgres` власний профіль (таблиця вище) замість `supabaseProfile`.
+власний профіль (таблиця вище).
 Припущена й виключена схема стає reference-only, і засів видав би
 `CREATE SCHEMA "extensions"`, що на тіні з шаблону падає `42P06`, тому
 `extensions` не припущена, а виключена. Без виключення ACL схеми
@@ -533,7 +483,7 @@ TRIGGER`) теж вимагає власника таблиці, тож той �
 | видалення облікового запису (`deleteUser`) | `DELETE` з `user`; сесії й облікові записи — каскадом Better Auth | тригер недійсності: видаляє `identities`, ставить `invalid` (С4) |
 | бан (плагін `admin`) | `UPDATE` колонок `banned*` | нічого: бан діє на вході Better Auth; блокування в застосунку — платформна команда `invalid` (С4) |
 
-FK з «Користувачів» на `better_auth."user"` немає (як С8 для Supabase).
+FK з «Користувачів» на `better_auth."user"` немає (С8).
 
 Облікові записи прийнятої бази Supabase приходять у `better_auth."user"`
 імпортом зі збереженим UUID, без паролів; перший вхід — неявною прив'язкою
@@ -545,9 +495,7 @@ FK з «Користувачів» на `better_auth."user"` немає (як С
 
 Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Сесія й claims».
 
-Правило вибору ролі за `anonymousClaim` діє в T3 для обох профілів на дверях Server Function (на `supabase` роль входу рантайму — член `anon`); у `supabase` двері
-PostgREST ставлять роль за claim `role` провайдера, і їх вирівнює окреме
-рішення архітекторки (§14).
+Правило вибору ролі за `anonymousClaim` діє в T3 на дверях Server Function.
 
 **Тест:** DB-тест провізії на стеку `postgres` з таблицею, створеною
 справжньою міграцією Better Auth закріпленої версії (не рукописним DDL):
@@ -625,8 +573,7 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
   (спека П4 Рт6). Ім'я файлу — звичайний реквізит змісту. Колонки розміру
   й типу незмінні: `BEFORE UPDATE OF` відмовляє.
 - **Прийнята таблиця вкладень споживача** у першому випуску за портом не
-  обслуговується: вона лишається на Storage-API в профілі `supabase` (ПП4)
-  і переходить на порт промоцією у вид з властивістю `storage`. Причина:
+  обслуговується: вона переходить на порт промоцією у вид з властивістю `storage`. Причина:
   колонки прийнятої таблиці пише код споживача, тож платформа не може
   гарантувати, що розмір і посилання на байти чесні.
 - Виклик `simetra.file_attach`, `simetra.storage_rows_exist`,
@@ -639,21 +586,14 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
   `set_config('role', …)` — `sql.command-context-write`. Таблиці
   `simetra.storage_*` — платформні таблиці знімка: правило 1 закриває їх
   для запису з SQL застосунку.
-- **Прийняте відхилення в `supabase` (S3).** Байти там лежать у приватному
-  бакеті Supabase Storage за S3-протоколом (`fromS3Client`); S3-ключ
-  Supabase діє на весь проєкт, тож «ключ лише цього бакета» (§8.2) там не
-  виконується. Запобіжники: ключ лише в серверному середовищі host-а, бакет
-  і ключ об'єкта задає лише сервер. SQL-частина (рядок, облік, функції)
-  однакова в обох профілях; прийняті бази лишаються на Storage-API (ПП4).
 - Доступ до рядка — RLS рядка, як до будь-якого об'єкта (§6.8 платформної
   спеки). Доступ до байтів — лише серверні endpoint-и після читання рядка
   під роллю запиту.
 
 ### 8.2 Ключ, бакет, потоки
 
-- **Бакет на застосунок;** у `postgres` ключ доступу Garage дає читання й
-  запис лише цього бакета; ключ знає лише host (відхилення `supabase` —
-  §8.1). Публічного доступу, вебсайту бакета й
+- **Бакет на застосунок;** ключ доступу Garage дає читання й
+  запис лише цього бакета; ключ знає лише host. Публічного доступу, вебсайту бакета й
   підписаних посилань немає (ПП4).
 - **Ключ об'єкта** — `o/<UUID об'єкта каталогу>/<id рядка>`; id рядка —
   UUID, який генерує сервер. Ключ виводиться, а не зберігається, тож
@@ -784,7 +724,7 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
     (`pg_walfile_name(pg_current_wal_lsn())`); рахує його definer-функція
     `simetra.storage_instance_id()` (`EXECUTE` лише `simetra_files`; лише
     читає, тож працює в `READ ONLY` транзакції; `pg_control_system()`
-    виконується для `PUBLIC`, тож власник обох профілів його кличе). Копія бази (dump/restore, `CREATE
+    виконується для `PUBLIC`, тож власник його кличе). Копія бази (dump/restore, `CREATE
     DATABASE … TEMPLATE`, PITR, підвищена репліка) несе той самий uuid, але
     інший `sysid`, oid чи `timeline`. `put` пише маркер лише в **порожній**
     бакет, і лише явною командою оператора `runtime.bindFileStore(store)`:
@@ -866,8 +806,9 @@ FileStore = {
 - Порт — T3; адаптер `fromS3Client(client, bucket)` читає клієнт S3
   структурно (`putObject`, `getObject`, `deleteObject`, `listObjectsV2`), без
   імпорту SDK (як `fromPgPool`, спека П4 Рт1). `put` сам рахує байти,
-  обриває потік понад `maxBytes` і буферизує тіло для `ContentLength`; стеля
-  T0 `STORAGE_MAX_BYTES` — 100 MiB.
+  обриває потік понад `maxBytes` і буферизує тіло для `ContentLength`. Межа
+  однієї спроби — ціле від 0 (лише порожнє тіло) до стелі T0
+  `STORAGE_MAX_BYTES` — 100 MiB.
 - T3 дає `runtime.checkUpload(session, { object, scope })` (крок 2:
   `{ maxBytes, mediaTypes, instance }` чи `null`), `runtime.attachFile(session, {
   object, scope, id, name, fields, size, contentType })` (крок 4; ім'я
@@ -878,9 +819,6 @@ FileStore = {
   `runtime.rebindFileStore(store)` (оператор після відновлення); відбиток
   прив'язки бази для `put` віддає `checkUpload` (`UploadLimits.instance`), кешу немає; опції `files` у
   `createCommandRuntime` немає; усі — серверні, без дверей клієнта, у маршруту SQL немає.
-- У профілі `supabase` прийняті бази лишаються на Storage-API з політиками
-  на `storage.objects` (ПП4); нові об'єкти з властивістю `storage` в обох
-  профілях ідуть через цей порт.
 - Перенесення байтів зі Storage у Garage — частина переїзду споживача (спека
   профілів §4), не платформи.
 
@@ -901,9 +839,7 @@ FileStore = {
 - Причина: PostgREST ставить роль і claims лише з JWT, підписаного секретом
   бази. Для `postgres` це другий шлях автентифікації поруч із сесією Better
   Auth і другий секрет, а виграшу немає: процес host-а живе поруч із базою.
-- Адаптер PostgREST лишається кодом T4 для профілю `supabase` (платформна
-  спека §8.2). Рядок ПП2 «PostgREST лишається адаптером, доступним і в
-  `postgres` як перехідний» знімається поправкою (§13).
+- Адаптера PostgREST у T4 немає.
 - Серверні шляхи прийнятої бази через PostgREST і `service_role` — зовнішні
   клієнти оператора ([ADR-0160](../../adr/0160-external-writer-outside-project.md)),
   а не механізм платформи: [маршрут прийнятої бази Supabase](2026-12-21-supabase-postgres-route-design.md) §5.1.
@@ -969,7 +905,7 @@ FileStore = {
 
 | Команда | Дія |
 | --- | --- |
-| `pnpm db:pg:start` | `docker compose -p <проєкт стека> up -d --wait` (Postgres і Garage; стек — за `SIMETRA_STACK`, без змінної стек 1; пул командам не потрібен), ініціалізація Garage і `simetra.environment = 'development'`; з ПГ-2 далі ролі Simetra й шаблон `simetra_template` кроком `simetra roles` (§3.4, §3.5) з теки `docker/postgres-stack/project/` (`project.meta.json`, `provider: "postgres"`), dev-паролі ролям входу (з `login-secrets.env`), міграція Better Auth у базі `simetra` від `simetra_auth` і повторний `simetra roles`, що дає `simetra_owner` `USAGE` на `better_auth` та `TRIGGER`, `REFERENCES` на `better_auth."user"` (усе під замком стека, повтор нічого не змінює); `start` на запущеному стеку йде як `up -d --wait --no-recreate`, без `--build`, і відмовляє, коли файли `docker/postgres/**` і `docker/postgres-stack/**` стека відрізняються від гілки (мітка `simetra.stack-files-hash` — `sha256` вмісту цих файлів, шляхи з префіксом каталогу — на кожному контейнері стека: в образу `postgres` з аргументу збірки в стадії `stack` після її останнього `RUN`, тож мітка не потрапляє в опублікований образ `profile`, а кеш шару pgTAP не скидається; ширше, на весь `docker/`, хеш не беруть: файли пінів образів міняли б мітку всіх стеків; у решти сервісів з `labels` compose; хеш залежить лише від вмісту файлів, а не від шляху checkout: bind-монтувань стек не має (Garage бере конфіг з inline `configs:`), тож стек стартує з будь-якого checkout, а `docker inspect` контейнера Garage не показує в `Mounts` жодного `bind`); зупинка стека — за власником |
+| `pnpm db:pg:start` | `docker compose -p <проєкт стека> up -d --wait` (Postgres і Garage; стек — за `SIMETRA_STACK`, без змінної стек 1; пул командам не потрібен), ініціалізація Garage і `simetra.environment = 'development'`; з ПГ-2 далі ролі Simetra й шаблон `simetra_template` кроком `simetra roles` (§3.4, §3.5) з теки `docker/postgres-stack/project/` (`project.meta.json`), dev-паролі ролям входу (з `login-secrets.env`), міграція Better Auth у базі `simetra` від `simetra_auth` і повторний `simetra roles`, що дає `simetra_owner` `USAGE` на `better_auth` та `TRIGGER`, `REFERENCES` на `better_auth."user"` (усе під замком стека, повтор нічого не змінює); `start` на запущеному стеку йде як `up -d --wait --no-recreate`, без `--build`, і відмовляє, коли файли `docker/postgres/**` і `docker/postgres-stack/**` стека відрізняються від гілки (мітка `simetra.stack-files-hash` — `sha256` вмісту цих файлів, шляхи з префіксом каталогу — на кожному контейнері стека: в образу `postgres` з аргументу збірки в стадії `stack` після її останнього `RUN`, тож мітка не потрапляє в опублікований образ `profile`, а кеш шару pgTAP не скидається; ширше, на весь `docker/`, хеш не беруть: файли пінів образів міняли б мітку всіх стеків; у решти сервісів з `labels` compose; хеш залежить лише від вмісту файлів, а не від шляху checkout: bind-монтувань стек не має (Garage бере конфіг з inline `configs:`), тож стек стартує з будь-якого checkout, а `docker inspect` контейнера Garage не показує в `Mounts` жодного `bind`); зупинка стека — за власником |
 | `pnpm db:pg:stop` | `docker compose -p <проєкт стека> down` для стека за `SIMETRA_STACK` (томи лишаються; `--volumes` — лише явно) |
 | `pnpm test:db:pg` | набір базового стану `postgres` через Vitest-раннер, тест переривання і DB-тести `simetra` та `@simetrajs/designer` (проєкт `db`) на стеку `postgres`, обраному сторожем з пулу (§10.3) |
 | `pnpm demo`, `pnpm demo:drop` | `pnpm demo` — одиночка машини (порт 3000, контейнер `simetra-demo-signals`); стек — з `SIMETRA_STACK` (типово 1), `demo` і `demo:drop` мають той самий індекс, а відмова `demo:drop` про відсутню базу демо називає індекс |
@@ -1003,7 +939,7 @@ FileStore = {
   `simetra.stack_index` сервера кожної адреси й порівнює з індексом замка:
   порожнє значення приймається лише під замком стека 1, будь-яка інша
   розбіжність (порожнє під N ≥ 2 теж) — відмова з назвою обох індексів;
-- **адреси:** `connection.ts` бере DSN з даних профілю стека, обраного на
+- **адреси:** `connection.ts` бере DSN з даних стека, обраного на
   виклик (не константи, обчисленої при імпорті: адреса до вибору стека —
   прогін на чужому стеку); змінні
   `SIMETRA_TEST_*` їх перевизначають. Цільова база тестів —
@@ -1030,8 +966,8 @@ FileStore = {
      межах транзакції — `asSessionLogin` із тим самим відновленням.
   3. **Дрейф ролі ловиться.** Guard на старті відмовляє, коли `current_user`
      адреси тестів — не власник або має `rolsuper`; `withRollback` звіряє
-     роль до й після `ROLLBACK`; setup-файл DB-проєкту перевіряє клієнтів і
-     пули тесту в `afterEach`, а пули — і в `afterAll`; статичний тест
+     роль до й після `ROLLBACK`; setup-файл DB-проєкту перевіряє клієнтів
+     тесту в `afterEach`, а нове з'єднання з адреси тестів — в `afterAll`; статичний тест
      тримає форми `SET ROLE`, `SESSION AUTHORIZATION` і `set_config` у
      дозволеному переліку місць.
   4. **Код, що вимагає `session_user = current_user`, — окремий DSN.**
@@ -1056,7 +992,7 @@ FileStore = {
   `simetra` (відношення, колонки й типи, власники й ACL, тригери,
   `pg_default_acl`, налаштування ролі `simetra_auth`): відмінність після
   прогону — збій. На старті guard звіряє колонки `better_auth."user"` з
-  `PROVIDER_EVENT_SOURCES.postgres` і стан після `db:pg:start` (власник
+  `PROVIDER_EVENT_SOURCES` і стан після `db:pg:start` (власник
   `simetra_auth`, лише очікувані гранти); розбіжність — відмова з порадою.
   Міграцію й гранти на таблицю ідентичності (повторний `simetra roles`) дає `db:pg:start`, не `globalSetup`;
 - **прибирання на сигналах:** ті самі SIGINT, SIGTERM, SIGHUP; додатково
@@ -1148,7 +1084,7 @@ FileStore = {
 - **Контракт деплою.** Деплой (`apply`) у профілі `postgres` перевидає
   функції моделі після кроків непорожнього плану
   ([спека промоції](2026-10-06-promotion-design.md) §7.2, «Перевидання
-  функцій»); `supabase` — поза контрактом (ADR-0117). Після `apply` процес
+  функцій»). Після `apply` процес
   працює далі, якщо його каталог сумісний із застосованим (суд сумісності,
   [ADR-0159](../../adr/0159-host-catalog-compatibility-judgement.md)); несумісний процес — #696. Через
   пулер — без іменованих prepared statements (платформна спека §8.4; порт T3
@@ -1196,9 +1132,7 @@ FileStore = {
 
 | Питання | Пропозиція |
 | --- | --- |
-| Окремий сервер тіней (`shadowBase`) у профілі `postgres` | у блоці ПГ-2a не підтримано: `roles`, план і застосування відмовляють `plan.shadow-base-unsupported`; підтримка — окреме рішення після першої міграції споживача |
 | Керовані Postgres (RDS, Neon, Azure) не завжди дають створити роль з `BYPASSRLS` | перша ціль `postgres` — власний сервер; для керованого провайдера — окремий пресет після перевірки його атрибутів ролей |
 | Кілька інстансів Centrifugo з рушієм Redis | після першого випуску, коли знадобиться доступність; токени не змінюються, а споживач outbox працює на одному інстансі під advisory lock, публікуючи в спільний рушій |
 | Примусове від'єднання при недійсності користувача | TTL токенів ([Реалтайм](../../architecture/realtime.md) «Токени») вважаємо достатнім; HTTP API `disconnect` — з першою вимогою |
 | Числа історії (`history_size`, `history_ttl`) | **Закрито:** `history_size` 100; поріг злиття 90 (`SIGNAL_MERGE_THRESHOLD`, `packages/simetra/src/model/runtime/signal.ts`) |
-| Двері PostgREST у `supabase` ставлять анонімній сесії роль `authenticated` за claim `role` провайдера, а Server Function — роль гостя (§4.4) | **Закрито** (рішення архітекторки 2026-11-08): анонімна сесія — гість в обох дверях. У `supabase` функції прав трактують claim `is_anonymous` як гостя й тоді, коли роль запиту — `authenticated`. Реалізація — блок B4 П4-B (`23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §13; адаптер PostgREST); до B4 дверей PostgREST для аноніма немає |

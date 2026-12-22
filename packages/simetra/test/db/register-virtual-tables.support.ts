@@ -2,7 +2,6 @@ import { expect } from "vitest"
 import type pg from "pg"
 import { attribute, document } from "../../src/compiler/__tests__/helpers"
 import { registersK4 } from "../../src/compiler/__tests__/fixtures/registers-k4"
-import { testProvider } from "./profile"
 import { type Row, insert } from "./register-totals.support"
 
 /**
@@ -49,7 +48,7 @@ export const STOCK_K5A: Shape = {
  * межі стоїть перед `sale`).
  */
 export function registersK5a(): Map<string, string> {
-  const files = registersK4(testProvider())
+  const files = registersK4()
   const path = "accumulation-registers/Stock/Stock.meta.json"
   const stock = JSON.parse(files.get(path)!) as {
     resources: unknown[]
@@ -103,7 +102,7 @@ export function registersK5a(): Map<string, string> {
  * `'2020-11-01'::timestamp AT TIME ZONE` (05:00Z).
  */
 export function registersHavana(): Map<string, string> {
-  const files = registersK4(testProvider())
+  const files = registersK4()
   const path = "project.meta.json"
   const project = JSON.parse(files.get(path)!) as { timezone: string }
   project.timezone = "America/Havana"
@@ -113,7 +112,7 @@ export function registersHavana(): Map<string, string> {
 
 /** Фікстура регістрів, де ресурс `qty` оборотного `Sales` і залишків `Cash` — `Integer`. */
 export function registersIntegerResources(): Map<string, string> {
-  const files = registersK4(testProvider())
+  const files = registersK4()
   for (const name of ["Sales", "Cash"]) {
     const path = `accumulation-registers/${name}/${name}.meta.json`
     const register = JSON.parse(files.get(path)!) as { resources: unknown[] }

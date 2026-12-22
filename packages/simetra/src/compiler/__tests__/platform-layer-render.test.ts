@@ -30,11 +30,7 @@ describe("renderModelIndependentLayer", () => {
         )
       )
         continue
-      for (const unit of renderModelIndependentLayer(
-        table,
-        "postgres",
-        parse
-      )) {
+      for (const unit of renderModelIndependentLayer(table, parse)) {
         const built = byIdentity.get(unit.identity)
         if (built === undefined) continue
         expect(
@@ -53,11 +49,9 @@ describe("renderModelIndependentLayer", () => {
 
   it("covers the shared functions and the three trigger families", () => {
     const table = model.physical.tables.filter(isObjectTable)[0]!
-    const identities = renderModelIndependentLayer(
-      table,
-      "postgres",
-      parse
-    ).map((u) => u.identity)
+    const identities = renderModelIndependentLayer(table, parse).map(
+      (u) => u.identity
+    )
     expect(identities).toEqual(
       expect.arrayContaining([
         "function:simetra.touch()",

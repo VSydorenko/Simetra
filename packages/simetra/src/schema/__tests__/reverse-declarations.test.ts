@@ -15,7 +15,6 @@ import {
   catalogFromSnapshot,
   type CatalogModel,
   type CatalogUnit,
-  type DatabaseProvider,
 } from "simetra/model"
 import {
   reverseGenerate,
@@ -87,13 +86,11 @@ function projectOf(files: ReadonlyMap<string, string>) {
     name: string
     defaultSchema?: string
     naming?: { attributeCase?: "camelCase" | "snake_case" }
-    database: { provider: DatabaseProvider }
   }
   return {
     name: data.name,
     defaultSchema: data.defaultSchema ?? "public",
     attributeCase: data.naming?.attributeCase ?? "camelCase",
-    databaseProvider: data.database.provider,
   }
 }
 
@@ -141,20 +138,14 @@ const model = (sql: string): CatalogModel => ({
 })
 
 /** Ролі профілю, які є в базі, і власник провайдера. */
-function profile(provider: DatabaseProvider) {
-  const api = PROVIDER_API_ROLES[provider]
+function profile() {
+  const api = PROVIDER_API_ROLES
   return {
-    owner: PROVIDER_OWNER_ROLES[provider],
+    owner: PROVIDER_OWNER_ROLES,
     user: api.user,
     anonymous: api.anonymous,
-    service: api.service,
     command: PLATFORM_ROLES.command,
-    roles: [
-      api.user,
-      api.anonymous,
-      api.service,
-      PLATFORM_ROLES.command,
-    ].filter((r): r is string => typeof r === "string"),
+    roles: [api.user, api.anonymous, PLATFORM_ROLES.command],
   }
 }
 
@@ -172,7 +163,7 @@ interface FactOptions {
 }
 
 function fact(name: string, o: FactOptions = {}): FunctionExecuteFact {
-  const p = profile("postgres")
+  const p = profile()
   const grants = o.grants ?? []
   const via = (role: string) =>
     grants.includes("PUBLIC") || grants.includes(role)

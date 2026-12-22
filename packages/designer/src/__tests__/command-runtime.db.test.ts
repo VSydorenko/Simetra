@@ -26,7 +26,6 @@ import {
   GAUGE_TABLE,
   setLocalSetting,
   superuserClient,
-  testProvider,
 } from "../../../simetra/test/support"
 import {
   ownerLoginOf,
@@ -649,7 +648,7 @@ describe("command runtime over the engine target", () => {
               expect(await start()).toEqual(mismatch("not-applied"))
               const schema = quoteIdent(PLATFORM_SCHEMA)
               await su.query(
-                `create schema ${schema} authorization ${quoteIdent(PROVIDER_OWNER_ROLES[testProvider()])}`
+                `create schema ${schema} authorization ${quoteIdent(PROVIDER_OWNER_ROLES)}`
               )
               try {
                 // Без `USAGE` виклик упав би `42501`, а не на відсутній функції.
@@ -698,7 +697,7 @@ describe("command runtime over the engine target", () => {
     code: "command.privileged-login",
     reason,
   })
-  const owner = PROVIDER_OWNER_ROLES[testProvider()]
+  const owner = PROVIDER_OWNER_ROLES
   // Членства ролі входу рантайму поруч із привілеєм: без гейта такий вхід
   // створив би рантайм, тож відмову дає саме гейт.
   const RUNTIME_ROLES = [PLATFORM_ROLES.command, REQUEST_ROLE]
@@ -773,7 +772,7 @@ describe("command runtime over the engine target", () => {
   it.each([
     // Роль входу провайдера стека — за фіксованим ім'ям профілю: теговану
     // роль `auth` гейт не бачить.
-    ["provider-login", PROVIDER_LOGIN_ROLES[testProvider()][0]!],
+    ["provider-login", PROVIDER_LOGIN_ROLES[0]!],
     ["server-files", "pg_read_server_files"],
     ["read-all-data", "pg_read_all_data"],
     ["write-all-data", "pg_write_all_data"],

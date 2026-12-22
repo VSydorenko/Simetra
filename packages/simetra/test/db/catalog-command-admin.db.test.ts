@@ -61,7 +61,6 @@ import {
   profileLayer,
   seedAdministration,
 } from "./rights-seed"
-import { testProvider } from "./profile"
 
 /**
  * Ядро системних довідників прав і «Користувачів».
@@ -1242,11 +1241,9 @@ describe("catalog command core on rights system catalogs and Users", () => {
         "simetra.rights_dimension_values_live(uuid)",
         "simetra.rights_scope_set_live(uuid)",
       ]
-      // Ролі API профілю прогону; сервісної на `postgres` немає
+      // Ролі API й роль команд
       const roles = [
-        ...Object.values(PROVIDER_API_ROLES[testProvider()]).filter(
-          (r): r is string => r !== null
-        ),
+        ...Object.values(PROVIDER_API_ROLES),
         PLATFORM_ROLES.command,
       ]
       const { rows } = await tx

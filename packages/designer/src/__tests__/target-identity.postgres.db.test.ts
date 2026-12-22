@@ -46,9 +46,9 @@ import {
   withTemplateTarget,
 } from "./support/db"
 
-const OWNER = PROVIDER_OWNER_ROLES.postgres
+const OWNER = PROVIDER_OWNER_ROLES
 const AUTH = authLoginRole()
-const { schema, name } = PROVIDER_IDENTITY_SOURCES.postgres.table
+const { schema, name } = PROVIDER_IDENTITY_SOURCES.table
 const TABLE = `${schema}."${name}"`
 const engine = createPgDeltaEngine()
 const dbs = {
@@ -59,7 +59,7 @@ const writer = createApplyDatabase({ readOnly: false })
 
 // Бажаний стан тіні без SQL ідентичності: лише схема, якої модель не торкається
 const BARE = "CREATE SCHEMA bare;"
-const BARE_SCOPE = { schemas: ["bare"], provider: "postgres" } as const
+const BARE_SCOPE = { schemas: ["bare"] } as const
 
 let compiledModel: CompiledModel | undefined
 
@@ -67,11 +67,6 @@ let compiledModel: CompiledModel | undefined
 async function model(): Promise<CompiledModel> {
   if (compiledModel !== undefined) return compiledModel
   const files = policyDomain(runtimeValuesLayer())
-  const project = JSON.parse(files.get("project.meta.json")!) as {
-    database: { provider: string }
-  }
-  project.database.provider = "postgres"
-  files.set("project.meta.json", JSON.stringify(project))
   const result = await compile(files)
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   compiledModel = result.model!
@@ -91,7 +86,6 @@ async function plainModel(): Promise<CompiledModel> {
     metaFiles({
       "project.meta.json": project({
         defaultSchema: "app",
-        database: { provider: "postgres" },
       }),
       "catalogs/Party/Party.meta.json": catalog("Party"),
     })

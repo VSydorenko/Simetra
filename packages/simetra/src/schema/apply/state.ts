@@ -22,7 +22,6 @@ import {
   quoteIdent,
   type CatalogModel,
   type CatalogUnit,
-  type DatabaseProvider,
   PLATFORM_VERSION,
   type RuntimeCatalog,
 } from "simetra/model"
@@ -109,9 +108,7 @@ export function renderApplyState(
   model: Pick<CompiledModel, "project" | "contracts" | "physical">
 ): string {
   const grants =
-    model.contracts.users === undefined
-      ? platformSchemaGrants(model.project.database.provider)
-      : []
+    model.contracts.users === undefined ? platformSchemaGrants() : []
   return [
     `CREATE SCHEMA IF NOT EXISTS ${SCHEMA};`,
     ...grants,
@@ -172,11 +169,7 @@ export function renderApplyState(
       "LANGUAGE sql STABLE SECURITY DEFINER",
       "SET search_path = ''",
       `AS $$SELECT snapshot_hash FROM ${MARKER}$$;`,
-      ...executeGrants(
-        SNAPSHOT_HASH_SIGNATURE,
-        [],
-        model.project.database.provider
-      ),
+      ...executeGrants(SNAPSHOT_HASH_SIGNATURE, []),
     ].join("\n"),
     // `NULL` без рядка marker, `{"catalog": null}` — рядок без каталогу: дві
     // різні відмови старту, тож обгортка, а не голий `runtime_catalog`
@@ -186,11 +179,7 @@ export function renderApplyState(
       "LANGUAGE sql STABLE SECURITY DEFINER",
       "SET search_path = ''",
       `AS $$SELECT jsonb_build_object('catalog', runtime_catalog) FROM ${MARKER}$$;`,
-      ...executeGrants(
-        RUNTIME_CATALOG_SIGNATURE,
-        ["command"],
-        model.project.database.provider
-      ),
+      ...executeGrants(RUNTIME_CATALOG_SIGNATURE, ["command"]),
     ].join("\n"),
     // Рядок епохи пише крок плану `versions`; до нього функція дає NULL
     [
@@ -209,7 +198,7 @@ export function renderApplyState(
       "  id uuid NOT NULL DEFAULT gen_random_uuid()",
       ");",
     ].join("\n"),
-    epochFunction(model.project.database.provider),
+    epochFunction(),
     resetFunction(model),
   ].join("\n\n")
 }
@@ -228,7 +217,7 @@ const EPOCH_READERS = ["command", "user", "anonymous"] as const
  * роль входу читання грантів згенерованого SQL не має, а функція дає лише
  * хеш, який і так іде браузеру.
  */
-function epochFunction(provider: DatabaseProvider): string {
+function epochFunction(): string {
   const identity = [
     "(SELECT system_identifier::text FROM pg_catalog.pg_control_system())",
     "substr(pg_catalog.pg_walfile_name(pg_catalog.pg_current_wal_insert_lsn()), 1, 8)",
@@ -245,7 +234,7 @@ function epochFunction(provider: DatabaseProvider): string {
     "AS $$SELECT CASE WHEN pg_catalog.pg_is_in_recovery() THEN NULL ELSE",
     `  (SELECT encode(sha256(convert_to(${identity}, 'UTF8')), 'hex') FROM ${VERSION_EPOCH} e)`,
     "END$$;",
-    ...executeGrants(EPOCH_SIGNATURE, EPOCH_READERS, provider),
+    ...executeGrants(EPOCH_SIGNATURE, EPOCH_READERS),
   ].join("\n")
 }
 
@@ -288,7 +277,7 @@ function resetFunction(
     "AS $$",
     block,
     "$$;",
-    ...executeGrants(RESET_SIGNATURE, [], model.project.database.provider),
+    ...executeGrants(RESET_SIGNATURE, []),
   ].join("\n")
 }
 

@@ -1378,8 +1378,6 @@ describe("access and permission items", () => {
       clone,
       desired,
       dependents,
-      serviceAccess: new Map(),
-      provider: "postgres",
       parse,
     })
 
@@ -2017,7 +2015,6 @@ describe("platformReplacements", () => {
       desired: model([table("item")], o.units ?? []),
       clone: model([table("item")], o.cloneUnits ?? []),
       valueElementColumns: o.labels ?? [],
-      provider: "postgres",
       // Бажані таблиці без копій носіїв: умов змісту немає
       physical: { tables: [] },
       attributeCase: "snake_case",
@@ -2785,7 +2782,6 @@ describe("platformReplacements", () => {
             cloneEquivalence: [],
             shadowEquivalence: [],
             valueElementColumns: [],
-            provider: "postgres",
           }).map((d) => d.code),
           narrowed: updateOfNarrowings(input).map((d) => [
             d.code,
@@ -3164,7 +3160,6 @@ describe("platformReplacements", () => {
             cloneEquivalence: [],
             shadowEquivalence: [],
             valueElementColumns: [],
-            provider: "postgres",
             parse,
           }).map((d) => d.code)
         }

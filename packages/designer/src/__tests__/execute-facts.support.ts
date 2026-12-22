@@ -11,7 +11,6 @@ import { extractWithExecuteFacts } from "../schema-engine/pg-delta/adapter"
 import { readExecuteFacts } from "../schema-engine/execute-facts"
 import {
   superuserClient,
-  testProvider,
   testRoleName,
   testSuperuserUrl,
 } from "../../../simetra/test/support"
@@ -43,12 +42,11 @@ const DEFINER = `
     SET search_path = '' AS $$ SELECT 1 $$;
 `
 
-/** Усі ролі профілю провайдера, що мають значення (без `null` і signalConsumer). */
-const profile = (): string[] =>
-  [
-    ...Object.values(PROVIDER_API_ROLES[testProvider()]),
-    PLATFORM_ROLES.command,
-  ].filter((r): r is string => typeof r === "string")
+/** Ролі, чиї факти читає `readExecuteFacts` (без signalConsumer). */
+const profile = (): string[] => [
+  ...Object.values(PROVIDER_API_ROLES),
+  PLATFORM_ROLES.command,
+]
 
 const factOf = (facts: ExecuteFacts, name: string) =>
   facts.functions.find((f) => f.name === name)
@@ -230,7 +228,7 @@ export function describeExecuteFacts(): void {
 
     it("a role that inherits the owner of a schema with the default ACL has USAGE (acldefault of the schema)", async () => {
       const api = profile()[0]!
-      const owner = PROVIDER_OWNER_ROLES[testProvider()]
+      const owner = PROVIDER_OWNER_ROLES
       await inTarget(DEFINER, ["app"], async (url) => {
         await query(
           testSuperuserUrl(),

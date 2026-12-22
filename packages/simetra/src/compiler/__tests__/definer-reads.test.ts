@@ -21,12 +21,7 @@ const RPC_FILE = "sql/public/rpc.sql"
 const PROJECT_MODULE = PROJECT_CATALOG_FILE.replace(".meta.json", ".sql")
 const RPC = "public.rpc"
 const TASK = "public.task"
-// Правила привілеїв ролей API читаються на `postgres` (Р-980-3): профіль
-// `supabase` поза стеком, тож тестів на ньому немає.
-const API = PROVIDER_API_ROLES.postgres
-const POSTGRES: Layer = {
-  [PROJECT_FILE]: { database: { provider: "postgres" } },
-}
+const API = PROVIDER_API_ROLES
 /** Отримувачі, що мають привілей без жодного явного гранту чи відкликання. */
 const EVERYONE = `PUBLIC, ${API.user}, ${API.anonymous}`
 const COMMAND = PLATFORM_ROLES.command
@@ -116,7 +111,7 @@ const brief = (diagnostics: readonly Diagnostic[], codes: readonly string[]) =>
 
 /** Компіляція домену політик із прийнятим боргом: предмет — не ратчет. */
 async function compiled(sql: Record<string, string>, layers: Layer[] = []) {
-  const files = policyDomain(POSTGRES, ...layers)
+  const files = policyDomain(...layers)
   for (const [path, text] of Object.entries(sql)) files.set(path, text)
   return compile(await acceptDebt(files))
 }
@@ -634,10 +629,10 @@ describe("checkDefinerReads: declared functions", () => {
     }
   )
 
-  it("does not warn a definer function with only the service caller", async () => {
+  it("does not warn a definer function without callers", async () => {
     const result = await compiled({
       [RPC_FILE]: countTask(),
-      [RPC_FUNCTIONS]: declare(["service"]),
+      [RPC_FUNCTIONS]: declare([]),
     })
     expect(result.diagnostics).toEqual([])
   })
@@ -645,7 +640,7 @@ describe("checkDefinerReads: declared functions", () => {
   it("compiles an invoker function with every caller, anonymous included", async () => {
     const result = await compiled({
       [RPC_FILE]: countTask("SECURITY INVOKER"),
-      [RPC_FUNCTIONS]: declare(["user", "anonymous", "service", "command"]),
+      [RPC_FUNCTIONS]: declare(["user", "anonymous", "command"]),
     })
     expect(result.diagnostics).toEqual([])
   })
@@ -657,7 +652,7 @@ describe("checkDefinerReads: declared functions", () => {
       [RPC_FILE]:
         `CREATE FUNCTION public.sf(a int, b int) RETURNS int LANGUAGE sql IMMUTABLE ${CLOSED} AS $$ SELECT a + b $$;\n` +
         "CREATE AGGREGATE public.agg2(int) (sfunc = public.sf, stype = int);\n",
-      [RPC_FUNCTIONS]: declare(["service"], "sf"),
+      [RPC_FUNCTIONS]: declare([], "sf"),
     })
     expect(brief(result.diagnostics, CODES)).toEqual([
       refused("public.agg2", EVERY_CALLER, RPC_FILE, 2),

@@ -5,7 +5,6 @@ import {
   registersK4,
 } from "../../src/compiler/__tests__/fixtures/registers-k4"
 import { superuserClient, waitForLock } from "./connection"
-import { testProvider } from "./profile"
 import {
   JAN,
   type Row,
@@ -43,7 +42,7 @@ beforeAll(async () => {
   await db.create()
   setup = await db.connect()
   await setup.query("BEGIN")
-  await deploy(setup, registersK4(testProvider()))
+  await deploy(setup, registersK4())
   await setup.query("COMMIT")
   ;[a, b, c] = [await db.connect(), await db.connect(), await db.connect()]
   // Суперкористувач — лише спостерігач: `pg_stat_activity` і `pg_locks`

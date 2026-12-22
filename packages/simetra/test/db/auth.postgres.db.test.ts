@@ -19,8 +19,8 @@ import {
   withRollback,
 } from "./connection"
 
-const OWNER = PROVIDER_OWNER_ROLES.postgres
-const { schema, name } = PROVIDER_IDENTITY_SOURCES.postgres.table
+const OWNER = PROVIDER_OWNER_ROLES
+const { schema, name } = PROVIDER_IDENTITY_SOURCES.table
 const TABLE = `${schema}."${name}"`
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -112,9 +112,7 @@ describe("signUp on the postgres stack", () => {
             current: OWNER,
             session: OWNER,
           })
-          const guard = await client.query(
-            `SELECT ${maintenanceSql("postgres")} AS ok`
-          )
+          const guard = await client.query(`SELECT ${maintenanceSql()} AS ok`)
           expect(guard.rows).toEqual([{ ok: true }])
         })
       })

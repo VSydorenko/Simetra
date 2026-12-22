@@ -3,96 +3,14 @@
 // Крок `simetra roles` сюди не входить: його робить лише `db-setup.mjs`, а
 // фікстура на спільному стеку замінює його власним (там логіни Simetra мають
 // `CONNECT` до інших баз, і `roles` відмовляє, `roles.shared-cluster`).
-import { spawn } from "node:child_process"
-import { dirname, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 import { getMigrations } from "better-auth/db/migration"
 import pg from "pg"
 import config from "../simetra.config.ts"
 import { authSchemaOptions, withAuthOptions } from "./auth-options.mjs"
-import { simetraBin } from "./simetra-bin.mjs"
-
-export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-
-// Хвости stdout і stderr у повідомленні: достатньо для причини, не заливають
-// термінал. CLI designer пише діагностику `ok:false` у stdout, тож лише stderr
-// губив би причину.
-const OUTPUT_TAIL = 2000
-
-/**
- * Запускає виконуваний файл Node і читає stdout потоком без межі буфера
- * (`spawnSync` з типовим `maxBuffer` обривав довгий вивід `plan`). Збій —
- * виняток із командою, кодом чи сигналом і хвостами stdout та stderr. DSN іде в змінній
- * `SIMETRA_DATABASE_URL` (argv видно в `ps`).
- */
-export function runNodeEntry(entry, args, databaseUrl) {
-  const command = `simetra ${args[0]}`
-  const failure = (cause) =>
-    new Error(
-      `${command} failed: ${cause}. ` +
-        "Rule: every simetra step of the template scripts must exit 0. " +
-        "Fix: read the stdout and stderr tails below, correct the cause and rerun the script. " +
-        "(template.simetra-failed)"
-    )
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, [entry, ...args], {
-      cwd: ROOT,
-      env: { ...process.env, SIMETRA_DATABASE_URL: databaseUrl },
-      stdio: ["ignore", "pipe", "pipe"],
-    })
-    const out = []
-    const err = []
-    child.stdout.on("data", (chunk) => out.push(chunk))
-    child.stderr.on("data", (chunk) => err.push(chunk))
-    child.on("error", (error) => {
-      reject(failure(`cannot start the process (${error.message})`))
-    })
-    child.on("close", (code, signal) => {
-      if (code === 0) {
-        resolvePromise(Buffer.concat(out).toString("utf8"))
-        return
-      }
-      const tail = (chunks) =>
-        Buffer.concat(chunks).toString("utf8").slice(-OUTPUT_TAIL)
-      const how = signal === null ? `exit code ${code}` : `signal ${signal}`
-      reject(
-        failure(
-          `${how}\nstdout tail:\n${tail(out)}\nstderr tail:\n${tail(err)}`
-        )
-      )
-    })
-  })
-}
-
-/**
- * Запускає `simetra <args>` з DSN у змінній `SIMETRA_DATABASE_URL`; повертає
- * весь stdout.
- */
-export function runSimetra(args, databaseUrl) {
-  return runNodeEntry(simetraBin(), args, databaseUrl)
-}
+import { runSimetra } from "./run-process.mjs"
 
 /** Каталог рантайму, над яким команди файлів відкривають рантайм (шлях від `ROOT`). */
 export const RUNTIME_CATALOG = "generated/runtime-catalog.json"
-
-/**
- * Запускає `simetra <args>` з виводом прямо в цей процес і повертає код виходу.
- * Для команд оператора (`files:bind`, `files:reconcile`): звіт у stdout і журнал
- * звірки в stderr мають дійти до cron і при успіху, і при відмові, а не лише
- * хвостами в повідомленні збою, як у `runSimetra`. `env` — оточення дочірнього
- * процесу без DSN (фікстура e2e передає оточення сервера).
- */
-export function runSimetraStreamed(args, databaseUrl, env = process.env) {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, [simetraBin(), ...args], {
-      cwd: ROOT,
-      env: { ...env, SIMETRA_DATABASE_URL: databaseUrl },
-      stdio: ["ignore", "inherit", "inherit"],
-    })
-    child.on("error", reject)
-    child.on("close", (code) => resolvePromise(code ?? 1))
-  })
-}
 
 async function migrateBetterAuth(authUrl, { origin, secret }) {
   const pool = new pg.Pool({

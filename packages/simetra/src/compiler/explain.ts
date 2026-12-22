@@ -1,8 +1,6 @@
 import {
-  DATABASE_PROVIDERS,
   type GrantPurpose,
   isObjectTable,
-  type DatabaseProvider,
   type MetadataKind,
   type ObjectOrigin,
   type ObjectTable,
@@ -194,8 +192,8 @@ export interface FunctionExplanation {
   function: { schema: string; name: string }
   /** Declared callers; absent when the function is not declared (verbatim grants are not guessed). */
   callers?: string[]
-  /** Profile roles that get the derived EXECUTE, per provider (a platform form wins over the declared callers). */
-  roles?: Record<DatabaseProvider, { caller: string; role: string }[]>
+  /** Database roles that get the derived EXECUTE (a platform form wins over the declared callers). */
+  roles?: { caller: string; role: string }[]
   /** The declared check in words. */
   check?: string
   /** Whether the body applies the declared check; `none` when no check is declared; a platform form names its form. */
@@ -241,15 +239,10 @@ export function explainFunction(
   if (!exists) return undefined
   const fn = { schema: target.schema, name: target.name }
   const rolesOf = (purposes: readonly string[]) =>
-    Object.fromEntries(
-      DATABASE_PROVIDERS.map((provider) => [
-        provider,
-        purposes.flatMap((caller) => {
-          const role = grantRole(caller as GrantPurpose, provider)
-          return role === null ? [] : [{ caller, role }]
-        }),
-      ])
-    ) as FunctionExplanation["roles"]
+    purposes.map((caller) => ({
+      caller,
+      role: grantRole(caller as GrantPurpose),
+    }))
   if (entry?.form !== undefined) {
     return {
       function: fn,

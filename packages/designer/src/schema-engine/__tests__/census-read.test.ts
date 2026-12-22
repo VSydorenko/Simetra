@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 import { PROVIDER_SCHEMAS } from "simetra/model"
 import {
   PROVIDER_ASSUMED_SCHEMAS,
-  PROVIDER_EVENT_TRIGGERS,
   PROVIDER_UNMANAGED_EXTENSIONS,
   type EngineScope,
 } from "simetra/schema"
@@ -20,19 +19,17 @@ function recordingDb() {
   return { db: db as unknown as Parameters<typeof readCensus>[0], calls }
 }
 
-describe("census query parameters follow the scope provider", () => {
+describe("census query parameters", () => {
   it("passes the preset of the provider", async () => {
-    const provider = "postgres"
     const { db, calls } = recordingDb()
-    const scope: EngineScope = { schemas: ["app"], provider }
+    const scope: EngineScope = { schemas: ["app"] }
     await readCensus(db, scope)
     expect(calls).toEqual([
       [
         ["app"],
-        PROVIDER_SCHEMAS[provider],
-        PROVIDER_UNMANAGED_EXTENSIONS[provider],
-        PROVIDER_EVENT_TRIGGERS[provider],
-        PROVIDER_ASSUMED_SCHEMAS[provider],
+        PROVIDER_SCHEMAS,
+        PROVIDER_UNMANAGED_EXTENSIONS,
+        PROVIDER_ASSUMED_SCHEMAS,
       ],
     ])
   })
@@ -51,7 +48,7 @@ describe("unpopulated views are named in the unit identity language", () => {
     }
     const ids = await readUnpopulatedViews(
       db as unknown as Parameters<typeof readUnpopulatedViews>[0],
-      { schemas: ["app"], provider: "postgres" }
+      { schemas: ["app"] }
     )
     expect(ids).toEqual([
       "materializedView:app.plain",

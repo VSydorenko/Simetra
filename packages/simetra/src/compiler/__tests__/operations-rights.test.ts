@@ -473,7 +473,7 @@ describe("a declared function becomes a platform form", () => {
         name: "team_ids",
         function: "public.team_ids",
         form: "setFunction",
-        roles: "service, command",
+        roles: "command",
       },
     ])
     await modelOf(applyChanges(files, result.changes))
@@ -485,7 +485,7 @@ describe("a declared function becomes a platform form", () => {
       {
         [TEAM_FUNCTIONS]: [
           declared("team_count", ["user"], 7802),
-          declared("team_ids", ["user", "service", "command"], 7803),
+          declared("team_ids", ["user", "command"], 7803),
         ],
       }
     )
@@ -504,7 +504,7 @@ describe("a declared function becomes a platform form", () => {
   it("warns with the added roles when the form widens the callers of the declaration", async () => {
     const files = withDeclarations(
       { [TEAM_SQL]: TEAM_IDS },
-      { [TEAM_FUNCTIONS]: [declared("team_ids", ["service"], 7804)] }
+      { [TEAM_FUNCTIONS]: [declared("team_ids", [], 7804)] }
     )
     expect(errors(await compile(files))).toEqual([])
 
@@ -533,7 +533,7 @@ describe("a declared function becomes a platform form", () => {
   it("add of an access dimension with a values function never widens", async () => {
     const files = withDeclarations(
       { [REGION_SQL]: REGION_IDS },
-      { [REGION_FUNCTIONS]: [declared("region_ids", ["service"], 7805)] }
+      { [REGION_FUNCTIONS]: [declared("region_ids", [], 7805)] }
     )
     expect(errors(await compile(files))).toEqual([])
 
@@ -567,7 +567,7 @@ describe("a declared function becomes a platform form", () => {
         [HANDLER_SQL]:
           "CREATE FUNCTION public.org_touch() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN RETURN NEW; END $$;\n",
       },
-      { [HANDLER_FUNCTIONS]: [declared("org_touch", ["service"], 7806)] }
+      { [HANDLER_FUNCTIONS]: [declared("org_touch", [], 7806)] }
     )
     expect(errors(await compile(files))).toEqual([])
 
@@ -619,12 +619,12 @@ describe("a declared function becomes a platform form", () => {
     const other = {
       id: uuid(7811),
       function: { schema: "a", name: "b.c" },
-      callers: ["service"],
+      callers: [],
     }
     const form = {
       id: uuid(7812),
       function: { schema: "a.b", name: "c" },
-      callers: ["service"],
+      callers: [],
     }
     files.set(sidecar, JSON.stringify({ functions: [other, form] }))
 

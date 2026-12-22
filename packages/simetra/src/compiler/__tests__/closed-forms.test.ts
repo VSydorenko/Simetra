@@ -980,7 +980,7 @@ describe("declared functions: the closed shell in any file", () => {
   // прийнятий борг поза оболонкою, без `sql.closed-shell`.
   const declared = (sqlFile: string, name: string) => ({
     [sqlFile.replace(/\.sql$/, ".functions.json")]: JSON.stringify({
-      functions: [{ id: uuid(7101), function: { name }, callers: ["service"] }],
+      functions: [{ id: uuid(7101), function: { name }, callers: [] }],
     }),
   })
   const DEFINER_OPEN =

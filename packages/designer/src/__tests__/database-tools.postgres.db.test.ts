@@ -2,7 +2,6 @@ import { mkdir, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
-import { testDatabaseUrl } from "../../../simetra/test/support"
 import { createApplyDatabase } from "../schema-engine"
 import {
   ENV,
@@ -20,30 +19,7 @@ import {
 } from "./support/adoption-fixtures"
 import { withModelTarget } from "./support/db"
 
-/**
- * `diff` з окремим сервером тіні: профіль `postgres` будує тінь із
- * шаблону бази цілі, тож `--shadow-url-env` відмовляється, а ціль лишається
- * недоторканою.
- */
-
 useDatabaseToolsCleanup()
-
-describe("sessions", () => {
-  it("a shadow on another server is refused with the postgres profile", async () => {
-    await introspected(async (dir, env) => {
-      const r = await call(
-        "diff",
-        {},
-        options(dir, { ...env, SHADOW_URL: testDatabaseUrl() }, "SHADOW_URL")
-      )
-      expect(errors(r)).toEqual([])
-      expect(r.data).toBeUndefined()
-      expect(r.refusal?.message).toContain(
-        "A separate shadow server is not supported with the postgres profile"
-      )
-    })
-  })
-})
 
 /**
  * Межа `introspect` читає стан застосування цілі (спека П2 §9).
@@ -67,7 +43,6 @@ describe("introspect reads the apply state of the target", () => {
     project: {
       name: model.project.name,
       attributeCase: model.project.naming.attributeCase,
-      database: { provider: model.project.database.provider },
     },
   })
 

@@ -53,7 +53,7 @@ async function catalogReference(): Promise<PlatformReference> {
     })
   )
   expect(compiled.diagnostics.filter((d) => d.severity === "error")).toEqual([])
-  const install = await platformInstall("postgres")
+  const install = await platformInstall()
   return {
     tables: install.tables,
     units: compiled.model!.sqlUnits.filter((u) => u.file === undefined),
@@ -95,7 +95,7 @@ describe("platformRecogniser: catalog forms of the platform", () => {
   })
 
   it("the extracted outbox table is the install's, its check texts differ", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const platform = platformRecogniser(install, parse)
     expect(platform.table(CATALOG_OUTBOX_TABLE)).toBe(true)
     const own = outbox(install)
@@ -111,7 +111,7 @@ describe("platformRecogniser: catalog forms of the platform", () => {
 
 describe("platformRecogniser: a grant is the platform's only atom by atom", () => {
   it("install grants are the platform's in their own and in the catalog form", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const platform = platformRecogniser(install, parse)
     const grants = install.units.filter((u) => u.class === "grant")
     expect(grants.length).toBeGreaterThan(0)
@@ -123,7 +123,7 @@ describe("platformRecogniser: a grant is the platform's only atom by atom", () =
   // Кожна опція, що змінює дію гранту, — свій рядок: мутація, що не кладе в
   // атом `grant_option`, `behavior` чи `grantor`, червонить саме свої рядки
   it("an install grant with an option that changes its action is not the platform's", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const platform = platformRecogniser(install, parse)
     const bare = (sql: string) => sql.trim().replace(/;$/, "")
     const grants = install.units.filter(
@@ -151,7 +151,7 @@ describe("platformRecogniser: a grant is the platform's only atom by atom", () =
   // Поле `GrantStmt`, якого атом не знає (новий Postgres), не губиться
   // мовчки
   it("a grant with a non-empty field outside the atom is not the platform's", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const grants = install.units.filter((u) => u.class === "grant")
     expect(grants.length).toBeGreaterThan(0)
     // Парсер-обгортка додає поле лише тексту з міткою: еталон розібрано
@@ -182,10 +182,7 @@ describe("platformRecogniser: a grant is the platform's only atom by atom", () =
   })
 
   it("a grant on an install object the install does not give is not the platform's", async () => {
-    const platform = platformRecogniser(
-      await platformInstall("postgres"),
-      parse
-    )
+    const platform = platformRecogniser(await platformInstall(), parse)
     const notPlatform = [
       "GRANT SELECT ON TABLE simetra.signal_outbox TO some_extra_role;",
       "GRANT ALL ON TABLE simetra.signal_outbox TO PUBLIC;",
@@ -206,7 +203,7 @@ describe("platformRecogniser: a grant is the platform's only atom by atom", () =
 
 describe("platformRecogniser: other units by their normalised tree", () => {
   it("a policy, function or trigger under an install name with other content is not the platform's", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const platform = platformRecogniser(install, parse)
     const own = (identity: string) => {
       const unit = install.units.find((u) => u.identity === identity)
@@ -301,7 +298,7 @@ describe("platformRecogniser: other units by their normalised tree", () => {
 
 describe("platformRecogniser: tables by catalog comparison", () => {
   it("the outbox with an extra column or without RLS is not the platform's", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const platform = platformRecogniser(install, parse)
     const own = outbox(install)
     expect(platform.table(own)).toBe(true)
@@ -333,7 +330,7 @@ describe("platformRecogniser: a sequence with another parameter is not the platf
   // Нормалізація доповнює лише типові параметри: зміна будь-якого одного
   // з них у записаній формі каталогу — інший вміст
   it("CYCLE, START, INCREMENT, MAXVALUE or the type changed on its own", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const platform = platformRecogniser(install, parse)
     const recorded = CATALOG_UNIT_FORMS["sequence:simetra.row_version"]!
     expect(platform.unit(unitOf(recorded))).toBe(true)
@@ -361,7 +358,7 @@ describe("platformRecogniser: a sequence with another parameter is not the platf
 
   // Правило «літерал з приведенням до text» не поширюється на інший тип
   it("the outbox check cast to citext instead of text is not the platform's", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const platform = platformRecogniser(install, parse)
     expect(platform.table(CATALOG_OUTBOX_TABLE)).toBe(true)
     const changed: CatalogTable = {
@@ -383,7 +380,7 @@ describe("platformRecogniser: a sequence with another parameter is not the platf
 
 describe("platformRecogniser: the unknown is not the platform's", () => {
   it("SQL that does not parse and a unit without a reference identity", async () => {
-    const install = await platformInstall("postgres")
+    const install = await platformInstall()
     const platform = platformRecogniser(install, parse)
     const policy = install.units.find((u) => u.class === "policy")!
     expect(platform.unit(policy)).toBe(true)

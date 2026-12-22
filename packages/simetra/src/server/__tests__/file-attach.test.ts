@@ -69,7 +69,6 @@ const storageCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   platformVersion: "0.0.0-test",
   scopeKinds: false,
   snapshotHash: "hash-1",
-  provider: "postgres",
   objects: [document()],
 })
 

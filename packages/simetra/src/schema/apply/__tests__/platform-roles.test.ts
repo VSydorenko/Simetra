@@ -664,7 +664,7 @@ describe("platformRoleRefusals of a check-only login role", () => {
 describe("platformRoleRefusals of the signals login role", () => {
   const SIGNALS = PLATFORM_LOGIN_ROLES.signals
   const CONSUMER = PLATFORM_ROLES.signalConsumer
-  const login = platformRoleSet("postgres").login
+  const login = platformRoleSet().login
   const consumer = row({
     name: CONSUMER,
     members: [
@@ -784,8 +784,8 @@ describe("platformRoleRefusals of the signals login role", () => {
 })
 
 describe("platformRoleSet", () => {
-  it("adds the runtime login role only when the provider is known", () => {
-    expect(platformRoleSet("postgres")).toEqual({
+  it("holds the grant roles and every login role with its parents", () => {
+    expect(platformRoleSet()).toEqual({
       names: Object.values(PLATFORM_ROLES),
       login: [
         {
@@ -799,19 +799,6 @@ describe("platformRoleSet", () => {
         },
       ],
       checkLogin: [],
-    })
-    expect(platformRoleSet(undefined)).toEqual({
-      names: Object.values(PLATFORM_ROLES),
-      login: [],
-      checkLogin: [
-        CHECK_RUNTIME,
-        {
-          name: PLATFORM_LOGIN_ROLES.signals,
-          memberOf: [PLATFORM_ROLES.signalConsumer],
-          settings: { role: PLATFORM_ROLES.signalConsumer },
-          checkOnly: true,
-        },
-      ],
     })
   })
 })
@@ -899,41 +886,23 @@ describe("checkRoles", () => {
     return { dbs, seen }
   }
 
-  const check = async (present: Record<string, string[]>, shadow: boolean) => {
+  const check = async (present: Record<string, string[]>) => {
     const parse = await loadSqlParser()
     const { dbs } = cluster(present)
-    return checkRoles(
-      dbs,
-      { url: "postgres://target" },
-      shadow ? { url: "postgres://shadow" } : undefined,
-      SQL,
-      parse,
-      "postgres"
-    )
+    return checkRoles(dbs, { url: "postgres://target" }, SQL, parse)
   }
 
   const OK = [PLATFORM_ROLES.command]
 
-  it("passes when every named role exists on the target and on shadowBase", async () => {
+  it("passes when every named role exists on the target", async () => {
     const all = [...OK, "app_writer", "simetra_user", "zeta_writer"]
-    expect(
-      await check({ "postgres://target": all, "postgres://shadow": all }, true)
-    ).toEqual({})
+    expect(await check({ "postgres://target": all })).toEqual({})
   })
 
-  it("refuses per server with one sorted list; the hint follows the origin of each role", async () => {
-    const outcome = await check(
-      {
-        "postgres://target": [...OK, "app_writer"],
-        "postgres://shadow": [
-          ...OK,
-          "app_writer",
-          "simetra_user",
-          "zeta_writer",
-        ],
-      },
-      true
-    )
+  it("refuses with one sorted list; the hint follows the origin of each role", async () => {
+    const outcome = await check({
+      "postgres://target": [...OK, "app_writer"],
+    })
     expect(outcome.refusal).toHaveLength(1)
     const [d] = outcome.refusal!
     expect(d).toMatchObject({
@@ -956,12 +925,9 @@ describe("checkRoles", () => {
 
   it("hint, operator branch alone: no `roles` advice", async () => {
     // Лише роль оператора: поради про `roles` немає
-    const outcome = await check(
-      {
-        "postgres://target": [...OK, "simetra_user", "zeta_writer"],
-      },
-      false
-    )
+    const outcome = await check({
+      "postgres://target": [...OK, "simetra_user", "zeta_writer"],
+    })
     const [d] = outcome.refusal!
     const hint = localize({ code: d!.code, params: d!.params }, "en").hint
     expect(d?.params).toMatchObject({
@@ -974,32 +940,13 @@ describe("checkRoles", () => {
   })
 
   it("hint, provider branch alone: no operator advice", async () => {
-    const outcome = await check(
-      { "postgres://target": [...OK, "app_writer", "zeta_writer"] },
-      false
-    )
+    const outcome = await check({
+      "postgres://target": [...OK, "app_writer", "zeta_writer"],
+    })
     const [d] = outcome.refusal!
     const hint = localize({ code: d!.code, params: d!.params }, "en").hint
     expect(hint).toContain("`simetra roles`")
     expect(hint).not.toContain("external-writer")
-  })
-
-  it("refuses a role missing only on shadowBase, naming the shadow server", async () => {
-    const all = [...OK, "app_writer", "simetra_user", "zeta_writer"]
-    const outcome = await check(
-      { "postgres://target": all, "postgres://shadow": [...OK, "app_writer"] },
-      true
-    )
-    expect(outcome.refusal).toHaveLength(1)
-    expect(outcome.refusal?.[0]?.params).toMatchObject({
-      roles: "simetra_user, zeta_writer",
-      server: "shadow",
-    })
-  })
-
-  it("checks only the target without shadowBase", async () => {
-    const outcome = await check({ "postgres://target": OK }, false)
-    expect(outcome.refusal?.map((d) => d.params.server)).toEqual(["target"])
   })
 })
 
@@ -1112,10 +1059,11 @@ const BOTH = [
 ]
 const NAMES = { names: [COMMAND], login: [] }
 const WITH_LOGIN = { names: [COMMAND], login: LOGINS }
+
 const CHECK_ONLY = { names: [COMMAND], login: [], checkLogin: [CHECK_RUNTIME] }
 
 describe("ensurePlatformRoles", () => {
-  it("accepts an existing SET-only login pair and never creates the login role without a provider", async () => {
+  it("accepts an existing SET-only login pair and never creates the login role", async () => {
     const present = fakeCluster({
       canCreate: { [TARGET.url]: true },
       roles: {
@@ -1296,7 +1244,7 @@ describe("ensurePlatformRoles", () => {
   describe("the login roles of the T0 data", () => {
     const SIGNALS = PLATFORM_LOGIN_ROLES.signals
     const CONSUMER = PLATFORM_ROLES.signalConsumer
-    const roles = platformRoleSet("postgres")
+    const roles = platformRoleSet()
 
     it("creates the signals login role with its pair and its role setting, then finds it present", async () => {
       const { dbs, writes } = fakeCluster({

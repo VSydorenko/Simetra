@@ -21,6 +21,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { fileURLToPath } from "node:url"
+import { readProjectFile } from "simetra/compiler"
 import {
   PLATFORM_LOGIN_ROLES,
   PROVIDER_LOGIN_ROLES,
@@ -51,7 +52,7 @@ import {
   centrifugoConfig,
   centrifugoConfigRefusals,
 } from "../../../designer/src/tools/signals-config"
-import { profileStack } from "./profile"
+import { testStack } from "./profile"
 import { centrifugoImage } from "./signal-stand"
 import { lockPath } from "./stack-guard"
 
@@ -462,10 +463,14 @@ describe("Simetra identity of the postgres stack", () => {
     "SIMETRA_SIGNALS_DEV_PASSWORD",
   ]
 
-  it("the stack project file selects the postgres provider", () => {
-    expect(JSON.parse(read("project/project.meta.json"))).toMatchObject({
-      database: { provider: "postgres" },
-    })
+  // `db:pg:start` кличе `simetra roles` з цією текою: файл, який читач проєкту
+  // не приймає, зупинив би підйом стека
+  it("the stack project file is one that simetra roles accepts", () => {
+    const { project, diagnostics } = readProjectFile(
+      read("project/project.meta.json")
+    )
+    expect(diagnostics).toEqual([])
+    expect(project?.name).toBe("simetra-dev")
   })
 
   it("login-secrets.env holds a password for each login role", () => {
@@ -496,8 +501,8 @@ describe("Simetra identity of the postgres stack", () => {
   // Імена в скрипті без залежностей — літерали; тест тримає їх рівними даним T0
   it("the script names the login roles of the T0 data and a secret for each", () => {
     for (const role of [
-      PROVIDER_OWNER_ROLES.postgres,
-      PROVIDER_LOGIN_ROLES.postgres[0],
+      PROVIDER_OWNER_ROLES,
+      PROVIDER_LOGIN_ROLES[0],
       PLATFORM_LOGIN_ROLES.runtime,
       PLATFORM_LOGIN_ROLES.signals,
     ])
@@ -548,7 +553,7 @@ describe("withStackLock", () => {
   // Команда стека й DB-прогін мусять брати один замок: інакше `stop` зупинив
   // би стек посеред прогону
   it("the script locks the same file as the guard of the postgres stack", () => {
-    expect(postgresLockFile()).toBe(profileStack("postgres").lockFile)
+    expect(postgresLockFile()).toBe(testStack().lockFile)
   })
 
   let dir: string
@@ -795,15 +800,13 @@ describe("stack lock path", () => {
       }
     )
     expect(result.status).toBe(0)
-    expect(result.stdout).toBe(`/tmp/${profileStack("postgres").lockFile}`)
+    expect(result.stdout).toBe(`/tmp/${testStack().lockFile}`)
     expect(postgresLockPath()).toBe(result.stdout)
   })
 
   it("is /tmp/<lockFile> in the guard whatever TMPDIR is", () => {
     vi.stubEnv("TMPDIR", "/var/tmp/some-session")
-    expect(lockPath("postgres")).toBe(
-      `/tmp/${profileStack("postgres").lockFile}`
-    )
+    expect(lockPath()).toBe(`/tmp/${testStack().lockFile}`)
   })
 
   it("withStackLock names the held lock to its children only while fn runs", async () => {

@@ -12,8 +12,6 @@ import {
 } from "simetra/model"
 import {
   ENGINE_PREAMBLE_ALLOWED,
-  PROVIDER_EXPECTED_BLIND_FUNCTIONS,
-  PROVIDER_LOCKS,
   type DbConnection,
   type EngineCatalog,
   type EngineDiagnostic,
@@ -113,7 +111,6 @@ import {
   joinModes,
   LOCK_MODE_SQL,
   readLiveForeignKeys,
-  readProviderLocks,
   TABLE_LOCK_MODES,
   type TableLock,
   type TableLockMode,
@@ -164,7 +161,6 @@ export type ExecutablePlan = Pick<
   | "ledgerHead"
   | "locks"
   | "implicitLocks"
-  | "providerLocks"
   | "foreignKeys"
   | "preamble"
   | "revalidationSearchPath"
@@ -778,7 +774,7 @@ async function runAttempt(
       throw new AttemptStop("refused", [unsupported])
     // Власник без BYPASSRLS після плану (ALTER ROLE між планом і
     // застосуванням) — відмова до першого кроку, у ledger нічого
-    const ownerGate = await checkOwnerAttributes(tx, plan.scope.provider)
+    const ownerGate = await checkOwnerAttributes(tx)
     if (ownerGate !== undefined) throw new AttemptStop("refused", [ownerGate])
   }
 
@@ -808,9 +804,7 @@ async function runAttempt(
   )
 
   // 3. Роллю API схему не змінюють (спека П2 §8.6)
-  const apiRoles: readonly string[] = Object.values(
-    PROVIDER_API_ROLES[plan.scope.provider]
-  ).filter((role): role is string => role !== null)
+  const apiRoles: readonly string[] = Object.values(PROVIDER_API_ROLES)
   if (apiRoles.includes(who.role))
     throw stop("refused", "apply.api-role", { role: who.role })
 
@@ -819,25 +813,7 @@ async function runAttempt(
   phase("chain")
   if (o.mode !== "proof") await checkChain(tx, plan.fromHash)
 
-  // 4a. Перелік таблиць провайдера — той самий, з яким план побудовано (спека
-  // промоції §7.2): відбиток каталогу налаштувань не бачить, а таблиця, що
-  // з'явилася в переліку, займалася б посеред кроків. Те саме читання, що й у
-  // плані, до блокувань; копія доказу — інша база, її перелік план не записував
   phase("targetChecks")
-  if (o.mode !== "proof") {
-    const live = await readProviderLocks(
-      tx,
-      plan.role,
-      PROVIDER_LOCKS[plan.scope.provider]
-    )
-    // Канонічна форма, а не JSON.stringify: план із файлу розібрано схемою
-    // артефакту, і порядок його ключів не мусить збігатися з порядком читача
-    if (canonicalize(live) !== canonicalize(plan.providerLocks))
-      throw stop("refused", "apply.target-changed", {
-        sections: "providerLocks",
-      })
-  }
-
   // 4b. Глобальні типові привілеї ролі — ті самі, з якими план доведено
   // (спека промоції §7.2): відбиток їх не бачить, а від них залежать
   // права кожного об'єкта, який створюють кроки, і кроки середовища правильні
@@ -853,11 +829,11 @@ async function runAttempt(
   // 4c. FK таблиць сліду — ті самі, з якими план рахував замки (спека
   // промоції §7.2): відбиток бачить лише межу, а FK таблиці поза нею, що
   // з'явився після плану, займав би її посеред кроків, а не наперед. Те саме
-  // читання, що й у плані, до блокувань і без повтору — як перелік
-  // провайдера. Копія доказу несе лише межу: FK поза нею там немає
+  // читання, що й у плані, до блокувань і без повтору. Копія доказу несе лише межу: FK поза нею там немає
   if (o.mode !== "proof" && plan.foreignKeys.subjects.length > 0) {
     const live = await readLiveForeignKeys(tx, plan.foreignKeys.subjects)
-    // Канонічно, як перелік провайдера (4a)
+    // Канонічна форма, а не JSON.stringify: план із файлу розібрано схемою
+    // артефакту, і порядок його ключів не мусить збігатися з порядком читача
     if (canonicalize(live) !== canonicalize(plan.foreignKeys.live))
       throw stop("refused", "apply.target-changed", {
         sections: "foreignKeys",
@@ -890,7 +866,7 @@ async function runAttempt(
   // промоції §8): факти сервера й голова ledger. Відбиток не бачить ні
   // упорядкування, ні історії застосувань, а копія на іншому сервері чи з
   // окремими застосуваннями тих самих планів пройшла б ланцюжок і відбиток.
-  // До блокувань і без повтору, як 4a–4d; копія доказу — інша база. Версію
+  // До блокувань і без повтору, як 4b–4d; копія доказу — інша база. Версію
   // сервера вже звірено одразу після замка застосування. На репетиції
   // розбіжність означає не «ціль змінилася», а «це не копія цієї цілі»:
   // перепланування на цілі дасть ті самі факти й голову, тож відмова називає
@@ -1100,7 +1076,7 @@ async function runAttempt(
   // кроків. Після середовища — щоб кожна перевірка після кроків бачила вже
   // перевидане; на верхньому рівні, без SAVEPOINT — у тій самій транзакції,
   // що й зміна. Фаза — лише коли вона йде: план без кроків журнал не змінює
-  if (plan.steps.length > 0 && plan.scope.provider === "postgres") {
+  if (plan.steps.length > 0) {
     phase("reissue")
     const skipped = await reissueFunctions(tx, plan.scope.schemas)
     // Копія доказу попередження не дає: набір судиться на цілі при
@@ -1123,8 +1099,7 @@ async function runAttempt(
 
   // 15. Ревалідація тіл проти базової лінії. `plpgsql_check`, пропущений до
   // кроків, пропускається й після: порівнювати нема з чим. Сліпі функції
-  // називає попередження застосування й репетиції, крім очікуваних
-  // пресетом провайдера; копія доказу його не дає, бо вивід плану вже назвав
+  // називає попередження застосування й репетиції; копія доказу його не дає, бо вивід плану вже назвав
   // перелік цілі
   phase("revalidation")
   const after = await withLocalSettings(tx, revalidation, async () => ({
@@ -1136,14 +1111,11 @@ async function runAttempt(
     blind:
       o.mode === "proof"
         ? []
-        : (
-            await readBlindFunctions(
-              tx,
-              plan.plpgsqlCheck === "unavailable" ? "unavailable" : "available",
-              PROVIDER_EXPECTED_BLIND_FUNCTIONS[plan.scope.provider],
-              plan.platformFunctions
-            )
-          ).blind,
+        : await readBlindFunctions(
+            tx,
+            plan.plpgsqlCheck === "unavailable" ? "unavailable" : "available",
+            plan.platformFunctions
+          ),
   }))
   checkFunctionErrors([
     [baseline.validators, after.validators],
@@ -1596,7 +1568,7 @@ async function writeData(
     written: number
   }[] = []
   for (const [n, t] of tables.entries()) {
-    // Канонічно, як перелік провайдера (4a): обидва боки впорядковано за
+    // Канонічно, як FK (4c): обидва боки впорядковано за
     // іменем, а план із файлу розібрано схемою артефакту
     const live = await readUserTriggers(tx, t.after)
     if (canonicalize(live) !== canonicalize(t.triggers))
@@ -1750,8 +1722,7 @@ async function divergedPaths(
  * Розширення не вдалося взяти, а план його чекає:
  * - на цілі — `apply.plpgsql-check-unavailable`: план обіцяв перевірку;
  * - на копії доказу — план без промоції попереджає й пропускає перевірку:
- *   копія може жити на `shadowBase` зі стандартним образом Postgres без
- *   розширення; промоція — відмова того самого коду, що називає копію
+ *   шаблон тіні може бути без розширення; промоція — відмова того самого коду, що називає копію
  *   (спека промоції вимагає перевірки).
  */
 async function readPlpgsqlChecked(

@@ -1,8 +1,8 @@
 // Прибиральник одного DB-прогону: завершує бекенди цього прогону й видаляє
 // зі спільного стеку лише об'єкти з його тегом. Кличе його обробник сигналу (`interrupt.ts`) окремим
 // процесом через `spawnSync`, а людина — тим самим CLI:
-// `SIMETRA_TEST_PROVIDER=<профіль> node --import tsx sweep.ts <тег>`. Профіль
-// обробник передає через успадковане env прогону.
+// `node --import tsx sweep.ts <тег>`. Індекс стека
+// (`SIMETRA_STACK`) обробник передає через успадковане env прогону.
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import pg from "pg"
@@ -17,14 +17,7 @@ import {
 } from "./connection"
 import { type Exec, type Fetch, nodeExec, removeRunResources } from "./external"
 import { stackIndex } from "../../../../scripts/db-stack-index.mjs"
-import {
-  PROVIDER_ENV,
-  SUPERUSER_PRELUDE,
-  profileStack,
-  stackEnvPrefix,
-  testProvider,
-  type TestProvider,
-} from "./profile"
+import { SUPERUSER_PRELUDE, testStack, stackEnvPrefix } from "./profile"
 
 const DEFAULT_DEADLINE_MS = 30_000
 // Гарантована частка дедлайну на контейнери й бакети: DB-фаза, що впирається
@@ -112,7 +105,6 @@ export async function sweepRun(
   } = {}
 ): Promise<{ dropped: string[]; left: string[]; cleanup: string[] }> {
   checkTag(tag)
-  const p = testProvider()
   const deadline = Date.now() + (o.deadlineMs ?? DEFAULT_DEADLINE_MS)
   const dbDeadline = deadline - EXTERNAL_BUDGET_MS
   // Тайм-аути з'єднань не обмежують запиту, що не повертається: межу DB-фази
@@ -136,7 +128,7 @@ export async function sweepRun(
   let external: Awaited<ReturnType<typeof removeRunResources>>
   try {
     db = await Promise.race([
-      sweepDatabase(tag, p, dbDeadline, phase.signal, o.client),
+      sweepDatabase(tag, dbDeadline, phase.signal, o.client),
       timedOut,
     ])
   } catch (error) {
@@ -147,7 +139,7 @@ export async function sweepRun(
     )
   } finally {
     clearTimeout(timer)
-    external = await removeRunResources(tag, p, {
+    external = await removeRunResources(tag, {
       exec: o.exec ?? nodeExec,
       fetch: o.fetch ?? fetch,
       deadlineMs: Math.max(EXTERNAL_BUDGET_MS, deadline - Date.now()),
@@ -159,7 +151,7 @@ export async function sweepRun(
     // SQL — лише коли лишилось щось у базі: для контейнерів і бакетів він не
     // допоможе
     cleanup: [
-      ...(db.left.length > 0 ? [manualSweepSql(tag, p)] : []),
+      ...(db.left.length > 0 ? [manualSweepSql(tag)] : []),
       ...external.cleanup,
     ],
   }
@@ -167,7 +159,6 @@ export async function sweepRun(
 
 async function sweepDatabase(
   tag: string,
-  p: TestProvider,
   deadline: number,
   signal: AbortSignal,
   make?: ClientFactory
@@ -175,7 +166,7 @@ async function sweepDatabase(
   const o = { signal, client: make }
   // Адреса, перевизначена на чужий стек, дала б прибиральнику видаляти там
   // об'єкти, поки прогін того стека тримає свій замок
-  await assertStack(p, o)
+  await assertStack(o)
   // Воркери вже вбиті, але сервер доводить їхні запити до кінця й без
   // клієнта: важкий запит вантажив би стек наступному прогону після
   // звільнення замка
@@ -187,7 +178,7 @@ async function sweepDatabase(
   // Ролі видаляє лише суперкористувач стека, а `DROP OWNED BY` діє лише в
   // поточній базі: об'єкти й гранти ролі прогону лишаються і в `postgres`, і
   // в базі тестів (на `postgres` — `simetra`)
-  const [main, ...rest] = stackDatabases(p)
+  const [main, ...rest] = stackDatabases()
   const client = await openAdmin(testSuperuserUrl(), main!, o)
   const others: GuardClient[] = []
   try {
@@ -266,11 +257,8 @@ async function sweepDatabase(
  * (кластерні факти, набір базового стану) і база тестів, коли вона інша.
  * Перша — та, з якої видаляються бази й ролі.
  */
-export function stackDatabases(p: TestProvider): string[] {
-  // Перевизначена адреса стосується лише профілю прогону
-  const url =
-    p === testProvider() ? testDatabaseUrl() : profileStack(p).databaseUrl
-  const tests = decodeURIComponent(new URL(url).pathname.slice(1))
+export function stackDatabases(): string[] {
+  const tests = decodeURIComponent(new URL(testDatabaseUrl()).pathname.slice(1))
   return tests === "postgres" || tests === ""
     ? ["postgres"]
     : ["postgres", tests]
@@ -296,16 +284,15 @@ export async function dropRunDatabase(
 }
 
 /**
- * Why the stack of profile `p` cannot be the stack reached at an address with
+ * Why the stack of the run cannot be the stack reached at an address with
  * these facts, or `null` when it can. The `postgres` stack has no role
  * `supabase_admin`.
  */
-export function stackMismatch(
-  p: TestProvider,
-  facts: { supabaseAdmin: boolean }
-): string | null {
+export function stackMismatch(facts: {
+  supabaseAdmin: boolean
+}): string | null {
   if (!facts.supabaseAdmin) return null
-  return `this is not the ${p} stack: role supabase_admin is present. A SIMETRA_TEST_* variable likely points at another stack; a run there would not hold that stack's lock. Unset it or run against the matching stack.`
+  return `this is not the postgres stack: role supabase_admin is present. A SIMETRA_TEST_* variable likely points at another stack; a run there would not hold that stack's lock. Unset it or run against the matching stack.`
 }
 
 /**
@@ -325,10 +312,9 @@ export function stackIndexMismatch(
 
 /**
  * Throws unless every effective address of the run (`testDatabaseUrl()` and
- * `testSuperuserUrl()`) reaches the stack of profile `p`.
+ * `testSuperuserUrl()`) reaches the stack of the run.
  */
 export async function assertStack(
-  p: TestProvider,
   o: { signal?: AbortSignal; client?: ClientFactory } = {}
 ): Promise<void> {
   for (const url of [testDatabaseUrl(), testSuperuserUrl()]) {
@@ -354,7 +340,7 @@ export async function assertStack(
       await client.end()
     }
     const mismatch =
-      stackMismatch(p, { supabaseAdmin }) ??
+      stackMismatch({ supabaseAdmin }) ??
       stackIndexMismatch(stackIndex(process.env), reported)
     if (mismatch !== null) {
       // Без пароля: повідомлення йде в лог прогону
@@ -366,11 +352,11 @@ export async function assertStack(
 
 // SQL ручного прибирання за тегом — на випадок, коли стек недосяжний.
 // `DROP OWNED BY` діє лише в поточній базі, тож блок на кожну базу стека
-export function manualSweepSql(tag: string, p: TestProvider): string {
+export function manualSweepSql(tag: string): string {
   checkTag(tag)
   const { databases, roles } = runObjectPatterns(tag)
-  const [main, ...rest] = stackDatabases(p)
-  const stack = profileStack(p)
+  const [main, ...rest] = stackDatabases()
+  const stack = testStack()
   // Для стека N ≠ 1 заголовок називає індекс і ключ: SQL без цього пішов би на стек 1
   const where =
     stackEnvPrefix(stack) === ""
@@ -497,15 +483,8 @@ async function tryDrop(
 async function cli(tag: string | undefined): Promise<number> {
   if (tag === undefined || !isRunTag(tag)) {
     process.stderr.write(
-      `Usage: ${PROVIDER_ENV}=postgres node --import tsx sweep.ts <run tag> (6 characters [0-9a-z]); got "${tag ?? ""}"\n`
+      `Usage: node --import tsx sweep.ts <run tag> (6 characters [0-9a-z]); got "${tag ?? ""}"\n`
     )
-    return 1
-  }
-  let p: TestProvider
-  try {
-    p = testProvider()
-  } catch (error) {
-    process.stderr.write(`${(error as Error).message}\n`)
     return 1
   }
   try {
@@ -519,7 +498,7 @@ async function cli(tag: string | undefined): Promise<number> {
     return 1
   } catch (error) {
     process.stderr.write(
-      `DB run ${tag} sweep failed: ${(error as Error).message}\nClean up by hand:\n${manualSweepSql(tag, p)}\n`
+      `DB run ${tag} sweep failed: ${(error as Error).message}\nClean up by hand:\n${manualSweepSql(tag)}\n`
     )
     return 1
   }

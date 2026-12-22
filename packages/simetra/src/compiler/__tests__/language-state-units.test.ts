@@ -39,7 +39,6 @@ beforeAll(async () => {
   const plain = await compile(
     metaFiles({
       "project.meta.json": project({
-        database: { provider: "postgres" },
         naming: { attributeCase: "snake_case" },
         primaryDataLanguage: "uk",
       }),
@@ -153,7 +152,7 @@ describe("buildLanguageStateUnits (Р-B2-4)", () => {
           .filter((u) => u.class === "grant")
           .map((u) => u.sql)
           .sort()
-      ).toEqual(executeGrants(`${FN}()`, [], "postgres").sort())
+      ).toEqual(executeGrants(`${FN}()`, []).sort())
     })
 
     it("one row BEFORE trigger on every write and a statement guard of TRUNCATE call the one function", () => {

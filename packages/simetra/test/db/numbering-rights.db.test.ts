@@ -15,7 +15,6 @@ import {
 import { signUp } from "./auth"
 import { claimsFor, commandSteps, setLocalSetting } from "./connection"
 import { attempt } from "./numbering.support"
-import { testProvider } from "./profile"
 import {
   assignmentRow,
   deploy,
@@ -42,9 +41,7 @@ describe("numbering with the rights functions", () => {
   let ids: Seed = {}
 
   beforeAll(async () => {
-    const result = await compileRights(
-      singleTenantRights(clientOwner(), testProvider())
-    )
+    const result = await compileRights(singleTenantRights(clientOwner()))
     expect(result.diagnostics).toEqual([])
     const client = await tx.open()
     await deploy(client, result.model!)
@@ -244,22 +241,14 @@ describe("numbering with the rights functions", () => {
   // чи команд не кличе їх напряму й не може створити тригер, що їх називає
   // (створення тригера вимагає `EXECUTE` функції)
   const roleOf = (name: "command" | "request") =>
-    name === "command"
-      ? PLATFORM_ROLES.command
-      : PROVIDER_API_ROLES[testProvider()].user
+    name === "command" ? PLATFORM_ROLES.command : PROVIDER_API_ROLES.user
   // Цілі `SET LOCAL ROLE` — літеральні форми, які дозволяє `role-switch.test.ts`
   const switchTo = (name: "command" | "request" | "anonymous") =>
     name === "command"
       ? tx.client().query(`SET LOCAL ROLE ${PLATFORM_ROLES.command}`)
       : name === "request"
-        ? tx
-            .client()
-            .query(`SET LOCAL ROLE ${PROVIDER_API_ROLES[testProvider()].user}`)
-        : tx
-            .client()
-            .query(
-              `SET LOCAL ROLE ${PROVIDER_API_ROLES[testProvider()].anonymous}`
-            )
+        ? tx.client().query(`SET LOCAL ROLE ${PROVIDER_API_ROLES.user}`)
+        : tx.client().query(`SET LOCAL ROLE ${PROVIDER_API_ROLES.anonymous}`)
   describe.each(["command", "request"] as const)("the %s role", (name) => {
     it.each(["number_assign", "number_registry"])(
       "cannot call simetra.%s",
@@ -314,8 +303,8 @@ describe("numbering with the rights functions", () => {
   // і каталог привілеїв за кожним типом, і сам виклик під роллю.
   describe.each([
     ["command", PLATFORM_ROLES.command],
-    ["request", PROVIDER_API_ROLES[testProvider()].user],
-    ["anonymous", PROVIDER_API_ROLES[testProvider()].anonymous],
+    ["request", PROVIDER_API_ROLES.user],
+    ["anonymous", PROVIDER_API_ROLES.anonymous],
   ] as const)(
     "I1: the %s role and the maintenance of numbering",
     (kind, role) => {

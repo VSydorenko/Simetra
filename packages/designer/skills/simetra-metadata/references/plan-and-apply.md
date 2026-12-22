@@ -8,11 +8,11 @@ Show the plan to the owner before applying it.
 
 The generated SQL grants to platform roles (`simetra_command`) that live in the
 cluster, not in the database, so `plan` does not create them. Without one on
-the target or the shadow server, `plan`, `diff` and `rehearse` refuse with
-`plan.platform-role-missing`: run `simetra roles` once with a role that has
-`CREATEROLE` ("Platform roles" in the people-and-rights reference; `postgres`
-needs a superuser and no separate shadow server). It only checks an existing role; an unsafe
-shape (`plan.platform-role-shape`) is fixed by hand, not by `roles`.
+the target, `plan`, `diff` and `rehearse` refuse with
+`plan.platform-role-missing`: run `simetra roles` once as a superuser
+("Platform roles" in the people-and-rights reference). It only checks an existing
+role; an unsafe shape (`plan.platform-role-shape`) is fixed by hand, not by
+`roles`.
 
 `apply` applies exactly that file in one transaction. It needs the `planHash`
 of the reviewed plan, confirmation (`--yes`, MCP `confirm: true`), and in
@@ -66,9 +66,9 @@ Which connection to use:
 - Reads of the target (`introspect`, `diff`, `plan`) run in short read-only
   transactions and work through a transaction-mode pooler.
 - The shadow database of `diff` and `plan` needs a direct or session-mode
-  connection: it is created, reached by name and loaded with session settings
-  that a transaction-mode pooler is not guaranteed to keep. With a pooled target
-  connection, point `--shadow-url-env` at a direct one.
+  connection: it is created on the target's server from that connection, reached
+  by name and loaded with session settings that a transaction-mode pooler is not
+  guaranteed to keep.
 - A long `apply` wants a direct or session-mode connection too: a pooler may
   cut the transaction with its own timeouts.
 

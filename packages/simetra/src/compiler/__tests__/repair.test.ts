@@ -212,7 +212,7 @@ describe("mutations on a folder with repair-class errors only", () => {
   })
 
   it("a declared function that becomes a set function loses its declaration in the same change", async () => {
-    // Функція, задекларована сервісною, стає функцією множини нового виду
+    // Функція, задекларована без викликачів, стає функцією множини нового виду
     // скоупу: без переходу (§5.1) декларація на форму платформи була б новою
     // помилкою класу, а з ним зникає в тій самій зміні, тож результат
     // пишеться з помилкою класу входу.
@@ -225,7 +225,7 @@ describe("mutations on a folder with repair-class errors only", () => {
           {
             id: uuid(870_901),
             function: { name: "team_ids" },
-            callers: ["service"],
+            callers: [],
           },
         ],
       }),
@@ -284,7 +284,7 @@ describe("mutations on a folder with repair-class errors only", () => {
           {
             id: uuid(870_912),
             function: { name: "team_ids" },
-            callers: ["service"],
+            callers: [],
           },
         ],
       }),

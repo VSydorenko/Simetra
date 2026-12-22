@@ -2,23 +2,13 @@ import { z } from "zod"
 import { PROVIDER_IDENTITY_SOURCES } from "../schemas/project"
 import { initiatorSchema } from "./diagnostics"
 
-// Анонімні claims усіх провайдерів: схема провайдера не знає, а службова
-// сесія не буває анонімною в жодному з них (спека ключів §5.4).
-const ANONYMOUS_CLAIMS: readonly string[] = [
-  ...new Set(
-    Object.values(PROVIDER_IDENTITY_SOURCES).flatMap((source) =>
-      source.anonymousClaim === null ? [] : [source.anonymousClaim]
-    )
-  ),
-]
-
 // Наявність — за власним ключем зі значенням, як `?` у базі: `JSON.stringify`
 // відкидає `undefined`, а claim прототипу в базу не йде.
 const present = (claims: Readonly<Record<string, unknown>>, key: string) =>
   Object.hasOwn(claims, key) && claims[key] !== undefined
 
 /**
- * Whether a value of a provider's anonymous claim marks an anonymous session:
+ * Whether a value of the provider's anonymous claim marks an anonymous session:
  * `true` or `"true"`, as the database judges it (`->> … = 'true'`). One
  * predicate for the session kind of T3 and the refusal of service claims.
  */
@@ -29,7 +19,7 @@ export const isAnonymousClaimValue = (value: unknown): boolean =>
  * Why service claims (principal keys spec §5.4) are refused, with the claim
  * that refuses them; `undefined` — not refused. A session with
  * `principal_key` or `system` carries neither the other one, nor `act`, nor
- * `pin`, nor the anonymous claim of a provider set to `true`. The
+ * `pin`, nor the anonymous claim of the provider set to `true`. The
  * `initiator` claim is accepted only beside `system: true` and only in the
  * form of `initiatorSchema`. Judges raw claims, so the serializer of T3
  * calls it where the schema does not run.
@@ -78,12 +68,12 @@ export function serviceClaimsRefusal(
       }
     }
   }
-  for (const key of ANONYMOUS_CLAIMS) {
-    if (present(claims, key) && isAnonymousClaimValue(claims[key])) {
-      return {
-        path: key,
-        message: `Claim ${key} marks a service session as anonymous. A machine or system session is never anonymous. Remove ${key} or set it to false. (session.service-anonymous)`,
-      }
+  // Службова сесія не буває анонімною (спека ключів §5.4).
+  const anonymous = PROVIDER_IDENTITY_SOURCES.anonymousClaim
+  if (present(claims, anonymous) && isAnonymousClaimValue(claims[anonymous])) {
+    return {
+      path: anonymous,
+      message: `Claim ${anonymous} marks a service session as anonymous. A machine or system session is never anonymous. Remove ${anonymous} or set it to false. (session.service-anonymous)`,
     }
   }
   return undefined

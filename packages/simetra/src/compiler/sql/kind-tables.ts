@@ -3,7 +3,6 @@ import {
   PLATFORM_STATE_TABLES,
   PROVIDER_IDENTITY_SOURCES,
   isObjectOrigin,
-  type DatabaseProvider,
   type PhysicalTable,
 } from "simetra/model"
 import type { ParsedObject } from "../stages/files"
@@ -105,17 +104,12 @@ export function kindTables(
  * будь-яке. Лише для DML тіла: дослівні політики й тригери (спека прав §6.1)
  * судяться над `kindTables`.
  */
-export function ruleOneTables(
-  tables: KindTables,
-  provider: DatabaseProvider | undefined
-): KindTables {
+export function ruleOneTables(tables: KindTables): KindTables {
   const closed = [
     ...[...PLATFORM_STATE_TABLES, ...(tables.platformTables ?? [])].map(
       (name) => ({ schema: PLATFORM_SCHEMA, name })
     ),
-    ...(provider === undefined
-      ? []
-      : [PROVIDER_IDENTITY_SOURCES[provider].table]),
+    PROVIDER_IDENTITY_SOURCES.table,
   ]
   const qualified = new Set(tables.qualified)
   const byName = new Map(tables.byName)

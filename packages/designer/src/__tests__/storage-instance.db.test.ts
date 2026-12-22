@@ -6,7 +6,6 @@ import { createCommandRuntime, fromPgPool, readRoleOf } from "simetra/server"
 import {
   restoreOwnerRole,
   superuserClient,
-  testProvider,
 } from "../../../simetra/test/support"
 import {
   applyOn,
@@ -140,7 +139,7 @@ describe("the marker row is created by the runtime at start", () => {
         expect(
           (await owner.query("SELECT 1 FROM simetra.storage_instance")).rows
         ).toEqual([])
-        const roles = [PLATFORM_ROLES.command, readRoleOf(testProvider())!]
+        const roles = [PLATFORM_ROLES.command, readRoleOf()!]
         await withRuntimeLogin(url, roles, async (login) => {
           const pools = [1, 2].map(
             () => new pg.Pool({ connectionString: login })
@@ -190,7 +189,7 @@ describe("І20: the runtime starts only with the membership of simetra_files", (
       } finally {
         await owner.end()
       }
-      const roles = [PLATFORM_ROLES.command, readRoleOf(testProvider())!]
+      const roles = [PLATFORM_ROLES.command, readRoleOf()!]
       const start = (login: string) => {
         const pool = new pg.Pool({ connectionString: login })
         return createCommandRuntime({

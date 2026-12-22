@@ -44,7 +44,6 @@ import {
   testDatabaseName,
   testDatabaseUrl,
   testOwnerLoginUrl,
-  testProvider,
   testRoleName,
   testSuperuserUrl,
   setLocalSetting,
@@ -204,7 +203,7 @@ export async function withCopy<T>(
   // Створення — до `try`: якщо воно впаде, `finally` не видалятиме бази,
   // якої цей виклик не створив
   await asStack(
-    `create database "${name}" owner ${quoteIdent(PROVIDER_OWNER_ROLES[testProvider()])} ${clause}`
+    `create database "${name}" owner ${quoteIdent(PROVIDER_OWNER_ROLES)} ${clause}`
   )
   try {
     const url = new URL(testDatabaseUrl())
@@ -221,16 +220,12 @@ export async function withCopy<T>(
  * of the profile (`withCopy`), the way a real target starts — without the seed
  * of assumed schemas that the engine puts only into its shadows (the stub of
  * `better_auth."user"`). A target that needs the identity (`withTargetIdentity`,
- * `signUp`, `seedRuntimeActor`) starts here, not from `inTarget`. A profile
- * without a shadow template has no such target.
+ * `signUp`, `seedRuntimeActor`) starts here, not from `inTarget`.
  */
 export async function withTemplateTarget<T>(
   fn: (url: string, name: string) => Promise<T>
 ): Promise<T> {
-  const template = PROVIDER_SHADOW_TEMPLATES[testProvider()]
-  if (template === null)
-    throw new Error(`Profile "${testProvider()}" has no shadow template`)
-  return withCopy(`template ${quoteIdent(template)}`, fn)
+  return withCopy(`template ${quoteIdent(PROVIDER_SHADOW_TEMPLATES)}`, fn)
 }
 
 /**
@@ -386,9 +381,8 @@ export async function withRuntimeLogin<T>(
   // Рантайм перевіряє членство в кожній ролі запиту профілю на створенні:
   // перелік у кожному виклику розійшовся б із профілем. Без ролі
   // користувача — як є: так будується вхід запасного шляху читання.
-  const provider = testProvider()
-  const requestRoles = LOGIN_ROLE_REQUEST_PURPOSES[provider].map(
-    (purpose) => PROVIDER_API_ROLES[provider][purpose]
+  const requestRoles = LOGIN_ROLE_REQUEST_PURPOSES.map(
+    (purpose) => PROVIDER_API_ROLES[purpose]
   )
   // Роль входу рантайму — завжди і в ролі сховища файлів: рантайм доводить це
   // членство на створенні (`inspect`), тож вхід, що має роль команд, має й її.
@@ -399,7 +393,7 @@ export async function withRuntimeLogin<T>(
     attributes.withoutFiles === true
       ? memberOf
       : [...new Set([...memberOf, ...platformRoles])]
-  const roles = withFiles.includes(PROVIDER_API_ROLES[provider].user)
+  const roles = withFiles.includes(PROVIDER_API_ROLES.user)
     ? [...new Set([...withFiles, ...requestRoles])]
     : withFiles
   try {
@@ -493,7 +487,7 @@ export async function markDevelopmentDatabase(url: string): Promise<void> {
 export async function withTargetIdentity(url: string): Promise<void> {
   const auth = authLoginRole()
   const database = databaseOf(url)
-  const { schema, name } = PROVIDER_IDENTITY_SOURCES.postgres.table
+  const { schema, name } = PROVIDER_IDENTITY_SOURCES.table
   const client = await superuserClient(database)
   try {
     const { rows } = await client.query<{
@@ -531,7 +525,7 @@ export async function withTargetIdentity(url: string): Promise<void> {
       devSecret("SIMETRA_AUTH_DEV_PASSWORD", LOGIN_SECRETS_FILE)
     )
   )
-  const grants = identityGrantSql(PROVIDER_OWNER_ROLES.postgres, {
+  const grants = identityGrantSql(PROVIDER_OWNER_ROLES, {
     schema,
     name,
   })
@@ -608,7 +602,7 @@ export function seedUnderMaintenance(
   steps: () => Promise<void>
 ): Promise<void> {
   return committed(owner, () =>
-    asSessionLogin(owner, PROVIDER_OWNER_ROLES[testProvider()], async () => {
+    asSessionLogin(owner, PROVIDER_OWNER_ROLES, async () => {
       await setLocalSetting(owner, RIGHTS_MAINTENANCE_SETTING, "on")
       await steps()
       await owner.query("SET CONSTRAINTS ALL IMMEDIATE")
@@ -724,11 +718,11 @@ export function heldResource<T>(
  * явно `false`, бо сесію без нього рантайм відмовляє.
  */
 export function sessionOf(user: string): SessionClaims {
-  const claim = PROVIDER_IDENTITY_SOURCES[testProvider()].anonymousClaim
+  const claim = PROVIDER_IDENTITY_SOURCES.anonymousClaim
   return {
     ...claimsFor("user", user),
     sub: user,
-    ...(claim === null ? {} : { [claim]: false }),
+    [claim]: false,
   }
 }
 

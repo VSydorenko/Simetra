@@ -57,7 +57,7 @@ const probeFailure = () =>
     .withDesiredShadow(
       { target: { url: "postgres://u:p@db.test:5432/app" } },
       "select 1",
-      { schemas: ["app"], provider: "postgres" },
+      { schemas: ["app"] },
       () => Promise.resolve(1)
     )
     .catch((e: unknown) => e)

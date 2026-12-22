@@ -39,7 +39,6 @@ import {
   setLocalSetting,
   testDatabaseUrl,
 } from "./connection"
-import { testProvider } from "./profile"
 
 /**
  * Спільний засів DB-сценаріїв прав (`rights-functions`, `rights-policies`,
@@ -99,12 +98,9 @@ export async function insert(
   else await write()
 }
 
-/**
- * Шар проєкту прав з профілем прогону: модель компілюється під провайдера
- * стека, на якому її розгортають (таблиця ідентичності, ролі API).
- */
+/** Шар проєкту прав без власних полів: основа, на яку лягають інші шари. */
 export const profileLayer = (): Layer => ({
-  [PROJECT_FILE]: { database: { provider: testProvider() } },
+  [PROJECT_FILE]: {},
 })
 
 /**
@@ -176,16 +172,12 @@ export async function inMaintenance<T>(
   client: pg.Client,
   fn: () => Promise<T>
 ): Promise<T> {
-  return asSessionLogin(
-    client,
-    PROVIDER_OWNER_ROLES[testProvider()],
-    async () => {
-      await setLocalSetting(client, RIGHTS_MAINTENANCE_SETTING, "on")
-      const result = await fn()
-      await setLocalSetting(client, RIGHTS_MAINTENANCE_SETTING, "off")
-      return result
-    }
-  )
+  return asSessionLogin(client, PROVIDER_OWNER_ROLES, async () => {
+    await setLocalSetting(client, RIGHTS_MAINTENANCE_SETTING, "on")
+    const result = await fn()
+    await setLocalSetting(client, RIGHTS_MAINTENANCE_SETTING, "off")
+    return result
+  })
 }
 
 /**
@@ -229,10 +221,10 @@ export async function serviceUser(
       "INSERT INTO simetra.service_users (user_id, kind, scope_kind_id, scope, member) VALUES ($1, $2, $3, $4, $5)",
       [id, kind, level.kind, level.scope, level.member]
     )
-  const anonymous = PROVIDER_IDENTITY_SOURCES[testProvider()].anonymousClaim
+  const anonymous = PROVIDER_IDENTITY_SOURCES.anonymousClaim
   const session = {
     sub: id,
-    ...(anonymous === null ? {} : { [anonymous]: false }),
+    [anonymous]: false,
   }
   serviceSessions.set(
     id,
@@ -255,7 +247,7 @@ export async function identityOf(
 ): Promise<void> {
   await client.query(
     "INSERT INTO simetra.identities (provider, subject, user_id) VALUES ($1, $2, $3)",
-    [PROVIDER_IDENTITY_SOURCES[testProvider()].providerKey, user, user]
+    [PROVIDER_IDENTITY_SOURCES.providerKey, user, user]
   )
 }
 
@@ -288,7 +280,7 @@ export function asOwnerLogin(step: CommandStep): CommandStep {
     )
   return {
     check: (client) =>
-      asSessionLogin(client, PROVIDER_OWNER_ROLES[testProvider()], async () => {
+      asSessionLogin(client, PROVIDER_OWNER_ROLES, async () => {
         if (step.context !== undefined)
           await setLocalSetting(
             client,

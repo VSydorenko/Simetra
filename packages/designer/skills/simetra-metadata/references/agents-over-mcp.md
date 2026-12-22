@@ -44,7 +44,7 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
 - The variable holds the connection string of the runtime login role
   `simetra_runtime` (the platform gives it no password: the owner sets one on
   the development database). A login that is a superuser, bypasses RLS, or
-  belongs to the migrator or the provider's service role is refused.
+  belongs to the migrator is refused.
 - Without `--data-url-env` and `--as` the data tools are refused with a hint;
   there is no default variable.
 - `--allow-data-write` (MCP only): without it `data-command` is refused with a
@@ -239,12 +239,10 @@ The tools work only on a development database. Before connecting they check
 that the host is this machine (`localhost`, `127.0.0.0/8`, `::1` or a unix
 socket); after connecting, that the database itself carries
 `simetra.environment = 'development'` (a session setting such as
-`options=-c …` does not count). Only a superuser sets it. On a local Supabase
-stack, once per database volume (`<project_id>` is from
-`supabase/config.toml`):
+`options=-c …` does not count). Only a superuser sets it, once per database:
 
-```bash
-docker exec -i supabase_db_<project_id> psql -U supabase_admin -d postgres -c "ALTER DATABASE postgres SET simetra.environment = 'development'"
+```sql
+ALTER DATABASE <database> SET simetra.environment = 'development';
 ```
 
 Never set it on a shared or hosted database: agent access to other databases

@@ -2,10 +2,8 @@ import { diagnostic, localize, type Diagnostic } from "simetra/compiler"
 import { ApplyConnectionLost, ApplyDbError } from "simetra/schema"
 import { parse as parseConnectionString } from "pg-connection-string"
 import {
-  ShadowBaseUnsupportedError,
   ShadowCreateRefusedError,
   ShadowServerError,
-  ShadowServerMismatchError,
   ShadowTemplateMissingError,
   shadowDropOf,
 } from "../schema-engine/errors"
@@ -49,24 +47,14 @@ const UNDESCRIBED = "the configured database"
  */
 export function databaseResource(
   env: NodeJS.ProcessEnv,
-  names: { url: string; shadow?: string }
+  names: { url: string }
 ): DatabaseResource | undefined {
   const url = env[names.url]
   if (url === undefined || url === "") return undefined
   const describe = describeConnection(url)
   return {
     describe,
-    async connect(): Promise<DatabaseContext> {
-      if (names.shadow === undefined) return { target: { url }, describe }
-      const shadowUrl = env[names.shadow]
-      // Названа при запуску змінна без значення — помилка конфігу, а не
-      // мовчазний перехід на co-located тінь
-      if (shadowUrl === undefined || shadowUrl === "")
-        throw new DatabaseRefusal(
-          `The environment variable ${names.shadow} named by --shadow-url-env is not set. Nothing changed.`
-        )
-      return { target: { url }, shadowBase: { url: shadowUrl }, describe }
-    },
+    connect: () => Promise.resolve({ target: { url }, describe }),
   }
 }
 
@@ -104,11 +92,9 @@ function codeOf(error: Error): string | undefined {
   return typeof code === "string" ? code : undefined
 }
 
-/** Адреси, якими межа називає сервер збою. */
+/** Адреса, якою межа називає сервер збою. */
 export interface DatabaseNames {
   target: string
-  /** `host:port/db` окремого сервера тіні, коли його названо при запуску. */
-  shadow?: string
 }
 
 /**
@@ -135,7 +121,7 @@ const refusal = (message: string, note = ""): DatabaseErrorClass => ({
  * Тінь потребує сесійної семантики (`CREATE DATABASE`, підключення до нової
  * бази за іменем, сесійні `SET` завантажувача), а детектора режиму пулера
  * немає (спека designer §3.2): збій тіні з нерозпізнаною причиною лише
- * називає вимогу. Відмова без `CREATEDB` чи через іншу мажорну версію її не
+ * називає вимогу. Відмова без `CREATEDB` її не
  * отримує — причина там уже відома.
  */
 const SHADOW_CONNECTION =
@@ -178,33 +164,23 @@ function classify(
   const refused = (message: string) => refusal(message, note)
   if (error instanceof DatabaseRefusal)
     return { kind: "refusal", message: error.message }
-  if (error instanceof ShadowServerMismatchError)
-    return { kind: "refusal", message: error.message }
-  if (error instanceof ShadowBaseUnsupportedError)
-    return refusal(
-      localize({ code: "plan.shadow-base-unsupported", params: {} }, "en")
-        .message
-    )
   if (error instanceof ShadowTemplateMissingError)
     return refusal(
       `The shadow template database "${error.template}" is missing or is not sealed by a superuser. Run \`simetra roles\` as a superuser to prepare it.`
     )
-  if (error instanceof ShadowCreateRefusedError) {
-    const where = error.onShadowBase ? (names.shadow ?? describe) : describe
+  if (error instanceof ShadowCreateRefusedError)
     return refusal(
-      `A shadow database cannot be created on ${where}: the connecting role lacks CREATEDB.${error.onShadowBase ? "" : " Grant CREATEDB to the role or, where the provider allows a separate shadow server, point --shadow-url-env at a server where it has it."}`
+      `A shadow database cannot be created on ${describe}: the connecting role lacks CREATEDB. Grant CREATEDB to the role.`
     )
-  }
-  // Збій тіні — та сама класифікація з адресою сервера, де мала з'явитися
-  // тінь. Збій роботи з базою тут теж стає відмовою: «підключення вдалося»
+  // Збій тіні — та сама класифікація з адресою сервера цілі, де мала
+  // з'явитися тінь. Збій роботи з базою тут теж стає відмовою: «підключення вдалося»
   // з підказки `database.failed` про тінь неправда, а вимогу треба назвати
   if (error instanceof ShadowServerError) {
-    const where = error.onShadowBase ? (names.shadow ?? describe) : describe
-    const c = classify(error.cause, { target: where }, SHADOW_CONNECTION)
+    const c = classify(error.cause, names, SHADOW_CONNECTION)
     if (c.kind === "refusal") return c
     const { error: name, sqlstate } = c.params
     return refusal(
-      `A shadow database could not be created or reached on ${where} (${name}${sqlstate === undefined ? "" : `, SQLSTATE ${sqlstate}`}).`,
+      `A shadow database could not be created or reached on ${describe} (${name}${sqlstate === undefined ? "" : `, SQLSTATE ${sqlstate}`}).`,
       SHADOW_CONNECTION
     )
   }
@@ -321,15 +297,11 @@ export async function withDatabase<T>(
   tool: string,
   fn: (db: DatabaseContext) => Promise<T>
 ): Promise<DatabaseOutcome<T>> {
-  let names: DatabaseNames = { target: resource.describe }
   try {
-    const db = await resource.connect()
-    if (db.shadowBase !== undefined)
-      names = { ...names, shadow: describeConnection(db.shadowBase.url) }
-    return { ok: true, value: await fn(db) }
+    return { ok: true, value: await fn(await resource.connect()) }
   } catch (error) {
     if (isProgramBug(error)) throw error
-    const c = classifyDatabaseError(error, names)
+    const c = classifyDatabaseError(error, { target: resource.describe })
     if (c.kind === "refusal") throw new DatabaseRefusal(c.message)
     return {
       ok: false,

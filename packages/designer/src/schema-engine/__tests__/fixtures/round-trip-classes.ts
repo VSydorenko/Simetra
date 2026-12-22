@@ -4,7 +4,6 @@ import {
   PROVIDER_IDENTITY_SOURCES,
   PROVIDER_OWNER_ROLES,
   quoteIdent,
-  type DatabaseProvider,
 } from "simetra/model"
 import {
   claimSubject,
@@ -249,23 +248,17 @@ export interface ClassFixture {
 }
 
 /**
- * Фікстури класів профілю `provider`: ролі API, власник (він же грантор і
- * роль типових привілеїв) і таблиця ідентичності — з даних профілю. Класи
- * відмінності від ACL пресету `public` — лише на `supabase`: вони читають
- * пресет провайдера. DB-тест передає профіль прогону, без нього — `postgres`.
+ * Фікстури класів: ролі API, власник (він же грантор і
+ * роль типових привілеїв) і таблиця ідентичності — з даних T0.
  */
-export function classFixtures(
-  provider: DatabaseProvider = "postgres"
-): ClassFixture[] {
-  const anon = PROVIDER_API_ROLES[provider].anonymous
-  const user = PROVIDER_API_ROLES[provider].user
-  const owner = PROVIDER_OWNER_ROLES[provider]
-  const identity = PROVIDER_IDENTITY_SOURCES[provider]
+export function classFixtures(): ClassFixture[] {
+  const anon = PROVIDER_API_ROLES.anonymous
+  const user = PROVIDER_API_ROLES.user
+  const owner = PROVIDER_OWNER_ROLES
+  const identity = PROVIDER_IDENTITY_SOURCES
   // `sub` сесії й форма, яку для нього віддає `pg_get_expr`, — спільний
   // помічник фікстур (форма `current_user_id()` платформи)
-  const subject = claimSubject(provider)
-  const presetClasses: ClassFixture[] =
-    provider === "supabase" ? PRESET_CLASSES : []
+  const subject = claimSubject()
   return [
     {
       name: "expression and partial indexes",
@@ -734,7 +727,6 @@ export function classFixtures(
         ["reports", "orders", ["id", "day"]],
       ],
     },
-    ...presetClasses,
     {
       name: "PUBLIC execute revoked by a global ADP beside a schema ADP",
       schemas: ["app"],
@@ -797,47 +789,3 @@ export function classFixtures(
     },
   ]
 }
-
-// Відмінності від ACL пресету `public` провайдера Supabase: класи читають
-// його пресет, аналога на `postgres` немає
-const PRESET_CLASSES: ClassFixture[] = [
-  {
-    // Ціль — тінь, засіяна пресетом провайдера, тож відкликання `PUBLIC` —
-    // саме відмінність від пресету, яку видно лише з боку пресету
-    name: "public schema ACL differs from the provider preset",
-    schemas: ["public"],
-    sql: `
-      REVOKE USAGE ON SCHEMA public FROM PUBLIC;
-      GRANT CREATE ON SCHEMA public TO authenticated;
-      CREATE TABLE public.memo (id uuid PRIMARY KEY);
-    `,
-    // Грантор залежить від сесії, тож порівнюємо отримувача й привілеї
-    property: (shape) =>
-      shape.acls
-        .find((a) => a.object === "n:public")
-        ?.acl.map((item) => item.split("/")[0]),
-    expected: [
-      "anon=U",
-      "authenticated=UC",
-      "pg_database_owner=UC",
-      "postgres=U",
-      "service_role=U",
-    ],
-  },
-  {
-    // Змішана пара (бракує `USAGE`, зайвий `CREATE`): один `GRANT` її не виражає
-    name: "a preset grantee with one privilege swapped for another",
-    schemas: ["public"],
-    sql: `
-      REVOKE USAGE ON SCHEMA public FROM anon;
-      GRANT CREATE ON SCHEMA public TO anon;
-      CREATE TABLE public.memo (id uuid PRIMARY KEY);
-    `,
-    property: (shape) =>
-      shape.acls
-        .find((a) => a.object === "n:public")
-        ?.acl.map((item) => item.split("/")[0])
-        .filter((item) => item.startsWith("anon=")),
-    expected: ["anon=C"],
-  },
-]

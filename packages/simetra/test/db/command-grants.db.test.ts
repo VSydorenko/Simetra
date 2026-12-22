@@ -34,7 +34,6 @@ import {
   withRollback,
   setLocalSetting,
 } from "./connection"
-import { testProvider } from "./profile"
 import {
   type Seed,
   assignmentRow,
@@ -56,10 +55,7 @@ import {
 
 const NOTES_MODEL = () =>
   compileRights(
-    singleTenantRights(
-      { ...authorCarrier(), ...authorCarrier("long") },
-      testProvider()
-    )
+    singleTenantRights({ ...authorCarrier(), ...authorCarrier("long") })
   )
 
 /** Відмова саме гранту: текст Postgres без деталі тригера чи політики. */
@@ -435,7 +431,7 @@ describe("runtime login role", () => {
             })
         })
       await probe(RUNTIME, "rights-context")
-      await probe(PROVIDER_OWNER_ROLES[testProvider()])
+      await probe(PROVIDER_OWNER_ROLES)
     })
   }, 120_000)
 

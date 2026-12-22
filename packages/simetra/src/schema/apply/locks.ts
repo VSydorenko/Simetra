@@ -1,11 +1,5 @@
-import type { Node } from "libpg-query"
-import { relationNameText, type SqlParser } from "simetra/compiler"
 import type { CatalogModel, CatalogTable } from "simetra/model"
-import {
-  type EngineObjectRef,
-  type ProviderLocks,
-  type ProviderLockStatement,
-} from "../engine"
+import { type EngineObjectRef } from "../engine"
 import type { ApplyTransaction } from "./port"
 import type { PlanStep } from "./steps"
 import { tableKey } from "./table-key"
@@ -121,21 +115,6 @@ export interface FootprintModels {
    * нею, що посилається на колонку зі зміною типу, теж займається.
    */
   live: readonly LiveForeignKey[]
-  /** Класи провайдерських операторів кожного кроку (`providerStatements`). */
-  providerStatements: ReadonlyMap<string, readonly ProviderLockStatement[]>
-  /** Перелік таблиць провайдера, прочитаний з цілі (`readProviderLocks`). */
-  providerLocks: readonly ProviderLockSet[]
-}
-
-/**
- * Джерело провайдерських замків пресету з переліком, прочитаним з цілі для
- * ролі плану: лише наявні таблиці, порядок — схема, потім ім'я. Пишеться в
- * артефакт під `planHash`, бо перелік — властивість цілі, а не коду.
- */
-export interface ProviderLockSet {
-  setting: string
-  statements: ProviderLockStatement[]
-  tables: { schema: string; name: string }[]
 }
 
 /** FK живої цілі у вихідних іменах. */
@@ -399,8 +378,7 @@ export function stepFootprint(step: PlanStep, m: FootprintModels): TableLock[] {
   const own = lockClassMode(step.lockClass)
   const tables: TableLock[] =
     own === undefined ? [] : step.lockedTables.map((t) => ({ ...t, mode: own }))
-  const provider = providerEffects(step, m)
-  if (step.origin === "intent") return merged([...tables, ...provider])
+  if (step.origin === "intent") return merged(tables)
   const effects = foreignKeyEffects(step, m)
   return merged([
     ...[...tables, ...effects.locks].map((t) => ({
@@ -408,65 +386,7 @@ export function stepFootprint(step: PlanStep, m: FootprintModels): TableLock[] {
       mode: t.mode,
     })),
     ...liveEffects(step, m, effects.fallbacks),
-    ...provider,
   ])
-}
-
-/**
- * Замки, які додає провайдер (спека промоції §7.2): крок класу оператора з джерела пресету
- * займає `ACCESS EXCLUSIVE` на кожній таблиці його переліку. Перелік — з
- * живої цілі, тож імена вже вихідні.
- */
-function providerEffects(step: PlanStep, m: FootprintModels): TableLock[] {
-  const statements = m.providerStatements.get(step.id) ?? []
-  return m.providerLocks
-    .filter((set) => set.statements.some((s) => statements.includes(s)))
-    .flatMap((set) =>
-      set.tables.map((t): TableLock => ({ ...t, mode: "accessExclusive" }))
-    )
-}
-
-/**
- * Клас провайдерського оператора за вузлом дерева розбору; інші оператори —
- * `undefined`. Перейменування політики (`RenameStmt`) провайдер не займає.
- */
-export function providerStatement(
-  stmt: Node
-): ProviderLockStatement | undefined {
-  if ("CreatePolicyStmt" in stmt) return "createPolicy"
-  if ("AlterPolicyStmt" in stmt) return "alterPolicy"
-  if ("DropStmt" in stmt) {
-    const type = stmt.DropStmt.removeType
-    if (type === "OBJECT_POLICY") return "dropPolicy"
-    if (type === "OBJECT_TRIGGER") return "dropTrigger"
-    return undefined
-  }
-  if ("CommentStmt" in stmt && stmt.CommentStmt.objtype === "OBJECT_POLICY")
-    return "commentPolicy"
-  return undefined
-}
-
-/**
- * Класи провайдерських операторів кожного кроку з дерева розбору його SQL,
- * за id кроку; крок без таких операторів у мапу не входить. SQL кроку, якого
- * парсер не розбирає, — дефект: план таких кроків уже відмовив раніше.
- */
-export function providerStatements(
-  steps: readonly PlanStep[],
-  parse: SqlParser
-): Map<string, ProviderLockStatement[]> {
-  const out = new Map<string, ProviderLockStatement[]>()
-  for (const step of steps) {
-    const result = parse(step.sql)
-    if (!result.ok)
-      throw new Error(`plan step ${step.id} does not parse: ${result.message}`)
-    const found = result.statements.flatMap(({ stmt }) => {
-      const statement = providerStatement(stmt)
-      return statement === undefined ? [] : [statement]
-    })
-    if (found.length > 0) out.set(step.id, found)
-  }
-  return out
 }
 
 /** Одна таблиця — один запис з об'єднаним режимом, у порядку появи. */
@@ -664,115 +584,4 @@ export async function readLiveForeignKeys(
       columns: r.ref_columns,
     },
   }))
-}
-
-/** Ім'я таблиці з переліку провайдера; без `schema` — некваліфіковане. */
-export interface ProviderTableName {
-  schema?: string
-  name: string
-}
-
-// Прапорець u: пара сурогатів — одна кодова точка, тож збіг дає лише
-// одинокий сурогат (String.prototype.isWellFormed — ES2024, поза lib пакета)
-const LONE_SURROGATE = /[\uD800-\uDFFF]/u
-
-/**
- * Імена таблиць ролі `role` зі значення налаштування провайдера (JSON-об'єкт
- * «роль → імена»), розібрані на частини тим самим правилом, що й `regclass`
- * (`relationNameText`). Немає налаштування, немає ключа ролі чи JSON битий —
- * таблиць немає, без відмови: звірка сліду на доказі й репетиції підстрахує.
- * Відкидаються: нерозбірний текст; ім'я з трьох частин (кваліфіковане базою —
- * перелік провайдера так таблиць не називає, а таблицю іншої бази провайдер
- * не займе); ім'я з символом NUL, якого параметр запиту не передасть.
- */
-export function providerTableNames(
-  raw: string | null,
-  role: string
-): ProviderTableName[] {
-  if (raw === null) return []
-  let json: unknown
-  try {
-    json = JSON.parse(raw)
-  } catch {
-    return []
-  }
-  if (typeof json !== "object" || json === null || Array.isArray(json))
-    return []
-  const entry: unknown = Object.hasOwn(json, role)
-    ? (json as Record<string, unknown>)[role]
-    : undefined
-  if (!Array.isArray(entry)) return []
-  return entry.flatMap((text): ProviderTableName[] => {
-    // NUL і одинокий сурогат параметр запиту не передасть: json_to_recordset
-    // відповів би 22P02 і обірвав би транзакцію плану
-    if (
-      typeof text !== "string" ||
-      text.includes("\u0000") ||
-      LONE_SURROGATE.test(text)
-    )
-      return []
-    const parts = relationNameText(text)
-    if (parts?.length === 1) return [{ name: parts[0]! }]
-    if (parts?.length === 2) return [{ schema: parts[0]!, name: parts[1]! }]
-    return []
-  })
-}
-
-/**
- * Перелік таблиць кожного джерела провайдерських замків для ролі плану
- * (спека промоції §7.2): `current_setting(…, true)` дає `NULL` без налаштування, а ім'я
- * розв'язується з'єднанням каталогу, як це робить `regclass`: кваліфіковане —
- * у своїй схемі, некваліфіковане — перше в порядку `current_schemas(true)`;
- * лишаються наявні таблиці (`relkind` r/p) у схемах, де роль має `USAGE`.
- * Не `to_regclass`: на схемі без `USAGE` той кидає `42501`, а помилка
- * зірвала б транзакцію плану; тут така таблиця просто не входить у перелік —
- * явно її роль однаково не заблокує. Те саме читання робить раннер перед
- * блокуваннями й звіряє з планом.
- */
-export async function readProviderLocks(
-  tx: ApplyTransaction,
-  role: string,
-  locks: ProviderLocks
-): Promise<ProviderLockSet[]> {
-  const out: ProviderLockSet[] = []
-  for (const source of locks.sources) {
-    const [setting] = await tx.query<{ value: string | null }>(
-      "SELECT pg_catalog.current_setting($1, true) AS value",
-      [source.setting]
-    )
-    const names = providerTableNames(setting?.value ?? null, role)
-    const rows =
-      names.length === 0
-        ? []
-        : await tx.query<{ schema: string; name: string }>(
-            `SELECT DISTINCT n.nspname AS schema, c.relname AS name
-             FROM pg_catalog.json_to_recordset($1::pg_catalog.json) AS x(schema text, name text)
-             CROSS JOIN LATERAL (
-               SELECT c.oid
-               FROM pg_catalog.unnest(CASE WHEN x.schema IS NULL
-                   THEN pg_catalog.current_schemas(true)
-                   ELSE ARRAY[x.schema]::pg_catalog.name[] END)
-                 WITH ORDINALITY AS s(schema, ord)
-               JOIN pg_catalog.pg_namespace n ON n.nspname = s.schema
-                 AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
-               JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = x.name
-               ORDER BY s.ord
-               LIMIT 1
-             ) AS found
-             JOIN pg_catalog.pg_class c ON c.oid = found.oid
-             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-             WHERE c.relkind IN ('r', 'p')`,
-            [JSON.stringify(names)]
-          )
-    out.push({
-      setting: source.setting,
-      statements: [...source.statements],
-      tables: rows
-        .map((r) => ({ schema: r.schema, name: r.name }))
-        .sort(
-          (a, b) => byCodeUnit(a.schema, b.schema) || byCodeUnit(a.name, b.name)
-        ),
-    })
-  }
-  return out
 }

@@ -133,10 +133,7 @@ describe("buildCommandUnits", () => {
       "function:simetra.command_root(text)",
     ])
     const { granted: grants, revoked } = granted(model)
-    const api = [
-      PROVIDER_API_ROLES.postgres.user,
-      PROVIDER_API_ROLES.postgres.anonymous,
-    ]
+    const api = [PROVIDER_API_ROLES.user, PROVIDER_API_ROLES.anonymous]
     for (const unit of functions(model)) {
       expect(routineLanguage(unit.tree as never), unit.name).toBe("plpgsql")
       expect(hasEmptySearchPath(unit.tree as never), unit.name).toBe(true)

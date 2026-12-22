@@ -33,7 +33,7 @@ export {
   readAccessDependents,
   type AccessChange,
 } from "./access"
-export { readServiceAccess, readWritePath, type WritePath } from "./write-path"
+export { readWritePath, type WritePath } from "./write-path"
 export { readReservedNames } from "./reserved-names"
 export {
   platformReplacements,

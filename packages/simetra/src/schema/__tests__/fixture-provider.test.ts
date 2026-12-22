@@ -1,33 +1,8 @@
 import { describe, expect, it } from "vitest"
-import {
-  rightsFiles,
-  singleTenantRights,
-} from "../../compiler/__tests__/fixtures/rights"
-import { customTables, FIXTURES, movementQuery } from "./fixtures/e1-fixtures"
+import { customTables, movementQuery } from "./fixtures/e1-fixtures"
 
-/**
- * Спільні фікстури з літералами провайдера: без аргументу — дані профілю
- * `postgres`.
- */
-const providerOf = (files: Map<string, string>): unknown =>
-  (
-    JSON.parse(files.get("project.meta.json")!) as {
-      database: { provider: unknown }
-    }
-  ).database.provider
-
+/** Спільні фікстури з літералами таблиці ідентичності й claims сесії. */
 describe("provider of the shared fixtures", () => {
-  it.each([
-    ["rightsFiles", () => rightsFiles()],
-    ["singleTenantRights", () => singleTenantRights()],
-    ...FIXTURES,
-  ] as [string, () => Map<string, string>][])(
-    "%s: postgres by default",
-    (_, fixture) => {
-      expect(providerOf(fixture())).toBe("postgres")
-    }
-  )
-
   it("custom tables refer to the identity table of the profile", () => {
     const fk = (files: Map<string, string>) =>
       (

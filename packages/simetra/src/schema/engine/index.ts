@@ -39,24 +39,12 @@ export {
 } from "./census"
 export { ALL_PRIVILEGES } from "./privileges"
 export {
-  PROVIDER_LOCK_STATEMENTS,
-  type ProviderLocks,
-  type ProviderLockSource,
-  type ProviderLockStatement,
-  type ProviderSurface,
-} from "./provider/supabase"
-export {
-  copiesShadowFromTemplate,
   PROVIDER_BASE_EXTENSIONS,
-  PROVIDER_EVENT_TRIGGERS,
-  PROVIDER_EXPECTED_BLIND_FUNCTIONS,
   PROVIDER_INSTALLABLE_EXTENSIONS,
-  PROVIDER_LOCKS,
-  PROVIDER_IDENTITY_TRIGGER_LOCKED,
   PROVIDER_PUBLIC_SCHEMA_GRANTS,
   PROVIDER_SHADOW_TEMPLATES,
   PROVIDER_UNMANAGED_EXTENSIONS,
   renderProviderSeed,
   PROVIDER_SURFACES,
-  PROVIDER_SYSTEM_ROLES,
+  type ProviderSurface,
 } from "./provider/presets"

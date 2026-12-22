@@ -6,7 +6,7 @@
  *
  * Запуск над локальним стеком `postgres` (`pnpm db:pg:start`):
  *   pnpm --filter simetra catalog-functions
- * Типово — стек `postgres`; стек Supabase — явним `SIMETRA_TEST_DATABASE_URL`.
+ * Типово — стек `postgres`; інша база — явним `SIMETRA_TEST_DATABASE_URL`.
  * Дрейф версії Postgres
  * ловить DB-тест `test/db/catalog-functions.db.test.ts`.
  */

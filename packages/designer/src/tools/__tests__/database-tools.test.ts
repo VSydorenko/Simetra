@@ -6,16 +6,13 @@ import { UsageError } from "../../io/usage-error"
 import { introspectTool } from "../database-tools"
 
 /**
- * Межа «чужих» схем береться з провайдера проєкту й перевіряється до доступу
+ * Межа «чужих» схем береться з T0 й перевіряється до доступу
  * до бази: тест без ресурсу бази бачить або `UsageError` (відмова), або
  * помилку відсутньої бази (перевірку пройдено).
  */
 async function introspect(schemas: string[]) {
   const dir = await mkdtemp(join(tmpdir(), "introspect-"))
-  return introspectTool.run(
-    { dir, root: dir },
-    { schemas, project: { database: { provider: "postgres" } } }
-  )
+  return introspectTool.run({ dir, root: dir }, { schemas })
 }
 
 describe("introspect provider schemas", () => {

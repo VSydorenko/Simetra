@@ -342,8 +342,7 @@ export function createDataHandler(
         }),
   })
   const sink = options.diagnostics ?? defaultSink
-  const anonymousClaim =
-    PROVIDER_IDENTITY_SOURCES[catalog.provider].anonymousClaim
+  const { anonymousClaim } = PROVIDER_IDENTITY_SOURCES
   const failure = (error: WireCommandError, stage: Stage): DataResponse => {
     // Сувора схема: поле поза `CommandError` (зокрема текст) не виходить —
     // така помилка стає `command.internal` у зовнішньому `catch`. Помилка

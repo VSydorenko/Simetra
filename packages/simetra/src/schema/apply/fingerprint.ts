@@ -1,8 +1,4 @@
-import {
-  PROVIDER_SURFACES,
-  PROVIDER_SYSTEM_ROLES,
-  type EngineScope,
-} from "../engine"
+import { PROVIDER_SURFACES, type EngineScope } from "../engine"
 import type { ApplyTransaction } from "./port"
 import {
   PROVIDER_ASSUMED_SCHEMAS,
@@ -89,7 +85,7 @@ export async function readFingerprint(
   tx: ApplyTransaction,
   scope: EngineScope
 ): Promise<CatalogFingerprint> {
-  const surfaces = PROVIDER_SURFACES[scope.provider].map((s) => ({
+  const surfaces = PROVIDER_SURFACES.map((s) => ({
     schema: s.schema,
     table: likePattern(s.table),
     classes: s.classes,
@@ -97,8 +93,7 @@ export async function readFingerprint(
   const rows = await inCatalogPath(tx, FINGERPRINT_SQL, [
     scope.schemas,
     JSON.stringify(surfaces),
-    PROVIDER_SYSTEM_ROLES[scope.provider],
-    PROVIDER_ASSUMED_SCHEMAS[scope.provider],
+    PROVIDER_ASSUMED_SCHEMAS,
   ])
   const row = rows[0]
   const sections = {} as Record<FingerprintSection, string>
@@ -136,7 +131,7 @@ export async function inCatalogPath(
 }
 
 /**
- * Хеш секції. `COLLATE "C"`: копія чи тінь на `shadowBase` з іншою
+ * Хеш секції. `COLLATE "C"`: копія чи тінь з іншою
  * колляцією бази інакше впорядкувала б той самий вміст інакше. Вільний текст
  * у рядках (визначення, вирази, коментарі) береться в лапки `%L`, тож
  * перевід рядка всередині нього не зливається з роздільником рядків.
@@ -160,7 +155,7 @@ const ownTriggerFunction = (t: string): string =>
   providerTriggerInBoundarySql(
     `${t}.oid`,
     "select oid from scope_ns",
-    "select oid from pg_namespace where nspname = any($4::text[])"
+    "select oid from pg_namespace where nspname = any($3::text[])"
   )
 
 /**
@@ -437,8 +432,7 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
 
   // Двигун пише лише відхилення від `acldefault`, а схемний ADP додається до
   // вбудованих прав (Пр22): рядок, що вже є в `acldefault`, нічого не змінює
-  // й у відбиток не йде. ADP системних ролей провайдера двигун не бачить
-  // (політика провайдера), тож `$3` їх виключає
+  // й у відбиток не йде
   defaultPrivileges: `
     select distinct format('role=%s schema=%I objtype=%s grantee=%s privilege=%s grantable=%s',
       case when d.defaclrole = n.nspowner then '=owner'
@@ -448,8 +442,7 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
     from pg_default_acl d
       join scope_ns n on n.oid = d.defaclnamespace
       cross join aclexplode(d.defaclacl) x
-    where d.defaclrole not in (select oid from pg_roles where rolname = any($3::text[]))
-      and not exists (
+    where not exists (
         select from aclexplode(acldefault(
           (case d.defaclobjtype when 'S' then 's' else d.defaclobjtype end)::"char",
           d.defaclrole)) b
@@ -562,8 +555,7 @@ const SCOPE_CTES = `
 
 /**
  * Один запит на всі секції: `$1` — схеми межі, `$2` — JSON поверхонь
- * провайдера з `table` як шаблоном `LIKE`, `$3` — системні ролі провайдера,
- * `$4` — власні схеми провайдера (`PROVIDER_ASSUMED_SCHEMAS`).
+ * провайдера з `table` як шаблоном `LIKE`, `$3` — власні схеми провайдера (`PROVIDER_ASSUMED_SCHEMAS`).
  */
 const FINGERPRINT_SQL = `
 with${SCOPE_CTES},

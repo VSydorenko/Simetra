@@ -25,7 +25,6 @@ import {
   withSessionOptions,
 } from "./connection"
 import { attempt, refusalOf } from "./numbering.support"
-import { testProvider } from "./profile"
 
 /**
  * Лічильник і реєстр номерів на справжньому Postgres
@@ -95,7 +94,6 @@ const own = (name: string, id: string) =>
 async function model() {
   const files = metaFiles({
     "project.meta.json": project({
-      database: { provider: testProvider() },
       // Пояс проєкту: 23:30 UTC 31 грудня тут уже 1 січня — наступний період
       timezone: "Europe/Kyiv",
       // Скоуп `org`: його значення — частина ключа лічильника й реєстру

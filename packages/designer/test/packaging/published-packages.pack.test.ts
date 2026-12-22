@@ -326,8 +326,8 @@ const { createCommandRuntime } = await import("simetra/server")
 const { createCentrifugoTokens } = await import("simetra/server/signals")
 const USER = "44444444-4444-4444-8444-444444444444"
 const CHANNEL = "simetra-gate"
-const CATALOG = { format: 1, platformVersion: "0.0.0-test", snapshotHash: "gate", provider: "postgres", scopeKinds: false, objects: [] }
-const FACTS = ["owner", "superuser", "bypassrls", "createrole", "server_files", "read_all_data", "write_all_data", "database_owner", "provider_login", "service"]
+const CATALOG = { format: 1, platformVersion: "0.0.0-test", snapshotHash: "gate", scopeKinds: false, objects: [] }
+const FACTS = ["owner", "superuser", "bypassrls", "createrole", "server_files", "read_all_data", "write_all_data", "database_owner", "provider_login"]
 const rowsOf = (text) =>
   text.includes("AS function_exists") ? [{ schema_exists: "t", function_exists: "t" }]
   : text.includes("AS provider_login") ? [Object.fromEntries(FACTS.map((f) => [f, "f"]))]
@@ -472,7 +472,6 @@ const runtime = createDataRuntime({
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "gate",
-    provider: "postgres",
     objects: [],
   },
   transport: async () => ({ ok: true, value: null }),
@@ -922,29 +921,13 @@ describe("@simetrajs/designer", () => {
     const files = await listPackedFiles(tarballs.designer)
     expect(files).toContain("dist/testing/index.js")
     expect(files).toContain("dist/testing/index.d.ts")
-    expect(files).toContain("dist/accounts/index.js")
-    expect(files).toContain("dist/accounts/index.d.ts")
     const m = await readPackedManifest(tarballs.designer)
     expect(Object.keys(m.exports as object)).toEqual([
       "./testing",
-      "./accounts",
       // Без явного subpath `exports` закрив би `package.json` для
       // `require.resolve` скриптів шаблону (`simetraBin`)
       "./package.json",
     ])
-  })
-
-  it("imports the accounts entry from the tarball", async () => {
-    const { stdout } = await exec(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        'const a = await import("@simetrajs/designer/accounts"); console.log([typeof a.importAccounts, typeof a.parseAccountsFile, typeof a.writeAccount].join())',
-      ],
-      { cwd: consumer }
-    )
-    expect(stdout.trim()).toBe("function,function,undefined")
   })
 
   // Тести `init` нижче йдуть по черзі над тим самим проєктом споживача

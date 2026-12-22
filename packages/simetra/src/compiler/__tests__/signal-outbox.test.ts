@@ -14,7 +14,7 @@ import { catalog, metaFiles, project, uuid } from "./helpers"
 /**
  * Outbox сигналів (`docs/architecture/realtime.md` «Outbox і споживач»):
  * таблиця знімка з платформним походженням і одиниці шару — у кожному проєкті,
- * гранти — за профілем провайдера.
+ * гранти — ролям провайдера.
  */
 
 beforeAll(loadShapeParsers)
@@ -165,7 +165,7 @@ describe("signal outbox", () => {
   it("grants — command inserts two columns, the consumer reads and deletes, nobody else anything", async () => {
     const model = await compiled()
     const q = (role: string) => `"${role}"`
-    const api = Object.values(PROVIDER_API_ROLES.postgres).filter(
+    const api = Object.values(PROVIDER_API_ROLES).filter(
       (role): role is string => typeof role === "string"
     )
     const sequence = `${TABLE}_id_seq`

@@ -177,7 +177,7 @@ export function checkLinks(
     // стоять поруч із `checkDefinerReads`: попередження Р30 задекларованої
     // функції має бути видно разом із її помилкою.
     ...checkDeclaredCallers(declared, units),
-    ...checkDefaultPrivilegesExecute(units, project.database.provider),
+    ...checkDefaultPrivilegesExecute(units),
     ...checkRootCreatorSubscriptions(objects, references, project),
     ...checkInvitationSubscriptions(objects, references, project),
   ]

@@ -18,8 +18,14 @@ const LOCAL = "postgresql://u:secret@127.0.0.1:5432/app"
 
 const refusal = (code: string) => ({ name: "TestingError", code })
 
-function fakeClient(host: string | undefined, development: boolean) {
-  const query = vi.fn(() => Promise.resolve({ rows: [{ development }] }))
+function fakeClient(
+  host: string | undefined,
+  development: boolean,
+  database = "app"
+) {
+  const query = vi.fn(() =>
+    Promise.resolve({ rows: [{ development, database }] })
+  )
   const client: DevelopmentClient = { host, query }
   return { client, query }
 }
@@ -37,7 +43,9 @@ function fakeApply(development: boolean) {
       const tx: ApplyTransaction = {
         query: <R extends Record<string, unknown>>(sql: string) => {
           queries.push(sql)
-          return Promise.resolve([{ development }] as unknown as R[])
+          return Promise.resolve([
+            { development, database: "app" },
+          ] as unknown as R[])
         },
         extract: () => Promise.reject(new Error("unused")),
       }
@@ -91,6 +99,17 @@ describe("assertDevelopmentDatabase", () => {
     const { client } = fakeClient("127.0.0.1", false)
     await expect(assertDevelopmentDatabase(client)).rejects.toMatchObject(
       refusal("testing.not-development")
+    )
+  })
+
+  it.each([
+    ["app", "app"],
+    ["My App", '"My App"'],
+    ['a"; DROP', '"a""; DROP"'],
+  ])("gives the ready command for the database %s", async (name, quoted) => {
+    const { client } = fakeClient("127.0.0.1", false, name)
+    await expect(assertDevelopmentDatabase(client)).rejects.toThrow(
+      `ALTER DATABASE ${quoted} SET simetra.environment = 'development';`
     )
   })
 

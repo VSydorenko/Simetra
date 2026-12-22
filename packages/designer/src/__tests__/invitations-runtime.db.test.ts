@@ -29,7 +29,6 @@ import {
   policyDomain,
   profileLayer,
   signUp,
-  testProvider,
   type InvitationSecret,
 } from "../../../simetra/test/support"
 import {
@@ -52,7 +51,7 @@ import {
 const MEMBER: MetadataRef = { kind: "Catalog", name: "OrgMember" }
 const ASSIGNMENTS: MetadataRef = { kind: "Catalog", name: "OrgRoleAssignments" }
 const PROJECT: MetadataRef = { kind: "Catalog", name: "Project" }
-const REQUEST_ROLE = readRoleOf(testProvider())!
+const REQUEST_ROLE = readRoleOf()!
 /** Невдалих спроб актора за годину до відмови `rate-limited` (спека запрошень §5). */
 const FAILED_LIMIT = 10
 const HTTP: RequestOrigin = {

@@ -95,19 +95,18 @@ export type PostgresClusterResult =
  * from the T0/T2 data (spec of the profile §3.1).
  */
 export function postgresClusterSet(database: string): PostgresClusterSet {
-  const template = PROVIDER_SHADOW_TEMPLATES.postgres
-  const [auth] = PROVIDER_LOGIN_ROLES.postgres
-  if (template === null || auth === undefined)
-    throw new Error("the postgres profile data has no template or auth role")
-  const api = PROVIDER_API_ROLES.postgres
+  const [auth] = PROVIDER_LOGIN_ROLES
+  if (auth === undefined)
+    throw new Error("the platform data has no auth login role")
+  const api = PROVIDER_API_ROLES
   return {
-    owner: PROVIDER_OWNER_ROLES.postgres,
-    roles: platformRoleSet("postgres"),
+    owner: PROVIDER_OWNER_ROLES,
+    roles: platformRoleSet(),
     request: [api.user, api.anonymous],
     auth,
-    template,
+    template: PROVIDER_SHADOW_TEMPLATES,
     database,
-    identity: PROVIDER_IDENTITY_SOURCES.postgres.table,
+    identity: PROVIDER_IDENTITY_SOURCES.table,
   }
 }
 
@@ -314,7 +313,7 @@ export interface DatabaseRow extends TemplateRow {
 
 // Колляція баз, які створює `roles`: одне джерело для `CREATE DATABASE` і
 // звірки наявних
-const DATABASE_LOCALE = PROVIDER_DATABASE_LOCALES.postgres
+const DATABASE_LOCALE = PROVIDER_DATABASE_LOCALES
 const localeName = (provider: string, locale: string) => `${provider} ${locale}`
 
 /**
@@ -357,12 +356,12 @@ export function templateState(found: TemplateRow | undefined): TemplateState {
     : { state: "unsafe", reason: "closed-not-template" }
 }
 
-// Схеми профілю: імена з переліку `PROVIDER_SCHEMAS.postgres` (T0); тест
+// Схеми профілю: імена з переліку `PROVIDER_SCHEMAS` (T0); тест
 // тримає збіг. Схема Better Auth — одне джерело з таблицею ідентичності.
 // Схема сервера авторизації агентів теж належить ролі `auth`: її таблиці
 // створює крок налаштування бази шаблону від цієї ролі
 const EXTENSIONS_SCHEMA = "extensions"
-const AUTH_SCHEMA = PROVIDER_IDENTITY_SOURCES.postgres.table.schema
+const AUTH_SCHEMA = PROVIDER_IDENTITY_SOURCES.table.schema
 const AGENT_SCHEMA = "agent_oauth"
 const AUTH_SCHEMAS = [AUTH_SCHEMA, AGENT_SCHEMA]
 /**

@@ -440,7 +440,6 @@ describe("expectedValues of an update", () => {
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
-    provider: "postgres",
     objects: [
       commandObject({
         name: "Note",

@@ -209,8 +209,8 @@ describe("renderDesiredState", () => {
     const names = [
       "public",
       "auth",
-      "storage",
-      "realtime",
+      "better_auth",
+      "agent_oauth",
       "extensions",
       "b",
       "a",
@@ -228,6 +228,8 @@ describe("renderDesiredState", () => {
       state.statements.filter((s) => s.kind === "schema").map((s) => s.sql)
     ).toEqual([
       "CREATE SCHEMA IF NOT EXISTS a;",
+      // Не схема провайдера: проєкт, що оголошує її, дістає її сам
+      "CREATE SCHEMA IF NOT EXISTS auth;",
       "CREATE SCHEMA IF NOT EXISTS b;",
     ])
   })

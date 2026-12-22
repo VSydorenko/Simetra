@@ -28,7 +28,6 @@ function mapped(volatility: ReadonlyMap<string, FunctionVolatility>) {
     []
   )
   return mapModel(view, {
-    provider: "postgres",
     produced: new Map(),
     parse,
     defaults: { owner: "simetra_owner", entries: [] },
@@ -68,7 +67,6 @@ describe("provider preset of the public schema grants", () => {
       []
     )
     return mapModel(view, {
-      provider: "postgres",
       produced: new Map(),
       parse,
       defaults: { owner: "simetra_owner", entries: [] },
@@ -97,17 +95,16 @@ describe("the owner edge to the session role", () => {
       [{ from: table, to: role, kind: "owner" }]
     )
     return mapModel(view, {
-      provider: "postgres",
       produced: new Map(),
       parse,
-      defaults: { owner: PROVIDER_OWNER_ROLES.postgres, entries: [] },
+      defaults: { owner: PROVIDER_OWNER_ROLES, entries: [] },
       extensionComments: new Map(),
       volatility: new Map(),
     }).issues.filter((i) => i.property === "owner")
   }
 
   it("an object owned by the session role raises no issue", () => {
-    expect(ownerIssues(PROVIDER_OWNER_ROLES.postgres)).toEqual([])
+    expect(ownerIssues(PROVIDER_OWNER_ROLES)).toEqual([])
   })
 
   it("an owner other than the session role is unrepresentable by name", () => {

@@ -97,7 +97,7 @@ describe("hasIdentityTriggers", () => {
   }
 
   it("sees the provision triggers of a model with Users", async () => {
-    const table = PROVIDER_IDENTITY_SOURCES.postgres.table
+    const table = PROVIDER_IDENTITY_SOURCES.table
     expect(hasIdentityTriggers(await unitsOf(true), table)).toBe(true)
     expect(hasIdentityTriggers(await unitsOf(false), table)).toBe(false)
   })

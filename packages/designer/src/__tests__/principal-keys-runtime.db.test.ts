@@ -26,7 +26,6 @@ import {
   profileLayer,
   signUp,
   tenantSelfService,
-  testProvider,
   writeRoles,
   type InvitationSecret,
 } from "../../../simetra/test/support"
@@ -63,7 +62,7 @@ const MEMBER: MetadataRef = { kind: "Catalog", name: "OrgMember" }
 const USERS: MetadataRef = { kind: "Catalog", name: "Users" }
 const TASK: MetadataRef = { kind: "Document", name: "Task" }
 const PRINCIPALS = { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 }
-const ANONYMOUS = PROVIDER_IDENTITY_SOURCES[testProvider()].anonymousClaim
+const ANONYMOUS = PROVIDER_IDENTITY_SOURCES.anonymousClaim
 const HTTP: RequestOrigin = {
   secFetchSite: "same-origin",
   origin: "https://app.example",

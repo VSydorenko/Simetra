@@ -79,11 +79,6 @@ afterAll(() => dropTaggedCluster(set))
 
 async function modelOf() {
   const files = readReferenceDomain()
-  const project = JSON.parse(files.get("project.meta.json")!) as {
-    database: { provider: string }
-  }
-  project.database.provider = "postgres"
-  files.set("project.meta.json", JSON.stringify(project))
   const compiled = await compile(files)
   expect(compiled.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   return compiled.model!
@@ -101,7 +96,7 @@ describe("owner gate on the postgres profile", () => {
   // кейс забирає BYPASSRLS у власника
   it("refuses a plan and an apply under the provider's shared login, and plans under the own migrator login", async () => {
     const model = await modelOf()
-    const [login] = PROVIDER_LOGIN_ROLES.postgres
+    const [login] = PROVIDER_LOGIN_ROLES
     const asLogin = {
       url: withSessionOptions(targetDb(), `-c role=${login}`),
     }

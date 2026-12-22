@@ -43,7 +43,6 @@ import {
 } from "../../../designer/src/tools/signals-config"
 import { runApplicationName, runTag } from "./connection"
 import { nodeExec, runContainerLabels } from "./external"
-import { testProvider } from "./profile"
 
 const IMAGE_FILE = fileURLToPath(
   new URL("../../../../docker/centrifugo-image.txt", import.meta.url)
@@ -312,7 +311,7 @@ export async function startSignalStand(
       name,
       "--network",
       "host",
-      ...runContainerLabels(tag, testProvider()),
+      ...runContainerLabels(tag),
       "--env-file",
       envFile,
       "-v",
@@ -343,11 +342,7 @@ export async function grantStandConsumer(
 ): Promise<number> {
   const real = PLATFORM_ROLES.signalConsumer
   const policyNames = Object.values(SIGNAL_OUTBOX_POLICIES)
-  const grants = outboxUnits(
-    "signal-stand",
-    testProvider(),
-    await loadSqlParser()
-  )
+  const grants = outboxUnits("signal-stand", await loadSqlParser())
     .map((unit) => unit.sql)
     .filter((sql) => sql.includes(quoteIdent(real)))
   for (const sql of grants) {

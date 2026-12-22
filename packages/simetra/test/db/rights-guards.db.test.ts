@@ -59,7 +59,6 @@ import {
   superuserClient,
   waitForLock,
 } from "./connection"
-import { testProvider } from "./profile"
 import { ownerLoginModel, probe, seedProbes } from "./rights-guards.support"
 import { taggedModelDatabase } from "./tagged-model-database"
 import {
@@ -1883,11 +1882,10 @@ describe("maintenance only from the owner login", () => {
           `GRANT ${quoteIdent(testRoleFor("user")!)} TO ${foreign}`
         )
       })
-      const provider = testProvider()
-      const owner = PROVIDER_OWNER_ROLES[provider]
+      const owner = PROVIDER_OWNER_ROLES
       await probe(client, member, owner)
       await probe(client, member, foreign, "rights-context")
-      for (const login of PROVIDER_LOGIN_ROLES[provider])
+      for (const login of PROVIDER_LOGIN_ROLES)
         await probe(client, member, login, "rights-context")
       await probe(client, member, owner, "rights-context", "debt_grant_plain")
     })
@@ -1922,7 +1920,7 @@ describe("maintenance only from the owner login", () => {
           )
           const identity = identityGrantSql(
             login,
-            PROVIDER_IDENTITY_SOURCES[testProvider()].table
+            PROVIDER_IDENTITY_SOURCES.table
           )
           await client.query(identity.usage)
           await client.query(identity.table)
@@ -1966,9 +1964,8 @@ describe("maintenance only from the owner login", () => {
       )
       // Функції режиму справді є: інакше «усі власника» нічого б не довело
       expect(rows.length).toBeGreaterThan(0)
-      const provider = testProvider()
-      const owner = PROVIDER_OWNER_ROLES[provider]
-      expect(PROVIDER_LOGIN_ROLES[provider]).not.toContain(owner)
+      const owner = PROVIDER_OWNER_ROLES
+      expect(PROVIDER_LOGIN_ROLES).not.toContain(owner)
       expect(
         rows.filter((row) => row.owner !== owner || row.superuser)
       ).toEqual([])
