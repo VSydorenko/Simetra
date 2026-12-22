@@ -13,12 +13,14 @@ import {
   type RightsRow,
   type RightsSnapshot,
 } from "simetra/model"
+import type { CoreSession } from "../core"
 import { type ServerPort } from "../source"
 import {
   type CloseReason,
   type Key,
   type ObjectName,
   type ViewSpec,
+  type Writer,
 } from "../types"
 import { ORG, S, TASK, key, org, rankAttribute, task } from "./core-support"
 import { type ArrivedRun, type ModelAttempt } from "./journal-model"
@@ -106,6 +108,29 @@ export const SPECS: readonly ViewSpec[] = [
     ],
   },
 ]
+/**
+ * Крок `markViews`: один вигляд береться з утриманих; неутриманий — порожньо,
+ * а не всі.
+ */
+export function markViewsStep(
+  core: CoreSession,
+  w: Writer,
+  s: Extract<Step, { t: "markViews" }>
+) {
+  const spec = SPECS[s.v]!
+  const view = core.activeViews(spec.object).find((v) => v.spec === spec)
+  if (s.one && view === undefined) return
+  // `needs` генератор тягне як і раніше (сиди й шляхи стабільні), але
+  // `needsRefresh: false` — мертва гілка продукту: жоден викликач ядра не
+  // знімає позначку без нового розміщення, і оракул розміщення хибно
+  // червонів би на недосяжному стані. Поле прибирає B3 (#799).
+  w.markViews(
+    spec.object,
+    { ...(s.needs ? { needsRefresh: true } : {}), hasNewRows: s.news },
+    s.one ? view : undefined
+  )
+}
+
 /** Вигляди старих профілів: хвіст `SPECS` — лише профіль ширини. */
 export const BASE_VIEWS = 13
 /** Вигляди прокрутки: списки й картки без `full` (він тримає все). */

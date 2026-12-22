@@ -135,6 +135,7 @@ import {
   EB,
   EPOCHS,
   SPECS,
+  markViewsStep,
   BASE_VIEWS,
   SCROLL,
   WINDOWS,
@@ -4300,18 +4301,7 @@ export async function runModelOn(
         break
       }
       case "markViews": {
-        const spec = SPECS[s.v]!
-        // `needs` генератор тягне як і раніше (сиди й шляхи стабільні), але
-        // `needsRefresh: false` — мертва гілка продукту: жоден викликач ядра не
-        // знімає позначку без нового розміщення, і оракул розміщення хибно
-        // червонів би на недосяжному стані. Поле прибирає B3 (#799).
-        commit((w) =>
-          w.markViews(
-            spec.object,
-            { ...(s.needs ? { needsRefresh: true } : {}), hasNewRows: s.news },
-            s.one ? spec : undefined
-          )
-        )
+        commit((w) => markViewsStep(core, w, s))
         break
       }
       case "time":

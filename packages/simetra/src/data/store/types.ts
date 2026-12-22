@@ -743,6 +743,8 @@ export interface ActiveView {
   /** The composition keys; a card — its key, a section — its owner. */
   readonly keys: readonly Key[]
   readonly visible: boolean
+  /** The held form: a new row is judged and the view marked by it. */
+  readonly form: { readonly test: (values: Values) => boolean }
 }
 
 /** The only way to change the store (`docs/architecture/client-data.md` «Сесія й рантайм», «Точка змін»). */
@@ -861,7 +863,8 @@ export interface Writer {
   /** Forgets released channels the store holds no row of (bounded registers). */
   forgetReleased(): void
   /**
-   * Sets the flags of the object's views (`spec` — of that view only).
+   * Sets the flags of the object's views (`view`, from `activeViews`, — of
+   * that view only; a view no longer held is marked by nothing).
    * `unconfirmedSince` (a `readEpoch()` value) raises the requirement «the
    * composition is not confirmed since this epoch» (`client-data.md` «Ціль і вимога»): only a successful
    * read of the view that started at it or later lifts it; a visible view is read
@@ -875,7 +878,7 @@ export interface Writer {
       hasNewRows?: boolean
       unconfirmedSince?: number
     },
-    spec?: ViewSpec
+    view?: ActiveView
   ): void
 }
 

@@ -2823,7 +2823,6 @@ export function createCore(options: {
       rights: () => rights,
       tabHidden: () => gate.tabHidden(),
       commit: (fn, token) => core.commit(fn, token),
-      filterCollator: collator,
       joinWave,
       // Приймач кличе поза `commit` (колбеки транспорту), тож сповіщення —
       // одразу: вимога поновила бюджет читання прав.
