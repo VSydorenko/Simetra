@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-27
 Decided by: architect
-Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт2, Рт3, Рт4)
+Spec: [Ядро запису](../architecture/write-core.md); [Права](../architecture/rights.md) «Політики запису й ядро команди»
 
 ## Context
 
