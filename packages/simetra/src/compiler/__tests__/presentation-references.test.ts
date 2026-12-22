@@ -820,13 +820,11 @@ describe("rename cascades into the presentation and the interface kinds", () => 
       form: { elements: { attribute?: string }[] }
       list: {
         columns: string[]
-        sort: { attribute: string }[]
         filterFields: string[]
       }
     }
     expect(accrual.form.elements[0]!.attribute).toBe("customer")
     expect(accrual.list.columns).toEqual(["customer", "contract"])
-    expect(accrual.list.sort[0]!.attribute).toBe("customer")
     expect(accrual.list.filterFields).toEqual(["customer", "accrualKind"])
     // Реквізит-посилання пов'язаного списку лежить в іншому об'єкті.
     const related = (
@@ -841,6 +839,32 @@ describe("rename cascades into the presentation and the interface kinds", () => 
         json(after, RECORD_SUMMARY).readQueries as { keyAttribute: string }[]
       )[0]!.keyAttribute
     ).toBe("customer")
+  })
+
+  it("renames an attribute named by the default sort", async () => {
+    // Посилання не сортується, а приклад сортує за стандартною датою, тож
+    // сортування за власним реквізитом тест дописує сам.
+    const files = new Map(readReferenceDomain())
+    const source = JSON.parse(files.get(ACCRUAL)!) as {
+      presentation: { list: { sort: object[] } }
+    }
+    source.presentation.list.sort.push({
+      attribute: "comment",
+      direction: "asc",
+    })
+    files.set(ACCRUAL, JSON.stringify(source, null, 2))
+    const after = await rename(
+      files,
+      { kind: "Document", name: "ServiceAccrual", element: ["comment"] },
+      "note"
+    )
+    const accrual = presentationOf(after, ACCRUAL) as {
+      list: { sort: { attribute: string }[] }
+    }
+    expect(accrual.list.sort.map((entry) => entry.attribute)).toEqual([
+      "date",
+      "note",
+    ])
   })
 
   it("renames an attribute used by visibleWhen and a variant filter", async () => {
