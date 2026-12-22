@@ -76,7 +76,8 @@ function operandText(value: unknown): unknown {
 }
 
 // Фільтр понад межі — як є: обхід міг би не завершитись, відмовить
-// обчислювач.
+// обчислювач. Межі судять лише дерево умов, не значення операндів: операнд,
+// що посилається сам на себе, не є даними JSON і падає нативною помилкою.
 const plainOperands = (where: Filter): Filter =>
   filterWithinLimits(where) ? (operandText(where) as Filter) : where
 

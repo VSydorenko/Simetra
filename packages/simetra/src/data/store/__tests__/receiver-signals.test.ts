@@ -676,13 +676,11 @@ describe("a view marked needsRefresh while invisible", () => {
 
   it("does not read on becoming visible for needsRefresh of another reason", async () => {
     const h = await invisibleFull()
+    const view = h.core.activeViews(TASK).find((v) => v.spec === full)
+    // Без вигляду `markViews` позначив би всі.
+    expect(view).toBeDefined()
     h.core.commit(
-      (w) =>
-        w.markViews(
-          TASK,
-          { needsRefresh: true },
-          h.core.activeViews(TASK).find((v) => v.spec === full)
-        ),
+      (w) => w.markViews(TASK, { needsRefresh: true }, view),
       h.core.token()
     )
     const from = h.fake.requests.length
