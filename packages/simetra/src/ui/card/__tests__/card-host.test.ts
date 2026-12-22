@@ -1075,6 +1075,7 @@ describe("useCardDraft — закриття, сховування, несумі�
     expect(status(o.c)).toBe(text("state.hidden"))
     expect(draftState(o.c)).toBe("hidden")
     expect(button(o.c, "action.save")?.disabled).toBe(true)
+    expect(button(o.c, "action.cancel")).toBeDefined()
     // Чернетка жива: навігація блокується, а після перечитування поле знову
     // показує правку.
     expect(o.blocks.at(-1)).toBe(true)
