@@ -82,7 +82,7 @@ const element = (
   rest: Record<string, unknown>
 ) => attribute(name, { id: INTERFACE[name], physicalName, ...rest })
 
-/** Текст причини `removed`: до клієнта не йде (Б4). */
+/** Текст причини `removed`: до клієнта не йде. */
 export const REMOVED_REASON = "Unmarking is done by support only"
 
 /** Вкладене дерево умов; листи — оголошений реквізит і стандартне поле. */

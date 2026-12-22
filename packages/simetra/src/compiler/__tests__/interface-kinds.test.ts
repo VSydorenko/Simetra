@@ -9,7 +9,7 @@ import { localize } from "../messages"
 import { metaFiles, project } from "./helpers"
 
 // Види без сховища інтерфейсу й частина `interface` проєкту в стадії 1
-// (спека UI-1 §5.1, Р-UI1-2, Р-UI1-10, Р-UI1-12, Р-UI1-13).
+// (спека UI-1 §5.1, ADR-0174).
 
 const ID = "3f2b8a52-6d1e-4c0a-9b7e-5a1c2d3e4f50"
 const COMPONENT = "interface-components/Panel/Panel.meta.json"
@@ -91,7 +91,7 @@ describe("InterfaceComponent in stage 1", () => {
     ])
   })
 
-  it("a parameter default is a JSON scalar, not a fill expression (Б2)", async () => {
+  it("a parameter default is a JSON scalar, not a fill expression", async () => {
     const found = await errors({
       [COMPONENT]: component({
         parameters: {

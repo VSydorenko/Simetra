@@ -335,7 +335,7 @@ describe("operationFacts of a client entry", () => {
 })
 
 describe("clientCatalogSchema", () => {
-  // Б3: у спільній частині — лише факти, без імен функцій і вільних рядків.
+  // У спільній частині — лише факти, без імен функцій і вільних рядків.
   it.each<[string, unknown, boolean]>([
     ["a standard action", { update: { right: "update" } }, true],
     ["reopen of unpost", { unpost: { right: "unpost", reopen: true } }, true],

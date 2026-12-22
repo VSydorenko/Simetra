@@ -30,7 +30,7 @@ describe("visibleWhen", () => {
     expect(issuesOf(value)).toEqual([])
   })
 
-  // Б1: лише дані.
+  // Лише дані.
   it.each<[string, unknown]>([
     ["expr key", { expr: "a > 1" }],
     ["fn key", { fn: "x => true" }],
@@ -53,7 +53,7 @@ describe("visibleWhen", () => {
     })
   })
 
-  // Б2: значення — скаляр JSON.
+  // Значення — скаляр JSON.
   it.each<[string, unknown]>([
     ["object value", leaf({ fn: "() => 1" })],
     ["pair object", leaf({ from: 1, to: 2 })],
@@ -116,7 +116,7 @@ describe("jsonScalarOrListSchema", () => {
   })
 })
 
-// Б7: ім'я коду — ідентифікатор.
+// Ім'я коду — ідентифікатор.
 describe("codeNameSchema", () => {
   it.each(["handler", "openCard", "a1"])("accepts %s", (v) => {
     expect(codeNameSchema.safeParse(v).success).toBe(true)
@@ -135,7 +135,7 @@ describe("codeNameSchema", () => {
   })
 })
 
-// Б4: іконка — ідентифікатор.
+// Іконка — ідентифікатор.
 describe("iconNameSchema", () => {
   it.each(["file", "file-text", "a1-b2"])("accepts %s", (v) => {
     expect(iconNameSchema.safeParse(v).success).toBe(true)

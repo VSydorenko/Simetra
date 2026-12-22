@@ -21,8 +21,8 @@ import {
 import { attribute, expectClean, uuid } from "./helpers"
 
 // Розділ `interface` клієнтського каталогу: склад і інваріанти безпеки
-// Б1 (зайвий ключ — помилка збірки), Б2 (жодного серверного значення), Б4
-// (`removed` без причини). Усе — через `buildClientCatalog`, як у збірці.
+// (docs/architecture/client-data.md «Клієнтський каталог»): зайвий ключ —
+// помилка збірки, жодного серверного значення, `removed` без причини. Усе — через `buildClientCatalog`, як у збірці.
 
 type Json = Record<string, unknown>
 
@@ -467,7 +467,7 @@ const at = (root: unknown, path: readonly (string | number)[]) =>
     root
   )
 
-describe("Б1: an extra key is a build error", () => {
+describe("an extra key is a build error", () => {
   it("the schema refuses it in every object of the section", () => {
     const paths = objectPaths(client.interface)
     const passed = paths.filter((path) => {
@@ -523,7 +523,7 @@ describe("Б1: an extra key is a build error", () => {
   })
 })
 
-describe("Б4: removed is a mark without the reason", () => {
+describe("removed is a mark without the reason", () => {
   it("the section has the mark and no reason", () => {
     const removed = objectOf(ID.Party).commands.filter((c) => "removed" in c)
     expect(removed).toStrictEqual([
@@ -549,7 +549,7 @@ describe("Б4: removed is a mark without the reason", () => {
 })
 
 /**
- * Б2: серверні рядки замінено сторожами в усьому, що читає побудова розділу.
+ * Серверні рядки замінено сторожами в усьому, що читає побудова розділу.
  * Заміна — за місцем: рядок лишається собою, лише якщо його ключ названо
  * серед дозволених, тож нове серверне поле стає сторожем саме. Мапа одна —
  * те саме значення дає той самий сторож, бо каталог звіряє колонки між собою.
@@ -680,7 +680,7 @@ function tampered(sentinels: Sentinels): {
   }
 }
 
-describe("Б2: no server value in the section", () => {
+describe("no server value in the section", () => {
   let guarded: ClientCatalog
   let sentinels: Sentinels
   beforeAll(() => {

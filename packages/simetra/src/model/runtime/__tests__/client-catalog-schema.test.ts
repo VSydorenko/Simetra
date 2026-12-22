@@ -3,7 +3,7 @@ import type { z } from "zod"
 import { clientCatalogSchema } from "../client-catalog"
 
 /**
- * Б1: клієнтський каталог іде кожному браузеру, тож зайвий ключ мусить бути
+ * Клієнтський каталог іде кожному браузеру, тож зайвий ключ мусить бути
  * помилкою на кожному рівні. Обхід читає визначення Zod, а не приклади: новий
  * нестрогий об'єкт, запис чи `z.unknown()` червонить тест і без фікстури.
  * Перелік дозволених типів закритий: незнайомий тип — порушення.
@@ -79,7 +79,7 @@ function walk(
 const ELEMENTS = "interface.objects[].form.elements[]"
 const CONTRIBUTED = "interface.objects[].contributions[].element"
 
-describe("clientCatalogSchema is closed (Б1)", () => {
+describe("clientCatalogSchema is closed", () => {
   const found = walk(clientCatalogSchema)
 
   it("has a strict object at every level", () => {
