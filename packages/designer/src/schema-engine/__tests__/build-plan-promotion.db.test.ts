@@ -8,7 +8,12 @@ import {
   promotionRecordHash,
   type PromoteInput,
 } from "simetra/compiler"
-import { buildPlan, executePlan, type SchemaEngine } from "simetra/schema"
+import {
+  buildPlan,
+  executePlan,
+  rehearsalReport,
+  type SchemaEngine,
+} from "simetra/schema"
 import {
   acceptDebt,
   catalog,
@@ -42,6 +47,7 @@ import {
   promoted,
   Promoted,
   readerWithoutPlpgsqlCheck,
+  rehearsalOf,
   SESSION_OWNER,
   stepMatching,
   USER,
@@ -372,7 +378,9 @@ describe.concurrent("buildPlan", () => {
           "constraint app.counterparties.simetra_tmp_3",
         ],
       ])("refuses %s named like a temporary name", async (_, drift, name) => {
-        const outcome = await planPromotion(await promoted(), { drift })
+        const outcome = await planPromotion(await promoted(), {
+          settled: drift,
+        })
         expect(outcome.status).toBe("refused")
         const [taken] = params(outcome, "plan.temp-name-taken")
         expect(String(taken?.names).split(", ")).toContain(name)
@@ -602,13 +610,25 @@ describe.concurrent("buildPlan", () => {
         const artifact = planned(
           await buildPlan(engine, dbs, p.after, { target: { url } }, [p.input])
         )
-        await query(url, `GRANT INSERT ON ${OLD} TO ${WRITERS}`)
-        const outcome = await executePlan(writer, { url }, artifact, {
-          mode: "apply",
+        const run = {
           planHash: artifact.planHash,
           allow: artifact.requiredPermissions,
           snapshot: canonicalSnapshot(p.after),
           runtimeCatalog: buildRuntimeCatalog(p.after),
+        }
+        // Чинний звіт репетиції: без нього `apply` відмовив би раніше за звірку
+        const rehearsed = await executePlan(writer, { url }, artifact, {
+          ...run,
+          mode: "rehearse",
+          rehearsal: await rehearsalOf(p.after, artifact),
+        })
+        if (rehearsed.status !== "rolledBack")
+          throw new Error(`rehearsal: ${JSON.stringify(rehearsed.diagnostics)}`)
+        await query(url, `GRANT INSERT ON ${OLD} TO ${WRITERS}`)
+        const outcome = await executePlan(writer, { url }, artifact, {
+          ...run,
+          mode: "apply",
+          report: rehearsalReport(artifact.planHash, rehearsed.evidence),
         })
         expect(outcome.status).toBe("refused")
         expect(
