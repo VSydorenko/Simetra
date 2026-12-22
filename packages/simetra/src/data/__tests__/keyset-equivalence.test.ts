@@ -1,22 +1,20 @@
 import {
+  compareRows,
+  compileFilter,
+  fieldInfoOf,
+  filterCollator,
   keysetFilter,
+  nullableOf,
   type Filter,
   type KeysetCursor,
   type OrderBy,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
-  compareRows,
-  compileFilter,
-  fieldInfoOf,
-  filterCollator,
-  nullableOf,
-} from "../store/filter"
-import {
   FILTER_ROWS,
   filterObject,
   key,
-} from "../store/__tests__/filter-fixture"
+} from "../../model/runtime/__tests__/filter-fixture"
 import type { Values } from "../store/types"
 
 /*

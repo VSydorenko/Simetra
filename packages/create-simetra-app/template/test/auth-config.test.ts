@@ -213,11 +213,18 @@ describe("Better Auth config (host-template.md «Сесія й claims»)", () =>
     expect(JSON.stringify(all)).not.toContain("trustedProviders")
   })
 
+  // Відмова несе пояснення, а не лише код: бібліотека віддає його клієнту
+  const refusedWith = (code: string) => ({
+    error: code,
+    errorDescription: expect.stringContaining(`(${code})`),
+  })
+  const UNVERIFIED = refusedWith("email_not_verified")
+
   it.each([
     [true, undefined],
-    [false, { error: "email_not_verified" }],
-    [undefined, { error: "email_not_verified" }],
-    ["false" as unknown as boolean, { error: "email_not_verified" }],
+    [false, UNVERIFIED],
+    [undefined, UNVERIFIED],
+    ["false" as unknown as boolean, UNVERIFIED],
   ])(
     "validateUserInfo on create with emailVerified %j gives %j",
     async (emailVerified, expected) => {
@@ -313,20 +320,43 @@ describe("Better Auth config (host-template.md «Сесія й claims»)", () =>
     }
   )
 
-  it("validateUserInfo fails closed when link-account carries no user id", async () => {
-    await expect(
-      options.user.validateUserInfo(
+  // Кожен рядок пройшов би далі без відмови: адреса перевірена, інших
+  // облікових записів немає
+  it.each([
+    [
+      "an action it does not know",
+      "auth_action_unknown",
+      { id: "u" },
+      { action: "merge-account", oauth: { providerId: "google" } },
+    ],
+    [
+      "link-account without oauth",
+      "link_provider_missing",
+      { id: "u" },
+      { action: "link-account", method: "sso-oidc" },
+    ],
+    [
+      "link-account with an empty provider id",
+      "link_provider_missing",
+      { id: "u" },
+      { action: "link-account", oauth: { providerId: "" } },
+    ],
+    [
+      "link-account without a user id",
+      "link_user_missing",
+      {},
+      { action: "link-account", oauth: { providerId: "google" } },
+    ],
+  ])("validateUserInfo refuses %s", async (_name, code, user, source) => {
+    expect(
+      await options.user.validateUserInfo(
         {
-          user: { emailVerified: true },
-          source: {
-            action: "link-account",
-            method: "oauth",
-            oauth: { providerId: "google" },
-          },
+          user: { emailVerified: true, ...user },
+          source: { method: "oauth", ...source } as never,
         },
-        linkContext(["google"])
+        linkContext([])
       )
-    ).rejects.toThrow("link-account without a user id")
+    ).toEqual(refusedWith(code))
   })
 
   it("runs background tasks through the template defer", () => {

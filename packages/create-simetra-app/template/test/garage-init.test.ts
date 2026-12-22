@@ -21,9 +21,9 @@ describe("dev stack files (Р-ПГ5Б-16)", () => {
     expect(a.GARAGE_RPC_SECRET).not.toBe(b.GARAGE_RPC_SECRET)
   })
 
-  it("starts the stack with the files profile on request", () => {
+  it("starts the stack with the files profile on request", async () => {
     const options: unknown[] = []
-    startStack((_args: string[], o: unknown) => options.push(o), {
+    await startStack((_args: string[], o: unknown) => options.push(o), {
       files: true,
     })
     expect(options[0]).toEqual({ signals: false, files: true })
@@ -79,9 +79,9 @@ describe("dev stack files (Р-ПГ5Б-16)", () => {
     SIMETRA_S3_BUCKET: "files",
   }
 
-  it("creates the layout, the key, the bucket and the grant on a fresh node", () => {
+  it("creates the layout, the key, the bucket and the grant on a fresh node", async () => {
     const node = fakeNode({ role: null, keys: [], buckets: [], granted: false })
-    initGarage(node.exec, env)
+    await initGarage(node.exec, env)
     expect(node.commands).toEqual([
       "layout assign -z dc1 -c 1G n1",
       "layout apply --version 1",
@@ -91,14 +91,14 @@ describe("dev stack files (Р-ПГ5Б-16)", () => {
     ])
   })
 
-  it("changes nothing on a node that is already set up", () => {
+  it("changes nothing on a node that is already set up", async () => {
     const node = fakeNode({
       role: "dc1",
       keys: ["GKid"],
       buckets: ["files"],
       granted: true,
     })
-    initGarage(node.exec, env)
+    await initGarage(node.exec, env)
     expect(node.commands).toEqual([])
   })
 })

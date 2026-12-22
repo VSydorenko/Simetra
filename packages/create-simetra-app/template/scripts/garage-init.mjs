@@ -30,10 +30,10 @@ export function filesEnvironment({ s3Port = 3900 } = {}) {
 
 /**
  * Налаштовує вузол Garage через CLI контейнера. `exec` виконує
- * `docker compose exec -T garage /garage …` і повертає stdout; адмінські виклики
+ * `docker compose exec -T garage /garage …` і віддає stdout промісом; адмінські виклики
  * йдуть через `json-api`, бо таблиці `garage status` не є контрактом.
  */
-export function initGarage(exec, env) {
+export async function initGarage(exec, env) {
   const garage = (args) =>
     exec([
       "exec",
@@ -44,9 +44,9 @@ export function initGarage(exec, env) {
       "/garage",
       ...args,
     ])
-  const api = (endpoint, payload) =>
+  const api = async (endpoint, payload) =>
     JSON.parse(
-      garage(
+      await garage(
         payload === undefined
           ? ["json-api", endpoint]
           : ["json-api", endpoint, JSON.stringify(payload)]
@@ -54,15 +54,15 @@ export function initGarage(exec, env) {
     )
   const keyId = env.SIMETRA_S3_ACCESS_KEY_ID
   const bucket = env.SIMETRA_S3_BUCKET
-  const node = api("GetClusterStatus").nodes[0]
+  const node = (await api("GetClusterStatus")).nodes[0]
   if (node === undefined) throw new Error("Garage reports no nodes")
   if (node.role === null || node.role === undefined) {
-    garage(["layout", "assign", "-z", "dc1", "-c", "1G", node.id])
-    const layout = api("GetClusterLayout")
-    garage(["layout", "apply", "--version", String(layout.version + 1)])
+    await garage(["layout", "assign", "-z", "dc1", "-c", "1G", node.id])
+    const layout = await api("GetClusterLayout")
+    await garage(["layout", "apply", "--version", String(layout.version + 1)])
   }
-  if (!api("ListKeys").some((k) => k.id === keyId))
-    garage([
+  if (!(await api("ListKeys")).some((k) => k.id === keyId))
+    await garage([
       "key",
       "import",
       "--yes",
@@ -71,17 +71,17 @@ export function initGarage(exec, env) {
       keyId,
       env.SIMETRA_S3_SECRET_ACCESS_KEY,
     ])
-  if (!api("ListBuckets").some((b) => b.globalAliases.includes(bucket)))
-    garage(["bucket", "create", bucket])
-  const granted = api("GetBucketInfo", { globalAlias: bucket }).keys.find(
-    (k) => k.accessKeyId === keyId
-  )?.permissions
+  if (!(await api("ListBuckets")).some((b) => b.globalAliases.includes(bucket)))
+    await garage(["bucket", "create", bucket])
+  const granted = (
+    await api("GetBucketInfo", { globalAlias: bucket })
+  ).keys.find((k) => k.accessKeyId === keyId)?.permissions
   if (
     granted?.read !== true ||
     granted?.write !== true ||
     granted?.owner !== true
   )
-    garage([
+    await garage([
       "bucket",
       "allow",
       "--read",

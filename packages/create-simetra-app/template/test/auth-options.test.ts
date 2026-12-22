@@ -81,7 +81,7 @@ describe("script Better Auth options", () => {
     })
     expect(options.emailAndPassword.disableSignUp).toBe(true)
     const script = readFileSync(
-      new URL("../scripts/import-accounts.mjs", import.meta.url),
+      new URL("../scripts/account-auth.mjs", import.meta.url),
       "utf8"
     )
     expect(script).not.toMatch(/signUp/)

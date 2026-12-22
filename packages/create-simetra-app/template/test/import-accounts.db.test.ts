@@ -12,13 +12,9 @@ import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import runtimeCatalog from "../generated/runtime-catalog.json" with { type: "json" }
 import { withAuthOptions } from "../scripts/auth-options.mjs"
-import {
-  describeFailure,
-  formatReport,
-  importAccountsFile,
-} from "../scripts/import-accounts.mjs"
 import { authOptions } from "../src/server/auth"
 import type { MailMessage, MailTransport } from "../src/server/mail"
+import { importAccountsFile, runImportScript } from "./import-accounts-script"
 import { asAdmin, openRunDatabase } from "./run-database"
 
 /**
@@ -212,16 +208,23 @@ describe("sign-in of an imported account (§5.3 tests 2–3)", () => {
 })
 
 describe("import-accounts script", () => {
+  const runImport = (file: string) =>
+    runImportScript(["--file", file], {
+      SIMETRA_AUTH_DATABASE_URL: db!.urls.auth,
+      SIMETRA_APP_ORIGIN: ORIGIN,
+      BETTER_AUTH_SECRET: SECRET,
+    })
+
   it("prints the report by id only, never the email", async () => {
     const id = randomUUID()
     const email = "report@example.test"
-    const report = await importFile(
+    const run = await runImport(
       await accountsFile("report.jsonl", [row(id, email)])
     )
-    const text = formatReport(report)
-    expect(text).toContain(id)
-    expect(text).toContain("written: 1")
-    expect(text).not.toContain(email)
+    expect(run.code).toBe(0)
+    expect(run.stdout).toContain(id)
+    expect(run.stdout).toContain("written: 1")
+    expect(run.stdout + run.stderr).not.toContain(email)
   }, 60_000)
 
   it("refuses a bad file with the code and text only: no stack, no row text", async () => {
@@ -229,11 +232,9 @@ describe("import-accounts script", () => {
     const file = await accountsFile("bad.jsonl", [
       { ...row(randomUUID(), email), extra: 1 },
     ])
-    const error = await importFile(file).then(
-      () => undefined,
-      (e: unknown) => e
-    )
-    const text = describeFailure(error)
+    const run = await runImport(file)
+    expect(run.code).toBe(1)
+    const text = run.stdout + run.stderr
     expect(text).toContain("accounts.file-invalid")
     expect(text).not.toContain(email)
     expect(text).not.toMatch(/\n\s+at /)

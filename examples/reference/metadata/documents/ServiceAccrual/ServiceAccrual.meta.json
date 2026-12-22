@@ -246,7 +246,7 @@
       ],
       "sort": [
         {
-          "attribute": "counterparty",
+          "attribute": "date",
           "direction": "asc"
         }
       ],

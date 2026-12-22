@@ -10,8 +10,7 @@ import { ID, OTHER, attributeOf } from "./fixtures"
 // Колонки — з реквізитів фікстури; типи приведення — як їх дає компілятор.
 const fromAttribute = (
   name: string,
-  extra: Partial<RuntimeAttribute> = {},
-  lazy = false
+  extra: Partial<RuntimeAttribute> = {}
 ): [string, FilterColumn] => {
   const attribute = { ...attributeOf(name), ...extra }
   return [
@@ -22,16 +21,12 @@ const fromAttribute = (
       castType: attribute.castType,
       type: attribute.type,
       attribute,
-      lazy,
     },
   ]
 }
 
 const columns: ReadonlyMap<string, FilterColumn> = new Map([
-  [
-    "ref",
-    { name: "ref", column: "id", castType: "uuid", type: "Key", lazy: false },
-  ],
+  ["ref", { name: "ref", column: "id", castType: "uuid", type: "Key" }],
   [
     "version",
     {
@@ -39,7 +34,6 @@ const columns: ReadonlyMap<string, FilterColumn> = new Map([
       column: "version",
       castType: "bigint",
       type: "Version",
-      lazy: false,
     },
   ],
   [
@@ -49,8 +43,11 @@ const columns: ReadonlyMap<string, FilterColumn> = new Map([
       column: "line_number",
       castType: "integer",
       type: "LineNumber",
-      lazy: false,
     },
+  ],
+  [
+    "parent",
+    { name: "parent", column: "parent_id", castType: "uuid", type: "Parent" },
   ],
   fromAttribute("code"),
   // Поле пошуку: нормалізована колонка — властивість реквізиту каталогу.
@@ -74,11 +71,12 @@ const columns: ReadonlyMap<string, FilterColumn> = new Map([
   fromAttribute("tags", { castType: "integer[]" }),
   fromAttribute("status"),
   fromAttribute("subject"),
-  fromAttribute(
-    "body",
-    { name: "body", column: "body_col", type: "Text" },
-    true
-  ),
+  fromAttribute("body", {
+    name: "body",
+    column: "body_col",
+    type: "Text",
+    load: "lazy",
+  }),
 ] as [string, FilterColumn][])
 
 /** Рендер з `bind`, що збирає параметри, як будівник `read.ts`. */
@@ -107,7 +105,13 @@ describe("renderFilter", () => {
     ["lt", cond("count", "lt", 5), `t."count_col" < $1::integer`, ["5"]],
     ["lte", cond("count", "lte", 5), `t."count_col" <= $1::integer`, ["5"]],
     ["gt", cond("ref", "gt", ID), `t."id" > $1::uuid`, [ID]],
-    ["gte", cond("version", "gte", 3), `t."version" >= $1::bigint`, ["3"]],
+    ["gte", cond("count", "gte", 3), `t."count_col" >= $1::integer`, ["3"]],
+    [
+      "eq of the version",
+      cond("version", "eq", 3),
+      `t."version" = $1::bigint`,
+      ["3"],
+    ],
     ["isNull", cond("note", "isNull"), `t."note_col" IS NULL`, []],
     [
       "in, one parameter per element",
@@ -231,21 +235,47 @@ describe("renderFilter", () => {
       "where.attribute",
       "lazy",
     ],
-    ["contains on a number", cond("count", "contains", "1"), "where.op"],
-    ["contains on a pair", cond("subject", "startsWith", "a"), "where.op"],
-    ["lt on Json", cond("payload", "lt", 1), "where.op"],
-    ["lt on Bytes", cond("blob", "lt", "\\x00"), "where.op"],
-    ["lt on an array", cond("tags", "lt", 1), "where.op"],
+    [
+      "contains on a number",
+      cond("count", "contains", "1"),
+      "where.op",
+      "text-only",
+    ],
+    [
+      "contains on a pair",
+      cond("subject", "startsWith", "a"),
+      "where.op",
+      "text-only",
+    ],
+    ["lt on Json", cond("payload", "lt", 1), "where.op", "only-isNull"],
+    ["lt on Bytes", cond("blob", "lt", "\\x00"), "where.op", "only-isNull"],
+    ["lt on an array", cond("tags", "lt", 1), "where.op", "only-isNull"],
     [
       "lt on a pair",
       cond("subject", "lt", { type: "Catalog.Project", id: ID }),
       "where.op",
+      "equality-only",
     ],
-    ["eq on Json", cond("payload", "eq", 1), "where.op"],
-    ["lt on RichText", cond("rich", "lt", 1), "where.op"],
-    ["eq on RichText", cond("rich", "eq", 1), "where.op"],
-    ["in on RichText", cond("rich", "in", [1]), "where.op"],
-    ["in on an array", cond("tags", "in", [1]), "where.op"],
+    ["lt on a UUID", cond("owner", "lt", ID), "where.op", "equality-only"],
+    [
+      "gt on an enumeration",
+      cond("status", "gt", "Open"),
+      "where.op",
+      "equality-only",
+    ],
+    [
+      "gte on the version",
+      cond("version", "gte", 3),
+      "where.op",
+      "equality-only",
+    ],
+    ["lt on the parent", cond("parent", "lt", ID), "where.op", "equality-only"],
+    ["eq on Bytes", cond("blob", "eq", "\\x00"), "where.op", "only-isNull"],
+    ["eq on Json", cond("payload", "eq", 1), "where.op", "only-isNull"],
+    ["lt on RichText", cond("rich", "lt", 1), "where.op", "only-isNull"],
+    ["eq on RichText", cond("rich", "eq", 1), "where.op", "only-isNull"],
+    ["in on RichText", cond("rich", "in", [1]), "where.op", "only-isNull"],
+    ["in on an array", cond("tags", "in", [1]), "where.op", "only-isNull"],
     ["eq with null", cond("code", "eq", null), "where.value", "use-isNull"],
     ["ne with null", cond("subject", "ne", null), "where.value", "use-isNull"],
     [

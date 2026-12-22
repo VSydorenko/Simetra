@@ -347,6 +347,57 @@ describe("the version of a key queue successor on the version path (client-write
     expect(h.fake.row(TASK, K)!.values.deletionMark).not.toBe(true)
   })
 
+  // Відмова `session-changed` на самому ядрі (без хоста, що закрив би рантайм)
+  // знімає лише свій запис. Чи став він записом, успадкування не перестрибує:
+  // версія старшого попередника не доводить нічого про проміжок після нього.
+  it("a predecessor out by session-changed still stands between: the successor sends the caller's version, not the one before it", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version }
+    )
+    // Поле `notes` попередники не несуть: клітинки немає, лише версія.
+    const third = h.core.update(
+      TASK,
+      K,
+      { notes: "c" },
+      { expectedVersion: version }
+    )
+    h.port.release()
+    expect((await first.settled).ok).toBe(true)
+    await settle()
+    h.port.refuse = {
+      code: "command.unauthenticated",
+      reason: "session-changed",
+      fate: "not_applied",
+    }
+    h.port.release()
+    expect(await second.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.unauthenticated" },
+    })
+    await settle()
+    expect(h.inspect.mutations().map((m) => m.id)).toEqual([third.id])
+    expect(sent(h)).toHaveLength(3)
+    expect(sent(h)[2]).toMatchObject({
+      values: { notes: "c" },
+      expectedVersion: version,
+    })
+    h.port.refuse = undefined
+    h.port.release()
+    await third.settled
+  })
+
   it("a chain of own version-path writes: an update, a mark, then an update of another field — all ok", async () => {
     const h = harness()
     const { version } = await mounted(h)

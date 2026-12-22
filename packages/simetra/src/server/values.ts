@@ -28,8 +28,7 @@ const invalid = (
 })
 
 /**
- * A logical value as the text of a bound `where` parameter. Json, RichText
- * and arrays are not comparable by equality there.
+ * A logical value as the text of a bound `where` parameter.
  */
 export function encodeParam(
   attribute: RuntimeAttribute,
@@ -40,13 +39,6 @@ export function encodeParam(
   if (attribute.pair !== undefined) {
     // Пара — дві рівності; кожну частину дає `encodePair`.
     throw new Error(`internal: pair ${attribute.name} goes through encodePair`)
-  }
-  if (
-    attribute.array === true ||
-    attribute.type === "Json" ||
-    attribute.type === "RichText"
-  ) {
-    return invalid(path, pathKind)
   }
   const encoded = encodeItemValue(attribute, value, path, pathKind)
   if ("error" in encoded) return encoded

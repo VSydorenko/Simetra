@@ -929,17 +929,21 @@ describe("the queue actions act on a delta like on any entry", () => {
   /**
    * Власник стає `removed`, поки дельта чекає вимоги ТЧ; хост у сповіщенні
    * того самого `commit` бачить «Скасувати» і тисне її. Повертає зайнятість
-   * ключа одразу після `cancel`.
+   * ключа й стан мутації одразу після `cancel`: осідання не чекає наслідку
+   * вимоги.
    */
   async function cancelWhileWaiting(h: Owner, m: Mutation) {
-    let busyAfterCancel: boolean | undefined
+    let after: { busy: boolean; state: AnyMutationStatus["state"] } | undefined
     const source = statusSourceOf(m)!
     source.subscribe(() => {
       const status: AnyMutationStatus = source.status()
       const cancel = status.cancel
-      if (cancel === undefined || busyAfterCancel !== undefined) return
+      if (cancel === undefined || after !== undefined) return
       cancel()
-      busyAfterCancel = h.inspect.keyBusy(TASK, K)
+      after = {
+        busy: h.inspect.keyBusy(TASK, K),
+        state: source.status().state,
+      }
     })
     h.core.commit(
       (w) =>
@@ -952,7 +956,7 @@ describe("the queue actions act on a delta like on any entry", () => {
       h.core.token()
     )
     await pump()
-    return busyAfterCancel
+    return after
   }
 
   it("the owner removed while a delta waits for its section before the run: erased in the removal commit — «Скасувати» is never offered, the key free at once", async () => {
@@ -1007,7 +1011,10 @@ describe("the queue actions act on a delta like on any entry", () => {
     await pump()
     expect(h.port.runs).toHaveLength(1)
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-    expect(await cancelWhileWaiting(h, m)).toBe(false)
+    expect(await cancelWhileWaiting(h, m)).toEqual({
+      busy: false,
+      state: "settled",
+    })
     expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
     expect(linesOf(h)).toEqual([line(L2, 2, "b")])
     h.fake.hold = undefined

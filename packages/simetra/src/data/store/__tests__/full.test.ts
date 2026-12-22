@@ -15,6 +15,8 @@ import {
   settle,
   setup,
   taskValues,
+  rankedTask,
+  org,
   watch,
 } from "./core-support"
 
@@ -132,19 +134,20 @@ describe("full", () => {
   })
 
   it("keeps NULL in the sort field across a page boundary", async () => {
-    const { core, fake } = setup({ limits: { fullPageSize: 2 } })
-    const statuses = ["Open", null, null, "Closed", "Open"]
-    statuses.forEach((status, i) =>
-      fake.insert(TASK, taskValues(i + 1, { status }))
-    )
+    const { core, fake } = setup({
+      limits: { fullPageSize: 2 },
+      objects: [rankedTask, org],
+    })
+    const ranks = [2, null, null, 1, 2]
+    ranks.forEach((rank, i) => fake.insert(TASK, taskValues(i + 1, { rank })))
     const handle = core.view({
       kind: "full",
       object: TASK,
-      orderBy: [{ attribute: "status", direction: "asc" }],
+      orderBy: [{ attribute: "rank", direction: "asc" }],
     })
     watch(handle)
     await settle()
-    // Мітки: closed < open; NULL за asc — у кінці; нічия — за ключем.
+    // Менший rank раніше; NULL за asc — у кінці; нічия — за ключем.
     expect(keysIn(handle.getSnapshot())).toEqual([
       key(4),
       key(1),

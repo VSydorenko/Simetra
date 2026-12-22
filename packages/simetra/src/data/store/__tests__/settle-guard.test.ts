@@ -1,4 +1,3 @@
-import { readdirSync } from "node:fs"
 import { join, relative } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
@@ -9,6 +8,7 @@ import {
   startFlight,
   type TargetState,
 } from "../sync/target-state"
+import { STORE, dataProgram, inlineProgram } from "./guard-program"
 
 /*
  * Страж осідання відповіді читання (`docs/architecture/client-data.md`
@@ -61,20 +61,6 @@ import {
  *     без ознак запису (`JSON.parse(…) as TargetState`, помічник, що повертає
  *     `unknown` як запис) — це приведення до запису, не з нього.
  */
-
-const DATA = join(import.meta.dirname, "..", "..")
-const STORE = join(DATA, "store")
-
-const BASE_OPTIONS: ts.CompilerOptions = {
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ESNext,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  allowImportingTsExtensions: true,
-  strict: true,
-  noEmit: true,
-  skipLibCheck: true,
-  types: [],
-}
 
 /** Крок «поза проходом»: виклик з місця, яке не є гачком чи замиканням запису. */
 const OUTSIDE = "outside"
@@ -1197,14 +1183,7 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
 }
 
 function realProgram() {
-  const files = readdirSync(DATA, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith(".ts"))
-    .map((e) => join(e.parentPath, e.name))
-    .filter((f) => !f.includes("/__tests__/"))
-  const program = ts.createProgram(files, {
-    ...BASE_OPTIONS,
-    lib: ["lib.es2022.d.ts"],
-  })
+  const { program, files } = dataProgram()
   return analyze(program, files, REAL, (f) => relative(STORE, f))
 }
 
@@ -1407,25 +1386,6 @@ const SELF: Anchors = {
     },
   ],
   points: [["/v/subsets.ts", "load"]],
-}
-
-function inlineProgram(sources: Record<string, string>) {
-  const options = { ...BASE_OPTIONS, noLib: true }
-  const host = ts.createCompilerHost(options, true)
-  const files = new Map(
-    Object.entries(sources).map(([name, text]) => [
-      name,
-      ts.createSourceFile(name, text, ts.ScriptTarget.ES2022, true),
-    ])
-  )
-  const original = host.getSourceFile.bind(host)
-  host.getSourceFile = (file, ...rest) =>
-    files.get(file) ?? original(file, ...rest)
-  host.fileExists = (file) => files.has(file)
-  host.readFile = (file) => sources[file]
-  host.directoryExists = (dir) => dir === "/v" || dir === "/"
-  host.realpath = (path) => path
-  return ts.createProgram([...files.keys()], options, host)
 }
 
 function selfTest(extra: Record<string, string>) {

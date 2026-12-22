@@ -173,15 +173,6 @@ describe("encodeParam", () => {
     })
   })
 
-  it("rejects Json and arrays in where", () => {
-    expect(
-      encodeParam(attributeOf("payload"), { a: 1 }, "payload", "structural")
-    ).toEqual(invalid("payload", "structural"))
-    expect(encodeParam(attributeOf("tags"), [1], "tags", "structural")).toEqual(
-      invalid("tags", "structural")
-    )
-  })
-
   it("applies the same value rules", () => {
     expect(
       encodeParam(attributeOf("code"), "abcd", "code", "structural")

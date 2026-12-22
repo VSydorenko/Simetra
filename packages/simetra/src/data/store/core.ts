@@ -5,10 +5,11 @@ import {
   READ_LIMIT_MAX,
   type CatalogEntry,
   type CatalogIndex,
+  fieldInfoOf,
+  filterCollator,
   type SignalTransport,
 } from "simetra/model"
 import type { DefectFlag } from "./defects"
-import { fieldInfoOf, filterCollator } from "./filter"
 import { keyId, pairId, type Epochs, type PairBarrier } from "./epoch"
 import { createObjectStore, rowOutdated } from "./object-store"
 import {
@@ -199,7 +200,7 @@ export interface CoreSession {
    * the liveness of the core the hooks read.
    */
   readonly signal: AbortSignal
-  /** A memoized handle; throws synchronously on a refused form (`data.unsupported-predicate`, `command.invalid`). */
+  /** A memoized handle; throws synchronously on a refused form (`DataError`, `command.invalid`). */
   view(spec: ViewSpec): ViewHandle
   /**
    * Holds the form until the first subscription or `ttlMs` (default
@@ -1884,8 +1885,6 @@ export function createCore(options: {
     limits,
     strict: options.strict ?? false,
     filterCollator: collator,
-    // Порядок `full` — мовою користувача (`client-data.md` «Сесія й рантайм», «Предикати»).
-    userCollator: new Intl.Collator(),
     log,
     ops,
     rowViews,
@@ -2820,7 +2819,6 @@ export function createCore(options: {
       rights: () => rights,
       tabHidden: () => gate.tabHidden(),
       commit: (fn, token) => core.commit(fn, token),
-      filterCollator: collator,
       joinWave,
       // Приймач кличе поза `commit` (колбеки транспорту), тож сповіщення —
       // одразу: вимога поновила бюджет читання прав.

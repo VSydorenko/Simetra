@@ -670,10 +670,14 @@ function usesJsOnlyRegexSyntax(pattern: string): boolean {
   return false
 }
 
-/** Десятковий запис у вигляді `цілі × 10^степінь` — для точного порівняння меж. */
+/**
+ * Десятковий запис у вигляді `цілі × 10^степінь` — для точного порівняння.
+ * Нерозібраний текст (`NaN`, `Infinity` у `numeric`) — 0: обчислювач фільтра
+ * не кидає на рядку (`docs/architecture/client-data.md`, відомі обмеження).
+ */
 function decimalParts(value: number | string): { int: bigint; exp: number } {
-  const match = /^([+-]?)(\d*)\.?(\d*)(?:[eE]([+-]?\d+))?$/.exec(String(value))!
-  const [, sign = "", whole = "", fraction = "", exponent = "0"] = match
+  const match = /^([+-]?)(\d*)\.?(\d*)(?:[eE]([+-]?\d+))?$/.exec(String(value))
+  const [, sign = "", whole = "", fraction = "", exponent = "0"] = match ?? []
   const int = BigInt(`${whole}${fraction}` || "0")
   return {
     int: sign === "-" ? -int : int,
@@ -681,7 +685,14 @@ function decimalParts(value: number | string): { int: bigint; exp: number } {
   }
 }
 
-function compareDecimals(a: number | string, b: number | string): number {
+/**
+ * Точне порівняння десяткових чисел і їхніх рядків. Внутрішнє для T0:
+ * у `simetra/model` не реекспортується.
+ */
+export function compareDecimals(
+  a: number | string,
+  b: number | string
+): number {
   const left = decimalParts(a)
   const right = decimalParts(b)
   const exp = Math.min(left.exp, right.exp)

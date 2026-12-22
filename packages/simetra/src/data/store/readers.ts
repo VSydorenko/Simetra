@@ -1,11 +1,11 @@
 import {
   CommandFailure,
   keysetFilter,
+  nullableOf,
   type CatalogEntrySection,
 } from "simetra/model"
 import { DataError, count, ident, what } from "../errors"
 import type { Form, ObjectState } from "./forms"
-import { nullableOf } from "./filter"
 import {
   completeIncluded,
   includeKeys,

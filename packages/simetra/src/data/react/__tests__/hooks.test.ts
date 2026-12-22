@@ -22,6 +22,7 @@ import { coreInternals } from "../../store/core"
 import { createRuntimeHolder, type RuntimeHolder } from "../../runtime/holder"
 import { createDataRuntime, type DataRuntime } from "../../runtime/runtime"
 import {
+  bigTask,
   OBJECTS,
   TASK,
   isCard,
@@ -47,6 +48,7 @@ import {
   type UseRowsResult,
 } from "../index"
 
+const BIG = 9007199254740993n
 // Хуки тестуються над справжнім рантаймом і фейковим сервером: перевіряється
 // публічний шлях `createDataRuntime` → тримач → хук, без підміни ядра.
 
@@ -504,6 +506,65 @@ describe("useRows", () => {
     expect(caught.length).toBe(1)
   })
 
+  // Вигляд відмовляє раніше за мапер; індекс вузла ненульовий, щоб шлях без
+  // нього був видимий.
+  it.each<[string, Omit<Parameters<typeof useRows>[0], "object">, string]>([
+    [
+      "where",
+      {
+        where: {
+          and: [
+            { attribute: "title", op: "isNull" },
+            { attribute: "nope", op: "isNull" },
+          ],
+        },
+      },
+      "where.and.1.attribute",
+    ],
+    [
+      "orderBy",
+      {
+        orderBy: [
+          { attribute: "title", direction: "asc" },
+          { attribute: "nope", direction: "asc" },
+        ],
+      },
+      "orderBy.1.attribute",
+    ],
+  ])(
+    "throws command.invalid for an unknown name in %s, without a request",
+    (_, input, path) => {
+      const { fake, runtime } = makeRuntime()
+      const Bad = () => {
+        useRows({ object: TASK, ...input })
+        return null
+      }
+      const quiet = console.error
+      console.error = () => {}
+      try {
+        expect(() =>
+          render(
+            createElement(DataRuntimeProvider, {
+              holder: createRuntimeHolder(runtime),
+              children: createElement(Bad),
+            })
+          )
+        ).toThrow(
+          expect.objectContaining({
+            error: {
+              code: "command.invalid",
+              path,
+              pathKind: "structural",
+            },
+          })
+        )
+      } finally {
+        console.error = quiet
+      }
+      expect(fake.log).toHaveLength(0)
+    }
+  )
+
   it("throws data.unknown-object in render for an unknown object", () => {
     const { runtime } = makeRuntime()
     const Bad = () => {
@@ -526,29 +587,28 @@ describe("useRows", () => {
     }
   })
 
-  it("throws data.unsupported-predicate in render for a bigint operand of the filter", () => {
-    const { runtime } = makeRuntime()
-    const Bad = () => {
-      useRows({
-        object: TASK,
-        where: { attribute: "title", op: "eq", value: 1n as never },
+  it("reads a bigint operand of the filter as its integer text", async () => {
+    const { fake, runtime } = makeRuntime({
+      objects: [bigTask, ...OBJECTS.slice(1)],
+    })
+    const view = mount(createRuntimeHolder(runtime), () => {
+      const where = (value: unknown) => ({
+        attribute: "big",
+        op: "eq" as const,
+        value: value as never,
       })
-      return null
-    }
-    const quiet = console.error
-    console.error = () => {}
-    try {
-      expect(() =>
-        render(
-          createElement(DataRuntimeProvider, {
-            holder: createRuntimeHolder(runtime),
-            children: createElement(Bad),
-          })
-        )
-      ).toThrow(expect.objectContaining({ code: "data.unsupported-predicate" }))
-    } finally {
-      console.error = quiet
-    }
+      return [
+        useRows({ object: TASK, where: where(BIG) }),
+        useRows({ object: TASK, where: where(String(BIG)) }),
+      ] as const
+    })
+    await flush()
+    const [asBigint, asText] = view.last()
+    expect(asBigint.status).toBe("ready")
+    expect(asBigint.rows).toBe(asText.rows)
+    expect(readsOf(fake, TASK).map((read) => read.query)).toMatchObject([
+      { where: { attribute: "big", op: "eq", value: "9007199254740993" } },
+    ])
   })
 
   it("acts on the view: showNew and refresh are bound to the handle", async () => {

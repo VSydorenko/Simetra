@@ -356,9 +356,12 @@ environment:
 SIMETRA_AUTH_DATABASE_URL=… pnpm accounts:import --file accounts.jsonl
 ```
 
-or call `importAccounts({ auth, accounts })` and `parseAccountsFile` from
-`@simetrajs/designer/accounts`. The checks run before the first write
-(all or nothing): the codes are `accounts.file-invalid`,
+The script runs `simetra accounts-import --file <file> --auth <module>`; the
+module exports `openAccountAuth(databaseUrl)` and returns the application's
+Better Auth instance as `{ auth, close }` (`account-auth.mjs` among the template scripts). The
+command prints the target host and database before it writes: check them, a
+missing variable falls back to `.env.dev`. The checks run before the first
+write (all or nothing): the codes are `accounts.file-invalid`,
 `accounts.id-not-accepted`, `accounts.duplicate`,
 `accounts.provisioning-missing` (do step 4 first), `accounts.auth-pool`,
 `accounts.email-taken`, `accounts.id-taken`; a row whose user is already

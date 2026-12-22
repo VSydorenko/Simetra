@@ -1,5 +1,5 @@
 {
-  "$schema": "../../../../node_modules/simetra/schemas/catalogs.schema.json",
+  "$schema": "../../../node_modules/simetra/schemas/catalogs.schema.json",
   "id": "0513fe36-2f37-4391-b46b-501e21bb5730",
   "kind": "Catalog",
   "name": "ClientFile",

@@ -8,7 +8,9 @@ from the index without sorting the visible set.
 - A table without a one-column row key (a register movement or totals) gets no
   key column.
 - A `unique` attribute already has such an index, so no second one is made.
-- An `indexed` `Ref` uses one index for both the foreign key and the order.
+- An `indexed` `Ref` has one index. It serves the foreign key and equality
+  (`eq`, `in`), not the order: reference and enumeration attributes do not
+  sort.
 - Changing an existing index to this shape is a drop and a create in the
   apply plan; it needs no permission, but the table is locked while the
   index builds.
