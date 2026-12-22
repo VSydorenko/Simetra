@@ -1,4 +1,4 @@
-import { isPlainObject } from "simetra/model"
+import { encodeItemValue, type CatalogEntryAttribute } from "simetra/model"
 import { runtimeHandleOf } from "./runtime/handle"
 import type { DataRuntime } from "./runtime/runtime"
 import type { CoreSession } from "./store/core"
@@ -53,7 +53,9 @@ export interface DataWriter {
    * its base, and the update settles `{ ok: true }` only from the server's
    * answer to its own `run`. A base is the value the user saw in the field:
    * over an own edit still in flight, the value of that edit
-   * (`RowView.fields`). The bases are checked before the attempt against
+   * (`RowView.fields`). A base is a plain value (JSON, or an array with
+   * `bigint` items): anything else, at any depth, settles `conflict`, even when
+   * it looks equal to the stored value. The bases are checked before the attempt against
    * the confirmed row; when the stored row is not confirmed — missing,
    * removed, hidden, marked stale by a version epoch switch or a newer known
    * version, of another epoch, or no current epoch is known yet (after
@@ -210,7 +212,8 @@ export interface DataWriter {
    * earlier delta changes it. The bases are checked against the line in the confirmed
    * section: a difference settles `conflict` (reason `fields`), a line that
    * is gone `conflict` (`line-missing`), both without the transport. A base is
-   * a plain value (JSON): anything else, at any depth, settles `conflict`.
+   * a plain value (JSON, or an array with `bigint` items): anything else, at
+   * any depth, settles `conflict`, even when it looks equal to the stored value.
    * `data.base-values-incomplete` also for `baseValues` that do not cover
    * every field, and `data.field-not-writable` for a field without `update`: stricter than the server on purpose, which
    * checks a line against the insert attributes only.
@@ -247,57 +250,48 @@ export interface DataWriter {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v)
 
+const JSON_FIELD = { type: "Json" } as CatalogEntryAttribute
+
+/** Копія чистого `Json` тим самим кодуванням, яке судить його на дроті. */
+function jsonCopy(value: unknown): unknown {
+  const encoded = encodeItemValue(JSON_FIELD, value, "", "attribute")
+  if ("error" in encoded) throw new Error("no copy")
+  return encoded.value
+}
+
 /**
- * Глибока копія значення поля: звичайні об'єкти, масиви й примітиви; дірка
- * масиву, символьний ключ і власний `__proto__` лишаються, бо кодування судить
- * за ними. Решту (екземпляр класу, функцію, цикл, непрочитане) заступає НОВИЙ
- * символ: кодування його відхиляє, а звірка бази не вважає рівним нічому —
- * одна стала зробила б рівними два різні значення.
+ * Повна копія значення поля або `unfit(field)`: часткової немає. Примітив — як
+ * є. Масив іде за індексами: реквізит-масив `BigInt` несе `bigint`, а `Json` —
+ * ні.
  */
-function fieldCopy(field: unknown, record: object): unknown {
-  const ancestors = new Set<unknown>([record])
-  let unfit = false
-  const copy = (value: unknown): unknown => {
-    if (Object(value) !== value) return value
-    const plain = Array.isArray(value) || isPlainObject(value)
-    if (!plain || ancestors.has(value)) {
-      unfit = true
-      return Symbol("unfit")
-    }
-    ancestors.add(value)
-    const out: object = Array.isArray(value) ? new Array(value.length) : {}
-    for (const key of Reflect.ownKeys(value)) {
-      // Поле вже відхилено: далі не читаємо, тож геттер, що кидає, не міняє
-      // шляху відмови на пізніший чи загальніший.
-      if (unfit) break
-      const enumerable = Object.prototype.propertyIsEnumerable.call(value, key)
-      if (typeof key === "string" && !enumerable) continue
-      Object.defineProperty(out, key, {
-        value: copy((value as Record<PropertyKey, unknown>)[key]),
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      })
-    }
-    ancestors.delete(value)
-    return out
-  }
+function fieldCopy(field: unknown, unfit: (field: unknown) => unknown) {
+  if (Object(field) !== field) return field
   try {
-    return copy(field)
+    if (!Array.isArray(field)) return jsonCopy(field)
+    const out: unknown[] = []
+    for (let i = 0; i < field.length; i++) {
+      const item: unknown = field[i]
+      out.push(typeof item === "bigint" ? item : jsonCopy(item))
+    }
+    return out
   } catch {
-    // Геттер, що кидає, чи вкладеність понад стек: відмова всього поля.
-    return Symbol("unfit")
+    return unfit(field)
   }
 }
+
+// Значення без копії лишається викликачевим: його відхиляє кодування.
+const asIs = (field: unknown) => field
+// База без копії не рівна нічому, також іншій такій базі: звірка дає `conflict`.
+const noBase = () => Symbol("no base")
 
 /**
  * Знімок запису значень. Не-об'єкт, `null` і масив лишаються як є: їх
  * відхиляє перевірка з кодом, а копія приховала б вид помилки.
  */
-function valuesOf<T>(values: T): T {
+function valuesOf<T>(values: T, unfit: (field: unknown) => unknown = asIs): T {
   if (!isRecord(values)) return values
   const out: Record<string, unknown> = { ...values }
-  for (const name of Object.keys(out)) out[name] = fieldCopy(out[name], values)
+  for (const name of Object.keys(out)) out[name] = fieldCopy(out[name], unfit)
   return out as T
 }
 
@@ -307,8 +301,9 @@ function valuesOf<T>(values: T): T {
 function inputOf<T>(input: T): T {
   if (!isRecord(input)) return input
   const out: Record<string, unknown> = { ...input }
-  for (const name of ["values", "baseValues", "creatorMember"])
+  for (const name of ["values", "creatorMember"])
     if (name in out) out[name] = valuesOf(out[name])
+  if ("baseValues" in out) out.baseValues = valuesOf(out.baseValues, noBase)
   return out as T
 }
 
@@ -316,10 +311,11 @@ function inputOf<T>(input: T): T {
  * Builds the writer of a core; `createDataRuntime` calls it once and keeps
  * the writer in the runtime handle. The input of the caller (`values`,
  * `baseValues`, `creatorMember`, `payload`, the targets of `perform`) is
- * copied once here, on the public boundary, plain objects and arrays at every
- * depth: the core judges and journals only the copy, so neither a getter nor a
- * later change by the caller, also inside a `Json` value, changes a queued
- * edit or its base.
+ * copied once here, on the public boundary, each field in full: neither a getter
+ * nor a later change by the caller, also inside a `Json` value, changes a
+ * queued edit or its base. A field that has no full copy (not JSON) stays the
+ * caller's value in `values` and is refused by the encoding; in `baseValues` it
+ * matches nothing.
  */
 export function createWriter(core: CoreSession): DataWriter {
   const perform = core.perform as (
