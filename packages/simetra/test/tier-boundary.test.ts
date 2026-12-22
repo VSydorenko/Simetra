@@ -982,6 +982,14 @@ describe("tier zones", () => {
         expect(msgs[0]).toContain(part)
     })
 
+    // `./mcp` не веде в інший ярус, а перелік пропускає відносні шляхи: тут
+    // відмовляє лише власний рядок блоку T5.
+    it("keeps the relative mcp ban", async () => {
+      const msgs = await purity(importOf("./mcp"), file)
+      expect(msgs).toHaveLength(1)
+      expect(msgs[0]).toContain("MCP zone")
+    })
+
     it("judges type imports, and only production files", async () => {
       expect(
         await purity(
