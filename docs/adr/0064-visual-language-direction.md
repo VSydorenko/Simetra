@@ -1,6 +1,6 @@
 # ADR-0064: Візуальна мова: зовнішній референс повторюється майже повністю, нічого дослівно; вигляд споживача не стає базою; шари тем і токени
 
-Status: accepted 2026-10-23
+Status: accepted 2026-10-23; рух — заступлено [ADR-0188](0188-restrained-motion.md); причина ВМ5 — [ADR-0189](0189-reference-code-not-copied-despite-licence.md)
 Decided by: owner
 Spec: [спека візуальної мови](../superpowers/specs/2026-10-23-visual-language-design.md) §2 (ВМ1–ВМ7); [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р34)
 
