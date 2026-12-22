@@ -292,6 +292,7 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
         register: STOCK,
         source: {
           virtualTable: "balance",
+          at: "2026-03-01T10:00:00Z",
           recorder: { object: { kind: "Document", name: "Nope" }, id: ROW_ID },
         },
         limit: 1,
@@ -336,6 +337,7 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
         register: REGISTER_ID,
         source: {
           virtualTable: "balance",
+          at: "2026-03-01T10:00:00Z",
           recorder: { object: UNKNOWN_ID, id: ROW_ID },
         },
         limit: 1,

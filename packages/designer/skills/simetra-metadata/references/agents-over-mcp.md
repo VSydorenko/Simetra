@@ -76,26 +76,10 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
   shape of a card read. The tabular sections that the operation wrote come
   under `tabularSections.<name>`, not at the top level of the row.
 
-A query takes one of these forms:
-
-- a card `{ object, id, tabularSections?, include? }` — the whole row;
-- a page `{ object, where?, orderBy?, offset?, limit, include? }`;
-- a count `{ object, where?, count: true }`;
-- the lines of an owner `{ object, tabularSection, owner }`;
-- a page of lines `{ object, tabularSection, where?, orderBy?, offset?, limit }`;
-- a count of lines `{ object, tabularSection, where?, count: true }`;
-- a page of an accumulation register
-  `{ register, source, where?, orderBy?, offset?, limit }`;
-- a count of a register `{ register, source, where?, count: true }`;
-- groups of an object `{ object, where?, groupBy: [{ attribute }], sum? }`;
-- groups of a register
-  `{ register, source, where?, groupBy: [{ attribute }], sum? }`.
-
-`register` is `{ kind, name }`; `source` is `"movements"`,
-`{ "virtualTable": "balance", "at"?, "recorder"?: { object, id },
-"inclusive"? }` or `{ "virtualTable": "balanceAndTurnovers" | "turnovers",
-"from", "to" }`. Moments are ISO with a time zone; `from` and `to` are
-required, and `null` is an open bound.
+The input schema of `data-read` lists every form of a query with its keys and
+its meaning; an example of each follows the rules below. A form is picked by
+its keys, and a key of another form is refused. `register` is
+`{ kind, name }`; moments are ISO with a time zone.
 
 The result is `{ rows, included?, ownerVersion? }`, `{ count, capped? }` or
 `{ groups: [{ key, count, sum? }] }`; a count stops at 10000 and then comes
@@ -174,6 +158,19 @@ Groups give totals without reading the rows:
   `parent eq <id>` it also returns `ownerVersion`, and its count is not
   capped.
 
+Read a card with its lines and the rows its references point to:
+
+```json simetra:data-read
+{
+  "query": {
+    "object": { "kind": "Document", "name": "Invoice" },
+    "id": "0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e",
+    "tabularSections": true,
+    "include": ["customer", "currency"]
+  }
+}
+```
+
 Read a page of rows:
 
 ```json simetra:data-read
@@ -182,7 +179,20 @@ Read a page of rows:
     "object": { "kind": "Catalog", "name": "Currency" },
     "where": { "attribute": "symbol", "op": "eq", "value": "$" },
     "orderBy": [{ "attribute": "description", "direction": "asc" }],
+    "offset": 50,
     "limit": 50
+  }
+}
+```
+
+Count rows:
+
+```json simetra:data-read
+{
+  "query": {
+    "object": { "kind": "Document", "name": "Invoice" },
+    "where": { "attribute": "customer", "op": "isNull" },
+    "count": true
   }
 }
 ```
@@ -211,14 +221,117 @@ Read the lines of one owner with the owner version:
 }
 ```
 
-Read a card with the rows its references point to:
+Read the lines of all owners that name one item:
 
 ```json simetra:data-read
 {
   "query": {
     "object": { "kind": "Document", "name": "Invoice" },
-    "id": "0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e",
-    "include": ["customer", "currency"]
+    "tabularSection": "lines",
+    "where": {
+      "attribute": "item",
+      "op": "eq",
+      "value": "0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e"
+    },
+    "limit": 50
+  }
+}
+```
+
+Count such lines:
+
+```json simetra:data-read
+{
+  "query": {
+    "object": { "kind": "Document", "name": "Invoice" },
+    "tabularSection": "lines",
+    "where": {
+      "attribute": "item",
+      "op": "eq",
+      "value": "0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e"
+    },
+    "count": true
+  }
+}
+```
+
+Read the movements of an accumulation register:
+
+```json simetra:data-read
+{
+  "query": {
+    "register": { "kind": "AccumulationRegister", "name": "Stock" },
+    "source": "movements",
+    "orderBy": [{ "attribute": "period", "direction": "desc" }],
+    "limit": 50
+  }
+}
+```
+
+Read the balances at a moment:
+
+```json simetra:data-read
+{
+  "query": {
+    "register": { "kind": "AccumulationRegister", "name": "Stock" },
+    "source": { "virtualTable": "balance", "at": "2026-12-31T23:59:59Z" },
+    "limit": 200
+  }
+}
+```
+
+Read the balances right after one document. `recorder` needs `at`, the moment
+of that document, and `inclusive` needs `recorder`; without them the read is
+refused. Without `inclusive: true` its own movements are left out:
+
+```json simetra:data-read
+{
+  "query": {
+    "register": { "kind": "AccumulationRegister", "name": "Stock" },
+    "source": {
+      "virtualTable": "balance",
+      "at": "2026-12-15T10:00:00Z",
+      "recorder": {
+        "object": { "kind": "Document", "name": "Invoice" },
+        "id": "0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e"
+      },
+      "inclusive": true
+    },
+    "limit": 200
+  }
+}
+```
+
+Count the keys that had a balance or a turnover in a period. `from` and `to`
+are both required and included; `null` is an open bound:
+
+```json simetra:data-read
+{
+  "query": {
+    "register": { "kind": "AccumulationRegister", "name": "Stock" },
+    "source": {
+      "virtualTable": "balanceAndTurnovers",
+      "from": "2026-12-01T00:00:00Z",
+      "to": null
+    },
+    "count": true
+  }
+}
+```
+
+Sum the turnovers of a period by one dimension:
+
+```json simetra:data-read
+{
+  "query": {
+    "register": { "kind": "AccumulationRegister", "name": "Sales" },
+    "source": {
+      "virtualTable": "turnovers",
+      "from": "2026-12-01T00:00:00Z",
+      "to": null
+    },
+    "groupBy": [{ "attribute": "item" }],
+    "sum": ["amount"]
   }
 }
 ```
