@@ -536,7 +536,23 @@ function tampered(sentinels: Sentinels): {
           ],
           ["table", "function", "constraints"]
         ),
-        ...(rights === undefined ? {} : { rights }),
+        // Права — серверний контракт: сторожем стає кожен вільний рядок (дія,
+        // реквізит-носій, вид скоупу); слова переліків і guid лишаються.
+        ...(rights === undefined
+          ? {}
+          : {
+              rights: sentinels.replace(
+                rights,
+                [
+                  "form",
+                  "readBoundary",
+                  "scopeSet",
+                  "dimensionId",
+                  "containerId",
+                ],
+                []
+              ),
+            }),
       })),
     },
   }
@@ -578,6 +594,9 @@ describe("Б2: no server value in the section", () => {
         "stage_done",
         "od_subject_type",
         foreignKey,
+        // Носій умовного гранту й дія з контракту прав (`entry.rights`).
+        "createdBy",
+        "update",
         "Party description (en)",
         "fullName (en)",
       ].filter((value) => !sentinels.has(value))
@@ -605,6 +624,10 @@ describe("Б2: no server value in the section", () => {
       "attributes.title.uk",
       "key",
       "kindLabel",
+      // Контракт прав спільної частини: логічні слова, підмінені сторожами,
+      // щоб копію `entry.rights` у розділ було видно.
+      "rights.actions.action",
+      "rights.ownership.carrier.attribute",
       "table.name",
       "table.schema",
       "tabularSections.attributes.column",

@@ -24,6 +24,7 @@ const PROBE_TEXT = `
 import type { CatalogForm as Renamed, ClientCatalog } from "simetra/model"
 export const read = (catalog: ClientCatalog): Renamed | undefined =>
   catalog.interface?.objects[0]?.form
+export const bracket = (catalog: ClientCatalog) => catalog["interface"]
 `
 
 /** Те, що схемі розділу дозволено брати: листи, переліки й дерево умов. */
@@ -83,13 +84,24 @@ const sources = () =>
     .map((file) => file.fileName)
     .filter((file) => file.startsWith(`${SRC}/`) && file !== PROBE)
 
-/** Ідентифікатори файлу, чий символ оголошено в розділі чи його полем. */
+/**
+ * Ідентифікатори й ключі доступу за дужками, чий символ оголошено в розділі чи
+ * його полем; ключ за дужками — у лапках.
+ */
 function sectionUses(file: string): string[] {
   const source = program.getSourceFile(file)!
   const uses: string[] = []
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node)) {
-      const symbol = checker.getSymbolAtLocation(node)
+    // `catalog["interface"]` — той самий доступ до поля, але ім'я в ньому
+    // літерал: checker дає символ властивості й за ним.
+    const key =
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression)
+        ? node.argumentExpression
+        : undefined
+    const name = key ?? (ts.isIdentifier(node) ? node : undefined)
+    if (name !== undefined) {
+      const symbol = checker.getSymbolAtLocation(name)
       const target =
         symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0
           ? checker.getAliasedSymbol(symbol)
@@ -101,7 +113,7 @@ function sectionUses(file: string): string[] {
           (fileName === CATALOG && target?.name === "interface")
         )
       })
-      if (own) uses.push(node.text)
+      if (own) uses.push(key === undefined ? name.text : `"${name.text}"`)
     }
     ts.forEachChild(node, visit)
   }
@@ -128,9 +140,9 @@ describe("simetra/data and the interface section", () => {
         sectionUses(file).map((use) => `${relative(SRC, file)}: ${use}`)
       )
     ).toEqual([])
-    // Опора: і тип під іншим іменем, і поле каталогу страж бачить.
+    // Опора: тип під іншим іменем і поле каталогу — крапкою й за дужками.
     expect(sectionUses(PROBE)).toEqual(
-      expect.arrayContaining(["Renamed", "interface", "form"])
+      expect.arrayContaining(["Renamed", "interface", "form", '"interface"'])
     )
   })
 

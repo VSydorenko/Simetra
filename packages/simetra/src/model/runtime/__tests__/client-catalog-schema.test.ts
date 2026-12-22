@@ -15,6 +15,7 @@ type Def = {
   catchall?: z.core.$ZodType
   innerType?: z.core.$ZodType
   element?: z.core.$ZodType
+  valueType?: z.core.$ZodType
   options?: z.core.$ZodType[]
   getter?: () => z.core.$ZodType
 }
@@ -66,6 +67,8 @@ function walk(
       break
     case "record":
       out.records.add(path)
+      // Відкритим є лише перелік ключів: значення запису так само закрите.
+      down(def.valueType!, `${path}.*`)
       break
     default:
       if (!LEAVES.includes(def.type)) out.open.add(`${path}: ${def.type}`)

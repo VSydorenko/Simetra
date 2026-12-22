@@ -11,7 +11,8 @@ import {
  * Проєкт з усіма формами даних подання: кожен тип елемента форми, вкладені
  * `and`/`or`/`not`, внески, усі форми команд, список з варіантом, компонент з
  * параметром кожного типу й запитом читання, підсистема з елементом кожного
- * типу. Фізичні імена оголошених елементів відрізняються від логічних.
+ * типу. Фізичні імена оголошених елементів відрізняються від логічних. Роль
+ * з умовним грантом дає запису `Party` носії прав (`entry.rights`).
  */
 
 const text = (name: string) => ({ uk: `${name} (uk)`, en: `${name} (en)` })
@@ -70,7 +71,9 @@ export const INTERFACE = ids(
   "archive",
   "approveCommand",
   "printCommand",
-  "checkCommand"
+  "checkCommand",
+  // Роль з умовним грантом: у кінці, щоб не зсувати id решти
+  "Manager"
 )
 
 const element = (
@@ -293,6 +296,21 @@ export function interfaceProject(): Map<string, string> {
       assignedOn: "global",
       fullAccess: true,
     },
+    "roles/Manager/Manager.meta.json": {
+      id: INTERFACE.Manager,
+      kind: "Role",
+      name: "Manager",
+      assignedOn: "global",
+      grants: [
+        {
+          grant: {
+            objects: [ref("Catalog", "Party")],
+            actions: ["read", "update"],
+            extent: "own",
+          },
+        },
+      ],
+    },
     "enumerations/Stage/Stage.meta.json": {
       id: INTERFACE.Stage,
       kind: "Enumeration",
@@ -308,6 +326,8 @@ export function interfaceProject(): Map<string, string> {
       physicalName: "party_tbl",
       kindLabel: "party_label",
       title: text("Party"),
+      trackAuthor: true,
+      ownership: ["createdBy"],
       description: text("Party description"),
       attributes: [
         element("fullName", "pt_full_name", {
