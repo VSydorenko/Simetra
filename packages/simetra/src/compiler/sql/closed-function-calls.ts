@@ -3,7 +3,7 @@ import type { CustomTable, SqlUnitClass } from "simetra/model"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
 import { isDeclaredTable } from "../stages/model"
-import { hasEffectiveEmptySearchPath } from "./closed-forms"
+import { functionSettingsOf, hasEffectiveEmptySearchPath } from "./closed-forms"
 import { isBuiltin } from "./command-context"
 import { declaredExpressions } from "./custom-table-sql"
 import { isSecurityDefiner } from "./definer-reads"
@@ -75,6 +75,36 @@ interface FunctionTree {
   sql_body?: unknown
 }
 
+interface SettingsTree {
+  AlterFunctionStmt?: {
+    actions?: {
+      DefElem?: { defname?: string; arg?: { Boolean?: { boolval?: boolean } } }
+    }[]
+  }
+}
+
+/**
+ * Чи функція може виконуватися з правами викликача. Порядку одиниць
+ * `ALTER FUNCTION` модель не знає, тож `SECURITY INVOKER` у будь-якій з них —
+ * так (fail-closed). `isSecurityDefiner` за тим самим правилом бере `DEFINER`:
+ * для решти читачів небезпечний саме він.
+ */
+function mayRunAsCaller(
+  unit: VerbatimUnit,
+  units: readonly VerbatimUnit[]
+): boolean {
+  return (
+    !isSecurityDefiner(unit, units) ||
+    functionSettingsOf(unit, units).some((settings) =>
+      ((settings.tree as SettingsTree).AlterFunctionStmt?.actions ?? []).some(
+        ({ DefElem: option }) =>
+          option?.defname === "security" &&
+          option.arg?.Boolean?.boolval !== true
+      )
+    )
+  )
+}
+
 /**
  * Дерева функції чи процедури. Значення параметрів за замовчуванням і тіло
  * `BEGIN ATOMIC` Postgres зв'язує під час створення за шляхом сесії, тож
@@ -135,6 +165,8 @@ interface Callee {
   schema: string
   name: string
   target: "policy" | "helper"
+  /** Збіг за іменем без схеми, яке має й вбудована: автор міг кликати її. */
+  builtin: boolean
 }
 
 export interface ClosedFunctionCallsInput {
@@ -156,8 +188,10 @@ export interface ClosedFunctionCallsInput {
  * - Функція з правами викликача поза закритою схемою кличе будь-яку функцію
  *   цієї схеми: без `USAGE` вона впала б лише під час виконання.
  *
- * Обгортку запиту рухів друге правило не судить: її кличе оболонка
- * проведення від імені власника.
+ * Запит рухів друге правило не судить. Його обгортка — функція з правами
+ * викликача, і `EXECUTE` на неї має `PUBLIC` за типовим правилом Postgres, але
+ * проведення кличе її від імені власника. Прямий виклик роллю запиту йде з
+ * правами цієї ролі й падає на схемі (`posting-closed-schema.db.test.ts`).
  */
 export function checkClosedFunctionCalls(
   input: ClosedFunctionCallsInput
@@ -187,8 +221,19 @@ export function checkClosedFunctionCalls(
     outside?: string
   ): Iterable<Callee> => {
     const found = new Map<string, Callee>()
-    const add = ({ schema, name }: VerbatimUnit, target: Callee["target"]) =>
-      found.set(qualifiedName(schema, name), { schema, name, target })
+    const add = (
+      { schema, name }: VerbatimUnit,
+      target: Callee["target"],
+      builtin = false
+    ) => {
+      const key = qualifiedName(schema, name)
+      found.set(key, {
+        schema,
+        name,
+        target,
+        builtin: builtin || found.get(key)?.builtin === true,
+      })
+    }
     for (const { tree, unqualified } of sources) {
       for (const call of unitCalls({ tree }, parse)) {
         if (
@@ -200,7 +245,8 @@ export function checkClosedFunctionCalls(
         const functions = (byName.get(call.name) ?? []).filter(
           (u) => call.schema === undefined || u.schema === call.schema
         )
-        for (const fn of functions) add(fn, "policy")
+        const builtin = call.schema === undefined && isBuiltin(call.name)
+        for (const fn of functions) add(fn, "policy", builtin)
         const helper =
           functions.length > 0 ||
           outside === undefined ||
@@ -225,13 +271,14 @@ export function checkClosedFunctionCalls(
     line: number | undefined,
     found: Iterable<Callee>
   ): Diagnostic[] =>
-    [...found].map(({ schema, name, target }) =>
+    [...found].map(({ schema, name, target, builtin }) =>
       diagnostic("sql.closed-function-call", file, pointer, {
         schema,
         name,
         function: `${schema}.${name}`,
         unit,
         target,
+        ...(builtin ? { builtin: name } : {}),
         ...(line === undefined ? {} : { line }),
       })
     )
@@ -250,7 +297,7 @@ export function checkClosedFunctionCalls(
               : ("any" as const),
           },
         ]
-    const invoker = routine && !isSecurityDefiner(unit, units)
+    const invoker = routine && mayRunAsCaller(unit, units)
     return report(
       unit.file,
       "",

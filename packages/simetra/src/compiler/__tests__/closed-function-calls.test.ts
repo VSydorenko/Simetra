@@ -16,7 +16,7 @@ import {
   READ_POLICY,
   policyFiles,
 } from "./fixtures/policy-function"
-import { acceptDebt, metaFiles, salesDocument } from "./helpers"
+import { acceptDebt, metaFiles, salesDocument, uuid } from "./helpers"
 
 /*
  * Спека декларацій функцій §5.8, ADR-0194, рішення 3: функцію політики
@@ -45,6 +45,11 @@ const routine = (
   } = {}
 ) =>
   `CREATE FUNCTION ${name}() RETURNS ${returns} LANGUAGE ${language} ${options} AS $$ ${body} $$;\n`
+
+/** Функція політики, що ділить ім'я з вбудованою `now()`. */
+const NOW =
+  POLICY_FUNCTION({ name: "now" }) +
+  READ_POLICY(undefined, { name: "now_read", fn: "now" })
 
 const HELPER = routine("SELECT NULL::uuid", { name: "sets.h" })
 
@@ -275,8 +280,6 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
   // Ім'я вбудованої перелік тіла пропускає, а шлях функції може поставити
   // закриту схему перед `pg_catalog`.
   it("refuses an unqualified call by a name shared with a builtin", () => {
-    const NOW =
-      POLICY_FUNCTION({ name: "now" }) + READ_POLICY(undefined, { fn: "now" })
     const by = (options: string, name: string) =>
       routine("SELECT now()", { name, options })
     expect(
@@ -293,6 +296,48 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
       ["function:public.altered()", "sets.now", "policy"],
       ["view:public.v", "sets.now", "policy"],
     ])
+  })
+
+  // Значення параметра й тіло `BEGIN ATOMIC` зв'язує шлях сесії, хай який шлях
+  // має сама функція; ім'я вбудованої їхній дозвільний перелік пропускає.
+  it.each<{ name: string; sql: string; caller?: string }>([
+    {
+      name: "the default of a parameter under an empty path",
+      sql: `CREATE FUNCTION public.w(p timestamptz DEFAULT now()) RETURNS int LANGUAGE sql ${EMPTY_PATH} AS $$ SELECT 1 $$;`,
+      caller: "function:public.w(timestamptz)",
+    },
+    {
+      name: "BEGIN ATOMIC under a path of its own",
+      sql: "CREATE FUNCTION public.w() RETURNS timestamptz LANGUAGE sql SET search_path = sets, pg_catalog BEGIN ATOMIC SELECT now(); END;",
+    },
+  ])("refuses a name shared with a builtin in $name", ({ sql, caller = W }) => {
+    expect(calls(NOW + sql)).toEqual([[caller, "sets.now", "policy"]])
+  })
+
+  it("names the builtin only where an unqualified name matched it", () => {
+    const { diagnostics } = judge(
+      BASE +
+        NOW +
+        "CREATE VIEW public.a AS SELECT now() AS n;\n" +
+        "CREATE VIEW public.b AS SELECT sets.now() AS n;\n" +
+        "CREATE MATERIALIZED VIEW public.c AS SELECT sets.f() AS n;\n"
+    )
+    expect(diagnostics.map((d) => [d.params?.unit, d.params?.builtin])).toEqual(
+      [
+        ["view:public.a", "now"],
+        ["view:public.b", undefined],
+        ["materializedView:public.c", undefined],
+      ]
+    )
+  })
+
+  // Фільтр публікації іншого судді не має, тож тут судиться й невбудоване ім'я.
+  it("refuses an unqualified call in the row filter of a publication", () => {
+    expect(
+      calls(
+        `${BASE}ALTER PUBLICATION p ADD TABLE public.docs WHERE (id IN (SELECT f()));`
+      )
+    ).toEqual([["publication:p:add:public.docs", "sets.f", "policy"]])
   })
 
   it("names each called function once per caller", () => {
@@ -363,6 +408,14 @@ describe("checkClosedFunctionCalls: a caller without USAGE", () => {
       name: "an invoker procedure",
       sql: `CREATE PROCEDURE public.p() LANGUAGE plpgsql ${EMPTY_PATH} AS $$ BEGIN PERFORM sets.h(); END $$;`,
       caller: "procedure:public.p()",
+    },
+    {
+      name: "a definer function made SECURITY INVOKER by ALTER",
+      sql: `${routine(CALL, { options: `SECURITY DEFINER ${EMPTY_PATH}` })}ALTER FUNCTION public.w() SECURITY INVOKER;`,
+    },
+    {
+      name: "a function that ALTER makes both DEFINER and INVOKER",
+      sql: `${routine(CALL)}ALTER FUNCTION public.w() SECURITY DEFINER;\nALTER FUNCTION public.w() SECURITY INVOKER;`,
     },
     {
       name: "an invoker trigger function",
@@ -498,6 +551,67 @@ describe("closed function calls in a compile", () => {
         d.params?.unit,
       ])
     ).toEqual([["sql.closed-function-call", DOCS, pointer, "public.docs"]])
+  })
+
+  const addColumn = (field: Record<string, unknown>) =>
+    editDocs((table) =>
+      (table.columns as unknown[]).push({
+        id: uuid(7003),
+        name: "extra",
+        physicalName: "extra",
+        type: "UUID",
+        ...field,
+      })
+    )
+
+  it.each<{
+    name: string
+    field: Record<string, unknown>
+    pointer: string
+    code: string
+    fn?: string
+  }>([
+    {
+      name: "a generated column",
+      field: { generated: { expression: "sets.f()" } },
+      pointer: "/columns/2/generated/expression",
+      code: "sql.closed-function-call",
+      fn: "sets.f",
+    },
+    {
+      name: "a generated column with a name shared with a builtin",
+      field: { generated: { expression: "now()" } },
+      pointer: "/columns/2/generated/expression",
+      code: "sql.closed-function-call",
+      fn: "sets.now",
+    },
+    // Дозвільний перелік виразу відмовляє сам; друга помилка — шум.
+    {
+      name: "a generated column with an unqualified call",
+      field: { generated: { expression: "f()" } },
+      pointer: "/columns/2/generated/expression",
+      code: "sql.expression-call-not-allowed",
+    },
+    {
+      name: "a default with a name shared with a builtin",
+      field: { default: "now()" },
+      pointer: "/columns/2/default",
+      code: "sql.closed-function-call",
+      fn: "sets.now",
+    },
+  ])("refuses $name of an adopted table", async (row) => {
+    const { diagnostics } = await compiled(NOW, addColumn(row.field))
+    expect(
+      errors(diagnostics)
+        .filter((d) => d.file === DOCS)
+        .map((d) => [
+          d.code,
+          d.pointer,
+          d.code === "sql.closed-function-call"
+            ? d.params?.function
+            : undefined,
+        ])
+    ).toEqual([[row.code, row.pointer, row.fn]])
   })
 
   it("refuses a movement query block of a document", async () => {

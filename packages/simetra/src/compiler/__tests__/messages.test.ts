@@ -1470,9 +1470,14 @@ describe("messages catalog", () => {
   // Дві поради за тим, кого кличуть: SECURITY DEFINER викликача лагодить
   // виклик допоміжної функції, а функцію політики відкрив би.
   it("sql.closed-function-call advises by the called function", () => {
-    const hint = (target: string, locale: "en" | "uk") =>
+    const hint = (
+      target: string,
+      locale: "en" | "uk",
+      extra: Record<string, string> = {}
+    ) =>
       localize(
         diagnostic("sql.closed-function-call", "a.sql", "", {
+          ...extra,
           schema: "sets",
           name: "f",
           function: "sets.f",
@@ -1488,6 +1493,15 @@ describe("messages catalog", () => {
     expect(hint("policy", "uk")).toContain("SECURITY DEFINER викликача тут не")
     expect(hint("helper", "en")).toContain(
       "Make the calling function SECURITY DEFINER"
+    )
+    // Функція політики в `public` закритої схеми не має.
+    expect(hint("policy", "en")).not.toContain("its closed schema")
+    expect(hint("policy", "en")).not.toContain("pg_catalog")
+    expect(hint("policy", "en", { builtin: "now" })).toContain(
+      "write pg_catalog.now if you mean the builtin"
+    )
+    expect(hint("policy", "uk", { builtin: "now" })).toContain(
+      "напишіть pg_catalog.now"
     )
     expect(hint("helper", "en")).toContain("move the helper function")
     expect(hint("helper", "uk")).toContain("Зробіть викликача SECURITY DEFINER")
