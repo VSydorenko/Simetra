@@ -228,6 +228,10 @@
           "params": {
             "limit": 3
           }
+        },
+        {
+          "type": "field",
+          "attribute": "date"
         }
       ]
     },

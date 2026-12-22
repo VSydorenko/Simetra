@@ -977,8 +977,8 @@ describe("rename cascades into the presentation and the interface kinds", () => 
         }
       }
     ).form.elements
-    expect(elements[4]!.section).toBe("performers")
-    expect(elements[4]!.children![0]!.attribute).toBe("amount")
+    expect(elements.at(-1)!.section).toBe("performers")
+    expect(elements.at(-1)!.children![0]!.attribute).toBe("amount")
     expect(elements[2]!.section).toBe("services")
     expect(elements[2]!.children![2]!.attribute).toBe("total")
   })
