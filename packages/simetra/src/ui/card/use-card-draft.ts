@@ -6,7 +6,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import { mutationStatus } from "simetra/data"
 import {
   useMutation,
   useWriter,
@@ -68,7 +67,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // і відмова до журналу теж — власного стану спроби чернетка не тримає.
   const [mutation, setMutation] = useState<Mutation | undefined>(undefined)
   const own = useMutation(mutation)
-  // Те саме посилання для дій: у події, що щойно зберегла, кадру ще не було.
+  // Те саме посилання для дій: воно міняється одразу, а не з кадром.
   const held = useRef<Mutation | undefined>(undefined)
   const hold = useCallback((m: Mutation | undefined) => {
     held.current = m
@@ -81,20 +80,23 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     // Знімок — не аргумент: він каже, що вигляд сховища змінився.
     [store, snapshot, row, purged, editable, own]
   )
-  const latest = useRef(card)
-  latest.current = card
+  const latest = useRef({ card, mutation, own })
+  latest.current = { card, mutation, own }
 
-  // Дозвіл дії — за сховищем і журналом у мить виклику, а не за останнім
-  // кадром: правка, відмова кодека чи збереження тієї самої події вже там.
-  // Рядок — останнього кадру: його й бачить користувач.
+  // Дозвіл дії — за сховищем у мить виклику, а не за останнім кадром: правка
+  // чи відмова кодека тієї самої події вже там. Рядок і стан спроби — кадру,
+  // який бачить користувач; спроба, якої кадр ще не показав, щойно пішла.
   const now = useCallback(() => {
-    const { row, editable, status } = latest.current
+    const { card, mutation, own } = latest.current
+    const m = held.current
     return store.view({
-      row,
-      purged: status === "purged",
-      editable,
+      row: card.row,
+      purged: card.status === "purged",
+      editable: card.editable,
       own:
-        held.current === undefined ? undefined : mutationStatus(held.current),
+        m === undefined || m === mutation
+          ? m && own
+          : { id: m.id, state: "pending", cancel: undefined },
     })
   }, [store])
 
@@ -138,7 +140,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
         field,
         value,
         error,
-        version: latest.current.version,
+        version: latest.current.card.version,
       }),
     [store]
   )
