@@ -370,6 +370,109 @@ describe("messages catalog", () => {
         },
       },
       {
+        code: "interface.command-action-unknown",
+        params: {
+          name: "markDeletion",
+          kind: "Catalog",
+          object: "Item",
+          actions: "",
+          replacement: "two-way",
+        },
+        en: {
+          message: ['"markDeletion"', 'Catalog "Item"'],
+          hint: [
+            '"standard": "markDeletion"',
+            '"mark": true',
+            'remove the "id" key',
+          ],
+        },
+        uk: {
+          message: ['"markDeletion"'],
+          hint: ['"standard": "markDeletion"', '"mark": true', 'ключ "id"'],
+        },
+      },
+      {
+        code: "interface.command-requires-unknown",
+        params: {
+          name: "post",
+          kind: "Catalog",
+          object: "Item",
+          actions: "read, create",
+        },
+        en: {
+          message: ['requires names "post"', 'Catalog "Item"'],
+          hint: ["read, create", "customActions", 'remove "requires"'],
+        },
+        uk: {
+          message: ['requires називає "post"'],
+          hint: ["read, create", "customActions", 'приберіть "requires"'],
+        },
+      },
+      {
+        code: "interface.standard-command-unknown",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          command: '"standard": "post"',
+          commands: '"standard": "create"',
+        },
+        en: {
+          message: ['no standard command "standard": "post"'],
+          hint: ["Remove this entry", '"standard": "create"'],
+        },
+        uk: {
+          message: ['стандартної команди "standard": "post"'],
+          hint: ["Приберіть запис", '"standard": "create"'],
+        },
+      },
+      {
+        code: "interface.standard-command-duplicate",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          command: '"standard": "update"',
+          first: "/presentation/commands/0",
+        },
+        en: {
+          message: ["declared twice"],
+          hint: ["/presentation/commands/0", "remove this entry"],
+        },
+        uk: {
+          message: ["оголошено двічі"],
+          hint: ["/presentation/commands/0", "приберіть цей запис"],
+        },
+      },
+      {
+        code: "interface.subsystem-command-unknown",
+        params: {
+          kind: "Catalog",
+          object: "Item",
+          command: "abc",
+          reason: "removed",
+          commands: "def",
+        },
+        en: {
+          message: ['"abc"', "is removed", "show nothing"],
+          hint: ['"removed"', "remove the item", "def"],
+        },
+        uk: {
+          message: ['"abc"', "прибрано", "нічого не показав би"],
+          hint: ['"removed"', "приберіть пункт", "def"],
+        },
+      },
+      {
+        code: "interface.code-name-undeclared",
+        params: { list: "pages", name: "stats", declared: "home" },
+        en: {
+          message: ['"stats"', "project.interface.pages"],
+          hint: ["declared: home", "interface.pages in project.meta.json"],
+        },
+        uk: {
+          message: ['"stats"', "project.interface.pages"],
+          hint: ["оголошені: home", "interface.pages у project.meta.json"],
+        },
+      },
+      {
         code: "file.unknown-key",
         params: { key: "bogus" },
         en: {

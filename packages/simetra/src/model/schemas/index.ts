@@ -264,6 +264,7 @@ export {
 
 // Project
 export {
+  BUILT_IN_LIST_VIEW,
   projectSchema,
   DATABASE_PROVIDERS,
   COMMAND_SETTING,

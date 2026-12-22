@@ -2430,9 +2430,82 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Дія "${p.name}" команди інтерфейсу не є кастомною дією ${p.kind} "${p.object}"`,
     hint: {
       en: (p) =>
-        `action names only an entry of customActions of the object (declared: ${p.actions || "none"}). Fix the name or declare the action there; for a standard action of the kind use "standard": "<action>" instead of "action".`,
+        p.replacement === undefined
+          ? `action names only an entry of customActions of the object (declared: ${p.actions || "none"}). Fix the name or declare the action there.`
+          : p.replacement === "none"
+            ? `"${p.name}" is a standard action of the kind that has no command: remove this command or name a custom action (declared: ${p.actions || "none"}).`
+            : `"${p.name}" is a standard action of the kind: replace "action": "${p.name}" with "standard": "${p.name}"${p.replacement === "two-way" ? `, add "mark": true (sets the mark) or "mark": false (clears it)` : ""} and remove the "id" key. If the object has no standard command for it, remove this command.`,
       uk: (p) =>
-        `action називає лише запис customActions об'єкта (оголошені: ${p.actions || "немає"}). Виправте ім'я чи оголосіть там дію; для стандартної дії виду замість "action" використайте "standard": "<дія>".`,
+        p.replacement === undefined
+          ? `action називає лише запис customActions об'єкта (оголошені: ${p.actions || "немає"}). Виправте ім'я чи оголосіть там дію.`
+          : p.replacement === "none"
+            ? `"${p.name}" — стандартна дія виду, що не має команди: приберіть цю команду або назвіть кастомну дію (оголошені: ${p.actions || "немає"}).`
+            : `"${p.name}" — стандартна дія виду: замініть "action": "${p.name}" на "standard": "${p.name}"${p.replacement === "two-way" ? `, додайте "mark": true (ставить позначку) або "mark": false (знімає)` : ""} і приберіть ключ "id". Якщо в об'єкта немає такої стандартної команди, приберіть цю команду.`,
+    },
+  },
+  "interface.command-requires-unknown": {
+    en: (p) =>
+      `requires names "${p.name}", which is not an action of ${p.kind} "${p.object}"`,
+    uk: (p) =>
+      `requires називає "${p.name}" — такої дії в ${p.kind} "${p.object}" немає`,
+    hint: {
+      en: (p) =>
+        `requires names a standard action of the kind or a custom action of the same object (${p.actions}). Use one of them, declare "${p.name}" in customActions, or remove "requires".`,
+      uk: (p) =>
+        `requires називає стандартну дію виду чи кастомну дію того самого об'єкта (${p.actions}). Назвіть одну з них, оголосіть "${p.name}" у customActions або приберіть "requires".`,
+    },
+  },
+  "interface.standard-command-unknown": {
+    en: (p) => `${p.kind} "${p.object}" has no standard command ${p.command}`,
+    uk: (p) =>
+      `У ${p.kind} "${p.object}" немає стандартної команди ${p.command}`,
+    hint: {
+      en: (p) =>
+        p.commands
+          ? `A standard entry only moves or removes a command the platform derives. Remove this entry or name one of: ${p.commands}.`
+          : "A standard entry only moves or removes a command the platform derives, and this object has none: remove this entry.",
+      uk: (p) =>
+        p.commands
+          ? `Запис standard лише переносить чи прибирає команду, яку виводить платформа. Приберіть запис або назвіть одну з: ${p.commands}.`
+          : "Запис standard лише переносить чи прибирає команду, яку виводить платформа, а в цього об'єкта таких немає: приберіть запис.",
+    },
+  },
+  "interface.standard-command-duplicate": {
+    en: (p) =>
+      `The standard command ${p.command} of ${p.kind} "${p.object}" is declared twice`,
+    uk: (p) =>
+      `Стандартну команду ${p.command} ${p.kind} "${p.object}" оголошено двічі`,
+    hint: {
+      en: (p) =>
+        `One entry per standard command: move the keys you need into ${p.first} and remove this entry.`,
+      uk: (p) =>
+        `Один запис на стандартну команду: перенесіть потрібні ключі в ${p.first} і приберіть цей запис.`,
+    },
+  },
+  "interface.subsystem-command-unknown": {
+    en: (p) =>
+      p.reason === "removed"
+        ? `The command "${p.command}" of ${p.kind} "${p.object}" is removed, so the subsystem item would show nothing`
+        : `${p.kind} "${p.object}" has no command "${p.command}"`,
+    uk: (p) =>
+      p.reason === "removed"
+        ? `Команду "${p.command}" ${p.kind} "${p.object}" прибрано, тож пункт підсистеми нічого не показав би`
+        : `У ${p.kind} "${p.object}" немає команди "${p.command}"`,
+    hint: {
+      en: (p) =>
+        `${p.reason === "removed" ? `Delete the standard entry with "removed" from presentation.commands of the object, or remove the item` : "Name a command of the object or remove the item"}. ${p.commands ? `Commands of the object: ${p.commands}.` : "The object has no commands: remove the item."}`,
+      uk: (p) =>
+        `${p.reason === "removed" ? `Приберіть запис standard з "removed" у presentation.commands об'єкта або приберіть пункт` : "Назвіть команду об'єкта або приберіть пункт"}. ${p.commands ? `Команди об'єкта: ${p.commands}.` : "В об'єкта немає команд: приберіть пункт."}`,
+    },
+  },
+  "interface.code-name-undeclared": {
+    en: (p) => `"${p.name}" is not declared in project.interface.${p.list}`,
+    uk: (p) => `"${p.name}" не оголошено в project.interface.${p.list}`,
+    hint: {
+      en: (p) =>
+        `Code of the application is named only by declared names (declared: ${p.declared || "none"}). Add "${p.name}" to interface.${p.list} in project.meta.json or use a declared name.`,
+      uk: (p) =>
+        `Код застосунку називають лише оголошеними іменами (оголошені: ${p.declared || "немає"}). Додайте "${p.name}" в interface.${p.list} у project.meta.json або назвіть оголошене ім'я.`,
     },
   },
   "form.element-duplicate": {

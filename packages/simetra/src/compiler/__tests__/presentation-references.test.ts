@@ -356,7 +356,7 @@ describe("references by name from the presentation", () => {
     }
     const result = await compile(
       metaFiles({
-        "project.meta.json": project(),
+        "project.meta.json": project({ interface: { handlers: ["notify"] } }),
         [PARTY]: party(presentation),
       })
     )
@@ -502,7 +502,19 @@ describe("references of the interface kinds to objects", () => {
   it("accepts a subsystem over objects, commands and a nested subsystem", async () => {
     expect(
       await errorsOf({
-        [PARTY]: party(undefined),
+        [PARTY]: party(
+          {
+            commands: [
+              {
+                id: uuid(732),
+                action: "approve",
+                placement: "bar",
+                title: { uk: "Д" },
+              },
+            ],
+          },
+          APPROVE
+        ),
         [MENU]: subsystem("Menu", 731, [
           { type: "object", object: { kind: "Catalog", name: "Party" } },
           {
@@ -520,7 +532,7 @@ describe("references of the interface kinds to objects", () => {
   it("accepts a command item that names a standard command by its derived id", async () => {
     expect(
       await errorsOf({
-        [PARTY]: party(undefined),
+        [PARTY]: party(undefined, { id: uuid(500) }),
         [MENU]: subsystem("Menu", 731, [
           {
             type: "command",
@@ -973,7 +985,7 @@ describe("rename cascades into the presentation and the interface kinds", () => 
 
   it("renames a custom action named by a command, as action and as requires", async () => {
     const files = metaFiles({
-      "project.meta.json": project(),
+      "project.meta.json": project({ interface: { handlers: ["notify"] } }),
       [PARTY]: party(
         {
           commands: [
