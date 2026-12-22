@@ -234,6 +234,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
       : undefined)
   const latest = useRef(card)
   latest.current = card
+  const lastShown = useRef<ShownRow | undefined>(undefined)
   const own = useRef<ShownMutation | undefined>(status)
   own.current = status
   const allowed = useRef<Allowed>({
@@ -247,6 +248,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // Єдина перевірка показу: сховане правами не потрапляє в DOM навіть
   // значенням чернетки, тож усе, що показує картка, виводиться звідси.
   const shown: ShownRow | undefined = purged || hidden ? undefined : row
+  lastShown.current = shown
 
   const reset = useCallback(() => {
     meta.current = freshMeta(meta.current.generation + 1)
@@ -327,14 +329,8 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   }, [send])
 
   const overwrite = useCallback(() => {
-    const shownRow = latest.current.row
-    if (!allowed.current.overwrite) return
-    if (
-      shownRow === undefined ||
-      shownRow.state === "removed" ||
-      shownRow.state === "hidden"
-    )
-      return
+    const shownRow = lastShown.current
+    if (!allowed.current.overwrite || shownRow === undefined) return
     // «Перезаписати» — свідома згода з поточним серверним рядком: він і є
     // новою базою.
     meta.current.base = shownRow.version

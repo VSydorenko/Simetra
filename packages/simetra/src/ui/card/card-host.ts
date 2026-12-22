@@ -60,6 +60,12 @@ function Button(props: {
   )
 }
 
+/** The message of a state whose server row is still being read. */
+function unreadKey(draft: CardDraft): MessageKey | undefined {
+  const state: CardStateEntry = CARD_STATES[draft.state]
+  return draft.serverRead ? undefined : state.unreadKey
+}
+
 /** The status line of the card: which message the header state shows. */
 function statusKey(
   card: UseRowResult,
@@ -69,13 +75,9 @@ function statusKey(
   const row = card.row
   if (row === undefined)
     return card.status === "loading" ? "state.loading" : undefined
-  // `hidden` і `removed` старші за стан чернетки: значень немає.
-  const shown = row.state
-  if (shown === "hidden" || shown === "removed") return stateMessageKey(shown)
   const state: CardStateEntry = CARD_STATES[draft.state]
   // Серверний рядок конфлікту ще читається: показуємо читання, не стару базу.
-  if (state.unreadKey !== undefined && !draft.serverRead) return state.unreadKey
-  return state.key ?? stateMessageKey(shown)
+  return unreadKey(draft) ?? state.key ?? stateMessageKey(row.state)
 }
 
 function Field(props: {
@@ -232,16 +234,13 @@ const ITEMS = {
   // Перечитування — не запис, тож охорона запису його не вимикає: так
   // картка виходить і з `needsRefresh`, і з конфлікту, чиє перечитування
   // не дійшло (П4-D §5.4).
-  refresh: ({ card, draft }: ItemProps) => {
-    const state: CardStateEntry = CARD_STATES[draft.state]
-    return card.needsRefresh ||
-      (state.unreadKey !== undefined && !draft.serverRead)
+  refresh: ({ card, draft }: ItemProps) =>
+    card.needsRefresh || unreadKey(draft) !== undefined
       ? createElement(Button, {
           messageKey: "action.refreshCard",
           onClick: card.refresh,
         })
-      : null
-  },
+      : null,
   // «Повторити» — лише коли мутація її дає; чи ввімкнена, каже `canRetry`
   // (ЗП-1).
   retry: ({ draft }: ItemProps) =>
@@ -316,11 +315,7 @@ export const CARD_STATES = {
 
 function Actions({ card, draft }: ItemProps) {
   const state: CardStateEntry = CARD_STATES[draft.state]
-  if (
-    state.bare !== true &&
-    (card.row === undefined || card.row.state === "removed")
-  )
-    return null
+  if (state.bare !== true && card.row === undefined) return null
   const items = state.items.map((name) =>
     createElement(ITEMS[name], { key: name, card, draft })
   )
