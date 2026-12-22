@@ -144,7 +144,7 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
   "catalog.rights-write-refused":
     "This tool may not change rights. Ask the user to change them in the application.",
   "catalog.result-too-large":
-    "The result is too large for one answer. Narrow the request: fewer fields, tabular sections or a smaller limit.",
+    "The result is too large for one answer. Narrow the request: fewer fields, tabular sections or a smaller limit; for groups, a narrower `where` or fewer `groupBy` attributes.",
 }
 
 // Підказки `verify` (спека журналу §5.3): що сталося, правило, точний крок і

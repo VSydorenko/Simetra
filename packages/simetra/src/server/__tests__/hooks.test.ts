@@ -1420,6 +1420,45 @@ describe("depth and queue", () => {
     expect(counts).toEqual([{ count: 4 }])
   })
 
+  /** Створення клієнта, хук якого читає групи; база відповідає ключем `key`. */
+  const groupsInHook = async (key: object) => {
+    const groups: unknown[] = []
+    const { runtime } = await withModules(
+      {
+        "Catalog.Client": {
+          async beforeWrite({ ctx, draft }) {
+            const result = await ctx.read({
+              object: RIGHTS,
+              groupBy: [{ attribute: "code" }],
+            })
+            groups.push(...result.groups)
+            return draft
+          },
+        },
+      },
+      (text) =>
+        text.includes(" AS key,")
+          ? { rows: [{ key: JSON.stringify(key), n: "4" }] }
+          : undefined
+    )
+    return { groups, done: runtime.run(session, create) }
+  }
+
+  it("reads groups through ctx.read", async () => {
+    const { groups, done } = await groupsInHook({ code: "R" })
+    await done
+    expect(groups).toEqual([{ key: { code: "R" }, count: 4 }])
+  })
+
+  it("fails the command on a group of the wrong shape in ctx.read", async () => {
+    const { groups, done } = await groupsInHook({ nope: 1 })
+    expect(await failureOf(done)).toEqual({
+      fate: "not_applied",
+      code: "command.internal",
+    })
+    expect(groups).toEqual([])
+  })
+
   // `57014` — межа часу читання й у транзакції команди (В7); сам `ctx.read`
   // `statement_timeout` не ставить — оператори нижче це фіксують.
   it.each([

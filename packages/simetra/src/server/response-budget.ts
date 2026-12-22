@@ -192,6 +192,7 @@ type RightsValue = z.infer<typeof rightsValueSchema>
  * Результат, що вміщується в `room` байтів значення: сам результат, обрізана
  * сторінка чи `undefined`. Fail-closed: читання за ключами,
  * картка, «ТЧ власника» й сторінка без жодного рядка в межі не ріжуться.
+ * Групи теж: обрізаний набір клієнт прийняв би за повний підсумок.
  */
 function fitQuery(
   index: CatalogIndex,
@@ -199,7 +200,9 @@ function fitQuery(
   result: WireReadResult,
   room: number
 ): WireReadResult | undefined {
-  if ("count" in result) return jsonBytes(result) <= room ? result : undefined
+  if ("count" in result || "groups" in result) {
+    return jsonBytes(result) <= room ? result : undefined
+  }
   const measured = measure(result)
   if (measured.bytes <= room) return result
   const shape = query as QueryShape

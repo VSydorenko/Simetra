@@ -34,14 +34,18 @@ import {
   INTEGER_TEXT,
   encodeItemValue,
   encodePair,
+  isNonNegativeInteger,
   isPlainObject,
 } from "./values"
 import {
   WireDecodeError,
   WireEncodeError,
+  decodeGroup,
+  decodeKey,
   decodeRow,
   decodeValues,
   encodeColumns,
+  encodeGroup,
   encodeRow,
   type LogicalRow,
   type WireRow,
@@ -729,23 +733,11 @@ function shortageFromWire(
   if (register === undefined || key === undefined || resource === undefined) {
     return undefined
   }
-  // Нестрогий декодер мовчки пропустив би зайву, відсутню чи невідому
-  // колонку: набір колонок ключа звіряється тут, значення — суворо.
-  const columns = key.flatMap((a) =>
-    a.pair === undefined ? [a.column] : [a.pair.typeColumn, a.column]
-  )
-  const names = Object.keys(wire.key)
-  if (
-    names.length !== columns.length ||
-    !columns.every((c) => Object.hasOwn(wire.key, c))
-  ) {
-    return undefined
-  }
   try {
     return {
       register: { kind: register.kind, name: register.name },
       resource: resource.name,
-      key: decodeValues(key, wire.key, { strict: true }),
+      key: decodeKey(key, wire.key),
     }
   } catch (error) {
     if (error instanceof WireDecodeError) return undefined
@@ -1000,6 +992,8 @@ type QueryShape = Partial<{
   tabularSections: true | string[]
   where: Filter
   orderBy: { attribute: string }[]
+  groupBy: { attribute: string }[]
+  sum: string[]
   include: string[]
 }>
 
@@ -1013,6 +1007,8 @@ type RegisterShape = {
   source: SourceShape
   where?: Filter
   orderBy?: { attribute: string }[]
+  groupBy?: { attribute: string }[]
+  sum?: string[]
 }
 
 /** Колонки джерела регістра; `undefined` — віртуальної таблиці немає. */
@@ -1023,9 +1019,9 @@ function sourceColumns(
   return registerSource(register, source)?.columns
 }
 
-/** `where` і `orderBy` мапляться за колонками цілі; решта запиту — як є. */
+/** Імена умов, порядку й груп мапляться за колонками цілі; решта — як є. */
 function mapConditions(
-  query: Pick<QueryShape, "where" | "orderBy">,
+  query: Pick<QueryShape, "where" | "orderBy" | "groupBy" | "sum">,
   target: ReadTarget,
   way: ReadWay,
   out: Row
@@ -1040,6 +1036,18 @@ function mapConditions(
         way.column(target, item.attribute, `orderBy.${i}.attribute`)
       ),
     }))
+  }
+  if (query.groupBy !== undefined) {
+    out.groupBy = query.groupBy.map((item, i) => ({
+      attribute: way.columnOut(
+        way.column(target, item.attribute, `groupBy.${i}.attribute`)
+      ),
+    }))
+  }
+  if (query.sum !== undefined) {
+    out.sum = query.sum.map((name, i) =>
+      way.columnOut(way.column(target, name, `sum.${i}`))
+    )
   }
 }
 
@@ -1116,11 +1124,11 @@ function readQueryMap(
 
 /**
  * Maps a logical read query to its wire form (T4): the object becomes its
- * UUID, names in `where`, `orderBy` and `include` physical columns, sections
- * their ids. Condition values: a version becomes integer text, an
- * enumeration its label, a pair `{ type: <target label>, id }`, a `bigint`
- * integer text; the rest stays as is. A register read maps its register and
- * `source.recorder.object` to UUIDs and the names of `where` and `orderBy` to
+ * UUID, names in `where`, `orderBy`, `include`, `groupBy` and `sum` physical
+ * columns, sections their ids. Condition values: a version becomes integer
+ * text, an enumeration its label, a pair `{ type: <target label>, id }`, a
+ * `bigint` integer text; the rest stays as is. A register read maps its
+ * register and `source.recorder.object` to UUIDs and its attribute names to
  * the columns of its source; the moment parameters pass as they are. A name
  * outside the catalog (a register or virtual table too) and an
  * untranslatable value are `invalid` with the logical path of the node, as
@@ -1284,10 +1292,40 @@ function queryTarget(
   return { entry, section }
 }
 
-// Позиція маркера — ціле ≥ 0: від'ємне чи дробове сервер не шле, а клієнт
-// узяв би за індекс `known` поза масивом.
-const isMarkerIndex = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+/**
+ * Реквізити ключа й сум запиту за логічними іменами цілі (шапка об'єкта чи
+ * джерело регістра); одні для обох напрямків кодека.
+ */
+function groupAttributes(
+  index: CatalogIndex,
+  query: ServerReadQuery,
+  fail: (path: string) => Error
+): {
+  keys: readonly CatalogEntryAttribute[]
+  sums: readonly CatalogEntryAttribute[]
+} {
+  // Групи у відповідь на іншу форму — дефект того, хто відповів.
+  if (!("groupBy" in query)) throw fail("groupBy")
+  // Форма груп не приймає `tabularSection`, тож ціль об'єкта — лише шапка.
+  const attributes =
+    "register" in query
+      ? registerRowColumns(index, query, fail)
+      : queryTarget(index, query, fail).entry.attributes
+  const { groupBy, sum = [] } = query
+  const named = (field: string, names: readonly string[]) =>
+    names.map((name) => {
+      const attribute = attributes.find((a) => a.name === name)
+      if (attribute === undefined) throw fail(`${field}.${name}`)
+      return attribute
+    })
+  return {
+    keys: named(
+      "groupBy",
+      groupBy.map((g) => g.attribute)
+    ),
+    sums: named("sum", sum),
+  }
+}
 
 /**
  * The key of a marker's position in a partial marker
@@ -1327,7 +1365,7 @@ const isKnownMarker = (
   !Object.hasOwn(row, entry.keyName) && Object.hasOwn(row, "known")
 
 function encodeMarker(entry: CatalogEntry, marker: KnownMarker): unknown {
-  if (!isMarkerIndex(marker.known)) throw new WireEncodeError("known")
+  if (!isNonNegativeInteger(marker.known)) throw new WireEncodeError("known")
   if (marker.copies === undefined || Object.keys(marker.copies).length === 0) {
     return marker.known
   }
@@ -1347,7 +1385,9 @@ function decodeRowOrMarker(
   const marker = splitKnownMarker(entry.key, raw)
   if (marker === undefined) return decodeRow(entry, raw as WireRow)
   const { known, copies } = marker
-  if (!isMarkerIndex(known)) throw new WireDecodeError(KNOWN_MARKER)
+  // Від'ємне чи дробове сервер не шле, а клієнт узяв би за індекс `known` поза
+  // масивом.
+  if (!isNonNegativeInteger(known)) throw new WireDecodeError(KNOWN_MARKER)
   return Object.keys(copies).length === 0
     ? { known }
     : { known, copies: decodeRow(entry, copies) }
@@ -1358,7 +1398,9 @@ function decodeRowOrMarker(
  * the query's object (or its section, for a section read), `included` keyed
  * by the target's UUID, `ownerVersion` as integer text. A marker of a row
  * the client holds becomes its position in `known`, or
- * `{ $known, <copy columns> }` with its copies. A count passes as is.
+ * `{ $known, <copy columns> }` with its copies. A count passes as is; groups
+ * go through `encodeGroup` with the attributes `groupBy` and `sum` of the
+ * query name.
  * Throws {@link WireEncodeError} for a value the codec rejects or an object
  * outside the catalog — a server defect, not an input error.
  */
@@ -1368,6 +1410,16 @@ export function readResultToWire(
   result: ReadQueryValue
 ): WireReadResult {
   if ("count" in result) return { ...result }
+  if ("groups" in result) {
+    const { keys, sums } = groupAttributes(
+      index,
+      query,
+      (path) => new WireEncodeError(path)
+    )
+    return {
+      groups: result.groups.map((group) => encodeGroup(keys, sums, group)),
+    }
+  }
   if ("register" in query) {
     const columns = registerRowColumns(
       index,
@@ -1428,7 +1480,8 @@ export function readResultToWire(
  * with `$known` and without the key column, is a {@link KnownMarker}; an
  * object with the key column is a row, even with a `$known` column. Included
  * rows of an object the catalog does not know are dropped, as `decodeRow`
- * drops unknown columns. Throws {@link WireDecodeError} for a value of the
+ * drops unknown columns. Groups go through `decodeGroup`, which is strict.
+ * Throws {@link WireDecodeError} for a value of the
  * wrong form, a marker index that is not a non-negative safe integer among
  * them.
  */
@@ -1438,6 +1491,16 @@ export function readResultFromWire(
   wire: WireReadResult
 ): ReadQueryValue {
   if ("count" in wire) return { ...wire }
+  if ("groups" in wire) {
+    const { keys, sums } = groupAttributes(
+      index,
+      query,
+      (path) => new WireDecodeError(path)
+    )
+    return {
+      groups: wire.groups.map((group) => decodeGroup(keys, sums, group)),
+    }
+  }
   if ("register" in query) {
     const columns = registerRowColumns(
       index,
