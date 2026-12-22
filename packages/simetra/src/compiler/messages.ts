@@ -795,8 +795,8 @@ const POLICY_FUNCTION_REASON: Readonly<
     uk: "RESTRICTIVE-політика SELECT таблиці T, що діє на викликачів, не стоїть кон'юнктом її WHERE над T або читає те, що в тілі власника означає інше (ролі сесії, функції ролей і привілеїв, таблиці під RLS, подання)",
   },
   actorUnbound: {
-    en: "its result is not bound to the actor: one SELECT over base tables joined by equalities, with a top-level WHERE conjunct <column> = auth.uid() or simetra.current_user_id(), or <column> IN (SELECT <schema>.g()) over another policy or set function",
-    uk: "її результат не прив'язаний до актора: один SELECT над базовими таблицями, з'єднаними рівностями, з кон'юнктом верхнього рівня WHERE <колонка> = auth.uid() чи simetra.current_user_id() або <колонка> IN (SELECT <схема>.g()) над іншою функцією політики чи функцією множини",
+    en: "its result is not bound to the actor: one SELECT over base tables joined by equalities, with a top-level WHERE conjunct <column> = simetra.current_user_id(), or <column> IN (SELECT <schema>.g()) over another policy or set function",
+    uk: "її результат не прив'язаний до актора: один SELECT над базовими таблицями, з'єднаними рівностями, з кон'юнктом верхнього рівня WHERE <колонка> = simetra.current_user_id() або <колонка> IN (SELECT <схема>.g()) над іншою функцією політики чи функцією множини",
   },
   checkOwnKey: {
     en: "a calling policy checks a new row (its WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) with an atom over the key of its own table, but the set holds no key of a new row and for UPDATE sees only the old row; check the new row with an atom over a reference column in an explicit WITH CHECK, <reference column> IN (SELECT <schema>.g()) where g is the policy function of the referenced table, or, in a table without a reference column, with an explicit WITH CHECK without a policy function that binds the row to the actor, such as <owner column> = <actor function>, never a constant",
@@ -807,8 +807,8 @@ const POLICY_FUNCTION_REASON: Readonly<
     uk: "вираз політики-викликача — не один атом множини <X> IN (SELECT <схема>.f()) чи OR таких атомів над функціями політик, де X — гола колонка таблиці політики: її ключ або носій посилання, єдина колонка рівно одного одноколонкового зовнішнього ключа на одноколонковий первинний ключ uuid таблиці (складені зовнішні ключі через цю колонку не рахуються); AND, NOT, інші умови, вирази й інші колонки — не форма",
   },
   policyRoles: {
-    en: "a calling policy names PUBLIC, a role without a session or outside the purposes, or a role that does not read T itself: no PERMISSIVE FOR SELECT or ALL policy on T itself TO the role (or PUBLIC) calls the function through an atom over the key of T in USING (an atom over a reference column does not count) and the function narrows no policy function that does, or the role has no table-level SELECT on T or no USAGE on the schema of T; name in TO only roles of the user, service or command purposes, and give each of them a PERMISSIVE FOR SELECT policy on T TO the role with USING (<key of T> IN (SELECT <schema>.f())), or add the top-level conjunct <key of T> IN (SELECT <schema>.g()) to the WHERE of the function, where g is a policy function of the same T that such a policy already calls for the role; the role also needs SELECT on T and USAGE on its schema",
-    uk: "політика-викликач називає PUBLIC, роль без сесії чи поза призначеннями або роль, що не читає T сама: жодна PERMISSIVE-політика FOR SELECT чи ALL на самій T TO цієї ролі (чи PUBLIC) не кличе функцію в USING атомом над ключем T (атом над носієм посилання не рахується) і функція не звужує функцію політики, для якої така політика є, або роль не має SELECT на T на рівні таблиці чи USAGE на схему T; називайте в TO лише ролі призначень user, service чи command і дайте кожній PERMISSIVE-політику FOR SELECT на T TO цієї ролі з USING (<ключ T> IN (SELECT <схема>.f())) або додайте у WHERE функції кон'юнкт верхнього рівня <ключ T> IN (SELECT <схема>.g()), де g — функція політики тієї самої T, яку така політика вже кличе для цієї ролі; роль потребує ще SELECT на T та USAGE на її схему",
+    en: "a calling policy names PUBLIC, a role without a session or outside the purposes, or a role that does not read T itself: no PERMISSIVE FOR SELECT or ALL policy on T itself TO the role (or PUBLIC) calls the function through an atom over the key of T in USING (an atom over a reference column does not count) and the function narrows no policy function that does, or the role has no table-level SELECT on T or no USAGE on the schema of T; name in TO only roles of the user or command purposes, and give each of them a PERMISSIVE FOR SELECT policy on T TO the role with USING (<key of T> IN (SELECT <schema>.f())), or add the top-level conjunct <key of T> IN (SELECT <schema>.g()) to the WHERE of the function, where g is a policy function of the same T that such a policy already calls for the role; the role also needs SELECT on T and USAGE on its schema",
+    uk: "політика-викликач називає PUBLIC, роль без сесії чи поза призначеннями або роль, що не читає T сама: жодна PERMISSIVE-політика FOR SELECT чи ALL на самій T TO цієї ролі (чи PUBLIC) не кличе функцію в USING атомом над ключем T (атом над носієм посилання не рахується) і функція не звужує функцію політики, для якої така політика є, або роль не має SELECT на T на рівні таблиці чи USAGE на схему T; називайте в TO лише ролі призначень user чи command і дайте кожній PERMISSIVE-політику FOR SELECT на T TO цієї ролі з USING (<ключ T> IN (SELECT <схема>.f())) або додайте у WHERE функції кон'юнкт верхнього рівня <ключ T> IN (SELECT <схема>.g()), де g — функція політики тієї самої T, яку така політика вже кличе для цієї ролі; роль потребує ще SELECT на T та USAGE на її схему",
   },
 }
 
@@ -6191,8 +6191,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "План не записано. Відкличте привілеї запису, типові привілеї чи політики запису на цілі й побудуйте план знову; див. відкрите питання «Шлях запису після промоції» у спеці промоції.",
     },
   },
-  // Попередження, не відмова: читання сервісним ключем вид свідомо не дає
-  // (спека промоції §8 «Сервісна роль»), а запис зупиняє `plan.write-path`
   "plan.provider-trigger-taken": {
     en: (p) =>
       `Trigger ${p.trigger} on ${p.table} already exists and was not created by Simetra; the generated trigger would silently replace it`,
@@ -6396,8 +6394,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Перевірте обробник: UPDATE, що записує в ці колонки їхні поточні значення, його більше не запускає.",
     },
   },
-  // `services` — таблиці провайдера, які займає сам провайдер для оператора
-  // кроку (спека промоції §7.2): одне попередження на крок з переліком таблиць
   "plan.foreign-exclusive-lock": {
     en: (p) =>
       `Step ${p.step} takes ACCESS EXCLUSIVE on ${p.table}, a table outside the managed schemas: every read of it is blocked until the apply transaction ends`,

@@ -492,18 +492,19 @@ describe("callers of a declared SECURITY DEFINER function", () => {
       fn("public.f"),
     ],
   ])("%s is an error and gives no SQL", async (code, entry, sql) => {
-    const { diagnostics, model } = await compile(
-      metaFiles({
-        "project.meta.json": project(),
-        [SQL]: sql,
-        [FUNCTIONS]: functionsFile(entry),
-      })
-    )
+    const files = metaFiles({
+      "project.meta.json": project(),
+      [SQL]: sql,
+      [FUNCTIONS]: functionsFile(entry),
+    })
+    const { diagnostics, model } = await compile(files)
     expect(diagnostics.map((d) => [d.code, d.severity])).toContainEqual([
       code,
       "error",
     ])
     expect(model).toBeUndefined()
+    // Режим ремонту пропускає лише свій клас помилок, а цих двох у ньому немає.
+    expect((await compile(files, { repair: true })).model).toBeUndefined()
   })
 
   it("an invoker function with every caller compiles clean", async () => {
