@@ -159,6 +159,11 @@ export type CommandReference =
       target: PhysicalTable
       targetKey: string
       array: boolean
+      /**
+       * Чи тримає скоуп посилання складений FK (`holdsScope`); інакше тенант
+       * цілі звіряє ядро команди.
+       */
+      scopeHeld: boolean
       /** Свідомо між тенантами: ядро не звіряє скоуп цілі. */
       crossScope?: true
       /**
@@ -496,6 +501,7 @@ function standardReferences(
             fk.references.columns[fk.columns.indexOf(column.name)]
           ),
           array: false,
+          scopeHeld: holdsScope(table, column.name),
         },
       ]
     })
@@ -520,7 +526,15 @@ function ownerReferences(
     const target = reference.single(must(owners[0]))
     return target === undefined
       ? []
-      : [{ form: "single", column: columns[0]!, ...target, array: false }]
+      : [
+          {
+            form: "single",
+            column: columns[0]!,
+            ...target,
+            array: false,
+            scopeHeld: holdsScope(table, columns[0]!),
+          },
+        ]
   }
   return [
     {
@@ -612,14 +626,16 @@ export function referenceResolver(
           attribute.crossScope === true ? { crossScope: true as const } : {}
         if (attribute.ref !== undefined) {
           const target = single(attribute.ref)
+          const column = must(columns[0])
           return target === undefined
             ? []
             : [
                 {
                   form: "single",
-                  column: must(columns[0]),
+                  column,
                   ...target,
                   array,
+                  scopeHeld: holdsScope(table, column),
                   ...cross,
                 },
               ]
@@ -639,6 +655,15 @@ export function referenceResolver(
             ]
       }),
   }
+}
+
+/**
+ * Чи тримає FK колонки скоуп посилання: складений — так, бо решта його колонок
+ * — скоуп-колонки таблиці (`fieldForeignKey`). Плоский FK на прийняту таблицю
+ * без `UNIQUE (скоуп, ключ)` і масив, що FK не має, — ні.
+ */
+function holdsScope(table: PhysicalTable, column: string): boolean {
+  return (fieldForeignKey(table, column)?.columns.length ?? 0) > 1
 }
 
 /** Ключ цілі посилання: колонка `ref` виду чи єдиний первинний ключ таблиці. */

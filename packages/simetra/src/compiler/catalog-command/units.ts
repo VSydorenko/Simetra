@@ -996,9 +996,9 @@ export interface ReferenceRow {
 /**
  * Умова «значення посилання порушене» для одного рядка (спека П4 §6.6):
  * нове чи змінене значення має бути видимим рядком цілі під командою.
- * Одиничний не-масив `single` скоупу не звіряє — його тримає складений FK;
- * масив (FK немає) і пара — звіряють скоуп цілі того самого виду, крім
- * `crossScope`. Ціль — корінь того самого виду: колонка скоупу цілі — сам її
+ * Скоуп `single` звіряє, лише коли його не тримає складений FK
+ * (`scopeHeld`); пара FK не має, тож звіряє завжди. Звірка — для цілі того
+ * самого виду, крім `crossScope`. Ціль — корінь того самого виду: колонка скоупу цілі — сам її
  * ключ, тож умова та сама.
  */
 export function referenceViolations(
@@ -1035,12 +1035,12 @@ export function referenceViolations(
     // власності) відмовляло б завжди (спека П4 §6.6). Чужий id — як був.
     // `IS TRUE`: в аноніма `current_user_id()` — `NULL`, і `NOT (NULL OR
     // false)` дав би `NULL` — перевірка мовчки пропустила б посилання.
-    const target = (id: string, withScope: boolean) => {
+    const target = (id: string) => {
       const found = visible(
         reference.target,
         reference.targetKey,
         id,
-        withScope
+        !reference.scopeHeld
       )
       return reference.users === true
         ? `((${id} = (SELECT simetra.current_user_id())) IS TRUE OR ${found})`
@@ -1050,7 +1050,7 @@ export function referenceViolations(
       return [
         {
           column: reference.column,
-          condition: `${value} IS NOT NULL${old === undefined ? "" : ` AND ${value} IS DISTINCT FROM ${old}`} AND NOT ${target(value, false)}`,
+          condition: `${value} IS NOT NULL${old === undefined ? "" : ` AND ${value} IS DISTINCT FROM ${old}`} AND NOT ${target(value)}`,
         },
       ]
     }
@@ -1060,7 +1060,7 @@ export function referenceViolations(
         // Новизна елемента — `IS NOT TRUE`: `<> ALL` над старим масивом з `NULL`
         // дає `NULL`, і новий елемент мовчки пропустив би перевірку видимості й
         // скоупу, а FK на елементи масиву немає — це єдиний захист.
-        condition: `EXISTS (SELECT 1 FROM unnest(${value}) AS a(v) WHERE a.v IS NOT NULL${old === undefined ? "" : ` AND (a.v = ANY (coalesce(${old}, '{}'))) IS NOT TRUE`} AND NOT ${target("a.v", true)})`,
+        condition: `EXISTS (SELECT 1 FROM unnest(${value}) AS a(v) WHERE a.v IS NOT NULL${old === undefined ? "" : ` AND (a.v = ANY (coalesce(${old}, '{}'))) IS NOT TRUE`} AND NOT ${target("a.v")})`,
       },
     ]
   }
