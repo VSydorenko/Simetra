@@ -389,8 +389,10 @@ export interface CoreSession {
    * `"ok"` or the first reason in this order — `stale-client`
    * (the object is marked stale-client); `stale-row` (no row in the store);
    * `removed`; `stale-row` (the row carries the stale mark); `hidden`;
-   * `stale-field` (`field` given: it is in the row's `staleFields`; without
-   * it: any field is stale); `needs-refresh` (a live card view of the key or
+   * `stale-field` (`field` given: it is in the row's `staleFields`, or it is a
+   * lazy field the row does not hold yet — a read `null` is held; without it:
+   * any field is stale, an unread one does not count: a list never reads
+   * lazy fields); `needs-refresh` (a live card view of the key or
    * section view of the owner has `needsRefresh`); `section-incomplete` (a
    * section view of the owner shows a version other than the confirmed header
    * version). The judge reads the live views
@@ -3396,7 +3398,9 @@ export function createCore(options: {
       if (
         field === undefined
           ? row.staleFields.length > 0
-          : row.staleFields.includes(field)
+          : row.staleFields.includes(field) ||
+            // Ще не прочитане: людина бачить порожнє місце, а не значення.
+            (o.lazyFields.includes(field) && !Object.hasOwn(row.values, field))
       )
         return "stale-field"
       // Вигляди ключа: картки ключа й розділи власника з наявного списку
