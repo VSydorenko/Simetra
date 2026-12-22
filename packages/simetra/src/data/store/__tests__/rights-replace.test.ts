@@ -1780,6 +1780,56 @@ describe("reads in flight during a narrowing", () => {
     })
   })
 
+  // Хвіст поставила вимога звуження, а вигляд сховали до його старту: хвіст
+  // вигляду не читає, тож вимога мусить дочекатися видимості.
+  it("the requirement of a narrowing outlives a tail skipped over a hidden view: one read, newer than the narrowing, once it is visible", async () => {
+    const h = harness()
+    const spec: ViewSpec = { kind: "full", object: TASK }
+    const list = h.core.view(spec)
+    watch(list)
+    await settle()
+    expect(list.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
+    // Рядок, якого сховище не має, — лише в утриманому читанні.
+    h.fake.insert(TASK, taskValues(2))
+    h.fake.hold = (read) => read.object === TASK
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    const older = h.fake.take(0)
+    h.fake.hold = undefined
+    grant(h.fake, ONLY_T_PLUS_OWN())
+    h.core.requestRights()
+    await settle()
+    const stateOf = () =>
+      h.inspect.sync().find((x) => x.target.kind === "view")!
+    const narrowedAt = stateOf().requirements.find(
+      (r) => r.kind === "composition-unconfirmed"
+    )!.epoch!
+    h.core.setVisible(spec, false)
+    h.core.setVisible(spec, true)
+    expect(stateOf().queued).toMatchObject([{ kind: "reread" }])
+    h.core.setVisible(spec, false)
+    const reads = readsOf(h.fake, TASK).length
+    older.answer(older.issuedAt)
+    await settle()
+    // Старше читання нічого не показало, а хвіст пішов без читання.
+    expect(rowsOf(h.core).get(key(2))).toBeUndefined()
+    expect(stateOf().queued).toEqual([])
+    expect(readsOf(h.fake, TASK)).toHaveLength(reads)
+    expect(stateOf().requirements).toContainEqual(
+      expect.objectContaining({
+        kind: "composition-unconfirmed",
+        epoch: narrowedAt,
+      })
+    )
+    h.core.setVisible(spec, true)
+    await settle()
+    expect(readsOf(h.fake, TASK)).toHaveLength(reads + 1)
+    expect(stateOf().requirements).toEqual([])
+    expect(stateOf().proof!).toBeGreaterThanOrEqual(narrowedAt)
+    // Новий рядок показаного списку — під банером.
+    expect(list.getSnapshot()).toMatchObject({ rows: [], hasNewRows: true })
+  })
+
   // Сторінка вікна в польоті старша за звуження: її відповідь не пише, а склад
   // вікна не підтверджено з епохи звуження.
   it("a window page in flight across a narrowing writes nothing; the composition requirement stands until a later read", async () => {

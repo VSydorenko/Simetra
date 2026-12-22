@@ -1108,13 +1108,18 @@ describe("a failed key read", () => {
     await settle()
     expect(h.handle.getSnapshot().needsRefresh).toBe(true)
     expect(h.log.some((e) => e.kind === "listener-failed")).toBe(true)
-    // Склад не підтверджено: вигляд, що стає видимим, читається раз.
+    // Склад не підтверджено: вимогу читає строк «зараз», і лише раз — перехід
+    // у видимість після успіху нового читання не дає.
+    expect(h.fake.pending).toHaveLength(1)
     h.fake.mode = "auto"
-    h.core.setVisible(keysView(key(1)), false)
+    h.fake.deliverAll()
+    await settle()
+    expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
     const from = h.fake.requests.length
+    h.core.setVisible(keysView(key(1)), false)
     h.core.setVisible(keysView(key(1)), true)
     await settle()
-    expect(requestsSince(h, from)).toHaveLength(1)
+    expect(requestsSince(h, from)).toHaveLength(0)
   })
 })
 

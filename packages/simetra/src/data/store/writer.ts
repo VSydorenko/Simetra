@@ -50,6 +50,7 @@ import {
 import {
   EPOCH_UNAVAILABLE,
   required,
+  requirementPending,
   settleTarget,
   viewDueAt,
   type Subset,
@@ -1380,10 +1381,17 @@ export function viewDue(ctx: WriterContext, s: Subset): number | undefined {
     (unavailable(s) && !ctx.defects.has("scheduler-reads-unavailable"))
   )
     return undefined
+  // Вимога складу, якої ніхто не обіцяв прочитати, має строк «зараз». Поки
+  // летить сторінка, вимогу читає її осідання.
+  if (s.paging.size === 0 && requirementPending(s)) return ctx.now()
   const at = dueOf(ctx, s)
   // Вигляд, що ще не читався, строку не має.
   return Number.isFinite(at) ? at : undefined
 }
+
+/** Whether the tick reads the composition requirement of the view now. */
+export const requirementDue = (ctx: WriterContext, s: Subset): boolean =>
+  requirementPending(s) && (viewDue(ctx, s) ?? Infinity) <= ctx.now()
 
 /**
  * Test-only (`inspectCore().sync()`): the cause of the `revalidate` tail

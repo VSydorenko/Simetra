@@ -708,6 +708,100 @@ describe("scheduler: the seam of the signal receiver", () => {
   })
 })
 
+// Вимога складу має строк «зараз»: її читає такт мікрозадачі, без таймера.
+describe("scheduler: the composition requirement", () => {
+  /** Ставить вимогу, якої жоден політ, що вже летить, не доводить. */
+  const requireViews = (h: CoreHarness) => {
+    const since = coreInternals(h.core).epochs.next()
+    h.core.commit(
+      (w) => w.markViews(TASK, { unconfirmedSince: since }),
+      h.core.token()
+    )
+  }
+
+  it("the tick reads a standing requirement at once, one request for two views, and moves lastTickAt", async () => {
+    const h = build()
+    const one = await loadedTask(h)
+    const two = await loadedTask(h, taskKeys(3))
+    await advance(1_000)
+    const base = readsAt(h)
+    expect(h.core.freshness.lastTickAt()).toBeUndefined()
+    requireViews(h)
+    await settle()
+    expect(readsAt(h) - base).toBe(2)
+    expect(requestsSince(h, base)).toBe(1)
+    expect(h.core.freshness.lastTickAt()).toBe(Date.now())
+    for (const { view } of [one, two])
+      expect(view.getSnapshot().staleComposition).toBeUndefined()
+    // Застосоване читання вимогу зняло: такт не кружляє.
+    await advance(1_000)
+    expect(readsAt(h) - base).toBe(2)
+  })
+
+  it("the requirement of an invisible view sets no due time: 0 reads and no moved lastTickAt until it is visible", async () => {
+    const h = build()
+    const spec = taskKeys(1, 2)
+    await loadedTask(h, spec)
+    h.core.setVisible(spec, false)
+    const base = readsAt(h)
+    requireViews(h)
+    await advance(I / 2)
+    expect(readsAt(h)).toBe(base)
+    expect(h.core.freshness.lastTickAt()).toBeUndefined()
+    h.core.setVisible(spec, true)
+    await settle()
+    expect(readsAt(h) - base).toBe(1)
+  })
+
+  it("a page in flight holds the requirement: its settle reads the view once", async () => {
+    const h = build({ limits: { windowPage: 2 } })
+    const { view } = await loadedTask(h, { kind: "window", object: TASK })
+    h.fake.hold = () => true
+    view.loadAfter()
+    await settle()
+    const page = h.fake.take()
+    h.fake.hold = undefined
+    const base = readsAt(h)
+    requireViews(h)
+    await settle()
+    expect(readsAt(h)).toBe(base)
+    page.answer()
+    await settle()
+    expect(requestsSince(h, base)).toBe(1)
+    expect(view.getSnapshot().staleComposition).toBeUndefined()
+  })
+
+  // Хвіст поставила вимога, а вигляд сховали, поки політ летів.
+  it("a view hidden before the tail of its requirement starts is not read until it is visible, then once", async () => {
+    const h = build()
+    const spec = taskKeys(1, 2)
+    const { view } = await loadedTask(h, spec)
+    h.fake.hold = () => true
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    const older = h.fake.take()
+    h.fake.hold = undefined
+    h.core.setVisible(spec, false)
+    requireViews(h)
+    h.core.setVisible(spec, true)
+    await settle()
+    const queued = () =>
+      h.inspect.sync().find((x) => x.target.kind === "view")!.queued
+    expect(queued()).toMatchObject([{ kind: "reread" }])
+    h.core.setVisible(spec, false)
+    const base = readsAt(h)
+    older.answer()
+    await settle()
+    expect(queued()).toEqual([])
+    expect(readsAt(h)).toBe(base)
+    expect(view.getSnapshot().needsRefresh).toBe(true)
+    h.core.setVisible(spec, true)
+    await settle()
+    expect(readsAt(h) - base).toBe(1)
+    expect(view.getSnapshot().needsRefresh).toBe(false)
+  })
+})
+
 describe("scheduler: lastTickAt and a loading view", () => {
   it("requestReread on an object whose only visible view is still loading: no read, lastTickAt unchanged", async () => {
     const h = build({ mode: "manual" })

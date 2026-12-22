@@ -136,6 +136,7 @@ import {
   revalidateHydrated,
   holdersOf,
   tailCause,
+  requirementDue,
   viewDue,
   dueFirstLoads,
   invalidateLoads,
@@ -2397,29 +2398,32 @@ export function createCore(options: {
 
   // Одна умова з точками осідання (`client-data.md` «Ціль і вимога»): вимога стоїть, вигляд видимий,
   // і її ніхто інший не прочитає — ні читання з епохи вимоги в польоті чи в
-  // черзі, ні пауза збоїв.
-  function readRequirement(s: Subset) {
+  // черзі, ні пауза. Істина — чи послано читання (`lastTickAt`).
+  function readRequirement(s: Subset): boolean {
     // Вимогу ТЧ читає такт (R19): обіцянка, що знялась поза `commit`, міняє
     // її строк без flush, тож перепланування — тут.
     if (sectionRequests.has(s)) scheduler.request()
-    if (!s.alive || s.purged || !s.loaded) return
+    if (!s.alive || s.purged || !s.loaded) return false
     // `stale-object`, межу відкинутих і вкладку судить шлюз (R13) в
     // `admitViews` нижче.
-    if (!requirementPending(s)) return
+    if (!requirementPending(s)) return false
     const why = {
       reason: "requirement",
       requirement: "composition-unconfirmed",
       site: "R13",
     } as const
-    singleFlight(
+    const flight = singleFlight(
       writerContext,
       s.form.object,
       admitViews(writerContext, [s], why),
-      {
-        visibleOnly: false,
-        why,
-      }
-    ).done.catch((error: unknown) => log({ kind: "listener-failed", error }))
+      // Вигляд, який сховали до старту хвоста, вимогу лише тримає: її читає
+      // перехід у видимість.
+      { visibleOnly: true, why }
+    )
+    flight.done.catch((error: unknown) =>
+      log({ kind: "listener-failed", error })
+    )
+    return flight.started > 0
   }
 
   function readHydrated(s: Subset) {
@@ -2698,6 +2702,9 @@ export function createCore(options: {
       if (runDue()) read = true
       readSections()
       if (wave !== undefined && wave.at <= now() && waveReads()) fireWave()
+      // Вимоги — після хвилі, яка їх ставить: той самий хід, той самий пакет.
+      for (const s of registry.subsets())
+        if (requirementDue(writerContext, s) && readRequirement(s)) read = true
       receiver?.tick()
       if (read) lastTickAt = now()
       // Знімок має власний строк; без видимих виглядів пакет несе лише його.
