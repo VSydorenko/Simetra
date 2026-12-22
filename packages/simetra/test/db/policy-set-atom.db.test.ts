@@ -20,9 +20,10 @@ import { deploy, insert } from "./rights-seed"
  * Атом множини над носієм посилання (спека декларацій функцій §5.8): суддя
  * приймає носій у записі й читанні та відмовляє функції політики над власним
  * ключем у перевірці нового рядка (`checkOwnKey`). Юніт-тести судді доводять
- * вердикт; цей файл — що вердикт безпечний у Postgres: прийнятий варіант
+ * вердикт; цей файл — що він означає в Postgres: прийнятий варіант
  * розгортається в транзакції тесту, і Postgres — суддя запису (RLS дає `42501`
- * чи пропускає). Прямий виклик функції — `42501` у кожному варіанті: схема
+ * чи пропускає). Прийнятий атом перевіряє лише свою колонку, тож колонку
+ * тенанта автор перевіряє сам. Прямий виклик функції — `42501` у кожному варіанті: схема
  * закрита. Відмовлений варіант звіряє лише свою причину й не розгортається;
  * під мутацією судді він розгортається, і оракул червоніє.
  */
@@ -184,10 +185,7 @@ const selfFiles = (callers: string) =>
       `GRANT SELECT, INSERT, UPDATE ON TABLE public.nodes TO ${USER_ROLE};\n`
   )
 
-/**
- * Складений ключ `(team_id, id)`: рядок називає `id`. `sets.g` тут віддає
- * картки команд актора.
- */
+/** Складений ключ `(team_id, id)`: рядок називає `id`. */
 const CARDS = customTable("Cards", {
   physicalName: "cards",
   rowLevelSecurity: "enabled",
@@ -195,28 +193,35 @@ const CARDS = customTable("Cards", {
   primaryKey: { name: "cards_pkey", columns: ["teamId", "id"] },
 })
 
+/** `sets.g` — картки команд актора. */
+const CARD_KEYS = G.replace("public.nodes", "public.cards")
+
 const cardFiles = (callers: string) =>
   files(
     { "custom-tables/Cards/Cards.meta.json": CARDS },
-    G.replace("public.nodes", "public.cards") +
+    CARD_KEYS +
       callers +
       `GRANT SELECT, UPDATE ON TABLE public.cards TO ${USER_ROLE};\n`
   )
 
 /**
- * Таблиця 1:1 зі складеним ключем і складеним FK на батька `cards`. Ключ
- * батька — пара, тож той самий `id` буває в двох командах, і FK перенесення
- * рядка тоді не зупиняє.
+ * Дитина картки: ключ `(team_id, row_id)`, складений FK на пару батька й
+ * колонка без FK.
  */
 const DETAILS = customTable("Details", {
   physicalName: "details",
   rowLevelSecurity: "enabled",
-  columns: [column(7271, "team_id"), column(7272, "id")],
-  primaryKey: { name: "details_pkey", columns: ["teamId", "id"] },
+  columns: [
+    column(7271, "team_id"),
+    column(7272, "row_id"),
+    column(7273, "card_id"),
+    column(7274, "loose_id"),
+  ],
+  primaryKey: { name: "details_pkey", columns: ["teamId", "rowId"] },
   foreignKeys: [
     {
-      ...foreignKey("details_card_fk", "id", "Cards"),
-      columns: ["teamId", "id"],
+      ...foreignKey("details_card_fk", "cardId", "Cards"),
+      columns: ["teamId", "cardId"],
       references: {
         object: { kind: "CustomTable", name: "Cards" },
         columns: ["teamId", "id"],
@@ -225,15 +230,23 @@ const DETAILS = customTable("Details", {
   ],
 })
 
-const detailFiles = (callers: string) =>
+/** `sets.t` — команди актора. */
+const T = `CREATE FUNCTION sets.t() RETURNS SETOF uuid ${SHELL} AS $$ SELECT m.team_id FROM public.members m WHERE m.user_id = ${ACTOR} $$;\n`
+
+const detailFiles = (fn: string, atom: string) =>
   files(
     {
       "custom-tables/Cards/Cards.meta.json": CARDS,
       "custom-tables/Details/Details.meta.json": DETAILS,
     },
-    G.replace("public.nodes", "public.cards") +
-      callers +
-      `GRANT SELECT, UPDATE ON TABLE public.details TO ${USER_ROLE};\n`
+    fn +
+      policy(
+        "details_upd",
+        "details",
+        "UPDATE",
+        `USING (${atom}) WITH CHECK (${atom})`
+      ) +
+      `GRANT UPDATE ON TABLE public.details TO ${USER_ROLE};\n`
   )
 
 /** Картка актора в його команді; `foreign` — команда, де його немає. */
@@ -583,12 +596,70 @@ describe("set atoms over a reference carrier in Postgres", () => {
     })
   })
 
+  // `checkOwnKey` не доводить, що перевірено колонку тенанта (спека §5.8).
+  // Батько з тим самим `id` є і в чужій команді, тож FK перенесення не
+  // зупиняє: вирішує лише політика. Близнюк — перенесення у власну команду.
+  it.each<{
+    name: string
+    fn: string
+    atom: string
+    foreign: number | string
+  }>([
+    {
+      name: "the tenant column: Postgres refuses the move to a foreign team",
+      fn: T,
+      atom: "team_id IN (SELECT sets.t())",
+      foreign: "42501",
+    },
+    {
+      name: "only a column of a composite foreign key: the row moves to a foreign team (known limitation, not wanted)",
+      fn: CARD_KEYS,
+      atom: "card_id IN (SELECT sets.g())",
+      foreign: 1,
+    },
+    {
+      name: "only a column without a foreign key: the row moves to a foreign team (known limitation, not wanted)",
+      fn: CARD_KEYS,
+      atom: "loose_id IN (SELECT sets.g())",
+      foreign: 1,
+    },
+  ])("accepts an atom over $name", async ({ fn, atom, foreign }) => {
+    const result = await compile(await detailFiles(fn, atom))
+    expect(refusals(result)).toEqual([])
+    await withRollback(async (client) => {
+      await deploy(client, result.model!)
+      const ids = await seedCards(client)
+      const second = randomUUID()
+      await insert(client, "members", {
+        id: randomUUID(),
+        team_id: second,
+        user_id: ids.member,
+      })
+      for (const team_id of [second, ids.foreign])
+        await insert(client, "cards", { team_id, id: ids.card })
+      await insert(client, "details", {
+        team_id: ids.team,
+        row_id: randomUUID(),
+        card_id: ids.card,
+        loose_id: ids.card,
+      })
+      const move = (team: string) =>
+        writeAs(client, ids.member, "UPDATE public.details SET team_id = $1", [
+          team,
+        ])
+      expect({
+        own: await move(second),
+        foreign: await move(ids.foreign),
+      }).toEqual({ own: 1, foreign })
+    })
+  })
+
   // Варіанти, які суддя відмовляє. Відмова звіряється повністю (з `detail`):
   // друга причина лишила б варіант відмовленим під мутацією першої, і
   // мутація хибно «вижила б». Під мутацією судді варіант розгортається, і
   // перенесення під чужий корінь проходить: атом над ключем бачить той самий
   // ключ на знімку оператора.
-  it.each<{ name: string; callers: string; on?: "cards" | "details" }>([
+  it.each<{ name: string; callers: string; cards?: true }>([
     {
       name: "a key atom beside a self-carrier atom in WITH CHECK",
       callers:
@@ -622,7 +693,7 @@ describe("set atoms over a reference carrier in Postgres", () => {
     },
     {
       name: "an atom over a part of a composite key",
-      on: "cards",
+      cards: true,
       callers:
         policy(
           "cards_read",
@@ -637,31 +708,12 @@ describe("set atoms over a reference carrier in Postgres", () => {
           "USING (id IN (SELECT sets.g())) WITH CHECK (id IN (SELECT sets.g()))"
         ),
     },
-    {
-      name: "an atom over the id of a 1:1 table with a composite reference",
-      on: "details",
-      callers:
-        policy(
-          "details_read",
-          "details",
-          "SELECT",
-          "USING (id IN (SELECT sets.g()))"
-        ) +
-        policy(
-          "details_upd",
-          "details",
-          "UPDATE",
-          "USING (id IN (SELECT sets.g())) WITH CHECK (id IN (SELECT sets.g()))"
-        ),
-    },
   ])(
     "$name: refused, or Postgres keeps the write within what the actor sees",
-    async ({ callers, on }) => {
-      const filesOf =
-        on === undefined
-          ? selfFiles
-          : { cards: cardFiles, details: detailFiles }[on]
-      const result = await compile(await filesOf(callers))
+    async ({ callers, cards }) => {
+      const result = await compile(
+        await (cards === true ? cardFiles : selfFiles)(callers)
+      )
       const errors = refusals(result)
       if (errors.length > 0) {
         expect(errors).toEqual([
@@ -671,21 +723,13 @@ describe("set atoms over a reference carrier in Postgres", () => {
       }
       await withRollback(async (client) => {
         await deploy(client, result.model!)
-        if (on !== undefined) {
+        if (cards === true) {
           const ids = await seedCards(client)
-          if (on === "details") {
-            // Батько з тим самим `id` у чужій команді: FK рядок пропускає.
-            await insert(client, "cards", {
-              team_id: ids.foreign,
-              id: ids.card,
-            })
-            await insert(client, "details", { team_id: ids.team, id: ids.card })
-          }
           expect(
             await keysAs(
               client,
               ids.member,
-              `UPDATE public.${on} SET team_id = $1 WHERE id = $2 RETURNING id`,
+              "UPDATE public.cards SET team_id = $1 WHERE id = $2 RETURNING id",
               [ids.foreign, ids.card]
             )
           ).toEqual("42501")

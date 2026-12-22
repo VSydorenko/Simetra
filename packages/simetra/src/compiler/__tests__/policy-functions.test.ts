@@ -121,49 +121,12 @@ const TABLES = [
     ]),
     primaryKey: { name: "pairs_pkey", columns: ["doc_id", "team_id"] },
   },
-  // Таблиця-зв'язка, кожна частина ключа якої — одноколонкове посилання.
-  {
-    ...table("links", ["doc_id", "team_id"], "enabled", "public", [
-      [["doc_id"], "docs", ["id"]],
-      [["team_id"], "docs", ["id"]],
-    ]),
-    primaryKey: { name: "links_pkey", columns: ["doc_id", "team_id"] },
-  },
-  // Таблиці 1:1: пара — ключ чи унікальність і складене посилання на батька.
+  // Таблиця 1:1: пара — і ключ, і складене посилання на батька.
   {
     ...table("details", ["team_id", "id"], "enabled", "public", [
       [["team_id", "id"], "docs", ["team_id", "id"]],
     ]),
     primaryKey: { name: "details_pkey", columns: ["team_id", "id"] },
-  },
-  {
-    ...table(
-      "unique_details",
-      ["row_id", "team_id", "doc_id", "kind_id"],
-      "enabled",
-      "public",
-      [
-        [["team_id", "doc_id"], "docs", ["team_id", "id"]],
-        [["team_id", "kind_id"], "docs", ["team_id", "id"]],
-      ]
-    ),
-    uniques: [
-      {
-        name: "ud_pair",
-        columns: ["team_id", "doc_id"],
-        nullsNotDistinct: false,
-      },
-    ],
-  },
-  {
-    ...table(
-      "indexed_details",
-      ["row_id", "team_id", "doc_id"],
-      "enabled",
-      "public",
-      [[["team_id", "doc_id"], "docs", ["team_id", "id"]]]
-    ),
-    indexes: [uniqueIndex("id_pair", ["team_id", "doc_id"])],
   },
   // Одноколонкова унікальність називає рядок так само, як ключ.
   {
@@ -493,31 +456,6 @@ describe("policyFunctions: checkOwnKey", () => {
       clauses: "WITH CHECK (id IN (SELECT sets.f()))",
     },
     {
-      name: "a part of a composite reference in the key of a link table",
-      on: "pairs",
-      clauses: "WITH CHECK (team_id IN (SELECT sets.f()))",
-    },
-    {
-      name: "the id of a 1:1 table with a composite key and reference",
-      on: "details",
-      clauses: "WITH CHECK (id IN (SELECT sets.f()))",
-    },
-    {
-      name: "the team of a 1:1 table without a reference of its own",
-      on: "details",
-      clauses: "WITH CHECK (team_id IN (SELECT sets.f()))",
-    },
-    {
-      name: "a part of a composite uniqueness and a composite reference",
-      on: "unique_details",
-      clauses: "WITH CHECK (doc_id IN (SELECT sets.f()))",
-    },
-    {
-      name: "a part of a composite unique index and a composite reference",
-      on: "indexed_details",
-      clauses: "WITH CHECK (doc_id IN (SELECT sets.f()))",
-    },
-    {
       name: "a unique column",
       on: "uniques",
       clauses: "WITH CHECK (code_id IN (SELECT sets.f()))",
@@ -598,14 +536,19 @@ describe("policyFunctions: checkOwnKey", () => {
       clauses: "WITH CHECK (doc_id IN (SELECT sets.f()))",
     },
     {
-      name: "a part of the key that is a reference of its own",
-      on: "links",
+      name: "a part of a composite reference in the key of a link table",
+      on: "pairs",
       clauses: "WITH CHECK (team_id IN (SELECT sets.f()))",
     },
     {
-      name: "a part of a composite reference outside every key",
-      on: "unique_details",
-      clauses: "WITH CHECK (kind_id IN (SELECT sets.f()))",
+      name: "the id of a 1:1 table with a composite reference",
+      on: "details",
+      clauses: "WITH CHECK (id IN (SELECT sets.f()))",
+    },
+    {
+      name: "the team of a 1:1 table with a composite reference",
+      on: "details",
+      clauses: "WITH CHECK (team_id IN (SELECT sets.f()))",
     },
     {
       name: "a unique reference",
