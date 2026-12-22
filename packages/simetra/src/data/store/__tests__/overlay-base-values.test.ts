@@ -217,6 +217,37 @@ describe("update with baseValues (client-write.md «update: база — клі�
     }
   })
 
+  it("a cancel in the notification of the start, before its re-read: erased, nothing read or sent, the key free", async () => {
+    const { h, list, current } = await staleLazy({ notes: "theirs" })
+    const cards = readsOf(h.fake, TASK).filter(isCard).length
+    h.fake.setVisibleScopes([])
+    list.refresh()
+    await settle()
+    let reached = false
+    list.subscribe(() => {
+      const mutation = mutationOf(rowOf(list))
+      if (reached || mutation?.state !== "pending") return
+      reached = true
+      mutation.cancel!()
+    })
+    const m = h.core.update(
+      TASK,
+      K,
+      { notes: "mine" },
+      { expectedVersion: current, baseValues: { notes: "body 1" } }
+    )
+    expect(reached).toBe(true)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "data.mutation-erased" },
+    })
+    await settle()
+    expect(readsOf(h.fake, TASK).filter(isCard).length).toBe(cards)
+    expect(h.port.runs).toBe(0)
+    expect(h.inspect.mutations()).toEqual([])
+  })
+
   /** No row from the start re-read: `failed` with `retry`, nothing sent (S2). */
   async function unreadWith(
     h: Harness,

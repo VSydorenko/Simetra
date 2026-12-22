@@ -1,6 +1,7 @@
 import { LIMIT_REASONS, type CommandError } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { coreInternals } from "../core"
+import { mutationStatus } from "../mutation-status"
 import {
   TASK,
   isCard,
@@ -990,6 +991,30 @@ describe("mutation actions", () => {
     expect(rowOf(card)).toEqual({ key: K, state: "removed" })
     expect(keyReads(h.fake).length).toBe(reads)
     expect(h.inspect.serviceSizes().journal).toBe(0)
+  })
+
+  it("a refusal that comes after the cancel in flight settles the mutation with that refusal, not as erased", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    const refusal: CommandError = { code: "command.busy", fate: "not_applied" }
+    h.port.hold = true
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "new" },
+      { expectedVersion: version }
+    )
+    await settle()
+    h.fake.setVisibleScopes([])
+    card.refresh()
+    await settle()
+    mutationOf(rowOf(card))!.cancel!()
+    expect(mutationStatus(m).state).toBe("pending")
+    h.port.refuse = refusal
+    h.port.release()
+    expect(await m.settled).toEqual({ ok: false, error: refusal })
+    expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 
   it("a failed mutation of a hidden key offers no retry", async () => {

@@ -1064,6 +1064,47 @@ describe("the queue actions act on a delta like on any entry", () => {
     await pump()
   })
 
+  it("cancel of a delta before its run, its section already confirmed: erased, nothing sent, the key free", async () => {
+    // Поки вимога стоїть, `removed` осідає дельту саме (тест вище), тож до
+    // `run` «Скасувати» досягає лише цього вікна: наслідок вимоги вже
+    // прозвучав, а `commit` старту ще не настав.
+    const h = await owner({ card: true })
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    let reached = false
+    h.section.subscribe(() => {
+      const waits = h.inspect
+        .sync()
+        .some((t) =>
+          t.requirements.some((r) => r.kind === "section-unconfirmed")
+        )
+      if (reached || waits) return
+      h.core.commit(
+        (w) =>
+          w.apply(
+            TASK,
+            { rows: [], absent: [K] },
+            coreInternals(h.core).epochs.next(),
+            EPOCH
+          ),
+        h.core.token()
+      )
+      const status: AnyMutationStatus = mutationStatus(m)
+      if (status.cancel === undefined) return
+      reached = true
+      status.cancel()
+    })
+    await pump()
+    expect(reached).toBe(true)
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "data.mutation-erased" },
+    })
+    expect(mutationStatus(m).state).toBe("settled")
+    expect(h.port.runs).toHaveLength(0)
+    expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
   it("cancel of a delta waiting for the re-read after its run: ok, the key free in the same commit", async () => {
     const h = await owner({ card: true })
     // Перечитування ТЧ після `run` висить.
