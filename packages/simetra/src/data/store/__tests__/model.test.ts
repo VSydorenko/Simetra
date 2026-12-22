@@ -89,7 +89,7 @@ describe("core model", () => {
       await fc.assert(
         property([], true, false, false, REVALIDATE_MS, searchOracles),
         {
-          numRuns: RUNS,
+          numRuns: 1500,
           ...interruptWithin(BUDGET_MS),
         }
       )
@@ -148,7 +148,7 @@ describe("core model", () => {
       await fc.assert(
         property([], true, true, false, REVALIDATE_MS, searchOracles),
         {
-          numRuns: RUNS,
+          numRuns: 1500,
           ...interruptWithin(RIGHTS_BUDGET_MS),
         }
       )
@@ -200,7 +200,7 @@ describe("core model", () => {
       await fc.assert(
         property([], true, true, true, REVALIDATE_MS, searchOracles),
         {
-          numRuns: RUNS,
+          numRuns: 1500,
           ...interruptWithin(RIGHTS_BUDGET_MS),
         }
       )
@@ -254,7 +254,7 @@ describe("core model", () => {
       runState.pinnedRandom = !searchOracles && WRITE_JITTER_SEED
       try {
         await fc.assert(writeProperty(searchOracles), {
-          numRuns: WRITE_RUNS,
+          numRuns: 1500,
           ...interruptWithin(RIGHTS_BUDGET_MS),
         })
       } finally {
