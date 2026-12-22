@@ -287,6 +287,7 @@ describe("the key issue row through the data handler", () => {
             rows: [row],
             changes: [],
             reconciliation: [null],
+            previousVersions: [null],
             epoch: HARNESS_EPOCH,
           }),
       }),
@@ -305,6 +306,7 @@ describe("the key issue row through the data handler", () => {
         changes: [],
         epoch: HARNESS_EPOCH,
         reconciliation: [null],
+        previousVersions: [null],
       },
       serverHash: keysCatalog.snapshotHash,
     })
@@ -382,6 +384,7 @@ describe("the key phases", () => {
       expect(JSON.stringify(db.calls).includes(row.key)).toBe(false)
       expect(result.changes).toEqual([])
       expect(result.reconciliation).toEqual([null])
+      expect(result.previousVersions).toEqual([null])
       expect(log).not.toHaveBeenCalled()
     }
   )

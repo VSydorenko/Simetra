@@ -91,6 +91,16 @@ export interface CommandResult {
    */
   reconciliation: (Reconciliation | null)[]
   /**
+   * The version the row had before each operation, by position: the version
+   * under the lock of the operation's first phase, so a foreign change between
+   * the client's read and an `update` by fields shows here. In a batch it is
+   * the version the earlier operation of the same row left; reopening a posted
+   * document does not change it. `null` for an action without a version before
+   * it (`ACTIONS_WITHOUT_PREVIOUS_VERSION`). It is only in the result: not in
+   * `changes`, signals or hook arguments.
+   */
+  previousVersions: (number | null)[]
+  /**
    * The row version epoch, read in the command transaction after its writes
    * (`docs/architecture/client-write.md` «Версія рядка»): versions compare only within one epoch. A
    * command without an epoch rolls back as `command.internal`.

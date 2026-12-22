@@ -19,6 +19,7 @@ import {
   activeCall,
   currentCall,
   thrownDetail,
+  type AnomalyCode,
   type AttemptDetail,
   type CallJournal,
   type TransactionState,
@@ -615,7 +616,8 @@ export interface TransactionHandle {
   /** Asks for a refusal; `detail` goes to the call's journal buffer. */
   close(error: CommandError, detail?: AttemptDetail): CommandFailure
   abort(error: CommandError): never
-  anomaly(error: unknown): never
+  /** `code` names the cause in the journal event; the caller still gets `command.internal`. */
+  anomaly(error: unknown, code?: AnomalyCode): never
   /**
    * A refusal from the command frame: a nested runtime call, `ctx` outside its
    * hook; `detail` goes to the call's journal buffer.
@@ -1103,10 +1105,11 @@ class Transaction implements TransactionHandle {
   /**
    * Аномалія — відповідь бази не тієї форми чи непередбачений виняток:
    * `command.internal`, повна помилка — у журнал після запису відмови.
+   * `code` називає причину в події, назовні він не йде.
    */
-  anomaly(error: unknown): never {
+  anomaly(error: unknown, code?: AnomalyCode): never {
     const failure = this.#request(refusal(INTERNAL))
-    this.record(thrownDetail(error))
+    this.record(thrownDetail(error, code))
     throw failure
   }
 

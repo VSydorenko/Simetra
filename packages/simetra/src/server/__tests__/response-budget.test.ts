@@ -559,6 +559,7 @@ describe("fitRunResult", () => {
       changes: [change(1), change(2)],
       epoch: EPOCH,
       reconciliation: ["fields", "version"] as Reconciliation[],
+      previousVersions: [7, 8],
     }
     expect(
       fitRunResult(index, [update(link.id), update(sample.id)], result, HASH)
@@ -570,6 +571,7 @@ describe("fitRunResult", () => {
       changes: result.changes,
       epoch: EPOCH,
       reconciliation: result.reconciliation,
+      previousVersions: [7, 8],
     })
   })
 
@@ -580,10 +582,21 @@ describe("fitRunResult", () => {
       fitRunResult(
         index,
         [update(link.id)],
-        { rows, changes, epoch: EPOCH, reconciliation: ["fields"] },
+        {
+          rows,
+          changes,
+          epoch: EPOCH,
+          reconciliation: ["fields"],
+          previousVersions: [7],
+        },
         HASH
       )
-    ).toStrictEqual({ changes, epoch: EPOCH, reconciliation: ["fields"] })
+    ).toStrictEqual({
+      changes,
+      epoch: EPOCH,
+      reconciliation: ["fields"],
+      previousVersions: [7],
+    })
   })
 
   it("епоха входить у міру відповіді", () => {
@@ -603,15 +616,32 @@ describe("fitRunResult", () => {
       fitRunResult(
         index,
         [update(link.id)],
-        { rows, changes: [], epoch: EPOCH, reconciliation: ["version"] },
+        {
+          rows,
+          changes: [],
+          epoch: EPOCH,
+          reconciliation: ["version"],
+          previousVersions: [7],
+        },
         HASH
       )
-    ).toStrictEqual({ changes: [], epoch: EPOCH, reconciliation: ["version"] })
+    ).toStrictEqual({
+      changes: [],
+      epoch: EPOCH,
+      reconciliation: ["version"],
+      previousVersions: [7],
+    })
     expect(
       fitRunResult(
         index,
         [update(link.id)],
-        { rows, changes: [], epoch: null, reconciliation: ["version"] },
+        {
+          rows,
+          changes: [],
+          epoch: null,
+          reconciliation: ["version"],
+          previousVersions: [7],
+        },
         HASH
       )
     ).toStrictEqual({
@@ -619,6 +649,7 @@ describe("fitRunResult", () => {
       changes: [],
       epoch: null,
       reconciliation: ["version"],
+      previousVersions: [7],
     })
   })
 
@@ -648,6 +679,7 @@ describe("fitRunResult", () => {
         changes: [],
         epoch: null,
         reconciliation: ["version"],
+        previousVersions: [7],
       },
       HASH
     )
@@ -697,7 +729,13 @@ describe("fitRunResult", () => {
         fitRunResult(
           index,
           [update(link.id), issue, update(link.id)],
-          { rows, changes, epoch: EPOCH, reconciliation },
+          {
+            rows,
+            changes,
+            epoch: EPOCH,
+            reconciliation,
+            previousVersions: [2, null, 4],
+          },
           HASH
         )
       ).toStrictEqual({
@@ -705,6 +743,7 @@ describe("fitRunResult", () => {
         changes,
         epoch: EPOCH,
         reconciliation,
+        previousVersions: [2, null, 4],
       })
     })
 
@@ -716,7 +755,13 @@ describe("fitRunResult", () => {
         fitRunResult(
           index,
           [{ ...issue, object: link.id }],
-          { rows: [row], changes: [], epoch: EPOCH, reconciliation: [null] },
+          {
+            rows: [row],
+            changes: [],
+            epoch: EPOCH,
+            reconciliation: [null],
+            previousVersions: [null],
+          },
           HASH
         )
       ).toStrictEqual({
@@ -724,6 +769,7 @@ describe("fitRunResult", () => {
         changes: [],
         epoch: EPOCH,
         reconciliation: [null],
+        previousVersions: [null],
       })
     })
   })
@@ -734,7 +780,13 @@ describe("fitRunResult", () => {
       fitRunResult(
         index,
         [update(link.id)],
-        { rows, changes: [], epoch: EPOCH, reconciliation: ["version"] },
+        {
+          rows,
+          changes: [],
+          epoch: EPOCH,
+          reconciliation: ["version"],
+          previousVersions: [7],
+        },
         HASH
       )
     ).toStrictEqual({
@@ -742,6 +794,7 @@ describe("fitRunResult", () => {
       changes: [],
       epoch: EPOCH,
       reconciliation: ["version"],
+      previousVersions: [7],
     })
   })
 
@@ -758,7 +811,13 @@ describe("fitRunResult", () => {
       fitRunResult(
         index,
         operations,
-        { rows, changes: [], epoch: EPOCH, reconciliation: [] },
+        {
+          rows,
+          changes: [],
+          epoch: EPOCH,
+          reconciliation: [],
+          previousVersions: [],
+        },
         HASH
       )
     ).toThrow()
@@ -780,7 +839,13 @@ describe("fitRunResult", () => {
     const value = fitRunResult(
       index,
       [],
-      { rows: [], changes, epoch: EPOCH, reconciliation: [] },
+      {
+        rows: [],
+        changes,
+        epoch: EPOCH,
+        reconciliation: [],
+        previousVersions: [],
+      },
       HASH
     )
     expect(value).toStrictEqual({
@@ -788,6 +853,7 @@ describe("fitRunResult", () => {
       changes,
       epoch: EPOCH,
       reconciliation: [],
+      previousVersions: [],
     })
     expect(responseSize({ changes, epoch: EPOCH })).toBeLessThan(
       RESPONSE_BUDGET_BYTES / 10

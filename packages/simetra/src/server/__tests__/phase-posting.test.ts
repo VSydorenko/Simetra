@@ -22,6 +22,7 @@ import {
   OPEN,
   call,
   context,
+  fieldSave,
   session,
   setup,
   type Override,
@@ -119,8 +120,10 @@ function world(initial: { version: number; posted: boolean }) {
     if (fn === "lock") return result()
     if (fn === "reopen" || fn === "unpost") row.posted = false
     if (fn === "post") row.posted = true
+    const before = row.version
     row.version += 1
-    return result()
+    if (!byFields) return result()
+    return { rows: result().rows.map(({ r }) => ({ r: fieldSave(r, before) })) }
   }
   return { row, log, override }
 }
@@ -237,6 +240,40 @@ describe("lock and reopen phases of a document update", () => {
     expect(await failureOf(result)).toMatchObject({
       code: "command.conflict",
     })
+  })
+})
+
+describe("previousVersions of the document phases", () => {
+  it("an update by fields gives the locked version, not the client one", async () => {
+    const w = world({ version: 10, posted: false })
+    const { result } = await run(w, upd({ expectedValues: { code: "A" } }, 3))
+    const { previousVersions, rows } = await result
+    expect(previousVersions).toEqual([10])
+    expect(rows).toEqual([
+      { ref: ID, version: 11, posted: false, code: "A", company: COMPANY },
+    ])
+  })
+
+  // Обидва види звірки: повторне відкриття піднімає версію до 11 ще до
+  // `save`, а «до» операції — версія під замком.
+  it.each<[string, Operation[]]>([
+    ["by version", [upd() as Operation, act("post")]],
+    [
+      "by fields",
+      [upd({ expectedValues: { code: "A" } }, 3) as Operation, act("post", 12)],
+    ],
+  ])("reopening does not change it: %s", async (_, batch) => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, batch)
+    const { previousVersions } = await result
+    expect(w.log).toEqual(["lock", "reopen", "save", "post"])
+    expect(previousVersions).toEqual([10, 12])
+  })
+
+  it("unpost and markDeletion give the version of their phase", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, [act("unpost", 10), act("markDeletion")])
+    expect((await result).previousVersions).toEqual([10, 11])
   })
 })
 
