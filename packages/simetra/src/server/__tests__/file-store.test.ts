@@ -172,16 +172,34 @@ describe("fromS3Client put", () => {
     expect(calls.filter((c) => c.startsWith("put"))).toEqual([])
   })
 
-  it.each([0, 1.5, STORAGE_MAX_BYTES + 1])("refuses maxBytes %s", async (m) => {
-    const { client, calls } = fakeS3()
+  it("takes maxBytes 0: an empty body is stored, one byte is refused before any write", async () => {
+    const { client, objects, calls } = fakeS3()
+    const store = fromS3Client(client, "b")
+    await store.bind(BINDING)
+    calls.length = 0
     await expect(
-      fromS3Client(client, "b").put(KEY, streamOf(bytes(1)), {
-        ...opts,
-        maxBytes: m,
-      })
-    ).rejects.toMatchObject({ reason: "bad-limit" })
+      store.put(KEY, streamOf(bytes(1)), { ...opts, maxBytes: 0 })
+    ).rejects.toMatchObject({ reason: "too-large" })
     expect(calls).toEqual([])
+    expect(await store.put(KEY, streamOf(), { ...opts, maxBytes: 0 })).toEqual({
+      size: 0,
+    })
+    expect(objects.get(KEY)!.length).toBe(0)
   })
+
+  it.each([-1, 1.5, STORAGE_MAX_BYTES + 1])(
+    "refuses maxBytes %s",
+    async (m) => {
+      const { client, calls } = fakeS3()
+      await expect(
+        fromS3Client(client, "b").put(KEY, streamOf(bytes(1)), {
+          ...opts,
+          maxBytes: m,
+        })
+      ).rejects.toMatchObject({ reason: "bad-limit" })
+      expect(calls).toEqual([])
+    }
+  )
 })
 
 describe("instance marker", () => {
