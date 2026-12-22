@@ -220,7 +220,6 @@ export function ListHost(props: ListHostProps): ReactElement {
           target: view.target,
           setVisibleRange: onRange,
           rowState: (row: RowView) => row.state,
-          rowHeight: ROW_HEIGHT,
           height: LIST_HEIGHT,
           renderRow: (row: RowView) =>
             createElement(ListRow, {

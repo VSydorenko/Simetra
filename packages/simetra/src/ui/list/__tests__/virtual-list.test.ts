@@ -3,7 +3,15 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { createElement, type ReactNode } from "react"
 import { hydrateRoot, type Root } from "react-dom/client"
 import { renderToString } from "react-dom/server"
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 import type { RowView } from "simetra/data/react"
 import { VirtualList, type VirtualListProps } from "../virtual-list"
 
@@ -12,10 +20,17 @@ import { VirtualList, type VirtualListProps } from "../virtual-list"
 // усіх рядків перед ним мінус прокрутка області. Це «істина» розкладки, тож
 // зсув видимих після зміни висоти видно в `getBoundingClientRect`, а не в
 // стилях, які jsdom не розкладає.
-const EST = 50
-const VIEW = 200
+const EST = 40
+const VIEW = 160
 let heights = new Map<string, number>()
 const scrollTops = new WeakMap<Element, number>()
+
+// Прокрутка має справжні межі: загальна висота — вираз CSS, а jsdom рахує і
+// `calc()`, і змінну з обгортки.
+const cssHeight = (node: Element) =>
+  Number.parseFloat(getComputedStyle(node).height)
+const maxScroll = (node: Element) =>
+  Math.max(0, node.scrollHeight - node.clientHeight)
 
 const heightOf = (key: string) => heights.get(key) ?? EST
 const keyAt = (i: number) => `r${i}`
@@ -35,18 +50,24 @@ beforeAll(() => {
       return scrollTops.get(this) ?? 0
     },
     set(this: Element, v: number) {
-      scrollTops.set(this, v)
+      scrollTops.set(this, Math.min(Math.max(0, v), maxScroll(this)))
     },
   })
   // Розмір області читає `getRect` віртуалізатора.
   Object.defineProperty(HTMLElement.prototype, "clientHeight", {
     configurable: true,
-    get: () => VIEW,
+    get(this: Element) {
+      return this.hasAttribute("data-scroll") ? cssHeight(this) : 0
+    },
   })
   // Без `scrollHeight` віртуалізатор бачить «надпрокрутку» і не пише корекцію.
   Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
     configurable: true,
-    get: () => 100 * EST,
+    get(this: Element) {
+      return this.hasAttribute("data-scroll")
+        ? cssHeight(this.firstElementChild!)
+        : 0
+    },
   })
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
@@ -87,7 +108,6 @@ function props(
 ): VirtualListProps {
   return {
     rows,
-    rowHeight: EST,
     height: VIEW,
     setVisibleRange: () => {},
     renderRow: (row) => createElement("span", null, String(row.key)),
@@ -107,7 +127,7 @@ describe("VirtualList", () => {
     )
     const keys = slotKeys(container)
     expect(keys[0]).toBe("r0")
-    // 200px / 50px = 4 видимих + запас
+    // 160px / 40px = 4 видимих + запас
     expect(keys.length).toBeGreaterThanOrEqual(4)
     expect(keys.length).toBeLessThan(20)
   })
@@ -131,7 +151,7 @@ describe("VirtualList", () => {
     rows[1] = { key: "r1", state: "removed" }
     const { container } = render(createElement(VirtualList, props(rows)))
     const slots = [...container.querySelectorAll<HTMLElement>("[data-row-key]")]
-    expect(slots[1]!.style.height).toBe(`${EST}px`)
+    expect(slots[1]!.style.height).toBe("var(--spacing-row, 40px)")
     expect(slots[1]!.style.height).toBe(slots[0]!.style.height)
   })
 
@@ -142,7 +162,6 @@ describe("VirtualList", () => {
         props(makeRows(3), {
           atStart: false,
           atEnd: false,
-          renderPlaceholder: (edge) => createElement("i", null, edge),
         })
       )
     )
@@ -184,7 +203,7 @@ describe("VirtualList", () => {
     const scroller = container.querySelector<HTMLElement>("[data-scroll]")!
     // Видимі рядки r5..r8; r0..r4 над ними.
     act(() => {
-      scroller.scrollTop = 250
+      scroller.scrollTop = 5 * EST
       fireEvent.scroll(scroller)
     })
     const anchorKey = "r5"
@@ -287,7 +306,7 @@ describe("VirtualList", () => {
       )
       const scroller = container.querySelector<HTMLElement>("[data-scroll]")!
       act(() => {
-        scroller.scrollTop = 250
+        scroller.scrollTop = 5 * EST
         fireEvent.scroll(scroller)
       })
       writes.length = 0
@@ -306,11 +325,252 @@ describe("VirtualList", () => {
         )
       })
       expect(writes).toEqual([])
-      expect(scroller.scrollTop).toBe(250)
+      expect(scroller.scrollTop).toBe(5 * EST)
     } finally {
       delete proto.scrollTo
       vi.unstubAllGlobals()
       delete (window as unknown as { ResizeObserver?: unknown }).ResizeObserver
     }
+  })
+})
+
+/*
+ * Висота рядка живе в CSS-змінній обгортки. Розкладку тут рахує `painted` з
+ * того, що стоїть у DOM (індекс у зсуві, порядок слотів, справжня висота слота),
+ * а не з чисел віртуалізатора: розбіжність числа й CSS видно як порожню смугу.
+ */
+describe("VirtualList — висота рядка з --spacing-row", () => {
+  // jsdom не має ResizeObserver. Заглушка звітує лише про елементи, які справді
+  // спостерігаються й стоять у документі, як браузер.
+  const observers = new Set<{ cb: () => void; seen: Set<Element> }>()
+  class FakeObserver {
+    readonly own: { cb: () => void; seen: Set<Element> }
+    constructor(cb: ResizeObserverCallback) {
+      this.own = {
+        cb: () => cb([], this as unknown as ResizeObserver),
+        seen: new Set(),
+      }
+      observers.add(this.own)
+    }
+    observe(node: Element) {
+      this.own.seen.add(node)
+    }
+    unobserve(node: Element) {
+      this.own.seen.delete(node)
+    }
+    disconnect() {
+      this.own.seen.clear()
+    }
+  }
+  const slotsResized = () => {
+    let told = 0
+    for (const { cb, seen } of observers)
+      if (
+        [...seen].some((n) => n.isConnected && n.hasAttribute("data-index"))
+      ) {
+        told++
+        cb()
+      }
+    return told
+  }
+
+  const roots: { unmount(): void; host: HTMLElement }[] = []
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", FakeObserver)
+  })
+  afterEach(() => {
+    for (const { unmount, host } of roots.splice(0)) {
+      act(unmount)
+      host.remove()
+    }
+    observers.clear()
+    vi.unstubAllGlobals()
+  })
+
+  const wrapper = (height: string) => {
+    const host = document.createElement("div")
+    host.style.setProperty("--spacing-row", height)
+    document.body.append(host)
+    return host
+  }
+  const mount = (height: string, ui: ReactNode) => {
+    const host = wrapper(height)
+    const view = render(ui, { container: host })
+    roots.push({ unmount: view.unmount, host })
+    return host
+  }
+  const hydrate = (height: string, ui: ReactNode) => {
+    const host = wrapper(height)
+    host.innerHTML = renderToString(ui)
+    const html = host.innerHTML
+    let root!: Root
+    act(() => {
+      root = hydrateRoot(host, ui)
+    })
+    roots.push({ unmount: () => root.unmount(), host })
+    return { host, html }
+  }
+  const scroller = (host: Element) =>
+    host.querySelector<HTMLElement>("[data-scroll]")!
+  const scrollTo = (host: Element, top: number) =>
+    act(() => {
+      scroller(host).scrollTop = top
+      fireEvent.scroll(scroller(host))
+    })
+
+  function painted(host: Element) {
+    const slots = [...host.querySelectorAll<HTMLElement>("[data-index]")]
+    const row = cssHeight(slots[0]!)
+    const lift = slots[0]!.parentElement!.style.transform
+    const [, index, held] =
+      /^translateY\(calc\((\d+) \* var\(--spacing-row, 40px\)(?: - (-?\d+)px)?\)\)$/.exec(
+        lift
+      )!
+    const start =
+      Number(index) * row -
+      Number(held ?? 0) -
+      (scrollTops.get(scroller(host)) ?? 0)
+    return slots.map((slot, i) => ({
+      key: slot.getAttribute("data-row-key"),
+      top: start + i * row,
+      bottom: start + (i + 1) * row,
+    }))
+  }
+  const topOfKey = (host: Element, k: string) =>
+    painted(host).find((r) => r.key === k)?.top
+  const expectCovered = (host: Element) => {
+    const rows = painted(host)
+    expect(rows[0]!.top).toBeLessThanOrEqual(0)
+    expect(rows.at(-1)!.bottom).toBeGreaterThanOrEqual(
+      cssHeight(scroller(host))
+    )
+  }
+
+  // Рядки й колбек сталі: зміна висоти має дійти без рендеру застосунку.
+  const many = makeRows(1000)
+
+  it.each([
+    [40, 34, 18],
+    [40, 48, 13],
+    [48, 34, 18],
+    [40, 34.4, 18],
+  ])(
+    "зміна %d → %d без рендеру React тримає перший видимий рядок і вкриває область",
+    (from, to, visible) => {
+      const setVisibleRange = vi.fn()
+      const host = mount(
+        `${from}px`,
+        createElement(
+          VirtualList,
+          props(many, { height: 600, setVisibleRange })
+        )
+      )
+      const first = host.querySelector("[data-index]")!
+      scrollTo(host, 500 * from + 10)
+      // Слот, який спостерігали спершу, уже прокручено геть.
+      expect(first.isConnected).toBe(false)
+      expect(topOfKey(host, "r500")).toBeCloseTo(-10)
+      setVisibleRange.mockClear()
+
+      host.style.setProperty("--spacing-row", `${to}px`)
+      let told = 0
+      act(() => {
+        told = slotsResized()
+      })
+      expect(told).toBe(1)
+      expect(topOfKey(host, "r500")).toBeCloseTo(-10)
+      expectCovered(host)
+      expect(setVisibleRange.mock.lastCall).toEqual([
+        { first: 500, last: 500 + visible - 1 },
+      ])
+      expect(cssHeight(scroller(host).firstElementChild!)).toBeCloseTo(
+        1000 * to
+      )
+    }
+  )
+
+  it("рядок, схований майже цілком, після зменшення висоти лишається першим видимим", () => {
+    const host = mount("40px", createElement(VirtualList, props(many)))
+    scrollTo(host, 500 * 40 + 37)
+    host.style.setProperty("--spacing-row", "34px")
+    act(() => void slotsResized())
+    expect(topOfKey(host, "r500")).toBe(-33)
+    expectCovered(host)
+  })
+
+  it.each([34, 48])(
+    "гідратація з %d px не змінює DOM до першої прокрутки, а прокрутка застосовує число",
+    (px) => {
+      const setVisibleRange = vi.fn()
+      const { host, html } = hydrate(
+        `${px}px`,
+        createElement(
+          VirtualList,
+          props(many, { height: 600, setVisibleRange })
+        )
+      )
+      act(() => void slotsResized())
+      expect(host.innerHTML).toBe(html)
+      expect(setVisibleRange).not.toHaveBeenCalled()
+      // Рядки, намальовані за 40 px, вкривають область і за справжньої висоти.
+      expectCovered(host)
+
+      scrollTo(host, 700 * px)
+      expectCovered(host)
+      expect(topOfKey(host, "r700")).toBe(0)
+      expect(setVisibleRange.mock.lastCall).toEqual([
+        { first: 700, last: 700 + Math.ceil(600 / px) - 1 },
+      ])
+    }
+  )
+
+  it("після гідратації пізніша зміна висоти діє одразу, без прокрутки", () => {
+    const setVisibleRange = vi.fn()
+    const { host } = hydrate(
+      "40px",
+      createElement(VirtualList, props(many, { height: 600, setVisibleRange }))
+    )
+    host.style.setProperty("--spacing-row", "20px")
+    act(() => void slotsResized())
+    expectCovered(host)
+    expect(setVisibleRange.mock.lastCall).toEqual([{ first: 0, last: 29 }])
+  })
+
+  it.each([34, 48])(
+    "новий ланцюжок із ціллю end за %d px стоїть на кінці",
+    (px) => {
+      const setVisibleRange = vi.fn()
+      const host = mount(
+        `${px}px`,
+        createElement(
+          VirtualList,
+          props(many, { chain: 1, target: "end", height: 600, setVisibleRange })
+        )
+      )
+      expect(painted(host).at(-1)).toMatchObject({ key: "r999", bottom: 600 })
+      expectCovered(host)
+      expect(setVisibleRange.mock.lastCall![0]).toMatchObject({ last: 999 })
+    }
+  )
+
+  it("рядки, додані зверху під час відскоку за край, не рухають видимого", () => {
+    // Поки область за краєм, віртуалізатор не пише в прокрутку, а віддає рядки
+    // зсунутими на борг: зсув за самим індексом його загубив би.
+    const rows = (n: number) => [
+      ...makeRows(n).map((r) => ({ ...r, key: `new${r.key}` })),
+      ...many,
+    ]
+    const ui = (n: number) =>
+      createElement(VirtualList, props(rows(n), { height: 600 }))
+    const host = wrapper("48px")
+    const view = render(ui(0), { container: host })
+    roots.push({ unmount: view.unmount, host })
+    act(() => {
+      scrollTops.set(scroller(host), -10)
+      fireEvent.scroll(scroller(host))
+    })
+    expect(topOfKey(host, "r0")).toBe(10)
+    view.rerender(ui(3))
+    expect(topOfKey(host, "r0")).toBe(10)
   })
 })

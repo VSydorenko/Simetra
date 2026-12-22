@@ -67,4 +67,20 @@ describe("TanStack Virtual: контракт VirtualList", () => {
     v.resizeItem(0, 120)
     expect(writes).toEqual([])
   })
+
+  it("нову оцінку висоти бере лише з новою функцією ключа", () => {
+    let size = 50
+    const options = (getItemKey: (i: number) => number) => ({
+      ...v.options,
+      estimateSize: () => size,
+      getItemKey,
+    })
+    const v = make(() => {})
+    const same = v.options.getItemKey as (i: number) => number
+    size = 34
+    v.setOptions(options(same))
+    expect(v.getTotalSize()).toBe(100 * 50)
+    v.setOptions(options((i) => i))
+    expect(v.getTotalSize()).toBe(100 * 34)
+  })
 })

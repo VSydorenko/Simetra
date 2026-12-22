@@ -351,7 +351,7 @@ describe("ListHost", () => {
     // Ні в тексті, ні в атрибутах (підказка, aria-label) значення немає.
     expect(slotOf(c, 1).outerHTML).not.toContain("t1")
     expect(slotOf(c, 1).querySelector("[data-field]")).toBeNull()
-    expect(slotOf(c, 1).style.height).toBe(`${ROW_HEIGHT}px`)
+    expect(slotOf(c, 1).style.height).toBe("var(--spacing-row, 40px)")
     expect(slotOf(c, 1).style.height).toBe(slotOf(c, 2).style.height)
     // Рядок 2 підтверджено читанням: його значення видно, прихований лише рядок 1.
     expect(stateOf(rowOf(c, 2))).toBe("synced")
@@ -639,7 +639,6 @@ describe("ListRow — стани мутації", () => {
     render(
       createElement(VirtualList, {
         rows: [row],
-        rowHeight: ROW_HEIGHT,
         height: LIST_HEIGHT,
         setVisibleRange: () => {},
         rowState: (r: RowView) => r.state,
@@ -790,7 +789,6 @@ describe("edgeLoader", () => {
         rows,
         atStart: false,
         atEnd: true,
-        rowHeight: ROW_HEIGHT,
         height: LIST_HEIGHT,
         setVisibleRange: edgeLoader(() => view),
         renderRow: () => null,
