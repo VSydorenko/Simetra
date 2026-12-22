@@ -499,11 +499,16 @@ describe("CardHost — показ", () => {
     expect(table.textContent).not.toContain(owner)
   })
 
+  // Без ТЧ: недочитана ТЧ закриває кожне поле картки (`section-incomplete`).
+  const withoutSections = [
+    { ...task, tabularSections: [] },
+    ...OBJECTS.slice(1),
+  ]
+
   /** The card over a row of an open list; the read of the card waits for `read()`. */
   async function openedFromList() {
     const o = await opened({
-      // Без ТЧ: недочитана ТЧ закриває всю картку сама (`section-incomplete`).
-      objects: [{ ...task, tabularSections: [] }, ...OBJECTS.slice(1)],
+      objects: withoutSections,
       before: async (runtime, fake) => {
         const { core } = runtimeHandleOf(runtime)
         core.view({ kind: "full", object: TASK }).subscribe(() => {})
@@ -532,7 +537,7 @@ describe("CardHost — показ", () => {
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ notes: "mine" })
   })
 
-  it("поле, яке чернетка вже тримає, лишається редагованим, коли застаріло; інше — ні", async () => {
+  it("поле, яке чернетка вже тримає, лишається редагованим, коли застаріло; решту закриває ТЧ старої версії", async () => {
     const o = await opened()
     type(o.c, "notes", "mine")
     await act(() => o.events.fieldStale(TASK, K, { title: "newer" }))
@@ -542,7 +547,17 @@ describe("CardHost — показ", () => {
     expect(input(o.c, "notes")?.value).toBe("mine too")
   })
 
-  it("editable = false (поле шапки застаріле) — поля лише для показу", async () => {
+  it("застаріле поле закрите, свіже поле того самого рядка редаговане; «Зберегти» чекає дочитування", async () => {
+    const o = await opened({ objects: withoutSections })
+    await act(() => o.events.fieldStale(TASK, K, { title: "newer" }))
+    expect(input(o.c, "notes")).toBeNull()
+    expect(input(o.c, "title")?.value).toBe("newer")
+    type(o.c, "title", "mine")
+    expect(input(o.c, "title")?.value).toBe("mine")
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
+  })
+
+  it("шапка новіша за ТЧ (і поле застаріле) — поля лише для показу", async () => {
     const o = await opened()
     expect(input(o.c, "title")).not.toBeNull()
     // Новіша шапка без лінивого `notes` приходить чужою зміною: поле `notes`
