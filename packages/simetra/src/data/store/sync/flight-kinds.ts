@@ -40,7 +40,7 @@ export type FailureCounts =
 /**
  * Що робить збій ключів за причиною (ядро даних «Осідання»). */
 export type KeysFailure =
-  | "composition-unconfirmed" // `signal`: «склад не підтверджено» й `needsRefresh`
+  | "composition-unconfirmed" // `signal`: вимога «склад не підтверджено»
   | "requirement-budget" // `requirement`: бюджет вимоги; хвіст нічого не ставить
   | "reply-to-requester" // `write-confirm`: наслідок запитувачу й `markUnconfirmed`
 
@@ -134,7 +134,7 @@ export const keysDiscarded = (
 /**
  * Перевизначення правил за кодом рядка Додатка Б, де `main`
  * різниться всередині виду. K2 (`requirement` «мінімальна версія» приймача)
- * на збої веде себе як K1 (`needsRefresh` і «склад не підтверджено»), а не як
+ * на збої веде себе як K1 (вимога «склад не підтверджено»), а не як
  * хвіст K3. `scheduleRetry` K2 — гачок після області запису, тож це дані
  * збою, а не порядку.
  */

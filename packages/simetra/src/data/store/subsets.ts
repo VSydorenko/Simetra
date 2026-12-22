@@ -180,7 +180,7 @@ export interface Subset extends ReaderTarget {
   error: CommandError | DataError<DataStateCode> | undefined
   /**
    * The user's refresh is due (the new-rows banner of a system re-read,
-   * `client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»; a failed key read of the receiver). The snapshot's `needsRefresh`
+   * `client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»). The snapshot's `needsRefresh`
    * also shows an unconfirmed composition (the requirement of the record, `client-data.md` «Ціль і вимога») of an
    * invisible view or of any view on a hidden tab: that part is derived, not
    * stored here.

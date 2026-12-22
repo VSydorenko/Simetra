@@ -18,7 +18,7 @@ import { staleKernel } from "./server-transport"
  * плюс сигнал фейковим каналом, тож клієнт отримує її тим самим шляхом, що
  * у застосунку (пачка сигналів, читання ключів, знімок прав). Ядро помічник
  * не віддає: тест бачить лише наслідок через публічний знімок. Пише в ядро
- * лише `refreshNeeded` — стан, якого жодна подія сервера не дає.
+ * лише `refreshNeeded`: він ставить позначку прямо.
  */
 
 // Пачка сигналів закривається реальним таймером тиші; запас — на макрозадачу.
@@ -194,9 +194,9 @@ export function serverEvents(runtime: DataRuntime) {
 
     /**
      * The views of the object ask the user to refresh (`needsRefresh`) until
-     * a user refresh succeeds. The mark is set directly: no server event
-     * leaves it on a visible card any more, since a failed keys read is
-     * followed at once by a system re-read.
+     * a user refresh succeeds. The helper sets the mark directly. A failed
+     * keys read leaves no mark; a list gets it when a re-read finds a row out
+     * of its place in the sort order.
      */
     async refreshNeeded(object: string, key: Key) {
       stored(object, key)
