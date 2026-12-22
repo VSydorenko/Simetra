@@ -60,7 +60,9 @@ ADR-0124. This file holds the operating details.
   changes only documentation (every file under `docs/` or a Markdown file
   outside `packages/`) runs only the `Checks` job, and in it only the format check
   and the tests that read `docs/` — those live in `*.docs.test.ts` files and run
-  with `pnpm test:docs`; a push to `main` runs every job. It
+  with `pnpm test:docs`; a docs-only push on top of a green full run of the
+  same PR against the same base skips the heavy jobs too (the `Changes` job
+  prints the reason); a push to `main` runs every job. It
   does not run the anchor check — run it yourself whenever you edit docs or skills,
   or rename or move a file. Releases and npm publishing —
   `docs/architecture/release.md`.
