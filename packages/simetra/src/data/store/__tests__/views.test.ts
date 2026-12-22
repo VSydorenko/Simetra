@@ -7,15 +7,13 @@ import {
   type OrderBy,
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  catalogEntry,
-  catalogEntryAttribute,
-} from "../../../model/runtime/__tests__/entries"
+import {} from "../../../model/runtime/__tests__/entries"
 import { DataError } from "../../errors"
 import { coreInternals } from "../core"
 import { createRowViews } from "../snapshot"
 import { DEFAULT_CORE_LIMITS, type ViewSpec } from "../types"
 import {
+  bigTask,
   ORG,
   TASK,
   S,
@@ -68,13 +66,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-const bigTask = catalogEntry({
-  attributes: [
-    ...catalogEntry().attributes,
-    catalogEntryAttribute({ name: "big", column: "big", type: "BigInt" }),
-  ],
-})
-
 describe("view registry and holds", () => {
   it("gives a bigint operand the form of its integer text", () => {
     const { core } = setup({ objects: [bigTask] })
@@ -92,6 +83,32 @@ describe("view registry and holds", () => {
         },
       })
     expect(form(9007199254740993n, 7n)).toBe(form("9007199254740993", "7"))
+  })
+
+  const cyclic: Record<string, unknown> = {}
+  cyclic.self = cyclic
+  const throwing = {
+    get x(): never {
+      throw new Error("getter of an operand")
+    },
+  }
+  it.each([
+    ["a cyclic operand", "eq", cyclic, "where.value"],
+    ["a throwing getter", "eq", throwing, "where.value"],
+    ["a cyclic item of in", "in", [cyclic], "where.value.0"],
+  ] as const)("refuses %s at its path", (_, op, value, path) => {
+    const { core } = setup()
+    expect(() =>
+      core.view({
+        kind: "full",
+        object: TASK,
+        where: { attribute: "title", op, value },
+      })
+    ).toThrow(
+      expect.objectContaining({
+        error: { code: "command.invalid", path, pathKind: "structural" },
+      }) as unknown as Error
+    )
   })
 
   it("returns the same handle for equal forms", () => {

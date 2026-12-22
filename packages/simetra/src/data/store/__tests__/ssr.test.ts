@@ -18,11 +18,10 @@ import {
 import type { CatalogEntry, RightsRow, RightsSnapshot } from "simetra/model"
 import {
   SCOPE_KIND_ID,
-  catalogEntry,
-  catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import {
+  bigTask,
   ORG,
   S,
   TASK,
@@ -152,13 +151,6 @@ const expectSameViews = (
 
 const heldSpecs = (core: CoreSession) =>
   [...coreInternals(core).registry.subsets()].map((s) => s.form.spec)
-
-const bigTask = catalogEntry({
-  attributes: [
-    ...catalogEntry().attributes,
-    catalogEntryAttribute({ name: "big", column: "big", type: "BigInt" }),
-  ],
-})
 
 describe("what the snapshot carries", () => {
   it("a view with a bigint operand: its spec carries the integer text", async () => {

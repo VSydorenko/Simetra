@@ -12,8 +12,6 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   SCOPE_KIND_ID,
-  catalogEntry,
-  catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { SUBJECT, clientCatalog, ok } from "../../__tests__/support"
@@ -24,6 +22,7 @@ import { coreInternals } from "../../store/core"
 import { createRuntimeHolder, type RuntimeHolder } from "../../runtime/holder"
 import { createDataRuntime, type DataRuntime } from "../../runtime/runtime"
 import {
+  bigTask,
   OBJECTS,
   TASK,
   isCard,
@@ -50,13 +49,6 @@ import {
 } from "../index"
 
 const BIG = 9007199254740993n
-const bigTask = catalogEntry({
-  attributes: [
-    ...catalogEntry().attributes,
-    catalogEntryAttribute({ name: "big", column: "big", type: "BigInt" }),
-  ],
-})
-
 // Хуки тестуються над справжнім рантаймом і фейковим сервером: перевіряється
 // публічний шлях `createDataRuntime` → тримач → хук, без підміни ядра.
 

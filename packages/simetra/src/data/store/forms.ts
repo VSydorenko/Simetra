@@ -58,26 +58,41 @@ export interface FormContext {
 }
 
 // Операнд умови — дані JSON: ключ форми й знімок SSR інакше не серіалізуються.
-// Без `bigint` — те саме значення: вигляд тримає опис викликача, а не копію.
-function operandText(value: unknown): unknown {
-  if (typeof value === "bigint") return String(value)
-  if (Array.isArray(value)) {
-    const items = value.map(operandText)
-    return items.every((item, i) => Object.is(item, value[i])) ? value : items
-  }
-  if (typeof value !== "object" || value === null) return value
-  const proto: unknown = Object.getPrototypeOf(value)
-  if (proto !== Object.prototype && proto !== null) return value
-  const entries = Object.entries(value)
-  const out = entries.map(([key, item]) => [key, operandText(item)] as const)
+// `bigint` стає цілим текстом лише в `value` умови й у прямих елементах `in`:
+// в об'єкти операндів обхід не заходить, їх судить обчислювач.
+const integerText = (value: unknown): unknown =>
+  typeof value === "bigint" ? String(value) : value
+
+// Без змін — те саме значення: вигляд тримає опис викликача, а не копію.
+function mapSame(
+  items: readonly unknown[],
+  map: (item: unknown) => unknown
+): readonly unknown[] {
+  const out = items.map(map)
+  return out.every((item, i) => Object.is(item, items[i])) ? items : out
+}
+
+function operandText(node: unknown): unknown {
+  if (typeof node !== "object" || node === null) return node
+  const entries = Object.entries(node)
+  const out = entries.map(([key, item]: [string, unknown]) => {
+    if (key === "value") {
+      const text = Array.isArray(item)
+        ? mapSame(item, integerText)
+        : integerText(item)
+      return [key, text] as const
+    }
+    if (key === "not") return [key, operandText(item)] as const
+    const children = (key === "and" || key === "or") && Array.isArray(item)
+    return [key, children ? mapSame(item, operandText) : item] as const
+  })
   return out.every(([, item], i) => Object.is(item, entries[i]![1]))
-    ? value
+    ? node
     : Object.fromEntries(out)
 }
 
 // Фільтр понад межі — як є: обхід міг би не завершитись, відмовить
-// обчислювач. Межі судять лише дерево умов, не значення операндів: операнд,
-// що посилається сам на себе, не є даними JSON і падає нативною помилкою.
+// обчислювач.
 const plainOperands = (where: Filter): Filter =>
   filterWithinLimits(where) ? (operandText(where) as Filter) : where
 

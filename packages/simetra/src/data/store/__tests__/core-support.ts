@@ -75,6 +75,14 @@ export const rankedTask: CatalogEntry = catalogEntry({
   attributes: [...task.attributes, rankAttribute],
 })
 
+/** The task with a `BigInt` field: a `bigint` operand is legal there. */
+export const bigTask: CatalogEntry = catalogEntry({
+  attributes: [
+    ...task.attributes,
+    catalogEntryAttribute({ name: "big", column: "big", type: "BigInt" }),
+  ],
+})
+
 export const MEMBER = "Catalog.OrgMember"
 /** The membership catalog of the organization root with a creator. */
 export const orgMember: CatalogEntry = catalogEntry({
