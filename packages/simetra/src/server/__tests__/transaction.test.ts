@@ -1,6 +1,7 @@
 import {
   CommandFailure,
   PINNED_SESSION_SETTINGS,
+  diagnosticEventSchema,
   runtimeCatalogSchema,
   type CommandError,
   type Operation,
@@ -23,6 +24,7 @@ import {
   databaseError,
   recordingSink,
   shape,
+  recordsOf,
   shapesOf,
 } from "./diagnostics-support"
 import { fakeDatabase, failureOf, type Answer } from "./fake-database"
@@ -64,6 +66,7 @@ import {
   create,
   createCall,
   createOrganization,
+  fieldSave,
   generatedIds,
   HARNESS_EPOCH,
   pinnedSetting,
@@ -105,6 +108,7 @@ describe("command transaction", () => {
       ],
       epoch: VERSION_EPOCH,
       reconciliation: [null],
+      previousVersions: [null],
     })
   })
 
@@ -226,7 +230,9 @@ describe("command transaction", () => {
   // колонками й тим самим кодуванням, що й `p_item`, без ключа таблиці.
   it("passes expectedValues of an update as p_expected_values", async () => {
     const { db, runtime } = await setup((text) =>
-      text.endsWith("AS r") ? { rows: [{ r: coreRow(ID, 3) }] } : undefined
+      text.endsWith("AS r")
+        ? { rows: [{ r: fieldSave(coreRow(ID, 3), 2) }] }
+        : undefined
     )
     await runtime.run(session, {
       action: "update",
@@ -253,11 +259,20 @@ describe("command transaction", () => {
   // П4 §6.9: результат несе вид звірки з `PreparedOperation.reconciliation`,
   // за позиціями операцій; не-`update` — `null`.
   describe("reconciliation of the result", () => {
-    const row = (text: string) =>
+    const row: Override = (text, params) =>
       text.includes("mark_deletion")
         ? { rows: [{ r: coreRow(OTHER, 4) }] }
         : text.endsWith("AS r")
-          ? { rows: [{ r: coreRow(ID, 3) }] }
+          ? {
+              rows: [
+                {
+                  r:
+                    params[2] === null
+                      ? coreRow(ID, 3)
+                      : fieldSave(coreRow(ID, 3), 2),
+                },
+              ],
+            }
           : undefined
     const withBase: Operation = {
       action: "update",
@@ -313,9 +328,172 @@ describe("command transaction", () => {
     })
   })
 
+  // «До» — версія рядка під замком першої фази (`docs/architecture/posting.md`
+  // «Версія «до»»): за полями її знає лише ядро, на решті шляхів — T3.
+  describe("previousVersions of the result", () => {
+    const update = (id: string, extra: object = {}): Operation => ({
+      action: "update",
+      object: CLIENT,
+      id,
+      expectedVersion: 2,
+      values: { code: "B" },
+      ...extra,
+    })
+    const byFields = (id: string) =>
+      update(id, { expectedValues: { code: "A" } })
+    /** `save` відповідає рядком свого ключа; версія «до» — за ключем. */
+    const saveOf =
+      (previous: Record<string, number>): Override =>
+      (text, params) => {
+        if (!text.includes('"client_save"')) return undefined
+        const { id } = JSON.parse(params[0]!) as { id: string }
+        const saved = coreRow(id, 90)
+        return {
+          rows: [
+            { r: params[2] === null ? saved : fieldSave(saved, previous[id]!) },
+          ],
+        }
+      }
+
+    it("a batch of two updates by fields: each position has the version of its own row", async () => {
+      const { runtime } = await setup(saveOf({ [ID]: 41, [OTHER]: 52 }))
+      const result = await runtime.run(session, [byFields(ID), byFields(OTHER)])
+      expect(result.previousVersions).toEqual([41, 52])
+      // Обгортка далі фази не йде.
+      expect(result.rows).toEqual([
+        { ref: ID, version: 90, code: "A", company: COMPANY },
+        { ref: OTHER, version: 90, code: "A", company: COMPANY },
+      ])
+      expect(result.changes.map((c) => [c.id, c.version, c.scope])).toEqual([
+        [ID, 90, COMPANY],
+        [OTHER, 90, COMPANY],
+      ])
+    })
+
+    it("an update by version gives the version it sent", async () => {
+      const { runtime } = await setup(saveOf({}))
+      const result = await runtime.run(session, update(ID))
+      expect(result.previousVersions).toEqual([2])
+    })
+
+    it("an inheriting update gives the version the earlier operation left", async () => {
+      const { runtime } = await setup(saveOf({}))
+      const result = await runtime.run(session, [
+        update(ID),
+        { ...update(ID), expectedVersion: undefined } as Operation,
+      ])
+      expect(result.previousVersions).toEqual([2, 90])
+    })
+
+    it("a create after another operation of the same key is still null", async () => {
+      const { runtime } = await setup(saveOf({}))
+      const result = await runtime.run(session, [update(ID), create])
+      expect(result.previousVersions).toEqual([2, null])
+    })
+
+    // Старий `save` у базі (голий рядок) чи обгортка без версії: запасне
+    // значення сховало б чужу зміну, тож лише відкат.
+    it.each<[string, string]>([
+      ["a bare row", coreRow(ID, 3)],
+      ["a wrapper without the version", `{"row":${coreRow(ID, 3)}}`],
+      [
+        "a wrapper with a null version",
+        `{"row":${coreRow(ID, 3)},"previousVersion":null}`,
+      ],
+      [
+        "a wrapper with a version that is not an integer",
+        `{"row":${coreRow(ID, 3)},"previousVersion":"x"}`,
+      ],
+      [
+        "a wrapper with a version past the safe range",
+        `{"row":${coreRow(ID, 3)},"previousVersion":"9007199254740993"}`,
+      ],
+      ["a wrapper without the row", `{"previousVersion":"2"}`],
+    ])("rolls back an update by fields answered with %s", async (_, r) => {
+      const { db, runtime, log } = await setup((text) =>
+        text.includes('"client_save"') ? { rows: [{ r }] } : undefined
+      )
+      expect(await failureOf(runtime.run(session, byFields(ID)))).toEqual({
+        fate: "not_applied",
+        code: "command.internal",
+      })
+      expect(db.calls).toContainEqual(ROLLBACK)
+      expect(db.calls).not.toContainEqual(COMMIT)
+      // Текст — частина контракту: він каже операторові, що робити.
+      const causes = recordsOf(log).map(({ cause }) => cause?.message ?? "")
+      expect(causes).toContainEqual(
+        expect.stringMatching(
+          /^runtime\.save-shape-mismatch: .*Catalog\.Client.*Apply the metadata.*restart the hosts/
+        )
+      )
+      expect(causes.join()).not.toContain(COMPANY)
+    })
+
+    // Типовий приймач тексту причини не пише, тож без коду оператор не
+    // відрізнив би базу від іншої збірки від решти аномалій.
+    it.each<[string, Operation, string, { code?: string }]>([
+      [
+        "a save function of another build",
+        byFields(ID),
+        coreRow(ID, 3),
+        { code: "runtime.save-shape-mismatch" },
+      ],
+      ["any other anomaly", update(ID), fieldSave(coreRow(ID, 3), 2), {}],
+    ])(
+      "the default journal names the code only for its cause: %s",
+      async (_, operation, r, code) => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {})
+        try {
+          const { runtime } = await setup(
+            (text) =>
+              text.includes('"client_save"') ? { rows: [{ r }] } : undefined,
+            { diagnostics: undefined }
+          )
+          expect(await failureOf(runtime.run(session, operation))).toEqual({
+            fate: "not_applied",
+            code: "command.internal",
+          })
+          const lines = error.mock.calls.map(([line]) => String(line))
+          const events = lines.map((line) =>
+            diagnosticEventSchema.parse(JSON.parse(line))
+          )
+          expect(events.map(({ name }) => name)).toEqual([
+            "runtime.database-error",
+            "runtime.call",
+          ])
+          const { code: found, database } = events[0]!
+          expect({ code: found, database }).toEqual({ ...code, database: {} })
+          // Межа виклику причини не називає: її код — той, що пішов назовні.
+          expect(events[1]!.code).toBe("command.internal")
+          for (const hidden of [
+            COMPANY,
+            "Catalog.Client",
+            "Apply the metadata",
+          ])
+            expect(lines.join()).not.toContain(hidden)
+        } finally {
+          error.mockRestore()
+        }
+      }
+    )
+
+    it("rolls back an update by version answered with the wrapper", async () => {
+      const { db, runtime } = await setup((text) =>
+        text.includes('"client_save"')
+          ? { rows: [{ r: fieldSave(coreRow(ID, 3), 2) }] }
+          : undefined
+      )
+      expect(await failureOf(runtime.run(session, update(ID)))).toEqual({
+        fate: "not_applied",
+        code: "command.internal",
+      })
+      expect(db.calls).not.toContainEqual(COMMIT)
+    })
+  })
+
   it("calls delete with the id and the version", async () => {
     const { db, runtime } = await setup()
-    await runtime.run(session, {
+    const result = await runtime.run(session, {
       action: "delete",
       object: CLIENT,
       id: ID,
@@ -329,6 +507,8 @@ describe("command transaction", () => {
       COMMIT,
       { release: false },
     ])
+    // Ядро відповіло рядком версії 1: «до» — звірена версія з дроту.
+    expect(result.previousVersions).toEqual([5])
   })
 
   // Р-D1-11: перехід публікації — окрема функція ядра з дією-іменем, а
@@ -347,6 +527,8 @@ describe("command transaction", () => {
         id: ID,
         expectedVersion: 5,
       })
+      // Рядок відповіді — вже версія 6: «до» — звірена версія з дроту.
+      expect(result.previousVersions).toEqual([5])
       expect(db.calls).toEqual([
         ...OPEN,
         context(action, "page", ID),
@@ -930,6 +1112,8 @@ describe("command transaction", () => {
       [ID, 2],
       [OTHER, 3],
     ])
+    // Зайва позиція відкоченої спроби дала б відмову схеми вже після `COMMIT`.
+    expect(result.previousVersions).toEqual([null, null])
   })
 
   it("destroys the connection when ROLLBACK fails", async () => {
@@ -1073,6 +1257,7 @@ describe("scope root creation", () => {
       ],
       epoch: HARNESS_EPOCH,
       reconciliation: [null],
+      previousVersions: [null],
     })
   })
 

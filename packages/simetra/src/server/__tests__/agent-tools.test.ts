@@ -118,6 +118,7 @@ function fake(
         changes: [],
         epoch: "e",
         reconciliation: batch.map(() => null),
+        previousVersions: batch.map(() => 1),
       }
       if (out instanceof Error) throw out
       return out
@@ -498,6 +499,7 @@ describe("result size (Р-F3-11)", () => {
       })),
       epoch: "e",
       reconciliation: Array.from({ length: n }, () => null),
+      previousVersions: Array.from({ length: n }, () => 1),
     })
     // Крок 1: достатньо урізати рядки до ключа й версії.
     const slim = fake({ run: () => big(10), maxResultChars: 1800 })
@@ -529,6 +531,7 @@ describe("result size (Р-F3-11)", () => {
         changes: [{ object: CLIENT, id: ID, version: 2, operation: "create" }],
         epoch: "e".repeat(64),
         reconciliation: [null],
+        previousVersions: [null],
       }),
     })
     const r = ok(
@@ -784,6 +787,7 @@ describe("write fate", () => {
       changes: [],
       epoch: "e",
       reconciliation: [null],
+      previousVersions: [null],
     } as unknown as CommandResult
     const f = fake({ run: () => throwing })
     const r = failed(
@@ -985,6 +989,7 @@ describe("MCP presentation (Р-F3-10)", () => {
         changes: [],
         epoch: "e",
         reconciliation: Array.from({ length: 10 }, () => null),
+        previousVersions: Array.from({ length: 10 }, () => 1),
       }),
     })
     return [

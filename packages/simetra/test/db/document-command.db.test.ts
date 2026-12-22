@@ -330,11 +330,32 @@ describe("document command core", () => {
       expect(result).toEqual(conflict(E.conflict.fields, await versionOf("D1")))
     })
 
-    it("an equal base passes with a stale version", async () => {
-      const result = await run("w", { id: key("D1"), date: later }, "0", {
-        expected: { date: await dateOf("D1") },
-      })
-      expect(result).toMatchObject({ id: key("D1") })
+    // Чужа зміна іншого поля між читанням і записом: «до» — версія рядка під
+    // замком, не версія клієнта
+    it("an equal base passes with a stale version; previousVersion is the locked one", async () => {
+      const read = await versionOf("D1")
+      const client = tx.client()
+      await client.query("SAVEPOINT foreign_change")
+      try {
+        await client.query(
+          "UPDATE public.task SET region_id = $2 WHERE id = $1",
+          [key("D1"), key("r2")]
+        )
+        const locked = await versionOf("D1")
+        expect(locked).not.toBe(read)
+        const result = await run("w", { id: key("D1"), date: later }, read, {
+          expected: { date: await dateOf("D1") },
+        })
+        expect(result).toEqual({
+          row: expect.objectContaining({ id: key("D1") }),
+          previousVersion: locked,
+        })
+        expect((result as { row: { version: string } }).row.version).not.toBe(
+          locked
+        )
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT foreign_change")
+      }
     })
 
     it("without a base the version is compared", async () => {
