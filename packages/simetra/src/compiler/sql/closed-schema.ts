@@ -2,7 +2,7 @@ import type { AccessPriv, GrantStmt, Node } from "libpg-query"
 import {
   KIND_REGISTRY,
   PROVIDER_OWNER_ROLES,
-  type PhysicalSnapshot,
+  type PhysicalTable,
 } from "simetra/model"
 import { ownsTarget } from "../function-execute"
 import type { ParsedObject } from "../stages/files"
@@ -26,16 +26,16 @@ import { grantObjects, type VerbatimUnit } from "./units"
  * інший шар відкриває.
  */
 
-/** Об'єкт виду в базі: роль запиту користується ним за правами виду. */
-export interface KindRelation {
+/** Таблиця виду: роль запиту користується нею за правами виду. */
+export interface KindTable {
   schema: string
-  /** `table:<схема.ім'я>` чи `enumType:<схема.ім'я>`. */
+  /** `table:<схема.ім'я>`. */
   identity: string
 }
 
 export interface ClosedSchemaInput {
   units: readonly VerbatimUnit[]
-  kindRelations: readonly KindRelation[]
+  kindTables: readonly KindTable[]
   declared: readonly DeclaredFunction[]
   /** Форми метаданих (`staticFormSources`): `EXECUTE` їм дає платформа. */
   forms: readonly PlatformFormSource[]
@@ -48,36 +48,25 @@ export interface ClosedSchemaInput {
 }
 
 /**
- * Таблиці й енам-типи об'єктів видів. Прийнята таблиця чи тип сюди не входять:
- * їх відкриває лише грант.
+ * Таблиці об'єктів видів. Прийнята таблиця сюди не входить: її відкриває лише
+ * грант. Енам-типів тут немає: тип у базі має лише прийнятий `PgEnum`, а
+ * перерахування виду — текст.
  */
-export function kindRelations(
+export function kindTablesOf(
   objects: readonly ParsedObject[],
-  physical: PhysicalSnapshot
-): KindRelation[] {
+  tables: readonly PhysicalTable[]
+): KindTable[] {
   const kinds = new Set(
     objects
       .filter((o) => KIND_REGISTRY[o.kind].sqlModule === "closed")
       .map((o) => o.id)
   )
-  const of = (
-    cls: "table" | "enumType",
-    relations: readonly {
-      schema: string
-      name: string
-      origin: PhysicalSnapshot["tables"][number]["origin"]
-    }[]
-  ) =>
-    relations
-      .filter((r) => "objectId" in r.origin && kinds.has(r.origin.objectId))
-      .map((r) => ({
-        schema: r.schema,
-        identity: unitIdentity(cls, r.schema, r.name),
-      }))
-  return [
-    ...of("table", physical.tables),
-    ...of("enumType", physical.enumTypes),
-  ]
+  return tables
+    .filter((t) => "objectId" in t.origin && kinds.has(t.origin.objectId))
+    .map((t) => ({
+      schema: t.schema,
+      identity: unitIdentity("table", t.schema, t.name),
+    }))
 }
 
 const FUNCTION_OBJECTS: ReadonlySet<string> = new Set([
@@ -100,7 +89,7 @@ const givesUsage = (privileges: readonly Node[] = []) =>
   })
 
 /**
- * Що відкриває схему: ідентичності одиниць і об'єктів; порожньо — схема
+ * Що відкриває схему: ідентичності одиниць і таблиць; порожньо — схема
  * закрита. Порядок операторів не моделюється, тож `REVOKE` гранту не скасовує
  * (fail-closed). Типовий `EXECUTE` для `PUBLIC` на сусідній функції схеми не
  * відкриває: `USAGE` за ним ніхто не дістає.
@@ -158,7 +147,7 @@ export function schemaOpeners(
     if (formPurposes(form).length > 0)
       open(schema, functionIdentity(schema, name, []))
   }
-  for (const { schema, identity } of input.kindRelations) open(schema, identity)
+  for (const { schema, identity } of input.kindTables) open(schema, identity)
   return (schema) =>
     // `USAGE` на `public` має `PUBLIC`: її не закрити, хоч би що в ній лежало.
     schema === "public"

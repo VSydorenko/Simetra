@@ -21,7 +21,7 @@ import {
   READ_POLICY,
   policyFiles,
 } from "./fixtures/policy-function"
-import { catalog, uuid } from "./helpers"
+import { catalog, customTable, uuid } from "./helpers"
 
 let parse: SqlParser
 let plpgsql: PlpgsqlParser
@@ -125,7 +125,7 @@ const policy = (
 const POLICY = policy()
 
 type Options = Partial<
-  Pick<PolicyFunctionsInput, "forms" | "declared" | "kindRelations">
+  Pick<PolicyFunctionsInput, "forms" | "declared" | "kindTables">
 >
 
 function input(sql: string, options: Options = {}): PolicyFunctionsInput {
@@ -140,7 +140,7 @@ function input(sql: string, options: Options = {}): PolicyFunctionsInput {
     tables: TABLES,
     forms: [],
     declared: [],
-    kindRelations: [],
+    kindTables: [],
     parse,
     ...options,
   }
@@ -386,7 +386,7 @@ describe("policyFunctions: checkOwnKey", () => {
     },
     {
       name: "a column of another table",
-      clauses: "WITH CHECK (docs.team_id IN (SELECT sets.f()))",
+      clauses: "WITH CHECK (docs.doc_id IN (SELECT sets.f()))",
     },
     {
       name: "an unknown column",
@@ -541,7 +541,7 @@ describe("policyFunctions: the closed schema", () => {
     {
       name: "a table of a kind",
       options: () => ({
-        kindRelations: [{ schema: "sets", identity: "table:sets.item" }],
+        kindTables: [{ schema: "sets", identity: "table:sets.item" }],
       }),
       openedBy: "table:sets.item",
     },
@@ -571,6 +571,11 @@ describe("policyFunctions: the closed schema", () => {
     {
       name: "revoked default privileges on schemas",
       sql: "ALTER DEFAULT PRIVILEGES REVOKE USAGE ON SCHEMAS FROM simetra_user;",
+    },
+    // Без `USAGE` такий привілей нічого не дає, тож схеми не відкриває.
+    {
+      name: "default privileges on sequences",
+      sql: "ALTER DEFAULT PRIVILEGES IN SCHEMA sets GRANT USAGE ON SEQUENCES TO simetra_user;",
     },
     {
       name: "a neighbour function with the default EXECUTE of PUBLIC",
@@ -636,12 +641,12 @@ describe("policyFunctions: the closed schema", () => {
   })
 
   it("names the first openers and counts the rest", () => {
-    const kindRelations = [1, 2, 3, 4, 5, 6, 7].map((n) => ({
+    const kindTables = [1, 2, 3, 4, 5, 6, 7].map((n) => ({
       schema: "sets",
       identity: `table:sets.t${n}`,
     }))
     expect(
-      judged(fn() + policy(undefined, { cmd: "ALL" }), { kindRelations })
+      judged(fn() + policy(undefined, { cmd: "ALL" }), { kindTables })
     ).toEqual(
       refused(
         "openSchema",
@@ -819,7 +824,7 @@ describe("policy functions in a compile", () => {
 
   // Факти схеми, яких суддя сам не бачить, дає конвеєр: об'єкти видів і
   // декларації.
-  it("a kind object and a declared function open the schema of a policy function", async () => {
+  it("a table of a kind and a declared function open the schema of a policy function", async () => {
     const files = policyFiles(
       POLICY_FUNCTION() +
         READ_POLICY() +
@@ -858,5 +863,37 @@ describe("policy functions in a compile", () => {
         "function:sets.h(), table:sets.item",
       ],
     ])
+  })
+
+  // Прийнята таблиця — не об'єкт виду: без гранту нею користується лише власник.
+  it("an adopted table without a grant leaves the schema closed", async () => {
+    const files = policyFiles(
+      POLICY_FUNCTION() + READ_POLICY() + DOCS_GRANT(),
+      POLICY_DEBT()
+    )
+    files.set(
+      "custom-tables/Notes/Notes.meta.json",
+      JSON.stringify(
+        customTable("Notes", {
+          schema: "sets",
+          physicalName: "notes",
+          columns: [
+            {
+              id: uuid(7041),
+              name: "id",
+              physicalName: "id",
+              type: "UUID",
+              notNull: true,
+            },
+          ],
+          primaryKey: { name: "notes_pkey", columns: ["id"] },
+        })
+      )
+    )
+    const result = await compile(files)
+    expect(result.diagnostics).toEqual([])
+    expect(result.model!.physical.tables).toContainEqual(
+      expect.objectContaining({ schema: "sets", name: "notes" })
+    )
   })
 })

@@ -159,7 +159,7 @@ import { copyColumns } from "./copy-columns"
 import { buildExternalSessionUnits } from "./external-session-units"
 import { buildSchemaUsageUnits } from "./schema-usage"
 import { loadPlpgsqlParser } from "./sql/plpgsql"
-import { kindRelations } from "./sql/closed-schema"
+import { kindTablesOf } from "./sql/closed-schema"
 import { policyFunctions, type PolicyFunctions } from "./sql/policy-functions"
 import { assertPinnedSearchPath } from "./sql/pinned-search-path"
 import { embedRowRules } from "./sql/row-rule"
@@ -1664,7 +1664,7 @@ export function sqlStage(stage1: FilesStageResult, parse: SqlParser) {
           units: sql.units,
           tables: stage3.physical.tables,
           forms: staticFormSources(stage1.objects, stage1.project),
-          kindRelations: kindRelations(stage1.objects, stage3.physical),
+          kindTables: kindTablesOf(stage1.objects, stage3.physical.tables),
           declared,
           parse,
         })

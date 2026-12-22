@@ -4,7 +4,7 @@ import { compareStrings, diagnostic, type Diagnostic } from "../diagnostics"
 import { CURRENT_USER_FUNCTION } from "../platform/names"
 import type { PlatformFormSource } from "./closed-forms"
 import { routineLanguage } from "./closed-forms"
-import { schemaOpeners, type KindRelation } from "./closed-schema"
+import { schemaOpeners, type KindTable } from "./closed-schema"
 import type { DeclaredFunction } from "./declarations"
 import { isSecurityDefiner } from "./definer-reads"
 import { unitCalls } from "./dependencies"
@@ -100,8 +100,8 @@ export interface PolicyFunctionsInput {
    * виміру): функцією політики вони не бувають.
    */
   forms: readonly PlatformFormSource[]
-  /** Об'єкти видів і декларації: вони відкривають свою схему. */
-  kindRelations: readonly KindRelation[]
+  /** Таблиці видів і декларації: вони відкривають свою схему. */
+  kindTables: readonly KindTable[]
   declared: readonly DeclaredFunction[]
   parse: SqlParser
 }
