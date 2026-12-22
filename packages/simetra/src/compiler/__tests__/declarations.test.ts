@@ -677,13 +677,16 @@ describe("a policy function and its declaration", () => {
       POLICY_FUNCTION() + READ_POLICY() + DOCS_GRANT(),
       POLICY_DEBT()
     )
-    files.set(POLICY_FUNCTIONS, functionsFile(declaration({ name: "f" })))
+    files.set(
+      POLICY_FUNCTIONS,
+      functionsFile(declaration({ schema: "sets", name: "f" }))
+    )
     expect(await declarationDiagnostics(files)).toEqual([
       [
         "sql.declaration-platform-form",
         POLICY_FUNCTIONS,
         "/functions/0",
-        { ...keyParams("public", "f"), form: "policyFunction" },
+        { ...keyParams("sets", "f"), form: "policyFunction" },
       ],
     ])
   })
@@ -695,18 +698,16 @@ describe("a policy function and its declaration", () => {
       policyFiles(POLICY_FUNCTION() + DOCS_GRANT(), POLICY_DEBT([]))
     )
     expect(diagnostics.map((d) => [d.code, d.params?.function])).toEqual([
-      ["sql.definer-caller-unchecked", "public.f"],
+      ["sql.definer-caller-unchecked", "sets.f"],
     ])
   })
 
   // Одна функція — одна причина ремонту (§5.8): поки стоїть
   // `sql.policy-helper-correlated`, `sql.definer-caller-unchecked` тієї самої
   // функції не з'являється, а кожен шлях ремонту знімає обидва коди.
-  // Стан відмови: роль політики-викликача без `SELECT` на T (`policyRoles`).
+  // Стан відмови: роль без сесії в `TO` політики-викликача (`policyRoles`).
   const REFUSED =
-    POLICY_FUNCTION() +
-    READ_POLICY("simetra_user, simetra_command") +
-    DOCS_GRANT()
+    POLICY_FUNCTION() + READ_POLICY("simetra_user, simetra_anon") + DOCS_GRANT()
   // Режим ремонту веде стадії далі за помилками класу ремонту, тож без
   // поглинання обидва коди тут стояли б поряд
   const codesOf = async (files: Map<string, string>) =>
@@ -718,17 +719,14 @@ describe("a policy function and its declaration", () => {
 
   it("while sql.policy-helper-correlated stands, it absorbs sql.definer-caller-unchecked", async () => {
     expect(await codesOf(policyFiles(REFUSED, POLICY_DEBT()))).toEqual([
-      ["sql.policy-helper-correlated", "public.f", "policyRoles"],
+      ["sql.policy-helper-correlated", "sets.f", "policyRoles"],
     ])
   })
 
   it("the repair into the policy-function form clears both codes", async () => {
     expect(
       await codesOf(
-        policyFiles(
-          REFUSED + DOCS_GRANT("simetra_command"),
-          POLICY_DEBT(["docs_read"], ["simetra_user", "simetra_command"])
-        )
+        policyFiles(REFUSED.replace(", simetra_anon", ""), POLICY_DEBT())
       )
     ).toEqual([])
   })
@@ -737,7 +735,10 @@ describe("a policy function and its declaration", () => {
     // Політика більше не кличе функцію, а декларація без викликачів закриває
     // її `EXECUTE`: це вже звичайна задекларована definer-функція
     const files = policyFiles(POLICY_FUNCTION() + DOCS_GRANT(), POLICY_DEBT([]))
-    files.set(POLICY_FUNCTIONS, functionsFile(declaration({ name: "f" }, [])))
+    files.set(
+      POLICY_FUNCTIONS,
+      functionsFile(declaration({ schema: "sets", name: "f" }, []))
+    )
     expect(await codesOf(files)).toEqual([])
   })
 
@@ -754,7 +755,7 @@ describe("a policy function and its declaration", () => {
     )
     const parse = await loadSqlParser()
     const plpgsql = await loadPlpgsqlParser()
-    const { sql, stage3, declared, policies } = sqlStage(stage1, parse, plpgsql)
+    const { sql, stage3, declared, policies } = sqlStage(stage1, parse)
     expect(policies.functions.map((f) => f.function.name)).toEqual(["f"])
     const unchecked = (given: typeof policies) =>
       checkDefinerReads(
@@ -771,7 +772,7 @@ describe("a policy function and its declaration", () => {
         .map((d) => d.params?.function)
     expect(unchecked(policies)).toEqual([])
     expect(unchecked({ functions: [], diagnostics: [], refused: [] })).toEqual([
-      "public.f",
+      "sets.f",
     ])
   })
 })

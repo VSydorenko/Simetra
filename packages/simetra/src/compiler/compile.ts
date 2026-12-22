@@ -238,22 +238,14 @@ export async function physicalNames(
   files: ReadonlyMap<string, string>
 ): Promise<Pick<CompiledModel, "project" | "physical"> | undefined> {
   const stage1 = readFiles(files)
-  const { stage3 } = sqlStage(
-    stage1,
-    await loadSqlParser(),
-    await loadPlpgsqlParser()
-  )
+  const { stage3 } = sqlStage(stage1, await loadSqlParser())
   return stage3 === undefined || stage1.project === undefined
     ? undefined
     : { project: stage1.project, physical: stage3.physical }
 }
 
 async function sqlStageOf(files: ReadonlyMap<string, string>) {
-  const [parse, plpgsql] = await Promise.all([
-    loadSqlParser(),
-    loadPlpgsqlParser(),
-  ])
-  return sqlStage(readFiles(files), parse, plpgsql)
+  return sqlStage(readFiles(files), await loadSqlParser())
 }
 
 /**
@@ -277,11 +269,7 @@ export async function currentDebt(
     loadSqlParser(),
     loadPlpgsqlParser(),
   ])
-  const { stage3, sql, declared, calls, policies } = sqlStage(
-    stage1,
-    parse,
-    plpgsql
-  )
+  const { stage3, sql, declared, calls, policies } = sqlStage(stage1, parse)
   if (
     stage3 === undefined ||
     sql.diagnostics.some((d) => d.code === "sql.parse")

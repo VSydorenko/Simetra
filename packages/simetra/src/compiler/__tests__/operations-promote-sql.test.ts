@@ -1429,8 +1429,8 @@ describe("promoteObject: functions are judged after the rewrite", () => {
   it("a policy function that joins the renamed table passes with the rewritten body", async () => {
     const files = await project(
       {
-        [POLICIES]: `CREATE FUNCTION app.my_notes() ${HEAD} AS $$ SELECT n.id FROM app.notes n JOIN app.counterparties c ON c.id = n.counterparty_id WHERE n.owner_id = ${ACTOR} $$;
-CREATE POLICY notes_read ON app.notes FOR SELECT TO simetra_user USING (id IN (SELECT app.my_notes()));
+        [POLICIES]: `CREATE FUNCTION sets.my_notes() ${HEAD} AS $$ SELECT n.id FROM app.notes n JOIN app.counterparties c ON c.id = n.counterparty_id WHERE n.owner_id = ${ACTOR} $$;
+CREATE POLICY notes_read ON app.notes FOR SELECT TO simetra_user USING (id IN (SELECT sets.my_notes()));
 GRANT USAGE ON SCHEMA app TO simetra_user;
 GRANT SELECT ON TABLE app.notes TO simetra_user;
 `,
@@ -1485,13 +1485,13 @@ GRANT SELECT ON TABLE app.notes TO simetra_user;
     )
   })
 
-  it("refuses a policy function whose own table loses its verbatim read policy, and names only that reason", async () => {
+  it("keeps a policy function whose own table loses its verbatim read policy (ADR-0194)", async () => {
     const UNIT = "policy:app.counterparties.counterparties_mine"
     const files = await project(
       {
-        [POLICIES]: `CREATE FUNCTION app.my_counterparties() ${HEAD} AS $$ SELECT c.id FROM app.counterparties c JOIN app.notes n ON n.counterparty_id = c.id WHERE n.owner_id = ${ACTOR} $$;
-CREATE POLICY counterparties_mine ON app.counterparties FOR SELECT TO simetra_user USING (id IN (SELECT app.my_counterparties()));
-CREATE POLICY notes_read ON app.notes FOR SELECT TO simetra_user USING (counterparty_id IN (SELECT app.my_counterparties()));
+        [POLICIES]: `CREATE FUNCTION sets.my_counterparties() ${HEAD} AS $$ SELECT c.id FROM app.counterparties c JOIN app.notes n ON n.counterparty_id = c.id WHERE n.owner_id = ${ACTOR} $$;
+CREATE POLICY counterparties_mine ON app.counterparties FOR SELECT TO simetra_user USING (id IN (SELECT sets.my_counterparties()));
+CREATE POLICY notes_read ON app.notes FOR SELECT TO simetra_user USING (counterparty_id IN (SELECT sets.my_counterparties()));
 GRANT USAGE ON SCHEMA app TO simetra_user;
 GRANT SELECT ON TABLE app.notes TO simetra_user;
 `,
@@ -1513,20 +1513,16 @@ GRANT SELECT ON TABLE app.notes TO simetra_user;
         },
       })
     )
-    const { result } = await promoted(
+    const { after } = await passes(
       files,
       mapping((input) => {
         input.conversions[UNIT] = "removed"
       })
     )
-    expect(errors(result)).toMatchObject([
-      {
-        code: "sql.policy-helper-correlated",
-        params: { function: "app.my_counterparties", reason: "policyRoles" },
-      },
-    ])
-    expect(
-      (errors(result)[0] as { params?: Json }).params?.detail
-    ).toBeUndefined()
+    const sql = after.get(POLICIES)
+    expect(sql).toContain("CREATE FUNCTION sets.my_counterparties()")
+    expect(sql).toContain("FROM app.counterparty c")
+    expect(sql).toContain("CREATE POLICY notes_read")
+    expect(sql).not.toContain("counterparties_mine")
   })
 })

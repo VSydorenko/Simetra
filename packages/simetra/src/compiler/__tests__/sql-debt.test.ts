@@ -330,7 +330,7 @@ describe("debt ratchet: policy functions", () => {
   // Функція політики — форма платформи (`ruledFunctions`): боргом не буває
   // навіть поза закритою оболонкою (її помилку дає `sql.closed-shell`), а
   // політики-викликачі й гранти прийнятої таблиці лишаються боргом.
-  const FUNCTION = "function:public.f()"
+  const FUNCTION = "function:sets.f()"
   const codes = async (sql: string, debt: readonly string[]) =>
     (await compile(policyFiles(sql, debt))).diagnostics.map((d) => [
       d.code,

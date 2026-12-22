@@ -1427,11 +1427,9 @@ describe("messages catalog", () => {
       language: 0,
       volatility: 0,
       returns: 0,
-      outputKey: 0,
-      restrictiveBound: 0,
-      actorUnbound: 0,
+      dimension: 0,
+      openSchema: 0,
       checkOwnKey: 0,
-      policyShape: 0,
       policyRoles: 0,
     } satisfies Record<PolicyFunctionReason, 0>)
     for (const locale of ["en", "uk"] as const) {
@@ -1460,7 +1458,7 @@ describe("messages catalog", () => {
       schema: "public",
       name: "f",
       function: "public.f",
-      reason: "outputKey",
+      reason: "openSchema",
       line: 3,
     })
     expect(d.severity).toBe("error")
@@ -1470,7 +1468,7 @@ describe("messages catalog", () => {
   })
 
   it("sql.policy-helper-correlated checkOwnKey names both fixes of a new-row check and refuses a constant", () => {
-    // Виправлення checkOwnKey — атом над носієм чи прив'язка до актора, не константа (ADR-0178).
+    // Виправлення checkOwnKey — атом над носієм чи прив'язка до актора, не константа (спека декларацій функцій §5.8).
     const d = diagnostic("sql.policy-helper-correlated", "a.sql", "", {
       schema: "public",
       name: "f",

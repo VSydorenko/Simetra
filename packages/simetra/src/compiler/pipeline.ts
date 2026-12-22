@@ -144,7 +144,6 @@ import {
   modelViews,
 } from "./sql/function-body"
 import { headFunctionIdentities } from "./sql/heads"
-import { qualifiedName } from "./sql/identity"
 import { verbatimScopeSetFunctions } from "./sql/scope-set-calls"
 import { checkFunctionSettingsShell } from "./sql/function-settings-shell"
 import {
@@ -159,7 +158,8 @@ import { loadSqlParser, type SqlParser } from "./sql/parse"
 import { copyColumns } from "./copy-columns"
 import { buildExternalSessionUnits } from "./external-session-units"
 import { buildSchemaUsageUnits } from "./schema-usage"
-import { loadPlpgsqlParser, type PlpgsqlParser } from "./sql/plpgsql"
+import { loadPlpgsqlParser } from "./sql/plpgsql"
+import { kindRelations } from "./sql/closed-schema"
 import { policyFunctions, type PolicyFunctions } from "./sql/policy-functions"
 import { assertPinnedSearchPath } from "./sql/pinned-search-path"
 import { embedRowRules } from "./sql/row-rule"
@@ -240,7 +240,7 @@ export async function runStages(
     derived,
     calls,
     policies,
-  } = sqlStage(stage1, parse, plpgsql)
+  } = sqlStage(stage1, parse)
   // id є в кожного об'єкта, лише коли стадія 2 чиста; її помилки закривають
   // шлях до вкладення правил і далі, тож порожнє id сюди не доходить.
   const idByFile = new Map(stage1.objects.map((o) => [o.file, o.id ?? ""]))
@@ -1310,7 +1310,13 @@ export async function runStages(
   // відкривають і таблиці, і функції (платформна спека §6.7)
   const sqlUnits = [
     ...modelUnits,
-    ...buildSchemaUsageUnits(modelUnits, module, parse),
+    ...buildSchemaUsageUnits(
+      modelUnits,
+      // Схема функції політики закрита: інакше суддя її відхилив би.
+      new Set(policies.functions.map((f) => f.function.schema)),
+      module,
+      parse
+    ),
   ].sort((a, b) => compareStrings(a.identity, b.identity))
   assertPinnedSearchPath(sqlUnits)
   const nameById = new Map(stage1.objects.map((o) => [o.id ?? "", o.name]))
@@ -1579,11 +1585,7 @@ export function metadataRights(files: ReadonlyMap<string, string>):
  * перелік боргу (`fix`, `introspect`) рахується над тими самими одиницями,
  * що бачить ратчет, без решти стадій.
  */
-export function sqlStage(
-  stage1: FilesStageResult,
-  parse: SqlParser,
-  plpgsql: PlpgsqlParser
-) {
+export function sqlStage(stage1: FilesStageResult, parse: SqlParser) {
   const stage2 = checkIdentity(
     stage1.objects,
     stage1.brokenNames,
@@ -1662,13 +1664,9 @@ export function sqlStage(
           units: sql.units,
           tables: stage3.physical.tables,
           forms: staticFormSources(stage1.objects, stage1.project),
-          membershipFunctions: new Set(
-            (derived ?? [])
-              .filter((f) => f.membership === true)
-              .map((f) => qualifiedName(f.schema, f.name))
-          ),
+          kindRelations: kindRelations(stage1.objects, stage3.physical),
+          declared,
           parse,
-          plpgsql,
         })
   return {
     stage2,

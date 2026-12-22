@@ -136,7 +136,8 @@ const feedLayer = (): Layer => ({
   },
 })
 
-const POLICY_FN = "public.bridge_doc_ids"
+/** У закритій схемі: письменник має `EXECUTE`, але назвати її не може. */
+const POLICY_FN = "sets.bridge_doc_ids"
 /** Об'єкти, права на які дає одна з двох дверей ADR-0160. */
 const objectsSql = (role: string) => `
 CREATE SEQUENCE ${SEQUENCE};
@@ -344,11 +345,14 @@ describe("external writer: the build order of the template document", () => {
       ).rejects.toMatchObject({ code: "42501" })
 
       // Виведене: політика кличе функцію політики й `current_user_id()`; без
-      // claims рядків немає, але й відмови `42501` теж
+      // claims рядків немає, але й відмови `42501` теж. Прямий виклик функції
+      // політики — відмова: схема закрита
       expect((await c.query("SELECT id FROM public.bridge_docs")).rows).toEqual(
         []
       )
-      expect((await c.query(`SELECT ${POLICY_FN}()`)).rows).toEqual([])
+      await expect(c.query(`SELECT ${POLICY_FN}()`)).rejects.toMatchObject({
+        code: "42501",
+      })
       await c.query("DELETE FROM public.bridge_docs")
     })
 
