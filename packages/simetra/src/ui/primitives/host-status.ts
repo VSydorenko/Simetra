@@ -33,7 +33,8 @@ export function HostStatus(props: {
   view: HostStatusView
   /**
    * «The data changed»: the host passes it while there is something to
-   * re-read; the label names what changed.
+   * re-read; the label names what changed. Not shown beside «Retry», which
+   * re-reads the same.
    */
   dataRefresh?: { readonly label: MessageKey; onClick(): void }
   refusal?: Refusal
@@ -84,7 +85,8 @@ export function HostStatus(props: {
         null,
         offersReadRetry(view) ? action("action.retry", view.refresh) : null,
         purged ? null : props.actions,
-        purged || dataRefresh === undefined
+        // «Повторити» вже перечитує те саме: другої такої кнопки поруч немає.
+        purged || offersReadRetry(view) || dataRefresh === undefined
           ? null
           : action(dataRefresh.label, dataRefresh.onClick),
         // `isStale` хука — несумісний клієнт

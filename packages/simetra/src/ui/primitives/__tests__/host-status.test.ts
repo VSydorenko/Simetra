@@ -75,6 +75,23 @@ const CASES: readonly Case[] = [
     actions: (refresh) => [refresh],
   },
   {
+    name: "read error over changed data",
+    view: { status: "error", error: READ_ERROR },
+    changed: true,
+    polite: textOf(READ_ERROR!),
+    assertive: "",
+    // «Повторити» перечитує те саме, тож другої кнопки немає
+    actions: () => ["action.copyCode", "action.retry"],
+  },
+  {
+    name: "read error of a stale client over changed data",
+    view: { status: "error", error: READ_ERROR, isStale: true },
+    changed: true,
+    polite: textOf(READ_ERROR!),
+    assertive: "",
+    actions: (refresh) => ["action.copyCode", refresh],
+  },
+  {
     name: "refusal without a field",
     view: {},
     refusal: REFUSAL,
@@ -169,20 +186,33 @@ describe.each(HOSTS)("HostStatus of the $host", ({ refreshLabel }) => {
   it("re-reads from the retry and from the refresh", () => {
     const refresh = vi.fn()
     const changed = vi.fn()
-    const { container } = render(
-      view(
-        { status: "error", error: READ_ERROR, refresh },
-        { dataRefresh: offer(changed) }
-      )
+    const { container, rerender } = render(
+      view({ status: "error", error: READ_ERROR, refresh })
     )
-    for (const key of ["action.retry", refreshLabel] as const)
+    const press = (key: MessageKey) =>
       fireEvent.click(
         [...container.querySelectorAll("button")].find(
           (b) => b.textContent === en[key]
         )!
       )
+    press("action.retry")
+    rerender(view({}, { dataRefresh: offer(changed) }))
+    press(refreshLabel)
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  it("a write retry of the host leaves the refresh in place", () => {
+    const { container } = render(
+      view(
+        {},
+        {
+          dataRefresh: offer(),
+          actions: createElement("button", null, en["action.retry"]),
+        }
+      )
+    )
+    expect(labels(container)).toEqual([en["action.retry"], en[refreshLabel]])
   })
 
   it("says the host's note politely and shows its action, but not after a purge", () => {
