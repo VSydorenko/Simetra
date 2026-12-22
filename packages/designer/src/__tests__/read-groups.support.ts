@@ -11,8 +11,7 @@ import {
   type Layer,
 } from "../../../simetra/src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../../../simetra/src/compiler/__tests__/helpers"
-import { profileLayer, signUp } from "../../../simetra/test/support"
-import { seedUnderMaintenance } from "./support/db"
+import { profileLayer } from "../../../simetra/test/support"
 import { heldTarget } from "./tenant-creation.support"
 
 /**
@@ -220,35 +219,3 @@ export async function insertRow(
 
 export const newOrganization = (owner: pg.Client) =>
   insertRow(owner, "organization", {})
-
-export interface Member {
-  user: string
-  /** Рядок членства в кожному тенанті, у порядку `orgs`. */
-  members: string[]
-}
-
-/** Новий користувач — учасник тенантів `orgs` з ролями `archetypes` у кожному. */
-export async function newMember(
-  owner: pg.Client,
-  orgs: readonly string[],
-  archetypes: readonly string[]
-): Promise<Member> {
-  const out: Member = { user: "", members: [] }
-  await seedUnderMaintenance(owner, async () => {
-    out.user = await signUp(owner)
-    for (const org of orgs) {
-      const member = await insertRow(owner, "org_member", {
-        org_id: org,
-        user_id: out.user,
-      })
-      out.members.push(member)
-      for (const archetype of archetypes)
-        await insertRow(owner, "org_role_assignments", {
-          org_id: org,
-          subject: member,
-          archetype,
-        })
-    }
-  })
-  return out
-}

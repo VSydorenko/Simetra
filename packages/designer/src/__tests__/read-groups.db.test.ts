@@ -18,7 +18,7 @@ import {
   fromPgPool,
   type CommandRuntime,
 } from "simetra/server"
-import { sessionOf } from "./support/db"
+import { seedMember, sessionOf } from "./support/db"
 import {
   heldLogin,
   objectOf,
@@ -37,7 +37,6 @@ import {
   SHIPPED_REGION_READER_ID,
   heldGroupsTarget,
   insertRow,
-  newMember,
   newOrganization,
 } from "./read-groups.support"
 
@@ -137,8 +136,8 @@ describe("read groups over an object", () => {
   it("1: a hidden row changes no count, no sum and no set of groups, through every door", async () => {
     const a = await newOrganization(env.owner)
     const b = await newOrganization(env.owner)
-    const own = await newMember(env.owner, [a], [DEAL_OWN_READER_ID])
-    const two = await newMember(env.owner, [a, b], [DEAL_READER_ID])
+    const own = await seedMember(env.owner, [a], [DEAL_OWN_READER_ID])
+    const two = await seedMember(env.owner, [a, b], [DEAL_READER_ID])
     const mine = { org_id: a, owner_id: own.members[0]! }
     const others = { org_id: a, owner_id: two.members[0]! }
     const foreign = { org_id: b, owner_id: two.members[1]! }
@@ -209,7 +208,7 @@ describe("read groups over an object", () => {
   it("2: groups count exactly the rows of the list with the same where, over every tenant of the user", async () => {
     const a = await newOrganization(env.owner)
     const b = await newOrganization(env.owner)
-    const { user } = await newMember(env.owner, [a, b], [DEAL_READER_ID])
+    const { user } = await seedMember(env.owner, [a, b], [DEAL_READER_ID])
     await deal({ org_id: a, stage: "st_open", units: 1 })
     await deal({ org_id: a, stage: "st_open", units: 2 })
     await deal({ org_id: b, stage: "st_open", units: 4 })
@@ -243,7 +242,7 @@ describe("read groups over an object", () => {
   // Мутація: пара — група за id, мітка — `min(…)`.
   it("3: a filter by the key of a group reads back exactly its rows, for every key type", async () => {
     const org = await newOrganization(env.owner)
-    const { user } = await newMember(env.owner, [org], [DEAL_READER_ID])
+    const { user } = await seedMember(env.owner, [org], [DEAL_READER_ID])
     const session = sessionOf(user)
     const site = await insertRow(env.owner, "region", { org_id: org })
     // Один id під двома видами: пару розрізняє лише мітка.
@@ -334,7 +333,7 @@ describe("read groups over an object", () => {
   // не стала, яку вона ж і міряла б.
   it("4: a thousand groups is an answer, one more is a refusal", async () => {
     const org = await newOrganization(env.owner)
-    const { user } = await newMember(env.owner, [org], [DEAL_READER_ID])
+    const { user } = await seedMember(env.owner, [org], [DEAL_READER_ID])
     const session = sessionOf(user)
     await env.owner.query(
       `INSERT INTO public.deal (id, org_id, units)
@@ -368,7 +367,7 @@ describe("read groups over an object", () => {
   // Мутації: сума через `float8`; `coalesce(…, 0)`.
   it("5: sums are exact past the type of the column; a group without values sums to null", async () => {
     const org = await newOrganization(env.owner)
-    const { user } = await newMember(env.owner, [org], [DEAL_READER_ID])
+    const { user } = await seedMember(env.owner, [org], [DEAL_READER_ID])
     const row = { org_id: org, stage: "st_open" }
     await deal({
       ...row,
@@ -406,7 +405,7 @@ describe("read groups over an object", () => {
   // Мутація: порожній `groupBy` без рядка підсумку на порожній вибірці.
   it("7: an empty selection has no groups, and its total is one row of zero", async () => {
     const org = await newOrganization(env.owner)
-    const { user } = await newMember(env.owner, [org], [DEAL_READER_ID])
+    const { user } = await seedMember(env.owner, [org], [DEAL_READER_ID])
     const session = sessionOf(user)
     await deal({ org_id: org, stage: "st_open", units: 5 })
     const total = { object: DEAL, groupBy: [], sum: ["units"] }
@@ -466,10 +465,10 @@ describe("read groups over a register", () => {
   it("6: groups over turnovers equal the sums of the page, under the tenant and the dimension of the reader", async () => {
     const a = await newOrganization(env.owner)
     const b = await newOrganization(env.owner)
-    const writer = await newMember(env.owner, [a, b], [SHIPMENT_WRITER_ID])
-    const full = await newMember(env.owner, [a], [SHIPPED_READER_ID])
-    const narrow = await newMember(env.owner, [a], [SHIPPED_REGION_READER_ID])
-    const none = await newMember(env.owner, [a], [])
+    const writer = await seedMember(env.owner, [a, b], [SHIPMENT_WRITER_ID])
+    const full = await seedMember(env.owner, [a], [SHIPPED_READER_ID])
+    const narrow = await seedMember(env.owner, [a], [SHIPPED_REGION_READER_ID])
+    const none = await seedMember(env.owner, [a], [])
     const north = await insertRow(env.owner, "region", { org_id: a })
     const south = await insertRow(env.owner, "region", { org_id: a })
     const foreign = await insertRow(env.owner, "region", { org_id: b })
