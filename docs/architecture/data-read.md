@@ -230,7 +230,7 @@ decimal.js і Temporal робить межа полів T5, а не T0 чи T4.
 `packages/simetra/src/server/response-budget.ts`). Рядки `run` ідуть без
 лінивих колонок і без ТЧ; понад бюджет результат іде без `rows`, і ядро
 перечитує за ключем ([client-write.md](client-write.md) «Спроба й write-back»). `changes`, `epoch`,
-`reconciliation` і `previousVersions` бюджет не урізає. Виняток — пакет з операцією видачі
+`reconciliation`, `previousVersions` і `writtenVersions` бюджет не урізає. Виняток — пакет з операцією видачі
 (`ISSUE_ROW_SCHEMAS`: `issueInvitation`, `issuePrincipalKey`): секрет чи ключ
 не повторити, тож `rows` лишаються на позиціях операцій — рядок видачі
 цілий, рядок каталогу лише з ключем і версією (неповний рядок, ядро перечитує
@@ -245,12 +245,12 @@ decimal.js і Temporal робить межа полів T5, а не T0 чи T4.
 `"fields"` чи `"version"` (як сервер судив операцію), на позиції іншої дії —
 `null`.
 
-`previousVersions` — теж масив за позиціями операцій; його зміст і де на позиції
-`null` — [Команда сервера](server-command.md) «Результат».
+`previousVersions` і `writtenVersions` — теж масиви за позиціями операцій; їхній
+зміст і де на позиції `null` — [Команда сервера](server-command.md) «Результат».
 
 Обробник перевіряє готовий результат схемою `wireRunResultFor` (довжини
-`reconciliation` і `previousVersions`, позиції `null` в `rows` і
-`previousVersions`, рядки видачі) і на невідповідності відповідає
+`reconciliation`, `previousVersions` і `writtenVersions`, позиції `null` в `rows`
+і в обох масивах версій, рядки видачі) і на невідповідності відповідає
 `command.internal`; ту саму схему застосовує клієнт.
 
 Невідомий тип запиту — `command.stale-client`: стара вкладка дізнається про
