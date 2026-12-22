@@ -475,6 +475,20 @@ describe("checkClosedFunctionCalls: who may call", () => {
   })
 
   // Ім'я збігається з сусідом закритої схеми: судить схема, яку названо.
+  it("lets only another policy function of an open schema call its policy function", () => {
+    const inPublic = (sql: string) => sql.replaceAll("sets.", "public.")
+    const { policies, diagnostics } = judge(
+      inPublic(
+        BASE +
+          POLICY_FUNCTION({ name: "g", where: CALLS_F }) +
+          G_READ +
+          routine("SELECT sets.f()")
+      )
+    )
+    expect([...policies.closedSchemas]).toEqual([])
+    expect(seen(diagnostics)).toEqual([[W, "public.f"]])
+  })
+
   it("does not judge a schema that holds no policy function", () => {
     const other = routine("SELECT NULL::uuid", { name: "tools.h" })
     expect(calls(BASE + HELPER + other + routine("SELECT tools.h()"))).toEqual(
@@ -498,11 +512,23 @@ describe("checkClosedFunctionCalls: who may call", () => {
   })
 
   // Функція значень виміру функцією політики не стає, тож своєї схеми не
-  // закриває, а в чужій закритій — викликач, як кожна інша функція.
+  // закриває; у закритій схемі вона — сусід, як кожна інша функція.
+  const dimension = (schema: string): PlatformFormSource[] => [
+    { function: { schema, name: "g" }, form: "dimension" },
+  ]
+  it("a values function of a dimension in a closed schema is its neighbour", () => {
+    expect(
+      calls(
+        BASE +
+          POLICY_FUNCTION({ name: "g", where: CALLS_F }) +
+          G_READ +
+          "CREATE VIEW public.v AS SELECT sets.g() AS id;",
+        { forms: dimension("sets") }
+      )
+    ).toEqual([["view:public.v", "sets.g"]])
+  })
+
   it("a values function of a dimension does not close its schema", () => {
-    const forms: PlatformFormSource[] = [
-      { function: { schema: "dims", name: "g" }, form: "dimension" },
-    ]
     expect(
       calls(
         BASE +
@@ -512,7 +538,7 @@ describe("checkClosedFunctionCalls: who may call", () => {
           ) +
           G_READ.replace("sets.g", "dims.g") +
           "CREATE VIEW public.v AS SELECT dims.g() AS id;",
-        { forms }
+        { forms: dimension("dims") }
       )
     ).toEqual([["function:dims.g()", "sets.f"]])
   })

@@ -159,8 +159,9 @@ export interface ClosedFunctionCallsInput {
  *
  * Закриті — кожна функція закритої схеми й кожна функція політики, також
  * відхилена й у відкритій схемі: інакше автор спершу переносив би її, а тоді
- * діставав другу хвилю помилок. Подання, тригер чи процедура тієї самої схеми —
- * не виняток: їх виконує роль, яка схеми не бачить.
+ * діставав другу хвилю помилок. Тому у відкритій схемі сусід, який сам не
+ * функція політики, її не кличе: з нею він не переїде. Подання, тригер чи
+ * процедура тієї самої схеми — не виняток: їх виконує роль, яка схеми не бачить.
  */
 export function checkClosedFunctionCalls(
   input: ClosedFunctionCallsInput
@@ -241,12 +242,15 @@ export function checkClosedFunctionCalls(
               : ("any" as const),
           },
         ]
+    const mayCallOwn =
+      unit.class === "function" &&
+      (policies.closedSchemas.has(unit.schema) || candidates.has(unit))
     return report(
       unit.file,
       "",
       unit.identity,
       unit.line,
-      callees(sources, unit.class === "function" ? unit.schema : undefined)
+      callees(sources, mayCallOwn ? unit.schema : undefined)
     )
   })
   const ofBlocks = objects.flatMap((object) =>

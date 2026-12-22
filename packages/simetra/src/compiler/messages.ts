@@ -2061,9 +2061,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "sql.closed-function-call": {
     en: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.function}; only verbatim policies and functions of the same schema may call a policy function or any other function of a closed schema`,
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.function}; only verbatim policies and functions of the same closed schema may call a policy function or any other function of a closed schema`,
     uk: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function}; функцію політики чи іншу функцію закритої схеми можуть кликати лише дослівні політики й функції тієї самої схеми`,
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function}; функцію політики чи іншу функцію закритої схеми можуть кликати лише дослівні політики й функції тієї самої закритої схеми`,
     hint: {
       en: (p) =>
         `${
