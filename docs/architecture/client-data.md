@@ -132,7 +132,7 @@ T4 стоїть на власному ядрі даних: воно тримає
   мутації); `DataCallerCode` — решта: помилка викликача кидається синхронно й
   у стан ніколи не осідає (`isDataCallerCode`). Тож `error` знімків і хуків —
   `CommandError | DataError<DataStateCode>`. Класифікатори читання (`errorOf`,
-  `failureOf`, `isMappingRefusal`) вважають `DataError` відмовою лише за кодом
+  `failureOf`) вважають `DataError` відмовою лише за кодом
   стану; помилка викликача, яку кинув `sources.override`, — `command.internal`.
 - **Текст** з чотирьох частин (`AGENTS.md` «Messages for agents»): що не так,
   правило, виправлення, код у дужках; англійською. Перша частина — тегований

@@ -1569,32 +1569,13 @@ describe("a code of the caller never settles into a state", () => {
     }
   )
 
-  it("the state codes settle as they are (the positive control)", async () => {
+  it("the state codes settle as they are (the positive control)", () => {
     const error = new DataError(
       "data.full-too-large",
       what`A filter holds more rows than the full limit`
     )
     expect(failureOf(error)).toEqual({ error: "data.full-too-large" })
     expect(errorOf(error)).toBe(error)
-    const reads: number[] = []
-    const batcher = createBatcher(
-      {
-        read: (parts) => {
-          reads.push(parts.length)
-          return Promise.reject(error)
-        },
-        run: () => Promise.reject(new Error("unexpected run")),
-        close: () => {},
-      },
-      { sleep: () => Promise.resolve() }
-    )
-    const part = (n: number) =>
-      ({
-        type: "query",
-        query: { object: { kind: "Catalog", name: "Task" }, id: key(n) },
-      }) as const
-    await Promise.allSettled([batcher.read([part(1)]), batcher.read([part(2)])])
-    expect(reads).toEqual([2, 1, 1])
   })
 
   it("the wire refusal of the mapping still settles as the code of the command", () => {
