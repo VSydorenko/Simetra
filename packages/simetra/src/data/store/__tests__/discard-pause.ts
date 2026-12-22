@@ -1,8 +1,8 @@
 import { DISCARD_PAUSE_MS } from "../session"
-import type { AttemptSource } from "./view-facts"
+import type { AttemptSource, ViewTracker } from "./view-facts"
 
 /*
- * Пауза відкинутих перечитування очима моделі (`docs/architecture/client-data.md`
+ * Паузи вигляду очима моделі. Пауза відкинутих перечитування (`docs/architecture/client-data.md`
  * «Стан цілі»; спека ядра синхронізації §5.7, §5.14 рядок 26). Модель рахує її
  * сама — з подій спроб, ліку відкинутих проходів сесії (`versionEpochs()`) і
  * свого годинника. Кінця паузи з ядра (`retryAt`, `due` у `sync()`) модуль не
@@ -63,4 +63,27 @@ export function trackDiscardPauses(
         DISCARD_PAUSE_MS * 2 ** Math.max(0, source.versionEpochs().discards - 1)
   })
   return (id) => views.get(id)?.until
+}
+
+/**
+ * Суд паузи збоїв на старті читання за вимогою складу (`docs/architecture/client-data.md`
+ * «Стан цілі», «Пауза збоїв»): лік збоїв і старт останнього модель бере зі
+ * своїх фактів (`trackViews`), довжину паузи — зі своєї формули. Суддя тактів
+ * моделі це читання пропустив би: воно йде одразу після відповіді, поза
+ * кроками часу.
+ */
+export function judgeFailurePauses(
+  source: AttemptSource,
+  now: () => number,
+  errors: unknown[],
+  tracker: Pick<ViewTracker, "failures" | "failedAt">,
+  pauseAfter: (failures: number) => number
+): void {
+  source.watchAttempts((event) => {
+    if (event.phase !== "started" || event.site !== "R13") return
+    const failures = tracker.failures(event.target.id)
+    const failedAt = tracker.failedAt(event.target.id)
+    if (failedAt !== undefined && now() < failedAt + pauseAfter(failures))
+      errors.push(new Error("a view was read inside its failure pause"))
+  })
 }

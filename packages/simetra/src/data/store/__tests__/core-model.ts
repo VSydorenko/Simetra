@@ -75,7 +75,7 @@ import {
   type O3State,
   type O3View,
 } from "./o3"
-import { trackDiscardPauses } from "./discard-pause"
+import { judgeFailurePauses, trackDiscardPauses } from "./discard-pause"
 import { trackViews } from "./view-facts"
 import { statusSourceOf } from "../mutation-status"
 import {
@@ -637,8 +637,8 @@ export async function runModelOn(
   // хвиля назвала, — рівно одне перечитування за подію (вигляд у польоті —
   // його один хвіст). Перечитування понад названі — не від сигналу: їх судять
   // перевірки планувальника.
-  // Хвиля — окремо: межу відкинутих і приховану вкладку вона тримає, як
-  // планувальник, а паузу після збою й межу свіжості — ні (`docs/architecture/realtime.md`
+  // Хвиля — окремо: межу відкинутих, приховану вкладку й паузу після збою вона
+  // тримає, як планувальник, а межу свіжості — ні (`docs/architecture/realtime.md`
   // «Свіжість після розриву», «Хвиля приєднання»).
   const owedRereads = new Map<Subset, { batch: number; wave: number }>()
   // Перечитування на старті кроку й скільки з них уже зараховано сигналу.
@@ -823,6 +823,7 @@ export async function runModelOn(
   let frames = 0
   const errors: unknown[] = []
   const pausedUntil = trackDiscardPauses(inspect, () => clock, errors)
+  judgeFailurePauses(inspect, () => clock, errors, tracker, pauseAfter)
 
   // Журнал доставлених відповідей і бар'єри позначок.
   const deliveries = new Map<string, Delivery[]>()
