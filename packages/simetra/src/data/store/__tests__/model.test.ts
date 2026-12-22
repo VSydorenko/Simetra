@@ -384,7 +384,6 @@ describe("core model", () => {
     async () => {
       runState.o2Checks = 0
       runState.o3Checks = 0
-      runState.idleChecks = 0
       resetWriteCounters()
       resetPlacementCounters()
       wideDemands.cond1 = {}
@@ -400,22 +399,6 @@ describe("core model", () => {
       } finally {
         runState.pinnedRandom = false
       }
-      // Вікно спокою О4 закріплений сид ширини зачіпає лише випадково: стан
-      // дає спрямований прогін того самого профілю.
-      await modelRun(
-        runModel(
-          IDLE_WIDE,
-          true,
-          "full",
-          [],
-          true,
-          true,
-          true,
-          REVALIDATE_MS,
-          true,
-          { beforeWrite: false, wide: {} }
-        )
-      )
       assertEvaluated(runState.o2Checks, "the wide property")
       assertO3Evaluated(runState.o3Checks, "the wide property")
       assertPlacementJudged(
@@ -430,10 +413,6 @@ describe("core model", () => {
         ],
         ["4", "5", "7", "9", "13"]
       )
-      expect(
-        runState.idleChecks,
-        "no step in an idle window (wide)"
-      ).toBeGreaterThan(0)
       if (searchOracles) return
       // Нові вигляди судились: умова 1 у `full` задач за
       // `rank` і в `full` організацій за `name`, вимогливе судження у
@@ -470,6 +449,35 @@ describe("core model", () => {
     },
     RIGHTS_BUDGET_MS
   )
+
+  // Вікно спокою О4 закріплений сид ширини зачіпає лише випадково: стан дає
+  // спрямований прогін того самого профілю, окремо від його лічильників.
+  it("judges a step in an idle window of a wide run", async () => {
+    runState.idleChecks = 0
+    runState.pinnedRandom = true
+    try {
+      await modelRun(
+        runModel(
+          IDLE_WIDE,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    } finally {
+      runState.pinnedRandom = false
+    }
+    expect(
+      runState.idleChecks,
+      "no step in an idle window (wide)"
+    ).toBeGreaterThan(0)
+  })
 })
 
 // Межа часу властивості (обв'язка): прогін понад бюджет тесту червоний сам і
