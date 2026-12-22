@@ -20,6 +20,7 @@ export type OpenMode = (typeof OPEN_MODES)[number]
 
 const ruleTarget = "interfaceCommand.target" satisfies SchemaRule
 const ruleMark = "interfaceCommand.mark" satisfies SchemaRule
+const ruleStandardId = "interfaceCommand.standard-id" satisfies SchemaRule
 
 const sortSchema = z.strictObject({
   attribute: elementNameSchema,
@@ -81,7 +82,7 @@ export const interfaceCommandSchema = z
     id: metadataIdSchema.optional(),
     action: elementNameSchema.optional().meta({
       description:
-        "Target: a standard action of the kind or a name from customActions; the command's right is the right of this action.",
+        "Target: a name from customActions; the command's right is the right of this action. A standard action of the kind is named by standard.",
     }),
     handler: codeNameSchema.optional().meta({
       description:
@@ -96,7 +97,7 @@ export const interfaceCommandSchema = z
     }),
     standard: z.enum(STANDARD_ACTIONS).optional().meta({
       description:
-        "Target: a standard command of the kind that this declaration moves or removes.",
+        "Target: a standard command of the kind that this declaration moves or removes. Such an entry has no id: the command's id is derived from the object and the action.",
     }),
     mark: z.boolean().optional().meta({
       description:
@@ -154,6 +155,16 @@ export const interfaceCommandSchema = z
         }
       }
       return
+    }
+    // Адреса стандартної команди завжди синтетична (ADR-0174): власний id
+    // розірвав би пункт підсистеми, щойно команду перенесуть декларацією.
+    if (command.id !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A standard command takes no id",
+        path: ["id"],
+        params: { rule: ruleStandardId },
+      })
     }
     if (command.removed !== undefined) {
       for (const key of [

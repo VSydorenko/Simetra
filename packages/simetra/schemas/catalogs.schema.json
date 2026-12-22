@@ -1955,7 +1955,7 @@
                 "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
               },
               "action": {
-                "description": "Target: a standard action of the kind or a name from customActions; the command's right is the right of this action.",
+                "description": "Target: a name from customActions; the command's right is the right of this action. A standard action of the kind is named by standard.",
                 "type": "string",
                 "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
               },
@@ -1975,7 +1975,7 @@
                 "type": "boolean"
               },
               "standard": {
-                "description": "Target: a standard command of the kind that this declaration moves or removes.",
+                "description": "Target: a standard command of the kind that this declaration moves or removes. Such an entry has no id: the command's id is derived from the object and the action.",
                 "type": "string",
                 "enum": [
                   "read",

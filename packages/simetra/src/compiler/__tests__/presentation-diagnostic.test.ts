@@ -12,7 +12,10 @@ async function codesOf(presentation: unknown) {
   const result = await compile(
     metaFiles({
       "project.meta.json": project(),
-      [FILE]: catalog("Party", { presentation }),
+      [FILE]: catalog("Party", {
+        presentation,
+        customActions: [{ id: uuid(2), name: "approve" }],
+      }),
     })
   )
   return result.diagnostics
@@ -24,7 +27,7 @@ const command = (extra: object) => ({
   id: uuid(1),
   placement: "bar",
   title: { uk: "Дія" },
-  action: "update",
+  action: "approve",
   ...extra,
 })
 

@@ -593,7 +593,7 @@ describe("kernelHash покриває нові поля", () => {
     [
       "контекст post",
       (o: ReturnType<typeof base>) => {
-        o.post!.context = "other"
+        o.post!.context = "update"
       },
     ],
   ])("зміна «%s» міняє хеш", (_name, change) => {
