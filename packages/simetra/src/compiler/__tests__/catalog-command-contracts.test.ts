@@ -35,6 +35,8 @@ import {
   refAttribute,
   scopeRootCarrier,
   singleTenantRights,
+  usersRootCreator,
+  withRoles,
   ticketParentHandler,
   writeRoles,
   type Layer,
@@ -450,6 +452,25 @@ function subordinates(): Layer {
     }),
   }
 }
+
+describe("«Користувачі»: рядок тримає провізія", () => {
+  it.each([
+    ["звичайний довідник", () => policyDomain(), []],
+    // Корінь виду з творцем — єдине місце, де команда могла б дістати
+    // createRoot; творець недосяжний, бо рядок кореня створює провізія.
+    [
+      "корінь скоупу",
+      () => withRoles(usersRootCreator()),
+      ["rights.root-creator-unreachable"],
+    ],
+  ])("%s: без create, markDeletion і createRoot", async (_, files, codes) => {
+    const { model, diagnostics } = await compileRights(files())
+    expect(diagnostics.map((d) => d.code)).toEqual(codes)
+    const users = contractOf(contractsOf(model!), "users")
+    expect(Object.keys(users.actions)).toEqual(["update"])
+    expect(Object.keys(users.functions)).toEqual(["save"])
+  })
+})
 
 describe("довідник ролі «мови»: ключі ядра — колонки гранту (Р-B2-3)", () => {
   it("створення без is_primary і state, зміна без is_primary і code, без позначки й видалення", async () => {

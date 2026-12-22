@@ -515,6 +515,10 @@ interface CatalogRoleDefinition {
    * `NOT deletion_mark` на колонці.
    */
   notMarked?: true
+  /**
+   * Рядок тримає провізія, а не команди: створює й прибирає його лише вона.
+   */
+  provisioned?: true
   /** Довідник ролі `languages`: за цим фактом його знаходять споживачі. */
   languagesCatalog?: true
   /** Роль системного довідника прав. */
@@ -526,7 +530,7 @@ const CATALOG_ROLES: Record<
   NonNullable<Catalog["role"]>,
   CatalogRoleDefinition
 > = {
-  users: { globalRoot: true, columns: userPlatformColumns },
+  users: { globalRoot: true, provisioned: true, columns: userPlatformColumns },
   rightsRoles: {
     columns: rightsRolesColumns,
     tabularSection: DELTA_SECTION,
@@ -667,6 +671,7 @@ export const catalogKind: KindDefinition = {
   globalRoot: (obj) => roleOf(obj).globalRoot === true,
   languagesCatalog: (obj) => roleOf(obj).languagesCatalog === true,
   notMarked: (obj) => roleOf(obj).notMarked === true,
+  provisioned: (obj) => roleOf(obj).provisioned === true,
   requiredScope: (obj) => roleOf(obj).requiredScope,
   codeForm: (obj) => roleOf(obj).codeForm,
   fixedColumns: (obj) => roleOf(obj).fixedColumns,

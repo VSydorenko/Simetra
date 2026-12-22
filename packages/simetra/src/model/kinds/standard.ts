@@ -711,6 +711,8 @@ export interface KindDefinition {
    * що дає CHECK `NOT deletion_mark`.
    */
   notMarked?(obj: unknown): boolean
+  /** Рядки об'єкта тримає провізія, а не команди. */
+  provisioned?(obj: unknown): boolean
   /** Скоуп, який вимагає роль довідника; `undefined` — роль не вимагає. */
   requiredScope?(obj: unknown): "none" | undefined
   /** Форма коду, яку вимагає роль; `undefined` — роль її не вимагає. */

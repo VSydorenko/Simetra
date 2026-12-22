@@ -60,7 +60,7 @@ import { movementWrapperName } from "../movement-functions"
 import { standardOverrideNames, type PresentationFields } from "../presentation"
 import { resolveSearch, type SearchFieldProblem } from "../search-fields"
 import type { EffectiveNumberings } from "../numerators"
-import { isUsers, scopeKindOf } from "../rights/facts"
+import { scopeKindOf } from "../rights/facts"
 import { checkRights } from "../rights/checks"
 import {
   invitationSetFunctions,
@@ -343,10 +343,10 @@ function unmarkableReason(
   }
   if (!owned) return undefined
   if (def.notMarked?.(object.data) === true) return "not-marked"
-  // «Користувачам» реєстр називає дію, але ядро команд функції позначки не
-  // будує (`actionsOf`, `catalog-command/contracts.ts`): їх веде провізія.
+  // Провізійованому рядку реєстр видів дію називає, але функції позначки
+  // ядро команд не будує.
   const markable =
-    !isUsers(object) &&
+    def.provisioned?.(object.data) !== true &&
     def.actions(object.data).some((a) => a.name === "markDeletion")
   return markable ? undefined : "no-operation"
 }
