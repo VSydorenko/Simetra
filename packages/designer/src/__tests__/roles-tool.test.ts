@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { compile } from "simetra/compiler"
 import { PLATFORM_LOGIN_ROLES, PLATFORM_ROLES } from "simetra/model"
 import { postgresClusterSet, type ApplyDatabase } from "simetra/schema"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { renderResult } from "../cli/render"
 import { toolByName } from "../tools/catalog"
 import {
@@ -17,6 +17,20 @@ import {
   type RolesData,
 } from "../tools/roles-tool"
 import { useTmpProjects } from "./helpers/catalog"
+
+// Порт виконання для запуску самого інструмента; без підміни — справжній
+const port = vi.hoisted(() => ({ current: undefined as unknown }))
+vi.mock("../schema-engine", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../schema-engine")>()
+  return {
+    ...actual,
+    createApplyDatabase: (
+      ...args: Parameters<typeof actual.createApplyDatabase>
+    ) =>
+      (port.current as ApplyDatabase | undefined) ??
+      actual.createApplyDatabase(...args),
+  }
+})
 
 useTmpProjects()
 
@@ -233,31 +247,41 @@ describe("roles: the cluster", () => {
     expect(calls[0]!.url).toBe("postgres://su:pw@host:5432/postgres")
   })
 
-  // Шлях від тексту файлу до SQL цілком: набір, складений руками, не показав
-  // би, що мову загублено між читачем проєкту і `CREATE DATABASE`
+  // Через сам інструмент, від тексту файлу до SQL: мова, передана руками, не
+  // показала б, що її загублено між читачем проєкту і `CREATE DATABASE`
   it("creates both databases with the sort language of the project file", async () => {
     const only = await emptyDir()
+    const { dbs, calls } = recordingPort((sql) => {
+      if (sql.includes("session_user")) return [{ ok: true, database: "x" }]
+      if (sql.includes("server_version_num"))
+        return [{ num: 170000, version: "17.0" }]
+      return sql.includes("AS available") ? [{ available: true }] : []
+    })
+    port.current = dbs
     try {
       await writeFile(
         join(only.dir, "project.meta.json"),
         JSON.stringify({ name: "App", sortLanguage: "uk" })
       )
-      const project = await readRolesProject(only.dir)
-      if (!project.ok) throw new Error("the project file was refused")
-      const { dbs, calls } = recordingPort((sql) => {
-        if (sql.includes("session_user")) return [{ ok: true, database: "x" }]
-        if (sql.includes("server_version_num"))
-          return [{ num: 170000, version: "17.0" }]
-        return sql.includes("AS available") ? [{ available: true }] : []
-      })
-      const ran = await runRoles(dbs, target, project.sortLanguage)
-      expect(ran.diagnostics).toEqual([])
+      const outcome = await rolesTool.run(
+        {
+          dir: only.dir,
+          root: only.dir,
+          database: {
+            describe: target.describe,
+            connect: () => Promise.resolve(target),
+          },
+        },
+        {}
+      )
+      expect(outcome.diagnostics).toEqual([])
       const created = calls
         .flatMap((c) => c.sql)
         .filter((sql) => sql.startsWith("CREATE DATABASE"))
       expect(created).toHaveLength(2)
       for (const sql of created) expect(sql).toMatch(/ ICU_LOCALE 'uk'$/)
     } finally {
+      port.current = undefined
       await only.dispose()
     }
   })

@@ -337,6 +337,17 @@ export function databaseLocaleViolation(
 }
 
 /**
+ * Параметр підказки: мова, яку можна вписати в `sortLanguage`, щоб проєкт
+ * збігся з наявною базою. Базі не з ICU чи з правилами ICU не допоможе жодна.
+ */
+const databaseLanguage = (
+  found: Pick<DatabaseRow, "localeProvider" | "locale" | "icuRules">
+): { databaseLanguage?: string } =>
+  found.localeProvider === LOCALE_PROVIDER && found.icuRules === null
+    ? { databaseLanguage: found.locale }
+    : {}
+
+/**
  * Стан шаблону: `sealed` — довірений без з'єднання (його вміст міг змінити
  * лише суперкористувач); `unsealed` — перерваний запуск суперкористувача,
  * який доробляють; `unsafe` — шаблон чужий, відкритий чи недосяжний.
@@ -755,6 +766,7 @@ export async function currentDatabaseLocaleRefusal(
         database: current.name,
         expected: localeName(LOCALE_PROVIDER, sortLanguage),
         actual,
+        ...databaseLanguage(row),
       })
 }
 
@@ -890,13 +902,14 @@ async function readPhase(
   ] as const) {
     const row = databases.get(name)
     const actual = row && databaseLocaleViolation(row, set.sortLanguage)
-    if (actual !== undefined)
+    if (row !== undefined && actual !== undefined)
       refusal.push(
         applyDiagnostic("roles.database-locale", "error", {
           database: name,
           kind,
           expected: localeName(LOCALE_PROVIDER, set.sortLanguage),
           actual,
+          ...databaseLanguage(row),
         })
       )
   }

@@ -538,10 +538,19 @@ describe("ensurePostgresCluster", () => {
         error: [
           {
             code: "roles.database-locale",
-            params: { database: name, kind, actual: "libc en_US.utf8" },
+            params: {
+              database: name,
+              kind,
+              expected: "icu en-US",
+              actual: "libc en_US.utf8",
+            },
           },
         ],
       })
+      // Поради змінити `sortLanguage` немає: з libc не збіжиться жодна мова
+      expect(result.ok ? {} : result.error[0]?.params).not.toHaveProperty(
+        "databaseLanguage"
+      )
       // Жодного запису: лише транзакції з відкатом, жодного оператора
       expect(calls.filter((c) => c.kind === "statement")).toEqual([])
       expect(calls.filter((c) => c.end === "commit")).toEqual([])
@@ -567,7 +576,11 @@ describe("ensurePostgresCluster", () => {
           ]
         return []
       })
-      const params = { expected: `icu ${sortLanguage}`, actual: `icu ${found}` }
+      const params = {
+        expected: `icu ${sortLanguage}`,
+        actual: `icu ${found}`,
+        databaseLanguage: found,
+      }
       expect(
         await ensurePostgresCluster(dbs, conns, { ...set, sortLanguage })
       ).toMatchObject({

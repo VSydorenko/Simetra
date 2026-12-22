@@ -49,6 +49,20 @@ describe("messages catalog", () => {
     }
   })
 
+  // Базі з libc чи правилами ICU не допоможе жодне значення поля: порада
+  // змінити його повернула б ту саму відмову
+  it.each(["plan.database-locale", "roles.database-locale"] as const)(
+    "%s advises to change sortLanguage only for a language the database has",
+    (code) => {
+      for (const locale of ["en", "uk"] as const) {
+        const hint = MESSAGES[code].hint![locale]
+        if (typeof hint === "string") throw new Error("the hint has no params")
+        expect(hint({ databaseLanguage: "uk" })).toContain('"uk"')
+        expect(hint({})).not.toContain("sortLanguage")
+      }
+    }
+  )
+
   it("lists the laziness rules", () => {
     expect(ALL_RULES as string[]).toEqual(
       expect.arrayContaining([

@@ -888,11 +888,12 @@ otherwise:
   `simetra_owner`; fix the owner by hand or use a database `roles` creates.
 - `roles.database-locale` — the database or `simetra_template` has another
   collation than `sortLanguage` of the project; `roles` never drops a database:
-  set `sortLanguage` to the language of the database, or dump, drop and restore
+  set `sortLanguage` to the language of an ICU database, or dump, drop and restore
   it by hand around a new `roles` run (the template is only dropped).
 - `roles.sort-language-unavailable` — the server has no ICU collation of
   exactly this `sortLanguage`; pick one from `pg_collation`
-  (`collprovider = 'i'`), often the code without its region.
+  (`collprovider = 'i'`), often the code without its region, that
+  `Intl.Collator.supportedLocalesOf` of Node returns too.
 - `roles.shared-cluster` — a Simetra login role has an explicit `CONNECT` on
   other databases; one cluster serves one application.
 - `roles.extension-unavailable` — the server does not offer `plpgsql_check`
@@ -905,8 +906,8 @@ otherwise:
   neither `BYPASSRLS` nor superuser; run `ALTER ROLE <role> BYPASSRLS` as a
   superuser.
 - `plan.database-locale` — the database sorts by another language than
-  `sortLanguage` of the project; set the field back, or move the data into a
-  database that `roles` creates with the new language.
+  `sortLanguage` of the project; set the field to the language of an ICU
+  database, or move the data into a database that `roles` creates.
 - `plan.identity-table-missing` — the model needs provision triggers on the
   account table of the identity provider and the connected role cannot place
   them: reason `table` means the table does not exist yet (run the provider's

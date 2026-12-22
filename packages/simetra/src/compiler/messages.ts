@@ -5807,8 +5807,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `База ${p.database} має колляцію ${p.actual}, а проєкт сортує за ${p.expected}: рядки сортувалися б у базі й на клієнті по-різному`,
     hint: {
-      en: "Nothing was planned. The collation of a database cannot be altered. Set sortLanguage in project.meta.json back to the language of the database, or move the data: as a superuser dump the database (`pg_dump`), drop it and the template `simetra_template`, run `simetra roles` (it creates both with the language of the project) and restore the dump.",
-      uk: "Нічого не сплановано. Колляцію бази не змінити. Поверніть у sortLanguage файлу project.meta.json мову бази або перенесіть дані: від суперкористувача зніміть дамп бази (`pg_dump`), видаліть її і шаблон `simetra_template`, запустіть `simetra roles` (він створить обидві з мовою проєкту) і відновіть дамп.",
+      en: (p) =>
+        `Nothing was planned. The collation of a database cannot be altered. ${
+          p.databaseLanguage === undefined
+            ? "Move the data"
+            : `Set sortLanguage in project.meta.json to "${p.databaseLanguage}", or move the data`
+        }: as a superuser dump the database (\`pg_dump\`) and drop it, drop the template too (\`ALTER DATABASE simetra_template IS_TEMPLATE false\`, then \`DROP DATABASE simetra_template WITH (FORCE)\`), run \`simetra roles\` (it creates both with the language of the project) and restore the dump.`,
+      uk: (p) =>
+        `Нічого не сплановано. Колляцію бази не змінити. ${
+          p.databaseLanguage === undefined
+            ? "Перенесіть дані"
+            : `Вкажіть у sortLanguage файлу project.meta.json "${p.databaseLanguage}" або перенесіть дані`
+        }: від суперкористувача зніміть дамп бази (\`pg_dump\`) і видаліть її, видаліть і шаблон (\`ALTER DATABASE simetra_template IS_TEMPLATE false\`, потім \`DROP DATABASE simetra_template WITH (FORCE)\`), запустіть \`simetra roles\` (він створить обидві з мовою проєкту) і відновіть дамп.`,
     },
   },
   "plan.platform-role-missing": {
@@ -6557,11 +6567,11 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       en: (p) =>
         p.kind === "template"
           ? "Nothing was changed. The collation of a database cannot be altered, and `simetra roles` never drops a database. If the cluster belongs to another project, use a separate cluster: one cluster serves one application. Otherwise, as a superuser drop the template (`ALTER DATABASE … IS_TEMPLATE false`, then `DROP DATABASE … WITH (FORCE)`) and run `simetra roles` again: it recreates the template from template0 with the expected collation."
-          : "Nothing was changed. The collation of a database cannot be altered, and `simetra roles` never drops a database. Set sortLanguage to the language of the database, or as a superuser dump the database (`pg_dump`), drop it, run `simetra roles` again (it creates the database from template0 with the expected collation), then restore the dump into it.",
+          : `Nothing was changed. The collation of a database cannot be altered, and \`simetra roles\` never drops a database. ${p.databaseLanguage === undefined ? "As" : `Set sortLanguage to "${p.databaseLanguage}", or as`} a superuser dump the database (\`pg_dump\`), drop it, run \`simetra roles\` again (it creates the database from template0 with the expected collation), then restore the dump into it.`,
       uk: (p) =>
         p.kind === "template"
           ? "Нічого не змінено. Колляцію бази не змінити, а `simetra roles` ніколи не видаляє базу. Якщо кластер належить іншому проєкту, візьміть окремий: один кластер обслуговує один застосунок. Інакше від суперкористувача видаліть шаблон (`ALTER DATABASE … IS_TEMPLATE false`, потім `DROP DATABASE … WITH (FORCE)`) і запустіть `simetra roles` знову: він створить шаблон із template0 з потрібною колляцією."
-          : "Нічого не змінено. Колляцію бази не змінити, а `simetra roles` ніколи не видаляє базу. Вкажіть у sortLanguage мову бази або від суперкористувача зніміть дамп бази (`pg_dump`), видаліть її, запустіть `simetra roles` знову (він створить базу з template0 з потрібною колляцією), потім відновіть у неї дамп.",
+          : `Нічого не змінено. Колляцію бази не змінити, а \`simetra roles\` ніколи не видаляє базу. ${p.databaseLanguage === undefined ? "Від" : `Вкажіть у sortLanguage "${p.databaseLanguage}" або від`} суперкористувача зніміть дамп бази (\`pg_dump\`), видаліть її, запустіть \`simetra roles\` знову (він створить базу з template0 з потрібною колляцією), потім відновіть у неї дамп.`,
     },
   },
   "roles.sort-language-unavailable": {
@@ -6570,8 +6580,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `На сервері немає колляції ICU для мови сортування ${p.language}: створена з нею база сортувала б за іншою мовою`,
     hint: {
-      en: "Nothing was written. sortLanguage in project.meta.json must be a language the server knows exactly: pick one from `SELECT colllocale FROM pg_collation WHERE collprovider = 'i'` (often the code without its region), then run `simetra roles` again.",
-      uk: "Нічого не записано. sortLanguage у project.meta.json мусить бути мовою, яку сервер знає точно: виберіть її з `SELECT colllocale FROM pg_collation WHERE collprovider = 'i'` (часто це код без регіону) і запустіть `simetra roles` знову.",
+      en: "Nothing was written. sortLanguage in project.meta.json must be a language the server knows exactly: pick one from `SELECT colllocale FROM pg_collation WHERE collprovider = 'i'` (often the code without its region) that `Intl.Collator.supportedLocalesOf` of Node returns too, then run `simetra roles` again.",
+      uk: "Нічого не записано. sortLanguage у project.meta.json мусить бути мовою, яку сервер знає точно: виберіть її з `SELECT colllocale FROM pg_collation WHERE collprovider = 'i'` (часто це код без регіону), яку повертає й `Intl.Collator.supportedLocalesOf` у Node, і запустіть `simetra roles` знову.",
     },
   },
   "roles.shared-cluster": {
