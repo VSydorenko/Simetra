@@ -220,7 +220,10 @@ reason?; since? }`. `stale` — запис живий, але чекає під�
 | `section-store.ts::stale` | `stale.hidden.epoch`, `lastPairBurial`, предикати | у вердикт |
 | `subsets.ts::hiddenAfter`, `hiddenSinceRead` | `hiddenAt`, предикати | у вердикт (запит позначок) |
 | `receiver.ts`, `writer.ts`, `overlay.ts` — виклики предикатів `Epochs` | надгробки, горизонт, `hide` | у вердикт |
-| `subsets.ts::placeOwnerHeader` | `removed.epoch` проти `since` вимоги | виняток: порядок доказів шапки, не епоха читання |
+| `subsets.ts::placeOwnerHeader` | `removed.epoch` проти `since` вимоги; `ownerHeaderRead` проти `removed.proof` | виняток: порядок доказів шапки, не епоха читання |
+| `core.ts::hideNarrowed` | `flightEpoch`, `rereadEpochs` проти епохи звуження | виняток: постановка звуження — кого перечитати, а не що писати |
+| `writer.ts::invalidateLoads` | `flightEpoch` проти епохи звуження | виняток: постановка звуження — яке завантаження перезапустити |
+| `core.ts`, довіра після гідратації | `writtenEpoch`, `sectionRead`, `rereadEpochs` проти `hydrationEpoch` | виняток: епоха гідратації, не позначка прав |
 | `core.ts::noteAnswered` | `firstRights.appliedEpoch` | виняток: суд відповіді `rights` |
 | `core.ts` `ops.putSection` | `rights.appliedEpoch` | виняток: відображення на `barred` (борг §2) |
 | `core.ts` `promised` | епоха польоту проти епохи вимоги | виняток: не позначка |
@@ -230,7 +233,7 @@ reason?; since? }`. `stale` — запис живий, але чекає під�
 | `core.ts::syncState` | `minVersion.epoch`, `stale.hidden.epoch` | виняток: звітність стану синхронізації |
 | `core.ts::barrierOf`, `core.ts::replaceRights`, `core.ts::hydrateRights` | `appliedEpoch` | виняток: постановка бар'єра, поховання й першого знімка |
 
-Винятки — «очікує погодження в Б1».
+Винятки — «очікує погодження в Б1». Виняток — це місце й поле, а не вся функція.
 
 ### А.8 Обов'язкові кейси Б0
 
