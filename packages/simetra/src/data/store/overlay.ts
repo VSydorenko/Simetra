@@ -485,7 +485,7 @@ interface JournalEntry {
    * The version epoch at the call: `expectedVersion` belongs to it, also in
    * a later `retry`.
    */
-  readonly versionEpoch: string | null
+  readonly callEpoch: string | null
   /**
    * The base cells of the sent fields (`client-write.md` «`update`: база — клітинки й версія»):
    * the caller's `baseValues`; only a refused edit it covers hands its own
@@ -1118,7 +1118,7 @@ export function createOverlay(deps: {
       based: false,
       cells: new Map(),
       ...spec,
-      versionEpoch: session.versions.current(),
+      callEpoch: session.versions.current(),
       policy: "await",
       // Стан до старту: передачу бази судять раніше, ніж `begin`.
       state: "queued",
@@ -1258,7 +1258,7 @@ export function createOverlay(deps: {
       if (
         newer &&
         next.state === "queued" &&
-        next.versionEpoch === session.versions.current() &&
+        next.callEpoch === session.versions.current() &&
         next.expectedVersion === attempt.written?.before
       )
         next.expectedVersion = after
