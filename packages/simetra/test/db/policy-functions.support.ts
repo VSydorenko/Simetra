@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto"
-import type pg from "pg"
+import pg from "pg"
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
 import {
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
+  SESSION_CLAIMS_SETTING,
   type ApiRolePurpose,
 } from "simetra/model"
 import {
@@ -17,7 +18,15 @@ import {
 } from "../../src/compiler/__tests__/helpers"
 import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
-import { claimsFor, queryAs, withRollback } from "./connection"
+import {
+  asStackSuperuser,
+  claimsFor,
+  commandAs,
+  queryAs,
+  setLocalSetting,
+  testRoleName,
+  withRollback,
+} from "./connection"
 import { deploy, insert } from "./rights-seed"
 
 /**
@@ -31,7 +40,9 @@ import { deploy, insert } from "./rights-seed"
  */
 
 const USER_ROLE = PROVIDER_API_ROLES.user
-const SESSION_ROLES = `${USER_ROLE}, ${PLATFORM_ROLES.command}`
+/** Зовнішня роль (ADR-0160): її створює й відкочує транзакція тесту. */
+const EXTERNAL_ROLE = testRoleName("policy_ext")
+const SESSION_ROLES = `${USER_ROLE}, ${PLATFORM_ROLES.command}, ${EXTERNAL_ROLE}`
 
 /** Явна функція ідентичності провайдера чи платформи. */
 const ACTOR = "(SELECT simetra.current_user_id())"
@@ -49,7 +60,8 @@ const POLICY_FUNCTION = `CREATE FUNCTION sets.f() RETURNS SETOF uuid LANGUAGE sq
 
 /**
  * Прийняті `docs` (під RLS) і `members` (членства, без RLS), дослівний борг:
- * функція, політика-викликач обох ролей із сесією і `SELECT` їм на `docs`.
+ * функція, політика-викликач обох ролей із сесією й зовнішньої
+ * ролі і `SELECT` їм на `docs`.
  * «Користувачі» дають функцію поточного користувача.
  */
 const files = () =>
@@ -78,7 +90,8 @@ const files = () =>
       "sql/sets/policy-functions.sql": POLICY_FUNCTION,
       "sql/public/policies.sql":
         `CREATE POLICY docs_read ON public.docs FOR SELECT TO ${SESSION_ROLES} USING (id IN (SELECT sets.f()));\n` +
-        `GRANT SELECT ON TABLE public.docs TO ${SESSION_ROLES};\n`,
+        `GRANT SELECT ON TABLE public.docs TO ${SESSION_ROLES};\n` +
+        `GRANT USAGE ON SCHEMA public TO ${EXTERNAL_ROLE};\n`,
     })
   )
 
@@ -92,6 +105,47 @@ async function keysAs(
   const result = await queryAs(client, purpose, claimsFor(purpose, actor), sql)
   if ("code" in result) return result.code
   return (result.rows as { id: string }[]).map((r) => r.id).sort()
+}
+
+/** Те саме від ролі команд, без контексту команди. */
+async function keysAsCommand(
+  client: pg.Client,
+  actor: string,
+  sql: string
+): Promise<string[] | string> {
+  const result = await commandAs<{ id: string }>(
+    client,
+    claimsFor("user", actor),
+    undefined,
+    sql
+  )
+  if ("code" in result) return result.code
+  return result.rows.map((r) => r.id).sort()
+}
+
+/** Те саме від зовнішньої ролі. */
+async function keysAsExternal(
+  client: pg.Client,
+  actor: string,
+  sql: string
+): Promise<string[] | string> {
+  await client.query("SAVEPOINT as_external")
+  try {
+    await setLocalSetting(
+      client,
+      SESSION_CLAIMS_SETTING,
+      JSON.stringify(claimsFor("user", actor))
+    )
+    await client.query(`SET LOCAL ROLE ${testRoleName("policy_ext")}`)
+    const { rows } = await client.query<{ id: string }>(sql)
+    return rows.map((r) => r.id).sort()
+  } catch (error) {
+    if (error instanceof pg.DatabaseError && typeof error.code === "string")
+      return error.code
+    throw error
+  } finally {
+    await client.query("ROLLBACK TO SAVEPOINT as_external")
+  }
 }
 
 /** Команди A і B з документом у кожній; `member` — у A, `outsider` — ніде. */
@@ -120,12 +174,15 @@ export function describePolicyFunctionCalls(): void {
     // на функцію, а не закрита схема, і політика не працювала б.
     // Мутація: `buildSchemaUsageUnits` дає `USAGE` на закриту схему — прямий
     // виклик повертає ключі.
-    it("the policy works, the query role holds EXECUTE, and the direct call is 42501", async () => {
+    it("the policy works, every role in TO holds EXECUTE, and the direct call is 42501 for each role", async () => {
       const result = await compile(await files())
       expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual(
         []
       )
       await withRollback(async (client) => {
+        await asStackSuperuser(client, () =>
+          client.query(`CREATE ROLE ${EXTERNAL_ROLE} NOLOGIN`)
+        )
         await deploy(client, result.model!)
         const ids = await seed(client)
         const table = "SELECT id FROM public.docs"
@@ -136,12 +193,20 @@ export function describePolicyFunctionCalls(): void {
           memberCalls: await keysAs(client, "user", ids.member, call),
           outsiderCalls: await keysAs(client, "user", ids.outsider, call),
           anonymousCalls: await keysAs(client, "anonymous", undefined, call),
+          commandReads: await keysAsCommand(client, ids.member, table),
+          commandCalls: await keysAsCommand(client, ids.member, call),
+          externalReads: await keysAsExternal(client, ids.member, table),
+          externalCalls: await keysAsExternal(client, ids.member, call),
         }).toEqual({
           memberReads: [ids.docA],
           outsiderReads: [],
           memberCalls: "42501",
           outsiderCalls: "42501",
           anonymousCalls: "42501",
+          commandReads: [ids.docA],
+          commandCalls: "42501",
+          externalReads: [ids.docA],
+          externalCalls: "42501",
         })
         // Те саме право для кожної ролі: `EXECUTE` — за `TO`, `USAGE` — нікому.
         const { rows } = await client.query(
@@ -150,12 +215,20 @@ export function describePolicyFunctionCalls(): void {
              has_schema_privilege(r, p.pronamespace, 'USAGE') AS usage
            FROM pg_proc p, unnest($1::text[]) r
            WHERE p.pronamespace = 'sets'::regnamespace ORDER BY r`,
-          [[USER_ROLE, PLATFORM_ROLES.command, PROVIDER_API_ROLES.anonymous]]
+          [
+            [
+              USER_ROLE,
+              PLATFORM_ROLES.command,
+              EXTERNAL_ROLE,
+              PROVIDER_API_ROLES.anonymous,
+            ],
+          ]
         )
         expect(rows).toEqual(
           [
             { role: USER_ROLE, execute: true, usage: false },
             { role: PLATFORM_ROLES.command, execute: true, usage: false },
+            { role: EXTERNAL_ROLE, execute: true, usage: false },
             {
               role: PROVIDER_API_ROLES.anonymous,
               execute: false,
