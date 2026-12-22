@@ -21,8 +21,7 @@ export function RefusalText(props: {
  * A button that copies the error code for support: the page itself does not
  * show it. After a successful copy it says so in the same width. Its label is
  * in the language of `MessagesProvider` (`en` without it). Needs no session
- * and no data runtime. The properties are the public contract, not the markup:
- * the interface primitives will replace the look (#492).
+ * and no data runtime. The properties are the public contract, not the markup.
  */
 export function CopyCodeButton(props: {
   /** The code as it came, also one the platform does not know. */
