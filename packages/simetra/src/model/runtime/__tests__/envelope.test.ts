@@ -40,10 +40,6 @@ const REF = { kind: "Catalog", name: "Task" }
 const EPOCH = "0123456789abcdef".repeat(4)
 const KNOWN = { epoch: EPOCH, keys: [ID], versions: ["3"] }
 
-// Вид звірки за позиціями операцій: `update` — `version`, решта — `null`.
-const reconciliationOf = (operations: readonly { action: string }[]) =>
-  operations.map((op) => (op.action === "update" ? "version" : null))
-
 // Р-813а-4 буквально: чи має дія версію рядка до операції. Не похідна від
 // переліку T0 — інакше зміна переліку змінила б і очікуване.
 const HAS_PREVIOUS: Record<ObjectOperation, boolean> = {
@@ -452,7 +448,6 @@ describe("wire schemas", () => {
     const result = (rows?: unknown[]) => ({
       ...(rows === undefined ? {} : { rows }),
       changes: [],
-      reconciliation: reconciliationOf(ops),
       previousVersions: previousVersionsOf(ops),
       writtenVersions: writtenVersionsOf(ops),
       epoch: EPOCH,
@@ -495,7 +490,6 @@ describe("wire schemas", () => {
     it("leaves a result without an issueInvitation as the plain schema", () => {
       const plain = {
         ...result([catalogRow]),
-        reconciliation: ["version"],
         previousVersions: [1],
         writtenVersions: [2],
       }
@@ -525,7 +519,6 @@ describe("wire schemas", () => {
       ...(rows === undefined ? {} : { rows }),
       changes: [],
       epoch: EPOCH,
-      reconciliation: reconciliationOf(operations),
       previousVersions: previousVersionsOf(operations),
       writtenVersions: writtenVersionsOf(operations),
     })
@@ -580,7 +573,6 @@ describe("wire schemas", () => {
       wireRunResultFor(operations).safeParse({
         ...(rows === undefined ? {} : { rows }),
         changes: [],
-        reconciliation: reconciliationOf(operations),
         previousVersions: previousVersionsOf(operations),
         writtenVersions: writtenVersionsOf(operations),
         epoch: EPOCH,
@@ -635,58 +627,11 @@ describe("wire schemas", () => {
         wireRunResultSchema.safeParse({
           rows: [null],
           changes: [],
-          reconciliation: [null],
           previousVersions: [null],
           writtenVersions: [null],
           epoch: EPOCH,
         }).success
       ).toBe(true)
-    })
-  })
-
-  describe("wireRunResultFor: the reconciliation position", () => {
-    const ops = [
-      { action: "update" },
-      { action: "create" },
-      { action: "update" },
-    ]
-    const ok = (
-      reconciliation?: unknown,
-      operations: { action: string }[] = ops
-    ) =>
-      wireRunResultFor(operations).safeParse({
-        changes: [],
-        ...(reconciliation === undefined ? {} : { reconciliation }),
-        previousVersions: previousVersionsOf(operations),
-        writtenVersions: writtenVersionsOf(operations),
-        epoch: EPOCH,
-      }).success
-
-    it("takes fields or version at an update and null elsewhere", () => {
-      expect(ok(["fields", null, "version"])).toBe(true)
-    })
-
-    it("refuses null at an update position", () => {
-      expect(ok([null, null, "version"])).toBe(false)
-    })
-
-    it("refuses a value at another action's position", () => {
-      expect(ok(["fields", "version", "version"])).toBe(false)
-    })
-
-    it.each([
-      ["a short array", ["fields", null]],
-      ["a long array", ["fields", null, "version", null]],
-    ])("refuses %s", (_, value) => {
-      expect(ok(value)).toBe(false)
-    })
-
-    it("refuses a missing field", () => {
-      expect(ok(undefined)).toBe(false)
-    })
-
-    it("refuses an unknown judgement", () => {
-      expect(ok(["fields", null, "other"])).toBe(false)
     })
   })
 
@@ -700,7 +645,6 @@ describe("wire schemas", () => {
       const operations = actions.map((action) => ({ action }))
       const value: Record<string, unknown> = {
         changes: [],
-        reconciliation: reconciliationOf(operations),
         previousVersions: previousVersionsOf(operations),
         writtenVersions: writtenVersionsOf(operations),
         epoch: EPOCH,
@@ -726,7 +670,6 @@ describe("wire schemas", () => {
       wireRunResultFor([{ action }]).safeParse({
         ...(issued[action] === undefined ? {} : { rows: [issued[action]] }),
         changes: [],
-        reconciliation: reconciliationOf([{ action }]),
         previousVersions: previousVersionsOf([{ action }]),
         writtenVersions: writtenVersionsOf([{ action }]),
         [field]: [version],

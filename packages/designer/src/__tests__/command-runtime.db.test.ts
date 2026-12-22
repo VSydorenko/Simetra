@@ -330,48 +330,6 @@ describe("command runtime over the engine target", () => {
     })
   })
 
-  // Відповідь `run` каже, яким шляхом сервер звіряв кожен `update` (див. client-write.md «Черга ключа запису й доказ бази»): ось що з
-  // `PreparedOperation` доходить до дроту через справжній `server/transaction.ts`.
-  // Позиція не-`update` — `null`; з `expectedValues` без модуля — "fields", з `beforeWrite` — "version".
-  it("run reports reconciliation by operation position: version with beforeWrite, fields without", async () => {
-    const plain = await runtime(fromPgPool(env.direct))
-    const hooked = await runtime(fromPgPool(env.direct), {
-      objectModules: {
-        [MODULE_KEY]: defineObjectModule({
-          beforeWrite: ({ draft }) => draft,
-        }) as ObjectModule<object>,
-      },
-    })
-    const id = randomUUID()
-    const created = await plain.run(
-      env.me.session,
-      createGauge(id, { amount: "1" })
-    )
-    expect(created.reconciliation).toEqual([null])
-    const update = (
-      version: number,
-      amount: string,
-      was: string
-    ): Operation => ({
-      action: "update",
-      object: GAUGE,
-      id,
-      expectedVersion: version,
-      values: { amount },
-      expectedValues: { amount: was },
-    })
-    const first = await plain.run(
-      env.me.session,
-      update(created.rows[0]!.version as number, "2", "1")
-    )
-    expect(first.reconciliation).toEqual(["fields"])
-    const second = await hooked.run(
-      env.me.session,
-      update(first.rows[0]!.version as number, "3", "2")
-    )
-    expect(second.reconciliation).toEqual(["version"])
-  })
-
   // «До» — версія рядка під замком (`docs/architecture/posting.md` «Версія
   // «до»»): її знає лише ядро в базі. Чужа зміна іншого поля стоїть між
   // читанням клієнта й записом у кожному сценарії: звірка за полями проходить

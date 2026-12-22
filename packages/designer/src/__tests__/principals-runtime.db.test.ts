@@ -226,7 +226,6 @@ describe("principal provision through the runtime", () => {
                   rows: [null],
                   changes: [],
                   epoch: expect.any(String),
-                  reconciliation: [null],
                   previousVersions: [null],
                   writtenVersions: [null],
                 },

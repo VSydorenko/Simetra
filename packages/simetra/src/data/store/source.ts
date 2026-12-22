@@ -24,7 +24,6 @@ import {
   type Operation,
   type ReadQuery,
   type ReadRows,
-  type Reconciliation,
   type RegisterReadQuery,
   type RightsValue,
   type SourceAdapter,
@@ -223,11 +222,6 @@ export type CoreRunResult =
       ok: true
       rows: (ServerRow | undefined | null)[]
       changes: Change[]
-      /**
-       * How the server judged the `update` of the operation (`"fields"` or
-       * `"version"`); `null` for any other action.
-       */
-      reconciliation: Reconciliation | null
       /**
        * Per operation, as the server says (`CommandResult.previousVersions`,
        * `CommandResult.writtenVersions`): the row version before the operation
@@ -743,7 +737,6 @@ export function createCoreSource(
     if (!parsed.success) return unreadRun()
     const { rows, changes, epoch, previousVersions, writtenVersions } =
       parsed.data
-    const reconciliation = parsed.data.reconciliation[0] ?? null
     const mapped = changesFromWire(index, changes)
     if (!mapped.ok) return unreadRun()
     // Без `rows` — відповідь понад бюджет: рядок ядро перечитує за ключем.
@@ -752,7 +745,6 @@ export function createCoreSource(
         ok: true,
         rows: [undefined],
         changes: mapped.value,
-        reconciliation,
         previousVersions,
         writtenVersions,
         epoch,
@@ -766,7 +758,6 @@ export function createCoreSource(
         ok: true,
         rows: [null],
         changes: mapped.value,
-        reconciliation,
         previousVersions,
         writtenVersions,
         epoch,
@@ -783,7 +774,6 @@ export function createCoreSource(
         ok: true,
         rows: [row],
         changes: mapped.value,
-        reconciliation,
         previousVersions,
         writtenVersions,
         epoch,

@@ -1055,7 +1055,6 @@ describe("createDataHandler: steps 4–6", () => {
         }),
       ],
       epoch: HARNESS_EPOCH,
-      reconciliation: [null],
       previousVersions: [null],
       writtenVersions: [1],
     })
@@ -1229,7 +1228,6 @@ describe("createDataHandler: steps 4–6", () => {
             rows: [],
             changes: [],
             epoch: HARNESS_EPOCH,
-            reconciliation: [],
             previousVersions: [],
             writtenVersions: [],
           }),
@@ -1423,7 +1421,6 @@ describe("createDataHandler: steps 4–6", () => {
             rows: [row],
             changes: [],
             epoch: RUN_EPOCH,
-            reconciliation: [null],
             previousVersions: [null],
             writtenVersions: [1],
           }),
@@ -1441,7 +1438,6 @@ describe("createDataHandler: steps 4–6", () => {
       rows: [{ id: ID, version: "1", code_col: "A" }],
       changes: [],
       epoch: RUN_EPOCH,
-      reconciliation: [null],
       previousVersions: [null],
       writtenVersions: [1],
     })

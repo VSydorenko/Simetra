@@ -244,7 +244,6 @@ describe("fake server: previousVersions and writtenVersions", () => {
         expectedValues: { title: "t1" },
       })
     ).toMatchObject({
-      reconciliation: ["fields"],
       previousVersions: [foreign],
       writtenVersions: [fake.row(TASK, key(1))!.version],
     })

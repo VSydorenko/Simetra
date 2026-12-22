@@ -231,15 +231,10 @@ async function commandTransaction(
       // клієнтові мусить збігатися з долею транзакції.
       if (read === null) tx.anomaly(new Error("row version epoch is missing"))
       return {
-        // Єдине джерело — `PreparedOperation.reconciliation` (`prepareInput`);
-        // позиція не-`update` — `null` (спека П4 §6.9).
         result: {
           rows,
           changes: tx.changes,
           epoch: read,
-          reconciliation: ops.map((op) =>
-            op.action === "update" ? op.reconciliation : null
-          ),
           previousVersions,
           writtenVersions,
         },

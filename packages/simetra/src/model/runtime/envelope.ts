@@ -315,16 +315,6 @@ const runRequestSchema = z.union([
 ])
 
 /**
- * How the server judged an `update` of a `run` (P4 spec §6.4, §6.9): `fields`
- * — compare-and-set by the expected values, the row version was not checked;
- * `version` — by the row version.
- */
-// Тип у T0, бо його читають і T3 (пише), і T4 (доказ бази черги ключа).
-export const reconciliationSchema = z.enum(["fields", "version"])
-
-export type Reconciliation = z.infer<typeof reconciliationSchema>
-
-/**
  * The value of a `run` response as the client accepts it (`docs/architecture/data-read.md`
  * «Конверт і обробник», `docs/architecture/client-write.md` «Спроба й write-back»): a row per operation in wire form (absent over the response budget),
  * the change set and the row version epoch of the command transaction.
@@ -340,13 +330,9 @@ export const wireRunResultSchema = z.strictObject({
   // `rows` немає зовсім); допустимий він лише на позиції операції без рядка.
   rows: z.array(z.union([wireRowSchema, z.null()])).optional(),
   changes: z.array(wireChangeSchema),
-  // Позиція `update` — вид звірки, будь-якої іншої дії — `null`. Обов'язкове:
-  // його не урізає бюджет відповіді, як і `changes`. Позицію перевіряє
-  // `wireRunResultFor`.
-  reconciliation: z.array(reconciliationSchema.nullable()),
   // Версії рядка до операції й та, яку лишила її власна фаза
   // (`CommandResult.previousVersions`, `CommandResult.writtenVersions`).
-  // Обов'язкові й поза бюджетом, як `reconciliation`; де на позиції `null` —
+  // Обов'язкові: бюджет відповіді їх не урізає, як і `changes`; де на позиції `null` —
   // судить `wireRunResultFor`.
   previousVersions: z.array(z.int().nullable()),
   writtenVersions: z.array(z.int().nullable()),
@@ -431,8 +417,7 @@ const VERSION_FIELDS = [
  * budget never cuts it); a row of any other operation must not be shaped
  * like an issue row. The row of a rowless operation
  * ({@link isRowlessOperation}) is `null`, and `null` at any other position
- * is a server defect. `reconciliation`, `previousVersions` and
- * `writtenVersions` have one entry per operation, `null` only where the action
+ * is a server defect. `previousVersions` and `writtenVersions` have one entry per operation, `null` only where the action
  * has none. Messages carry no value, so a refused secret or key does not reach
  * an error text.
  */
@@ -442,13 +427,6 @@ export function wireRunResultFor(
   operations: readonly { action: string; user?: unknown }[]
 ) {
   return wireRunResultSchema.superRefine((result, ctx) => {
-    if (result.reconciliation.length !== operations.length) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["reconciliation"],
-        message: "reconciliation must have one entry per operation",
-      })
-    }
     for (const [field] of VERSION_FIELDS) {
       if (result[field].length !== operations.length) {
         ctx.addIssue({
@@ -471,20 +449,6 @@ export function wireRunResultFor(
               : `the ${name} of ${op.action} must be an integer`,
           })
         }
-      }
-      const judged = result.reconciliation[i]
-      if (
-        judged !== undefined &&
-        (op.action === "update") === (judged === null)
-      ) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["reconciliation", i],
-          message:
-            op.action === "update"
-              ? "the reconciliation of update must be fields or version"
-              : `${op.action} has no reconciliation, it must be null`,
-        })
       }
       const row = result.rows?.[i]
       const rowless = isRowlessOperation(op)

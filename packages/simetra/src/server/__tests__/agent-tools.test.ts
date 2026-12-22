@@ -117,7 +117,6 @@ function fake(
         rows: batch.map(() => ({ ref: ID, version: 2 })),
         changes: [],
         epoch: "e",
-        reconciliation: batch.map(() => null),
         previousVersions: batch.map(() => 1),
         writtenVersions: batch.map(() => 2),
       }
@@ -499,7 +498,6 @@ describe("result size (Р-F3-11)", () => {
         operation: "update" as const,
       })),
       epoch: "e",
-      reconciliation: Array.from({ length: n }, () => null),
       previousVersions: Array.from({ length: n }, () => 1),
       writtenVersions: Array.from({ length: n }, () => 2),
     })
@@ -532,7 +530,6 @@ describe("result size (Р-F3-11)", () => {
         rows: [{ ref: ID, version: 2 }],
         changes: [{ object: CLIENT, id: ID, version: 2, operation: "create" }],
         epoch: "e".repeat(64),
-        reconciliation: [null],
         previousVersions: [null],
         writtenVersions: [1],
       }),
@@ -789,7 +786,6 @@ describe("write fate", () => {
       ],
       changes: [],
       epoch: "e",
-      reconciliation: [null],
       previousVersions: [null],
       writtenVersions: [1],
     } as unknown as CommandResult
@@ -992,7 +988,6 @@ describe("MCP presentation (Р-F3-10)", () => {
         })),
         changes: [],
         epoch: "e",
-        reconciliation: Array.from({ length: 10 }, () => null),
         previousVersions: Array.from({ length: 10 }, () => 1),
         writtenVersions: Array.from({ length: 10 }, () => 2),
       }),

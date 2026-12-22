@@ -12,7 +12,6 @@ import {
   type WireReadQuery,
   type WireReadResult,
   type WireServerReadQuery,
-  type Reconciliation,
   type WireRow,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
@@ -558,7 +557,6 @@ describe("fitRunResult", () => {
       rows,
       changes: [change(1), change(2)],
       epoch: EPOCH,
-      reconciliation: ["fields", "version"] as Reconciliation[],
       previousVersions: [7, 8],
       writtenVersions: [17, 18],
     }
@@ -571,7 +569,6 @@ describe("fitRunResult", () => {
       ],
       changes: result.changes,
       epoch: EPOCH,
-      reconciliation: result.reconciliation,
       previousVersions: [7, 8],
       writtenVersions: [17, 18],
     })
@@ -588,7 +585,6 @@ describe("fitRunResult", () => {
           rows,
           changes,
           epoch: EPOCH,
-          reconciliation: ["fields"],
           previousVersions: [7],
           writtenVersions: [17],
         },
@@ -597,7 +593,6 @@ describe("fitRunResult", () => {
     ).toStrictEqual({
       changes,
       epoch: EPOCH,
-      reconciliation: ["fields"],
       previousVersions: [7],
       writtenVersions: [17],
     })
@@ -606,7 +601,6 @@ describe("fitRunResult", () => {
   // Поля, які результат несе завжди: у мірі меж вони є, інакше межа зсунута
   // на їхню довжину.
   const kept = {
-    reconciliation: ["version"],
     previousVersions: [7],
     writtenVersions: [17],
   }
@@ -632,7 +626,6 @@ describe("fitRunResult", () => {
           rows,
           changes: [],
           epoch: EPOCH,
-          reconciliation: ["version"],
           previousVersions: [7],
           writtenVersions: [17],
         },
@@ -641,7 +634,6 @@ describe("fitRunResult", () => {
     ).toStrictEqual({
       changes: [],
       epoch: EPOCH,
-      reconciliation: ["version"],
       previousVersions: [7],
       writtenVersions: [17],
     })
@@ -653,7 +645,6 @@ describe("fitRunResult", () => {
           rows,
           changes: [],
           epoch: null,
-          reconciliation: ["version"],
           previousVersions: [7],
           writtenVersions: [17],
         },
@@ -663,7 +654,6 @@ describe("fitRunResult", () => {
       rows,
       changes: [],
       epoch: null,
-      reconciliation: ["version"],
       previousVersions: [7],
       writtenVersions: [17],
     })
@@ -694,7 +684,6 @@ describe("fitRunResult", () => {
         rows: [{ id: ID, code }],
         changes: [],
         epoch: null,
-        reconciliation: ["version"],
         previousVersions: [7],
         writtenVersions: [17],
       },
@@ -737,11 +726,6 @@ describe("fitRunResult", () => {
         { id: uuid(7), version: "4", code: "y" },
       ]
       const changes = [change(1), change(2)]
-      const reconciliation: (Reconciliation | null)[] = [
-        "version",
-        null,
-        "fields",
-      ]
       expect(
         fitRunResult(
           index,
@@ -750,7 +734,6 @@ describe("fitRunResult", () => {
             rows,
             changes,
             epoch: EPOCH,
-            reconciliation,
             previousVersions: [2, null, 4],
             writtenVersions: [12, null, 14],
           },
@@ -760,7 +743,6 @@ describe("fitRunResult", () => {
         rows: [{ id: ID, version: "2" }, issued, { id: uuid(7), version: "4" }],
         changes,
         epoch: EPOCH,
-        reconciliation,
         previousVersions: [2, null, 4],
         writtenVersions: [12, null, 14],
       })
@@ -778,7 +760,6 @@ describe("fitRunResult", () => {
             rows: [row],
             changes: [],
             epoch: EPOCH,
-            reconciliation: [null],
             previousVersions: [null],
             writtenVersions: [null],
           },
@@ -788,7 +769,6 @@ describe("fitRunResult", () => {
         rows: [row],
         changes: [],
         epoch: EPOCH,
-        reconciliation: [null],
         previousVersions: [null],
         writtenVersions: [null],
       })
@@ -805,7 +785,6 @@ describe("fitRunResult", () => {
           rows,
           changes: [],
           epoch: EPOCH,
-          reconciliation: ["version"],
           previousVersions: [7],
           writtenVersions: [17],
         },
@@ -815,7 +794,6 @@ describe("fitRunResult", () => {
       rows: [{ id: ID }],
       changes: [],
       epoch: EPOCH,
-      reconciliation: ["version"],
       previousVersions: [7],
       writtenVersions: [17],
     })
@@ -838,7 +816,6 @@ describe("fitRunResult", () => {
           rows,
           changes: [],
           epoch: EPOCH,
-          reconciliation: [],
           previousVersions: [],
           writtenVersions: [],
         },
@@ -867,7 +844,6 @@ describe("fitRunResult", () => {
         rows: [],
         changes,
         epoch: EPOCH,
-        reconciliation: [],
         previousVersions: [],
         writtenVersions: [],
       },
@@ -877,7 +853,6 @@ describe("fitRunResult", () => {
       rows: [],
       changes,
       epoch: EPOCH,
-      reconciliation: [],
       previousVersions: [],
       writtenVersions: [],
     })

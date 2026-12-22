@@ -438,7 +438,6 @@ describe("the null row through the data handler", () => {
           expect.objectContaining({ object: member.id, operation: "update" }),
         ],
         epoch: expect.any(String),
-        reconciliation: [null, null],
         previousVersions: [null, null],
         writtenVersions: [null, null],
       },

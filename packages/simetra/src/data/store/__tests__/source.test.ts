@@ -1241,7 +1241,6 @@ describe("CoreSource: run and version", () => {
       Promise.resolve({
         rows: [wireRow],
         changes: [wireChange],
-        reconciliation: ["version"],
         previousVersions: [13],
         writtenVersions: [14],
         epoch: E,
@@ -1258,7 +1257,6 @@ describe("CoreSource: run and version", () => {
         },
       ],
       changes: [{ ...wireChange, object: TASK }],
-      reconciliation: "version",
       previousVersions: [13],
       writtenVersions: [14],
       epoch: E,
@@ -1286,7 +1284,6 @@ describe("CoreSource: run and version", () => {
       Promise.resolve({
         rows: [null],
         changes: [],
-        reconciliation: [null],
         previousVersions: [null],
         writtenVersions: [null],
         epoch: E,
@@ -1303,7 +1300,6 @@ describe("CoreSource: run and version", () => {
       ok: true,
       rows: [null],
       changes: [],
-      reconciliation: null,
       previousVersions: [null],
       writtenVersions: [null],
       epoch: E,
@@ -1318,7 +1314,6 @@ describe("CoreSource: run and version", () => {
     const p = port(() =>
       Promise.resolve({
         changes: [wireChange],
-        reconciliation: ["fields"],
         previousVersions: [13],
         writtenVersions: [14],
         epoch: E,
@@ -1328,7 +1323,6 @@ describe("CoreSource: run and version", () => {
       ok: true,
       rows: [undefined],
       changes: [{ ...wireChange, object: TASK }],
-      reconciliation: "fields",
       previousVersions: [13],
       writtenVersions: [14],
       epoch: E,
@@ -1371,7 +1365,6 @@ describe("CoreSource: run and version", () => {
   const good = {
     rows: [wireRow] as unknown[],
     changes: [wireChange],
-    reconciliation: ["version"] as unknown[],
     previousVersions: [13] as unknown[],
     writtenVersions: [14] as unknown[],
     epoch: E,
@@ -1381,7 +1374,6 @@ describe("CoreSource: run and version", () => {
   // Відповідь, справна для провізії, але не для `update`.
   const versionless = {
     ...good,
-    reconciliation: [null],
     previousVersions: [null],
     writtenVersions: [null],
   }
@@ -1482,7 +1474,6 @@ describe("CoreSource: run and version", () => {
           operation: "update",
         },
       ],
-      reconciliation: "version",
       previousVersions: [version],
       writtenVersions: [next],
       epoch: E,
@@ -1497,35 +1488,6 @@ describe("CoreSource: run and version", () => {
       },
     })
   })
-
-  // Спосіб звірки приходить з відповіді сервера: `expectedValues` на
-  // об'єкті без `beforeWrite` — поля, з `beforeWrite` — версія.
-  it.each([
-    ["without beforeWrite", [], "fields"],
-    ["with beforeWrite", [TASK], "version"],
-  ] as const)(
-    "decodes how the fake judged an update with baseValues, %s",
-    async (_name, beforeWrite, expected) => {
-      const fake = createFakeSource({
-        objects: OBJECTS,
-        epoch: E,
-        beforeWrite,
-      })
-      const version = fake.insert(TASK, {
-        ref: K,
-        org: S,
-        title: "a",
-        notes: "n",
-      })
-      const done = await over(fake.server).run({
-        ...update,
-        expectedVersion: version,
-        values: { title: "b" },
-        expectedValues: { title: "a" },
-      })
-      expect(done).toMatchObject({ ok: true, reconciliation: expected })
-    }
-  )
 
   it("sends a rights part as it is and decodes its value, with or without a snapshot", async () => {
     const fake = createFakeSource({ objects: OBJECTS })
