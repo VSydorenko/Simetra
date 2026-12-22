@@ -27,6 +27,13 @@ export const FILES_MIN_TESTS = 5
 export const THEME_MIN_TESTS = 3
 
 /**
+ * Скільки тестів має мати специфікація теми в застосунку: шар теми, два кадри
+ * гідратації, зміна щільності, два списки, «менше руху», телефон і браузер без
+ * `light-dark()`. Змінюється разом із `theme.spec.ts`.
+ */
+export const APP_THEME_MIN_TESTS = 8
+
+/**
  * Обов'язкові специфікації прогону: файл відносно `testDir` і мінімум тестів,
  * що пройшли. Перейменований, порожній чи пропущений файл — відмова гейту.
  */
@@ -34,6 +41,7 @@ export const REQUIRED_SPECS = [
   { file: "acceptance.spec.ts", minTests: ACCEPTANCE_MIN_TESTS },
   { file: "files.spec.ts", minTests: FILES_MIN_TESTS },
   { file: "theme-tailwind.spec.ts", minTests: THEME_MIN_TESTS },
+  { file: "theme.spec.ts", minTests: APP_THEME_MIN_TESTS },
 ]
 
 /** Усі тести звіту: файл, статус, очікуваний статус і статуси спроб. */
