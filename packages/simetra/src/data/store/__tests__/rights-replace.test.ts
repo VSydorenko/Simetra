@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   channelTopic,
   type CatalogEntry,
-  type RightsRow,
   type RightsSnapshot,
 } from "simetra/model"
 import type { ServerPort } from "../source"
@@ -40,6 +39,16 @@ import {
   watch,
   isValued,
 } from "./core-support"
+import {
+  T,
+  USER,
+  grant,
+  orgRoot,
+  readRow,
+  scopes,
+  snapshotOf,
+  taskR,
+} from "./rights-support"
 
 /*
  * Правило втрати доступу й звуження на заміні знімка прав (`docs/architecture/client-data.md`
@@ -48,45 +57,10 @@ import {
  * знімок і зміна користувача.
  */
 
-const USER = "00000000-0000-4000-8000-0000000000a1"
 const OTHER_USER = "00000000-0000-4000-8000-0000000000a2"
-const T = "00000000-0000-4000-8000-0000000000b2"
 const CONTAINER = "00000000-0000-4000-8000-0000000000c1"
 
-const taskR: CatalogEntry = { ...task, rights: catalogRights() }
 const orgR: CatalogEntry = { ...org, rights: catalogRights() }
-
-const readRow = (scope: string, over: Partial<RightsRow> = {}): RightsRow => ({
-  level: "scope",
-  levelId: null,
-  scope,
-  container: null,
-  object: "task",
-  action: "read",
-  extent: "any",
-  dimensionId: null,
-  ...over,
-})
-
-const snapshotOf = (
-  rights: RightsRow[],
-  scopes: string[] = [S, T],
-  userId: string | null = USER
-): RightsSnapshot => ({
-  userId,
-  scopeSets: scopes.map((scope) => ({ scopeKind: SCOPE_KIND_ID, scope })),
-  rights,
-  members: [],
-  heldContainers: [],
-  dimensionValues: [],
-})
-
-let versions = 0
-/** The fake answers this snapshot from now on, with a new `rightsVersion`. */
-function grant(fake: FakeSource, snapshot: RightsSnapshot) {
-  fake.rightsSnapshot = snapshot
-  fake.rightsVersion = (++versions).toString(16).padStart(64, "0")
-}
 
 // Епохи версій фейкового сервера: перемикання A → B, далі відповіді A
 // відкидаються.
@@ -2071,12 +2045,6 @@ describe("a change of the user", () => {
 })
 
 describe("the root create exception (client-data.md «Виняток create кореня»)", () => {
-  // Корінь виду скоупу: його скоуп — власний id, тож R — id з відповіді.
-  const orgRoot: CatalogEntry = {
-    ...org,
-    rootCreate: true,
-    rights: catalogRights(),
-  }
   // Скоуплений об'єкт з правами іншого виду скоупу.
   const PROJECT = "Catalog.Project"
   const PROJECT_KIND = "00000000-0000-4000-8000-0000000000e2"
@@ -2098,15 +2066,6 @@ describe("the root create exception (client-data.md «Виняток create ко
     ],
     rights: [...snapshot.rights, readRow(CONTAINER, { object: "project" })],
   })
-  /** Read rights on both objects in these scopes; the scope sets are theirs. */
-  const scopes = (...of: string[]) =>
-    snapshotOf(
-      of.flatMap((scope) => [
-        readRow(scope),
-        readRow(scope, { object: "organization" }),
-      ]),
-      of
-    )
 
   /**
    * The first snapshot (S, T) applied, rows of T in the store: the root
