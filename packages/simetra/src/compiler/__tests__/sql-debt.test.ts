@@ -541,5 +541,7 @@ describe("sql.debt-grows hint for an external table grant", () => {
     })
     const grows = found.find((d) => d.code === "sql.debt-grows")
     expect(String(grows?.hint)).toContain("ON TABLE schema.table")
+    // Переїзд із Supabase: інакше підказка вела б до боргу, а не до імені
+    expect(String(grows?.hint)).toContain("another name")
   })
 })

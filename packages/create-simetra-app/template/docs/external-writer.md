@@ -72,7 +72,9 @@ Name every object with its schema and every login by name:
 | `ON SCHEMA` of the application | `USAGE` only |
 
 Outside this form: `ALL … IN SCHEMA`, `WITH GRANT OPTION`, `GRANTED BY`,
-`PUBLIC`, a platform role, a provider role, a `pg_*` role. A table of a kind is
+`PUBLIC`, a platform role, a provider role, a `pg_*` role. The Supabase names
+(`anon`, `authenticated`, `service_role`, …) are reserved too: an application that
+moves from Supabase gives its login another name. A table of a kind is
 written only by commands, so a write grant on it is an error. A grant on a
 materialized view or a procedure is outside the form too and stays SQL debt: use
 a view or a function instead.
