@@ -498,16 +498,18 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
     expectCovered(host)
   })
 
-  it.each([34, 48])(
-    "гідратація з %d px не змінює DOM до першої прокрутки, а прокрутка застосовує число",
-    (px) => {
+  it.each([
+    [34, 600],
+    [48, 600],
+    // Що вища область, то більший запас потрібен найщільнішій темі.
+    [34, 2000],
+  ])(
+    "гідратація з %d px в області %d px не змінює DOM до першої прокрутки, а прокрутка застосовує число",
+    (px, height) => {
       const setVisibleRange = vi.fn()
       const { host, html } = hydrate(
         `${px}px`,
-        createElement(
-          VirtualList,
-          props(many, { height: 600, setVisibleRange })
-        )
+        createElement(VirtualList, props(many, { height, setVisibleRange }))
       )
       act(() => void slotsResized())
       expect(host.innerHTML).toBe(html)
@@ -519,7 +521,7 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
       expectCovered(host)
       expect(topOfKey(host, "r700")).toBe(0)
       expect(setVisibleRange.mock.lastCall).toEqual([
-        { first: 700, last: 700 + Math.ceil(600 / px) - 1 },
+        { first: 700, last: 700 + Math.ceil(height / px) - 1 },
       ])
     }
   )

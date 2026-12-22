@@ -222,6 +222,8 @@ describe("ListHost", () => {
     expect(row.querySelector('[data-field="title"]')?.textContent).toBe("t1")
     // `synced` — без позначки.
     expect(stateCellOf(row).textContent).toBe("")
+    // Комірок стільки ж, скільки заголовків: друга комірка стану зсунула б їх.
+    expect(row.children).toHaveLength(headers.length)
   })
 
   it("сітка — внутрішня область із назвою об'єкта, панель поза нею", async () => {
