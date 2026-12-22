@@ -328,9 +328,10 @@ describe("ListHost", () => {
     // Позитивний контроль: об'єкт, позначений несумісним, банер піднімає.
     await act(() => events.kernelChanged(TASK))
     await flush()
-    expect(panel(view.container).textContent).toContain(
-      text("app.updateRequired")
-    )
+    expect(
+      panel(view.container).querySelector('[data-app="update-required"]')
+        ?.textContent
+    ).toBe(text("app.updateRequired"))
   })
 
   it("hidden — слот того самого розміру без значень і без відкриття картки", async () => {

@@ -14,6 +14,7 @@ import {
   type MutationResult,
   type MutationStatus,
   type RowMutation,
+  type RowView,
   type UseRowResult,
 } from "simetra/data/react"
 import type { CommandError } from "simetra/model"
@@ -30,6 +31,9 @@ export type CardDraftState =
   "idle" | "saving" | "failed" | "conflict" | "unknown" | "purged" | "hidden"
 
 type Values = Readonly<Record<string, unknown>>
+
+/** A row that carries values: `removed` and `hidden` have none. */
+export type ShownRow = Exclude<RowView, { state: "removed" | "hidden" }>
 
 /**
  * A refusal of a write: of the server or the transport, or before the
@@ -54,14 +58,19 @@ export interface CardDraft {
   /**
    * The confirmed version the draft is based on: the row version when the
    * draft started. `expectedVersion` of a save; it moves only with an own
-   * success or «Overwrite», never with a newer store version.
+   * success or «Overwrite», never with a newer store version. `undefined`
+   * without {@link shown}; the draft keeps its base for the write.
    */
   readonly base: number | undefined
   /**
-   * What the header fields show: the draft over the confirmed row. Empty
-   * while `hidden` or `purged`, so no value of the row or the draft reaches
-   * the DOM.
+   * The row the card may show now; `undefined` while there is none, or while
+   * it is `hidden`, `removed` or the view is `purged`. The only answer to
+   * «may a value reach the DOM»: {@link values}, {@link fieldErrors} and
+   * {@link error} are empty without it, and a host renders the header, the
+   * tabular sections and the hints from it alone.
    */
+  readonly shown: ShownRow | undefined
+  /** What the header fields show: the draft over {@link shown}. */
   readonly values: Values
   /** The fields the draft holds. */
   readonly edited: ReadonlySet<string>
@@ -89,7 +98,12 @@ export interface CardDraft {
    * Without it a host shows no «Retry».
    */
   readonly offersRetry: boolean
-  /** «Retry» is allowed now: {@link offersRetry} and the write guard. */
+  /**
+   * «Retry» is allowed now: {@link offersRetry}; a new save after `refused`
+   * or `dropped` also takes the write guard of «Save» (an editable card and
+   * no codec refusal), as it sends the current edits. The mutation's own
+   * `retry` sends the old values and needs nothing more.
+   */
   readonly canRetry: boolean
   /** Records an edit; `error` is the codec refusal of the input, if any. */
   setValue(field: string, value: unknown, error?: CommandError): void
@@ -126,9 +140,11 @@ interface DraftMeta {
 }
 
 /*
- * Єдина охорона запису картки: її беруть `save`, `overwrite` і `retry`, а не
- * лише кнопки. `editable` хука вже несе `removed`, `hidden`, застарілий рядок
- * і несумісний клієнт; кодек лишається фактом самої чернетки.
+ * Охорона нового запису чернетки: її беруть `save`, `overwrite` і нова спроба
+ * `retry` після `refused` / `dropped`, а не лише кнопки. `editable` хука вже
+ * несе `removed`, `hidden`, застарілий рядок і несумісний клієнт; кодек
+ * лишається фактом самої чернетки. `retry` мутації журналу її не бере (ЗП-1):
+ * що повторити, вирішує ядро.
  */
 function draftWritable(
   card: UseRowResult,
@@ -145,7 +161,7 @@ interface Allowed {
 }
 
 /** The own mutation the draft shows: its status, or the row's mutation. */
-type Shown = MutationStatus | RowMutation
+type ShownMutation = MutationStatus | RowMutation
 
 /**
  * The draft state by the status of its own mutation: a success is `saving`
@@ -153,7 +169,7 @@ type Shown = MutationStatus | RowMutation
  * a refusal the user acted on elsewhere is `idle`; a refusal outside the
  * journal (`refused`, `dropped`) is `failed`.
  */
-function draftState(status: Shown | undefined): CardDraftState {
+function draftState(status: ShownMutation | undefined): CardDraftState {
   if (status === undefined) return "idle"
   switch (status.state) {
     case "queued":
@@ -174,7 +190,7 @@ function draftState(status: Shown | undefined): CardDraftState {
  * code (ADR-0138, ЗП-1). Its own `retry` is the core's answer; a refusal
  * outside the journal has no mutation to repeat, so the draft sends anew.
  */
-function offersRetry(status: Shown | undefined): boolean {
+function offersRetry(status: ShownMutation | undefined): boolean {
   if (status === undefined) return false
   if ("retry" in status) return status.retry !== undefined
   return status.state === "refused" || status.state === "dropped"
@@ -210,21 +226,18 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // і відмова до журналу теж — власного стану спроби чернетка не тримає.
   const [mutation, setMutation] = useState<Mutation | undefined>(undefined)
   const row = card.row
-  const live =
-    row !== undefined && row.state !== "removed" && row.state !== "hidden"
-      ? row
-      : undefined
   // Без власного посилання (картку перемонтовано) — відмова мутації рядка з
   // того самого журналу (`row.mutation`, Е3): інакше вона лишилась би на
   // рядку без дій і тримала б місце в журналі. Схований рядок її теж несе.
-  const status: Shown | undefined =
+  const status: ShownMutation | undefined =
     useMutation(mutation) ??
     (row !== undefined && row.state !== "removed" && "mutation" in row
       ? row.mutation
       : undefined)
   const latest = useRef(card)
   latest.current = card
-  const own = useRef<Shown | undefined>(status)
+  const lastShown = useRef<ShownRow | undefined>(undefined)
+  const own = useRef<ShownMutation | undefined>(status)
   own.current = status
   const allowed = useRef<Allowed>({
     save: false,
@@ -234,6 +247,10 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
 
   const purged = card.status === "purged" || row?.state === "removed"
   const hidden = row?.state === "hidden"
+  // Єдина перевірка показу: сховане правами не потрапляє в DOM навіть
+  // значенням чернетки, тож усе, що показує картка, виводиться звідси.
+  const shown: ShownRow | undefined = purged || hidden ? undefined : row
+  lastShown.current = shown
 
   const reset = useCallback(() => {
     meta.current = freshMeta(meta.current.generation + 1)
@@ -244,7 +261,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   }, [form])
 
   // Скидання — ефектом, бо форма — зовнішнє сховище; показ до нього
-  // охороняє `purged` нижче, тож кадру зі старою чернеткою немає.
+  // охороняє `shown` вище, тож кадру зі старою чернеткою немає.
   useEffect(() => {
     if (purged) reset()
   }, [purged, reset])
@@ -314,14 +331,8 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   }, [send])
 
   const overwrite = useCallback(() => {
-    const shownRow = latest.current.row
-    if (!allowed.current.overwrite) return
-    if (
-      shownRow === undefined ||
-      shownRow.state === "removed" ||
-      shownRow.state === "hidden"
-    )
-      return
+    const shownRow = lastShown.current
+    if (!allowed.current.overwrite || shownRow === undefined) return
     // «Перезаписати» — свідома згода з поточним серверним рядком: він і є
     // новою базою.
     meta.current.base = shownRow.version
@@ -331,9 +342,9 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
 
   const retry = useCallback(() => {
     if (!allowed.current.retry) return
-    const shown = own.current
+    const held = own.current
     const retried =
-      shown !== undefined && "retry" in shown ? shown.retry : undefined
+      held !== undefined && "retry" in held ? held.retry : undefined
     if (retried !== undefined) {
       const next = retried()
       if (next !== undefined) track(next, meta.current.sent)
@@ -346,43 +357,41 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   }, [track, send])
 
   const cancel = useCallback(() => {
-    const shown = own.current
+    const held = own.current
     const cancelled =
-      shown !== undefined && "cancel" in shown ? shown.cancel : undefined
+      held !== undefined && "cancel" in held ? held.cancel : undefined
     reset()
     cancelled?.()
   }, [reset])
 
   const dismiss = useCallback(() => {
-    const shown = own.current
-    if (shown !== undefined && "dismiss" in shown) shown.dismiss()
+    const held = own.current
+    if (held !== undefined && "dismiss" in held) held.dismiss()
   }, [])
 
   const edited = useMemo(() => new Set(Object.keys(draft)), [draft])
   const failure: CardWriteError | undefined =
-    status !== undefined && "error" in status ? status.error : undefined
+    shown !== undefined && status !== undefined && "error" in status
+      ? status.error
+      : undefined
   const fieldErrors = useMemo(() => {
+    if (shown === undefined) return NO_ERRORS
     // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
     const server =
       failure?.code === "command.invalid" && failure.pathKind === "attribute"
         ? { [failure.path]: failure }
         : undefined
     return server === undefined ? codecErrors : { ...server, ...codecErrors }
-  }, [failure, codecErrors])
+  }, [shown, failure, codecErrors])
 
   let state: CardDraftState
   if (purged) state = "purged"
   else if (hidden) state = "hidden"
   else state = draftState(status)
 
-  // Чернетка поверх підтвердженого рядка; на `hidden` і `purged` — нічого:
-  // сховане правами не потрапляє в DOM навіть значенням чернетки.
   const values = useMemo<Values>(
-    () =>
-      purged || hidden || live === undefined
-        ? EMPTY
-        : { ...live.values, ...draft },
-    [purged, hidden, live, draft]
+    () => (shown === undefined ? EMPTY : { ...shown.values, ...draft }),
+    [shown, draft]
   )
   const dirty = !purged && edited.size > 0
   const base = meta.current.base
@@ -400,22 +409,27 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const fromRow = mutation === undefined && status !== undefined
   const serverRead =
     state === "conflict" &&
-    live !== undefined &&
-    (fromRow || (base !== undefined && live.version > base))
+    shown !== undefined &&
+    (fromRow || (base !== undefined && shown.version > base))
   // «Перезаписати» шле правки чернетки: без них перезаписувати нічого.
   const canOverwrite = serverRead && canWrite && dirty
   const retryOffered = state === "failed" && offersRetry(status)
-  const canRetry = retryOffered && canWrite
+  // ЗП-1: `retry` мутації шле старі значення, і чи можна його, відповідає лише
+  // ядро; нова спроба після `refused` / `dropped` — новий запис поточних правок,
+  // тож бере ту саму охорону, що й «Зберегти».
+  const resends = status !== undefined && "retry" in status
+  const canRetry = retryOffered && (resends || canWrite)
   allowed.current = { save: canSave, overwrite: canOverwrite, retry: canRetry }
 
   return {
     state,
     dirty,
-    base: purged ? undefined : meta.current.base,
+    base: shown === undefined ? undefined : base,
+    shown,
     values,
     edited: purged ? new Set() : edited,
-    fieldErrors: purged || hidden ? NO_ERRORS : fieldErrors,
-    ...(failure === undefined || purged || hidden ? {} : { error: failure }),
+    fieldErrors,
+    ...(failure === undefined ? {} : { error: failure }),
     canSave,
     serverRead,
     canOverwrite,
