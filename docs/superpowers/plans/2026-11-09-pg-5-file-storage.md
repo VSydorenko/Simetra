@@ -38,7 +38,7 @@ devDependency `simetra`; у шаблоні — залежність (части�
 
 **Spec:** [спека профілю `postgres`](../specs/2026-11-08-postgres-profile-design.md)
 §8, §10.3, §12 (рядок ПГ-5); [спека профілів провайдера](../specs/2026-10-23-provider-profiles-design.md)
-ПП4; [спека П4](../specs/2026-10-26-p4-runtime-design.md) Рт1, Рт6, Рт19,
+ПП4; спека П4 `13a014d4c:docs/superpowers/specs/2026-10-26-p4-runtime-design.md` Рт1, Рт6, Рт19,
 §6.2, §6.10; [спека декларацій функцій](../specs/2026-11-18-sql-function-declarations-design.md)
 (правило 1, захищені налаштування); платформна спека Р32, §6.8. Правила
 тестів — скіл `writing-tests`.

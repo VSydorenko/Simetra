@@ -11,7 +11,8 @@ import { objectColumns } from "./columns"
 import { sameValue } from "./same-value"
 
 /**
- * The verdict of the catalog compatibility judgement (P4 spec §6.3): the first
+ * The verdict of the catalog compatibility judgement
+ * (`docs/architecture/server-command.md` «Старт рантайму»): the first
  * incompatibility in the order of the rules table, with the id of the entry
  * where the section has entries.
  */
@@ -75,10 +76,10 @@ const objects = (
 }
 
 /**
- * Контракт регістра (спека П4 §6.3): кожен запис хоста є в застосованому за
- * `id`, і запис регістра та його віртуальних таблиць рівні за
- * `REGISTER_COMPATIBILITY_RULES`, крім підписів; нова колонка — несумісно.
- * Нові регістри допустимі.
+ * Контракт регістра (`docs/architecture/registers.md` «Відомі обмеження»):
+ * кожен запис хоста є в застосованому за `id`, і запис регістра та його
+ * віртуальних таблиць рівні за `REGISTER_COMPATIBILITY_RULES`, крім підписів;
+ * нова колонка — несумісно. Нові регістри допустимі.
  */
 const registers = (
   host: readonly RuntimeRegister[] | undefined,
@@ -104,9 +105,10 @@ type CatalogRules = {
 }
 
 /**
- * The rules of the top-level catalog fields (P4 spec §6.3), in the order of
- * the spec table: the judge reports the first incompatible row. The direction
- * is one: what the host knows must be in the applied catalog.
+ * The rules of the top-level catalog fields
+ * (`docs/architecture/server-command.md` «Старт рантайму»), in the order of the
+ * rows below: the judge reports the first incompatible row. The direction is
+ * one: what the host knows must be in the applied catalog.
  */
 // Таблиця — Record за ключами каталогу: нове поле каталогу без правила —
 // помилка typecheck, а не мовчазна «рівність» чи пропуск.
@@ -251,9 +253,10 @@ type VirtualTable = RuntimeRegister["virtualTables"][number]
 type Movements = RuntimeRegister["movements"]
 
 /**
- * The rules of the fields of a runtime register (P4 spec §6.3): equality of
- * the record and of each virtual table, except the labels of its columns;
- * virtual tables matched by kind.
+ * The rules of the fields of a runtime register
+ * (`docs/architecture/registers.md` «Відомі обмеження»): equality of the record
+ * and of each virtual table, except the labels of its columns; virtual tables
+ * matched by kind.
  */
 export const REGISTER_COMPATIBILITY_RULES = {
   id: "equal",
@@ -470,10 +473,11 @@ const objectFits = (host: RuntimeObject, applied: RuntimeObject): boolean =>
 
 /**
  * Judges whether a host built with the `host` runtime catalog may run against
- * a database whose applied runtime catalog is `applied` (P4 spec §6.3): every
- * fact the host relies on must hold in the applied catalog; the applied one
- * may have more. Both sides are parsed with `runtimeCatalogSchema`: a side it
- * does not parse is incompatible in the `format` section.
+ * a database whose applied runtime catalog is `applied`
+ * (`docs/architecture/server-command.md` «Старт рантайму»): every fact the host
+ * relies on must hold in the applied catalog; the applied one may have more.
+ * Both sides are parsed with `runtimeCatalogSchema`: a side it does not parse
+ * is incompatible in the `format` section.
  */
 export function judgeCatalogCompatibility(
   host: unknown,

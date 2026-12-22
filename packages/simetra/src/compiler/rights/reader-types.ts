@@ -95,7 +95,7 @@ export const EXEMPT_REASONS = {
     // не має ніколи.
     applyTimeFacts: {
       level: "reader",
-      spec: "rights-administration «Розгортання: перевірки плану»; p4 §6.12; promotion §7.2",
+      spec: "rights-administration «Розгортання: перевірки плану», «Інструмент `rights-maintenance`»; promotion §7.2",
       kinds: [
         "membershipCatalog",
         "membershipSource",
@@ -108,7 +108,7 @@ export const EXEMPT_REASONS = {
     // Перевірка цілі посилання: ціль існує й видима під командою.
     referenceUnderRls: {
       level: "relation",
-      spec: "p4 §6.6",
+      spec: "write-core «Посилання»",
       shapes: ["key"],
     },
     // Рядок, який читач перевіряє, журналює чи пояснює (записаний рядок
@@ -117,7 +117,7 @@ export const EXEMPT_REASONS = {
     // нього читач не виводить.
     rowUnderCheck: {
       level: "relation",
-      spec: "rights-administration «Не більше, ніж маєш сам», «Аналіз прав»; invitations §4–§5; p4 §6.6",
+      spec: "rights-administration «Не більше, ніж маєш сам», «Аналіз прав»; invitations §4–§5; write-core «Контекст і порядок кроків»",
       shapes: ["key", "member", "pending", "transition"],
     },
   },

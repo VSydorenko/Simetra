@@ -632,10 +632,11 @@ const functionVersions = (url: string): Promise<Record<string, unknown>[]> =>
   )
 
 describe("the applied runtime catalog", () => {
-  // Спека П4 §6.3: оновлення платформи без зміни SQL і моделі (той самий хеш,
-  // нуль дій) інакше лишило б у marker каталог старої версії, і нові хости не
-  // стартували б ніколи. План без кроків переписує лише стан: перевидання
-  // функцій (фаза 12a) — лише за кроків
+  // `docs/architecture/metadata-pipeline.md` «Каталог рантайму»: оновлення
+  // платформи без зміни SQL і моделі (той самий хеш, нуль дій) інакше лишило б
+  // у marker каталог старої версії, і нові хости не стартували б ніколи. План
+  // без кроків переписує лише стан: перевидання функцій (фаза 12a) — лише за
+  // кроків
   it("rewrites a catalog of another platform version with a plan without steps and without re-issue", async () => {
     const model = await partyModel()
     const outcome = await inAppliedTarget(async (url) => {

@@ -1,8 +1,9 @@
 /**
  * Модель вичерпного оракула кінця транзакції: вирок — таблиця
  * `docs/architecture/server-transaction.md` «Вирок і власник кінця
- * транзакції» (рядки В1–В9) з кодами-літералами спеки П4 §6.5, §6.10 — чиста
- * функція комбінації добутку й журнал за подією.
+ * транзакції» (рядки В1–В9) з кодами-літералами
+ * `docs/architecture/server-command.md` «Помилки», «Час», «Утрата з'єднання» —
+ * чиста функція комбінації добутку й журнал за подією.
  * Файл нічого не імпортує з `src`: його читають як специфікацію, а оракул
  * (`db-transaction-oracle.test.ts`) звіряє з ним журнал фейку порту.
  */
@@ -75,7 +76,10 @@ export type RollbackAnswer = "tag-ROLLBACK" | "tag-other" | "throw"
  */
 export type Clock = "in-budget" | "partial" | "exhausted"
 
-/** Код повтору всієї транзакції (§6.5): серіалізація чи взаємне блокування. */
+/**
+ * Код повтору всієї транзакції (`docs/architecture/server-transaction.md`
+ * «Рядок режиму»): серіалізація чи взаємне блокування.
+ */
 export type RetryCode = "40001" | "40P01"
 
 /**
@@ -251,7 +255,11 @@ export const SETUP: Record<Mode, string[]> = {
   start: [],
 }
 
-/** Відмова оператора до `COMMIT` (§6.5 «Утрата з'єднання», §6.10). */
+/**
+ * Відмова оператора до `COMMIT` (`docs/architecture/server-transaction.md`
+ * «Вирок і власник кінця транзакції», `docs/architecture/server-command.md`
+ * «Утрата з'єднання»).
+ */
 export function refusalOf(kind: Exclude<Kind, "ok">): {
   code: string
   destroy: boolean
@@ -277,10 +285,11 @@ export const CLOSED_ON_COMMIT: ReadonlySet<CommitAnswer> = new Set([
   "57P01",
 ])
 /**
- * Правило журналу (спека П4 §6.5, «Утрата з'єднання»; помилка бази):
- * повну помилку порту мапер пише, коли вона стає `command.internal` чи не
- * має SQLSTATE (обрив, вада драйвера); `25P03`/`25P04` — ні. Для `COMMIT`
- * запису є ще `fate: "unknown"` ({@link commitLogged}).
+ * Правило журналу (`docs/architecture/server-transaction.md` «Вирок і власник
+ * кінця транзакції»; помилка бази): повну помилку порту мапер пише, коли вона
+ * стає `command.internal` чи не має SQLSTATE (обрив, вада драйвера);
+ * `25P03`/`25P04` — ні. Для `COMMIT` запису є ще `fate: "unknown"`
+ * ({@link commitLogged}).
  */
 export const LOGGED: ReadonlySet<Kind | CommitAnswer> = new Set([
   "sqlstate",

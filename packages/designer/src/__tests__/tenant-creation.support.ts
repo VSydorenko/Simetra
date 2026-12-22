@@ -197,7 +197,7 @@ export const DIRECT_PORT: [string, Port] = [
  * Порт, що на першому `COMMIT` після `arm()` замість нього виконує в тій
  * самій транзакції оператор із `SQLSTATE 40001`: відмову повтору дає сама
  * база, а не підроблена помилка (власний виняток хука — `command.internal`,
- * спека П4 §7.2).
+ * `docs/architecture/server-transaction.md` «Інваріанти оболонки»).
  */
 export function serializationFailureOnce(inner: CommandDatabase): {
   database: CommandDatabase
@@ -494,7 +494,8 @@ export function throughCases(target: Targets, port: Port): void {
     [
       "an id in the input",
       { ...createOrganization({ title: "x" }), id: randomUUID() },
-      // Ключ запису в шляху — `keyName` об'єкта, не структурне `id` (П4).
+      // Ключ запису в шляху — `keyName` об'єкта, не структурне `id`
+      // (`docs/architecture/data-read.md` «Дві форми»).
       { path: "ref", pathKind: "attribute" },
     ],
     [
@@ -584,8 +585,9 @@ export function throughCases(target: Targets, port: Port): void {
   })
 
   // Ядро віддає невидимий рядок членства формою `{ключ, версія}` без
-  // скоупу (спека П4 §6.13): T3 приймає його, `onWrite` членства отримує
-  // цю форму, а творець має права в новому скоупі після справжнього COMMIT.
+  // скоупу (`docs/architecture/rights-administration.md` «Фаза й ядро»): T3
+  // приймає його, `onWrite` членства отримує цю форму, а творець має права в
+  // новому скоупі після справжнього COMMIT.
   it("invisible member row: membership onWrite gets { id, version } with the stored version, the creator reads the root next", async () => {
     const creator = await user(c)
     const member = objectOf(c, { kind: "Catalog", name: "OrgMember" })
@@ -705,7 +707,7 @@ export function throughCases(target: Targets, port: Port): void {
 /**
  * Паралельне створення тенантів портом `port`: перша транзакція тримає
  * вставлений корінь, а друга іншого актора мусить завершитися, не чекаючи
- * на неї (спека П4 §7.2).
+ * на неї.
  */
 export function parallelCases(target: Targets, port: Port): void {
   let a!: Env

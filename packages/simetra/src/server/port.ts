@@ -2,7 +2,8 @@ import { sqlstateOf } from "simetra/model"
 
 /**
  * One connection taken from a pool: bound text parameters only, unnamed
- * statements (P4 spec Рт19).
+ * statements (`docs/architecture/server-transaction.md` «Вирок і власник кінця
+ * транзакції»).
  */
 export interface DatabaseClient {
   /** Column values are the Postgres text form (or `null`), whatever the pool parses. */
@@ -14,14 +15,14 @@ export interface DatabaseClient {
   release(destroy?: boolean): void
 }
 
-/** The database port of the command runtime (P4 spec §6.4). */
+/** The database port of the command runtime (ADR-0065). */
 export interface CommandDatabase {
   connect(): Promise<DatabaseClient>
 }
 
 /**
  * The shape of `pg.Pool` the runtime uses. Структурний тип замість імпорту
- * `pg`: серверний ярус не тягне драйвер у свій бандл (Рт17), host передає
+ * `pg`: серверний ярус не тягне драйвер у свій бандл (ADR-0065), host передає
  * будь-який пул з такою формою.
  */
 export interface PgPoolLike {
@@ -132,9 +133,10 @@ export interface DatabaseError {
   table?: string
   column?: string
   /**
-   * The connection is gone (P4 spec §6.5): `command.unavailable`. Помилка без
-   * SQLSTATE, що не обрив, теж знищує з'єднання ({@link destroysConnection}),
-   * але назовні — `command.internal`.
+   * The connection is gone (`docs/architecture/server-transaction.md` «Вирок і
+   * власник кінця транзакції»): `command.unavailable`. Помилка без SQLSTATE, що
+   * не обрив, теж знищує з'єднання ({@link destroysConnection}), але назовні —
+   * `command.internal`.
    */
   connectionLost: boolean
 }
@@ -156,10 +158,12 @@ const NETWORK_CODES = new Set([
 ])
 
 /**
- * Normalizes whatever the driver threw (P4 spec §6.5). SQLSTATE вирішує сам:
- * клас `08` і `57P01`–`57P03` — обрив. Без SQLSTATE обрив — лише мережевий
- * код Node, відмова `connect()` (`connecting`) чи помилка, яку порт бачив з
- * подією `error`/`end` клієнта; решта (вада драйвера чи T3) — не обрив.
+ * Normalizes whatever the driver threw
+ * (`docs/architecture/server-transaction.md` «Вирок і власник кінця
+ * транзакції»). SQLSTATE вирішує сам: клас `08` і `57P01`–`57P03` — обрив. Без
+ * SQLSTATE обрив — лише мережевий код Node, відмова `connect()` (`connecting`)
+ * чи помилка, яку порт бачив з подією `error`/`end` клієнта; решта (вада
+ * драйвера чи T3) — не обрив.
  */
 export function normalizeError(
   error: unknown,
@@ -207,7 +211,8 @@ const isLost = (error: unknown) =>
 /**
  * Whether the connection must be destroyed: it is gone, or the error has no
  * SQLSTATE — без відповіді бази стан з'єднання невідомий, і довіри до нього
- * немає (P4 spec §6.5).
+ * немає (`docs/architecture/server-transaction.md` «Вирок і власник кінця
+ * транзакції»).
  */
 export const destroysConnection = (error: DatabaseError): boolean =>
   error.connectionLost || error.code === undefined

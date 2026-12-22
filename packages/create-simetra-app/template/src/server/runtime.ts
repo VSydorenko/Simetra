@@ -15,7 +15,8 @@ export const serverHash: string = runtimeCatalog.snapshotHash
 
 let pool: Pool | undefined
 
-// Пул роллю `simetra_runtime` на рівні модуля (Рт17): рантайм живе довше за запит
+// Пул роллю `simetra_runtime` на рівні модуля (ADR-0061): рантайм живе довше за
+// запит
 function getPool(): Pool {
   if (pool === undefined) {
     pool = new Pool({

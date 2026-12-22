@@ -25,7 +25,7 @@ Spec: [Технологічний журнал, зріз А](../superpowers/spec
 - `diagnostics_channel` не годиться: T4 працює в браузері, а підписники каналу синхронні, і їхній кидок стає `uncaughtException` (документація Node «Diagnostics Channel»).
 - Бібліотеки за правилом OpenTelemetry не тягнуть SDK і не мають власного логера. API логів OpenTelemetry JS ще не стабільне (`@opentelemetry/api-logs` — версія 0.x, `0.223.0`), тож стабільна точка — модель даних, а не API логів.
 - MCP `notifications/message` застаріле: `@modelcontextprotocol/server@2.4.0` позначає `sendLoggingMessage` як `@deprecated` (протокол 2026-07-28, SEP-2577) і радить stderr або OpenTelemetry.
-- Ідентифікатор лише в помилці став би оракулом наявності проти однакової відповіді `no-right` (спека П4 §6.10).
+- Ідентифікатор лише в помилці став би оракулом наявності проти однакової відповіді `no-right` ([Права](../architecture/rights.md) «Політики запису й ядро команди»).
 - Одна подія на виклик із полями результату — зразок canonical log lines: один щільний запис наприкінці, стабільна схема.
 
 ## Rejected

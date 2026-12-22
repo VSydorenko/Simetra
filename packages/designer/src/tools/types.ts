@@ -52,7 +52,8 @@ export type DatabaseAccess = (typeof DATABASE_ACCESS)[number]
  * Третя вісь — дані застосунку в базі розробника через рантайм T3, окремо
  * від схеми (`database`): запис схеми й запис даних вирішують різні
  * прапорці запуску, бо агентові, що засіває тестові дані, не треба
- * змінювати схему, і навпаки (спека П4 §6.14).
+ * змінювати схему, і навпаки (`docs/architecture/designer.md` «Правила
+ * безпеки»).
  */
 export const DATA_ACCESS = ["none", "read", "write"] as const
 export type DataAccess = (typeof DATA_ACCESS)[number]
