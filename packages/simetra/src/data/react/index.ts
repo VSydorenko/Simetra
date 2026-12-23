@@ -25,3 +25,4 @@ export type {
   ServerRow,
   WritableAnswer,
 } from "../store/types"
+export { mutationStatus } from "../store/mutation-status"

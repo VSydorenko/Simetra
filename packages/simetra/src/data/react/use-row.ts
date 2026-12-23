@@ -60,6 +60,16 @@ export interface UseRowResult {
    * staleness of the header is `row.state` and `row.staleFields`.
    */
   readonly isStale: boolean
+  /**
+   * The header at the moment of the call, not of the last frame: a write or a
+   * close of the same event is already there. For judging in an event handler
+   * what an exit would lose; never for display (use {@link row}) and never for
+   * a consent of the user, which belongs to the frame they saw. `purged` — the
+   * runtime of this frame was closed or replaced, or the access to the row was
+   * withdrawn; `false` while there was no runtime yet. A missing `row` alone means no loss: the header is not read, or the
+   * card was unmounted and its view released. Do not rely on it after unmount.
+   */
+  now(): { readonly row: RowView | undefined; readonly purged: boolean }
   /** Re-reads the views of the card, as `UseRowsResult.refresh` does. */
   refresh(): void
 }
@@ -140,6 +150,13 @@ export function useRow(input: UseRowInput): UseRowResult {
       ...(closed?.reason === undefined ? {} : { reason: closed.reason }),
       needsRefresh,
       isStale,
+      now: () => {
+        // Замикання кадру, а не посилання: хендл той самий, що дав цей кадр,
+        // тож незакомічений кадр іншої картки відповіді не підмінить. Без ядра
+        // хендлів немає — тоді говорить знімок кадру.
+        const header = handles[0]?.getSnapshot() ?? snapshots[0]!
+        return { row: header.rows[0], purged: header.status === "purged" }
+      },
       refresh: () => {
         for (const handle of handles) handle.refresh()
       },

@@ -142,12 +142,6 @@ export interface RegistryContext {
    * confirmed (`unconfirmedSince`, `client-data.md` «Ціль і вимога»).
    */
   becameVisible(s: Subset): void
-  /**
-   * Reads the view when its requirement «composition not confirmed» is
-   * pending (`requirementPending`, `docs/architecture/client-data.md` «Ціль і вимога»): the system
-   * re-read that lifts it.
-   */
-  readRequirement(s: Subset): void
   /** The set of visible views changed: the scheduler re-plans its timer. */
   touchSchedule(): void
   /** A subset was created: the signal receiver re-plans its channels. */
@@ -180,7 +174,7 @@ export interface Subset extends ReaderTarget {
   error: CommandError | DataError<DataStateCode> | undefined
   /**
    * The user's refresh is due (the new-rows banner of a system re-read,
-   * `client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»; a failed key read of the receiver). The snapshot's `needsRefresh`
+   * `client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»). The snapshot's `needsRefresh`
    * also shows an unconfirmed composition (the requirement of the record, `client-data.md` «Ціль і вимога») of an
    * invisible view or of any view on a hidden tab: that part is derived, not
    * stored here.
@@ -295,7 +289,7 @@ export const failurePause = (failures: number, intervalMs: number): number =>
 
 /**
  * The due time of a loaded view (one function for the `revalidate` filter and
- * the scheduler): after failures — the end of the pause, else
+ * the scheduler): after a discarded answer or failures — the end of the pause, else
  * `refreshedAt + ageMs` (the interval by default). A view never read has no
  * due time: a card shown from the store freshens with the view that holds its
  * row, a hydrated view is read by the reconciliation of the hydration.
@@ -307,17 +301,19 @@ export const viewDueAt = (
   /** Лише дефект самотесту `scheduler-no-pause`: строк не бачить збоїв. */
   ignoreFailures = false
 ): number =>
-  !ignoreFailures && state.failures > 0 && state.failedAt !== undefined
+  state.retryAt ??
+  (!ignoreFailures && state.failures > 0 && state.failedAt !== undefined
     ? state.failedAt + failurePause(state.failures, intervalMs)
     : state.refreshedAt === undefined
       ? Number.POSITIVE_INFINITY
-      : state.refreshedAt + ageMs
+      : state.refreshedAt + ageMs)
 
 /**
  * The view requirement stands and waits for a read nobody else promises
  * (`docs/architecture/client-data.md` «Ціль і вимога»): the view is visible, no read of it started at the
  * requirement's epoch or later is in flight or queued after the current one
- * (a `revalidate` tail, a trailing load), it is not in the failure pause. The
+ * (a `revalidate` tail, a trailing load), no page of it is in flight, it is in
+ * no pause (failures, discarded answers). The
  * hidden tab and the discard limit of the session are judged by the gate at
  * the read (sync kernel spec §5.3).
  */
@@ -329,13 +325,15 @@ export function requirementPending(s: Subset): boolean {
  * Why the view requirement «composition not confirmed» is not read now — the
  * one decision of `requirementPending` and of the settle point, named by the
  * condition of the gate (sync kernel spec §5.3); `undefined` — it is pending: read it now.
- * `"absent"` — no requirement. Test diagnostics (`sync()`) combine it with the
+ * `"absent"` — no requirement; `"page-in-flight"` — a page flies: not a promise, a page lifts no
+ * requirement. Test diagnostics (`sync()`) combine it with the
  * gate's `tab-hidden`.
  */
 export function requirementHold(
   s: Subset
 ):
   | "absent"
+  | "page-in-flight"
   | Extract<AdmissionCondition, "target-invisible" | "promised" | "paused">
   | undefined {
   const state = s.targetState
@@ -347,9 +345,14 @@ export function requirementHold(
   // з e чи пізніше: вимогу знімуть вони, повтор був би другим читанням того
   // самого.
   if (promisedFrom(state, since)) return "promised"
-  // Збій читання повторює пауза збоїв (планувальник), не негайне коло.
+  // Читання зараз зняло б вимогу, а сторінка, що стартувала раніше, принесла б
+  // після нього старий рядок, якого читання не бачило.
+  if (s.paging.size > 0) return "page-in-flight"
+  // Збій і відкинуту відповідь повторює кінець паузи (планувальник), не негайне коло.
   // Межу відкинутих і вкладку судить шлюз у мить читання (M7, R13, R18).
-  return state.failures > 0 ? "paused" : undefined
+  return state.failures > 0 || state.retryAt !== undefined
+    ? "paused"
+    : undefined
 }
 
 /**
@@ -363,9 +366,10 @@ export function requirementHold(
  *
  * Завантаження підтверджує весь вигляд: знімає вимогу, а коли вона лишилась,
  * бо читання стартувало раніше за e, і її ніхто інший не прочитає, — той самий
- * політ читає ще раз (П15; на прихованій вкладці — `needsRefresh` і читання на
- * `resume()`). Сторінка підтверджує лише себе: повторюється тільки на власне
- * відхилення, а чужу вимогу читає механізм, що її поставив (`revalidate`).
+ * політ ще не показаного вигляду читає ще раз (П15; на прихованій вкладці —
+ * `needsRefresh` і читання на `resume()`), а показаний читає строк вимоги.
+ * Сторінка підтверджує лише себе: повторюється тільки на власне відхилення, а
+ * чужу вимогу читає її строк, щойно сторінка осіла.
  * Збій читання тут не повторює: його повторює пауза збоїв.
  */
 export function settleTarget(
@@ -374,16 +378,14 @@ export function settleTarget(
   outcome: SettleOutcome,
   failure: { readonly error: unknown } | undefined,
   context: {
-    /** Збій самого читання, а не дефект застосування: лише він рахує паузу. */
-    readonly readFailed: boolean
     /** Потрібна лише сторінці: системне перечитування вкладку не судить. */
     readonly tabHidden?: () => boolean
     /** Звіт запису кроку 5 (епоха читання ТЧ, яку взяло сховище). */
     readonly report?: WriteReport
     /**
      * Збій читання ключів приймача (клітинка `keysFailure`): вигляд об'єкта
-     * лише чекає перечитування з цієї епохи — вимога «склад не підтверджено»
-     * й банер, без `status` і паузи збоїв, яких вигляд на `main` тут не має.
+     * лише чекає перечитування з цієї епохи — вимога «склад не підтверджено»,
+     * без збереженого банера, `status` і паузи збоїв: сам вигляд не збійнув.
      */
     readonly unconfirmedSince?: number
     /** Цілі, чию вимогу шапки це читання може зняти як чужий політ (рядок 20). */
@@ -393,7 +395,6 @@ export function settleTarget(
   }
 ): boolean {
   if (context.unconfirmedSince !== undefined && !("part" in s)) {
-    s.needsRefresh = true
     requireConfirmation(s, context.unconfirmedSince)
     s.targetState = derivedInputChanged(s.targetState, "registry-flag")
     return false
@@ -403,9 +404,7 @@ export function settleTarget(
   // лише ознаки реєстру (`loaded`, `status`, `error`, банери).
   // Час старту потрібен лише тому осіданню, що рухає строк чи паузу збоїв.
   const counts = (applied: boolean) =>
-    applied
-      ? rules.successMovesDeadline
-      : context.readFailed && rules.failureCounts === "always"
+    applied ? rules.successMovesDeadline : rules.failureCounts === "always"
   // Вхід переходу, а не сам перехід: поле запису присвоюється лише прямим
   // результатом виклику переходу (страж).
   // Строк `rights` — мить відправки частини: її пише спроба польоту, і
@@ -435,7 +434,6 @@ export function settleTarget(
       (counts(applied)
         ? required(flight.startedAt, "its start time")
         : (flight.startedAt ?? 0)),
-    applyFailed: !context.readFailed,
     ...(context.report?.sectionRead === undefined
       ? {}
       : { sectionRead: context.report.sectionRead }),
@@ -458,6 +456,10 @@ export function settleTarget(
       s.targetState = settleFlight(s.targetState, settle(outcome === "applied"))
     return false
   }
+  // Показаний вигляд вимогу читає строк системним перечитуванням: складу
+  // й прокрутки воно не чіпає (ADR-0080). Повтор тим самим польотом — лише
+  // поки показувати ще нічого.
+  const shown = s.loaded
   if (outcome === "applied") {
     // `loaded` ставить лише завантаження: системне перечитування його не
     // чіпає (R12 перечитує й ТЧ, що не завантажилась).
@@ -487,9 +489,10 @@ export function settleTarget(
       s.hasNewRows = false
     }
     // Вимогу, що лишилась (читання стартувало раніше за e) і яку ніхто інший
-    // не прочитає, той самий політ читає ще раз; на прихованій вкладці
-    // повтор відкладає шлюз, а знімок виводить `needsRefresh` з вимоги.
-    if (rules.confirms !== "own-page") return requirementPending(s)
+    // не прочитає, той самий політ ще не показаного вигляду читає ще раз; на
+    // прихованій вкладці повтор відкладає шлюз, а знімок виводить
+    // `needsRefresh` з вимоги.
+    if (rules.confirms !== "own-page") return !shown && requirementPending(s)
     if (
       requirementOf(s.targetState, "composition-unconfirmed") === undefined ||
       !s.answerRejected ||
@@ -503,8 +506,8 @@ export function settleTarget(
     return !required(context.tabHidden, "its tab check")()
   }
   if (outcome === "failed" && failure !== undefined) {
-    // Паузу збоїв рахує лише збій самого читання (для завантаження — вже
-    // завантаженого вигляду): дефект застосування її не веде.
+    // Збій застосування — теж збій читання (рядок 27 §5.14 спеки ядра): без
+    // паузи вигляд читався б поспіль, доки відповідь не застосовується.
     s.targetState = settleFlight(s.targetState, settle(false))
     s.status = "error"
     s.error = errorOf(failure.error)
@@ -665,7 +668,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       applyFailed: (_e, error) => ctx.log({ kind: "listener-failed", error }),
       settleTarget: (f, outcome, _evidence, failure) => {
         const again = settleTarget(s, f, outcome, failure, {
-          readFailed: entry.failure !== undefined,
           tabHidden: ctx.tabHidden,
           ...(entry.report === undefined ? {} : { report: entry.report }),
           ...(outcome === "applied" ? { covered: coveredBy(s) } : {}),
@@ -1028,17 +1030,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
             release()
             return
           }
-          // Сторінка вимоги не знімає (вона підтверджує лише себе), тож та сама
-          // умова, що й після завантаження (`client-data.md` «Ціль і вимога»): вимога стоїть, і її
-          // ніхто інший не прочитає — сторінка кличе системне перечитування
-          // вигляду; склад змінює лише воно, як для завантаження. Токен
-          // сторінки тут уже недійсний (позначку знято в `commit`): живість
-          // вигляду й сесії перевіряє саме перечитування.
-          if (!verdict.discarded) {
-            ctx.readRequirement(s)
-            return
-          }
-          if (!token.valid) return
+          // Сторінка вимоги не знімає (вона підтверджує лише себе): вимогу, що
+          // чекала сторінки, читає строк вигляду — його переплановує `commit`
+          // осідання.
+          if (!verdict.discarded || !token.valid) return
           if (rulesOf(flight).discardedAnswer !== "pause-then-retry") return
           const pause =
             DISCARD_PAUSE_MS * 2 ** Math.max(0, session.versions.discards() - 1)
