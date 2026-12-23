@@ -26,10 +26,12 @@ import {
   globalGrantsSource,
   grant,
   grantTable,
+  objects,
   policyDomain,
   role,
   signalTopicDomain,
   singleTenantRights,
+  writableRegister,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../../src/compiler/__tests__/helpers"
 import { mainTableOf } from "../../src/compiler/contracts"
@@ -60,6 +62,7 @@ import {
   actorClaims,
   assignmentRow,
   describeTransaction,
+  globalDeltaRow,
   inMaintenance,
   insert,
   orgDeltaRow,
@@ -796,6 +799,191 @@ describe("a denial delta of write or read removes append (ADR-0205)", () => {
     const want = expectedReads([["read", "region"]])
     expect.soft(await readsOf(late, false), "live").toEqual(want)
     expect.soft(await readsOf(late, true), "snapshot").toEqual(want)
+  })
+})
+
+/**
+ * Тіло прав читає дельти `deny` лише кастомних ролей актора. Повний набір прав
+ * від цього не залежить: кожна роль знімає лише своє, а чужа — нічого.
+ * Очікування — літерали, а не друга копія запиту.
+ */
+describe("a denial delta applies to its own custom role only", () => {
+  const tx = describeTransaction()
+  const NOTES_ALL_ID = uuid(6890)
+  const users: Record<string, string> = {}
+  const scopes: Record<string, string> = {}
+
+  beforeAll(async () => {
+    const result = await compileRights(
+      policyDomain(
+        writableRegister(),
+        {
+          [ROLE_FILE("NotesAll")]: role(
+            NOTES_ALL_ID,
+            "NotesAll",
+            { scopeKind: "org" },
+            {
+              grants: [
+                grant(
+                  objects(["InformationRegister", "RegionNotes"]),
+                  ["read", "append", "write"],
+                  "any"
+                ),
+              ],
+            }
+          ),
+          [ROLE_FILE("Support")]: {
+            grants: [
+              grant(
+                objects(["Document", "Announcement"]),
+                ["read", "create"],
+                "any"
+              ),
+            ],
+          },
+        },
+        profileLayer()
+      )
+    )
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const client = await tx.open()
+    await deploy(client, result.model!)
+    for (const org of ["A", "B"]) {
+      scopes[org] = randomUUID()
+      await insert(client, "organization", { id: scopes[org] })
+    }
+    const orgRole = async (org: string, deltas: Delta[]) => {
+      const id = randomUUID()
+      await insert(client, "org_roles", {
+        id,
+        org_id: scopes[org],
+        archetype: NOTES_ALL_ID,
+      })
+      for (const [i, delta] of deltas.entries())
+        await insert(
+          client,
+          "org_roles_delta",
+          orgDeltaRow(scopes[org]!, id, i + 1, delta)
+        )
+      return id
+    }
+    const globalRole = async (delta: Delta) => {
+      const id = randomUUID()
+      await insert(client, "global_roles", { id, archetype: SUPPORT_ID })
+      await insert(client, "global_roles_delta", globalDeltaRow(id, 1, delta))
+      return id
+    }
+    const member = async (
+      user: string,
+      org: string,
+      assignment: { archetype: string } | { customRole: string }
+    ) => {
+      users[user] ??= await signUp(client)
+      const id = randomUUID()
+      await insert(client, "org_member", {
+        id,
+        org_id: scopes[org],
+        user_id: users[user],
+      })
+      await insert(client, "org_role_assignments", {
+        org_id: scopes[org],
+        ...assignmentRow(id, assignment),
+      })
+    }
+    // Три кастомні ролі двох рівнів, у кожної своя заборона.
+    await member("several", "A", {
+      customRole: await orgRole("A", [
+        notes("deny", "write", "any"),
+        notes("deny", "write", "dimension"),
+      ]),
+    })
+    await member("several", "B", {
+      customRole: await orgRole("B", [notes("deny", "append", "dimension")]),
+    })
+    const held = await globalRole(["deny", "announcement", "create", "any"])
+    await insert(
+      client,
+      "global_role_assignments",
+      assignmentRow(users.several!, { customRole: held })
+    )
+    // Чужі ролі того самого архетипу: сусід у тому самому тенанті знімає все, а
+    // глобальну роль без носія не має ніхто.
+    await member("denied", "A", {
+      customRole: await orgRole("A", [
+        notes("deny", "read", "any"),
+        notes("deny", "read", "dimension"),
+        notes("deny", "write", "any"),
+        notes("deny", "write", "dimension"),
+      ]),
+    })
+    await globalRole(["deny", "announcement", "read", "any"])
+    await member("undenied", "A", { customRole: await orgRole("A", []) })
+    await member("plain", "A", { archetype: NOTES_ALL_ID })
+  })
+
+  afterAll(() => tx.close())
+
+  function notes(
+    effect: Delta[0],
+    action: string,
+    extent: "any" | "dimension"
+  ): Delta {
+    return extent === "any"
+      ? [effect, REGION_NOTES_TABLE, action, extent]
+      : [effect, REGION_NOTES_TABLE, action, extent, REGION_DIMENSION_ID]
+  }
+
+  /** Усі права на `RegionNotes` у тенанті `org`. */
+  const ALL = (org: string) =>
+    ["append", "read", "write"].flatMap((action) =>
+      ["any", "dimension"].map(
+        (extent) => `scope ${org} ${REGION_NOTES_TABLE} ${action} ${extent}`
+      )
+    )
+  /** Роль «кожного користувача» домену: кожен читає власний рядок. */
+  const SELF = "everyUser - users read own"
+  const EXPECTED: [user: string, rights: string[]][] = [
+    [
+      "several",
+      [
+        SELF,
+        "global - announcement read any",
+        "scope A region_notes read any",
+        "scope A region_notes read dimension",
+        "scope B region_notes append any",
+        "scope B region_notes read any",
+        "scope B region_notes read dimension",
+        "scope B region_notes write any",
+        "scope B region_notes write dimension",
+      ],
+    ],
+    ["denied", [SELF]],
+    ["undenied", [SELF, ...ALL("A")]],
+    ["plain", [SELF, ...ALL("A")]],
+  ]
+
+  it.each(EXPECTED)("%s: the full set of rights", async (user, expected) => {
+    for (const snapshot of [false, true]) {
+      const rights = await underRights(
+        tx.client(),
+        users[user]!,
+        snapshot,
+        async () => {
+          const { rows } = await tx.client().query<{
+            level: string
+            scope: string | null
+            right: string
+          }>(`SELECT m.level, m.scope, concat_ws(' ', m.object, m.action, m.extent) AS "right" FROM simetra.rights_mine() m`)
+          return rows
+            .map(({ level, scope, right }) => {
+              const org = Object.keys(scopes).find((k) => scopes[k] === scope)
+              return `${level} ${org ?? "-"} ${right}`
+            })
+            .sort()
+        }
+      )
+      expect.soft(rights, snapshot ? "snapshot" : "live").toEqual(expected)
+    }
   })
 })
 

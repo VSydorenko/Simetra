@@ -1618,7 +1618,8 @@ function pairFilter(alias: string, pair: MinePair): string {
  * Рядки заборони з CTE `deltas` — по одному на дію, яку заборона знімає: сама
  * дія дельти й дія, чий `deniedWith` її називає (`rights_denials`, ADR-0205).
  * Один вираз для обох форм віднімання — `EXCEPT` і вікна `denied`. `columns` —
- * колонки дельти понад об'єкт, дію, обсяг і вимір.
+ * колонки дельти понад об'єкт, дію, обсяг і вимір, `where` — ще одна умова
+ * на дельту.
  *
  * Форму тримає швидкодія живого читання. Дельти проходяться раз: їх не
  * матеріалізовано, а живі — усіх тенантів. `LEFT JOIN` лишає їх зовнішньою
@@ -1626,14 +1627,21 @@ function pairFilter(alias: string, pair: MinePair): string {
  * планувальнику точну оцінку, а корельований підзапит на рядок множив би її на
  * тисячу; дельта без пари дає ще рядок з `NULL` у дії, який нічого не знімає.
  */
-function deniedRows(columns: readonly string[]): string {
+function deniedRows(columns: readonly string[], where = ""): string {
   const own = columns.map((column) => `d.${column}, `).join("")
   return (
     `(SELECT ${own}d.object, unnest(ARRAY[d.action, x.denied]) AS action, d.extent, d.dimension_id FROM deltas d` +
     ` LEFT JOIN ${call(RIGHTS_FUNCTIONS.denials)} x ON x.object = d.object AND x.action = d.action` +
-    ` WHERE d.effect = 'deny')`
+    ` WHERE d.effect = 'deny'${where})`
   )
 }
+
+/**
+ * Лише дельти кастомних ролей актора: без умови живе читання везло б у вікно
+ * заборони всіх тенантів. Масив рахується раз (`InitPlan`).
+ */
+const HELD_CUSTOM_ROLES =
+  " AND d.custom_role = ANY (ARRAY(SELECT h.custom_role FROM held h WHERE h.custom_role IS NOT NULL))"
 
 /**
  * Права користувача (`docs/architecture/rights.md` «Функції прав»): призначення
@@ -1682,7 +1690,9 @@ export function mineBody(
       // дельти на кожен рядок ролі. Розбиття вікна рівняє `NULL` — як `IS NOT
       // DISTINCT FROM` для `storage_id` і виміру; для `storage` і `custom_role`
       // збіг через `=`, тож рядки `deny` з `NULL` там у вікно не беруться:
-      // рядок архетипу без кастомної ролі не знімається.
+      // рядок архетипу без кастомної ролі не знімається. Звуження `deny` до ролей
+      // актора (`HELD_CUSTOM_ROLES`) результату не міняє: вікно розбите за
+      // `custom_role`, а рядки назовні дає лише `held`.
       [
         `SELECT ${CLOSURE_COLUMNS.output.map((c) => `w.${c}`).join(", ")}${detail ? ", w.via" : ""}`,
         `FROM (`,
@@ -1694,7 +1704,7 @@ export function mineBody(
         ...(pair === undefined ? [] : [`    WHERE ${pairFilter("p", pair)}`]),
         `    UNION ALL`,
         `    SELECT d.storage, d.storage_id, NULL, NULL, d.custom_role, NULL, NULL, NULL, d.object, d.action, d.extent, d.dimension_id${detail ? ", NULL AS via" : ""}, true`,
-        `    FROM ${deniedRows(["storage", "storage_id", "custom_role"])} d`,
+        `    FROM ${deniedRows(["storage", "storage_id", "custom_role"], HELD_CUSTOM_ROLES)} d`,
         `    WHERE d.storage IS NOT NULL AND d.custom_role IS NOT NULL AND d.action IS NOT NULL${also("d")}`,
         `  ) c`,
         `) w`,

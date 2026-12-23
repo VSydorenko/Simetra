@@ -127,6 +127,8 @@ const RIGHTS_TABLES = [
   "global_roles_delta",
   JOURNAL,
 ]
+/** Дельти кастомних ролей: у засіві рядок на кожен тенант і глобальну роль. */
+const DELTA_TABLES = ["org_roles_delta", "global_roles_delta"]
 /** Довідники призначень: їх читає лише жива гілка входів `rights_mine`. */
 const LIVE_INPUT_TABLES = ["org_role_assignments", "global_role_assignments"]
 /** Таблиці знімка — ім'я відношення в плані. */
@@ -1061,6 +1063,17 @@ describe("rights plan gate", () => {
             `the snapshot branch is not planned: ${where(body)}`
           )
           .toEqual([])
+        // Заборони звужено до кастомних ролей актора: у вікно йдуть лише його
+        // дельти, а не дельти всіх тенантів. Прав це не міняє, тож тримає
+        // звуження лише ця межа.
+        const deltas = DELTA_TABLES.flatMap((t) => scansOf(body, t))
+        expect(deltas.length, "the body reads deltas").toBeGreaterThan(0)
+        expect
+          .soft(
+            deltas.reduce((n, s) => n + (s.rows ?? 0) * (s.loops ?? 0), 0),
+            `delta rows of the actor's roles only: ${where(body)}`
+          )
+          .toBeLessThan(10)
       }
       if (name === SET_FUNCTIONS) {
         expect(
