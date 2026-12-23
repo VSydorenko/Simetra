@@ -12,7 +12,8 @@ set -euo pipefail
 mkdir -p "$CORE_MODEL_FINDINGS"
 code=0
 SECONDS=0
-timeout --kill-after=60 "$LIMIT_SECONDS" \
+# Межу знають і властивості: кожна спиняється сама, у своїй частці часу.
+CORE_MODEL_LIMIT_SECONDS=$LIMIT_SECONDS timeout --kill-after=60 "$LIMIT_SECONDS" \
   pnpm --filter simetra exec vitest run --project "$PROJECT" "$FILE" || code=$?
 # За часом, а не за кодом: 137 дає і `--kill-after`, і нестача пам'яті.
 if [ "$code" -eq 0 ]; then

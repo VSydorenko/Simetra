@@ -12,6 +12,7 @@ async function withEnv(env: Record<string, string>) {
     "CORE_MODEL_SEED",
     "CORE_MODEL_RUNS",
     "CORE_MODEL_FINDINGS",
+    "CORE_MODEL_LIMIT_SECONDS",
   ])
     vi.stubEnv(name, env[name])
   return import("./property-run")
@@ -67,6 +68,32 @@ describe("the switch of the property runs", () => {
     expect(more.budgetFor(1000, 50)).toBe(10_000)
     const less = await withEnv({ CORE_MODEL_RUNS: "5" })
     expect(less.budgetFor(1000, 50)).toBe(1000)
+  })
+
+  it("shares the time limit of the search between the properties of a file", async () => {
+    const { budgetFor, propertyRun } = await withEnv({
+      CORE_MODEL_SEED: "random",
+      CORE_MODEL_LIMIT_SECONDS: "100",
+    })
+    const budget = budgetFor(1000, 50, 4)
+    expect(budget).toBe(20_000)
+    const runs = Array.from({ length: 4 }, () => propertyRun("p", PIN))
+    for (const run of runs)
+      expect(run).toMatchObject({
+        interruptAfterTimeLimit: 18_000,
+        markInterruptAsFailure: true,
+      })
+    expect(() => propertyRun("fifth", PIN)).toThrow(
+      "property-run.too-many-properties"
+    )
+  })
+
+  it("ignores the time limit on the pinned seeds", async () => {
+    const { budgetFor, propertyRun } = await withEnv({
+      CORE_MODEL_LIMIT_SECONDS: "100",
+    })
+    expect(budgetFor(1000, 50, 4)).toBe(1000)
+    expect(propertyRun("p", PIN)).toEqual({ seed: 7, numRuns: 50 })
   })
 
   it.each(["Random", "rand", "0", "1.5", "4294967296"])(
@@ -127,6 +154,25 @@ describe("the finding of a search", () => {
       { seed: 1, path: "0" }
     )
     expect(findingOf("p", out)!.error).toContain("step 2: the second rule")
+  })
+
+  it("is the counterexample found before the time limit, not shrunk to the end", async () => {
+    const { propertyRun } = await withEnv({
+      CORE_MODEL_SEED: "random",
+      CORE_MODEL_FINDINGS: dir,
+      CORE_MODEL_LIMIT_SECONDS: "1",
+    })
+    const slow = fc.asyncProperty(
+      fc.array(fc.nat(), { minLength: 5 }),
+      async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        throw new Error("always")
+      }
+    )
+    await expect(
+      fc.assert(slow, propertyRun("cut", { seed: 1, runs: 10 }))
+    ).rejects.toThrow("Property failed")
+    expect(files()).toEqual([expect.stringMatching(/^cut-\d+\.json$/)])
   })
 
   it("is absent for a run the time limit interrupted: only the interruption is recorded", async () => {

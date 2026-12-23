@@ -1,5 +1,13 @@
 import fc from "fast-check"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 import type { RightsSnapshot } from "simetra/model"
 import { coreInternals, type CoreSession } from "../core"
 import { keyId, type Epochs } from "../epoch"
@@ -15,6 +23,7 @@ import {
   isSection,
   isValued,
   modelRun,
+  pinRandomness,
   seededRandom,
   settle,
   settleRuns,
@@ -208,7 +217,11 @@ describe("no violation outside the rows of the report", () => {
     ],
   ] as const
 
-  const PROPERTY_BUDGET_MS = budgetFor(RIGHTS_BUDGET_MS, 2 * WRITE_RUNS)
+  const PROPERTY_BUDGET_MS = budgetFor(
+    RIGHTS_BUDGET_MS,
+    2 * WRITE_RUNS,
+    profiles.length
+  )
   it.each(profiles)(
     "%s: only the known classes, and every one of them",
     async (name, steps, runs) => {
@@ -802,6 +815,8 @@ describe("scenarios over the core", () => {
     ["denied", undefined, "purgeScope", []],
     ["allowed", "anon", "buryNarrowed", [2]],
   ])("the root window, its lift: %s", async (_, publicRead, by, evicted) => {
+    // Кошик горизонту кореня обирає його ключ, а `evict` витісняє позначки кошиків.
+    onTestFinished(pinRandomness(true))
     const w = await world(BOTH, [{ ...taskR, publicRead }, orgRoot])
     w.fake.holdRights = true
     w.core.requestRights()

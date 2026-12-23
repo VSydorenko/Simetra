@@ -37,7 +37,7 @@ export function seedModeFromEnv(raw: string | undefined): SeedMode {
 }
 
 /**
- * Reads a number of runs: unset is `fallback`; anything but a positive integer
+ * Reads a count (runs, seconds): unset is `fallback`; anything but a positive integer
  * throws, because zero runs would look like a green gate.
  */
 export function runsFromEnv(
@@ -50,13 +50,36 @@ export function runsFromEnv(
   if (!Number.isSafeInteger(n) || n <= 0)
     throw new Error(
       `property-run.bad-runs: ${name} must be a positive integer, got ${JSON.stringify(raw)}. ` +
-        "Rule: the variable is the number of runs of a property. " +
+        "Rule: the variable counts whole runs or seconds. " +
         `Fix: unset ${name} for the default (${fallback}) or set a whole number above zero.`
     )
   return n
 }
 
 const MODE = seedModeFromEnv(process.env.CORE_MODEL_SEED)
+
+/**
+ * The time limit of the whole file in the search (`scripts/model-search/search.sh`),
+ * seconds; zero — no limit.
+ */
+const FILE_LIMIT_S =
+  MODE === "pinned" || !process.env.CORE_MODEL_LIMIT_SECONDS
+    ? 0
+    : runsFromEnv(
+        "CORE_MODEL_LIMIT_SECONDS",
+        process.env.CORE_MODEL_LIMIT_SECONDS,
+        1
+      )
+/** Properties of the file as its `budgetFor` names them, and the ones drawn. */
+const inFile = { properties: 1, drawn: 0 }
+/**
+ * The share of one property, ms: the properties run one after another and stop
+ * themselves before `search.sh` kills the file, so fast-check still gives the
+ * counterexample it has not finished shrinking. The rest is for the start of the
+ * file and its other tests.
+ */
+const shareMs = () =>
+  Math.floor((FILE_LIMIT_S * 1000 * 0.8) / inFile.properties)
 
 /**
  * The run looks for new counterexamples. Coverage counters are judged only on
@@ -69,6 +92,8 @@ export interface PropertyRun {
   readonly seed: number
   readonly numRuns: number
   readonly reporter?: <Ts>(out: fc.RunDetails<Ts>) => void
+  readonly interruptAfterTimeLimit?: number
+  readonly markInterruptAsFailure?: boolean
 }
 
 /** One counterexample, as `scripts/model-search/report.mts` reads it. */
@@ -156,9 +181,20 @@ export function propertyRun(
   // Той самий сид на тому самому коміті видно з журналу CI, а перерваний
   // прогін пошуку лишає сид, з якого його повторити.
   process.stdout.write(`property ${property}: seed ${seed}, runs ${numRuns}\n`)
-  return searching
-    ? { seed, numRuns, reporter: reporterOf(property) }
-    : { seed, numRuns }
+  if (!searching) return { seed, numRuns }
+  const run = { seed, numRuns, reporter: reporterOf(property) }
+  if (FILE_LIMIT_S === 0) return run
+  if (++inFile.drawn > inFile.properties)
+    throw new Error(
+      `property-run.too-many-properties: "${property}" is property ${inFile.drawn} of a file that names ${inFile.properties}. ` +
+        "Rule: the properties of a file share the time limit of the search, so their number is known. " +
+        "Fix: pass the number of properties of the file as the third argument of budgetFor."
+    )
+  return {
+    ...run,
+    interruptAfterTimeLimit: Math.floor(shareMs() * 0.9),
+    markInterruptAsFailure: true,
+  }
 }
 
 /**
@@ -178,8 +214,18 @@ export const fixedRun = (seed: number, numRuns: number): PropertyRun => ({
 export const innerSeed = <T>(run: PropertyRun, pinned: T): T | number =>
   searching ? run.seed : pinned
 
-/** The time budget of a property: grows with the runs asked for. */
-export const budgetFor = (pinnedMs: number, pinnedRuns: number): number => {
+/**
+ * The time budget of a property: grows with the runs asked for. A search with a
+ * time limit gives every property an equal share of it; `properties` is how many
+ * of them the file has.
+ */
+export const budgetFor = (
+  pinnedMs: number,
+  pinnedRuns: number,
+  properties = 1
+): number => {
+  inFile.properties = properties
+  if (FILE_LIMIT_S > 0) return shareMs()
   const runs = runsFromEnv(
     "CORE_MODEL_RUNS",
     process.env.CORE_MODEL_RUNS,

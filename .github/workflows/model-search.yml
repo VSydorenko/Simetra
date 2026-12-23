@@ -28,7 +28,7 @@ jobs:
     name: Search (${{ matrix.name }})
     runs-on: ubuntu-latest
     # Запас над `LIMIT_SECONDS`: межа job-а обриває й запис підсумку
-    timeout-minutes: 120
+    timeout-minutes: 150
     strategy:
       # Знахідка однієї моделі не зупиняє пошуку решти
       fail-fast: false
@@ -84,8 +84,9 @@ jobs:
       # Без turbo: він не передає змінних пошуку в тест
       - name: Search
         env:
-          # 90 хв: три бюджети job-а Checks. Обрив записує сам скрипт
-          LIMIT_SECONDS: 5400
+          # 2 год ділять порівну властивості файла (до дев'яти). Обрив записує
+          # сам скрипт
+          LIMIT_SECONDS: 7200
           CORE_MODEL_SEED: random
           CORE_MODEL_RUNS: ${{ matrix.runs }}
           CORE_MODEL_FINDINGS: ${{ runner.temp }}/findings

@@ -73,7 +73,13 @@ afterEach(async () => {
 })
 
 const WRITE_JITTER_SEED = 35
-/** A run without O1–O4; the search does not take it: its judged twin does more. */
+/** Properties of this file: they share the time limit of the search. */
+const PROPERTIES = 9
+/**
+ * A run without O1–O4. The search takes it too: a finding stops its judged twin
+ * early, and then only this one reaches the rest of the sequences; the old
+ * verdict of the key queue (`!judge` in `core-model.ts`) runs only here.
+ */
 const unjudgedRun = (profile: string, runs: number) =>
   propertyRun(`core-model/${profile} without O1–O4`, {
     seed: PLAIN_ORACLE_SEED,
@@ -107,15 +113,24 @@ const assertTicksRead = (profile: string) =>
   ).toBeGreaterThan(0)
 
 describe("core model", () => {
-  it.skipIf(searching)(
+  it(
     "holds the invariants over random interleavings",
     async () => {
-      await fc.assert(property([], true, false, false, REVALIDATE_MS, false), {
-        ...unjudgedRun("plain", RUNS),
-        ...interruptWithin(budgetFor(BUDGET_MS, RUNS)),
-      })
+      const run = unjudgedRun("plain", RUNS)
+      runState.pinnedRandom = innerSeed(run, true)
+      try {
+        await fc.assert(
+          property([], true, false, false, REVALIDATE_MS, false),
+          {
+            ...run,
+            ...interruptWithin(budgetFor(BUDGET_MS, RUNS, PROPERTIES)),
+          }
+        )
+      } finally {
+        runState.pinnedRandom = true
+      }
     },
-    budgetFor(BUDGET_MS, RUNS)
+    budgetFor(BUDGET_MS, RUNS, PROPERTIES)
   )
 
   it(
@@ -131,7 +146,7 @@ describe("core model", () => {
       try {
         await fc.assert(property(), {
           ...run,
-          ...interruptWithin(budgetFor(BUDGET_MS, RUNS)),
+          ...interruptWithin(budgetFor(BUDGET_MS, RUNS, PROPERTIES)),
         })
       } finally {
         runState.pinnedRandom = true
@@ -150,22 +165,28 @@ describe("core model", () => {
         "no step in an idle window (plain)"
       ).toBeGreaterThan(0)
     },
-    budgetFor(BUDGET_MS, RUNS)
+    budgetFor(BUDGET_MS, RUNS, PROPERTIES)
   )
 
   // Каталог зі знімком прав: ті самі кроки й кроки знімка — втрата
   // пари, звуження, без змін, збій, утримана відповідь, читання до знімка,
   // інший користувач. Без прав прогін вище лишається тим самим (насіння
   // самотесту й регресій не зсуваються).
-  it.skipIf(searching)(
+  it(
     "holds the invariants with the rights snapshot",
     async () => {
-      await fc.assert(property([], true, true, false, REVALIDATE_MS, false), {
-        ...unjudgedRun("rights", RUNS),
-        ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS)),
-      })
+      const run = unjudgedRun("rights", RUNS)
+      runState.pinnedRandom = innerSeed(run, true)
+      try {
+        await fc.assert(property([], true, true, false, REVALIDATE_MS, false), {
+          ...run,
+          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)),
+        })
+      } finally {
+        runState.pinnedRandom = true
+      }
     },
-    budgetFor(RIGHTS_BUDGET_MS, RUNS)
+    budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)
   )
 
   it(
@@ -181,7 +202,7 @@ describe("core model", () => {
       try {
         await fc.assert(property([], true, true), {
           ...run,
-          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS)),
+          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)),
         })
       } finally {
         runState.pinnedRandom = true
@@ -200,22 +221,28 @@ describe("core model", () => {
         "no step in an idle window (rights)"
       ).toBeGreaterThan(0)
     },
-    budgetFor(RIGHTS_BUDGET_MS, RUNS)
+    budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)
   )
 
   // Приймач сигналів: ті самі кроки й кроки знімка прав плюс сигнали
   // каналу змін у будь-якому порядку з дублями, приєднання з `recovered` і
   // без, розриви, відмови каналу й з'єднання. Прогони без сигналів не
   // змінюються (їхні насіння самотесту й регресій не зсуваються).
-  it.skipIf(searching)(
+  it(
     "holds the invariants with the signal receiver",
     async () => {
-      await fc.assert(property([], true, true, true, REVALIDATE_MS, false), {
-        ...unjudgedRun("signals", RUNS),
-        ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS)),
-      })
+      const run = unjudgedRun("signals", RUNS)
+      runState.pinnedRandom = innerSeed(run, true)
+      try {
+        await fc.assert(property([], true, true, true, REVALIDATE_MS, false), {
+          ...run,
+          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)),
+        })
+      } finally {
+        runState.pinnedRandom = true
+      }
     },
-    budgetFor(RIGHTS_BUDGET_MS, RUNS)
+    budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)
   )
 
   it(
@@ -231,7 +258,7 @@ describe("core model", () => {
       try {
         await fc.assert(property([], true, true, true), {
           ...run,
-          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS)),
+          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)),
         })
       } finally {
         runState.pinnedRandom = true
@@ -250,26 +277,29 @@ describe("core model", () => {
         "no step in an idle window (signals)"
       ).toBeGreaterThan(0)
     },
-    budgetFor(RIGHTS_BUDGET_MS, RUNS)
+    budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)
   )
 
   // Профіль запису: запис із чергою ключа поверх
   // кроків сигналів і прав; Ж1–Ж2 судить модуль моделі запису. Старі
   // прогони не змінюються (їхні сиди не зсуваються).
-  it.skipIf(searching)(
+  it(
     "holds the write invariants over random interleavings",
     async () => {
-      runState.pinnedRandom = WRITE_JITTER_SEED
+      const run = unjudgedRun("write", WRITE_RUNS)
+      runState.pinnedRandom = innerSeed(run, WRITE_JITTER_SEED)
       try {
         await fc.assert(writeProperty(false), {
-          ...unjudgedRun("write", WRITE_RUNS),
-          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS)),
+          ...run,
+          ...interruptWithin(
+            budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
+          ),
         })
       } finally {
         runState.pinnedRandom = true
       }
     },
-    budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS)
+    budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
   )
 
   it(
@@ -287,7 +317,9 @@ describe("core model", () => {
       try {
         await fc.assert(writeProperty(true), {
           ...run,
-          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS)),
+          ...interruptWithin(
+            budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
+          ),
         })
       } finally {
         runState.pinnedRandom = true
@@ -389,7 +421,7 @@ describe("core model", () => {
       // Судді журналу: кожен увімкнений дав вимогливе судження.
       assertCoreJournalJudged()
     },
-    budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS)
+    budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
   )
 
   // Профіль ширини оракула розміщення (спека #792 §5.1): нові
@@ -410,7 +442,9 @@ describe("core model", () => {
       try {
         await fc.assert(wideProperty(), {
           ...run,
-          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS)),
+          ...interruptWithin(
+            budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
+          ),
         })
       } finally {
         runState.pinnedRandom = true
@@ -463,7 +497,7 @@ describe("core model", () => {
         "no demanding placement judgement of a key placed by a window page (wide)"
       ).toBeGreaterThan(0)
     },
-    budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS)
+    budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
   )
 
   // Вікно спокою О4 закріплений сид ширини зачіпає лише випадково: стан дає

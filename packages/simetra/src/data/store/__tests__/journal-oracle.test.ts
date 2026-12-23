@@ -51,7 +51,7 @@ import {
 
 const BUDGET_MS = 300_000
 const RUNS = 100
-const PROPERTY_BUDGET_MS = budgetFor(BUDGET_MS, RUNS)
+const PROPERTY_BUDGET_MS = budgetFor(BUDGET_MS, RUNS, 4)
 /** The pinned seed of a run that counts the judgements. */
 const PINNED_SEED = 1
 /** The pinned seed of its twin without counters: 1 would repeat the same run. */
