@@ -3,7 +3,6 @@ import {
   DEFAULT_MAIN_PRESENTATION,
   KIND_REGISTRY,
   PLATFORM_VERSION,
-  VIRTUAL_TABLE_KINDS,
   effectiveMaxBytes,
   effectiveSaveMode,
   isObjectTable,
@@ -381,11 +380,7 @@ function registersOf(
         ]
       })
       return {
-        // Каталог називає лише види, які приймає схема запиту читання.
-        kind: must(
-          VIRTUAL_TABLE_KINDS.find((k) => k === vt.kind),
-          `${object.name}.${vt.kind} kind`
-        ),
+        kind: vt.kind,
         function: { schema: vt.function.schema, name: vt.function.name },
         parameters: vt.parameters.flatMap((p) => {
           const name = REGISTER_PARAMETERS[p.name]
