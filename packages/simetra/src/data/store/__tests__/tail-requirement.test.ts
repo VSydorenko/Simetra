@@ -112,8 +112,11 @@ describe("a tail that was not applied", () => {
     const reads = h.fake.log.length - before
     await vi.advanceTimersByTimeAsync(PAUSE)
     await settle()
-    // Одне перечитування вигляду: список, а з `include` — і його цілі.
-    const parts = spec.kind === "full" && spec.include ? 2 : 1
+    // Одне перечитування вигляду: список, а з `include` — і його цілі. Картку
+    // системне перечитування читає списковою формою, яка знімає сховання без
+    // лінивих полів, тож їх дочитує друге читання.
+    const more = spec.kind === "full" ? spec.include : spec.kind === "card"
+    const parts = more ? 2 : 1
     expect([reads, h.fake.log.length - before]).toEqual([parts, parts])
   })
 
