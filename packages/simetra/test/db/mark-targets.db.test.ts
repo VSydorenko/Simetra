@@ -339,6 +339,36 @@ describe("<t>_mark_targets", () => {
     }
   })
 
+  // Видимість дає `publicRead`, а не роль: читати ціль актор може, позначити —
+  // ні.
+  it("a target the user can read but not mark is subordinate", async () => {
+    const client = tx.client()
+    await client.query("SAVEPOINT readable")
+    try {
+      ids.R2 = randomUUID()
+      ids.poster = randomUUID()
+      await insert(client, "area", { id: ids.R2 })
+      await insert(client, "poster", {
+        id: ids.poster,
+        org_id: ids.A,
+        owner_id: ids.R2,
+      })
+      // Стан: команда бачить рядок.
+      expect(
+        await commandAs(
+          client,
+          claims("keeper"),
+          markOf("area", "R2"),
+          "SELECT id::text FROM public.poster WHERE id = $1",
+          { params: [ids.poster] }
+        )
+      ).toMatchObject({ rows: [{ id: ids.poster }] })
+      expect(await targets("keeper", "area", "R2")).toEqual(SUBORDINATE)
+    } finally {
+      await client.query("ROLLBACK TO SAVEPOINT readable")
+    }
+  })
+
   // Предикат контейнерної ролі скоупу не має. Призначення діє лише в тенанті
   // учасника, тож право на рядок чужого тенанта лишається, коли контейнер
   // перенесли туди вже після того, як транзакція зняла знімок прав актора.

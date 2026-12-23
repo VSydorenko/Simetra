@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type pg from "pg"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import type { Operation } from "simetra/model"
 import type { CommandDatabase } from "simetra/server"
 import { DEAL_ID, LINE_ID, waitForLock } from "../../../simetra/test/support"
@@ -62,6 +62,16 @@ afterAll(async () => {
   await holder?.end()
   await target.close()
 }, 60_000)
+
+/** Команди кейсу, що ще можуть іти, коли він упав. */
+const running: Promise<unknown>[] = []
+// Червоний кейс не лишає наступному ні замка, ні команди в черзі: відкат
+// тримача відпускає тих, хто на нього чекає.
+afterEach(async () => {
+  await holder.query("ROLLBACK")
+  await caller.query("ROLLBACK")
+  await Promise.allSettled(running.splice(0))
+})
 
 const listed = (object: string, ...keys: string[]): Row[] =>
   [...keys].sort().map((key) => ({ object, key }))
@@ -264,11 +274,16 @@ describe("mark propagation next to other commands", () => {
   }
 
   /** Позначка `op` над власним пулом: `name` відрізняє її сесію. */
-  const marking = (name: string, op: ReturnType<typeof markOp>) =>
-    withRuntime(env, (runtime) => runtime.run(all(), op), {
+  const marking = (name: string, op: ReturnType<typeof markOp>) => {
+    const command = withRuntime(env, (runtime) => runtime.run(all(), op), {
       name,
       maxAttempts: 1,
     })
+    // Відмову судить кейс; якщо він упав раніше, її дочекається `afterEach`.
+    command.catch(() => undefined)
+    running.push(command)
+    return command
+  }
 
   /**
    * Зміна рядка `op` через `run`, яка тримає свій замок перед `COMMIT`, поки

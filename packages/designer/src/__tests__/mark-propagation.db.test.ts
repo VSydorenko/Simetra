@@ -107,7 +107,7 @@ function watching(
 }
 
 describe("mark propagation through run", () => {
-  it("marks three group levels, the rows of either owner kind and the hierarchy below them", async () => {
+  it("marks and unmarks three group levels, the rows of either owner kind and the hierarchy below them", async () => {
     const twin = randomUUID()
     const t = await plant(
       env,
@@ -125,37 +125,41 @@ describe("mark propagation through run", () => {
       ],
       { G1: twin, V: twin }
     )
+    const tree = ["D", "D1", "G", "G1", "G2", "L"]
+    // Порядок проєкту: власник раніше за підлеглий, рядки довідника — за ключем.
+    const byId = (...keys: string[]) =>
+      keys.sort((a, b) => (t.id(a) < t.id(b) ? -1 : 1))
+    const order = [
+      ...["G", ...byId("G1", "G2")].map((key) => ["Party", key] as const),
+      ...byId("D", "D1").map((key) => ["Deal", key] as const),
+      ["Line", "L"] as const,
+    ]
     await withRuntime(env, async (runtime) => {
-      const before = await t.stored()
-      const result = await runtime.run(
-        all(),
-        markOp(PARTY, t.id("G"), before.G!.version)
-      )
-      const after = await t.stored()
-      expect(await t.marked()).toEqual(["D", "D1", "G", "G1", "G2", "L"])
-      expect(result.operations).toEqual([
-        {
-          row: expect.objectContaining({ ref: t.id("G") }),
-          previousVersion: before.G!.version,
-          writtenVersion: after.G!.version,
-        },
-      ])
-      // Порядок проєкту: власник раніше за підлеглий, рядки довідника — за ключем.
-      const byId = (...keys: string[]) =>
-        keys.sort((a, b) => (t.id(a) < t.id(b) ? -1 : 1))
-      expect(
-        result.changes.map(({ object, id, version }) => [
-          object.name,
-          id,
-          version,
+      for (const value of [true, false]) {
+        const before = await t.stored()
+        const result = await runtime.run(
+          all(),
+          markOp(PARTY, t.id("G"), before.G!.version, value)
+        )
+        const after = await t.stored()
+        expect(await t.marked()).toEqual(value ? tree : [])
+        expect(result.operations).toEqual([
+          {
+            row: expect.objectContaining({ ref: t.id("G") }),
+            previousVersion: before.G!.version,
+            writtenVersion: after.G!.version,
+          },
         ])
-      ).toEqual(
-        [
-          ...["G", ...byId("G1", "G2")].map((key) => ["Party", key]),
-          ...byId("D", "D1").map((key) => ["Deal", key]),
-          ["Line", "L"],
-        ].map(([name, key]) => [name, t.id(key!), after[key!]!.version])
-      )
+        expect(
+          result.changes.map(({ object, id, version }) => [
+            object.name,
+            id,
+            version,
+          ])
+        ).toEqual(
+          order.map(([name, key]) => [name, t.id(key), after[key]!.version])
+        )
+      }
     })
   })
 
@@ -273,6 +277,45 @@ describe("mark propagation through run", () => {
     )
   })
 
+  it("ctx.run(markDeletion) of a hook spreads the mark too", async () => {
+    const t = await plant(env, [
+      ...chain(),
+      ["V", "vendor"],
+      ["outside", "deal", under("$V", "vendor")],
+    ])
+    const before = await t.stored()
+    await withRuntime(
+      env,
+      async (runtime) => {
+        const { changes } = await runtime.run(all(), {
+          action: "update",
+          object: DEAL,
+          id: t.id("outside"),
+          expectedVersion: before.outside!.version,
+          values: { description: "closed" },
+        })
+        expect(changes.map(({ id }) => t.keyOf(id))).toEqual([
+          "outside",
+          "G",
+          "G1",
+          "D",
+          "L",
+        ])
+        expect(await t.marked()).toEqual(["D", "G", "G1", "L"])
+      },
+      {
+        objectModules: {
+          "Catalog.Deal": {
+            async onWrite({ ctx }) {
+              if (ctx.action !== "update") return
+              await ctx.run(markOp(PARTY, t.id("G"), before.G!.version))
+            },
+          },
+        },
+      }
+    )
+  })
+
   it("a predefined target refuses the mark and does not hinder unmarking", async () => {
     const t = await plant(env, [
       ["G", "party"],
@@ -333,6 +376,8 @@ describe("mark propagation through run", () => {
       row: "D" | "L"
       /** Значення позначки групи в пакеті. */
       mark: boolean
+      /** Ядро пізнішої операції: конфлікт має дати саме воно. */
+      core: string
       batch: (row: string, version: number, mark: Operation) => Operation[]
       done: (state: { published: boolean | null; row?: object }) => void
     }
@@ -342,6 +387,7 @@ describe("mark propagation through run", () => {
         {
           row: "D",
           mark: true,
+          core: "deal_save",
           batch: (id, version, mark) => [
             mark,
             { ...update, id, expectedVersion: version },
@@ -355,6 +401,7 @@ describe("mark propagation through run", () => {
         {
           row: "D",
           mark: true,
+          core: "deal_save",
           batch: (id, version, mark) => [
             { ...update, id, expectedVersion: version, values: {} },
             mark,
@@ -369,6 +416,7 @@ describe("mark propagation through run", () => {
         {
           row: "L",
           mark: false,
+          core: "aline_publish",
           batch: (id, version, mark) => [
             mark,
             { action: "publish", object: LINE, id, expectedVersion: version },
@@ -384,6 +432,7 @@ describe("mark propagation through run", () => {
         {
           row: "L",
           mark: false,
+          core: "aline_unpublish",
           batch: (id, version, mark) => [
             mark,
             { action: "unpublish", object: LINE, id, expectedVersion: version },
@@ -394,7 +443,7 @@ describe("mark propagation through run", () => {
           },
         },
       ],
-    ])("%s", async (_, { row, mark, batch, done }) => {
+    ])("%s", async (_, { row, mark, core, batch, done }) => {
       const t = await plant(
         env,
         chain().map(([key, table, values]) => [
@@ -423,16 +472,32 @@ describe("mark propagation through run", () => {
           })
         },
       }
+      let statements: RecordedStatement[] = []
       await withRuntime(
         env,
         async (runtime) => {
-          expect(await refusal(runtime.run(all(), operations))).toMatchObject({
+          expect(await refusal(runtime.run(all(), operations))).toStrictEqual({
             code: "command.conflict",
+            reason: "version",
+            currentVersion: expect.any(Number),
             fate: "not_applied",
           })
+          // Позначка й усі її цілі пройшли, а відмовило ядро пізнішої операції.
+          expect(cores(statements)).toEqual(["party", "party", "deal", "aline"])
+          const failed = statements.filter((s) => s.failed !== undefined)
+          expect(failed).toHaveLength(1)
+          expect(failed[0]!.text).toContain(`"${core}"`)
+          expect(failed[0]!.params.join()).toContain(t.id(row))
           expect(await t.stored()).toEqual(before)
         },
-        { objectModules: { "Catalog.Party": hook } }
+        {
+          objectModules: { "Catalog.Party": hook },
+          wrap: (inner) => {
+            const recorded = recordingDatabase(inner)
+            statements = recorded.statements
+            return recorded.database
+          },
+        }
       )
       await withRuntime(env, (runtime) => runtime.run(all(), operations))
       const { rows } = await env.owner.query<{ published: boolean }>(
