@@ -31,7 +31,6 @@ import { rulesOf, settleAfter, type SettleEntry } from "./sync/settle-pass"
 import {
   activeViews,
   createWriter,
-  revalidate,
   revalidateTargets,
   admitViews,
   singleFlight,
@@ -112,12 +111,13 @@ export interface ReceiverContext {
 }
 
 /**
- * A read the receiver starts, as the model test sees it: a batch acting on
- * an object — its keys with the pairs (channel scopes) their signals came
- * from, the pairs of its `invalidate` signals, and whether it re-reads the
- * object whole (a hidden tab defers the read to `resume()`) — or a rejoin
- * wave re-reading it. `views` are the views it re-reads (the whole re-read's
- * targets, the sections of a key read; a view in flight gets its one tail).
+ * What the receiver does to an object, as the model test sees it: a batch —
+ * its keys with the pairs (channel scopes) their signals came from, the pairs
+ * of its `invalidate` signals, and whether it concerns the object whole — or
+ * a rejoin wave. A whole batch and a wave only raise the requirement «the
+ * composition is not confirmed»: the due time of a view reads it (a hidden
+ * tab — `resume()`). `views` are the visible views that got the requirement,
+ * and the sections a key read re-reads.
  */
 export type SignalRead =
   | {
@@ -426,7 +426,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // пачка, що чекає (зокрема дочитування мінімальної версії), відкидається.
   // Наслідок осідання за межею, до будь-якого `admit` і без коду
   // й цілі: питає шлюз. Самотест (`receiver-reads-unavailable`) вимикає
-  // зупинку, а шлюз під ним допускає читання приймача (K1, K2, R8, R9).
+  // зупинку, а шлюз під ним допускає читання приймача (K1, K2, R9).
   const halted = () =>
     writer.source.settledPastBound() &&
     !writer.defects.has("receiver-reads-unavailable")
@@ -998,7 +998,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
 
   const run = async (batch: Batch): Promise<void> => {
     const jobs: Job[] = []
-    const flights: Promise<void>[] = []
     // ТЧ власників читання ключів: шапка пишеться після їхнього осідання, щоб
     // нова версія шапки не застала ТЧ у польоті (зайве перечитування).
     const sectionsOf = new Map<Job, Promise<void>>()
@@ -1007,14 +1006,36 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     // виводить із неї сам. Наступна епоха: читання пачки стартують з неї й
     // знімають вимогу, а ті, що вже в польоті, — ні.
     const since = session.epochs.next()
+    const requireViews = (objects: readonly ObjectName[]) => {
+      if (objects.length === 0) return
+      ctx.commit((w) => {
+        for (const object of objects)
+          w.markViews(object, { unconfirmedSince: since })
+      }, token)
+    }
     const unconfirmed: ObjectName[] = []
-    const requested: ObjectName[] = []
-    const burstObjects: ObjectName[] = []
+    const keyed: {
+      object: ObjectName
+      stale: boolean
+      signals: ObjectBatch
+      o: ObjectState
+      views: ReturnType<typeof activeViews>
+      plan: Plan
+      note: (reread: readonly Subset[]) => void
+    }[] = []
+    // Сплеск (`docs/architecture/realtime.md` «Метрики»): об'єкти, що читаються
+    // ключами, і ті, чиїм видимим виглядам пачка поставила вимогу, — у мить
+    // пачки, хоч би коли вигляд її прочитав.
+    const burst = { objects: 0, views: 0 }
+    const count = (views: ReturnType<typeof activeViews>) => {
+      burst.objects++
+      burst.views += views.filter((v) => v.visible).length
+    }
     for (const [object, signals] of batch) {
       // Несумісний об'єкт (ядро даних «Звірка сумісності й контракт сесії»):
-      // читання ключів судить шлюз (K1, K2) у `startJob`; гілки прихованої
-      // вкладки й цілого об'єкта стереже іменована перевірка — вона береже не
-      // читання, а позначки виглядів, строк, сплеск і діагностику (рішення
+      // читання ключів судить шлюз (K1, K2) у `startJob`; цілий об'єкт і
+      // непочате читання ключів стереже іменована перевірка — вона береже не
+      // читання, а позначки виглядів, сплеск і діагностику (рішення
       // архітекторки 25.11).
       const stale = writer.isStale(object)
       const o = writer.objectOf(object)
@@ -1035,37 +1056,41 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
             views: reread,
           })
         )
-      // Прихована вкладка нічого не шле (`docs/architecture/realtime.md` «Обробка пачки об'єкта»): вигляди чекають `resume()`.
-      // Іменована перевірка (рішення архітекторки 25.11): вона береже не
-      // читання (K1, K2, R8, R9 відкладає шлюз), а не-читальні ефекти пачки
-      // на прихованій вкладці — діагностику, строк на `resume()` і вимогу
-      // складу виглядам.
-      if (ctx.tabHidden()) {
-        if (stale) continue
-        note([])
-        requested.push(object)
-        unconfirmed.push(object)
-        continue
-      }
       if (plan.whole) {
         if (stale) continue
-        if (watcher !== undefined)
-          note(revalidateTargets(writer, object, { visibleOnly: true }))
-        burstObjects.push(object)
+        // Прихована вкладка нічого не шле (`docs/architecture/realtime.md` «Обробка пачки об'єкта»): вигляди чекають `resume()`.
+        // Іменована перевірка (рішення архітекторки 25.11): вона береже не
+        // читання, а діагностику — перечитування й сплеску тут немає.
+        if (ctx.tabHidden()) note([])
+        else {
+          if (watcher !== undefined)
+            note(revalidateTargets(writer, object, { visibleOnly: true }))
+          count(views)
+        }
         unconfirmed.push(object)
-        flights.push(
-          revalidate(writer, object, {
-            visibleOnly: true,
-            why: { reason: "signal", site: "R8" },
-          }).catch((error: unknown) =>
-            writer.log({ kind: "listener-failed", error })
-          )
-        )
         continue
       }
+      keyed.push({ object, stale, signals, o, views, plan, note })
+    }
+    // Вимога — до читань ключів: перепланування від `commit` стає в чергу
+    // мікрозадач раніше за скидання збирача, тож вигляди й ключі змішаної
+    // пачки йдуть одним запитом. Коли читати вигляд, вирішує строк вимоги, і
+    // пачка цього читання не чекає.
+    requireViews(unconfirmed)
+    // Сигнал, чиє читання не почалось (прихована вкладка, зокрема коли її
+    // сховав слухач `commit` вище), лишає виглядам об'єкта вимогу. Судить
+    // відмова шлюзу, а не друга перевірка вкладки.
+    const unread: ObjectName[] = []
+    for (const { object, stale, signals, o, views, plan, note } of keyed) {
       const job = startJob(object, o, plan, signals)
-      if (job === undefined) continue
+      if (job === undefined) {
+        if (stale) continue
+        note([])
+        unread.push(object)
+        continue
+      }
       jobs.push(job)
+      count(views)
       // Нова версія шапки власника з видимою ТЧ веде до перечитування ТЧ
       // (`realtime.md` «Обробка пачки об'єкта», п. 3): її читання йде в тому самому пакеті, що й шапка, а
       // не окремим запитом після неї. Відповідь ТЧ несе `ownerVersion`, тож
@@ -1092,34 +1117,16 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         ).done.catch((error: unknown) =>
           writer.log({ kind: "listener-failed", error })
         )
-        flights.push(flight)
         sectionsOf.set(job, flight)
       }
     }
-    // Сплеск (`docs/architecture/realtime.md` «Метрики»): об'єкти, що справді перечитуються, і їхні вигляди.
-    const reading = new Set([...jobs.map((job) => job.object), ...burstObjects])
-    if (reading.size > 0) {
-      let views = 0
-      for (const object of reading)
-        views += activeViews(writer, object).filter((v) => v.visible).length
-      writer.log({ kind: "revalidate-burst", objects: reading.size, views })
-    }
-    if (unconfirmed.length > 0)
-      ctx.commit((w) => {
-        for (const object of unconfirmed)
-          w.markViews(object, { unconfirmedSince: since })
-      }, token)
-    // Строк на `resume()`: вимогу складу шлюз на прихованій вкладці відкладає,
-    // тож таймера для неї планувальник там не ставить.
-    for (const object of requested)
-      writer.schedule(object, 0, {
-        reason: "requirement",
-        requirement: "composition-unconfirmed",
-      })
+    requireViews(unread)
+    if (burst.objects > 0) writer.log({ kind: "revalidate-burst", ...burst })
     // Кожне читання ключів осідає своєю відповіддю (і ТЧ свого об'єкта), одним
     // `commit`: відповідь, що чекала б повільних перечитувань інших об'єктів
     // пачки, лягла б пізніше за новіші читання й розійшлася б із ними (П15).
-    // Пачка тримає single-flight, доки не осяде все.
+    // Пачка тримає single-flight, доки не осядуть читання ключів, а з ними й ТЧ
+    // власників: шапка осідає після них.
     const land = async (job: Job) => {
       const answered = await job.answer
       const entry: LandEntry = {
@@ -1139,7 +1146,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         // немає (Власного токена приймач не має, див. `token` вище).
         quiet: () => stopped,
         // Збій читання не губить сигнал: вигляди об'єкта чекають перечитування
-        // («склад не підтверджено», `needsRefresh`) — клітинка збою ключів, а
+        // («склад не підтверджено») — клітинка збою ключів, а
         // для K2 її перевизначає код рядка. Вимогу ставить шов кроку 7, а не
         // гачок кроку 3: той самий вхід, що в усіх осідань стану цілі.
         settleTarget: (flight, outcome, _evidence, failure) => {
@@ -1151,7 +1158,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
             return
           for (const s of subsetsOf(writer, entry.job.o))
             settleTarget(s, flight, outcome, failure, {
-              readFailed: true,
               unconfirmedSince: since,
             })
         },
@@ -1177,7 +1183,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         },
       })
     }
-    await Promise.all([...jobs.map(land), ...flights])
+    await Promise.all(jobs.map(land))
   }
 
   // Відпущений канал тримає епоху відпускання, лише поки в сховищі є його

@@ -13,6 +13,7 @@ import { assertEvaluated } from "./o2"
 import { assertEvaluated as assertO3Evaluated, o3Judged, o3Skipped } from "./o3"
 import { placementCounters, resetPlacementCounters } from "./placement-oracle"
 import { resetWriteCounters, writeCounters } from "./journal-model"
+import { DISCARD_PAUSE_MS } from "../session"
 import {
   grewAtEdge,
   REVALIDATE_MS,
@@ -1387,6 +1388,130 @@ describe("core model regressions", () => {
         REVALIDATE_MS,
         false
       )
+    )
+  })
+
+  // #942 Б0: пауза відкинутих росте з кожним відкинутим проходом. Два
+  // перечитування поспіль відповідають покинутою епохою (A → B → A); після
+  // другого такт читає не раніше ніж через подвоєну паузу.
+  it("does not let the tick read inside the doubled pause after two discarded re-reads (#942)", async () => {
+    const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const reread: Step = { t: "revalidate", org: false, visibleOnly: false }
+    const pause: Step = { t: "time", ms: DISCARD_PAUSE_MS }
+    const steps: Step[] = [
+      { t: "sub", v: 0 },
+      answer,
+      { t: "epoch", which: 1 },
+      reread,
+      answer,
+      { t: "epoch", which: 2 },
+      reread,
+      answer,
+      { t: "epoch", which: 1 },
+      reread,
+      answer,
+      pause,
+      answer,
+      pause,
+      answer,
+    ]
+    // Розкид строку перемикання епохи не має потрапити в межі паузи.
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    try {
+      await modelRun(runModel(steps, false, "full"))
+    } finally {
+      vi.mocked(Math.random).mockRestore()
+    }
+  })
+
+  // #942 Б0: вимога «склад не підтверджено» чекає сторінки, що летить чи чекає
+  // повтору, тож вигляд доти строку не має, і `return` з `resume` його не
+  // читають (`client-data.md` «Ціль і вимога»). Приймач ставить вимогу, поки
+  // сторінка вікна без відповіді; щойно сторінка осіла — застосована чи
+  // збійна, — читання вигляду чи його строк обов'язкові.
+  const answer = (how: "ok" | "unavailable" = "ok", pick = 0): Step => ({
+    t: "answer",
+    pick,
+    how,
+    at: 0,
+  })
+  const race: Step = { t: "race", group: 0, settle: "now" }
+  const pageOverRequirement: readonly Step[] = [
+    { t: "ownFirst", scope: 0 },
+    { t: "rights", what: "lose", object: 0, scope: 0 },
+    { t: "page", w: 0, dir: "after" },
+    race,
+  ]
+  // Два читання кроку `race`: після них у польоті лише сторінка.
+  const pageAlone = [...pageOverRequirement, answer(), answer()]
+  const aged: Step = { t: "time", ms: 600 }
+  const judgePage = async (steps: readonly Step[], judge = true) => {
+    runState.pinnedRandom = true
+    try {
+      await modelRun(
+        runModel(
+          steps,
+          false,
+          "scroll",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          judge,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    } finally {
+      runState.pinnedRandom = false
+    }
+  }
+  it.each<{ page: string; steps: readonly Step[] }>([
+    { page: "stands unanswered", steps: pageOverRequirement },
+    { page: "is applied", steps: [...pageAlone, answer()] },
+    { page: "failed", steps: [...pageAlone, answer("unavailable")] },
+    {
+      page: "stands over `return` without a limit",
+      steps: [...pageAlone, { t: "return", minAge: 0 }],
+    },
+    {
+      page: "stands over `return` of an aged view",
+      steps: [...pageAlone, aged, { t: "return", minAge: 500 }],
+    },
+    {
+      page: "stands over `resume` of an aged view",
+      steps: [...pageAlone, aged, { t: "suspend" }, { t: "resume" }],
+    },
+  ])(
+    "judges a view with a requirement while its page $page (#942)",
+    async ({ steps }) => {
+      await judgePage(steps)
+    }
+  )
+
+  // Відповідь сторінки відкинуто (епохи A → B → A): вимога чекає паузи й
+  // повтору P2, а після них вигляд знову читають. Без О1–О4: О2 хибно судить
+  // політ сторінки в паузі (#1098).
+  it("judges a view with a requirement through the pause of its discarded page and its repeat (#942)", async () => {
+    await judgePage(
+      [
+        ...pageOverRequirement,
+        { t: "epoch", which: 2 },
+        answer(),
+        answer(),
+        { t: "time", ms: REVALIDATE_MS },
+        answer(),
+        race,
+        { t: "epoch", which: 1 },
+        answer("ok", 2),
+        answer(),
+        answer(),
+        { t: "time", ms: 10 * DISCARD_PAUSE_MS },
+        // Збій повтору епохи не несе: строк перемикання епохи не заступає
+        // строку вимоги, і суд бачить саме його.
+        answer("unavailable"),
+      ],
+      false
     )
   })
 })

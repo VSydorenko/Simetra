@@ -155,7 +155,7 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   "scheduler-no-reschedule": /scheduler has no timer on a visible tab/,
   "revalidate-no-tail": /left no tail pass/,
   // Своє повідомлення: шлюз під прапорцем відкриває лише коди планувальника
-  // (R1–R3), тож читання приймача за межею тут не червоніє (рішення
+  // (R1, R2), тож читання приймача за межею тут не червоніє (рішення
   // архітекторки 25.11).
   "scheduler-reads-unavailable":
     /a read started by the scheduler after the discard limit/,

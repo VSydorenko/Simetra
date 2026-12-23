@@ -120,12 +120,11 @@ export const O2_EXCEPTIONS: readonly O2Exception[] = [
     kinds: ["rights-unconfirmed"],
     holds: (_, input) => input.storeEmpty === true,
   },
-  // Рядки 3 і 5: вимога складу вигляду після невдалого читання ключів приймача
-  // чи відмови запису. Без видимого тримача на видимій вкладці `main` не читає
+  // Рядок 5: вимога складу вигляду після відмови запису. Без видимого тримача на видимій вкладці `main` не читає
   // (названий стан); з ним читання йде за строком шляху — інтервал тримача
   // плюс пауза збоїв.
   {
-    rows: [3, 5],
+    rows: [5],
     kinds: ["composition-unconfirmed"],
     holds: (state, input) =>
       state.target.kind !== "view" || input.holderVisible === undefined
