@@ -936,7 +936,7 @@ async function runTargetPhases(
       contextOf(found, op),
       {
         text: `SELECT object, key FROM ${ident(list.schema)}.${ident(list.name)}($1::uuid, $2::boolean, $3::integer)`,
-        params: [op.id, String(op.mark), String(tx.spawnable)],
+        params: [op.id, String(op.mark), String(tx.targetsLeft)],
       },
     ],
     writePhase(object, op)
@@ -955,7 +955,7 @@ async function runTargetPhases(
   }
   // Лік усього переліку — одним кроком і до першої фази: паралельні `ctx.run`
   // дістали той самий залишок, тож межу функції пройшов би кожен.
-  if (!tx.countSpawned(listed.data.length)) {
+  if (!tx.countTargets(listed.data.length)) {
     tx.abort({
       code: "command.invalid",
       reason: LIMIT_REASONS.subordinatesTooMany,

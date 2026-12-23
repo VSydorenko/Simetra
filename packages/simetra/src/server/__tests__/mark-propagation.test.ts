@@ -1,5 +1,6 @@
 import {
   BATCH_MAX,
+  MARK_TARGETS_MAX,
   runtimeCatalogSchema,
   type HookContext,
   type ObjectModule,
@@ -221,8 +222,8 @@ describe("propagation of markDeletion", () => {
       committed(
         markPhase("party", ROOT, "1"),
         assignPhase(key(9)),
-        // Одну фазу вже породив хук кореня.
-        listing(ROOT, BATCH_MAX - 1),
+        // Фаза `ctx.run` хука — не ціль: межі цілей вона не зменшує.
+        listing(ROOT, MARK_TARGETS_MAX),
         markPhase("party", CHILD, null),
         markPhase("deal", DEAL_2, null),
         markPhase("deal", DEAL_1, null)
@@ -268,7 +269,7 @@ describe("propagation of markDeletion", () => {
     expect(db.calls).toEqual(
       committed(
         markPhase("party", ROOT, "1", "false"),
-        listing(ROOT, BATCH_MAX, "false"),
+        listing(ROOT, MARK_TARGETS_MAX, "false"),
         markPhase("deal", DEAL_1, null, "false")
       )
     )
@@ -280,7 +281,7 @@ describe("propagation of markDeletion", () => {
     expect(db.calls).toEqual(
       committed(
         markPhase("party", ROOT, "1"),
-        listing(ROOT, BATCH_MAX),
+        listing(ROOT, MARK_TARGETS_MAX),
         markPhase("deal", DEAL_1, "1")
       )
     )
@@ -313,10 +314,10 @@ describe("propagation of markDeletion", () => {
       committed(
         markPhase("client", key(8), "1"),
         markPhase("party", ROOT, "1"),
-        listing(ROOT, BATCH_MAX - 1),
+        listing(ROOT, MARK_TARGETS_MAX),
         markPhase("deal", DEAL_1, null),
         markPhase("party", ROOT_2, "1"),
-        listing(ROOT_2, BATCH_MAX - 3),
+        listing(ROOT_2, MARK_TARGETS_MAX - 1),
         markPhase("deal", DEAL_2, null)
       )
     )
@@ -475,65 +476,118 @@ describe("versions of target phases", () => {
   })
 })
 
-describe("the limit of spawned phases", () => {
+describe("the limit of targets and of spawned phases", () => {
   const TOO_MANY = {
     code: "command.invalid",
     reason: "subordinates-too-many",
     fate: "not_applied",
   }
-
-  it("two parallel ctx.run with the same p_limit do not pass it together", async () => {
-    const half = Array.from({ length: BATCH_MAX / 2 }, (_, i) => key(100 + i))
-    const { db, runtime } = await marking(of(deal, ...half), {
-      "Catalog.Client": {
-        async onWrite({ ctx }) {
-          await Promise.all([ctx.run(mark(ROOT)), ctx.run(mark(ROOT_2))])
-        },
-      },
-    })
-    const refusal = await failureOf(
-      runtime.run(session, {
-        action: "markDeletion",
-        object: CLIENT,
-        id: key(8),
-        expectedVersion: 1,
-        mark: true,
-      })
+  const deals = (count: number, from = 100) =>
+    of(deal, ...Array.from({ length: count }, (_, i) => key(from + i)))
+  const onClient = {
+    action: "markDeletion",
+    object: CLIENT,
+    id: key(8),
+    expectedVersion: 1,
+    mark: true,
+  } satisfies Operation
+  /** Хук, що породжує `count` фаз `ctx.run`, які цілями не є. */
+  const spawning = async (ctx: HookContext, count: number) => {
+    for (let i = 0; i < count; i++) await ctx.run(assign(key(9)))
+  }
+  /** `p_limit` кожного переліку за порядком викликів. */
+  const limits = (calls: Call[]) =>
+    calls.flatMap((c) =>
+      "text" in c && c.text.includes("party_mark_targets") ? [c.params[2]] : []
     )
-    // Стан: обидва переліки дістали той самий залишок, і кожен — у межі.
-    const lists = db.calls.flatMap((c) =>
-      "text" in c && c.text.includes("party_mark_targets") ? [c.params] : []
-    )
-    expect(lists).toEqual([
-      [ROOT, "true", String(BATCH_MAX - 2)],
-      [ROOT_2, "true", String(BATCH_MAX - 2)],
-    ])
-    expect(half.length).toBeLessThanOrEqual(BATCH_MAX - 2)
-    expect(refusal).toStrictEqual(TOO_MANY)
+  /** Відмова до першої зміни цілі: жодного ядра `Deal`. */
+  const refusedBeforeTargets = async (
+    { db, runtime }: Awaited<ReturnType<typeof marking>>,
+    input: Operation
+  ) => {
+    expect(await failureOf(runtime.run(session, input))).toStrictEqual(TOO_MANY)
+    expect(cores(db.calls, "deal")).toEqual([])
     expect(db.calls.slice(-2)).toEqual([ROLLBACK, { release: false }])
+  }
+
+  it("accepts 100 targets and refuses 101 before the first of them", async () => {
+    const accepted = await marking(deals(100))
+    const { changes } = await accepted.runtime.run(session, mark())
+    expect(changes).toHaveLength(101)
+    await refusedBeforeTargets(await marking(deals(101)), mark())
   })
 
-  it("accepts a list of exactly the limit; the next spawned phase is refused", async () => {
-    const all = Array.from({ length: BATCH_MAX }, (_, i) => key(100 + i))
-    const accepted = await marking(of(deal, ...all))
-    const { changes } = await accepted.runtime.run(session, mark())
-    expect(changes).toHaveLength(BATCH_MAX + 1)
-
-    const refused = await marking(of(deal, ...all), {
-      "Catalog.Client": {
-        async onWrite({ ctx }) {
-          await ctx.run(assign(key(9)))
-        },
-      },
-    })
+  it("two roots of one batch share the limit", async () => {
+    const both = (second: number) =>
+      marking((root) => (root === ROOT ? deals(60) : deals(second, 200)))
+    const accepted = await both(40)
+    const { changes } = await accepted.runtime.run(session, [
+      mark(ROOT),
+      mark(ROOT_2),
+    ])
+    expect(changes).toHaveLength(102)
+    expect(limits(accepted.db.calls)).toEqual(["100", "40"])
+    const refused = await both(41)
     expect(
-      await failureOf(
-        refused.runtime.run(session, [
-          mark(),
-          { ...mark(key(8)), object: CLIENT },
-        ])
-      )
-    ).toStrictEqual({
+      await failureOf(refused.runtime.run(session, [mark(ROOT), mark(ROOT_2)]))
+    ).toStrictEqual(TOO_MANY)
+    // Цілі другого кореня не почато.
+    expect(cores(refused.db.calls, "deal")).toHaveLength(60)
+  })
+
+  // Обидва переліки дістають той самий залишок, і кожен — у межі.
+  it("two parallel ctx.run(markDeletion) with the same p_limit do not pass it together", async () => {
+    const parallel = (each: number) =>
+      marking((root) => deals(each, root === ROOT ? 100 : 200), {
+        "Catalog.Client": {
+          async onWrite({ ctx }) {
+            await Promise.all([ctx.run(mark(ROOT)), ctx.run(mark(ROOT_2))])
+          },
+        },
+      })
+    const accepted = await parallel(50)
+    const { changes } = await accepted.runtime.run(session, onClient)
+    expect(changes).toHaveLength(103)
+
+    const refused = await parallel(51)
+    expect(
+      await failureOf(refused.runtime.run(session, onClient))
+    ).toStrictEqual(TOO_MANY)
+    expect(limits(refused.db.calls)).toEqual(["100", "100"])
+    expect(refused.db.calls.slice(-2)).toEqual([ROLLBACK, { release: false }])
+  })
+
+  // Ліки окремі: тут цілей разом 60, а фаз — понад `BATCH_MAX`.
+  it("targets also count as spawned phases, and the smaller remainder is p_limit", async () => {
+    const parallel = (each: number) =>
+      marking((root) => deals(each, root === ROOT ? 100 : 200), {
+        "Catalog.Client": {
+          async onWrite({ ctx }) {
+            await spawning(ctx, BATCH_MAX - 60)
+            await Promise.all([ctx.run(mark(ROOT)), ctx.run(mark(ROOT_2))])
+          },
+        },
+      })
+    const accepted = await parallel(29)
+    await accepted.runtime.run(session, onClient)
+    const refused = await parallel(30)
+    expect(
+      await failureOf(refused.runtime.run(session, onClient))
+    ).toStrictEqual(TOO_MANY)
+    expect(limits(refused.db.calls)).toEqual(["58", "58"])
+  })
+
+  it("after the targets ctx.run has only the rest of BATCH_MAX", async () => {
+    const after = async (count: number) => {
+      const { runtime } = await marking(deals(100), {
+        "Catalog.Client": {
+          onWrite: ({ ctx }) => spawning(ctx, count),
+        },
+      })
+      return runtime.run(session, [mark(), onClient])
+    }
+    expect((await after(BATCH_MAX - 100)).changes).toHaveLength(BATCH_MAX + 2)
+    expect(await failureOf(after(BATCH_MAX - 99))).toStrictEqual({
       code: "command.depth",
       reason: "phases",
       fate: "not_applied",
@@ -577,7 +631,7 @@ describe("a refusal of the list", () => {
     })
     expect(hooks).toEqual([])
     expect(db.calls).toEqual(
-      rolledBack(markPhase("party", ROOT, "1"), listing(ROOT, BATCH_MAX))
+      rolledBack(markPhase("party", ROOT, "1"), listing(ROOT, MARK_TARGETS_MAX))
     )
   })
 
@@ -597,7 +651,10 @@ describe("a refusal of the list", () => {
         fate: "not_applied",
       })
       expect(db.calls).toEqual(
-        rolledBack(markPhase("party", ROOT, "1"), listing(ROOT, BATCH_MAX))
+        rolledBack(
+          markPhase("party", ROOT, "1"),
+          listing(ROOT, MARK_TARGETS_MAX)
+        )
       )
       const [record, ...rest] = recordsOf(log)
       expect(rest).toEqual([])

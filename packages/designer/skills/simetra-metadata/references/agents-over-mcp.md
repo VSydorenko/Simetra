@@ -65,6 +65,9 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
   `markDeletion` also writes the subordinate rows (children in the hierarchy,
   rows of catalogs whose `owners` name it, at any depth), so it is refused the
   same way when any of those catalogs has a module; `object` names it.
+  One transaction marks at most 100 subordinate rows; past that the call gets
+  `command.invalid`, reason `subordinates-too-many`: mark in parts, one call
+  per part, from the bottom up.
   Creating a scope root whose creator receives a role (with or without
   `creatorMember`) also inserts the creator's membership row, so it needs both
   `--allow-data-write` and `--allow-rights-write`, and it is refused the same

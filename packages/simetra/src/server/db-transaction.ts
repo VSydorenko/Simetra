@@ -1,5 +1,6 @@
 import {
   BATCH_MAX,
+  MARK_TARGETS_MAX,
   PINNED_SESSION_SETTINGS,
   PLATFORM_ROLES,
   PLATFORM_SCHEMA,
@@ -654,8 +655,14 @@ export interface TransactionHandle {
    * has passed `BATCH_MAX`.
    */
   countSpawned(count: number): boolean
-  /** Phases {@link countSpawned} still accepts. */
-  readonly spawnable: number
+  /**
+   * Counts `count` deletion-mark targets, also as spawned phases, in one
+   * synchronous step; `false` when the attempt has passed `MARK_TARGETS_MAX`
+   * or `BATCH_MAX`.
+   */
+  countTargets(count: number): boolean
+  /** Targets {@link countTargets} still accepts. */
+  readonly targetsLeft: number
   /** Phases started in this attempt: the next phase takes this number (`phase` of an event). */
   phases: number
   /** The runtime state without the port: the connection belongs to the shell. */
@@ -728,6 +735,8 @@ class Transaction implements TransactionHandle {
   actClaim = false
   /** Породжені фази спроби: їх почав сервер, а не вхідний пакет (Ф1). */
   private spawnedPhases = 0
+  /** Цілі позначки спроби, з усіх коренів: замки ієрархій спільні до `COMMIT`. */
+  private markTargets = 0
   /** Лічильник фаз спроби: номер фази в подіях журналу. */
   phases = 0
   /**
@@ -812,8 +821,19 @@ class Transaction implements TransactionHandle {
     return this.spawnedPhases <= BATCH_MAX
   }
 
-  get spawnable(): number {
-    return Math.max(0, BATCH_MAX - this.spawnedPhases)
+  countTargets(count: number): boolean {
+    this.markTargets += count
+    return this.countSpawned(count) && this.markTargets <= MARK_TARGETS_MAX
+  }
+
+  get targetsLeft(): number {
+    return Math.max(
+      0,
+      Math.min(
+        MARK_TARGETS_MAX - this.markTargets,
+        BATCH_MAX - this.spawnedPhases
+      )
+    )
   }
 
   /** Обмежений вигляд для режимів читання: відправник, `asRole` і запис у журнал виклику. */

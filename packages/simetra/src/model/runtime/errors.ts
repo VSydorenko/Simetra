@@ -83,10 +83,11 @@ export const LIMIT_REASONS = {
   baseUnread: "base-unread",
   /**
    * `markDeletion` of a row with more subordinate rows than the transaction
-   * may still start phases for (`BATCH_MAX` per transaction; the `ctx.run`
-   * phases of hooks count too). Mark in parts, from the bottom up: first the
-   * lower groups and subordinate rows, then this row. A row that already has
-   * the requested mark is not counted.
+   * may still spread the mark to: at most 100 (`MARK_TARGETS_MAX`) for all
+   * operations of a batch together, fewer when hooks have already started
+   * nearly `BATCH_MAX` phases with `ctx.run`. Mark in parts, from the bottom
+   * up, one command per part: first the lower groups and subordinate rows,
+   * then this row. A row that already has the requested mark is not counted.
    */
   subordinatesTooMany: COMMAND_CORE_ERRORS.invalid.subordinatesTooMany,
 } as const
