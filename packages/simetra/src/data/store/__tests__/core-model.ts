@@ -561,7 +561,6 @@ export async function runModelOn(
     ownNumbers.add(event.attempt)
   })
   const tracker = trackViews(inspect, () => clock)
-  const awaitsPage = trackPageWaits(inspect, reads.events, fake)
   /**
    * Стан свіжості виглядів з `sync()`: один знімок на синхронний відрізок
    * (мікрозадача його скидає), бо `sync()` обходить сховище.
@@ -599,6 +598,7 @@ export async function runModelOn(
     syncedViews()
       .get(sub.targetId)
       ?.requirements.some((r) => r.kind === kind) ?? false
+  const heldByPage = trackPageWaits(inspect, reads, fake, () => clock, requires)
   /** Сторінок вікна в польоті (кожен напрям — окремий політ). */
   const pagesFlying = (sub: Subset) =>
     syncedViews()
@@ -3612,8 +3612,7 @@ export async function runModelOn(
     !exhausted(sub) &&
     !sessionDown() &&
     !staled.has(sub.form.object.name) &&
-    // Вимога чекає лише сторінки, на яку фейк іще не відповів; без вимоги сторінка строку не знімає.
-    !(requires(sub, "composition-unconfirmed") && awaitsPage(sub.targetId)) &&
+    !heldByPage(sub) &&
     Number.isFinite(modelDue(dueOf(sub)))
   /** Об'єкти, чий відкладений строк (перемикання епохи) настав. */
   const dueObjects = (at: number) =>
@@ -3648,6 +3647,7 @@ export async function runModelOn(
     return (
       inFlight(sub) ||
       exhausted(sub) ||
+      heldByPage(sub) ||
       (due.pausedUntil !== undefined || due.failures > 0
         ? pausedAt(due, at)
         : // Вигляд, що ще не читався (картка зі сховища, гідратований),
