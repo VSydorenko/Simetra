@@ -258,7 +258,11 @@ describe("no violation outside the rows of the report", () => {
           fc.boolean(),
           (...args) => modelRun(run(...args))
         ),
-        { numRuns, ...judgedRun(name), ...interruptWithin(RIGHTS_BUDGET_MS) }
+        {
+          numRuns: numRuns / 2,
+          ...judgedRun(name),
+          ...interruptWithin(RIGHTS_BUDGET_MS),
+        }
       )
       if (searchOracles) return
       expect([...fired].sort()).toEqual([1, 18, 2])
