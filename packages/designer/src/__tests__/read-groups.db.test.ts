@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   CommandFailure,
   catalogIndex,
-  readQueryToWire,
   readResultFromWire,
   type Filter,
   type ObjectModule,
@@ -11,13 +10,9 @@ import {
   type ReadGroups,
   type ServerReadQuery,
   type SessionClaims,
-  type WireReadResult,
 } from "simetra/model"
-import {
-  createDataHandler,
-  fromPgPool,
-  type CommandRuntime,
-} from "simetra/server"
+import { fromPgPool, type CommandRuntime } from "simetra/server"
+import { wireRead } from "./posting-runtime.support"
 import { seedMember, sessionOf } from "./support/db"
 import {
   heldLogin,
@@ -87,20 +82,7 @@ const by = (...names: string[]) => names.map((attribute) => ({ attribute }))
 /** Групи пакетом читання дроту, декодовані так, як їх декодує клієнт. */
 async function wireGroups(session: SessionClaims, query: GroupsQuery) {
   const index = catalogIndex(env.catalog.objects, env.catalog.registers)
-  const wire = readQueryToWire(index, query)
-  if (!wire.ok) throw new Error(`unmapped: ${JSON.stringify(wire)}`)
-  const response = await createDataHandler(rt)(
-    session,
-    {
-      subject: session.sub,
-      request: { type: "read", items: [{ type: "query", query: wire.value }] },
-    },
-    { inProcess: true }
-  )
-  if (!response.ok) throw new Error(JSON.stringify(response.error))
-  const { items } = response.value as {
-    items: { ok: boolean; value: WireReadResult }[]
-  }
+  const items = await wireRead(env, rt, session, [query])
   expect(items.map((item) => item.ok)).toEqual([true])
   const result = readResultFromWire(index, query, items[0]!.value)
   return sorted((result as ReadGroups).groups)

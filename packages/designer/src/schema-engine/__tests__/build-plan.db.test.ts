@@ -40,8 +40,70 @@ import {
   stepMatching,
   STRANGER,
   targetScope,
+  USER,
   useBuildPlanRoles,
 } from "./build-plan.support"
+
+/**
+ * Незалежний періодичний регістр зі зрізом останніх. Id сталі, тож дві моделі
+ * різняться лише доданими реквізитами; `authenticated` відкриває рядки
+ * користувачеві, але не гостю.
+ */
+const rates = (attributes: unknown[]) => ({
+  "information-registers/Rates/Rates.meta.json": {
+    id: uuid(9160),
+    kind: "InformationRegister",
+    name: "Rates",
+    physicalName: "rates",
+    kindLabel: "rates",
+    publicRead: "authenticated",
+    periodicity: "Day",
+    dimensions: [
+      attribute("topic", { id: uuid(9161), type: "String", length: 20 }),
+    ],
+    resources: [
+      attribute("amount", {
+        id: uuid(9162),
+        type: "Numeric",
+        precision: 10,
+        scale: 2,
+      }),
+    ],
+    attributes,
+  },
+})
+
+/**
+ * Права функції з каталогу Postgres. ACL розгорнуто разом з типовим: функція
+ * без жодного `GRANT` і `REVOKE` має `proacl` NULL, а виконує її `PUBLIC`.
+ */
+async function functionState(url: string, signature: string) {
+  const [state] = await query<{ oid: string } & Record<string, unknown>>(
+    url,
+    `select p.oid::text as oid, p.prosecdef, p.proconfig,
+            (select array_agg(case a.grantee when 0 then 'PUBLIC'
+                                else a.grantee::regrole::text end
+                              || ':' || a.privilege_type
+                              || case when a.is_grantable then '*' else '' end)
+               from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+              where a.grantee <> p.proowner) as acl,
+            (select array_agg(has_function_privilege(r, p.oid, 'EXECUTE') order by n)
+               from unnest($2::text[]) with ordinality u(r, n)) as allowed
+       from pg_proc p where p.oid = to_regprocedure($1)`,
+    [signature, [USER, PLATFORM_ROLES.command, ANON, "public"]]
+  )
+  expect(state, signature).toBeDefined()
+  const { oid, acl, ...rest } = state!
+  return { oid, rights: { ...rest, acl: (acl as string[]).sort() } }
+}
+
+/** Виконують лише читачі регістра: користувач і роль команд. */
+const READERS_ONLY = {
+  prosecdef: false,
+  proconfig: null,
+  allowed: [true, true, false, false],
+  acl: [`${USER}:EXECUTE`, `${PLATFORM_ROLES.command}:EXECUTE`].sort(),
+}
 
 /**
  * Конвеєр плану `buildPlan` на справжній базі — гейт дрейфу, план від живої цілі, класи, лінт і доказ на копії. Спільна
@@ -772,6 +834,65 @@ describe.concurrent("buildPlan", () => {
       const [drop] = stepMatching(artifact, /DROP COLUMN/i)
       expect(drop?.class).toBe("destructive")
       expect(artifact.requiredPermissions).toEqual([drop!.id])
+    })
+  })
+
+  // Нове поле міняє `RETURNS TABLE`, а такої зміни `CREATE OR REPLACE` не
+  // приймає: функцію знято й створено, тож права на неї треба видати заново.
+  // Мутація: функції з новим полем генератор не дає `REVOKE … FROM PUBLIC`.
+  it("replaces slice_last when a periodic register gets an attribute, keeping rows and rights", async () => {
+    const before = await compiled(rates([]))
+    const after = await compiled(
+      rates([attribute("note", { id: uuid(9163), type: "String", length: 20 })])
+    )
+    const signature = "app.rates_slice_last(timestamptz)"
+    await inTarget(EMPTY, async (url) => {
+      const rowsOf = async (from: string) =>
+        (
+          await query<{ r: Record<string, unknown> }>(
+            // Рядки ховає RLS таблиці, а предмет тут — дані, не видимість
+            asSuperuser(url),
+            `select to_jsonb(t) as r from ${from} t`
+          )
+        ).map(({ r }) => r)
+      const slice = () => rowsOf("app.rates_slice_last('2026-03-02T00:00:00Z')")
+
+      await establish(url, before)
+      await query(
+        asSuperuser(url),
+        `insert into app.rates (period, topic, amount)
+         values ('2026-03-01T00:00:00Z', 'a', 1.5)`
+      )
+      const [stored, ...others] = await rowsOf("app.rates")
+      expect(others).toEqual([])
+      expect(stored).toMatchObject({ topic: "a", amount: 1.5 })
+      const [sliced] = await slice()
+      expect(sliced).toMatchObject({ topic: "a", amount: 1.5 })
+      expect(sliced).not.toHaveProperty("note")
+      const initial = await functionState(url, signature)
+      expect(initial.rights, "initial rights").toEqual(READERS_ONLY)
+
+      const outcome = await plan(url, after)
+      const artifact = planned(outcome)
+      expect(codes(outcome)).toEqual(["plan.schema-only-proof"])
+      expect(artifact.drift).toBeNull()
+      expect(artifact.requiredPermissions).toEqual([])
+      for (const step of [
+        /^DROP FUNCTION "?app"?\."?rates_slice_last"?\(/,
+        /^CREATE (OR REPLACE )?FUNCTION "?app"?\."?rates_slice_last"?\(/,
+      ])
+        expect(stepMatching(artifact, step), String(step)).toHaveLength(1)
+      await applyArtifact(url, artifact, after)
+
+      expect(await rowsOf("app.rates")).toEqual([{ ...stored, note: null }])
+      expect(await slice()).toEqual([{ ...sliced, note: null }])
+      const replaced = await functionState(url, signature)
+      expect(replaced.oid).not.toBe(initial.oid)
+      expect(replaced.rights, "rights after the replacement").toEqual(
+        READERS_ONLY
+      )
+
+      expect((await plan(url, after)).status).toBe("unchanged")
     })
   })
 })
