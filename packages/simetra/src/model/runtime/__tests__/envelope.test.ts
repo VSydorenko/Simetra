@@ -924,6 +924,7 @@ describe("wire schemas", () => {
           register: REG,
           source: {
             virtualTable: "balance",
+            at: "2026-03-01T10:00:00Z",
             recorder: { object: OBJECT_ID, id: ID },
           },
           groupBy: [{ attribute: "item_id" }],
@@ -960,6 +961,7 @@ describe("wire schemas", () => {
         failure(
           page({
             virtualTable: "balance",
+            at: "2026-03-01T10:00:00Z",
             recorder: { object: REF, id: ID },
           })
         )?.path

@@ -259,6 +259,39 @@ describe("register read forms", () => {
     expect(readQuerySchema.safeParse(query).success).toBe(true)
   })
 
+  const at = "2026-03-01T10:00:00Z"
+  const recorder = { object: { kind: "Document", name: "Receipt" }, id: DOC }
+  it.each<[string, object]>([
+    ["a moment alone", { at }],
+    ["a document at its moment", { at, recorder }],
+    ["its own movements left out", { at, recorder, inclusive: false }],
+  ])("accepts a balance bounded by %s", (_, fields) => {
+    const query = page({ virtualTable: "balance", ...fields })
+    expect(readQuerySchema.safeParse(query).success).toBe(true)
+  })
+
+  // Функція віртуальної таблиці ці поля мовчки ігнорує: без відмови запит
+  // дістав би інший залишок. Правило — про наявність поля, тож `false` теж.
+  it.each<[string, object, string]>([
+    ["recorder without at", { recorder }, "recorder"],
+    [
+      "recorder and inclusive without at",
+      { recorder, inclusive: true },
+      "recorder",
+    ],
+    [
+      "inclusive without recorder, with at",
+      { at, inclusive: true },
+      "inclusive",
+    ],
+    ["inclusive alone", { inclusive: true }, "inclusive"],
+    ["inclusive: false alone", { inclusive: false }, "inclusive"],
+  ])("refuses a balance with %s", (_, fields, name) => {
+    expect(failure(page({ virtualTable: "balance", ...fields }))?.path).toEqual(
+      ["source", name]
+    )
+  })
+
   it("refuses an unknown virtual table at its path", () => {
     expect(failure(page({ virtualTable: "slice" }))?.path).toEqual([
       "source",
