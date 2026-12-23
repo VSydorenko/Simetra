@@ -37,7 +37,8 @@ export const SERVER: PlanArtifact["server"] = {
 /** Чинний план без кроків для еталонних метаданих у `plans/` кореня. */
 export async function writePlan(
   dir: string,
-  promotion: PlanArtifact["promotion"] = null
+  promotion: PlanArtifact["promotion"] = null,
+  permissionItems: PlanArtifact["permissionItems"] = []
 ): Promise<{ file: string; artifact: PlanArtifact }> {
   const model = (await compile(await readMetadataDir(dir))).model
   if (model === undefined) throw new Error("reference metadata must compile")
@@ -53,6 +54,7 @@ export async function writePlan(
     desiredFingerprint: fingerprint(),
     steps: [],
     requiredPermissions: [],
+    permissionItems,
     drift: null,
     role: "simetra_owner",
     server: SERVER,

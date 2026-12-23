@@ -91,18 +91,12 @@ export interface SectionTable {
 
 /**
  * Секція промоції артефакту (спека промоції §8). Під `planHash`:
- * дозвіл прийняв саме цей запис, ці пункти й ці перейменування. Пункти
- * дозволу раннер рахує звідси, а не з `requiredPermissions`.
+ * дозвіл прийняв саме цей запис і ці перейменування.
  */
 export interface PromotionSection {
   /** `promotionRecordHash(record)`: те, що ledger запам'ятає як застосоване. */
   recordHash: string
   record: PromotionRecord
-  /**
-   * Пункти `access:`, `delete:`, `update:`, `remove:`, `repair:` з тим, що
-   * людина переглядає.
-   */
-  permissionItems: PermissionItem[]
   preservation: PreservedTable[]
   /**
    * Перейменування колонок наміру в порядку його кроків. Таблиця — у новому
@@ -162,8 +156,18 @@ export interface PlanArtifact {
   targetFingerprint: CatalogFingerprint
   desiredFingerprint: CatalogFingerprint
   steps: PlanStep[]
-  /** Пункти дозволу: `drift`, коли дрейф є, далі id кроків. */
+  /**
+   * Токени дозволу: `drift`, коли дрейф є, далі `permissionItems` і id кроків.
+   * Лише показ: раннер рахує їх сам.
+   */
   requiredPermissions: string[]
+  /**
+   * Пункти дозволу з тим, що людина переглядає: розширення прав (`access:`,
+   * платформна спека §6.6) у кожному плані, а в промоції ще й зміна доступу,
+   * `delete:`, `update:`, `remove:`, `repair:` (спека промоції §8). Під
+   * `planHash`: раннер рахує дозволи звідси, а не з `requiredPermissions`.
+   */
+  permissionItems: PermissionItem[]
   /**
    * Дрейф цілі від marker (платформна спека §6.2); `null` — дрейфу немає.
    * Під хешем: дозвіл `drift` прийняв саме цей дрейф, а не будь-який.
@@ -285,9 +289,6 @@ const dataTriggers = z.array(
 const promotionSectionSchema = z.strictObject({
   recordHash: hashSchema,
   record: promotionRecordSchema,
-  permissionItems: z.array(
-    z.strictObject({ token: z.string(), summary: z.array(z.string()) })
-  ),
   preservation: z.array(
     z.strictObject({
       before: z.strictObject({ schema: z.string(), table: z.string() }),
@@ -441,6 +442,9 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
   desiredFingerprint: fingerprintSchema,
   steps: z.array(stepSchema),
   requiredPermissions: z.array(z.string()),
+  permissionItems: z.array(
+    z.strictObject({ token: z.string(), summary: z.array(z.string()) })
+  ),
   drift: z
     .strictObject({
       reason: z.enum(DRIFT_REASONS),

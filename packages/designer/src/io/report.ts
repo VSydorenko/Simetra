@@ -138,7 +138,7 @@ const qualified = (schema: string, name: string): string =>
  * дозволяє. Таблиця, що лишає своє ім'я, рядка перейменування не дає:
  * `a -> a` читався б як зміна, якої немає.
  */
-function promotionLines(p: PlanPromotion, needs: Set<string>): string[] {
+function promotionLines(p: PlanPromotion): string[] {
   const lines = [
     `promotion: ${p.kind} ${p.name} (${p.objectId})`,
     `  record hash: ${p.recordHash}`,
@@ -167,12 +167,6 @@ function promotionLines(p: PlanPromotion, needs: Set<string>): string[] {
       lines.push(
         `    triggers disabled during the write: ${t.triggers.map((x) => quoteIdent(x.name)).join(", ")}`
       )
-  }
-  for (const item of p.permissionItems) {
-    lines.push(
-      `  ${item.token}${needs.has(item.token) ? ` (needs allow: ${item.token})` : ""}`
-    )
-    for (const s of item.summary) lines.push(`    ${s}`)
   }
   return lines
 }
@@ -210,7 +204,16 @@ export function renderPlan(
       lines.push(`  fingerprint sections: ${d.drift.sections.join(", ")}`)
     for (const path of d.drift.paths) lines.push(`  ${path}`)
   }
-  if (d.promotion !== null) lines.push(...promotionLines(d.promotion, needs))
+  if (d.promotion !== null) lines.push(...promotionLines(d.promotion))
+  if (d.permissionItems.length > 0) {
+    lines.push("permission items:")
+    for (const item of d.permissionItems) {
+      lines.push(
+        `  ${item.token}${needs.has(item.token) ? ` (needs allow: ${item.token})` : ""}`
+      )
+      for (const s of item.summary) lines.push(`    ${s}`)
+    }
+  }
   const stepLine = (s: PlanData["steps"][number]): string => {
     const tags = [
       `lock ${s.lockClass}`,

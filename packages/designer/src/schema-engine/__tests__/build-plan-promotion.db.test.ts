@@ -181,7 +181,7 @@ describe.concurrent("buildPlan", () => {
         },
       ])
       // `access:app.counterparty` — згенерований грант читання таблиці виду
-      expect(section.permissionItems.map((i) => i.token)).toEqual([
+      expect(artifact.permissionItems.map((i) => i.token)).toEqual([
         "access:app.counterparty",
         "access:app.counterparty_contacts",
         "remove:app.counterparty",

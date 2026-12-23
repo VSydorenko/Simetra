@@ -555,7 +555,7 @@ describe.concurrent("promotion lifecycle", () => {
       const byCodeUnits = (lines: string[]) => [...lines].sort()
       const command = (table: string, privileges: string) =>
         `extra grant:grant:table:app.${table}:simetra_command:${privileges}`
-      expect(promotion.permissionItems).toEqual([
+      expect(data.permissionItems).toEqual([
         {
           token: "access:app.item",
           summary: byCodeUnits([
@@ -667,7 +667,7 @@ describe.concurrent("promotion lifecycle", () => {
       ])
       // Лишився тільки дозвіл на зняття індексу опису (клас `removed`) і
       // новий доступ читання таблиць виду (згенерований `GRANT SELECT`)
-      expect(data.promotion!.permissionItems.map((i) => i.token)).toEqual([
+      expect(data.permissionItems.map((i) => i.token)).toEqual([
         "access:app.item",
         "access:app.item_lines",
         "remove:app.item",
@@ -769,9 +769,7 @@ describe.concurrent("promotion lifecycle", () => {
       const data = await planned(dir, url)
       const token = "access:app.item"
       expect(data.requiredPermissions).toContain(token)
-      expect(data.promotion!.permissionItems.map((i) => i.token)).toContain(
-        token
-      )
+      expect(data.permissionItems.map((i) => i.token)).toContain(token)
 
       const without = await apply(dir, url, data, {
         rehearse: true,

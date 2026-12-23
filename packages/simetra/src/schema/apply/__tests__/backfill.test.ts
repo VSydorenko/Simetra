@@ -814,7 +814,11 @@ describe("classifySteps with backfill", () => {
 
 describe("backfill permission", () => {
   const permitted = (over: Partial<BackfillInput>): string[] =>
-    requiredPermissions({ steps: stepsOf(over), drift: null, promotion: null })
+    requiredPermissions({
+      steps: stepsOf(over),
+      drift: null,
+      permissionItems: [],
+    })
 
   const CASES: [string, Partial<BackfillInput>, string[]][] = [
     ["a kind table with the compiler's default", {}, []],

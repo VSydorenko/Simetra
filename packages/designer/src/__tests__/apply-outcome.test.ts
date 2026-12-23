@@ -199,9 +199,6 @@ describe("apply with an unknown outcome", TOOL_PIPELINE, () => {
     > => ({
       recordHash: await promotionRecordHash(RECORD),
       record: RECORD,
-      permissionItems: [
-        { token: "access:app.party", summary: ["simetra_anon"] },
-      ],
       preservation: [
         {
           before: { schema: "app", table: "t" },
@@ -228,7 +225,9 @@ describe("apply with an unknown outcome", TOOL_PIPELINE, () => {
       } = {}
     ) => {
       const dir = await project()
-      const { file, artifact } = await writePlan(dir, await section())
+      const { file, artifact } = await writePlan(dir, await section(), [
+        { token: "access:app.party", summary: ["simetra_anon"] },
+      ])
       const path = join(
         dirname(dir),
         "plans",
@@ -278,7 +277,7 @@ describe("apply with an unknown outcome", TOOL_PIPELINE, () => {
 
     const allow = ["access:app.party"]
 
-    it("asks for the promotion items of the section", async () => {
+    it("asks for the permission items of the plan", async () => {
       const r = await apply()
       expect(r.diagnostics.map((d) => [d.code, d.params?.items])).toEqual([
         ["apply.permission-required", "access:app.party"],

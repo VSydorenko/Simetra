@@ -200,6 +200,7 @@ export async function planFor(
     engine: engine.identity,
     steps,
     requiredPermissions: [],
+    permissionItems: [],
     drift: null,
     role: OWNER,
     locks: locksOf(steps),

@@ -1711,7 +1711,7 @@ describe("access and permission items", () => {
       },
     ])
     // Дозвіл на `delete:` того самого FK не покриває зміну `ON UPDATE`
-    const subject = { steps: [], drift: null, promotion: { permissionItems } }
+    const subject = { steps: [], drift: null, permissionItems }
     const deletes = [
       'delete:app."orders.v2".orders_item_fkey',
       "delete:app.items.items_group_fkey",
@@ -1779,7 +1779,7 @@ describe("access and permission items", () => {
         summary: ["tables.app.items.indexes.items_name_idx"],
       },
     ])
-    const subject = { steps, drift: null, promotion: { permissionItems } }
+    const subject = { steps, drift: null, permissionItems }
     expect(checkPermissions(subject, [])).toEqual([
       expect.objectContaining({
         code: "apply.permission-required",
@@ -1896,7 +1896,7 @@ describe("access and permission items", () => {
     expect(permissionItems.map((i) => i.token)).toEqual([
       "remove:app.items_lines",
     ])
-    const subject = { steps: [], drift: null, promotion: { permissionItems } }
+    const subject = { steps: [], drift: null, permissionItems }
     expect(requiredPermissions(subject)).toEqual(["remove:app.items_lines"])
     expect(checkPermissions(subject, [])).toEqual([
       expect.objectContaining({

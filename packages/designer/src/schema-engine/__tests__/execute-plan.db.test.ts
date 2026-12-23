@@ -900,7 +900,6 @@ describe.concurrent("executePlan", () => {
         promotion: {
           recordHash: await promotionRecordHash(record),
           record,
-          permissionItems: [],
           preservation,
           columns: [],
           canonicalNames: [],
@@ -2766,7 +2765,6 @@ describe.concurrent("executePlan", () => {
         promotion: {
           recordHash: await promotionRecordHash(RECORD),
           record: RECORD,
-          permissionItems: [],
           preservation,
           columns: [
             { table: { schema: "app", name: "pu" }, from: "c", to: "d" },
@@ -2906,7 +2904,6 @@ describe.concurrent("executePlan", () => {
           promotion: {
             recordHash: await promotionRecordHash(record),
             record,
-            permissionItems: [],
             preservation,
             columns: [
               { table: { schema: "app", name: "pu" }, from: "c", to: "d" },
@@ -2985,7 +2982,6 @@ describe.concurrent("executePlan", () => {
           promotion: {
             recordHash: await promotionRecordHash(record),
             record,
-            permissionItems: [],
             preservation,
             columns: [
               { table: { schema: "app", name: "pu" }, from: "c", to: "d" },

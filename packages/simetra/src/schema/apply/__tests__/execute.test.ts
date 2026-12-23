@@ -113,6 +113,7 @@ const plan: ExecutablePlan = {
     }),
   ],
   requiredPermissions: [],
+  permissionItems: [],
   drift: null,
   targetFingerprint: TARGET,
   desiredFingerprint: DESIRED,
@@ -157,17 +158,17 @@ const RECORD: PromotionRecord = {
 
 const RECORD_HASH = await promotionRecordHash(RECORD)
 
-/** План із секцією промоції: пункт `access:` поза `requiredPermissions`. */
+/** План із промоцією: пункт `access:` поза `requiredPermissions`. */
 const promoted: ExecutablePlan = {
   ...plan,
-  // Поле лише показ: раннер рахує пункти з секції, тож порожнє не допомагає
+  // Поле лише показ: раннер рахує пункти з `permissionItems`, тож порожнє не допомагає
   requiredPermissions: [],
+  permissionItems: [
+    { token: "access:app.party", summary: ["simetra_anon: select"] },
+  ],
   promotion: {
     recordHash: RECORD_HASH,
     record: RECORD,
-    permissionItems: [
-      { token: "access:app.party", summary: ["simetra_anon: select"] },
-    ],
     preservation: [],
     columns: [],
     canonicalNames: [],
@@ -3243,10 +3244,10 @@ describe("executePlan", () => {
     const reported: ExecutablePlan = {
       ...promoted,
       plpgsqlCheck: "transient",
+      permissionItems: [],
       promotion: {
         ...promoted.promotion!,
         ...tabled,
-        permissionItems: [],
         preservation: [
           {
             before: { schema: "app", table: "t" },
@@ -3651,11 +3652,11 @@ describe("executePlan", () => {
         target,
         {
           ...promoted,
+          permissionItems: [],
           promotion: {
             ...promoted.promotion!,
             record,
             recordHash: await promotionRecordHash(record),
-            permissionItems: [],
             preservation,
           },
         },
@@ -3675,10 +3676,10 @@ describe("executePlan", () => {
       target,
       {
         ...promoted,
+        permissionItems: [],
         promotion: {
           ...promoted.promotion!,
           ...tabled,
-          permissionItems: [],
           preservation: [
             {
               before: { schema: "app", table: "t" },
@@ -3753,10 +3754,10 @@ describe("executePlan", () => {
       target,
       {
         ...promoted,
+        permissionItems: [],
         promotion: {
           ...promoted.promotion!,
           ...tabled,
-          permissionItems: [],
           preservation: [
             {
               before: { schema: "app", table: "t" },
@@ -3806,10 +3807,10 @@ describe("executePlan", () => {
       target,
       {
         ...promoted,
+        permissionItems: [],
         promotion: {
           ...promoted.promotion!,
           ...tabled,
-          permissionItems: [],
           preservation: [
             {
               before: { schema: "app", table: "t" },
@@ -3844,10 +3845,10 @@ describe("executePlan", () => {
       columns: PreservedTable["columns"] = [{ before: "c", after: "d" }]
     ): ExecutablePlan => ({
       ...promoted,
+      permissionItems: [],
       promotion: {
         ...promoted.promotion!,
         ...tabled,
-        permissionItems: [],
         preservation: [
           {
             before: { schema: "app", table: "t" },
@@ -4035,11 +4036,11 @@ describe("executePlan", () => {
       return {
         ...promoted,
         steps: [...INTENT, ...plan.steps],
+        permissionItems: [],
         promotion: {
           ...promoted.promotion!,
           record,
           recordHash: await promotionRecordHash(record),
-          permissionItems: [],
           preservation: over.preservation ?? [
             {
               before: { schema: "app", table: "t" },

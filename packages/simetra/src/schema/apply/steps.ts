@@ -1105,28 +1105,28 @@ const NEEDS_PERMISSION: ReadonlySet<StepClass> = new Set<StepClass>([
 export const DRIFT_PERMISSION = "drift"
 
 /**
- * Пункт дозволу промоції (спека промоції §8): токен `access:`,
- * `delete:`, `update:`, `remove:` чи `repair:` і те, що людина переглядає
- * перед дозволом.
+ * Пункт дозволу плану: токен `access:` (розширення прав, платформна спека
+ * §6.6, і зміна доступу промоції), `delete:`, `update:`, `remove:` чи
+ * `repair:` (спека промоції §8) і те, що людина переглядає перед дозволом.
  */
 export interface PermissionItem {
   token: string
   summary: string[]
 }
 
-/** Що в плані дозволяють: кроки, дрейф і пункти промоції. */
+/** Що в плані дозволяють: кроки, дрейф і пункти дозволу. */
 export interface PermissionSubject {
   steps: readonly PlanStep[]
   drift: DriftReport | null
-  promotion: { permissionItems: readonly PermissionItem[] } | null
+  permissionItems: readonly PermissionItem[]
 }
 
 /**
- * Групи токенів промоції в порядку перегляду: спершу зміна доступу, потім
+ * Групи токенів пунктів у порядку перегляду: спершу зміна доступу, потім
  * семантика видалення й оновлення, далі видалене з дозволом і ремонт наявних
  * значень.
  */
-const PROMOTION_GROUPS = [
+const PERMISSION_GROUPS = [
   "access:",
   "delete:",
   "update:",
@@ -1135,10 +1135,10 @@ const PROMOTION_GROUPS = [
 ] as const
 
 const groupOf = (token: string): number =>
-  PROMOTION_GROUPS.findIndex((prefix) => token.startsWith(prefix))
+  PERMISSION_GROUPS.findIndex((prefix) => token.startsWith(prefix))
 
 /**
- * Порядок пунктів промоції: група, усередині — за кодовими одиницями, а не
+ * Порядок пунктів дозволу: група, усередині — за кодовими одиницями, а не
  * за локаллю, щоб порядок не залежав від машини.
  */
 export function comparePermissionItems(
@@ -1160,26 +1160,26 @@ const needsPermission = (step: PlanStep): boolean =>
 /**
  * Пункти, яким потрібен явний дозвіл: дрейф першим — його переглядають до
  * кроків, бо кроки показують, що станеться з об'єктами, які дрейфнули, —
- * далі пункти промоції (`access:`, `delete:`, `update:`, `remove:`,
+ * далі пункти дозволу (`access:`, `delete:`, `update:`, `remove:`,
  * `repair:`), бо вони кажуть, чим стане таблиця, а не як туди дійти, і
  * насамкінець id кроків у порядку плану.
  */
 export function requiredPermissions(plan: PermissionSubject): string[] {
-  const promotion = [...(plan.promotion?.permissionItems ?? [])]
+  const items = [...plan.permissionItems]
     .sort(comparePermissionItems)
     .map((i) => i.token)
   return [
     ...(plan.drift === null ? [] : [DRIFT_PERMISSION]),
-    ...new Set(promotion),
+    ...new Set(items),
     ...plan.steps.filter(needsPermission).map((s) => s.id),
   ]
 }
 
 /**
  * Дозволи `allow` проти плану. Пункти рахуються тут із кроків, дрейфу й
- * пунктів промоції, а не беруться з поля `requiredPermissions` артефакту:
+ * `permissionItems`, а не беруться з поля `requiredPermissions` артефакту:
  * поле лише показ. Зайвий пункт — теж відмова: дозвіл на крок, якого немає
- * чи який дозволу не потребує, на дрейф чи пункт промоції, яких план не має,
+ * чи який дозволу не потребує, на дрейф чи пункт, яких план не має,
  * означає, що автор дозволяв інший план.
  */
 export function checkPermissions(

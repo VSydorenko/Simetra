@@ -157,6 +157,7 @@ export type ExecutablePlan = Pick<
   | "engine"
   | "steps"
   | "requiredPermissions"
+  | "permissionItems"
   | "drift"
   | "targetFingerprint"
   | "desiredFingerprint"
@@ -382,10 +383,14 @@ export async function executePlan(
     ...fingerprintVersions(plan),
     ...unknownPreamble(plan.preamble),
     ...lintSteps(plan.steps, parse),
-    // Пункти промоції — із секції під `planHash`, а не з поля показу
-    // `requiredPermissions` (спека промоції §8)
+    // Пункти дозволу — з поля плану під `planHash`, а не з поля показу
+    // `requiredPermissions` (платформна спека §6.6, спека промоції §8)
     ...checkPermissions(
-      { steps: plan.steps, drift: plan.drift, promotion: plan.promotion },
+      {
+        steps: plan.steps,
+        drift: plan.drift,
+        permissionItems: plan.permissionItems,
+      },
       o.allow
     ),
   ]

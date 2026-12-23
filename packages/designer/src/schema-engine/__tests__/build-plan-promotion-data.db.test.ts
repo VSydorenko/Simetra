@@ -217,7 +217,7 @@ describe.concurrent("buildPlan", () => {
         ).toEqual(["ALTER TABLE app.item ADD COLUMN deletion_mark boolean"])
         // Конверсія наявних значень не змінює: пункту `repair:` немає
         expect(
-          section.permissionItems.filter((i) => i.token.startsWith("repair:"))
+          artifact.permissionItems.filter((i) => i.token.startsWith("repair:"))
         ).toEqual([])
         // Замір цілі — за виразом
         expect(
@@ -463,9 +463,7 @@ describe.concurrent("buildPlan", () => {
         })
         const artifact = planned(await planPromotion(p))
         expect(
-          artifact.promotion!.permissionItems.filter((i) =>
-            i.token.startsWith("repair:")
-          )
+          artifact.permissionItems.filter((i) => i.token.startsWith("repair:"))
         ).toEqual([
           { token: "repair:app.item", summary: ["code ← btrim(code)"] },
         ])

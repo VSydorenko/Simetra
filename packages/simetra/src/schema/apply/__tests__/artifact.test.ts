@@ -67,6 +67,7 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
     },
   ],
   requiredPermissions: ["s1"],
+  permissionItems: [],
   drift: null,
   role: "simetra_owner",
   server: SERVER,
@@ -122,9 +123,6 @@ const RECORD: PromotionRecord = {
 const PROMOTION = (): NonNullable<PlanArtifact["promotion"]> => ({
   recordHash: "d".repeat(64),
   record: RECORD,
-  permissionItems: [
-    { token: "access:app.party", summary: ["simetra_anon: select"] },
-  ],
   preservation: [
     {
       before: { schema: "app", table: "parties" },
@@ -159,6 +157,9 @@ const withPromotion = (): Omit<PlanArtifact, "planHash"> => ({
   ...draft(),
   promotion: PROMOTION(),
   requiredPermissions: ["access:app.party", "s1"],
+  permissionItems: [
+    { token: "access:app.party", summary: ["simetra_anon: select"] },
+  ],
 })
 
 const DRIFT = {
@@ -905,9 +906,10 @@ describe("plan artifact", () => {
           { kind: "index", table: "app.party", from: "a", to: "b" },
         ],
       },
+      // Пункти дозволу — поле артефакту, а не секції: у секції воно чуже
       {
         ...section,
-        permissionItems: [{ token: "access:app.party", summary: "x" }],
+        permissionItems: [{ token: "access:app.party", summary: ["x"] }],
       },
       {
         ...section,

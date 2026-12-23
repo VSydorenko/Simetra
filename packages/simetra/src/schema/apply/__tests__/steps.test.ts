@@ -823,7 +823,7 @@ describe("requiredPermissions", () => {
       parse
     )
     expect(
-      requiredPermissions({ steps, drift: null, promotion: null })
+      requiredPermissions({ steps, drift: null, permissionItems: [] })
     ).toEqual(["s2", "s3"])
   })
 
@@ -838,7 +838,11 @@ describe("requiredPermissions", () => {
       lockClass: "shareRowExclusive",
     }
     expect(
-      requiredPermissions({ steps: [carriers], drift: null, promotion: null })
+      requiredPermissions({
+        steps: [carriers],
+        drift: null,
+        permissionItems: [],
+      })
     ).toEqual([])
   })
 
@@ -847,7 +851,7 @@ describe("requiredPermissions", () => {
       requiredPermissions({
         steps: classifySteps([dropConstraint, addCheck], UNIQUE, parse),
         drift: null,
-        promotion: null,
+        permissionItems: [],
       })
     ).toEqual([])
   })
@@ -857,7 +861,7 @@ describe("requiredPermissions", () => {
       requiredPermissions({
         steps: classifySteps([dropTrigger], UNIQUE, parse),
         drift: { reason: "drift", sections: ["owner"], paths: [] },
-        promotion: null,
+        permissionItems: [],
       })
     ).toEqual(["drift", "s1"])
   })
@@ -876,7 +880,7 @@ describe("requiredPermissions", () => {
       requiredPermissions({
         steps: classifySteps([dropTrigger], UNIQUE, parse),
         drift: { reason: "drift", sections: ["owner"], paths: [] },
-        promotion: { permissionItems: items },
+        permissionItems: items,
       })
     ).toEqual([
       "drift",
@@ -1056,7 +1060,7 @@ describe("checkPermissions", () => {
     paths: [],
   }
   const check = (allow: string[], drift: DriftReport | null = null) =>
-    checkPermissions({ steps: steps(), drift, promotion: null }, allow).map(
+    checkPermissions({ steps: steps(), drift, permissionItems: [] }, allow).map(
       (d) => ({
         code: d.code,
         severity: d.severity,
@@ -1131,16 +1135,15 @@ describe("checkPermissions", () => {
   })
 
   describe("with promotion items", () => {
-    const promotion = {
-      permissionItems: [
-        { token: "delete:app.items.items_group_fkey", summary: [] },
-        { token: "access:app.items", summary: [] },
-      ],
-    }
+    const permissionItems = [
+      { token: "delete:app.items.items_group_fkey", summary: [] },
+      { token: "access:app.items", summary: [] },
+    ]
     const checkPromotion = (allow: string[]) =>
-      checkPermissions({ steps: steps(), drift: null, promotion }, allow).map(
-        (d) => ({ code: d.code, params: d.params })
-      )
+      checkPermissions(
+        { steps: steps(), drift: null, permissionItems },
+        allow
+      ).map((d) => ({ code: d.code, params: d.params }))
 
     it("requires every access and delete token", () => {
       expect(checkPromotion(["s1", "s3"])).toEqual([
@@ -1318,7 +1321,7 @@ describe("conditionalToPlain", () => {
       ["s2", "destructive"],
     ])
     expect(steps[1]!.dataLoss).toBe(true)
-    const subject = { steps, drift: null, promotion: null }
+    const subject = { steps, drift: null, permissionItems: [] }
     expect(requiredPermissions(subject)).toEqual(["s1", "s2"])
     // Дозвіл на видалення колонки не відкриває кроку політики
     expect(checkPermissions(subject, ["s2"])).toMatchObject([
@@ -1340,7 +1343,7 @@ describe("conditionalToPlain", () => {
     )
     expect(step).toMatchObject({ class: "destructive", dataLoss: true })
     expect(
-      requiredPermissions({ steps: [step!], drift: null, promotion: null })
+      requiredPermissions({ steps: [step!], drift: null, permissionItems: [] })
     ).toEqual(["s1"])
   })
 })

@@ -189,6 +189,7 @@ import {
   redefined,
   requiredPermissions,
   stepId,
+  type PermissionItem,
   type PlanAction,
   type PlanStep,
 } from "./steps"
@@ -1366,7 +1367,12 @@ export async function buildPlan(
     ...withVersions,
     ...predefinedSeedSteps(seeded.seeds, withVersions.length),
   ]
-  const permissions = requiredPermissions({ steps, drift, promotion: null })
+  const permissionItems: PermissionItem[] = []
+  const permissions = requiredPermissions({
+    steps,
+    drift,
+    permissionItems,
+  })
   // Слід кроків — те саме правило, що й для плану з промоцією (спека промоції §7.2); без
   // промоції імена вихідного стану й кроків збігаються
   const {
@@ -1411,6 +1417,7 @@ export async function buildPlan(
       engine: engine.identity,
       steps,
       requiredPermissions: permissions,
+      permissionItems,
       drift,
       role: targetOwners.session,
       ...identity,
@@ -1445,6 +1452,7 @@ export async function buildPlan(
     desiredFingerprint: target.fingerprint,
     steps,
     requiredPermissions: permissions,
+    permissionItems,
     drift,
     role: targetOwners.session,
     ...identity,
@@ -1981,7 +1989,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
   const section: PromotionSection = {
     recordHash: promotion.recordHash,
     record,
-    permissionItems,
     preservation: preservationPlan(
       record,
       analysis.intent,
@@ -2000,7 +2007,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
   const permissions = requiredPermissions({
     steps,
     drift: null,
-    promotion: section,
+    permissionItems,
   })
 
   // Доказ усього плану на другій, свіжій копії. Залежні й приведення змін
@@ -2019,6 +2026,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       engine: engine.identity,
       steps,
       requiredPermissions: permissions,
+      permissionItems,
       drift: null,
       role: c.targetOwners.session,
       ...c.identity,
@@ -2050,6 +2058,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     desiredFingerprint: target.fingerprint,
     steps,
     requiredPermissions: permissions,
+    permissionItems,
     drift: null,
     role: c.targetOwners.session,
     ...c.identity,

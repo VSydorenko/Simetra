@@ -70,8 +70,6 @@ export interface PlanPromotion {
   tables: { schema: string; from: string; to: string }[]
   columns: PromotionSection["columns"]
   canonicalNames: PromotionSection["canonicalNames"]
-  /** Пункти `access:`, `delete:`, `update:`, `remove:`, `repair:` з переліками. */
-  permissionItems: PermissionItem[]
   /** Кроки даних за таблицями: їх людина переглядає разом із `repair:`. */
   data: PromotionSection["data"]
 }
@@ -103,6 +101,8 @@ export interface PlanData {
    */
   implicitLocks: ImplicitLock[]
   requiredPermissions: string[]
+  /** Пункти `access:`, `delete:`, `update:`, `remove:`, `repair:` з переліками. */
+  permissionItems: PermissionItem[]
   /**
    * Як раннер бере `plpgsql_check` (спека промоції §7.2): `transient` —
    * ставить на час перевірки й відкочує.
@@ -193,7 +193,6 @@ function planPromotion(
     tables: record.tables.map(({ schema, from, to }) => ({ schema, from, to })),
     columns: section.columns,
     canonicalNames: section.canonicalNames,
-    permissionItems: section.permissionItems,
     data: section.data,
   }
 }
@@ -234,6 +233,7 @@ function planData(
     locks: artifact.locks,
     implicitLocks: artifact.implicitLocks,
     requiredPermissions: artifact.requiredPermissions,
+    permissionItems: artifact.permissionItems,
     plpgsqlCheck: artifact.plpgsqlCheck,
     rightsOrphans,
     hostCompatibility: artifact.hostCompatibility,
@@ -523,13 +523,13 @@ export const applyTool = defineTool({
 
     // 6. Дозволи — до підключення: відмова не відкриває пулу запису
     const allow = input.allow ?? []
-    // Пункти промоції — із секції артефакту під хешем (спека промоції
-    // §8); раннер перевіряє їх знову
+    // Пункти дозволу — з поля артефакту під хешем (платформна спека §6.6);
+    // раннер перевіряє їх знову
     const permissions = checkPermissions(
       {
         steps: artifact.steps,
         drift: artifact.drift,
-        promotion: artifact.promotion,
+        permissionItems: artifact.permissionItems,
       },
       allow
     )

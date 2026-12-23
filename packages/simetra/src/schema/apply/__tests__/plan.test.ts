@@ -869,7 +869,7 @@ describe("buildPlan: a merged trigger replacement over a foreign trigger", () =>
       requiredPermissions({
         steps: steps as PlanStep[],
         drift: null,
-        promotion: null,
+        permissionItems: [],
       })
     ).toEqual([merged[0]!.id])
   })
