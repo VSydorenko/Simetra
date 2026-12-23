@@ -1,3 +1,4 @@
+import { versionEpochSchema } from "simetra/model"
 import { NO_DEFECTS, type Defects } from "./defects"
 import type { CoreLimits } from "./types"
 
@@ -186,6 +187,38 @@ export function differentEpochs(
   b: string | null | undefined
 ): boolean {
   return a != null && b != null && a !== b
+}
+
+/** Whether a value a caller gave is a row version epoch at all. */
+export const isVersionEpoch = (value: unknown): value is string =>
+  versionEpochSchema.safeParse(value).success
+
+/**
+ * Whether the shown row is newer than the base of an edit. Call it when you
+ * keep a draft of your own: hold `version` and `versionEpoch` of the
+ * `RowView` the edit started from as one pair, and pass that pair as `base`
+ * and the row shown now as `row`. `true` — a save over this base without
+ * `baseValues` gives `conflict`; with them only when an edited field of the
+ * row differs from its base. Warn the user, or let them accept the shown row
+ * as the new base. Do not compare the numbers yourself: a number is comparable only
+ * within its version epoch.
+ *
+ * - Another epoch: always newer, whatever the numbers, a lower one too.
+ * - The same epoch: newer when the number of the row is higher.
+ * - One side, or both, without an epoch: the numbers alone decide, so an
+ *   equal number of another epoch is not noticed.
+ *
+ * The base of a write: `docs/architecture/client-write.md` «`update`: база —
+ * клітинки й версія».
+ */
+export function rowNewerThanBase(
+  row: { readonly version: number; readonly versionEpoch?: string },
+  base: { readonly version: number; readonly versionEpoch?: string }
+): boolean {
+  return (
+    differentEpochs(row.versionEpoch, base.versionEpoch) ||
+    row.version > base.version
+  )
 }
 
 /**

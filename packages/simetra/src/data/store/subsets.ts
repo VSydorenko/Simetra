@@ -1,4 +1,4 @@
-import { failureOf, type Attempts, type SettleDetail } from "./attempts"
+import { failureOf, skipOf, type Attempts, type SettleDetail } from "./attempts"
 import {
   CommandFailure,
   type CatalogIndex,
@@ -191,7 +191,7 @@ export interface Subset extends ReaderTarget {
   checkHeld: boolean
   /**
    * The key (card) or owner (section) was purged (`client-data.md` «Стани рядка й правило стабільності», «Виняток безпеки»): the view shows
-   * `purged` and reads nothing until released.
+   * `purged` and reads nothing until a user action or a new hold opens it again.
    */
   purged: boolean
   /**
@@ -359,6 +359,31 @@ export const inPause = (state: TargetState): boolean =>
   state.failures > 0 || state.retryAt !== undefined
 
 /**
+ * Читання ключів, яке не застосувалось, лишає виглядам вимогу «склад не
+ * підтверджено» — одне правило приймача (K1, K2) й хвоста (K3): його клітинку
+ * вибирає наслідок проходу. Відмова `stale-client` — не збій: об'єкт
+ * несумісний, і повторне читання рядків не дало б.
+ */
+export function requireUnreadKeys(
+  views: Iterable<Subset>,
+  flight: Flight,
+  outcome: SettleOutcome,
+  failure: { readonly error: unknown } | undefined,
+  since: number
+) {
+  const rules = rulesOf(flight)
+  const left =
+    outcome === "discarded-by-epoch"
+      ? rules.discardedAnswer
+      : outcome === "failed" && skipOf(failure?.error) === undefined
+        ? rules.keysFailure
+        : undefined
+  if (left !== "composition-unconfirmed") return
+  for (const s of views)
+    settleTarget(s, flight, outcome, failure, { unconfirmedSince: since })
+}
+
+/**
  * Крок 7 проходу осідання (ядро даних «Осідання») — єдиний шов стану
  * цілі-вигляду для завантаження, сторінки й системного перечитування. Другого
  * тіла немає: лічильник збоїв і відновлення `status` колись уже розійшлись у
@@ -386,7 +411,7 @@ export function settleTarget(
     /** Звіт запису кроку 5 (епоха читання ТЧ, яку взяло сховище). */
     readonly report?: WriteReport
     /**
-     * Збій читання ключів приймача (клітинка `keysFailure`): вигляд об'єкта
+     * Збій читання ключів (`requireUnreadKeys`): вигляд об'єкта
      * лише чекає перечитування з цієї епохи — вимога «склад не підтверджено»,
      * без збереженого банера, `status` і паузи збоїв: сам вигляд не збійнув.
      * Так само — відповідь, відкинута за епохою чи не застосована.
@@ -1376,13 +1401,43 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   /**
+   * Дія користувача над виглядом. Над `purged` це нове відкриття: доступ
+   * судить сервер, а підписники лишаються. Рядки й ТЧ прибрав сам `purge`,
+   * старшу відповідь відкидають надгробки й покоління завантаження.
+   */
+  function userLoad(form: Form) {
+    const s = subsets.get(form.specKey)
+    if (s === undefined || !s.alive) return
+    if (s.purged) {
+      session.commit(
+        () => {
+          s.purged = false
+          s.loaded = false
+          s.status = "loading"
+          s.error = undefined
+          s.headerState = undefined
+          s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+        },
+        session.token(),
+        `view ${form.specKey}`
+      )
+    }
+    load(s, USER_LOAD)
+  }
+
+  /**
    * The subset of a form, created on its first hold. A new held form over
    * `viewsMax` first releases a hold without a subscription (preload,
    * release delay), oldest first, then refuses synchronously (П16).
    */
   function acquire(form: Form): Subset {
     const found = subsets.get(form.specKey)
-    if (found !== undefined) return found
+    // `purged` без підписників нікому нічого не показує й сам не прочитає:
+    // нове утримання — нове відкриття, а не чекання `releaseDelayMs` чи строку
+    // `preload`.
+    if (found !== undefined && !(found.purged && found.listeners.size === 0))
+      return found
+    if (found !== undefined) release(found)
     if (subsets.size >= limits.viewsMax) {
       const spare = [...subsets.values()].find((x) => x.listeners.size === 0)
       if (spare === undefined)
@@ -1693,12 +1748,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       // Несумісний об'єкт не читається (ядро даних «Звірка сумісності й
       // контракт сесії»): `load` питає шлюз (M5), і вигляд лишається `isStale`.
       refresh() {
-        const s = live()
-        if (s !== undefined) load(s, USER_LOAD)
+        userLoad(form)
       },
       showNew() {
-        const s = live()
-        if (s !== undefined) load(s, USER_LOAD)
+        userLoad(form)
       },
       loadBefore() {
         const s = live()

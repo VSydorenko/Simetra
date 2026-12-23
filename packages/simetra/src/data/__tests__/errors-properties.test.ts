@@ -378,6 +378,33 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
           { values: { title: p.text("payload") } }
         ),
     },
+    // Не-епоха викликача: її значення в тексті теж немає.
+    {
+      site: "store/overlay.ts",
+      channels: ["rowKey", "values"],
+      delivery: "thrown",
+      run: (p) =>
+        freshCore().markDeletion(TASK, p.key("rowKey"), true, {
+          expectedVersion: 1,
+          versionEpoch: p.text("values"),
+        }),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) =>
+        freshCore().perform(
+          TASK,
+          "update",
+          {
+            key: p.key("rowKey"),
+            expectedVersion: 1,
+            versionEpoch: p.text("payload"),
+          },
+          { values: {} }
+        ),
+    },
   ],
   "data.tabular-incomplete": [
     ...(["addLine", "updateLine", "removeLine"] as const).map(
@@ -876,6 +903,47 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
           p.line("lineKey"),
           { comment: p.text("values") },
           { baseValues: { qty: p.text("baseValues") } }
+        ),
+    },
+  ],
+  "data.value-not-copyable": [
+    {
+      site: "data-writer.ts",
+      channels: ["values", "baseValues", "rowKey"],
+      delivery: "thrown",
+      run: (p) =>
+        writerOf(runtimeWith()).update(
+          TASK,
+          p.key("rowKey"),
+          { title: p.text("values") },
+          {
+            expectedVersion: 1,
+            baseValues: { title: [new Set([p.text("baseValues")])] },
+          }
+        ),
+    },
+    {
+      site: "data-writer.ts",
+      channels: ["creatorMember"],
+      delivery: "thrown",
+      run: (p) =>
+        writerOf(runtimeWith()).create(
+          ORG,
+          {},
+          { creatorMember: { user: new Set([p.key("creatorMember")]) } }
+        ),
+    },
+    {
+      site: "data-writer.ts",
+      channels: ["values", "lineKey", "rowKey"],
+      delivery: "thrown",
+      run: (p) =>
+        writerOf(runtimeWith()).addLine(
+          TASK,
+          p.key("rowKey"),
+          "lines",
+          p.line("lineKey"),
+          { comment: new Set([p.text("values")]) }
         ),
     },
   ],

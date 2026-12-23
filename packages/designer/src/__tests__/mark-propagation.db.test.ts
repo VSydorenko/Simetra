@@ -607,4 +607,149 @@ describe("mark propagation through run", () => {
     ])
     expect(await t.stored()).toEqual(before)
   })
+
+  // Епоха версій викликача (`docs/architecture/server-command.md` «Кроки
+  // команди», крок 7): звірка — після фаз цілей, і відкочує їх лише Postgres.
+  describe("versionEpoch of the caller", () => {
+    const OUTBOX = `${quoteIdent(SIGNAL_OUTBOX.schema)}.${quoteIdent(SIGNAL_OUTBOX.name)}`
+    const signals = async () =>
+      (
+        await env.owner.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM ${OUTBOX}`
+        )
+      ).rows[0]!.n
+    const epochNow = async () =>
+      (
+        await env.owner.query<{ epoch: string }>(
+          "SELECT simetra.row_version_epoch() AS epoch"
+        )
+      ).rows[0]!.epoch
+    /** Нова епоха бази; повертає стару й чинну. */
+    async function resetEpoch() {
+      const old = await epochNow()
+      await env.owner.query("SELECT simetra.reset_row_version_epoch()")
+      const current = await epochNow()
+      expect(current).not.toBe(old)
+      return { old, current }
+    }
+
+    it("a foreign epoch with an equal version rolls back the row and its targets; the current one marks them all", async () => {
+      const t = await plant(env, chain())
+      const read = await t.stored()
+      const { old, current } = await resetEpoch()
+      // Чуже значення під тим самим номером: звичайний запис номер підняв би.
+      await committed(env.owner, async () => {
+        await env.owner.query("ALTER TABLE public.party DISABLE TRIGGER USER")
+        await env.owner.query(
+          "UPDATE public.party SET description = 'foreign' WHERE id = $1",
+          [t.id("G")]
+        )
+        await env.owner.query("ALTER TABLE public.party ENABLE TRIGGER USER")
+      })
+      const before = await t.stored()
+      expect(before).toEqual({
+        ...read,
+        G: { ...read.G!, description: "foreign" },
+      })
+      const sent = await signals()
+      const ran: string[] = []
+      const counting: ObjectModule<object> = {
+        onWrite({ ctx }) {
+          ctx.afterCommit(() => {
+            ran.push(t.keyOf(ctx.id))
+          })
+        },
+      }
+      let statements: RecordedStatement[] = []
+      await withRuntime(
+        env,
+        async (runtime) => {
+          const mark = markOp(PARTY, t.id("G"), read.G!.version)
+          const refused = await refusal(
+            runtime.run(all(), mark, { versionEpoch: old })
+          )
+          // Стан — перед кодом відмови: звірка після `COMMIT` дала б той самий
+          // код над уже позначеним деревом.
+          expect(await t.stored()).toEqual(before)
+          expect(ran).toEqual([])
+          expect(await signals()).toBe(sent)
+          // Усі фази відбулися, а епоху прочитано раз і після останньої.
+          expect(
+            statements.flatMap((s) =>
+              s.text.includes("row_version_epoch") ? ["epoch"] : cores([s])
+            )
+          ).toEqual(["party", "party", "deal", "aline", "epoch"])
+          expect(refused).toStrictEqual({
+            code: "command.conflict",
+            reason: "version",
+            object: PARTY,
+            fate: "not_applied",
+          })
+
+          // Контроль: з чинною епохою та сама команда позначає всіх.
+          await runtime.run(all(), mark, { versionEpoch: current })
+          expect(await t.marked()).toEqual(["D", "G", "G1", "L"])
+          expect(ran).toEqual(["G", "G1", "D", "L"])
+          expect(await signals()).toBeGreaterThan(sent)
+        },
+        {
+          objectModules: {
+            "Catalog.Party": counting,
+            "Catalog.Deal": counting,
+            "Catalog.Line": counting,
+          },
+          wrap: (inner) => {
+            const recorded = recordingDatabase(inner)
+            statements = recorded.statements
+            return recorded.database
+          },
+        }
+      )
+    })
+
+    it("without the field an equal version of another epoch marks the row and its targets", async () => {
+      const t = await plant(env, chain())
+      const { G } = await t.stored()
+      await resetEpoch()
+      await withRuntime(env, (runtime) =>
+        runtime.run(all(), markOp(PARTY, t.id("G"), G!.version))
+      )
+      expect(await t.marked()).toEqual(["D", "G", "G1", "L"])
+    })
+
+    // Версію групи дає ланцюг пакета, версію цілі — ядро: клієнт не дав жодної.
+    it("versions T3 reads itself need no epoch of the caller", async () => {
+      const { old } = await resetEpoch()
+      const [group, child] = [randomUUID(), randomUUID()]
+      const create = (id: string, values: object = {}): Operation => ({
+        action: "create",
+        object: PARTY,
+        id,
+        values: { org: env.all.org, ...values },
+      })
+      const { changes } = await withRuntime(env, (runtime) =>
+        runtime.run(
+          all(),
+          [
+            create(group, { isFolder: true }),
+            create(child, { parent: group }),
+            { action: "markDeletion", object: PARTY, id: group, mark: true },
+          ],
+          { versionEpoch: old }
+        )
+      )
+      // Стан: фаза цілі відбулася.
+      expect(changes.map(({ id, operation }) => [id, operation])).toEqual([
+        [group, "create"],
+        [child, "create"],
+        [group, "markDeletion"],
+        [child, "markDeletion"],
+      ])
+      const { rows } = await env.owner.query(
+        "SELECT deletion_mark AS mark FROM public.party WHERE id = ANY($1::uuid[])",
+        [[group, child]]
+      )
+      expect(rows).toEqual([{ mark: true }, { mark: true }])
+    })
+  })
 })

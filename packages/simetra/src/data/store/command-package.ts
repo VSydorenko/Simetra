@@ -6,6 +6,7 @@ import {
   type StandardAction,
 } from "simetra/model"
 import { DataError, ident, what } from "../errors"
+import { isVersionEpoch } from "./epoch"
 import type { Values } from "./types"
 
 // Приватний для модуля символ бренду: пакет команди може зробити лише
@@ -66,7 +67,11 @@ export type PerformableAction = {
 
 /** The target of a command: an existing row or a new one. */
 export type CommandTarget =
-  | { readonly key: string; readonly expectedVersion: number }
+  | {
+      readonly key: string
+      readonly expectedVersion: number
+      readonly versionEpoch?: string
+    }
   | { readonly new: true; readonly creatorMember?: Values }
 
 /** The payload fields the package reads (the rest is ignored). */
@@ -187,7 +192,7 @@ export function checkCall(
  * Builds the package of a command, validating the action against its target
  * and payload ({@link checkCall}). Throws a `DataError` (`data.perform-<case>`)
  * for a caller error and `data.version-required` for a bad
- * `expectedVersion`, before the `noop` decision, so the answer does not depend
+ * `expectedVersion` or `versionEpoch`, before the `noop` decision, so the answer does not depend
  * on the row.
  */
 export function commandPackage(input: {
@@ -216,6 +221,13 @@ export function commandPackage(input: {
     throw new DataError(
       "data.version-required",
       what`${ident(action)} on ${ident(object.kind)}.${ident(object.name)} has no valid expectedVersion`
+    )
+  // Тут, а не лише в методі журналу: пізніша ціль вибору не сміє відмовити,
+  // коли раніші вже пішли.
+  if (target.versionEpoch !== undefined && !isVersionEpoch(target.versionEpoch))
+    throw new DataError(
+      "data.version-required",
+      what`${ident(action)} on ${ident(object.kind)}.${ident(object.name)} got a versionEpoch that is not a row version epoch`
     )
   if (action === "update")
     return seal([

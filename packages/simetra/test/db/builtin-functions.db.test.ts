@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest"
 import {
+  ATTRIBUTE_BUILTIN_QUERY,
   BUILTIN_EXCLUSIONS,
   REGCLASS_PARAMETER_QUERY,
   excludedBuiltin,
 } from "../../src/compiler/sql/builtin-exclusions"
 import {
+  ATTRIBUTE_BUILTINS,
   BUILTIN_FUNCTIONS,
   REGCLASS_BUILTINS,
+  VOLATILE_ATTRIBUTE_BUILTINS,
 } from "../../src/compiler/sql/builtin-functions"
 import {
   HEAD_BUILTINS,
@@ -56,6 +59,23 @@ describe("builtin function allowlist", () => {
         (n) => !live.has(n)
       )
     ).toEqual([])
+  })
+
+  it("the names Postgres also calls as x.f match the catalog, and Postgres calls them so", async () => {
+    await withRollback(async (client) => {
+      const { rows } = await client.query<{ name: string; volatile: boolean }>(
+        ATTRIBUTE_BUILTIN_QUERY
+      )
+      const names = (found: typeof rows) => found.map((row) => row.name).sort()
+      expect([...ATTRIBUTE_BUILTINS].sort()).toEqual(names(rows))
+      expect([...VOLATILE_ATTRIBUTE_BUILTINS].sort()).toEqual(
+        names(rows.filter((row) => row.volatile))
+      )
+      const called = await client.query<{ text: string; far: string }>(
+        "SELECT ('Ab'::text).lower AS text, (TIMESTAMPTZ 'epoch').age IS NOT NULL AS far"
+      )
+      expect(called.rows).toEqual([{ text: "ab", far: true }])
+    })
   })
 
   it("lists in heads only names whose every overload is IMMUTABLE or that were reviewed", async () => {

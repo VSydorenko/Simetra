@@ -54,8 +54,9 @@ export const purgedSnapshot = (
 
 /**
  * Структурна рівність значень поля; значення, яке не читається, не дорівнює
- * нічому. Відмовлена правка лишає в журналі значення викликача, і його геттер
- * може кинути посеред `commit`, що осідає мутацію.
+ * нічому. Записувач і декодер дають лише копії, але значення знімка гідратації
+ * лягають у сховище без копії (`parseSlot`, `ssr.ts`): хост може дати живий
+ * об'єкт, чий геттер кинув би посеред `commit` перечитування.
  */
 export function equalValue(a: unknown, b: unknown): boolean {
   try {
@@ -214,9 +215,13 @@ export function computeRowView(
         ? NO_FIELDS
         : Object.freeze(stale)
   const nextFields = shareFields(base?.fields, fields)
+  const versionEpoch = e.versionEpoch ?? undefined
   if (
     base !== undefined &&
     base.version === e.version &&
+    // Відновлення бази може дати ті самі значення й номер в іншій епосі:
+    // старий вигляд лишив би хосту базу, якої на сервері вже немає.
+    base.versionEpoch === versionEpoch &&
     base.state === state &&
     base.stale === outdated &&
     base.values === nextValues &&
@@ -231,6 +236,7 @@ export function computeRowView(
   return Object.freeze({
     key,
     version: e.version,
+    ...(versionEpoch === undefined ? {} : { versionEpoch }),
     values: nextValues === values ? Object.freeze({ ...values }) : nextValues,
     state,
     stale: outdated,
@@ -258,6 +264,7 @@ export function withRefs(
     prev.state !== "hidden" &&
     prev.key === base.key &&
     prev.version === base.version &&
+    prev.versionEpoch === base.versionEpoch &&
     prev.state === base.state &&
     prev.stale === base.stale &&
     prev.values === base.values &&

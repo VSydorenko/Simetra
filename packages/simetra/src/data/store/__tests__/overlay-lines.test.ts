@@ -70,6 +70,8 @@ afterEach(() => {
 interface Port {
   /** The wire operations of every `run`, in order. */
   readonly runs: Record<string, unknown>[]
+  /** The `versionEpoch` of every `run`, in order. */
+  readonly epochs: (string | undefined)[]
   /** Refuses each `run` with this error instead of serving it. */
   refuse: CommandError | undefined
   /** A foreign change on the server right before it serves a `run`. */
@@ -143,7 +145,12 @@ async function owner(
     entry?: CatalogEntry
   } = {}
 ) {
-  const port: Port = { runs: [], refuse: undefined, before: undefined }
+  const port: Port = {
+    runs: [],
+    epochs: [],
+    refuse: undefined,
+    before: undefined,
+  }
   const h = setup({
     ...(options.epoch === null ? {} : { epoch: options.epoch ?? EPOCH }),
     now: () => Date.now(),
@@ -151,6 +158,7 @@ async function owner(
     server: (fake): ServerPort => ({
       run(request) {
         port.runs.push(request.operation as Record<string, unknown>)
+        port.epochs.push(request.versionEpoch)
         if (port.refuse !== undefined)
           return Promise.reject(new CommandFailure(port.refuse))
         port.before?.()
@@ -198,6 +206,39 @@ const headerFromServer = (h: Owner) =>
   )
 
 describe("a line delta goes as the full array with the confirmed ownerVersion", () => {
+  // Масив — повна заміна: під рівним номером іншої епохи він стер би чужі
+  // рядки. Відновлення стає між перечитуванням ТЧ і записом.
+  it("the section restored in another epoch under the same owner version: conflict, the foreign lines are kept", async () => {
+    const h = await owner()
+    const v = version(h)
+    const theirs = [line(L1, 1, "a"), line(C, 9, "theirs")]
+    h.port.before = () => {
+      h.fake.restore(OTHER_EPOCH, TASK, K, {}, { lines: theirs })
+      expect(version(h)).toBe(v)
+      expect(linesOf(h)).toEqual(theirs)
+    }
+    const m = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { qty: 5 },
+      { baseValues: { qty: 1 } }
+    )
+    let result: MutationResult | undefined
+    void m.settled.then((r) => (result = r))
+    await pump()
+    // Спершу сервер: прийнятий запис стер би чужі рядки ще до осідання.
+    expect(linesOf(h)).toEqual(theirs)
+    expect(version(h)).toBe(v)
+    expect(h.port.runs).toMatchObject([{ expectedVersion: v }])
+    expect(h.port.epochs).toEqual([EPOCH])
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+  })
+
   it("updateLine: the whole array with expectedVersion = ownerVersion; the section is re-read before it settles", async () => {
     const h = await owner()
     const v = version(h)

@@ -64,6 +64,20 @@ export function namesOf(items: readonly { readonly name: string }[]): What {
   ) as What
 }
 
+/**
+ * The name of a field of the caller for `what`: only a name found in the
+ * catalog list. A key, a version or an unknown name stays unnamed.
+ */
+export function knownField(
+  fields: readonly { readonly name: string }[],
+  name: string
+): What {
+  const field = fields.find((f) => f.name === name)
+  return field === undefined
+    ? what`a field outside the attributes`
+    : what`${ident(field.name)}`
+}
+
 type Channel = "state" | "caller"
 
 interface ErrorText {
@@ -82,7 +96,7 @@ export const DATA_ERROR_TEXT = {
   "data.version-required": {
     channel: "caller",
     rule: "A write to an existing row names the version of the row it is based on.",
-    fix: "Pass expectedVersion with the version of the row (a positive integer): in the options of update and markDeletion, and in the perform target ({ key, expectedVersion }, or in each element of a selection).",
+    fix: "Pass expectedVersion with the version of the row (a positive integer): in the options of update and markDeletion, and in the perform target ({ key, expectedVersion }, or in each element of a selection). versionEpoch next to it is the epoch the same row (RowView, useRow) or write result (MutationResult) gave with that version, or absent.",
   },
   "data.tabular-incomplete": {
     channel: "caller",
@@ -148,6 +162,11 @@ export const DATA_ERROR_TEXT = {
     channel: "caller",
     rule: "baseValues covers every field of values: it is the state the user saw before the change.",
     fix: "Pass in baseValues the value of each field named in values (update, updateLine), or omit baseValues.",
+  },
+  "data.value-not-copyable": {
+    channel: "caller",
+    rule: "The data writer keeps a full copy of values, baseValues and creatorMember, taken at the call, so each of their fields is plain data.",
+    fix: "Pass in the field primitives, arrays and plain objects of them (a Date as its ISO string); at no depth a class instance, a function, a symbol, a cycle, an array with holes or a getter that throws.",
   },
   "data.creator-member-not-taken": {
     channel: "caller",

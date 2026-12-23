@@ -260,6 +260,7 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
         key: K,
         rows: [undefined],
         writtenVersions: [undefined],
+        versionEpoch: undefined,
       },
     } as const
     const row = { ref: K, version: 2, values: {} }

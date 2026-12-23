@@ -115,6 +115,13 @@ export type MutationResult =
        * no read has given one yet).
        */
       readonly writtenVersions: readonly (number | undefined)[]
+      /**
+       * The row version epoch of `writtenVersions`, one per result: together
+       * they are the pair the next save passes as `expectedVersion` and
+       * `versionEpoch`. `undefined` — no written version is known, by the same
+       * conditions.
+       */
+      readonly versionEpoch: string | undefined
     }
   /**
    * A refusal: of the server or the transport (`CommandError`), or of the
@@ -368,6 +375,16 @@ export type RowDisplayState = RowState | "hidden"
 interface RowWithValues {
   readonly key: Key
   readonly version: number
+  /**
+   * The row version epoch `version` belongs to
+   * (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»);
+   * absent — the row has none. The base of a write is the pair: numbers of
+   * different epochs do not compare. A draft that outlives the shown row must
+   * keep both and pass them as `expectedVersion` and `versionEpoch`; a command
+   * over the row shown now may omit the epoch — then a fallback picks one,
+   * which is not a protection (`UpdateOptions.versionEpoch`).
+   */
+  readonly versionEpoch?: string
   readonly values: Values
   /** The lazy fields read with an older row version (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»). */
   readonly staleFields: readonly string[]
@@ -396,8 +413,8 @@ type RowInMutation<M extends RowMutation<"live">> = RowWithValues & {
 /**
  * A row as a view shows it, one variant per
  * `state`. `removed` and `hidden` keep the place without values: they carry
- * no `values`, `version`, `fields`, `staleFields` or `refs`, so the values of
- * a hidden row never reach the host.
+ * no `values`, `version`, `versionEpoch`, `fields`, `staleFields` or `refs`,
+ * so the values of a hidden row never reach the host.
  */
 export type RowView =
   | {
@@ -496,7 +513,11 @@ export interface ViewHandle {
    * held form would exceed `viewsMax`.
    */
   subscribe(listener: () => void): () => void
-  /** A user action: re-reads the view; may change its composition. */
+  /**
+   * A user action: re-reads the view; may change its composition. A view
+   * `purged` by a loss of access opens anew: `loading`, then the answer of the
+   * server; without the right — `ready` with no row. After `close()` nothing.
+   */
   refresh(): void
   /** A user action: re-reads the view and clears `hasNewRows`. */
   showNew(): void
@@ -906,11 +927,24 @@ export type WritableReason =
 /** Whether a row or a field may be edited now: `"ok"` or the first reason. */
 export type WritableAnswer = "ok" | WritableReason
 
+/**
+ * An existing row as a target: its key and the pair of its version.
+ * `versionEpoch` — the row version epoch of `expectedVersion`
+ * (`RowView.versionEpoch`): a target that outlives the shown row must carry
+ * it, a command over the row shown now may omit it; the fallback without it
+ * is not a protection (`UpdateOptions.versionEpoch`).
+ */
+interface PerformRow {
+  readonly key: Key
+  readonly expectedVersion: number
+  readonly versionEpoch?: string
+}
+
 /** The target of `DataWriter.perform`: one row, a new row, or a selection. */
 export type PerformTarget =
-  | { readonly key: Key; readonly expectedVersion: number }
+  | PerformRow
   | { readonly new: true; readonly creatorMember?: Values }
-  | readonly { readonly key: Key; readonly expectedVersion: number }[]
+  | readonly PerformRow[]
 
 /**
  * The payload of `DataWriter.perform`; a field the action does not take is

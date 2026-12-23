@@ -55,38 +55,45 @@ export function isPlainObject(
   return proto === Object.prototype || proto === null
 }
 
-/**
- * Копія чистого JSON-значення; `undefined` — значення не JSON. Копія, а не
- * саме значення: `jsonb` не має `Map`, `Date`, `bigint`, `undefined`, і
- * `JSON.stringify` мовчки змінив би їх (`{}`, рядок, пропуск), а не відмовив.
- */
-function pureJson(value: unknown, ancestors: Set<object>): unknown {
-  if (value === null || typeof value === "boolean") return value
-  if (typeof value === "string") return storable(value) ? value : undefined
-  if (typeof value === "number") {
-    return Number.isFinite(value) ? value : undefined
+// `undefined` у `plainCopy` — значення, тож відмову обходу несе власна мітка.
+const NO_COPY = Symbol("no copy")
+
+/** Що обхід приймає листям і ключем; структуру (цикл, дірка, вид) судить він сам. */
+interface CopyRule {
+  readonly primitive: (value: unknown) => boolean
+  readonly key: (key: string) => boolean
+}
+
+/** Копія дерева простих об'єктів і масивів або `NO_COPY`: часткової немає. */
+function copyTree(
+  value: unknown,
+  rule: CopyRule,
+  ancestors: Set<object>
+): unknown {
+  if (Object(value) !== value) return rule.primitive(value) ? value : NO_COPY
+  if (typeof value !== "object" || value === null || ancestors.has(value)) {
+    return NO_COPY
   }
-  if (typeof value !== "object" || ancestors.has(value)) return undefined
   ancestors.add(value)
   try {
     if (Array.isArray(value)) {
       const copy: unknown[] = []
       for (let i = 0; i < value.length; i++) {
-        if (!(i in value)) return undefined
-        const element = pureJson(value[i], ancestors)
-        if (element === undefined) return undefined
+        if (!(i in value)) return NO_COPY
+        const element = copyTree(value[i], rule, ancestors)
+        if (element === NO_COPY) return NO_COPY
         copy.push(element)
       }
       return copy
     }
     if (!isPlainObject(value) || Object.getOwnPropertySymbols(value).length) {
-      return undefined
+      return NO_COPY
     }
     const copy: Record<string, unknown> = {}
     for (const [key, item] of Object.entries(value)) {
-      if (!storable(key)) return undefined
-      const element = pureJson(item, ancestors)
-      if (element === undefined) return undefined
+      if (!rule.key(key)) return NO_COPY
+      const element = copyTree(item, rule, ancestors)
+      if (element === NO_COPY) return NO_COPY
       // `defineProperty`: ключ `__proto__` з входу лишається даними.
       Object.defineProperty(copy, key, {
         value: element,
@@ -98,6 +105,48 @@ function pureJson(value: unknown, ancestors: Set<object>): unknown {
     return copy
   } finally {
     ancestors.delete(value)
+  }
+}
+
+const JSON_RULE: CopyRule = {
+  primitive: (value) =>
+    value === null ||
+    typeof value === "boolean" ||
+    (typeof value === "string" && storable(value)) ||
+    (typeof value === "number" && Number.isFinite(value)),
+  key: storable,
+}
+
+/**
+ * Копія чистого JSON-значення; `undefined` — значення не JSON. Копія, а не
+ * саме значення: `jsonb` не має `Map`, `Date`, `bigint`, `undefined`, і
+ * `JSON.stringify` мовчки змінив би їх (`{}`, рядок, пропуск), а не відмовив.
+ */
+function pureJson(value: unknown): unknown {
+  const copy = copyTree(value, JSON_RULE, new Set())
+  return copy === NO_COPY ? undefined : copy
+}
+
+const PLAIN_RULE: CopyRule = {
+  primitive: (value) => typeof value !== "symbol",
+  key: () => true,
+}
+
+/**
+ * A full copy of plain data, or `undefined` when the value has none. Plain
+ * data is any primitive but a symbol (kept as it is, `Object.is`), an array
+ * without holes and a plain object without symbol keys. A cycle, a `Date`, a
+ * class instance, a function, a getter that throws and nesting past the stack
+ * have no copy. It copies and does not judge: whether the value fits its
+ * attribute is for {@link encodeItemValue}. Platform internal: the data writer
+ * of `simetra/data` takes its input through it.
+ */
+export function plainCopy(value: unknown): { value: unknown } | undefined {
+  try {
+    const copy = copyTree(value, PLAIN_RULE, new Set())
+    return copy === NO_COPY ? undefined : { value: copy }
+  } catch {
+    return undefined
   }
 }
 
@@ -173,7 +222,7 @@ function scalar(attribute: CatalogEntryAttribute, value: unknown): unknown {
     // бо його порядок з `maxBytes` — частина контракту відмови.
     case "Json":
     case "RichText":
-      return pureJson(value, new Set())
+      return pureJson(value)
     case "Raw":
       // Копія носія прав: її пише платформа, не вхід.
       return undefined
