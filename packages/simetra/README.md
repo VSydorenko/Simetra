@@ -9,8 +9,8 @@ with the Postgres schema.
 ## Status
 
 **Pre-alpha preview.** The API is not stable and changes between minor
-versions. This release covers the metamodel, the compiler and the schema
-layer; the data runtime, screens and studio are ahead on the
+versions. The data runtime, the standard screens and the studio are still being
+built; see the
 [roadmap](https://github.com/VSydorenko/Simetra/blob/main/docs/ROADMAP.md).
 
 ## Install
@@ -30,6 +30,7 @@ Node.js 24 or newer. The package is ESM only.
 | `simetra/compiler` | The compiler: metadata files in, contracts and diagnostics out |
 | `simetra/schema` | Desired database state and the schema-engine port |
 | `simetra/server` | The command runtime: `createCommandRuntime` over a database port, `fromPgPool` for a `pg` pool |
+| `simetra/ui` | The standard screens `ListHost` and `CardHost`, and the primitives for forms of the application: `Button`, `TextField`, `Notice`; needs the stylesheet and the peers of "Styles and theme" |
 | `simetra/eslint` | ESLint rules for application interface code: `simetraInterface` (flat config) and `simetraPlugin`; needs `eslint` |
 | `simetra/schemas/*` | JSON Schema files for editor support of metadata files |
 
@@ -50,9 +51,9 @@ import "simetra/ui/styles.css" // includes simetra/ui/theme.css
 ```
 
 With server rendering, link it from the document head instead
-(`import href from "simetra/ui/styles.css?url"` in Vite). The font is Geist when
-the application installs it (`@fontsource-variable/geist`), the system font
-otherwise. `simetra/ui/theme.css` alone holds the design tokens and the shadcn
+(`import href from "simetra/ui/styles.css?url"` in Vite). The theme names
+the Geist font but does not load it: install `@fontsource-variable/geist` and
+import or link its stylesheet, or the system font is used. `simetra/ui/theme.css` alone holds the design tokens and the shadcn
 aliases (`--background`, `--primary`, …).
 
 ### Theme of an application
