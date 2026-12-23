@@ -1,14 +1,11 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { channelTopic, type RightsSnapshot } from "simetra/model"
-import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
+import type { RightsSnapshot } from "simetra/model"
 import { coreInternals, type CoreSession } from "../core"
 import { keyId, type Epochs } from "../epoch"
 import { visibleRow } from "../object-store"
 import type { OwnerScope } from "../section-store"
-import type { Scope } from "../session"
-import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import type { ServerRow, ViewSpec, Values, Writer } from "../types"
+import type { ViewSpec, Values, Writer } from "../types"
 import {
   ORG,
   TASK,
@@ -20,7 +17,6 @@ import {
   seededRandom,
   settle,
   settleRuns,
-  setup,
   task,
   taskValues,
   watch,
@@ -54,6 +50,7 @@ import { T, grant, orgRoot, readRow, scopes, taskR } from "./rights-support"
 import { K1, OBJECT, S, harness, row } from "./store-support"
 import { divergentCell, seen } from "./verdict-divergences"
 import { CELLS, titleOf, verdictOf } from "./verdict-oracle"
+import { CHANNEL, openWorld } from "./verdict-world"
 
 /*
  * Властивість видимості (спека вердикту §6.1): жодне видиме значення не старше
@@ -380,75 +377,18 @@ describe("no violation outside the rows of the report", () => {
   })
 })
 
-const E = "e".repeat(64)
-const MAX = 6
-
-/** A core with rights whose marks come from their real authors. */
-async function world(first: RightsSnapshot, objects = [taskR, orgRoot]) {
-  const signals = createFakeSignalTransport()
-  const limits = { tombstonesMax: MAX }
-  const options = { rightsSnapshot: true, objects, epoch: E, limits, signals }
-  const { core, fake, reads } = setup(options)
-  const journal = journalOfCore(core)
-  const { epochs, objects: states } = coreInternals(core)
-  const { rows, sections } = states.get(TASK)!
-  // Рядки задач пише сам кейс; хвіст ядра відповіді не дістає.
-  fake.hold = (read) => read.object === TASK
-  const rights = async (snapshot: RightsSnapshot) => {
-    grant(fake, snapshot)
-    core.requestRights()
-    await settle()
-  }
-  await rights(first)
-  watch(core.view({ kind: "full", object: ORG }))
-  await settle()
-  const commit = (fn: (w: Writer) => void) => core.commit(fn, core.token())
-  const write = (fn: (scope: Scope) => void) =>
-    commit(() => fn({ assert() {} }))
-  const answer = (title: string, values: Values = {}): ServerRow => ({
-    ...row(K1, 1, { title, ...values }),
-    versionEpoch: E,
-  })
+/** The shared world that names the class of every violation it saw. */
+async function world(...args: Parameters<typeof openWorld>) {
+  const w = await openWorld(...args)
   let judged = 0
   return {
-    ...{ core, fake, signals, journal, epochs, rows, sections },
-    ...{ rights, commit, write, answer },
-    /** A read starts: every mark so far is older than it. */
-    start: () => epochs.next(),
-    put: (at: number, title: string, values?: Values) =>
-      write((s) => rows.put(s, answer(title, values), at, true)),
-    lines: (at: number, scope: OwnerScope) =>
-      write((s) => {
-        const read = [1, E, at, scope, "owner-section"] as const
-        sections.put(s, K1, "lines", [{ key: K1, values: { at } }], ...read)
-      }),
-    drop: () =>
-      write((s) => {
-        rows.own(s, K1)
-        rows.disown(s, K1)
-      }),
-    /** Pushes every tombstone and `hide` mark out of `epochs`. */
-    evict() {
-      for (let n = 0; n < MAX; n++) {
-        epochs.bury(`Catalog.Other\u0000${n}`)
-        epochs.hide(`Catalog.Other\u0000${n}`)
-      }
-    },
-    shown: () => {
-      const e = rows.get(K1)
-      return e && visibleRow(e)?.title
-    },
-    linesAt: () => sections.get(K1, "lines")?.lines[0]?.values.at,
+    ...w,
     /** The classes of the violations since the last call. */
     fired() {
-      journal.check()
-      const found = journal.violations.slice(judged)
-      judged = journal.violations.length
+      w.journal.check()
+      const found = w.journal.violations.slice(judged)
+      judged = w.journal.violations.length
       return classesOf(found)
-    },
-    close() {
-      reads.stop()
-      core.close("disposed")
     },
   }
 }
@@ -701,12 +641,6 @@ divergentCell({
 
 describe("scenarios over the core", () => {
   const CARD: ViewSpec = { kind: "card", object: TASK, key: K1 }
-  const topic = channelTopic({
-    kind: "changes",
-    scopeKindId: SCOPE_KIND_ID,
-    scope: S,
-    object: task.id,
-  })
 
   // Втрата старої пари лінивого значення не покриває, втрата нової прибирає
   // рядок цілком (Р-953-11). Заміна знімка ще й ховає рядок за ключем: після
@@ -718,7 +652,7 @@ describe("scenarios over the core", () => {
       "purgeScope",
       true,
       [],
-      (w) => w.signals.fail({ kind: "auth", channel: topic }),
+      (w) => w.signals.fail({ kind: "auth", channel: CHANNEL }),
     ],
     ["the new pair", "purgeScope", false, [], (w) => w.rights(scopes(S))],
   ])("a moved row loses %s", async (_, by, stays, classes, lose) => {
