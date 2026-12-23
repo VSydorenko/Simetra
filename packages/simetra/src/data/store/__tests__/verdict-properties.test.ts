@@ -7,6 +7,7 @@ import { visibleRow } from "../object-store"
 import type { OwnerScope } from "../section-store"
 import type { ViewSpec, Values, Writer } from "../types"
 import {
+  advanceTo,
   ORG,
   TASK,
   interruptWithin,
@@ -622,11 +623,8 @@ divergentCell({
   title: "`hideKeys`, then a list read without the lazy field",
   expected: seen({ values: { title: 20 } }),
   observe() {
-    const { epochs, store, journal, now, hide, put } = watched()
-    const until = (at: number) => {
-      while (now() < at) epochs.next()
-      return at
-    }
+    const { epochs, store, journal, hide, put } = watched()
+    const until = advanceTo(epochs)
     put(until(10), { title: 10, notes: 10 })
     hide()
     put(until(20), { title: 20 })

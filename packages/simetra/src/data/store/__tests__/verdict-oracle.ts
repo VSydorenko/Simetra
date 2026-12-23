@@ -5,7 +5,7 @@ import type { ObjectStore, RowEntry } from "../object-store"
 import type { OwnerScope, SectionStore } from "../section-store"
 import type { Scope } from "../session"
 import type { Key, ObjectName, ServerRow, Values } from "../types"
-import { ORG, TASK, settle, setup } from "./core-support"
+import { ORG, TASK, advanceTo, settle, setup, writeInto } from "./core-support"
 import { journalOf, journalOfCore, type MarkJournal } from "./mark-journal"
 import { T, grant, orgRoot, scopes, taskR } from "./rights-support"
 import { K1, OBJECT, S, harness, row } from "./store-support"
@@ -188,11 +188,7 @@ async function open(input: Input): Promise<Stage> {
     if (!made.ok) throw new Error("no root")
     root = made.rows[0]!.key
   }
-  const write = <X>(fn: (scope: Scope) => X) => {
-    let result: X
-    core.commit(() => (result = fn({ assert() {} })), core.token())
-    return result!
-  }
+  const write = writeInto(core)
   /** A write of the key without an owner: the row `settled` carries. */
   const attempt = () => {
     const expectedVersion = fake.row(TASK, K1)!.version
@@ -294,10 +290,7 @@ export async function verdictOf(input: Input): Promise<Verdict> {
   const { kind, entry, marks } = input
   const stage = await open(input)
   const { epochs, rows, sections, journal, write, snapshot, attempt } = stage
-  const at = (epoch: number) => {
-    if (epochs.now() > epoch) throw new Error(`epoch ${epoch} has passed`)
-    while (epochs.now() < epoch) epochs.next()
-  }
+  const at = advanceTo(epochs)
   const id = keyId(OBJECT, K1)
 
   const stored = (epoch: number): ServerRow => ({

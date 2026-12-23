@@ -29,6 +29,7 @@ import {
   type PlaceName,
 } from "./apply-oracle"
 import {
+  advanceTo,
   ORG,
   TASK,
   isKeys,
@@ -616,9 +617,7 @@ describe("`lifts`: a partial read shows no older lazy value", () => {
     const st = { core }
     const journal = journalOfCore(core)
     const { epochs, objects } = coreInternals(core)
-    const until = (at: number) => {
-      while (epochs.now() < at) epochs.next()
-    }
+    const until = advanceTo(epochs)
     fake.insert(TASK, taskValues(5, { title: "10", notes: "10" }))
     until(10)
     fake.hold = () => true

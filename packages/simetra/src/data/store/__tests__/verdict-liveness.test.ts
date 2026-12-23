@@ -332,6 +332,9 @@ it(
     if (!searchOracles)
       vi.spyOn(Math, "random").mockImplementation(seededRandom())
     const fired = new Set<number | string>()
+    // Кейси вище теж лічать: передумови мусить дати сама модель.
+    for (const what of Object.keys(counts) as (keyof typeof counts)[])
+      counts[what] = 0
     const run = async (place: PlaceName, groups: string[][]) => {
       const m = await model(place)
       try {

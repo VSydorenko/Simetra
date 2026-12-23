@@ -5,7 +5,6 @@ import { coreInternals } from "../core"
 import { visibleRow } from "../object-store"
 import { QUIET_MS } from "../receiver"
 import type { OwnerScope } from "../section-store"
-import type { Scope } from "../session"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import type {
   CoreLimits,
@@ -16,6 +15,8 @@ import type {
   Writer,
 } from "../types"
 import {
+  advanceTo,
+  writeInto,
   ORG,
   TASK,
   isKeys,
@@ -71,11 +72,7 @@ export async function openWorld(
   watch(core.view({ kind: "full", object: ORG }))
   await settle()
   const commit = (fn: (w: Writer) => unknown) => core.commit(fn, core.token())
-  const write = <X>(fn: (scope: Scope) => X) => {
-    let result: X
-    commit(() => (result = fn({ assert() {} })))
-    return result!
-  }
+  const write = writeInto(core)
   const answer = (title: string, values: Values = {}): ServerRow => ({
     ...row(K1, 1, { title, ...values }),
     versionEpoch: E,
@@ -127,10 +124,7 @@ export async function openRow(
 ) {
   const w = await openWorld(first, undefined, limits)
   const { core, fake, epochs, rows } = w
-  const until = (at: number) => {
-    if (epochs.now() > at) throw new Error(`epoch ${at} has passed`)
-    while (epochs.now() < at) epochs.next()
-  }
+  const until = advanceTo(epochs)
   fake.hold = undefined
   fake.insert(TASK, taskValues(1, { ref: K1, title: "10" }))
   // Число в `title` — епоха читання, що його принесло.

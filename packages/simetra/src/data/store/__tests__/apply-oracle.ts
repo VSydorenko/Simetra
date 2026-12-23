@@ -10,6 +10,8 @@ import type { Scope } from "../session"
 import { requirementOf } from "../sync/target-state"
 import type { CoreLimits, Key, ServerRow, Values, ViewSpec } from "../types"
 import {
+  advanceTo,
+  writeInto,
   ORG,
   TASK,
   isKeys,
@@ -163,15 +165,8 @@ export async function stageOf(
   const object = role === "row" ? TASK : PROJECT
   const judged = role === "row" ? ROW : TARGET
   const { rows, sections } = objects.get(object)!
-  const at = (epoch: number) => {
-    if (epochs.now() > epoch) throw new Error(`epoch ${epoch} has passed`)
-    while (epochs.now() < epoch) epochs.next()
-  }
-  const write = <X>(fn: (scope: Scope) => X) => {
-    let result: X
-    core.commit(() => (result = fn({ assert() {} })), core.token())
-    return result!
-  }
+  const at = advanceTo(epochs)
+  const write = writeInto(core)
 
   core.view({ kind: "full", object: ORG }).subscribe(() => {})
   await settle()
