@@ -970,6 +970,13 @@ export async function runModelOn(
   const deliveredVersion = (object: ObjectName, k: Key, version: number) =>
     (deliveries.get(id(object, k)) ?? []).some((d) => d.rows.get(k) === version)
 
+  // Картка, завантажена вже на виході з кроку, показана зі сховища: читання
+  // за цей синхронний виклик не встигло б осісти.
+  const noteShown = (v: number) => {
+    const sub = internals.registry.find(SPECS[v]!)
+    if (SPECS[v]!.kind === "card" && sub?.loaded)
+      tracker.shownFromStore(sub.targetId)
+  }
   const subscribe = (v: number, label: string) => {
     if (subs[v] !== undefined) return
     const held = [...internals.registry.subsets()]
@@ -980,6 +987,7 @@ export async function runModelOn(
         checkFrame(v)
         if (isPlaced(SPECS[v]!) && closed === undefined) observe(v)
       })
+      noteShown(v)
     } catch (error) {
       if (!(error instanceof DataError) || error.code !== "data.views-limit")
         throw error
@@ -1010,6 +1018,7 @@ export async function runModelOn(
       )
         fail(label, "preload refused with a spare hold")
     }
+    noteShown(v)
     promise?.catch((error: unknown) => errors.push(error))
     if (promise !== undefined)
       // Утримання `preload` складаються: довше не скорочується коротшим.
@@ -3616,8 +3625,8 @@ export async function runModelOn(
       heldByPage(sub) ||
       (due.pausedUntil !== undefined || due.failures > 0
         ? pausedAt(due, at)
-        : // Вигляд, що ще не читався (картка зі сховища, гідратований),
-          // строку не має (`client-data.md` «Стан цілі», «Строк вигляду»): його рядок свіжіє виглядом-носієм.
+        : // Без відмітки (гідрований, ще не читаний) вигляд строку не має
+          // (`client-data.md` «Стан цілі», «Строк вигляду»).
           due.refreshedAt === undefined || at - due.refreshedAt < minAge)
     )
   }
@@ -3634,6 +3643,26 @@ export async function runModelOn(
       [...inspect.scheduledDue().keys()].some((name) => !staled.has(name))
     if (core.visible && (targets.length > 0 || deferred) && timers !== 1)
       fail(label, "scheduler has no timer on a visible tab with a target")
+    // Показаний вигляд має обов'язок читання (`client-data.md` «Ціль і
+    // вимога»). Без нього лишаються тільки стани, з яких читання не буде.
+    for (const sub of live) {
+      if (!core.visible || listenersOf(sub) === 0 || !shown(sub)) continue
+      if (!sub.alive || sub.purged || !sub.loaded) continue
+      if (exhausted(sub) || sessionDown()) continue
+      const { object, include } = sub.form
+      if (
+        [object.name, ...include.map((step) => step.target)].some((name) =>
+          staled.has(name)
+        )
+      )
+        continue
+      const duty = syncedViews().get(sub.targetId)
+      if (duty !== undefined && !hasOwnDuty(duty))
+        fail(
+          label,
+          `a shown view has no read to come: ${object.name} ${sub.form.spec.kind}`
+        )
+    }
     // Межа збіжності: вигляд, безперервно видимий на видимій вкладці й без
     // збою, перечитується не пізніше `max(від, строк) + I` (читання, що йде,
     // робить вигляд не-ціллю: `rt` тут — від відправки до відповіді).
@@ -5377,7 +5406,7 @@ export async function runModelOn(
       )
       for (const [sub, rereads] of readsAtStart) {
         if (tracker.rereads(sub.targetId) === rereads) continue
-        // Пачка сигналів і хвиля читають за подією каналу, а не за строком:
+        // Пачка сигналів читає за подією каналу, а не за строком:
         // межа відкинутих і пауза після збою стосуються планувальника (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»;
         // `client-data.md` «Стан цілі», «Пауза збоїв»). Вигляд пропускається, лише коли кожне його перечитування
         // кроку зараховано названому сигналом (бюджет приймача).
@@ -5388,14 +5417,9 @@ export async function runModelOn(
         if (s.t !== "resume" && exhaustedAtStart.has(sub))
           fail(label, "a read started by the scheduler after the discard limit")
         const was = dueAtStart.get(sub)!
-        // Пауза діє на такт і на `resume()`; строк перемикання епохи її
+        // Пауза діє на такт, хвилю й `resume()`; строк перемикання епохи її
         // не знає (`client-data.md` «Стан цілі», «Пауза збоїв»).
-        if (
-          pausedAt(was, clock) &&
-          !readsObject(sub, dueNow) &&
-          // Хвиля приєднання перечитує вигляд явно, як `revalidate`.
-          !bySignal(sub, true)
-        )
+        if (pausedAt(was, clock) && !readsObject(sub, dueNow))
           fail(label, `a view was read inside its ${pauseOf(was)}`)
       }
     }
@@ -5578,40 +5602,6 @@ export async function runModelOn(
           state = "first-load-error"
         else if (syncedViews().get(sub.targetId)?.dueCause === "retry")
           state = "retry-pause"
-        else if (
-          (spec.kind === "card" || spec.kind === "section") &&
-          sub.loaded
-        ) {
-          const duty = syncedViews().get(sub.targetId)
-          // Рядок 17: звужений стан — усі тримачі рядка без підписника (лише
-          // `preload`), тож `viewDueAt` тримача такт не вибирає. Тримач
-          // підписаний чи рядок тримає лише сам вигляд — О3 судить.
-          const rowKey = spec.kind === "card" ? spec.key : spec.owner
-          // Облік моделі, а не поля `Subset`: вигляди, що тримають той самий ключ.
-          const others = SPECS.flatMap((other, w) => {
-            if (w === v || other.object !== spec.object) return []
-            // Показ вигляду (знімок) — це і є його володіння ключем: після
-            // `purge` вигляд ключа не показує і його не тримає.
-            const covers =
-              other.kind === "section"
-                ? other.owner === rowKey
-                : handles[w]!.getSnapshot().rows.some(
-                    (row) => row.key === rowKey
-                  )
-            const held =
-              subs[w] !== undefined ||
-              (preloadUntil.get(w) ?? -1) > clock ||
-              (unsubAt.has(w) && clock < unsubAt.get(w)! + RELEASE_MS)
-            return covers && held ? [w] : []
-          })
-          if (
-            duty !== undefined &&
-            !hasOwnDuty(duty) &&
-            others.length > 0 &&
-            others.every((w) => subs[w] === undefined)
-          )
-            state = "card-without-duty"
-        }
         return [
           {
             id: sub.targetId,

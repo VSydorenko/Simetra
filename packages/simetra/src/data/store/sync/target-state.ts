@@ -696,10 +696,13 @@ export type SlotChange =
    * чекав, розбуджені.
    */
   | { readonly kind: "waiter"; readonly waiter: (() => void) | undefined }
+  /** Картку показано зі сховища без читання: інтервал іде з миті показу. */
+  | { readonly kind: "shown-from-store"; readonly at: number }
 
 /**
- * Місце польоту змінилось. Змінює лише поля місця й черги польоту: вимог не
- * знімає, доказу не пише, ревізії не рухає.
+ * Місце польоту змінилось. Змінює лише поля місця й черги польоту та, для
+ * показу без читання, відмітку строку: вимог не знімає, доказу не пише,
+ * ревізії не рухає.
  */
 export function slotChanged(
   state: TargetState,
@@ -735,6 +738,8 @@ function changedSlot(state: TargetState, change: SlotChange): TargetState {
       return { ...state, answerPending: false }
     case "paused":
       return { ...state, retryAt: change.retryAt }
+    case "shown-from-store":
+      return { ...state, refreshedAt: change.at }
     case "pause-ended":
       return {
         ...state,

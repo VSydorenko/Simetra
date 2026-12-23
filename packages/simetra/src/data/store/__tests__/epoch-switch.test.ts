@@ -1311,13 +1311,15 @@ describe("core: the epoch switch", () => {
     })
   })
 
-  // Межу відкинутих хвіст R15 судить за позначкою вигляду `EPOCH_UNAVAILABLE`,
-  // а не за межею сесії (рішення архітекторки 25.11, рядок 16 §5.14 спеки ядра): вигляд,
-  // чий політ упав збоєм, позначки не має, і хвіст читає його й за межею — як
-  // на `main`. Відповідь цього читання відкидається, і вигляд дістає позначку.
-  it.each(["fail", "answer"] as const)(
-    "the tail of revalidate after the discard limit, the flight ends by %s: the view mark, not the limit, decides",
-    async (how) => {
+  // Хвоста R15 за межею немає: його відповідь усе одно відкинуто б. Стан вигляду
+  // дає політ, на який хвіст чекав, а обіцянка `revalidate` розв'язується й без
+  // читання.
+  it.each([
+    ["fail", "command.internal"],
+    ["answer", "command.unavailable"],
+  ] as const)(
+    "the tail of revalidate after the discard limit, the flight ends by %s: no read, the flight gives the state",
+    async (how, code) => {
       const h = setup({ limits: { revalidateIntervalMs: 10_000_000 } })
       const pass = (e: string) =>
         h.core.commit(
@@ -1336,8 +1338,12 @@ describe("core: the epoch switch", () => {
       v.refresh()
       await settle()
       const flying = h.fake.take()
-      void h.core.revalidate(TASK, { visibleOnly: false })
+      let resolved = false
+      void h.core
+        .revalidate(TASK, { visibleOnly: false })
+        .then(() => (resolved = true))
       await settle()
+      expect(resolved).toBe(false)
       for (let i = 0; i < DISCARDS_MAX; i++) pass(EA)
       expect(h.inspect.versionEpochs().unavailable).toBe(true)
       const sites: string[] = []
@@ -1347,10 +1353,11 @@ describe("core: the epoch switch", () => {
       else flying.answer()
       await settle()
       stop()
-      expect(sites).toEqual(how === "fail" ? ["R15"] : [])
+      expect(sites).toEqual([])
+      expect(resolved).toBe(true)
       expect(v.getSnapshot()).toMatchObject({
         status: "error",
-        error: { code: "command.unavailable" },
+        error: { code },
       })
     }
   )

@@ -770,14 +770,23 @@ describe("refusals of a line delta", () => {
       ownerVersion: version(h) - 1,
       lines: [{ key: L1 }, { key: L2 }],
     })
-    const target = h.inspect
-      .sync()
-      .find((t) => t.target.kind === "view" && t.target.spec.kind === "section")
-    expect(target?.requirements).toEqual([{ kind: "target-behind-header" }])
+    const requirements = () =>
+      h.inspect
+        .sync()
+        .find(
+          (t) => t.target.kind === "view" && t.target.spec.kind === "section"
+        )?.requirements
+    // Читання йшли за вимогою, тож їхній збій лишає ще й вимогу складу.
+    expect(requirements()).toEqual([
+      { kind: "composition-unconfirmed", epoch: expect.any(Number) },
+      { kind: "target-behind-header" },
+    ])
     h.fake.hold = undefined
     await vi.advanceTimersByTimeAsync(60_000)
     await pump()
     expect(shownLines(h.section)).toEqual([line(L2, 2, "b")])
+    // Одне застосоване читання знімає обидві.
+    expect(requirements()).toEqual([])
   })
 })
 

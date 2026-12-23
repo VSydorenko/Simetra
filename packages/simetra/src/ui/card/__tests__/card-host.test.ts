@@ -1271,7 +1271,7 @@ describe("useCardDraft — одна охорона запису: save, overwrite
 })
 
 describe("useCardDraft — перечитування і відмова стану запису", () => {
-  it("перечитування після conflict упало — «Оновити картку»; після нього серверне й «Перезаписати» з новою версією", async () => {
+  it("перечитування після conflict упало, і власне читання картки теж — «Повторити»; після нього серверне й «Перезаписати» з новою версією", async () => {
     const { gate, adapter } = gated()
     const o = await opened({ adapter })
     type(o.c, "title", "mine")
@@ -1282,9 +1282,12 @@ describe("useCardDraft — перечитування і відмова стан
     await flush()
     expect(draftState(o.c)).toBe("conflict")
     expect(o.c.querySelector("[data-server]")).toBeNull()
-    expect(button(o.c, "action.refreshCard")?.disabled).toBe(false)
+    // Збій перечитування ключа лишає вимогу, і картка вже читала себе сама. Її
+    // помилка дає «Повторити»; «оновити» робила б те саме.
+    expect(button(o.c, "action.refreshCard")).toBeUndefined()
+    expect(button(o.c, "action.retry")?.disabled).toBe(false)
     gate.failing = false
-    click(o.c, "action.refreshCard")
+    click(o.c, "action.retry")
     await flush()
     expect(
       slot(o.c, "title").querySelector('[data-server="title"]')?.textContent

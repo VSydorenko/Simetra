@@ -81,7 +81,7 @@ export interface O2Input {
    * перечитується (рядок 17 §5.14 спеки ядра).
    */
   readonly holderPresent?: (target: SyncTarget) => boolean
-  /** Інтервал збіжності й межа паузи збоїв моделі: строк винятків 3 і 5 — їх сума. */
+  /** Інтервал збіжності й межа паузи збоїв моделі: строк винятків з межею. */
   readonly revalidateMs?: number
   /** Сховище не тримає жодного рядка (виняток рядка 6: строк знімка прав). */
   readonly storeEmpty?: boolean
@@ -120,21 +120,6 @@ export const O2_EXCEPTIONS: readonly O2Exception[] = [
     kinds: ["rights-unconfirmed"],
     holds: (_, input) => input.storeEmpty === true,
   },
-  // Рядок 5: вимога складу вигляду після відмови запису. Без видимого тримача на видимій вкладці `main` не читає
-  // (названий стан); з ним читання йде за строком шляху — інтервал тримача
-  // плюс пауза збоїв.
-  {
-    rows: [5],
-    kinds: ["composition-unconfirmed"],
-    holds: (state, input) =>
-      state.target.kind !== "view" || input.holderVisible === undefined
-        ? false
-        : input.holderVisible(state.target)
-          ? "bounded"
-          : true,
-    boundMs: (input) =>
-      input.revalidateMs === undefined ? undefined : 2 * input.revalidateMs,
-  },
   // Рядки 2, 4, 12, 19: вимога рядка (мінімальна версія, недочитано, значення
   // сховано, епоха версій) без строку. Рядок читають вигляди-тримачі його
   // об'єкта: без видимого тримача на видимій вкладці `main` не читає (названий
@@ -157,16 +142,7 @@ export const O2_EXCEPTIONS: readonly O2Exception[] = [
           s.target.object === target.object &&
           input.holderVisible!(s.target)
       )
-      // Рядок 19 (SK-4): картка, показана зі сховища, — тримач без читання
-      // (вигляд ще не застосував жодного читання): видимого тримача зі строком
-      // немає, названий стан, а не межа інтервалу.
-      const timed = visible.some(
-        (s) =>
-          s.target.kind !== "view" ||
-          s.target.spec.kind !== "card" ||
-          input.applied.has(s.target.id)
-      )
-      return visible.length > 0 && timed ? "bounded" : true
+      return visible.length > 0 ? "bounded" : true
     },
     boundMs: (input) =>
       input.revalidateMs === undefined ? undefined : 2 * input.revalidateMs,
@@ -225,6 +201,16 @@ export const O2_EXCEPTIONS: readonly O2Exception[] = [
 
 /** Скільки разів спрацював кожен виняток (звіт про вжиті винятки). */
 export const exceptionsUsed = new Map<number, number>()
+
+/**
+ * Названа умова, за якої вимогу не читає ніхто й боргу немає. `promised` —
+ * обіцянка, а не умова; `paused` має кінець, тож і в паузі вимога мусить мати
+ * строк, а строк — читання.
+ */
+const excusedByCondition = (state: SyncState): boolean =>
+  state.deferral !== undefined &&
+  state.deferral !== "promised" &&
+  state.deferral !== "paused"
 
 /** Лічильник нуль — О2 порожній, а не зелений. */
 export function assertEvaluated(count: number, where: string): void {
@@ -741,7 +727,7 @@ export function createO2(): O2 {
         state === undefined ||
         state.requirements.length === 0 ||
         state.refusal !== undefined ||
-        (state.deferral !== undefined && state.deferral !== "promised")
+        excusedByCondition(state)
       ) {
         obligations.delete(key)
         continue
@@ -975,8 +961,7 @@ export function createO2(): O2 {
       evaluated = true
       if (state.refusal !== undefined) continue
       if (input.purgedView?.(state.target) === true) continue
-      if (state.deferral !== undefined && state.deferral !== "promised")
-        continue
+      if (excusedByCondition(state)) continue
       const key = targetKey(state.target)
       if (state.flights.length > 0) continue
       // В паузі повтору відкинутого старт до `due` заборонений самим ядром, тож
@@ -1013,7 +998,7 @@ export function createO2(): O2 {
         // Виняток таблиці прогалин `main`.
       } else {
         problems.push(
-          `${describe(state.target)}: ${state.requirements.map((r) => r.kind).join(", ")} with no promise and no condition${state.deferral === undefined ? "" : " (promised, but no flight, queue or deadline)"}`
+          `${describe(state.target)}: ${state.requirements.map((r) => r.kind).join(", ")} with no promise and no condition${state.deferral === undefined ? "" : ` (${state.deferral}, but no flight, queue or deadline)`}`
         )
       }
     }
