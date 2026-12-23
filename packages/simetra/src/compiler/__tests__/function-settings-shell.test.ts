@@ -219,22 +219,23 @@ describe("sql.function-settings-shell", () => {
   // `public.project.id` — колонка, а не виклик `project(id)`, якщо функція
   // `project` не має параметра: ланкою голови вона тоді не стає.
   it.each([
-    { name: "without a parameter", args: "", expected: [] },
+    { name: "without a parameter", args: "", types: "", expected: [] },
     {
       name: "with a parameter",
       args: "x uuid",
+      types: "uuid",
       expected: [shell(SHARED, "public.project", "cost")],
     },
   ])(
     "a function $name named like a table a head's view reads",
-    async ({ args, expected }) => {
+    async ({ args, types, expected }) => {
       const result = await compiledPolicyDomain({
         [PROJECT_MODULE]:
           "CREATE FUNCTION public.project_label() RETURNS bigint LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT count(*) FROM public.project_ids $$;\n",
         [SHARED]:
           "CREATE VIEW public.project_ids WITH (security_invoker = true) AS SELECT public.project.id FROM public.project;\n" +
           `CREATE FUNCTION public.project(${args}) RETURNS int LANGUAGE sql STABLE AS $$ SELECT 1 $$;\n` +
-          "ALTER FUNCTION public.project COST 10;\n",
+          `ALTER FUNCTION public.project(${types}) COST 10;\n`,
       })
       expect(diagnosticBrief(result.diagnostics, codes)).toEqual(expected)
     }
