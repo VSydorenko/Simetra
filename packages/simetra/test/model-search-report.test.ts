@@ -171,15 +171,16 @@ describe("the issue of a search finding", () => {
 
 describe("the marker of a finding", () => {
   it("ignores steps, numbers and ids, not the rule", () => {
-    expect(normalized(FINDING.error)).toBe(
-      "step # …: O2: view # has no promise"
-    )
+    expect(normalized(FINDING.error)).toBe("O2: view # has no promise")
     // Справжні повідомлення однієї вади на двох сидах.
     expect(
       normalized("view 15: row 1 placed by (null, t3), shows (null, m14)")
     ).toBe(normalized("view 11: row 4 placed by (t1), shows (o20)"))
     expect(normalized("Catalog.Task/a1: hidden, no such row")).toBe(
       normalized("Catalog.Organization/a1: hidden, no such row")
+    )
+    expect(normalized("drain 0: a1: lines of a removed owner")).toBe(
+      normalized('step 7 {"t":"sub","v":0}: a1: lines of a removed owner')
     )
     expect(normalized("window 1,2,3 ⊄ server 4,5")).toBe(
       normalized("window 7,8 ⊄ server 9")

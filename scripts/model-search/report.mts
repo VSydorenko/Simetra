@@ -51,7 +51,8 @@ export function parseFinding(name: string, text: string): Finding {
 
 /**
  * The message without what differs between two counterexamples of one defect:
- * the step (a JSON object), numbers, ids, lists of them and sort values.
+ * the moment of the run, the object, numbers, ids, lists of them and sort
+ * values.
  */
 export function normalized(error: string): string {
   let text = error
@@ -70,6 +71,8 @@ export function normalized(error: string): string {
       // Цифра впритул до літери — назва правила (`O2`, `Ж4`), а не число.
       .replaceAll(/(?<![\p{L}\d])-?\d+(?:\.\d+)?/gu, "#")
       .replaceAll(/#(?:, ?#)+/g, "#")
+      // Мить прогону, на якій вада проявилась: `step 3 {…}: `, `drain 0: `, `o3 1: `.
+      .replaceAll(/\b(?:step|drain|o3) #[^:"]*: /g, "")
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line !== "")
