@@ -139,10 +139,10 @@ describe("rowNewerThanBase", () => {
     ["one epoch, an equal number", 5, EA, 5, EA, false],
     ["one epoch, a lower number", 3, EA, 5, EA, false],
     ["one epoch, a higher number", 7, EA, 5, EA, true],
-    ["no epoch of the row, an equal number", 5, null, 5, EA, false],
+    ["no epoch of the row, an equal number", 5, undefined, 5, EA, false],
     ["no epoch of the row, a higher number", 7, undefined, 5, EA, true],
     ["no epoch of the base, an equal number", 5, EA, 5, undefined, false],
-    ["no epoch of the base, a higher number", 7, EA, 5, null, true],
+    ["no epoch of the base, a higher number", 7, EA, 5, undefined, true],
   ] as const)("%s", (_, version, versionEpoch, base, baseEpoch, newer) => {
     expect(
       rowNewerThanBase(

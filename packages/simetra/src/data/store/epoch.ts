@@ -193,20 +193,27 @@ export function differentEpochs(
 export const isVersionEpoch = (value: unknown): value is string =>
   versionEpochSchema.safeParse(value).success
 
-/** A row version with the version epoch it belongs to; no epoch — not known. */
-export interface VersionPair {
-  readonly version: number
-  readonly versionEpoch?: string | null
-}
-
 /**
- * Whether a row is newer than the base of an edit, the one comparison of the
- * pair (`docs/architecture/client-write.md` «`update`: база — клітинки й
- * версія»): a row of another version epoch is another row, newer whatever its
- * number; in one epoch the number decides, and also when the epoch of either
- * side is not known.
+ * Whether the shown row is newer than the base of an edit. Call it when you
+ * keep a draft of your own: hold `version` and `versionEpoch` of the
+ * `RowView` the edit started from as one pair, and pass that pair as `base`
+ * and the row shown now as `row`. `true` — a save over this base gives
+ * `conflict`: warn the user, or let them accept the shown row as the new
+ * base. Do not compare the numbers yourself: a number is comparable only
+ * within its version epoch.
+ *
+ * - Another epoch: always newer, whatever the numbers, a lower one too.
+ * - The same epoch: newer when the number of the row is higher.
+ * - One side, or both, without an epoch: the numbers alone decide, so an
+ *   equal number of another epoch is not noticed.
+ *
+ * The base of a write: `docs/architecture/client-write.md` «`update`: база —
+ * клітинки й версія».
  */
-export function rowNewerThanBase(row: VersionPair, base: VersionPair): boolean {
+export function rowNewerThanBase(
+  row: { readonly version: number; readonly versionEpoch?: string },
+  base: { readonly version: number; readonly versionEpoch?: string }
+): boolean {
   return (
     differentEpochs(row.versionEpoch, base.versionEpoch) ||
     row.version > base.version
