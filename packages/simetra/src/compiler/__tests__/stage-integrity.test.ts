@@ -837,8 +837,12 @@ describe("stage 4: integrity", () => {
         type: "Integer",
       }
       const at: Record<string, (e: string) => Record<string, unknown>> = {
+        // У дужках: без них граматика колонки `IS NOT NULL` після `DEFAULT` не бере.
         default: (e) => ({
-          columns: [...columns, { ...amount, type: "Boolean", default: e }],
+          columns: [
+            ...columns,
+            { ...amount, type: "Boolean", default: `(${e})` },
+          ],
         }),
         generated: (e) => ({
           columns: [
