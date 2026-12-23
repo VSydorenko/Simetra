@@ -1,7 +1,34 @@
-import { defineCommand, runCommand, runMain, showUsage } from "citty"
+import {
+  defineCommand,
+  runCommand,
+  runMain,
+  showUsage,
+  type ArgsDef,
+  type CommandDef,
+} from "citty"
 // Версію вбудовує збірка: у пакеті `dist/main.js` не читає маніфест з диска
 import pkg from "../package.json" with { type: "json" }
+import { withoutRepeatedFlags } from "./cli/repeated-flags"
 import { TOOL_NAMES } from "./tools/types"
+
+// Ліниво: `--help` не повинен вантажити компілятор і SDK MCP.
+const commands: Record<string, () => Promise<unknown>> = {
+  ...Object.fromEntries(
+    TOOL_NAMES.map((name) => [
+      name,
+      () => import("./cli/command").then((m) => m.commandByName(name)),
+    ])
+  ),
+  mcp: () => import("./commands/mcp").then((m) => m.default),
+  init: () => import("./commands/init").then((m) => m.default),
+  "dev-check": () => import("./commands/dev-check").then((m) => m.default),
+  "accounts-import": () =>
+    import("./commands/accounts-import").then((m) => m.default),
+  "files-bind": () =>
+    import("./commands/files").then((m) => m.filesBindCommand),
+  "files-reconcile": () =>
+    import("./commands/files").then((m) => m.filesReconcileCommand),
+}
 
 const main = defineCommand({
   meta: {
@@ -9,24 +36,16 @@ const main = defineCommand({
     version: pkg.version,
     description: "Simetra metadata tooling",
   },
-  subCommands: {
-    // Ліниво: `--help` не повинен вантажити компілятор і SDK MCP.
-    ...Object.fromEntries(
-      TOOL_NAMES.map((name) => [
-        name,
-        () => import("./cli/command").then((m) => m.commandByName(name)),
-      ])
-    ),
-    mcp: () => import("./commands/mcp").then((m) => m.default),
-    init: () => import("./commands/init").then((m) => m.default),
-    "dev-check": () => import("./commands/dev-check").then((m) => m.default),
-    "accounts-import": () =>
-      import("./commands/accounts-import").then((m) => m.default),
-    "files-bind": () =>
-      import("./commands/files").then((m) => m.filesBindCommand),
-    "files-reconcile": () =>
-      import("./commands/files").then((m) => m.filesReconcileCommand),
-  },
+  // Одне місце для всіх команд: нова команда дістає правило сама
+  subCommands: Object.fromEntries(
+    Object.entries(commands).map(([name, load]) => [
+      name,
+      () =>
+        load().then((command) =>
+          withoutRepeatedFlags(command as CommandDef<ArgsDef>)
+        ),
+    ])
+  ),
 })
 
 const rawArgs = process.argv.slice(2)

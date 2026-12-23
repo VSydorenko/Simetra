@@ -403,6 +403,9 @@ describe("versions of target phases", () => {
     } satisfies Operation
     expect(await failureOf(runtime.run(session, versionless))).toStrictEqual({
       code: "command.invalid",
+      path: "expectedVersion",
+      pathKind: "structural",
+      object: PARTY,
       fate: "not_applied",
     })
     expect(db.calls).toEqual([])
@@ -442,6 +445,9 @@ describe("versions of target phases", () => {
     )
     expect(sum).toHaveProperty("terminal.failure.error", {
       code: "command.invalid",
+      path: "expectedVersion",
+      pathKind: "structural",
+      object: DEAL,
     })
     expect(cores(db.calls, "deal")).toEqual([])
   })

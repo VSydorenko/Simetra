@@ -28,7 +28,7 @@ diagnostics themselves.
 | --------------------------------------------------------------------------------- | ------------ | ---------------------------------------- | ------------------------------------------- |
 | Is the metadata accepted by the compiler?                                         | `compile`    | `simetra compile [dirs...]`              | `compile` with `{}`                         |
 | What does the compiler derive for one object (tables, columns, keys, queries)?    | `explain`    | `simetra explain <Kind>.<Name> [dir]`    | `explain` with `{kind, name}`               |
-| New elements miss `id` / `physicalName` / `kindLabel`, or files are not canonical | `fix`        | `simetra fix [dir]`                      | `fix` with `{}`                             |
+| New elements miss `id` / `physicalName` / `kindLabel`                             | `fix`        | `simetra fix [dir]`                      | `fix` with `{}`                             |
 | New object                                                                        | `create`     | `simetra create '<json>' [dir]`          | `create` with `{kind, name, data?}`         |
 | New element in a collection of an object or of the project root                   | `add`        | `simetra add '<json>' [dir]`             | `add` with `{target, collection, element}`  |
 | Declare who may execute a SQL function and which rights check it applies             | `declare-function` | `simetra declare-function '<json>' [dir]` | `declare-function` with `{function, callers, check?}` |

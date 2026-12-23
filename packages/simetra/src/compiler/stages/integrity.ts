@@ -85,7 +85,7 @@ import { qualifiedName } from "../sql/identity"
 import type { SqlParser } from "../sql/parse"
 import { pgNamespaceKeys, type VerbatimUnit } from "../sql/units"
 import { PROJECT_FILE, objectKey, type ParsedObject } from "./files"
-import { hasRootForeignKey } from "./scope-root"
+import { hasRootForeignKey, rootReferences } from "./scope-root"
 import { registerTargetError, type ResolvedReference } from "./identity"
 import {
   hasScopeKeyUnique,
@@ -1928,32 +1928,45 @@ function checkScope(
       }
       continue
     }
+    // Відмова називає всю форму носія й усе, чого бракує, а не по одному
+    const expected = {
+      scope: kind.name,
+      references: rootReferences(kind, byKey),
+    }
     if (table.scopeColumn === undefined) {
-      found.push(diagnostic("scope.custom-table-column", object.file, ""))
+      const candidates = table.columns.filter(
+        (c) => isUuidColumn(c) && hasRootForeignKey(table, c.name, kind, byKey)
+      )
+      found.push(
+        diagnostic("scope.custom-table-column", object.file, "", {
+          ...expected,
+          candidates: candidates.map((c) => c.name).join(", "),
+        })
+      )
       continue
     }
     const columnId = scopeColumnOf.get(object.id ?? "")
     const column = table.columns.find((c) => c.id === columnId)
     // Невідому колонку вже звітувала стадія 2.
     if (columnId === undefined || column === undefined) continue
-    const isUuid = isUuidColumn(column)
-    if (!isUuid) {
+    const notUuid = !isUuidColumn(column)
+    // Права джерела членства читають скоуп з `scopeColumn`: без FK на ключ
+    // кореня колонка могла б нести довільний uuid, тобто чужий тенант.
+    const noRootForeignKey = !hasRootForeignKey(
+      table,
+      table.scopeColumn,
+      kind,
+      byKey
+    )
+    if (notUuid || noRootForeignKey)
       found.push(
         diagnostic("scope.custom-table-column", object.file, "/scopeColumn", {
+          ...expected,
           column: table.scopeColumn,
+          ...(notUuid ? { notUuid: 1 } : {}),
+          ...(noRootForeignKey ? { noRootForeignKey: 1 } : {}),
         })
       )
-    } else if (!hasRootForeignKey(table, table.scopeColumn, kind, byKey)) {
-      // Права джерела членства читають скоуп з `scopeColumn`: без FK на ключ
-      // кореня колонка могла б нести довільний uuid, тобто чужий тенант.
-      found.push(
-        diagnostic("scope.custom-table-column", object.file, "/scopeColumn", {
-          column: table.scopeColumn,
-          noRootForeignKey: 1,
-          scope: kind.name,
-        })
-      )
-    }
   }
 
   // Поліморфний `Ref` дає кілька посилань з одним елементом: `crossScope`
