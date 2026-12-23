@@ -430,6 +430,12 @@ export const OUTCOMES: readonly Outcome[] = [
     verdict: "reject older-version",
     ...{ sees: own(40), target: true },
   },
+  // Надгробок має `since`, та запис є, тож вимоги немає: RS судить інша гілка.
+  {
+    input: { ...live, marks: ["K"] },
+    ...{ verdict: "reject buried 25", only: ["readFull"] },
+    ...{ sees: own(40), target: true },
+  },
   // Маркер лишається одній мутації: сховище не питає новішого схову.
   {
     input: { entry: "EH>R", marks: [], marker: true },

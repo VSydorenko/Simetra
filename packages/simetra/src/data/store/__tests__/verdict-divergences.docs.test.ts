@@ -210,6 +210,15 @@ describe("Appendix Б and the list of divergences", () => {
     expect(judgeReport(DIVERGENCES, report, used, exceptions)).toEqual([])
     const listed = DIVERGENCES.map(({ n }) => n)
     expect(listed).toEqual(expect.arrayContaining(APPROVED.map(({ n }) => n)))
+    // Номер винятку, переданий тестом через змінну, сховав би назву клітинки.
+    const loose = files.filter(({ f, used, direct }) => {
+      if (!f.endsWith(".test.ts")) return false
+      const count = (ns: readonly number[], n: number) =>
+        ns.filter((x) => x === n).length
+      const named = direct.map((cell) => cell.n)
+      return APPROVED.some(({ n }) => count(used, n) !== count(named, n))
+    })
+    expect(loose.map(({ f }) => f)).toEqual([])
   })
 
   it("only the helper of the block waits for red", () => {
