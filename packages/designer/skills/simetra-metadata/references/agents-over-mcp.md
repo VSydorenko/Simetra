@@ -78,10 +78,13 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
   wrote come under `row.tabularSections.<name>`) and is `null` for an operation
   without a visible row. `previousVersion` is the version before the operation,
   `writtenVersion` the one the operation left; each is `null` when there is
-  none. Migrating from `{ rows, previousVersions, reconciliation, changes,
-  epoch }` to `{ operations: [{ row, previousVersion, writtenVersion }],
-  changes, epoch }`: replace `result.rows[i]` with `result.operations[i].row`,
-  and read both versions from the same element.
+  none. Migrating from the old result:
+  `{ rows, previousVersions, reconciliation, changes, epoch }`
+  is now
+  `{ operations: [{ row, previousVersion, writtenVersion }], changes, epoch }`.
+  `result.rows[i]` is `result.operations[i].row`,
+  `result.previousVersions[i]` is `result.operations[i].previousVersion`,
+  and `reconciliation` is gone: read `result.operations[i].writtenVersion`.
 
 The input schema of `data-read` lists every form of a query with its keys and
 its meaning; an example of each follows the rules below. A form is picked by
