@@ -48,6 +48,8 @@ export type RejectReason =
   | "moved"
   /** The slot `removed` is newer than the read. */
   | "absent-newer"
+  /** The entry was hidden after the read started. */
+  | "hidden-newer"
   /** A marker over no entry, over another copy, or over a newer `hide`. */
   | "marker-absent"
   | "marker-mismatch"
@@ -71,23 +73,48 @@ export type HideReason =
 /** What a write does with an answer. */
 export type Verdict =
   | { readonly act: "write" }
-  | { readonly act: "reject"; readonly reason: RejectReason }
+  /**
+   * `read` only. No entry — insert the row with hidden values; a live entry —
+   * hide it and write nothing: the slot takes a fresh epoch, as by `renews`.
+   */
+  | { readonly act: "hide"; readonly reason: HideReason }
+  | {
+      readonly act: "reject"
+      readonly reason: RejectReason
+      /**
+       * `read` only: the epoch of the mark a repeated read lifts, of the slot
+       * `removed` or of the key tombstone. None — a repeat lifts nothing.
+       */
+      readonly since?: number
+      /**
+       * `read` only: the mark on the pair of the answer refused it. The slot
+       * `removed` takes a fresh epoch, or an answer that started before this
+       * one would lift it and show the row in its old pair.
+       */
+      readonly renews?: true
+    }
 
 /**
- * What asks: `absence` — the proof "the server has no such row" over a stored
+ * What asks: `read` — a row a read answered; without `entry` it judges the
+ * marks alone, over no entry; `absence` — the proof "the server has no such row" over a stored
  * entry; `section` — lines of a tabular section; `write-back` — the row an own
  * command returned, `write-back-new` — of an own `create`; the read epoch is
  * the start of the attempt. A write-back without `entry` judges the marks
  * alone: the row has no owner, so its state is not a reason.
  */
 export type VerdictKind =
-  "absence" | "section" | "write-back" | "write-back-new"
+  "read" | "absence" | "section" | "write-back" | "write-back-new"
 
 /** The key a write is about (of the owner for `section`) and its pair. */
 export interface JudgedKey {
   readonly object: ObjectName
   readonly key: Key
   readonly scope: JudgedScope
+  /**
+   * `read` only: the version of the answer is comparable with the stored one
+   * and lower, so it proves no move. The version rule is the caller's.
+   */
+  readonly older?: boolean
 }
 
 /** The marks of an entry that a read may lift. */
@@ -145,6 +172,13 @@ export interface StoreVerdict {
 const NONE: readonly Mark[] = Object.freeze([])
 const WRITE: Verdict = Object.freeze({ act: "write" })
 
+const UNPROVEN: Verdict = Object.freeze({ act: "hide", reason: "unproven" })
+const MOVED_DENIED: Verdict = Object.freeze({ act: "hide", reason: "denied" })
+const MOVED_MARKED: Verdict = Object.freeze({
+  act: "hide",
+  reason: "moved-into-marked",
+})
+
 const LIFTS_NOTHING: Lifted = Object.freeze({
   minVersion: false,
   hidden: false,
@@ -152,6 +186,33 @@ const LIFTS_NOTHING: Lifted = Object.freeze({
 })
 
 const reject = (reason: RejectReason): Verdict => ({ act: "reject", reason })
+
+/** A mark that proves the row is gone for the read, not only may be. */
+const isSure = ({ kind }: Mark) => kind === "certain" || kind === "denied"
+
+const isIncoming = ({ role }: Mark) => role === "incoming"
+
+/** The mark that refuses an answer: a sure one before a possible one. */
+const decisive = (found: readonly Mark[]): Mark | undefined =>
+  found.find(isSure) ?? found[0]
+
+const reasonOf = ({ kind }: Mark) =>
+  kind === "denied" ? "denied" : kind === "certain" ? "buried" : "unproven"
+
+/** The refusal of a read by one mark. */
+function refusedBy(mark: Mark): Verdict {
+  const { kind, role, epoch } = mark
+  return {
+    act: "reject",
+    reason: reasonOf(mark),
+    // Епоха самого надгробка, а не мить відмови: читання, що стартувало між
+    // ними, рядок уже приймає. Поховання пари повтор не зніме.
+    ...(kind === "certain" && role === "key" && epoch !== undefined
+      ? { since: epoch }
+      : {}),
+    ...(isIncoming(mark) ? { renews: true } : {}),
+  }
+}
 
 function added(found: Mark[] | undefined, mark: Mark): Mark[] {
   if (found === undefined) return [mark]
@@ -224,6 +285,53 @@ export function createVerdict(
     return all ?? NONE
   }
 
+  /**
+   * Рядок відповіді читання (А.2, вид `read`). Правила версій — після
+   * `write`: версія вирішує злиття, а не допуск. Тут вона лише каже, чи
+   * доводить відповідь переїзд.
+   */
+  function read(
+    at: JudgedKey,
+    readEpoch: number,
+    entry: RowEntry | undefined
+  ): Verdict {
+    const ignoresHide = defects.has("hide-lifted-by-older-read")
+    const all = marks(at.object, at.key, entry, at.scope, readEpoch)
+    const found = ignoresHide ? all.filter(({ kind }) => kind !== "hide") : all
+    if (entry === undefined) {
+      const mark = decisive(found)
+      if (mark === undefined) return WRITE
+      // Горизонт і `hide` відсутності не доводять: «немає» на місці рядка, який
+      // є, було б неправдою, а запис дає хвосту ключ, що його загоїть.
+      return isSure(mark) ? refusedBy(mark) : UNPROVEN
+    }
+    if (entry.removed !== undefined) {
+      const mark = decisive(found)
+      const slot = entry.removed.epoch
+      const newer =
+        slot > readEpoch && !(defects.has("removed-by-older-read") && !at.older)
+      // Заборона сильніша за слот: повтор її не зніме, тож хвіст ішов би дарма.
+      if (newer && mark?.kind !== "denied")
+        return { act: "reject", reason: "absent-newer", since: slot }
+      return mark === undefined ? WRITE : refusedBy(mark)
+    }
+    const hidden = entry.stale.hidden
+    if (hidden !== undefined && hidden.epoch > readEpoch && !ignoresHide)
+      return reject("hidden-newer")
+    const sure = found.find((mark) => !isIncoming(mark) && isSure(mark))
+    if (sure !== undefined) return refusedBy(sure)
+    const into = found.find(isIncoming)
+    if (into !== undefined && at.older !== true)
+      return into.kind === "denied" ? MOVED_DENIED : MOVED_MARKED
+    // Позначки йдуть за порядком доказів: перша не на парі відповіді — своя.
+    const [own] = found
+    if (own !== undefined && !isIncoming(own)) return refusedBy(own)
+    // Нижча версія скоупу не доводить: рядок стоїть там, де його бачила новіша.
+    return entry.scope !== at.scope && at.older === true
+      ? reject("older-version")
+      : WRITE
+  }
+
   // Напрям безпеки обернений: відкинутий доказ лишає значення видимим. Тож
   // зупиняє його лише певна позначка, новіша за читання, — вона сама вже
   // прибрала рядок чи прибере. Заборона пари за новішого читання, `hide` і
@@ -278,14 +386,8 @@ export function createVerdict(
     readEpoch: number,
     entry: RowEntry | undefined
   ): Verdict {
-    const found = marks(at.object, at.key, entry, at.scope, readEpoch)
-    if (found.length > 0) {
-      const sure = found.find(
-        ({ kind }) => kind === "certain" || kind === "denied"
-      )
-      if (sure === undefined) return reject("unproven")
-      return reject(sure.kind === "denied" ? "denied" : "buried")
-    }
+    const mark = decisive(marks(at.object, at.key, entry, at.scope, readEpoch))
+    if (mark !== undefined) return reject(reasonOf(mark))
     if (entry === undefined) return WRITE
     if (
       entry.removed !== undefined ||
@@ -299,6 +401,7 @@ export function createVerdict(
   return {
     marks,
     judge(kind, at, readEpoch, entry) {
+      if (kind === "read") return read(at, readEpoch, entry)
       if (kind === "absence") return absence(at, readEpoch, entry)
       if (kind === "section") return section(at, readEpoch, entry)
       return writeBack(at, readEpoch, entry)

@@ -201,6 +201,169 @@ const live = () => {
   return store.get(K1)!
 }
 
+/** The same row hidden or `removed` at epoch 9, or not stored. */
+const hiddenAt9 = () => {
+  const entry = live()
+  entry.stale.hidden = { epoch: 9 }
+  return entry
+}
+const removedAt9 = () => {
+  const entry = live()
+  entry.removed = { epoch: 9, proof: 9, divergent: false, id: 1 }
+  return entry
+}
+const none = () => undefined
+
+// Таблицю А.2 судить `verdict-oracle.test.ts`; тут — порядок доказів за двох
+// позначок і те, чого клітинка не бачить: `since` та `renews`.
+describe("the row of a read", () => {
+  const readRow = (
+    scope: JudgedScope,
+    entry?: RowEntry,
+    at = read,
+    older = false
+  ) =>
+    verdict.judge("read", { object: OBJECT, key: K1, scope, older }, at, entry)
+  const written = { act: "write" }
+  const hides = (reason: string) => ({ act: "hide", reason })
+  const renewed = (reason: string) => ({ ...refused(reason), renews: true })
+  const both = () => {
+    epochs.bury(KEY)
+    deny(T)
+  }
+
+  it.each<[string, () => void, () => RowEntry | undefined, object]>([
+    [
+      "no entry, the key over a denied pair",
+      both,
+      none,
+      { ...refused("buried"), since: 2 },
+    ],
+    [
+      "no entry, a denied pair over a hide",
+      () => {
+        epochs.hide(KEY)
+        deny(T)
+      },
+      none,
+      renewed("denied"),
+    ],
+    [
+      "a slot of any age, the key over a denied pair",
+      both,
+      removedAt9,
+      { ...refused("absent-newer"), since: 9 },
+    ],
+    [
+      "a slot, a denied pair over the slot",
+      () => deny(T),
+      removedAt9,
+      renewed("denied"),
+    ],
+    [
+      "a row, the stored pair over the pair of the answer",
+      () => {
+        epochs.buryPair(OBJECT, S)
+        epochs.buryPair(OBJECT, T)
+      },
+      live,
+      refused("buried"),
+    ],
+    [
+      "a row, a denied pair of the answer over a hide of the key",
+      () => {
+        epochs.hide(KEY)
+        deny(T)
+      },
+      live,
+      hides("denied"),
+    ],
+    [
+      "a hidden row, the key",
+      () => epochs.bury(KEY),
+      hiddenAt9,
+      refused("hidden-newer"),
+    ],
+    [
+      "a hidden row, a denied pair",
+      () => deny(T),
+      hiddenAt9,
+      refused("hidden-newer"),
+    ],
+  ])("%s names the reason", (_, place, entry, expected) => {
+    place()
+    expect(readRow(T, entry())).toEqual(expected)
+  })
+
+  it("only the mark on the pair of the answer renews a slot", () => {
+    const over = (scope: JudgedScope) => readRow(scope, removedAt9(), 9)
+    epochs = createEpochs({ seenMax: 9, tombstonesMax: 9, horizonBuckets: 64 })
+    verdict = createVerdict(epochs)
+    while (epochs.now() < 9) epochs.next()
+    epochs.buryPair(OBJECT, T)
+    expect(over(T)).toEqual(renewed("buried"))
+    epochs.hide(KEY)
+    expect(over(T)).toEqual(renewed("buried"))
+    expect(over(S)).toEqual(refused("unproven"))
+    epochs.buryPair(OBJECT, S)
+    expect(over(T)).toEqual(refused("buried"))
+    epochs.bury(KEY)
+    expect(over(T)).toEqual({ ...refused("buried"), since: epochs.now() })
+  })
+
+  it("a lower version proves no move, whatever the pair says", () => {
+    expect(readRow(T, live(), read, true)).toEqual(refused("older-version"))
+    deny(T)
+    expect(readRow(T, live(), epochs.now(), true)).toEqual(
+      refused("older-version")
+    )
+    // Тієї самої пари версія до вердикту не стосується: її судить злиття.
+    expect(readRow(S, live(), read, true)).toEqual(written)
+    epochs.hide(KEY)
+    expect(readRow(T, live(), read, true)).toEqual(refused("unproven"))
+  })
+
+  it("a denial refuses a read of any age, the other marks an older one", () => {
+    epochs.hide(KEY)
+    epochs.buryPair(OBJECT, S)
+    expect(readRow(S, live(), epochs.now())).toEqual(written)
+    deny(S)
+    const later = epochs.next()
+    for (const entry of [live(), undefined])
+      expect(readRow(S, entry, later)).toMatchObject(refused("denied"))
+  })
+
+  // Вікно кореня знімає і заборону знімка, і поховання об'єкта; пари поза
+  // вікном поховання об'єкта судить далі.
+  it("a root in its window is written over a burial of the object", () => {
+    deny(S, S)
+    epochs.buryObject(OBJECT, epochs.next())
+    expect(readRow(S)).toEqual(written)
+    expect(readRow(T)).toEqual(renewed("buried"))
+  })
+
+  it("no mark: the same frozen answer", () => {
+    expect(readRow(S)).toBe(readRow(T, live()))
+  })
+
+  it.each<[DefectFlag, () => RowEntry, boolean, object]>([
+    ["removed-by-older-read", removedAt9, false, written],
+    [
+      "removed-by-older-read",
+      removedAt9,
+      true,
+      { ...refused("absent-newer"), since: 9 },
+    ],
+    ["hide-lifted-by-older-read", hiddenAt9, false, written],
+  ])("the self-check defect %s", (flag, entry, older, expected) => {
+    epochs.hide(KEY)
+    if (flag === "removed-by-older-read") open()
+    const broken = createVerdict(epochs, new Set([flag]))
+    const at = { object: OBJECT, key: K1, scope: S, older }
+    expect(broken.judge("read", at, read, entry())).toEqual(expected)
+  })
+})
+
 describe("the row of an own command", () => {
   const own = (scope: JudgedScope, entry?: RowEntry, at = read) =>
     verdict.judge("write-back", { object: OBJECT, key: K1, scope }, at, entry)
