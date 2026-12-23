@@ -483,6 +483,42 @@ describe("a covered unknown", () => {
   })
 })
 
+// Клітинки в команди немає, і для відмовленого `undefined` вона «збігається»:
+// лише покриття каже, що база не її. З чужою базою команда взяла б версію рядка
+// й лягла б поверх зміни, якої викликач не бачив.
+it("a command between a refused undefined and the edit that covers it takes no base", async () => {
+  const t = await open()
+  const held = t.mark()
+  const refused = t.edit({ title: undefined }, { title: "t1" })
+  const command = t.command({ title: "c" })
+  t.edit({ title: "d" }, { title: "t1" })
+  t.h.fake.edit(TASK, K, { notes: "theirs" })
+  await t.h.core.revalidate(TASK, { visibleOnly: false })
+  await settle()
+  expect(t.row().version).toBe(2)
+  await t.answer(BUSY)
+  expect(stateOf(held)).toBe("failed")
+  expect(await refused.settled).toMatchObject({
+    ok: false,
+    error: { code: "command.invalid" },
+  })
+  expect(stateOf(refused)).toBe("settled")
+  await settle()
+  t.h.port.release()
+  expect(await command.settled).toMatchObject({
+    ok: false,
+    error: { code: "command.conflict", reason: "version", currentVersion: 2 },
+  })
+  const sent = t.h.port.requests
+    .map((r) => r.operation)
+    .find((op) => op.action === "update" && op.values?.title === "c")
+  expect(sent).toMatchObject({ expectedVersion: 1 })
+  expect(t.h.fake.row(TASK, K)).toMatchObject({
+    version: 2,
+    values: { title: "t1", notes: "theirs" },
+  })
+})
+
 describe("a call that covers a refusal does not grow the journal", () => {
   const FULL = { ok: false, error: { code: "data.journal-full" } }
 
