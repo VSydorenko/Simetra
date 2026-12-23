@@ -576,9 +576,11 @@ export async function verdictOf(input: Input): Promise<Verdict> {
 /** A cell of А.2: the input, the verdict with its reason and what is seen. */
 export interface Cell extends Input {
   /**
-   * The preparation leaves the stored row under an evicted tombstone, which
-   * `purge` never does (`verdict-read-after.test.ts`, «a purge of … leaves no
-   * older value»): the journal sees that very row, whatever the answer.
+   * The preparation leaves the stored row shown under an evicted tombstone,
+   * which neither a `purge` nor a narrowing does (`verdict-read-after.test.ts`,
+   * «a purge of … leaves no older value», «a narrowing whose marks are evicted,
+   * older answers in flight»): the journal sees that very row, whatever the
+   * answer.
    */
   readonly outlives?: true
   readonly verdict: string
