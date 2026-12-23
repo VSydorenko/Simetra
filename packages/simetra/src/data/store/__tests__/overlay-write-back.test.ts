@@ -490,7 +490,16 @@ describe("write-back without a full row", () => {
     watch(other)
     await settle()
     h.port.hold = true
-    h.port.transform = (value) => ({ ...value, epoch: EPOCH })
+    // Сервер записав ще в старій епосі, а відповідь дійшла вже після
+    // перемикання: запит у новій епосі він відхилив би.
+    h.port.before = () => {
+      h.fake.epoch = EPOCH
+    }
+    h.port.transform = (value) => {
+      expect(value.epoch).toBe(EPOCH)
+      h.fake.epoch = OTHER_EPOCH
+      return value
+    }
     const m = h.core.update(
       TASK,
       K,
@@ -529,7 +538,8 @@ describe("write-back without a full row", () => {
       TASK,
       K,
       { title: "new" },
-      { expectedVersion: version }
+      // Викликач уже знає нову епоху (власний запис), а рядок сховища — ні.
+      { expectedVersion: version, versionEpoch: OTHER_EPOCH }
     )
     await settle()
     h.fake.epoch = OTHER_EPOCH

@@ -166,7 +166,7 @@ export function createBatcher(
       queue.some((call) => call.parts.some((part) => part.type === "version")),
     hasQueuedRights: () =>
       queue.some((call) => call.parts.some((part) => part.type === "rights")),
-    run: (operation) => source.run(operation),
+    run: (part) => source.run(part),
     close() {
       closed = true
       const waiting = queue

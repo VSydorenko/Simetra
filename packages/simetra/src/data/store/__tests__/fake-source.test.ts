@@ -34,7 +34,7 @@ const setup = (beforeWrite = false) => {
     ...(beforeWrite ? { beforeWrite: [TASK] } : {}),
   })
   const version = fake.insert(TASK, taskValues(1))
-  const run = (op: Record<string, unknown>) => {
+  const run = (op: Record<string, unknown>, versionEpoch?: string) => {
     const mapped = operationToWire(index, {
       action: "update",
       object: { kind: "Catalog", name: "Task" },
@@ -45,6 +45,7 @@ const setup = (beforeWrite = false) => {
     return fake.server.run({
       operation: mapped.value,
       kernels: { [task.id]: task.kernelHash },
+      ...(versionEpoch === undefined ? {} : { versionEpoch }),
     })
   }
   return { fake, version, run }
@@ -107,6 +108,95 @@ describe("fake server: ADR-0096", () => {
     ).rejects.toMatchObject({ error: { reason: "version" } })
   })
 
+  describe("the version epoch of the request, as T3 judges it", () => {
+    const E1 = "1".repeat(64)
+    const E2 = "2".repeat(64)
+    const kernels = { [task.id]: task.kernelHash }
+
+    it("restore: a new epoch and other values under the same version number", () => {
+      const { fake, version } = setup()
+      fake.epoch = E1
+      expect(fake.restore(E2, TASK, key(1), { title: "theirs" })).toBe(version)
+      expect(fake.row(TASK, key(1))).toMatchObject({
+        version,
+        values: { title: "theirs", notes: "body 1" },
+      })
+      expect(fake).toMatchObject({ epoch: E2, primaryEpoch: E2 })
+    })
+
+    it("an equal number of another epoch: refused without currentVersion, nothing written", async () => {
+      const { fake, version, run } = setup()
+      fake.epoch = E1
+      fake.restore(E2, TASK, key(1), { title: "theirs" })
+      const refusal = run(
+        { expectedVersion: version, values: { title: "new" } },
+        E1
+      )
+      await expect(refusal).rejects.toMatchObject({
+        error: {
+          code: "command.conflict",
+          reason: "version",
+          object: { kind: "Catalog", name: "Task" },
+          fate: "not_applied",
+        },
+      })
+      const error = await refusal.catch((e: { error: object }) => e.error)
+      expect(error).not.toHaveProperty("currentVersion")
+      expect(fake.row(TASK, key(1))).toMatchObject({
+        version,
+        values: { title: "theirs" },
+      })
+    })
+
+    it("the phase refuses first: another number carries currentVersion", async () => {
+      const { fake, version, run } = setup()
+      fake.epoch = E1
+      const current = fake.edit(TASK, key(1), { title: "theirs" })
+      fake.epoch = E2
+      await expect(
+        run({ expectedVersion: version, values: { title: "new" } }, E1)
+      ).rejects.toMatchObject({ error: { currentVersion: current } })
+    })
+
+    it("a replica without an epoch is not a mismatch: the primary keeps its own", async () => {
+      const { fake, version, run } = setup()
+      fake.epoch = E1
+      fake.epoch = null
+      expect(fake.primaryEpoch).toBe(E1)
+      const op = { expectedVersion: version, values: { title: "new" } }
+      await expect(run(op, E2)).rejects.toMatchObject({
+        error: { code: "command.conflict" },
+      })
+      await run(op, E1)
+      expect(fake.row(TASK, key(1))!.values.title).toBe("new")
+    })
+
+    it("the envelope is parsed by the T0 schema: a value that is not an epoch is command.invalid", async () => {
+      const { version, run } = setup()
+      await expect(
+        run({ expectedVersion: version, values: { title: "new" } }, "x")
+      ).rejects.toMatchObject({ error: { code: "command.invalid" } })
+    })
+
+    it("create has no version: another epoch does not refuse it", async () => {
+      const { fake } = setup()
+      fake.epoch = E2
+      const mapped = operationToWire(fake.index, {
+        action: "create",
+        object: { kind: "Catalog", name: "Task" },
+        id: key(5),
+        values: { org: S, title: "new" },
+      } as never)
+      if (!mapped.ok) throw new Error("fixture: operation does not map")
+      await fake.server.run({
+        operation: mapped.value,
+        kernels,
+        versionEpoch: E1,
+      })
+      expect(fake.row(TASK, key(5))!.values.title).toBe("new")
+    })
+  })
+
   it("a section array replaces the section whole and raises the owner version", async () => {
     const { fake, version, run } = setup()
     fake.setLines(TASK, key(1), "lines", [
@@ -117,7 +207,6 @@ describe("fake server: ADR-0096", () => {
     await run({
       expectedVersion: owner,
       tabularSections: { lines: [{ ref: key(11), qty: 5 }] },
-      deleteIds: { lines: [key(12)] },
     })
     expect(fake.linesOf(TASK, key(1), "lines")).toEqual([
       { ref: key(11), qty: 5 },
@@ -198,7 +287,8 @@ describe("fake server: ADR-0096", () => {
       ).rejects.toMatchObject(invalid)
     })
 
-    it("refuses expectedValues with deleteIds", async () => {
+    // Конверт T0 `deleteIds` не пускає взагалі: відмова ще до схеми операції.
+    it("refuses deleteIds, which the envelope does not take", async () => {
       const { run, version } = setup(beforeWrite)
       await expect(
         run({
@@ -208,7 +298,7 @@ describe("fake server: ADR-0096", () => {
           tabularSections: { lines: [] },
           deleteIds: { lines: [key(11)] },
         })
-      ).rejects.toMatchObject(invalid)
+      ).rejects.toMatchObject({ error: { code: "command.invalid" } })
     })
 
     it("refuses a key set of expectedValues that differs from values", async () => {

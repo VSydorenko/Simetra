@@ -95,6 +95,8 @@ interface Base {
   readonly checked: boolean
   /** The `expectedVersion` the attempt sends. */
   readonly version: number
+  /** The version epoch `version` belongs to; `null` — not known. */
+  readonly epoch: string | null
 }
 
 /*
@@ -327,6 +329,11 @@ interface Attempt {
   live: boolean
   /** The `expectedVersion` the attempt sends, chosen at its start. */
   version: number
+  /**
+   * The version epoch `version` belongs to (`client-write.md` «Версія
+   * спроби»), never set without it; `null` — not known, nothing is sent.
+   */
+  epoch: string | null
   /** The one retry of the version path was taken (`client-write.md` «Конфлікт»). */
   rebased: boolean
   token: GenerationToken
@@ -1008,6 +1015,7 @@ export function createOverlay(deps: {
       scope: startScope(entry),
       live: true,
       version: 0,
+      epoch: null,
       rebased: false,
       token: session.childToken(() => attempt.live),
       entry: undefined,
@@ -1611,18 +1619,21 @@ export function createOverlay(deps: {
    * The cells of the entry against one row (`client-write.md` «`update`: база — клітинки й
    * версія»): `diverged` — a cell not equal to the row; `checked` — every
    * cell compared (a field the row lacks, or that `fresh` refuses, checks
-   * nothing); the version is the row's only when every cell is checked, else
-   * the mutation's own.
+   * nothing); the version and its epoch are the row's only when every cell is
+   * checked, else the mutation's own.
    */
   function against(
     entry: JournalEntry,
-    row: { values: Values; version: number } | undefined,
+    row:
+      | { values: Values; version: number; versionEpoch?: string | null }
+      | undefined,
     fresh: (field: string) => boolean
   ): Base {
     const caller = {
       diverged: false,
       checked: entry.cells.size === 0,
       version: entry.expectedVersion,
+      epoch: entry.callEpoch,
     }
     if (row === undefined || entry.cells.size === 0) return caller
     let checked = 0
@@ -1632,11 +1643,12 @@ export function createOverlay(deps: {
         return { ...caller, diverged: true }
       checked++
     }
-    const all = checked === entry.cells.size
+    if (checked !== entry.cells.size) return caller
     return {
       diverged: false,
-      checked: all,
-      version: all ? row.version : entry.expectedVersion,
+      checked: true,
+      version: row.version,
+      epoch: row.versionEpoch ?? null,
     }
   }
 
@@ -1655,7 +1667,11 @@ export function createOverlay(deps: {
       return against(entry, undefined, () => false)
     return against(
       entry,
-      { values: e.row.values, version: e.version },
+      {
+        values: e.row.values,
+        version: e.version,
+        versionEpoch: heldEpoch(e.versionEpoch),
+      },
       (field) => !o.lazyFields.includes(field) || !lazyFieldStale(e, field)
     )
   }
@@ -1780,7 +1796,7 @@ export function createOverlay(deps: {
     // не може сказати `not_applied` (`docs/architecture/client-write.md` «Помилки»).
     attempt.sent = true
     attempt.answered = undefined
-    source.run(operation()).then(
+    source.run({ operation: operation(), epoch: attempt.epoch }).then(
       (result) => {
         attempt.answered = result.ok ? "applied" : fateOf(result.error)
         onResult(entry, attempt, result)
@@ -2091,8 +2107,8 @@ export function createOverlay(deps: {
    * re-read by key — the card form for a lazy field — and in the `commit`
    * that settles the re-read the cells are checked against the row the
    * re-read answered (not the store, so a key without an owner too). Every
-   * cell checked and equal to a row of another version
-   * — the same attempt goes once more with that version and the same
+   * cell checked and equal to a row of another pair (version, epoch)
+   * — the same attempt goes once more with that pair and the same
    * fields; otherwise it settles `conflict` with the refusal. The
    * mutation stays `pending` meanwhile, the attempt holds the key.
    */
@@ -2116,8 +2132,14 @@ export function createOverlay(deps: {
         // звірено.
         const base =
           entry.values === undefined ? undefined : answered(entry, outcome)
-        if (base?.checked === true && base.version !== attempt.version) {
+        // Пара, а не номер: після відновлення бази рядок з рівною базою може
+        // мати той самий номер в іншій епосі, і чесна правка мусить пройти.
+        if (
+          base?.checked === true &&
+          (base.version !== attempt.version || base.epoch !== attempt.epoch)
+        ) {
           attempt.version = base.version
+          attempt.epoch = base.epoch
           dispatch(
             entry,
             attempt,
@@ -2321,7 +2343,12 @@ export function createOverlay(deps: {
       proceed(
         entry,
         attempt,
-        { diverged: false, checked: false, version: entry.expectedVersion },
+        {
+          diverged: false,
+          checked: false,
+          version: entry.expectedVersion,
+          epoch: entry.callEpoch,
+        },
         admitted
       )
       return
@@ -2439,6 +2466,9 @@ export function createOverlay(deps: {
         diverged: built.error !== undefined,
         checked: true,
         version: subset.ownerVersion,
+        // Набір без епохи (репліка) `sectionConfirmed` рівняє з шапкою за
+        // номером, тож пара — підтвердженої шапки: її епоха поточна.
+        epoch: subset.versionEpoch ?? header!.versionEpoch,
       },
       admitted,
       built.error
@@ -2589,6 +2619,7 @@ export function createOverlay(deps: {
       return
     }
     attempt.version = base.version
+    attempt.epoch = base.epoch
     entry.state = "pending"
     queueFor(entry.object, entry.key).busy = attempt
     changed(entry)

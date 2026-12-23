@@ -731,9 +731,15 @@ describe("the version of the key queue", () => {
     t.command({ title: "a" })
     t.command({ notes: "n" })
     await switchEpoch(t)
-    // Номер версії у відновленій базі той самий, а рядок — інший.
+    // Номер версії у відновленій базі той самий, а рядок — інший: обидві
+    // команди несуть стару епоху, і сервер відмовляє.
     await t.answer()
-    expect(t.results[0]).toMatchObject({ ok: true })
+    expect(t.results[0]).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    await t.drain()
+    expect(t.outcomes()).toEqual(["conflict", "conflict"])
     expect(t.versions()).toEqual([t.version, t.version])
   })
 
@@ -752,6 +758,6 @@ describe("the version of the key queue", () => {
     ])
     await t.drain()
     expect(t.versions()).toEqual(Array(4).fill(t.version))
-    expect(t.outcomes()).toEqual(["busy", "busy", "ok", "conflict"])
+    expect(t.outcomes()).toEqual(["busy", "busy", "conflict", "conflict"])
   })
 })

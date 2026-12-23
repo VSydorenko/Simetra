@@ -4,6 +4,7 @@ import {
   catalogIndex,
   encodeRow,
   errorToWire,
+  dataRequestSchema,
   operationFromWire,
   operationSchema,
   readPartFromWire,
@@ -210,6 +211,26 @@ export interface FakeSource {
    * (or while this is `null`) it gets full rows, as the server does.
    */
   epoch: string | null
+  /**
+   * The epoch of the primary, where every `run` goes: the last {@link epoch}
+   * that is not `null` (`null` is a replica without one). A `versionEpoch` of
+   * the request that differs from it refuses an operation with
+   * `expectedVersion` as T3 does: `command.conflict` `version` after the
+   * checks of the phase, without `currentVersion`.
+   */
+  readonly primaryEpoch: string | null
+  /**
+   * A restore of the database: {@link epoch} becomes `epoch`, and the row gets
+   * `values` (and `sections`, each whole) under the version it already has —
+   * {@link edit} always raises it. Returns that version.
+   */
+  restore(
+    epoch: string,
+    object: string,
+    key: Key,
+    values: Values,
+    sections?: Readonly<Record<string, readonly Values[]>>
+  ): number
   /**
    * The snapshot a `rights` part answers; with `known` equal to
    * {@link rightsVersion} the answer carries no `snapshot`. A test replaces
@@ -863,6 +884,13 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
 
   /** Запис, як його виконав би сервер: `create` чи `update` зі звіркою версії. */
   const runWrite = (request: Parameters<ServerPort["run"]>[0]) => {
+    // Конверт — справжньою схемою T0: зайве поле чи не-епоха дістали б
+    // відмову й від сервера.
+    const envelope = dataRequestSchema.shape.request.safeParse({
+      type: "run",
+      ...request,
+    })
+    if (!envelope.success) throw new CommandFailure({ code: "command.invalid" })
     const decoded = operationFromWire(index, request.operation)
     if (!decoded.ok) {
       throw new CommandFailure(
@@ -931,6 +959,17 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         })
       }
     }
+    // Після звірки фази, як у T3 (`commandTransaction`): її відмова несе
+    // `currentVersion`, а відмова за епохою — ні.
+    if (
+      request.versionEpoch !== undefined &&
+      request.versionEpoch !== primaryEpoch
+    )
+      throw new CommandFailure({
+        code: "command.conflict",
+        reason: "version",
+        object: op.object,
+      })
     if (op.action === "markDeletion") {
       const marked = write(op.object, op.id, {
         ...current,
@@ -1171,6 +1210,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     },
   }
 
+  let epoch = init.epoch ?? null
+  let primaryEpoch = epoch
   const fake: FakeSource = {
     index,
     rightsSnapshot: {
@@ -1194,7 +1235,36 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     get rightsReads() {
       return rightsReads
     },
-    epoch: init.epoch ?? null,
+    get epoch() {
+      return epoch
+    },
+    set epoch(next) {
+      epoch = next
+      primaryEpoch = next ?? primaryEpoch
+    },
+    get primaryEpoch() {
+      return primaryEpoch
+    },
+    restore(next, object, key, values, sections = {}) {
+      const { current, history } = liveRow(object, key)
+      fake.epoch = next
+      // Мить історії та сама, тож версія теж: інший лише вміст.
+      history[history.length - 1] = {
+        ...history.at(-1)!,
+        value: { ...current, ...values },
+      }
+      const { name } = entryOf(object)
+      for (const [section, rows] of Object.entries(sections)) {
+        const kept = lines.get(linesId(nameOf(entryOf(object)), key, section))
+        if (kept === undefined || kept.length === 0)
+          throw new Error(`fake: ${name} has no lines of ${section} to restore`)
+        kept[kept.length - 1] = {
+          ...kept.at(-1)!,
+          value: rows.map((line) => ({ ...line })),
+        }
+      }
+      return current[entryOf(object).versionName] as number
+    },
     snapshotHash: init.snapshotHash ?? "fake-snapshot",
     kernelHashes: Object.fromEntries(
       init.objects.map((entry) => [entry.id, entry.kernelHash])
