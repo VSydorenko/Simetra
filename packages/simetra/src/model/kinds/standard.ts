@@ -331,7 +331,8 @@ export interface IdentifiedElement {
   element: Record<string, unknown>
 }
 
-export type VirtualTableKind = "balance" | "balanceAndTurnovers" | "turnovers"
+export type VirtualTableKind =
+  "balance" | "balanceAndTurnovers" | "turnovers" | "sliceLast"
 
 /**
  * Ключі таблиць регістра (спека П2 §7, «Ключі й індекси регістрів»): факт

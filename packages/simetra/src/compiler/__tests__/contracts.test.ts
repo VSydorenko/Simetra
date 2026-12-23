@@ -661,8 +661,20 @@ describe("posting and register contracts", () => {
           },
         })
       ).registers[0]!
-    // Функцій зрізів у базі немає, тож контракт їх і не називає.
-    expect((await info("Month")).virtualTables).toEqual([])
+    expect((await info("Month")).virtualTables).toEqual([
+      {
+        kind: "sliceLast",
+        function: { schema: "public", name: "price_slice_last" },
+        parameters: [{ name: "p_at", type: "timestamp with time zone" }],
+        key: ["code"],
+        // Ключ — перші колонки результату, тож період стоїть за вимірами.
+        columns: [
+          { name: "code", type: "character varying(10)" },
+          { name: "period", type: "timestamp with time zone" },
+          { name: "value", type: "numeric(15,2)" },
+        ],
+      },
+    ])
     expect((await info("NonPeriodic")).virtualTables).toEqual([])
   })
 
@@ -724,6 +736,12 @@ describe("posting and register contracts", () => {
       )
       expect(register!.recordKey).toEqual(expected)
       expect(register!.source).toBe("records")
+      // Ключ зрізу — ключ запису без періоду; без періоду зрізу немає.
+      expect(register!.virtualTables.map((t) => [t.kind, t.key])).toEqual(
+        periodicity === "NonPeriodic"
+          ? []
+          : [["sliceLast", expected.filter((c) => c !== "period")]]
+      )
     }
   )
 
@@ -1046,6 +1064,31 @@ describe("posting and register contracts", () => {
       )
       expect(found.map((d) => d.params?.name)).toEqual([name])
     }
+  })
+
+  it("the slice function name is reserved for a periodic independent register", async () => {
+    const clashes = async (periodicity: string) =>
+      (
+        await compile(
+          metaFiles({
+            "project.meta.json": project(),
+            "information-registers/Price/Price.meta.json": {
+              id: uuid(986),
+              kind: "InformationRegister",
+              name: "Price",
+              physicalName: "price",
+              kindLabel: "price",
+              periodicity,
+              resources: [attribute("open")],
+            },
+            [CLASH_SQL]: clashFunction("price_slice_last"),
+          })
+        )
+      ).diagnostics
+        .filter((d) => d.code === "physical.function-duplicate")
+        .map((d) => d.params?.name)
+    expect(await clashes("Day")).toEqual(["price_slice_last"])
+    expect(await clashes("NonPeriodic")).toEqual([])
   })
 
   it("scope carrier is the first column of every virtual table", async () => {

@@ -161,6 +161,9 @@ export interface VirtualTableContract {
    * (хвіст: `>=`), а з `p_inclusive` — включно з самим кортежем (хвіст: `>`).
    * Без реєстратора `p_inclusive` не діє. `p_at` NULL — поточні `totals`.
    *
+   * `sliceLast` — запис кожного ключа з найбільшим `period <= p_at`; `p_at`
+   * NULL — без межі.
+   *
    * Параметр `p_recorder_type` лишається `text`: Postgres не приймає COLLATE
    * в оголошенні аргумента функції. Колонка `recorder_type` має неявну
    * колляцію "C", яка перемагає параметр у дефолтній колляції; явний
@@ -200,7 +203,8 @@ export interface VirtualTableColumn {
   /**
    * Заповнене в обчислюваних колонок ресурсу: `balance` — `closing`,
    * `balanceAndTurnovers` — `opening`/`receipt`/`expense`/`closing`,
-   * `turnovers` — `net`. Колонки носія скоупу й вимірів джерела не мають:
+   * `turnovers` — `net`. Колонки носія скоупу й вимірів і кожна колонка
+   * `sliceLast` (вона віддає записи, а не міри) джерела не мають:
    * вони збігаються з власними колонками регістра, а `origin.elementId`
    * відображає їх однозначно. П3
    * читає відповідність звідси, а не за суфіксом імені.
@@ -897,6 +901,10 @@ const VIRTUAL_TABLES: Record<
       { name: "p_from", type: TIMESTAMP },
       { name: "p_to", type: TIMESTAMP },
     ],
+  },
+  sliceLast: {
+    label: "slice_last",
+    parameters: [{ name: "p_at", type: TIMESTAMP }],
   },
 }
 
@@ -2117,6 +2125,16 @@ function registerContract(
       ...[...carrier, ...dimensions].map(column),
       ...resources.map((r) => measured(r, "net")),
     ],
+    // Зріз віддає самі записи: ресурс — значення, а не міра. Ключ стоїть
+    // першим, як у решти, тож період — після вимірів.
+    sliceLast: () =>
+      [
+        ...carrier,
+        ...dimensions,
+        ...period,
+        ...resources,
+        ...columnsOf(data.attributes),
+      ].map(column),
   }
 
   const totals = derivedTableOf(physical, id, "totals")

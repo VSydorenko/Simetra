@@ -445,6 +445,21 @@ describe("регістри відомостей у розділі registers", ()
       (r) => r.name === "Rates"
     )!
     expect(rates.records!.key).toEqual(["org_id", "performer_id", "period"])
+    const [slice, ...rest] = rates.virtualTables
+    expect(rest).toEqual([])
+    expect(slice).toMatchObject({
+      kind: "sliceLast",
+      function: { schema: "app", name: "rates_slice_last" },
+      parameters: ["at"],
+      key: ["org_id", "performer_id"],
+    })
+    // Зріз віддає самі записи: ті самі реквізити, лише ключ стоїть першим.
+    const record = (column: string) =>
+      rates.records!.columns.find((c) => c.column === column)
+    expect(slice!.columns).toEqual(
+      ["org_id", "performer_id", "period", "rate", "currency_id"].map(record)
+    )
+    expect(slice!.columns).toHaveLength(rates.records!.columns.length)
   })
 })
 

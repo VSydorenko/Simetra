@@ -371,11 +371,15 @@ const momentSchema = z
     message: "moment must be an ISO date-time with an explicit zone",
   })
 
-/** Virtual tables of an accumulation register a read may name. */
+/**
+ * Virtual tables a read may name: the first three belong to an accumulation
+ * register, `sliceLast` to an independent periodic information register.
+ */
 export const VIRTUAL_TABLE_KINDS = [
   "balance",
   "balanceAndTurnovers",
   "turnovers",
+  "sliceLast",
 ] as const satisfies readonly VirtualTableKind[]
 
 const VIRTUAL_TABLE_KEY = "virtualTable"
@@ -449,6 +453,15 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       "turnovers",
       "Turnovers of a turnover register from `from` to `to`, both included; `null` is an open bound."
     ),
+    sliceLast: z
+      .strictObject({
+        virtualTable: z.literal("sliceLast"),
+        at: momentSchema.optional(),
+      })
+      .meta({
+        description:
+          "The last record of each key (scope and dimensions) of an independent periodic information register: up to and including the moment `at`, or the newest one without `at`.",
+      }),
   }
   return z.preprocess(
     (value, ctx) => {
@@ -491,6 +504,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       balance,
       branches.balanceAndTurnovers,
       branches.turnovers,
+      branches.sliceLast,
     ])
   )
 }

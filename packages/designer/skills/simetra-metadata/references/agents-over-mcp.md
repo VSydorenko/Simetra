@@ -281,6 +281,28 @@ it like any other value. A register subordinate to a recorder has no `source`:
 }
 ```
 
+Read the records in force at a moment from a periodic register: `sliceLast`
+gives the last record of each key up to and including `at`, or the newest one
+without `at`. Name the keys in `where`; another moment is another read:
+
+```json simetra:data-read
+{
+  "query": {
+    "register": { "kind": "InformationRegister", "name": "Rates" },
+    "source": { "virtualTable": "sliceLast", "at": "2026-12-31T23:59:59Z" },
+    "where": {
+      "attribute": "currency",
+      "op": "in",
+      "value": [
+        "0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e",
+        "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b"
+      ]
+    },
+    "limit": 50
+  }
+}
+```
+
 Read the movements of an accumulation register:
 
 ```json simetra:data-read

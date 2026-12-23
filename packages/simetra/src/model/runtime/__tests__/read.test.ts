@@ -295,6 +295,24 @@ describe("register read forms", () => {
     )
   })
 
+  it.each<[string, object]>([
+    ["at a moment", { at: "2026-03-01T10:00:00Z" }],
+    ["without a moment", {}],
+  ])("accepts sliceLast %s", (_, fields) => {
+    const query = page({ virtualTable: "sliceLast", ...fields })
+    expect(readQuerySchema.safeParse(query).data).toEqual(query)
+  })
+
+  it.each<[string, object, PropertyKey[]]>([
+    ["a moment without a zone", { at: "2026-03-01" }, ["source", "at"]],
+    ["a null moment", { at: null }, ["source", "at"]],
+    ["a parameter of another virtual table", { from: null }, ["source"]],
+  ])("refuses sliceLast with %s", (_, fields, path) => {
+    expect(
+      failure(page({ virtualTable: "sliceLast", ...fields }))?.path
+    ).toEqual(path)
+  })
+
   it("refuses an unknown virtual table at its path", () => {
     expect(failure(page({ virtualTable: "slice" }))).toMatchObject({
       path: ["source", "virtualTable"],
