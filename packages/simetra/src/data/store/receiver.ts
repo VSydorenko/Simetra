@@ -1149,13 +1149,14 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         // («склад не підтверджено») — клітинка збою ключів, а
         // для K2 її перевизначає код рядка. Вимогу ставить шов кроку 7, а не
         // гачок кроку 3: той самий вхід, що в усіх осідань стану цілі.
-        // Відповідь, яку відкинула брама епох, сигнал так само не виконала.
+        // Відповідь, яку відкинула брама епох чи не вдалось застосувати, сигнал
+        // так само не виконала, тож клітинку вибирає наслідок проходу.
         settleTarget: (flight, outcome, _evidence, failure) => {
           const rules = rulesOf(flight)
           const left =
             outcome === "discarded-by-epoch"
               ? rules.discardedAnswer
-              : entry.failure !== undefined
+              : outcome === "failed"
                 ? rules.keysFailure
                 : undefined
           if (left !== "composition-unconfirmed") return

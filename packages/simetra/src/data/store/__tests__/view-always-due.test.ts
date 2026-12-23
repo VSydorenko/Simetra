@@ -1,6 +1,7 @@
 import { channelTopic } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
+import { coreInternals, type CoreSession } from "../core"
 import { QUIET_MS } from "../receiver"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import type { ViewHandle, ViewSpec } from "../types"
@@ -158,6 +159,31 @@ describe("a refused write whose key re-read was not applied (row 5)", () => {
     }
   )
 
+  it("the attempt cancelled on a removed row while the version path re-reads: the row that came back is read before the interval", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    const theirs = h.fake.edit(TASK, K, { title: "theirs" })
+    h.fake.hold = (read) => isKeys(read)
+    const m = refused(h, version, VERSION)
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    h.fake.setVisibleScopes([])
+    card.refresh()
+    await settle()
+    expect(rowOf(card)).toMatchObject({
+      state: "removed",
+      mutation: { state: "pending" },
+    })
+    mutationOf(rowOf(card))!.cancel!()
+    h.fake.setVisibleScopes(undefined)
+    h.fake.hold = undefined
+    await failPending(h)
+    expect(await m.settled).toMatchObject({ ok: false })
+    expect(h.inspect.mutations()).toEqual([])
+    await advance(BEFORE_INTERVAL)
+    expect(rowOf(card)).toMatchObject({ state: "synced", version: theirs })
+  })
+
   it("an older read of the view that lands after the refusal does not stand for the re-read", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
@@ -182,7 +208,7 @@ describe("a refused write whose key re-read was not applied (row 5)", () => {
   })
 })
 
-describe("a signal whose key answer the epoch discarded", () => {
+describe("a signal whose key answer was not applied", () => {
   const signalled = async () => {
     const transport = createFakeSignalTransport()
     const h = setup({
@@ -220,6 +246,41 @@ describe("a signal whose key answer the epoch discarded", () => {
     }
     return { ...h, view, emit }
   }
+
+  /** Перший запис рядка кидає: відповідь прийшла, але не застосована. */
+  const failNextApply = (h: { core: CoreSession }) =>
+    vi
+      .spyOn(coreInternals(h.core).objects.get(TASK)!.rows, "put")
+      .mockImplementationOnce(() => {
+        throw new Error("apply defect")
+      })
+
+  it("the apply of the first answer (K1) fails: read before the interval", async () => {
+    const h = await signalled()
+    const version = h.fake.edit(TASK, key(1), { title: "new" })
+    const put = failNextApply(h)
+    await h.emit(version)
+    expect(put.mock.results[0]).toMatchObject({ type: "throw" })
+    expect(h.log.some((e) => e.kind === "listener-failed")).toBe(true)
+    await advance(5_000)
+    expect(h.view.getSnapshot().rows[0]).toMatchObject({ version })
+  })
+
+  it("the apply of the minimal version (K2) fails: read before the interval", async () => {
+    const h = await signalled()
+    const sites: string[] = []
+    h.inspect.watchReads((e) => sites.push(e.site))
+    const served = h.fake.edit(TASK, key(1), { title: "v" })
+    await h.emit(served + 1)
+    const version = h.fake.edit(TASK, key(1), { title: "v2" })
+    const put = failNextApply(h)
+    for (let ms = 0; ms < 2_000 && !sites.includes("K2"); ms += 50)
+      await advance(50)
+    expect(sites.slice(0, 2)).toEqual(["K1", "K2"])
+    expect(put.mock.results[0]).toMatchObject({ type: "throw" })
+    await advance(5_000)
+    expect(h.view.getSnapshot().rows[0]).toMatchObject({ version })
+  })
 
   it("the first read of the signal (K1): read before the interval", async () => {
     const h = await signalled()
