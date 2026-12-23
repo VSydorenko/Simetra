@@ -11,7 +11,7 @@ import {
 import { DISCARD_PAUSE_MS, DISCARDS_MAX } from "../session"
 import { invalidateLoads } from "../writer"
 import { computeRowView } from "../snapshot"
-import type { ServerRow, ViewSpec } from "../types"
+import type { ServerRow, ViewSpec, Writer } from "../types"
 import {
   ORG,
   TASK,
@@ -737,7 +737,7 @@ describe("core: the epoch switch", () => {
     answer: { rows: ServerRow[]; absent: string[] },
     versionEpoch: string | null
   ) => {
-    let result: "applied" | "discarded" | undefined
+    let result: ReturnType<Writer["apply"]> | undefined
     h.core.commit((w) => {
       result = w.apply(TASK, answer, h.core.readEpoch(), versionEpoch)
     }, h.core.token())
@@ -758,7 +758,7 @@ describe("core: the epoch switch", () => {
       { state: "synced", values: { title: "t2" } },
     ])
     // Відповідь поточної епохи пишеться.
-    expect(receive(h, { rows: [], absent: [key(1)] }, EB)).toBe("applied")
+    expect(receive(h, { rows: [], absent: [key(1)] }, EB)).toEqual(new Map())
     expect(h.handle.getSnapshot().rows[0]).toEqual({
       key: key(1),
       state: "removed",
@@ -803,7 +803,8 @@ describe("core: the epoch switch", () => {
       versionEpoch: EB,
       values: { ref: key(1), version: 99, org: S, title: "new" },
     }
-    expect(receive(h, { rows: [fresh], absent: [] }, null)).toBe("applied")
+    const written = new Map([[key(1), { result: "written" }]])
+    expect(receive(h, { rows: [fresh], absent: [] }, null)).toEqual(written)
     expect(h.handle.getSnapshot().rows[0]).toMatchObject({
       state: "synced",
       values: { title: "new" },

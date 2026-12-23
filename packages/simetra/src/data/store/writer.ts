@@ -14,6 +14,7 @@ import {
   scopeOf,
   seated,
   visibleRow,
+  type PutResult,
   type RowEntry,
 } from "./object-store"
 import {
@@ -260,7 +261,10 @@ function forget(
 // Запис відповіді приймача — лише через `Writer.apply`, після шлюзу епохи;
 // поза цим модулем їх не викликає ніхто (`__tests__/writer-gate-guard.test.ts`).
 
-/** Patches keys with an owner (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»): a signal brings no new key in. */
+/**
+ * Patches keys with an owner (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»): a signal brings no new key in.
+ * Returns the result of every `put` by its key.
+ */
 function patchRows(
   ctx: WriterContext,
   scope: Scope,
@@ -269,18 +273,18 @@ function patchRows(
   readEpoch: number,
   versionEpoch: string | null,
   lazyRead = false
-) {
+): ReadonlyMap<Key, PutResult> {
+  const results = new Map<Key, PutResult>()
   for (const row of rows) {
     if ((o.rows.get(row.key)?.owners ?? 0) === 0) continue
     // Епоха рядка — епоха відповіді, яку щойно прийняла сесія.
-    ctx.ops.put(
-      scope,
-      o,
-      { ...row, versionEpoch: effectiveEpoch(versionEpoch, row.versionEpoch) },
-      readEpoch,
-      lazyRead
-    )
+    const patch = {
+      ...row,
+      versionEpoch: effectiveEpoch(versionEpoch, row.versionEpoch),
+    }
+    results.set(row.key, ctx.ops.put(scope, o, patch, readEpoch, lazyRead))
   }
+  return results
 }
 
 /** Keys the answer did not return become `removed` (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»). */
@@ -356,9 +360,10 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       for (const row of answer.rows) epochs.add(row.versionEpoch ?? null)
       if (ctx.session.acceptEpochs(epochs, readEpoch) === "discard")
         return "discarded"
-      patchRows(ctx, scope, o, answer.rows, readEpoch, versionEpoch)
-      removeKeys(ctx, scope, o, answer.absent, readEpoch)
-      return "applied"
+      const { rows, absent } = answer
+      const results = patchRows(ctx, scope, o, rows, readEpoch, versionEpoch)
+      removeKeys(ctx, scope, o, absent, readEpoch)
+      return results
     },
 
     purge(object, target, options) {

@@ -6,6 +6,7 @@ import type {
   RightsSnapshot,
 } from "simetra/model"
 import type { DataError, DataStateCode } from "../errors"
+import type { PutResult } from "./object-store"
 
 /** Logical object name: `"<kind>.<name>"`. */
 export type ObjectName = string
@@ -767,16 +768,18 @@ export interface Writer {
    * (`acceptEpochs`), so a row of an abandoned epoch discards the whole
    * answer; a discard counts toward the pass of its `commit`, not once per
    * answer. `rows` patch keys that have an owner (a signal brings no new key
-   * in); `absent` are keys the answer did not return (`removed`). `"discarded"` — nothing was written:
-   * the answer came from an abandoned epoch, from a read started before a
-   * switch, or the session is unavailable.
+   * in); `absent` are keys the answer did not return (`removed`). Returns what
+   * the store did with each patched row, by its key; a key without an owner is
+   * not listed. `"discarded"` — nothing was written: the answer came from an
+   * abandoned epoch, from a read started before a switch, or the session is
+   * unavailable.
    */
   apply(
     object: ObjectName,
     answer: { rows: readonly ServerRow[]; absent: readonly Key[] },
     readEpoch: number,
     versionEpoch: string | null
-  ): "applied" | "discarded"
+  ): ReadonlyMap<Key, PutResult> | "discarded"
   purge(
     object: ObjectName,
     target: { keys: readonly Key[] } | { scope: string | null },

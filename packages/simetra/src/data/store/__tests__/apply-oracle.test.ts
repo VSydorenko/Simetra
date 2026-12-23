@@ -488,9 +488,14 @@ describe("outside a view the result of `put` asks for nothing", () => {
       values: { ...row.values, ref: BEFORE },
     }
     st.write((s) => st.rows.disown(s, BEFORE))
-    commit(st, (w) =>
-      w.apply(TASK, { rows: [row, alien], absent: [] }, 20, "e".repeat(64))
-    )
+    let results: ReturnType<Writer["apply"]> | undefined
+    commit(st, (w) => {
+      const patch = { rows: [row, alien], absent: [] }
+      results = w.apply(TASK, patch, 20, "e".repeat(64))
+    })
+    // Ключа без власника в результатах немає: його `put` не кликали.
+    const refused = { result: "rejected", reason: "absent-newer", since: 45 }
+    expect(results).toEqual(new Map([[ROW, refused]]))
     expect(st.puts.judged).toEqual(["rejected absent-newer 45"])
     expect(st.look()).toEqual(seen({ removed: true, owned: true }))
     expect(st.rows.get(BEFORE)).toBeUndefined()
