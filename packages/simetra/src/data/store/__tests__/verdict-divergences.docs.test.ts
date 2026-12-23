@@ -238,7 +238,7 @@ const ROW: Divergence = {
   closes: "Б1",
 }
 const LINE =
-  "| 2 | живий | Р1 | пише | відкидає | `values.title`, `tail` | посилює | Б1 |  |"
+  "| 2 | живий | Р1 | пише | відкидає | `values.title`, `tail` | посилює | Б1 |"
 const report = (...lines: string[]) =>
   ["| №   | Клітинка |", "| --- | --- |", ...lines].join("\n")
 
