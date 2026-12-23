@@ -738,14 +738,16 @@ describe("rulesOf: the table cell of a flight", () => {
     }
     expect(keys("signal", "K1")).toMatchObject({
       keysFailure: "composition-unconfirmed",
-      discardedAnswer: "nothing",
+      discardedAnswer: "composition-unconfirmed",
     })
     expect(keys("requirement", "K3")).toMatchObject({
       keysFailure: "requirement-budget",
+      discardedAnswer: "nothing",
     })
-    // K2 — перевизначення коду: збій як K1, а не як хвіст K3.
+    // K2 — перевизначення коду: збій і відкинуте як K1, а не як хвіст K3.
     expect(keys("requirement", "K2")).toMatchObject({
       keysFailure: "composition-unconfirmed",
+      discardedAnswer: "composition-unconfirmed",
     })
     expect(keys("write-confirm", "K4")).toMatchObject({
       keysFailure: "reply-to-requester",

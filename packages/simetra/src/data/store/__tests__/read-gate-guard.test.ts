@@ -819,11 +819,9 @@ const PLACES: readonly Group[] = [
   {
     inventory: false,
     reason:
-      "Публічні ознаки й публічне API: `core.visible`, прапор знімка, відмова мутації `stale-client` журналу, відмова виклику закритого ядра (`view`, `subscribe`, `hydrate`, `dehydrate`, причина закриття нової мутації `update` чи `create`), знімок закритого вигляду (`getSnapshot`), токен журналу мутацій і збирач фактів допуску запису `admitWrite` — не рішення читати; відповідь `can`: `unavailable` — той самий предикат, що судить `admit`; `onFlush` — разове сповіщення слухачів прав при переході сесії в `unavailable` (`docs/architecture/client-data.md` «Кеш прав клієнта»); не рішення читати",
+      "Публічні ознаки й публічне API: `core.visible`, прапор знімка, відмова мутації `stale-client` журналу, відмова виклику закритого ядра (`view`, `subscribe`, `hydrate`, `dehydrate`, причина закриття нової мутації `update` чи `create`), знімок закритого вигляду (`getSnapshot`), токен журналу мутацій і збирач фактів допуску запису `admitWrite` — не рішення читати",
     sites: [
       "core.ts::createCore.core.visible gate.tabHidden",
-      "core.ts::createCore.core.can gate.discardBound",
-      "core.ts::createCore.notifyRightsOnUnavailable gate.discardBound",
       "subsets.ts::createRegistry.idleSnapshot staleObjects via RegistryContext.isStale",
       "overlay.ts::createOverlay.judge staleObjects via createOverlay.isStale",
       "overlay.ts::createOverlay.judge token",
@@ -962,9 +960,7 @@ const PLACES: readonly Group[] = [
     reason:
       "(iv) Таймерні запити шлюзу, до яких шлях доходить, ставлячи строк (`scheduler.request`): строк і такт планувальника, строк знімка прав; читання такту судить `admit`",
     sites: [
-      "core.ts::createCore.scheduler.tick gate.discardBound",
       "core.ts::createCore.scheduler.tick gate.staleObject",
-      "core.ts::createCore.schedulerDue gate.discardBound",
       "core.ts::createCore.schedulerDue gate.staleObject",
       "core.ts::createCore.rightsDueAt gate.tabHidden",
       "scheduler.ts::createScheduler.fire gate.closed via SchedulerContext.closed",

@@ -113,7 +113,7 @@ export interface DataRuntime {
    *   a container) or on a boundary the snapshot does not describe; the object
    *   has no rights contract; a scoped object is asked without a scope; the
    *   catalog carries no rights snapshot; or no rights read is coming (no
-   *   subscriber, the retry budget is spent, the session is unavailable).
+   *   subscriber, the retry budget is spent).
    *   Show the command active: the database is the barrier and refuses with
    *   `command.forbidden`.
    *

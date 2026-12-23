@@ -136,8 +136,6 @@ export type CoreCanAnswer =
        * знімка з невичерпаним бюджетом, гідратація.
        */
       readonly reading: boolean
-      /** Сесія `unavailable()`: відповіді, зокрема знімка, вже не пишуться. */
-      readonly unavailable: boolean
     }
 
 /** What `can` judges an action on: the scope of a scoped object, a row. */
@@ -243,17 +241,15 @@ export function judgeCan(
 /**
  * Шар відповіді права: чотири відповіді з
  * внутрішньої. `undefined` — рантайму немає чи він закритий: читання не
- * буде. Клас «вирішить знімок» чекає лише поки каталог має знімок прав,
- * читання `rights` у польоті чи заплановане й сесія не `unavailable`; інакше
- * — суд бази, а не вічне очікування.
+ * буде. Клас «вирішить знімок» чекає лише поки каталог має знімок прав і
+ * читання `rights` у польоті чи заплановане; інакше — суд бази, а не вічне
+ * очікування. Межа відкинутих сесії тут не факт: права читаються й за нею, а
+ * збої так само вичерпують бюджет повтору.
  */
 export function answerOf(answer: CoreCanAnswer | undefined): CanAnswer {
   if (answer === undefined) return "server-decides"
   if (answer.answer !== "unknown") return answer.answer ? "allowed" : "denied"
-  return answer.cause === "snapshot" &&
-    answer.catalogRights &&
-    answer.reading &&
-    !answer.unavailable
+  return answer.cause === "snapshot" && answer.catalogRights && answer.reading
     ? "awaiting-snapshot"
     : "server-decides"
 }

@@ -147,7 +147,6 @@ describe("O3 self-check", () => {
       "discard-bound",
       "stale-object",
       "purged",
-      "card-without-duty",
       "retry-pause",
     ]
     for (const state of states) {
