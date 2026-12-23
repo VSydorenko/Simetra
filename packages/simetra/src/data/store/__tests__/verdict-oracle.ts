@@ -66,6 +66,8 @@ export interface Input {
   readonly copy?: "version" | "value" | "field" | "epoch"
   /** The section holds lines, or another section of the owner newer ones. */
   readonly lines?: "held" | "newer section"
+  /** The live row is older than the marks and the answer; default newer. */
+  readonly stored?: "early"
   /** The tail read, started after every mark, has answered too. */
   readonly then?: "tail"
 }
@@ -315,7 +317,11 @@ export async function verdictOf(input: Input): Promise<Verdict> {
 
   if (marks.includes("DP<R") && input.pair !== "root") await snapshot!()
   if (input.memory) epochs.remember(id, 9, E)
-  const early = entry.endsWith("<R") || entry === "RS=R" || kind === "journal"
+  const early =
+    entry.endsWith("<R") ||
+    entry === "RS=R" ||
+    kind === "journal" ||
+    input.stored === "early"
   if (early && entry !== "none") store(EARLY)
   if (entry === "EH<R") hideAt(15)
   if (entry === "RS<R") removeAt(15)
@@ -547,6 +553,7 @@ const REFUSED = seen({ values: { title: 40 }, tail: true })
 const HIDDEN = seen({ values: { title: 40 }, hidden: true, tail: true })
 const HIDDEN_STILL = seen({ values: { title: 40 }, hidden: true })
 const OLD_HIDDEN = seen({ values: { title: 10 }, hidden: true, tail: true })
+const OLD_REFUSED = seen({ values: { title: 10 }, tail: true })
 const OLD_STILL = seen({ values: { title: 10 }, hidden: true })
 const SHOWN = seen({ values: { title: 50 } })
 const GONE = seen({ removed: true })
@@ -684,6 +691,27 @@ export const CELLS: readonly Cell[] = [
       divergence: 2,
       leaks: true,
     }),
+    // Вік запису реакції не змінює: рядок, старіший і за позначку, і за R.
+    [[], "write", WRITTEN, { stored: "early" }],
+    [[], "write", WRITTEN, { ...moved, stored: "early" }],
+    [
+      ["HM*"],
+      "reject unproven",
+      OLD_REFUSED,
+      { stored: "early", divergence: 52 },
+    ],
+    ...each(["HZ:K", "HZ:S"], "reject unproven", OLD_REFUSED, {
+      stored: "early",
+      divergence: 53,
+      leaks: true,
+    }),
+    [
+      ["P:T"],
+      "hide moved-into-marked",
+      OLD_HIDDEN,
+      { ...moved, stored: "early" },
+    ],
+    [["DP"], "hide denied", OLD_HIDDEN, { ...moved, stored: "early" }],
     // Переїзд: доведений ховає, нижча версія нічого не доводить.
     [["P:T"], "hide moved-into-marked", HIDDEN, moved],
     [["P:T"], "hide moved-into-marked", HIDDEN, equal],
@@ -743,6 +771,8 @@ export const CELLS: readonly Cell[] = [
     // Нижча версія переїзду не доводить: лишаються HM і HZ, рядок стоїть з хвостом.
     [["HM", "P:T"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
     [["HM", "DP"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
+    [["HM*", "P:T"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
+    [["HM*", "DP"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
     [["HZ:K", "P:T"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
     [["HZ:K", "DP"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],
     [["HZ:S", "P:T"], "reject unproven", REFUSED, { ...lower, divergence: 29 }],

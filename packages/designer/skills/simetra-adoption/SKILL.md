@@ -343,9 +343,11 @@ CREATE POLICY invoices_insert ON app.invoices FOR INSERT TO simetra_user
 - **Own key.** A new row is checked by an atom over another column, usually the
   reference to the container. A table without one (a root) binds the row to the
   actor without a policy function (`owner_id = (SELECT simetra.current_user_id())`).
-  `INSERT … RETURNING` or `ON CONFLICT` also checks the `SELECT` policy: if that
-  one asks for the new row's own key, add a permissive `FOR SELECT` policy over
-  the other column.
+  `INSERT … RETURNING` or `ON CONFLICT` also checks the `SELECT` policy: if it asks
+  for the new row's own key, add a permissive `FOR SELECT` one over the other column.
+- **Policies that protect nothing.** Check yourself: a table with policies has
+  `ENABLE ROW LEVEL SECURITY` (else Postgres ignores them), and no write check is
+  always true (`WITH CHECK (true)` accepts a row of any tenant).
 - **Pinned agents.** A scope pin does not narrow a verbatim policy. Narrow the
   function yourself, with one more conjunct:
   `AND m.team_id IN (SELECT simetra.rights_scope_set('<scope kind id>'::uuid))`.
@@ -402,13 +404,11 @@ WHERE org_id IS DISTINCT FROM '<tenant id of this user>';
 ROLLBACK;
 ```
 
-A Supabase session function (such as `auth.uid()`) in an expression, a function
-head or a function body fails `compile` with
-`sql.provider-function-foreign`: use `current_user_id()` as in the table.
+A Supabase session function (such as `auth.uid()`) in an expression or a function
+fails with `sql.provider-function-foreign`: use `current_user_id()` as in the table.
 
 Deleting an account (`auth.admin.deleteUser`) becomes deleting the Better Auth
-account: the user row stays and turns invalid, and the data that references it
-stays.
+account: the user row turns invalid but stays, as does the data that references it.
 
 ### Account import
 
@@ -490,9 +490,9 @@ export const Route = createFileRoute("/clients/$id")(entityCardRoute(Client))
   view and renders `ListHost`; the card route preloads the card and its
   tabular sections for the `id` path parameter and renders `CardHost`. Both
   set `ssr: true`, so the first paint already carries the user's own rows.
-- `entityListRoute(entity, { orderBy, include })` takes optional `orderBy`
-  (for example `[{ attribute: "description", direction: "asc" }]`) and
-  `include` references.
+- `entityListRoute(entity, { where, orderBy, include })`: all optional.
+  `where` is a constant condition, not protection (server policies are). For one
+  per user write a route: the same `where` in its `listQuery` and `ListHost`.
 - Do not add a data-fetching loader, a query or a store by hand: the data
   runtime of the request is already in the router context, and the route
   helpers use it.

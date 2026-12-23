@@ -64,6 +64,8 @@ const APPROVED: readonly Approved[] = [
     cells: [
       "read; live; HM,P:T; pair T; version lower",
       "read; live; HM,DP; pair T; version lower",
+      "read; live; HM*,P:T; pair T; version lower",
+      "read; live; HM*,DP; pair T; version lower",
       "read; live; HZ:K,P:T; pair T; version lower",
       "read; live; HZ:K,DP; pair T; version lower",
       "read; live; HZ:S,P:T; pair T; version lower",

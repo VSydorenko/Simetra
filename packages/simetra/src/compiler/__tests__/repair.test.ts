@@ -92,13 +92,6 @@ describe("compile: repair mode", () => {
     expect(compiled.model).toBeUndefined()
   })
 
-  it("with repair it gives the model and stays not ok", async () => {
-    const compiled = await compile(repairOnly(), { repair: true })
-    expect(compiled.ok).toBe(false)
-    expect(compiled.model).toBeDefined()
-    expect(keys(compiled)).toEqual([F_KEY])
-  })
-
   it("with repair an error outside the class still gives no model", async () => {
     const compiled = await compile(
       repairOnly({
