@@ -647,6 +647,9 @@ const WARNING_RULES: ReadonlySet<RuleCode> = new Set<RuleCode>([
  * (`create`, `add`, `declare-function`). Режим `repair` компілятора повертає з
  * ними модель, а мутація приймає таку теку, доки не додає помилки класу.
  * Кожен код класу несе `params.schema` і `params.name` — ключ помилки.
+ *
+ * Модель режиму `repair` рендериться в DDL (`folderReference`), тож код, що
+ * означає «текст не придатний для DDL», у класі не стоїть.
  */
 export const REPAIR_CLASS: ReadonlySet<RuleCode> = new Set<RuleCode>([
   "sql.definer-caller-unchecked",
@@ -661,7 +664,6 @@ export const REPAIR_CLASS: ReadonlySet<RuleCode> = new Set<RuleCode>([
   "sql.default-privileges-execute",
   "sql.function-body-session-builtin",
   "customTable.index-derived-column",
-  "customTable.sql-form",
 ])
 
 /**

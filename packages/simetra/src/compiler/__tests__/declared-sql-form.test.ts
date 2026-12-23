@@ -238,58 +238,37 @@ describe("the type of a Raw column", () => {
   })
 })
 
-describe("the refusal is of the repair class", () => {
+describe("the refusal is outside the repair class", () => {
   const broken = () => {
-    const input = files("check", "1, 2", "app")
+    const input = files("check", "1, 2")
     input.set("catalogs/Item/Item.meta.json", JSON.stringify(catalog("Item")))
     return input
   }
-  const element = { name: "note", type: "Text" }
-  const options = () => {
-    let n = 1205100
-    return {
-      schemaPath: (file: string, schemaFile: string) =>
-        `schemas-of/${file}/${schemaFile}`,
-      newId: () => uuid(++n),
-    }
-  }
-  const keys = (result: Parameters<typeof found>[0]) =>
-    found(result).map((d) => [d.code, d.params?.schema, d.params?.name])
 
-  it("repair mode gives the model and keeps the error", async () => {
+  it("repair mode gives no model", async () => {
     const result = await compile(broken(), { repair: true })
     expect(result.ok).toBe(false)
-    expect(result.model).toBeDefined()
-    expect(keys(result)).toEqual([[CODE, "app", "log"]])
+    expect(result.model).toBeUndefined()
+    expect(found(result)).toEqual([refusal("check")])
   })
 
-  it("a mutation of another object is written", async () => {
+  it("a mutation of another object is not written", async () => {
+    let n = 1205100
     const result = await addElement(
       broken(),
       {
         target: { kind: "Catalog", name: "Item" },
         collection: "attributes",
-        element,
+        element: { name: "note", type: "Text" },
       },
-      options()
-    )
-    expect(result.written).toBe(true)
-    expect(keys(result)).toEqual([[CODE, "app", "log"]])
-  })
-
-  it("a mutation that adds the error is not written", async () => {
-    const input = files("check", "1")
-    const result = await addElement(
-      input,
       {
-        target: { kind: "CustomTable", name: "Log" },
-        collection: "columns",
-        element: { ...element, default: "1, 2" },
-      },
-      options()
+        schemaPath: (file: string, schemaFile: string) =>
+          `schemas-of/${file}/${schemaFile}`,
+        newId: () => uuid(++n),
+      }
     )
     expect(result.ok).toBe(false)
     expect(result.written).toBeUndefined()
-    expect(keys(result)).toContainEqual([CODE, "public", "log"])
+    expect(found(result)).toContainEqual(refusal("check"))
   })
 })
