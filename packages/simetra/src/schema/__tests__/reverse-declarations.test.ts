@@ -1385,7 +1385,7 @@ describe("repeated adoption", () => {
     ])
   })
 
-  // Прийом бази, яку щойно привів до ладу `apply` цієї теки (#1230)
+  // Прийом бази, яку щойно привів до ладу `apply` цієї теки
   describe("a declaration the database agrees with stays", () => {
     const DEFINER = rpc("rpc", "NULL;")
     const TRIGGER =
