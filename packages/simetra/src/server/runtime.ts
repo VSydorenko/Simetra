@@ -229,9 +229,12 @@ export interface CommandRunOptions {
    * call. When it differs from the epoch of the database and at least one
    * operation has `expectedVersion`, the command rolls back and fails with
    * `command.conflict` `reason: "version"`, `object` of the first such
-   * operation and no `currentVersion`: read the row again and retry with its
-   * version and epoch. Without the option only the version numbers are
-   * compared.
+   * operation and no `currentVersion`. A phase that fails earlier because the
+   * numbers differ gives the same code with `currentVersion`; that number
+   * belongs to the epoch of the database at the refusal, so never compare it
+   * with a version the caller holds. After either refusal read the row again
+   * and retry with its version and epoch. Without the option only the version
+   * numbers are compared.
    */
   versionEpoch?: string
 }
