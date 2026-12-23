@@ -107,6 +107,8 @@ export interface ListRowProps {
   onOpen(key: string): void
   /** «Remove» of a `removed` row. */
   onRemove(): void
+  /** The client is incompatible (`isStale` of the view): the panel says so. */
+  outdated?: boolean
 }
 
 /** One row of {@link ListHost}; not part of the public API. */
@@ -161,7 +163,13 @@ export function ListRow(props: ListRowProps): ReactElement {
           )
         : null,
       // Комірок між ними немає, тож колонку стану диктору каже номер.
-      createElement(StateCell, { state, colIndex: props.columns.length + 1 })
+      createElement(StateCell, {
+        state,
+        colIndex: props.columns.length + 1,
+        // Рядки сховав несумісний клієнт, а не зміна доступу: причину каже
+        // панель, а назва стану тут була б хибною.
+        named: !(state === "hidden" && props.outdated === true),
+      })
     )
   }
   const open = () => props.onOpen(row.key)
@@ -343,6 +351,7 @@ export function ListHost(props: ListHostProps): ReactElement {
                 catalog,
                 onOpen: openCard,
                 onRemove: view.refresh,
+                outdated: view.isStale,
               }),
           })
   return createElement(

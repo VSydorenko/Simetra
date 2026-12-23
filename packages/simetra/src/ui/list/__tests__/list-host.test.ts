@@ -455,6 +455,24 @@ describe("ListHost", () => {
     ).toBe(text("app.updateRequired"))
   })
 
+  it("несумісний клієнт — одне речення й «Оновити сторінку» в панелі, рядки без значень і без хибної причини", async () => {
+    const { view, events } = await ready()
+    const c = view.container
+    expect(rowOf(c, 1).textContent).toContain("t1")
+    await act(() => events.kernelChanged(TASK))
+    await flush()
+    expect(panel(c).querySelector('[data-status="status"]')!.textContent).toBe(
+      text("app.updateRequired")
+    )
+    expect(
+      [...panel(c).querySelectorAll("button")].map((b) => b.textContent)
+    ).toEqual([text("action.reloadPage")])
+    for (const n of [1, 2, 3]) {
+      expect(stateOf(rowOf(c, n))).toBe("hidden")
+      expect(slotOf(c, n).textContent).toBe("")
+    }
+  })
+
   it("hidden — слот того самого розміру без значень і без відкриття картки", async () => {
     const { view, events, nav } = await ready()
     await act(() => events.rightsNarrowed({ hold: "except-keys" }))

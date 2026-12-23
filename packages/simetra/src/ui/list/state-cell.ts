@@ -38,10 +38,12 @@ export function StateCell(props: {
   state: DisplayState
   errorCode?: string
   stale?: boolean
+  /** `false`: the panel tells the reason of the state, so the cell is empty. */
+  named?: boolean
   /** `aria-colindex` of the cell in a row that has not all the cells. */
   colIndex?: number
 }): ReactElement {
-  const key = stateMessageKey(props.state)
+  const key = props.named === false ? undefined : stateMessageKey(props.state)
   const tone = stateTone(props.state)
   // Стан мутації старший за `stale` у назві (`docs/architecture/page-hosts.md` «Стан → показ → дії»), але факт
   // застарілості не зникає: підказка стоїть поруч. `hidden` і `removed`
