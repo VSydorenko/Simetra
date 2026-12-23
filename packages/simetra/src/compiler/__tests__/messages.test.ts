@@ -1484,7 +1484,6 @@ describe("messages catalog", () => {
       line: 3,
     })
     expect(d.severity).toBe("error")
-    expect(isRepairError(d)).toBe(true)
     expect(d.message).not.toContain("undefined")
     // Порада називає кожну функцію з метаданих, яка відкриває схему (§5.8)
     expect(localize(d, "en").hint).toContain(

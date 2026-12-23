@@ -69,7 +69,7 @@ const rightsIf = (action: string) => {
 }
 const KEY = "00000000-0000-4000-8000-000000006530"
 const READ = (at: string, recorder: string) =>
-  `SELECT b.* FROM public.task_hours_balance(${at}, ${recorder}) b WHERE b.org_id = v_old.org_id AND public.task_hours_simetra_key_code(b.org_id, b.region_id, b.grade) = ANY(v_codes)`
+  `SELECT b.* FROM public.task_hours_balance(${at}, ${recorder}) b WHERE b.org_id = v_old.org_id AND public.task_hours_simetra_key_code(b.org_id, b.region_id, b.grade) = ANY(shell.v_codes)`
 const NONE = "NULL::text, NULL::uuid, false"
 
 describe("<doc>_<reg>_balance_check: форма одиниці", () => {
@@ -147,12 +147,12 @@ describe("<doc>_<reg>_balance_check: тіло", () => {
       ifAt(s, "current_setting('transaction_isolation') <> 'read committed'"),
       ifAt(
         s,
-        "(SELECT simetra.command_action()) IS NULL OR (SELECT simetra.command_action()) NOT IN ('post', 'unpost') OR (SELECT simetra.command_root('task_report')) IS DISTINCT FROM p_id"
+        "(SELECT simetra.command_action()) IS NULL OR (SELECT simetra.command_action()) NOT IN ('post', 'unpost') OR (SELECT simetra.command_root('task_report')) IS DISTINCT FROM $1"
       ),
       ifAt(s, "NOT FOUND"),
       ifAt(s, rightsIf("post")),
       ifAt(s, rightsIf("unpost")),
-      ifAt(s, "p_moment = 'document'"),
+      ifAt(s, "$2 = 'document'"),
     ]
     expect(order.every((i) => i >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
@@ -172,11 +172,11 @@ describe("<doc>_<reg>_balance_check: тіло", () => {
     )
   })
 
-  it("контекст: дія post чи unpost і корінь p_id; чужий — command.context", () => {
+  it("контекст: дія post чи unpost і корінь — документ; чужий — command.context", () => {
     const s = shape()
     const i = ifAt(
       s,
-      "(SELECT simetra.command_action()) IS NULL OR (SELECT simetra.command_action()) NOT IN ('post', 'unpost') OR (SELECT simetra.command_root('task_report')) IS DISTINCT FROM p_id"
+      "(SELECT simetra.command_action()) IS NULL OR (SELECT simetra.command_action()) NOT IN ('post', 'unpost') OR (SELECT simetra.command_root('task_report')) IS DISTINCT FROM $1"
     )
     expect(raiseValues(s[i + 1]!)).toEqual(
       expect.arrayContaining([E.context.errcode, E.context.message])
@@ -201,7 +201,7 @@ describe("<doc>_<reg>_balance_check: тіло", () => {
       expect(raiseValues(s[i + 1]!)).toContain(E.forbidden.noRight)
   })
 
-  it("звуження — разом: носій документа з шапки за p_id і код ключа з множини реєстратора", () => {
+  it("звуження — разом: носій документа з шапки і код ключа з множини реєстратора", () => {
     const s = returnQueries(shape())
     expect(s).toHaveLength(3)
     for (const q of s) {
@@ -212,24 +212,24 @@ describe("<doc>_<reg>_balance_check: тіло", () => {
       expect(text).toContain("v_old")
     }
     const sql = unit().sql
-    expect(sql).toContain(`-> ('${KEY}:task_report:' || p_id::text)`)
+    expect(sql).toContain(`-> ('${KEY}:task_report:' || $1::text)`)
     expect(sql).toContain("simetra.touched_keys")
   })
 
-  it("момент: document — дата шапки з реєстратором і p_id включно; current — p_at NULL; date — (p_at, NULL, NULL)", () => {
+  it("момент: document — дата шапки з реєстратором-документом включно; current — момент NULL; date — ($3, NULL, NULL)", () => {
     const s = shape()
     const queries = returnQueries(s).map((q) =>
       JSON.stringify(q.expressions[0]!.tree)
     )
     expect(queries).toEqual(
       [
-        READ("v_old.date", "'task_report', p_id, true"),
+        READ("v_old.date", "'task_report', $1, true"),
         READ("NULL::timestamptz", NONE),
-        READ("p_at", NONE),
+        READ("$3", NONE),
       ].map((sql) => JSON.stringify(tree(sql)))
     )
-    // Невідомий момент і `date` без `p_at` — command.invalid, не мовчазне «поточне».
-    expect(raiseValues(s[ifAt(s, "p_at IS NULL") + 1]!)).toEqual(
+    // Невідомий момент і `date` без моменту — command.invalid, не мовчазне «поточне».
+    expect(raiseValues(s[ifAt(s, "$3 IS NULL") + 1]!)).toEqual(
       expect.arrayContaining([E.invalid.errcode, E.invalid.message, "p_at"])
     )
     expect(unit().sql).toContain("DETAIL = 'p_moment'")

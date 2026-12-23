@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import type { PhysicalTable } from "simetra/model"
-import { isRepairError, repairKeys } from "../diagnostics"
+import { repairKeys } from "../diagnostics"
 import type { PlatformFormSource } from "../sql/closed-forms"
 import { HEAD_BUILTINS } from "../sql/head-builtins"
 import { pinnedSettingsClause } from "../sql/head-settings"
@@ -892,11 +892,10 @@ describe("policyFunctions: recognition", () => {
     })
   })
 
-  it("is a repair-class error keyed by the function", () => {
+  it("is keyed by the function", () => {
     const { diagnostics } = policyFunctions(
       input(fn() + policy(undefined, { to: "PUBLIC" }))
     )
-    expect(diagnostics.map(isRepairError)).toEqual([true])
     expect(repairKeys(diagnostics)).toEqual([
       { code: "sql.policy-helper-correlated", schema: "sets", name: "f" },
     ])

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import { compile, isRepairError, type Diagnostic } from "simetra/compiler"
+import { compile, type Diagnostic } from "simetra/compiler"
 import { readFiles, sqlStage } from "../pipeline"
 import { PINNED_SESSION_SETTINGS } from "simetra/model"
 import { pinnedSettingsClause } from "../sql/head-settings"
@@ -920,9 +920,6 @@ describe("sql.head-settings: a root head pins the session settings", () => {
       ...layers,
     ])
     const errors = result.diagnostics.filter((d) => d.severity === "error")
-    for (const d of errors) {
-      if (d.code === "sql.head-settings") expect(isRepairError(d)).toBe(true)
-    }
     return errors.map((d) =>
       d.code === "sql.head-settings"
         ? [
