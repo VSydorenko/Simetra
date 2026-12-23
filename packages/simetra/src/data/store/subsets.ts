@@ -14,7 +14,6 @@ import {
   type DataStateCode,
 } from "../errors"
 import type { Defects } from "./defects"
-import { keyId } from "./epoch"
 import { formOf, type Form, type ObjectState } from "./forms"
 import { includeKeys, refsOf } from "./include"
 import { changesObjectOf, lazyFieldStale, visibleRow } from "./object-store"
@@ -1065,16 +1064,25 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   /**
-   * The owner was hidden by `hide` after `epoch`: `hiddenAt` of its header,
-   * or the mark of the key, which outlives the entry. A horizon mark is not
+   * The owner of a section was hidden by `hide` after `epoch`; `evicted` — or
+   * an evicted mark might have been that `hide`. Without it a horizon is not
    * one: the tail re-read of the header resolves it, and the section follows
    * the header revision (Р36).
    */
-  function hiddenAfter(o: ObjectState, owner: Key, epoch: number): boolean {
-    return (
-      (o.rows.get(owner)?.hiddenAt ?? -1) > epoch ||
-      session.epochs.hiddenSince(keyId(o.name, owner), epoch)
-    )
+  function hiddenAfter(
+    o: ObjectState,
+    owner: Key,
+    epoch: number,
+    evicted = false
+  ): boolean {
+    const header = o.rows.get(owner)
+    // Пару не питають: `hide` і його горизонт стоять на ключі власника.
+    return session.verdict
+      .marks(o.name, owner, header, undefined, epoch)
+      .some(
+        ({ kind, role }) =>
+          role === "key" && (kind === "hide" || (evicted && kind === "horizon"))
+      )
   }
 
   /**
@@ -1121,10 +1129,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     const spec = s.form.spec
     if (spec.kind !== "section") return false
     const o = s.form.object
-    return (
-      hiddenAfter(o, spec.owner, start) ||
-      session.epochs.evictedSince(keyId(o.name, spec.owner), start)
-    )
+    return hiddenAfter(o, spec.owner, start, true)
   }
 
   /**

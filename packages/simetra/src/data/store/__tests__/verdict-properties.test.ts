@@ -276,7 +276,7 @@ describe("no violation outside the rows of the report", () => {
 
   // К1, К2 і К5 — клітинки `HM` і `HZ` живого запису, К3 і К4 — його `HZ:T`:
   // їхню послідовність і значення судить оракул, тут — лише клас порушення.
-  const leaking = CELLS.filter((c) => c.leaks && c.kind !== "section")
+  const leaking = CELLS.filter((c) => c.leaks)
   // Вік збереженого значення міняє літерал рядка звіту, а не порушення.
   const classOfRow = ({ divergence }: Cell) =>
     divergence === 53 ? 2 : divergence

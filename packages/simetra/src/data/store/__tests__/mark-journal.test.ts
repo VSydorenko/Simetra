@@ -32,7 +32,11 @@ function leaky(tombstonesMax = 1000) {
     { name: OBJECT, entry: catalogEntry(), rows: store, sections },
   ])
   const never = () => false
-  const blind = { buriedSince: never, evictedSince: never, hiddenSince: never }
+  const none = () => undefined
+  const blind = {
+    ...{ buriedSince: never, evictedSince: never, hiddenSince: never },
+    ...{ tombstoneAt: none, hiddenMarkAt: none, denied: never },
+  }
   Object.assign(epochs, { ...blind, lastPairBurial: () => 0 })
   const answer = (values: Values) =>
     Object.assign(row(K1, 1, values), { versionEpoch: V })
@@ -59,7 +63,10 @@ function leaky(tombstonesMax = 1000) {
     /** Marks the key; the row stays shown unless it is `hidden`. */
     hide(k = K1, hidden = false) {
       write((scope) => store.hideKeys(scope, [k]))
-      if (!hidden) delete store.get(k)?.stale.hidden
+      const e = store.get(k)
+      if (!hidden) delete e?.stale.hidden
+      // Той самий час `hide`, що й мітка `epochs`: сліпе сховище не знає обох.
+      delete e?.hiddenAt
     },
     purge: (scope: string) => epochs.buryPair(OBJECT, scope),
     buryObject: (name = OBJECT) => epochs.buryObject(name, epochs.next()),

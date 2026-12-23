@@ -10,11 +10,12 @@ import { journalOf, journalOfCore, type MarkJournal } from "./mark-journal"
 import { T, grant, orgRoot, scopes, taskR } from "./rights-support"
 import { K1, OBJECT, S, harness, row } from "./store-support"
 import { seen, type Observation, type Observed } from "./verdict-divergences"
+import { watchVerdict } from "./verdict-watch"
 
 /*
  * Адаптер оракула вердикту: будує вхід клітинки А.2 зі справжніх епох, сховищ
  * і знімка прав та дає спостережне; дані — `CELLS`. Блок #954 змінює тут лише
- * `act` і `Verdict.verdict`, не дані.
+ * `act` і джерело `Verdict.verdict`, не дані.
  *
  * Епохи закріплено: старе читання 10, позначка чи слот до R — 15, R — 20,
  * позначки — від 25, новіше читання 40, слот після R — 45, читання хвоста — 50. Значення `title` є
@@ -73,7 +74,7 @@ export interface Input {
 }
 
 export interface Verdict extends Observed {
-  /** Block #954 fills both from the verdict; none — not compared. */
+  /** The answer of `session.verdict`, or the rule of the store after it. */
   readonly verdict?: string
   readonly since?: number
   /** The epoch of the key tombstone or of the slot of the prepared input. */
@@ -287,6 +288,13 @@ export const writeBackTo = (
   ...args: Parameters<ObjectStore["writeBack"]>
 ) => rows.writeBack(...args)
 
+/** What the section store answers once the verdict let the lines through. */
+const SECTION_RESULTS = {
+  written: "written",
+  rejected: "reject owner-version",
+  stale: "stale null-lines",
+} as const
+
 /** Builds the input, gives the stores one answer started at R and looks. */
 export async function verdictOf(input: Input): Promise<Verdict> {
   const { kind, entry, marks } = input
@@ -388,7 +396,7 @@ export async function verdictOf(input: Input): Promise<Verdict> {
       const value = [{ key: K1, values: { of } }]
       const epoch = of === R ? versionEpoch : E
       const rest = [version, epoch, of, scope, "owner-section"] as const
-      sections.put(s, K1, section, value, ...rest)
+      return sections.put(s, K1, section, value, ...rest)
     })
   if (input.lines !== undefined) {
     at(LATE)
@@ -407,6 +415,7 @@ export async function verdictOf(input: Input): Promise<Verdict> {
     })
   /** The caller's part of the outcome: the row in its result, its re-read. */
   let outcome = { answered: false, tail: false }
+  let verdict: string | undefined
   const act: Record<Kind, () => void> = {
     read: () => judged((s) => rows.put(s, answer, R, true)),
     marker() {
@@ -443,7 +452,14 @@ export async function verdictOf(input: Input): Promise<Verdict> {
       // Без запису доказ видно лише за тим, що старша відповідь рядка не садить.
       if (entry === "none") judged((s) => rows.put(s, answer, R, true))
     },
-    section: () => lines("lines", R, version),
+    section() {
+      const asked = watchVerdict(epochs, "section", K1)
+      const result = lines("lines", R, version)
+      const judged = asked()
+      if (judged?.act === "reject") verdict = `reject ${judged.reason}`
+      // Далі відмовляє лише правило версій самого сховища.
+      else if (judged !== undefined) verdict = SECTION_RESULTS[result]
+    },
     restore() {
       at(LATE)
       const none = { lazyVersions: new Map(), lazyIn: new Map() }
@@ -496,7 +512,8 @@ export async function verdictOf(input: Input): Promise<Verdict> {
   // До закриття: воно спорожнює сховища.
   journal.check()
   stage.close?.()
-  return { read: R, seen: observed, evidence, after: now, journal }
+  const common = { read: R, seen: observed, evidence, after: now, journal }
+  return verdict === undefined ? common : { ...common, verdict }
 }
 
 /** A cell of А.2: the input, the verdict with its reason and what is seen. */
@@ -930,11 +947,7 @@ export const CELLS: readonly Cell[] = [
     ...each(KEY, "reject marked", NOTHING),
     [[], "written", LINES, moved],
     ...each(["P:S", "P:T", "HZ:T"], "reject marked", NOTHING, moved),
-    ...each(["HZ:S"], "reject marked", NOTHING, {
-      ...moved,
-      divergence: 13,
-      leaks: true,
-    }),
+    ...each(["HZ:S"], "reject marked", NOTHING, moved),
     [["DP"], "reject denied", NOTHING, moved],
     [["DP<R"], "reject denied", NOTHING, { ...moved, divergence: 26 }],
     [["DP"], "written", LINES, { pair: "root" }],

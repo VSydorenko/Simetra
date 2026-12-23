@@ -121,14 +121,6 @@ export const DIVERGENCES: readonly Divergence[] = [
     closes: "Б1",
   },
   {
-    n: 13,
-    forecast: "Р9",
-    read: 20,
-    main: seen({ values: { lines: 20 } }),
-    target: seen({}),
-    closes: "Б1",
-  },
-  {
     n: 14,
     forecast: "Р25",
     read: 20,

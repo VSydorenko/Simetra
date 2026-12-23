@@ -24,13 +24,50 @@ import {
   type Cell,
   type Entry,
   type Input,
+  type Kind,
   type MarkName,
 } from "./verdict-oracle"
 
 /*
  * Оракул вердикту (спека вердикту §6.1): кожен рядок таблиці А.2 на справжніх
- * сховищах. Причину порівнює блок #954, коли адаптер почне її віддавати.
+ * сховищах. Причину дає `session.verdict`: її порівнює кожен вид, крім ще не
+ * перенесених на вердикт (`NOT_MOVED`).
  */
+
+vi.mock("../session", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../session")>()
+  const { register } = await import("./verdict-watch")
+  return {
+    ...real,
+    createSession: (...args: Parameters<typeof real.createSession>) => {
+      const session = real.createSession(...args)
+      register(session)
+      return session
+    },
+  }
+})
+
+/** The kinds whose path does not ask the verdict yet; the list only shrinks. */
+const NOT_MOVED: ReadonlySet<Kind> = new Set<Kind>([
+  ...(["read", "marker", "write-back", "write-back-new"] as const),
+  ...(["journal", "absence", "restore"] as const),
+])
+
+/**
+ * `marked` of a cell is the reason of its marks by the order of А.2, computed
+ * from the input and not from the answer. An unknown pair is asked by the last
+ * burial of any pair, so an evicted tombstone of a pair is still a certain one.
+ */
+function expectedVerdict({ verdict, marks, pair }: Cell): string {
+  const unknown = pair === "unknown"
+  const certain = marks.some(
+    (mark) =>
+      mark === "K" ||
+      mark.startsWith("P:") ||
+      (unknown && ["HZ:S", "HZ:T", "DP"].includes(mark))
+  )
+  return verdict.replace(/ marked$/, certain ? " buried" : " unproven")
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
@@ -41,13 +78,18 @@ afterEach(() => {
 
 describe("the target table А.2", () => {
   const judged = { values: 0, lines: 0, marks: 0 }
+  const reasons = new Map<Kind, number>()
 
   async function observe(cell: Cell) {
     const got = await verdictOf(cell)
-    const { verdict, since } = cell
+    const { kind, since, divergence } = cell
     if (since !== undefined) expect(got.evidence).toBe(since)
-    if (got.verdict !== undefined)
-      expect([got.verdict, got.since]).toEqual([verdict, since])
+    if (NOT_MOVED.has(kind)) expect(got.verdict).toBeUndefined()
+    // Поки рядок звіту відкритий, причина цілі ще не настала.
+    else if (divergence === undefined) {
+      reasons.set(kind, (reasons.get(kind) ?? 0) + 1)
+      expect([got.verdict, got.since]).toEqual([expectedVerdict(cell), since])
+    }
     // Звільнена клітинка мусить справді порушувати, інакше звільнення зайве.
     if (cell.leaks) expect(got.journal.violations).not.toEqual([])
     else expect(got.journal.violations).toEqual([])
@@ -77,6 +119,9 @@ describe("the target table А.2", () => {
   afterAll(() => {
     // Журнал, який нічого не судив, порушень не знайшов би.
     for (const count of Object.values(judged)) expect(count).toBeGreaterThan(0)
+    const moved = new Set(CELLS.map(({ kind }) => kind))
+    for (const kind of NOT_MOVED) moved.delete(kind)
+    expect(new Set(reasons.keys())).toEqual(moved)
   })
 })
 
