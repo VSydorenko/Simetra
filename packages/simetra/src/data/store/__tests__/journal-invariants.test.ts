@@ -733,6 +733,28 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
     expect(c.of(a)).toEqual({ kind: "unknown", cause: "Н-3", step: 0 })
   })
 
+  // Рядок видалено, доки його не показував жоден вигляд: показ переходу не
+  // датує, тож правку, зроблену після видалення, він не стирає.
+  it.each<{ by: string; before: ("synced" | undefined)[] }>([
+    { by: "shown, then hidden from the views", before: ["synced", undefined] },
+    { by: "never shown", before: [undefined] },
+  ])(
+    "unknown Н-3: a row first shown removed was not shown the moment before: $by",
+    ({ before }) => {
+      const { c, make, shown, moment } = setup()
+      for (const state of before)
+        moment(state === undefined ? undefined : shown(state))
+      const step = before.length
+      const a = make()
+      moment(shown("removed"))
+      expect(c.of(a)).toEqual({ kind: "unknown", cause: "Н-3", step })
+      // Далі епізод уже показано: новий виклик він не чіпає.
+      const b = make()
+      moment(shown("removed"))
+      expect(c.of(b)).toEqual({ kind: "kept" })
+    }
+  )
+
   it("sticky: an unknown stays unknown after an exact cause, an erasure keeps its step", () => {
     const { c, make, shown, moment, noRow } = setup()
     const a = make()
@@ -740,9 +762,10 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
     c.purge(K)
     expect(c.of(a)).toEqual({ kind: "unknown", cause: "Н-3", step: 0 })
     const b = make()
+    moment(shown("synced"))
     moment(shown("removed"))
     moment(shown("removed"), { answers: [noRow] })
-    expect(c.of(b)).toEqual({ kind: "erased", step: 1 })
+    expect(c.of(b)).toEqual({ kind: "erased", step: 2 })
   })
 
   // Н-5 вузький: пара стирає лише черги, чий ключ міг мати її скоуп від

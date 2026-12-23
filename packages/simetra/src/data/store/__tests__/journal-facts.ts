@@ -140,13 +140,14 @@ export interface KeyAnswer {
  *   (`queued` at the last moment) settled `dropped` with
  *   `data.mutation-erased` (the core settles a queued call at the erasure
  *   itself; a call in flight settles later, so its settling dates nothing;
- *   the caller's own `cancel` gives `settled`), the first transition of the
- *   key's view into `removed`;
+ *   the caller's own `cancel` gives `settled`), a transition of the
+ *   key's view into `removed` seen by two moments in a row;
  * - `unknown` only from Н-1…Н-3: an answer «no row» while the key's episode
  *   `removed` already went on (the core erases again only when the answer
  *   passed the epoch gate), a list of several keys without the key (the core
  *   may erase without the view going `removed`), an answer «no row» for a key
- *   no view shows; an absence read before a call and applied after it (Н-1
+ *   no view shows, or its row shown `removed` with no view of it the moment
+ *   before (Н-3); an absence read before a call and applied after it (Н-1
  *   too: the view waits for its `include` read, so an absence not seen applied
  *   stays open while the fake holds a read); Н-5: a purge of a pair
  *   (or a rights pass denying it) erases the queues whose attempt started in
@@ -170,6 +171,8 @@ export function erasureClassifier<R>(deps: {
   const queued = new Set<R>()
   /** Whether the key's view showed it `removed` when a view last showed it. */
   const removedSeen = new Map<Key, boolean>()
+  /** The keys a view showed not `removed` at the last moment. */
+  let present = new Set<Key>()
   /** The answers «no row» of a key not seen applied, while the fake holds a read. */
   const openAbsence = new Map<Key, number>()
   /** The scopes of each key at the last moment (`undefined` — not known). */
@@ -254,14 +257,21 @@ export function erasureClassifier<R>(deps: {
       const entered = new Set<Key>()
       for (const [key, row] of moment.rows) {
         const removed = row?.state === "removed"
-        if (removed && was.get(key) !== true) {
+        // Перехід датують лише дві сусідні миті. Рядок, показаний уже
+        // `removed`, видалено будь-коли без вигляду, хоч би й до правки.
+        if (removed && present.has(key)) {
           erase(key)
           entered.add(key)
-        }
+        } else if (removed && was.get(key) !== true) unknown(key, "Н-3")
         // Ключ, якого жоден вигляд не показує, епізоду не закінчує: той самий
         // `removed`, показаний знову, — не новий перехід.
         if (row !== undefined) removedSeen.set(key, removed)
       }
+      present = new Set(
+        [...moment.rows]
+          .filter(([, row]) => row !== undefined && row.state !== "removed")
+          .map(([key]) => key)
+      )
       for (const a of moment.answers) {
         if (a.asked.length > 1) {
           for (const key of a.asked)
