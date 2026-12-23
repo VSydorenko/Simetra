@@ -463,8 +463,8 @@ describe("purge", () => {
       reason: "access-changed",
       rows: [],
     })
-    // Прибрана картка не дочитує й лишається `purged`.
-    handle.refresh()
+    // Сама прибрана картка не дочитує й лишається `purged`; дія користувача
+    // відкриває її заново (`purged-reopen.test.ts`).
     await settle()
     expect(handle.getSnapshot().status).toBe("purged")
     expect(inspect.rowCount()).toBe(0)

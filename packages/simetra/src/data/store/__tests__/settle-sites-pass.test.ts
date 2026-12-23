@@ -335,7 +335,7 @@ describe("the tail point settles through the pass", () => {
   const hide = (h: CoreHarness) =>
     void h.core.commit((w) => w.hideByHorizon(TASK, [key(1)]), h.core.token())
 
-  it("runs the epoch gate and the write, in the order of the steps", async () => {
+  it("runs the epoch gate, the write and the step-7 seam, in the order of the steps", async () => {
     const { h, unsubscribe } = await loaded(FULL, 3)
     await settle()
     seen.calls.length = 0
@@ -344,6 +344,7 @@ describe("the tail point settles through the pass", () => {
     expect(seen.calls.filter((c) => c.startsWith("keys K3 "))).toEqual([
       "keys K3 gate",
       "keys K3 apply",
+      "keys K3 settleTarget",
     ])
     unsubscribe()
   })

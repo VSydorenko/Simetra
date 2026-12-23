@@ -24,10 +24,10 @@ import type {
   ServerRow,
   Writer,
 } from "./types"
-import { required, settleTarget, type Subset } from "./subsets"
+import { required, requireUnreadKeys, type Subset } from "./subsets"
 import { isPermit, type Flight } from "./sync/flight"
 import { retryLeft, retryPause } from "./sync/retry-budget"
-import { rulesOf, settleAfter, type SettleEntry } from "./sync/settle-pass"
+import { settleAfter, type SettleEntry } from "./sync/settle-pass"
 import {
   activeViews,
   createWriter,
@@ -1145,26 +1145,17 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         // Приймач зупинено: нічого не пишеться й журналу пізньої відповіді
         // немає (Власного токена приймач не має, див. `token` вище).
         quiet: () => stopped,
-        // Збій читання не губить сигнал: вигляди об'єкта чекають перечитування
-        // («склад не підтверджено») — клітинка збою ключів, а
-        // для K2 її перевизначає код рядка. Вимогу ставить шов кроку 7, а не
-        // гачок кроку 3: той самий вхід, що в усіх осідань стану цілі.
-        // Відповідь, яку відкинула брама епох чи не вдалось застосувати, сигнал
-        // так само не виконала, тож клітинку вибирає наслідок проходу.
-        settleTarget: (flight, outcome, _evidence, failure) => {
-          const rules = rulesOf(flight)
-          const left =
-            outcome === "discarded-by-epoch"
-              ? rules.discardedAnswer
-              : outcome === "failed"
-                ? rules.keysFailure
-                : undefined
-          if (left !== "composition-unconfirmed") return
-          for (const s of subsetsOf(writer, entry.job.o))
-            settleTarget(s, flight, outcome, failure, {
-              unconfirmedSince: since,
-            })
-        },
+        // Збій читання не губить сигнал: вигляди об'єкта чекають перечитування.
+        // Вимогу ставить шов кроку 7, а не гачок кроку 3: той самий вхід, що в
+        // усіх осідань стану цілі.
+        settleTarget: (flight, outcome, _evidence, failure) =>
+          requireUnreadKeys(
+            subsetsOf(writer, entry.job.o),
+            flight,
+            outcome,
+            failure,
+            since
+          ),
         gate: ({ flight, job, rows }) =>
           session.acceptEpochs(
             answerEpochs(job, required(rows, "its answer")),

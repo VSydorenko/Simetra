@@ -24,7 +24,7 @@ import {
   pinnedSettingProblem,
   routineLanguage,
 } from "./closed-forms"
-import { unitCalls, unitRelations } from "./dependencies"
+import { unitCalls, unitRelations, type ReferencedName } from "./dependencies"
 import { routineBody } from "./function-body"
 import { FOREIGN_SESSION_FUNCTIONS } from "./provider-foreign"
 import { relationNameText, type SqlParser } from "./parse"
@@ -43,7 +43,16 @@ import {
 import { splitAssignment } from "./rewrite/plpgsql-body"
 import { statementTargets } from "./unit-target"
 import { functionIdentity, qualifiedName, unitIdentity } from "./identity"
-import { attributeNames, callableAsAttribute } from "./attribute-names"
+import {
+  attributeNames,
+  callableAsAttribute,
+  nodeAttributes,
+  treeBuiltinAttributes,
+} from "./attribute-names"
+import {
+  BUILTIN_FUNCTIONS,
+  VOLATILE_ATTRIBUTE_BUILTINS,
+} from "./builtin-functions"
 import type { VerbatimUnit } from "./units"
 
 /*
@@ -61,6 +70,8 @@ export interface HeadFinding {
   chain: readonly string[]
   construct: HeadConstruct
   detail?: string
+  /** Ім'я `f` запису `x.f`: підказка називає вихід, коли це колонка. */
+  attribute?: string
 }
 
 /**
@@ -89,6 +100,9 @@ export function headDiagnostic(
         chain: finding.chain.join(ARROW),
         construct: finding.construct,
         ...(finding.detail === undefined ? {} : { detail: finding.detail }),
+        ...(finding.attribute === undefined
+          ? {}
+          : { attribute: finding.attribute }),
         line,
       })
 }
@@ -126,6 +140,10 @@ export interface HeadScope {
 }
 
 const ARROW = " → "
+const EXPRESSION_BUILTINS: ReadonlySet<string> = new Set(BUILTIN_FUNCTIONS)
+const VOLATILE_BUILTINS: ReadonlySet<string> = new Set(
+  VOLATILE_ATTRIBUTE_BUILTINS
+)
 
 /** Ключ блоку рухів у `HeadScope.wrappers` і в `skip` для `checkHeads`. */
 export function blockHeadKey(block: { file: string; line: number }): string {
@@ -200,7 +218,14 @@ export function headScope(
  * стану сесії (`setting`, ім'я налаштування в `name`).
  */
 interface Reference {
-  space: "proc" | "rel" | "attribute" | "operator" | "setting" | "regcast"
+  space:
+    | "proc"
+    | "rel"
+    | "attribute"
+    | "builtin"
+    | "operator"
+    | "setting"
+    | "regcast"
   schema?: string
   name: string
   /**
@@ -209,14 +234,21 @@ interface Reference {
    * функції під час виконання.
    */
   bound: boolean
+  /** Лише `builtin`: відношення, які називає той самий оператор. */
+  relations?: readonly ReferencedName[]
+  /** Лише `builtin`: `NEW.f` чи `OLD.f`. */
+  triggerRow?: boolean
 }
 
+/** `around` — відношення поза деревом, чиї колонки воно теж бачить. */
 function treeReferences(
   tree: unknown,
   parse: SqlParser,
-  bound: boolean
+  bound: boolean,
+  around: readonly ReferencedName[] = []
 ): Reference[] {
   const unit = { tree }
+  const relations = [...around, ...unitRelations(unit, parse)]
   return [
     ...unitCalls(unit, parse).map((r): Reference => ({
       ...r,
@@ -232,6 +264,12 @@ function treeReferences(
       name,
       space: "attribute",
       bound,
+    })),
+    ...treeBuiltinAttributes(tree).map((attribute): Reference => ({
+      ...attribute,
+      space: "builtin",
+      bound,
+      relations,
     })),
     ...qualifiedOperators(tree).map((name): Reference => ({
       name,
@@ -286,7 +324,12 @@ function regCasts(value: unknown): string[] {
     type !== undefined && REG_TYPES.has(type) && !resolvedRegclass(type, cast!)
       ? [`::${type}`]
       : []
-  return [...own, ...Object.values(node).flatMap(regCasts)]
+  // Запис `x.regrole` — те саме приведення; `regclass` є й функцією, тож її
+  // судить `builtin`.
+  const attributes = nodeAttributes(node)
+    .filter((name) => REG_TYPES.has(name) && name !== "regclass")
+    .map((name) => `::${name}`)
+  return [...own, ...attributes, ...Object.values(node).flatMap(regCasts)]
 }
 
 /**
@@ -740,7 +783,20 @@ class Index {
       return {
         problems:
           sideEffectOf(qual) === undefined ? [] : [{ construct: "query" }],
-        refs: qual === undefined ? [] : treeReferences(qual, parse, true),
+        refs:
+          qual === undefined
+            ? []
+            : treeReferences(
+                qual,
+                parse,
+                true,
+                // Колонки своєї таблиці вираз політики бачить без `FROM`.
+                statementTargets(unit.tree as Node, "").flatMap((t) =>
+                  t.object === undefined
+                    ? []
+                    : [{ schema: t.schema, name: t.object }]
+                )
+              ),
         zoneRefs: qual === undefined ? [] : zoneReferences([qual]),
       }
     }
@@ -826,6 +882,8 @@ class Walk {
     session: false,
     quiet: false,
   }
+  /** Голова — обробник: функція тригера на plpgsql. */
+  private handler = false
   /** Корінь, у якого зафіксовані налаштування судить `sql.head-settings`. */
   private pinnedRoot: VerbatimUnit | undefined
 
@@ -833,7 +891,12 @@ class Walk {
     this.index = indexOf(scope)
   }
 
-  report(chain: readonly string[], construct: HeadConstruct, detail?: string) {
+  report(
+    chain: readonly string[],
+    construct: HeadConstruct,
+    detail?: string,
+    attribute?: string
+  ) {
     if (this.step.quiet && !(construct === "setting" && detail === TIME_ZONE))
       return
     const key = `${chain.join(ARROW)}\0${construct}\0${detail ?? ""}`
@@ -842,11 +905,13 @@ class Walk {
       chain,
       construct,
       ...(detail === undefined ? {} : { detail }),
+      ...(attribute === undefined ? {} : { attribute }),
     })
   }
 
   /** Одиниця, яку судить не обхід: голова-обробник. */
   mark(unit: VerbatimUnit) {
+    this.handler = true
     this.visited.set(unit.identity, "session")
   }
 
@@ -894,6 +959,8 @@ class Walk {
   }
 
   run(): HeadJudgement {
+    // Далі йдуть ланки голови: рядка тригера вони не мають.
+    this.handler = false
     for (
       let step = this.queue.shift();
       step !== undefined;
@@ -922,6 +989,7 @@ class Walk {
         this.report(chain, "operator", ref.name)
       else if (ref.space === "setting") this.report(chain, "setting", ref.name)
       else if (ref.space === "regcast") this.report(chain, "call", ref.name)
+      else if (ref.space === "builtin") this.builtinAttribute(ref, chain)
       // З порожнім шляхом функції `x.f` розв'язується лише в `pg_catalog`.
       else if (ref.bound) this.attribute(ref.name, chain)
     }
@@ -963,6 +1031,35 @@ class Walk {
       return
     }
     if (!this.scope.trusted.has(key)) this.report(chain, "call", qualified)
+  }
+
+  /**
+   * Запис `x.f` з іменем вбудованої, якої голова не кличе й прямо. Колонка має
+   * перевагу, як у Postgres: коли таблиця того самого оператора має колонку
+   * `f`, це колонка. Псевдонімів суддя не розв'язує, тож перевага діє лише для
+   * імен, які дозволяють вирази й не `VOLATILE`: решта відмовлена завжди. В
+   * обробнику так само колонкою є поле `NEW` і `OLD`.
+   */
+  private builtinAttribute(ref: Reference, chain: readonly string[]) {
+    const { name } = ref
+    // Назву налаштування запис `x.f` ховає, як і вираз у `current_setting`.
+    if (name === "current_setting") {
+      this.report(chain, "setting", name, name)
+      return
+    }
+    if (this.scope.builtins.has(name)) return
+    const column =
+      EXPRESSION_BUILTINS.has(name) &&
+      !VOLATILE_BUILTINS.has(name) &&
+      ((this.handler && ref.triggerRow === true) ||
+        (ref.relations ?? []).some(
+          (r) =>
+            r.schema !== undefined &&
+            this.scope.readable
+              .get(qualifiedName(r.schema, r.name))
+              ?.columns.some((c) => c.name === name)
+        ))
+    if (!column) this.report(chain, "call", name, name)
   }
 
   /**
@@ -1096,6 +1193,9 @@ export function checkDomainChecks(
           chain: finding.chain.join(ARROW),
           construct: finding.construct,
           ...(finding.detail === undefined ? {} : { detail: finding.detail }),
+          ...(finding.attribute === undefined
+            ? {}
+            : { attribute: finding.attribute }),
           line: unit.line,
         })
       )
