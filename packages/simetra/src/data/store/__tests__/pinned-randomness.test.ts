@@ -4,7 +4,7 @@ import { runModel, runState } from "./core-model"
 import { REVALIDATE_MS, type Step } from "./core-model-steps"
 import { modelRun, pinRandomness, settleRuns } from "./core-support"
 import { MARK_STEPS } from "./journal-oracle-mark"
-import { runJournal } from "./journal-oracle-runs"
+import { runHeader, runJournal } from "./journal-oracle-runs"
 import { JOURNAL_STEPS } from "./journal-oracle-steps"
 import { fixedRun } from "../../../../test/property-run"
 
@@ -75,7 +75,13 @@ it("a run of the journal model draws nothing at all", async () => {
   const runs = [JOURNAL_STEPS, MARK_STEPS].flatMap((steps) =>
     fc.sample(steps, fixedRun(1, 60))
   )
-  for (const steps of runs) await runJournal(steps, false)
+  for (const steps of runs) {
+    await runJournal(steps, false)
+    await runHeader(
+      steps.filter((s) => s.t !== "line"),
+      false
+    )
+  }
   expect(drawn).toEqual({ random: 0, ids: 0 })
 })
 

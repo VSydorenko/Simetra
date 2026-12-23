@@ -387,7 +387,7 @@ describe("T4 filter evaluator against the T3 read builder", () => {
         )
       })
     },
-    budgetFor(30_000, 200)
+    budgetFor(5_000, 200)
   )
 
   // Перебір, а не вибірка: генератор вище клітинку може й не витягти.
