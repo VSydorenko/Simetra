@@ -10,8 +10,10 @@ import { STANDARD_COLUMN_SELECTORS } from "./eslint.standard-columns.js"
  * Виняток А.7 — `eslint-disable-next-line` з причиною на самому місці.
  *
  * Межа: правило бачить форму, а не потік значень. `.epoch` мають і відповіді,
- * польоти та вимоги, тож дозволені імена їхніх носіїв перелічено; позначка,
- * названа одним із цих імен, правило мине. Її тримає оракул вердикту.
+ * польоти та вимоги, тож дозволені імена їхніх носіїв перелічено. Змінну з
+ * таким іменем, узяту прямо з носія позначки, правило бачить; позначку, що
+ * дійшла до неї інакше (параметр, результат функції), — ні: її тримає оракул
+ * вердикту.
  * Тест — `test/store-verdict-lint.test.ts`.
  */
 const MESSAGE =
@@ -29,6 +31,7 @@ const OTHER_EPOCHS = `/^(?:${[
   ...["flight", "rightsFlight", "start", "input", "evidence", "change"],
   ...["state", "stale"],
 ].join("|")})$/`
+const MARKS = "/^(?:removed|hidden|minVersion)$/"
 
 // Постановка й зняття — не читання; складене присвоєння (`+=`) читає.
 const READ =
@@ -45,6 +48,11 @@ export const STORE_VERDICT_SELECTORS = [
   // Виклик `x.epoch()` дає епоху версій, а не позначку.
   `MemberExpression:matches([property.name='epoch'], [property.value='epoch']):not([object.name=${OTHER_EPOCHS}]):not([object.property.name=${OTHER_EPOCHS}]):not(CallExpression > .callee)${READ}`,
   `ObjectPattern > Property:matches([key.name='epoch'], [key.value='epoch']):not(VariableDeclarator:matches([init.name=${OTHER_EPOCHS}], [init.property.name=${OTHER_EPOCHS}]) > ObjectPattern > Property)`,
+  // Дозволене ім'я не ховає позначки: саме зв'язування з її носієм — порушення.
+  ...["init", "init.expression"].map(
+    (init) =>
+      `VariableDeclarator[id.name=${OTHER_EPOCHS}]:matches([${init}.property.name=${MARKS}], [${init}.property.value=${MARKS}])`
+  ),
   "CallExpression[callee.name='markedSince']",
   "ImportSpecifier[imported.name='markedSince'][local.name!='markedSince']",
 ].map((selector) => ({ selector, message: MESSAGE }))

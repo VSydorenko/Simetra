@@ -84,6 +84,19 @@ describe("a comparison of a mark outside the verdict", () => {
       "an alias of the epoch",
       "const at = e.removed!.epoch\n  return at > read",
     ],
+    // Дозволене ім'я не ховає позначки; порушення — саме зв'язування.
+    [
+      "a mark under the name of another epoch",
+      "const state = e.removed\n  return state !== undefined && state.epoch > read",
+    ],
+    [
+      "the same through `!`",
+      "const answer = e.stale.hidden!\n  return answer.epoch > read",
+    ],
+    [
+      "the same through `?.` and a bracket key",
+      'const page = e?.stale["minVersion"]\n  return page !== undefined && page.epoch > read',
+    ],
     [
       "a destructured mark",
       "const { epoch } = e.removed!\n  return epoch > read",
@@ -272,6 +285,16 @@ function placeOf(
   return [name, field] as const
 }
 
+const STORE = "src/data/store"
+const root = join(PKG, STORE)
+
+/** The files the zone judges, from the package root. */
+const storeFiles = () =>
+  readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".ts") && !file.includes("__tests__"))
+    .filter((file) => !/^(?:testing\/|(?:verdict|epoch)\.ts$)/.test(file))
+    .map((file) => `${STORE}/${file}`)
+
 describe("the tree", () => {
   it("compares marks only in the places of А.7", async () => {
     // Дерево судиться цілком: без вбудованих винятків і без `ignores` зони.
@@ -283,11 +306,7 @@ describe("the tree", () => {
         rules: { "no-restricted-syntax": ["error", ...SELECTORS] },
       },
     })
-    const root = join(PKG, "src/data/store")
-    const files = readdirSync(root, { recursive: true, encoding: "utf8" })
-      .filter((file) => file.endsWith(".ts") && !file.includes("__tests__"))
-      .filter((file) => !/^(?:testing\/|(?:verdict|epoch)\.ts$)/.test(file))
-      .map((file) => join(root, file))
+    const files = storeFiles().map((file) => join(PKG, file))
     const results = await whole.lintFiles(files)
     // Пропущений файл мовчки дав би «нуль місць».
     expect(results.map(({ filePath }) => filePath).sort()).toEqual(
@@ -319,19 +338,21 @@ describe("the tree", () => {
   }, 120_000)
 
   it("needs a comment only where a place of А.7 stays", async () => {
-    // Чинний конфіг, з винятками на місцях: переведені файли чисті.
-    const results = await eslint.lintFiles([
-      "src/data/store/section-store.ts",
-      "src/data/store/subsets.ts",
-    ])
-    expect(results).toHaveLength(2)
+    // Чинний конфіг, з винятками на місцях: кожен переведений файл чистий.
+    const files = storeFiles().filter((file) => !PENDING.includes(file))
+    expect(files.length).toBeGreaterThan(0)
+    const results = await eslint.lintFiles(files)
+    expect(results).toHaveLength(files.length)
     for (const result of results) {
       expect(own(syntaxOf(result))).toEqual([])
       // Зайвий коментар пережив би місце, яке він дозволяв.
       const kept = PLACES.filter(([f]) => result.filePath.endsWith(`/${f}`))
-      expect(result.suppressedMessages).toHaveLength(
+      const suppressed = result.suppressedMessages.filter((m) =>
+        m.message.startsWith("store-verdict/")
+      )
+      expect(suppressed, result.filePath).toHaveLength(
         kept.reduce((sum, [, , , count]) => sum + count, 0)
       )
     }
-  }, 60_000)
+  }, 120_000)
 })
