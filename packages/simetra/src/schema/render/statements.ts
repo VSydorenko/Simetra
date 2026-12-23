@@ -77,7 +77,6 @@ export function renderColumn(
  * they can be added after every table exists.
  */
 export function renderTable(table: PhysicalTable): RenderedStatement[] {
-  const object = `${table.schema}.${table.name}`
   const lines = table.columns.map((column) => renderColumn(table, column))
   if (table.primaryKey) {
     const pk = table.primaryKey
@@ -110,7 +109,7 @@ export function renderTable(table: PhysicalTable): RenderedStatement[] {
   return [
     {
       kind: "table",
-      object,
+      object: `${table.schema}.${table.name}`,
       sql: `CREATE TABLE ${qualified(table.schema, table.name)} (\n  ${lines.join(",\n  ")}\n);`,
     },
   ]
@@ -199,12 +198,11 @@ export function renderRowLevelSecurity(
 /** Renders `COMMENT ON TABLE` and `COMMENT ON COLUMN` for the commented parts. */
 export function renderComments(table: PhysicalTable): RenderedStatement[] {
   const target = qualified(table.schema, table.name)
-  const object = `${table.schema}.${table.name}`
   const statements: RenderedStatement[] = []
   if (table.comment !== undefined) {
     statements.push({
       kind: "comment",
-      object,
+      object: `${table.schema}.${table.name}`,
       sql: `COMMENT ON TABLE ${target} IS ${literal(table.comment)};`,
     })
   }
@@ -212,7 +210,7 @@ export function renderComments(table: PhysicalTable): RenderedStatement[] {
     if (column.comment === undefined) continue
     statements.push({
       kind: "comment",
-      object,
+      object: `${table.schema}.${table.name}`,
       sql: `COMMENT ON COLUMN ${target}.${quoteIdent(column.name)} IS ${literal(column.comment)};`,
     })
   }

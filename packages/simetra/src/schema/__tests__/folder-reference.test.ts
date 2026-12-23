@@ -11,7 +11,12 @@ import {
   type ShadowOptions,
   type ShadowOutcome,
 } from "simetra/schema"
-import { catalog, metaFiles, project } from "../../compiler/__tests__/helpers"
+import {
+  catalog,
+  customTable,
+  metaFiles,
+  project,
+} from "../../compiler/__tests__/helpers"
 
 /**
  * Еталон теки поверх порту, без бази: фейковий двигун віддає витяг тіні й
@@ -127,4 +132,29 @@ describe("folderReference", () => {
     expect(reference).toEqual({ catalog: undefined, diagnostics: [] })
     expect(engine.shadows).toBe(0)
   })
+
+  it.each([
+    ["one expression", "1", 1],
+    ["two elements", "1, 2", 0],
+  ])(
+    "a folder whose adopted table has a check of %s",
+    async (_name, expression, shadows) => {
+      const engine = fakeEngine()
+      const files = new Map(KEPT)
+      files.set(
+        "custom-tables/Log/Log.meta.json",
+        JSON.stringify(
+          customTable("Log", { checks: [{ name: "log_check", expression }] })
+        )
+      )
+      const reference = await folderReference(
+        engine,
+        reader,
+        { target: TARGET },
+        files
+      )
+      expect(engine.shadows).toBe(shadows)
+      expect(reference.catalog).toBe(shadows === 0 ? undefined : SHADOW_MODEL)
+    }
+  )
 })
