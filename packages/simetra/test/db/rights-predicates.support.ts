@@ -704,10 +704,10 @@ export function defineRightsPredicateCases(): void {
       entries
         .filter((e) => e.signal)
         .flatMap((e) => changePairs(user, e.name, e.id, e.scopeKindId))
+    // Регістри — усі записи, без відбору за `signal`: запис без ознаки, канал
+    // якого база однак відкриває, мусить дати розбіжність, а не випасти з сітки.
     const registerPairs = (user: string | null): Pair[] =>
-      registers
-        .filter((r) => r.signal)
-        .flatMap((r) => changePairs(user, r.name, r.id, r.scopeKind))
+      registers.flatMap((r) => changePairs(user, r.name, r.id, r.scopeKind))
 
     // Канали прав і користувача (І5; Р11 плану B6-2, перенесено в B6-1):
     // кожен скоуп засіву, глобальний, змішані нулі, вид поза видами скоупу,
