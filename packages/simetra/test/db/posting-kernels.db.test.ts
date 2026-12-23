@@ -29,12 +29,7 @@ import {
   commandAs,
   commandSteps,
 } from "./connection"
-import {
-  OTHER,
-  POSTED,
-  REGISTERS,
-  postingSession,
-} from "./posting.support"
+import { OTHER, POSTED, REGISTERS, postingSession } from "./posting.support"
 import { verify } from "./register-totals.support"
 
 /**
