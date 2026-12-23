@@ -434,22 +434,19 @@ describe("beyond the observation of a cell", () => {
   })
 })
 
-// Р21: епоха — `number`, а кошик горизонту на `main` тримає лише 32 біти.
-divergentCell({
-  divergence: 19,
-  title: "a pair tombstone evicted at an epoch over 2 ** 32",
-  expected: seen({ values: { title: 4294967297 }, hidden: true, tail: true }),
-  observe() {
-    const read = 2 ** 32 + 1
-    const { session, store, write } = harness({ limits: { tombstonesMax: 1 } })
-    session.epochs.bury(pairId(OBJECT, S), read + 8)
-    session.epochs.bury(pairId("Catalog.Other", S))
-    const tail = write((scope) => {
-      store.put(scope, row(K1, 1, { title: read }), read, true)
-      return store.drainTail().includes(K1)
-    })
-    const { row: kept, stale } = store.get(K1)!
-    const values = { title: kept!.values.title as number }
-    return { read, seen: seen({ values, hidden: !!stale.hidden, tail }) }
-  },
+// Кошик горизонту тримає всю епоху: 32 біти обрізали б її.
+it("a pair tombstone evicted at an epoch over 2 ** 32", () => {
+  const read = 2 ** 32 + 1
+  const { session, store, write } = harness({ limits: { tombstonesMax: 1 } })
+  session.epochs.bury(pairId(OBJECT, S), read + 8)
+  session.epochs.bury(pairId("Catalog.Other", S))
+  const tail = write((scope) => {
+    store.put(scope, row(K1, 1, { title: read }), read, true)
+    return store.drainTail().includes(K1)
+  })
+  const { row: kept, stale } = store.get(K1)!
+  const values = { title: kept!.values.title as number }
+  expect(seen({ values, hidden: !!stale.hidden, tail })).toEqual(
+    seen({ values: { title: 4294967297 }, hidden: true, tail: true })
+  )
 })

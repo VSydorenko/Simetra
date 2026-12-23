@@ -161,14 +161,6 @@ export const DIVERGENCES: readonly Divergence[] = [
     closes: "Б1",
   },
   {
-    n: 19,
-    forecast: "Р21",
-    read: 4294967297,
-    main: seen({ values: { title: 4294967297 } }),
-    target: seen({ values: { title: 4294967297 }, hidden: true, tail: true }),
-    closes: "Б1",
-  },
-  {
     n: 20,
     forecast: "Р23",
     read: 20,

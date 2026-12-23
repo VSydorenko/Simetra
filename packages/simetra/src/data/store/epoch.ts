@@ -293,7 +293,9 @@ export function createEpochs(
   const hiddenMarks = new Map<string, number>()
   // Горизонт за хеш-кошиками, а не глобальний: на безперервному витісненні
   // вікна глобальна межа робила б `stale` майже кожну відповідь.
-  const horizon = new Uint32Array(limits.horizonBuckets)
+  // `Float64Array`: епоха — `number`, і 32 біти обрізали б її, тож горизонт
+  // упав би нижче за епохи читань.
+  const horizon = new Float64Array(limits.horizonBuckets)
   const bucket = (id: string) => fnv1a(id) % limits.horizonBuckets
 
   const evicted = (id: string, at: number) => {
