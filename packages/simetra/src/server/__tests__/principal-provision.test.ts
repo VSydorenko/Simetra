@@ -9,7 +9,7 @@ import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import { describeObject, summarizeObject } from "../agent/describe"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { createDataHandler } from "../data-handler"
-import { fullSink } from "./diagnostics-support"
+import { fullSink, recordsOf } from "./diagnostics-support"
 import { handlerRecorder, viewKeeping } from "./handler-recorder"
 import type { RequestOrigin } from "../origin"
 import { failureOf } from "./fake-database"
@@ -127,9 +127,18 @@ const memberRow = {
   title: "Robot",
 }
 
+/** Відповідь ядра рівня скоупу: рядок і версія, яку застав його замок. */
+const provisionAnswer = (row: object, previousVersion: number) => ({
+  rows: [
+    {
+      r: JSON.stringify({ row, previousVersion: String(previousVersion) }),
+    },
+  ],
+})
+
 const provisioned: Override = (text) =>
   text.includes("org_member_principal_provision")
-    ? { rows: [{ r: JSON.stringify(memberRow) }] }
+    ? provisionAnswer(memberRow, 1)
     : text.includes("users_principal_provision")
       ? { rows: [{ r: null }] }
       : undefined
@@ -183,6 +192,124 @@ describe("the provision phase", () => {
       ["update", 2],
       ["update", 3],
     ])
+  })
+
+  // Р-1061-8, І-7: рядок учасника між операціями пакета змінив хук (`onWrite`
+  // іншого об'єкта). Рядок бази тут справжній: версію він рухає сам і чужу
+  // відмовляє, як ядро, тож зміна хука або стоїть, або дає конфлікт.
+  describe("a hook that changed the member before the provision", () => {
+    const START = 5
+    const conflict = {
+      error: Object.assign(new Error("command.conflict"), {
+        code: "P0001",
+        detail: "version",
+      }),
+    }
+    const memberDatabase = (start: number | undefined) => {
+      let version = start
+      const sent: unknown[] = []
+      const answer: Override = (text, params) => {
+        if (text.includes("org_member_principal_provision")) {
+          const before = version!
+          version = before + 1
+          return provisionAnswer({ ...memberRow, version }, before)
+        }
+        const save = text.includes("org_member_save")
+        if (!save && !text.includes("org_member_delete")) return undefined
+        const expected = params[1]
+        sent.push(expected)
+        if (expected !== (version === undefined ? null : String(version)))
+          return conflict
+        version = (version ?? 0) + 1
+        return { rows: [{ r: JSON.stringify({ ...memberRow, version }) }] }
+      }
+      return { answer, sent, version: () => version }
+    }
+    const rename = (expectedVersion?: number) => ({
+      action: "update" as const,
+      object: ORG_MEMBER,
+      id: MEMBER,
+      values: { title: "Batch" },
+      ...(expectedVersion === undefined ? {} : { expectedVersion }),
+    })
+    const createMember: Operation = {
+      action: "create",
+      object: ORG_MEMBER,
+      id: MEMBER,
+      values: { org: COMPANY, title: "Robot" },
+    }
+    const remove: Operation = {
+      action: "delete",
+      object: ORG_MEMBER,
+      id: MEMBER,
+      expectedVersion: START,
+    }
+
+    const PATHS: [string, number | undefined, Operation[], Operation][] = [
+      ["an inherited version", undefined, [createMember], rename()],
+      ["an own version", START, [], rename(START)],
+      ["the version of a delete", START, [], remove],
+    ]
+    const runPath = async (
+      start: number | undefined,
+      before: Operation[],
+      last: Operation,
+      hook: boolean
+    ) => {
+      const member = memberDatabase(start)
+      const { db, runtime } = await setupProvision(member.answer, {
+        objectModules: hook
+          ? {
+              "Catalog.Client": {
+                async onWrite({ ctx }) {
+                  await ctx.run(rename(member.version()))
+                },
+              },
+            }
+          : {},
+      })
+      const work = runtime.run(session, [...before, create, onMember, last])
+      return { db, member, work }
+    }
+
+    it.each(PATHS)("%s: command.conflict", async (_, start, before, last) => {
+      const { db, work } = await runPath(start, before, last, true)
+      expect(await failureOf(work)).toMatchObject({
+        code: "command.conflict",
+        fate: "not_applied",
+      })
+      expect(db.calls).not.toContainEqual(COMMIT)
+    })
+
+    it.each(PATHS)(
+      "%s without the hook: the operation runs on the provisioned row",
+      async (_, start, before, last) => {
+        const { member, work } = await runPath(start, before, last, false)
+        const result = await work
+        const provisionedAt = (start ?? 1) + 1
+        expect(member.sent.at(-1)).toBe(String(provisionedAt))
+        expect(result.operations.at(-1)!.previousVersion).toBe(provisionedAt)
+      }
+    )
+  })
+
+  // Ядро іншої збірки: версії «до» немає, а вигадана сховала б чужу зміну.
+  it("rolls back a core that answers a bare member row", async () => {
+    const { db, runtime, log } = await setupProvision((text) =>
+      text.includes("org_member_principal_provision")
+        ? { rows: [{ r: JSON.stringify(memberRow) }] }
+        : undefined
+    )
+    expect(await failureOf(runtime.run(session, onMember))).toEqual({
+      fate: "not_applied",
+      code: "command.internal",
+    })
+    expect(db.calls).not.toContainEqual(COMMIT)
+    expect(recordsOf(log).map(({ cause }) => cause?.message)).toContainEqual(
+      expect.stringMatching(
+        /^runtime\.save-shape-mismatch: .*org_member_principal_provision.*Catalog\.OrgMember/
+      )
+    )
   })
 
   it("ctx.run keeps a row type for every operation but provisionPrincipal", () => {

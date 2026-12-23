@@ -13,6 +13,8 @@ import {
   readTextField,
   sessionClaimsSchema,
   sqlstateOf,
+  type CommandError,
+  type CommandErrorCode,
   type DiagnosticEvent,
   type DiagnosticRecord,
   type DiagnosticSink,
@@ -20,7 +22,7 @@ import {
   type SessionClaims,
 } from "simetra/model"
 import { FILE_STORE_REASON_OUTCOME, FileStoreError } from "./file-store"
-import { outsideCommand } from "./hook-context"
+import { outsideCommand, type MarkTarget } from "./hook-context"
 import {
   callFate,
   keptFate,
@@ -50,14 +52,21 @@ export const CALL_DETAILS_MAX = CALL_RECORDS_MAX - 2
 type DatabaseFields = NonNullable<DiagnosticEvent["database"]>
 
 /**
- * Код аномалії: `save` у базі відповів формою іншої збірки `simetra`. Текст
+ * Код аномалії: ядро в базі відповіло формою іншої збірки `simetra`. Текст
  * винятку типовий приймач не пише (ADR-0173), тож причину оператор бачить за
  * кодом.
  */
 export const SAVE_SHAPE_MISMATCH = "runtime.save-shape-mismatch"
 
+/**
+ * Код аномалії: перелік цілей позначки назвав довідник, якого каталог хоста
+ * не знає. UUID довідника подія несе в `object`.
+ */
+export const MARK_TARGET_UNKNOWN = "runtime.mark-target-unknown"
+
 /** Закритий перелік кодів аномалій: довільний рядок міг би занести в журнал значення. */
-export type AnomalyCode = typeof SAVE_SHAPE_MISMATCH
+export type AnomalyCode =
+  typeof SAVE_SHAPE_MISMATCH | typeof MARK_TARGET_UNKNOWN
 
 /**
  * Подробиця виклику: ім'я події, її власні поля й кинуте значення, з якого
@@ -69,6 +78,7 @@ export type Detail =
       name: "runtime.database-error"
       attempt?: number
       code?: AnomalyCode
+      object?: string
       database: DatabaseFields
       error: unknown
     }
@@ -78,6 +88,14 @@ export type Detail =
       object: string
       phase: number
       error: unknown
+    }
+  | {
+      name: "runtime.target-refused"
+      attempt?: number
+      object: string
+      phase: number
+      code: CommandErrorCode
+      reason?: string
     }
   | { name: "runtime.internal-error"; attempt?: number; error: unknown }
   | { name: "runtime.late-action"; attempt?: number }
@@ -120,6 +138,9 @@ const SEVERITY = {
   "runtime.internal-error": "error",
   "runtime.database-error": "error",
   "runtime.hook-error": "error",
+  // `warn`, а не `info`: назовні причину зведено, тож типовий приймач, який
+  // пише від `warn`, — єдине місце, де оператор її побачить.
+  "runtime.target-refused": "warn",
   "runtime.late-action": "warn",
   "runtime.release-error": "warn",
   "runtime.after-commit-error": "error",
@@ -155,12 +176,33 @@ export function databaseOf(raw: unknown): DatabaseFields {
  */
 export const thrownDetail = (
   error: unknown,
-  code?: AnomalyCode
+  code?: AnomalyCode,
+  object?: string
 ): AttemptDetail => ({
   name: "runtime.database-error",
   ...(code === undefined ? {} : { code }),
+  ...(object === undefined ? {} : { object }),
   database: databaseOf(error),
   error,
+})
+
+/**
+ * Первинна відмова всередині фази цілі позначки: назовні йде зведена. Без
+ * шляху, версії й id рядка. Причину `ctx.reject` пише застосунок, тож вона
+ * входить лише за схемою поля: інакше приймач відкинув би всю подію.
+ */
+export const targetRefusedDetail = (
+  target: MarkTarget,
+  { code, reason }: CommandError
+): AttemptDetail => ({
+  name: "runtime.target-refused",
+  object: target.object,
+  phase: target.phase,
+  code,
+  ...(reason !== undefined &&
+  diagnosticEventSchema.shape.reason.safeParse(reason).success
+    ? { reason }
+    : {}),
 })
 
 /** Аномалія відповіді бази: група без ідентифікаторів, причина — виняток з текстом. */

@@ -7,6 +7,9 @@ import {
   type RuntimeCatalog,
 } from "simetra/model"
 
+/** `reason` відмови модуля: за нею зведення інструмента каже, що робити. */
+export const OBJECT_MODULE = "object-module"
+
 /**
  * Чиста відмова модуля до першого з'єднання: designer модулів не завантажує,
  * тож хуки об'єкта мовчки не спрацювали б. Перевіряється весь пакет (він —
@@ -14,6 +17,9 @@ import {
  * до запобіжника запису прав каталогу T3 (`agentWriteRefusal`), який лишається
  * власністю T3. Невідомий об'єкт пропускається — його відхилить схема
  * каталогу T3 (`command.invalid`), і політика не дублює її текст.
+ *
+ * `markDeletion` пише й підлеглі рядки, тож судиться кожен довідник замикання:
+ * відмова називає перший з модулем, а не довідник операції.
  */
 export function dataModuleRefusal(
   model: CompiledModel,
@@ -22,9 +28,17 @@ export function dataModuleRefusal(
 ): CommandError | undefined {
   const hasModule = (x: SourceObject) =>
     model.moduleFiles.some((m) => m.ownerObjectId === x.id)
+  /** Підлеглі довідники з контракту ядра — того самого, що будує перелік цілей. */
+  const subordinatesOf = (id: string): readonly SourceObject[] => {
+    const contract = model.catalogCommands.find((c) => c.objectId === id)
+    if (contract?.functions.markTargets === undefined) return []
+    return (contract.marking?.closure ?? []).flatMap((member) =>
+      model.objects.filter((x) => x.id === member)
+    )
+  }
   const moduleRefusal = (object: MetadataRef): CommandError => ({
     code: "command.invalid",
-    reason: "object-module",
+    reason: OBJECT_MODULE,
     object,
   })
   for (const op of batch) {
@@ -33,6 +47,12 @@ export function dataModuleRefusal(
     )
     if (object === undefined) continue
     if (hasModule(object)) return moduleRefusal(op.object)
+    if (op.action === "markDeletion") {
+      const subordinate = subordinatesOf(object.id).find(hasModule)
+      if (subordinate !== undefined) {
+        return moduleRefusal({ kind: subordinate.kind, name: subordinate.name })
+      }
+    }
     // Ядро кореня з творцем (`rootCreator`) вставляє й рядок членства творця:
     // хуки довідника членства без модуля так само не спрацювали б. Довідник
     // називає `create` об'єкта в каталозі рантайму

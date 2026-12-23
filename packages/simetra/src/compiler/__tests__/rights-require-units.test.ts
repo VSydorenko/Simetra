@@ -325,7 +325,7 @@ describe("rights_require / rights_require_scope generator", () => {
   })
 
   describe("the condition of a branch", () => {
-    // Мутація: прибрати межу тенанта з `rowBranch` — `TENANT_ROW` зникає.
+    // Мутація: прибрати межу тенанта з `rowConditions` — `TENANT_ROW` зникає.
     it("row target: the key, the tenant boundary and the OR of the action predicates", async () => {
       const all = await units([task("read")])
       expect(branches(functionOf(all, "rights_require")).get("task/read")).toBe(

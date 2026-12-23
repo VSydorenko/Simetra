@@ -26,7 +26,7 @@ import {
   inPacket,
   type CallJournal,
 } from "./call-scope"
-import type { Chain } from "./batch-version"
+import { Chain, factsOf } from "./batch-version"
 import type { TransactionHandle } from "./db-transaction"
 import {
   actForbidden,
@@ -189,7 +189,7 @@ async function commandTransaction(
         await tx.asRole("command")
       }
       // Носій версій пакета — на спробу: повтор починає з порожнього.
-      const chain: Chain = new Map()
+      const chain = new Chain()
       const operations: RunOperationResult[] = []
       for (const op of ops) {
         const { row, previousVersion, writtenVersion } = await runPhase(
@@ -234,14 +234,13 @@ async function commandTransaction(
       // клієнтові мусить збігатися з долею транзакції.
       if (read === null) tx.anomaly(new Error("row version epoch is missing"))
       // Рівний номер іншої епохи нічого не доводить: після відновлення бази
-      // він може належати чужому запису. Судить наявність `expectedVersion`, а
-      // не дія: запиту без неї епоха ні до чого. Звірка — тут, у транзакції,
+      // він може належати чужому запису. Судить власна версія операцій входу, а
+      // не дія: версії, які T3 читає сам (ланцюг пакета, цілі позначки),
+      // належать прочитаній епосі. Звірка — тут, після всіх фаз,
       // бо відмова мусить відкотити вже виконані фази; `currentVersion` немає,
       // бо номер бази викликачеві не порівнянний.
       if (versionEpoch !== undefined && versionEpoch !== read) {
-        const versioned = snapshot.find(
-          (op) => "expectedVersion" in op && op.expectedVersion !== undefined
-        )
+        const versioned = snapshot.find((op) => factsOf(op).ownVersion)
         if (versioned !== undefined) {
           tx.abort({
             code: "command.conflict",

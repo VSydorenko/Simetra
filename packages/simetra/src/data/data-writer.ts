@@ -119,6 +119,8 @@ export interface DataWriter {
    * Sets or clears the deletion mark of one row by id and the confirmed
    * version (`expectedVersion`, with its `versionEpoch` as for `update`; the
    * version path only: no `baseValues`).
+   * The server spreads the mark to the subordinate rows; their new state
+   * comes with signals and rereads, not with this mutation.
    * It always sends a `run`, even when the mark equals the current value,
    * and `settled` resolves `{ ok: true }` only from the server's answer to
    * it; the shown row keeps its values until then and has the state

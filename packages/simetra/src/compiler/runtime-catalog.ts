@@ -928,7 +928,14 @@ function operationsOf(
     actions.markDeletion === undefined
       ? {}
       : {
-          markDeletion: target(functions.markDeletion, actions.markDeletion),
+          markDeletion: {
+            ...target(functions.markDeletion, actions.markDeletion),
+            // Є рівно там, де є функція переліку: за полем T3 вирішує, чи
+            // поширювати позначку.
+            ...(functions.markTargets === undefined
+              ? {}
+              : { targets: functions.markTargets }),
+          },
         }),
     ...(functions.delete === undefined || actions.delete === undefined
       ? {}

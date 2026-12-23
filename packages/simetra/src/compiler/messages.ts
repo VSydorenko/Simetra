@@ -4571,6 +4571,39 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Власником довідника має бути довідник.",
     },
   },
+  "catalog.owner-cycle": {
+    en: (p) => `Catalog owners form a cycle: ${p.cycle} (each owns the next)`,
+    uk: (p) =>
+      `Власники довідників утворюють цикл: ${p.cycle} (кожен — власник наступного)`,
+    hint: {
+      en: "Ownership between catalogs has no cycles, self-ownership included. Remove one owners entry of the cycle; for nesting inside one catalog use hierarchyType.",
+      uk: "Власність між довідниками не має циклів, зокрема власності над собою. Приберіть один запис owners з циклу; для вкладеності в одному довіднику — hierarchyType.",
+    },
+  },
+  "catalog.subordinate-unmarkable": {
+    en: (p) =>
+      p.reason === "rights"
+        ? `Rights catalog "${p.name}" has owners or a hierarchy`
+        : p.reason === "not-marked"
+          ? `Catalog "${p.name}" is subordinate, but its role forbids the deletion mark`
+          : `Catalog "${p.name}" is subordinate, but has no markDeletion operation`,
+    uk: (p) =>
+      p.reason === "rights"
+        ? `Довідник прав "${p.name}" має власників чи ієрархію`
+        : p.reason === "not-marked"
+          ? `Довідник "${p.name}" підлеглий, а його роль забороняє позначку видалення`
+          : `Довідник "${p.name}" підлеглий, а операції markDeletion не має`,
+    hint: {
+      en: (p) =>
+        p.reason === "rights"
+          ? "The deletion mark spreads to subordinate rows and in a rights catalog revokes access, so unmarking an owner or parent would silently restore it. Remove owners and set hierarchyType None."
+          : "The deletion mark spreads from an owner to its subordinate rows, so they must be markable. Remove owners, or keep these rows in a catalog without this role.",
+      uk: (p) =>
+        p.reason === "rights"
+          ? "Позначка видалення поширюється на підлеглі рядки, а в довіднику прав відкликає доступ, тож зняття позначки з власника чи батька мовчки повернуло б його. Приберіть owners і задайте hierarchyType None."
+          : "Позначка видалення поширюється з власника на підлеглі рядки, тож їх має бути можна позначити. Приберіть owners або тримайте ці рядки в довіднику без цієї ролі.",
+    },
+  },
   "register.recorder-kind": {
     en: (p) => `${p.kind} "${p.name}" cannot be a recorder`,
     uk: (p) => `${p.kind} "${p.name}" не може бути реєстратором`,
@@ -7323,12 +7356,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "introspect.definer-callers-drift": {
     en: (p) =>
-      `${p.function}: callers of the saved declaration (${p.declared}) differ from EXECUTE in the database (${p.actual})`,
+      `The callers declared in the folder differ from EXECUTE in the database. Function [declared] / [database]: ${p.functions}`,
     uk: (p) =>
-      `${p.function}: викликачі збереженої декларації (${p.declared}) відрізняються від EXECUTE у базі (${p.actual})`,
+      `Викликачі, оголошені в теці, відрізняються від EXECUTE у базі. Функція [оголошено] / [база]: ${p.functions}`,
     hint: {
-      en: "The saved file is never rewritten by introspection. Change the callers in the declaration (declare-function) or the grants in the database so they agree, then introspect again.",
-      uk: "Збережений файл інтроспекція не переписує. Змініть викликачів у декларації (declare-function) або гранти в базі, щоб вони збіглися, і повторіть інтроспекцію.",
+      en: "A declaration belongs to the author, so introspection never rewrites it, and nothing was written. If the folder has changes that the database does not have yet, run plan and apply first, then introspect again. If the database is right, set callers of each named function to the database list (declare-function), then introspect again.",
+      uk: "Декларація належить авторові, тож інтроспекція її не переписує, і нічого не записано. Якщо тека має зміни, яких у базі ще немає, спершу виконайте plan і apply, а тоді повторіть інтроспекцію. Якщо правильна база, задайте callers кожної названої функції за переліком бази (declare-function) і повторіть інтроспекцію.",
     },
   },
   "introspect.definer-acl-changed": {

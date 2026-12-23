@@ -496,6 +496,27 @@ describe("data handler: the epoch of expectedVersion", () => {
     }
   )
 
+  // Різні номери судить ядро, до звірки епохи; його номер — нової епохи.
+  it.each(FORMS)(
+    "%s: a foreign epoch with another version is the conflict of the kernel, the row stays untouched",
+    async (form) => {
+      const { send, ran, id, version, epoch, update } = await restored()
+      const refused = await send(
+        [{ ...update, expectedVersion: version + 1 } as Operation],
+        form,
+        { versionEpoch: epoch }
+      )
+      expect(await stored(id)).toEqual({ reading: 77, version })
+      expect(ran).toEqual({ beforeWrite: 1, afterCommit: 0 })
+      expect(refusalOf(refused)).toEqual({
+        code: "command.conflict",
+        reason: "version",
+        currentVersion: version,
+        fate: "not_applied",
+      })
+    }
+  )
+
   it("create alone passes with a foreign epoch; with an update after it the batch is refused", async () => {
     const { send, id, version, epoch, update } = await restored()
     const create = (): Operation & { id: string } => ({

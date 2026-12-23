@@ -16,7 +16,7 @@ Mechanisms touched: журнал запису й черга ключа (`data/st
 
 ## 2. Поза межами
 
-- Чернетка `explicit`, її «Взяти серверне» й «Перезаписати» — модуль «життя
+- Чернетка `explicit`, її «Взяти серверне» й «Перенести мої зміни» — модуль «життя
   чернетки» ([модель інтерфейсу](2026-11-26-ui-model-design.md) §5.3), без
   змін.
 - Поле `RichText` — правка явна, одна мутація; редактор і його виходи — B8
@@ -739,7 +739,7 @@ outcome)`, крім `close()`, що розв'язує спроби сам. На�
 | Вид мутації | `failed` | `conflict`, `server` відомий | `conflict` без `server` | `unknown` | стерта |
 | --- | --- | --- | --- | --- | --- |
 | `update` шапки з базою, одне поле | `retry`, `cancel` | `cancel` («Взяти серверне»), `overwrite` | `cancel` («Скасувати») | `dismiss` | `dismiss` |
-| `update` з кількома полями чи без бази, `perform` | `retry`, `cancel` | `cancel`; чернетка `explicit` — «Перезаписати» модуля життя чернетки; команда — обмеження: повторити команду | `cancel` | `dismiss` | `dismiss` |
+| `update` з кількома полями чи без бази, `perform` | `retry`, `cancel` | `cancel`; чернетка `explicit` — «Перенести мої зміни» контролера форми; команда — обмеження: повторити команду | `cancel` | `dismiss` | `dismiss` |
 | `markDeletion` | `retry`, `cancel` | `cancel` | `cancel` | `dismiss` | `dismiss` |
 | дельта рядка ТЧ | `retry`, `cancel` | `cancel` — обмеження §5.11 (#806) | `cancel` | `dismiss` | `dismiss` |
 

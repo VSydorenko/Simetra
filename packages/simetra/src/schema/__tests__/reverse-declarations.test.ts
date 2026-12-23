@@ -1019,9 +1019,9 @@ describe("platform forms of the kept folder", () => {
     }
   )
 
-  // Знімають лише гранти форм, які кличе сама платформа.
-  // Мутація: гранти знято з кожної функції з виведеним `EXECUTE`
-  it("a grant on an invoker function with a kept declaration stays in the folder", async () => {
+  // Оголошений викликач без живого `EXECUTE` — розбіжність, а грант ролі
+  // профілю дослівним не стає. Мутація: не звіряти invoker-функцію
+  it("a declared caller of an invoker function without EXECUTE in the database is a drift", async () => {
     const invoker =
       "CREATE FUNCTION public.rpc(p_id uuid) RETURNS void LANGUAGE plpgsql STABLE SET search_path = '' AS $$ BEGIN NULL; END $$;"
     const grant = "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO simetra_anon;"
@@ -1040,8 +1040,9 @@ describe("platform forms of the kept folder", () => {
       options(existing, facts(fact("rpc", { grants: ["simetra_anon"] })))
     )
     expect(
-      [...result.files.values()].filter((text) => text.includes("GRANT"))
-    ).toEqual([`${grant}\n`])
+      warning(result, "introspect.definer-callers-drift").map((d) => d.params)
+    ).toEqual([{ functions: "public.rpc [user] / [anonymous]" }])
+    expect(result.changes).toEqual([])
   })
 
   it("a grant on a subscription handler is still sql.generated-grant, nothing is written", async () => {
@@ -1220,44 +1221,254 @@ describe("facts are required for a definer function", () => {
 })
 
 describe("repeated adoption", () => {
-  it("keeps the id of the function, the callers come from the new ACL", async () => {
-    const first = await reverseGenerate(
-      model(guarded("rpc")),
-      options(
-        FOLDER(),
-        facts(fact("rpc", { grants: ["simetra_user", "simetra_command"] }))
+  const drifted = (result: ReverseResult) =>
+    warning(result, "introspect.definer-callers-drift").map((d) => d.params)
+
+  it.each([
+    {
+      name: "a caller lost in the database",
+      before: ["simetra_user", "simetra_command"],
+      granted: ["simetra_user"],
+      lists: "[command, user] / [user]",
+    },
+    {
+      name: "every caller lost in the database",
+      before: ["simetra_user", "simetra_command"],
+      granted: [],
+      lists: "[command, user] / []",
+    },
+    {
+      // Мовчазне розширення викликачів — той самий дефект з іншого боку
+      name: "a caller the declaration does not name",
+      before: ["simetra_user"],
+      granted: ["simetra_user", "simetra_command"],
+      lists: "[user] / [command, user]",
+    },
+  ])(
+    "$name: the declaration is not rewritten, one refusal names both lists",
+    async ({ before, granted, lists }) => {
+      const first = await reverseGenerate(
+        model(guarded("rpc")),
+        options(FOLDER(), facts(fact("rpc", { grants: before })))
       )
-    )
-    const [before] = declarationsOf(first, RPC_FUNCTIONS)
-    expect(before!.callers).toEqual(["user", "command"])
-    const second = await reverseGenerate(
-      model(guarded("rpc")),
-      // Інший початок лічильника: збіг `id` не може бути випадковим
-      options(
-        first.files,
-        facts(fact("rpc", { grants: ["simetra_user"] })),
-        800_000
+      const second = await reverseGenerate(
+        model(guarded("rpc")),
+        options(first.files, facts(fact("rpc", { grants: granted })), 800_000)
       )
+      expect(second.files.get(RPC_FUNCTIONS)).toBe(
+        first.files.get(RPC_FUNCTIONS)
+      )
+      expect(drifted(second)).toEqual([{ functions: `public.rpc ${lists}` }])
+      expect(second.changes).toEqual([])
+    }
+  )
+
+  // Відмова одна на прогін: автор бачить усі розбіжності одразу
+  it("two functions that differ give one refusal; an invoker function is judged too", async () => {
+    const invoker =
+      "CREATE FUNCTION public.inv() RETURNS void LANGUAGE plpgsql STABLE SET search_path = '' AS $$ BEGIN NULL; END $$;"
+    const existing = FOLDER()
+    for (const [name, sql] of [
+      ["inv", invoker],
+      ["rpc", rpc("rpc", "NULL;")],
+    ] as const)
+      existing.set(`sql/public/${name}.sql`, `${sql}\n`).set(
+        `sql/public/${name}.functions.json`,
+        JSON.stringify({
+          functions: [
+            {
+              id: uuid(name === "inv" ? 700_901 : 700_902),
+              function: { name },
+              callers: ["command"],
+            },
+          ],
+        })
+      )
+    const result = await reverseGenerate(
+      model(`${invoker}\n${rpc("rpc", "NULL;")}`),
+      options(existing, facts(fact("inv"), fact("rpc")))
     )
-    const [after] = declarationsOf(second, RPC_FUNCTIONS)
-    expect(after!.id).toBe(before!.id)
-    expect(after!.callers).toEqual(["user"])
-    expect(errorsOf(second)).toEqual([])
+    expect(drifted(result)).toEqual([
+      {
+        functions: "public.inv [command] / []; public.rpc [command] / []",
+      },
+    ])
+    expect(result.changes).toEqual([])
   })
 
-  it("a function that lost every caller loses its declaration file", async () => {
-    const first = await reverseGenerate(
-      model(rpc("rpc", "NULL;")),
-      options(FOLDER(), facts(fact("rpc", { grants: ["simetra_command"] })))
+  // Тригерну функцію напряму не викликати: її `EXECUTE` нічого не відкриває.
+  // Мутація: звіряти тригерну нарівні з рештою
+  it("a trigger function is not compared with the live EXECUTE", async () => {
+    const trigger =
+      "CREATE FUNCTION public.trg() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$ BEGIN RETURN NEW; END $$;"
+    const existing = FOLDER()
+      .set("sql/public/trg.sql", `${trigger}\n`)
+      .set(
+        "sql/public/trg.functions.json",
+        JSON.stringify({
+          functions: [
+            { id: uuid(700_900), function: { name: "trg" }, callers: [] },
+          ],
+        })
+      )
+    const result = await reverseGenerate(
+      model(trigger),
+      options(existing, facts(fact("trg", { grants: ["PUBLIC"] })))
     )
-    const second = await reverseGenerate(
-      model(rpc("rpc", "NULL;")),
-      options(first.files, facts(fact("rpc")))
+    expect(errorsOf(result)).toEqual([])
+    expect(result.files.get("sql/public/trg.functions.json")).toBe(
+      existing.get("sql/public/trg.functions.json")
     )
-    expect(second.files.has(RPC_FUNCTIONS)).toBe(false)
+  })
+
+  // Мутація: прибрати запис, коли функцію задекларувати не можна
+  it("a declaration that became impossible stays and the compile names it", async () => {
+    const overloads = `${rpc("rpc", "NULL;")}\n${rpc("rpc", "NULL;", "p_id int")}`
+    const existing = FOLDER()
+      .set("sql/public/rpc__uuid.sql", `${rpc("rpc", "NULL;")}\n`)
+      .set(
+        RPC_FUNCTIONS,
+        JSON.stringify({
+          functions: [
+            { id: uuid(700_900), function: { name: "rpc" }, callers: [] },
+          ],
+        })
+      )
+    const result = await reverseGenerate(
+      model(overloads),
+      options(
+        existing,
+        facts(
+          fact("rpc", { identityArguments: "p_id uuid" }),
+          fact("rpc", { identityArguments: "p_id integer" })
+        )
+      )
+    )
+    expect(codes(errorsOf(result))).toContain("sql.declaration-overload")
+    expect(result.files.get(RPC_FUNCTIONS)).toBe(existing.get(RPC_FUNCTIONS))
+    expect(result.changes).toEqual([])
+  })
+
+  it("a declarations file the schema cannot read stays and the compile names it", async () => {
+    const existing = FOLDER()
+      .set("sql/public/rpc__uuid.sql", `${rpc("rpc", "NULL;")}\n`)
+      .set(RPC_FUNCTIONS, '{ "functions": [{ "callers": [] }] }')
+    const result = await reverseGenerate(
+      model(rpc("rpc", "NULL;")),
+      options(existing, facts(fact("rpc")))
+    )
+    expect(result.files.get(RPC_FUNCTIONS)).toBe(existing.get(RPC_FUNCTIONS))
+    expect(result.changes).toEqual([])
     expect(
-      second.changes.map((c) => [c.path, c.content === null])
-    ).toContainEqual([RPC_FUNCTIONS, true])
+      errorsOf(result).filter((d) => d.file === RPC_FUNCTIONS)
+    ).not.toEqual([])
+  })
+
+  it("the declaration goes away with its function", async () => {
+    const existing = FOLDER()
+      .set("sql/public/rpc__uuid.sql", `${rpc("rpc", "NULL;")}\n`)
+      .set(
+        RPC_FUNCTIONS,
+        JSON.stringify({
+          functions: [
+            { id: uuid(700_900), function: { name: "rpc" }, callers: [] },
+          ],
+        })
+      )
+    const result = await reverseGenerate(model(""), options(existing, facts()))
+    expect(errorsOf(result)).toEqual([])
+    expect(
+      result.changes.filter((c) => c.path.startsWith("sql/public/rpc"))
+    ).toEqual([
+      { path: RPC_FUNCTIONS, content: null },
+      { path: "sql/public/rpc__uuid.sql", content: null },
+    ])
+  })
+
+  // Прийом бази, яку щойно привів до ладу `apply` цієї теки (#1230)
+  describe("a declaration the database agrees with stays", () => {
+    const DEFINER = rpc("rpc", "NULL;")
+    const TRIGGER =
+      "CREATE FUNCTION public.rpc() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN RETURN NEW; END $$;"
+    const INVOKER =
+      "CREATE FUNCTION public.rpc(p_id uuid) RETURNS void LANGUAGE plpgsql STABLE SET search_path = '' AS $$ BEGIN NULL; END $$;"
+    const cases = [
+      { name: "definer, no callers", sql: DEFINER, args: "uuid", callers: [] },
+      { name: "trigger, no callers", sql: TRIGGER, args: "", callers: [] },
+      { name: "invoker, no callers", sql: INVOKER, args: "uuid", callers: [] },
+      {
+        name: "invoker, a caller",
+        sql: INVOKER,
+        args: "uuid",
+        callers: ["user"],
+      },
+      {
+        name: "definer with a check, no callers",
+        sql: guarded("rpc"),
+        args: "uuid",
+        callers: [],
+        check: {
+          action: "read",
+          object: { kind: "Document", name: "Task" },
+          row: ROW,
+        },
+      },
+    ]
+    it.each(cases)("$name", async ({ sql, args, callers, check }) => {
+      const file = "sql/public/rpc.functions.json"
+      const existing = FOLDER()
+        .set("sql/public/rpc.sql", `${sql}\n`)
+        .set(
+          file,
+          JSON.stringify({
+            functions: [
+              {
+                id: uuid(700_900),
+                function: { schema: "public", name: "rpc" },
+                callers,
+                ...(check === undefined ? {} : { check }),
+              },
+            ],
+          })
+        )
+      const roles = callers.map(() => "simetra_user")
+      const acl = [
+        `REVOKE EXECUTE ON FUNCTION public.rpc(${args}) FROM PUBLIC;`,
+        ...roles.map(
+          (r) => `GRANT EXECUTE ON FUNCTION public.rpc(${args}) TO ${r};`
+        ),
+      ]
+      const options1 = options(existing, facts(fact("rpc", { grants: roles })))
+      const first = await reverseGenerate(
+        model([sql, ...acl].join("\n")),
+        options1
+      )
+      const declarations = [...first.files]
+        .filter(([p]) => p.endsWith(".functions.json"))
+        .flatMap(
+          ([, text]) => (JSON.parse(text) as { functions: unknown[] }).functions
+        )
+      expect(declarations).toEqual([
+        {
+          id: uuid(700_900),
+          function: { schema: "public", name: "rpc" },
+          callers,
+          ...(check === undefined ? {} : { check }),
+        },
+      ])
+      expect(errorsOf(first)).toEqual([])
+      const grants = [...first.files.values()].filter((t) =>
+        /(GRANT|REVOKE) EXECUTE/.test(t)
+      )
+      expect(grants).toEqual([])
+      // Друга інтроспекція над записаною текою не змінює жодного байта
+      const second = await reverseGenerate(
+        model([sql, ...acl].join("\n")),
+        options(first.files, facts(fact("rpc", { grants: roles })))
+      )
+      expect(errorsOf(second)).toEqual([])
+      expect(second.changes).toEqual([])
+    })
   })
 
   describe("a declaration of a kept file", () => {
@@ -1329,6 +1540,59 @@ describe("repeated adoption", () => {
       )
     })
 
+    // Декларація збереженого файлу — те саме правило: зайвий грант відкличе
+    // план, тож дослівним він не стає. Мутація: лишити його гранти в теці
+    it.each([
+      { name: "a definer", security: "SECURITY DEFINER " },
+      { name: "an invoker", security: "" },
+    ])(
+      "$name with a wider GRANT in the database: a warning, the grant is not written",
+      async ({ security }) => {
+        const sql = `CREATE FUNCTION public.item_rpc() RETURNS int LANGUAGE sql STABLE ${security}SET search_path = '' AS $$ SELECT 1 $$;`
+        const existing = kept(["command"]).set(KEPT_SQL, `${sql}\n`)
+        const result = await reverseGenerate(
+          model(
+            `${sql}\nGRANT EXECUTE ON FUNCTION public.item_rpc() TO simetra_command;\nGRANT EXECUTE ON FUNCTION public.item_rpc() TO simetra_anon;`
+          ),
+          options(
+            existing,
+            facts(
+              fact("item_rpc", { grants: ["simetra_command", "simetra_anon"] })
+            )
+          )
+        )
+        expect(codes(errorsOf(result))).not.toContain("sql.generated-grant")
+        expect(
+          warning(result, "introspect.execute-narrowed").map(
+            (d) => d.params?.role
+          )
+        ).toEqual(["simetra_anon"])
+        expect(
+          [...result.files.values()].filter((t) => t.includes("GRANT EXECUTE"))
+        ).toEqual([])
+      }
+    )
+
+    // Функція модуля без запису має `EXECUTE` лише власника (§5.1), тож живе
+    // право ролі план відкличе. Мутація: порівнювати з живими викликачами
+    it("a definer of a kind module without a declaration: the lost EXECUTE is named", async () => {
+      const existing = kept([])
+      existing.delete(KEPT_FUNCTIONS)
+      const result = await reverseGenerate(
+        model(existing.get(KEPT_SQL)!),
+        options(existing, facts(fact("item_rpc", { grants: ["simetra_user"] })))
+      )
+      expect(
+        warning(result, "introspect.execute-narrowed").map((d) => d.params)
+      ).toEqual([
+        {
+          function: "public.item_rpc",
+          role: "simetra_user",
+          reason: "outside-assignments",
+        },
+      ])
+    })
+
     it("callers wider than the database: introspect.definer-callers-drift", async () => {
       // Відкликане в базі право не повертає застосування збереженої декларації
       const result = await run(["command", "user"], ["simetra_command"])
@@ -1340,9 +1604,7 @@ describe("repeated adoption", () => {
         [
           KEPT_FUNCTIONS,
           {
-            function: "public.item_rpc",
-            declared: "command, user",
-            actual: "command",
+            functions: "public.item_rpc [command, user] / [command]",
           },
         ],
       ])

@@ -5,6 +5,7 @@ import {
 } from "../../catalog-command/contracts"
 import type { SqlParser } from "../../sql/parse"
 import type { PlpgsqlParser } from "../../sql/plpgsql"
+import { ownerGraphOf } from "../../stages/owner-closure"
 
 /**
  * Контракт ядра команд таблиці скомпільованої моделі — тими самими входами, що
@@ -21,7 +22,7 @@ export function commandContractOf(
     physical: model.physical,
     objects: model.objects,
     attributeCase: model.project.naming.attributeCase,
-    usersObjectId: model.contracts.users?.objectId,
+    owners: ownerGraphOf(model.objects, model.project.defaultSchema),
     scopeRootIds: new Set(
       model.scopeKinds.flatMap((k) =>
         "objectId" in k.root ? [k.root.objectId] : []

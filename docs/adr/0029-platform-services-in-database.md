@@ -1,6 +1,6 @@
 # ADR-0029: Сервіси 1С і БСП платформа дає в базі
 
-Status: accepted 2026-10-01
+Status: accepted 2026-10-01; пункт про режим запису без поведінки скасовує [ADR-0202](0202-object-moments-and-calls-without-write.md)
 Decided by: owner
 Spec: [платформа в Postgres](../superpowers/specs/2026-10-01-platform-in-postgres-design.md) §2 (Р28), §7; [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р28), §6.12
 

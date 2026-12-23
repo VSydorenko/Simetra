@@ -1,6 +1,6 @@
 # ADR-0026: Інваріанти даних — у базі, поведінка команд — у TS у тій самій транзакції
 
-Status: accepted 2026-10-01
+Status: accepted 2026-10-01; режим запису `simetra.write_mode = 'import'` скасовує [ADR-0202](0202-object-moments-and-calls-without-write.md)
 Decided by: owner
 Spec: [платформа в Postgres](../superpowers/specs/2026-10-01-platform-in-postgres-design.md) §2 (Р23), §3; [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р23), §6.12
 
