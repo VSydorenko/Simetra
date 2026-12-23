@@ -1,5 +1,13 @@
 import fc from "fast-check"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 import type { RightsSnapshot } from "simetra/model"
 import { coreInternals, type CoreSession } from "../core"
 import { keyId, pairId, type Epochs } from "../epoch"
@@ -15,6 +23,7 @@ import {
   isSection,
   isValued,
   modelRun,
+  pinRandomness,
   seededRandom,
   settle,
   settleRuns,
@@ -23,12 +32,11 @@ import {
   watch,
 } from "./core-support"
 import {
+  PINNED_SEEDS,
   RIGHTS_BUDGET_MS,
   RUNS,
   WRITE_RUNS,
-  judgedRun,
   runModelOn,
-  searchOracles,
 } from "./core-model"
 import {
   QUEUE_SCENARIOS,
@@ -53,6 +61,12 @@ import { K1, OBJECT, S, harness, row } from "./store-support"
 import { seen } from "./verdict-divergences"
 import { writeBackTo } from "./verdict-oracle"
 import { CHANNEL, openWorld } from "./verdict-world"
+import {
+  budgetFor,
+  innerSeed,
+  propertyRun,
+  searching,
+} from "../../../../test/property-run"
 
 /*
  * Властивість видимості (спека вердикту §6.1): жодне видиме значення не старше
@@ -124,9 +138,18 @@ describe("no visible value is older than a mark that covers it", () => {
     ],
   ] as const
 
+  const PROPERTY_BUDGET_MS = budgetFor(
+    RIGHTS_BUDGET_MS,
+    2 * WRITE_RUNS,
+    profiles.length
+  )
   it.each(profiles)(
     "%s: no violation, over marks of every author",
-    async (name, steps, numRuns) => {
+    async (name, steps, runs) => {
+      const params = propertyRun(`verdict-properties/${name}`, {
+        seed: PINNED_SEEDS[name],
+        runs,
+      })
       const counts = { values: 0, lines: 0, met: 0, evicted: 0 }
       const authors: Partial<Record<MarkAuthor, number>> = {}
       const fired = new Set<string>()
@@ -135,7 +158,7 @@ describe("no visible value is older than a mark that covers it", () => {
         const held: { core?: CoreSession; reads?: ReadCollector } = {}
         let journal: MarkJournal | undefined
         const { random } = Math
-        if (!searchOracles) Math.random = seededRandom()
+        Math.random = seededRandom(innerSeed(params, true))
         // Ключ створення обирає кошик горизонту: випадковий міняв би й знахідки.
         let made = 0
         const ids = vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
@@ -179,9 +202,9 @@ describe("no visible value is older than a mark that covers it", () => {
           fc.boolean(),
           (...args) => modelRun(run(...args))
         ),
-        { numRuns, ...judgedRun(name), ...interruptWithin(RIGHTS_BUDGET_MS) }
+        { ...params, ...interruptWithin(PROPERTY_BUDGET_MS) }
       )
-      if (searchOracles) return
+      if (searching) return
       for (const [what, count] of Object.entries(counts))
         expect(count, what).toBeGreaterThan(0)
       // `hideOwner` модель не ставить: його доводять кейси рядків ТЧ.
@@ -190,7 +213,7 @@ describe("no visible value is older than a mark that covers it", () => {
         ...["purgeKeys", "purgeScope", "remove"],
       ])
     },
-    RIGHTS_BUDGET_MS
+    PROPERTY_BUDGET_MS
   )
 
   // Справжні сховища рядка не показали б, тож пару дає те саме, чого сховище
@@ -792,6 +815,8 @@ describe("scenarios over the core", () => {
     ["denied", undefined, "purgeScope"],
     ["allowed", "anon", "buryNarrowed"],
   ])("the root window, its lift: %s", async (_, publicRead, by) => {
+    // Кошик горизонту кореня обирає його ключ, а `evict` витісняє позначки кошиків.
+    onTestFinished(pinRandomness(true))
     const w = await world(BOTH, [{ ...taskR, publicRead }, orgRoot])
     w.fake.holdRights = true
     w.core.requestRights()

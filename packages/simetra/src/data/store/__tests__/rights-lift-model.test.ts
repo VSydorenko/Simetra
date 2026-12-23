@@ -9,6 +9,7 @@ import {
   interruptWithin,
   key,
   modelRun,
+  pinRandomness,
   settle,
   settleRuns,
   setup,
@@ -16,6 +17,12 @@ import {
   watch,
 } from "./core-support"
 import { T, grant, orgRoot, scopes, taskR } from "./rights-support"
+import {
+  budgetFor,
+  innerSeed,
+  propertyRun,
+  searching,
+} from "../../../../test/property-run"
 
 /*
  * Мала модель забороненої пари з винятком `create` кореня
@@ -184,6 +191,7 @@ async function run(
   steps: readonly Step[],
   defects: readonly DefectFlag[] = []
 ) {
+  const restore = pinRandomness(randomSeed)
   const m = model(defects)
   try {
     await m.start()
@@ -198,14 +206,23 @@ async function run(
   } finally {
     m.h.reads.stop()
     m.h.core.close("disposed")
+    restore()
     vi.clearAllTimers()
   }
 }
 
-const BUDGET_MS = 30_000
 // Ваду #950 показує в середньому одна послідовність зі ста п'ятдесяти: менше
 // прогонів лишало б випадковий пошук зеленим на ній.
 const RUNS = 1000
+const BUDGET_MS = budgetFor(30_000, RUNS)
+/** The seed of the jitter and of the ids of a run. */
+let randomSeed: boolean | number = true
+/** One property of this file; the randomness inside its runs follows its seed. */
+const liftRun = (name: string, seed: number) => {
+  const params = propertyRun(name, { seed, runs: RUNS })
+  randomSeed = innerSeed(params, true)
+  return { ...params, ...interruptWithin(BUDGET_MS) }
+}
 const property = () =>
   fc.asyncProperty(fc.array(STEP, { maxLength: 12, size: "max" }), (steps) =>
     modelRun(run(steps))
@@ -221,12 +238,12 @@ afterEach(async () => {
 })
 
 describe("the denied pair with the root create exception", () => {
-  it(
+  // Пошук судить ту саму властивість закріпленим близнюком нижче.
+  it.skipIf(searching)(
     "holds no row of a denied pair",
     async () => {
       await fc.assert(property(), {
-        numRuns: RUNS,
-        ...interruptWithin(BUDGET_MS),
+        ...liftRun("rights-lift", 2),
       })
     },
     BUDGET_MS
@@ -237,10 +254,9 @@ describe("the denied pair with the root create exception", () => {
     async () => {
       seen.readsAcrossLift = 0
       await fc.assert(property(), {
-        numRuns: RUNS,
-        seed: 950,
-        ...interruptWithin(BUDGET_MS),
+        ...liftRun("rights-lift judged", 950),
       })
+      if (searching) return
       expect(seen.readsAcrossLift).toBeGreaterThan(0)
     },
     BUDGET_MS

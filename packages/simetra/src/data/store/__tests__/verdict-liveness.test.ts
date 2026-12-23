@@ -4,7 +4,7 @@ import type { AttemptEvent } from "../attempts"
 import { coreInternals, inspectCore } from "../core"
 import { visibleRow, type RowEntry } from "../object-store"
 import type { ViewSpec } from "../types"
-import { RIGHTS_BUDGET_MS, searchOracles } from "./core-model"
+import { RIGHTS_BUDGET_MS } from "./core-model"
 import {
   TASK,
   interruptWithin,
@@ -22,6 +22,11 @@ import { stateOf } from "./mark-journal"
 import { T, TARGET_OBJECTS, scopes } from "./rights-support"
 import { S } from "./store-support"
 import { openWorld } from "./verdict-world"
+import {
+  budgetFor,
+  propertyRun,
+  searching,
+} from "../../../../test/property-run"
 
 /*
  * Мала модель живучості (спека вердикту §6.1): справжнє ядро, один вигляд і
@@ -340,16 +345,23 @@ it("a window read whole hints at a row inside it by `hasNewRows`", async () => {
   m.close()
 })
 
+const RUNS = 2000
+const PROPERTY_BUDGET_MS = budgetFor(RIGHTS_BUDGET_MS, RUNS)
+
 it(
   "no read by a circle and no row unseen for good, but the rows of the report",
   async () => {
-    if (!searchOracles)
-      vi.spyOn(Math, "random").mockImplementation(seededRandom())
+    const params = propertyRun("verdict-liveness", { seed: 1, runs: RUNS })
+    const random = vi.spyOn(Math, "random")
+    random.mockImplementation(seededRandom())
     const fired = new Set<number | string>()
     // Кейси вище теж лічать: передумови мусить дати сама модель.
     for (const what of Object.keys(counts) as (keyof typeof counts)[])
       counts[what] = 0
     const run = async (place: PlaceName, groups: string[][]) => {
+      // Знахідка пошуку повторюється сама, без прогонів до неї. Закріплений
+      // потік лишається наскрізним: від нього залежать лічильники нижче.
+      if (searching) random.mockImplementation(seededRandom(params.seed))
       const m = await model(place)
       try {
         for (const s of groups.flat()) await m.step(s)
@@ -362,22 +374,20 @@ it(
       }
     }
     const names = Object.keys(PLACES) as PlaceName[]
-    const seed = searchOracles ? {} : { seed: 1 }
     await fc.assert(
       fc.asyncProperty(fc.constantFrom(...names), STEPS, (...args) =>
         modelRun(run(...args))
       ),
       {
-        numRuns: 2000,
+        ...params,
         examples: EXAMPLES,
-        ...seed,
-        ...interruptWithin(RIGHTS_BUDGET_MS),
+        ...interruptWithin(PROPERTY_BUDGET_MS),
       }
     )
-    if (searchOracles) return
+    if (searching) return
     expect([...fired]).toEqual([38])
     for (const [what, count] of Object.entries(counts))
       expect(count, what).toBeGreaterThan(0)
   },
-  RIGHTS_BUDGET_MS
+  PROPERTY_BUDGET_MS
 )

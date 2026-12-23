@@ -9,6 +9,11 @@ import {
   type DraftStore,
   type ShownRow,
 } from "../draft"
+import {
+  budgetFor,
+  propertyRun,
+  searching,
+} from "../../../../test/property-run"
 
 // Правила чернетки без React і без рантайму: рядок і стан мутації — літерали.
 // Проводку до журналу й DOM тримають тести картки.
@@ -692,150 +697,154 @@ const STEP = fc.oneof(
 type Step = typeof STEP extends fc.Arbitrary<infer T> ? T : never
 
 describe("властивості чернетки над випадковими послідовностями", () => {
-  it("правки, відмови й база збігаються з журналом правок на кожному кроці", () => {
-    const seen = {
-      laterEdit: 0,
-      foreignOverEdits: 0,
-      oldGeneration: 0,
-      foreignAfterRebase: 0,
-    }
-
-    const run = (steps: readonly Step[]) => {
-      const store = createDraftStore()
-      let version = 1
-      let stamp = 0
-      let rebased = false
-      let oracle: OracleDraft = { edits: [], base: undefined }
-      let attempts: Attempt[] = []
-      let last: Attempt | undefined
-
-      const held = () =>
-        new Map(
-          FIELDS.flatMap((field) => {
-            const newest = oracle.edits.filter((e) => e.field === field).at(-1)
-            return newest === undefined || newest.saved
-              ? []
-              : [[field, newest] as const]
-          })
-        )
-      const attempt = (
-        carries: readonly OracleEdit[],
-        answer: Attempt["answer"]
-      ) => {
-        last = { of: oracle, carries, answer }
-        attempts.push(last)
+  it(
+    "правки, відмови й база збігаються з журналом правок на кожному кроці",
+    () => {
+      const seen = {
+        laterEdit: 0,
+        foreignOverEdits: 0,
+        oldGeneration: 0,
+        foreignAfterRebase: 0,
       }
 
-      for (const step of steps) {
-        const writable =
-          held().size > 0 && [...held().values()].every((e) => !e.refused)
-        switch (step.t) {
-          case "edit": {
-            const { field, refused } = step
-            const value = ++stamp
-            edit(
-              store,
-              field,
-              value,
-              version,
-              refused ? invalid(field) : undefined
-            )
-            oracle.base ??= version
-            oracle.edits.push({ field, value, refused, saved: false })
-            break
-          }
-          case "send":
-            if (writable) attempt([...oracle.edits], send(store))
-            break
-          case "resend": {
-            // «Повторити» журналу: нова спроба зі старими правками.
-            if (last === undefined || last.of !== oracle) break
-            const mark = store.attempt()
-            attempt(last.carries, (v) => store.confirmed(mark, v, undefined))
-            break
-          }
-          case "answer": {
-            const answered = attempts[step.which]
-            if (answered === undefined) break
-            attempts = attempts.filter((a) => a !== answered)
-            version++
-            const result = step.carriesRow ? version : undefined
-            const live = held()
-            if (answered.of !== oracle) {
-              if (
-                live.size > 0 &&
-                oracle.edits.length <= answered.carries.length
-              )
-                seen.oldGeneration++
-            } else {
-              for (const e of answered.carries) e.saved = true
-              rebased = false
-              if (held().size > 0) seen.laterEdit++
-              oracle.base =
-                held().size === 0 ? undefined : (result ?? oracle.base)
-            }
-            answered.answer(result)
-            break
-          }
-          case "foreign":
-            version++
-            if (held().size > 0) {
-              seen.foreignOverEdits++
-              if (rebased) seen.foreignAfterRebase++
-            }
-            break
-          case "rebase":
-            // «Перезаписати»: нова база й одразу нова спроба.
-            if (!writable) break
-            store.rebase({ version, versionEpoch: undefined })
-            oracle.base = version
-            rebased = true
-            attempt([...oracle.edits], send(store))
-            break
-          case "reset":
-            store.reset()
-            oracle = { edits: [], base: undefined }
-            rebased = false
+      const run = (steps: readonly Step[]) => {
+        const store = createDraftStore()
+        let version = 1
+        let stamp = 0
+        let rebased = false
+        let oracle: OracleDraft = { edits: [], base: undefined }
+        let attempts: Attempt[] = []
+        let last: Attempt | undefined
+
+        const held = () =>
+          new Map(
+            FIELDS.flatMap((field) => {
+              const newest = oracle.edits
+                .filter((e) => e.field === field)
+                .at(-1)
+              return newest === undefined || newest.saved
+                ? []
+                : [[field, newest] as const]
+            })
+          )
+        const attempt = (
+          carries: readonly OracleEdit[],
+          answer: Attempt["answer"]
+        ) => {
+          last = { of: oracle, carries, answer }
+          attempts.push(last)
         }
 
-        const expected = [...held().values()]
-        const row = rowAt(version)
-        const view = store.view(factsOver(row))
-        expect({
-          values: view.values,
-          edited: view.edited,
-          refused: Object.keys(view.fieldErrors).sort(),
-          base: view.base,
-          canSave: view.canSave,
-          canCancel: view.canCancel,
-          storeAhead: view.storeAhead,
-        }).toEqual({
-          values: {
-            ...row.values,
-            ...Object.fromEntries(expected.map((e) => [e.field, e.value])),
-          },
-          edited: new Set(expected.map((e) => e.field)),
-          refused: expected
-            .filter((e) => e.refused)
-            .map((e) => e.field)
-            .sort(),
-          base:
-            oracle.base === undefined ? undefined : { version: oracle.base },
-          canSave: expected.length > 0 && expected.every((e) => !e.refused),
-          canCancel: expected.length > 0,
-          storeAhead: oracle.base !== undefined && version > oracle.base,
-        })
-      }
-    }
+        for (const step of steps) {
+          const writable =
+            held().size > 0 && [...held().values()].every((e) => !e.refused)
+          switch (step.t) {
+            case "edit": {
+              const { field, refused } = step
+              const value = ++stamp
+              edit(
+                store,
+                field,
+                value,
+                version,
+                refused ? invalid(field) : undefined
+              )
+              oracle.base ??= version
+              oracle.edits.push({ field, value, refused, saved: false })
+              break
+            }
+            case "send":
+              if (writable) attempt([...oracle.edits], send(store))
+              break
+            case "resend": {
+              // «Повторити» журналу: нова спроба зі старими правками.
+              if (last === undefined || last.of !== oracle) break
+              const mark = store.attempt()
+              attempt(last.carries, (v) => store.confirmed(mark, v, undefined))
+              break
+            }
+            case "answer": {
+              const answered = attempts[step.which]
+              if (answered === undefined) break
+              attempts = attempts.filter((a) => a !== answered)
+              version++
+              const result = step.carriesRow ? version : undefined
+              const live = held()
+              if (answered.of !== oracle) {
+                if (
+                  live.size > 0 &&
+                  oracle.edits.length <= answered.carries.length
+                )
+                  seen.oldGeneration++
+              } else {
+                for (const e of answered.carries) e.saved = true
+                rebased = false
+                if (held().size > 0) seen.laterEdit++
+                oracle.base =
+                  held().size === 0 ? undefined : (result ?? oracle.base)
+              }
+              answered.answer(result)
+              break
+            }
+            case "foreign":
+              version++
+              if (held().size > 0) {
+                seen.foreignOverEdits++
+                if (rebased) seen.foreignAfterRebase++
+              }
+              break
+            case "rebase":
+              // «Перезаписати»: нова база й одразу нова спроба.
+              if (!writable) break
+              store.rebase({ version, versionEpoch: undefined })
+              oracle.base = version
+              rebased = true
+              attempt([...oracle.edits], send(store))
+              break
+            case "reset":
+              store.reset()
+              oracle = { edits: [], base: undefined }
+              rebased = false
+          }
 
-    fc.assert(
-      fc.property(fc.array(STEP, { minLength: 20, maxLength: 60 }), run),
-      {
-        seed: 475,
-        numRuns: 1000,
+          const expected = [...held().values()]
+          const row = rowAt(version)
+          const view = store.view(factsOver(row))
+          expect({
+            values: view.values,
+            edited: view.edited,
+            refused: Object.keys(view.fieldErrors).sort(),
+            base: view.base,
+            canSave: view.canSave,
+            canCancel: view.canCancel,
+            storeAhead: view.storeAhead,
+          }).toEqual({
+            values: {
+              ...row.values,
+              ...Object.fromEntries(expected.map((e) => [e.field, e.value])),
+            },
+            edited: new Set(expected.map((e) => e.field)),
+            refused: expected
+              .filter((e) => e.refused)
+              .map((e) => e.field)
+              .sort(),
+            base:
+              oracle.base === undefined ? undefined : { version: oracle.base },
+            canSave: expected.length > 0 && expected.every((e) => !e.refused),
+            canCancel: expected.length > 0,
+            storeAhead: oracle.base !== undefined && version > oracle.base,
+          })
+        }
       }
-    )
-    for (const [what, count] of Object.entries(seen))
-      expect(count, what).toBeGreaterThanOrEqual(10)
-  })
+
+      fc.assert(
+        fc.property(fc.array(STEP, { minLength: 20, maxLength: 60 }), run),
+        propertyRun("ui-draft", { seed: 475, runs: 1000 })
+      )
+      if (searching) return
+      for (const [what, count] of Object.entries(seen))
+        expect(count, what).toBeGreaterThanOrEqual(10)
+    },
+    budgetFor(20_000, 1000)
+  )
 })

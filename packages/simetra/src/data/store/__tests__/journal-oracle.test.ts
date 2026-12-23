@@ -35,6 +35,11 @@ import {
 } from "./journal-oracle-judged"
 import { MARK_SCENARIOS, MARK_STEPS } from "./journal-oracle-mark"
 import { STIMULI, SUB_STIMULI } from "./journal-oracle-tags"
+import {
+  budgetFor,
+  propertyRun,
+  searching,
+} from "../../../../test/property-run"
 
 /*
  * Модель журналу (спека #810 §5.8, §5.14) над нинішнім `overlay.ts`:
@@ -45,9 +50,20 @@ import { STIMULI, SUB_STIMULI } from "./journal-oracle-tags"
  */
 
 const BUDGET_MS = 300_000
-const RUNS = Number(process.env.JOURNAL_MODEL_RUNS ?? 100)
-/** The pinned seed of the journal model. */
+const RUNS = 100
+const PROPERTY_BUDGET_MS = budgetFor(BUDGET_MS, RUNS, 4)
+/** The pinned seed of a run that counts the judgements. */
 const PINNED_SEED = 1
+/** The pinned seed of its twin without counters: 1 would repeat the same run. */
+const PLAIN_SEED = 2
+/**
+ * One property of this file. Its runs draw no randomness of their own
+ * (`pinned-randomness.test.ts`), so the seed alone replays them.
+ */
+const journalModelRun = (property: string, seed: number) => ({
+  ...propertyRun(`journal-model/${property}`, { seed, runs: RUNS }),
+  ...interruptWithin(PROPERTY_BUDGET_MS),
+})
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -156,15 +172,12 @@ const journalProperty = () =>
   )
 
 describe("journal model: the judges on every step", () => {
-  it(
-    "the property runs on a random seed",
+  it.skipIf(searching)(
+    "the judges hold on random steps",
     async () => {
-      await fc.assert(journalProperty(), {
-        numRuns: RUNS,
-        ...interruptWithin(BUDGET_MS),
-      })
+      await fc.assert(journalProperty(), journalModelRun("steps", PLAIN_SEED))
     },
-    BUDGET_MS
+    PROPERTY_BUDGET_MS
   )
 
   // Судження кроку, а не стимул; кожен крок має й вимогливе
@@ -173,11 +186,11 @@ describe("journal model: the judges on every step", () => {
     "the pinned run judges every step В1–В23, А1–А3, and fires every exception",
     async () => {
       resetJournalJudgements()
-      await fc.assert(journalProperty(), {
-        seed: PINNED_SEED,
-        numRuns: RUNS,
-        ...interruptWithin(BUDGET_MS),
-      })
+      await fc.assert(
+        journalProperty(),
+        journalModelRun("steps judged", PINNED_SEED)
+      )
+      if (searching) return
       for (const s of STIMULI) {
         expect(judgementsOf(s).judged, `${s}: no judgement`).toBeGreaterThan(0)
         for (const judge of STEP_VERDICTS[s] ?? [])
@@ -215,7 +228,7 @@ describe("journal model: the judges on every step", () => {
         )
       ).toEqual([])
     },
-    BUDGET_MS
+    PROPERTY_BUDGET_MS
   )
 
   // Спрямований сценарій кожного В і А сам по собі дає своєму крокові
@@ -546,8 +559,9 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
           await modelRun(runHeader(steps, bw))
           if (writeCounters.journalFull > before) limitRuns++
         }),
-        { seed: PINNED_SEED, numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
+        journalModelRun("header judged", PINNED_SEED)
       )
+      if (searching) return
       expect(limitRuns).toBeGreaterThan(0)
       expect(unseenJournalStates()).toEqual([])
       // Твердження прив'язки `run` → виклик справді звіряло обидві прив'язки.
@@ -577,7 +591,7 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
           `${s}: no judgement of НВП (Ж3)`
         ).toBeGreaterThan(0)
     },
-    BUDGET_MS
+    PROPERTY_BUDGET_MS
   )
 
   // Позначка (§5.12): Ж1–Ж4 судять `markDeletion` з її `mark` — Ж2
@@ -592,11 +606,12 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
           fc.boolean(),
           (steps, bw) => modelRun(runHeader(steps, bw)).then(() => undefined)
         ),
-        { seed: PINNED_SEED, numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
+        journalModelRun("header marks", PINNED_SEED)
       )
+      if (searching) return
       expect(writeCounters.settledOk.markDeletion).toBeGreaterThan(0)
     },
-    BUDGET_MS
+    PROPERTY_BUDGET_MS
   )
 
   it.each(Object.entries(MARK_SCENARIOS))(
@@ -846,17 +861,17 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
     )
   })
 
-  it(
+  it.skipIf(searching)(
     "Ж1–Ж4 hold on random header steps",
     async () => {
       await fc.assert(
         fc.asyncProperty(HEADER_STEPS, fc.boolean(), (steps, beforeWrite) =>
           modelRun(runHeader(steps, beforeWrite)).then(() => undefined)
         ),
-        { numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
+        journalModelRun("header", PLAIN_SEED)
       )
     },
-    BUDGET_MS
+    PROPERTY_BUDGET_MS
   )
 })
 
@@ -869,17 +884,17 @@ describe("journal model: markDeletion (field-refusal spec §5.12)", () => {
     }
   )
 
-  it(
+  it.skipIf(searching)(
     "the judges hold on random steps with marks",
     async () => {
       await fc.assert(
         fc.asyncProperty(MARK_STEPS, fc.boolean(), (steps, beforeWrite) =>
           modelRun(runJournal(steps, beforeWrite)).then(() => undefined)
         ),
-        { numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
+        journalModelRun("marks", PLAIN_SEED)
       )
     },
-    BUDGET_MS
+    PROPERTY_BUDGET_MS
   )
 
   // Позначка губить намір користувача, якщо дії хибні: кожна клітинка
@@ -892,14 +907,15 @@ describe("journal model: markDeletion (field-refusal spec §5.12)", () => {
         fc.asyncProperty(MARK_STEPS, fc.boolean(), (steps, beforeWrite) =>
           modelRun(runJournal(steps, beforeWrite)).then(() => undefined)
         ),
-        { seed: PINNED_SEED, numRuns: RUNS, ...interruptWithin(BUDGET_MS) }
+        journalModelRun("marks judged", PINNED_SEED)
       )
+      if (searching) return
       expect(
         MARK_CELLS.filter((c) => journalJudgements.cells[c] === 0)
       ).toEqual([])
       expect(unknownOverBound(journalJudgements.units)).toEqual([])
     },
-    BUDGET_MS
+    PROPERTY_BUDGET_MS
   )
 })
 
