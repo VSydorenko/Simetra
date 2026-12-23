@@ -45,7 +45,8 @@ The files in `test/` name the demo objects: delete or adapt them in your copy.
 ## Styles and theme
 
 The root route (`src/routes/__root.tsx`) links the platform stylesheet, the
-Geist font and `src/app.css`, the layout of the menu and of the sign-in screens.
+Geist font and `src/app.css`: the page background and the layout of the menu and
+of the sign-in screens.
 To change the look, override the theme tokens in `src/app.css`; the [`simetra` README](https://www.npmjs.com/package/simetra)
 describes the tokens, the `<html>` attributes, the row height, Tailwind and the
 supported browsers.

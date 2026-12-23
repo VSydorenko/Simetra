@@ -35,53 +35,45 @@ interface CardFrame {
  * однакові кадри зливаються. `[data-server] [data-field]` виключено: у
  * `conflict` поле повторюється в серверному рядку.
  */
-async function recordCardFrames(
-  page: Page,
-  field: string,
-  errorSlot = field
-): Promise<void> {
-  await page.addInitScript(
-    ([name, slot]) => {
-      const frames: CardFrame[] = []
-      const text = (selector: string) =>
-        document.querySelector(selector)?.textContent ?? null
-      const sample = () => {
-        // Редактор (`input`) або показ (`span`, поки запис іде й поле не
-        // редагується): значення, яке бачить користувач, у обох випадках
-        const input = document.querySelector<HTMLElement>(
-          `[data-field="${name}"]:not([data-server] [data-field])`
-        )
-        const next: CardFrame = {
-          value:
-            input === null
-              ? null
-              : input instanceof HTMLInputElement
-                ? input.value
-                : input.textContent,
-          server: text(`[data-server="${name}"]`),
-          draft:
-            document
-              .querySelector("[data-region=card]")
-              ?.getAttribute("data-draft") ?? null,
-          fieldError:
-            document
-              .querySelector(`[data-field-slot="${slot}"] [data-field-error]`)
-              ?.getAttribute("data-field-error") ?? null,
-        }
-        const last = frames[frames.length - 1]
-        if (last === undefined || JSON.stringify(last) !== JSON.stringify(next))
-          frames.push(next)
+async function recordCardFrames(page: Page, field: string): Promise<void> {
+  await page.addInitScript((name) => {
+    const frames: CardFrame[] = []
+    const text = (selector: string) =>
+      document.querySelector(selector)?.textContent ?? null
+    const sample = () => {
+      // Редактор (`input`) або показ (`span`, поки запис іде й поле не
+      // редагується): значення, яке бачить користувач, у обох випадках
+      const input = document.querySelector<HTMLElement>(
+        `[data-field="${name}"]:not([data-server] [data-field])`
+      )
+      const next: CardFrame = {
+        value:
+          input === null
+            ? null
+            : input instanceof HTMLInputElement
+              ? input.value
+              : input.textContent,
+        server: text(`[data-server="${name}"]`),
+        draft:
+          document
+            .querySelector("[data-region=card]")
+            ?.getAttribute("data-draft") ?? null,
+        fieldError:
+          document
+            .querySelector("[data-field-error]")
+            ?.getAttribute("data-field-error") ?? null,
       }
-      ;(window as unknown as { __cardFrames: CardFrame[] }).__cardFrames =
-        frames
-      const tick = () => {
-        sample()
-        requestAnimationFrame(tick)
-      }
+      const last = frames[frames.length - 1]
+      if (last === undefined || JSON.stringify(last) !== JSON.stringify(next))
+        frames.push(next)
+    }
+    ;(window as unknown as { __cardFrames: CardFrame[] }).__cardFrames = frames
+    const tick = () => {
+      sample()
       requestAnimationFrame(tick)
-    },
-    [field, errorSlot] as const
-  )
+    }
+    requestAnimationFrame(tick)
+  }, field)
 }
 
 const cardFrames = (page: Page): Promise<CardFrame[]> =>
@@ -111,12 +103,11 @@ async function openCard(
   app: App,
   browser: import("@playwright/test").Browser,
   id: string,
-  expected: string,
-  errorSlot = "description"
+  expected: string
 ) {
   const context = await contextWithCookie(browser, app, app.users.b.cookie)
   const page = await context.newPage()
-  await recordCardFrames(page, "description", errorSlot)
+  await recordCardFrames(page, "description")
   const log = watchDataFn(page, app)
   await page.goto(`${app.origin}/clients/${id}`)
   await page.waitForSelector("html[data-hydrated]")
@@ -273,22 +264,16 @@ test.describe("scenario 5: save conflicts with another session's change", () => 
 // `code`/`description` кодек відсікає ще до запиту. Тому в запиті збереження
 // `page.route` підміняє `country` на неіснуючий UUID, а відмову дає справжнє
 // зовнішнє обмеження бази. Що підміна справді подіяла, доводить відповідь у
-// журналі: `command.invalid` з `path: "country_id"` — колонка проводу, яку картка кладе біля поля `country` (позитивний контроль).
+// журналі: `command.invalid` з `path: "country_id"` — колонка проводу поля `country` (позитивний контроль).
 test.describe("scenario 6: server refusal command.invalid with a path", () => {
-  test("edits stay, the code stands beside the field, no extra requests", async ({
+  test("edits stay, the refusal of a field without an editor stands in the region, no extra requests", async ({
     app,
     browser,
   }) => {
     const OLD = "B-only 2"
     const EDIT = "B-only 2 refused"
     const { id } = await rowOfB(app, OLD)
-    const { context, page, log } = await openCard(
-      app,
-      browser,
-      id,
-      OLD,
-      "country"
-    )
+    const { context, page, log } = await openCard(app, browser, id, OLD)
     try {
       const rewritten = await refuseCountryWrite(page, app)
       await editor(page, "description").fill(EDIT)
@@ -302,9 +287,11 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
       await expect
         .poll(async () => (await cardFrames(page)).at(-1)?.draft)
         .toBe("failed")
-      await expect
-        .poll(async () => (await cardFrames(page)).at(-1)?.fieldError)
-        .toBe("command.invalid")
+      const refused = page.locator("[data-status=security] [data-save-error]")
+      await expect(refused).toHaveAttribute(
+        "data-save-error",
+        "command.invalid"
+      )
       await page.waitForTimeout(500)
 
       // Позитивний контроль: підміна дійшла, сервер відмовив саме за `country`
@@ -323,16 +310,13 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
         path: "country_id",
       })
 
-      // Правки лишаються в кожному кадрі після кліку, код — біля `country`
+      // Правки лишаються в кожному кадрі після кліку. `country` редактора не
+      // має, тож відмову каже наполегливий регіон, один раз
       const frames = await framesSince(page, before)
-      for (const frame of frames) expect(frame.value).toBe(EDIT)
-      expect(frames.at(-1)).toMatchObject({
-        draft: "failed",
-        fieldError: "command.invalid",
-      })
-      await expect(
-        page.locator('[data-field-slot="country"] [data-field-error]')
-      ).toHaveAttribute("data-field-error", "command.invalid")
+      for (const frame of frames)
+        expect(frame).toMatchObject({ value: EDIT, fieldError: null })
+      expect(frames.at(-1)?.draft).toBe("failed")
+      await expect(refused).toHaveCount(1)
       await expect(editor(page, "description")).toHaveValue(EDIT)
       const [row] = await app.query<{ description: string }>(
         "SELECT description FROM app.client WHERE id = $1",
