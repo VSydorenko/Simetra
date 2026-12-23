@@ -1120,8 +1120,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: () => "A register attribute cannot set maxBytes",
     uk: () => "Реквізит регістра не може задавати maxBytes",
     hint: {
-      en: "Remove maxBytes: movements are written only by posting, not by command input, so the field would have no effect.",
-      uk: "Приберіть maxBytes: рухи пише лише проведення, а не вхід команди, тож поле нічого б не робило.",
+      en: "Remove maxBytes: no command input carries register rows, so the field would have no effect.",
+      uk: "Приберіть maxBytes: жоден вхід команди не несе рядків регістра, тож поле нічого б не робило.",
     },
   },
   "storage.incompatible": {
