@@ -930,6 +930,18 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
     expect(during(1)).toEqual({ kind: "kept" })
   })
 
+  // Показ `removed` без видного переходу не каже, котру відсутність ядро вже
+  // застосувало: жодна не закривається, доки фейк тримає читання.
+  it("unknown Н-1: a row shown removed without a seen transition closes no open absence", () => {
+    const { c, make, shown, moment, noRow } = setup()
+    moment(undefined)
+    moment(shown("removed"), { answers: [noRow], readsInFlight: true })
+    const a = make()
+    expect(c.of(a)).toEqual({ kind: "kept" })
+    moment(shown("removed"), { readsInFlight: true })
+    expect(c.of(a)).toEqual({ kind: "unknown", cause: "Н-1", step: 2 })
+  })
+
   describe("the queue erased with a slot that left the store (Ж1–Ж4)", () => {
     const TASK_ID = key(1)
     /** One card read answered «no row» in each epoch; the slot leaves with the last. */

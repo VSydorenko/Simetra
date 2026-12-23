@@ -1,6 +1,7 @@
 import type { WriteFate } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import type { MutationStatus, Values } from "../types"
+import { DataError, what } from "../../errors"
+import type { DroppedError, MutationStatus, Values } from "../types"
 import type { AnyMutationStatus } from "./core-support"
 import { KEPT, type Erasure } from "./journal-facts"
 import {
@@ -26,7 +27,14 @@ interface Rec extends EditFacts {
   gone: Erasure
   begun: boolean
   ok: boolean
+  /** Why it is `dropped`: erased, or its session changed. */
+  reason: DroppedError
 }
+const ERASED = new DataError("data.mutation-erased", what`erased`)
+const SESSION: DroppedError = {
+  code: "command.unauthenticated",
+  reason: "session-changed",
+} as DroppedError
 
 const made = (
   seq: number,
@@ -47,6 +55,7 @@ const made = (
     gone: KEPT,
     begun: false,
     ok: false,
+    reason: ERASED,
     status: () =>
       c.state === undefined
         ? undefined
@@ -54,6 +63,7 @@ const made = (
             id: `m${seq}`,
             state: c.state,
             ...(c.state === "settled" ? { result: { ok: c.ok } } : {}),
+            ...(c.state === "dropped" ? { error: c.reason } : {}),
           } as AnyMutationStatus),
     fate: () => c.wrote,
     started: () => c.begun,
@@ -349,6 +359,25 @@ describe("the facts both families of journal judges share", () => {
       })
       expect([alone, queued, started]).toEqual([false, false, true])
     })
+
+    it.each([
+      { by: "erased", reason: ERASED, leaves: true },
+      { by: "dropped by session-changed", reason: SESSION, leaves: false },
+    ])(
+      "one not erased, behind a started call of other fields $by: leaves $leaves",
+      ({ reason, leaves }) => {
+        const { facts, join, refuse } = world()
+        const older = join(title("b"), title("a"), "pending")
+        refuse(older)
+        const newer = join({ notes: "y" }, undefined, "pending")
+        expect(facts.leftFor(older)).toBe(false)
+        newer.begun = true
+        newer.reason = reason
+        newer.state = "dropped"
+        facts.sync()
+        expect(facts.leftFor(older)).toBe(leaves)
+      }
+    )
   })
 
   it("cover: every field, the same cell, a newer call; a base only by a base", () => {

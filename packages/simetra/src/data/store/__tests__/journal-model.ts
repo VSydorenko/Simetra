@@ -592,30 +592,39 @@ export function createWriteModel(deps: WriteModelDeps) {
     }
   }
 
+  interface KeyState {
+    readonly key: "busy" | "free" | "unsure"
+    /** Counts the judgement of `key` over a re-read, once it is made. */
+    readonly judged?: () => void
+  }
   /**
    * Whether the key is free for a new mutation (`client-write.md` «Черга ключа запису й доказ бази»): busy
    * while an attempt of it is unsettled — cancelled or erased in flight
    * too — or the confirming re-read of a refusal surely holds it; `unsure`
    * while the model cannot tell that re-read from another read by the key.
    */
-  const keyState = (key: Key, record = true, judged = false) => {
+  const keyState = (key: Key, record = true): KeyState => {
     const own = calls.filter((c) => c.key === key).flatMap((c) => c.attempts)
-    if (own.some((a) => a.result === undefined)) return "busy"
+    if (own.some((a) => a.result === undefined)) return { key: "busy" }
     const rereads = own.map((a) => rereadOf(deps, a, record))
-    if (judged)
-      countReread(writeCounters.rereads.call, own, rereads, deps.now())
-    if (rereads.includes("pending")) return "busy"
-    return rereads.includes("unsure") ? "unsure" : "free"
+    const now = deps.now()
+    return {
+      key: rereads.includes("pending")
+        ? "busy"
+        : rereads.includes("unsure")
+          ? "unsure"
+          : "free",
+      judged: () => countReread(writeCounters.rereads.call, own, rereads, now),
+    }
   }
 
   /** What the model saw just before a start: the judgement of Ж4 and the new oracle. */
-  interface Before {
+  interface Before extends KeyState {
     readonly rows: readonly RowView[]
     readonly ids: string
     readonly count: number
     /** Ж4: the call must (`true`) or must not (`false`) be `journal-full`. */
     readonly full: boolean
-    readonly key: "busy" | "free" | "unsure"
     readonly covered: readonly WriteCall[]
     /** The stored scope of the key: a start inside the call takes it. */
     readonly scope: string | null | undefined
@@ -663,7 +672,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     const joins = !isNoop({ values: given.values, base: given.baseValues })
     // Відмови, що вийшли на осіданні, — до виклику: далі їх забирає він.
     if (joins) syncReplaced()
-    const key = keyState(given.key, joins, joins && !deps.closed())
+    const key = keyState(given.key, joins)
     const made: WriteCall = {
       seq: calls.length,
       ...given,
@@ -690,7 +699,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       ids: ids(),
       count,
       full: !deps.closed() && count >= deps.journalMax && covered.length === 0,
-      key,
+      ...key,
       covered,
       // Скоуп старту `create` — поле скоупу значень (рядка ще немає).
       scope:
@@ -801,6 +810,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       // Ж4: виклик стає в чергу рівно тоді, коли ключ хтось тримає; застарілий
       // об'єкт відмовляє одразу.
       const queued = status.state === "queued"
+      before.judged?.()
       if (before.key === "free" ? queued : before.key === "busy" && !queued)
         if (!deps.staleClient())
           deps.violation(`${at}: Ж4: ${status.state} on a ${before.key} key`)
@@ -1590,7 +1600,7 @@ export function createWriteModel(deps: WriteModelDeps) {
    */
   const ownJudgeState = (key: Key): "held" | "due" | "unsure" => {
     if (calls.some((c) => c.key === key && refusedInJournal(c))) return "held"
-    const state = keyState(key, false)
+    const { key: state } = keyState(key, false)
     return state === "busy" ? "held" : state === "free" ? "due" : "unsure"
   }
 

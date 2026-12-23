@@ -78,6 +78,12 @@ export const erasedNow = (e: Erasure): Tri => {
   }
 }
 
+/** The host status says the core erased the mutation, not that its runtime or session closed. */
+export const isErasure = (s: MutationStatus | undefined) =>
+  s?.state === "dropped" &&
+  s.error instanceof DataError &&
+  s.error.code === "data.mutation-erased"
+
 /** What a fake read answered for keys: the keys it asked (a card by `id`, a list by keys) and the keys its rows hold. */
 export interface KeyAnswer {
   readonly asked: readonly Key[]
@@ -212,13 +218,7 @@ export function erasureClassifier<R>(deps: {
       }
       for (const [key, scopes] of moment.scopes ?? []) scopeNow.set(key, scopes)
       const settled = [...moment.statuses]
-        .filter(
-          ([c, s]) =>
-            queued.has(c) &&
-            s?.state === "dropped" &&
-            s.error instanceof DataError &&
-            s.error.code === "data.mutation-erased"
-        )
+        .filter(([c, s]) => queued.has(c) && isErasure(s))
         .map(([c]) => c)
       queued.clear()
       for (const [c, s] of moment.statuses)
@@ -312,6 +312,12 @@ const absentKeys = (a: KeyAnswer): Key[] =>
  * fake, to the keys it holds for. The epochs of the answers alone tell the
  * abandoned one, as the session orders them: a non-empty epoch other than the
  * current is a switch, unless an earlier switch left it.
+ *
+ * Limit: the listener hears `null` for a `run` answered under
+ * `fake.epoch === null`, while the core gets the epoch of the primary that
+ * `core-model.ts` puts in later. An epoch the core first took from such a
+ * `run` is missed here, so the order of two epochs may come out reversed: an
+ * answer of the current one reads as abandoned, or the other way round.
  */
 export const answeredKeys = (
   fake: Pick<FakeSource, "index" | "onAnswer">,
@@ -388,7 +394,10 @@ export function queueErasures(deps: {
   let before = new Map<Key, boolean>()
   // Межа: підтвердження прав зі знятим винятком кореня (`core.ts`) запускає
   // прохід без `onRightsReplaced`, тож цієї події раннер не бачить. Стирання
-  // там дало б червоне Ж3, а не тиху зелень.
+  // там дало б червоне Ж3, а не тиху зелень. Так само відповідь «рядка немає»,
+  // яку ядро застосувало на пізнішій перевірці, разом зі зникненням слота:
+  // `check` спожив її раніше, коли слот ще стояв, тож червоне Ж3 там хибне,
+  // а вади воно не ховає.
   return {
     purge: (keys: readonly Key[]) => {
       queues.eraseKeys(keys)

@@ -4,6 +4,7 @@ import type { AnyMutationStatus } from "./core-support"
 import {
   and,
   erasedNow,
+  isErasure,
   isUnknown,
   not,
   or,
@@ -201,11 +202,12 @@ export function expectedBases<C extends EditFacts>() {
       const later = journal.filter(
         (c) => c.seq > older.seq && c.key === older.key
       )
-      // `dropped` новішої — стирання всієї черги: публічний стан каже це
-      // раніше, ніж історія прогону датує стирання старшої.
+      // Стерта новіша — стирання всієї черги: публічний стан каже це раніше,
+      // ніж історія прогону датує стирання старшої. `dropped` закриття чи
+      // зміни сесії полів не стирає.
       const erased = or(
         erasedNow(older.erased()),
-        later.some((c) => c.status()?.state === "dropped")
+        later.some((c) => isErasure(c.status()))
       )
       // Та, що чекала в черзі, вийшла зі стиранням і не покриває нікого; та,
       // що стартувала, ще стояла й осіла стертою згодом.

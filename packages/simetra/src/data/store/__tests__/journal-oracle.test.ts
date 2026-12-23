@@ -1,6 +1,6 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { statusSourceOf } from "../mutation-status"
+import { statusSourceOf, trackedMutation } from "../mutation-status"
 import { interruptWithin, modelRun, settleRuns } from "./core-support"
 import {
   resetWriteCounters,
@@ -686,6 +686,88 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
     expect(
       model.violations.some((v) => v.includes("the write model bound call"))
     ).toBe(true)
+  })
+
+  // Відмовлений межею виклик у чергу не стає, тож Ж4 ключа не судить: рахунок
+  // перечитування від нього назвав би доведеним те, чого ніхто не перевірив.
+  it.each([
+    { by: "refused journal-full", others: [1, 2], full: 1, judged: 0 },
+    { by: "admitted", others: [1], full: 0, judged: 1 },
+  ])(
+    "Ж4: a call $by over an open re-read counts $judged judgements of it",
+    async ({ others, full, judged }) => {
+      resetWriteCounters()
+      await runHeader(
+        [
+          { t: "drain" },
+          { t: "holdReads", on: true },
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          ...others.map((k) => ({
+            t: "command" as const,
+            k,
+            values: { title: "c" },
+            version: "shown" as const,
+          })),
+          { t: "command", k: 0, values: { notes: "z" }, version: "shown" },
+        ],
+        false
+      )
+      expect(writeCounters.journalFull).toBe(full)
+      const { closed, pending, unsure } = writeCounters.rereads.call
+      expect(closed + pending + unsure).toBe(judged)
+    }
+  )
+
+  // Ядро, що ставить у чергу виклик вільного ключа й запускає його згодом,
+  // решти суддів не порушує: порядок і поступ черги правильні. Підмінено лише
+  // стан, який виклик бачить одразу після повернення.
+  it("Ж4: a call queued on a free key is a violation of its own", async () => {
+    const model = journalWriteModel()
+    const seen: string[] = []
+    const run = await createJournalRun({
+      beforeWrite: false,
+      hooks: [
+        (facts) => {
+          const h = model.hooks(facts)
+          return {
+            ...h,
+            called: (c) => {
+              const mutation = c.mutation!
+              const real = statusSourceOf(mutation)!
+              seen.push(real.status().state)
+              let returned = false
+              c.mutation = trackedMutation(mutation.id, mutation.settled, {
+                status: () =>
+                  returned
+                    ? real.status()
+                    : { id: mutation.id, state: "queued" },
+                subscribe: (listener) => real.subscribe(listener),
+              })
+              h.called?.(c)
+              returned = true
+              c.mutation = mutation
+            },
+          }
+        },
+      ],
+    })
+    try {
+      for (const step of [
+        { t: "drain" },
+        { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+        { t: "answer", pick: 0, how: "ok" },
+        { t: "drain" },
+      ] satisfies Step[])
+        await run.step(step)
+    } finally {
+      await run.close()
+    }
+    // Ключ справді вільний: справжнє ядро почало спробу у виклику.
+    expect(seen).toEqual(["pending"])
+    expect(model.violations).toEqual([
+      expect.stringContaining("Ж4: queued on a free key"),
+    ])
   })
 
   // Слот К3 зникає й без відповіді «рядка немає» (вигляд відпущено): це не
