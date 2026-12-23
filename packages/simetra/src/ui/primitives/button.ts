@@ -34,8 +34,13 @@ export function Button(props: ButtonProps): ReactElement {
     onClick,
     ref,
     children,
-    ...markers
+    ...rest
   } = props
+  // Лише `data-*`: типи пропускають зайву властивість зі змінної чи JSX, а
+  // `aria-disabled={false}` сказав би скринрідеру, що вимкнена кнопка діє.
+  const markers = Object.fromEntries(
+    Object.entries(rest).filter(([name]) => name.startsWith("data-"))
+  )
   return createElement(
     BaseButton,
     {

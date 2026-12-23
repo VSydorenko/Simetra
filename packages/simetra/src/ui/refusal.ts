@@ -6,8 +6,7 @@ import { Button } from "./primitives/button"
 /**
  * The text of an error for a person, in the language of `MessagesProvider`
  * (`en` without it), never its code. Needs no session and no data runtime.
- * The properties are the public contract, not the markup: the interface
- * primitives will replace the look (#492).
+ * The properties are the public contract, not the markup.
  */
 export function RefusalText(props: {
   /** A refusal of a command or of the data runtime; `fate` of a write decides before the code. */

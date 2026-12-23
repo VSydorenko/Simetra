@@ -75,11 +75,18 @@ describe("Button", () => {
   })
 
   it("carries the markers of the application and keeps its own", () => {
-    const { container } = render(
-      createElement(Button, { "data-provider": "acme", variant: "ghost" }, "Go")
-    )
+    // Зі змінної: зайву властивість типи ловлять лише в літералі
+    const props = {
+      "data-provider": "acme",
+      "data-variant": "mine",
+      "aria-disabled": false,
+      variant: "ghost",
+      disabled: true,
+    } as const
+    const { container } = render(createElement(Button, props, "Go"))
     const button = container.querySelector("button")!
     expect(button.getAttribute("data-provider")).toBe("acme")
     expect(button.getAttribute("data-variant")).toBe("ghost")
+    expect(button.getAttribute("aria-disabled")).toBe("true")
   })
 })
