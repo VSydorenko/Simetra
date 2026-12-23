@@ -15,6 +15,8 @@
         "react-dom",
         "@tanstack/react-virtual",
         "@tanstack/react-router",
+        "@base-ui/react",
+        "lucide-react",
         "centrifuge"
       ],
       "policy": "sameRange"
@@ -41,6 +43,18 @@
       "packages": ["create-simetra-app-template"],
       "dependencies": ["centrifuge"],
       "pinVersion": "5.8.0"
+    },
+    {
+      "label": "@base-ui/react — точний пін шаблону збігається з dev-піном simetra",
+      "packages": ["create-simetra-app-template"],
+      "dependencies": ["@base-ui/react"],
+      "pinVersion": "1.10.0"
+    },
+    {
+      "label": "lucide-react — точний пін шаблону збігається з dev-піном simetra",
+      "packages": ["create-simetra-app-template"],
+      "dependencies": ["lucide-react"],
+      "pinVersion": "1.94.0"
     }
   ]
 }

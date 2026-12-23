@@ -778,7 +778,7 @@ test.describe("the Start CSRF refusal reaches the UI as command.forbidden", () =
     await page.goto(`${app.origin}/clients`)
     await page.waitForSelector("html[data-hydrated]")
     await expect(
-      page.locator('[data-panel=status] [data-error="command.forbidden"]')
+      page.locator('[data-status=status] [data-error="command.forbidden"]')
     ).toBeVisible()
     expect(errors).toEqual([])
     await context.close()

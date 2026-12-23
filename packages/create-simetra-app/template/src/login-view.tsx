@@ -1,5 +1,6 @@
 import { useRouter } from "@tanstack/react-router"
 import { useState, type FormEvent } from "react"
+import { Button, Notice, TextField } from "simetra/ui"
 import { HOME_PATH } from "./demo-config"
 import type { HostScope } from "./host-scope"
 import type { LoginMethods } from "./server/login-methods"
@@ -24,9 +25,11 @@ const SIGN_IN_TEXTS = {
 /** Відмова входу: людині — текст, коду лишається місце в атрибуті. */
 export function SignInRefusal({ code }: { code: ActionCode }) {
   return (
-    <p role="alert" data-simetra-error={code}>
-      {SIGN_IN_TEXTS[code]}
-    </p>
+    <Notice tone="danger">
+      <p role="alert" data-simetra-error={code}>
+        {SIGN_IN_TEXTS[code]}
+      </p>
+    </Notice>
   )
 }
 
@@ -44,22 +47,31 @@ export function LoginView({
 }) {
   const router = useRouter()
   const [error, setError] = useState<ActionCode | undefined>()
-  const [busy, setBusy] = useState(false)
+  // Натиснута дія: вона зайнята, а решта вимкнена
+  const [pending, setPending] = useState<string | undefined>()
   // Адреса, на яку надіслано код: `undefined` — перший крок
   const [codeFor, setCodeFor] = useState<string | undefined>()
 
-  async function run(action: () => Promise<ActionResult>): Promise<boolean> {
-    setBusy(true)
+  async function run(
+    name: string,
+    action: () => Promise<ActionResult>
+  ): Promise<boolean> {
+    setPending(name)
     const result = await action()
-    setBusy(false)
+    setPending(undefined)
     setError(result.ok ? undefined : result.code)
     return result.ok
   }
 
+  const stateOf = (name: string) => ({
+    busy: pending === name,
+    disabled: pending !== undefined,
+  })
+
   async function submitPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    const ok = await run(() =>
+    const ok = await run("password", () =>
       signIn(
         scope,
         String(form.get("email") ?? ""),
@@ -74,77 +86,86 @@ export function LoginView({
     const form = new FormData(event.currentTarget)
     if (codeFor === undefined) {
       const email = String(form.get("email") ?? "")
-      if (await run(() => requestEmailCode(email))) setCodeFor(email)
+      if (await run("email-code", () => requestEmailCode(email)))
+        setCodeFor(email)
       return
     }
-    const ok = await run(() =>
+    const ok = await run("email-code", () =>
       signInWithEmailCode(scope, codeFor, String(form.get("code") ?? ""))
     )
     if (ok) await router.navigate({ to: HOME_PATH })
   }
 
   return (
-    <div data-region="login">
+    <div data-region="login" className="app-page">
       {!methods.password ? null : (
         <form
           data-method="password"
+          method="post"
           onSubmit={(event) => void submitPassword(event)}
         >
-          <label>
-            Email
-            <input name="email" type="email" autoComplete="username" required />
-          </label>
-          <label>
-            Password
-            <input
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-            />
-          </label>
-          <button type="submit" disabled={busy}>
+          <TextField
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="username"
+            required
+          />
+          <TextField
+            label="Password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            required
+          />
+          <Button type="submit" variant="primary" {...stateOf("password")}>
             Sign in
-          </button>
+          </Button>
         </form>
       )}
       {!methods.emailCode ? null : (
         <form
           data-method="email-code"
+          method="post"
           onSubmit={(event) => void submitCode(event)}
         >
+          {/* Різні `key`: інакше React лишив би той самий елемент, і поле коду
+              відкрилося б з адресою. Новий елемент сам забирає фокус */}
           {codeFor === undefined ? (
-            <label>
-              Email
-              <input name="email" type="email" autoComplete="email" required />
-            </label>
+            <TextField
+              key="email"
+              label="Email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+            />
           ) : (
-            <label>
-              Code
-              <input
-                name="code"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                required
-              />
-            </label>
+            <TextField
+              key="code"
+              autoFocus
+              label="Code"
+              name="code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              required
+            />
           )}
-          <button type="submit" disabled={busy}>
+          <Button type="submit" variant="primary" {...stateOf("email-code")}>
             {codeFor === undefined ? "Send code" : "Sign in with code"}
-          </button>
+          </Button>
         </form>
       )}
       {methods.providers.map((provider) => (
-        <button
+        <Button
           key={provider}
-          type="button"
           data-provider={provider}
-          disabled={busy}
-          onClick={() => void run(() => signInWithProvider(provider))}
+          {...stateOf(provider)}
+          onClick={() => void run(provider, () => signInWithProvider(provider))}
         >
           Sign in with {provider}
-        </button>
+        </Button>
       ))}
       {error === undefined ? null : <SignInRefusal code={error} />}
     </div>

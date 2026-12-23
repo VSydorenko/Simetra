@@ -22,6 +22,9 @@ const REQUIRED_KEYS = [
   "state.loading",
   "state.refreshing",
   "state.purged",
+  "state.emptyList",
+  "state.problemRows",
+  "state.copied",
   "action.open",
   "action.save",
   "action.dismiss",
@@ -37,6 +40,7 @@ const REQUIRED_KEYS = [
   "action.copyCode",
   "value.yes",
   "value.no",
+  "value.notSelected",
   "value.notInSlice",
   "app.updateRequired",
 ] as const

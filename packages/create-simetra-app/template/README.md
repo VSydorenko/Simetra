@@ -42,6 +42,23 @@ with your first catalog.
 
 The files in `test/` name the demo objects: delete or adapt them in your copy.
 
+## Styles and theme
+
+The root route (`src/routes/__root.tsx`) links the platform stylesheet, the
+Geist font and `src/app.css`: the page background and the layout of the menu and
+of the sign-in screens.
+To change the look, override the theme tokens in `src/app.css`; the [`simetra` README](https://www.npmjs.com/package/simetra)
+describes the tokens, the `<html>` attributes, the row height, Tailwind and the
+supported browsers.
+
+With Tailwind, your stylesheet with the `@layer` line must load before the
+platform stylesheet (put its link first in the root route), or import
+`simetra/ui/styles.css` itself after that line.
+
+Supported browsers: Chrome 123, Safari 17.5 and Firefox 128 or newer. Older
+ones are not fully supported. The template's build lowers `light-dark()`, so
+colours there may be inexact.
+
 ## Development database
 
 `pnpm dev` starts the dev server with `.env.dev` loaded, the file `pnpm db:dev up` writes; `pnpm dev-user`, `pnpm seed`, `pnpm accounts:import` and `pnpm test:db` read it the same way. A variable already set in the environment wins over the file.

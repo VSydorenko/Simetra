@@ -36,6 +36,16 @@ describe("LoginView", () => {
     expect(out).toContain('data-provider="google"')
     expect(out).toContain('data-provider="github"')
   })
+
+  // До гідратації форму надсилає сам браузер, а рідний GET кладе введене в
+  // адресу. Крок коду живе в тій самій формі, що й адреса, тож серверна розмітка
+  // двох форм накриває і його
+  it("sends every form natively by POST", () => {
+    const out = html({ password: true, emailCode: true, providers: [] })
+    const forms = out.match(/<form\b[^>]*>/g) ?? []
+    expect(forms).toHaveLength(2)
+    for (const form of forms) expect(form).toContain('method="post"')
+  })
 })
 
 describe("SignInRefusal", () => {

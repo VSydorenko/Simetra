@@ -1,0 +1,54 @@
+import { Button as BaseButton } from "@base-ui/react/button"
+import { createElement, type ReactElement, type ReactNode } from "react"
+
+export interface ButtonProps {
+  variant?: "primary" | "secondary" | "ghost"
+  /** An action in flight: the button keeps its width and takes no second press. */
+  busy?: boolean
+  disabled?: boolean
+  type?: "button" | "submit"
+  onClick?(): void
+  children?: ReactNode
+  /** A marker of the application on the element. */
+  [marker: `data-${string}`]: string | undefined
+}
+
+/**
+ * The platform button: any action of a screen. A disabled or busy one is
+ * `aria-disabled` and keeps the focus. A disabled `submit` still submits its
+ * form natively before hydration, so the form declares `method="post"`. There
+ * is no `className` or `style`: the theme tokens change the look.
+ */
+export function Button(props: ButtonProps): ReactElement {
+  const {
+    variant = "secondary",
+    busy = false,
+    disabled = false,
+    type = "button",
+    onClick,
+    children,
+    ...rest
+  } = props
+  // Лише `data-*`: типи пропускають зайву властивість зі змінної чи JSX, а
+  // `aria-disabled={false}` сказав би скринрідеру, що вимкнена кнопка діє.
+  const markers = Object.fromEntries(
+    Object.entries(rest).filter(([name]) => name.startsWith("data-"))
+  )
+  return createElement(
+    BaseButton,
+    {
+      type,
+      // Розкладом: тип Base UI не знає атрибутів `data-*`.
+      ...markers,
+      ...{ "data-variant": variant },
+      className: "simetra-button",
+      "aria-busy": busy || undefined,
+      disabled: busy || disabled,
+      // Рідний `disabled` скинув би фокус на `body`, щойно кнопку вимкнено
+      // після власного натиску (спека візуальної мови §5.10).
+      focusableWhenDisabled: true,
+      onClick,
+    },
+    children
+  )
+}

@@ -1,0 +1,387 @@
+/*
+ * Токени візуальної мови (спека візуальної мови §5.2–§5.7) — єдине місце їхніх
+ * значень. Пара тем — одне оголошення через `light-dark()`: шар теми чи
+ * застосунку міняє `color-scheme`, а не переписує токени. Шар `simetra` — щоб
+ * стилі застосунку поза шарами завжди були старші (ADR-0196).
+ */
+@layer simetra {
+  :root {
+    /* Без `color-scheme` `light-dark()` завжди дає світле значення. */
+    color-scheme: light dark;
+
+    /* Поверхні */
+    --color-canvas: light-dark(oklch(98.5% 0.003 85), oklch(21.7% 0.002 0));
+    --color-sidebar: light-dark(oklch(96.4% 0.004 91), oklch(19.5% 0.002 0));
+    --color-surface: light-dark(oklch(100% 0 0), oklch(23% 0.002 0));
+    --color-surface-sunken: light-dark(
+      oklch(97.3% 0.004 91),
+      oklch(20.9% 0.002 0)
+    );
+    --color-surface-hover: light-dark(
+      oklch(97% 0.004 91),
+      oklch(26.4% 0.002 0)
+    );
+    --color-surface-muted: light-dark(
+      oklch(94.6% 0.005 95),
+      oklch(29.6% 0.004 107)
+    );
+    --color-overlay: light-dark(
+      oklch(20.1% 0.007 78 / 0.28),
+      oklch(0% 0 0 / 0.55)
+    );
+    /*
+     * Активний рядок сайдбара в темах різниться поверхнею й тінню, тож має
+     * власні рольові токени.
+     */
+    --color-sidebar-item-active: light-dark(
+      var(--color-surface),
+      var(--color-surface-muted)
+    );
+
+    /* Лінії */
+    --color-line: light-dark(oklch(92.8% 0.007 89), oklch(28.9% 0.004 85));
+    --color-line-strong: light-dark(oklch(88% 0.01 87), oklch(34.5% 0.005 92));
+    /* Межа редагованого поля: 3:1 за WCAG 1.4.11, у референсу її немає. */
+    --color-line-control: light-dark(
+      oklch(66.9% 0.01 87),
+      oklch(51.6% 0.005 92)
+    );
+    --color-line-subtle: light-dark(
+      oklch(95% 0.006 85),
+      oklch(26.4% 0.004 107)
+    );
+
+    /* Текст */
+    --color-text: light-dark(oklch(22.7% 0.004 85), oklch(93.7% 0.007 89));
+    --color-text-secondary: light-dark(
+      oklch(44.7% 0.01 85),
+      oklch(76.4% 0.01 87)
+    );
+    --color-text-tertiary: light-dark(
+      oklch(51.5% 0.012 82),
+      oklch(67.4% 0.011 82)
+    );
+    /* Контраст нижчий за 4.5: лише іконки, роздільники й гліфи, не текст. */
+    --color-text-faint: light-dark(oklch(62.8% 0.013 85), oklch(53.2% 0.01 85));
+    --color-text-inverse: light-dark(oklch(100% 0 0), oklch(19.5% 0.002 0));
+
+    /* Акцент */
+    --color-accent: light-dark(oklch(53% 0.188 273), oklch(71.4% 0.13 277));
+    /* Від акценту: хто міняє лише `--color-accent`, дістає і його hover */
+    --color-accent-hover: color-mix(
+      in oklab,
+      var(--color-accent) 92%,
+      light-dark(black, white)
+    );
+    --color-accent-fg: light-dark(oklch(100% 0 0), oklch(19% 0.018 280));
+    --color-accent-soft: color-mix(
+      in oklab,
+      var(--color-accent) 10%,
+      transparent
+    );
+    --color-accent-line: color-mix(
+      in oklab,
+      var(--color-accent) 38%,
+      transparent
+    );
+
+    /* Тони */
+    --color-tone-red: light-dark(oklch(52.4% 0.156 29), oklch(70.2% 0.131 28));
+    --color-tone-red-soft: color-mix(
+      in oklab,
+      var(--color-tone-red) 10%,
+      transparent
+    );
+    --color-tone-amber: light-dark(oklch(52.3% 0.107 72), oklch(75% 0.128 80));
+    --color-tone-amber-soft: color-mix(
+      in oklab,
+      var(--color-tone-amber) 12%,
+      transparent
+    );
+    --color-tone-green: light-dark(
+      oklch(50.3% 0.102 156),
+      oklch(71.7% 0.119 157)
+    );
+    --color-tone-green-soft: color-mix(
+      in oklab,
+      var(--color-tone-green) 11%,
+      transparent
+    );
+    --color-tone-blue: light-dark(
+      oklch(54.9% 0.145 258),
+      oklch(71.4% 0.115 256)
+    );
+    --color-tone-violet: light-dark(
+      oklch(53.3% 0.168 295),
+      oklch(70.6% 0.137 296)
+    );
+    --color-tone-teal: light-dark(oklch(56% 0.089 190), oklch(74.4% 0.098 187));
+    --color-tone-orange: light-dark(
+      oklch(59.7% 0.139 47),
+      oklch(73.2% 0.119 52)
+    );
+    --color-tone-rose: light-dark(oklch(56.1% 0.162 0), oklch(73.9% 0.118 357));
+    --color-tone-gray: light-dark(oklch(62.1% 0.013 85), oklch(63.8% 0.011 82));
+
+    /* Статуси; світлі backlog і progress темніші за референс заради 3:1 */
+    --color-status-backlog: light-dark(
+      oklch(66.9% 0.012 85),
+      oklch(53.2% 0.01 85)
+    );
+    --color-status-todo: light-dark(
+      oklch(57.4% 0.013 85),
+      oklch(71.6% 0.011 87)
+    );
+    --color-status-progress: light-dark(
+      oklch(67.5% 0.138 76),
+      oklch(75% 0.128 80)
+    );
+    --color-status-review: light-dark(
+      oklch(53.3% 0.168 295),
+      oklch(70.6% 0.137 296)
+    );
+    --color-status-done: light-dark(
+      oklch(54.9% 0.11 156),
+      oklch(71.7% 0.119 157)
+    );
+
+    /*
+     * Тіні. `light-dark()` перемикає лише колір, тож тіні з різною геометрією
+     * в темах стоять обидві, а зайва прозора.
+     */
+    --shadow-control: 0 1px 2px
+      light-dark(oklch(21.5% 0.011 81 / 0.05), oklch(0% 0 0 / 0.3));
+    --shadow-card:
+      0 1px 2px light-dark(oklch(21.5% 0.011 81 / 0.04), transparent),
+      0 0 0 1px var(--color-line);
+    --shadow-popover:
+      0 12px 32px -8px light-dark(oklch(21.5% 0.011 81 / 0.16), transparent),
+      0 2px 6px -2px light-dark(oklch(21.5% 0.011 81 / 0.06), transparent),
+      0 16px 40px -10px light-dark(transparent, oklch(0% 0 0 / 0.6)),
+      0 0 0 1px light-dark(var(--color-line), var(--color-line-strong));
+    --shadow-drag:
+      0 16px 36px -10px light-dark(oklch(21.5% 0.011 81 / 0.28), transparent),
+      0 18px 40px -10px light-dark(transparent, oklch(0% 0 0 / 0.7)),
+      0 0 0 1px var(--color-line-strong);
+    --shadow-panel: -18px 0 40px -24px oklch(0% 0 0 / 0.25);
+    --shadow-accent-inset: inset 0 -1px 0 oklch(0% 0 0 / 0.12);
+    --shadow-sidebar-item-active:
+      0 1px 2px light-dark(oklch(21.5% 0.011 81 / 0.05), transparent),
+      0 0 0 1px light-dark(var(--color-line), transparent);
+
+    /* Фокус: обведення клавіатури й кільце поля вводу */
+    --outline-focus: 2px solid var(--color-accent);
+    --outline-focus-offset: 1px;
+    --shadow-focus-field: 0 0 0 3px var(--color-accent-soft);
+
+    /* Радіуси */
+    --radius-xs: 4px;
+    --radius-sm: 5px;
+    --radius-md: 6px;
+    --radius-lg: 8px;
+    --radius-xl: 10px;
+    --radius-2xl: 12px;
+    --radius-full: 999px;
+
+    /* Типографіка; шрифт ставить застосунок, без нього — системний */
+    --font-sans: "Geist Variable", "Geist", system-ui, sans-serif;
+    --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
+    --text-2xs: 11px;
+    --text-xs: 12px;
+    --text-sm: 12.5px;
+    --text-base: 13.5px;
+    --text-md: 14.5px;
+    --text-lg: 16px;
+    --text-xl: 19px;
+    --text-2xl: 23px;
+    /* Текст у полі вводу: телефон має власне значення */
+    --text-input: var(--text-base);
+    --leading-text: 1.45;
+    --leading-textarea: 1.5;
+    --font-weight-normal: 400;
+    --font-weight-book: 450;
+    --font-weight-medium: 500;
+    --font-weight-semibold: 600;
+    --tracking-caps: 0.06em;
+    --tracking-heading: -0.02em;
+
+    /* Геометрія */
+    --spacing: 4px;
+    --spacing-control-xs: 22px;
+    --spacing-control-sm: 26px;
+    --spacing-control-md: 32px;
+    --spacing-control-lg: 36px;
+    /* Ціле число px: дробове зсуває рядки після зміни висоти */
+    --spacing-row: 40px;
+    --spacing-topbar: 46px;
+    --spacing-sidebar-row: 30px;
+    --spacing-sidebar: 252px;
+    --spacing-page-x: 24px;
+    --spacing-card: 10px;
+    --spacing-spinner: 14px;
+    --spacing-glyph: 22px;
+    --spacing-skeleton-bar: 10px;
+    --container-page: 1160px;
+    --container-feed: 820px;
+
+    /*
+     * Слоти списку. Вузький контейнер має рядок із двох ліній тексту: 13.5 і
+     * 12 px з висотою рядка 1.45 — це 37 px, у компактні 34 вони не вміщаються,
+     * тож його висота стала. Панель: смуга з дією або двома лініями тексту
+     * (36 px) і відступами 4 + 4; у вузькому контейнері дія стоїть під текстом
+     * через 6 px. Запас — 6 і 2 px.
+     */
+    --spacing-row-narrow: 48px;
+    --spacing-panel: calc(var(--spacing-control-md) + 14px);
+    --spacing-panel-narrow: calc(var(--spacing-control-md) + 52px);
+    --spacing-table-head: 34px;
+    --spacing-table-row: 36px;
+    --spacing-state: 160px;
+    --spacing-state-narrow: 140px;
+
+    /*
+     * Рух (спека візуальної мови §5.6). Тривалості, масштаби й зсуви —
+     * токени, щоб «менше руху» було одним правилом, а не переліком селекторів.
+     */
+    --duration: 140ms;
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --duration-popover-enter: 160ms;
+    --duration-popover-exit: 100ms;
+    --duration-modal-enter: 260ms;
+    --duration-overlay-enter: 180ms;
+    --duration-spinner: 0.7s;
+    --duration-skeleton: 1.3s;
+    /* Мерехтіння не довше 5 s, далі скелетон стоїть */
+    --iterations-skeleton: 3;
+    --scale-press: 0.97;
+    --scale-popover: 0.96;
+    --scale-modal: 0.97;
+    --shift-modal: 8px;
+
+    /*
+     * Псевдоніми shadcn для компонентів застосунку (ADR-0125). `accent` у
+     * shadcn — поверхня наведення, а не бренд. `--radius` — літерал: посилання
+     * на `--radius-lg` замкнулося б у застосунку, чий Tailwind виводить
+     * `--radius-lg` з `--radius`.
+     */
+    --radius: 8px;
+    --background: var(--color-canvas);
+    --foreground: var(--color-text);
+    --card: var(--color-surface);
+    --card-foreground: var(--color-text);
+    --popover: var(--color-surface);
+    --popover-foreground: var(--color-text);
+    --primary: var(--color-accent);
+    --primary-foreground: var(--color-accent-fg);
+    --secondary: var(--color-surface-muted);
+    --secondary-foreground: var(--color-text);
+    --muted: var(--color-surface-muted);
+    --muted-foreground: var(--color-text-tertiary);
+    --accent: var(--color-surface-hover);
+    --accent-foreground: var(--color-text);
+    --destructive: var(--color-tone-red);
+    --border: var(--color-line);
+    --input: var(--color-line-control);
+    --ring: var(--color-accent);
+    --chart-1: var(--color-tone-blue);
+    --chart-2: var(--color-tone-green);
+    --chart-3: var(--color-tone-amber);
+    --chart-4: var(--color-tone-violet);
+    --chart-5: var(--color-tone-rose);
+    --sidebar: var(--color-sidebar);
+    --sidebar-foreground: var(--color-text);
+    --sidebar-primary: var(--color-accent);
+    --sidebar-primary-foreground: var(--color-accent-fg);
+    --sidebar-accent: var(--color-surface-hover);
+    --sidebar-accent-foreground: var(--color-text);
+    --sidebar-border: var(--color-line);
+    --sidebar-ring: var(--color-accent);
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  :root[data-density="compact"] {
+    --spacing-row: 34px;
+    --spacing-card: 8px;
+  }
+
+  /*
+   * Телефон: контроли й рядок — цілі дотику, і компактна щільність рядка не
+   * зменшує. Текст поля 16 px: дрібніший iOS збільшує разом зі сторінкою.
+   */
+  @media (max-width: 760px) {
+    :root {
+      --spacing-control-sm: 40px;
+      --spacing-control-md: 40px;
+      --spacing-control-lg: 44px;
+      --spacing-page-x: 16px;
+      --text-input: var(--text-lg);
+    }
+
+    :root,
+    :root[data-density="compact"] {
+      --spacing-row: var(--spacing-row-narrow);
+    }
+  }
+
+  /*
+   * Акцентні варіанти тенанта міняють лише `--color-accent`: похідні
+   * обчислюються від нього в `:root`.
+   */
+  :root[data-accent="blue"] {
+    --color-accent: light-dark(oklch(54.9% 0.172 260), oklch(72.3% 0.12 257));
+  }
+
+  :root[data-accent="violet"] {
+    --color-accent: light-dark(oklch(52.3% 0.194 294), oklch(72.4% 0.134 296));
+  }
+
+  :root[data-accent="teal"] {
+    --color-accent: light-dark(oklch(54.1% 0.087 190), oklch(75.6% 0.098 187));
+  }
+
+  :root[data-accent="rose"] {
+    --color-accent: light-dark(oklch(54.8% 0.163 3), oklch(75.2% 0.121 358));
+  }
+
+  :root[data-accent="graphite"] {
+    --color-accent: light-dark(oklch(32.1% 0.007 95), oklch(87.6% 0.01 87));
+  }
+
+  /*
+   * «Менше руху»: оверлеї лише проявляються за 120 ms, натиск не масштабує,
+   * скелетон нерухомий. Два блоки з однаковими токенами — вхід
+   * системи й вхід користувача.
+   */
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --duration-popover-enter: 120ms;
+      --duration-popover-exit: 120ms;
+      --duration-modal-enter: 120ms;
+      --duration-overlay-enter: 120ms;
+      --iterations-skeleton: 0;
+      --scale-press: 1;
+      --scale-popover: 1;
+      --scale-modal: 1;
+      --shift-modal: 0px;
+    }
+  }
+
+  :root[data-motion="reduced"] {
+    --duration-popover-enter: 120ms;
+    --duration-popover-exit: 120ms;
+    --duration-modal-enter: 120ms;
+    --duration-overlay-enter: 120ms;
+    --iterations-skeleton: 0;
+    --scale-press: 1;
+    --scale-popover: 1;
+    --scale-modal: 1;
+    --shift-modal: 0px;
+  }
+}
