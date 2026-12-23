@@ -398,6 +398,47 @@ describe("the scope pin in the tenant boundary", () => {
   })
 })
 
+describe("the verbatim set function itself", () => {
+  // DB-рівень: `EXECUTE` тримають ACL функції й типовий грант `PUBLIC`, які
+  // знає лише Postgres. З `EXECUTE` роль читала б множину повз закріплення.
+  it("no role of the session, nor PUBLIC, has EXECUTE: a direct call is 42501, the wrapper still answers", async () => {
+    await withRollback(async (client) => {
+      const seed = await deployPinDomain(client, "none")
+      const roles = [
+        testRoleFor("user"),
+        testRoleFor("anonymous"),
+        PLATFORM_ROLES.command,
+      ]
+      const { rows } = await client.query<{ role: string; execute: boolean }>(
+        `SELECT r AS role, has_function_privilege(r, 'public.team_ids()', 'EXECUTE') AS execute FROM unnest($1::text[]) WITH ORDINALITY AS t(r, n)
+         UNION ALL
+         SELECT 'PUBLIC', EXISTS (SELECT 1 FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE p.oid = 'public.team_ids()'::regprocedure AND a.grantee = 0)`,
+        [roles]
+      )
+      expect(rows).toEqual(
+        [...roles, "PUBLIC"].map((role) => ({ role, execute: false }))
+      )
+      const direct = "SELECT public.team_ids()"
+      const command = await commandAs(
+        client,
+        { sub: seed.user },
+        undefined,
+        direct
+      )
+      expect([
+        await queryAs(client, "user", claimsFor("user", seed.user), direct),
+        await queryAs(client, "anonymous", claimsFor("anonymous"), direct),
+        "code" in command ? { code: command.code } : command,
+      ]).toEqual([{ code: "42501" }, { code: "42501" }, { code: "42501" }])
+      // Відмова — саме прямого виклику: обгортка тій самій ролі відповідає.
+      const wrapper = `SELECT ${setOf(`SELECT simetra.rights_scope_set('${TEAM_KIND}'::uuid)`)} AS teams`
+      expect(
+        await queryAs(client, "user", claimsFor("user", seed.user), wrapper)
+      ).toEqual({ rows: [{ teams: [seed.teamA, seed.teamB].sort() }] })
+    })
+  })
+})
+
 describe("the closed wrapper in a project without a verbatim kind", () => {
   // Обгортка — поіменна функція платформи для SQL застосунку (Р-F1-10), тож у
   // проєкті з видами скоупу вона є й тоді, коли кожен вид бере множину з

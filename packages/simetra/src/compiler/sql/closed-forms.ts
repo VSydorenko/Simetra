@@ -426,9 +426,8 @@ export function platformWrite(hit: CommandContextHit): boolean {
 
 /**
  * Функція форми платформи: пара `(schema, name)` після підстановки
- * `defaultSchema`. Статичні форми беруть призначення `EXECUTE` з
- * `PLATFORM_FORM_PURPOSES`, функція політики несе власні — їх виводять
- * політики-викликачі (спека декларацій функцій §5.8).
+ * `defaultSchema`. Призначення `EXECUTE` несе лише функція політики — їх
+ * виводять політики-викликачі (спека декларацій функцій §5.8).
  */
 export type PlatformFormSource =
   | {

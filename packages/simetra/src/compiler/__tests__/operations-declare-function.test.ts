@@ -23,6 +23,10 @@ import {
   SCOPE_FUNCTIONS_FILE,
   uuid,
 } from "./helpers"
+import {
+  POLICY_FUNCTIONS_FILE,
+  declaredPolicyFiles,
+} from "./fixtures/policy-function"
 import { withRoles } from "./fixtures/rights"
 import { pinnedSettingsClause } from "../sql/head-settings"
 
@@ -409,21 +413,22 @@ describe("declareFunction: other records and verbatim grants", () => {
   }
 
   // Мутація: `declineWidening` вимкнено — декларація чужої функції видаляє
-  // запис `team_ids`, який `fix` свідомо лишив, і `EXECUTE` розширюється.
+  // запис `sets.f`, який `fix` свідомо лишив, і `EXECUTE` розширюється.
   it("keeps a record whose platform form would widen EXECUTE", async () => {
-    const files = teamFiles([])
+    const files = declaredPolicyFiles({ f: [] })
+    files.set(OTHER_SQL, invoker("other"))
     const result = await declare(files, {
-      function: { name: "other" },
+      function: { schema: "public", name: "other" },
       callers: [],
     })
     expect(result.changes.map((c) => c.path)).toEqual([OTHER_FUNCTIONS])
-    expect(applyChanges(files, result.changes).get(TEAM_FUNCTIONS)).toBe(
-      files.get(TEAM_FUNCTIONS)
+    expect(applyChanges(files, result.changes).get(POLICY_FUNCTIONS_FILE)).toBe(
+      files.get(POLICY_FUNCTIONS_FILE)
     )
     const [warning] = result.diagnostics.filter(
       (d) => d.code === "sql.declaration-platform-form-widens"
     )
-    expect(warning!.params).toMatchObject({ name: "team_ids", declined: 1 })
+    expect(warning!.params).toMatchObject({ name: "f", declined: 1 })
     expect(result.written).toBe(true)
   })
 

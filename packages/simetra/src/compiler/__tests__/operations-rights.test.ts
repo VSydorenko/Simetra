@@ -21,6 +21,10 @@ import {
   TASK_ID,
   rightsFiles,
 } from "./fixtures/rights"
+import {
+  POLICY_FUNCTIONS_FILE,
+  declaredPolicyFiles,
+} from "./fixtures/policy-function"
 import type { Diagnostic } from "../diagnostics"
 import { formPolicies } from "../compile"
 import { toPlatformForms } from "../operations/platform-forms"
@@ -467,15 +471,7 @@ describe("a declared function becomes a platform form", () => {
       ["project.meta.json", false],
       [TEAM_FUNCTIONS, true],
     ])
-    expect(widens(result).map((d) => d.params)).toEqual([
-      {
-        schema: "public",
-        name: "team_ids",
-        function: "public.team_ids",
-        form: "setFunction",
-        roles: "command",
-      },
-    ])
+    expect(widens(result)).toEqual([])
     await modelOf(applyChanges(files, result.changes))
   })
 
@@ -492,7 +488,7 @@ describe("a declared function becomes a platform form", () => {
     const result = await addTeamKind(files)
     expect(errors(result)).toEqual([])
     expect(result.ok).toBe(true)
-    // Викликачі збігаються з призначеннями функції множини: нічого не ширшає.
+    // Призначення функції множини порожні: викликачів декларація втрачає.
     expect(widens(result)).toEqual([])
     const after = applyChanges(files, result.changes)
     expect(json(after, TEAM_FUNCTIONS)).toEqual({
@@ -501,7 +497,30 @@ describe("a declared function becomes a platform form", () => {
     await modelOf(after)
   })
 
+  // Ширші призначення має лише функція політики: її `EXECUTE` виводять
+  // політики-викликачі.
   it("warns with the added roles when the form widens the callers of the declaration", async () => {
+    const files = declaredPolicyFiles({ f: [] })
+    const transition = toPlatformForms(files, await formPolicies(files))
+    expect(transition.files.has(POLICY_FUNCTIONS_FILE)).toBe(false)
+    expect(
+      transition.diagnostics.map((d) => [d.severity, d.file, d.params])
+    ).toEqual([
+      [
+        "warning",
+        POLICY_FUNCTIONS_FILE,
+        {
+          schema: "sets",
+          name: "f",
+          function: "sets.f",
+          form: "policyFunction",
+          roles: "user",
+        },
+      ],
+    ])
+  })
+
+  it("add of a scope kind drops a declaration without callers and does not warn", async () => {
     const files = withDeclarations(
       { [TEAM_SQL]: TEAM_IDS },
       { [TEAM_FUNCTIONS]: [declared("team_ids", [], 7804)] }
@@ -515,19 +534,7 @@ describe("a declared function becomes a platform form", () => {
       "project.meta.json",
       TEAM_FUNCTIONS,
     ])
-    expect(widens(result).map((d) => [d.severity, d.file, d.params])).toEqual([
-      [
-        "warning",
-        TEAM_FUNCTIONS,
-        {
-          schema: "public",
-          name: "team_ids",
-          function: "public.team_ids",
-          form: "setFunction",
-          roles: "user, command",
-        },
-      ],
-    ])
+    expect(widens(result)).toEqual([])
   })
 
   it("add of an access dimension with a values function never widens", async () => {
@@ -630,14 +637,6 @@ describe("a declared function becomes a platform form", () => {
 
     const transition = toPlatformForms(files, await formPolicies(files))
     expect(json(transition.files, sidecar)).toEqual({ functions: [other] })
-    expect(transition.diagnostics.map((d) => d.params)).toEqual([
-      {
-        schema: "a.b",
-        name: "c",
-        function: "a.b.c",
-        form: "setFunction",
-        roles: "user, command",
-      },
-    ])
+    expect(transition.diagnostics).toEqual([])
   })
 })

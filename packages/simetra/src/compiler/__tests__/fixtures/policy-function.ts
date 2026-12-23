@@ -1,4 +1,5 @@
 import { pinnedSettingsClause } from "../../sql/head-settings"
+import { formatSqlFunctionsFile, type GrantPurpose } from "simetra/model"
 import { catalog, customTable, metaFiles, project, uuid } from "../helpers"
 
 /**
@@ -8,6 +9,7 @@ import { catalog, customTable, metaFiles, project, uuid } from "../helpers"
  * лежить у закритій схемі: крім функцій політик, у `sets` нічого немає.
  */
 export const POLICY_SQL = "sql/public/policies.sql"
+export const POLICY_FUNCTIONS_FILE = "sql/public/policies.functions.json"
 export const SQL_DEBT = "sql-debt.json"
 
 const column = (n: number, physicalName: string) => ({
@@ -75,4 +77,35 @@ export function policyFiles(sql: string, debt?: readonly string[]) {
     [POLICY_SQL]: sql,
     ...(debt === undefined ? {} : { [SQL_DEBT]: { units: debt } }),
   })
+}
+
+/**
+ * Функції політик `sets.<ім'я>`, які кличе `simetra_user`, з деклараціями,
+ * чиї викликачі — `callers`: форма розширює декларацію, що ролі не називає.
+ */
+export function declaredPolicyFiles(
+  callers: Readonly<Record<string, GrantPurpose[]>>
+) {
+  const names = Object.keys(callers).sort()
+  const files = policyFiles(
+    names
+      .map(
+        (name) =>
+          POLICY_FUNCTION({ name }) +
+          READ_POLICY("simetra_user", { name: `docs_${name}`, fn: name })
+      )
+      .join("") + DOCS_GRANT(),
+    POLICY_DEBT(names.map((name) => `docs_${name}`))
+  )
+  files.set(
+    POLICY_FUNCTIONS_FILE,
+    formatSqlFunctionsFile({
+      functions: names.map((name, i) => ({
+        id: uuid(7100 + i),
+        function: { schema: "sets", name },
+        callers: callers[name]!,
+      })),
+    })
+  )
+  return files
 }

@@ -888,7 +888,7 @@ describe("platform forms of the kept folder", () => {
   })
 
   // Форма метаданих фактів не вимагає, але за наявним фактом звуження
-  // називає те саме правило: `simetra_anon` поза призначеннями функції множини.
+  // називає те саме правило: призначень функція множини не має.
   // Мутація: форма метаданих пропускається до звірки з фактом
   it("the live EXECUTE of the set function beyond its assignments: introspect.execute-narrowed", async () => {
     const result = await reverseGenerate(
@@ -902,13 +902,13 @@ describe("platform forms of the kept folder", () => {
     )
     expect(
       warning(result, "introspect.execute-narrowed").map((d) => d.params)
-    ).toEqual([
-      {
+    ).toEqual(
+      ["simetra_user", "simetra_anon", PLATFORM_ROLES.command].map((role) => ({
         function: "public.team_ids",
-        role: "simetra_anon",
-        reason: "anonymous",
-      },
-    ])
+        role,
+        reason: role === "simetra_anon" ? "anonymous" : "outside-assignments",
+      }))
+    )
   })
 
   const scopeGrants = [

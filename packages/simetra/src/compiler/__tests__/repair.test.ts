@@ -18,15 +18,9 @@ import {
 } from "../diagnostics"
 import { completeAndCompile } from "../operations/fix"
 import { compileInput } from "../operations/refuse"
+import { declaredPolicyFiles } from "./fixtures/policy-function"
 import { counterpartyMapping, promotionProject } from "./fixtures/promotion"
-import {
-  acceptDebt,
-  catalog,
-  metaFiles,
-  project,
-  SCOPE_FUNCTIONS_FILE,
-  uuid,
-} from "./helpers"
+import { acceptDebt, catalog, metaFiles, project, uuid } from "./helpers"
 import { pinnedSettingsClause } from "../sql/head-settings"
 
 function counter(start = 870_000): () => string {
@@ -253,56 +247,22 @@ describe("mutations on a folder with repair-class errors only", () => {
       ["project.meta.json", false],
       [TEAM_FUNCTIONS, true],
     ])
-    expect(
-      result.diagnostics
-        .filter((d) => d.code === "sql.declaration-platform-form-widens")
-        .map((d) => d.params?.roles)
-    ).toEqual(["user, command"])
+    // Функція множини викликачів не має: перехід нічого не розширює.
+    expect(result.diagnostics.map((d) => d.code)).not.toContain(
+      "sql.declaration-platform-form-widens"
+    )
   })
 
-  // Мутація: перехід без `declineWidening` для всіх змінених записів —
-  // чужа зміна видаляє запис, який `fix` відхилив, і `EXECUTE` розширюється.
+  // Запис, який `fix` відхилив, чужа зміна не видаляє: інакше `EXECUTE`
+  // розширився б мовчки. Помилку класу ремонту результат називає далі.
   it("an unrelated add keeps a declined declaration of an existing form", async () => {
-    const files = repairOnly({
-      "project.meta.json": project({
-        scopeKinds: [
-          {
-            id: uuid(870_911),
-            name: "team",
-            physicalName: "team_id",
-            root: {
-              external: { schema: "public", table: "teams", column: "id" },
-            },
-            setFunction: { schema: "public", name: "team_ids" },
-          },
-        ],
-      }),
-      [ITEM]: catalog("Item", { scope: "none" }),
-      [TEAM_SQL]: `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT NULL::uuid $$;\n`,
-      [TEAM_FUNCTIONS]: JSON.stringify({
-        functions: [
-          {
-            id: uuid(870_912),
-            function: { name: "team_ids" },
-            callers: [],
-          },
-        ],
-      }),
-    })
-    // Функція множини — авторська (`team.sql`): спільний файл фікстури
-    // створив би другу.
-    files.delete(SCOPE_FUNCTIONS_FILE)
+    const files = declaredPolicyFiles({ f: [] })
+    files.set(ITEM, JSON.stringify(catalog("Item", { scope: "none" })))
     const result = await addElement(files, addNote, options())
-    expect(result.changes.map((c) => c.path)).not.toContain(TEAM_FUNCTIONS)
-    expect(keys(result)).toContainEqual([
-      "sql.declaration-platform-form",
-      "public",
-      "team_ids",
+    expect(result.changes.map((c) => c.path)).toEqual([ITEM])
+    expect(keys(result)).toEqual([
+      ["sql.declaration-platform-form", "sets", "f"],
     ])
-    const [warning] = result.diagnostics.filter(
-      (d) => d.code === "sql.declaration-platform-form-widens"
-    )
-    expect(warning!.params).toMatchObject({ name: "team_ids", declined: 1 })
   })
 
   it("rename refuses", async () => {
