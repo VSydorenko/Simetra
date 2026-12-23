@@ -2456,16 +2456,15 @@ export function createCore(options: {
       "R4"
     )
 
+  // За межею відкинутих такт живе далі: відповіді рядків до нової сесії
+  // відкидаються, і їхні строки відмовляє таблиця допуску, а знімок прав
+  // читається, бо звуження мусить сховати вже показане.
   function schedulerDue(): number | undefined {
     let due: number | undefined
     const take = (at: number | undefined) => {
       if (at !== undefined && (due === undefined || at < due)) due = at
     }
     dropDeferredWhenUnavailable()
-    // Після межі відкинутих планувальник нічого не читає до нової сесії (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»):
-    // строку таймера немає (запит шлюзу для таймера).
-    if (gate.discardBound() && !defects.has("scheduler-reads-unavailable"))
-      return undefined
     for (const [name, at] of scheduled)
       if (timerReads(EPOCH_SWITCHED, keysOf(name), "R1")) take(at)
     for (const o of objects.values()) {
@@ -2658,13 +2657,6 @@ export function createCore(options: {
     closed: () => gate.closed(),
     dueAt: schedulerDue,
     tick() {
-      // Запит шлюзу для таймера: охороняє не-читальні ефекти такту —
-      // такт приймача, строк знімка прав, `lastTickAt`, `scheduled.clear()`;
-      // читання R2 судить `admit` у `reconcile`.
-      if (gate.discardBound() && !defects.has("scheduler-reads-unavailable")) {
-        scheduled.clear()
-        return
-      }
       const minAgeMs = 0.9 * limits.revalidateIntervalMs
       // Такт без цілей `lastTickAt` не рухає (шов приймача).
       let read = false

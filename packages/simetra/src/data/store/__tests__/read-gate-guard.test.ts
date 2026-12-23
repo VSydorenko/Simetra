@@ -962,9 +962,7 @@ const PLACES: readonly Group[] = [
     reason:
       "(iv) Таймерні запити шлюзу, до яких шлях доходить, ставлячи строк (`scheduler.request`): строк і такт планувальника, строк знімка прав; читання такту судить `admit`",
     sites: [
-      "core.ts::createCore.scheduler.tick gate.discardBound",
       "core.ts::createCore.scheduler.tick gate.staleObject",
-      "core.ts::createCore.schedulerDue gate.discardBound",
       "core.ts::createCore.schedulerDue gate.staleObject",
       "core.ts::createCore.rightsDueAt gate.tabHidden",
       "scheduler.ts::createScheduler.fire gate.closed via SchedulerContext.closed",

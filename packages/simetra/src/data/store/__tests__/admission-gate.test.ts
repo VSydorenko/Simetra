@@ -323,8 +323,8 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   R9: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": D },
   // R10 судить схований об'єкт, а не ціль: несумісного тримача відмовляє
   // пізня відмова (рішення архітекторки 25.11).
-  R10: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
-  R12: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
+  R10: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": P },
+  R12: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": P },
   R13: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   R14: { closed: R, "stale-object": R, "discard-bound": P, "tab-hidden": P },
   // R15 судить позначку вигляду, а не межу сесії: хвіст над виглядом, чий
@@ -337,7 +337,7 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   R19: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": P },
   K1: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   K2: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
-  K3: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
+  K3: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": P },
   K4: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   S1: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   S2: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },

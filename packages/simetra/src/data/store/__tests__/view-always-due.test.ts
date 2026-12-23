@@ -1,8 +1,10 @@
 import { channelTopic } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
-import { coreInternals, type CoreSession } from "../core"
+import { coreInternals, createCore, type CoreSession } from "../core"
 import { QUIET_MS } from "../receiver"
+import { DISCARDS_MAX } from "../session"
+import { createCoreSource, createReadLimiter } from "../source"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import type { ViewHandle, ViewSpec } from "../types"
 import {
@@ -30,7 +32,8 @@ import {
   shown,
   type Harness,
 } from "./overlay-harness"
-import { grant, readRow, snapshotOf, taskR } from "./rights-support"
+import { collectCore } from "./oracles"
+import { T, grant, readRow, snapshotOf, taskR } from "./rights-support"
 
 /*
  * Показаний вигляд завжди має строк, вимогу або читання в польоті
@@ -436,5 +439,119 @@ describe("the requirement of an unapplied read makes no loop", () => {
       200, 1_000, 2_600, 5_800, 12_200,
     ])
     expect(h.inspect.versionEpochs().unavailable).toBe(true)
+  })
+})
+
+/*
+ * За межею відкинутих відповіді рядків відкидаються до нової сесії, а права
+ * читаються далі: звуження мусить сховати вже показане значення. Прочитати
+ * його знову ця сесія не може, тож запит рядків був би без шансу.
+ */
+describe("the rights past the discard bound (#1182)", () => {
+  const ANY = () => snapshotOf([readRow(S), readRow(T)])
+  const LOST = () => snapshotOf([readRow(T)])
+  const OWN = () => snapshotOf([readRow(S, { extent: "own" }), readRow(T)])
+
+  /** Показаний рядок і сесія, яку вісім відкинутих проходів завели за межу. */
+  const pastBound = async () => {
+    const h = setup({ rightsSnapshot: true, objects: [taskR, org] })
+    grant(h.fake, ANY())
+    seed(h.fake, 1, 1)
+    h.fake.epoch = EA
+    const view = h.core.view(keysView(1))
+    watch(view)
+    await settle()
+    h.fake.epoch = EB
+    view.refresh()
+    await settle()
+    h.fake.epoch = EA
+    for (let i = 0; i < 4 * DISCARDS_MAX; i++) {
+      if (h.inspect.versionEpochs().unavailable) break
+      void h.core.revalidate(TASK, { visibleOnly: false })
+      await advance(1_000)
+    }
+    expect(h.inspect.versionEpochs().unavailable).toBe(true)
+    // Рядок покинутої епохи позначено застарілим, але значення видно.
+    expect(view.getSnapshot().rows).toMatchObject([
+      { state: "stale", values: { title: "t1" } },
+    ])
+    const rows = readsOf(h.fake, TASK).length
+    const rights = h.fake.rightsReads.length
+    return {
+      ...h,
+      view,
+      rowReads: () => readsOf(h.fake, TASK).length - rows,
+      rightsReads: () => h.fake.rightsReads.length - rights,
+    }
+  }
+
+  it("the lost scope hides the value: one read of the rights, no read of rows", async () => {
+    const h = await pastBound()
+    grant(h.fake, LOST())
+    h.fake.setVisibleScopes([T])
+    await advance(INTERVAL)
+    expect(h.view.getSnapshot().rows).toHaveLength(0)
+    // Рядків у сховищі не лишилось, тож строку інтервалу права більше не мають.
+    await advance(2 * INTERVAL)
+    expect(h.rightsReads()).toBe(1)
+    expect(h.rowReads()).toBe(0)
+  })
+
+  it("the scope narrowed within the pair (any to own) hides the value: no read of rows", async () => {
+    const h = await pastBound()
+    grant(h.fake, OWN())
+    await advance(INTERVAL)
+    expect(h.view.getSnapshot().rows).toMatchObject([{ state: "hidden" }])
+    await advance(2 * INTERVAL)
+    expect(h.rightsReads()).toBe(3)
+    expect(h.rowReads()).toBe(0)
+  })
+
+  it("any to own to any: the hidden value stays hidden, a new session reads it", async () => {
+    const h = await pastBound()
+    grant(h.fake, OWN())
+    await advance(INTERVAL)
+    expect(h.view.getSnapshot().rows).toMatchObject([{ state: "hidden" }])
+    grant(h.fake, ANY())
+    await advance(INTERVAL)
+    expect(h.core.rights()?.rightsVersion).toBe(h.fake.rightsVersion)
+    expect(h.view.getSnapshot().rows).toMatchObject([{ state: "hidden" }])
+    await advance(INTERVAL)
+    expect(h.view.getSnapshot().rows).toMatchObject([{ state: "hidden" }])
+    expect(h.rowReads()).toBe(0)
+
+    const fresh = createCore({
+      subject: "u1",
+      sortLanguage: "en-US",
+      source: createCoreSource(
+        () => h.fake.adapter,
+        h.fake.index,
+        createReadLimiter(4),
+        h.fake.server
+      ),
+      index: h.fake.index,
+      rightsSnapshot: true,
+    })
+    collectCore(fresh, h.fake)
+    const view = fresh.view(keysView(1))
+    watch(view)
+    await settle()
+    expect(view.getSnapshot().rows).toMatchObject([
+      { state: "synced", values: { title: "t1" } },
+    ])
+    fresh.close("disposed")
+  })
+
+  it("failing reads of the rights without a requirement: one per interval, the value stays", async () => {
+    const h = await pastBound()
+    h.fake.rightsError = { code: "command.unavailable" }
+    await advance(INTERVAL)
+    expect(h.rightsReads()).toBe(1)
+    await advance(3 * INTERVAL)
+    expect(h.rightsReads()).toBe(4)
+    expect(h.rowReads()).toBe(0)
+    expect(h.view.getSnapshot().rows).toMatchObject([
+      { state: "stale", values: { title: "t1" } },
+    ])
   })
 })

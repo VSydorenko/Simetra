@@ -203,9 +203,6 @@ const DISCARD_ROW_8: readonly SiteCode[] = [
 const DISCARD_ROW_16: readonly SiteCode[] = [
   "R5",
   "R6",
-  "R10",
-  "R12",
-  "K3",
   "M4",
   "M6",
   "M8",
