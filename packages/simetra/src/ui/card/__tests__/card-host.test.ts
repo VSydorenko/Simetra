@@ -18,7 +18,6 @@ import {
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
-import { runtimeHandleOf } from "../../../data/runtime/handle"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import { JOURNAL_MAX } from "../../../data/store/types"
@@ -1416,8 +1415,12 @@ describe("useCardDraft — закриття, сховування, несумі�
     const o = await opened({ probe: true })
     act(() => o.draft.current.setValue("title", "mine"))
     expect(o.draft.current.edited).toEqual(new Set(["title"]))
-    const { core } = runtimeHandleOf(o.runtime)
-    act(() => core.commit((w) => w.purge(TASK, { keys: [K] }), core.token()))
+    let giveBack = async () => {}
+    await act(async () => {
+      giveBack = await o.events.accessLost()
+    })
+    expect(o.draft.current.state).toBe("purged")
+    await act(() => giveBack())
     expect(o.draft.current.state).toBe("purged")
     const before = o.drafts.length
     act(() => o.read.current.refresh())
