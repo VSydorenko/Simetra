@@ -44,6 +44,7 @@ import { serverEvents } from "../../../data/store/testing/server-events"
 import {
   createTestRuntime,
   testCatalog,
+  type TestRuntimeInit,
 } from "../../../data/store/testing/test-runtime"
 import { CatalogProvider } from "../../catalog"
 import { en, uk, type MessageKey } from "simetra/ui/model"
@@ -86,10 +87,12 @@ const flush = () => act(async () => void (await settle()))
 function makeRuntime(
   fake: FakeSource,
   adapter?: (fake: FakeSource) => SourceAdapter,
-  objects: ClientCatalog["objects"] = OBJECTS
+  objects: ClientCatalog["objects"] = OBJECTS,
+  limits?: TestRuntimeInit["limits"]
 ) {
   const made = createTestRuntime({
     fake,
+    ...(limits === undefined ? {} : { limits }),
     catalog: testCatalog(objects),
     ...(adapter === undefined ? {} : { adapter }),
   })
@@ -105,6 +108,7 @@ async function opened(
   options: {
     adapter?: (fake: FakeSource) => SourceAdapter
     objects?: ClientCatalog["objects"]
+    limits?: TestRuntimeInit["limits"]
     lines?: Parameters<FakeSource["setLines"]>[3]
     /** Mounts the bare hook instead of the host, to call its functions. */
     probe?: boolean
@@ -123,7 +127,12 @@ async function opened(
   seed(fake, 1, 1)
   if (options.lines !== undefined)
     fake.setLines(TASK, K, "lines", options.lines)
-  const { runtime, catalog, wire } = makeRuntime(fake, options.adapter, objects)
+  const { runtime, catalog, wire } = makeRuntime(
+    fake,
+    options.adapter,
+    objects,
+    options.limits
+  )
   await options.before?.(runtime, fake)
   const holder = createRuntimeHolder(runtime)
   // Кожен виклик `useExitGuard` — кадр хоста: останній каже, чи питає він на
@@ -1287,17 +1296,34 @@ describe("useCardDraft — перечитування і відмова стан
     expect(draftState(o.c)).toBe("idle")
   })
 
-  it("needsRefresh — «Картка змінилась — оновити» перечитує картку; правки лишаються", async () => {
-    const o = await opened()
+  it("читання чужої зміни упало — картка перечитує себе сама: «Зберегти» діє, «оновити» немає", async () => {
+    const { gate, adapter } = gated()
+    // Пауза після збою — десята частка інтервалу.
+    const o = await opened({
+      adapter,
+      limits: { revalidateIntervalMs: 2_000 },
+    })
     type(o.c, "title", "mine")
+    gate.failing = true
+    await foreignChange(o, { title: "theirs" })
+    expect(o.c.querySelector("[data-error]")).not.toBeNull()
+    expect(storeAhead(o.c)).toBeNull()
     expect(button(o.c, "action.refreshCard")).toBeUndefined()
-    await act(() => o.events.refreshNeeded(TASK, K))
-    expect(button(o.c, "action.save")?.disabled).toBe(true)
-    click(o.c, "action.refreshCard")
-    await flush()
+    gate.failing = false
+    await act(() =>
+      vi.waitFor(() => expect(storeAhead(o.c)).not.toBeNull(), 10_000)
+    )
+    expect(o.c.querySelector("[data-error]")).toBeNull()
     expect(button(o.c, "action.refreshCard")).toBeUndefined()
     expect(input(o.c, "title")?.value).toBe("mine")
     expect(button(o.c, "action.save")?.disabled).toBe(false)
+  })
+
+  it("позначка `needsRefresh` вигляду дії «оновити» картці не дає", async () => {
+    const o = await opened()
+    await act(() => o.events.refreshNeeded(TASK, K))
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
+    expect(button(o.c, "action.refreshCard")).toBeUndefined()
   })
 
   // Відмова до журналу (`refused`): новий запис робить «Зберегти», «Повторити» немає.
@@ -1904,29 +1930,6 @@ describe("CardHost — стан, дії й фокус", () => {
     await foreignChange(o, { title: "theirs" })
     expect(storeAhead(o.c)).toBe(text("state.storeAhead"))
     expect(band(o.c)).toBe("warning")
-  })
-
-  it("помилка читання над зміненими даними — одна дія «Повторити», без «оновити»", async () => {
-    const { gate, adapter } = gated()
-    const o = await opened({ adapter })
-    await act(() => o.events.refreshNeeded(TASK, K))
-    expect(button(o.c, "action.refreshCard")).toBeDefined()
-    // Тексту в цієї дії немає, тож і порожньої смуги навколо неї теж.
-    expect(band(o.c)).toBeNull()
-    gate.failing = true
-    click(o.c, "action.refreshCard")
-    await flush()
-    expect(o.c.querySelector("[data-error]")).not.toBeNull()
-    expect(button(o.c, "action.retry")).toBeDefined()
-    expect(button(o.c, "action.refreshCard")).toBeUndefined()
-  })
-
-  it("«Повторити» запису не ховає «оновити»: це різні дії", async () => {
-    const o = await opened()
-    await reach(o, "failed", "host")
-    await act(() => o.events.refreshNeeded(TASK, K))
-    expect(button(o.c, "action.retry")).toBeDefined()
-    expect(button(o.c, "action.refreshCard")).toBeDefined()
   })
 
   it.each([

@@ -16,6 +16,15 @@ import { DATA, dataProgram, inlineProgram } from "./guard-program"
 const WRITER = "store/writer.ts"
 const INTERNAL = new Set(["patchRows", "removeKeys"])
 
+/** The only files that call `Writer.writeBack`. */
+const WRITER_WRITE_BACK = ["store/overlay.ts"]
+/*
+ * Єдиний виняток з «тести теж»: оракул вердикту судить саме сховище. Клітинок
+ * write-back без власника й позначки на парі відповіді журнал не досягає, а
+ * відповіді приймача оракул не пише. Решта тестів кличе його `writeBackTo`.
+ */
+const STORE_WRITE_BACK = [WRITER, "store/__tests__/verdict-oracle.ts"]
+
 /** Uses of the internal writer functions outside `writerFile`: `file:line name`. */
 function outsideUses(
   program: ts.Program,
@@ -55,20 +64,20 @@ function outsideUses(
 
 /**
  * Calls of the method `owner.member` (an interface declared in `declFile`)
- * outside the file `allowed`: `file:line`.
+ * outside the files `allowed`: `file:line`.
  */
 function memberCalls(
   program: ts.Program,
   files: readonly string[],
   [owner, member]: readonly [string, string],
   declFile: string,
-  allowed: string,
+  allowed: readonly string[],
   label: (file: string) => string
 ): string[] {
   const checker = program.getTypeChecker()
   const out: string[] = []
   for (const file of files) {
-    if (file === allowed) continue
+    if (allowed.includes(file)) continue
     const sf = program.getSourceFile(file)!
     const visit = (n: ts.Node): void => {
       if (
@@ -217,7 +226,7 @@ describe("write-back guard self-test", () => {
       Object.keys(sources),
       ["Writer", "writeBack"],
       "/v/types.ts",
-      "/v/overlay.ts",
+      ["/v/overlay.ts"],
       (f) => f
     )
 
@@ -228,6 +237,36 @@ describe("write-back guard self-test", () => {
         "/v/core.ts": `import type { Other, Writer } from "./types.ts"\nexport const b = (w: Writer, o: Other) => {\n  o.writeBack()\n  w.writeBack()\n}\n`,
       })
     ).toEqual(["/v/core.ts:4"])
+  })
+
+  it("lets only the verdict oracle, among tests, write back to the store", () => {
+    const store = "/v/store/object-store.ts"
+    const from = (path: string) =>
+      `import type { ObjectStore, Writer } from "${path}"\nexport const a = (o: ObjectStore) => o.writeBack()\nexport const b = (w: Writer) => w.writeBack()\n`
+    const sources = {
+      [store]: `export interface ObjectStore { writeBack(): void }\nexport interface Writer { writeBack(): void }\n`,
+      "/v/store/core.ts": from("./object-store.ts"),
+      "/v/store/__tests__/other.test.ts": from("../object-store.ts"),
+      "/v/store/__tests__/verdict-oracle.ts": from("../object-store.ts"),
+    }
+    const found = (owner: string, allowed: readonly string[]) =>
+      memberCalls(
+        inlineProgram(sources),
+        Object.keys(sources),
+        [owner, "writeBack"],
+        store,
+        allowed.map((f) => `/v/${f}`),
+        (f) => f
+      )
+    expect(found("ObjectStore", STORE_WRITE_BACK)).toEqual([
+      "/v/store/core.ts:2",
+      "/v/store/__tests__/other.test.ts:2",
+    ])
+    expect(found("Writer", WRITER_WRITE_BACK)).toEqual([
+      "/v/store/core.ts:3",
+      "/v/store/__tests__/other.test.ts:3",
+      "/v/store/__tests__/verdict-oracle.ts:3",
+    ])
   })
 })
 
@@ -263,7 +302,7 @@ describe("receiver writes go through Writer.apply", () => {
         files,
         ["Writer", "writeBack"],
         join(DATA, "store/types.ts"),
-        join(DATA, "store/overlay.ts"),
+        WRITER_WRITE_BACK.map((f) => join(DATA, f)),
         (f) => relative(DATA, f)
       )
     ).toEqual([])
@@ -273,7 +312,7 @@ describe("receiver writes go through Writer.apply", () => {
         files,
         ["ObjectStore", "writeBack"],
         join(DATA, "store/object-store.ts"),
-        writerFile,
+        STORE_WRITE_BACK.map((f) => join(DATA, f)),
         (f) => relative(DATA, f)
       )
     ).toEqual([])
