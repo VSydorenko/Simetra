@@ -214,7 +214,7 @@ recorder?, inclusive? }`, `{ virtualTable: "balanceAndTurnovers" |
 (`packages/simetra/src/server/read.ts`, ним же — `ctx.read`) читає в транзакції
 серверного читання під роллю запиту.
 
-- Джерело, якого регістр не має (`records` у регістра накопичення, `movements` у незалежного, `sliceLast` у неперіодичного чи в регістра накопичення), — та сама відмова, що й невідома віртуальна таблиця: на дроті `command.stale-client`, у процесі `command.invalid` з `path` `source` (рядкова форма) чи `source.virtualTable` (об'єктна).
+- Джерело, якого регістр не має (`records` у регістра накопичення, `movements`, залишок чи обороти в незалежного, `sliceLast` у неперіодичного чи в регістра накопичення), — та сама відмова, що й невідома віртуальна таблиця: на дроті `command.stale-client`, у процесі `command.invalid` з `path` `source` (рядкова форма) чи `source.virtualTable` (об'єктна).
 - Помилка читання регістра несе `object` — `MetadataRef` регістра (`refOf` у `packages/simetra/src/server/errors.ts`).
 - Форма регістра не має `id`, `include` і ТЧ; `known` на ній — відмова `known-form` ([Читання даних](data-read.md) «Умовне читання й епоха версій»; `knownFormAllowed` у `packages/simetra/src/model/runtime/read.ts`).
 - Групи — за будь-якою колонкою джерела, яка приймає `eq`: реєстратором, періодом, видом руху чи `active` теж. Групи над віртуальною таблицею регістра накопичення сумують її міри, над `sliceLast` — числові поля чинних записів. Групи над `movements` сумують колонки як є, без знака виду руху й ознаки `active`, тож залишок і оборот бере віртуальна таблиця.
