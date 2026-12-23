@@ -31,28 +31,6 @@ import {
 } from "../../../data/store/testing/test-runtime"
 import { useCardDraft } from "../use-card-draft"
 
-/** The options of each `update` the card gave the writer. */
-const given = vi.hoisted(() => [] as unknown[])
-
-// Записувач справжній, а перехоплено лише те, що йому дала картка: у запит
-// епоха ще не йде, а сам записувач заморожено, тож `spyOn` його не бере.
-vi.mock("simetra/data/react", async (original) => {
-  const real = await original<typeof import("simetra/data/react")>()
-  return {
-    ...real,
-    useWriter: (): DataWriter => {
-      const writer = real.useWriter()
-      return {
-        ...writer,
-        update: (object, id, values, options) => {
-          given.push(options)
-          return writer.update(object, id, values, options)
-        },
-      }
-    },
-  }
-})
-
 // Проводка хука до сховища, якої тести картки не бачать: дії в одній події
 // без кадру між ними й скидання на `purged` без перемонтування.
 
@@ -62,7 +40,6 @@ const OTHER = "f".repeat(64)
 let runtime: DataRuntime | undefined
 afterEach(() => {
   cleanup()
-  given.length = 0
   runtime?.dispose()
 })
 
@@ -100,7 +77,20 @@ async function opened(
     made.wire.calls.flatMap(({ request }) =>
       request.type === "run" ? [request.operation] : []
     )
-  return { draft: result, rerender, sent, wire: made.wire, fake }
+  /** The pair of every `run`; no `versionEpoch` — the request has none. */
+  const pairs = () =>
+    made.wire.calls.flatMap(({ request }) => {
+      if (request.type !== "run") return []
+      const { expectedVersion } = request.operation as {
+        expectedVersion?: number
+      }
+      return [
+        "versionEpoch" in request
+          ? { expectedVersion, versionEpoch: request.versionEpoch }
+          : { expectedVersion },
+      ]
+    })
+  return { draft: result, rerender, sent, pairs, wire: made.wire, fake }
 }
 
 describe("useCardDraft — сховище чернетки", () => {
@@ -466,60 +456,70 @@ describe("useCardDraft — сховище чернетки", () => {
 
   // Номер порівнянний лише в межах епохи версій (#1176).
   describe("база — номер і епоха", () => {
-    it("рядок без епохи: записувач дістає лише номер", async () => {
+    it("рядок без епохи: на дріт іде лише номер", async () => {
       const o = await opened(undefined, { epoch: null })
       const { version } = o.draft.current.shown!
       act(() => o.draft.current.setValue("title", "mine"))
       await acted(() => o.draft.current.save())
-      expect(given).toStrictEqual([{ expectedVersion: version }])
+      expect(o.pairs()).toStrictEqual([{ expectedVersion: version }])
     })
 
     // Справжнє перемикання: база відновлена з копії, рядок має той самий
-    // номер і ті самі значення, а картка його вже перечитала.
-    it("рядок перечитано в іншій епосі з тим самим номером: картка каже «новіше», «Перезаписати» бере його пару", async () => {
-      const o = await opened(undefined, { limits: { revalidateIntervalMs: 1 } })
-      const before = o.draft.current.shown!
-      act(() => o.draft.current.setValue("title", "mine"))
-      o.fake.epoch = OTHER
-      seed(o.fake, 3, 3)
-      await acted(
-        () => void runtime!.preload({ kind: "card", object: TASK, key: key(3) })
-      )
-      // Строк перечитування після перемикання — справжній таймер.
-      await vi.waitFor(async () => {
-        await acted(() => {})
-        expect(o.draft.current.shown?.versionEpoch).toBe(OTHER)
-      }, 10_000)
-      expect(o.draft.current.shown).toMatchObject({
-        version: before.version,
-        versionEpoch: OTHER,
-        values: before.values,
-      })
-      expect(o.draft.current).toMatchObject({
-        base: { version: before.version, versionEpoch: EPOCH },
-        storeAhead: true,
-      })
-      o.wire.replies.push(
-        failedWrite({
-          code: "command.conflict",
-          reason: "version",
-          fate: "not_applied",
+    // номер, а картка його вже перечитала. Відмову дає сервер за епохою.
+    it.each([
+      { name: "з чужим значенням", restored: { title: "theirs" } },
+      { name: "з рівними значеннями", restored: {} },
+    ])(
+      "рядок перечитано в іншій епосі з тим самим номером, $name: «Зберегти» — conflict, на сервері нічого не стерто, «Перезаписати» бере його пару",
+      async ({ restored }) => {
+        const o = await opened(undefined, {
+          limits: { revalidateIntervalMs: 1 },
         })
-      )
-      await acted(() => o.draft.current.save())
-      expect(o.draft.current).toMatchObject({
-        state: "conflict",
-        serverRead: true,
-        canOverwrite: true,
-      })
-      await acted(() => o.draft.current.overwrite())
-      expect(given).toStrictEqual([
-        { expectedVersion: before.version, versionEpoch: EPOCH },
-        { expectedVersion: before.version, versionEpoch: OTHER },
-      ])
-      expect(o.draft.current).toMatchObject({ state: "idle", canCancel: false })
-      expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
-    })
+        const before = o.draft.current.shown!
+        act(() => o.draft.current.setValue("title", "mine"))
+        expect(o.fake.restore(OTHER, TASK, K, restored)).toBe(before.version)
+        seed(o.fake, 3, 3)
+        await acted(
+          () =>
+            void runtime!.preload({ kind: "card", object: TASK, key: key(3) })
+        )
+        // Строк перечитування після перемикання — справжній таймер.
+        await vi.waitFor(async () => {
+          await acted(() => {})
+          expect(o.draft.current.shown?.versionEpoch).toBe(OTHER)
+        }, 10_000)
+        const { title } = { ...before.values, ...restored }
+        expect(o.draft.current.shown).toMatchObject({
+          version: before.version,
+          versionEpoch: OTHER,
+          values: { title },
+        })
+        expect(o.draft.current).toMatchObject({
+          base: { version: before.version, versionEpoch: EPOCH },
+          storeAhead: true,
+        })
+        await acted(() => o.draft.current.save())
+        expect(o.draft.current).toMatchObject({
+          state: "conflict",
+          serverRead: true,
+          canOverwrite: true,
+        })
+        expect(o.fake.row(TASK, K)).toMatchObject({
+          version: before.version,
+          values: { title },
+        })
+        await acted(() => o.draft.current.overwrite())
+        expect(o.pairs()).toStrictEqual([
+          { expectedVersion: before.version, versionEpoch: EPOCH },
+          { expectedVersion: before.version, versionEpoch: OTHER },
+        ])
+        expect(o.draft.current).toMatchObject({
+          state: "idle",
+          canCancel: false,
+        })
+        expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
+      }
+    )
 
     it("власний успіх: епоха з результату, а не з рядка, вже чужого з іншої епохи", async () => {
       const o = await opened()
