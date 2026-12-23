@@ -772,7 +772,9 @@ describe("derived table column collisions", () => {
 
 // Рядок регістра без жодної колонки даних не мав би поля в читанні: перелік
 // колонок запису каталогу порожній, і сторінка падала б разом із сусідами
-// пакета. Носій скоупу — колонка даних, `singleton` — ні.
+// пакета. Носій скоупу — колонка даних, `singleton` — ні. Запис підлеглого
+// регістра дає рух: колонки, які заповнює оболонка (реєстратор, номер рядка,
+// ознака активності), і носій скоупу рух не повертає, тож їх не досить.
 describe("stage 2: a register has a data column", () => {
   const NOTES = "information-registers/Notes/Notes.meta.json"
   const notes = (register: Record<string, unknown> = {}) => ({
@@ -788,10 +790,34 @@ describe("stage 2: a register has a data column", () => {
   const scoped = (register?: Record<string, unknown>) =>
     scopedFiles({ [NOTES]: notes(register) })
   const integer = (name: string) => [attribute(name, { type: "Integer" })]
+  // `metaFiles` додає документу рух у кожен регістр, що назвав його
+  // реєстратором; `plainMetaFiles` — ні.
+  const subordinate = (register: Record<string, unknown> = {}) => ({
+    [SALE]: document(
+      "Sale",
+      register.scope === undefined ? {} : { scope: register.scope }
+    ),
+    [NOTES]: notes({
+      writeMode: "RecorderSubordinate",
+      recorderTypes: [{ kind: "Document", name: "Sale" }],
+      ...register,
+    }),
+  })
+  const moved = (register?: Record<string, unknown>) =>
+    metaFiles({ [PROJECT]: project(), ...subordinate(register) })
 
   it.each([
     ["in a project without scope kinds", () => plain()],
     ["with scope none", () => scoped({ scope: "none" })],
+    ["subordinate to a recorder", () => moved()],
+    [
+      "subordinate to a recorder with a scope",
+      () => scopedFiles(subordinate({ scope: "org" })),
+    ],
+    [
+      "subordinate to a recorder that declares no movements",
+      () => plainMetaFiles({ [PROJECT]: project(), ...subordinate() }),
+    ],
   ])("an empty register %s is an error", async (_, files) => {
     expect(await diagnosticsOf(files())).toEqual([
       ["register.no-fields", NOTES, ""],
@@ -813,8 +839,27 @@ describe("stage 2: a register has a data column", () => {
     expect(entry.records!.columns.map((c) => c.column)).toEqual(columns)
   })
 
-  // Одна помилка — одна діагностика: про скоуп чи ресурси вже сказано, а
-  // підлеглий регістр має колонки реєстратора.
+  it.each<[string, Record<string, unknown>, string]>([
+    ["one dimension", { dimensions: integer("shelf") }, "shelf"],
+    ["the period", { periodicity: "Day" }, "period"],
+  ])(
+    "%s alone is enough for a subordinate register: a movement returns it",
+    async (_, register, name) => {
+      const result = await compile(moved(register))
+      expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual(
+        []
+      )
+      const wrapper = result.model!.sqlUnits.find(
+        (unit) => unit.name === "sale_notes_movements"
+      )!
+      // Тип колонки кейсові не важить: досить, що вона одна й саме ця.
+      expect(/RETURNS TABLE \((\S+) [^,]*\)$/m.exec(wrapper.sql)?.[1]).toBe(
+        name
+      )
+    }
+  )
+
+  // Одна помилка — одна діагностика: про скоуп чи ресурси вже сказано.
   it.each<[string, () => Map<string, string>, string[]]>([
     [
       "a missing scope declaration",
@@ -835,19 +880,6 @@ describe("stage 2: a register has a data column", () => {
           resources: [],
         }),
       ["register.no-resources"],
-    ],
-    [
-      "a subordinate register without fields",
-      () =>
-        plainMetaFiles({
-          [PROJECT]: project(),
-          [SALE]: document("Sale"),
-          [NOTES]: notes({
-            writeMode: "RecorderSubordinate",
-            recorderTypes: [{ kind: "Document", name: "Sale" }],
-          }),
-        }),
-      [],
     ],
   ])("%s is not reported as an empty register", async (_, files, codes) => {
     const { diagnostics } = await compile(files())

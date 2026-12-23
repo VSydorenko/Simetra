@@ -18,6 +18,7 @@ import {
   type StandardColumnDef,
 } from "simetra/model"
 import { compareStrings, toPointer } from "./diagnostics"
+import { isMovementColumn } from "./movement-columns"
 import type { SqlParser } from "./sql/parse"
 import { functionIdentity } from "./sql/identity"
 import {
@@ -103,7 +104,7 @@ export function movementResultColumns(
       ...(singleton === undefined ? [] : [singleton]),
       ...KIND_REGISTRY[register.kind].standardColumns(register.data, undefined),
     ]
-      .filter((c) => c.filledByShell === true || c.singleton === true)
+      .filter((c) => !isMovementColumn(c))
       .map((c) => standardLogicalName(c, style))
   )
   return table.columns.filter(

@@ -4524,8 +4524,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `Register "${p.name}" has no fields`,
     uk: (p) => `Регістр "${p.name}" не має жодного поля`,
     hint: {
-      en: "A register record needs at least one data column: without a scope, a period, a recorder, dimensions, resources and attributes a record holds nothing to read. Add a dimension, a resource or an attribute.",
-      uk: "Запис регістра має хоча б одну колонку даних: без скоупу, періоду, реєстратора, вимірів, ресурсів і реквізитів у ньому нічого читати. Додайте вимір, ресурс чи реквізит.",
+      en: "A register record needs at least one data column: a period, a dimension, a resource or an attribute. The recorder columns do not count, and the scope counts only for an independent register, because a movement returns neither the recorder nor the scope. Add a dimension, a resource or an attribute.",
+      uk: "Запис регістра має хоча б одну колонку даних: період, вимір, ресурс чи реквізит. Колонки реєстратора не рахуються, а скоуп рахується лише в незалежного регістра, бо рух не повертає ні реєстратора, ні скоупу. Додайте вимір, ресурс чи реквізит.",
     },
   },
   "register.measure-name-clash": {

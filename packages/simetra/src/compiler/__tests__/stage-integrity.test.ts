@@ -384,6 +384,7 @@ describe("stage 4: integrity", () => {
       "catalogs/Owner/Owner.meta.json": catalog("Owner"),
       "information-registers/Log/Log.meta.json": register("Log", {
         writeMode: "RecorderSubordinate",
+        resources: [attribute("amount", { type: "Integer" })],
         recorderTypes: [
           { kind: "Document", name: "Invoice" },
           { kind: "Enumeration", name: "Status" },

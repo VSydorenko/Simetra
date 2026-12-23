@@ -27,7 +27,8 @@
 (`register.dimension-json`: `jsonb` під `UNIQUE` зливає `1.0` і `1.00`, а код
 ключа їх розрізняв би) і з мірою, чиє ім'я збігається з іншим полем
 (`register.measure-name-clash`), а будь-який регістр — без жодної колонки даних
-(`register.no-fields`: у записі нічого читати) —
+(`register.no-fields`: колонки реєстратора не рахуються, а скоуп рахується лише
+в незалежного регістра, бо рух їх не повертає) —
 `packages/simetra/src/compiler/stages/identity.ts`.
 Вимір-масив одновимірний з нижньою межею 1 (`addArrayShapeChecks` у
 `packages/simetra/src/compiler/stages/model.ts`), тож код ключа ін'єктивний.
