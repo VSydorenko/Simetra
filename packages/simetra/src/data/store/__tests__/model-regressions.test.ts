@@ -688,7 +688,9 @@ describe("core model regressions", () => {
       answer,
       answer,
     ]
-    await withJitter(1, () =>
+    // Лише пізній джитер лишає паузу сама-одна: з раннім такт читає вигляд раніше,
+    // і пауза без причини `retry` у `sync()` непомітна.
+    await withJitter(36, () =>
       modelRun(runModel(steps, false, "full", [], true, false, false))
     )
   })
