@@ -400,14 +400,18 @@ export function commandsCases(
   const createRole = async (rt: CommandRuntime) => {
     const id = randomUUID()
     const line = deltaLine("allow")
-    const { rows } = await rt.run(admin().session, {
+    const { operations } = await rt.run(admin().session, {
       action: "create",
       object: ROLES,
       id,
       values: { org: org.id, archetype: TASK_VIEWER_ID },
       tabularSections: { delta: [line] },
     })
-    return { id, version: rows[0]!.version as number, line: line.ref }
+    return {
+      id,
+      version: operations[0]!.row!.version as number,
+      line: line.ref,
+    }
   }
 
   it("creates, updates and marks a custom role", async () => {
@@ -429,7 +433,7 @@ export function commandsCases(
       deleteIds: { delta: [line] },
     })
     // Версія з послідовності: лише «більша за попередню», не `+1`
-    const updatedVersion = updated.rows[0]!.version as number
+    const updatedVersion = updated.operations[0]!.row!.version as number
     expect(updatedVersion).toBeGreaterThan(version)
     const delta = await env.owner.query(
       "SELECT object, action, extent, effect FROM public.org_roles_delta WHERE parent_id = $1",
@@ -463,7 +467,7 @@ export function commandsCases(
       expectedVersion: updatedVersion,
       mark: true,
     })
-    expect(marked.rows[0]).toMatchObject({ deletionMark: true })
+    expect(marked.operations[0]!.row).toMatchObject({ deletionMark: true })
   })
 
   it("assigns two subjects in one batch, then unassigns", async () => {
@@ -474,14 +478,14 @@ export function commandsCases(
       assign(org.id, peer!.member, { customRole: role.id }),
       assign(org.id, third!.member, { customRole: role.id }),
     ])
-    expect(assigned.rows).toHaveLength(2)
+    expect(assigned.operations).toHaveLength(2)
     await rt.run(
       admin().session,
-      assigned.rows.map((row) =>
+      assigned.operations.map(({ row }) =>
         unassign(row!.ref as string, row!.version as number)
       )
     )
-    for (const row of assigned.rows)
+    for (const { row } of assigned.operations)
       expect(await rowOf("org_role_assignments", row!.ref as string)).toBe(
         undefined
       )
@@ -492,7 +496,7 @@ export function commandsCases(
       expectedVersion: role.version,
       mark: true,
     })
-    expect(marked.rows[0]).toMatchObject({ deletionMark: true })
+    expect(marked.operations[0]!.row).toMatchObject({ deletionMark: true })
   })
 
   it("refuses to mark a role in use", async () => {

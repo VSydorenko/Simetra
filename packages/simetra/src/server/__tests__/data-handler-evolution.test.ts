@@ -253,7 +253,7 @@ describe("data handler between catalogs A and A′", () => {
   it("runs an update with sections: the runtime gets A′ names, the reply decodes into A's", async () => {
     const { runWire, run } = await harness()
     const value = valueOf(await runWire(update())) as {
-      rows: WireRow[]
+      operations: { row: WireRow }[]
       changes: Parameters<typeof changesFromWire>[1]
     }
     expect(run.mock.calls[0]![1]).toMatchObject({
@@ -263,7 +263,7 @@ describe("data handler between catalogs A and A′", () => {
         [section.to]: [{ [lineAttribute.to]: TARGET }],
       },
     })
-    const row = decodeRow(ticket, value.rows[0]!)
+    const row = decodeRow(ticket, value.operations[0]!.row)
     expect(row).toMatchObject({
       [ticket.keyName]: ID,
       [attribute.from]: TARGET,

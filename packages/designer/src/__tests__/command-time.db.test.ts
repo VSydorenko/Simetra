@@ -168,8 +168,8 @@ describe("command time limits, codes and tabular arrays over the engine target",
   /** Новий рядок `Gauge` з рядками ТЧ; повертає його версію. */
   const seedGauge = async (id: string, lines: string[] = []) => {
     const rt = await runtime()
-    const { rows } = await rt.run(env.session, createGauge(id, lines))
-    return rows[0]!.version as number
+    const { operations } = await rt.run(env.session, createGauge(id, lines))
+    return operations[0]!.row!.version as number
   }
 
   const exists = async (id: string): Promise<boolean> =>
@@ -468,11 +468,11 @@ describe("command time limits, codes and tabular arrays over the engine target",
     expect(await exists(other)).toBe(false)
     expect(await linesOf(gauge)).toEqual([l1, l2].sort())
 
-    const { rows } = await rt.run(
+    const { operations } = await rt.run(
       env.session,
       update(gauge, version, [l1], [l2])
     )
-    version = rows[0]!.version as number
+    version = operations[0]!.row!.version as number
     expect(await linesOf(gauge)).toEqual([l1])
 
     // Інша команда комітить рядок `l3` рівно між одиницею перевірки й

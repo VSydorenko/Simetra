@@ -196,7 +196,7 @@ describe("principal keys leave no trace outside the result", () => {
       name: "Organization",
     })
     const created = await commands.run(sessionOf(founder), createOrganization())
-    const org = created.rows[0]![organization.keyName] as string
+    const org = created.operations[0]!.row![organization.keyName] as string
     const member = randomUUID()
     const principal = randomUUID()
     const registered = await commands.run(sessionOf(founder), [
@@ -211,7 +211,7 @@ describe("principal keys leave no trace outside the result", () => {
       },
       issue(principal),
     ])
-    const entry = (registered.rows[2] as { key: string }).key
+    const entry = (registered.operations[2]!.row as { key: string }).key
     keys.push(entry)
     exposed.push(registered.changes)
     await expectNoKeyInDatabase("issue")
@@ -224,7 +224,7 @@ describe("principal keys leave no trace outside the result", () => {
     await expectNoKeyInDatabase("session")
 
     const second = await commands.run(claims, issue(principal))
-    const own = second.rows[0] as { keyId: string; key: string }
+    const own = second.operations[0]!.row as { keyId: string; key: string }
     keys.push(own.key)
     exposed.push(second.changes)
     await expectNoKeyInDatabase("self-issue")
