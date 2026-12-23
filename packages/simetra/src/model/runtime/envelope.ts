@@ -26,7 +26,11 @@ import {
   TABULAR_LINES_MAX,
   versionEpochSchema,
 } from "./read"
-import { isIssueRow, issueRowSchemaOf } from "./result"
+import {
+  isIssueRow,
+  issueRowSchemaOf,
+  runOperationResultSchema,
+} from "./result"
 import { rightsValueSchema, rightsVersionSchema } from "./rights-snapshot"
 import { INTEGER_TEXT, isPlainObject } from "./values"
 
@@ -333,30 +337,42 @@ const runRequestSchema = z.union([
   }),
 ])
 
-/**
- * The value of a `run` response as the client accepts it (`docs/architecture/data-read.md`
- * «Конверт і обробник», `docs/architecture/client-write.md` «Спроба й write-back»): a row per operation in wire form (absent over the response budget),
- * the change set and the row version epoch of the command transaction.
- */
+const wireRunOperationSchema = runOperationResultSchema(wireRowSchema)
+
+// Спільне обох форм результату: бюджет відповіді цих полів не урізає.
 // Епоха обов'язкова й не `null`: версії результату порівнянні з версіями
 // сховища лише в одній епосі, а шляху write-back без епохи немає
 // (`client-write.md` «Спроба й write-back»).
 // `null` від сервера — база без епохи, дефект для клієнта.
-export const wireRunResultSchema = z.strictObject({
-  // Рядок видачі форма сама не відрізняє: record приймає будь-який об'єкт.
-  // Його перевіряє `wireRunResultFor` за позицією операції. `null` —
-  // «рядка, видимого клієнту, ця операція не має», а не «понад бюджет» (тоді
-  // `rows` немає зовсім); допустимий він лише на позиції операції без рядка.
-  rows: z.array(z.union([wireRowSchema, z.null()])).optional(),
+const wireRunRestShape = {
   changes: z.array(wireChangeSchema),
-  // Версії рядка до операції й та, яку лишила її власна фаза
-  // (`CommandResult.previousVersions`, `CommandResult.writtenVersions`).
-  // Обов'язкові: бюджет відповіді їх не урізає, як і `changes`; де на позиції `null` —
-  // судить `wireRunResultFor`.
-  previousVersions: z.array(z.int().nullable()),
-  writtenVersions: z.array(z.int().nullable()),
   epoch: versionEpochSchema,
-})
+}
+
+/**
+ * The value of a `run` response as the client accepts it (`docs/architecture/data-read.md`
+ * «Конверт і обробник», `docs/architecture/client-write.md` «Спроба й write-back»): an element per operation with its row in
+ * wire form, the change set and the row version epoch of the command
+ * transaction. Over the response budget it carries `rowsOmitted: true`, and
+ * then no element has `row`.
+ */
+// Дві суворі гілки: часткове урізання (рядок поруч з ознакою чи елемент без
+// рядка без неї) відхиляє кожна. Рядок видачі форма сама не відрізняє: record
+// приймає будь-який об'єкт. Його, як і місце `null` у рядку й версіях, судить
+// `wireRunResultFor` за позицією операції.
+export const wireRunResultSchema = z.union([
+  z.strictObject({
+    operations: z.array(wireRunOperationSchema),
+    // `never` лише для типу: ознаку можна читати до звуження гілки.
+    rowsOmitted: z.never().optional(),
+    ...wireRunRestShape,
+  }),
+  z.strictObject({
+    operations: z.array(wireRunOperationSchema.omit({ row: true })),
+    rowsOmitted: z.literal(true),
+    ...wireRunRestShape,
+  }),
+])
 
 /**
  * When the result row of an action is `null` — the operation has no row
@@ -391,9 +407,8 @@ export const isRowlessOperation = (op: {
   ROWLESS_OPERATIONS[op.action as ObjectOperation]?.(op) === true
 
 /**
- * The actions whose position in `previousVersions` is `null` — the operation
- * has no version of the row before it: a closed list. Every other action
- * carries an integer.
+ * The actions whose `previousVersion` is `null` — the operation has no version
+ * of the row before it: a closed list. Every other action carries an integer.
  */
 // Не `ROWLESS_OPERATIONS`: `create` і видача рядок мають, а версії «до» — ні.
 // `provisionPrincipal` на рівні скоупу змінює наявний рядок, але його ядро
@@ -407,9 +422,8 @@ export const ACTIONS_WITHOUT_PREVIOUS_VERSION: readonly string[] = [
 ] satisfies readonly ObjectOperation[]
 
 /**
- * The actions whose position in `writtenVersions` is `null` — the operation
- * leaves no row with a version: a closed list. Every other action carries an
- * integer.
+ * The actions whose `writtenVersion` is `null` — the operation leaves no row
+ * with a version: a closed list. Every other action carries an integer.
  */
 // Окремий від `ACTIONS_WITHOUT_PREVIOUS_VERSION` перелік: `create` версії «до»
 // не має, а «після» має; `delete` — навпаки: версія у відповіді його ядра
@@ -423,59 +437,62 @@ export const ACTIONS_WITHOUT_WRITTEN_VERSION: readonly string[] = [
   "revokePrincipalKey",
 ] satisfies readonly ObjectOperation[]
 
-/** The version arrays of a run result: field, actions without it, its name. */
+/** The version fields of a result element: field, actions without it, its name. */
 const VERSION_FIELDS = [
-  ["previousVersions", ACTIONS_WITHOUT_PREVIOUS_VERSION, "previous version"],
-  ["writtenVersions", ACTIONS_WITHOUT_WRITTEN_VERSION, "written version"],
+  ["previousVersion", ACTIONS_WITHOUT_PREVIOUS_VERSION, "previous version"],
+  ["writtenVersion", ACTIONS_WITHOUT_WRITTEN_VERSION, "written version"],
 ] as const
 
 /**
  * The run result checked against the operations of its request (invitations
- * spec §4, principal keys spec §5.3): the row of an issue operation must be
- * its issue row (`ISSUE_ROW_SCHEMAS`) and must be present (the response
- * budget never cuts it); a row of any other operation must not be shaped
- * like an issue row. The row of a rowless operation
- * ({@link isRowlessOperation}) is `null`, and `null` at any other position
- * is a server defect. `previousVersions` and `writtenVersions` have one entry per operation, `null` only where the action
- * has none. Messages carry no value, so a refused secret or key does not reach
- * an error text.
+ * spec §4, principal keys spec §5.3): one element per operation. The row of an
+ * issue operation must be its issue row (`ISSUE_ROW_SCHEMAS`) and must be
+ * present (the response budget never cuts it); a row of any other operation
+ * must not be shaped like an issue row. The row of a rowless operation
+ * ({@link isRowlessOperation}) is `null`, and `null` in any other element is a
+ * server defect. `previousVersion` and `writtenVersion` are `null` only where
+ * the action has none. Messages carry no value, so a refused secret or key
+ * does not reach an error text.
  */
-// Позиція рядка — позиція операції (`rows` — по рядку на операцію у вхідному
+// Позиція елемента — позиція операції (`operations` результату — у вхідному
 // порядку), тож варіант розрізняє запит, а не вміст рядка.
 export function wireRunResultFor(
   operations: readonly { action: string; user?: unknown }[]
 ) {
   return wireRunResultSchema.superRefine((result, ctx) => {
-    for (const [field] of VERSION_FIELDS) {
-      if (result[field].length !== operations.length) {
-        ctx.addIssue({
-          code: "custom",
-          path: [field],
-          message: `${field} must have one entry per operation`,
-        })
-      }
+    if (result.operations.length !== operations.length) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["operations"],
+        message:
+          "operations must have one element per operation of the request",
+      })
+      // Позиції вже не відповідають операціям: далі судити нічого, а виняток
+      // тут дав би клієнтові долю `unknown` замість `applied`.
+      return
     }
     operations.forEach((op, i) => {
+      const versions = result.operations[i]!
       for (const [field, without, name] of VERSION_FIELDS) {
-        const version = result[field][i]
         const versionless = without.includes(op.action)
-        if (version !== undefined && versionless !== (version === null)) {
+        if (versionless !== (versions[field] === null)) {
           ctx.addIssue({
             code: "custom",
-            path: [field, i],
+            path: ["operations", i, field],
             message: versionless
               ? `${op.action} has no ${name}, it must be null`
               : `the ${name} of ${op.action} must be an integer`,
           })
         }
       }
-      const row = result.rows?.[i]
+      // Понад бюджет рядка немає в жодному елементі: `undefined` не проходить
+      // лише там, де рядок обов'язковий, — у видачі.
+      const row = result.rowsOmitted ? undefined : result.operations[i]!.row
       const rowless = isRowlessOperation(op)
-      // Без `rows` (понад бюджет) позицій немає; рядок видачі тоді — відмова нижче.
-      if (result.rows !== undefined && rowless !== (row === null)) {
+      if (!result.rowsOmitted && rowless !== (row === null)) {
         ctx.addIssue({
           code: "custom",
-          path: ["rows", i],
+          path: ["operations", i, "row"],
           message: rowless
             ? `the row of ${op.action} must be null here`
             : "only a rowless operation returns a null row",
@@ -486,13 +503,13 @@ export function wireRunResultFor(
       if (issue !== undefined && !issue.safeParse(row).success) {
         ctx.addIssue({
           code: "custom",
-          path: ["rows", i],
+          path: ["operations", i, "row"],
           message: `the row of ${op.action} must be its issue row`,
         })
       } else if (issue === undefined && isIssueRow(row)) {
         ctx.addIssue({
           code: "custom",
-          path: ["rows", i],
+          path: ["operations", i, "row"],
           message: "only an issue operation returns an issue row",
         })
       }

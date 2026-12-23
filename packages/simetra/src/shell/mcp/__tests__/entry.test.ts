@@ -106,7 +106,7 @@ function harness(
     ({
       catalog: runtimeCatalog,
       read: async () => ({ rows: [{ ref: "a" }, { ref: "b" }] }),
-      run: async () => ({ rows: [], changes: [], epoch: "e" }),
+      run: async () => ({ operations: [], changes: [], epoch: "e" }),
       withRequest: () => runtime,
     } as unknown as CommandRuntime)
   const real = createAgentToolCatalog({ runtime })
@@ -519,7 +519,7 @@ describe("every write-tool error carries fate through callCatalog", () => {
     const runtime = {
       catalog: unscoped,
       read: async () => ({ rows: [] }),
-      run: async () => ({ rows: [], changes: [], epoch: "e" }),
+      run: async () => ({ operations: [], changes: [], epoch: "e" }),
       withRequest: () => runtime,
       ...over,
     } as unknown as CommandRuntime
@@ -1163,6 +1163,39 @@ describe("the call event", () => {
     await vi.waitFor(() => expect(h.events).toHaveLength(1))
     expect(h.events[0]).toMatchObject({ outcome: "ok", counts: { rows: 2 } })
     expect(h.events[0]!.code).toBeUndefined()
+  })
+
+  // Елемент без рядка теж рахується: лічаться операції, а не рядки.
+  it("rows counts the operations of a write", async () => {
+    const operations = [
+      {
+        row: { ref: "a", version: 1 },
+        previousVersion: null,
+        writtenVersion: 1,
+      },
+      {
+        row: { ref: "b", version: 1 },
+        previousVersion: null,
+        writtenVersion: 1,
+      },
+      { row: null, previousVersion: null, writtenVersion: null },
+    ]
+    const createProject = {
+      action: "create",
+      object: { kind: "Catalog", name: "Project" },
+      values: { code: "A" },
+    }
+    const h = harness({
+      call: async () => ({
+        state: "done",
+        data: { operations, changes: [], epoch: "e" },
+      }),
+    })
+    await h.entry.fetch(
+      call("modern", "write", { operations: [createProject] })
+    )
+    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    expect(h.events[0]).toMatchObject({ outcome: "ok", counts: { rows: 3 } })
   })
 
   it("the input hash is keyed, not a plain SHA-256", async () => {

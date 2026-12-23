@@ -855,10 +855,10 @@ async function onWrite(
 /** Підсумок фази операції: рядок за логічними іменами й версії «до» і «після». */
 interface PhaseResult {
   row: Record<string, unknown> | null
-  /** `CommandResult.previousVersions` на позиції операції. */
+  /** `RunOperationResult.previousVersion` операції. */
   previousVersion: number | null
   /**
-   * `CommandResult.writtenVersions` на позиції операції: з рядка, який
+   * `RunOperationResult.writtenVersion` операції: з рядка, який
    * повернуло ядро цієї фази, а не з `tx.changes` — там уже й фази `ctx.run`
    * хуків над тим самим рядком.
    */

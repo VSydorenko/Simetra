@@ -494,9 +494,12 @@ function outcome(
 ): Pick<CallFacts, "outcome" | "code" | "rows"> {
   if ("code" in result)
     return { outcome: AGENT_CODE_OUTCOME[result.code], code: result.code }
-  const rows = (result.data as { rows?: unknown } | undefined)?.rows
-  return Array.isArray(rows)
-    ? { outcome: "ok", rows: rows.length }
+  // Запис лічить елементи `operations`, читання — `rows`.
+  const data = result.data as
+    { operations?: unknown; rows?: unknown } | undefined
+  const counted = data?.operations ?? data?.rows
+  return Array.isArray(counted)
+    ? { outcome: "ok", rows: counted.length }
     : { outcome: "ok" }
 }
 

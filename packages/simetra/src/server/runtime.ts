@@ -1115,7 +1115,7 @@ export const RUNTIME_METHODS: Record<
       return {
         operations: Array.isArray(input) ? input.length : 1,
         phases: result.changes.length,
-        rows: result.rows.filter((row) => row !== null).length,
+        rows: result.operations.filter(({ row }) => row !== null).length,
       }
     },
   },
