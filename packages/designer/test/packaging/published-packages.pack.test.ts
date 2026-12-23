@@ -801,11 +801,11 @@ describe("simetra/data in a pnpm host", () => {
       [
         "--input-type=module",
         "-e",
-        'const u = await import("simetra/ui"); console.log(typeof u.VirtualList)',
+        'const u = await import("simetra/ui"); console.log(typeof u.VirtualList, typeof u.Button, typeof u.TextField, typeof u.Notice)',
       ],
       { cwd: consumer }
     )
-    expect(stdout.trim()).toBe("function")
+    expect(stdout.trim()).toBe("function function function function")
   })
 
   it("bundles one copy of each module-state library", async () => {
