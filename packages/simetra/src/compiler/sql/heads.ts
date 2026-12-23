@@ -1004,11 +1004,17 @@ class Walk {
       this.report(chain, "call", qualified)
   }
 
-  /** Запис `x.f` — виклик кожної функції моделі `f`, що має параметр. */
+  /**
+   * Запис `x.f` — виклик кожної функції моделі `f`, що має параметр. У тіло
+   * перевантаження функції множини чи значень виміру обхід не заходить з тієї
+   * самої причини, що й у `call`: місце виклику відмовляє збирач, а вада
+   * чужого тіла лишила б голову без моделі в режимі ремонту.
+   */
   private attribute(name: string, chain: readonly string[]) {
     const routines = this.index
       .routinesNamed(name)
       .filter((u) => u.class !== "function" || callableAsAttribute(u))
+      .filter((u) => !this.scope.sets.has(`${u.schema}.${u.name}`))
     if (routines.some((u) => u.class !== "function")) {
       this.report(chain, "call", name)
       return

@@ -696,6 +696,51 @@ describe("a head calling a set function is not charged with its body", () => {
     ).toBeDefined()
     expect((await compiledPolicyDomain(sql, all)).model).toBeUndefined()
   })
+
+  // Запис `r.team_ids` кличе перевантаження з параметром: місце відмовляє
+  // збирач, а тіло перевантаження голові не належить.
+  it("an overload called as a column: r.team_ids", async () => {
+    const sql = {
+      [SHARED]:
+        `CREATE FUNCTION public.region_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED} AS $$ SELECT t.v FROM public.region_teams t $$;\n` +
+        "CREATE VIEW public.region_teams WITH (security_invoker = true) AS SELECT r.team_ids AS v FROM public.region r;\n" +
+        `CREATE FUNCTION public.team_ids(r public.region) RETURNS uuid LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT a.id FROM ${ORG_ASSIGNMENTS} a $$;\n`,
+    }
+    const layers = [dimensionFunction()]
+    expect(await findings(sql, layers, { repair: true })).toEqual([
+      refusal(SHARED, "view:public.region_teams"),
+    ])
+    expect(
+      (
+        await compiledPolicyDomain(
+          sql,
+          [teamScopeKind(), promotableTaskNote(), ...layers],
+          { repair: true }
+        )
+      ).model
+    ).toBeDefined()
+  })
+})
+
+// Відоме обмеження (спека декларацій функцій §5.8): функцію впізнають за
+// схемою й іменем, а не за підписом, тож виклик перевантаження теж відмовлено.
+describe("an overload of a set function shares its refusal", () => {
+  const overload = (name: string) => ({
+    [SHARED]:
+      `CREATE FUNCTION public.${name}(p_id uuid) RETURNS uuid LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT p_id $$;\n` +
+      `CREATE VIEW public.region_teams WITH (security_invoker = true) AS SELECT public.${name}(r.id) AS v FROM public.region r;\n`,
+  })
+
+  it.each([
+    {
+      name: "the same name is refused",
+      fn: "team_ids",
+      expected: [refusal(SHARED, "view:public.region_teams")],
+    },
+    { name: "another name compiles", fn: "team_of", expected: [] },
+  ])("$name", async ({ fn, expected }) => {
+    expect(await findings(overload(fn), [])).toEqual(expected)
+  })
 })
 
 /*
