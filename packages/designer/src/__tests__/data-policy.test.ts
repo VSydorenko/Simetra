@@ -17,6 +17,7 @@ import {
   tenantSelfService,
 } from "../../../simetra/test/support"
 import { dataPolicyRefusal } from "../tools/data-policy"
+import { LINE, LINE_FILE, markFiles, markParty } from "./helpers/mark-project"
 import { withObjectModule } from "./helpers/object-module"
 
 const ID = "00000000-0000-4000-8000-00000000d001"
@@ -50,7 +51,7 @@ const update = (object: Operation["object"]): Operation => ({
 })
 
 async function modelOf(files: ReadonlyMap<string, string>) {
-  const result = await compile(await acceptDebt(files))
+  const result = await compile(await acceptDebt(new Map(files)))
   expect(result.diagnostics).toEqual([])
   return result.model!
 }
@@ -63,7 +64,10 @@ const models: Record<
   | "rootCreatorModule"
   | "tenant"
   | "tenantMemberModule"
-  | "tenantOtherModule",
+  | "tenantOtherModule"
+  | "marks"
+  | "marksLineModule"
+  | "marksPartyModule",
   CompiledModel
 > = {} as never
 
@@ -99,6 +103,11 @@ beforeAll(async () => {
   )
   models.tenantOtherModule = await modelOf(
     withObjectModule(tenant, COMMENT_FILE)
+  )
+  models.marks = await modelOf(await markFiles())
+  models.marksLineModule = await modelOf(await markFiles(LINE_FILE))
+  models.marksPartyModule = await modelOf(
+    await markFiles("catalogs/Party/Party.meta.json")
   )
 }, 60_000)
 
@@ -296,6 +305,42 @@ describe("data command refusal", () => {
       name: "operator root creation without a creator needs only data write",
       model: "tenantMemberModule",
       batch: [createRoot(BRANCH)],
+      allowRightsWrite: false,
+      expected: undefined,
+    },
+    // Позначка пише й підлеглі рядки: `Party` → `Deal` → `Line`.
+    {
+      name: "markDeletion when only a subordinate catalog has a module",
+      model: "marksLineModule",
+      batch: [markParty],
+      allowRightsWrite: false,
+      expected: {
+        kind: "command",
+        error: {
+          code: "command.invalid",
+          reason: "object-module",
+          object: LINE,
+        },
+      },
+    },
+    {
+      name: "markDeletion when no catalog of the closure has a module",
+      model: "marks",
+      batch: [markParty],
+      allowRightsWrite: false,
+      expected: undefined,
+    },
+    {
+      name: "markDeletion of a subordinate when only its owner has a module",
+      model: "marksPartyModule",
+      batch: [{ ...markParty, object: LINE }],
+      allowRightsWrite: false,
+      expected: undefined,
+    },
+    {
+      name: "update writes no subordinate row",
+      model: "marksLineModule",
+      batch: [update(markParty.object)],
       allowRightsWrite: false,
       expected: undefined,
     },

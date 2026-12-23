@@ -575,7 +575,11 @@ export const runtimeOperationsSchema = z.strictObject({
   unpost: runtimeCommandTargetSchema
     .extend({ reopen: runtimeCommandTargetSchema.optional() })
     .optional(),
-  markDeletion: runtimeCommandTargetSchema.optional(),
+  // `targets` — функція переліку підлеглих рядків, чию позначку ще треба
+  // змінити; лише в довідника, що має підлеглі. Без поля позначка не поширюється.
+  markDeletion: runtimeCommandTargetSchema
+    .extend({ targets: qualifiedNameSchema.optional() })
+    .optional(),
   delete: runtimeCommandTargetSchema.optional(),
   // Лише в об'єкта з умовним `publicRead` (Р-D1-11).
   publish: runtimeCommandTargetSchema.optional(),

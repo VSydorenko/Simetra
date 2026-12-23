@@ -64,8 +64,13 @@ describe("principal provision", () => {
       )
     }
     expect(sqlOf(model, MEMBER_CORE)).toContain(
-      "PERFORM simetra.principal_provision(p_member, p_user, p_kind, p_description);"
+      "v_before := simetra.principal_provision(p_member, p_user, p_kind, p_description);"
     )
+    // Версія «до» — з-під замка функції провізії, а не з читання ядра без замка.
+    expect(sqlOf(model, MEMBER_CORE)).toContain(
+      "'previousVersion', v_before::text)::text;"
+    )
+    expect(sqlOf(model, PROVISION)).toContain("RETURN v_old.version;")
     // Рядок змінює функція провізії, тож сигнал зміни дає ядро — як `update`
     // довідника членства.
     expect(sqlOf(model, MEMBER_CORE)).toMatch(

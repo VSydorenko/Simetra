@@ -1,6 +1,7 @@
 import type { WriteFate } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import type { MutationStatus, Values } from "../types"
+import { DataError, what } from "../../errors"
+import type { DroppedError, MutationStatus, Values } from "../types"
 import type { AnyMutationStatus } from "./core-support"
 import { KEPT, type Erasure } from "./journal-facts"
 import {
@@ -24,7 +25,16 @@ interface Rec extends EditFacts {
   state: State | undefined
   wrote: WriteFate
   gone: Erasure
+  begun: boolean
+  ok: boolean
+  /** Why it is `dropped`: erased, or its session changed. */
+  reason: DroppedError
 }
+const ERASED = new DataError("data.mutation-erased", what`erased`)
+const SESSION: DroppedError = {
+  code: "command.unauthenticated",
+  reason: "session-changed",
+} as DroppedError
 
 const made = (
   seq: number,
@@ -43,15 +53,20 @@ const made = (
     state: undefined,
     wrote: "not_applied",
     gone: KEPT,
+    begun: false,
+    ok: false,
+    reason: ERASED,
     status: () =>
       c.state === undefined
         ? undefined
         : ({
             id: `m${seq}`,
             state: c.state,
-            ...(c.state === "settled" ? { result: { ok: false } } : {}),
+            ...(c.state === "settled" ? { result: { ok: c.ok } } : {}),
+            ...(c.state === "dropped" ? { error: c.reason } : {}),
           } as AnyMutationStatus),
     fate: () => c.wrote,
+    started: () => c.begun,
     erased: () => c.gone,
   }
   return c
@@ -219,7 +234,8 @@ describe("the facts both families of journal judges share", () => {
       ])
       expect(from(b, "unknown", "unknown", KEPT)).toEqual([["b"], false])
       expect(from(b, "unknown", "applied", KEPT)).toEqual([["b"], false])
-      expect(from(b, "failed", "not_applied", gone)).toEqual([["b"], false])
+      // Стерта виходить під будь-якою новішою, а бази вже не має.
+      expect(from(b, "failed", "not_applied", gone)).toEqual([["b"], true])
       expect(from(b, "failed", "not_applied", KEPT, "pending")).toEqual([
         ["b"],
         true,
@@ -246,7 +262,9 @@ describe("the facts both families of journal judges share", () => {
       }
     })
 
-    it("one dropped newer edit does not hide the live one behind it", () => {
+    // `dropped` дає лише стирання всієї черги, тож стерто й старшу: бази вона
+    // вже не має, а правку, зроблену після стирання, не ховає ніщо.
+    it("a dropped newer edit tells the queue was erased: the refusal leaves for the live one without its base", () => {
       const { facts, join, refuse, base } = world()
       const a = join(title("b"), title("a"), "pending")
       const gone = join(title("c"), title("b"))
@@ -254,7 +272,7 @@ describe("the facts both families of journal judges share", () => {
       gone.state = "dropped"
       refuse(a)
       expect(facts.leftFor(a)).toBe(true)
-      expect(base(live)).toEqual(["a"])
+      expect(base(live)).toEqual(["b"])
     })
 
     it("an unknown erasure leaves two candidates; a third value is wrong all the same", () => {
@@ -268,8 +286,98 @@ describe("the facts both families of journal judges share", () => {
       expect(isBase(expected, "a")).toEqual({ unknown: "Н-1" })
       expect(isBase(expected, "b")).toEqual({ unknown: "Н-1" })
       expect(isBase(expected, "z")).toBe(false)
-      expect(facts.leftFor(a)).toEqual({ unknown: "Н-1" })
+      // Стерта чи ні — новіша покриває її в обох випадках.
+      expect(facts.leftFor(a)).toBe(true)
     })
+  })
+
+  // І-поле (спека відмови поля §5.4): хто й коли забирає відмову.
+  describe("which refusals leave for a newer call", () => {
+    it("a refusal without a base leaves too, for a call that carries its fields", () => {
+      const { facts, join, refuse } = world()
+      const a = join(title("b"), undefined, "pending")
+      const b = join({ notes: "y" }, undefined)
+      refuse(a)
+      expect(facts.leftFor(a)).toBe(false)
+      join(title("c"), undefined)
+      expect(facts.leftFor(a)).toBe(true)
+      expect(facts.leftFor(b)).toBe(false)
+    })
+
+    it("an unknown one stays at its settle, and leaves once the newer settled ok", () => {
+      const { facts, join, refuse } = world()
+      const a = join(title("b"), undefined, "pending")
+      const c = join(title("c"), undefined)
+      refuse(a, "unknown", "unknown")
+      expect(facts.leftFor(a)).toBe(false)
+      c.state = "pending"
+      facts.sync()
+      expect(facts.leftFor(a)).toBe(false)
+      c.ok = true
+      c.state = "settled"
+      facts.sync()
+      expect(facts.leftFor(a)).toBe(true)
+    })
+
+    it("an unknown one stays when the newer is refused, or takes other fields", () => {
+      const { facts, join, refuse } = world()
+      const a = join(title("b"), undefined, "pending")
+      const c = join(title("c"), undefined)
+      const n = join({ notes: "y" }, undefined)
+      refuse(a, "unknown", "applied")
+      refuse(c)
+      n.ok = true
+      n.state = "settled"
+      facts.sync()
+      expect(facts.leftFor(a)).toBe(false)
+    })
+
+    it("an unknown one leaves for a call made over it, without its base", () => {
+      const { facts, join, refuse, base } = world()
+      const a = join(title("b"), title("a"), "pending")
+      join(title("c"), title("b"))
+      refuse(a, "unknown", "unknown")
+      const over = join(title("d"), title("b"))
+      expect(facts.leftFor(a)).toBe(true)
+      expect(base(over)).toEqual(["b"])
+    })
+
+    it("an erased one leaves for any call that stands, also one erased while it had started", () => {
+      const erased: Erasure = { kind: "erased", step: 1 }
+      const [alone, queued, started] = [undefined, false, true].map((begun) => {
+        const { facts, join, refuse } = world()
+        const a = join(title("b"), title("a"), "pending")
+        refuse(a)
+        if (begun !== undefined) {
+          const c = join({ notes: "y" }, undefined)
+          c.begun = begun
+          a.gone = c.gone = erased
+          c.state = "dropped"
+        } else a.gone = erased
+        facts.sync()
+        return facts.leftFor(a)
+      })
+      expect([alone, queued, started]).toEqual([false, false, true])
+    })
+
+    it.each([
+      { by: "erased", reason: ERASED, leaves: true },
+      { by: "dropped by session-changed", reason: SESSION, leaves: false },
+    ])(
+      "one not erased, behind a started call of other fields $by: leaves $leaves",
+      ({ reason, leaves }) => {
+        const { facts, join, refuse } = world()
+        const older = join(title("b"), title("a"), "pending")
+        refuse(older)
+        const newer = join({ notes: "y" }, undefined, "pending")
+        expect(facts.leftFor(older)).toBe(false)
+        newer.begun = true
+        newer.reason = reason
+        newer.state = "dropped"
+        facts.sync()
+        expect(facts.leftFor(older)).toBe(leaves)
+      }
+    )
   })
 
   it("cover: every field, the same cell, a newer call; a base only by a base", () => {

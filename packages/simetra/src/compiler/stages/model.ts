@@ -2222,7 +2222,10 @@ class SnapshotBuilder {
 }
 
 /** Схема об'єкта: власна чи схема проєкту. */
-function objectSchema(object: ParsedObject, defaultSchema: string): string {
+export function objectSchema(
+  object: ParsedObject,
+  defaultSchema: string
+): string {
   return (
     ((object.data as Element).schema as string | undefined) ?? defaultSchema
   )

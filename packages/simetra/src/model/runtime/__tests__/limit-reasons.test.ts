@@ -11,4 +11,8 @@ describe("LIMIT_REASONS", () => {
   it("names the refusal of too many groups with the wire string too-many-groups", () => {
     expect(LIMIT_REASONS.tooManyGroups).toBe("too-many-groups")
   })
+
+  it("names the refusal of too many subordinate rows with the wire string subordinates-too-many", () => {
+    expect(LIMIT_REASONS.subordinatesTooMany).toBe("subordinates-too-many")
+  })
 })
