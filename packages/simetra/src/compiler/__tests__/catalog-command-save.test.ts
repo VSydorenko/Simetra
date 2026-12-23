@@ -152,7 +152,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     // Заданий `p_expected_values` заміняє версію полями (спека П4 §6.6).
     const version = ifAt(
       shape,
-      "p_expected_values IS NULL AND v_old.version IS DISTINCT FROM p_expected_version"
+      "$3 IS NULL AND v_old.version IS DISTINCT FROM $2"
     )
     const before = ifAt(
       shape,
@@ -265,7 +265,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
   it("ТЧ: DELETE і UPDATE мають parent = корінь у WHERE; INSERT бере parent з кореня", () => {
     const shape = bodyShape(saveSql(domain, "ticket"))
     const ts = `public.${TICKET_CHECKLIST_TABLE}`
-    const items = `p_item -> 'tabular' -> '${TICKET_CHECKLIST_TABLE}'`
+    const items = `$1 -> 'tabular' -> '${TICKET_CHECKLIST_TABLE}'`
     const elements = `jsonb_array_elements(${items}) WITH ORDINALITY AS x(e, ord) CROSS JOIN LATERAL jsonb_populate_record(NULL::${ts}, x.e) AS v`
     const dml = (kind: string) =>
       shape
@@ -279,7 +279,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
         .map((s) => s.expressions[0]!.tree)
     expect(dml("DeleteStmt")).toEqual([
       tree(
-        `DELETE FROM ${ts} r WHERE r.parent_id = v_in.id AND r.id <> ALL (v_ids)`
+        `DELETE FROM ${ts} r WHERE r.parent_id = v_in.id AND r.id <> ALL (shell.v_ids)`
       ),
     ])
     expect(dml("UpdateStmt")).toEqual([
@@ -289,14 +289,14 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     ])
     expect(dml("InsertStmt")).toEqual([
       tree(
-        `INSERT INTO ${ts} (id, parent_id, line_number, org_id, line_region_id, related_id, subject_type, subject_id) SELECT v.id, v_in.id, x.ord, v_new.org_id, n.line_region_id, n.related_id, n.subject_type, n.subject_id FROM ${elements} CROSS JOIN LATERAL jsonb_populate_record(NULL::${ts}, v_after -> (x.ord - 1)::int) AS n WHERE NOT EXISTS (SELECT 1 FROM ${ts} r WHERE r.id = v.id AND r.parent_id = v_in.id)`
+        `INSERT INTO ${ts} (id, parent_id, line_number, org_id, line_region_id, related_id, subject_type, subject_id) SELECT v.id, v_in.id, x.ord, v_new.org_id, n.line_region_id, n.related_id, n.subject_type, n.subject_id FROM ${elements} CROSS JOIN LATERAL jsonb_populate_record(NULL::${ts}, shell.v_after -> (x.ord - 1)::int) AS n WHERE NOT EXISTS (SELECT 1 FROM ${ts} r WHERE r.id = v.id AND r.parent_id = v_in.id)`
       ),
     ])
     // Видимий рядок іншого власника — відмова до DML ТЧ (спека П4 §6.6).
     expect(
       ifAt(
         shape,
-        `EXISTS (SELECT 1 FROM ${ts} r WHERE r.id = ANY (v_ids) AND r.parent_id <> v_in.id)`
+        `EXISTS (SELECT 1 FROM ${ts} r WHERE r.id = ANY (shell.v_ids) AND r.parent_id <> v_in.id)`
       )
     ).toBeLessThan(
       shape.findIndex(
@@ -326,7 +326,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     const rowsLock = at(
       shape,
       "execsql",
-      `SELECT count(*) FILTER (WHERE l.id <> ALL (v_ids)), count(*) FILTER (WHERE l.id = ANY (v_ids)) FROM (SELECT r.id FROM ${ts} r WHERE r.parent_id = v_in.id ORDER BY r.id FOR NO KEY UPDATE) AS l`
+      `SELECT count(*) FILTER (WHERE l.id <> ALL (shell.v_ids)), count(*) FILTER (WHERE l.id = ANY (shell.v_ids)) FROM (SELECT r.id FROM ${ts} r WHERE r.parent_id = v_in.id ORDER BY r.id FOR NO KEY UPDATE) AS l`
     )
     const dml = (kind: string) =>
       shape.findIndex((s) => dmlKind(s) === kind && ofTs(s))
@@ -377,7 +377,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
   it("ТЧ: посилання рядка — над рядком «після», змінене — проти збереженого", () => {
     const shape = bodyShape(saveSql(domain, "ticket"))
     const ts = `public.${TICKET_CHECKLIST_TABLE}`
-    const items = `p_item -> 'tabular' -> '${TICKET_CHECKLIST_TABLE}'`
+    const items = `$1 -> 'tabular' -> '${TICKET_CHECKLIST_TABLE}'`
     const after = (c: string) =>
       `CASE WHEN x.e ? '${c}' THEN v.${c} WHEN o.id IS NOT NULL THEN o.${c} ELSE NULL END AS ${c}`
     const owned = `jsonb_array_elements(${items}) WITH ORDINALITY AS x(e, ord) CROSS JOIN LATERAL jsonb_populate_record(NULL::${ts}, x.e) AS v LEFT JOIN ${ts} o ON o.id = v.id AND o.parent_id = v_in.id`
@@ -391,7 +391,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     )
     expect(materialize).toBeGreaterThan(0)
     expect(shape[materialize]!.target).toEqual({ variable: "v_after" })
-    const rows = `${owned} CROSS JOIN LATERAL jsonb_populate_record(NULL::${ts}, v_after -> (x.ord - 1)::int) AS n`
+    const rows = `${owned} CROSS JOIN LATERAL jsonb_populate_record(NULL::${ts}, shell.v_after -> (x.ord - 1)::int) AS n`
     const target = (table: string) =>
       `EXISTS (SELECT 1 FROM public.${table} g WHERE g.id = n.subject_id AND g.org_id = v_new.org_id)`
     const changed =
@@ -450,11 +450,11 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     // Без колонки ключа серед updateKeys кейс нічого не доводить.
     expect(changed).toEqual(["external_key"])
     const update = (columns: string[]) =>
-      `UPDATE public.ticket SET ${columns
+      `UPDATE public.ticket r SET ${columns
         .map(
-          (c) => `${c} = CASE WHEN p_item ? '${c}' THEN v_in.${c} ELSE ${c} END`
+          (c) => `${c} = CASE WHEN $1 ? '${c}' THEN v_in.${c} ELSE r.${c} END`
         )
-        .join(", ")} WHERE id = v_in.id RETURNING *`
+        .join(", ")} WHERE r.id = v_in.id RETURNING *`
     const updates = shape.filter(
       (s) =>
         dmlKind(s) === "UpdateStmt" &&
@@ -467,7 +467,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     // Обидві форми — гілки одного IF за умовою зміни ключа, з ключем — THEN.
     const choice = ifAt(
       shape,
-      "(p_item ? 'external_key' AND v_in.external_key IS DISTINCT FROM v_old.external_key)"
+      "($1 ? 'external_key' AND v_in.external_key IS DISTINCT FROM v_old.external_key)"
     )
     expect(choice).toBeGreaterThan(0)
     const [withKeys, withoutKeys] = updates.map((s) => shape.indexOf(s))
@@ -504,12 +504,11 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     )
     expect(updates.map((s) => s.expressions[0]!.tree)).toEqual([
       tree(
-        `UPDATE public.ticket SET ${updateKeys
+        `UPDATE public.ticket r SET ${updateKeys
           .map(
-            (c) =>
-              `${c} = CASE WHEN p_item ? '${c}' THEN v_in.${c} ELSE ${c} END`
+            (c) => `${c} = CASE WHEN $1 ? '${c}' THEN v_in.${c} ELSE r.${c} END`
           )
-          .join(", ")} WHERE id = v_in.id RETURNING *`
+          .join(", ")} WHERE r.id = v_in.id RETURNING *`
       ),
     ])
     // Без IF вибору: `UPDATE` на глибині гілки зміни, як замок рядка «до».
@@ -580,10 +579,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
           j < i &&
           x.type === "if" &&
           x.depth < s[i]!.depth &&
-          same(
-            x.expressions[0]?.tree,
-            tree("SELECT p_expected_values IS NOT NULL")
-          ) &&
+          same(x.expressions[0]?.tree, tree("SELECT $3 IS NOT NULL")) &&
           // Між ним і оператором немає виходу з його тіла.
           s.slice(j + 1, i).every((y) => y.depth > x.depth)
       )
@@ -596,7 +592,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
         contract.updateKeys
           .map(
             (c) =>
-              `(p_expected_values ? '${c}' AND (v_expected -> '${c}') IS DISTINCT FROM (v_current -> '${c}'))`
+              `($3 ? '${c}' AND (v_expected -> '${c}') IS DISTINCT FROM (v_current -> '${c}'))`
           )
           .join(" OR ")
       )
@@ -615,9 +611,9 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
       }
       expect(fieldsDiffer(table, ["raw", "raws", "doc"])).toBe(
         [
-          "(p_expected_values ? 'raw' AND (v_expected -> 'raw') IS DISTINCT FROM (v_current -> 'raw'))",
-          "(p_expected_values ? 'raws' AND (v_expected -> 'raws') IS DISTINCT FROM (v_current -> 'raws'))",
-          "(p_expected_values ? 'doc' AND (v_expected -> 'doc') IS DISTINCT FROM (v_current -> 'doc'))",
+          "($3 ? 'raw' AND (v_expected -> 'raw') IS DISTINCT FROM (v_current -> 'raw'))",
+          "($3 ? 'raws' AND (v_expected -> 'raws') IS DISTINCT FROM (v_current -> 'raws'))",
+          "($3 ? 'doc' AND (v_expected -> 'doc') IS DISTINCT FROM (v_current -> 'doc'))",
         ].join(" OR ")
       )
     })
@@ -673,11 +669,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
           x.target?.variable === "v_key" &&
           nodes(x.expressions[0]!.tree, "FuncCall").some((f) =>
             same((f as { args?: unknown[] }).args, [
-              {
-                ColumnRef: {
-                  fields: [{ String: { sval: "p_expected_values" } }],
-                },
-              },
+              { ParamRef: { number: 3 } },
             ])
           )
       )
@@ -698,25 +690,22 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
               )
             )
         )
-      expect(parsed("v_exp", "p_expected_values")).toHaveLength(1)
-      expect(parsed("v_in", "p_expected_values")).toEqual([])
-      expect(parsed("v_in", "p_item")).toHaveLength(1)
+      expect(parsed("v_exp", "$3")).toHaveLength(1)
+      expect(parsed("v_in", "$3")).toEqual([])
+      expect(parsed("v_in", "$1")).toHaveLength(1)
       // Без обов'язкового ключа: ключ таблиці бази не перевіряється.
       expect(ifAt(s, "v_exp.id IS NULL")).toBe(-1)
     })
 
     it.each([
-      [
-        "не об'єкт",
-        "jsonb_typeof(p_expected_values) IS DISTINCT FROM 'object'",
-      ],
+      ["не об'єкт", "jsonb_typeof($3) IS DISTINCT FROM 'object'"],
       [
         "зі створенням, ТЧ чи порожня",
-        "p_expected_version IS NULL OR p_item ? 'tabular' OR p_expected_values = '{}'::jsonb",
+        "$2 IS NULL OR $1 ? 'tabular' OR $3 = '{}'::jsonb",
       ],
       [
         "набір ключів ≠ набору ключів зміни",
-        "ARRAY(SELECT k.k FROM jsonb_object_keys(p_item) AS k(k) WHERE k.k <> 'id' ORDER BY k.k) IS DISTINCT FROM ARRAY(SELECT k.k FROM jsonb_object_keys(p_expected_values) AS k(k) ORDER BY k.k)",
+        "ARRAY(SELECT k.k FROM jsonb_object_keys($1) AS k(k) WHERE k.k <> 'id' ORDER BY k.k) IS DISTINCT FROM ARRAY(SELECT k.k FROM jsonb_object_keys($3) AS k(k) ORDER BY k.k)",
       ],
     ] as const)("вхід бази: %s — 22023 p_expected_values", (_, condition) => {
       const s = shape()
@@ -733,9 +722,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
           x.type === "if" &&
           same(
             x.expressions[0]?.tree,
-            tree(
-              "SELECT jsonb_typeof(p_expected_values) IS DISTINCT FROM 'object'"
-            )
+            tree("SELECT jsonb_typeof($3) IS DISTINCT FROM 'object'")
           )
       )
       const parsed = s.findIndex(
@@ -753,7 +740,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
 
     it("вхід бази перевіряється до гілок створення й зміни", () => {
       const s = shape()
-      const branch = ifAt(s, "p_expected_version IS NULL")
+      const branch = ifAt(s, "$2 IS NULL")
       const exp = s.findIndex(
         (x) => x.type === "assign" && x.target?.variable === "v_exp"
       )
@@ -764,10 +751,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
           i > exp &&
           x.type === "if" &&
           x.depth === s[branch]!.depth &&
-          same(
-            x.expressions[0]?.tree,
-            tree("SELECT p_expected_version IS NULL")
-          )
+          same(x.expressions[0]?.tree, tree("SELECT $2 IS NULL"))
       )
       expect(top).toBeGreaterThan(exp)
     })
@@ -786,9 +770,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
       const [wrapped, bare] = returns as [number, number]
       // Оператори тіла — на рівень глибше за його блок.
       const top = Math.min(...s.map((x) => x.depth)) + 1
-      expect(ifAt(s, "p_expected_values IS NOT NULL", wrapped - 1)).toBe(
-        wrapped - 1
-      )
+      expect(ifAt(s, "$3 IS NOT NULL", wrapped - 1)).toBe(wrapped - 1)
       expect(s[wrapped - 1]!.depth).toBe(top)
       expect(s[bare]!.depth).toBe(top)
     })
@@ -834,23 +816,23 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
   // `command.invalid` з ключем у `DETAIL`. Умова `v_key IS NOT NULL`
   // повторюється, тож рядок проходить, коли хоч одне її входження веде до
   // свого `DETAIL`.
-  const items = `p_item -> 'tabular' -> '${TICKET_CHECKLIST_TABLE}'`
+  const items = `$1 -> 'tabular' -> '${TICKET_CHECKLIST_TABLE}'`
   it.each([
     [
       "p_item не об'єкт",
       "ticket",
-      "jsonb_typeof(p_item) IS DISTINCT FROM 'object'",
+      "jsonb_typeof($1) IS DISTINCT FROM 'object'",
       ["p_item"],
     ],
     ["ключ NULL", "ticket", "v_in.id IS NULL", ["id"]],
     [
       "tabular не об'єкт",
       "ticket",
-      "jsonb_typeof(p_item -> 'tabular') IS DISTINCT FROM 'object'",
+      "jsonb_typeof($1 -> 'tabular') IS DISTINCT FROM 'object'",
       ["tabular"],
     ],
     ["невідома ТЧ", "ticket", "v_key IS NOT NULL", ["tabular."]],
-    ["tabular у довідника без ТЧ", "region", "p_item ? 'tabular'", ["tabular"]],
+    ["tabular у довідника без ТЧ", "region", "$1 ? 'tabular'", ["tabular"]],
     [
       "значення ТЧ не масив",
       "ticket",
@@ -900,7 +882,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
       at(
         shape,
         "perform",
-        "SELECT jsonb_populate_record(NULL::public.ticket, jsonb_build_object(v_key, p_item -> v_key))"
+        "SELECT jsonb_populate_record(NULL::public.ticket, jsonb_build_object(v_key, $1 -> v_key))"
       )
     ).toBeGreaterThan(0)
   })
@@ -987,7 +969,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
 
   it("ієрархічна таблиця: advisory-замок перед замком рядка лише в гілці з parent_id", () => {
     const shape = bodyShape(saveSql(domain, "ticket"))
-    const guarded = ifAt(shape, "p_item ? 'parent_id'")
+    const guarded = ifAt(shape, "$1 ? 'parent_id'")
     const locked = at(shape, "perform", lock("ticket"), guarded)
     const forUpdate = shape.findIndex(
       (s) => s.type === "execsql" && s.target?.variable === "v_old"
@@ -1337,7 +1319,7 @@ describe("обидва стилі: ключі p_item у дереві", () => {
         "tabular",
       ],
     ])
-    expect(ifAt(bodyShape(sql), "p_item ? 'parent_id'")).toBeGreaterThan(0)
+    expect(ifAt(bodyShape(sql), "$1 ? 'parent_id'")).toBeGreaterThan(0)
   })
 })
 
@@ -1445,24 +1427,21 @@ describe("<membership>_simetra_member_check", () => {
     const keys = member.createKeys.filter(
       (c) => !["id", "org_id", "user_id"].includes(c)
     )
-    const formAt = ifAt(
-      shape,
-      "jsonb_typeof(p_member) IS DISTINCT FROM 'object'"
-    )
+    const formAt = ifAt(shape, "jsonb_typeof($1) IS DISTINCT FROM 'object'")
     const keysAt = shape.findIndex(
       (s) => s.type === "execsql" && s.target?.variable === "v_key"
     )
     const castAt = at(
       shape,
       "perform",
-      "SELECT jsonb_populate_record(NULL::public.org_member, jsonb_build_object(v_key, p_member -> v_key))"
+      "SELECT jsonb_populate_record(NULL::public.org_member, jsonb_build_object(v_key, $1 -> v_key))"
     )
     const afterAt = at(
       shape,
       "assign",
       "SELECT jsonb_populate_record(NULL::public.org_member, '{}')"
     )
-    const scopeAt = at(shape, "assign", "SELECT p_scope")
+    const scopeAt = at(shape, "assign", "SELECT $2")
     const referenceAt = ifAt(
       shape,
       "v_new.contact_type IS NOT NULL AND v_new.contact_type <> ALL (ARRAY['users', 'country']::text[])"
@@ -1487,7 +1466,7 @@ describe("<membership>_simetra_member_check", () => {
       keys.map((c) => [
         `v_new.${c}`,
         tree(
-          `SELECT CASE WHEN p_member ? '${c}' THEN v_in.${c} ELSE ${defaultOf(c)} END`
+          `SELECT CASE WHEN $1 ? '${c}' THEN v_in.${c} ELSE ${defaultOf(c)} END`
         ),
       ])
     )
@@ -1511,9 +1490,7 @@ function inputKeys(sql: string): string[][] {
         s.type === "execsql" &&
         s.target?.variable === "v_key" &&
         nodes(s.expressions[0]!.tree, "FuncCall").some((f) =>
-          same((f as { args?: unknown[] }).args, [
-            { ColumnRef: { fields: [{ String: { sval: "p_item" } }] } },
-          ])
+          same((f as { args?: unknown[] }).args, [{ ParamRef: { number: 1 } }])
         )
     )
     .map((s) => arrayLiterals(s.expressions[0]!.tree))

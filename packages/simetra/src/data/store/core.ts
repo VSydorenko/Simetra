@@ -1588,8 +1588,8 @@ export function createCore(options: {
         "rights"
       )
     }
-    // Незавантажений тримач: перше завантаження в польоті перезапускається
-    // (П12), бо його відповідь відкине надгробок пари.
+    // Завантаження тримачів у польоті перезапускаються (П12): їхня відповідь
+    // рахує рядки старих прав.
     if (loads.length > 0) invalidateLoads(loads, at)
     if (prev === undefined) {
       firstRights = {
@@ -1648,8 +1648,8 @@ export function createCore(options: {
 
   // `hide` ключів звужених об'єктів і вимога складу тримачам з польотом,
   // старшим за `at`: надгробок пари вимоги вигляду не ставить
-  // (`rejectedSince`). Повертає незавантажених тримачів — їх перезапускає
-  // `invalidateLoads` по виході з `commit`.
+  // (`rejectedSince`). Старшу сторінку вікна скасовує, а тримачів із завантаженням
+  // повертає — їх перезапускає `invalidateLoads` по виході з `commit`.
   function hideNarrowed(
     writer: Writer,
     narrowed: readonly Narrowed[],
@@ -1665,12 +1665,20 @@ export function createCore(options: {
           continue
         }
         const state = s.targetState
-        // Політ сторінки епохи не несе: будь-яка сторінка в польоті —
-        // старша за звуження, коли прохід іде в мить застосування.
+        // Як `purge`: завантаження, що летить, іде ще раз, а сторінка нічого не
+        // пише — рядок, який тримає інший вигляд, `put` від старої відповіді
+        // не відрізнив би. Лише старша за звуження: прохід іде й на запізнілу
+        // відповідь (`noteAnswered`), коли сторінка вже могла стартувати за
+        // новими правами. Рівна епоха — старт після знімка.
+        if (state.flight !== undefined) loads.add(s)
+        const pages = [...s.paging].filter(
+          ([, page]) => page.epoch !== undefined && page.epoch < at
+        )
+        for (const [direction] of pages) s.paging.delete(direction)
         const older =
           (state.flight !== undefined && (state.flightEpoch ?? 0) < at) ||
           state.rereadEpochs.some((e) => e < at) ||
-          s.paging.size > 0
+          pages.length > 0
         if (older) requireConfirmation(s, at)
       }
     }

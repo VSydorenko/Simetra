@@ -75,17 +75,17 @@ describe("<root>_create_root", () => {
       (r) => r.objectId === root.objectId
     )!
     const steps = {
-      shape: ifAt(shape, "jsonb_typeof(p_item) IS DISTINCT FROM 'object'"),
-      tabular: ifAt(shape, "p_item ? 'tabular'"),
+      shape: ifAt(shape, "jsonb_typeof($1) IS DISTINCT FROM 'object'"),
+      tabular: ifAt(shape, "$1 ? 'tabular'"),
       key: ifAt(shape, "v_in.id IS NULL"),
       member: ifAt(
         shape,
-        "p_member IS NULL OR p_member_id IS NULL OR jsonb_typeof(p_member) IS DISTINCT FROM 'object'"
+        "$2 IS NULL OR $3 IS NULL OR jsonb_typeof($2) IS DISTINCT FROM 'object'"
       ),
       check: at(
         shape,
         "assign",
-        "SELECT public.org_member_simetra_member_check(p_member, v_in.id)"
+        "SELECT public.org_member_simetra_member_check($2, v_in.id)"
       ),
       checked: ifAt(shape, "v_column IS NOT NULL"),
       context: ifAt(
@@ -114,7 +114,7 @@ describe("<root>_create_root", () => {
       grant: at(
         shape,
         "perform",
-        "SELECT simetra.org_id_root_creator(v_in.id, p_member_id, p_member)"
+        "SELECT simetra.org_id_root_creator(v_in.id, $3, $2)"
       ),
       root: at(
         shape,
@@ -124,7 +124,7 @@ describe("<root>_create_root", () => {
       memberRow: at(
         shape,
         "execsql",
-        "SELECT * FROM public.org_member r WHERE r.id = p_member_id"
+        "SELECT * FROM public.org_member r WHERE r.id = $3"
       ),
     }
     const order = Object.values(steps)
@@ -155,7 +155,7 @@ describe("<root>_create_root", () => {
     const unknown = shape.findIndex(
       (s) => s.type === "execsql" && s.target?.variable === "v_key"
     )
-    const tabular = ifAt(shape, "p_item ? 'tabular'")
+    const tabular = ifAt(shape, "$1 ? 'tabular'")
     expect(tabular).toBeGreaterThan(0)
     expect(tabular).toBeLessThan(unknown)
     // Дозволені ключі — рівно ключі вставки кореня, без `tabular`.
@@ -166,10 +166,7 @@ describe("<root>_create_root", () => {
 
   it("on a kind without root creator refuses any creatorMember and grants nothing", () => {
     const shape = bodyShape(unitOf("branch").sql)
-    const refusal = ifAt(
-      shape,
-      "p_member IS NOT NULL OR p_member_id IS NOT NULL"
-    )
+    const refusal = ifAt(shape, "$2 IS NOT NULL OR $3 IS NOT NULL")
     expect(raised(shape, refusal)).toEqual(invalid("creatorMember"))
     expect(
       ifAt(
@@ -262,7 +259,7 @@ describe("<root>_create_root", () => {
     const grant = at(
       shape,
       "perform",
-      "SELECT simetra.org_id_root_creator(v_in.id, p_member_id, p_member)"
+      "SELECT simetra.org_id_root_creator(v_in.id, $3, $2)"
     )
     expect(insert).toBeGreaterThanOrEqual(0)
     expect(grant).toBeGreaterThan(insert)
@@ -278,7 +275,7 @@ describe("<root>_create_root", () => {
       [
         "org_member",
         "v_member_row",
-        "p_member_id",
+        "$3",
         "v_member",
         "v_member_version",
         grant + 1,
@@ -422,8 +419,6 @@ describe("<root>_create_root", () => {
           u.identity === "function:public.organization_save(jsonb,int8,jsonb)"
       )!.sql
     )
-    expect(raised(save, ifAt(save, "p_expected_version IS NULL"))).toEqual(
-      invalid("create")
-    )
+    expect(raised(save, ifAt(save, "$2 IS NULL"))).toEqual(invalid("create"))
   })
 })

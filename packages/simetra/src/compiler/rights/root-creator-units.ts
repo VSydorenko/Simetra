@@ -97,8 +97,8 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
   const context = (action: string, label: string, root: string) =>
     `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, jsonb_build_object('action', ${sqlLiteral(action)}, 'object', ${sqlLiteral(label)}, 'root', ${root})::text, true), set_config(${sqlLiteral(NUMBER_PREFIX_SETTING)}, '', true);`
   const forced: Record<string, string> = {
-    [m.key]: "p_member_id",
-    [m.scope]: "p_root",
+    [m.key]: "$2",
+    [m.scope]: "$1",
     [m.user]: CURRENT_USER,
   }
   const memberColumns = [
@@ -106,7 +106,7 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
   ]
   const memberValue = (column: string) =>
     forced[column] ??
-    `CASE WHEN p_member ? ${sqlLiteral(column)} THEN v_in.${q(column)} ELSE ${m.columns.find((c) => c.name === column)!.default} END`
+    `CASE WHEN $3 ? ${sqlLiteral(column)} THEN v_in.${q(column)} ELSE ${m.columns.find((c) => c.name === column)!.default} END`
   // Рядок входу `typed` — та сама проєкція, що в живого входу призначення
   // довідника рівня скоупу (`catalogAssignments` + `typedCte`): пряма роль,
   // без контейнера й кастомної ролі.
@@ -114,7 +114,7 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
     storage: "'scope'",
     storage_id: kind,
     scope_kind_id: kind,
-    scope: "p_root",
+    scope: "$1",
     container: "NULL",
     custom_role: "NULL",
     archetype,
@@ -133,15 +133,15 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
     // контексту відмова — та сама `rights-context`, а не `command.context`.
     `SELECT c.action, c.object, c.root INTO v_action, v_object, v_root FROM ${qualified(COMMAND_FUNCTIONS.current)}() c;`,
     ...ifRefuse(
-      `v_action IS DISTINCT FROM ${sqlLiteral(facts.root.action)} OR v_object IS DISTINCT FROM ${sqlLiteral(facts.root.kindLabel)} OR v_root IS DISTINCT FROM p_root`
+      `v_action IS DISTINCT FROM ${sqlLiteral(facts.root.action)} OR v_object IS DISTINCT FROM ${sqlLiteral(facts.root.kindLabel)} OR v_root IS DISTINCT FROM $1`
     ),
     // (2) Маркер «корінь вставлено в цій транзакції цим актором».
-    `DELETE FROM ${qualified(ROOT_MARKER_TABLE)} m WHERE m.xid = txid_current() AND m.scope_kind_id = ${kind} AND m.root = p_root AND m.actor = ${CURRENT_USER};`,
+    `DELETE FROM ${qualified(ROOT_MARKER_TABLE)} m WHERE m.xid = txid_current() AND m.scope_kind_id = ${kind} AND m.root = $1 AND m.actor = ${CURRENT_USER};`,
     "GET DIAGNOSTICS v_count = ROW_COUNT;",
     ...ifRefuse("v_count = 0"),
     // (3) Скоуп ще без жодного учасника й призначення.
     ...ifRefuse(
-      `EXISTS (SELECT 1 FROM ${qualified(m.table)} r WHERE r.${q(m.scope)} = p_root) OR EXISTS (SELECT 1 FROM ${qualified(a.table)} r WHERE r.${q(a.scope)} = p_root)`
+      `EXISTS (SELECT 1 FROM ${qualified(m.table)} r WHERE r.${q(m.scope)} = $1) OR EXISTS (SELECT 1 FROM ${qualified(a.table)} r WHERE r.${q(a.scope)} = $1)`
     ),
     // (4) Рядок членства творця: лише колонки вставки, примушені ключ, скоуп і
     // користувач. Вхід уже перевірило INVOKER-ядро, але прямий виклик сирим
@@ -151,12 +151,12 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
     // видимість — як в інструменті обслуговування. Примушені ключі
     // функція ігнорує (їх пише вона сама), тож перевірка їх не бачить.
     ...ifRefuse(
-      `${qualified(m.check)}(p_member - ARRAY[${Object.keys(forced).map(sqlLiteral).join(", ")}]::text[], p_root) IS NOT NULL`
+      `${qualified(m.check)}($3 - ARRAY[${Object.keys(forced).map(sqlLiteral).join(", ")}]::text[], $1) IS NOT NULL`
     ),
     `v_context := current_setting(${sqlLiteral(COMMAND_SETTING)}, true);`,
     `v_prefix := coalesce(current_setting(${sqlLiteral(NUMBER_PREFIX_SETTING)}, true), '');`,
-    context(m.action, m.kindLabel, "p_member_id"),
-    `v_in := jsonb_populate_record(NULL::${qualified(m.table)}, p_member);`,
+    context(m.action, m.kindLabel, "$2"),
+    `v_in := jsonb_populate_record(NULL::${qualified(m.table)}, $3);`,
     `INSERT INTO ${qualified(m.table)} (${memberColumns.map(q).join(", ")}) VALUES (${memberColumns.map(memberValue).join(", ")});`,
     // (5) Знімок актора взято (тригер знімка членства щойно чи раніше).
     ...ifRefuse(`${header("rights")} OR ${header("scopes")}`),
@@ -169,13 +169,13 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
     `INSERT INTO ${qualified(T.typed)} (xid, ${typedColumns.join(", ")}, provenance, assignment) VALUES (txid_current(), ${typedColumns.map((c) => typed[c]).join(", ")}, ${sqlLiteral(ROOT_CREATOR_REASON)}, v_assignment);`,
     ...(facts.role.fullAccess
       ? [
-          `INSERT INTO ${qualified(T.holders)} (xid, level, level_id, scope) VALUES (txid_current(), 'scope', ${kind}, p_root);`,
+          `INSERT INTO ${qualified(T.holders)} (xid, level, level_id, scope) VALUES (txid_current(), 'scope', ${kind}, $1);`,
         ]
       : []),
-    `INSERT INTO ${qualified(T.scopes)} (xid, scope_kind_id, scope, member, catalog) VALUES (txid_current(), ${kind}, p_root, p_member_id, true);`,
+    `INSERT INTO ${qualified(T.scopes)} (xid, scope_kind_id, scope, member, catalog) VALUES (txid_current(), ${kind}, $1, $2, true);`,
     // (8) Призначення архетипу учаснику-творцю.
     context(a.action, a.kindLabel, "v_assignment"),
-    `INSERT INTO ${qualified(a.table)} (${[a.key, a.scope, a.subject, a.archetype].map(q).join(", ")}) VALUES (v_assignment, p_root, p_member_id, ${archetype});`,
+    `INSERT INTO ${qualified(a.table)} (${[a.key, a.scope, a.subject, a.archetype].map(q).join(", ")}) VALUES (v_assignment, $1, $2, ${archetype});`,
     // (9) Контекст кореня — як до виклику.
     `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, v_context, true), set_config(${sqlLiteral(NUMBER_PREFIX_SETTING)}, v_prefix, true);`,
   ]
