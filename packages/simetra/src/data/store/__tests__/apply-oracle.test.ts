@@ -183,9 +183,12 @@ describe("the order of the answer, its repeats and other reads", () => {
     },
   })
 
-  it("a page joined between the re-read and its apply keeps the targets", async () => {
+  it.each([
+    ["writes the targets of its rows", { project: TARGET }, 20],
+    ["keeps the target only the joined page has", {}, 15],
+  ])("a re-read a page joined meanwhile %s", async (_, before, title) => {
     const place = { ...PLACES.readWindowAgain, limits: { windowPage: 1 } }
-    const st = await stageOf(place, "target", NONE, { project: TARGET })
+    const st = await stageOf(place, "target", NONE, before)
     const reread = new Set(st.fake.pending)
     st.fake.edit(PROJECT, TARGET, { title: "15" })
     st.view.loadAfter()
@@ -198,10 +201,16 @@ describe("the order of the answer, its repeats and other reads", () => {
     expect(st.subset().window!.pages).toHaveLength(2)
     expect(st.look()).toMatchObject({ values: { title: 15 }, owned: true })
     st.fake.edit(PROJECT, TARGET, { title: "20" })
-    expect(await st.answer()).toMatchObject({
-      values: { title: 20 },
-      owned: true,
-    })
+    expect(await st.answer()).toMatchObject({ values: { title }, owned: true })
+    st.close()
+  })
+
+  it("a joined page lets go no target of the pages before it", async () => {
+    const input = { entry: "RS>R", marks: [] } as const
+    const append = PLACES["writePage append"]
+    const st = await stageOf(append, "row", input, { project: TARGET })
+    const kept = { removed: true, owned: true, values: { target: 10 } }
+    expect(await st.answer()).toEqual(seen(kept))
     st.close()
   })
 
@@ -410,6 +419,18 @@ describe("an incompatible object", () => {
       st.close()
     }
   )
+
+  it("a target that became incompatible after its answer is not `removed`", async () => {
+    const input = { ...LIVE, absent: true } as const
+    const place = PLACES["readWindowAgain moved"]
+    const st = await stageOf(place, "target", input)
+    await st.answer((read, round) => {
+      if (round === 1) st.core.staleClient(PROJECT)
+      return round === 0 && !isKeys(read) ? st.hole : undefined
+    })
+    expect(st.look()).toMatchObject({ removed: false, owned: true })
+    st.close()
+  })
 
   it.each(Object.keys(PLACES) as PlaceName[])(
     "%s: its rows do not reach the store and ask for nothing",
