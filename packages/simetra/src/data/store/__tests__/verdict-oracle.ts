@@ -5,6 +5,7 @@ import type { ObjectStore, RestoredRow, RowEntry } from "../object-store"
 import type { OwnerScope, SectionStore } from "../section-store"
 import type { Scope } from "../session"
 import type { Key, ObjectName, ServerRow, Values } from "../types"
+import type { VerdictKind } from "../verdict"
 import { ORG, TASK, advanceTo, settle, setup, writeInto } from "./core-support"
 import { journalOf, journalOfCore, type MarkJournal } from "./mark-journal"
 import { T, grant, orgRoot, scopes, taskR } from "./rights-support"
@@ -437,6 +438,18 @@ export async function verdictOf(input: Input): Promise<Verdict> {
   /** The caller's part of the outcome: the row in its result, its re-read. */
   let outcome = { answered: false, tail: false }
   let verdict: string | undefined
+  /** The write back of the answer: what the caller gets, and why. */
+  const writeBack = (kind: VerdictKind, created: boolean) => {
+    const asked = watchVerdict(epochs, kind, K1)
+    const result = judged((s) => writeBackTo(rows, s, answer, R, created))
+    const judgement = asked()
+    if (judgement?.act === "reject") verdict = `skipped ${judgement.reason}`
+    else if (judgement !== undefined) verdict = result
+    // Непорівнянну епоху судить правило версій до вердикту (Р-954-6); інша
+    // відповідь без суду лишає причину порожньою.
+    else if (result === "skipped") verdict = "skipped epoch"
+    return result
+  }
   const act: Record<Kind, () => void> = {
     read: () => judged((s) => rows.put(s, answer, R, true)),
     marker() {
@@ -457,13 +470,13 @@ export async function verdictOf(input: Input): Promise<Verdict> {
       judged((s) => rows.put(s, marked, R, true))
     },
     "write-back"() {
-      const result = judged((s) => writeBackTo(rows, s, answer, R))
+      const result = writeBack("write-back", false)
       // Пропущену відповідь ключа з власником викликач перечитує.
       const skipped = result === "skipped"
       outcome = { answered: !skipped, tail: skipped && owned }
     },
     "write-back-new"() {
-      const result = judged((s) => writeBackTo(rows, s, answer, R, true))
+      const result = writeBack("write-back-new", true)
       const gone = result === "skipped" || result === "older"
       outcome = { answered: !gone, tail: false }
     },
@@ -862,26 +875,21 @@ export const CELLS: readonly Cell[] = [
   ...of("write-back", "live", [
     [[], "written", GIVEN_NEW],
     [[], "older", GIVEN_KEPT, { version: "lower" }],
-    ...each(["K", "P:S", "HZ:K", "HZ:S"], "skipped marked", REFUSED),
-    [["HM"], "skipped marked", REFUSED, { divergence: 7, leaks: true }],
-    [["HM*"], "skipped marked", REFUSED, { divergence: 7 }],
+    ...each(KEY, "skipped marked", REFUSED),
     [[], "skipped moved", REFUSED, moved],
     [["P:T"], "skipped marked", REFUSED, moved],
     [[], "skipped epoch", REFUSED, { epoch: "other" }],
     [[], "unowned", GIVEN_KEPT, { unowned: true }],
     ...each(KEY, "skipped marked", KEPT, { unowned: true }),
     // Без власника судиться пара відповіді, а не збережена.
-    // Запис без власника живе лише в межах `commit`, тож рядків 50 і 51
-    // справжній код досі не досягає. Без запису той самий суд — рядок 24.
+    // Запис без власника живе лише в межах `commit`, тож справжній код цих
+    // клітинок досі не досягає. Без запису той самий суд.
     [["P:T"], "skipped marked", KEPT, { ...moved, unowned: true }],
     [["HZ:T"], "skipped marked", KEPT, { ...moved, unowned: true }],
-    [["DP"], "skipped denied", KEPT, { ...moved, unowned: true }],
-    [
-      ["DP<R"],
-      "skipped denied",
-      KEPT,
-      { ...moved, unowned: true, divergence: 50 },
-    ],
+    ...each(["DP", "DP<R"], "skipped denied", KEPT, {
+      ...moved,
+      unowned: true,
+    }),
     [[], "unowned", GIVEN_KEPT, { ...moved, unowned: true }],
     [[], "skipped epoch", KEPT, { unowned: true, epoch: "other" }],
   ]),
@@ -890,12 +898,7 @@ export const CELLS: readonly Cell[] = [
     // Без власника запис живе в межах одного `commit`: ні EH чи RS, ні переїзд
     // не судяться, лише епоха й позначки.
     [[], "unowned", GIVEN_HIDDEN, { ...moved, unowned: true }],
-    [
-      ["DP<R"],
-      "skipped denied",
-      OLD_STILL,
-      { ...moved, unowned: true, divergence: 51 },
-    ],
+    [["DP<R"], "skipped denied", OLD_STILL, { ...moved, unowned: true }],
   ]),
   ...of("write-back", "EH>R", [[[], "skipped slot", HIDDEN]]),
   ...of("write-back", "RS<R", [[[], "skipped slot", GONE_TAIL]]),
@@ -905,8 +908,7 @@ export const CELLS: readonly Cell[] = [
     ...each(KEY, "skipped marked", NOTHING),
     [[], "unowned", GIVEN, moved],
     ...each(["P:T", "HZ:T"], "skipped marked", NOTHING, moved),
-    [["DP"], "skipped denied", NOTHING, moved],
-    [["DP<R"], "skipped denied", NOTHING, { ...moved, divergence: 24 }],
+    ...each(["DP", "DP<R"], "skipped denied", NOTHING, moved),
     [["DP"], "unowned", GIVEN, { pair: "root" }],
     [[], "skipped epoch", NOTHING, { epoch: "other" }],
   ]),
@@ -915,8 +917,7 @@ export const CELLS: readonly Cell[] = [
     ...each(KEY, "skipped marked", NOTHING),
     [[], "inserted", GIVEN_NEW, moved],
     ...each(["P:T", "HZ:T"], "skipped marked", NOTHING, moved),
-    [["DP"], "skipped denied", NOTHING, moved],
-    [["DP<R"], "skipped denied", NOTHING, { ...moved, divergence: 25 }],
+    ...each(["DP", "DP<R"], "skipped denied", NOTHING, moved),
     [["DP"], "inserted", GIVEN_NEW, { pair: "root" }],
     [[], "skipped epoch", NOTHING, { epoch: "other" }],
     [[], "older", NOTHING, { memory: true }],
@@ -934,13 +935,12 @@ export const CELLS: readonly Cell[] = [
     }),
     [["DP<R"], "given", GIVEN],
     [[], "given", GIVEN, moved],
-    [["DP"], "skipped denied", NOTHING, moved],
-    [["DP<R"], "skipped denied", NOTHING, { ...moved, divergence: 24 }],
+    ...each(["DP", "DP<R"], "skipped denied", NOTHING, moved),
   ]),
   ...of("journal", "live", [
     [[], "given", GIVEN],
     // Скоуп старту — дозволена пара, тож заборонену пару відповіді тут не питають.
-    [["DP<R"], "skipped denied", NOTHING, { ...moved, divergence: 24 }],
+    [["DP<R"], "skipped denied", NOTHING, moved],
     ...each(KEY, "skipped marked", NOTHING),
     // Відповідь уже в T: пару старту судить лише журнал.
     [[], "given", GIVEN, moved],

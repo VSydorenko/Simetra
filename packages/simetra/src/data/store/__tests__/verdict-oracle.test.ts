@@ -49,8 +49,7 @@ vi.mock("../session", async (importOriginal) => {
 
 /** The kinds whose path does not ask the verdict yet; the list only shrinks. */
 const NOT_MOVED: ReadonlySet<Kind> = new Set<Kind>([
-  ...(["read", "marker", "write-back", "write-back-new"] as const),
-  ...(["journal", "restore"] as const),
+  ...(["read", "marker", "journal", "restore"] as const),
 ])
 
 /**
@@ -440,6 +439,35 @@ describe("beyond the observation of a cell", () => {
     )
     expect(after!.removed).toMatchObject(slot)
   })
+
+  // Версії різних епох не порівнянні: таку відповідь судить правило версій, до
+  // позначок. Вона нічого не показує, не знімає й слота не оновлює.
+  it.each<[Input["kind"], Entry, MarkName, number | undefined]>([
+    ["write-back", "live", "HM", undefined],
+    ["write-back", "live", "DP", undefined],
+    ["write-back", "EH>R", "HM", 45],
+    ["write-back", "EH<R", "DP", 15],
+    ["write-back", "RS>R", "HM", 45],
+    ["write-back", "RS<R", "DP", 15],
+    ["write-back", "none", "HM", undefined],
+    ["write-back", "none", "DP", undefined],
+    ["write-back-new", "none", "HM", undefined],
+    ["write-back-new", "none", "DP", undefined],
+  ])(
+    "%s; %s; %s: an answer of another version epoch",
+    async (kind, entry, mark, slot) => {
+      const pair = mark === "DP" ? ({ pair: "T" } as const) : {}
+      const input = { kind, entry, marks: [mark], ...pair }
+      const got = await verdictOf({ ...input, epoch: "other" })
+      const { stale, removed, row: kept } = got.after ?? {}
+      expect(got.verdict).toBe("skipped epoch")
+      expect(got.seen.answered).toBe(false)
+      expect((stale?.hidden ?? removed)?.epoch).toBe(slot)
+      expect(kept?.values.title).toBe(
+        { live: 40, "EH>R": 40, "EH<R": 10 }[entry as string]
+      )
+    }
+  )
 })
 
 // Кошик горизонту тримає всю епоху: 32 біти обрізали б її.

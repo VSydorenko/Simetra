@@ -6,7 +6,7 @@ import { createVerdict, type JudgedScope, type StoreVerdict } from "../verdict"
 import { K1, OBJECT, S, T, harness, row } from "./store-support"
 
 /*
- * Запит позначок, види `absence` і `section` та зняття позначок окремо від сховищ: тут кожна позначка стоїть
+ * Запит позначок, види суду та зняття позначок окремо від сховищ: тут кожна позначка стоїть
  * сама. Таблицю А.2 на справжніх сховищах судить `verdict-oracle.test.ts`.
  */
 
@@ -194,15 +194,85 @@ describe("the lines of a tabular section", () => {
   })
 })
 
+/** A stored row of S without a mark of its own. */
+const live = () => {
+  const { store, write, now } = harness()
+  write((s) => store.put(s, row(K1, 1), now(), true))
+  return store.get(K1)!
+}
+
+describe("the row of an own command", () => {
+  const own = (scope: JudgedScope, entry?: RowEntry, at = read) =>
+    verdict.judge("write-back", { object: OBJECT, key: K1, scope }, at, entry)
+  const hidden = () => {
+    const entry = live()
+    entry.stale.hidden = { epoch: 9 }
+    return entry
+  }
+
+  // Перша причина — певна позначка за порядком доказів; далі горизонт і `hide`,
+  // стан запису і переїзд.
+  it.each<[string, () => void, () => RowEntry, string]>([
+    [
+      "a hide of the key over a slot",
+      () => epochs.hide(KEY),
+      hidden,
+      "unproven",
+    ],
+    [
+      "a burial of the other pair over a slot",
+      () => epochs.buryPair(OBJECT, T),
+      hidden,
+      "buried",
+    ],
+    ["a slot over a move", () => {}, hidden, "slot"],
+    ["a move", () => {}, live, "moved"],
+    [
+      "a denied stored pair over a hide of the key",
+      () => {
+        epochs.hide(KEY)
+        deny(S)
+      },
+      live,
+      "denied",
+    ],
+    [
+      "a tombstone of the key over a denied pair",
+      () => {
+        epochs.bury(KEY)
+        deny(T)
+      },
+      live,
+      "buried",
+    ],
+  ])("%s names the reason", (_, place, entry, reason) => {
+    place()
+    expect(own(T, entry())).toEqual(refused(reason))
+  })
+
+  it("a denial refuses an attempt of any age, the other marks an older one", () => {
+    epochs.hide(KEY)
+    epochs.buryPair(OBJECT, S)
+    expect(own(S, live(), epochs.now())).toEqual({ act: "write" })
+    deny(S)
+    const later = epochs.next()
+    expect(own(S, live(), later)).toEqual(refused("denied"))
+    expect(own(S, undefined, later)).toEqual(refused("denied"))
+  })
+
+  it("the state of a hidden entry stands at any epoch, without it nothing does", () => {
+    expect(own(S, hidden(), 100)).toEqual(refused("slot"))
+    const removed = live()
+    removed.removed = { epoch: 9, proof: 9, divergent: false, id: 1 }
+    expect(own(S, removed, 100)).toEqual(refused("slot"))
+    expect(own(T, undefined, 100)).toEqual({ act: "write" })
+  })
+})
+
 describe("the proof of an absent row", () => {
   const absent = (entry: RowEntry, at = read) => {
     const key = { object: OBJECT, key: K1, scope: undefined }
     return verdict.judge("absence", key, at, entry)
-  }
-  const live = () => {
-    const { store, write, now } = harness()
-    write((s) => store.put(s, row(K1, 1), now(), true))
-    return store.get(K1)!
   }
 
   it.each<[string, () => void]>([

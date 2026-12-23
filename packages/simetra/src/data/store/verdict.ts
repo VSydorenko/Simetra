@@ -39,8 +39,13 @@ export type RejectReason =
   | "denied"
   /** Only a `hide` mark or a horizon. */
   | "unproven"
-  /** The header is hidden after the read started, or `removed`. */
+  /**
+   * `section` — the header is hidden after the read started, or `removed`;
+   * `write-back*` — the entry is hidden or `removed`, at any epoch.
+   */
   | "slot"
+  /** `write-back*`: the answer is of another pair than the entry. */
+  | "moved"
 
 /** What a write does with an answer. */
 export type Verdict =
@@ -49,9 +54,13 @@ export type Verdict =
 
 /**
  * What asks: `absence` — the proof "the server has no such row" over a stored
- * entry; `section` — lines of a tabular section.
+ * entry; `section` — lines of a tabular section; `write-back` — the row an own
+ * command returned, `write-back-new` — of an own `create`; the read epoch is
+ * the start of the attempt. A write-back without `entry` judges the marks
+ * alone: the row has no owner, so its state is not a reason.
  */
-export type VerdictKind = "absence" | "section"
+export type VerdictKind =
+  "absence" | "section" | "write-back" | "write-back-new"
 
 /** The key a write is about (of the owner for `section`) and its pair. */
 export interface JudgedKey {
@@ -227,12 +236,41 @@ export function createVerdict(
     return entry?.removed === undefined ? WRITE : reject("slot")
   }
 
+  /**
+   * Результат команди читанням не є: він не знімає позначок і не доводить
+   * переїзду. Тож відкидає його будь-яка позначка, новіша за старт спроби, і
+   * заборона пари, а далі — стан запису.
+   */
+  function writeBack(
+    at: JudgedKey,
+    readEpoch: number,
+    entry: RowEntry | undefined
+  ): Verdict {
+    const found = marks(at.object, at.key, entry, at.scope, readEpoch)
+    if (found.length > 0) {
+      const sure = found.find(
+        ({ kind }) => kind === "certain" || kind === "denied"
+      )
+      if (sure === undefined) return reject("unproven")
+      return reject(sure.kind === "denied" ? "denied" : "buried")
+    }
+    if (entry === undefined) return WRITE
+    if (
+      entry.removed !== undefined ||
+      (entry.stale.hidden !== undefined &&
+        !defects.has("write-back-lifts-hidden"))
+    )
+      return reject("slot")
+    return entry.scope === at.scope ? WRITE : reject("moved")
+  }
+
   return {
     marks,
-    judge: (kind, at, readEpoch, entry) =>
-      kind === "absence"
-        ? absence(at, readEpoch, entry)
-        : section(at, readEpoch, entry),
+    judge(kind, at, readEpoch, entry) {
+      if (kind === "absence") return absence(at, readEpoch, entry)
+      if (kind === "section") return section(at, readEpoch, entry)
+      return writeBack(at, readEpoch, entry)
+    },
     lifts(entry, readEpoch) {
       const { removed } = entry
       const { minVersion, hidden } = entry.stale

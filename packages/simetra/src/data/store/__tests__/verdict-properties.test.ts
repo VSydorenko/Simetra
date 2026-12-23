@@ -107,8 +107,10 @@ const metBy = ({ source, mark }: Violation) =>
 const isHide = (by?: MarkAuthor) => by === "hideKeys"
 
 /** The write itself showed its values over a row in this state. */
-const wrote = (by: "put" | "writeBack", before: string, v: Violation) =>
-  v.source?.by === by && v.source.before === before && v.source.shown === true
+const wrote = (before: string, v: Violation) =>
+  v.source?.by === "put" &&
+  v.source.before === before &&
+  v.source.shown === true
 
 /**
  * The mark was already evicted and covers the key or the pair the row had: over
@@ -131,25 +133,18 @@ const CLASSES: readonly {
   {
     divergence: 1,
     is: (v) =>
-      wrote("put", "live", v) &&
+      wrote("live", v) &&
       isHide(v.mark?.by) &&
       metBy(v)?.held === true &&
       !certain(v),
   },
   {
     divergence: 2,
-    is: (v) => wrote("put", "live", v) && evicted(v) && !certain(v),
+    is: (v) => wrote("live", v) && evicted(v) && !certain(v),
   },
   {
     divergence: 30,
-    is: (v) => wrote("put", "hidden", v) && evicted(v) && !certain(v),
-  },
-  {
-    divergence: 7,
-    is: (v) =>
-      wrote("writeBack", "live", v) &&
-      isHide(v.mark?.by) &&
-      metBy(v)?.held === true,
+    is: (v) => wrote("hidden", v) && evicted(v) && !certain(v),
   },
 ]
 
@@ -473,11 +468,9 @@ describe("an answer older than the mark, author by author", () => {
     w.put(w.start(), "new")
     expect([w.shown(), w.fired()]).toEqual(["new", []])
     REPLAYS[path]!(w, at)
-    // Запис результату судить і горизонт, тож лишається тільки наявна мітка.
-    const known = path === "write-back" ? [7] : [1]
-    const held = overHeld.length > 0 ? known : []
-    const evicted = path === "write-back" ? [] : overEvicted
-    expect(w.fired()).toEqual(state === "held" ? held : evicted)
+    // Запис результату судить вердикт: під жодною позначкою він не пише.
+    const known = state === "held" ? overHeld : overEvicted
+    expect(w.fired()).toEqual(path === "write-back" ? [] : known)
     w.close()
   })
 })
