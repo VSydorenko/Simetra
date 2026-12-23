@@ -47,13 +47,15 @@ export interface DataWriter {
    * checked against the bases of the refused one. A newer update replaces
    * every other refusal it covers too, on a busy key as on a free one, without
    * taking its base; a refused edit with `baseValues` is covered only by an
-   * edit with `baseValues`, an erased refusal by any newer mutation. An `unknown` that settles behind the newer update stays
-   * with its actions until that update settles `ok`.
+   * edit with `baseValues`, an erased refusal by any newer mutation. An `unknown`, erased
+   * or not, that settles behind the newer update stays with its actions until
+   * that update settles `ok` or a new edit replaces it.
    *
    * With `baseValues` — the value of each field of `values` when the edit
    * began — their bases go as `expectedValues` (a concurrent change of
    * another field is kept). A field equal to its base, compared in the wire
-   * form of its type, is not sent, whatever the key queue holds: an earlier
+   * form of its type (`1.5` and `1.50` differ: another notation of a value is
+   * an edit), is not sent, whatever the key queue holds: an earlier
    * edit or refusal of that field keeps its value and actions. With a field
    * left the update settles `{ ok: true }` only from the server's answer to
    * its own `run`. With none left it is a local `noop`: it settles
@@ -73,7 +75,7 @@ export interface DataWriter {
    * match settles `conflict` without the transport; a re-read that gives no
    * row settles `failed` (`command.unavailable`) without the transport,
    * with `retry` unless the row is hidden or removed. A version refusal gets one retry over a re-read row whose
-   * bases still match. Without `baseValues` every given field is sent too,
+   * bases still match. Without `baseValues` every given field is sent,
    * with `expectedVersion`; an own write of the key that settles `ok` over
    * this very version while the update waits moves it to the version it left.
    *

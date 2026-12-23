@@ -121,7 +121,7 @@ export interface UpdateOptions {
    * the attempt and go on the wire as `expectedValues`; without a row to
    * check them the attempt settles `failed` without a `run`; a version
    * refusal gets one retry over a re-read row whose cells still match.
-   * Without it — the explicit draft mode — every given field is sent too,
+   * Without it — the explicit draft mode — every given field is sent,
    * nothing is checked before the attempt, and it sends `expectedVersion`:
    * the caller's, or the one an earlier own write of the key queue left over
    * it (`client-write.md` «Черга ключа запису й доказ бази»).
@@ -474,7 +474,7 @@ interface JournalEntry {
   /** The write mode: the row view reads the shown values through it. */
   readonly policy: WritePolicy
   /**
-   * The sent fields: every field the caller gave (`client-write.md` «`update`: база — клітинки й версія»). `undefined` —
+   * The sent fields: the given ones that differ from their base, all without one (`client-write.md` «`update`: база — клітинки й версія»). `undefined` —
    * erased by a purge or `removed`: no `retry`, no start.
    */
   values: Values | undefined
