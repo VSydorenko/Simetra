@@ -72,9 +72,16 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
 - A runtime refusal comes back as `error` with a `code` (and a `reason`);
   `BigInt` values come as decimal strings and may be passed back as strings.
   `DateTime` values come in UTC as `YYYY-MM-DDTHH:MM:SS.ffffffZ`.
-- `data-command` returns `{ rows, changes }`: one row per operation, in the
-  shape of a card read. The tabular sections that the operation wrote come
-  under `tabularSections.<name>`, not at the top level of the row.
+- `data-command` returns `{ operations, changes, epoch }`: one element
+  `{ row, previousVersion, writtenVersion }` per operation, in input order.
+  `row` has the shape of a card read (the tabular sections that the operation
+  wrote come under `row.tabularSections.<name>`) and is `null` for an operation
+  without a visible row. `previousVersion` is the version before the operation,
+  `writtenVersion` the one the operation left; each is `null` when there is
+  none. Migrating from `{ rows, previousVersions, reconciliation, changes,
+  epoch }` to `{ operations: [{ row, previousVersion, writtenVersion }],
+  changes, epoch }`: replace `result.rows[i]` with `result.operations[i].row`,
+  and read both versions from the same element.
 
 The input schema of `data-read` lists every form of a query with its keys and
 its meaning; an example of each follows the rules below. A form is picked by
