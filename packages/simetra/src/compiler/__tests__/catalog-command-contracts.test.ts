@@ -25,6 +25,7 @@ import {
   LANGUAGES_TABLE,
   ORGANIZATION_FILE,
   TICKET_FILE,
+  USERS_FILE,
   catalog,
   commandCoreLayer,
   compileRights,
@@ -459,6 +460,12 @@ function subordinates(): Layer {
 describe("«Користувачі»: рядок тримає провізія", () => {
   it.each([
     ["звичайний довідник", () => policyDomain(), []],
+    // Підлеглі рядки є, а позначати нічим: переліку цілей теж немає.
+    [
+      "ієрархічний довідник",
+      () => policyDomain({ [USERS_FILE]: { hierarchyType: "ItemsOnly" } }),
+      [],
+    ],
     // Корінь виду з творцем — єдине місце, де команда могла б дістати
     // createRoot; творець недосяжний, бо рядок кореня створює провізія.
     // createRoot тримає ще й порожній перелік ключів створення
