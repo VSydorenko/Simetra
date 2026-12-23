@@ -10,10 +10,18 @@ import {
 } from "simetra/model"
 import {
   foreignRegionBlock,
+  namedFields,
   NOTE_TABLE,
+  postingK3Layer,
   REPORT_LINES_TABLE,
   TURNOVER_TABLE,
 } from "../../src/compiler/__tests__/fixtures/posting-k3"
+import {
+  commandCoreLayer,
+  compileRights,
+  policyDomain,
+  writeRoles,
+} from "../../src/compiler/__tests__/fixtures/rights"
 import {
   type CommandStep,
   type Refusal,
@@ -21,7 +29,12 @@ import {
   commandAs,
   commandSteps,
 } from "./connection"
-import { OTHER, POSTED, REGISTERS, postingSession } from "./posting.support"
+import {
+  OTHER,
+  POSTED,
+  REGISTERS,
+  postingSession,
+} from "./posting.support"
 import { verify } from "./register-totals.support"
 
 /**
@@ -776,6 +789,164 @@ describe("the balance read for the check (К3-13, К3-14, К3-17, К3-40, К3-41
     } finally {
       await other.query("ROLLBACK")
     }
+  })
+})
+
+/**
+ * Імена параметрів і змінних функцій регістра `TaskHours` зі згенерованого SQL:
+ * нова змінна генератора потрапляє в кейси нижче сама.
+ */
+async function registerFunctionNames(): Promise<string[]> {
+  const { model } = await compileRights(
+    policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer())
+  )
+  const names = model!.sqlUnits
+    .filter(
+      (u) =>
+        u.class === "function" &&
+        ["posting", "totals", "virtualTables"].includes(u.generator ?? "") &&
+        u.sql.includes("public.task_hours")
+    )
+    .flatMap(({ sql }) => {
+      const parameters = /FUNCTION [^(]+\(([^)]*)\)/.exec(sql)![1]!
+      const declared = /^DECLARE\n([\s\S]*?)^BEGIN$/m.exec(sql)?.[1] ?? ""
+      return [
+        ...parameters.split(", ").filter((p) => p.includes(" ")),
+        ...declared.trim().split("\n"),
+      ].map((declaration) => declaration.trim().split(" ")[0]!)
+    })
+  return [...new Set(names)].filter((name) => name !== "").sort()
+}
+
+describe("fields named like the internals of the register functions", () => {
+  // Імена полів дає застосунок. Колонки `RETURNS TABLE` у plpgsql — теж
+  // змінні: вимір з іменем параметра повторив би його в сигнатурі. Гола змінна
+  // чи параметр в операторі над таблицею регістра були б неоднозначні.
+  // Псевдоніми, мітка блоку й `found` — реквізити: ключ регістра вміщує не
+  // більше 32 колонок.
+  const ALIASES = [
+    ...["shell", "found", "p_moment", "b", "r", "n", "o", "q", "s", "t", "u"],
+    ...["x", "k1", "v1"],
+  ]
+  let names: string[]
+  let named: ReturnType<typeof postingSession>
+  let namedTx: pg.Client
+  let dimensions: Record<string, number>
+
+  beforeAll(async () => {
+    names = await registerFunctionNames()
+    dimensions = Object.fromEntries(names.map((name, i) => [name, i + 1]))
+    named = postingSession("kernels_names", [namedFields(names, ALIASES)])
+    ;({ tx: namedTx } = await named.setup())
+  }, 120_000)
+
+  afterAll(() => named.teardown(), 60_000)
+
+  const BEFORE = "2030-02-03T04:05:06+00:00"
+  const FN = "public.task_report_task_hours_balance_check"
+  const columns = (alias: string) =>
+    names.map((n) => `${alias}.${n}`).join(", ")
+
+  /** Рухи, залишки й обороти місяця регістра цілком. */
+  const state = check(async (c) => {
+    const read = async (table: string, resources: string) =>
+      (
+        await c.query(
+          `SELECT ${columns("z")}, ${resources} FROM public.${table} z`
+        )
+      ).rows
+    return {
+      movements: await read(
+        "task_hours",
+        "z.recorder_id, z.hours::text AS hours"
+      ),
+      totals: await read("task_hours_totals", "z.hours::text AS hours"),
+      turnovers: await read(
+        "task_hours_turnovers_month",
+        "z.hours_receipt::text AS receipt, z.hours_expense::text AS expense"
+      ),
+    }
+  })
+
+  it("the names come from the generated functions", () => {
+    expect(names).toEqual(
+      expect.arrayContaining(["p_id", "p_at", "v_turnovers", "v_totals"])
+    )
+  })
+
+  it("post, the balance read, unpost and a repeated post keep movements and totals", async () => {
+    await named.scenario(async () => {
+      const { id } = await named.draftReport(1)
+      await namedTx.query(
+        "UPDATE public.task_report_lines SET spent = 4 WHERE parent_id = $1",
+        [id]
+      )
+      const read = (moment: string, at: string | null): CommandStep => ({
+        context: context("post", id),
+        sql: `SELECT ${columns("z")}, z.hours::text AS hours FROM ${FN}($1::uuid, $2::text, $3::timestamptz) z`,
+        params: [id, moment, at],
+      })
+      const run = (steps: readonly CommandStep[]) =>
+        commandSteps(namedTx, claimsFor("user", named.key("c")), steps)
+      const { completed, refusal } = await run([
+        postStep(id),
+        state,
+        read("document", null),
+        read("current", null),
+        read("date", OTHER),
+        // Момент до дати документа: `$3` справді дійшов до читання
+        read("date", BEFORE),
+        unpostStep(id),
+        state,
+        postStep(id),
+        state,
+      ])
+      expect(refusal).toBeUndefined()
+      const row = { ...dimensions, hours: "4.00" }
+      const posted = {
+        movements: [{ ...row, recorder_id: id }],
+        totals: [row],
+        turnovers: [{ ...dimensions, receipt: "4.00", expense: "0.00" }],
+      }
+      expect(completed[1]).toEqual(posted)
+      expect([2, 3, 4, 5].map((step) => rowsOf(completed, step))).toEqual([
+        [row],
+        [row],
+        [row],
+        [],
+      ])
+      expect(completed[7]).toEqual({ movements: [], totals: [], turnovers: [] })
+      expect(completed[9]).toEqual(posted)
+      for (const [moment, detail] of [
+        ["date", "p_at"],
+        ["later", "p_moment"],
+      ] as const)
+        expect((await run([read(moment, null)])).refusal).toEqual({
+          code: E.invalid.errcode,
+          message: E.invalid.message,
+          detail,
+        })
+    })
+  })
+
+  it("balance_and_turnovers returns the values of those dimensions", async () => {
+    await named.scenario(async () => {
+      const { id } = await named.draftReport(0)
+      await named.insertRow(
+        "task_hours",
+        named.movement(REGISTERS[0], named.key("A"), id, {
+          ...dimensions,
+          hours: 3,
+        })
+      )
+      const { rows } = await namedTx.query(
+        `SELECT ${columns("z")}, z.hours_opening::text AS opening, z.hours_closing::text AS closing FROM public.task_hours_balance_and_turnovers($1, $2) z`,
+        [BEFORE, OTHER]
+      )
+      expect(rows).toEqual([
+        { ...dimensions, opening: "0.00", closing: "3.00" },
+      ])
+    })
   })
 })
 
