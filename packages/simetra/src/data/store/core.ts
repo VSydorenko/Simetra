@@ -136,6 +136,7 @@ import {
   revalidateHydrated,
   holdersOf,
   tailCause,
+  requirementDue,
   viewDue,
   dueFirstLoads,
   invalidateLoads,
@@ -187,15 +188,6 @@ export interface CoreSession {
      * without targets leaves it. `undefined` before the first one.
      */
     lastTickAt(): number | undefined
-    /**
-     * Puts the objects' due time at `now + U[0, jitterMs)`; a due time that
-     * has come (`jitterMs` 0 included) is read by the merged re-plan of the
-     * microtask, without a timer — the calls of one turn make one batch.
-     */
-    requestReread(
-      objects: readonly ObjectName[],
-      options: { jitterMs: number }
-    ): void
   }
   /**
    * Aborted when the session closes; internal, for the write transport and
@@ -534,10 +526,13 @@ export interface SyncQueued {
 }
 
 /** A condition that defers the reads of the target's requirements. */
-export type SyncDeferral = Extract<
-  AdmissionCondition,
-  "tab-hidden" | "target-invisible" | "promised" | "paused" | "hydrating"
->
+export type SyncDeferral =
+  | Extract<
+      AdmissionCondition,
+      "tab-hidden" | "target-invisible" | "promised" | "paused" | "hydrating"
+    >
+  /** A page of the view is in flight: it lifts no requirement, so it is not `promised`. */
+  | "page-in-flight"
 /** A condition under which `main` reads nothing of the target. */
 export type SyncRefusal = Extract<
   AdmissionCondition,
@@ -600,7 +595,7 @@ export interface CoreInspection {
     /** Release timers and preload timers of the held view forms. */
     releaseTimers: number
     preloadTimers: number
-    /** Objects with a due time of a switch re-read or of a discarded answer. */
+    /** Objects with a due time of their own (R1); the pause of a view is in `sync()`. */
     scheduledObjects: number
     /** 1 while the scheduler holds its single timer, else 0. */
     schedulerTimers: number
@@ -632,9 +627,10 @@ export interface CoreInspection {
    */
   watchRightsPass(listener: () => void): void
   /**
-   * Subscribes to the reads the signal receiver starts: a batch acting on an
-   * object and a rejoin wave re-reading it. The model judges each by the
-   * signals and joins it sent (no request of a purged pair's signal).
+   * Subscribes to the batches that act on an object and the rejoin waves over
+   * it. Both raise the requirement of the views, whose due time reads them; a
+   * batch itself reads keys and sections. The model judges each by the signals
+   * and joins it sent (no request of a purged pair's signal).
    */
   watchSignalReads(
     listener: (object: ObjectName, read: SignalRead) => void
@@ -669,7 +665,7 @@ export interface CoreInspection {
   schedulerPlans(): number
   /** The earliest due time the scheduler would plan; `undefined` — no target. */
   schedulerDueAt(): number | undefined
-  /** The due time of the objects with a deferred re-read (epoch switch, discarded answer). */
+  /** The due time of the objects with a deferred re-read (R1); the pause of a view is in `sync()`. */
   scheduledDue(): ReadonlyMap<ObjectName, number>
 }
 
@@ -1900,7 +1896,6 @@ export function createCore(options: {
     now,
     attempts: attemptLog.attempts,
     becameVisible: (s) => becameVisible(s),
-    readRequirement: (s) => readRequirement(s),
     touchSchedule: () => scheduler.request(),
     touchSubscriptions: () => receiver?.touch(),
   })
@@ -2169,42 +2164,15 @@ export function createCore(options: {
       }).done.catch(catchClosed)
   }
 
-  // Строки об'єктів у планувальнику (`client-data.md` «Стан цілі»): перемикання епохи і повтор
-  // відкинутої відповіді (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»). Таймера на об'єкт немає: строк виконує такт, а
-  // на прихованій вкладці — `resume()`. Два строки одного об'єкта незалежні:
-  // перемикання перечитує всі його видимі вигляди, повтор — лише відкинуті.
-  // `cause` строку — причина читання, яке він виконає; два строки, що
-  // зливаються, лишають причину першого (черга пам'ятає, хто її поставив).
-  const scheduled = new Map<
-    ObjectName,
-    {
-      whole?: { at: number; cause: ReadCause }
-      retry?: { at: number; cause: ReadCause; views: Set<Subset> }
-    }
-  >()
-  function schedule(
-    object: ObjectName,
-    delayMs: number,
-    cause: ReadCause,
-    views?: ReadonlySet<Subset>
-  ) {
-    // Несумісний об'єкт не читається (ядро даних «Звірка сумісності й контракт
-    // сесії»): строк йому не ставимо — запит умови шлюзу для таймера.
-    if (gate.staleObject(object)) return
-    const at = now() + delayMs
-    const held = scheduled.get(object) ?? {}
-    scheduled.set(object, held)
-    if (views === undefined) {
-      // Строк, що зливається, лишає причину першого.
-      if (held.whole === undefined) held.whole = { at, cause }
-      else held.whole.at = Math.min(held.whole.at, at)
-    } else if (held.retry === undefined)
-      held.retry = { at, cause, views: new Set(views) }
-    else {
-      held.retry.at = Math.min(held.retry.at, at)
-      for (const s of views) held.retry.views.add(s)
-    }
-    scheduler.request()
+  // Строки об'єктів у планувальнику (`client-data.md` «Стан цілі»): перемикання
+  // епохи (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»)
+  // перечитує всі видимі вигляди об'єкта. Таймера на об'єкт немає: строк
+  // виконує такт, а на прихованій вкладці — `resume()`. Пауза відкинутих — не
+  // тут, а у стані вигляду (`retryAt`).
+  const scheduled = new Map<ObjectName, number>()
+  const EPOCH_SWITCHED: ReadCause = {
+    reason: "requirement",
+    requirement: "version-epoch-switched",
   }
 
   // Хвиля приєднання (`docs/architecture/realtime.md` «Свіжість після розриву»): об'єкти каналів, що (пере)підписались,
@@ -2239,13 +2207,12 @@ export function createCore(options: {
     scheduler.request()
   }
 
-  // Спрацювання хвилі — один синхронний хід (збирач зливає читання в один
-  // пакет). Позначок хвиля не знімає: їх знімає застосована відповідь.
-  // Кожному вигляду об'єкта — видимому й невидимому — вимога «склад не
-  // підтверджено з миті спрацювання» (`realtime.md` «Обробка пачки об'єкта», п. 7); видимість вирішує лише,
-  // коли читати: видимий — зараз, невидимий — на переході у видимість.
-  // Шлях, що читання не зробив (хвіст вигляду, який тим часом сховали), її
-  // просто не знімає.
+  // Спрацювання хвилі виглядів не читає: кожному вигляду об'єкта — видимому й
+  // невидимому — вимога «склад не підтверджено з миті спрацювання»
+  // (`realtime.md` «Обробка пачки об'єкта», п. 7), а коли читати, вирішує її
+  // строк. Викликач (такт, `resume()`) читає вимоги тим самим синхронним
+  // ходом, тож `version`, `rights` і вигляди збирач зливає в один пакет.
+  // Позначок хвиля не знімає: їх знімає застосована відповідь.
   function fireWave() {
     const fired = wave
     wave = undefined
@@ -2281,17 +2248,9 @@ export function createCore(options: {
             visibleOnly: true,
           }),
         })
-        revalidate(writerContext, object, {
-          visibleOnly: true,
-          why: {
-            reason: "requirement",
-            requirement: "channel-rejoin",
-            site: "R4",
-          },
-        }).catch((error: unknown) => log({ kind: "listener-failed", error }))
       }
     }
-    // Сплеск (`docs/architecture/realtime.md` «Метрики»): хвиля, що справді перечитує; без читань запису немає.
+    // Сплеск (`docs/architecture/realtime.md` «Метрики»): видимі вигляди, яким хвиля поставила вимогу; без них запису немає.
     if (reads > 0)
       log({
         kind: "revalidate-burst",
@@ -2320,47 +2279,20 @@ export function createCore(options: {
   function runDue(): boolean {
     let ran = false
     dropDeferredWhenUnavailable()
-    const catchLog = (error: unknown) => log({ kind: "listener-failed", error })
-    for (const [name, held] of [...scheduled]) {
+    for (const [name, at] of [...scheduled]) {
       // Строк, якого шлюз зараз не допускає (прихована вкладка), лишається
       // до `resume()`: такт його не споживає.
-      if (
-        held.whole !== undefined &&
-        held.whole.at <= now() &&
-        timerReads(held.whole.cause, keysOf(name), "R1")
-      ) {
-        const { cause } = held.whole
-        held.whole = undefined
-        // Строк об'єкта без видимих виглядів нічого не читає: такту з читанням
-        // він не робить.
-        // `lastTickAt` — лише коли такт справді послав читання (`client-data.md` «Стан цілі», «Такт»).
-        if (hasDueViews(writerContext, name)) ran = true
-        revalidate(writerContext, name, {
-          visibleOnly: true,
-          why: { ...cause, site: "R1" },
-        }).catch(catchLog)
-      }
-      if (
-        held.retry !== undefined &&
-        held.retry.at <= now() &&
-        timerReads(held.retry.cause, keysOf(name), "R3")
-      ) {
-        const views = [...held.retry.views].filter((s) => s.alive && !s.purged)
-        const cause = held.retry.cause
-        held.retry = undefined
-        // Повтор іде тим самим single-flight шляхом, що й явний `revalidate`.
-        const why = { ...cause, site: "R3" } as const
-        const flight = singleFlight(
-          writerContext,
-          objectOf(name),
-          admitViews(writerContext, views, why),
-          { visibleOnly: false, why }
-        )
-        if (flight.started > 0) ran = true
-        flight.done.catch(catchLog)
-      }
-      if (held.whole === undefined && held.retry === undefined)
-        scheduled.delete(name)
+      if (at > now() || !timerReads(EPOCH_SWITCHED, keysOf(name), "R1"))
+        continue
+      scheduled.delete(name)
+      // Строк об'єкта без видимих виглядів нічого не читає: такту з читанням
+      // він не робить.
+      // `lastTickAt` — лише коли такт справді послав читання (`client-data.md` «Стан цілі», «Такт»).
+      if (hasDueViews(writerContext, name)) ran = true
+      revalidate(writerContext, name, {
+        visibleOnly: true,
+        why: { ...EPOCH_SWITCHED, site: "R1" },
+      }).catch((error: unknown) => log({ kind: "listener-failed", error }))
     }
     return ran
   }
@@ -2375,13 +2307,13 @@ export function createCore(options: {
       // контракт сесії»): його вигляди лишаються в стані `isStale`, а не
       // переходять в `error`. Строк R1 — запит умови шлюзу для таймера.
       if (gate.staleObject(o.name)) continue
-      if (scheduled.get(o.name)?.whole !== undefined) continue
+      if (scheduled.has(o.name)) continue
       if (!activeViews(writerContext, o.name).some((v) => v.visible)) continue
-      schedule(
+      scheduled.set(
         o.name,
-        Math.floor(Math.random() * limits.revalidateIntervalMs),
-        { reason: "requirement", requirement: "version-epoch-switched" }
+        now() + Math.floor(Math.random() * limits.revalidateIntervalMs)
       )
+      scheduler.request()
     }
   })
 
@@ -2445,29 +2377,32 @@ export function createCore(options: {
 
   // Одна умова з точками осідання (`client-data.md` «Ціль і вимога»): вимога стоїть, вигляд видимий,
   // і її ніхто інший не прочитає — ні читання з епохи вимоги в польоті чи в
-  // черзі, ні пауза збоїв.
-  function readRequirement(s: Subset) {
+  // черзі, ні пауза. Істина — чи послано читання (`lastTickAt`).
+  function readRequirement(s: Subset): boolean {
     // Вимогу ТЧ читає такт (R19): обіцянка, що знялась поза `commit`, міняє
     // її строк без flush, тож перепланування — тут.
     if (sectionRequests.has(s)) scheduler.request()
-    if (!s.alive || s.purged || !s.loaded) return
+    if (!s.alive || s.purged || !s.loaded) return false
     // `stale-object`, межу відкинутих і вкладку судить шлюз (R13) в
     // `admitViews` нижче.
-    if (!requirementPending(s)) return
+    if (!requirementPending(s)) return false
     const why = {
       reason: "requirement",
       requirement: "composition-unconfirmed",
       site: "R13",
     } as const
-    singleFlight(
+    const flight = singleFlight(
       writerContext,
       s.form.object,
       admitViews(writerContext, [s], why),
-      {
-        visibleOnly: false,
-        why,
-      }
-    ).done.catch((error: unknown) => log({ kind: "listener-failed", error }))
+      // Вигляд, який сховали до старту хвоста, вимогу лише тримає: її читає
+      // перехід у видимість.
+      { visibleOnly: true, why }
+    )
+    flight.done.catch((error: unknown) =>
+      log({ kind: "listener-failed", error })
+    )
+    return flight.started > 0
   }
 
   function readHydrated(s: Subset) {
@@ -2489,11 +2424,11 @@ export function createCore(options: {
   }
 
   // Сесія вичерпала межу відкинутих: кожна відповідь до нової сесії
-  // відкидається, тож відкладені строки (перемикання епохи, повтор відкинутої
-  // відповіді) були б читаннями без шансу й без паузи.
+  // відкидається, тож відкладений строк перемикання епохи був би читанням без
+  // шансу й без паузи.
   // Запит скидає `scheduled`: після межі відкинутих жодне відкладене читання
   // не має виконатися (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»). Наслідок осідання за межею, не
-  // допуск: гасить строки R1, R3 і хвилю R4 разом.
+  // допуск: гасить строк R1 і хвилю R4 разом.
   function dropDeferredWhenUnavailable() {
     if (!gate.settledPastBound()) return
     scheduled.clear()
@@ -2530,18 +2465,8 @@ export function createCore(options: {
     // строку таймера немає (запит шлюзу для таймера).
     if (gate.discardBound() && !defects.has("scheduler-reads-unavailable"))
       return undefined
-    for (const [name, held] of scheduled) {
-      if (
-        held.whole !== undefined &&
-        timerReads(held.whole.cause, keysOf(name), "R1")
-      )
-        take(held.whole.at)
-      if (
-        held.retry !== undefined &&
-        timerReads(held.retry.cause, keysOf(name), "R3")
-      )
-        take(held.retry.at)
-    }
+    for (const [name, at] of scheduled)
+      if (timerReads(EPOCH_SWITCHED, keysOf(name), "R1")) take(at)
     for (const o of objects.values()) {
       // Строк виглядів несумісного об'єкта — запит шлюзу для таймера.
       if (gate.staleObject(o.name)) continue
@@ -2756,6 +2681,9 @@ export function createCore(options: {
       if (runDue()) read = true
       readSections()
       if (wave !== undefined && wave.at <= now() && waveReads()) fireWave()
+      // Вимоги — після хвилі, яка їх ставить: той самий хід, той самий пакет.
+      for (const s of registry.subsets())
+        if (requirementDue(writerContext, s) && readRequirement(s)) read = true
       receiver?.tick()
       if (read) lastTickAt = now()
       // Знімок має власний строк; без видимих виглядів пакет несе лише його.
@@ -2807,7 +2735,6 @@ export function createCore(options: {
     attempts: attemptLog.attempts,
     hiddenKeys,
     pendingWrites: (object) => pendingWrites.get(object) ?? 0,
-    schedule,
     journal: {
       erase: (object, key) => overlay.erase(object, key),
       eraseScope: (object, scope) => overlay.eraseScope(object, scope),
@@ -2943,7 +2870,6 @@ export function createCore(options: {
           entry.outcome === "discarded-by-epoch" ? "discard" : "apply",
         settleTarget: (settled, result, _evidence, failure) => {
           settleTarget(target, settled, result, failure, {
-            readFailed: false,
             settledAt: now(),
           })
         },
@@ -3099,15 +3025,6 @@ export function createCore(options: {
     subject: options.subject,
     freshness: {
       lastTickAt: () => lastTickAt,
-      requestReread(names, { jitterMs }) {
-        // Строк R1 — запит умови шлюзу для таймера.
-        if (gate.closed()) return
-        for (const name of names)
-          schedule(name, Math.floor(Math.random() * jitterMs), {
-            reason: "requirement",
-            requirement: "composition-unconfirmed",
-          })
-      },
     },
     signal: session.signal,
     view: (spec) => registry.view(spec),
@@ -3311,18 +3228,13 @@ export function createCore(options: {
       touchRequirements()
       scheduler.request()
       // `closed` строків, хвилі, вимог і звірки судить шлюз (спека ядра §5.3).
-      // Строки, що настали на прихованій вкладці (перемикання епохи, повтор
-      // відкинутої відповіді), беруться незалежно від `minAgeMs`: їхні рядки
-      // вже `stale`, а свіжість тут не міра.
+      // Строк перемикання епохи, що настав на прихованій вкладці, береться
+      // незалежно від `minAgeMs`: рядки вже `stale`, а свіжість тут не міра.
       runDue()
-      // Хвиля, що чекала на прихованій вкладці, іде першою: звірка нижче вигляд
-      // у польоті не бере. Вікно `REJOIN_JITTER_MS` після попередньої хвилі тут не
+      // Хвиля, що чекала на прихованій вкладці, іде перед вимогами: вона їх
+      // ставить, а читає такт замовленого вище перепланування. Вікно `REJOIN_JITTER_MS` після попередньої хвилі тут не
       // діє: воно береже від шквалу подій, а `resume()` — одна подія вкладки.
       fireWave()
-      // Вимога, що лишилась на прихованій вкладці (`needsRefresh` замість
-      // повтору, `client-data.md` «Ціль і вимога»), — читання на `resume()`, після строків і хвилі:
-      // вигляд, який вони вже читають з епохи вимоги, вдруге не читається.
-      for (const s of registry.subsets()) readRequirement(s)
       // Злиття: подвійний сигнал повернення (focus + visibilitychange) — одна
       // звірка; відлік іде від останнього прийнятого, а не від кожного виклику.
       const at = now()
@@ -3591,23 +3503,26 @@ export function createCore(options: {
       ? undefined
       : (conditions.find((c) => c !== "promised") ?? "promised")
 
-  // Найраніший таймер `main`, що читає вигляд: такт (`viewDue`), строк
-  // об'єкта й хвиля (обидва — `revalidate` з `visibleOnly`), повтор
-  // відкинутої відповіді. На прихованій вкладці планувальник не спрацьовує.
+  // Найраніший таймер `main`, що читає вигляд: такт (`viewDue`, з паузою
+  // відкинутих), строк об'єкта (`revalidate` з `visibleOnly`)
+  // й хвиля (вимога, строк якої — «зараз»). На прихованій вкладці планувальник не спрацьовує.
   function timerDue(s: Subset): number | undefined {
     const object = s.form.object.name
     if (!gate.timersRead(object)) return undefined
-    const held = scheduled.get(object)
     const byTick = revalidateTargets(writerContext, object, {
       visibleOnly: true,
     }).includes(s)
     return earliest(
       viewDue(writerContext, s),
-      byTick ? held?.whole?.at : undefined,
-      held?.retry?.views.has(s) === true ? held.retry.at : undefined,
+      byTick ? scheduled.get(object) : undefined,
       byTick && wave?.objects.has(object) === true ? wave.at : undefined
     )
   }
+
+  // Кінець паузи завантаження, чий політ ще стоїть: таймери такий вигляд не
+  // беруть. Пауза перечитування — звичайний строк (`viewDue`).
+  const loadRetryAt = ({ targetState }: Subset) =>
+    targetState.flight === undefined ? undefined : targetState.retryAt
 
   function syncState(): SyncState[] {
     const out: SyncState[] = []
@@ -3679,7 +3594,7 @@ export function createCore(options: {
       const readable =
         isVisible(state) &&
         (s.form.spec.kind !== "section" || state.subscribers > 0)
-      const inRetry = scheduled.get(object)?.retry?.views.has(s) === true
+      const inRetry = state.flight === undefined && state.retryAt !== undefined
       // Вимогу складу судить те саме місце, що й `main` (`requirementPending`),
       // а вкладку — шлюз, у тому самому порядку: спершу «вимоги
       // немає», тоді вкладка, тоді решта.
@@ -3721,13 +3636,14 @@ export function createCore(options: {
             // У паузі повтору вигляд у польоті: таймери об'єкта читають його лише
             // хвостом після польоту, тож його строк — кінець паузи.
             due:
-              state.retryAt ??
+              loadRetryAt(s) ??
               earliest(
                 timerDue(s),
                 sectionReads(s) ? sectionDue(s) : undefined
               ),
             dueCause:
-              state.retryAt !== undefined && !defects.has("sync-pause-no-cause")
+              loadRetryAt(s) !== undefined &&
+              !defects.has("sync-pause-no-cause")
                 ? "retry"
                 : undefined,
           }
@@ -3813,7 +3729,7 @@ export function createCore(options: {
                 // об'єкта (вони читають вигляд у польоті лише хвостом).
                 ...holders
                   .filter((s) => s.owned.has(key))
-                  .map((s) => s.targetState.retryAt ?? timerDue(s))
+                  .map((s) => loadRetryAt(s) ?? timerDue(s))
               ),
             }
           ),
@@ -3928,16 +3844,7 @@ export function createCore(options: {
     ownPending: (object, key) => overlay.ownPending(object, key),
     schedulerPlans: () => scheduler.plans(),
     schedulerDueAt: schedulerDue,
-    scheduledDue: () =>
-      new Map(
-        [...scheduled].flatMap(([name, held]) => {
-          const at = Math.min(
-            held.whole?.at ?? Number.POSITIVE_INFINITY,
-            held.retry?.at ?? Number.POSITIVE_INFINITY
-          )
-          return Number.isFinite(at) ? [[name, at] as const] : []
-        })
-      ),
+    scheduledDue: () => new Map(scheduled),
     versionEpochs: () => ({
       current: session.versions.current(),
       previous: session.versions.previous(),

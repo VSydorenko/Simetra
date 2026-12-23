@@ -16,11 +16,13 @@ import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import { createFakeSource } from "../testing/fake-source"
 import { coreInternals } from "../core"
 import { QUIET_MS, REJOIN_JITTER_MS } from "../receiver"
+import { DISCARD_PAUSE_MS } from "../session"
 import { failurePause } from "../subsets"
 import { DEFAULT_CORE_LIMITS, type Key, type ViewSpec } from "../types"
 import {
   ORG,
   TASK,
+  isPage,
   key,
   keysIn,
   keysOf,
@@ -202,6 +204,175 @@ describe("the rejoin wave", () => {
     h.core.setVisible(full, true)
     await settle()
     expect(rowReads(from)).toHaveLength(1)
+  })
+
+  // Вимога хвилі — з миті спрацювання: читання, що стартувало вже після
+  // приєднання, але до неї, вимоги не знімає.
+  it("a re-read started between the join and the wave does not lift the requirement: one more read after it settles", async () => {
+    const h = await open(full)
+    h.transport.join(channel, false)
+    await advance(REJOIN_JITTER_MS / 4)
+    h.fake.hold = (read) => isPage(read)
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    const older = h.fake.take(isPage)
+    h.fake.hold = undefined
+    await advance(REJOIN_JITTER_MS)
+    const from = h.fake.log.length
+    older.answer(older.issuedAt)
+    await settle()
+    expect(h.fake.log.slice(from).filter(isPage)).toHaveLength(1)
+    expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+  })
+
+  // Рядок 28 §5.14 спеки ядра: сигнал чекає паузи збоїв, дія користувача — ні.
+  it.each(["the end of the pause", "refresh()"] as const)(
+    "a wave in the failure pause of a view reads it only at %s, in one read",
+    async (by) => {
+      const h = await open(full)
+      const rowReads = (from: number) =>
+        h.fake.log.filter((r) => r.request >= from && r.query).length
+      h.fake.mode = "manual"
+      void h.core.revalidate(TASK, { visibleOnly: true })
+      await settle()
+      h.fake.take(0).fail("command.unavailable")
+      h.fake.mode = "auto"
+      await settle()
+      const pause = failurePause(1, DEFAULT_CORE_LIMITS.revalidateIntervalMs)
+      expect(pause).toBeGreaterThan(REJOIN_JITTER_MS)
+      const from = h.fake.requests.length
+      h.log.length = 0
+      h.transport.join(channel, false)
+      await advance(REJOIN_JITTER_MS)
+      // Хвиля спрацювала: `version` і `rights` пішли, вигляд чекає паузи.
+      expect(requestsSince(h, from)).toEqual([2])
+      expect(rowReads(from)).toBe(0)
+      expect(h.handle.getSnapshot().staleComposition).toBe(true)
+      // Сплеск рахує вигляди, яким хвиля поставила вимогу, у її мить.
+      expect(h.log).toContainEqual({
+        kind: "revalidate-burst",
+        objects: 1,
+        views: 1,
+      })
+      if (by === "refresh()") h.handle.refresh()
+      else {
+        await advance(pause - REJOIN_JITTER_MS - 1)
+        expect(rowReads(from)).toBe(0)
+        await advance(1)
+      }
+      await settle()
+      expect(rowReads(from)).toBe(1)
+      expect(h.handle.getSnapshot()).toMatchObject({ status: "ready" })
+      expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+    }
+  )
+
+  // Пауза відкинутих відповідей: без неї у вимозі хвиля читала б вигляд
+  // одразу, доки база відповідає з покинутої епохи.
+  it("a wave in the pause of discarded answers waits for its end: one read per pause, no error", async () => {
+    const [abandoned, current] = ["a".repeat(64), "b".repeat(64)]
+    const h = await open(full, 3, undefined, abandoned)
+    const rowReads = (from: number) =>
+      h.fake.log.filter((r) => r.request >= from && r.query).length
+    // Перемикання епохи й перечитування, що доводить рядки нової.
+    h.fake.epoch = current
+    h.handle.refresh()
+    await settle()
+    await advance(DEFAULT_CORE_LIMITS.revalidateIntervalMs)
+    expect(h.inspect.versionEpochs()).toMatchObject({ current, discards: 0 })
+    const statuses: string[] = []
+    h.handle.subscribe(() => statuses.push(h.handle.getSnapshot().status))
+    h.fake.epoch = abandoned
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    const from = h.fake.requests.length
+    // Хвиля без розкиду спрацьовує посеред паузи.
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    h.transport.join(channel, false)
+    await settle()
+    await advance(0)
+    expect(requestsSince(h, from)).toEqual([2])
+    await advance(DISCARD_PAUSE_MS - 1)
+    expect(rowReads(from)).toBe(0)
+    await advance(1)
+    expect(rowReads(from)).toBe(1)
+    h.fake.epoch = current
+    await advance(2 * DISCARD_PAUSE_MS - 1)
+    expect(rowReads(from)).toBe(1)
+    await advance(1)
+    expect(rowReads(from)).toBe(2)
+    expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(statuses).not.toContain("error")
+  })
+
+  // Сигнал не змінює складу й прокрутки показаного списку (ADR-0080): вимогу
+  // хвилі читає системне перечитування, навіть коли летить `refresh()`.
+  it.each(["during refresh()", "without a load"] as const)(
+    "a wave over a shown window %s keeps the composition: one system re-read, the new row under the banner",
+    async (when) => {
+      const spec: ViewSpec = { kind: "window", object: TASK }
+      const h = await open(spec)
+      const loading = when === "during refresh()"
+      const chains = new Set<number | undefined>()
+      h.handle.subscribe(() => chains.add(h.handle.getSnapshot().chain))
+      const started: string[] = []
+      h.inspect.watchAttempts((event) => {
+        if (event.phase === "started") started.push(event.site)
+      })
+      if (loading) h.fake.hold = (read) => isPage(read)
+      if (loading) h.handle.refresh()
+      await settle()
+      h.fake.insert(TASK, taskValues(50))
+      h.transport.join(channel, false)
+      await advance(REJOIN_JITTER_MS)
+      if (loading) {
+        // Вигляд у польоті: вимога чекає його осідання.
+        expect(started).toEqual(["M5"])
+        h.fake.hold = undefined
+        const load = h.fake.take(isPage)
+        load.answer(load.issuedAt)
+        await settle()
+      }
+      const snap = h.handle.getSnapshot()
+      expect(started).toEqual(loading ? ["M5", "R13"] : ["R13"])
+      expect(snap.chain).toBe(loading ? 2 : 1)
+      expect([...chains].filter((n) => n !== 1)).toEqual(loading ? [2] : [])
+      expect(keysIn(snap)).toEqual([key(1), key(2), key(3)])
+      expect(snap).toMatchObject({ status: "ready", hasNewRows: true })
+      expect(snap.staleComposition).toBeUndefined()
+    }
+  )
+
+  it("a wave during the first load of a window: the load repeats itself once and shows the new row in its place", async () => {
+    const h = await open(keysView(key(3)))
+    h.fake.hold = (read) => isPage(read)
+    const view = h.core.view({ kind: "window", object: TASK })
+    const started: string[] = []
+    h.inspect.watchAttempts((event) => {
+      if (
+        event.phase === "started" &&
+        (event.kind === "load" || event.kind === "page")
+      )
+        started.push(event.site)
+    })
+    view.subscribe(() => {})
+    await settle()
+    h.fake.insert(TASK, taskValues(0))
+    h.transport.join(channel, false)
+    await advance(REJOIN_JITTER_MS)
+    const load = h.fake.take(isPage)
+    h.fake.hold = undefined
+    const from = h.fake.log.length
+    load.answer(load.issuedAt)
+    await settle()
+    expect(started).toEqual(["M1", "M7"])
+    expect(h.fake.log.slice(from).filter(isPage)).toHaveLength(1)
+    expect(keysIn(view.getSnapshot())).toEqual([key(0), key(1), key(2), key(3)])
+    expect(view.getSnapshot()).toMatchObject({
+      status: "ready",
+      hasNewRows: false,
+    })
   })
 
   // Знімок показує вимогу за видимістю: перехід її змінює й без запису.

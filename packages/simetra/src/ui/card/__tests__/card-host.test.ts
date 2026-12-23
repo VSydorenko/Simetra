@@ -722,6 +722,150 @@ describe("useCardDraft — запис", () => {
     expect(o.blocks.at(-1)).toBe(false)
   })
 
+  /**
+   * Saves `first`, edits `title` while the save is in flight and lets the
+   * answer land; `meanwhile` runs after the server commit and before the
+   * re-read that confirms it.
+   */
+  async function editedWhileSaving(
+    first: "notes" | "status",
+    meanwhile: (o: Opened) => void = () => {}
+  ) {
+    const { gate, adapter } = gated()
+    const o = await opened({ adapter, probe: true })
+    act(() => void o.draft.current.setValue(first, "Closed"))
+    o.wire.hold = true
+    act(() => o.draft.current.save())
+    await flush()
+    act(() => void o.draft.current.setValue("title", "mine"))
+    gate.held = true
+    act(() => o.wire.release())
+    await flush()
+    const own = versionOf(o)
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ [first]: "Closed" })
+    meanwhile(o)
+    act(() => gate.open())
+    await flush()
+    expect(o.draft.current.edited).toEqual(new Set(["title"]))
+    return { o, own }
+  }
+  const saveAgain = async (o: Opened) => {
+    act(() => o.draft.current.save())
+    await flush()
+  }
+
+  const expectConflict = async (o: Opened, own: number) => {
+    expect(o.read.current.version).toBeGreaterThan(own)
+    expect(o.draft.current).toMatchObject({ base: own, storeAhead: true })
+    await saveAgain(o)
+    expect(runs(o)[1]!.expectedVersion).toBe(own)
+    expect(o.draft.current.state).toBe("conflict")
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "theirs" })
+  }
+
+  // Ліниве поле рядок відповіді не несе, тож запис осідає перечитуванням.
+  it("#1150: чужа зміна між власним записом лінивого поля і його перечитуванням — conflict, чуже ціле", async () => {
+    const { o, own } = await editedWhileSaving("notes", (o) =>
+      o.fake.edit(TASK, K, { title: "theirs" })
+    )
+    await expectConflict(o, own)
+  })
+
+  it("контроль #1150: звичайне поле осідає рядком відповіді; чужа зміна після того — conflict", async () => {
+    const { o, own } = await editedWhileSaving("status")
+    await foreignChange(o, { title: "theirs" })
+    await expectConflict(o, own)
+  })
+
+  it("друге «Зберегти» тієї самої події не шле запису вдруге", async () => {
+    const o = await opened({ probe: true })
+    act(() => void o.draft.current.setValue("title", "mine"))
+    act(() => {
+      o.draft.current.save()
+      o.draft.current.save()
+    })
+    await flush()
+    expect(runs(o)).toHaveLength(1)
+    expect(o.draft.current.state).toBe("idle")
+  })
+
+  it("незакомічений кадр іншого рядка не дає правці своєї версії базою", async () => {
+    const other = key(2)
+    const o = await opened({
+      probe: true,
+      suspendOn: other,
+      before: async (runtime, fake) => {
+        seed(fake, 2, 2)
+        fake.edit(TASK, other, { title: "edited" })
+        // Незакомічений кадр не підписується, тож рядок має вже бути в сховищі.
+        await runtime.preload({ kind: "card", object: TASK, key: other })
+      },
+    })
+    const shown = versionOf(o)
+    await o.navigate(other)
+    expect(o.read.current.version).toBe(o.fake.row(TASK, other)!.version)
+    expect(o.read.current.version).not.toBe(shown)
+    act(() => void o.draft.current.setValue("title", "mine"))
+    act(() => o.draft.current.save())
+    await flush()
+    expect(runs(o)[0]!.expectedVersion).toBe(shown)
+  })
+
+  it("#1150: без чужої зміни друге збереження після лінивого поля проходить", async () => {
+    const { o, own } = await editedWhileSaving("notes")
+    expect(o.draft.current).toMatchObject({ base: own, storeAhead: false })
+    await saveAgain(o)
+    expect(runs(o)[1]!.expectedVersion).toBe(own)
+    expect(o.draft.current.state).toBe("idle")
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
+  })
+
+  describe("версія власного запису з іншої епохи — версії немає", () => {
+    /** A card whose next save is answered in another row version epoch. */
+    async function versionless() {
+      const o = await opened({ probe: true })
+      const base = versionOf(o)
+      const run = o.fake.server.run.bind(o.fake.server)
+      vi.spyOn(o.fake.server, "run").mockImplementationOnce(async (request) => {
+        const value = (await run(request)) as object
+        return { ...value, epoch: "f".repeat(64) }
+      })
+      act(() => void o.draft.current.setValue("title", "mine"))
+      o.wire.hold = true
+      act(() => o.draft.current.save())
+      await flush()
+      const answered = async () => {
+        act(() => o.wire.release())
+        await flush()
+        expect(versionOf(o)).toBeGreaterThan(base)
+        expect(o.read.current.version).toBe(versionOf(o))
+      }
+      return { o, base, answered }
+    }
+
+    it("правки лишились — база не рухається, наступне збереження дає conflict", async () => {
+      const { o, base, answered } = await versionless()
+      act(() => void o.draft.current.setValue("title", "later"))
+      await answered()
+      expect(o.draft.current).toMatchObject({ base, storeAhead: true })
+      await saveAgain(o)
+      expect(runs(o)[1]!.expectedVersion).toBe(base)
+      expect(o.draft.current.state).toBe("conflict")
+      expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
+    })
+
+    it("правок не лишилось — нова правка бере базу з показаного рядка", async () => {
+      const { o, answered } = await versionless()
+      await answered()
+      expect(o.draft.current.base).toBeUndefined()
+      act(() => void o.draft.current.setValue("title", "later"))
+      expect(o.draft.current.base).toBe(versionOf(o))
+      await saveAgain(o)
+      expect(o.draft.current.state).toBe("idle")
+      expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "later" })
+    })
+  })
+
   it("#227: чернетка на v5, сховище отримало v6 перечитуванням — збереження дає conflict, не тихий перезапис", async () => {
     const o = await opened()
     const v5 = versionOf(o)
@@ -2000,24 +2144,43 @@ describe("CardHost — сторож виходу", () => {
       }
     )
 
-    it.each<[ExitBy, number]>([
-      ["link", 1],
-      ["history", 0],
-    ])(
-      "перехід, зупинений у тому самому такті: %s повторено %i раз",
-      async (by, times) => {
+    // Рантайм уже закрито, правки скинуто: втрачати нічого, а зупинений
+    // перехід на вхід ніхто б не повторив.
+    it.each<ExitBy>(["link", "history"])(
+      "перехід у тому самому такті, до кадру, проходить одразу (%s)",
+      async (by) => {
         const o = await opened()
         type(o.c, "title", "mine")
         const moved = vi.fn()
         act(() => {
           close(o)
-          expect(guardOf(o).inApp(moved, by)).toBe("stay")
+          expect(guardOf(o).unload()).toBe(false)
+          expect(guardOf(o).inApp(moved, by)).toBe("leave")
         })
         expect(draftState(o.c)).toBe("purged")
         expect(o.c.querySelector("dialog")).toBeNull()
-        expect(moved).toHaveBeenCalledTimes(times)
+        expect(moved).not.toHaveBeenCalled()
       }
     )
+  })
+
+  it("запис поза чернеткою й вихід тієї самої події — чекає без питання; вихід після успіху", async () => {
+    const o = await opened()
+    o.wire.hold = true
+    const moved = vi.fn()
+    act(() => {
+      writerOf(o.runtime).update(
+        TASK,
+        K,
+        { notes: "x" },
+        { expectedVersion: versionOf(o) }
+      )
+      expect(guardOf(o).unload()).toBe(true)
+      expect(guardOf(o).inApp(moved, "link")).toBe("stay")
+    })
+    expect(question(o)).toBeNull()
+    await answered(o)
+    expect(moved).toHaveBeenCalledTimes(1)
   })
 
   it("пропущений перехід забуває зупинений, а не повторює його слідом", async () => {

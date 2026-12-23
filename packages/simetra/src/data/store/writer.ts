@@ -50,6 +50,8 @@ import {
 import {
   EPOCH_UNAVAILABLE,
   required,
+  requirementHold,
+  requirementPending,
   settleTarget,
   viewDueAt,
   type Subset,
@@ -71,7 +73,7 @@ import {
   type RereadOutcome,
 } from "./sync/flight"
 import { rulesOf, settlePass, type SettleEntry } from "./sync/settle-pass"
-import type { ReadCause, ReadWhy } from "./sync/vocabulary"
+import type { ReadWhy } from "./sync/vocabulary"
 import type {
   ActiveView,
   GenerationToken,
@@ -134,17 +136,6 @@ export interface WriterContext extends ReaderHost {
    * them once the `commit` ends (`revalidateHolders`), not inside it.
    */
   readonly hiddenKeys: Map<ObjectName, Set<Key>>
-  /**
-   * Sets the due time of the object in the scheduler (`now + delayMs`): the
-   * re-read of `views` (all visible views of the object when unset) waits for
-   * the tick, and on a hidden tab for `resume()` (`client-data.md` «Стан цілі»).
-   */
-  schedule(
-    object: ObjectName,
-    delayMs: number,
-    cause: ReadCause,
-    views?: ReadonlySet<Subset>
-  ): void
   /**
    * The mutation journal: a purge erases the fields of the mutations it
    * touches in the same `commit`.
@@ -1290,13 +1281,17 @@ const unavailable = (s: Subset) =>
 const inFlight = (s: Subset) => targetInFlight(s.targetState)
 
 // Строк вигляду; дефект самотесту «без паузи» не бачить збоїв вигляду.
+// Вимога чекає сторінки, що летить, — чекає й інтервал: його читання теж зняло б
+// вимогу. Без вимоги сторінка інтервалу не тримає.
 const dueOf = (ctx: WriterContext, s: Subset, ageMs?: number) =>
-  viewDueAt(
-    s.targetState,
-    ctx.limits.revalidateIntervalMs,
-    ageMs,
-    ctx.defects.has("scheduler-no-pause")
-  )
+  requirementHold(s) === "page-in-flight"
+    ? Number.POSITIVE_INFINITY
+    : viewDueAt(
+        s.targetState,
+        ctx.limits.revalidateIntervalMs,
+        ageMs,
+        ctx.defects.has("scheduler-no-pause")
+      )
 
 function eligible(ctx: WriterContext, s: Subset, options: Eligibility) {
   const { minAgeMs } = options
@@ -1354,8 +1349,9 @@ export function dueFirstLoads(
 /**
  * The earliest due time of the object's views the interval tick would read
  * (`docs/architecture/client-data.md` «Стан цілі»): visible, loaded, not in flight, not out of the discard
- * limit — the same filter `revalidate` applies with `minAgeMs`, so the timer
- * never fires for a view the tick then skips.
+ * limit. A due time of «now» is a standing requirement, which the tick reads by
+ * itself ({@link requirementDue}, R13); a later one is the filter `revalidate`
+ * applies with `minAgeMs`. So the timer never fires for a view the tick then skips.
  */
 export function nextViewDue(
   ctx: WriterContext,
@@ -1385,10 +1381,16 @@ export function viewDue(ctx: WriterContext, s: Subset): number | undefined {
     (unavailable(s) && !ctx.defects.has("scheduler-reads-unavailable"))
   )
     return undefined
+  // Вимога складу, якої ніхто не обіцяв прочитати, має строк «зараз».
+  if (requirementPending(s)) return ctx.now()
   const at = dueOf(ctx, s)
-  // Вигляд, що ще не читався, строку не має.
+  // Вигляд, що ще не читався чи чия вимога чекає сторінки, строку не має.
   return Number.isFinite(at) ? at : undefined
 }
+
+/** Whether the tick reads the composition requirement of the view now. */
+export const requirementDue = (ctx: WriterContext, s: Subset): boolean =>
+  requirementPending(s) && (viewDue(ctx, s) ?? Infinity) <= ctx.now()
 
 /**
  * Test-only (`inspectCore().sync()`): the cause of the `revalidate` tail
@@ -1683,8 +1685,6 @@ export async function revalidateViews(
       epoch: promised,
     })
   }
-  // Вигляди, чию відповідь пропущено, бо їхнє завантаження осіло раніше.
-  const skipped: Subset[] = []
   const entryOf = new Map(answers.map((e) => [e.flight, e] as const))
   const purgedSince = (flight: Flight, name: ObjectName) =>
     (ctx.purges.get(name) ?? 0) !==
@@ -1704,10 +1704,8 @@ export async function revalidateViews(
       if (
         atStart.gen !== s.targetState.gen ||
         atStart.flight !== s.targetState.flight
-      ) {
-        skipped.push(s)
+      )
         return "evicted"
-      }
       return undefined
     },
     // purge після старту: відповідь могла нести рядки й рядки ТЧ, яких на мить
@@ -1732,8 +1730,10 @@ export async function revalidateViews(
         ? "discard"
         : "apply",
     // Відкинута відповідь: перечитування з паузою, а після межі відкинутих
-    // поспіль — `command.unavailable`.
-    discarded: ({ s, verdict }) => {
+    // поспіль — `command.unavailable`. Вимога має епоху старту цього читання:
+    // старше читання, що ще летить, її не доводить.
+    discarded: ({ s, flight, verdict }) => {
+      requireConfirmation(s, required(flight.epoch, "its start epoch"))
       if (session.versions.unavailable()) {
         s.status = "error"
         s.error = EPOCH_UNAVAILABLE
@@ -1753,7 +1753,6 @@ export async function revalidateViews(
       // Повтор R18: вимога, що лишилась, бо прохід стартував раніше за e, і яку
       // ніхто інший не прочитає; на прихованій вкладці його відкладає шлюз.
       const again = settleTarget(entry.s, flight, outcome, failure, {
-        readFailed: entry.failure !== undefined,
         ...(entry.report === undefined ? {} : { report: entry.report }),
         ...(outcome === "applied"
           ? { covered: ctx.registry.covered(entry.s) }
@@ -1789,14 +1788,10 @@ export async function revalidateViews(
       for (const resolve of waiters) resolve()
     }
   }
-  // Пропущена відповідь — теж точка осідання (`client-data.md` «Ціль і вимога»): завантаження, що
-  // осіло раніше, не повторилось, бо бачило цей прохід у польоті; вимогу, яку
-  // тепер ніхто не прочитає, читає те саме правило, що й після сторінки.
-  for (const s of skipped) ctx.readRequirement(s)
   const discarded = answers.filter((e) => e.verdict.discarded)
   // Цей прохід вичерпав межу (лічильник рухається після commit): повтору
   // не буде, відкинуті вигляди — `command.unavailable`. Наслідок осідання за
-  // межею: «помилка чи строк повтору R3», не допуск.
+  // межею: «помилка чи пауза», не допуск.
   if (discarded.length > 0 && ctx.source.settledPastBound()) {
     session.commit(
       () => {
@@ -1816,15 +1811,16 @@ export async function revalidateViews(
   ) {
     const pause =
       DISCARD_PAUSE_MS * 2 ** Math.max(0, session.versions.discards() - 1)
-    // Не чекаємо паузи: `revalidate` завершується, а повтор — строк об'єкта в
-    // планувальнику (на прихованій вкладці чекає `resume()`); іде тим самим
-    // системним шляхом, склад не змінюється.
-    ctx.schedule(
-      o.name,
-      pause,
-      { reason: "retry" },
-      new Set(discarded.map(({ s }) => s))
-    )
+    // Не чекаємо паузи: `revalidate` завершується, а кінець паузи — строк
+    // вигляду для такту (перепланування вже замовив flush цього осідання).
+    // Паузу ставить лише останнє читання вигляду: інше, що летить, ще може
+    // його підтвердити.
+    for (const { s } of discarded)
+      if (!inFlight(s))
+        s.targetState = slotChanged(s.targetState, {
+          kind: "paused",
+          retryAt: ctx.now() + pause,
+        })
   }
   // Дефект самотесту «системне перечитування через завантаження».
   if (ctx.defects.has("system-reread-via-load")) {
