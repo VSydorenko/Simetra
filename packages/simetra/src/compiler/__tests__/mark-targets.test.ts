@@ -184,7 +184,7 @@ const partyWalk = (locked: boolean) => {
     ARRAY(SELECT w.id FROM walk w WHERE w.object = '${LINE}'::uuid AND w.marked IS DISTINCT FROM p_mark ${both(3)} ORDER BY w.id)`
 }
 
-/** Довідники замикання `Party` у порядку §5.3: власник раніше за підлеглий. */
+/** Довідники замикання `Party` у порядку проєкту: власник раніше за підлеглий. */
 const CLOSURE = [
   ["party", "v_targets_1", PARTY],
   ["deal", "v_targets_2", DEAL],

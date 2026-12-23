@@ -821,6 +821,18 @@ export function inputArgumentTypes(
     .map((p) => p.argType)
 }
 
+/** Скільки аргументів виклик мусить передати: без `DEFAULT` і `VARIADIC`. */
+export function requiredArguments(node: CreateFunctionStmt): number {
+  return (node.parameters ?? [])
+    .map((p) => ("FunctionParameter" in p ? p.FunctionParameter : {}))
+    .filter(
+      (p) =>
+        isInputParameter(p) &&
+        p.defexpr === undefined &&
+        p.mode !== "FUNC_PARAM_VARIADIC"
+    ).length
+}
+
 type Classified =
   | { class: SqlUnitClass; identity: string; schema: string; name: string }
   | { rowRule: Pick<RowRule, "schema" | "table" | "name" | "expr"> }

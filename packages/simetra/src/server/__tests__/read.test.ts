@@ -151,7 +151,7 @@ const LIST =
   `'payload_col', t."payload_col", 'subject_type', t."subject_type", ` +
   `'subject_col', t."subject_col", 'label_col', t."label_col")::text ${FROM}`
 const CARD =
-  `SELECT (to_jsonb(t) || jsonb_build_object('amount_col', t."amount_col"::text, ` +
+  `SELECT (to_jsonb(t.*) || jsonb_build_object('amount_col', t."amount_col"::text, ` +
   `'bigs_col', t."bigs_col"::text[]))::text ${FROM}`
 
 const statementOf = (query: unknown) => {
@@ -277,7 +277,7 @@ describe("prepareRead", () => {
       text: `SELECT ${listed} ${FROM} ORDER BY t."id" LIMIT $1`,
     })
     expect(statementOf({ object: LAZY, id: ID })).toMatchObject({
-      text: `SELECT (to_jsonb(t) || jsonb_build_object('amount_col', t."amount_col"::text))::text ${FROM} WHERE t."id" = $1::uuid LIMIT 1`,
+      text: `SELECT (to_jsonb(t.*) || jsonb_build_object('amount_col', t."amount_col"::text))::text ${FROM} WHERE t."id" = $1::uuid LIMIT 1`,
     })
   })
 
@@ -297,7 +297,7 @@ describe("prepareRead", () => {
     const pairs = wideColumns.map((c) => `'${c}', t."${c}"::text`)
     expect(statementOf({ object: WIDE_TEXT, id: ID })).toMatchObject({
       text:
-        `SELECT (to_jsonb(t) || (jsonb_build_object(${pairs.slice(0, 50).join(", ")}) || ` +
+        `SELECT (to_jsonb(t.*) || (jsonb_build_object(${pairs.slice(0, 50).join(", ")}) || ` +
         `jsonb_build_object(${pairs.slice(50).join(", ")})))::text ${FROM} WHERE t."id" = $1::uuid LIMIT 1`,
     })
   })
@@ -585,7 +585,7 @@ describe("executeRead include", () => {
     )
     expect(calls).toEqual([
       {
-        text: `SELECT to_jsonb(t)::text ${LINK_FROM} WHERE t."id" = $1::uuid LIMIT 1`,
+        text: `SELECT to_jsonb(t.*)::text ${LINK_FROM} WHERE t."id" = $1::uuid LIMIT 1`,
         params: [ID],
         object: "Link",
       },
@@ -624,7 +624,7 @@ describe("tabular sections", () => {
   // Складений FK — кореляція за всіма колонками: інакше індекс `(org_id, parent_id)` не працює.
   const COMPOSITE = `s."org_id" = t."org_id" AND s."parent_id" = t."id"`
   const CARD_HEAD =
-    `(to_jsonb(t) || jsonb_build_object('amount_col', t."amount_col"::text, ` +
+    `(to_jsonb(t.*) || jsonb_build_object('amount_col', t."amount_col"::text, ` +
     `'bigs_col', t."bigs_col"::text[]))::text`
   const PAGE = (
     where: string,
@@ -646,7 +646,7 @@ describe("tabular sections", () => {
     [
       "a card of a scoped owner",
       { object: SCOPED, id: ID, tabularSections: ["lines"] },
-      "to_jsonb(t)::text",
+      "to_jsonb(t.*)::text",
       `jsonb_build_object('scoped_lines', ${lineAgg("scoped_lines", COMPOSITE, 2)})::text AS tabular FROM "public"."scoped" t`,
     ],
   ])("%s is one statement with a tabular column", (_, query, head, rest) => {
@@ -1340,7 +1340,7 @@ describe("prepareRead: the normalized search column", () => {
 
   it("the card drops it from the row", () => {
     expect(read({ object: SEARCHED, id: ID })).toBe(
-      `SELECT (to_jsonb(t) - 'code_search')::text AS row FROM "public"."searched" t WHERE t."id" = $1::uuid LIMIT 1`
+      `SELECT (to_jsonb(t.*) - 'code_search')::text AS row FROM "public"."searched" t WHERE t."id" = $1::uuid LIMIT 1`
     )
   })
 

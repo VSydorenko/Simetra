@@ -91,8 +91,8 @@ export interface CatalogCommandContract {
     save: QualifiedName
     markDeletion?: QualifiedName
     /**
-     * Перелік підлеглих рядків, чию позначку змінить команда (спека поширення
-     * позначки §5.2): лише поряд з `markDeletion` і лише в довідника, що має
+     * Перелік підлеглих рядків, чию позначку змінить команда
+     * (`docs/architecture/write-core.md` «Поширення позначки»): лише поряд з `markDeletion` і лише в довідника, що має
      * підлеглі. Один факт для генератора функції й каталогу рантайму.
      */
     markTargets?: QualifiedName
@@ -123,7 +123,7 @@ export interface CatalogCommandContract {
   carrierLinks: CarrierLink[]
   predefinedColumn?: string
   versionColumn: string
-  /** Поширення позначки (спека поширення позначки §5.3): лише поряд з ядром позначки. */
+  /** Поширення позначки (`docs/architecture/write-core.md`): лише поряд з ядром позначки. */
   marking?: CatalogMarking
   /**
    * Оболонка проведення документа (`docs/architecture/posting.md` «Ядра

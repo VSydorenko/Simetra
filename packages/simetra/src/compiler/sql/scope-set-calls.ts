@@ -1,3 +1,4 @@
+import { qualifiedName } from "./identity"
 import type { Project } from "simetra/model"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import { VERBATIM_SCOPE_SET_FUNCTION } from "../platform/names"
@@ -17,7 +18,7 @@ export type PlatformSet = { kind: string } | { dimension: string }
 const nameOf = (
   { defaultSchema }: Pick<Project, "defaultSchema">,
   fn: { schema?: string; name: string }
-) => `${fn.schema ?? defaultSchema}.${fn.name}`
+) => qualifiedName(fn.schema ?? defaultSchema, fn.name)
 
 /** Функції множини скоупу й значень виміру, названі в метаданих. */
 export function platformSetFunctions(

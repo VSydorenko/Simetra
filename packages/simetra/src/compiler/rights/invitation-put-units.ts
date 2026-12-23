@@ -131,7 +131,7 @@ export function issueSetSql(
   const VERSION = versionColumn()
   const assignmentScope = `a.${q(scopeOf(assignments))}`
   const deltas = [
-    `SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(d) ORDER BY ${d(KEY)}), '[]'::jsonb)::text, 'UTF8')), 'hex')`,
+    `SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(d.*) ORDER BY ${d(KEY)}), '[]'::jsonb)::text, 'UTF8')), 'hex')`,
     `FROM ${qualified(catalog.roles.delta)} d`,
     `WHERE ${d(tabularParentColumn())} = ${a(R.customRole)} AND d.${q(scopeOf(delta))} = ${assignmentScope}`,
   ].join(" ")
