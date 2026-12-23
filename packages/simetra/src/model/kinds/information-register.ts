@@ -55,8 +55,8 @@ export const informationRegisterKind: KindDefinition = {
   // DISTINCT. Підлеглий переписує рухи за реєстратором (PK) і так само тримає
   // ключ запису.
   registerKeys(obj) {
-    const subordinate =
-      (obj as InformationRegister).writeMode === "RecorderSubordinate"
+    const { writeMode, periodicity } = obj as InformationRegister
+    const subordinate = writeMode === "RecorderSubordinate"
     return {
       movementsPrimaryKey: subordinate ? "recorder" : "none",
       ...(subordinate ? {} : { source: "records" as const }),
@@ -64,8 +64,10 @@ export const informationRegisterKind: KindDefinition = {
       movementIndexes: false,
       totals: false,
       additiveResources: false,
-      // Реєстр називає лише ті віртуальні таблиці, функції яких є в базі.
-      virtualTables: [],
+      // Зріз бере останній запис за періодом, тож без періоду його немає, а
+      // записи підлеглого регістра напряму не читаються.
+      virtualTables:
+        subordinate || periodicity === "NonPeriodic" ? [] : ["sliceLast"],
     }
   },
   elementReferences: (obj) => [

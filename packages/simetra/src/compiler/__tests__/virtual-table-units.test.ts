@@ -11,12 +11,87 @@ import {
   registersK4,
   unscopedRegistersK4,
 } from "./fixtures/registers-k4"
-import { attribute, expectClean, unqualified } from "./helpers"
+import { kitchenSink } from "./fixtures/kitchen-sink"
+import {
+  attribute,
+  catalog,
+  expectClean,
+  metaFiles,
+  project,
+  unqualified,
+  uuid,
+} from "./helpers"
 
 let scoped: CompiledModel
 let unscoped: CompiledModel
 let integer: CompiledModel
+let slices: CompiledModel
 let parse: SqlParser
+
+/**
+ * Регістри відомостей: періодичний з ключем із носія, рядка й пари; без скоупу
+ * й вимірів (порожній ключ) з читанням гостем; неперіодичний.
+ */
+function sliceRegisters(): Map<string, string> {
+  const register = (
+    n: number,
+    name: string,
+    overrides: Record<string, unknown>
+  ) => ({
+    [`information-registers/${name}/${name}.meta.json`]: {
+      id: uuid(n),
+      kind: "InformationRegister",
+      name,
+      physicalName: name.toLowerCase(),
+      kindLabel: name.toLowerCase(),
+      resources: [
+        attribute("rate", { type: "Numeric", precision: 15, scale: 4 }),
+      ],
+      ...overrides,
+    },
+  })
+  const code = () => attribute("code", { type: "String", length: 10 })
+  return metaFiles({
+    "project.meta.json": project({
+      scopeKinds: [
+        {
+          id: uuid(7910),
+          name: "org",
+          physicalName: "org_id",
+          root: { object: { kind: "Catalog", name: "Organization" } },
+          setFunction: { name: "org_ids" },
+          onRootDelete: "cascade",
+        },
+      ],
+    }),
+    "catalogs/Organization/Organization.meta.json": catalog("Organization", {
+      scope: "org",
+    }),
+    "catalogs/Item/Item.meta.json": catalog("Item", { scope: "org" }),
+    "catalogs/Place/Place.meta.json": catalog("Place", { scope: "org" }),
+    ...register(7901, "Rates", {
+      scope: "org",
+      periodicity: "Month",
+      dimensions: [
+        code(),
+        attribute("owner", {
+          type: "Ref",
+          allowedTypes: [
+            { kind: "Catalog", name: "Item" },
+            { kind: "Catalog", name: "Place" },
+          ],
+        }),
+      ],
+      attributes: [attribute("note", { type: "Text" })],
+    }),
+    ...register(7902, "Course", {
+      scope: "none",
+      periodicity: "Day",
+      publicRead: "anon",
+    }),
+    ...register(7903, "Limits", { scope: "org", dimensions: [code()] }),
+  })
+}
 
 beforeAll(async () => {
   parse = await loadSqlParser()
@@ -34,6 +109,7 @@ beforeAll(async () => {
   cash.resources = [attribute("qty", { type: "Integer" })]
   files.set(path, JSON.stringify(cash))
   integer = await compiled(files)
+  slices = await compiled(sliceRegisters())
 })
 
 type N = Record<string, unknown>
@@ -75,11 +151,14 @@ function body(unit: SqlUnit): N {
   return parsed.statements[0]!.stmt as N
 }
 
-/** Обидва проєкти фікстури: зі скоупом і без нього. */
+/** Обидва проєкти регістрів накопичення: зі скоупом і без нього. */
 const both = () => [
   ["scoped", () => scoped] as const,
   ["unscoped", () => unscoped] as const,
 ]
+
+/** Кожен проєкт фікстур: обгортка функції спільна для всіх віртуальних таблиць. */
+const all = () => [...both(), ["slices", () => slices] as const]
 
 describe("virtual tables generator: units", () => {
   it.each([
@@ -128,7 +207,7 @@ describe("virtual tables generator: units", () => {
 
   // Форма, яку Postgres інлайнить (`inline_set_returning_function`): мова
   // SQL, `STABLE`, `SECURITY INVOKER`, без `SET` і без `STRICT`.
-  it.each(both())(
+  it.each(all())(
     "%s: sql, STABLE, SECURITY INVOKER, no SET, no STRICT",
     (_, model) => {
       for (const unit of functions(model())) {
@@ -222,7 +301,7 @@ describe("virtual tables generator: units", () => {
 
 describe("virtual tables generator: the body does not rely on search_path", () => {
   // Тіло розбирається зі шляхом того, хто кличе.
-  it.each(both())(
+  it.each(all())(
     "%s: every relation, function, operator, type and collation is qualified",
     (_, model) => {
       const bodies = functions(model())
@@ -265,8 +344,6 @@ describe("virtual tables generator: the body does not rely on search_path", () =
           const unit = functions(model()).find(
             (u) => u.name === table.function.name
           )
-          // Кожна віртуальна таблиця регістра накопичення має функцію.
-          if (table.key === undefined) continue
           expect(unit, table.function.name).toBeDefined()
           const select = body(unit!).SelectStmt as N
           const from = (
@@ -284,7 +361,7 @@ describe("virtual tables generator: the body does not rely on search_path", () =
           expect(arms.length, unit!.identity).toBeGreaterThan(1)
           for (const arm of arms) {
             const targets = (arm.targetList as { ResTarget: { val: N } }[])
-              .slice(0, table.key!.length)
+              .slice(0, table.key.length)
               .map((t) =>
                 (
                   (t.ResTarget.val.ColumnRef as N).fields as {
@@ -364,5 +441,89 @@ LANGUAGE sql STABLE SECURITY INVOKER
 AS $simetra$
 SELECT u.k1, u.k2, (pg_catalog.sum(u.v1))::numeric AS qty FROM (SELECT x.org_id AS k1, x.label AS k2, (x.qty)::numeric AS v1 FROM public.sales_turnovers_month x WHERE ($1 IS NULL OR x.month OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) AND ($2 IS NULL OR x.month OPERATOR(pg_catalog.<) pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) UNION ALL SELECT mv.org_id AS k1, mv.label AS k2, (mv.qty)::numeric AS v1 FROM public.sales mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) $1 AND mv.period OPERATOR(pg_catalog.<) ((pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.+) '1 month 1 day'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.=) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AND ($2 IS NULL OR mv.period OPERATOR(pg_catalog.<=) $2) UNION ALL SELECT mv.org_id AS k1, mv.label AS k2, (mv.qty)::numeric AS v1 FROM public.sales mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) ((pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.-) '1 day'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND mv.period OPERATOR(pg_catalog.<=) $2 AND pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.=) pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AND ($1 IS NULL OR pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date)) u GROUP BY u.k1, u.k2 HAVING NOT (pg_catalog.sum(u.v1) OPERATOR(pg_catalog.=) 0)
 $simetra$;`)
+  })
+})
+
+describe("virtual tables generator: slice of the last records", () => {
+  const RATES = "function:public.rates_slice_last(timestamptz)"
+  const COURSE = "function:public.course_slice_last(timestamptz)"
+
+  // Межа включна, `NULL` — без межі; ключ — голі колонки, тож умову запиту
+  // планувальник переносить до таблиці. Порожній вимір — власний ключ:
+  // умови `IS NOT NULL` немає.
+  it("the latest record of every key up to p_at", () => {
+    expect(unitSql(slices, RATES))
+      .toBe(`CREATE OR REPLACE FUNCTION public.rates_slice_last(p_at timestamp with time zone)
+RETURNS TABLE(org_id uuid, code character varying(10), owner_type text, owner_id uuid, period timestamp with time zone, rate numeric(15,4), note text)
+LANGUAGE sql STABLE SECURITY INVOKER
+AS $simetra$
+SELECT DISTINCT ON (t.org_id, t.code, t.owner_type, t.owner_id) t.org_id, t.code, t.owner_type, t.owner_id, t.period, t.rate, t.note FROM public.rates t WHERE $1 IS NULL OR t.period OPERATOR(pg_catalog.<=) $1 ORDER BY t.org_id, t.code, t.owner_type, t.owner_id, t.period DESC
+$simetra$;`)
+  })
+
+  // `DISTINCT ON ()` Postgres не приймає: порожній ключ — один запис.
+  it("an empty key: the one latest record", () => {
+    expect(unitSql(slices, COURSE))
+      .toBe(`CREATE OR REPLACE FUNCTION public.course_slice_last(p_at timestamp with time zone)
+RETURNS TABLE(period timestamp with time zone, rate numeric(15,4))
+LANGUAGE sql STABLE SECURITY INVOKER
+AS $simetra$
+SELECT t.period, t.rate FROM public.course t WHERE $1 IS NULL OR t.period OPERATOR(pg_catalog.<=) $1 ORDER BY t.period DESC LIMIT 1
+$simetra$;`)
+  })
+
+  it("only an independent periodic register has the function", async () => {
+    expect(
+      functions(slices)
+        .map((u) => u.name)
+        .sort()
+    ).toEqual(["course_slice_last", "rates_slice_last"])
+    // Підлеглий періодичний регістр: спершу доводимо, що він такий.
+    const { model } = await compile(kitchenSink())
+    const prices = model!.contracts.registers.find(
+      (r) => r.movements.name === "prices"
+    )!
+    expect(prices.source).toBeUndefined()
+    expect(prices.recordKey!.at(-1)).toMatch(/period/)
+    expect(virtualTableUnits(model!, prices.registerId)).toEqual([])
+    expect(
+      model!.sqlUnits.filter((u) => u.identity.includes("slice_last"))
+    ).toEqual([])
+  })
+
+  it("requires the register table only", () => {
+    expect(functions(slices).map((u) => [u.name, u.requires])).toEqual([
+      [
+        "course_slice_last",
+        [{ type: "table", schema: "public", name: "course" }],
+      ],
+      [
+        "rates_slice_last",
+        [{ type: "table", schema: "public", name: "rates" }],
+      ],
+    ])
+  })
+
+  // Гість має `EXECUTE` лише там, де читає саму таблицю (`publicRead`).
+  it("EXECUTE only to the readers of the register", () => {
+    const grants = (signature: string) =>
+      virtualTableUnits(slices)
+        .map((u) => u.identity)
+        .filter((i) => i.startsWith("grant:") && i.includes(`:${signature}:`))
+        .map((i) => i.replace(`${signature}:`, ""))
+        .sort()
+    const users = [
+      "grant:grant:simetra_command:execute",
+      "grant:grant:simetra_user:execute",
+      "grant:revoke:public:execute",
+    ]
+    expect(grants(RATES)).toEqual([
+      ...users,
+      "grant:revoke:simetra_anon:execute",
+    ])
+    expect(grants(COURSE)).toEqual([
+      "grant:grant:simetra_anon:execute",
+      ...users,
+    ])
   })
 })

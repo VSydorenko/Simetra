@@ -958,6 +958,29 @@ describe("messages catalog", () => {
     }
   })
 
+  it("register.no-fields names the register, the rule and the fix in both locales", () => {
+    for (const [locale, rule, fix] of [
+      [
+        "en",
+        "needs at least one data column",
+        "Add a dimension, a resource or an attribute",
+      ],
+      [
+        "uk",
+        "має хоча б одну колонку даних",
+        "Додайте вимір, ресурс чи реквізит",
+      ],
+    ] as const) {
+      const { message, hint } = localize(
+        diagnostic("register.no-fields", "a.meta.json", "", { name: "Notes" }),
+        locale
+      )
+      expect(message).toContain('"Notes"')
+      expect(hint).toContain(rule)
+      expect(hint).toContain(fix)
+    }
+  })
+
   it("localize returns uk text", () => {
     const d = diagnostic("identity.id-missing", "a.meta.json", "/id")
     expect(d.message).toBe("id is missing")

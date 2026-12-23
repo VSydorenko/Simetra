@@ -958,7 +958,7 @@ export async function runStages(
     // підсумків») — незалежно від прав: інваріант «підсумки = сума рухів» діє в
     // кожному проєкті.
     ...buildTotalsUnits(registerUnitsInput),
-    // Віртуальні таблиці регістрів накопичення (регістри «Віртуальні таблиці»).
+    // Віртуальні таблиці регістрів (регістри «Віртуальні таблиці»).
     ...buildVirtualTableUnits(registerUnitsInput),
     ...buildSubscriptionUnits(
       eventSubscriptions,

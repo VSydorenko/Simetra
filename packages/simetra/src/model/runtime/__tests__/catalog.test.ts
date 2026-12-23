@@ -733,8 +733,8 @@ describe("register entries of the catalogs", () => {
       ["registers", 0, "virtualTables", 0, "parameters"],
     ],
     [
-      "a slice virtual table",
-      { ...base, virtualTables: [{ ...balance!, kind: "sliceLast" }] },
+      "an unknown virtual table",
+      { ...base, virtualTables: [{ ...balance!, kind: "sliceFirst" }] },
       ["registers", 0, "virtualTables", 0, "kind"],
     ],
     [

@@ -40,6 +40,7 @@ import {
   isRightsDeclaration,
 } from "../rights/facts"
 import { MEASURES, measureLogicalName } from "../measure-names"
+import { isMovementColumn } from "../movement-columns"
 import { derivedSearchColumn } from "../search-fields"
 import {
   PROJECT_FILE,
@@ -705,6 +706,11 @@ export function checkIdentity(
     }
     checkDimensionTypes(object, diagnostics)
     checkResources(object, diagnostics)
+    checkDataColumns(
+      object,
+      project !== undefined && scopeKinds.length === 0,
+      diagnostics
+    )
     resolveMembershipUser(object, references)
     resolveCustomActionRequires(object, references)
     resolveCustomActionReferences(object, objectsByName, references)
@@ -1430,6 +1436,37 @@ function checkResources(object: ParsedObject, diagnostics: Diagnostic[]) {
   if ((resources ?? []).length > 0) return
   diagnostics.push(
     diagnostic("register.no-resources", object.file, "/resources", { name })
+  )
+}
+
+/**
+ * Регістр без жодної колонки даних. Запис незалежного не має жодного поля, тож
+ * читання його рядка порожнє й падає разом із сусідами пакета. Запис, який
+ * переписує оболонка за реєстратором, дає рух: носія скоупу й колонок оболонки
+ * він не повертає, тож обгортка рухів лишилась би без колонок
+ * (`movementResultColumns`).
+ *
+ * Носія скоупу незалежного регістра немає лише тоді, коли скоуп вирішено:
+ * пропущене чи невідоме оголошення вже звітує свою діагностику, і друга на той
+ * самий регістр збивала б із причини.
+ */
+function checkDataColumns(
+  object: ParsedObject,
+  withoutScopeKinds: boolean,
+  diagnostics: Diagnostic[]
+) {
+  const def = KIND_REGISTRY[object.kind]
+  const keys = def.registerKeys?.(object.data)
+  if (keys === undefined) return
+  const data = object.data as Record<string, unknown>
+  const unscoped =
+    data.scope === NO_SCOPE || (data.scope === undefined && withoutScopeKinds)
+  if (keys.movementsPrimaryKey === "none" && !unscoped) return
+  if (def.standardColumns(object.data, undefined).some(isMovementColumn)) return
+  if (def.columnFields.some((f) => ((data[f] ?? []) as unknown[]).length > 0))
+    return
+  diagnostics.push(
+    diagnostic("register.no-fields", object.file, "", { name: object.name })
   )
 }
 
