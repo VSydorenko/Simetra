@@ -45,7 +45,7 @@ export interface CardDraft extends DraftView {
    * holds is always taken.
    */
   setValue(field: string, value: unknown, error?: CommandError): WritableAnswer
-  /** Sends the edited attributes with `expectedVersion` = {@link base}. */
+  /** Sends the edited attributes with {@link base}: `expectedVersion` and `versionEpoch`. */
   save(): void
   /** `conflict`: a new save based on the current server row; only while {@link canOverwrite}. */
   overwrite(): void
@@ -71,7 +71,7 @@ export interface CardDraft extends DraftView {
  * `simetra/ui/model`: the store holds the edits, the base and the revisions,
  * the module decides what is shown and allowed, the hook writes. A success of
  * revision A drops only the fields not edited after A and moves the base to
- * the version that write left; `conflict` and `failed` keep every edit.
+ * the version and epoch that write left; `conflict` and `failed` keep every edit.
  */
 export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const { object, id, card } = input
@@ -144,9 +144,10 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
       // Відмову з її діями показує стан мутації з журналу; успіх ревізії —
       // бухгалтерія самої чернетки, після якої посилання вже не потрібне.
       if (!result.ok) return
-      // База — версія власного запису, а не показаного рядка: перечитаний
-      // рядок міг уже нести чужу зміну (#1150).
-      store.confirmed(attempt, result.writtenVersions[0])
+      // База — версія й епоха власного запису, а не показаного рядка:
+      // перечитаний рядок міг уже нести чужу зміну (#1150), зокрема з тим
+      // самим номером в іншій епосі (#1176).
+      store.confirmed(attempt, result.writtenVersions[0], result.versionEpoch)
       if (held.current === m) hold(undefined)
     })
   }
@@ -154,8 +155,8 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const send = () => {
     const write = store.sent()
     if (write === undefined) return
-    const { values, expectedVersion } = write
-    track(writer.update(object, id, values, { expectedVersion }))
+    const { values, ...base } = write
+    track(writer.update(object, id, values, base))
   }
 
   const setValue = (field: string, value: unknown, error?: CommandError) =>
@@ -164,6 +165,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
       value,
       error,
       version: card.version,
+      versionEpoch: card.versionEpoch,
       writable: card.fieldWritable(field),
     })
 
@@ -176,7 +178,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     if (!canOverwrite || shown === undefined) return
     // «Перезаписати» — свідома згода з поточним серверним рядком: він і є
     // новою базою.
-    store.rebase(shown.version)
+    store.rebase(shown)
     send()
   }
 

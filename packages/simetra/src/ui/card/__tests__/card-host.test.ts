@@ -857,7 +857,10 @@ describe("useCardDraft — запис", () => {
 
   const expectConflict = async (o: Opened, own: number) => {
     expect(o.read.current.version).toBeGreaterThan(own)
-    expect(o.draft.current).toMatchObject({ base: own, storeAhead: true })
+    expect(o.draft.current).toMatchObject({
+      base: { version: own, versionEpoch: EPOCH },
+      storeAhead: true,
+    })
     await saveAgain(o)
     expect(runs(o)[1]!.expectedVersion).toBe(own)
     expect(o.draft.current.state).toBe("conflict")
@@ -917,7 +920,10 @@ describe("useCardDraft — запис", () => {
 
   it("#1150: без чужої зміни друге збереження після лінивого поля проходить", async () => {
     const { o, own } = await editedWhileSaving("notes")
-    expect(o.draft.current).toMatchObject({ base: own, storeAhead: false })
+    expect(o.draft.current).toMatchObject({
+      base: { version: own, versionEpoch: EPOCH },
+      storeAhead: false,
+    })
     await saveAgain(o)
     expect(runs(o)[1]!.expectedVersion).toBe(own)
     expect(o.draft.current.state).toBe("idle")
@@ -951,7 +957,10 @@ describe("useCardDraft — запис", () => {
       const { o, base, answered } = await versionless()
       act(() => void o.draft.current.setValue("title", "later"))
       await answered()
-      expect(o.draft.current).toMatchObject({ base, storeAhead: true })
+      expect(o.draft.current).toMatchObject({
+        base: { version: base, versionEpoch: EPOCH },
+        storeAhead: true,
+      })
       await saveAgain(o)
       expect(runs(o)[1]!.expectedVersion).toBe(base)
       expect(o.draft.current.state).toBe("conflict")
@@ -963,7 +972,10 @@ describe("useCardDraft — запис", () => {
       await answered()
       expect(o.draft.current.base).toBeUndefined()
       act(() => void o.draft.current.setValue("title", "later"))
-      expect(o.draft.current.base).toBe(versionOf(o))
+      expect(o.draft.current.base).toEqual({
+        version: versionOf(o),
+        versionEpoch: EPOCH,
+      })
       await saveAgain(o)
       expect(o.draft.current.state).toBe("idle")
       expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "later" })
@@ -1564,7 +1576,10 @@ describe("useCardDraft — закриття, сховування, несумі�
       expect(o.draft.current.values).toMatchObject({ title: SECRET })
       expect(o.draft.current.fieldErrors).toHaveProperty("title")
       expect(o.draft.current.error?.code).toBe("command.invalid")
-      expect(o.draft.current.base).toBe(versionOf(o))
+      expect(o.draft.current.base).toEqual({
+        version: versionOf(o),
+        versionEpoch: EPOCH,
+      })
       const before = o.drafts.length
       await event(o)
       const drafts = o.drafts.slice(before)

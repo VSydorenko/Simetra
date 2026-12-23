@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react"
 import { createElement, type ReactNode } from "react"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { writerOf, type DataWriter } from "simetra/data"
 import {
   DataRuntimeProvider,
@@ -31,25 +31,55 @@ import {
 } from "../../../data/store/testing/test-runtime"
 import { useCardDraft } from "../use-card-draft"
 
+/** The options of each `update` the card gave the writer. */
+const given = vi.hoisted(() => [] as unknown[])
+
+// Записувач справжній, а перехоплено лише те, що йому дала картка: у запит
+// епоха ще не йде, а сам записувач заморожено, тож `spyOn` його не бере.
+vi.mock("simetra/data/react", async (original) => {
+  const real = await original<typeof import("simetra/data/react")>()
+  return {
+    ...real,
+    useWriter: (): DataWriter => {
+      const writer = real.useWriter()
+      return {
+        ...writer,
+        update: (object, id, values, options) => {
+          given.push(options)
+          return writer.update(object, id, values, options)
+        },
+      }
+    },
+  }
+})
+
 // Проводка хука до сховища, якої тести картки не бачать: дії в одній події
 // без кадру між ними й скидання на `purged` без перемонтування.
 
 const K = key(1)
+const EPOCH = "e".repeat(64)
+const OTHER = "f".repeat(64)
 let runtime: DataRuntime | undefined
 afterEach(() => {
   cleanup()
+  given.length = 0
   runtime?.dispose()
 })
 
 async function opened(
   /** Runs over the live runtime before the card is mounted. */
-  before?: (runtime: DataRuntime, fake: FakeSource) => Promise<void>
+  before?: (runtime: DataRuntime, fake: FakeSource) => Promise<void>,
+  init: Partial<Parameters<typeof createTestRuntime>[0]> & {
+    epoch?: string | null
+  } = {}
 ) {
-  const fake = createFakeSource({ objects: OBJECTS, epoch: "e".repeat(64) })
+  const { epoch = EPOCH, ...rest } = init
+  const fake = createFakeSource({ objects: OBJECTS, epoch })
   seed(fake, 1, 1)
   const made = createTestRuntime({
     fake,
     catalog: testCatalog(OBJECTS),
+    ...rest,
   })
   runtime = made.runtime
   await before?.(made.runtime, fake)
@@ -119,7 +149,7 @@ describe("useCardDraft — сховище чернетки", () => {
       await settle()
     })
     // Відповідь справді дійшла: рядок уже нової версії, а база стара.
-    expect(o.draft.current.shown?.version).toBeGreaterThan(base!)
+    expect(o.draft.current.shown?.version).toBeGreaterThan(base!.version)
     expect(o.draft.current).toMatchObject({ edited: new Set(["title"]), base })
     expect(o.draft.current.values).toMatchObject({ title: "new" })
   })
@@ -152,8 +182,11 @@ describe("useCardDraft — сховище чернетки", () => {
     expect(values).toMatchObject({ title: "later" })
     // Підтверджено стару правку, і база — версія саме цього успіху.
     expect(shown?.values).toMatchObject({ title: "first" })
-    expect(moved).toBeGreaterThan(base!)
-    expect(moved).toBe(shown?.version)
+    expect(moved!.version).toBeGreaterThan(base!.version)
+    expect(moved).toEqual({
+      version: shown?.version,
+      versionEpoch: shown?.versionEpoch,
+    })
   })
 
   const acted = (run: () => void) =>
@@ -428,6 +461,90 @@ describe("useCardDraft — сховище чернетки", () => {
       expect(title(o)).toBe("theirs")
       await acted(() => o.draft.current.overwrite())
       expect(title(o)).toBe("mine")
+    })
+  })
+
+  // Номер порівнянний лише в межах епохи версій (#1176).
+  describe("база — номер і епоха", () => {
+    it("рядок без епохи: записувач дістає лише номер", async () => {
+      const o = await opened(undefined, { epoch: null })
+      const { version } = o.draft.current.shown!
+      act(() => o.draft.current.setValue("title", "mine"))
+      await acted(() => o.draft.current.save())
+      expect(given).toStrictEqual([{ expectedVersion: version }])
+    })
+
+    // Справжнє перемикання: база відновлена з копії, рядок має той самий
+    // номер і ті самі значення, а картка його вже перечитала.
+    it("рядок перечитано в іншій епосі з тим самим номером: картка каже «новіше», «Перезаписати» бере його пару", async () => {
+      const o = await opened(undefined, { limits: { revalidateIntervalMs: 1 } })
+      const before = o.draft.current.shown!
+      act(() => o.draft.current.setValue("title", "mine"))
+      o.fake.epoch = OTHER
+      seed(o.fake, 3, 3)
+      await act(async () => {
+        await runtime!.preload({ kind: "card", object: TASK, key: key(3) })
+        await new Promise((r) => setTimeout(r, 30))
+        await settle()
+      })
+      expect(o.draft.current.shown).toMatchObject({
+        version: before.version,
+        versionEpoch: OTHER,
+        values: before.values,
+      })
+      expect(o.draft.current).toMatchObject({
+        base: { version: before.version, versionEpoch: EPOCH },
+        storeAhead: true,
+      })
+      o.wire.replies.push(
+        failedWrite({
+          code: "command.conflict",
+          reason: "version",
+          fate: "not_applied",
+        })
+      )
+      await acted(() => o.draft.current.save())
+      expect(o.draft.current).toMatchObject({
+        state: "conflict",
+        serverRead: true,
+        canOverwrite: true,
+      })
+      await acted(() => o.draft.current.overwrite())
+      expect(given).toStrictEqual([
+        { expectedVersion: before.version, versionEpoch: EPOCH },
+        { expectedVersion: before.version, versionEpoch: OTHER },
+      ])
+      expect(o.draft.current).toMatchObject({ state: "idle", canCancel: false })
+      expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
+    })
+
+    it("власний успіх: епоха з результату, а не з рядка, вже чужого з іншої епохи", async () => {
+      const o = await opened()
+      o.wire.hold = true
+      act(() => o.draft.current.setValue("title", "first"))
+      const own = o.fake.row(TASK, K)!.version + 1
+      // Рядок перечитано в іншій епосі ще до збереження, з номером, який
+      // лишить власний запис: і кадр, і `now()` картки показують чужу пару.
+      const row = {
+        ...o.draft.current.shown!,
+        version: own,
+        versionEpoch: OTHER,
+      }
+      o.rerender({
+        row,
+        version: own,
+        versionEpoch: OTHER,
+        now: () => ({ row, purged: false }),
+      })
+      await acted(() => o.draft.current.save())
+      act(() => o.draft.current.setValue("title", "later"))
+      await acted(() => o.wire.release())
+      expect(o.fake.row(TASK, K)!.version).toBe(own)
+      expect(o.draft.current).toMatchObject({
+        edited: new Set(["title"]),
+        base: { version: own, versionEpoch: EPOCH },
+        storeAhead: true,
+      })
     })
   })
 })
