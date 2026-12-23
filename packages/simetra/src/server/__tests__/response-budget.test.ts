@@ -1087,4 +1087,41 @@ describe("fitParts: a register source page (регістри «Серверне 
       )
     ).toStrictEqual(TOO_LARGE)
   })
+
+  // Порожній вимір — звичайне значення ключа: обрізаний префікс такого читання
+  // клієнт прийняв би за відсутність решти записів.
+  const byItems = (org: object) =>
+    ({
+      register: REGISTER_ID,
+      source: { virtualTable: "balance" },
+      limit: 200,
+      where: {
+        and: [
+          { attribute: "item_id", op: "in", value: [uuid(3), uuid(4)] },
+          org,
+        ],
+      },
+    }) as WireServerReadQuery
+  const orgIsNull = { attribute: "org_id", op: "isNull" }
+  const balances: WireReadResult = {
+    rows: [3, 4].map((n) => ({
+      org_id: null,
+      item_id: uuid(n),
+      qty: "x".repeat(2.5 * MIB),
+    })),
+  }
+
+  it.each<[string, object]>([
+    ["isNull", orgIsNull],
+    ["isNull under a double not", { not: { not: orgIsNull } }],
+  ])("a key column with %s is a key condition: not cut", (_, org) => {
+    expect(fitRegister(byItems(org), balances)).toStrictEqual(TOO_LARGE)
+  })
+
+  it("a key column that is not empty is a page: cut", () => {
+    expect(fitRegister(byItems({ not: orgIsNull }), balances)).toStrictEqual({
+      rows: balances.rows.slice(0, 1),
+      more: true,
+    })
+  })
 })

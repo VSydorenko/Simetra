@@ -429,14 +429,28 @@ function sourceComparator(
   }
 }
 
-/** Чи є в дереві умова `eq`/`in` за ключем — тоді це читання за ключами. */
-function byKeys(filter: Filter | undefined, keyName: string): boolean {
+/**
+ * Чи є в дереві умова `eq`, `in` чи `isNull` за ключем — тоді це читання за
+ * ключами; `isNull` під `not` — сторінка (`hasKeyCondition` сервера).
+ */
+function byKeys(
+  filter: Filter | undefined,
+  keyName: string,
+  negated = false
+): boolean {
   if (filter === undefined) return false
-  if ("and" in filter) return filter.and.some((f) => byKeys(f, keyName))
-  if ("or" in filter) return filter.or.some((f) => byKeys(f, keyName))
-  if ("not" in filter) return byKeys(filter.not, keyName)
+  if ("and" in filter) {
+    return filter.and.some((f) => byKeys(f, keyName, negated))
+  }
+  if ("or" in filter) {
+    return filter.or.some((f) => byKeys(f, keyName, negated))
+  }
+  if ("not" in filter) return byKeys(filter.not, keyName, !negated)
+  if (filter.attribute !== keyName) return false
   return (
-    filter.attribute === keyName && (filter.op === "eq" || filter.op === "in")
+    filter.op === "eq" ||
+    filter.op === "in" ||
+    (filter.op === "isNull" && !negated)
   )
 }
 
@@ -612,7 +626,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     rows = rows.slice(offset, offset + query.limit)
     if (fits(rows.length)) return { rows }
     // Ключ джерела складений: читання за ключами — лише коли кожна його
-    // колонка має `eq` чи `in` (`isSourcePage` сервера).
+    // колонка має `eq`, `in` чи `isNull` (`isSourcePage` сервера).
     const addressed =
       table.key.length > 0 &&
       table.key.every((column) =>

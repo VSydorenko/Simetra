@@ -554,6 +554,41 @@ describe("fake server: register pages", () => {
     expect(await read(fake, page(over))).toMatchObject(tooLarge)
   })
 
+  // Дзеркало `isSourcePage` сервера: порожнє значення — теж значення ключа.
+  it.each<[string, object, unknown]>([
+    [
+      "refuses a key column with isNull",
+      { attribute: "line", op: "isNull" },
+      tooLarge,
+    ],
+    [
+      "refuses a key column with isNull under a double not",
+      { not: { not: { attribute: "line", op: "isNull" } } },
+      tooLarge,
+    ],
+    [
+      "cuts a key column that is not empty",
+      { not: { attribute: "line", op: "isNull" } },
+      { rows: [C], more: true },
+    ],
+  ])("over the budget %s", async (_name, line, expected) => {
+    const fake = registerSetup({ responseRows: 1 })
+    fake.setRegisterRows(STOCK, "movements", [
+      { ...A, line: null },
+      { ...B, line: null },
+      A,
+      C,
+    ])
+    const recorders = {
+      attribute: "recorder",
+      op: "in",
+      value: [shipment(1), shipment(2)],
+    }
+    expect(
+      await read(fake, page({ where: { and: [recorders, line] } }))
+    ).toMatchObject(expected as object)
+  })
+
   it("refuses the groups of a register", async () => {
     const groups: Query = { register: STOCK, source: "movements", groupBy: [] }
     await expect(send(registerSetup(), groups)).rejects.toThrow(
