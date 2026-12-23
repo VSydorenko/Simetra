@@ -211,8 +211,8 @@ export interface DataWriter {
    * Changes the given fields of one line, as {@link addLine}. `baseValues`
    * gives the value of each field of `values` when the edit began. The core
    * does not replace it with the value of an earlier delta: behind an own
-   * delta of the same field that has not settled, the base is the value of
-   * that delta, not the confirmed one, so of two quick edits sent with the
+   * delta of the same field that has not settled, the caller passes the value
+   * of that delta, not the confirmed one. So of two quick edits sent with the
    * same base the second settles `conflict` (reason `fields`) once the first
    * is written. The bases are checked, after the earlier mutations of the
    * owner have settled, against the line in the confirmed section: a
