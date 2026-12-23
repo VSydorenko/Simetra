@@ -34,6 +34,7 @@ import {
 } from "simetra/model"
 import {
   CATALOG_COMMAND_LABELS,
+  RECORD_SET_LABELS,
   memberCheckFunctionName,
 } from "./catalog-command/contracts"
 import { compareStrings } from "./diagnostics"
@@ -62,7 +63,7 @@ import {
 } from "./stages/model"
 import { usersCatalogOf } from "./stages/standard-targets"
 import { isMovementQuery, type SqlUnit } from "./sql/units"
-import { findStyleFreeColumn } from "./standard-column"
+import { findStyleFreeColumn, recordColumnsOf } from "./standard-column"
 import { objectKey, type ParsedObject } from "./stages/files"
 import type { EffectiveNumberings } from "./numerators"
 import { type ResolvedReference } from "./stages/identity"
@@ -1134,7 +1135,14 @@ export function derivedFunctionLabels(
   // надлишком, як функції ефектів: резервуються на кожен об'єкт з
   // ядром, хоч би які дії й ролі він мав, — зайве резервування лише
   // звужує простір імен.
-  if (KIND_REGISTRY[object.kind].commandKernel?.(object.data) === "object") {
+  const kernel = KIND_REGISTRY[object.kind].commandKernel?.(object.data)
+  if (kernel === "recordSet") {
+    labels.push({
+      label: RECORD_SET_LABELS.write,
+      description: "command write",
+    })
+  }
+  if (kernel === "object") {
     labels.push(
       { label: CATALOG_COMMAND_LABELS.save, description: "command save" },
       {
@@ -2115,8 +2123,7 @@ function registerContract(
       periodDef !== undefined &&
       c.origin.standard === standardLogicalName(periodDef, style)
   )
-  // Ключ групування віртуальних таблиць і префікс ключа запису — ті самі
-  // колонки, тож будуються один раз.
+  // Ключ групування віртуальних таблиць — префікс ключа запису.
   const groupKey = [...carrier, ...dimensions].map((c) => c.name)
 
   // Колонка ресурсу з джерелом: id елемента беремо з origin, а не з імені.
@@ -2167,7 +2174,11 @@ function registerContract(
     movements: { schema: table.schema, name: table.name },
     ...(keys.source === undefined ? {} : { source: keys.source }),
     ...(keys.recordKeyUnique
-      ? { recordKey: [...groupKey, ...period.map((c) => c.name)] }
+      ? {
+          recordKey: recordColumnsOf(register, table, style).key.map(
+            (c) => c.name
+          ),
+        }
       : {}),
     // Вид каже, що таблиця є, а стадія 3 її не збудувала, — дефект компілятора,
     // а не привід мовчки опустити поле контракту.

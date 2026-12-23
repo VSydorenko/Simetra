@@ -63,7 +63,11 @@ import {
   sourceLiteralFits,
   sourceLiteralType,
 } from "./facts"
-import { commandWriteColumns, roleFixedColumns } from "./command-columns"
+import {
+  commandWriteColumns,
+  recordSetColumns,
+  roleFixedColumns,
+} from "./command-columns"
 import { hasRightsFunctions } from "./functions"
 import { must, projectTarget } from "./references"
 
@@ -1442,6 +1446,7 @@ function outsideCommandUpdate(
     main: true,
     users: usersCatalogOf(ctx.objects)?.id === objectId,
     fixed: roleFixedColumns(object),
+    recordSet: recordSetColumns(object, table, attributeCase),
   })
   const updatable = new Set(update.map(idOf))
   return new Set(

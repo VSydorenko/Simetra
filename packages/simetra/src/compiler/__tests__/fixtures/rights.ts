@@ -1060,6 +1060,59 @@ export function writableRegister(): Layer {
   }
 }
 
+export const SUBJECT_PRICE_ID = uuid(6750)
+export const SUBJECT_PRICE_TABLE = "subject_price"
+export const SUBJECT_PRICE_FILE =
+  "information-registers/SubjectPrice/SubjectPrice.meta.json"
+
+/**
+ * Незалежний періодичний регістр з усіма частинами запису: простий і
+ * поліморфний вимір (дві колонки), період, ресурс і реквізит. На ньому видно,
+ * які колонки запису роль команд пише, а які — лише вставляє.
+ */
+export function periodicRegister(): Layer {
+  return {
+    [SUBJECT_PRICE_FILE]: {
+      id: SUBJECT_PRICE_ID,
+      kind: "InformationRegister",
+      name: "SubjectPrice",
+      physicalName: SUBJECT_PRICE_TABLE,
+      kindLabel: SUBJECT_PRICE_TABLE,
+      scope: "org",
+      periodicity: "Day",
+      dimensions: [
+        refAttribute(6751, "region", "region_id", ref("Catalog", "Region")),
+        {
+          id: uuid(6752),
+          name: "subject",
+          physicalName: "subject",
+          type: "Ref",
+          allowedTypes: objects(["Catalog", "Project"], ["Catalog", "Region"]),
+        },
+      ],
+      resources: [
+        {
+          id: uuid(6753),
+          name: "price",
+          physicalName: "price",
+          type: "Numeric",
+          precision: 10,
+          scale: 2,
+        },
+      ],
+      attributes: [
+        {
+          id: uuid(6754),
+          name: "comment",
+          physicalName: "comment",
+          type: "String",
+          length: 100,
+        },
+      ],
+    },
+  }
+}
+
 export const ORG_BANNER_ID = uuid(6734)
 export const GLOBAL_BANNER_ID = uuid(6735)
 

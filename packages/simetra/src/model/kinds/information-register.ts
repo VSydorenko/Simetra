@@ -39,6 +39,11 @@ export const informationRegisterKind: KindDefinition = {
     (obj as InformationRegister).writeMode === "Independent"
       ? [readAction, appendAction, writeAction]
       : [readAction],
+  // Підлеглий регістр пише проведення повз команду, тож ядра не має.
+  commandKernel: (obj) =>
+    (obj as InformationRegister).writeMode === "Independent"
+      ? "recordSet"
+      : undefined,
   rightsExtents: ["any", "dimension"],
   sqlModule: "closed",
   materializes: "table",

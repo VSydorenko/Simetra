@@ -1,7 +1,9 @@
 import {
   KIND_REGISTRY,
+  periodColumn,
   standardLogicalName,
   transitionWrittenColumns,
+  type Attribute,
   type AttributeCase,
   type PhysicalColumn,
   type StandardColumnDef,
@@ -64,6 +66,41 @@ export function standardColumn<C extends StandardCarrier>(
       `internal: missing standard column ${table.name}.${def.logicalName}`
     )
   return found
+}
+
+/**
+ * Фізичні колонки запису регістра: ключ (носій скоупу, виміри, період) у
+ * порядку обмеження бази й решта — ресурси та реквізити в порядку таблиці.
+ * Одне джерело для контракту регістра й грантів ролі команд. Колонки поза
+ * описом (`singleton`, реєстратор, копії) не входять ні туди, ні туди.
+ */
+export function recordColumnsOf(
+  register: { kind: string; data: unknown },
+  table: { columns: readonly PhysicalColumn[] },
+  attributeCase: AttributeCase
+): { key: PhysicalColumn[]; fields: PhysicalColumn[] } {
+  const { dimensions, resources, attributes } = register.data as Record<
+    "dimensions" | "resources" | "attributes",
+    readonly Pick<Attribute, "id">[]
+  >
+  const columnsOf = (elements: readonly Pick<Attribute, "id">[]) => {
+    const ids = new Set(elements.map((e) => e.id))
+    return table.columns.filter(
+      (c) =>
+        c.origin.elementId !== undefined &&
+        c.origin.copyOf === undefined &&
+        ids.has(c.origin.elementId)
+    )
+  }
+  const period = findStandardColumn(table, periodColumn(), attributeCase)
+  return {
+    key: [
+      ...table.columns.filter((c) => c.origin.scopeKindId !== undefined),
+      ...columnsOf(dimensions),
+      ...(period === undefined ? [] : [period]),
+    ],
+    fields: columnsOf([...resources, ...attributes]),
+  }
 }
 
 /** Колонка стандартна (виведена з реєстру), а не реквізит чи службова. */

@@ -13,18 +13,31 @@ import {
 } from "simetra/model"
 import { renderDesiredState } from "simetra/schema"
 import {
+  NOTE_TABLE,
+  postingK3Layer,
+} from "../../src/compiler/__tests__/fixtures/posting-k3"
+import {
   NOTE_LONG,
   NOTE_LONG_WRITER_ID,
   NOTE_WRITER_ID,
   RIGHTS_ADMIN_ID,
+  ROLE_FILE,
+  SUBJECT_PRICE_FILE,
+  SUBJECT_PRICE_TABLE,
   TASK_EDITOR_ID,
   adminRoles,
   authorCarrier,
   compileRights,
+  grant,
+  objects,
+  periodicRegister,
   policyDomain,
   rightsAdminReadingMembers,
+  role,
   singleTenantRights,
+  type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
+import { uuid } from "../../src/compiler/__tests__/helpers"
 import { signUp } from "./auth"
 import {
   type Refusal,
@@ -40,6 +53,7 @@ import {
   deploy,
   describeTransaction,
   insert,
+  orgDeltaRow,
   profileLayer,
 } from "./rights-seed"
 
@@ -322,6 +336,205 @@ describe("generated grants of the command role", () => {
       detail: "effect",
       column: "created_by_id",
     })
+  })
+})
+
+const PRICE_WRITER_ID = uuid(6760)
+const PRICE_APPENDER_ID = uuid(6761)
+const PRICE_READER_ID = uuid(6762)
+
+/**
+ * `SubjectPrice` з обсягом виміру `region` і три ролі: усі дії над усім, лише
+ * `append` і лише читання свого регіону. Підлеглий регістр `ReportNote` —
+ * з шару проведення.
+ */
+const registerLayer = (): Layer => {
+  const PRICE = objects(["InformationRegister", "SubjectPrice"])
+  const priceRole = (id: string, name: string, grants: unknown[]) => ({
+    [ROLE_FILE(name)]: role(id, name, { scopeKind: "org" }, { grants }),
+  })
+  return {
+    ...priceRole(PRICE_WRITER_ID, "PriceWriter", [
+      grant(PRICE, ["read", "append", "write"], "any"),
+      grant(objects(["InformationRegister", "ReportNote"]), ["read"], "any"),
+    ]),
+    ...priceRole(PRICE_APPENDER_ID, "PriceAppender", [
+      grant(PRICE, ["append"], "any"),
+    ]),
+    ...priceRole(PRICE_READER_ID, "PriceReader", [
+      grant(PRICE, ["read"], { dimension: "region" }),
+    ]),
+  }
+}
+
+/**
+ * Гранти й права незалежного регістра (спека запису регістра §5.4, кейс 13 і
+ * частина кейса 24). Привілей колонки судить Postgres до політик: тригера
+ * ефектів регістр не має, тож незмінність ключа тримає лише грант.
+ */
+describe("command role over an independent register", () => {
+  const tx = describeTransaction()
+  const ids: Seed = {}
+
+  beforeAll(async () => {
+    const result = await compileRights(
+      policyDomain(
+        periodicRegister(),
+        {
+          [SUBJECT_PRICE_FILE]: {
+            access: [{ attribute: "region", dimension: "region" }],
+          },
+        },
+        postingK3Layer(),
+        registerLayer(),
+        profileLayer()
+      )
+    )
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const client = await tx.open()
+    await deploy(client, result.model!)
+    const create = async (
+      key: string,
+      table: string,
+      values: Record<string, unknown> = {}
+    ) => {
+      ids[key] = randomUUID()
+      await insert(client, table, { id: ids[key], ...values })
+    }
+    await create("A", "organization")
+    for (const region of ["r1", "r2"])
+      await create(region, "region", { org_id: ids.A })
+    // Кастомна роль поверх читача свого регіону: дельта дає запис усього.
+    await create("wide", "org_roles", {
+      org_id: ids.A,
+      archetype: PRICE_READER_ID,
+    })
+    for (const [line, action] of [
+      [1, "append"],
+      [2, "write"],
+    ] as const)
+      await insert(
+        client,
+        "org_roles_delta",
+        orgDeltaRow(ids.A!, ids.wide!, line, [
+          "allow",
+          SUBJECT_PRICE_TABLE,
+          action,
+          "any",
+        ])
+      )
+    for (const [user, assignment] of [
+      ["writer", { archetype: PRICE_WRITER_ID }],
+      ["appender", { archetype: PRICE_APPENDER_ID }],
+      ["wideUser", { customRole: ids.wide! }],
+    ] as const) {
+      ids[user] = await signUp(client)
+      await create(`${user}@A`, "org_member", {
+        org_id: ids.A,
+        user_id: ids[user],
+      })
+      await insert(client, "org_role_assignments", {
+        org_id: ids.A,
+        ...assignmentRow(ids[`${user}@A`]!, assignment),
+      })
+    }
+    await insert(client, SUBJECT_PRICE_TABLE, priceRow("r1", 1))
+    await insert(client, SUBJECT_PRICE_TABLE, priceRow("r2", 2))
+  })
+
+  afterAll(() => tx.close())
+
+  const priceRow = (region: string, price: number) => ({
+    org_id: ids.A,
+    period: "2026-12-01T00:00:00Z",
+    region_id: ids[region],
+    subject_type: "region",
+    subject_id: ids[region],
+    price,
+  })
+  const run = (user: string, action: string, sql: string, after?: string) =>
+    commandAs(
+      tx.client(),
+      claimsFor("user", ids[user]!),
+      { action, object: SUBJECT_PRICE_TABLE, root: randomUUID() },
+      sql.replace(/\{(\w+)\}/g, (_, name: string) => {
+        if (ids[name] === undefined) throw new Error(`unknown key ${name}`)
+        return `'${ids[name]}'`
+      }),
+      after === undefined ? {} : { after }
+    )
+  const T = `public.${SUBJECT_PRICE_TABLE}`
+  const NEW_ROW = `INSERT INTO ${T} (org_id, period, region_id, subject_type, subject_id, price, comment) VALUES ({A}, '2026-12-02T00:00:00Z', {r2}, 'region', {r2}, 5, 'c')`
+  const PRICES = `SELECT price::int AS price FROM ${T} ORDER BY price`
+  const prices = (...values: number[]) => values.map((price) => ({ price }))
+
+  // Позитивний контроль: без нього «відмовлено» довела б і таблиця без грантів.
+  it.each([
+    ["insert of a whole record", NEW_ROW, prices(1, 2, 5)],
+    [
+      "update of a resource and an attribute",
+      `UPDATE ${T} SET price = 7, comment = 'c' WHERE region_id = {r1}`,
+      prices(2, 7),
+    ],
+    ["delete", `DELETE FROM ${T} WHERE region_id = {r1}`, prices(2)],
+  ])("grants %s", async (_, sql, after) => {
+    expect(await run("writer", "write", sql, PRICES)).toEqual({
+      rows: [],
+      after,
+    })
+  })
+
+  it.each([
+    ["scope", "org_id = org_id"],
+    ["dimension", "region_id = {r2}"],
+    ["polymorphic dimension type", "subject_type = 'project'"],
+    ["polymorphic dimension id", "subject_id = {r2}"],
+    ["period", "period = now()"],
+  ])("denies a direct update of the %s", async (_, assignment) => {
+    expect(
+      await run(
+        "writer",
+        "write",
+        `UPDATE ${T} SET ${assignment} WHERE region_id = {r1}`
+      )
+    ).toEqual(GRANT_DENIAL)
+  })
+
+  // Рухи пише лише проведення: ознака запису — форма ядра з даних об'єкта, а
+  // не вид регістра.
+  it.each([
+    [
+      "insert",
+      `INSERT INTO public.${NOTE_TABLE} (org_id, note) VALUES ({A}, 'x')`,
+    ],
+    ["update", `UPDATE public.${NOTE_TABLE} SET note = 'x'`],
+    ["delete", `DELETE FROM public.${NOTE_TABLE}`],
+  ])("denies a direct %s of a subordinate register", async (_, sql) => {
+    expect(await run("writer", "write", sql)).toEqual(GRANT_DENIAL)
+  })
+
+  it("append adds a record it can neither read, change nor delete", async () => {
+    expect(await run("appender", "append", NEW_ROW, PRICES)).toEqual({
+      rows: [],
+      after: prices(1, 2, 5),
+    })
+    expect(await run("appender", "append", PRICES)).toEqual({ rows: [] })
+    for (const sql of [`UPDATE ${T} SET price = 9`, `DELETE FROM ${T}`])
+      expect(await run("appender", "append", sql, PRICES), sql).toEqual({
+        rows: [],
+        after: prices(1, 2),
+      })
+  })
+
+  // Дельта бази компілятора не бачить: `write`, ширший за `read`, знімає
+  // замикання прав, а `append` без вимоги читання лишається.
+  it("the closure drops write wider than read and keeps append", async () => {
+    const mine = await run(
+      "wideUser",
+      "write",
+      `SELECT m.action, m.extent FROM simetra.rights_mine() m WHERE m.object = '${SUBJECT_PRICE_TABLE}' AND m.extent = 'any' ORDER BY m.action`
+    )
+    expect(mine).toEqual({ rows: [{ action: "append", extent: "any" }] })
   })
 })
 

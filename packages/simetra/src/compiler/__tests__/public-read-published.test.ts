@@ -20,9 +20,12 @@ import {
   ORG_ROLES_FILE,
   PROJECT_FILE,
   REGION_FILE,
+  SUBJECT_PRICE_FILE,
   TASK_FILE,
   USERS_FILE,
   compileRights,
+  periodicRegister,
+  policyDomain,
   withRoles,
   type Layer,
 } from "./fixtures/rights"
@@ -228,7 +231,7 @@ describe("rules of the conditional publicRead (Р-D1-13)", () => {
 
   it.each([
     {
-      case: "a kind without command writes",
+      case: "a kind without a command kernel",
       files: () =>
         withRoles({
           [STOCK_FILE]: {
@@ -266,10 +269,26 @@ describe("rules of the conditional publicRead (Р-D1-13)", () => {
       ],
     },
     {
+      // Ядро набору записів колонки `published` не пише: умовне читання питає
+      // саме ядро об'єкта, а не чи пише команда взагалі.
+      case: "an independent register, written by the record set kernel",
+      files: () =>
+        policyDomain(periodicRegister(), {
+          [SUBJECT_PRICE_FILE]: { publicRead: CONDITIONAL },
+        }),
+      expected: [
+        [
+          SUBJECT_PRICE_FILE,
+          "rights.public-read-published-kind",
+          "/publicRead",
+        ],
+      ],
+    },
+    {
       // Документ має ядро команд, але опублікований рядок незмінний за
       // `docs/architecture/posting.md` «Ядро документа»: умовне публічне
       // читання йому заборонене фактом виду.
-      case: "a kind with command writes whose rows are immutable once published",
+      case: "a kind with an object kernel whose rows are immutable once published",
       files: () =>
         withRoles({
           [TASK_FILE]: { publicRead: CONDITIONAL },

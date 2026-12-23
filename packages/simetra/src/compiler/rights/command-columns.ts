@@ -14,7 +14,7 @@ import {
   type ObjectTable,
   type StandardColumnDef,
 } from "simetra/model"
-import { findStandardColumn } from "../standard-column"
+import { findStandardColumn, recordColumnsOf } from "../standard-column"
 import type { ParsedObject } from "../stages/files"
 
 /** Колонки поза грантами ролі команд — визначення реєстру (Р-B2-3). */
@@ -50,6 +50,20 @@ export function roleFixedColumns(
 }
 
 /**
+ * Колонки запису об'єкта з ядром набору записів (`commandKernel`); інша форма
+ * ядра чи його відсутність — `undefined`.
+ */
+export function recordSetColumns(
+  object: Pick<ParsedObject, "kind" | "data">,
+  table: ObjectTable,
+  attributeCase: AttributeCase
+): ReturnType<typeof recordColumnsOf> | undefined {
+  return KIND_REGISTRY[object.kind].commandKernel?.(object.data) === "recordSet"
+    ? recordColumnsOf(object, table, attributeCase)
+    : undefined
+}
+
+/**
  * Колонки, яких роль команд не пише ніколи (`docs/architecture/rights.md`
  * «Політики запису й ядро команди»): механіку, авторство й `predefined_name`
  * пишуть значення за замовчуванням і тригери. Імена — з визначень реєстру в
@@ -78,7 +92,10 @@ function platformWrittenNames(attributeCase: AttributeCase): Set<string> {
  * скоупу, власника рядка ТЧ і платформних реквізитів «Користувачів». `fixed` —
  * колонки основної таблиці поза грантами за фактом ролі довідника (Р-B2-3,
  * `KindDefinition.fixedColumns`): окремо для вставки й зміни, тож колонка зміни
- * не мусить бути колонкою вставки.
+ * не мусить бути колонкою вставки. `recordSet` — колонки набору записів
+ * (`recordSetColumns`): вставка називає весь запис, зміна — усе, крім ключа.
+ * Перелік тут дозвільний, бо тригера ефектів регістр не має: незмінність ключа
+ * тримає саме грант.
  */
 export function commandWriteColumns(
   table: ObjectTable,
@@ -87,6 +104,7 @@ export function commandWriteColumns(
     main: boolean
     users: boolean
     fixed: CommandFixedColumns | undefined
+    recordSet: ReturnType<typeof recordSetColumns>
   }
 ): { base: PhysicalColumn[]; update: PhysicalColumn[] } {
   const platform = platformWrittenNames(facts.attributeCase)
@@ -96,6 +114,15 @@ export function commandWriteColumns(
       c.origin.copyOf === undefined &&
       !platform.has(c.origin.standard ?? "")
   )
+  if (facts.recordSet !== undefined) {
+    const { key, fields } = facts.recordSet
+    const record = new Set([...key, ...fields])
+    const own = new Set(fields)
+    return {
+      base: candidates.filter((c) => record.has(c)),
+      update: candidates.filter((c) => own.has(c)),
+    }
+  }
   // `origin.standard` — ім'я в стилі проєкту, тож порівнюється ім'я визначення.
   const fixedOf = (defs: readonly StandardColumnDef[] | undefined) =>
     new Set(

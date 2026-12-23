@@ -38,6 +38,7 @@ import {
 import { compareStrings } from "./diagnostics"
 import {
   commandWriteColumns,
+  recordSetColumns,
   roleFixedColumns,
   type CommandFixedColumns,
 } from "./rights/command-columns"
@@ -149,21 +150,25 @@ export function accessContracts(
           ? publishedColumnsOf(table, physical, attributeCase)
           : undefined
       const publishedRead = main ? kind.publishedRead?.(object.data) : undefined
+      const recordSet = recordSetColumns(object, table, attributeCase)
       const command = kind.commandKernel?.(object.data)
         ? commandColumns(table, {
             attributeCase,
             main,
             users: isUsersTable,
             fixed: roleFixedColumns(object),
+            recordSet,
             transitions: main
               ? transitionWrittenOf(object, table, attributeCase).map(
                   (column) => ({ column })
                 )
               : [],
-            // Рядок видаляє команда лише з «Призначень ролей» і довідника
-            // членства виду з запрошеннями — скасування запрошення (спека
-            // запрошень §4); інший рядок шапки довідника видалення не має.
+            // Запис видаляє ядро набору записів, а рядок об'єкта — лише з
+            // «Призначень ролей» і довідника членства виду з запрошеннями
+            // (скасування запрошення, спека запрошень §4); інший рядок шапки
+            // видалення не має.
             deletable:
+              recordSet !== undefined ||
               kind.rightsSystem?.(object.data) === "roleAssignments" ||
               invitationMemberships.has(objectId),
           })
@@ -230,11 +235,12 @@ function physicalOf(
 }
 
 /**
- * Поколонковий запис ролі команд у таблицю довідника
+ * Поколонковий запис ролі команд у таблицю об'єкта з ядром
  * (`docs/architecture/rights.md` «Політики запису й ядро команди»): колонки — з
  * `commandWriteColumns`, спільного з правилом шапки ефектів кастомної дії.
  * Вставка не задає переходів (беруть значення за замовчуванням, змінює їх лише
- * дія-перехід). Колонковий грант — друга лінія за тригером ефектів.
+ * дія-перехід). Колонковий грант — друга лінія за тригером ефектів, а в
+ * регістра, який тригера не має, — єдина.
  */
 function commandColumns(
   table: ObjectTable,
@@ -243,6 +249,7 @@ function commandColumns(
     main: boolean
     users: boolean
     fixed: CommandFixedColumns | undefined
+    recordSet: ReturnType<typeof recordSetColumns>
     transitions: readonly { column: string }[]
     deletable: boolean
   }

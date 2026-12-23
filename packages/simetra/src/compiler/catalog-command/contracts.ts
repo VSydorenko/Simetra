@@ -62,6 +62,9 @@ export const CATALOG_COMMAND_LABELS = {
   unpublish: "unpublish",
 } as const
 
+/** Мітки імен функцій ядра набору записів (незалежний регістр відомостей). */
+export const RECORD_SET_LABELS = { write: "write" } as const
+
 /**
  * Перевірка рядка членства творця кореня (спека П4 §6.13):
  * `<членство>_simetra_member_check` у схемі таблиці членства. Ім'я обрізає
