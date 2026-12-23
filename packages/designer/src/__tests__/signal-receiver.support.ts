@@ -548,27 +548,27 @@ export function describeSignalReceiver(
 
     const createTicket = async (person: Person, org: Org) => {
       const id = randomUUID()
-      const { rows } = await runtime.run(person.session, {
+      const { operations } = await runtime.run(person.session, {
         action: "create",
         object: TICKET,
         id,
         values: { org: org.id },
       })
-      return { id, version: rows[0]!.version as number }
+      return { id, version: operations[0]!.row!.version as number }
     }
     const updateTicket = async (
       person: Person,
       ticket: { id: string; version: number },
       description: string
     ) => {
-      const { rows } = await runtime.run(person.session, {
+      const { operations } = await runtime.run(person.session, {
         action: "update",
         object: TICKET,
         id: ticket.id,
         expectedVersion: ticket.version,
         values: { description },
       })
-      return { id: ticket.id, version: rows[0]!.version as number }
+      return { id: ticket.id, version: operations[0]!.row!.version as number }
     }
     const revoke = (assignment: string) =>
       seedUnderMaintenance(env.owner, async () => {
@@ -1053,14 +1053,14 @@ export function describeSignalReceiver(
           })
           // Роль скоупу, чию позначку видалення кейс змінює командою
           const id = randomUUID()
-          const { rows } = await runtime.run(c.people.admin!.session, {
+          const { operations } = await runtime.run(c.people.admin!.session, {
             action: "create",
             object: ROLES,
             id,
             values: { org: c.id, archetype: TASK_VIEWER_ID },
             tabularSections: { delta: [deltaLine("allow")] },
           })
-          role = { id, version: rows[0]!.version as number }
+          role = { id, version: operations[0]!.row!.version as number }
         }, 60_000)
 
         const ticketsOf = (org: Org) => channelOf(org)

@@ -1,4 +1,4 @@
-import type { ObjectOperation, Operation, Reconciliation } from "simetra/model"
+import type { ObjectOperation, Operation } from "simetra/model"
 
 /*
  * Версія в пакеті (`docs/architecture/posting.md` «Операції й пакет»,
@@ -7,6 +7,12 @@ import type { ObjectOperation, Operation, Reconciliation } from "simetra/model"
  * читається власний `expectedVersion` операції; фази беруть версію через
  * `OpVersion`.
  */
+
+/**
+ * Вид звірки `update`: `fields` — за очікуваними значеннями, версії рядка не
+ * судять (ADR-0096); `version` — за версією рядка.
+ */
+export type Reconciliation = "fields" | "version"
 
 /** Опис операції для згортки; власну дію (К7) додає лише новий опис. */
 export interface OperationFacts {

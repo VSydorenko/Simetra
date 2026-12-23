@@ -536,15 +536,15 @@ export function describeDefinerAdoption(): void {
     // двигуна. DB-рівень, бо предмет — живий ACL після застосування
     it("adoption compiles with an empty plan; removing the last caller policy of the command role revokes its EXECUTE", async () => {
       const command = PLATFORM_ROLES.command
-      const policyFunction = `CREATE FUNCTION public.f() RETURNS SETOF uuid LANGUAGE sql ${POLICY_SHELL} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE m.user_id = (SELECT simetra.current_user_id()) $$;`
+      const policyFunction = `CREATE FUNCTION sets.f() RETURNS SETOF uuid LANGUAGE sql ${POLICY_SHELL} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE m.user_id = (SELECT simetra.current_user_id()) $$;`
       const sql = [
         DOCS_GRANT(API.user),
         DOCS_GRANT(command),
         policyFunction,
         READ_POLICY(API.user),
         READ_POLICY(command, { name: "docs_command_read" }),
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-        `GRANT EXECUTE ON FUNCTION public.f() TO "${API.user}", "${command}";`,
+        "REVOKE EXECUTE ON FUNCTION sets.f() FROM PUBLIC;",
+        `GRANT EXECUTE ON FUNCTION sets.f() TO "${API.user}", "${command}";`,
       ].join("\n")
       // Таблиці вже оголошено в теці: «Користувачі» — вид, тож база має
       // подання міток `simetra.kind_labels`, і нова таблиця дописала б його —
@@ -564,6 +564,12 @@ export function describeDefinerAdoption(): void {
         ],
       ])
       existing.delete(POLICY_SQL)
+      // Схема функції входить у межу моделі через звичайну функцію в ній;
+      // закритою вона лишається: грантів на `helper` немає.
+      existing.set(
+        "sql/sets/helper.sql",
+        "CREATE FUNCTION sets.helper() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT 1 $$;\n"
+      )
       await inAdoptedTarget(
         sql,
         async (ctx) => {
@@ -575,7 +581,7 @@ export function describeDefinerAdoption(): void {
             empty: true,
             actions: [],
           })
-          expect(await executeAcl(ctx.target.url, "public.f()")).toEqual(
+          expect(await executeAcl(ctx.target.url, "sets.f()")).toEqual(
             [API.user, command].sort()
           )
           // З теки зникає політика ролі команд: її оператор і запис боргу
@@ -602,13 +608,13 @@ export function describeDefinerAdoption(): void {
           await apply(ctx.target, removed.model!, [
             'DROP POLICY "docs_command_read" ON "public"."docs"',
           ])
-          expect(await executeAcl(ctx.target.url, "public.f()")).toEqual([
+          expect(await executeAcl(ctx.target.url, "sets.f()")).toEqual([
             API.user,
           ])
           // Після живого ACL: інакше звірка тексту плану впала б першою
           expect([...actions].sort()).toEqual([
             'DROP POLICY "docs_command_read" ON "public"."docs"',
-            `REVOKE ALL ON FUNCTION "public"."f"() FROM "${command}"`,
+            `REVOKE ALL ON FUNCTION "sets"."f"() FROM "${command}"`,
           ])
         },
         existing
@@ -668,6 +674,24 @@ export function describeDefinerAdoption(): void {
       }
     }
 
+    /** Прийом без помилок і файли теки, що дають право зовнішній ролі. */
+    const carriedGrants = async (url: string): Promise<string[]> => {
+      const dir = await freshProject()
+      const r = await call(
+        "introspect",
+        introspectInput,
+        toolOptions(dir, { [ENV]: url })
+      )
+      expect(toolErrors(r)).toEqual([])
+      expect(r.written).toBe(true)
+      const texts = await Promise.all(
+        (await readdir(dir, { recursive: true }))
+          .filter((f) => f.endsWith(".sql"))
+          .map((f) => readFile(join(dir, f), "utf8"))
+      )
+      return texts.filter((t) => t.includes("GRANT") && t.includes(own))
+    }
+
     // ADR-0160: поіменний грант зовнішній ролі — оголошення, тека його несе
     it.each([
       ["a closed shell", FN],
@@ -678,48 +702,54 @@ export function describeDefinerAdoption(): void {
         await withRole(() =>
           appTarget(sql, ["app"], async (url) => {
             await query(url, `GRANT EXECUTE ON FUNCTION app.rpc() TO "${own}"`)
-            const dir = await freshProject()
-            const r = await call(
-              "introspect",
-              introspectInput,
-              toolOptions(dir, { [ENV]: url })
-            )
-            expect(toolErrors(r)).toEqual([])
-            expect(r.written).toBe(true)
-            const texts = await Promise.all(
-              (await readdir(dir, { recursive: true }))
-                .filter((f) => f.endsWith(".sql"))
-                .map((f) => readFile(join(dir, f), "utf8"))
-            )
-            const grants = texts.filter(
-              (t) => t.includes("GRANT") && t.includes(own)
-            )
-            expect(grants).toHaveLength(1)
+            expect(await carriedGrants(url)).toHaveLength(1)
           })
         )
       }
     )
 
     // Привілей, рівний типовим привілеям схеми, витяг оператором не пише:
-    // без відмови роль мовчки втратила б `EXECUTE` на першому застосуванні
-    it("EXECUTE of an external role from the default privileges of the schema", async () => {
-      await withRole(async () => {
-        const found = await refused(
-          FN.replace(
-            "CREATE TABLE app.note",
-            `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO "${own}";
+    // без відмови роль мовчки втратила б `EXECUTE` на першому застосуванні.
+    // Правило одне для definer- і звичайної функції
+    const byDefault = (sql: string) =>
+      sql.replace(
+        "CREATE TABLE app.note",
+        `ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT EXECUTE ON FUNCTIONS TO "${own}";
       CREATE TABLE app.note`
-          ),
-          async () => {}
-        )
-        expect(found).toEqual([
-          {
-            code: "introspect.definer-foreign-grant",
-            role: own,
-            reason: expect.stringMatching(/default privileges of the schema$/),
-          },
-        ])
-      })
+      )
+    it.each([
+      ["a definer function", FN],
+      ["an ordinary function", FN.replace("SECURITY DEFINER", "")],
+    ])(
+      "EXECUTE of an external role from the default privileges of the schema: %s",
+      async (_name, sql) => {
+        await withRole(async () => {
+          const found = await refused(byDefault(sql), async () => {})
+          expect(found).toEqual([
+            {
+              code: "introspect.definer-foreign-grant",
+              role: own,
+              reason: expect.stringMatching(
+                /default privileges of the schema$/
+              ),
+            },
+          ])
+        })
+      }
+    )
+
+    // Порада підказки: після відкликання типового права функція свій `EXECUTE`
+    // тримає, а витяг уже пише його оператором
+    it("the default privilege is revoked: the folder carries the grant", async () => {
+      await withRole(() =>
+        appTarget(byDefault(FN), ["app"], async (url) => {
+          await query(
+            url,
+            `ALTER DEFAULT PRIVILEGES IN SCHEMA app REVOKE EXECUTE ON FUNCTIONS FROM "${own}"`
+          )
+          expect(await carriedGrants(url)).toHaveLength(1)
+        })
+      )
     })
 
     it("WITH GRANT OPTION to a role of the profile", async () => {

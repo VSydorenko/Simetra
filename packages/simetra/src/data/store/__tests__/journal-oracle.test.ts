@@ -9,6 +9,7 @@ import {
 import { bindChecks, journalWriteModel } from "./journal-oracle-deps"
 import { K1 } from "./journal-oracle-keys"
 import { createJournalRun, type HeldRun } from "./journal-oracle-runner"
+import { runHeader, runJournal } from "./journal-oracle-runs"
 import {
   JOURNAL_STEPS,
   SCENARIOS,
@@ -29,7 +30,6 @@ import {
   STEP_VERDICTS,
   creditsOf,
   journalJudgements,
-  journalJudges,
   resetJournalJudgements,
 } from "./journal-oracle-judged"
 import { MARK_SCENARIOS, MARK_STEPS } from "./journal-oracle-mark"
@@ -56,29 +56,6 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-/**
- * One run of the model: every step on a fresh core, then close. The judges
- * see every step; the runner's own health too: every call is a valid caller
- * call (no `TypeError`), and every `run` belongs to the one `pending` call of
- * its key.
- */
-async function runJournal(steps: readonly Step[], beforeWrite: boolean) {
-  const judges = journalJudges()
-  const run = await createJournalRun({ beforeWrite, hooks: [judges.hooks] })
-  try {
-    for (const step of steps) await run.step(step)
-  } finally {
-    await run.close()
-  }
-  const thrown = run.calls.filter((c) => c.thrown !== undefined)
-  expect(thrown.map((c) => String(c.thrown))).toEqual([])
-  const unbound = run.runs.filter((r) => r.call === undefined)
-  expect(unbound.map((r) => r.request.operation)).toEqual([])
-  expect(judges.violations).toEqual([])
-  judges.finish()
-  return run
-}
-
 /** A line delta settled as a refusal, then a purge of its owner: the cell «line erased». */
 const LINE_ERASED: readonly Step[] = [
   { t: "drain" },
@@ -87,24 +64,16 @@ const LINE_ERASED: readonly Step[] = [
   { t: "purge", k: 0 },
 ]
 
-/** В21: a line delta with a base behind a delta of the same line field in flight. */
-const LINE_INFLIGHT: readonly Step[] = [
-  { t: "drain" },
-  { t: "line", line: 0, field: "qty", value: 3 },
-  { t: "line", line: 0, field: "qty", value: 2 },
-  { t: "answer", pick: 0, how: "ok" },
-  { t: "answer", pick: 0, how: "ok" },
-]
-
 /**
- * В18 on the cancelled branch with a foreign write: P refused with V = `b`,
- * a foreign write of V, M with the base B = `t1` ≠ V, `cancel` P.
+ * В18 on the cancelled branch with a foreign write: P, covered only in part,
+ * refused with V = `b`, a foreign write of V, M with the base B = `t1` ≠ V,
+ * `cancel` P.
  */
 const CANCEL_OVER_FOREIGN: readonly Step[] = [
   { t: "drain" },
   { t: "holdReads", on: true },
-  { t: "field", k: 0, field: "title", value: "b", base: "shown" },
-  { t: "field", k: 0, field: "title", value: "c", base: "shown" },
+  { t: "fields", k: 0, values: { title: "b", notes: "y" } },
+  { t: "field", k: 0, field: "title", value: "c", base: "row" },
   { t: "answer", pick: 0, how: "failed" },
   { t: "foreign", k: 0, field: "title", value: "b" },
   { t: "act", back: 1, act: "cancel", from: "now", source: "status" },
@@ -262,7 +231,7 @@ describe("journal model: the judges on every step", () => {
     const run = await runJournal(
       [
         ...SCENARIOS.ownAgainst!,
-        { t: "field", k: 0, field: "title", value: "a", base: "shown" },
+        { t: "field", k: 0, field: "title", value: "a", base: "row" },
         { t: "answer", pick: 0, how: "committed" },
       ],
       false
@@ -275,8 +244,8 @@ describe("journal model: the judges on every step", () => {
         w.values.title,
       ])
     expect(titles).toEqual([
+      ["ok", "a"],
       ["foreign", "b"],
-      ["ok", "c"],
       ["command.unavailable", "a"],
     ])
     const versions = run.writes.map((w) => w.version)
@@ -294,8 +263,7 @@ describe("journal model: the judges on every step", () => {
   })
 
   // В18 «заміна `unknown` попередника клітинки не змінює» потребує
-  // наступника, що ще летить: без утриманого перечитування він уже осів
-  // відмовою передперевірки, і стимулу немає.
+  // наступника, що ще летить: цей уже осів `ok` від своєї бази до заміни.
   it("an unknown predecessor whose successor already settled gives no В18.unknown", async () => {
     resetJournalJudgements()
     const f = (value: string): Step => ({
@@ -303,20 +271,27 @@ describe("journal model: the judges on every step", () => {
       k: 0,
       field: "title",
       value,
-      base: "shown",
+      base: "row",
     })
+    const states: (string | undefined)[] = []
     await runJournal(
       [
         { t: "drain" },
         f("b"),
         f("c"),
         { t: "answer", pick: 0, how: "unavailable" },
-        { t: "tick" },
+        { t: "answer", pick: 0, how: "ok" },
         f("a"),
-        { t: "act", back: 2, act: "dismiss", from: "now", source: "status" },
       ],
-      false
+      false,
+      () => ({
+        call: (made) => {
+          if (made.seq === 2) states.push(...made.before.values())
+        },
+      })
     )
+    expect(states).toEqual(["unknown", "settled"])
+    expect(judgementsOf("В18").judged).toBeGreaterThan(0)
     expect(judgementsOf("В17").judged).toBeGreaterThan(0)
     expect(judgementsOf("В18.unknown").judged).toBe(0)
   })
@@ -398,23 +373,15 @@ describe("journal model: the judges on every step", () => {
     ).toBeGreaterThan(0)
   })
 
-  // В21, гілка нескасованого попередника (§5.13 ЗП-1): клітинка `updateLine`
-  // з базою — від дельти того самого поля рядка в польоті, а не база
-  // викликача. Сценарій поза генератором: закріплений сид не змінюється.
-  it("В21: ЗП-1 excuses the cell from a line delta in flight", async () => {
-    resetJournalJudgements()
-    for (const beforeWrite of [false, true])
-      await runJournal(LINE_INFLIGHT, beforeWrite)
-    expect(judgementsOf("В21").excused["ЗП-1"] ?? 0).toBeGreaterThan(0)
-  })
-
-  // Конфігурація мутації (спека #810 §5.12, «`cellsOf` бере скасованого»): після
-  // `cancel` P клітинка M — її база B, тож передперевірка відмовляє без
+  // Після `cancel` P клітинка M — її база B, тож передперевірка відмовляє без
   // `run`. Клітинка від скасованого P дала б `run` з V ≠ B — НТП (а).
   it("В18.cancel: the cell of a cancelled predecessor sends no run", async () => {
     resetJournalJudgements()
-    for (const beforeWrite of [false, true])
-      await runJournal(CANCEL_OVER_FOREIGN, beforeWrite)
+    for (const beforeWrite of [false, true]) {
+      const run = await runJournal(CANCEL_OVER_FOREIGN, beforeWrite)
+      expect(run.runs.map((r) => r.call?.seq)).toEqual([0])
+      expect(run.fake.row("Catalog.Task", K1)!.values.title).toBe("b")
+    }
     expect(
       judgementsOf("В18.cancel").demandingBy["НТП: немає run"] ?? 0
     ).toBeGreaterThan(0)
@@ -462,32 +429,6 @@ describe("journal model: the judges on every step", () => {
   })
 })
 
-/**
- * Ж1–Ж4 (`createWriteModel`) in the journal runner: header steps only, a
- * final drain and `judgeEnd`, then close.
- */
-async function runHeader(steps: readonly Step[], beforeWrite: boolean) {
-  const judges = journalJudges()
-  // НВП — це Ж3: кожна його перевірка — судження над міченими викликами.
-  const model = journalWriteModel((calls) => judges.credit(calls, "НВП (Ж3)"))
-  const run = await createJournalRun({
-    beforeWrite,
-    hooks: [model.hooks, judges.hooks],
-  })
-  try {
-    for (const step of steps) await run.step(step)
-    await run.step({ t: "drain" })
-    model.end()
-  } finally {
-    await run.close()
-  }
-  model.closed()
-  expect(model.violations).toEqual([])
-  expect(judges.violations).toEqual([])
-  judges.finish()
-  return run
-}
-
 const HEADER_STEPS = JOURNAL_STEPS.map((steps) =>
   steps.filter((s) => s.t !== "line")
 )
@@ -514,6 +455,23 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
       expect(unseenJournalStates()).toEqual([])
       // Твердження прив'язки `run` → виклик справді звіряло обидві прив'язки.
       expect(bindChecks.count).toBeGreaterThan(0)
+      // Вимогливе судження, де очікуване відрізняється від даного викликачем:
+      // базу передано, відмова вийшла на осіданні, версію зрушено (і ланцюгом)
+      // чи лишено — за причиною.
+      const { baseHanded, leftOnSettle, versionMoved, versionChained } =
+        writeCounters
+      // Епохи версій цей раннер не перемикає: причину `epoch` судить модель ядра.
+      const { epoch, ...kept } = writeCounters.versionKept
+      expect(epoch).toBe(0)
+      expect(
+        Object.entries({
+          baseHanded,
+          leftOnSettle,
+          versionMoved,
+          versionChained,
+          ...kept,
+        }).filter(([, count]) => count === 0)
+      ).toEqual([])
       expect(unknownOverBound(journalJudgements.units)).toEqual([])
       for (const s of NVP_STEPS)
         expect(
@@ -715,11 +673,44 @@ describe("journal model: the sequences А1–А3 (field-refusal spec §5.14)", (
       await runJournal(steps, beforeWrite)
   }
 
-  it("А1: НТП (б) condemns the write over the foreign value; ЗП-5 excuses it", async () => {
-    await both(SCENARIOS.ownAgainst!)
-    expect(judgementsOf("А1").excused["ЗП-5"] ?? 0).toBeGreaterThan(0)
-    expect(judgementsOf("А1").demandingBy["НТП (а)"] ?? 0).toBeGreaterThan(0)
-  })
+  // І-1: відмова P версії не рухає — `run` M несе версію викликача, сервер
+  // відмовляє, і чуже значення ціле (#863).
+  it.each([true, false])(
+    "А1: behind a refused predecessor (with a base: %s) the command sends the caller's version and is refused",
+    async (based) => {
+      const steps = based
+        ? SCENARIOS.ownAgainst!
+        : SCENARIOS.ownAgainst!.map((s): Step =>
+            s.t === "field" && s.value === "b"
+              ? {
+                  t: "command",
+                  k: 0,
+                  values: { title: "b" },
+                  version: "shown",
+                }
+              : s
+          )
+      resetWriteCounters()
+      resetJournalJudgements()
+      for (const beforeWrite of [false, true]) {
+        const run = await runHeader(steps, beforeWrite)
+        const [p, m] = run.calls.slice(-2)
+        expect(p!.runs.map((r) => r.outcome)).toEqual(["command.conflict"])
+        expect(
+          m!.runs.map((r) => [
+            r.outcome,
+            (r.operation as { expectedVersion?: number }).expectedVersion,
+          ])
+        ).toEqual([["command.conflict", m!.expectedVersion]])
+        expect(run.fake.row("Catalog.Task", K1)!.values.title).toBe("b")
+      }
+      expect(writeCounters.versionKept.refused).toBe(2)
+      if (based)
+        expect(judgementsOf("А1").demandingBy["НТП (а)"] ?? 0).toBeGreaterThan(
+          0
+        )
+    }
+  )
 
   it("А2: І-поле judges the refusals a purge erased", async () => {
     await both(TAIL_SCENARIOS.purgeTwo!)

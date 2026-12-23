@@ -52,10 +52,8 @@ export function bodyShape(createFunction: string) {
 }
 
 /**
- * Функція plpgsql з нелітеральним `EXECUTE` — недосудна для обходу
- * досяжності (`docs/architecture/application-sql.md`
- * «Виклики функцій платформи») і поза закритою оболонкою, тож у спільному файлі
- * — борг.
+ * Функція plpgsql з нелітеральним `EXECUTE` — поза закритою оболонкою, тож у
+ * спільному файлі — борг.
  */
 export const dynamicFunction = (name: string, args = "", returns = "int") =>
   `CREATE FUNCTION ${name}(${args}) RETURNS ${returns} LANGUAGE plpgsql VOLATILE AS $$ BEGIN EXECUTE format('SELECT %s', 1); RETURN NULL; END $$;\n`

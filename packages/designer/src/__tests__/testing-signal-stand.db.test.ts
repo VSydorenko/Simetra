@@ -199,7 +199,7 @@ describe("startSignalStand", () => {
           object: ORGANIZATION,
           creatorMember: {},
         })
-        const org = created.rows[0]!.ref as string
+        const org = created.operations[0]!.row!.ref as string
         const attempt = randomUUID()
         stand = await startSignalStand({
           db,
@@ -261,7 +261,7 @@ describe("startSignalStand", () => {
           action: "update",
           object: ORGANIZATION,
           id: org,
-          expectedVersion: created.rows[0]!.version as number,
+          expectedVersion: created.operations[0]!.row!.version as number,
           values: {},
         })
         const signal = await subscribed.subscription.next(
@@ -270,7 +270,7 @@ describe("startSignalStand", () => {
         expect(signal.data).toMatchObject({
           op: "update",
           keys: { id: org },
-          row_ver: updated.rows[0]!.version,
+          row_ver: updated.operations[0]!.row!.version,
         })
         outcome.client.disconnect()
 

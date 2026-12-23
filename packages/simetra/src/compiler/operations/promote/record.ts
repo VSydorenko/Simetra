@@ -24,7 +24,7 @@ import type { OperationResult } from "../types"
 import type { PlacedColumn, PromotedTable } from "./mapping"
 
 /** Форма файлу запису; читач порівнює її з поточною, а не вгадує. */
-export const PROMOTION_RECORD_FORMAT = 1
+export const PROMOTION_RECORD_FORMAT = 2
 
 /** Види кроку даних (спека промоції §4): одне джерело для запису й секції плану T2. */
 export const DATA_STEP_KINDS = [

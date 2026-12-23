@@ -1,10 +1,19 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { interruptWithin, modelRun, settleRuns } from "./core-support"
+import { mutationStatus } from "../mutation-status"
+import {
+  TASK,
+  interruptWithin,
+  modelRun,
+  settle,
+  settleRuns,
+} from "./core-support"
+import { K, harness, holdReads, mounted, rowOf } from "./overlay-harness"
 import { assertEvaluated } from "./o2"
 import { assertEvaluated as assertO3Evaluated, o3Judged, o3Skipped } from "./o3"
 import { placementCounters, resetPlacementCounters } from "./placement-oracle"
 import { resetWriteCounters, writeCounters } from "./journal-model"
+import { DISCARD_PAUSE_MS } from "../session"
 import {
   grewAtEdge,
   REVALIDATE_MS,
@@ -52,9 +61,82 @@ describe("core model regressions", () => {
     )
   })
 
+  // Сид 487681958 випадкової властивості запису: перший `run` відмовлено за
+  // версією, перечитування повтору каже «рядка немає» і тим самим `commit`
+  // стирає обидві новіші правки поля. Замінити першу вже нікому.
+  describe("a version refusal whose re-read finds no row, two newer edits waiting (seed 487681958)", () => {
+    it.each([false, true])(
+      "the model agrees with the core (judged %s)",
+      async (judged) => {
+        const steps: Step[] = [
+          { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+          { t: "ahead", pick: 0, own: false },
+          { t: "follow", pick: 0 },
+          { t: "follow", pick: 0 },
+          { t: "answer", pick: 0, how: "missing", at: 0 },
+        ]
+        await modelRun(
+          runModel(
+            steps,
+            true,
+            "full",
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            judged,
+            { beforeWrite: false }
+          )
+        )
+      }
+    )
+
+    // Наслідок ядра — літерал, а не слово моделі.
+    it("the core keeps the first as conflict and drops the newer ones", async () => {
+      const h = harness(undefined, { beforeWrite: [TASK] })
+      const { card, version } = await mounted(h)
+      h.fake.edit(TASK, K, { notes: "theirs" })
+      holdReads(h.fake)
+      const edit = (value: string) =>
+        h.core.update(
+          TASK,
+          K,
+          { title: value },
+          { expectedVersion: version, baseValues: { title: "t1" } }
+        )
+      const calls = [edit("b"), edit("c"), edit("d")]
+      const states = () => calls.map((m) => mutationStatus(m).state)
+      await settle()
+      expect(h.port.runs).toBe(1)
+      expect(states()).toEqual(["pending", "queued", "queued"])
+      h.fake.setVisibleScopes([])
+      h.fake.hold = undefined
+      h.fake.deliverAll()
+      await settle()
+      expect(states()).toEqual(["conflict", "dropped", "dropped"])
+      expect(await calls[0]!.settled).toMatchObject({
+        ok: false,
+        error: { code: "command.conflict", reason: "version" },
+      })
+      for (const m of calls.slice(1))
+        expect(await m.settled).toMatchObject({
+          ok: false,
+          error: { code: "data.mutation-erased" },
+        })
+      expect(rowOf(card)).toMatchObject({
+        state: "removed",
+        mutation: { id: calls[0]!.id, state: "conflict" },
+      })
+      expect(h.port.runs).toBe(1)
+      expect(h.fake.row(TASK, K)!.values.title).toBe("t1")
+    })
+  })
+
   // Спрямований прогін (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»):
-  // відмова `unknown` ключа чекає користувача, поки наступники черги
-  // осідають `ok` із заголовком, якого фільтр вигляду 6 не приймає. Рядок
+  // відмова `unknown` ключа чекає користувача, поки наступник черги з базою,
+  // переданою відмовленою правкою того самого поля, осідає `ok` із
+  // заголовком, якого фільтр вигляду 6 не приймає. Рядок
   // лишається у вигляді, доки відмову не розв'язано (`dismiss`), і виходить
   // у мить розв'язання; у вигляді 5 він стоїть на місці з `needsRefresh`
   // (поле сортування змінилось відносно значення до першого запису черги).
@@ -67,9 +149,9 @@ describe("core model regressions", () => {
       { t: "update", k: 0, lazy: true, base: 0 },
       { t: "run", pick: 0, how: "unavailable", at: 0 },
       { t: "answer", pick: 0, how: "ok", at: 0 },
-      { t: "write", k: 0, lazy: false, base: 0, based: false, same: false },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
       { t: "follow", pick: 0 },
-      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "busy", at: 0 },
       { t: "run", pick: 0, how: "ok", at: 0 },
       { t: "act", k: 0, act: "dismiss" },
     ]
@@ -117,6 +199,9 @@ describe("core model regressions", () => {
         { t: "markStale", k: 0, plus: 0 },
         { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
         { t: "follow", pick: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "busy", at: 0 },
         { t: "own", scope: 0, high: false },
         { t: "access", which: 0 },
       ],
@@ -159,12 +244,11 @@ describe("core model regressions", () => {
       expect(writeCounters.ownLeft, "no own row left by the filter").toBe(1)
     }
   )
-  // Задача 14, раунд 2: перша правка ліниве поле підтверджує
-  // перечитуванням, перед яким прийшов чужий запис; друга, з клітинкою від
-  // першої, звіряє її з рядком перечитування й шле його версію, а не
-  // успадковану. Її `ok` не доводить проміжку від версії викликача, тож
-  // позначка позаду шле версію викликача, і модель не чекає успадкованої.
-  it("a predecessor that sent the version of its checked row, not the inherited one, gives no chain base", async () => {
+  // Чужий запис між двома командами й позначкою: «до» першої — версія
+  // викликача, тож друга й позначка беруть її «після»; чужий запис лишає
+  // цю версію, і сервер відмовляє обом.
+  it("a foreign change behind the first command leaves the version of the calls after it", async () => {
+    resetWriteCounters()
     const steps: Step[] = [
       { t: "sub", v: 2 },
       { t: "answer", pick: 0, how: "ok", at: 0 },
@@ -192,6 +276,7 @@ describe("core model regressions", () => {
         { beforeWrite: false }
       )
     )
+    expect(writeCounters.versionMoved, "a run at another version").toBe(2)
   })
   // Позаду власного `update`, що осів `ok` на ключі, який
   // права звузили (рядок відповіді не записано), наступник шляху версії
@@ -1303,6 +1388,130 @@ describe("core model regressions", () => {
         REVALIDATE_MS,
         false
       )
+    )
+  })
+
+  // #942 Б0: пауза відкинутих росте з кожним відкинутим проходом. Два
+  // перечитування поспіль відповідають покинутою епохою (A → B → A); після
+  // другого такт читає не раніше ніж через подвоєну паузу.
+  it("does not let the tick read inside the doubled pause after two discarded re-reads (#942)", async () => {
+    const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const reread: Step = { t: "revalidate", org: false, visibleOnly: false }
+    const pause: Step = { t: "time", ms: DISCARD_PAUSE_MS }
+    const steps: Step[] = [
+      { t: "sub", v: 0 },
+      answer,
+      { t: "epoch", which: 1 },
+      reread,
+      answer,
+      { t: "epoch", which: 2 },
+      reread,
+      answer,
+      { t: "epoch", which: 1 },
+      reread,
+      answer,
+      pause,
+      answer,
+      pause,
+      answer,
+    ]
+    // Розкид строку перемикання епохи не має потрапити в межі паузи.
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    try {
+      await modelRun(runModel(steps, false, "full"))
+    } finally {
+      vi.mocked(Math.random).mockRestore()
+    }
+  })
+
+  // #942 Б0: вимога «склад не підтверджено» чекає сторінки, що летить чи чекає
+  // повтору, тож вигляд доти строку не має, і `return` з `resume` його не
+  // читають (`client-data.md` «Ціль і вимога»). Приймач ставить вимогу, поки
+  // сторінка вікна без відповіді; щойно сторінка осіла — застосована чи
+  // збійна, — читання вигляду чи його строк обов'язкові.
+  const answer = (how: "ok" | "unavailable" = "ok", pick = 0): Step => ({
+    t: "answer",
+    pick,
+    how,
+    at: 0,
+  })
+  const race: Step = { t: "race", group: 0, settle: "now" }
+  const pageOverRequirement: readonly Step[] = [
+    { t: "ownFirst", scope: 0 },
+    { t: "rights", what: "lose", object: 0, scope: 0 },
+    { t: "page", w: 0, dir: "after" },
+    race,
+  ]
+  // Два читання кроку `race`: після них у польоті лише сторінка.
+  const pageAlone = [...pageOverRequirement, answer(), answer()]
+  const aged: Step = { t: "time", ms: 600 }
+  const judgePage = async (steps: readonly Step[], judge = true) => {
+    runState.pinnedRandom = true
+    try {
+      await modelRun(
+        runModel(
+          steps,
+          false,
+          "scroll",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          judge,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    } finally {
+      runState.pinnedRandom = false
+    }
+  }
+  it.each<{ page: string; steps: readonly Step[] }>([
+    { page: "stands unanswered", steps: pageOverRequirement },
+    { page: "is applied", steps: [...pageAlone, answer()] },
+    { page: "failed", steps: [...pageAlone, answer("unavailable")] },
+    {
+      page: "stands over `return` without a limit",
+      steps: [...pageAlone, { t: "return", minAge: 0 }],
+    },
+    {
+      page: "stands over `return` of an aged view",
+      steps: [...pageAlone, aged, { t: "return", minAge: 500 }],
+    },
+    {
+      page: "stands over `resume` of an aged view",
+      steps: [...pageAlone, aged, { t: "suspend" }, { t: "resume" }],
+    },
+  ])(
+    "judges a view with a requirement while its page $page (#942)",
+    async ({ steps }) => {
+      await judgePage(steps)
+    }
+  )
+
+  // Відповідь сторінки відкинуто (епохи A → B → A): вимога чекає паузи й
+  // повтору P2, а після них вигляд знову читають. Без О1–О4: О2 хибно судить
+  // політ сторінки в паузі (#1098).
+  it("judges a view with a requirement through the pause of its discarded page and its repeat (#942)", async () => {
+    await judgePage(
+      [
+        ...pageOverRequirement,
+        { t: "epoch", which: 2 },
+        answer(),
+        answer(),
+        { t: "time", ms: REVALIDATE_MS },
+        answer(),
+        race,
+        { t: "epoch", which: 1 },
+        answer("ok", 2),
+        answer(),
+        answer(),
+        { t: "time", ms: 10 * DISCARD_PAUSE_MS },
+        // Збій повтору епохи не несе: строк перемикання епохи не заступає
+        // строку вимоги, і суд бачить саме його.
+        answer("unavailable"),
+      ],
+      false
     )
   })
 })

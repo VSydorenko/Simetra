@@ -48,12 +48,13 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
+    "@base-ui/react": "^1.10.0",
     "@modelcontextprotocol/server": "2.4.0",
-    "@tanstack/react-form": "^1.33.5",
     "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-virtual": "^3.14.26",
     "centrifuge": "^5.8.0",
     "eslint": "^10.14.0",
+    "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -67,9 +68,6 @@
     "eslint": {
       "optional": true
     },
-    "@tanstack/react-form": {
-      "optional": true
-    },
     "@tanstack/react-router": {
       "optional": true
     },
@@ -81,13 +79,20 @@
     },
     "react-dom": {
       "optional": true
+    },
+    "@base-ui/react": {
+      "optional": true
+    },
+    "lucide-react": {
+      "optional": true
     }
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "3.1175.0",
+    "@base-ui/react": "1.10.0",
+    "@eslint/css": "2.0.1",
     "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/server": "2.4.0",
-    "@tanstack/react-form": "1.33.5",
     "@tanstack/react-router": "1.170.46",
     "@tanstack/react-virtual": "3.14.26",
     "@testing-library/dom": "10.4.2",
@@ -103,6 +108,7 @@
     "fast-check": "4.10.2",
     "jsdom": "31.0.1",
     "kysely": "0.29.7",
+    "lucide-react": "1.94.0",
     "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -122,6 +128,9 @@
     "./data/react": "./src/data/react/index.ts",
     "./data/centrifugo": "./src/data/centrifugo/index.ts",
     "./ui": "./src/ui/index.ts",
+    "./ui/theme.css": "./src/ui/styles/theme.css",
+    "./ui/styles.css": "./src/ui/styles/styles.css",
+    "./ui/model": "./src/ui/model/index.ts",
     "./shell": "./src/shell/index.ts",
     "./shell/mcp": "./src/shell/mcp/index.ts",
     "./eslint": "./src/eslint/index.ts",
@@ -165,6 +174,12 @@
       "./ui": {
         "types": "./dist/ui/index.d.ts",
         "import": "./dist/ui/index.js"
+      },
+      "./ui/theme.css": "./dist/ui/theme.css",
+      "./ui/styles.css": "./dist/ui/styles.css",
+      "./ui/model": {
+        "types": "./dist/ui/model/index.d.ts",
+        "import": "./dist/ui/model/index.js"
       },
       "./shell": {
         "types": "./dist/shell/index.d.ts",

@@ -65,8 +65,12 @@ const claims = session as SessionClaims
 // `issuePrincipalKey` і `revokePrincipalKey` та чотири коди `principal.*`
 // (спека ключів §5.3: схема пакета в `write` і `remove` їх приймає, а
 // відмовляє запобіжник запису агента): до — 36672, після — 40366 символів →
-// бюджет 42 385 (40366 × 1,05).
-const AGENT_TOOLS_BUDGET = 42_385
+// бюджет 42 385 (40366 × 1,05). Форми груп читання (вхід `read`: об'єкт і
+// регістр, та їх опис): до — 41521 (дерево без зміни, база гілки), після —
+// 45452 символи → бюджет 47 725 (45452 × 1,05). Значення форм читання — у схемі
+// входу, джерело регістра — одне визначення в `$defs`: до — 45452, після —
+// 43659 символів → бюджет 47 725 − 1793 = 45 932.
+const AGENT_TOOLS_BUDGET = 45_932
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -114,11 +118,13 @@ function fake(
     async run(_: SessionClaims, batch: Batch) {
       runs.push(batch)
       const out = options.run?.(batch) ?? {
-        rows: batch.map(() => ({ ref: ID, version: 2 })),
+        operations: batch.map(() => ({
+          row: { ref: ID, version: 2 },
+          previousVersion: 1,
+          writtenVersion: 2,
+        })),
         changes: [],
         epoch: "e",
-        reconciliation: batch.map(() => null),
-        previousVersions: batch.map(() => 1),
       }
       if (out instanceof Error) throw out
       return out
@@ -484,12 +490,31 @@ describe("result size (Р-F3-11)", () => {
     expect(r.message).not.toContain("card")
   })
 
+  it("групи понад межу — result-too-large, не обрізаний набір", async () => {
+    const f = fake({
+      maxResultChars: 300,
+      read: () => ({
+        groups: Array.from({ length: 30 }, (_, i) => ({
+          key: { code: `c-${i}` },
+          count: 1,
+        })),
+      }),
+    })
+    const r = failed(
+      await f.tools.call(claims, "read", {
+        query: { object: CLIENT, groupBy: [{ attribute: "code" }] },
+      })
+    )
+    expect(r.code).toBe("catalog.result-too-large")
+    expect(r.message).not.toMatch(/offset|continuation|page/i)
+  })
+
   it("результат запису понад межу — ніколи не помилка: ключ і версія, потім з кінця", async () => {
     const big = (n: number): CommandResult => ({
-      rows: Array.from({ length: n }, (_, i) => ({
-        ref: `id-${i}`,
-        version: 2,
-        code: "x".repeat(200),
+      operations: Array.from({ length: n }, (_, i) => ({
+        row: { ref: `id-${i}`, version: 2, code: "x".repeat(200) },
+        previousVersion: 1,
+        writtenVersion: 2,
       })),
       changes: Array.from({ length: n }, (_, i) => ({
         object: CLIENT,
@@ -498,19 +523,21 @@ describe("result size (Р-F3-11)", () => {
         operation: "update" as const,
       })),
       epoch: "e",
-      reconciliation: Array.from({ length: n }, () => null),
-      previousVersions: Array.from({ length: n }, () => 1),
     })
     // Крок 1: достатньо урізати рядки до ключа й версії.
-    const slim = fake({ run: () => big(10), maxResultChars: 1800 })
+    const slim = fake({ run: () => big(10), maxResultChars: 2400 })
     const r1 = ok(
       await slim.tools.call(claims, "write", { operations: [createOp] })
     )
     expect(r1.state).toBe("done")
     expect(r1.truncated).toBe(true)
     const d1 = r1.data as CommandResult
-    expect(d1.rows).toHaveLength(10)
-    expect(Object.keys(d1.rows[0]!).sort()).toEqual(["ref", "version"])
+    expect(d1.operations).toHaveLength(10)
+    expect(d1.operations[0]).toStrictEqual({
+      row: { ref: "id-0", version: 2 },
+      previousVersion: 1,
+      writtenVersion: 2,
+    })
     // Крок 2: і цього замало — рядки йдуть з кінця.
     const tight = fake({ run: () => big(10), maxResultChars: 600 })
     const r2 = ok(
@@ -518,20 +545,51 @@ describe("result size (Р-F3-11)", () => {
     )
     expect(r2.state).toBe("done")
     expect(r2.truncated).toBe(true)
-    expect((r2.data as CommandResult).rows.length).toBeLessThan(10)
+    expect((r2.data as CommandResult).operations.length).toBeLessThan(10)
     expect(JSON.stringify(r2).length).toBeLessThanOrEqual(600)
     expect(tight.runs).toHaveLength(1)
+  })
+
+  // Запис закомічено: виняток на `null` дав би агентові помилку й повтор.
+  it("елемент без рядка в урізаному результаті — row: null, стан done", async () => {
+    const f = fake({
+      maxResultChars: 500,
+      run: () => ({
+        operations: [
+          {
+            row: { ref: ID, version: 2, code: "x".repeat(1000) },
+            previousVersion: 1,
+            writtenVersion: 2,
+          },
+          { row: null, previousVersion: null, writtenVersion: null },
+        ],
+        changes: [],
+        epoch: "e",
+      }),
+    })
+    const r = ok(
+      await f.tools.call(claims, "write", { operations: [createOp] })
+    )
+    expect(r).toMatchObject({ state: "done", truncated: true })
+    expect((r.data as CommandResult).operations).toStrictEqual([
+      { row: { ref: ID, version: 2 }, previousVersion: 1, writtenVersion: 2 },
+      { row: null, previousVersion: null, writtenVersion: null },
+    ])
   })
 
   it("одиничний рядок запису, що не вміщується, — усе одно done з truncated, не помилка", async () => {
     const f = fake({
       maxResultChars: 120,
       run: () => ({
-        rows: [{ ref: ID, version: 2 }],
+        operations: [
+          {
+            row: { ref: ID, version: 2 },
+            previousVersion: null,
+            writtenVersion: 1,
+          },
+        ],
         changes: [{ object: CLIENT, id: ID, version: 2, operation: "create" }],
         epoch: "e".repeat(64),
-        reconciliation: [null],
-        previousVersions: [null],
       }),
     })
     const r = ok(
@@ -539,7 +597,7 @@ describe("result size (Р-F3-11)", () => {
     )
     expect(r.state).toBe("done")
     expect(r.truncated).toBe(true)
-    expect((r.data as CommandResult).rows).toEqual([])
+    expect((r.data as CommandResult).operations).toEqual([])
     expect(f.runs).toHaveLength(1)
   })
 
@@ -777,17 +835,19 @@ describe("write fate", () => {
   // Межа ядра: `toJson` після `run` кидає — запис стоїть.
   it("виняток після run у ядрі — command.internal з applied", async () => {
     const throwing = {
-      rows: [
+      operations: [
         {
-          get ref(): string {
-            throw new Error("boom secret")
+          row: {
+            get ref(): string {
+              throw new Error("boom secret")
+            },
           },
+          previousVersion: null,
+          writtenVersion: 1,
         },
       ],
       changes: [],
       epoch: "e",
-      reconciliation: [null],
-      previousVersions: [null],
     } as unknown as CommandResult
     const f = fake({ run: () => throwing })
     const r = failed(
@@ -981,15 +1041,13 @@ describe("MCP presentation (Р-F3-10)", () => {
     const cutWrite = fake({
       maxResultChars: 300,
       run: () => ({
-        rows: Array.from({ length: 10 }, (_, i) => ({
-          ref: `id-${i}`,
-          version: 2,
-          code: "x".repeat(200),
+        operations: Array.from({ length: 10 }, (_, i) => ({
+          row: { ref: `id-${i}`, version: 2, code: "x".repeat(200) },
+          previousVersion: 1,
+          writtenVersion: 2,
         })),
         changes: [],
         epoch: "e",
-        reconciliation: Array.from({ length: 10 }, () => null),
-        previousVersions: Array.from({ length: 10 }, () => 1),
       }),
     })
     return [

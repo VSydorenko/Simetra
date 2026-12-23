@@ -14,6 +14,7 @@ import { writerOf } from "simetra/data"
 import {
   DataRuntimeProvider,
   useRow,
+  useRows,
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
@@ -23,6 +24,7 @@ import { JOURNAL_MAX } from "../../../data/store/types"
 import {
   OBJECTS,
   TASK,
+  isCard,
   key,
   seed,
   settle,
@@ -42,10 +44,19 @@ import { serverEvents } from "../../../data/store/testing/server-events"
 import {
   createTestRuntime,
   testCatalog,
+  type TestRuntimeInit,
 } from "../../../data/store/testing/test-runtime"
 import { CatalogProvider } from "../../catalog"
-import { MESSAGES, type MessageKey } from "../../messages"
-import { NavigationProvider, type NavigationAdapter } from "../../navigation"
+import { en, uk, type MessageKey } from "simetra/ui/model"
+import { MessagesProvider } from "../../messages"
+import {
+  NavigationProvider,
+  type ExitBy,
+  type ExitGuard,
+  type NavigationAdapter,
+} from "../../navigation"
+import { pressEscape, stubDialog } from "../../__tests__/dialog-stub"
+import { installStyles } from "../../__tests__/stylesheet"
 import { CardHost } from "../card-host"
 import {
   useCardDraft,
@@ -61,7 +72,9 @@ const K = key(1)
 // Запис підтверджується в епосі версій бази: без неї відповідь `run` не має
 // рядка, який ядро може показати.
 const EPOCH = "e".repeat(64)
-const text = (k: MessageKey) => MESSAGES.en[k]
+const text = (k: MessageKey) => en[k]
+
+stubDialog()
 
 const runtimes: DataRuntime[] = []
 afterEach(() => {
@@ -74,10 +87,12 @@ const flush = () => act(async () => void (await settle()))
 function makeRuntime(
   fake: FakeSource,
   adapter?: (fake: FakeSource) => SourceAdapter,
-  objects: ClientCatalog["objects"] = OBJECTS
+  objects: ClientCatalog["objects"] = OBJECTS,
+  limits?: TestRuntimeInit["limits"]
 ) {
   const made = createTestRuntime({
     fake,
+    ...(limits === undefined ? {} : { limits }),
     catalog: testCatalog(objects),
     ...(adapter === undefined ? {} : { adapter }),
   })
@@ -93,11 +108,16 @@ async function opened(
   options: {
     adapter?: (fake: FakeSource) => SourceAdapter
     objects?: ClientCatalog["objects"]
+    limits?: TestRuntimeInit["limits"]
     lines?: Parameters<FakeSource["setLines"]>[3]
     /** Mounts the bare hook instead of the host, to call its functions. */
     probe?: boolean
+    /** Runs over the live runtime before the card is mounted. */
+    before?: (runtime: DataRuntime, fake: FakeSource) => Promise<void>
     /** A sibling of the card that suspends forever while it gets this key. */
     suspendOn?: string
+    /** The interface language and the application's text function. */
+    messages?: Omit<Parameters<typeof MessagesProvider>[0], "children">
   } = {}
 ) {
   // `rights` на записі — умова, за якої звуження прав ховає рядки.
@@ -107,19 +127,30 @@ async function opened(
   seed(fake, 1, 1)
   if (options.lines !== undefined)
     fake.setLines(TASK, K, "lines", options.lines)
-  const { runtime, catalog, wire } = makeRuntime(fake, options.adapter, objects)
+  const { runtime, catalog, wire } = makeRuntime(
+    fake,
+    options.adapter,
+    objects,
+    options.limits
+  )
+  await options.before?.(runtime, fake)
   const holder = createRuntimeHolder(runtime)
-  // Кожен виклик `useBlockWhile` — кадр хоста: останній каже, чи блокує він.
+  // Кожен виклик `useExitGuard` — кадр хоста: останній каже, чи питає він на
+  // закритті вкладки.
   const blocks: boolean[] = []
   // Те саме, але лише закомічені кадри: незакомічений рендер переходу теж
-  // викликає `useBlockWhile`, а блокує навігацію лише закомічений.
+  // викликає `useExitGuard`, а охороняє навігацію лише закомічений.
   const committedBlocks: boolean[] = []
+  // Сторож кожного кадру: один об'єкт на весь час життя картки.
+  const guards: ExitGuard[] = []
   const nav: NavigationAdapter = {
     openCard: vi.fn(),
     openList: vi.fn(),
-    useBlockWhile: (dirty) => {
-      blocks.push(dirty)
-      useEffect(() => void committedBlocks.push(dirty))
+    useExitGuard: (guard) => {
+      const asks = guard.unload()
+      blocks.push(asks)
+      guards.push(guard)
+      useEffect(() => void committedBlocks.push(asks))
     },
   }
   // Кадр — commit піддерева картки (як у тесті списку): DOM уже змінено.
@@ -151,6 +182,12 @@ async function opened(
     return null
   }
   const tree = (id: string, object = TASK) =>
+    createElement(
+      MessagesProvider,
+      options.messages ?? { locale: "en" },
+      screen(id, object)
+    )
+  const screen = (id: string, object: string) =>
     createElement(
       CatalogProvider,
       { catalog },
@@ -201,6 +238,9 @@ async function opened(
     holder,
     blocks,
     committedBlocks,
+    guards,
+    nav,
+    unmount: view.unmount,
     frames,
     c,
     draft,
@@ -222,10 +262,28 @@ const input = (c: HTMLElement, name: string) =>
   slot(c, name)?.querySelector<HTMLInputElement>(
     `input[data-field="${name}"], textarea[data-field="${name}"]`
   ) ?? null
-const button = (c: HTMLElement, k: MessageKey) =>
-  [...c.querySelectorAll("button")].find((b) => b.textContent === text(k))
+// Вимкнена кнопка лишається у фокусі (Р-492-11): `disabled` читається з
+// `aria-disabled`.
+const button = (c: HTMLElement, k: MessageKey) => {
+  const found = [...c.querySelectorAll("button")].find(
+    (b) => b.textContent === text(k)
+  )
+  return (
+    found &&
+    Object.defineProperty(found, "disabled", {
+      configurable: true,
+      get: () => found.getAttribute("aria-disabled") === "true",
+    })
+  )
+}
 const status = (c: HTMLElement) =>
-  c.querySelector('[data-card="status"]')?.textContent
+  c.querySelector('[data-status="status"]')?.textContent
+const storeAhead = (c: HTMLElement) =>
+  c.querySelector('[data-status="status"] [data-hint="store-ahead"]')
+    ?.textContent ?? null
+/** The refusal without a field: the band says it instead of the state name. */
+const reason = (c: HTMLElement) =>
+  c.querySelector('[data-status="security"] [data-save-error]')?.textContent
 const draftState = (c: HTMLElement) => card(c).getAttribute("data-draft")
 const versionOf = (o: Opened) => o.fake.row(TASK, K)!.version
 
@@ -353,6 +411,38 @@ const WRITES: MessageKey[] = ["action.save", "action.overwrite", "action.retry"]
 const enabledWrites = (c: HTMLElement) =>
   WRITES.filter((k) => button(c, k)?.disabled === false)
 
+/** A card whose tabular section is over the limit. */
+const tooLarge = (
+  at:
+    | { path: string; pathKind: "attribute" | "structural" }
+    | { path?: undefined; pathKind?: undefined },
+  values: Record<string, unknown> = {}
+) =>
+  opened({
+    before: async (_, fake) => void fake.edit(TASK, K, values),
+    adapter: (fake) => ({
+      capabilities: fake.adapter.capabilities,
+      async read(items) {
+        const answer = await fake.adapter.read(items)
+        return {
+          ...answer,
+          items: answer.items.map((item, i) =>
+            "tabularSection" in (items[i]!.query as object)
+              ? {
+                  ok: false as const,
+                  error: {
+                    code: "command.invalid" as const,
+                    reason: "tabular-too-large",
+                    ...at,
+                  },
+                }
+              : item
+          ),
+        }
+      },
+    }),
+  })
+
 describe("CardHost — показ", () => {
   // Маркери стану подання (спека «Споживач поза монорепо» §5.5)
   it("data-view-state і data-writes на області картки: ready й idle для прочитаного рядка", async () => {
@@ -402,7 +492,7 @@ describe("CardHost — показ", () => {
     expect(names).toEqual(["title", "status", "subject", "notes"])
     expect(input(c, "title")?.value).toBe("t1")
     expect(input(c, "notes")?.value).toBe("body 1")
-    expect(slot(c, "status").querySelector("select")).toBeNull()
+    expect(slot(c, "status").querySelector("[role=combobox]")).toBeNull()
     expect(
       slot(c, "status").querySelector('[data-field="status"]')
     ).not.toBeNull()
@@ -411,12 +501,21 @@ describe("CardHost — показ", () => {
     ].map((tr) => tr.getAttribute("data-line-key"))
     expect(lines).toEqual([key(11), key(12)])
     expect(c.querySelector('[data-section="lines"] input')).toBeNull()
+    // Прокрутна рамка ТЧ доступна з клавіатури й має назву.
+    const box = c.querySelector('[data-section="lines"]')!.parentElement!
+    expect(box.getAttribute("role")).toBe("region")
+    expect(box.tabIndex).toBe(0)
+    expect(
+      document.getElementById(box.getAttribute("aria-labelledby")!)?.tagName
+    ).toBe("H2")
     // Без змін «Зберегти» вимкнено.
     expect(button(c, "action.save")?.disabled).toBe(true)
     // Позитивний контроль: з `update: true` перерахування — `select`.
     cleanup()
     const editable = await opened()
-    expect(slot(editable.c, "status").querySelector("select")).not.toBeNull()
+    expect(
+      slot(editable.c, "status").querySelector("[role=combobox]")
+    ).not.toBeNull()
   })
 
   // ТЧ за формою `Client.contacts` шаблону: копія колонки прав серед реквізитів.
@@ -467,7 +566,124 @@ describe("CardHost — показ", () => {
     expect(table.textContent).not.toContain(owner)
   })
 
-  it("editable = false (поле шапки застаріле) — поля лише для показу", async () => {
+  it("підтверджене чинне значення переліку — не правка: «Зберегти» вимкнено", async () => {
+    const o = await opened()
+    const trigger = slot(o.c, "status").querySelector("[role=combobox]")!
+    const options = () => [...document.querySelectorAll("[role=option]")]
+    const pick = async (same: boolean) => {
+      await act(async () => void fireEvent.click(trigger, { detail: 0 }))
+      const item = options().find(
+        (i) => (i.textContent === trigger.textContent) === same
+      )!
+      await act(async () => void fireEvent.keyDown(item, { key: "Enter" }))
+    }
+    await pick(true)
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
+    expect(o.blocks.at(-1)).toBe(false)
+    // Контроль: інший пункт — правка.
+    await pick(false)
+    expect(button(o.c, "action.save")?.disabled).toBe(false)
+  })
+
+  it("натиск підпису не відкриває списку переліку", async () => {
+    const o = await opened()
+    const field = slot(o.c, "status")
+    await act(async () => void fireEvent.click(field.querySelector("label")!))
+    const trigger = field.querySelector("[role=combobox]")!
+    expect(trigger.getAttribute("aria-expanded")).toBe("false")
+    // Контроль: натиск самої кнопки відкриває.
+    await act(async () => void fireEvent.click(trigger, { detail: 0 }))
+    expect(trigger.getAttribute("aria-expanded")).toBe("true")
+  })
+
+  // Без ТЧ: недочитана ТЧ закриває кожне поле картки (`section-incomplete`).
+  const withoutSections = [
+    { ...task, tabularSections: [] },
+    ...OBJECTS.slice(1),
+  ]
+
+  /** The card over a row of an open list; the read of the card waits for `read()`. */
+  async function openedFromList() {
+    const o = await opened({
+      objects: withoutSections,
+      before: async (runtime, fake) => {
+        // Окремий відкритий список того самого рантайму.
+        const List = () => {
+          useRows({ object: TASK })
+          return null
+        }
+        render(
+          createElement(
+            DataRuntimeProvider,
+            { holder: createRuntimeHolder(runtime) },
+            createElement(List)
+          )
+        )
+        await flush()
+        fake.hold = isCard
+      },
+    })
+    const read = async () => {
+      o.fake.hold = undefined
+      o.fake.take(isCard).answer()
+      await flush()
+    }
+    return { ...o, read }
+  }
+
+  it("#1157: картка з рядка списку — ліниве поле не редаговане, доки не прочитано", async () => {
+    const o = await openedFromList()
+    expect(input(o.c, "title")?.value).toBe("t1")
+    expect(slot(o.c, "notes")).not.toBeNull()
+    expect(input(o.c, "notes")).toBeNull()
+    // На місці значення — скелетон у слоті того самого розміру, що й редактор.
+    const place = () =>
+      slot(o.c, "notes").querySelector(".simetra-card__value")!
+    const sized = "simetra-card__value simetra-card__value--long"
+    expect(place().className).toBe(sized)
+    expect(place().querySelector(".simetra-skeleton")).not.toBeNull()
+    expect(slot(o.c, "notes").querySelector("[data-field]")).toBeNull()
+    expect(o.c.querySelectorAll(".simetra-skeleton")).toHaveLength(1)
+    await o.read()
+    expect(place().className).toBe(sized)
+    expect(o.c.querySelector(".simetra-skeleton")).toBeNull()
+    expect(input(o.c, "notes")?.value).toBe("body 1")
+    type(o.c, "notes", "mine")
+    click(o.c, "action.save")
+    await flush()
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ notes: "mine" })
+  })
+
+  it("поле, яке чернетка вже тримає, лишається редагованим, коли застаріло; решту закриває ТЧ старої версії", async () => {
+    const o = await opened()
+    type(o.c, "notes", "mine")
+    await act(() => o.events.fieldStale(TASK, K, { title: "newer" }))
+    expect(input(o.c, "notes")?.value).toBe("mine")
+    expect(input(o.c, "title")).toBeNull()
+    type(o.c, "notes", "mine too")
+    expect(input(o.c, "notes")?.value).toBe("mine too")
+  })
+
+  it("прочитане `null` лінивого поля — значення: редактор, а не скелетон", async () => {
+    const o = await openedFromList()
+    o.fake.edit(TASK, K, { notes: null })
+    expect(input(o.c, "notes")).toBeNull()
+    await o.read()
+    expect(input(o.c, "notes")?.value).toBe("")
+    expect(o.c.querySelector(".simetra-skeleton")).toBeNull()
+  })
+
+  it("застаріле поле закрите, свіже поле того самого рядка редаговане; «Зберегти» чекає дочитування", async () => {
+    const o = await opened({ objects: withoutSections })
+    await act(() => o.events.fieldStale(TASK, K, { title: "newer" }))
+    expect(input(o.c, "notes")).toBeNull()
+    expect(input(o.c, "title")?.value).toBe("newer")
+    type(o.c, "title", "mine")
+    expect(input(o.c, "title")?.value).toBe("mine")
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
+  })
+
+  it("шапка новіша за ТЧ (і поле застаріле) — поля лише для показу", async () => {
     const o = await opened()
     expect(input(o.c, "title")).not.toBeNull()
     // Новіша шапка без лінивого `notes` приходить чужою зміною: поле `notes`
@@ -518,39 +734,26 @@ describe("CardHost — показ", () => {
 
   // Вид шляху задає продюсер: ТЧ називає лише шлях `attribute`;
   // однойменний структурний шлях і чужа ТЧ таблицю не замінюють.
-  const tooLarge = (path: string, pathKind: "attribute" | "structural") =>
-    opened({
-      adapter: (fake) => ({
-        capabilities: fake.adapter.capabilities,
-        async read(items) {
-          const answer = await fake.adapter.read(items)
-          return {
-            ...answer,
-            items: answer.items.map((item, i) =>
-              "tabularSection" in (items[i]!.query as object)
-                ? {
-                    ok: false as const,
-                    error: {
-                      code: "command.invalid" as const,
-                      reason: "tabular-too-large",
-                      path,
-                      pathKind,
-                    },
-                  }
-                : item
-            ),
-          }
-        },
-      }),
-    })
-
-  it("tabular-too-large — причина замість рядків", async () => {
-    const o = await tooLarge("lines", "attribute")
-    const section = o.c.querySelector('[data-section="lines"]')!
-    expect(section.getAttribute("data-section-state")).toBe("tabular-too-large")
-    expect(section.textContent).toBe("tabular-too-large")
-    expect(section.querySelector("tr")).toBeNull()
-  })
+  it.each([
+    ["шлях цієї ТЧ", { path: "lines", pathKind: "attribute" }],
+    ["без шляху", {}],
+  ] as const)(
+    "tabular-too-large, %s — причина замість рядків",
+    async (_, at) => {
+      const o = await tooLarge(at)
+      const section = o.c.querySelector('[data-section="lines"]')!
+      expect(section.getAttribute("data-section-state")).toBe(
+        "tabular-too-large"
+      )
+      expect(section.textContent).toBe(
+        text("outcome.tabularTooLarge") + text("action.copyCode")
+      )
+      expect(section.querySelector("tr")).toBeNull()
+      // Причину каже лише таблиця: у стані картки її немає вдруге.
+      expect(o.c.querySelector("[data-error]")).toBeNull()
+      expect(status(o.c)).toBe("")
+    }
+  )
 
   it.each([
     ["структурний шлях з ім'ям ТЧ", "lines", "structural"],
@@ -558,7 +761,7 @@ describe("CardHost — показ", () => {
   ] as const)(
     "tabular-too-large — %s таблицю не замінює",
     async (_, path, pathKind) => {
-      const o = await tooLarge(path, pathKind)
+      const o = await tooLarge({ path, pathKind })
       const section = o.c.querySelector('[data-section="lines"]')
       expect(section?.getAttribute("data-section-state")).not.toBe(
         "tabular-too-large"
@@ -568,7 +771,7 @@ describe("CardHost — показ", () => {
 })
 
 describe("useCardDraft — запис", () => {
-  it("«Зберегти» шле лише змінені атрибути з expectedVersion = база; dirty блокує навігацію", async () => {
+  it("«Зберегти» шле лише змінені атрибути з expectedVersion = база; правка блокує навігацію", async () => {
     const o = await opened()
     const v = versionOf(o)
     expect(o.blocks.at(-1)).toBe(false)
@@ -608,6 +811,8 @@ describe("useCardDraft — запис", () => {
     // Поле без правки після A — підтверджене; правка B лишилась.
     expect(input(o.c, "title")?.value).toBe("B")
     expect(input(o.c, "notes")?.value).toBe("A notes")
+    // Власний запис підняв версію рядка, але не випередив чернетки.
+    expect(o.frames.some((f) => f.includes("store-ahead"))).toBe(false)
     expect(o.blocks.at(-1)).toBe(true)
     click(o.c, "action.save")
     await flush()
@@ -616,6 +821,153 @@ describe("useCardDraft — запис", () => {
     expect(second.expectedVersion).toBe(resultVersion)
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "B" })
     expect(o.blocks.at(-1)).toBe(false)
+  })
+
+  /**
+   * Saves `first`, edits `title` while the save is in flight and lets the
+   * answer land; `meanwhile` runs after the server commit and before the
+   * re-read that confirms it.
+   */
+  async function editedWhileSaving(
+    first: "notes" | "status",
+    meanwhile: (o: Opened) => void = () => {}
+  ) {
+    const { gate, adapter } = gated()
+    const o = await opened({ adapter, probe: true })
+    act(() => void o.draft.current.setValue(first, "Closed"))
+    o.wire.hold = true
+    act(() => o.draft.current.save())
+    await flush()
+    act(() => void o.draft.current.setValue("title", "mine"))
+    gate.held = true
+    act(() => o.wire.release())
+    await flush()
+    const own = versionOf(o)
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ [first]: "Closed" })
+    meanwhile(o)
+    act(() => gate.open())
+    await flush()
+    expect(o.draft.current.edited).toEqual(new Set(["title"]))
+    return { o, own }
+  }
+  const saveAgain = async (o: Opened) => {
+    act(() => o.draft.current.save())
+    await flush()
+  }
+
+  const expectConflict = async (o: Opened, own: number) => {
+    expect(o.read.current.version).toBeGreaterThan(own)
+    expect(o.draft.current).toMatchObject({ base: own, storeAhead: true })
+    await saveAgain(o)
+    expect(runs(o)[1]!.expectedVersion).toBe(own)
+    expect(o.draft.current.state).toBe("conflict")
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "theirs" })
+  }
+
+  // Ліниве поле рядок відповіді не несе, тож запис осідає перечитуванням.
+  it("#1150: чужа зміна між власним записом лінивого поля і його перечитуванням — conflict, чуже ціле", async () => {
+    const { o, own } = await editedWhileSaving("notes", (o) =>
+      o.fake.edit(TASK, K, { title: "theirs" })
+    )
+    await expectConflict(o, own)
+  })
+
+  it("контроль #1150: звичайне поле осідає рядком відповіді; чужа зміна після того — conflict", async () => {
+    const { o, own } = await editedWhileSaving("status")
+    await foreignChange(o, { title: "theirs" })
+    await expectConflict(o, own)
+  })
+
+  it("друге «Зберегти» тієї самої події не шле запису вдруге", async () => {
+    const o = await opened({ probe: true })
+    act(() => void o.draft.current.setValue("title", "mine"))
+    act(() => {
+      o.draft.current.save()
+      o.draft.current.save()
+    })
+    await flush()
+    expect(runs(o)).toHaveLength(1)
+    expect(o.draft.current.state).toBe("idle")
+  })
+
+  it("незакомічений кадр іншого рядка не дає правці своєї версії базою", async () => {
+    const other = key(2)
+    const o = await opened({
+      probe: true,
+      suspendOn: other,
+      before: async (runtime, fake) => {
+        seed(fake, 2, 2)
+        fake.edit(TASK, other, { title: "edited" })
+        // Незакомічений кадр не підписується, тож рядок має вже бути в сховищі.
+        await runtime.preload({ kind: "card", object: TASK, key: other })
+      },
+    })
+    const shown = versionOf(o)
+    // Дії людини — з показаного кадру: проба бачить і незакомічений.
+    const committed = o.draft.current
+    await o.navigate(other)
+    expect(o.read.current.version).toBe(o.fake.row(TASK, other)!.version)
+    expect(o.read.current.version).not.toBe(shown)
+    expect(o.draft.current).not.toBe(committed)
+    act(() => void committed.setValue("title", "mine"))
+    act(() => committed.save())
+    await flush()
+    expect(runs(o)[0]!.expectedVersion).toBe(shown)
+  })
+
+  it("#1150: без чужої зміни друге збереження після лінивого поля проходить", async () => {
+    const { o, own } = await editedWhileSaving("notes")
+    expect(o.draft.current).toMatchObject({ base: own, storeAhead: false })
+    await saveAgain(o)
+    expect(runs(o)[1]!.expectedVersion).toBe(own)
+    expect(o.draft.current.state).toBe("idle")
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
+  })
+
+  describe("версія власного запису з іншої епохи — версії немає", () => {
+    /** A card whose next save is answered in another row version epoch. */
+    async function versionless() {
+      const o = await opened({ probe: true })
+      const base = versionOf(o)
+      const run = o.fake.server.run.bind(o.fake.server)
+      vi.spyOn(o.fake.server, "run").mockImplementationOnce(async (request) => {
+        const value = (await run(request)) as object
+        return { ...value, epoch: "f".repeat(64) }
+      })
+      act(() => void o.draft.current.setValue("title", "mine"))
+      o.wire.hold = true
+      act(() => o.draft.current.save())
+      await flush()
+      const answered = async () => {
+        act(() => o.wire.release())
+        await flush()
+        expect(versionOf(o)).toBeGreaterThan(base)
+        expect(o.read.current.version).toBe(versionOf(o))
+      }
+      return { o, base, answered }
+    }
+
+    it("правки лишились — база не рухається, наступне збереження дає conflict", async () => {
+      const { o, base, answered } = await versionless()
+      act(() => void o.draft.current.setValue("title", "later"))
+      await answered()
+      expect(o.draft.current).toMatchObject({ base, storeAhead: true })
+      await saveAgain(o)
+      expect(runs(o)[1]!.expectedVersion).toBe(base)
+      expect(o.draft.current.state).toBe("conflict")
+      expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
+    })
+
+    it("правок не лишилось — нова правка бере базу з показаного рядка", async () => {
+      const { o, answered } = await versionless()
+      await answered()
+      expect(o.draft.current.base).toBeUndefined()
+      act(() => void o.draft.current.setValue("title", "later"))
+      expect(o.draft.current.base).toBe(versionOf(o))
+      await saveAgain(o)
+      expect(o.draft.current.state).toBe("idle")
+      expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "later" })
+    })
   })
 
   it("#227: чернетка на v5, сховище отримало v6 перечитуванням — збереження дає conflict, не тихий перезапис", async () => {
@@ -627,9 +979,17 @@ describe("useCardDraft — запис", () => {
     expect(v6).toBeGreaterThan(v5)
     // Сховище вже показує v6, а поле — чернетку.
     expect(input(o.c, "title")?.value).toBe("mine")
+    expect(storeAhead(o.c)).toBe(text("state.storeAhead"))
+    const warned = o.frames.length
     click(o.c, "action.save")
     await flush()
     expect(runs(o)[0]!.expectedVersion).toBe(v5)
+    // Далі говорить сам `conflict`, а після «Перезаписати» — нова база.
+    const quiet = () =>
+      expect(
+        o.frames.slice(warned).every((f) => !f.includes("store-ahead"))
+      ).toBe(true)
+    quiet()
     expect(draftState(o.c)).toBe("conflict")
     expect(o.fake.row(TASK, K)).toMatchObject({
       version: v6,
@@ -640,7 +1000,8 @@ describe("useCardDraft — запис", () => {
     expect(
       slot(o.c, "title").querySelector('[data-server="title"]')?.textContent
     ).toBe("theirs")
-    expect(status(o.c)).toBe(text("state.conflict"))
+    expect(status(o.c)).toBe("")
+    expect(reason(o.c)).toBe(text("outcome.conflict"))
     expect(button(o.c, "action.takeServer")).toBeDefined()
     // «Перезаписати» — нова база з поточного серверного рядка.
     click(o.c, "action.overwrite")
@@ -648,6 +1009,7 @@ describe("useCardDraft — запис", () => {
     expect(runs(o)[1]!.expectedVersion).toBe(v6)
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
     expect(draftState(o.c)).toBe("idle")
+    quiet()
   })
 
   it("«Взяти серверне» в conflict — один кадр назад до серверного рядка", async () => {
@@ -780,6 +1142,11 @@ describe("useCardDraft — запис", () => {
     await flush()
     expect(draftState(o.c)).toBe("unknown")
     expect(status(o.c)).toBe(text("state.unknown"))
+    // Запис міг відбутися: тексту «спробуйте ще раз» тут немає.
+    expect(o.c.querySelector("[data-save-error]")?.textContent).toBe(
+      text("outcome.fateUnknown")
+    )
+    expect(button(o.c, "action.copyCode")).toBeDefined()
     click(o.c, "action.dismiss")
     expect(draftState(o.c)).toBe("idle")
     expect(input(o.c, "title")?.value).toBe("maybe")
@@ -883,15 +1250,16 @@ describe("useCardDraft — одна охорона запису: save, overwrite
     expect(draftState(o.c)).toBe("conflict")
     expect(o.c.querySelector("[data-server]")).toBeNull()
     expect(button(o.c, "action.overwrite")?.disabled).not.toBe(false)
-    // «Взяти серверне» теж чекає: інакше поля на мить показали б стару базу.
-    expect(button(o.c, "action.takeServer")?.disabled).not.toBe(false)
+    // «Взяти серверне» — те саме «Скасувати»: перечитування не чекає.
+    expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
     expect(status(o.c)).toBe(text("state.refreshing"))
     act(() => gate.open())
     await flush()
     expect(
       slot(o.c, "title").querySelector('[data-server="title"]')?.textContent
     ).toBe("theirs")
-    expect(status(o.c)).toBe(text("state.conflict"))
+    expect(status(o.c)).toBe("")
+    expect(reason(o.c)).toBe(text("outcome.conflict"))
     expect(button(o.c, "action.overwrite")?.disabled).toBe(false)
     expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
     click(o.c, "action.overwrite")
@@ -928,21 +1296,38 @@ describe("useCardDraft — перечитування і відмова стан
     expect(draftState(o.c)).toBe("idle")
   })
 
-  it("needsRefresh — «Картка змінилась — оновити» перечитує картку; правки лишаються", async () => {
-    const o = await opened()
+  it("читання чужої зміни упало — картка перечитує себе сама: «Зберегти» діє, «оновити» немає", async () => {
+    const { gate, adapter } = gated()
+    // Пауза після збою — десята частка інтервалу.
+    const o = await opened({
+      adapter,
+      limits: { revalidateIntervalMs: 2_000 },
+    })
     type(o.c, "title", "mine")
+    gate.failing = true
+    await foreignChange(o, { title: "theirs" })
+    expect(o.c.querySelector("[data-error]")).not.toBeNull()
+    expect(storeAhead(o.c)).toBeNull()
     expect(button(o.c, "action.refreshCard")).toBeUndefined()
-    await act(() => o.events.refreshNeeded(TASK, K))
-    expect(button(o.c, "action.save")?.disabled).toBe(true)
-    click(o.c, "action.refreshCard")
-    await flush()
+    gate.failing = false
+    await act(() =>
+      vi.waitFor(() => expect(storeAhead(o.c)).not.toBeNull(), 10_000)
+    )
+    expect(o.c.querySelector("[data-error]")).toBeNull()
     expect(button(o.c, "action.refreshCard")).toBeUndefined()
     expect(input(o.c, "title")?.value).toBe("mine")
     expect(button(o.c, "action.save")?.disabled).toBe(false)
   })
 
-  // ЗП-1: відмова до журналу (`refused`) — «Повторити» активна й шле нову спробу.
-  it("ЗП-1: журнал повний — код data.journal-full біля «Зберегти», правки лишаються; «Повторити» шле знову, з відмовою кодека вимкнена", async () => {
+  it("позначка `needsRefresh` вигляду дії «оновити» картці не дає", async () => {
+    const o = await opened()
+    await act(() => o.events.refreshNeeded(TASK, K))
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
+    expect(button(o.c, "action.refreshCard")).toBeUndefined()
+  })
+
+  // Відмова до журналу (`refused`): новий запис робить «Зберегти», «Повторити» немає.
+  it("журнал повний — код data.journal-full у наполегливому регіоні, правки лишаються; «Зберегти» шле ще раз, з відмовою кодека вимкнена", async () => {
     const o = await opened()
     type(o.c, "title", "mine")
     fillJournal(o)
@@ -951,46 +1336,52 @@ describe("useCardDraft — перечитування і відмова стан
     await flush()
     expect(runs(o)).toHaveLength(sent)
     expect(draftState(o.c)).toBe("failed")
-    const actions = o.c.querySelector('[data-region="card-actions"]')!
+    const assertive = o.c.querySelector('[data-status="security"]')!
     expect(
-      actions
+      assertive
         .querySelector("[data-save-error]")
         ?.getAttribute("data-save-error")
     ).toBe("data.journal-full")
     expect(o.c.querySelector("[data-field-error]")).toBeNull()
     expect(input(o.c, "title")?.value).toBe("mine")
     expect(o.blocks.at(-1)).toBe(true)
-    expect(button(o.c, "action.retry")?.disabled).toBe(false)
-    // ЗП-1: нова спроба шле поточні правки, тож відмова кодека її вимикає.
+    expect(button(o.c, "action.retry")).toBeUndefined()
+    expect(button(o.c, "action.cancel")).toBeDefined()
+    expect(button(o.c, "action.save")?.disabled).toBe(false)
+    // Запис шле поточні правки, тож відмова кодека його вимикає.
     type(o.c, "title", "x".repeat(101))
-    expect(button(o.c, "action.retry")?.disabled).toBe(true)
+    expect(button(o.c, "action.save")?.disabled).toBe(true)
     type(o.c, "title", "mine")
-    expect(button(o.c, "action.retry")?.disabled).toBe(false)
-    // Журнал звільнився: «Повторити» шле ту саму чернетку.
+    expect(button(o.c, "action.save")?.disabled).toBe(false)
+    // Журнал звільнився: «Зберегти» шле ту саму чернетку.
     act(() => o.wire.release())
     await flush()
-    click(o.c, "action.retry")
+    click(o.c, "action.save")
     await flush()
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
     expect(draftState(o.c)).toBe("idle")
     expect(o.c.querySelector("[data-save-error]")).toBeNull()
   })
 
-  // Нова спроба після `refused` — новий запис, тож бере охорону «Зберегти».
-  it("ЗП-1: refused на застарілому рядку — «Повторити» вимкнено, як і «Зберегти»", async () => {
+  it("refused на застарілому рядку — «Зберегти» вимкнено, «Повторити» немає", async () => {
     const o = await opened()
     type(o.c, "title", "mine")
     fillJournal(o)
     click(o.c, "action.save")
     await flush()
     expect(draftState(o.c)).toBe("failed")
-    expect(button(o.c, "action.retry")?.disabled).toBe(false)
+    expect(button(o.c, "action.save")?.disabled).toBe(false)
     await act(() => o.events.rowStale(TASK, K))
     await flush()
     expect(status(o.c)).toContain(text("state.stale"))
     expect(draftState(o.c)).toBe("failed")
     expect(button(o.c, "action.save")?.disabled).toBe(true)
-    expect(button(o.c, "action.retry")?.disabled).toBe(true)
+    expect(button(o.c, "action.retry")).toBeUndefined()
+    // Мутації в журналі немає, тож відмову знімає лише сама чернетка.
+    click(o.c, "action.cancel")
+    expect(draftState(o.c)).toBe("idle")
+    expect(o.c.querySelector("[data-save-error]")).toBeNull()
+    expect(slot(o.c, "title").textContent).not.toContain("mine")
   })
 })
 
@@ -1004,7 +1395,7 @@ describe("useCardDraft — закриття, сховування, несумі�
     // Перший кадр після закриття — без значень чернетки й без блокування.
     expect(o.frames.slice(before).every((f) => !f.includes("mine"))).toBe(true)
     expect(o.blocks[blocked]).toBe(false)
-    const security = o.c.querySelector('[data-card="security"]')!
+    const security = o.c.querySelector('[data-status="security"]')!
     expect(security.textContent).toBe(text("state.purged"))
     expect(security.getAttribute("data-reason")).toBe("signed-out")
     expect(button(o.c, "action.reloadPage")).toBeDefined()
@@ -1030,10 +1421,41 @@ describe("useCardDraft — закриття, сховування, несумі�
     expect(button(o.c, "action.save")).toBeUndefined()
   })
 
+  it("removed: єдина дія «До списку» відкриває список, у DOM немає значень, сторож не питає", async () => {
+    const o = await opened()
+    // Контроль: до видалення значення видно, а з правкою вихід сторож тримає
+    for (const value of ["t1", "body 1"])
+      expect(card(o.c).outerHTML).toContain(value)
+    type(o.c, "title", "secret-draft")
+    expect(card(o.c).outerHTML).toContain("secret-draft")
+    const values = ["secret-draft", "t1", "body 1"]
+    expect(o.guards.at(-1)!.unload()).toBe(true)
+
+    await act(() => o.events.rowRemoved(TASK, K))
+    await flush()
+    for (const value of values) expect(o.c.innerHTML).not.toContain(value)
+    const actions = o.c.querySelectorAll('[data-region="card-actions"] button')
+    expect([...actions].map((node) => node.textContent)).toEqual([
+      text("action.openList"),
+    ])
+    expect(o.nav.openList).not.toHaveBeenCalled()
+    click(o.c, "action.openList")
+    expect(o.nav.openList).toHaveBeenCalledExactlyOnceWith(TASK)
+    const guard = o.guards.at(-1)!
+    expect(guard.unload()).toBe(false)
+    let answer: string | undefined
+    act(() => void (answer = guard.inApp(() => {}, "link")))
+    expect(answer).toBe("leave")
+    expect(o.c.querySelector("dialog")).toBeNull()
+  })
+
   it("hidden — ні значень рядка, ні чернетки в DOM; «Зберегти» вимкнено; чернетку збережено", async () => {
     const o = await opened()
     type(o.c, "title", "secret-draft")
+    await foreignChange(o, { title: "t1-newer" })
+    expect(storeAhead(o.c)).toBe(text("state.storeAhead"))
     await act(() => o.events.rightsNarrowed({ hold: true }))
+    expect(storeAhead(o.c)).toBeNull()
     const html = card(o.c).outerHTML
     for (const secret of ["secret-draft", "t1", "body 1"])
       expect(html).not.toContain(secret)
@@ -1041,6 +1463,7 @@ describe("useCardDraft — закриття, сховування, несумі�
     expect(status(o.c)).toBe(text("state.hidden"))
     expect(draftState(o.c)).toBe("hidden")
     expect(button(o.c, "action.save")?.disabled).toBe(true)
+    expect(button(o.c, "action.cancel")).toBeDefined()
     // Чернетка жива: навігація блокується, а після перечитування поле знову
     // показує правку.
     expect(o.blocks.at(-1)).toBe(true)
@@ -1150,16 +1573,16 @@ describe("useCardDraft — закриття, сховування, несумі�
           base: undefined,
         })
       expect(o.draft.current.state).toBe(state)
-      expect(o.draft.current.dirty).toBe(kept)
+      expect(o.draft.current.edited).toEqual(new Set(kept ? ["title"] : []))
     })
   })
 
-  // `dirty` під `removed` хибне й без скидання, тож скидання видно лише на
+  // `edited` під `removed` порожнє й без скидання, тож скидання видно лише на
   // рядку, що повернувся.
   it("removed скидає чернетку: рядок, що повернувся, не має старої правки", async () => {
     const o = await opened({ probe: true })
     act(() => o.draft.current.setValue("title", "old-draft"))
-    expect(o.draft.current.dirty).toBe(true)
+    expect(o.draft.current.edited).toEqual(new Set(["title"]))
     await act(() => o.events.rowRemoved(TASK, K))
     expect(o.read.current.row?.state).toBe("removed")
     await act(async () => {
@@ -1169,7 +1592,7 @@ describe("useCardDraft — закриття, сховування, несумі�
     })
     expect(o.read.current.row?.state).toBe("synced")
     expect(o.draft.current.values).toMatchObject({ title: "back" })
-    expect(o.draft.current.dirty).toBe(false)
+    expect(o.draft.current.edited).toEqual(new Set())
   })
 
   it("purged над живим рядком — хук не показує нічого", async () => {
@@ -1341,15 +1764,28 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
     o.reopen(K)
     await flush()
     expect(card(o.c).getAttribute("data-state")).toBe("conflict")
-    expect(draftState(o.c)).toBe("conflict")
-    expect(button(o.c, "action.overwrite")?.disabled).toBe(true)
-    expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
-    // Правка після перемонтування дає чернетці базу, але дій відмови не
-    // забирає: «Перезаписати» тепер шле її.
+    const refusal = () => {
+      expect(draftState(o.c)).toBe("conflict")
+      // Чекати перечитування нічого: правок і бази в чернетки немає.
+      expect(status(o.c)).toBe("")
+      expect(reason(o.c)).toBe(text("outcome.conflict"))
+      expect(button(o.c, "action.refreshCard")).toBeUndefined()
+      expect(button(o.c, "action.overwrite")?.disabled).toBe(true)
+      expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
+    }
+    refusal()
+    // Правка після перемонтування — нова чернетка: чужої відмови вона не
+    // показує, а «Скасувати» скидає лише її.
     type(o.c, "notes", "later")
-    expect(draftState(o.c)).toBe("conflict")
-    expect(button(o.c, "action.overwrite")?.disabled).toBe(false)
-    expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
+    expect(draftState(o.c)).toBe("idle")
+    expect(button(o.c, "action.save")?.disabled).toBe(false)
+    expect(button(o.c, "action.overwrite")).toBeUndefined()
+    expect(button(o.c, "action.takeServer")).toBeUndefined()
+    click(o.c, "action.cancel")
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("conflict")
+    expect(input(o.c, "notes")?.value).toBe("body 1")
+    refusal()
     click(o.c, "action.takeServer")
     await flush()
     expect(card(o.c).getAttribute("data-state")).toBe("synced")
@@ -1432,5 +1868,847 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
     act(() => o.holder.replace(undefined, "signed-out"))
     expect(o.draft.current.state).toBe("purged")
     expect(o.draft.current.values).toEqual({})
+  })
+})
+
+describe("CardHost — стан, дії й фокус", () => {
+  const primary = (c: HTMLElement) =>
+    [...c.querySelectorAll('[data-variant="primary"]')].map(
+      (b) => b.textContent
+    )
+  /** The tone of the band the polite region stands in; `null` — no band. */
+  const band = (c: HTMLElement) =>
+    c
+      .querySelector('[data-status="status"]')!
+      .closest(".simetra-notice")!
+      .getAttribute("data-tone")
+
+  const invalid = (path: string) =>
+    failedWrite({
+      code: "command.invalid",
+      path,
+      pathKind: "attribute",
+      fate: "not_applied",
+    })
+  /** A press of «Save» with the focus on it; the answer waits for `answer`. */
+  async function pressed(o: Opened) {
+    type(o.c, "title", "mine")
+    o.wire.hold = true
+    const save = button(o.c, "action.save")!
+    save.focus()
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("saving")
+    expect(document.activeElement).toBe(save)
+    return {
+      save,
+      async answer(reply: ReturnType<typeof failedWrite>) {
+        o.wire.replies.push(reply)
+        act(() => o.wire.release())
+        await flush()
+        expect(draftState(o.c)).toBe("failed")
+      },
+    }
+  }
+
+  it("одна первинна дія — «Зберегти»; у роботі вона зайнята, а форма не зсунута смугою", async () => {
+    const o = await opened()
+    const { save } = await pressed(o)
+    expect(primary(o.c)).toEqual([text("action.save")])
+    expect(save.getAttribute("aria-busy")).toBe("true")
+    expect(status(o.c)).toBe(text("state.pending"))
+    expect(band(o.c)).toBeNull()
+    act(() => o.wire.release())
+    await flush()
+    expect(save.getAttribute("aria-busy")).toBeNull()
+  })
+
+  it("новіший рядок під час правки — смуга", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    expect(band(o.c)).toBeNull()
+    await foreignChange(o, { title: "theirs" })
+    expect(storeAhead(o.c)).toBe(text("state.storeAhead"))
+    expect(band(o.c)).toBe("warning")
+  })
+
+  it.each([
+    ["title", "input"],
+    // У вибору це кнопка, а не прихований input форми.
+    ["status", "[role=combobox]"],
+    ["notes", "textarea"],
+  ])(
+    "відмова поля %s — фокус на ньому, опис каже причину; власних регіонів поле не має",
+    async (name, control) => {
+      const o = await opened()
+      await (await pressed(o)).answer(invalid(name))
+      const field = slot(o.c, name).querySelector(control)!
+      expect(document.activeElement).toBe(field)
+      expect(field.getAttribute("aria-invalid")).toBe("true")
+      expect(field.getAttribute("aria-expanded")).not.toBe("true")
+      expect(
+        document.getElementById(field.getAttribute("aria-describedby")!)
+          ?.textContent
+      ).toBe(text("outcome.invalid"))
+      expect(o.c.querySelector("[data-save-error]")).toBeNull()
+      expect(o.c.querySelector("[role=alert]")).toBeNull()
+      expect(slot(o.c, name).querySelector("[aria-live]")).toBeNull()
+    }
+  )
+
+  it("фокус впав на body — теж на поле з відмовою", async () => {
+    const o = await opened()
+    const { save, answer } = await pressed(o)
+    save.blur()
+    expect(document.activeElement).toBe(document.body)
+    await answer(invalid("title"))
+    expect(document.activeElement).toBe(input(o.c, "title"))
+  })
+
+  it("відмов кілька — фокус на першому полі в порядку картки", async () => {
+    const o = await opened()
+    const { answer } = await pressed(o)
+    type(o.c, "title", "x".repeat(101))
+    await answer(invalid("notes"))
+    expect(document.activeElement).toBe(input(o.c, "title"))
+  })
+
+  it("фокус деінде — в іншому полі картки чи поза нею — лишається", async () => {
+    const outside = document.body.appendChild(document.createElement("input"))
+    try {
+      for (const elsewhere of [
+        (o: Opened) => input(o.c, "notes")!,
+        () => outside,
+      ]) {
+        const o = await opened()
+        const { answer } = await pressed(o)
+        elsewhere(o).focus()
+        await answer(invalid("title"))
+        expect(document.activeElement).toBe(elsewhere(o))
+        cleanup()
+      }
+    } finally {
+      outside.remove()
+    }
+  })
+
+  it("відмова без поля — у наполегливому регіоні, фокус лишається на «Зберегти»", async () => {
+    const o = await opened()
+    const { save, answer } = await pressed(o)
+    await answer(
+      failedWrite({ code: "command.forbidden", fate: "not_applied" })
+    )
+    expect(
+      o.c.querySelector('[data-status="security"] [data-save-error]')
+        ?.textContent
+    ).toBe(text("outcome.forbidden"))
+    expect(document.activeElement).toBe(save)
+    // Причину вже каже смуга: «Не збережено» поруч її повторило б.
+    expect(status(o.c)).toBe("")
+  })
+
+  it("застарілість рядка видно й тоді, коли причину каже смуга", async () => {
+    const o = await opened()
+    await reach(o, "failed", "host")
+    await act(() => o.events.rowStale(TASK, K))
+    await flush()
+    expect(reason(o.c)).toBe(text("outcome.tryAgain"))
+    expect(status(o.c)).toBe(text("state.stale"))
+  })
+
+  it.each<[string, MessageKey, (o: Opened) => Promise<void>]>([
+    [
+      "hidden",
+      "state.hidden",
+      (o) => act(() => o.events.rightsNarrowed({ hold: true })),
+    ],
+    [
+      "removed",
+      "state.removed",
+      (o) => act(() => o.events.rowRemoved(TASK, K)),
+    ],
+    // Конфлікт запису поза карткою: власної відмови, а з нею й смуги, немає.
+    [
+      "conflict без власної відмови",
+      "state.conflict",
+      async (o) => {
+        seed(o.fake, 2, 2)
+        await reach(o, "conflict", "host")
+        o.reopen(key(2))
+        await flush()
+        o.reopen(K)
+        await flush()
+        type(o.c, "notes", "later")
+      },
+    ],
+  ])("%s — назва стану смугою", async (_, name, event) => {
+    const o = await opened()
+    expect(band(o.c)).toBeNull()
+    await event(o)
+    expect(status(o.c)).toBe(text(name))
+    expect(reason(o.c)).toBeUndefined()
+    expect(band(o.c)).toBe("warning")
+  })
+
+  it("картка лише для читання показує довге значення цілком", async () => {
+    const remove = installStyles("simetra-card__value")
+    try {
+      const title = "Довга назва ".repeat(8).trim()
+      const o = await tooLarge({}, { title })
+      const view = slot(o.c, "title").querySelector<HTMLElement>(
+        '[data-field="title"]'
+      )!
+      expect(input(o.c, "title")).toBeNull()
+      expect(view.textContent).toBe(title)
+      for (const node of [view, view.parentElement!]) {
+        // Значення переноситься, а не обрізається.
+        const { overflow, whiteSpace } = getComputedStyle(node)
+        expect(overflow).not.toBe("hidden")
+        expect(whiteSpace).not.toBe("nowrap")
+      }
+    } finally {
+      remove()
+    }
+  })
+
+  it("«Зараз на сервері» над лінивим полем — скелетон, доки значення не прийшло", async () => {
+    const o = await opened({
+      objects: [{ ...task, tabularSections: [] }, ...OBJECTS.slice(1)],
+    })
+    type(o.c, "notes", "mine")
+    o.wire.hold = true
+    click(o.c, "action.save")
+    await flush()
+    // Сигнал дочитує шапку без лінивого поля, а читання картки сервер тримає.
+    await act(() =>
+      o.events.fieldStale(TASK, K, { title: "theirs", notes: "their notes" })
+    )
+    act(() => o.wire.release())
+    await flush()
+    const place = () =>
+      slot(o.c, "notes").querySelector(".simetra-card__server")
+    // Шапку вже перечитано, ліниве поле ще ні.
+    expect(input(o.c, "title")?.value).toBe("theirs")
+    expect(draftState(o.c)).toBe("conflict")
+    expect(place()?.textContent).toContain(text("state.onServer"))
+    expect(place()?.querySelector(".simetra-skeleton")).not.toBeNull()
+    expect(o.c.querySelector('[data-server="notes"]')).toBeNull()
+    expect(o.c.innerHTML).not.toContain("body 1")
+    await act(() => o.events.release())
+    await flush()
+    expect(o.c.querySelector('[data-server="notes"]')?.textContent).toBe(
+      "their notes"
+    )
+  })
+
+  // Шлях може назвати реквізит, якого в картці немає: мовчати про відмову не
+  // можна.
+  it("відмова реквізиту, якого картка не показує, — у наполегливому регіоні", async () => {
+    const o = await opened()
+    await (await pressed(o)).answer(invalid("org"))
+    // Назви в картці немає, тож і смуга її не вигадує.
+    expect(
+      o.c.querySelector('[data-status="security"] [data-save-error]')
+        ?.textContent
+    ).toBe(text("outcome.invalid"))
+  })
+
+  // Без редактора відмову ні з чим зв'язати: диктор не дійшов би до неї.
+  describe("відмова поля, яке стало лише для читання", () => {
+    /** Назва поля з його підпису: смуга мусить казати ту саму. */
+    const label = (o: Opened) =>
+      slot(o.c, "title").querySelector("label")!.textContent
+    async function readOnlyRefusal() {
+      const o = await opened()
+      o.wire.replies.push(invalid("title"))
+      act(
+        () =>
+          void writerOf(o.runtime).update(
+            TASK,
+            K,
+            { title: "other" },
+            { expectedVersion: versionOf(o) }
+          )
+      )
+      await flush()
+      // Поки поле редаговане, відмова — його опис.
+      expect(o.c.querySelectorAll("[data-field-error]")).toHaveLength(1)
+      expect(o.c.querySelector("[data-save-error]")).toBeNull()
+      await act(() => o.events.rowStale(TASK, K))
+      await flush()
+      expect(input(o.c, "title")).toBeNull()
+      return o
+    }
+
+    it("її каже наполегливий регіон, один раз", async () => {
+      const o = await readOnlyRefusal()
+      expect(o.c.querySelector("[data-field-error]")).toBeNull()
+      expect(
+        o.c.querySelector('[data-status="security"] [data-save-error]')
+          ?.textContent
+      ).toBe(`${label(o)}: ${text("outcome.invalid")}`)
+      expect(label(o)).not.toBe("")
+      expect(o.c.querySelectorAll("[data-save-error]")).toHaveLength(1)
+    })
+
+    it.each<[string, (o: Opened) => Promise<void>]>([
+      ["hidden", (o) => act(() => o.events.rightsNarrowed({ hold: true }))],
+      ["removed", (o) => act(() => o.events.rowRemoved(TASK, K))],
+      [
+        "purged",
+        async (o) => act(() => o.holder.replace(undefined, "signed-out")),
+      ],
+    ])(
+      "%s — ні тексту, ні назви поля, ні коду відмови, ні значень",
+      async (_, event) => {
+        const o = await readOnlyRefusal()
+        const secrets = [
+          text("outcome.invalid"),
+          `${label(o)}: `,
+          `>${label(o)}<`,
+          "data-save-error",
+          "command.invalid",
+          "t1",
+          "body 1",
+        ]
+        for (const secret of secrets) expect(o.frames.at(-1)).toContain(secret)
+        const before = o.frames.length
+        await event(o)
+        const frames = o.frames.slice(before)
+        expect(frames.length).toBeGreaterThan(0)
+        for (const frame of frames)
+          for (const secret of [...secrets, "other"])
+            expect(frame).not.toContain(secret)
+      }
+    )
+  })
+
+  it("відмова запису поза карткою фокуса не рухає", async () => {
+    const o = await opened()
+    o.wire.replies.push(invalid("title"))
+    act(
+      () =>
+        void writerOf(o.runtime).update(
+          TASK,
+          K,
+          { title: "other" },
+          { expectedVersion: versionOf(o) }
+        )
+    )
+    await flush()
+    expect(
+      slot(o.c, "title").querySelector("[data-field-error]")
+    ).not.toBeNull()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it("натиснута дія зникла — фокус на картці, а відмова поля веде його далі", async () => {
+    const o = await opened()
+    await reach(o, "failed", "host")
+    button(o.c, "action.retry")!.focus()
+    o.wire.hold = true
+    click(o.c, "action.retry")
+    await flush()
+    expect(button(o.c, "action.retry")).toBeUndefined()
+    expect(document.activeElement).toBe(card(o.c))
+    o.wire.replies.push(invalid("title"))
+    act(() => o.wire.release())
+    await flush()
+    expect(document.activeElement).toBe(input(o.c, "title"))
+    button(o.c, "action.cancel")!.focus()
+    click(o.c, "action.cancel")
+    expect(button(o.c, "action.cancel")).toBeUndefined()
+    expect(document.activeElement).toBe(card(o.c))
+  })
+})
+
+/** The code is nowhere a person reads: text, `title`, `aria-label`. */
+function expectNoCode(root: HTMLElement, code: string) {
+  expect(root.textContent).not.toContain(code)
+  for (const node of root.querySelectorAll("[title], [aria-label]")) {
+    expect(node.getAttribute("title") ?? "").not.toContain(code)
+    expect(node.getAttribute("aria-label") ?? "").not.toContain(code)
+  }
+}
+
+describe("CardHost — тексти замість кодів (UI-3а)", () => {
+  const writeText = vi.fn<(code: string) => Promise<void>>(async () => {})
+  const withClipboard = () => {
+    writeText.mockClear()
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+  }
+  afterEach(() => void vi.unstubAllGlobals())
+
+  async function refused(error: Parameters<typeof failedWrite>[0]) {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    o.wire.replies.push(failedWrite(error))
+    click(o.c, "action.save")
+    await flush()
+    return o
+  }
+
+  it("відмова біля «Зберегти» — текст, код у data-* і в буфері", async () => {
+    withClipboard()
+    const o = await refused({ code: "command.forbidden", fate: "not_applied" })
+    const alert = o.c.querySelector("[data-save-error]")!
+    expect(alert.getAttribute("data-save-error")).toBe("command.forbidden")
+    expect(alert.textContent).toBe(text("outcome.forbidden"))
+    expectNoCode(o.c, "command.forbidden")
+    await act(async () => click(o.c, "action.copyCode"))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("command.forbidden")
+  })
+
+  it("відмова сервера біля поля — текст, код лише в атрибуті, без кнопки", async () => {
+    const o = await refused({
+      code: "command.invalid",
+      path: "title",
+      pathKind: "attribute",
+      fate: "not_applied",
+    })
+    const field = slot(o.c, "title")
+    const alert = field.querySelector("[data-field-error]")!
+    expect(alert.getAttribute("data-field-error")).toBe("command.invalid")
+    expect(alert.textContent).toBe(text("outcome.invalid"))
+    expectNoCode(o.c, "command.invalid")
+    expect(button(o.c, "action.copyCode")).toBeUndefined()
+  })
+
+  it("відмова кодека вводу — текст без кнопки копіювання", async () => {
+    const o = await opened()
+    type(o.c, "title", "x".repeat(101))
+    const field = slot(o.c, "title")
+    expect(field.querySelector("[data-field-error]")?.textContent).toBe(
+      text("outcome.invalid")
+    )
+    expect(button(field, "action.copyCode")).toBeUndefined()
+  })
+
+  it("без clipboard чи з його відмовою кнопка мовчки нічого не робить", async () => {
+    vi.stubGlobal("navigator", {})
+    const o = await refused({ code: "command.forbidden", fate: "not_applied" })
+    const failures: unknown[] = []
+    const onError = (event: Event) => {
+      event.preventDefault()
+      failures.push(event)
+    }
+    const onRejection = (reason: unknown) => void failures.push(reason)
+    window.addEventListener("error", onError)
+    window.addEventListener("unhandledrejection", onError)
+    // jsdom події відхиленого проміса не шле: її дає лише Node.
+    process.on("unhandledRejection", onRejection)
+    try {
+      click(o.c, "action.copyCode")
+      vi.stubGlobal("navigator", {
+        clipboard: { writeText: () => Promise.reject(new Error("denied")) },
+      })
+      click(o.c, "action.copyCode")
+      await flush()
+      await new Promise((done) => setTimeout(done, 0))
+      expect(failures).toEqual([])
+    } finally {
+      window.removeEventListener("error", onError)
+      window.removeEventListener("unhandledrejection", onError)
+      process.off("unhandledRejection", onRejection)
+    }
+  })
+
+  // Рядок показує відмову запису поза карткою, а стан власної спроби чернетки
+  // називає `label` картки.
+  async function behindForeignRefusal() {
+    const o = await opened()
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
+    act(
+      () =>
+        void writerOf(o.runtime).update(
+          TASK,
+          K,
+          { notes: "other" },
+          { expectedVersion: versionOf(o) }
+        )
+    )
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("failed")
+    type(o.c, "title", "mine")
+    return o
+  }
+
+  it("власна спроба в дорозі за відмови поза карткою — «Saving…»", async () => {
+    const o = await behindForeignRefusal()
+    o.wire.hold = true
+    click(o.c, "action.save")
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("failed")
+    expect(draftState(o.c)).toBe("saving")
+    expect(status(o.c)).toBe(text("state.pending"))
+  })
+
+  it("власна спроба без відповіді за відмови поза карткою — unknown", async () => {
+    const o = await behindForeignRefusal()
+    o.wire.replies.push(new Error("network"))
+    click(o.c, "action.save")
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("failed")
+    expect(draftState(o.c)).toBe("unknown")
+    expect(status(o.c)).toBe(text("state.unknown"))
+  })
+
+  it("помилка читання — текст, код лише в data-error, кнопка поза живим регіоном", async () => {
+    withClipboard()
+    const o = await opened({
+      adapter: (fake) => ({
+        capabilities: fake.adapter.capabilities,
+        async read(items) {
+          const answer = await fake.adapter.read(items)
+          return {
+            ...answer,
+            items: answer.items.map(() => ({
+              ok: false as const,
+              error: { code: "command.unavailable" as const },
+            })),
+          }
+        },
+      }),
+    })
+    const node = o.c.querySelector("[data-error]")!
+    expect(node.getAttribute("data-error")).toBe("command.unavailable")
+    expect(status(o.c)).toBe(text("outcome.tryAgain"))
+    expectNoCode(o.c, "command.unavailable")
+    await act(async () => click(o.c, "action.copyCode"))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("command.unavailable")
+  })
+
+  const titled: ClientCatalog["objects"] = OBJECTS.map((object, i) =>
+    i !== 0
+      ? object
+      : {
+          ...object,
+          attributes: object.attributes.map((a) =>
+            a.name === "title" ? { ...a, title: { uk: "Назва" } } : a
+          ),
+          tabularSections: object.tabularSections.map((s) => ({
+            ...s,
+            attributes: s.attributes.map((a) =>
+              a.name === "qty" ? { ...a, title: { en: "Quantity" } } : a
+            ),
+          })),
+        }
+  )
+
+  it("підпис поля й колонки ТЧ — translate, інакше title, інакше ім'я", async () => {
+    const label = (o: Opened, name: string) =>
+      slot(o.c, name).querySelector("label")?.textContent
+    const headers = (o: Opened) =>
+      [...o.c.querySelectorAll('[data-section="lines"] th')].map(
+        (th) => th.textContent
+      )
+    const own = await opened({ objects: titled, messages: { locale: "uk" } })
+    expect(label(own, "title")).toBe("Назва")
+    expect(label(own, "notes")).toBe("notes")
+    expect(headers(own)).toContain("Quantity")
+    const names = (o: Opened) =>
+      [...o.c.querySelectorAll("h1, h2")].map((h) => h.textContent)
+    // Представлення в записі каталогу немає, тож рядок називає його ключ.
+    expect(names(own)).toEqual([`Task ${K}`, "lines"])
+    expect(button(own.c, "action.save")).toBeUndefined()
+    expect(own.c.textContent).toContain(uk["action.save"])
+    cleanup()
+    const keys: Record<string, string> = {
+      [`catalog.${TASK}`]: "Задача",
+      [`catalog.${TASK}.title`]: "Тема",
+      [`catalog.${TASK}.lines`]: "Рядки",
+      [`catalog.${TASK}.lines.qty`]: "Штук",
+    }
+    const app = await opened({
+      objects: titled,
+      messages: { locale: "uk", translate: (k) => keys[k] ?? k },
+    })
+    expect(label(app, "title")).toBe("Тема")
+    expect(label(app, "notes")).toBe("notes")
+    expect(headers(app)).toContain("Штук")
+    expect(names(app)).toEqual([`Задача ${K}`, "Рядки"])
+  })
+})
+
+describe("CardHost — сторож виходу", () => {
+  const question = (o: Opened) =>
+    o.c.querySelector<HTMLDialogElement>("dialog[open]")
+  const guardOf = (o: Opened) => o.guards.at(-1)!
+  /** Asks the guard as the adapter does; `moved` is the repeated move. */
+  function leave(o: Opened, by: ExitBy = "link") {
+    const moved = vi.fn()
+    let answer: "leave" | "stay" | undefined
+    act(() => void (answer = guardOf(o).inApp(moved, by)))
+    return { moved, answer }
+  }
+  /** A card whose own save waits for the answer of the server. */
+  async function saving(o: Opened) {
+    type(o.c, "title", "mine")
+    o.wire.hold = true
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("saving")
+  }
+  const answered = async (o: Opened) => {
+    act(() => o.wire.release())
+    await flush()
+  }
+
+  it("чиста картка відпускає; з правкою — питання, фокус на «Лишитися»", async () => {
+    const o = await opened()
+    expect(leave(o)).toMatchObject({ answer: "leave" })
+    expect(guardOf(o).unload()).toBe(false)
+    type(o.c, "title", "mine")
+    const { answer, moved } = leave(o)
+    expect(answer).toBe("stay")
+    expect(guardOf(o).unload()).toBe(true)
+    expect(question(o)?.textContent).toContain(text("exit.title"))
+    expect(document.activeElement).toBe(button(o.c, "exit.stay"))
+    expect(moved).not.toHaveBeenCalled()
+  })
+
+  it("сторож один на картку: кадри його не міняють", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    type(o.c, "title", "mine too")
+    leave(o)
+    expect(o.guards.length).toBeGreaterThan(2)
+    expect(new Set(o.guards).size).toBe(1)
+  })
+
+  it.each<[string, (o: Opened) => void]>([
+    ["«Лишитися»", (o) => click(o.c, "exit.stay")],
+    ["Esc", (o) => act(() => pressEscape(question(o)!))],
+  ])(
+    "%s — картка лишається, фокус там, де був; збереження її не закриває",
+    async (_, stay) => {
+      const o = await opened()
+      type(o.c, "title", "mine")
+      input(o.c, "title")!.focus()
+      const { moved } = leave(o)
+      stay(o)
+      expect(question(o)).toBeNull()
+      expect(document.activeElement).toBe(input(o.c, "title"))
+      click(o.c, "action.save")
+      await flush()
+      expect(draftState(o.c)).toBe("idle")
+      expect(o.blocks.at(-1)).toBe(false)
+      expect(moved).not.toHaveBeenCalled()
+    }
+  )
+
+  it("браузер закрив вікно без `cancel` — наступний перехід питає знову", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    leave(o)
+    act(() => pressEscape(question(o)!, true))
+    await act(() => new Promise<void>((done) => setTimeout(done, 5)))
+    expect(o.c.querySelector("dialog")).toBeNull()
+    leave(o)
+    expect(question(o)).not.toBeNull()
+  })
+
+  it.each<ExitBy>(["link", "history"])(
+    "«Вийти» повторює останній зупинений перехід один раз (%s)",
+    async (by) => {
+      const o = await opened()
+      type(o.c, "title", "mine")
+      const first = leave(o)
+      const last = leave(o, by)
+      click(o.c, "exit.leave")
+      expect(question(o)).toBeNull()
+      expect(last.moved).toHaveBeenCalledTimes(1)
+      act(() => o.unmount())
+      expect(last.moved).toHaveBeenCalledTimes(1)
+      expect(first.moved).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each<[ExitBy, number]>([
+    ["link", 1],
+    ["history", 0],
+  ])(
+    "під час збереження — без питання; після успіху %s повторено %i раз",
+    async (by, times) => {
+      const o = await opened()
+      await saving(o)
+      const { answer, moved } = leave(o, by)
+      expect(answer).toBe("stay")
+      expect(question(o)).toBeNull()
+      expect(guardOf(o).unload()).toBe(true)
+      expect(moved).not.toHaveBeenCalled()
+      await answered(o)
+      expect(moved).toHaveBeenCalledTimes(times)
+      expect(question(o)).toBeNull()
+    }
+  )
+
+  it("відмова збереження після зупинки — питання; без відповіді ніхто не виходить", async () => {
+    const o = await opened()
+    await saving(o)
+    const { moved } = leave(o)
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
+    await answered(o)
+    expect(draftState(o.c)).toBe("failed")
+    expect(question(o)).not.toBeNull()
+    expect(moved).not.toHaveBeenCalled()
+  })
+
+  it("правка після посилання — питання вже під час збереження", async () => {
+    const o = await opened()
+    await saving(o)
+    type(o.c, "title", "later")
+    leave(o)
+    expect(question(o)).not.toBeNull()
+  })
+
+  it("правка й перехід тієї самої події — питання, кадру ще не було", async () => {
+    const o = await opened()
+    const moved = vi.fn()
+    act(() => {
+      fireEvent.change(input(o.c, "title")!, { target: { value: "mine" } })
+      expect(guardOf(o).inApp(moved, "link")).toBe("stay")
+    })
+    expect(question(o)).not.toBeNull()
+  })
+
+  it("«Зберегти» й перехід тієї самої події — чекає, а не питає; вихід після успіху", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    o.wire.hold = true
+    const moved = vi.fn()
+    act(() => {
+      fireEvent.click(button(o.c, "action.save")!)
+      expect(guardOf(o).inApp(moved, "link")).toBe("stay")
+    })
+    expect(question(o)).toBeNull()
+    await answered(o)
+    expect(moved).toHaveBeenCalledTimes(1)
+  })
+
+  it("#807: перемонтована картка з відмовою журналу питає; «Скасувати» відпускає", async () => {
+    const o = await opened()
+    seed(o.fake, 2, 2)
+    await reach(o, "failed", "host")
+    o.reopen(key(2))
+    await flush()
+    expect(leave(o).answer).toBe("leave")
+    o.reopen(K)
+    await flush()
+    expect(draftState(o.c)).toBe("failed")
+    expect(guardOf(o).unload()).toBe(true)
+    expect(leave(o).answer).toBe("stay")
+    expect(question(o)).not.toBeNull()
+    click(o.c, "exit.stay")
+    click(o.c, "action.cancel")
+    await flush()
+    expect(leave(o).answer).toBe("leave")
+  })
+
+  it("hidden за відкритого питання — питання лишається й значень не називає", async () => {
+    const o = await opened()
+    type(o.c, "title", "secret")
+    leave(o)
+    await act(() => o.events.rightsNarrowed({ hold: true }))
+    expect(draftState(o.c)).toBe("hidden")
+    expect(question(o)).not.toBeNull()
+    expect(o.c.innerHTML).not.toContain("secret")
+    expect(leave(o).answer).toBe("stay")
+  })
+
+  it("removed за відкритого питання — питання закрито, зупинене посилання пішло", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    const { moved } = leave(o)
+    await act(() => o.events.rowRemoved(TASK, K))
+    await flush()
+    expect(o.c.querySelector("dialog")).toBeNull()
+    expect(moved).toHaveBeenCalledTimes(1)
+  })
+
+  // Рантайм, закритий сам, дає кадр `purged` тій самій картці; заміна в
+  // тримачі — розмонтування.
+  const CLOSINGS: [string, (o: Opened) => void][] = [
+    ["кадр purged", (o) => o.runtime.dispose()],
+    ["розмонтування", (o) => o.holder.replace(undefined, "signed-out")],
+  ]
+  describe.each(CLOSINGS)("закриття картки: %s", (_, close) => {
+    it.each<ExitBy>(["link", "history"])(
+      "показаний перехід забуто (%s)",
+      async (by) => {
+        const o = await opened()
+        type(o.c, "title", "mine")
+        const { moved } = leave(o, by)
+        expect(question(o)).not.toBeNull()
+        act(() => close(o))
+        expect(draftState(o.c)).toBe("purged")
+        expect(o.c.querySelector("dialog")).toBeNull()
+        act(() => o.unmount())
+        expect(moved).not.toHaveBeenCalled()
+      }
+    )
+
+    // Рантайм уже закрито, правки скинуто: втрачати нічого, а зупинений
+    // перехід на вхід ніхто б не повторив.
+    it.each<ExitBy>(["link", "history"])(
+      "перехід у тому самому такті, до кадру, проходить одразу (%s)",
+      async (by) => {
+        const o = await opened()
+        type(o.c, "title", "mine")
+        const moved = vi.fn()
+        act(() => {
+          close(o)
+          expect(guardOf(o).unload()).toBe(false)
+          expect(guardOf(o).inApp(moved, by)).toBe("leave")
+        })
+        expect(draftState(o.c)).toBe("purged")
+        expect(o.c.querySelector("dialog")).toBeNull()
+        expect(moved).not.toHaveBeenCalled()
+      }
+    )
+  })
+
+  it("запис поза чернеткою й вихід тієї самої події — чекає без питання; вихід після успіху", async () => {
+    const o = await opened()
+    o.wire.hold = true
+    const moved = vi.fn()
+    act(() => {
+      writerOf(o.runtime).update(
+        TASK,
+        K,
+        { notes: "x" },
+        { expectedVersion: versionOf(o) }
+      )
+      expect(guardOf(o).unload()).toBe(true)
+      expect(guardOf(o).inApp(moved, "link")).toBe("stay")
+    })
+    expect(question(o)).toBeNull()
+    await answered(o)
+    expect(moved).toHaveBeenCalledTimes(1)
+  })
+
+  it("пропущений перехід забуває зупинений, а не повторює його слідом", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    const stopped = leave(o)
+    // Правки вже скинуто, а кадру без них ще немає: новий перехід проходить.
+    act(() => {
+      fireEvent.click(button(o.c, "action.cancel")!)
+      expect(guardOf(o).inApp(vi.fn(), "link")).toBe("leave")
+    })
+    act(() => o.unmount())
+    expect(stopped.moved).not.toHaveBeenCalled()
+  })
+
+  it("сторож розмонтованої картки відпускає перехід, який тримав хтось інший", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    const guard = guardOf(o)
+    act(() => o.unmount())
+    expect(guard.inApp(vi.fn(), "link")).toBe("leave")
   })
 })

@@ -55,19 +55,19 @@ export const informationRegisterKind: KindDefinition = {
   // DISTINCT. Підлеглий переписує рухи за реєстратором (PK) і так само тримає
   // ключ запису.
   registerKeys(obj) {
-    const subordinate =
-      (obj as InformationRegister).writeMode === "RecorderSubordinate"
+    const { writeMode, periodicity } = obj as InformationRegister
+    const subordinate = writeMode === "RecorderSubordinate"
     return {
       movementsPrimaryKey: subordinate ? "recorder" : "none",
+      ...(subordinate ? {} : { source: "records" as const }),
       recordKeyUnique: true,
       movementIndexes: false,
       totals: false,
       additiveResources: false,
-      // Зрізи мають сенс лише над періодом, а неперіодичний регістр його не має.
+      // Зріз бере останній запис за періодом, тож без періоду його немає, а
+      // записи підлеглого регістра напряму не читаються.
       virtualTables:
-        (obj as InformationRegister).periodicity === "NonPeriodic"
-          ? []
-          : ["sliceLast", "sliceFirst"],
+        subordinate || periodicity === "NonPeriodic" ? [] : ["sliceLast"],
     }
   },
   elementReferences: (obj) => [

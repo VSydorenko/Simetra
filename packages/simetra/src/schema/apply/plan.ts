@@ -17,7 +17,6 @@ import {
 import {
   diffCatalogModels,
   judgeCatalogCompatibility,
-  PROVIDER_API_ROLES,
   PROVIDER_IDENTITY_SOURCES,
   PROVIDER_LOGIN_ROLES,
   PROVIDER_SCHEMAS,
@@ -85,7 +84,7 @@ import {
 } from "./predefined-seed"
 import { desiredForApply, type ApplyDesired } from "./desired"
 import { applyDiagnostic } from "./diagnostic"
-import { driftGate, type DriftReport } from "./drift"
+import { driftGate } from "./drift"
 import {
   environmentMismatch,
   environmentSteps,
@@ -158,7 +157,8 @@ import {
   preservationTypeRefusals,
   preservationTypeStepRefusals,
   readReservedNames,
-  readWritePath,
+  promotionDriftRefusal,
+  readDescendants,
   renameIntent,
   stepConversions,
   unclassifiedRemovals,
@@ -175,7 +175,6 @@ import {
   type TypePresence,
   type RenameIntent,
   type TransitionVerdict,
-  type WritePath,
 } from "./promotion"
 import { readSessionSearchPath } from "./settings"
 import { currentDatabaseLocaleRefusal } from "./postgres-cluster"
@@ -992,7 +991,13 @@ export async function buildPlan(
   // до будь-якої тіні й до гілки промоції (спека designer
   // §3.2): тінь без ролі впала б сирою помилкою гранту, а план промоції будує свої тіні
   const parse = await loadSqlParser()
-  const roles = await checkRoles(dbs.reader, o.target, desired.sql, parse)
+  const roles = await checkRoles(
+    dbs.reader,
+    o.target,
+    desired.sql,
+    model.policyFunctions,
+    parse
+  )
   if (roles.refusal !== undefined) return refused(roles.refusal)
 
   // 2а. Власники цілі — до будь-якого витягу: об'єкт ролі, членом якої роль
@@ -1113,6 +1118,23 @@ export async function buildPlan(
       throw new Error(
         "the promotion verdict names a record that was not passed"
       )
+    // Попереджень гейта дрейфу тут немає: їхня порада — дозвіл `drift`, а
+    // промоції він не відкриває
+    const drifted = promotionDriftRefusal({
+      verdict,
+      tables: input.record.tables.map((t) => ({
+        schema: t.schema,
+        name: t.from,
+      })),
+      applied: appliedState?.catalog,
+      live: gateWitness.extracted.model,
+      parse,
+      file: input.file,
+    })
+    if (drifted !== undefined)
+      return refused(
+        dedupe([...sources.warnings, ...transition.diagnostics, drifted])
+      )
     return planPromotion({
       engine,
       dbs,
@@ -1122,7 +1144,6 @@ export async function buildPlan(
       scope,
       live,
       desired,
-      drift,
       fromHash,
       identity,
       targetOwners,
@@ -1493,7 +1514,6 @@ interface PromotionContext {
   scope: EngineScope
   live: Witness
   desired: ApplyDesired
-  drift: DriftReport | null
   fromHash: string | null
   /** Факти сервера й голова ledger цілі, прочитані разом зі станом. */
   identity: Pick<PlanArtifact, "server" | "ledgerHead">
@@ -1564,7 +1584,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     name: t.to,
   }))
 
-  // Послідовність поза схемою таблиці і шлях запису через API
+  // Послідовність поза схемою таблиці й нащадки таблиць одиниці
   // (спека промоції §8) — на живій цілі, до тіні й копій: обидва — відмова з
   // порадою, і жодна копія тут нічого не уточнить
   const blocked = await dbs.reader.transaction(
@@ -1572,13 +1592,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     "rollback",
     async (tx) => [
       ...(await foreignSequenceRefusals(tx, { record, file: c.file })),
-      ...writePathRefusal(
-        oldTables,
-        await readWritePath(tx, {
-          tables: oldTables,
-          apiRoles: Object.values(PROVIDER_API_ROLES),
-        })
-      ),
+      ...(await descendantRefusals(tx, oldTables, { record, file: c.file })),
     ]
   )
   if (blocked.length > 0) return refused(dedupe([...c.diagnostics, ...blocked]))
@@ -2030,7 +2044,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
   }
   const permissions = requiredPermissions({
     steps,
-    drift: c.drift,
+    drift: null,
     promotion: section,
   })
 
@@ -2050,7 +2064,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       engine: engine.identity,
       steps,
       requiredPermissions: permissions,
-      drift: c.drift,
+      drift: null,
       role: c.targetOwners.session,
       ...c.identity,
       locks,
@@ -2082,7 +2096,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     desiredFingerprint: target.fingerprint,
     steps,
     requiredPermissions: permissions,
-    drift: c.drift,
+    drift: null,
     role: c.targetOwners.session,
     ...c.identity,
     locks,
@@ -2116,26 +2130,30 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
 }
 
 /**
- * Відмова шляху запису: усі знахідки однією діагностикою. `table` — лише
- * таблиці, яких знахідки стосуються, у порядку одиниці.
+ * Таблиця одиниці з нащадками чи партиціонована (спека промоції §8): нащадок
+ * додає рядки, які читання таблиці виду без `ONLY` повертає, а відбиток
+ * нащадка поза межею не бачить. Відмова не залежить від кроків даних.
  */
-function writePathRefusal(
+async function descendantRefusals(
+  tx: ApplyTransaction,
   tables: readonly TableName[],
-  found: readonly WritePath[]
-): EngineDiagnostic[] {
-  if (found.length === 0) return []
-  const hit = new Set(
-    found.flatMap((f) => f.tables.map((t) => tableKey(t.schema, t.name)))
-  )
-  return [
-    applyDiagnostic("plan.write-path", "error", {
-      table: tables
-        .filter((t) => hit.has(tableKey(t.schema, t.name)))
-        .map((t) => `${quoteIdent(t.schema)}.${quoteIdent(t.name)}`)
-        .join(", "),
-      detail: found.map((f) => f.detail).join("; "),
-    }),
-  ]
+  { record, file }: PromotionInput
+): Promise<EngineDiagnostic[]> {
+  const found = await readDescendants(tx, tables)
+  return tables.flatMap((t) => {
+    const children = found.get(tableKey(t.schema, t.name))
+    return children === undefined
+      ? []
+      : [
+          applyDiagnostic("plan.promotion-unsupported", "error", {
+            objectId: record.objectId,
+            file,
+            reason: "descendants",
+            table: `${quoteIdent(t.schema)}.${quoteIdent(t.name)}`,
+            children: children.join(", "),
+          }),
+        ]
+  })
 }
 
 type CloneAnalysis =

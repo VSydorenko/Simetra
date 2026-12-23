@@ -14,6 +14,7 @@ export default defineConfig({
     "data/react/index": "src/data/react/index.ts",
     "data/centrifugo/index": "src/data/centrifugo/index.ts",
     "ui/index": "src/ui/index.ts",
+    "ui/model/index": "src/ui/model/index.ts",
     "shell/index": "src/shell/index.ts",
     "shell/mcp/index": "src/shell/mcp/index.ts",
     // Не ярус: правила лінту для коду застосунку (спека інтерфейсу §5.12)
@@ -29,6 +30,9 @@ export default defineConfig({
   // імпорти без розширень, і споживач із `nodenext` типів не резолвить
   dts: true,
   outDir: "dist",
+  // Стилі T5 їдуть як є (ADR-0196). Обидва файли в одній теці, щоб
+  // `@import "./theme.css"` резолвився і в `src`, і в `dist`
+  copy: [{ from: "src/ui/styles/*.css", to: "dist/ui" }],
   outputOptions: {
     codeSplitting: {
       // Спільний чанк двох входів `simetra/data` і `simetra/data/react` — лише

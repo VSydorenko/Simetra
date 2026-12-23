@@ -1,12 +1,15 @@
 import { pinnedSettingsClause } from "../../sql/head-settings"
+import { formatSqlFunctionsFile, type GrantPurpose } from "simetra/model"
 import { catalog, customTable, metaFiles, project, uuid } from "../helpers"
 
 /**
  * Прийняті таблиці під дослівними політиками боргу (спека декларацій функцій
  * §5.8): T — `public.docs` під RLS, `public.members` — членства без RLS.
- * Функція політики `public.f` віддає ключі документів команд актора.
+ * Функція політики `sets.f` віддає ключі документів команд актора. Вона
+ * лежить у закритій схемі: крім функцій політик, у `sets` нічого немає.
  */
 export const POLICY_SQL = "sql/public/policies.sql"
+export const POLICY_FUNCTIONS_FILE = "sql/public/policies.functions.json"
 export const SQL_DEBT = "sql-debt.json"
 
 const column = (n: number, physicalName: string) => ({
@@ -20,19 +23,19 @@ const column = (n: number, physicalName: string) => ({
 /** Оболонка функції політики: закрита, з налаштуваннями сесії голови. */
 export const POLICY_SHELL = `STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()}`
 
-/** Функція політики `public.<name>`; `where` — додаткові кон'юнкти тіла. */
+/** Функція політики `sets.<name>`; `where` — додаткові кон'юнкти тіла. */
 export const POLICY_FUNCTION = ({
   name = "f",
   shell = POLICY_SHELL,
   where = [] as readonly string[],
 } = {}) =>
-  `CREATE FUNCTION public.${name}() RETURNS SETOF uuid LANGUAGE sql ${shell} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE ${["m.user_id = (SELECT simetra.current_user_id())", ...where].join(" AND ")} $$;\n`
+  `CREATE FUNCTION sets.${name}() RETURNS SETOF uuid LANGUAGE sql ${shell} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE ${["m.user_id = (SELECT simetra.current_user_id())", ...where].join(" AND ")} $$;\n`
 
 export const READ_POLICY = (
   to = "simetra_user",
   { name = "docs_read", cmd = "SELECT", fn = "f" } = {}
 ) =>
-  `CREATE POLICY ${name} ON public.docs FOR ${cmd} TO ${to} USING (id IN (SELECT public.${fn}()));\n`
+  `CREATE POLICY ${name} ON public.docs FOR ${cmd} TO ${to} USING (id IN (SELECT sets.${fn}()));\n`
 
 export const DOCS_GRANT = (to = "simetra_user") =>
   `GRANT SELECT ON TABLE public.docs TO ${to};\n`
@@ -74,4 +77,35 @@ export function policyFiles(sql: string, debt?: readonly string[]) {
     [POLICY_SQL]: sql,
     ...(debt === undefined ? {} : { [SQL_DEBT]: { units: debt } }),
   })
+}
+
+/**
+ * Функції політик `sets.<ім'я>`, які кличе `simetra_user`, з деклараціями,
+ * чиї викликачі — `callers`: форма розширює декларацію, що ролі не називає.
+ */
+export function declaredPolicyFiles(
+  callers: Readonly<Record<string, GrantPurpose[]>>
+) {
+  const names = Object.keys(callers).sort()
+  const files = policyFiles(
+    names
+      .map(
+        (name) =>
+          POLICY_FUNCTION({ name }) +
+          READ_POLICY("simetra_user", { name: `docs_${name}`, fn: name })
+      )
+      .join("") + DOCS_GRANT(),
+    POLICY_DEBT(names.map((name) => `docs_${name}`))
+  )
+  files.set(
+    POLICY_FUNCTIONS_FILE,
+    formatSqlFunctionsFile({
+      functions: names.map((name, i) => ({
+        id: uuid(7100 + i),
+        function: { schema: "sets", name },
+        callers: callers[name]!,
+      })),
+    })
+  )
+  return files
 }

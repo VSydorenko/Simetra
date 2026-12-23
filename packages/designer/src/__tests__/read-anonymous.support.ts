@@ -133,6 +133,17 @@ const heldEnv = () =>
     })
   })
 
+const claim = PROVIDER_IDENTITY_SOURCES.anonymousClaim!
+
+/**
+ * Гість — сесія із суб'єктом і claim аноніма: обліковий запис гостя не
+ * провізується, тож `sub` — будь-який.
+ */
+export const guest = (value: unknown): SessionClaims => ({
+  ...sessionOf(randomUUID()),
+  [claim]: value,
+})
+
 /**
  * Кейси читання гостя для профілю прогону. `noSubject` — claims справжнього
  * запиту без сесії в цьому профілі.
@@ -169,13 +180,6 @@ export function describeAnonymousRead(noSubject: Record<string, unknown>) {
       return { runtime, connects: () => connects - created }
     }
 
-    const claim = PROVIDER_IDENTITY_SOURCES.anonymousClaim!
-    // Гість — сесія із суб'єктом і claim аноніма: обліковий запис гостя не
-    // провізується, тож `sub` — будь-який.
-    const guest = (value: unknown): SessionClaims => ({
-      ...sessionOf(randomUUID()),
-      [claim]: value,
-    })
     const ids = async (
       runtime: CommandRuntime,
       session: SessionClaims,

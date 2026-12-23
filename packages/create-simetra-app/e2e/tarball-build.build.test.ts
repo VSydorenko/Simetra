@@ -63,6 +63,19 @@ describe("template build from tarballs", () => {
     expect(
       (await stat(join(dir, ".output", nitro.serverEntry))).size
     ).toBeGreaterThan(0)
+
+    // Стилі платформи з tarball-а потрапили у збірку клієнта (ADR-0196)
+    const assets = join(dir, ".output/public/assets")
+    const styles = await Promise.all(
+      (await readdir(assets))
+        .filter((name) => name.endsWith(".css"))
+        .map((name) => readFile(join(assets, name), "utf8"))
+    )
+    expect(styles.join("")).toContain(".simetra-virtual__slot{")
+    // На браузері без `light-dark()` кольори тримає лише зниження у збірці
+    // (ADR-0196). Друга перевірка — щоб CSS без теми не пройшов
+    expect(styles.join("")).not.toContain("light-dark(")
+    expect(styles.join("")).toContain("--lightningcss-light")
   })
 
   // Пілот `init` у реальному проєкті, а не лише в гейті пакування (платформна

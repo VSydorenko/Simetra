@@ -17,11 +17,14 @@ import {
 } from "../mapping"
 import type { ServerReadQuery } from "../read"
 import { WireDecodeError, WireEncodeError } from "../wire"
+import type { CatalogEntry } from "../catalog"
 import {
   RECORDER_ID,
+  RECORDS_ID,
   REGISTER_ID,
   catalogEntry,
   catalogEntryAttribute,
+  catalogEntryRecords,
   catalogEntryRegister,
 } from "./entries"
 
@@ -187,6 +190,21 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
         limit: 10,
       },
     ],
+    [
+      "groups of movements by a pair with sums",
+      {
+        register: STOCK,
+        source: "movements",
+        groupBy: [{ attribute: "recorder" }],
+        sum: ["count"],
+      },
+      {
+        register: REGISTER_ID,
+        source: "movements",
+        groupBy: [{ attribute: "recorder_id" }],
+        sum: ["cnt"],
+      },
+    ],
   ])("round-trips: %s", (_name, logical, wire) => {
     expect(ok(readQueryToWire(index, logical))).toEqual(wire)
     expect(ok(readQueryFromWire(index, wire))).toEqual(logical)
@@ -252,11 +270,31 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
       "orderBy.1.attribute",
     ],
     [
+      "a column outside the source in groupBy",
+      {
+        register: STOCK,
+        source: { virtualTable: "balance" },
+        groupBy: [{ attribute: "org" }, { attribute: "recorder" }],
+      },
+      "groupBy.1.attribute",
+    ],
+    [
+      "a column outside the source in sum",
+      {
+        register: STOCK,
+        source: "movements",
+        groupBy: [],
+        sum: ["hours", "countClosing"],
+      },
+      "sum.1",
+    ],
+    [
       "a recorder document outside the catalog",
       {
         register: STOCK,
         source: {
           virtualTable: "balance",
+          at: "2026-03-01T10:00:00Z",
           recorder: { object: { kind: "Document", name: "Nope" }, id: ROW_ID },
         },
         limit: 1,
@@ -301,6 +339,7 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
         register: REGISTER_ID,
         source: {
           virtualTable: "balance",
+          at: "2026-03-01T10:00:00Z",
           recorder: { object: UNKNOWN_ID, id: ROW_ID },
         },
         limit: 1,
@@ -309,6 +348,57 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
     ],
   ])("refuses fromWire: %s", (_name, wire, unknown) => {
     expect(readQueryFromWire(index, wire)).toEqual({ ok: false, unknown })
+  })
+
+  // Джерело, якого регістр не має, — та сама відмова, що й невідома віртуальна
+  // таблиця: ім'я — сам рядок, шлях — `source`.
+  const RATES = { kind: "InformationRegister", name: "Rates" } as const
+  const both = catalogIndex([doc], [register, catalogEntryRecords()])
+  it.each([
+    ["records of an accumulation register", STOCK, REGISTER_ID, "records"],
+    ["movements of an information register", RATES, RECORDS_ID, "movements"],
+  ] as const)("refuses %s both ways", (_name, ref, id, source) => {
+    expect(readQueryToWire(both, { register: ref, source, limit: 1 })).toEqual({
+      ok: false,
+      invalid: {
+        code: "command.invalid",
+        path: "source",
+        pathKind: "structural",
+      },
+    })
+    expect(readQueryFromWire(both, { register: id, source, limit: 1 })).toEqual(
+      {
+        ok: false,
+        unknown: { object: id, name: source },
+      }
+    )
+  })
+
+  it("maps a records query and its rows by the record columns", () => {
+    const logical: ServerReadQuery = {
+      register: RATES,
+      source: "records",
+      where: { attribute: "region", op: "isNull" },
+      orderBy: [{ attribute: "rate", direction: "desc" }],
+      limit: 5,
+    }
+    const wire = {
+      register: RECORDS_ID,
+      source: "records",
+      where: { attribute: "region_id", op: "isNull" },
+      orderBy: [{ attribute: "rate_value", direction: "desc" }],
+      limit: 5,
+    }
+    expect(readQueryToWire(both, logical)).toEqual({ ok: true, value: wire })
+    expect(readQueryFromWire(both, wire as WireServerReadQuery)).toEqual({
+      ok: true,
+      value: logical,
+    })
+    expect(
+      readResultFromWire(both, logical, {
+        rows: [{ org_id: ROW_ID, region_id: null, rate_value: "1.50" }],
+      })
+    ).toEqual({ rows: [{ org: ROW_ID, region: null, rate: "1.50" }] })
   })
 
   it("does not know a register when the index was built without registers", () => {
@@ -381,6 +471,60 @@ describe("register read result: readResultToWire / readResultFromWire", () => {
     ])
     expect(readResultToWire(index, query, { rows })).toEqual({ rows: [wire] })
   })
+
+  const groups: ServerReadQuery = {
+    register: STOCK,
+    source: "movements",
+    groupBy: [{ attribute: "recorder" }],
+    sum: ["hours", "count"],
+  }
+  const wireGroup = (sum: Record<string, string | null>) => ({
+    groups: [
+      {
+        key: { recorder_type: "doc", recorder_id: ROW_ID },
+        count: 3,
+        sum,
+      },
+    ],
+  })
+
+  it("round-trips groups of a source: a numeric sum keeps its text", () => {
+    const logical = {
+      groups: [
+        {
+          key: { recorder: { type: "Document.Doc", id: ROW_ID } },
+          count: 3,
+          sum: { hours: "-0.10000000000000000001", count: BIG },
+        },
+      ],
+    }
+    const wire = wireGroup({
+      hours: "-0.10000000000000000001",
+      cnt: String(BIG),
+    })
+    expect(readResultToWire(index, groups, logical)).toStrictEqual(wire)
+    expect(readResultFromWire(index, groups, wire)).toStrictEqual(logical)
+  })
+
+  it.each(["NaN", "Infinity", "-Infinity", "1e3", ""])(
+    "refuses the numeric sum %j both ways",
+    (hours) => {
+      expect(() =>
+        readResultFromWire(index, groups, wireGroup({ hours, cnt: "1" }))
+      ).toThrow(WireDecodeError)
+      expect(() =>
+        readResultToWire(index, groups, {
+          groups: [
+            {
+              key: { recorder: null },
+              count: 1,
+              sum: { hours, count: 1n },
+            },
+          ],
+        })
+      ).toThrow(WireEncodeError)
+    }
+  )
 
   it("passes a count and `more` and carries no included or ownerVersion", () => {
     const page: ServerReadQuery = {
@@ -620,5 +764,114 @@ describe("register shortage: errorToWire / errorFromWire", () => {
     expect(() => errorToWire(catalogIndex([doc]), logical)).toThrow(
       WireEncodeError
     )
+  })
+})
+
+describe("register row: the marker key", () => {
+  const query = { register: STOCK, source: "movements", limit: 1 } as const
+
+  it("refuses a row with $known: a register row is never a marker", () => {
+    expect(() =>
+      readResultFromWire(index, query, { rows: [{ $known: 0 }] })
+    ).toThrow(WireDecodeError)
+  })
+
+  it("decodes a column physically named $known", () => {
+    const named = catalogEntryAttribute({ name: "flag", column: "$known" })
+    const own = catalogIndex(
+      [],
+      [
+        catalogEntryRegister({
+          movements: { columns: [named], key: ["$known"] },
+          virtualTables: [],
+        }),
+      ]
+    )
+    expect(
+      readResultFromWire(own, query, { rows: [{ $known: "x" }] })
+    ).toStrictEqual({ rows: [{ flag: "x" }] })
+  })
+})
+
+describe("catalog target: one record of an object or a register", () => {
+  it("is found by UUID and by <kind>.<name> in both sections", () => {
+    const object = index.targetById.get(RECORDER_ID)
+    expect(object).toStrictEqual({
+      id: RECORDER_ID,
+      ref: DOC,
+      name: "Document.Doc",
+      kindLabel: doc.kindLabel,
+      scopeKind: doc.scopeKindId,
+      signal: true,
+      publicRead: undefined,
+      section: "objects",
+      versionHash: doc.kernelHash,
+    })
+    expect(index.targetByName.get("Document.Doc")).toBe(object)
+
+    const stock = index.targetById.get(REGISTER_ID)
+    expect(stock).toStrictEqual({
+      id: REGISTER_ID,
+      ref: STOCK,
+      name: "AccumulationRegister.Stock",
+      kindLabel: register.kindLabel,
+      scopeKind: register.scopeKind,
+      signal: true,
+      publicRead: undefined,
+      section: "registers",
+      versionHash: register.readHash,
+    })
+    expect(index.targetByName.get("AccumulationRegister.Stock")).toBe(stock)
+    expect(index.byId.has(REGISTER_ID)).toBe(false)
+  })
+
+  // Регістр без каналу сигналу не дає: клієнт, який вважав би інакше, чекав би
+  // зміни, якої ніхто не шле.
+  it("takes the signal of a register from its entry", () => {
+    const silent = catalogIndex(
+      [],
+      [register, catalogEntryRecords({ signal: false })]
+    )
+    expect(silent.targetById.get(REGISTER_ID)!.signal).toBe(true)
+    expect(silent.targetById.get(RECORDS_ID)!.signal).toBe(false)
+  })
+
+  it("keeps the index when a consumer writes into a mapped error", () => {
+    const error = errorFromWire(index, {
+      code: "command.rejected",
+      object: REGISTER_ID,
+    })
+    expect(() => Object.assign(error.object!, { name: "Other" })).toThrow(
+      TypeError
+    )
+    expect(index.targetById.get(REGISTER_ID)!.ref).toStrictEqual(STOCK)
+  })
+
+  it("is not a catalog entry by type", () => {
+    const target = index.targetById.get(RECORDER_ID)!
+    // @ts-expect-error у цілі немає реквізитів і ключа
+    const entry: CatalogEntry = target
+    expect(entry).toBe(target)
+  })
+
+  it.each<[string, () => unknown]>([
+    [
+      "a register with the UUID of an object",
+      () => catalogIndex([doc], [{ ...register, id: doc.id }]),
+    ],
+    [
+      "two objects with one UUID",
+      () => catalogIndex([doc, { ...doc, name: "Other" }]),
+    ],
+    [
+      "two objects with one name",
+      () => catalogIndex([doc, { ...doc, id: UNKNOWN_ID }]),
+    ],
+    [
+      "two registers with one name",
+      () => catalogIndex([], [register, { ...register, id: UNKNOWN_ID }]),
+    ],
+  ])("refuses %s", (_, build) => {
+    expect(build).toThrow(/catalog\.duplicate-target/)
   })
 })

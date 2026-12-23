@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { Profiler, createElement, type ReactNode } from "react"
@@ -31,10 +31,13 @@ import {
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
-import { MESSAGES, type MessageKey } from "../../messages"
+import { en, type MessageKey } from "simetra/ui/model"
+import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
+import { installStyles } from "../../__tests__/stylesheet"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import { ListHost, ListRow, edgeLoader } from "../list-host"
+import { SelectionPanel } from "../selection-panel"
 import { VirtualList } from "../virtual-list"
 import { serverEvents } from "../../../data/store/testing/server-events"
 import {
@@ -49,11 +52,12 @@ import { catalogIndex } from "simetra/model"
 // (`pending`, `failed`, `conflict`, `unknown`) малюються з рядка напряму:
 // їх відтворення ядром перевіряють тести T4, а тут — лише показ.
 
-const text = (key: MessageKey) => MESSAGES.en[key]
+const text = (key: MessageKey) => en[key]
 
 // jsdom не має розкладки: область прокрутки має висоту списку, слоти —
 // сталу висоту рядка.
 const scrollTops = new WeakMap<Element, number>()
+beforeAll(() => installStyles("simetra-virtual"))
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollTop", {
     configurable: true,
@@ -119,7 +123,7 @@ function navigation() {
   const adapter = {
     openCard: vi.fn<(object: string, key: string) => void>(),
     openList: vi.fn(),
-    useBlockWhile: () => {},
+    useExitGuard: () => {},
   }
   return adapter satisfies NavigationAdapter
 }
@@ -166,11 +170,17 @@ const slotOf = (c: HTMLElement, n: number) =>
 const stateOf = (row: Element) =>
   row.closest("[data-row-key]")?.getAttribute("data-state")
 const panel = (c: HTMLElement) => c.querySelector('[data-region="panel"]')!
+/** Комірка стану — остання в рядку. */
+const stateCellOf = (row: Element) => {
+  const cell = row.lastElementChild!
+  expect(cell.getAttribute("role")).toBe("gridcell")
+  return cell
+}
 const button = (c: Element, label: string) =>
   [...c.querySelectorAll("button")].find((b) => b.textContent === label)
 
 describe("геометрія", () => {
-  it("кожна CSS-змінна --simetra-* у джерелах src/ui має запасне значення", () => {
+  it("CSS-змінна в TypeScript src/ui не має запасного значення", () => {
     const root = join(import.meta.dirname, "../..")
     const files = (
       readdirSync(root, {
@@ -182,15 +192,14 @@ describe("геометрія", () => {
         /\.tsx?$/.test(f) && !f.includes("__tests__") && !/\.test\./.test(f)
     )
     const uses = files.flatMap((f) =>
-      [
-        ...readFileSync(join(root, f), "utf8").matchAll(
-          /var\(--simetra-[^)]*\)/g
-        ),
-      ].map((m) => m[0])
+      [...readFileSync(join(root, f), "utf8").matchAll(/var\(--[^)]*\)/g)].map(
+        (m) => m[0]
+      )
     )
     expect(uses.length).toBeGreaterThan(0)
-    for (const use of uses)
-      expect(use).toMatch(/^var\(--simetra-[\w-]+, \d+px\)$/)
+    // Розмір має одного власника — файл стилів: запасного в розмітці немає. Що
+    // змінну оголошено, звіряє `theme.test.ts`.
+    for (const use of uses) expect(use).toMatch(/^var\(--[\w-]+\)$/)
   })
 })
 
@@ -204,14 +213,27 @@ describe("ListHost", () => {
     const headers = [...c.querySelectorAll('[role="columnheader"]')].map(
       (h) => h.textContent
     )
-    expect(headers).toEqual(["", "title", "status", "subject"])
+    expect(headers).toEqual(["title", "status", "subject", ""])
     const row = rowOf(c, 1)
     expect(stateOf(row)).toBe("synced")
     expect(row.querySelector('[data-field="title"]')?.textContent).toBe("t1")
     // `synced` — без позначки.
-    expect(row.querySelector('[role="gridcell"]')?.textContent).toBe("")
-    // Лічильника немає, але слот під нього є.
-    expect(panel(c).querySelector('[data-slot="count"]')?.textContent).toBe("")
+    expect(stateCellOf(row).textContent).toBe("")
+    // Комірок стільки ж, скільки заголовків: друга комірка стану зсунула б їх.
+    expect(row.children).toHaveLength(headers.length)
+  })
+
+  it("сітка — внутрішня область із назвою об'єкта, панель поза нею", async () => {
+    const { view } = await ready()
+    const region = view.container.querySelector('[data-region="list"]')!
+    expect(region.hasAttribute("role")).toBe(false)
+    const grid = within(view.container).getByRole("grid", { name: "Task" })
+    expect(region.contains(grid)).toBe(true)
+    expect(grid.contains(panel(view.container))).toBe(false)
+    expect(grid.contains(rowOf(view.container, 1))).toBe(true)
+    // Живі регіони — лише два регіони стану хоста.
+    expect(grid.querySelector("[aria-live], [role=alert]")).toBeNull()
+    expect(region.querySelectorAll("[aria-live]")).toHaveLength(2)
   })
 
   it("data-state стоїть на елементі з data-row-key і лише на ньому", async () => {
@@ -260,12 +282,14 @@ describe("ListHost", () => {
     expect(region().getAttribute("data-writes")).toBe("idle")
   })
 
-  it("без даних — слот завантаження", () => {
+  it("без даних — скелетон, а текст каже стан хоста", () => {
     const { fake, runtime, catalog } = makeRuntime()
     seed(fake, 1, 3)
     const view = mount(createRuntimeHolder(runtime), catalog)
     const slot = view.container.querySelector('[data-loading="list"]')
-    expect(slot?.textContent).toBe(text("state.loading"))
+    expect(slot?.querySelector("[aria-hidden=true]")).not.toBeNull()
+    expect(slot?.textContent).toBe("")
+    expect(panel(view.container).textContent).toBe(text("state.loading"))
   })
 
   it("типовий orderBy — за ключем, типовий include — одноцільові Ref колонок", async () => {
@@ -312,9 +336,7 @@ describe("ListHost", () => {
     await act(() => events.rowStale(TASK, key(1)))
     const row = rowOf(view.container, 1)
     expect(stateOf(row)).toBe("stale")
-    expect(row.querySelector('[role="gridcell"]')?.textContent).toBe(
-      text("state.stale")
-    )
+    expect(stateCellOf(row).textContent).toBe(text("state.stale"))
     expect(row.querySelector('[data-field="title"]')?.textContent).toBe("t1")
   })
 
@@ -349,8 +371,8 @@ describe("ListHost", () => {
     // Ні в тексті, ні в атрибутах (підказка, aria-label) значення немає.
     expect(slotOf(c, 1).outerHTML).not.toContain("t1")
     expect(slotOf(c, 1).querySelector("[data-field]")).toBeNull()
-    expect(slotOf(c, 1).style.height).toBe(`${ROW_HEIGHT}px`)
-    expect(slotOf(c, 1).style.height).toBe(slotOf(c, 2).style.height)
+    expect(getComputedStyle(slotOf(c, 1)).height).toBe("40px")
+    expect(getComputedStyle(slotOf(c, 2)).height).toBe("40px")
     // Рядок 2 підтверджено читанням: його значення видно, прихований лише рядок 1.
     expect(stateOf(rowOf(c, 2))).toBe("synced")
     expect(slotOf(c, 2).textContent).toContain("t2")
@@ -365,12 +387,11 @@ describe("ListHost", () => {
     const c = view.container
     const row = rowOf(c, 2)
     expect(stateOf(row)).toBe("removed")
-    expect(row.querySelector('[role="gridcell"]')?.textContent).toBe(
-      text("state.removed")
-    )
+    expect(stateCellOf(row).textContent).toBe(text("state.removed"))
     expect(slotOf(c, 2).outerHTML).not.toContain("t2")
     expect(slotOf(c, 2).querySelector("[data-field]")).toBeNull()
-    expect(slotOf(c, 2).style.height).toBe(slotOf(c, 1).style.height)
+    expect(getComputedStyle(slotOf(c, 2)).height).toBe("40px")
+    expect(getComputedStyle(slotOf(c, 1)).height).toBe("40px")
     // Без незавершеної мутації — лише «Прибрати».
     expect(row.querySelectorAll("button")).toHaveLength(1)
     fireEvent.click(row)
@@ -415,10 +436,92 @@ describe("ListHost", () => {
     act(() => fake.take().fail("command.forbidden"))
     await flush()
     const p = panel(view.container)
-    expect(p.querySelector("[data-error]")?.getAttribute("data-error")).toBe(
-      "command.forbidden"
-    )
+    const node = p.querySelector('[data-status="status"] [data-error]')!
+    expect(node.getAttribute("data-error")).toBe("command.forbidden")
+    expect(node.textContent).toBe(text("outcome.forbidden"))
+    expect(view.container.textContent).not.toContain("command.forbidden")
     expect(button(p, text("action.retry"))).toBeDefined()
+    const writeText = vi.fn<(code: string) => Promise<void>>(async () => {})
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+    await act(async () => {
+      fireEvent.click(button(p, text("action.copyCode"))!)
+    })
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("command.forbidden")
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ["несумісний клієнт", { code: "command.unavailable" }, true],
+    [
+      "tabular-too-large",
+      { code: "command.invalid", reason: "tabular-too-large" },
+      false,
+    ],
+  ] as const)("помилка вибірки, %s — без «Повторити»", (_n, error, isStale) => {
+    const nothing = () => {}
+    const view = render(
+      createElement(SelectionPanel, {
+        view: {
+          status: "error",
+          error,
+          reason: undefined,
+          hasNewRows: false,
+          needsRefresh: false,
+          isStale,
+          refresh: nothing,
+          showNew: nothing,
+        },
+        problemRows: 0,
+      })
+    )
+    expect(view.container.querySelector("[data-error]")).not.toBeNull()
+    expect(button(view.container, text("action.retry"))).toBeUndefined()
+  })
+
+  it("назва об'єкта й заголовки колонок: translate, інакше title мовою, інакше ім'я", async () => {
+    const titled = OBJECTS.map((object, i) =>
+      i !== 0
+        ? object
+        : {
+            ...object,
+            title: { uk: "Завдання" },
+            rights: catalogRights(),
+            attributes: object.attributes.map((a) =>
+              a.name === "status" ? { ...a, title: { uk: "Стан" } } : a
+            ),
+          }
+    )
+    const harness = makeRuntime({ objects: titled })
+    seed(harness.fake, 1, 1)
+    const view = render(
+      createElement(
+        MessagesProvider,
+        {
+          locale: "uk",
+          translate: (k: string) =>
+            k === `catalog.${TASK}.title` ? "Тема" : undefined,
+        },
+        createElement(
+          CatalogProvider,
+          { catalog: harness.catalog },
+          createElement(
+            NavigationProvider,
+            { adapter: navigation() },
+            createElement(
+              DataRuntimeProvider,
+              { holder: createRuntimeHolder(harness.runtime) },
+              createElement(ListHost, { object: TASK })
+            )
+          )
+        )
+      )
+    )
+    await flush()
+    const headers = [
+      ...view.container.querySelectorAll('[role="columnheader"]'),
+    ].map((h) => h.textContent)
+    expect(headers).toEqual(["Тема", "Стан", "subject", ""])
+    expect(view.container.querySelector("h1")?.textContent).toBe("Завдання")
   })
 
   it("purged прибирає значення в тому самому кадрі й оголошує assertive", async () => {
@@ -558,13 +661,13 @@ describe("ListRow — стани мутації", () => {
     render(
       createElement(VirtualList, {
         rows: [row],
-        rowHeight: ROW_HEIGHT,
         height: LIST_HEIGHT,
         setVisibleRange: () => {},
         rowState: (r: RowView) => r.state,
         renderRow: (r: RowView) =>
           createElement(ListRow, {
             row: r,
+            index: 0,
             columns,
             catalog,
             onOpen,
@@ -583,7 +686,7 @@ describe("ListRow — стани мутації", () => {
   ] as const)("%s — значення й ключ %s", (state, messageKey) => {
     const row = draw(synced({ state }))
     expect(stateOf(row)).toBe(state)
-    expect(row.querySelector('[role="gridcell"]')?.textContent).toBe(
+    expect(stateCellOf(row).textContent).toBe(
       messageKey === undefined ? "" : text(messageKey)
     )
     expect(row.querySelector('[data-field="title"]')?.textContent).toBe(
@@ -599,7 +702,7 @@ describe("ListRow — стани мутації", () => {
     "stale: true на %s — назва стану мутації й підказка застарілості",
     (state) => {
       const row = draw(synced({ state, stale: true }))
-      const cell = row.querySelector('[role="gridcell"]')!
+      const cell = stateCellOf(row)
       expect(stateOf(row)).toBe(state)
       expect(cell.querySelector('[data-hint="stale"]')?.textContent).toBe(
         text("state.stale")
@@ -616,16 +719,29 @@ describe("ListRow — стани мутації", () => {
     cleanup()
     const stale = draw(synced({ state: "stale", stale: true }))
     expect(stale.querySelector('[data-hint="stale"]')).toBeNull()
-    expect(stale.querySelector('[role="gridcell"]')?.textContent).toBe(
-      text("state.stale")
-    )
+    expect(stateCellOf(stale).textContent).toBe(text("state.stale"))
   })
 
-  it("failed — код відмови в підказці", () => {
-    const row = draw(synced({ state: "failed" }))
-    expect(row.querySelector('[role="gridcell"]')?.getAttribute("title")).toBe(
-      "secret.code"
+  it("failed — код відмови в data-error, видно назву стану з гліфом; картку відкриває одна дія", () => {
+    const onOpen = vi.fn()
+    const row = draw(
+      synced({
+        state: "failed",
+        mutation: { ...mutation, error: { code: "command.forbidden" } },
+      }),
+      onOpen
     )
+    const cell = stateCellOf(row)
+    expect(cell.getAttribute("data-error")).toBe("command.forbidden")
+    // Причину показує картка, а не підказка комірки.
+    expect(row.outerHTML).not.toContain(text("outcome.forbidden"))
+    expect(cell.querySelector("svg")).not.toBeNull()
+    expect(cell.textContent).toBe(text("state.failed"))
+    // Кнопка копіювання — лише в картці й панелі.
+    expect(button(row, text("action.copyCode"))).toBeUndefined()
+    fireEvent.click(cell)
+    fireEvent.keyDown(row, { key: "Enter" })
+    expect(onOpen.mock.calls).toEqual([[key(1)], [key(1)]])
   })
 
   it.each(["synced", "pending", "failed", "conflict", "unknown", "stale"])(
@@ -640,6 +756,9 @@ describe("ListRow — стани мутації", () => {
       expect(stateOf(row)).toBe("hidden")
       expect(row.textContent).toBe(text("state.hidden"))
       expect(row.querySelector("[data-field]")).toBeNull()
+      const cell = stateCellOf(row)
+      expect(cell.hasAttribute("title")).toBe(false)
+      expect(cell.hasAttribute("data-error")).toBe(false)
       // Ні значення, ні ціль посилання, ні код відмови — навіть в атрибутах.
       for (const secret of ["secret", "secret-ref", "secret.code"])
         expect(slot.outerHTML).not.toContain(secret)
@@ -698,7 +817,6 @@ describe("edgeLoader", () => {
         rows,
         atStart: false,
         atEnd: true,
-        rowHeight: ROW_HEIGHT,
         height: LIST_HEIGHT,
         setVisibleRange: edgeLoader(() => view),
         renderRow: () => null,

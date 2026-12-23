@@ -1,6 +1,27 @@
 import { useState } from "react"
+import { Button, Notice, RefusalText } from "simetra/ui"
+import { errorCodeOf } from "simetra/ui/model"
 import { acceptFromFragment, type AcceptResult } from "./accept-invitation"
 import { acceptInvitationFn } from "./server/invitation-fn"
+
+/**
+ * Відмова прийняття: текст наслідку, де доля `unknown` чи `applied` старша за
+ * код, — порада коду «спробуйте ще раз» тоді дала б дубль.
+ */
+export function InvitationRefusal({
+  refusal,
+}: {
+  refusal: Pick<Extract<AcceptResult, { ok: false }>, "code" | "fate">
+}) {
+  const { code, fate } = refusal
+  return (
+    <Notice tone="danger" code={code}>
+      <p role="alert">
+        <RefusalText error={{ code: errorCodeOf(code), fate }} />
+      </p>
+    </Notice>
+  )
+}
 
 /**
  * Сторінка прийняття запрошення. Секрет у фрагменті адреси читається лише
@@ -32,16 +53,16 @@ export function AcceptInvitationView({
   }
 
   return (
-    <main>
+    <main className="app-page">
       <h1>Invitation</h1>
       {result?.ok === true ? (
         <p data-accepted>Invitation accepted.</p>
       ) : (
         <>
-          <button type="button" disabled={busy} onClick={() => void onAccept()}>
+          <Button variant="primary" busy={busy} onClick={() => void onAccept()}>
             Accept invitation
-          </button>
-          {result !== undefined && <p role="alert">{result.code}</p>}
+          </Button>
+          {result !== undefined && <InvitationRefusal refusal={result} />}
         </>
       )}
     </main>

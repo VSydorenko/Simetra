@@ -1,25 +1,45 @@
 import { randomUUID } from "node:crypto"
+import { mkdir, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   addElement,
   addElementInput,
   applyChanges,
   compile,
+  type CompiledModel,
 } from "simetra/compiler"
-import { reverseGenerate } from "simetra/schema"
+import { engineScope, reverseGenerate, type DbConnection } from "simetra/schema"
 import {
   PINNED_SESSION_SETTINGS,
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
   PROVIDER_OWNER_ROLES,
+  quoteIdent,
 } from "simetra/model"
 import {
+  generatedUnit,
+  type SqlUnit,
+} from "../../../../simetra/src/compiler/sql/units"
+import {
+  catalog,
   claimSubject,
+  metaFiles,
+  project,
   superuserClient,
   testRoleFor,
   testRoleName,
+  uuid,
 } from "../../../../simetra/test/support"
+import {
+  ENV,
+  call,
+  freshProject,
+  options,
+  useDatabaseToolsCleanup,
+} from "../../__tests__/database-tools.support"
 import { dropRoles } from "../../__tests__/support/db"
+import { readMetadataDir } from "../../io/metadata-dir"
 import type { OracleShape } from "./fixtures/round-trip-classes"
 import {
   describeAdoptionFate,
@@ -42,6 +62,7 @@ import {
   schemaPath,
   scopeOf,
   useRoundTrip,
+  withClient,
   describeReferenceDomain,
   describeRecorderInvariant,
 } from "./round-trip.support"
@@ -56,6 +77,7 @@ import {
  */
 
 useRoundTrip()
+useDatabaseToolsCleanup()
 
 /** Ролі профілю в SQL фікстур: власник (грантор ACL) і анонімна роль API. */
 const OWNER = PROVIDER_OWNER_ROLES
@@ -364,10 +386,12 @@ describe("adoption from scratch with named scope set functions", () => {
   // ставить установку платформи (вона — з плану порожнього проєкту профілю на
   // тій самій базі, не перелік тут), одиниці закріплення (Р-F1-3:
   // `current_pin()`, закрита обгортка `rights_scope_set(uuid)` з грантами) і
-  // гранти форм платформи ролі команд — рівно це, і жодної політики:
-  // `CustomTable` межі тенанта не має. Після застосування наступний план
+  // відкликає `EXECUTE` на функції множини, який роль запиту мала в чужій базі
+  // (§5.1: він лише власнику; `USAGE` схеми — дослівний грант автора, тож
+  // лишається), — рівно це, і жодної політики: `CustomTable` межі тенанта не
+  // має. Після застосування наступний план
   // порожній (збіжність).
-  it("foreign scope set functions: the add of scope kinds org and user installs the platform, the pin units and the form grants, and the next plan is empty", async () => {
+  it("foreign scope set functions: the add of scope kinds org and user installs the platform and the pin units, revokes EXECUTE on the set functions, and the next plan is empty", async () => {
     const scope = scopeOf(["app"])
     const project = {
       defaultSchema: "app",
@@ -462,17 +486,212 @@ describe("adoption from scratch with named scope set functions", () => {
             "create function:simetra.rights_scope_set(uuid)",
             "create acl:(function:simetra.rights_scope_set(uuid)).PUBLIC",
             `create GRANT EXECUTE ON FUNCTION "simetra"."rights_scope_set"(uuid) TO "${command}", "${userRole}"`,
-            `create acl:(function:app.org_ids()).${command}`,
-            `create GRANT EXECUTE ON FUNCTION "app"."org_ids"() TO "${command}"`,
-            `create acl:(function:app.user_ids()).${command}`,
-            `create GRANT EXECUTE ON FUNCTION "app"."user_ids"() TO "${command}"`,
-            `create acl:(schema:app).${command}`,
-            `create GRANT USAGE ON SCHEMA "app" TO "${command}"`,
+            `drop REVOKE ALL ON FUNCTION "app"."org_ids"() FROM "${userRole}"`,
+            `drop REVOKE ALL ON FUNCTION "app"."user_ids"() FROM "${userRole}"`,
           ].sort()
         )
       })
     })
   })
+})
+
+describe("a database applied before EXECUTE on the set function was owner-only", () => {
+  const FN = "scopes.org_ids()"
+  const ROLES = [testRoleFor("user"), PLATFORM_ROLES.command]
+
+  /** Модель, яку застосувала попередня версія платформи: `EXECUTE` на функцію
+   * множини ролям запиту й команд і похідний `USAGE` її схеми. */
+  const beforeOwnerOnly = (
+    model: CompiledModel,
+    roles: readonly string[] = ROLES
+  ): CompiledModel => {
+    const granted = roles
+      .flatMap((role) => [
+        `GRANT EXECUTE ON FUNCTION ${FN} TO ${quoteIdent(role)};`,
+        `GRANT USAGE ON SCHEMA scopes TO ${quoteIdent(role)};`,
+      ])
+      .map((sql): SqlUnit => ({
+        ...generatedUnit(sql, "scopes", parser()),
+        module: model.project.name,
+        generator: sql.includes("SCHEMA") ? "schemaUsage" : "functionExecute",
+      }))
+      // Дослівний грант автора з тією самою ідентичністю лишається його
+      .filter((u) => !model.sqlUnits.some((m) => m.identity === u.identity))
+    const replaced = new Set([
+      ...granted.map((u) => u.identity),
+      ...roles.map((r) => `grant:revoke:function:${FN}:${r}:execute`),
+    ])
+    return {
+      ...model,
+      sqlUnits: [
+        ...model.sqlUnits.filter((u) => !replaced.has(u.identity)),
+        ...granted,
+      ],
+      creationOrder: [
+        ...model.creationOrder.filter(
+          (n) => n.type !== "unit" || !replaced.has(n.identity)
+        ),
+        ...granted.map((u) => ({
+          type: "unit" as const,
+          identity: u.identity,
+        })),
+      ],
+    }
+  }
+
+  const privileges = (target: DbConnection, roles: readonly string[] = ROLES) =>
+    withClient(target, async (c) => {
+      const { rows } = await c.query<Record<string, unknown>>(
+        "SELECT r AS role, has_function_privilege(r, $1, 'EXECUTE') AS execute, has_schema_privilege(r, 'scopes', 'USAGE') AS usage FROM unnest($2::text[]) WITH ORDINALITY AS t(r, n) ORDER BY n",
+        [FN, roles]
+      )
+      return rows
+    })
+  const each = (granted: boolean) =>
+    ROLES.map((role) => ({ role, execute: granted, usage: granted }))
+
+  /** Тека з видом `org` і функцією множини `scopes.org_ids`. */
+  const orgScopesFiles = (extra: Record<string, string> = {}) =>
+    metaFiles({
+      "project.meta.json": project({
+        scopeKinds: [
+          {
+            id: uuid(9001),
+            name: "org",
+            physicalName: "org_id",
+            root: { object: { kind: "Catalog", name: "Organization" } },
+            setFunction: { schema: "scopes", name: "org_ids" },
+          },
+        ],
+      }),
+      "catalogs/Organization/Organization.meta.json": catalog("Organization", {
+        scope: "org",
+      }),
+      ...extra,
+    })
+
+  const modelOf = async (
+    files: ReadonlyMap<string, string>
+  ): Promise<CompiledModel> => {
+    const compiled = await compile(files)
+    expect(errors(compiled.diagnostics)).toEqual([])
+    return compiled.model!
+  }
+  const orgScopesModel = (extra: Record<string, string> = {}) =>
+    modelOf(orgScopesFiles(extra))
+
+  // DB-рівень: для ролі команд згенерованого `REVOKE` немає, її старі права
+  // бачить лише витяг живої бази, а крок відкликання складає двигун.
+  it("plan and apply revoke the old EXECUTE of both roles and the schema USAGE derived from it, and the next plan is empty", async () => {
+    const model = await orgScopesModel()
+    const { scope } = await engineScope(model)
+    await inTarget("SELECT 1;", scope, async (target) => {
+      await applyAndConverge(target, beforeOwnerOnly(model), () => {})
+      expect(await privileges(target)).toEqual(each(true))
+
+      await applyAndConverge(target, model, (steps) => {
+        expect(steps.map((s) => s.sql).sort()).toEqual(
+          ROLES.flatMap((role) => [
+            `REVOKE ALL ON FUNCTION "scopes"."org_ids"() FROM "${role}"`,
+            `REVOKE ALL ON SCHEMA "scopes" FROM "${role}"`,
+          ]).sort()
+        )
+      })
+      expect(await privileges(target)).toEqual(each(false))
+    })
+  })
+
+  it("the upgrade keeps the schema USAGE the author granted verbatim to the query role", async () => {
+    const [userRole, command] = ROLES
+    const model = await orgScopesModel({
+      "sql/scopes/grants.sql": `GRANT USAGE ON SCHEMA scopes TO ${quoteIdent(userRole!)};\n`,
+      // Грант ролі платформи — борг, як його записує `introspect`
+      "sql-debt.json": JSON.stringify({
+        units: [`grant:grant:schema:scopes:${userRole}:usage`],
+      }),
+    })
+    const { scope } = await engineScope(model)
+    await inTarget("SELECT 1;", scope, async (target) => {
+      await applyAndConverge(target, beforeOwnerOnly(model), () => {})
+      expect(await privileges(target)).toEqual(each(true))
+
+      await applyAndConverge(target, model, (steps) => {
+        expect(steps.map((s) => s.sql).sort()).toEqual(
+          [
+            ...ROLES.map(
+              (role) =>
+                `REVOKE ALL ON FUNCTION "scopes"."org_ids"() FROM "${role}"`
+            ),
+            `REVOKE ALL ON SCHEMA "scopes" FROM "${command}"`,
+          ].sort()
+        )
+      })
+      expect(await privileges(target)).toEqual([
+        { role: userRole, execute: false, usage: true },
+        { role: command, execute: false, usage: false },
+      ])
+    })
+  })
+
+  // DB-рівень: факти `EXECUTE` і гранти `introspect` читає з живого каталогу,
+  // а відкликає план. `USAGE` схеми лишається: спершу `introspect`, потім
+  // `apply` — відоме обмеження §5.5, похідний `USAGE` лягає в теку як авторський.
+  it("introspect writes the folder over the old grants, twice, and the plan revokes EXECUTE of every role", async () => {
+    const roles = [...ROLES, ANON]
+    const files = orgScopesFiles()
+    const model = await modelOf(files)
+    const { scope } = await engineScope(model)
+    await inTarget("SELECT 1;", scope, async (target) => {
+      await applyAndConverge(target, beforeOwnerOnly(model, roles), () => {})
+      expect(await privileges(target, roles)).toEqual(
+        roles.map((role) => ({ role, execute: true, usage: true }))
+      )
+
+      const dir = await freshProject()
+      for (const [path, text] of files) {
+        await mkdir(dirname(join(dir, path)), { recursive: true })
+        await writeFile(join(dir, path), text)
+      }
+      const introspect = async () => {
+        const result = await call(
+          "introspect",
+          {},
+          options(dir, { [ENV]: target.url })
+        )
+        expect(errors(result.diagnostics)).toEqual([])
+        expect(
+          result.diagnostics
+            .filter((d) => d.code === "introspect.execute-narrowed")
+            .map((d) => [d.params?.function, d.params?.role])
+            .sort()
+        ).toEqual(roles.map((role) => ["scopes.org_ids", role]).sort())
+        return { written: result.written, files: await readMetadataDir(dir) }
+      }
+      const first = await introspect()
+      expect(first.written).toBe(true)
+      expect(
+        [...first.files.values()].filter((text) =>
+          /GRANT EXECUTE ON (FUNCTION|ROUTINE)/i.test(text)
+        )
+      ).toEqual([])
+      const second = await introspect()
+      expect(second.files).toEqual(first.files)
+
+      await applyAndConverge(target, await modelOf(second.files), (steps) => {
+        expect(steps.map((s) => s.sql).sort()).toEqual(
+          roles
+            .map(
+              (role) =>
+                `REVOKE ALL ON FUNCTION "scopes"."org_ids"() FROM "${role}"`
+            )
+            .sort()
+        )
+      })
+      expect(await privileges(target, roles)).toEqual(
+        roles.map((role) => ({ role, execute: false, usage: true }))
+      )
+    })
+  }, 180_000)
 })
 
 // Референсний домен має довідник «Користувачі», тож база несе платформний

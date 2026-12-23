@@ -15,6 +15,7 @@ import {
   type CommandError,
   type MetadataRef,
   type ReadCount,
+  type RunOperationResult,
   type RuntimeCatalog,
   type SessionClaims,
   type DiagnosticSink,
@@ -41,13 +42,17 @@ import {
 export type JsonRow = Record<string, unknown>
 
 export interface JsonCommandResult {
-  rows: JsonRow[]
+  /** By operation position, as in `CommandResult`. */
+  operations: RunOperationResult<JsonRow>[]
   changes: Change[]
   /** Row version epoch read in the command transaction; `null` — the database has no epoch. */
   epoch: string | null
 }
 
-/** A read result for JSON: rows with `bigint` as decimal strings, or a count. */
+/**
+ * A read result for JSON: rows with `bigint` as decimal strings, a count or
+ * groups.
+ */
 export type JsonReadResult =
   | {
       rows: JsonRow[]
@@ -55,6 +60,13 @@ export type JsonReadResult =
       ownerVersion?: number
     }
   | ReadCount
+  | {
+      groups: {
+        key: JsonRow
+        count: number
+        sum?: Record<string, string | null>
+      }[]
+    }
 
 /**
  * Помилка інструмента даних: код T3 і `requestId` виклику — той самий, що в
@@ -68,7 +80,7 @@ export type DataReadData = JsonReadResult | DataError
 export type DataCommandData = { result: JsonCommandResult } | DataError
 
 /**
- * Зведення результату даних для тексту MCP і CLI: кількість рядків чи змін
+ * Зведення результату даних для тексту MCP і CLI: кількість рядків, груп чи змін
  * або код помилки T3 з причиною — повні дані йдуть у структурований вивід.
  */
 export function summarizeData(
@@ -81,6 +93,7 @@ export function summarizeData(
   if ("count" in data)
     return `${name}: ${data.capped === true ? "over " : ""}${count(data.count, "row")} counted`
   if ("rows" in data) return `${name}: ${count(data.rows.length, "row")}`
+  if ("groups" in data) return `${name}: ${count(data.groups.length, "group")}`
   // Id нового рядка людина бачить у тексті: його могли згенерувати designer
   // чи T3 (корінь скоупу), і без нього наступна команда над рядком неможлива.
   const created = data.result.changes
@@ -345,7 +358,7 @@ async function onRuntime<D>(
 export const dataReadTool = defineTool({
   name: "data-read",
   description:
-    "Reads rows under RLS as the user given by --as: a card by id, a page by filter tree (where, orderBy, offset, limit up to 200) or a capped count. A card may carry its tabular sections; a card or a page may include the target rows of Ref attributes. A tabular section reads as the lines of one owner (with ownerVersion), a page or a count. BigInt values come as decimal strings. A runtime error comes as data.error with a code.",
+    "Reads data under RLS as the user given by --as. The input schema describes every form of `query` and every register `source`; moments are ISO with a time zone. Groups cover the visible rows of all their tenants: for one tenant name the scope attribute in `where`, for a total per tenant in `groupBy`. Sums over 'movements' ignore the movement kind sign and `active`: for balances and turnovers use a virtual table. BigInt values come as decimal strings. A runtime error comes as data.error with a code.",
   input: z.strictObject({ query: readQuerySchema }),
   files: "read",
   database: "none",

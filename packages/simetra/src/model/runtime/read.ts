@@ -231,18 +231,36 @@ export const INCLUDE_MAX = 16
  * the read is refused with `tabular-too-large`, never truncated.
  */
 export const TABULAR_LINES_MAX = 5_000
+/** Upper bound of `groupBy` attributes in one read. */
+export const GROUP_BY_MAX = 4
+/** Upper bound of `sum` attributes in one read. */
+export const SUM_MAX = 16
+/**
+ * Upper bound of groups a read returns; past it the read is refused with
+ * `too-many-groups`, never truncated.
+ */
+export const READ_GROUPS_MAX = 1_000
 
-/** Непорожній перелік імен, кожне — один раз (шлях відмови — на дублі). */
+/** Кожне ім'я — один раз: відмова на кожному дублі, за шляхом `at(i)`. */
+const refineUnique = (
+  names: readonly string[],
+  ctx: z.RefinementCtx,
+  at: (index: number) => (number | string)[]
+): void => {
+  const seen = new Set<string>()
+  names.forEach((name, i) => {
+    if (seen.has(name)) {
+      ctx.addIssue({ code: "custom", path: at(i), message: "repeated name" })
+    }
+    seen.add(name)
+  })
+}
+
+/** Непорожній перелік імен, кожне — один раз. */
 const uniqueNames = (max?: number) => {
   const names = z.array(z.string()).min(1)
-  return (max === undefined ? names : names.max(max)).superRefine(
-    (list, ctx) => {
-      list.forEach((name, i) => {
-        if (list.indexOf(name) !== i) {
-          ctx.addIssue({ code: "custom", path: [i], message: "repeated name" })
-        }
-      })
-    }
+  return (max === undefined ? names : names.max(max)).superRefine((list, ctx) =>
+    refineUnique(list, ctx, (i) => [i])
   )
 }
 
@@ -252,46 +270,98 @@ const uniqueNames = (max?: number) => {
  */
 export const includeSchema = uniqueNames(INCLUDE_MAX)
 
-const cardQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  id: z.guid(),
-  /** `true` — every section; otherwise the named ones. */
-  tabularSections: z.union([z.literal(true), uniqueNames()]).optional(),
-  include: includeSchema.optional(),
-})
-const listQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  where: filterSchema.optional(),
-  orderBy: orderBySchema.optional(),
-  offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
-  limit: z.int().min(1).max(READ_LIMIT_MAX),
-  include: includeSchema.optional(),
-})
-const countQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  where: filterSchema.optional(),
-  count: z.literal(true),
-})
+// Порожній перелік дозволено: це підсумок усієї вибірки одним рядком.
+const groupBySchema = z
+  .array(z.strictObject({ attribute: z.string() }))
+  .max(GROUP_BY_MAX)
+  .superRefine((list, ctx) =>
+    refineUnique(
+      list.map((item) => item.attribute),
+      ctx,
+      (i) => [i, "attribute"]
+    )
+  )
 
-const ownerLinesQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  tabularSection: z.string(),
-  owner: z.guid(),
-})
-const sectionListQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  tabularSection: z.string(),
-  where: filterSchema.optional(),
-  orderBy: orderBySchema.optional(),
-  offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
-  limit: z.int().min(1).max(READ_LIMIT_MAX),
-})
-const sectionCountQuerySchema = z.strictObject({
-  object: metadataRefSchema,
-  tabularSection: z.string(),
-  where: filterSchema.optional(),
-  count: z.literal(true),
-})
+const cardQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    id: z.guid(),
+    /** `true` — every section; otherwise the named ones. */
+    tabularSections: z.union([z.literal(true), uniqueNames()]).optional(),
+    include: includeSchema.optional(),
+  })
+  .meta({
+    description:
+      "A card: the whole row by `id`, lazy attributes included. `tabularSections` adds its lines, `include` the rows its single-target Ref attributes point to.",
+  })
+const listQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    where: filterSchema.optional(),
+    orderBy: orderBySchema.optional(),
+    offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
+    limit: z.int().min(1).max(READ_LIMIT_MAX),
+    include: includeSchema.optional(),
+  })
+  .meta({
+    description:
+      "A page of rows without lazy attributes. The key sorts last; past the offset limit sort by the key alone and continue with a `where` on it.",
+  })
+const countQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    where: filterSchema.optional(),
+    count: z.literal(true),
+  })
+  .meta({
+    description: `A count of rows; past ${READ_COUNT_CAP} it stops and comes \`capped\`. For an exact number use \`groupBy: []\`.`,
+  })
+const groupsQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    where: filterSchema.optional(),
+    groupBy: groupBySchema,
+    sum: uniqueNames(SUM_MAX).optional(),
+  })
+  .meta({
+    description:
+      "Groups with an exact `count` and optional sums, whole or refused with too-many-groups; no order or paging. `groupBy: []` is one total row. A `null` key is a group of its own.",
+  })
+
+const ownerLinesQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    tabularSection: z.string(),
+    owner: z.guid(),
+  })
+  .meta({
+    description:
+      "All lines of the tabular section of one owner (`owner` is its id), with `ownerVersion`.",
+  })
+const sectionListQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    tabularSection: z.string(),
+    where: filterSchema.optional(),
+    orderBy: orderBySchema.optional(),
+    offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
+    limit: z.int().min(1).max(READ_LIMIT_MAX),
+  })
+  .meta({
+    description:
+      "A page of lines of a tabular section over all owners; the owner is the attribute `parent`.",
+  })
+const sectionCountQuerySchema = z
+  .strictObject({
+    object: metadataRefSchema,
+    tabularSection: z.string(),
+    where: filterSchema.optional(),
+    count: z.literal(true),
+  })
+  .meta({
+    description:
+      "A count of lines of a tabular section over all owners, capped like a count of rows.",
+  })
 
 // Момент параметра — той самий строгий розбирач, що й `ctx.balances`
 // `{ date }`: дата без поясу відмовляє, бо день визначає пояс проєкту.
@@ -301,64 +371,113 @@ const momentSchema = z
     message: "moment must be an ISO date-time with an explicit zone",
   })
 
-/** Virtual tables of an accumulation register a read may name. */
+/**
+ * Virtual tables a read may name: the first three belong to an accumulation
+ * register, `sliceLast` to an independent periodic information register.
+ */
 export const VIRTUAL_TABLE_KINDS = [
   "balance",
   "balanceAndTurnovers",
   "turnovers",
+  "sliceLast",
 ] as const satisfies readonly VirtualTableKind[]
 
 const VIRTUAL_TABLE_KEY = "virtualTable"
 
 /**
- * The `source` of a register read: the movements table or a virtual table
- * with its parameters. `recorder.object` is the only part that differs
+ * The `source` of a register read: the records, the movements or a virtual
+ * table with its parameters. `recorder.object` is the only part that differs
  * between the logical and the wire form, so both are built here.
  */
 // Не суворий union: Zod 4 губить у ньому шлях відмови, тож гілку обирає
 // ключ `virtualTable` до розбору, як `queryFormSchema` обирає форму.
 export function registerSourceSchema<const O extends z.ZodType>(object: O) {
-  const balance = z.strictObject({
-    virtualTable: z.literal("balance"),
-    at: momentSchema.optional(),
-    recorder: z
-      .strictObject({ object, id: z.guid() })
+  const balance = z
+    .strictObject({
+      virtualTable: z.literal("balance"),
+      at: momentSchema.optional(),
+      recorder: z
+        .strictObject({ object, id: z.guid() })
 
-      .optional(),
-    inclusive: z
-      .boolean()
+        .optional(),
+      inclusive: z
+        .boolean()
 
-      .optional(),
-  })
+        .optional(),
+    })
+    // Функція віртуальної таблиці бере межу документа лише разом з моментом, а
+    // `inclusive` — лише разом з документом; інше поєднання вона мовчки читає
+    // як простіший залишок, тобто дає інше число без відмови. Судить наявність
+    // поля, а не значення.
+    .superRefine((source, ctx) => {
+      if (source.recorder !== undefined && source.at === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["recorder"],
+          message:
+            "recorder without at: the bound of a balance is a document at its moment; add at, the moment of that document, or remove recorder",
+        })
+      }
+      if (source.inclusive !== undefined && source.recorder === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["inclusive"],
+          message:
+            "inclusive without recorder: it says whether the movements of that document count; add recorder and at, or remove inclusive",
+        })
+      }
+    })
+    .meta({
+      description:
+        "The balance of a balance register: current, or up to and including the moment `at`. `recorder` narrows the bound to that document and needs `at`, its moment; `inclusive: true` counts its movements too and needs `recorder`.",
+    })
   // `from` і `to` обов'язкові: `null` — відкрита межа, відсутній ключ — помилка.
   const turnoverRange = <const K extends "balanceAndTurnovers" | "turnovers">(
-    kind: K
+    kind: K,
+    description: string
   ) =>
-    z.strictObject({
-      virtualTable: z.literal(kind),
-      from: momentSchema.nullable(),
-      to: momentSchema.nullable(),
-    })
+    z
+      .strictObject({
+        virtualTable: z.literal(kind),
+        from: momentSchema.nullable(),
+        to: momentSchema.nullable(),
+      })
+      .meta({ description })
   const branches = {
     balance,
-    balanceAndTurnovers: turnoverRange("balanceAndTurnovers"),
-    turnovers: turnoverRange("turnovers"),
+    balanceAndTurnovers: turnoverRange(
+      "balanceAndTurnovers",
+      "Opening balance, receipt, expense and closing balance of a balance register from `from` to `to`, both included; `null` is an open bound."
+    ),
+    turnovers: turnoverRange(
+      "turnovers",
+      "Turnovers of a turnover register from `from` to `to`, both included; `null` is an open bound."
+    ),
+    sliceLast: z
+      .strictObject({
+        virtualTable: z.literal("sliceLast"),
+        at: momentSchema.optional(),
+      })
+      .meta({
+        description:
+          "The last record of each key (scope and dimensions) of an independent periodic information register: up to and including the moment `at`, or the newest one without `at`.",
+      }),
   }
   return z.preprocess(
     (value, ctx) => {
-      if (value === "movements") return value
+      if (value === "records" || value === "movements") return value
       const source = objectAt(value)
       const name = source?.[VIRTUAL_TABLE_KEY]
       if (source === undefined) {
         ctx.addIssue({
           code: "custom",
-          message: 'source is "movements" or a virtual table object',
+          message: `read.source-unknown: the source names no table of a register. A source is a table or a virtual table; pass "records" for an independent information register, "movements" for an accumulation register, or an object with virtualTable, one of ${VIRTUAL_TABLE_KINDS.join(", ")}.`,
         })
       } else if (typeof name !== "string" || !Object.hasOwn(branches, name)) {
         ctx.addIssue({
           code: "custom",
           path: [VIRTUAL_TABLE_KEY],
-          message: `unknown virtual table; expected one of ${VIRTUAL_TABLE_KINDS.join(", ")}`,
+          message: `read.virtual-table-unknown: the platform has no such virtual table. virtualTable is one of ${VIRTUAL_TABLE_KINDS.join(", ")}; pass one of them, or make source the string "records" or "movements" to read the table itself.`,
         })
       } else {
         const parsed = branches[name as keyof typeof branches].safeParse(value)
@@ -374,30 +493,61 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       return value
     },
     z.union([
-      z.literal("movements"),
+      z.literal("records").meta({
+        description:
+          "The records of an independent information register, one row per key.",
+      }),
+      z.literal("movements").meta({
+        description:
+          "The movements of an accumulation register as they were written, one row each.",
+      }),
       balance,
       branches.balanceAndTurnovers,
       branches.turnovers,
+      branches.sliceLast,
     ])
   )
 }
 
-const registerPageQuerySchema = z.strictObject({
-  register: metadataRefSchema,
-  source: registerSourceSchema(metadataRefSchema),
-  where: filterSchema.optional(),
-  orderBy: orderBySchema.optional(),
-  offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
-  limit: z.int().min(1).max(READ_LIMIT_MAX),
+// Одне визначення на три форми: з `id` схема входу інструмента несе джерело раз,
+// у `$defs`, а не в кожній формі регістра.
+const logicalSourceSchema = registerSourceSchema(metadataRefSchema).meta({
+  id: "RegisterSource",
 })
-const registerCountQuerySchema = z.strictObject({
-  register: metadataRefSchema,
-  source: registerSourceSchema(metadataRefSchema),
-  where: filterSchema.optional(),
-  count: z.literal(true),
-})
+const registerPageQuerySchema = z
+  .strictObject({
+    register: metadataRefSchema,
+    source: logicalSourceSchema,
+    where: filterSchema.optional(),
+    orderBy: orderBySchema.optional(),
+    offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
+    limit: z.int().min(1).max(READ_LIMIT_MAX),
+  })
+  .meta({ description: "A page of a register `source`." })
+const registerCountQuerySchema = z
+  .strictObject({
+    register: metadataRefSchema,
+    source: logicalSourceSchema,
+    where: filterSchema.optional(),
+    count: z.literal(true),
+  })
+  .meta({
+    description: `A count of the rows of a register \`source\`; past ${READ_COUNT_CAP} it stops and comes \`capped\`.`,
+  })
+const registerGroupsQuerySchema = z
+  .strictObject({
+    register: metadataRefSchema,
+    source: logicalSourceSchema,
+    where: filterSchema.optional(),
+    groupBy: groupBySchema,
+    sum: uniqueNames(SUM_MAX).optional(),
+  })
+  .meta({
+    description:
+      "Groups of a register `source`, by the rules of the groups of an object.",
+  })
 
-/** The eight forms of a read, in the order {@link queryFormSchema} expects. */
+/** The forms of a read, in the order {@link queryFormSchema} expects. */
 export type QueryForms = readonly [
   card: z.ZodType,
   list: z.ZodType,
@@ -407,19 +557,27 @@ export type QueryForms = readonly [
   sectionCount: z.ZodType,
   registerPage: z.ZodType,
   registerCount: z.ZodType,
+  groups: z.ZodType,
+  registerGroups: z.ZodType,
 ]
 
 /**
- * Форму обирає наявний ключ: `register` — форми регістра (`count` —
- * лічильник, інакше сторінка); `tabularSection` — форми ТЧ (`owner` — «ТЧ
- * власника», `count` — лічильник, інакше сторінка); `id` — картка, `count` —
+ * Форму обирає наявний ключ: `register` — форми регістра (`groupBy` — групи,
+ * `count` — лічильник, інакше сторінка); `groupBy` — групи об'єкта;
+ * `tabularSection` — форми ТЧ (`owner` — «ТЧ власника», `count` — лічильник,
+ * інакше сторінка); `id` — картка, `count` —
  * лічильник, інакше список. `register` перевіряється першим: `{ register, id }`
- * не картка, а форма регістра з зайвим ключем. Індекс — у порядку
- * {@link QueryForms}.
+ * не картка, а форма регістра з зайвим ключем. `groupBy` перемагає решту
+ * ключів: відмова тоді називає зайвим чужий ключ, а не відсутній
+ * `limit`. Індекс — у порядку {@link QueryForms}.
  */
-function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 {
+function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 {
   const query = objectAt(value) ?? {}
-  if ("register" in query) return "count" in query ? 7 : 6
+  if ("register" in query) {
+    if ("groupBy" in query) return 9
+    return "count" in query ? 7 : 6
+  }
+  if ("groupBy" in query) return 8
   if ("tabularSection" in query) {
     if ("owner" in query) return 3
     return "count" in query ? 5 : 4
@@ -429,7 +587,7 @@ function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 {
 }
 
 /**
- * A read query schema over its eight forms: the form is picked by its keys
+ * A read query schema over its forms: the form is picked by its keys
  * before parsing, so a refusal keeps its path. Shared by the logical and the
  * wire form of a read, so both pick a form by one rule.
  */
@@ -454,9 +612,14 @@ export function queryFormSchema<const F extends QueryForms>(forms: F) {
 
 /**
  * A server read (`docs/architecture/data-read.md` «Запит читання»): a card by
- * id (with its tabular sections), a page by filter tree, or a capped count; a
- * card and a page may include the rows of `Ref` targets. A tabular section is
- * read as the lines of one owner, a page or a count.
+ * id (with its tabular sections), a page by filter tree, a capped count, or
+ * groups with exact counts and sums; a card and a page may include the rows of
+ * `Ref` targets. A tabular section is read as the lines of one owner, a page or
+ * a count. Groups cover every row the user may see, in all their tenants: for
+ * one tenant `where` names the scope attribute, for a total per tenant
+ * `groupBy` does. Sums over register `movements` add the columns as they are,
+ * without the sign of the movement kind or `active`; a balance or a turnover
+ * comes from the virtual table.
  */
 export const readQuerySchema = queryFormSchema([
   cardQuerySchema,
@@ -467,6 +630,8 @@ export const readQuerySchema = queryFormSchema([
   sectionCountQuerySchema,
   registerPageQuerySchema,
   registerCountQuerySchema,
+  groupsQuerySchema,
+  registerGroupsQuerySchema,
 ])
 
 /** Every read form the server accepts: object forms and register forms. */
@@ -476,8 +641,8 @@ export type ServerReadQuery = z.infer<typeof readQuerySchema>
 export type RegisterReadQuery = Extract<ServerReadQuery, { register: unknown }>
 
 /**
- * Object read forms only; register forms are `ServerReadQuery`, T4 reads them
- * from К6.
+ * Object read forms only; register forms are `ServerReadQuery`. The T4 core
+ * reads a register page as a read part of its own.
  */
 export type ReadQuery = Exclude<ServerReadQuery, { register: unknown }>
 
@@ -502,10 +667,31 @@ export interface ReadCount {
   capped?: true
 }
 
-export type ReadResult = ReadRows | ReadCount
+/**
+ * The groups of a read: one entry per distinct key of the grouped attributes,
+ * with the exact row count and the requested sums. The key is complete: an
+ * empty value is `null` and a group of its own. A sum of an `Integer`,
+ * `SmallInt` or `BigInt` attribute is a `bigint` (although an `Integer` value
+ * in a row is a `number`), a sum of a `Numeric` is a string, and a group
+ * without any non-empty value sums to `null`, not to zero. The server promises
+ * no order of the groups: the set is complete and the consumer sorts it.
+ */
+export interface ReadGroups {
+  groups: {
+    key: Record<string, unknown>
+    count: number
+    sum?: Record<string, bigint | string | null>
+  }[]
+}
 
-/** The result shape of a query: a count query counts, any other reads rows. */
-export type ReadResultOf<Q> = Q extends { count: true } ? ReadCount : ReadRows
+export type ReadResult = ReadRows | ReadCount | ReadGroups
+
+/** The result shape of a query: groups, a count, or rows for any other form. */
+export type ReadResultOf<Q> = Q extends { groupBy: unknown }
+  ? ReadGroups
+  : Q extends { count: true }
+    ? ReadCount
+    : ReadRows
 
 /**
  * Upper bound of parts in one `read` request (`docs/architecture/data-read.md`
@@ -571,22 +757,28 @@ export type KnownVersions = z.infer<typeof knownSchema>
 
 /**
  * Whether a read query form may carry `known`: a list or a card, without
- * `tabularSections`; `include` is allowed. A register form never carries it. Any other form is refused with
+ * `tabularSections`; `include` is allowed. A register form and a groups form
+ * never carry it. Any other form is refused with
  * `reason: "known-form"`.
  */
-// Маркер заміняє рядок шапки за ключем; ТЧ і лічильник ключа рядка не мають.
+// Маркер заміняє рядок шапки за ключем; ТЧ, лічильник і групи ключа рядка не
+// мають.
 // З `include` маркер несе колонки посилань, тож id цілей відомі. Форму
 // визначають ключі, як і `formIndex`.
 export function knownFormAllowed(query: object): boolean {
-  return !["tabularSection", "count", "tabularSections", "register"].some(
-    (key) => Object.hasOwn(query, key)
-  )
+  return ![
+    "tabularSection",
+    "count",
+    "tabularSections",
+    "register",
+    "groupBy",
+  ].some((key) => Object.hasOwn(query, key))
 }
 
 /**
  * A read query as one part of a `read` request, with the rows it knows. `Q`
- * — the forms of the side: T4 reads object forms (registers from К6), the
- * server every form; a register form never knows rows.
+ * — the forms of the side: the default is the object forms; the server and a
+ * register page of T4 take `ServerReadQuery`. A register form never knows rows.
  */
 export interface ReadQueryPart<Q extends ServerReadQuery = ReadQuery> {
   type: "query"
@@ -621,9 +813,10 @@ export interface KnownMarker {
   copies?: Record<string, unknown>
 }
 
-/** The value of a query part: a count, or rows among which may be markers. */
+/** The value of a query part: a count, groups, or rows among which may be markers. */
 export type ReadQueryValue =
   | ReadCount
+  | ReadGroups
   | (Omit<ReadRows, "rows"> & {
       rows: Array<Record<string, unknown> | KnownMarker>
     })

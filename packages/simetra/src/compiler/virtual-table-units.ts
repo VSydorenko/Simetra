@@ -1,10 +1,12 @@
 import {
   monthColumn,
+  periodColumn,
   qualifiedPeriodFrom,
   quoteIdent,
   type AttributeCase,
   type PhysicalSnapshot,
   type PhysicalTable,
+  type VirtualTableKind,
 } from "simetra/model"
 import { tableReaders } from "./access-units"
 import {
@@ -109,10 +111,11 @@ function sourcesOf(
   register: RegisterContract,
   physical: PhysicalSnapshot,
   attributeCase: AttributeCase
-): Sources | undefined {
+): Sources {
   const turnovers = register.turnoversMonth
   const projection = derivedParts(register, physical, attributeCase)
-  if (turnovers === undefined || projection === undefined) return undefined
+  if (turnovers === undefined || projection === undefined)
+    throw new Error(`internal: no turnovers for ${register.movements.name}`)
   const totals =
     register.totals === undefined
       ? undefined
@@ -470,14 +473,18 @@ function balanceTail(
   )
 }
 
-/** Гілки віртуальної таблиці виду; зрізи регістра відомостей — поза М6. */
+/** Віртуальні таблиці з рухів і похідних таблиць, а не з самих записів. */
+type MovementTableKind = Exclude<VirtualTableKind, "sliceLast">
+
+/** Гілки віртуальної таблиці виду. */
 function armsFor(
+  kind: MovementTableKind,
   table: VirtualTableContract,
   sources: Sources
-): Arm[] | undefined {
+): Arm[] {
   const arms = armsOf(sources)
   const $ = parameters(table)
-  switch (table.kind) {
+  switch (kind) {
     case "balance":
       return arms.balance($("p_at"), balanceTail(table, sources.projection))
     case "balanceAndTurnovers":
@@ -489,10 +496,33 @@ function armsFor(
       ]
     case "turnovers":
       return arms.turnovers($("p_from"), $("p_to"))
-    case "sliceLast":
-    case "sliceFirst":
-      return undefined
   }
+}
+
+/**
+ * Тіло зрізу останніх (регістри «Віртуальні таблиці»): запис кожного ключа з
+ * найбільшим періодом до `p_at` включно. Ключ — голі колонки таблиці: лише над
+ * такими планувальник переносить умову запиту під `DISTINCT ON`, до індексу
+ * ключа запису. Порожній ключ — один запис на таблицю, а `DISTINCT ON ()`
+ * Postgres не приймає, тож його дає `LIMIT 1`.
+ */
+function renderSlice(
+  table: VirtualTableContract,
+  records: QualifiedName,
+  period: string
+): string {
+  const column = (name: string) => `t.${q(name)}`
+  const at = parameters(table)("p_at")
+  const key = table.key.map(column)
+  const single = key.length === 0
+  return (
+    `SELECT ${single ? "" : `DISTINCT ON (${key.join(", ")}) `}` +
+    `${table.columns.map((c) => column(c.name)).join(", ")} ` +
+    `FROM ${qualified(records)} t ` +
+    `WHERE ${at} IS NULL OR ${column(period)} ${op("<=")} ${at} ` +
+    `ORDER BY ${[...key, `${column(period)} DESC`].join(", ")}` +
+    (single ? " LIMIT 1" : "")
+  )
 }
 
 const DEFAULTS: Partial<
@@ -502,7 +532,7 @@ const DEFAULTS: Partial<
 /**
  * Функція віртуальної таблиці (регістри «Віртуальні таблиці»): `LANGUAGE sql STABLE
  * SECURITY INVOKER`, без `SET` і без `STRICT` — лише таку Postgres інлайнить
- * у запит, тож три таблиці регістра читаються під RLS того, хто кличе.
+ * у запит, тож таблиці регістра читаються під RLS того, хто кличе.
  */
 function renderFunction(table: VirtualTableContract, body: string): string {
   const tag = dollarTag(body)
@@ -533,18 +563,46 @@ export interface VirtualTableInput {
   parse: SqlParser
 }
 
+/** Тіло функції й таблиці, з яких воно читає. */
+function bodyOf(
+  table: VirtualTableContract,
+  register: RegisterContract,
+  { physical, attributeCase }: VirtualTableInput
+): { body: string; reads: QualifiedName[] } {
+  const { kind } = table
+  if (kind === "sliceLast") {
+    const records = tableOf(physical, register.movements)
+    const period = standardColumn(records, periodColumn(), attributeCase).name
+    return {
+      body: renderSlice(table, register.movements, period),
+      reads: [register.movements],
+    }
+  }
+  const sources = sourcesOf(register, physical, attributeCase)
+  // Ключ результату — той самий, що в проєкції: оболонка проведення рендерить умову коду
+  // за `key` контракту, а гілки проєктують ключ проєкції.
+  const key = sources.projection.key.map((k) => k.column)
+  if (table.key.length !== key.length || table.key.some((c, i) => c !== key[i]))
+    throw new Error(`internal: key of ${table.function.name}`)
+  return {
+    body: renderBody(table, key, sources, armsFor(kind, table, sources)),
+    reads: [
+      register.movements,
+      sources.turnovers.table,
+      ...(sources.totals === undefined ? [] : [sources.totals]),
+    ],
+  }
+}
+
 /**
  * Генератор `virtualTables` (регістри «Віртуальні таблиці»): функції віртуальних
- * таблиць кожного регістра накопичення з контракту. `EXECUTE` — читачам
- * таблиці рухів (`tableReaders`, те саме правило, що `SELECT` трьох таблиць
- * регістра), `PUBLIC` — ні.
+ * таблиць кожного регістра з контракту. `EXECUTE` — читачам основної таблиці
+ * (`tableReaders`, те саме правило, що `SELECT` таблиць регістра), `PUBLIC` —
+ * ні.
  */
 export function buildVirtualTableUnits(input: VirtualTableInput): SqlUnit[] {
   const units: SqlUnit[] = []
   for (const register of input.registers) {
-    const sources = sourcesOf(register, input.physical, input.attributeCase)
-    if (sources === undefined) continue
-    const key = sources.projection.key.map((k) => k.column)
     const movementsAccess = input.access.find(
       (a) =>
         a.table.schema === register.movements.schema &&
@@ -552,13 +610,6 @@ export function buildVirtualTableUnits(input: VirtualTableInput): SqlUnit[] {
     )
     const readers =
       movementsAccess === undefined ? [] : tableReaders(movementsAccess)
-    const requires: CreationNode[] = [
-      { type: "table", ...register.movements },
-      { type: "table", ...sources.turnovers.table },
-      ...(sources.totals === undefined
-        ? []
-        : [{ type: "table" as const, ...sources.totals }]),
-    ]
     const add = (sql: string, extra: Partial<SqlUnit> = {}) =>
       units.push({
         ...generatedUnit(sql, register.movements.schema, input.parse),
@@ -568,19 +619,14 @@ export function buildVirtualTableUnits(input: VirtualTableInput): SqlUnit[] {
         ...extra,
       })
     for (const table of register.virtualTables) {
-      const arms = armsFor(table, sources)
-      if (arms === undefined) continue
-      // Ключ результату — той самий, що в проєкції: оболонка проведення рендерить умову коду
-      // за `key` контракту, а гілки проєктують ключ проєкції.
-      const contractKey = table.key ?? []
-      if (
-        contractKey.length !== key.length ||
-        contractKey.some((c, i) => c !== key[i]) ||
-        table.columns.slice(0, key.length).some((c, i) => c.name !== key[i])
-      )
+      if (table.key.some((c, i) => c !== table.columns[i]?.name))
         throw new Error(`internal: key of ${table.function.name}`)
-      add(renderFunction(table, renderBody(table, key, sources, arms)), {
-        requires,
+      const { body, reads } = bodyOf(table, register, input)
+      add(renderFunction(table, body), {
+        requires: reads.map((name): CreationNode => ({
+          type: "table",
+          ...name,
+        })),
       })
       const signature = `${qualified(table.function)}(${table.parameters.map((p) => p.type).join(", ")})`
       for (const sql of executeGrants(signature, readers)) add(sql)

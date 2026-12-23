@@ -75,6 +75,8 @@ import {
   type O3State,
   type O3View,
 } from "./o3"
+import { judgeFailurePauses, trackDiscardPauses } from "./discard-pause"
+import { trackPageWaits } from "./page-wait"
 import { trackViews } from "./view-facts"
 import { statusSourceOf } from "../mutation-status"
 import {
@@ -212,23 +214,29 @@ export const LIMITS = {
 export const pauseAfter = (failures: number) =>
   Math.min(runInterval, 0.1 * runInterval * 2 ** (failures - 1))
 
-/**
- * Строк вигляду очима моделі: після збоїв — кінець паузи, інакше мить
- * відмітки + `ageMs`; вигляд, що ще не читався, строку не має.
- */
-/** Факти вигляду для строку: збої, початок останнього збою й останнього застосованого читання. */
+/** Факти вигляду для строку: збої, початок останнього збою й останнього застосованого читання, кінець паузи відкинутих. */
 export interface DueFacts {
+  readonly pausedUntil: number | undefined
   readonly failures: number
   readonly failedAt: number | undefined
   readonly refreshedAt: number | undefined
 }
 
+/** Строк вигляду очима моделі: кінець паузи, інакше відмітка + `ageMs`; нечитаний вигляд строку не має. */
 export const modelDue = (sub: DueFacts, ageMs: number = runInterval) =>
-  sub.failures > 0 && sub.failedAt !== undefined
+  sub.pausedUntil ??
+  (sub.failures > 0 && sub.failedAt !== undefined
     ? sub.failedAt + pauseAfter(sub.failures)
     : sub.refreshedAt === undefined
       ? Number.POSITIVE_INFINITY
-      : sub.refreshedAt + ageMs
+      : sub.refreshedAt + ageMs)
+
+const pauseOf = (due: DueFacts) =>
+  due.pausedUntil === undefined ? "failure pause" : "discard pause"
+
+/** Вигляд у паузі збоїв чи відкинутих: до її кінця його не читає ні такт, ні `resume()`. */
+const pausedAt = (due: DueFacts, at: number) =>
+  (due.pausedUntil !== undefined || due.failures > 0) && at < modelDue(due)
 
 /** Стан прогонів: пише раннер, читають тести (присвоюваний `let` модуля не можна імпортувати). */
 export const runState = {
@@ -584,14 +592,13 @@ export async function runModelOn(
       .get(sub.targetId)
       ?.flights.some((f) => f.kind === "load") ??
       false) ||
-    // Пауза повтору відкинутого завантаження: `sync()` показує строк з причиною
-    // `retry`, але політ завантаження ще триває.
     inRetryPause(sub)
   /** Вимога вигляду за видом — з `sync()`. */
   const requires = (sub: Subset, kind: string) =>
     syncedViews()
       .get(sub.targetId)
       ?.requirements.some((r) => r.kind === kind) ?? false
+  const heldByPage = trackPageWaits(inspect, reads, fake, () => clock, requires)
   /** Сторінок вікна в польоті (кожен напрям — окремий політ). */
   const pagesFlying = (sub: Subset) =>
     syncedViews()
@@ -627,8 +634,8 @@ export async function runModelOn(
   // хвиля назвала, — рівно одне перечитування за подію (вигляд у польоті —
   // його один хвіст). Перечитування понад названі — не від сигналу: їх судять
   // перевірки планувальника.
-  // Хвиля — окремо: межу відкинутих і приховану вкладку вона тримає, як
-  // планувальник, а паузу після збою й межу свіжості — ні (`docs/architecture/realtime.md`
+  // Хвиля — окремо: межу відкинутих, приховану вкладку й паузу після збою вона
+  // тримає, як планувальник, а межу свіжості — ні (`docs/architecture/realtime.md`
   // «Свіжість після розриву», «Хвиля приєднання»).
   const owedRereads = new Map<Subset, { batch: number; wave: number }>()
   // Перечитування на старті кроку й скільки з них уже зараховано сигналу.
@@ -812,6 +819,8 @@ export async function runModelOn(
   const subs: ((() => void) | undefined)[] = SPECS.map(() => undefined)
   let frames = 0
   const errors: unknown[] = []
+  const pausedUntil = trackDiscardPauses(inspect, () => clock, errors)
+  judgeFailurePauses(inspect, () => clock, errors, tracker, pauseAfter)
 
   // Журнал доставлених відповідей і бар'єри позначок.
   const deliveries = new Map<string, Delivery[]>()
@@ -1875,7 +1884,7 @@ export async function runModelOn(
     serverRow: (key, at) => fake.row(TASK, key, at),
     violation: (message) => asyncViolations.push(message),
     write: write !== undefined,
-    beforeWrite: write?.beforeWrite === true,
+    epoch: () => inspect.versionEpochs().current,
     index: fake.index,
     now: () => clock,
     journalMax: WRITE_JOURNAL_MAX,
@@ -2146,6 +2155,7 @@ export async function runModelOn(
         // Відповідь скасованої спроби чи після `close` показати не можна.
         if (!attempt!.cancelled && closed === undefined) {
           attempt!.runVersion = fake.row(TASK, k)!.version
+          attempt!.runEpoch = raw.epoch === null ? primaryEpoch : fake.epoch
           runDelivered.add(`${id(TASK, k)}\u0000${attempt!.runVersion}`)
           runDeliveredAt.set(
             `${id(TASK, k)}\u0000${attempt!.runVersion}`,
@@ -2286,8 +2296,7 @@ export async function runModelOn(
       if (made.action === "create") watchCreate(made, mutation!)
       return
     }
-    // Модель фіксує перерахунок клітинок наступників до дії: її `commit`
-    // міг би стартувати їх.
+    // Модель знає про дію до неї: її `commit` міг би стартувати наступника.
     if (act === "cancel") writes.cancel(made)
     else writes.dismiss(made)
     ;(action as () => void)()
@@ -3565,6 +3574,7 @@ export async function runModelOn(
 
   /** Факти строку вигляду з подій спроб (`view-facts.ts`), а не з полів `Subset`. */
   const dueOf = (sub: Subset): DueFacts => ({
+    pausedUntil: pausedUntil(sub.targetId),
     failures: tracker.failures(sub.targetId),
     failedAt: tracker.failedAt(sub.targetId),
     refreshedAt: tracker.refreshedAt(sub.targetId),
@@ -3602,8 +3612,9 @@ export async function runModelOn(
     !exhausted(sub) &&
     !sessionDown() &&
     !staled.has(sub.form.object.name) &&
+    !heldByPage(sub) &&
     Number.isFinite(modelDue(dueOf(sub)))
-  /** Об'єкти, чий відкладений строк (перемикання епохи, відкинута відповідь) настав. */
+  /** Об'єкти, чий відкладений строк (перемикання епохи) настав. */
   const dueObjects = (at: number) =>
     new Set(
       [...inspect.scheduledDue()].flatMap(([name, due]) =>
@@ -3628,11 +3639,7 @@ export async function runModelOn(
         readsObject(sub, new Set([object]))
     )
 
-  /** Вигляд у паузі після збою: до її кінця його не читає ні такт, ні `resume()`. */
-  const inPause = (sub: Subset, at: number) => {
-    const due = dueOf(sub)
-    return due.failures > 0 && due.failedAt !== undefined && at < modelDue(due)
-  }
+  const inPause = (sub: Subset, at: number) => pausedAt(dueOf(sub), at)
 
   /** Вигляд, якого читання з межею `minAge` не бере (`client-data.md` «Швидкодія», «Частота»). */
   const young = (sub: Subset, at: number, minAge: number) => {
@@ -3640,8 +3647,9 @@ export async function runModelOn(
     return (
       inFlight(sub) ||
       exhausted(sub) ||
-      (due.failures > 0 && due.failedAt !== undefined
-        ? at < modelDue(due)
+      heldByPage(sub) ||
+      (due.pausedUntil !== undefined || due.failures > 0
+        ? pausedAt(due, at)
         : // Вигляд, що ще не читався (картка зі сховища, гідратований),
           // строку не має (`client-data.md` «Стан цілі», «Строк вигляду»): його рядок свіжіє виглядом-носієм.
           due.refreshedAt === undefined || at - due.refreshedAt < minAge)
@@ -3675,7 +3683,7 @@ export async function runModelOn(
       if (clock > Math.max(since, modelDue(dueOf(sub))))
         fail(
           label,
-          `a view was not re-read within its ${tracker.failures(sub.targetId) > 0 ? "failure pause" : "interval"}: ${sub.form.object.name} ${sub.form.spec.kind}`
+          `a view was not re-read within its ${dueOf(sub).pausedUntil !== undefined || tracker.failures(sub.targetId) > 0 ? pauseOf(dueOf(sub)) : "interval"}: ${sub.form.object.name} ${sub.form.spec.kind}`
         )
     }
     for (const [sub, watch] of tailWatch) {
@@ -3910,18 +3918,12 @@ export async function runModelOn(
     const readsAtStart = new Map<Subset, number>()
     // Вигляди в стані межі відкинутих (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): планувальник їх не читає.
     const exhaustedAtStart = new Set<Subset>()
-    const failedAtStart = new Map<
-      Subset,
-      { failures: number; failedAt: number | undefined }
-    >()
+    const dueAtStart = new Map<Subset, DueFacts>()
     if (schedulerStep && closed === undefined) {
       for (const sub of internals.registry.subsets()) {
         readsAtStart.set(sub, tracker.rereads(sub.targetId))
         if (exhausted(sub) || sessionDown()) exhaustedAtStart.add(sub)
-        failedAtStart.set(sub, {
-          failures: tracker.failures(sub.targetId),
-          failedAt: tracker.failedAt(sub.targetId),
-        })
+        dueAtStart.set(sub, dueOf(sub))
       }
     }
     const hiddenAtStart = !core.visible
@@ -3932,7 +3934,7 @@ export async function runModelOn(
     // Вигляди з молодою відміткою й їхні лічильники перечитувань на старті.
     const youngViews = new Map<Subset, number>()
     // З них — у паузі після збою.
-    const pausedViews = new Set<Subset>()
+    const pausedViews = new Map<Subset, string>()
     // Вигляди зі старою (чи без) відміткою: звірка мусить їх перечитати.
     const agedViews = new Map<Subset, number>()
     let purgedScope: { object: ObjectName; scope: string } | undefined
@@ -4800,7 +4802,7 @@ export async function runModelOn(
         const youngNow = (sub: Subset) =>
           young(sub, at, s.minAge) && !byTick(sub)
         for (const sub of readers) {
-          if (inPause(sub, at)) pausedViews.add(sub)
+          if (inPause(sub, at)) pausedViews.set(sub, pauseOf(dueOf(sub)))
           if (youngNow(sub)) youngViews.set(sub, tracker.rereads(sub.targetId))
           else if (
             !young(sub, at, s.minAge) &&
@@ -4936,8 +4938,7 @@ export async function runModelOn(
           lastResumeClock !== undefined &&
           at - lastResumeClock < RESUME_COALESCE_MS
         if (!coalesced) lastResumeClock = at
-        // Об'єкти з настаним строком перемикання епохи чи повтору відкинутої
-        // відповіді `resume()` бере незалежно від межі (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»).
+        // Об'єкти з настаним строком перемикання епохи `resume()` бере незалежно від межі (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»).
         const dueNow = dueObjects(at)
         const shownViews = [...internals.registry.subsets()].filter(
           (sub) => sub.alive && !sub.purged && sub.loaded && shown(sub)
@@ -4971,7 +4972,7 @@ export async function runModelOn(
         const youngNow = (sub: Subset) =>
           !byResume(sub) && !byTick(sub) && !byRequirement(sub)
         for (const sub of readers) {
-          if (inPause(sub, at)) pausedViews.add(sub)
+          if (inPause(sub, at)) pausedViews.set(sub, pauseOf(dueOf(sub)))
           if (youngNow(sub)) youngViews.set(sub, tracker.rereads(sub.targetId))
           else if (byResume(sub) && !staled.has(sub.form.object.name))
             agedViews.set(sub, tracker.rereads(sub.targetId))
@@ -5422,18 +5423,16 @@ export async function runModelOn(
           fail(label, "a read started by the scheduler on a hidden tab")
         if (s.t !== "resume" && exhaustedAtStart.has(sub))
           fail(label, "a read started by the scheduler after the discard limit")
-        const was = failedAtStart.get(sub)!
+        const was = dueAtStart.get(sub)!
         // Пауза діє на такт і на `resume()`; строк перемикання епохи її
         // не знає (`client-data.md` «Стан цілі», «Пауза збоїв»).
         if (
-          was.failures > 0 &&
-          was.failedAt !== undefined &&
-          clock < was.failedAt + pauseAfter(was.failures) &&
+          pausedAt(was, clock) &&
           !readsObject(sub, dueNow) &&
           // Хвиля приєднання перечитує вигляд явно, як `revalidate`.
           !bySignal(sub, true)
         )
-          fail(label, "a view was read inside its failure pause")
+          fail(label, `a view was read inside its ${pauseOf(was)}`)
       }
     }
     // Хвиля приєднання й пачка сигналів перечитують за подією каналу, а не
@@ -5443,7 +5442,7 @@ export async function runModelOn(
       if (tracker.rereads(sub.targetId) !== rereads)
         fail(
           label,
-          `a view younger than the limit was re-read${pausedViews.has(sub) ? " (inside its failure pause)" : ""}`
+          `a view younger than the limit was re-read${pausedViews.has(sub) ? ` (inside its ${pausedViews.get(sub)})` : ""}`
         )
     }
     for (const [sub, rereads] of agedViews) {

@@ -1,4 +1,5 @@
-import { key } from "./core-support"
+import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
+import { key, org, task } from "./core-support"
 
 /*
  * Ключі, рядки ТЧ, поля й значення моделі журналу (спека #810 §5.8): спільні для
@@ -24,7 +25,8 @@ export const JOURNAL_MAX = 3
  */
 export const FIELDS = ["title", "notes"] as const
 export type Field = (typeof FIELDS)[number]
-export const LINE_FIELDS = ["qty", "comment"] as const
+/** `title` — однойменне з полем шапки: дельта рядка правкою шапки не є. */
+export const LINE_FIELDS = ["qty", "comment", "title"] as const
 export type LineField = (typeof LINE_FIELDS)[number]
 /** The values the model and the foreign writer give: collisions are the point (А1). */
 export const VALUES: Readonly<Record<Field, readonly unknown[]>> = {
@@ -34,4 +36,19 @@ export const VALUES: Readonly<Record<Field, readonly unknown[]>> = {
 export const LINE_VALUES: Readonly<Record<LineField, readonly unknown[]>> = {
   qty: [1, 2, 3],
   comment: ["p", "q", "r"],
+  title: ["a", "b", "c"],
 }
+/** The catalog of the run: the lines of the task carry a `title` as its header does. */
+export const OBJECTS = [
+  {
+    ...task,
+    tabularSections: task.tabularSections.map((section) => ({
+      ...section,
+      attributes: [
+        ...section.attributes,
+        catalogEntryAttribute({ name: "title", column: "title" }),
+      ],
+    })),
+  },
+  org,
+]

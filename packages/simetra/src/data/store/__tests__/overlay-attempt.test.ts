@@ -10,7 +10,12 @@ import { DISCARDS_MAX } from "../session"
 import { statusSourceOf } from "../mutation-status"
 import { createCoreSource, createReadLimiter } from "../source"
 import { createFakeSource, type FakeSource } from "../testing/fake-source"
-import { DEFAULT_CORE_LIMITS, type CoreSnapshot, type RowView } from "../types"
+import {
+  DEFAULT_CORE_LIMITS,
+  type CoreSnapshot,
+  type RowView,
+  type ViewHandle,
+} from "../types"
 import {
   OBJECTS,
   TASK,
@@ -73,7 +78,11 @@ describe("ok only from the attempt's own run, which carries every given field (c
    * "n" }` waits behind it. `committed` — the server wrote P's `"a"` before
    * it answered.
    */
-  async function refusedPredecessor(refusal: CommandError, committed: boolean) {
+  async function refusedPredecessor(
+    refusal: CommandError,
+    committed: boolean,
+    base = "t1"
+  ) {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -84,27 +93,39 @@ describe("ok only from the attempt's own run, which carries every given field (c
       { title: "a" },
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
-    const s = h.core.update(TASK, K, { title: "a", notes: "n" }, both(version))
+    const s = h.core.update(
+      TASK,
+      K,
+      { title: "a", notes: "n" },
+      {
+        expectedVersion: version,
+        baseValues: { title: base, notes: "body 1" },
+      }
+    )
     if (committed) h.fake.edit(TASK, K, { title: "a" })
     h.port.release()
     await p.settled
     h.port.refuse = undefined
     h.port.hold = false
     await settle()
-    return { h, s }
+    return { h, s, version }
   }
 
   for (const code of ["command.forbidden", "command.internal"] as const) {
-    it(`P refused ${code}, nothing committed: S sends title too — conflict without a run, never ok without title`, async () => {
-      const { h, s } = await refusedPredecessor(
+    it(`P refused ${code}, nothing committed: S sends title too and settles ok over the caller's base`, async () => {
+      const { h, s, version } = await refusedPredecessor(
         { code, fate: "not_applied" },
         false
       )
-      expect(await s.settled).toEqual({ ok: false, error: conflict })
-      expect(h.port.runs).toBe(1)
+      expect(await s.settled).toMatchObject({ ok: true })
+      expect(ops(h)[1]).toMatchObject({
+        expectedVersion: version,
+        values: { title: "a", notes: "n" },
+        expectedValues: { title: "t1", notes: "body 1" },
+      })
       expect(h.fake.row(TASK, K)!.values).toMatchObject({
-        title: "t1",
-        notes: "body 1",
+        title: "a",
+        notes: "n",
       })
     })
   }
@@ -112,7 +133,8 @@ describe("ok only from the attempt's own run, which carries every given field (c
   it("P refused command.internal after it committed: S runs with title and notes over the confirmed row", async () => {
     const { h, s } = await refusedPredecessor(
       { code: "command.internal", fate: "applied" },
-      true
+      true,
+      "a"
     )
     expect(await s.settled).toMatchObject({ ok: true })
     expect(ops(h)[1]).toMatchObject({
@@ -593,6 +615,82 @@ describe("the one retry of the version path (client-write.md «Конфлікт�
     expect(h.port.runs).toBe(1)
   })
 
+  /**
+   * The host takes the mutation out in the notification of the `commit` that
+   * queued its next step, before the step leaves: `at` names that frame.
+   */
+  function cancelInFrame(h: Harness, card: ViewHandle, at: () => boolean) {
+    const seen = { runs: -1 }
+    card.subscribe(() => {
+      if (seen.runs >= 0 || rowOf(card).state === "removed" || !at()) return
+      seen.runs = h.port.runs
+      h.core.commit(
+        (w) =>
+          w.apply(
+            TASK,
+            { rows: [], absent: [K] },
+            coreInternals(h.core).epochs.next(),
+            EPOCH
+          ),
+        h.core.token()
+      )
+      mutationOf(rowOf(card))!.cancel!()
+    })
+    return seen
+  }
+
+  it("a cancel between the retry re-read and the second run settles the refusal of the first and frees the key", async () => {
+    const h = beforeWrite()
+    const { card, version } = await mounted(h)
+    const theirs = h.fake.edit(TASK, K, { notes: "theirs" })
+    // Кадр перечитування повтору: рядок чужої версії, база звірена.
+    const seen = cancelInFrame(
+      h,
+      card,
+      () => shown(rowOf(card)).version === theirs
+    )
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { ...versionRefusal, fate: "not_applied" },
+    })
+    await settle()
+    // Стану досягнуто: перший `run` відмовлено, другий ще не пішов.
+    expect(seen.runs).toBe(1)
+    expect(h.port.runs).toBe(1)
+    expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
+  it("a cancel with the second run in flight: its ok is the outcome, not the refusal of the first", async () => {
+    const h = beforeWrite()
+    const { card, version } = await mounted(h)
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    h.port.hold = true
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    h.port.release()
+    await settle()
+    expect(h.port.runs).toBe(2)
+    h.fake.setVisibleScopes([])
+    card.refresh()
+    await settle()
+    mutationOf(rowOf(card))!.cancel!()
+    h.port.release()
+    expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
+    expect(h.fake.row(TASK, K)!.values.title).toBe("a")
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
   it("values erased during the retry re-read: conflict, no second run", async () => {
     const { h, m, deliver } = await removedDuringRetry()
     await deliver()
@@ -713,7 +811,12 @@ describe("past the discard bound a write still settles and frees the key", () =>
     let result: unknown
     void m.settled.then((r) => (result = r))
     await settle()
-    expect(result).toEqual({ ok: true, key: K, rows: [undefined] })
+    expect(result).toEqual({
+      ok: true,
+      key: K,
+      rows: [undefined],
+      writtenVersions: [undefined],
+    })
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 

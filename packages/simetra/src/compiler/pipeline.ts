@@ -140,12 +140,9 @@ import {
 import {
   checkFunctionBodies,
   checkPlatformCalls,
-  checkScopeSetCalls,
   modelViews,
 } from "./sql/function-body"
-import { headFunctionIdentities } from "./sql/heads"
-import { qualifiedName } from "./sql/identity"
-import { verbatimScopeSetFunctions } from "./sql/scope-set-calls"
+import { executeRoles } from "./sql/execute-grants"
 import { checkFunctionSettingsShell } from "./sql/function-settings-shell"
 import {
   checkExpressionCalls,
@@ -159,7 +156,8 @@ import { loadSqlParser, type SqlParser } from "./sql/parse"
 import { copyColumns } from "./copy-columns"
 import { buildExternalSessionUnits } from "./external-session-units"
 import { buildSchemaUsageUnits } from "./schema-usage"
-import { loadPlpgsqlParser, type PlpgsqlParser } from "./sql/plpgsql"
+import { loadPlpgsqlParser } from "./sql/plpgsql"
+import { checkFunctionCallers } from "./sql/function-callers"
 import { policyFunctions, type PolicyFunctions } from "./sql/policy-functions"
 import { assertPinnedSearchPath } from "./sql/pinned-search-path"
 import { embedRowRules } from "./sql/row-rule"
@@ -240,7 +238,7 @@ export async function runStages(
     derived,
     calls,
     policies,
-  } = sqlStage(stage1, parse, plpgsql)
+  } = sqlStage(stage1, parse)
   // id є в кожного об'єкта, лише коли стадія 2 чиста; її помилки закривають
   // шлях до вкладення правил і далі, тож порожнє id сюди не доходить.
   const idByFile = new Map(stage1.objects.map((o) => [o.file, o.id ?? ""]))
@@ -296,8 +294,7 @@ export async function runStages(
                 (f) => !reading || f.reads === true || f.membership === true
               )
               .map((f) => `${f.schema}.${f.name}`)
-          ),
-          verbatimScopeSetFunctions(stage1.project)
+          )
         )
   const unitExpressions = expressions(false)
   // Функції, `EXECUTE` яких виводить платформа: одні джерела для перевірки
@@ -400,34 +397,25 @@ export async function runStages(
       policies
     ),
     ...checkPlatformCalls(sql.units, parse, plpgsql, declared),
-    // Прямий виклик дослівної функції множини
-    // (`docs/architecture/application-sql.md` «Виклики функцій платформи»,
-    // Р-F1-10) у тілах поза головами й виразами: голови судить суддя голів
-    // стадії 5, вирази — їхній дозвільний перелік нижче. Борг — попередження:
-    // виняток діє лише поза досяжним агентом (#725), а замикання обходу голів
-    // і ядер команд стадії 5 судить борг у ньому помилкою.
+    // Функцію закритої схеми кличуть лише дослівні політики й функції тієї
+    // самої схеми, функцію множини скоупу чи значень виміру — лише платформа
+    // (спека декларацій функцій §5.8): поруч із відмовою функції політики,
+    // щоб автор бачив усі одразу.
     ...(stage1.project === undefined
       ? []
-      : checkScopeSetCalls(
-          sql.units,
-          verbatimScopeSetFunctions(stage1.project),
-          new Set([
-            ...headFunctionIdentities(
-              stage1.objects,
-              stage1.project,
-              sql.units
-            ),
-            ...policies.functions.map((f) => f.unit.identity),
-          ]),
-          isDebt,
+      : checkFunctionCallers({
+          units: sql.units,
+          objects: stage1.objects,
+          project: stage1.project,
+          policies,
           parse,
-          plpgsql
-        )),
+          plpgsql,
+        })),
     // Виклики подань і політик — дозвільний перелік виразів
     // (`docs/architecture/application-sql.md` «Виклики функцій платформи»).
     ...(unitExpressions === undefined
       ? []
-      : checkExpressionCalls(sql.units, unitExpressions, parse, isDebt)),
+      : checkExpressionCalls(sql.units, unitExpressions, parse)),
     ...(embedded?.diagnostics ?? []),
   ]
   if (
@@ -689,7 +677,8 @@ export async function runStages(
   const users = usersContractOf(stage1.objects, physical)
   // Дослівні функції множини видів скоупу — факт актора `scopeSets`
   // (`docs/architecture/rights.md` «Політики читання»): ті самі функції, що
-  // отримують гранти форми `setFunction`, з видом.
+  // названі в `setFunction` метаданих, з видом. `EXECUTE` на них — лише
+  // власнику.
   const scopeSetFunctions = scopeKinds
     .filter((kind) =>
       stage1.project!.scopeKinds.some(
@@ -944,7 +933,7 @@ export async function runStages(
     // підсумків») — незалежно від прав: інваріант «підсумки = сума рухів» діє в
     // кожному проєкті.
     ...buildTotalsUnits(registerUnitsInput),
-    // Віртуальні таблиці регістрів накопичення (регістри «Віртуальні таблиці»).
+    // Віртуальні таблиці регістрів (регістри «Віртуальні таблиці»).
     ...buildVirtualTableUnits(registerUnitsInput),
     ...buildSubscriptionUnits(
       eventSubscriptions,
@@ -1262,6 +1251,7 @@ export async function runStages(
       contracts: {
         rights,
         access,
+        registers: registerUnitsInput.registers,
         roles,
         users,
         membershipSources: sources.membershipSources,
@@ -1310,7 +1300,13 @@ export async function runStages(
   // відкривають і таблиці, і функції (платформна спека §6.7)
   const sqlUnits = [
     ...modelUnits,
-    ...buildSchemaUsageUnits(modelUnits, module, parse),
+    ...buildSchemaUsageUnits(
+      modelUnits,
+      // Схема функції політики закрита: інакше суддя її відхилив би.
+      new Set(policies.functions.map((f) => f.function.schema)),
+      module,
+      parse
+    ),
   ].sort((a, b) => compareStrings(a.identity, b.identity))
   assertPinnedSearchPath(sqlUnits)
   const nameById = new Map(stage1.objects.map((o) => [o.id ?? "", o.name]))
@@ -1452,6 +1448,15 @@ export async function runStages(
           : [[`${table.schema}.${table.name}`, columns] as const]
       })
     ),
+    policyFunctions: policies.functions
+      .map((f) => ({
+        ...f.function,
+        roles: executeRoles(f.purposes, f.externalRoles),
+      }))
+      .sort(
+        (a, b) =>
+          compareStrings(a.schema, b.schema) || compareStrings(a.name, b.name)
+      ),
     creationOrder: ordered.order,
     contracts: buildContracts(
       stage1.objects,
@@ -1579,11 +1584,7 @@ export function metadataRights(files: ReadonlyMap<string, string>):
  * перелік боргу (`fix`, `introspect`) рахується над тими самими одиницями,
  * що бачить ратчет, без решти стадій.
  */
-export function sqlStage(
-  stage1: FilesStageResult,
-  parse: SqlParser,
-  plpgsql: PlpgsqlParser
-) {
+export function sqlStage(stage1: FilesStageResult, parse: SqlParser) {
   const stage2 = checkIdentity(
     stage1.objects,
     stage1.brokenNames,
@@ -1657,18 +1658,20 @@ export function sqlStage(
   // вище за течією, і функцій політик немає.
   const policies: PolicyFunctions =
     stage3 === undefined || stage1.project === undefined
-      ? { functions: [], diagnostics: [], refused: [] }
+      ? {
+          functions: [],
+          diagnostics: [],
+          refused: [],
+          candidates: [],
+          closedSchemas: new Set(),
+        }
       : policyFunctions({
           units: sql.units,
           tables: stage3.physical.tables,
           forms: staticFormSources(stage1.objects, stage1.project),
-          membershipFunctions: new Set(
-            (derived ?? [])
-              .filter((f) => f.membership === true)
-              .map((f) => qualifiedName(f.schema, f.name))
-          ),
+          kindTables: kindTables(stage1.objects, stage3.physical.tables),
+          declared,
           parse,
-          plpgsql,
         })
   return {
     stage2,

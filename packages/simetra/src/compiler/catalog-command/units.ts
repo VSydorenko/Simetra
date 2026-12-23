@@ -158,6 +158,7 @@ export interface CatalogCommandInput {
     Contracts,
     | "rights"
     | "access"
+    | "registers"
     | "roles"
     | "users"
     | "membershipSources"
@@ -858,8 +859,9 @@ export function bodyRequires(
   )
   const nodes = new Map<string, CreationNode>()
   for (const text of texts) {
+    const found = textNames(text, input.parse)
     for (const space of ["rel", "type"] as const) {
-      for (const name of textNames(text, input.parse, space)) {
+      for (const name of found(space)) {
         const table = input.physical.tables.find(
           (t) => t.schema === name.schema && t.name === name.name
         )
@@ -872,7 +874,7 @@ export function bodyRequires(
         }
       }
     }
-    for (const name of textNames(text, input.parse, "proc")) {
+    for (const name of found("proc")) {
       if (name.schema === undefined) continue
       // Префікс ідентичності — за правилом `identity.ts`: сирий `схема.ім'я`
       // не збігся б із функцією `"F"`, і ребро до неї мовчки зникло б.

@@ -5,8 +5,12 @@ import {
   LIMIT_REASONS,
   KNOWN_MARKER,
   ORDER_BY_MAX,
+  READ_GROUPS_MAX,
   READ_COUNT_CAP,
   TABULAR_LINES_MAX,
+  attributeGroupable,
+  attributeSummable,
+  columnsOf,
   isPlainObject,
   jsonbBuildObject,
   rowWithoutSearch,
@@ -15,6 +19,7 @@ import {
   metadataRefSchema,
   readQuerySchema,
   registerSource,
+  decodeGroup,
   decodeValues,
   fieldOrderRefusal,
   type BaseCastType,
@@ -23,6 +28,7 @@ import {
   type KnownMarker,
   type KnownVersions,
   type OrderBy,
+  type ReadGroups,
   type ReadPartValue,
   type ReadQuery,
   type ReadRows,
@@ -33,6 +39,7 @@ import {
   type RuntimeObject,
   type RuntimeRegister,
   type RuntimeSection,
+  type WireReadGroup,
 } from "simetra/model"
 import type { z } from "zod"
 import {
@@ -96,9 +103,15 @@ export type ReadPlan = ReadPlanResult &
 interface ReadPlanResult {
   /**
    * `rows` — a `row` text column per row, a card also `tabular`; `lines` — at
-   * most one row with `tabular` and `owner_version`; `count` — one row with `n`.
+   * most one row with `tabular` and `owner_version`; `count` — one row with `n`;
+   * `groups` — a row per group: `key` and `sum` text columns and `n`.
    */
-  result: "rows" | "lines" | "count"
+  result: "rows" | "lines" | "count" | "groups"
+  /** The grouped and the summed attributes of a groups form. */
+  groups?: {
+    keys: readonly RuntimeAttribute[]
+    sums: readonly RuntimeAttribute[]
+  }
   /** Sections the `tabular` column carries, keyed by their table name. */
   sections?: RuntimeSection[]
   /** A count of one owner's lines: not capped. */
@@ -534,6 +547,81 @@ function binder() {
   return { params, bind }
 }
 
+type GroupsQuery = Extract<ServerReadQuery, { groupBy: unknown }>
+
+/**
+ * Реквізит, який називає `groupBy` чи `sum`: правило судить предикат T0, тож
+ * ключ і версія, що реквізиту не мають, відмовляють. Лінивість — окремо, бо
+ * лише вона має причину.
+ */
+function aggregated(
+  columns: ReadonlyMap<string, FilterColumn>,
+  name: string,
+  path: string,
+  allowed: typeof attributeGroupable
+): RuntimeAttribute | { error: CommandError } {
+  const attribute = columns.get(name)?.attribute
+  if (attribute?.load === "lazy") return invalid(path, "structural", "lazy")
+  return attribute !== undefined && allowed(attribute)
+    ? attribute
+    : invalid(path, "structural")
+}
+
+/**
+ * План груп — спільний для об'єкта й джерела регістра: ті самі `from`, `where`
+ * і параметри, що й у списку чи сторінки. `GROUP BY` — за самими колонками, а
+ * текст лише в проєкції: за текстом `1.0` і `1.00` стали б двома групами. Пара —
+ * дві колонки. Межа — на одну групу більша за `READ_GROUPS_MAX`: зайва група
+ * каже, що межу перейдено.
+ */
+function groupsPlan(
+  query: GroupsQuery,
+  from: string,
+  where: string,
+  columns: ReadonlyMap<string, FilterColumn>,
+  { params, bind }: ReturnType<typeof binder>
+): ReadPlan | { error: CommandError } {
+  const keys: RuntimeAttribute[] = []
+  for (const [i, { attribute: name }] of query.groupBy.entries()) {
+    const path = `groupBy.${i}.attribute`
+    const attribute = aggregated(columns, name, path, attributeGroupable)
+    if ("error" in attribute) return attribute
+    keys.push(attribute)
+  }
+  const sums: RuntimeAttribute[] = []
+  for (const [i, name] of (query.sum ?? []).entries()) {
+    const attribute = aggregated(columns, name, `sum.${i}`, attributeSummable)
+    if ("error" in attribute) return attribute
+    sums.push(attribute)
+  }
+  // Порожній ключ — свій літерал: `jsonbBuildObject` без пар кидає.
+  const key =
+    keys.length === 0
+      ? "'{}'"
+      : `${jsonbBuildObject(attributePairs(keys, "t"))}::text`
+  const sum =
+    sums.length === 0
+      ? ""
+      : `, ${jsonbBuildObject(
+          sums.map(
+            ({ column }) => `${literal(column)}, sum(t.${ident(column)})::text`
+          )
+        )}::text AS sum`
+  const grouped = keys.flatMap(columnsOf)
+  // Без `GROUP BY` порожня вибірка дає один рядок підсумку, а не жодного.
+  const groupBy =
+    grouped.length === 0
+      ? ""
+      : ` GROUP BY ${grouped.map((column) => `t.${ident(column)}`).join(", ")}`
+  const limit = bind(String(READ_GROUPS_MAX + 1))
+  const text = `SELECT ${key} AS key, count(*) AS n${sum} FROM ${from}${where}${groupBy} LIMIT ${limit}`
+  return {
+    statement: { text, params },
+    result: "groups",
+    groups: { keys, sums },
+  }
+}
+
 type ObjectQuery = Exclude<ReadQuery, { tabularSection: string }>
 type SectionQuery = Extract<ReadQuery, { tabularSection: string }>
 
@@ -603,7 +691,8 @@ function buildObjectPlan(
   known: KnownVersions | undefined,
   includes: readonly string[]
 ): ReadPlan | { error: CommandError } {
-  const { params, bind } = binder()
+  const binding = binder()
+  const { params, bind } = binding
   const table = tableOf(object)
   if ("id" in query) {
     const sections = cardSections(object, query.tabularSections)
@@ -632,6 +721,9 @@ function buildObjectPlan(
     const rendered = renderFilter(query.where, columns, bind, "where")
     if ("error" in rendered) return rendered
     where = ` WHERE ${rendered.sql}`
+  }
+  if ("groupBy" in query) {
+    return groupsPlan(query, `${table} t`, where, columns, binding)
   }
   if ("count" in query) {
     // Межа `READ_COUNT_CAP + 1` усередині: лічильник не сканує понад неї, а
@@ -792,7 +884,7 @@ function buildSectionPlan(
 }
 
 /**
- * The row of a register source — the movements table or a virtual table
+ * The row of a register source — its main table or a virtual table
  * function — as text of a `jsonb` object of the source columns, `numeric`
  * and `bigint` as text (ADR-0065), for the strict decoder of the source
  * columns. One builder for the server read of a register and the balance read
@@ -807,7 +899,8 @@ export function sourceRowProjection(
   return `${jsonbBuildObject(attributePairs(columns, "t", true))}::text`
 }
 
-type RegisterSource = RegisterReadQuery["source"]
+/** The object form of a register `source`: it names a virtual table. */
+type VirtualSource = Exclude<RegisterReadQuery["source"], string>
 type VirtualTable = RuntimeRegister["virtualTables"][number]
 
 const MOMENT_CAST = "timestamptz"
@@ -824,7 +917,7 @@ function sourceArguments(
   catalog: RuntimeCatalog,
   register: RuntimeRegister,
   table: VirtualTable,
-  source: Exclude<RegisterSource, "movements">,
+  source: VirtualSource,
   bind: (value: string | null, cast: string) => string
 ): string[] | { error: CommandError } {
   // Межі моменту — лише в формі своєї віртуальної таблиці; схема їх перевірила.
@@ -875,44 +968,51 @@ function sourceArguments(
 }
 
 /**
- * План читання регістра (регістри «Серверне читання»): `FROM` таблиці рухів чи
+ * План читання регістра (регістри «Серверне читання»): `FROM` основної таблиці чи
  * функції віртуальної таблиці з аргументами лише зв'язаними параметрами;
  * фільтр і порядок — над колонками джерела тим самим будівником, що й
  * у об'єкта; сторінка — з ключем джерела (`docs/architecture/registers.md`), лічильник — з межею
- * `READ_COUNT_CAP`. Рядок — `sourceRowProjection`, декодер — `decodeValues`.
+ * `READ_COUNT_CAP`, групи — {@link groupsPlan}. Рядок — `sourceRowProjection`,
+ * декодер — `decodeValues`.
  */
 function buildRegisterPlan(
   catalog: RuntimeCatalog,
   register: RuntimeRegister,
   query: RegisterReadQuery
 ): ReadPlan | { error: CommandError } {
-  const { params, bind } = binder()
+  const binding = binder()
+  const { params, bind } = binding
   const { source } = query
+  const table = registerSource(register, source)
+  if (table === undefined) {
+    return invalid(
+      typeof source === "string" ? "source" : "source.virtualTable",
+      "structural"
+    )
+  }
   let from: string
-  let columns: readonly RuntimeAttribute[]
-  let key: readonly string[]
-  if (source === "movements") {
-    from = `${tableOf(register.movements)} t`
-    columns = register.movements.columns
-    key = register.movements.key
-  } else {
-    const table = registerSource(register, source)
-    if (table === undefined) {
-      return invalid("source.virtualTable", "structural")
-    }
-    const args = sourceArguments(catalog, register, table, source, bind)
+  // Чим є `FROM`, каже запис джерела, а не його ім'я.
+  if ("function" in table) {
+    // Функцію має лише запис віртуальної таблиці, а його називає тільки
+    // об'єктна форма `source`; TypeScript цього зв'язку не бачить.
+    const virtual = source as VirtualSource
+    const args = sourceArguments(catalog, register, table, virtual, bind)
     if ("error" in args) return args
     const { schema, name } = table.function
     from = `${ident(schema)}.${ident(name)}(${args.join(", ")}) t`
-    columns = table.columns
-    key = table.key
+  } else {
+    from = `${tableOf(table)} t`
   }
+  const { columns, key } = table
   const filterColumns = attributeColumns(columns)
   let where = ""
   if (query.where !== undefined) {
     const rendered = renderFilter(query.where, filterColumns, bind, "where")
     if ("error" in rendered) return rendered
     where = ` WHERE ${rendered.sql}`
+  }
+  if ("groupBy" in query) {
+    return groupsPlan(query, from, where, filterColumns, binding)
   }
   if ("count" in query) {
     const limit = bind(String(READ_COUNT_CAP + 1))
@@ -1009,9 +1109,9 @@ export type ReadStatementRunner = (
  * Executes a plan through `run` — the first statement, rendered for the
  * transaction's database epoch `dbEpoch` ({@link renderKnown}), then one
  * statement per `include` target, all in the caller's transaction — and
- * builds the result; a tabular section over `TABULAR_LINES_MAX` lines is an
- * `error`. A register `target` reads one statement, its rows decoded
- * strictly by the source columns. Throws what `run` throws, and on a row of
+ * builds the result; a tabular section over `TABULAR_LINES_MAX` lines and
+ * groups over `READ_GROUPS_MAX` are an `error`. A register `target` reads one
+ * statement, its rows decoded strictly by the source columns. Throws what `run` throws, and on a row of
  * the wrong shape (a marker the statement could not answer among them, a
  * register value outside the catalog); the caller maps the latter to
  * `command.internal`.
@@ -1023,6 +1123,7 @@ export async function executeRead(
   dbEpoch: string | null
 ): Promise<ReadPartValue | { error: CommandError }> {
   const rows = await run(renderKnown(plan, dbEpoch), target)
+  if (plan.groups !== undefined) return groupsResult(target, plan.groups, rows)
   if (isRegister(target)) return sourceResult(plan, rows)
   const object = target
   // Маркер — лише від умовного оператора: інакше позицій нема.
@@ -1048,6 +1149,34 @@ export async function executeRead(
         : decodeRows(step.target, await run(statement, step.target))
   }
   return { ...result, included }
+}
+
+/**
+ * Групи об'єкта чи регістра. Кількість групи точна, без межі лічильника списку;
+ * ключ і суми судить суворий `decodeGroup` T0, як відповідь у клієнта.
+ */
+function groupsResult(
+  target: ReadTarget,
+  { keys, sums }: NonNullable<ReadPlan["groups"]>,
+  rows: readonly Record<string, unknown>[]
+): ReadGroups | { error: CommandError } {
+  if (rows.length > READ_GROUPS_MAX) {
+    const { error } = invalid(
+      "groupBy",
+      "structural",
+      LIMIT_REASONS.tooManyGroups
+    )
+    return { error: withObject(error, target) }
+  }
+  return {
+    groups: rows.map((row) =>
+      decodeGroup(keys, sums, {
+        key: parse(textOf(row.key, "key")),
+        count: decodeSafeInteger(row.n),
+        ...(sums.length === 0 ? {} : { sum: parse(textOf(row.sum, "sum")) }),
+      } as WireReadGroup)
+    ),
+  }
 }
 
 function countResult(

@@ -892,7 +892,7 @@ describe("checkRoles", () => {
   const check = async (present: Record<string, string[]>) => {
     const parse = await loadSqlParser()
     const { dbs } = cluster(present)
-    return checkRoles(dbs, { url: "postgres://target" }, SQL, parse)
+    return checkRoles(dbs, { url: "postgres://target" }, SQL, [], parse)
   }
 
   const OK = [PLATFORM_ROLES.command]

@@ -110,12 +110,12 @@ const EXECUTE_NARROWED_HINTS: Record<
   { en: string; uk: string }
 > = {
   anonymous: {
-    en: "A SECURITY DEFINER function without a session has no user to check, so the plan revokes this EXECUTE. Make the function SECURITY INVOKER first if anonymous access is intended.",
-    uk: "Функція SECURITY DEFINER без сесії не має користувача для перевірки, тож план відкличе цей EXECUTE. Якщо потрібен анонімний доступ, спершу зробіть функцію SECURITY INVOKER.",
+    en: "A SECURITY DEFINER function without a session has no user to check, so the plan revokes this EXECUTE. Make the function SECURITY INVOKER first if anonymous access is intended. A set function of a scope kind and a values function of an access dimension stay SECURITY DEFINER, and only their owner executes them: give anonymous access another function.",
+    uk: "Функція SECURITY DEFINER без сесії не має користувача для перевірки, тож план відкличе цей EXECUTE. Якщо потрібен анонімний доступ, спершу зробіть функцію SECURITY INVOKER. Функція множини виду скоупу й функція значень виміру доступу лишаються SECURITY DEFINER, і виконує їх лише власник: для анонімного доступу дайте іншу функцію.",
   },
   "outside-assignments": {
-    en: "The platform derives the EXECUTE of this function from its declaration or its platform form, and this role is not among them, so the plan revokes it. Name the role in the derived assignments (the callers of the declaration, or a caller policy of the policy function with the role and SELECT on its table) if it must keep the access.",
-    uk: "EXECUTE цієї функції платформа виводить з її декларації чи форми платформи, і цієї ролі серед них немає, тож план його відкличе. Якщо доступ має лишитися, назвіть роль у виведених призначеннях (викликачі декларації чи політика-викликач функції політики з цією роллю і SELECT на її таблиці).",
+    en: "The platform derives the EXECUTE of this function from its declaration or its platform form, and this role is not among them, so the plan revokes it. To keep the access of a declared function, name the role in the callers of the declaration; of a policy function, add a caller policy with the role and SELECT on its table. Do not name the role for a set function of a scope kind: only its owner executes it, so call simetra.rights_scope_set('<scope kind id>'::uuid) instead. A values function of an access dimension has no wrapper: the extent of a role grant sets the access by the dimension.",
+    uk: "EXECUTE цієї функції платформа виводить з її декларації чи форми платформи, і цієї ролі серед них немає, тож план його відкличе. Щоб зберегти доступ до задекларованої функції, назвіть роль у викликачах декларації; до функції політики — додайте політику-викликача з цією роллю і SELECT на її таблиці. Для функції множини виду скоупу роль не називайте: її виконує лише власник, тож кличте simetra.rights_scope_set('<id виду скоупу>'::uuid). Функція значень виміру доступу обгортки не має: доступ за виміром задає обсяг (extent) гранту ролі.",
   },
 }
 
@@ -791,8 +791,8 @@ const POLICY_FUNCTION_REASON: Readonly<
   Record<PolicyFunctionReason, { en: string; uk: string }>
 > = {
   parameters: {
-    en: "it takes parameters, so a direct call can ask about another row or user",
-    uk: "вона приймає параметри, тож прямий виклик може спитати про інший рядок чи користувача",
+    en: "it takes parameters, but a policy function is one set of keys that the query computes once, not a test of a row",
+    uk: "вона приймає параметри, а функція політики — одна множина ключів, яку запит обчислює один раз, а не перевірка рядка",
   },
   language: { en: "its language is not sql", uk: "її мова не sql" },
   volatility: { en: "it is not STABLE", uk: "вона не STABLE" },
@@ -800,30 +800,46 @@ const POLICY_FUNCTION_REASON: Readonly<
     en: "it does not return SETOF uuid",
     uk: "вона не повертає SETOF uuid",
   },
-  outputKey: {
-    en: "its output is not the bare key column of the one table T, read from T once, where T is the table its atoms name in every calling policy: the policy table for an atom over its key, the referenced table for an atom over a reference column; atoms over it that name different tables give no one T, so split it into one policy function per table",
-    uk: "її вивід — не голий ключ єдиної таблиці T, прочитаної з T один раз, де T — таблиця, яку називають її атоми в кожній політиці-викликачі: таблиця політики для атома над її ключем, таблиця посилання для атома над носієм посилання; атоми над нею, що називають різні таблиці, єдиної T не дають, тож розділіть її на окрему функцію політики для кожної таблиці",
-  },
-  restrictiveBound: {
-    en: "a RESTRICTIVE SELECT policy of T that applies to its callers is not a conjunct of its WHERE over T, or reads what means another thing in the owner's body (session roles, role and privilege functions, tables under RLS, views)",
-    uk: "RESTRICTIVE-політика SELECT таблиці T, що діє на викликачів, не стоїть кон'юнктом її WHERE над T або читає те, що в тілі власника означає інше (ролі сесії, функції ролей і привілеїв, таблиці під RLS, подання)",
-  },
-  actorUnbound: {
-    en: "its result is not bound to the actor: one SELECT over base tables joined by equalities, with a top-level WHERE conjunct <column> = simetra.current_user_id(), or <column> IN (SELECT <schema>.g()) over another policy or set function",
-    uk: "її результат не прив'язаний до актора: один SELECT над базовими таблицями, з'єднаними рівностями, з кон'юнктом верхнього рівня WHERE <колонка> = simetra.current_user_id() або <колонка> IN (SELECT <схема>.g()) над іншою функцією політики чи функцією множини",
+  openSchema: {
+    en: "its schema is not closed, so a role could reach the function past row level security; move the function to a schema that only the owner uses and that holds no function named in the metadata",
+    uk: "її схема не закрита, тож роль могла б дістатися функції повз захист рядків; перенесіть функцію в схему, якою користується лише власник і в якій немає функцій, названих у метаданих",
   },
   checkOwnKey: {
-    en: "a calling policy checks a new row (its WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) with an atom over the key of its own table, but the set holds no key of a new row and for UPDATE sees only the old row; check the new row with an atom over a reference column in an explicit WITH CHECK, <reference column> IN (SELECT <schema>.g()) where g is the policy function of the referenced table, or, in a table without a reference column, with an explicit WITH CHECK without a policy function that binds the row to the actor, such as <owner column> = <actor function>, never a constant",
-    uk: "політика-викликач перевіряє новий рядок (її WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) атомом над ключем власної таблиці, але в множині немає ключа нового рядка, а для UPDATE вона бачить лише старий рядок; перевіряйте новий рядок атомом над носієм посилання в явному WITH CHECK, <носій посилання> IN (SELECT <схема>.g()), де g — функція політики таблиці посилання, а в таблиці без носія посилання — явним WITH CHECK без функції політики, що прив'язує рядок до актора, наприклад <колонка власника> = <функція актора>, ніколи не константою",
-  },
-  policyShape: {
-    en: "a calling policy expression is not one set atom <X> IN (SELECT <schema>.f()) or an OR of such atoms over policy functions, where X is a bare column of the policy table: its key, or a reference column, the only column of exactly one single-column foreign key onto the single-column uuid primary key of a table (composite foreign keys through the column do not count); AND, NOT, other conditions, expressions and other columns are not the form",
-    uk: "вираз політики-викликача — не один атом множини <X> IN (SELECT <схема>.f()) чи OR таких атомів над функціями політик, де X — гола колонка таблиці політики: її ключ або носій посилання, єдина колонка рівно одного одноколонкового зовнішнього ключа на одноколонковий первинний ключ uuid таблиці (складені зовнішні ключі через цю колонку не рахуються); AND, NOT, інші умови, вирази й інші колонки — не форма",
+    en: "a calling policy checks a new row (its WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) with the function over a column that identifies the row of its own table (the primary key, or a column of a composite or missing primary key or a unique column, when it is in no foreign key) or in a form the compiler does not recognize, but the set holds no key of a new row and for UPDATE sees only the old row; if such a column names the tenant and is not the whole primary key, declare a foreign key on it; in an explicit WITH CHECK call the function only as an atom over another column of the policy table, <reference column> IN (SELECT <schema>.g()), or, in a table without a reference column, write a check without a policy function that binds the row to the actor, such as <owner column> = <actor function>, never a constant",
+    uk: "політика-викликач перевіряє новий рядок (її WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) функцією над колонкою, що називає рядок власної таблиці (первинний ключ, а також колонка складеного чи відсутнього первинного ключа або унікальна колонка, якщо вона не входить у зовнішній ключ), або у формі, якої компілятор не розпізнав, але в множині немає ключа нового рядка, а для UPDATE вона бачить лише старий рядок; якщо така колонка називає тенанта й не є всім первинним ключем, оголосіть на ній зовнішній ключ; у явному WITH CHECK кличте функцію лише атомом над іншою колонкою таблиці політики, <носій посилання> IN (SELECT <схема>.g()), а в таблиці без носія посилання пишіть перевірку без функції політики, що прив'язує рядок до актора, наприклад <колонка власника> = <функція актора>, ніколи не константою",
   },
   policyRoles: {
-    en: "a calling policy names PUBLIC, a role without a session or outside the purposes, or a role that does not read T itself: no PERMISSIVE FOR SELECT or ALL policy on T itself TO the role (or PUBLIC) calls the function through an atom over the key of T in USING (an atom over a reference column does not count) and the function narrows no policy function that does, or the role has no table-level SELECT on T or no USAGE on the schema of T; name in TO only roles of the user or command purposes or named external roles (a Supabase name such as authenticated is not external: rename the role), and give each of them a PERMISSIVE FOR SELECT policy on T TO the role with USING (<key of T> IN (SELECT <schema>.f())), or add the top-level conjunct <key of T> IN (SELECT <schema>.g()) to the WHERE of the function, where g is a policy function of the same T that such a policy already calls for the role; the role also needs SELECT on T and USAGE on its schema",
-    uk: "політика-викликач називає PUBLIC, роль без сесії чи поза призначеннями або роль, що не читає T сама: жодна PERMISSIVE-політика FOR SELECT чи ALL на самій T TO цієї ролі (чи PUBLIC) не кличе функцію в USING атомом над ключем T (атом над носієм посилання не рахується) і функція не звужує функцію політики, для якої така політика є, або роль не має SELECT на T на рівні таблиці чи USAGE на схему T; називайте в TO лише ролі призначень user чи command або іменовані зовнішні ролі (ім'я Supabase на зразок authenticated зовнішнім не є: перейменуйте роль) й дайте кожній PERMISSIVE-політику FOR SELECT на T TO цієї ролі з USING (<ключ T> IN (SELECT <схема>.f())) або додайте у WHERE функції кон'юнкт верхнього рівня <ключ T> IN (SELECT <схема>.g()), де g — функція політики тієї самої T, яку така політика вже кличе для цієї ролі; роль потребує ще SELECT на T та USAGE на її схему",
+    en: "a calling policy names in TO PUBLIC, CURRENT_USER, a role without a session or a platform, provider or predefined role outside the purposes; name only roles of the user or command purposes or named external roles (a Supabase name such as authenticated is not external: rename the role)",
+    uk: "політика-викликач називає в TO PUBLIC, CURRENT_USER, роль без сесії або роль платформи, провайдера чи передвизначену роль поза призначеннями; називайте лише ролі призначень user чи command або іменовані зовнішні ролі (ім'я Supabase на зразок authenticated зовнішнім не є: перейменуйте роль)",
   },
+}
+
+/** Вихід, коли функцію збігло голе ім'я, а автор мав на увазі інше. */
+const BARE_NAME = {
+  builtin: {
+    en: (name: unknown) =>
+      `This name has no schema: write pg_catalog.${name} if you mean the builtin. `,
+    uk: (name: unknown) =>
+      `Ім'я тут без схеми: напишіть pg_catalog.${name}, якщо йдеться про вбудовану. `,
+  },
+  attribute: {
+    en: (name: unknown) =>
+      `Postgres reads x.${name} as a column and also as the call ${name}(x). If you mean the column, rename the function, or give a caller that is a function with a text body SET search_path = ''. `,
+    uk: (name: unknown) =>
+      `Postgres читає x.${name} і як колонку, і як виклик ${name}(x). Якщо йдеться про колонку, перейменуйте функцію або дайте викликачеві, коли він функція з рядковим тілом, SET search_path = ''. `,
+  },
+}
+
+/**
+ * Функцію множини впізнають за схемою та іменем, без аргументів: виклик її
+ * перевантаження відмовлено так само, а заміна з підказки змінила б його зміст
+ * (спека декларацій функцій §5.8).
+ */
+const SET_FUNCTION_OVERLOAD = {
+  en: (call: unknown) =>
+    `If this call passes arguments, it means an overload of ${call}, not the function itself: give the overload another name and call it by that name. Otherwise: `,
+  uk: (call: unknown) =>
+    `Якщо цей виклик передає аргументи, він кличе перевантаження ${call}, а не саму функцію: дайте перевантаженню інше ім'я і кличте за ним. Інакше: `,
 }
 
 const ROW_RULE_GRAMMAR = {
@@ -1112,8 +1128,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: () => "A register attribute cannot set maxBytes",
     uk: () => "Реквізит регістра не може задавати maxBytes",
     hint: {
-      en: "Remove maxBytes: movements are written only by posting, not by command input, so the field would have no effect.",
-      uk: "Приберіть maxBytes: рухи пише лише проведення, а не вхід команди, тож поле нічого б не робило.",
+      en: "Remove maxBytes: no command input carries register rows, so the field would have no effect.",
+      uk: "Приберіть maxBytes: жоден вхід команди не несе рядків регістра, тож поле нічого б не робило.",
     },
   },
   "storage.incompatible": {
@@ -1811,26 +1827,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "sql.scope-set-direct-call": {
     en: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of ${p.kind === "" ? "a scope kind without an id" : `scope kind ${p.kind}`}; only the platform may call it`,
     uk: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind === "" ? "без id" : p.kind}; її кличе лише платформа`,
     hint: {
       en: (p) =>
-        `Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.en(p.call)}${p.kind === "" ? `${FIX_IDS.en} Then compile again: the replacement carries the id of the kind.` : `Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${p.wrapper}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${p.kind}", remove the record of ${p.call} from its .functions.json, if there is one, and make the replacements.`}`,
       uk: (p) =>
-        `Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.uk(p.call)}${p.kind === "" ? `${FIX_IDS.uk} Потім скомпілюйте ще раз: заміна містить id виду.` : `Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик. Зовнішня роль виконати його не може: політика з такою роллю в TO кличе функцію політики в закритій схемі, а та — ${p.wrapper}. Якщо цією помилкою відмовлено додати вид скоупу, нічого не записано: запишіть вид у project.meta.json самі з "id": "${p.kind}", приберіть запис ${p.call} з його .functions.json, якщо він є, і зробіть заміни.`}`,
     },
   },
-  "sql.debt-scope-set-call": {
+  "sql.dimension-values-direct-call": {
     en: (p) =>
-      `Debt SQL unit ${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the values function of access dimension "${p.dimension}"; only the platform may call it`,
     uk: (p) =>
-      `Одиниця боргового SQL ${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію значень виміру доступу "${p.dimension}"; її кличе лише платформа`,
     hint: {
       en: (p) =>
-        `Debt SQL (listed in sql-debt.json) may keep this call while it stays debt: code that runs inside a command or a head never reaches it, and a head that does reach it is refused (sql.scope-set-direct-call). When you convert the unit, call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.en(p.call)}Remove the call: a direct call reads the values past the actor snapshot. To limit rows by the dimension, give the grant of a role "extent": { "dimension": "${p.dimension}" }. For any other need write your own function with its own query; a policy calls it as a policy function in a closed schema.`,
       uk: (p) =>
-        `Борговий SQL (перелічений у sql-debt.json) може лишати цей виклик, поки він — борг: код посеред команди й голова його не досягають, а голову, що досягає, відмовлено (sql.scope-set-direct-call). Під час конверсії одиниці кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.uk(p.call)}Приберіть виклик: прямий виклик читає значення повз знімок актора. Щоб обмежити рядки за виміром, дайте гранту ролі "extent": { "dimension": "${p.dimension}" }. Для іншої потреби напишіть власну функцію зі своїм запитом; політика кличе її як функцію політики в закритій схемі.`,
     },
   },
   "sql.namespace-conflict": {
@@ -2053,18 +2069,30 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Функція ${p.function} у рядку ${p.line} — SECURITY DEFINER, і ${p.roles} може її виконати, але перевірки викликача ніщо не називає`,
     hint: {
-      en: "A SECURITY DEFINER function runs as its owner, who bypasses row level security, so a role of the API that can execute it acts past the rights. Such a function is refused in any .sql file, SQL debt included, until it takes a platform form or names the check of its caller: link it to a scope kind as its set function (or to an access dimension as its values function), or declare its signature in the .functions.json next to its .sql, with the caller user and a check. A check names an object with a rights contract, and a CustomTable has none: make a function over adopted tables SECURITY INVOKER where the grants and policies of the caller are enough, or promote the table first. Otherwise make it SECURITY INVOKER, revoke EXECUTE from PUBLIC, from each API role and from the command role (a named grant to an external role alone is allowed, with a warning), or write the operation as a command or a TypeScript hook.",
-      uk: "Функція SECURITY DEFINER виконується від свого власника, який обходить захист рядків, тож роль API, що може її виконати, діє повз права. Така функція відхиляється в будь-якому файлі .sql, борг включно, доки не набуде форми платформи чи не назве перевірку викликача: зв'яжіть її з видом скоупу як функцію множини (чи з виміром доступу як функцію значень) або задекларуйте її сигнатуру в .functions.json поруч із .sql, з викликачем user і check. Перевірка називає об'єкт із контрактом прав, а CustomTable його не має: функцію над прийнятими таблицями зробіть SECURITY INVOKER, де вистачає грантів і політик викликача, або спершу промотуйте таблицю. Інакше зробіть її SECURITY INVOKER, відкличте EXECUTE від PUBLIC, від кожної ролі API і від ролі команд (поіменний грант лише зовнішній ролі дозволено, з попередженням) або запишіть операцію командою чи TypeScript-хуком.",
+      en: "A SECURITY DEFINER function runs as its owner, who bypasses row level security, so a role of the API that can execute it acts past the rights. Such a function is refused in any .sql file, SQL debt included, until it takes a platform form or names the check of its caller: link it to a scope kind as its set function (or to an access dimension as its values function), or declare its signature in the .functions.json next to its .sql, with the caller user and a check. A check names an object with a rights contract, and a CustomTable has none: make a function over adopted tables SECURITY INVOKER where the grants and policies of the caller are enough, or promote the table first. Otherwise make it SECURITY INVOKER, revoke EXECUTE from PUBLIC, from each API role, from the command role and from any other platform, provider or predefined role the grant names (a named grant to an external role alone is allowed, with a warning), or write the operation as a command or a TypeScript hook.",
+      uk: "Функція SECURITY DEFINER виконується від свого власника, який обходить захист рядків, тож роль API, що може її виконати, діє повз права. Така функція відхиляється в будь-якому файлі .sql, борг включно, доки не набуде форми платформи чи не назве перевірку викликача: зв'яжіть її з видом скоупу як функцію множини (чи з виміром доступу як функцію значень) або задекларуйте її сигнатуру в .functions.json поруч із .sql, з викликачем user і check. Перевірка називає об'єкт із контрактом прав, а CustomTable його не має: функцію над прийнятими таблицями зробіть SECURITY INVOKER, де вистачає грантів і політик викликача, або спершу промотуйте таблицю. Інакше зробіть її SECURITY INVOKER, відкличте EXECUTE від PUBLIC, від кожної ролі API, від ролі команд і від кожної іншої ролі платформи, провайдера чи передвизначеної ролі, яку називає грант (поіменний грант лише зовнішній ролі дозволено, з попередженням) або запишіть операцію командою чи TypeScript-хуком.",
     },
   },
   "sql.policy-helper-correlated": {
     en: (p) =>
-      `Function ${p.function} at line ${p.line} is called by a verbatim policy but is not a policy function: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.en ?? p.reason}${p.detail === undefined ? "" : ` (also: ${p.detail})`}`,
+      `Function ${p.function} at line ${p.line} is called by a verbatim policy but is not a policy function: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.en ?? p.reason}${p.detail === undefined ? "" : ` (${p.reason === "openSchema" ? "opened by" : "also"}: ${p.detail})`}`,
     uk: (p) =>
-      `Функцію ${p.function} у рядку ${p.line} кличе дослівна політика, але вона не функція політики: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.uk ?? p.reason}${p.detail === undefined ? "" : ` (ще: ${p.detail})`}`,
+      `Функцію ${p.function} у рядку ${p.line} кличе дослівна політика, але вона не функція політики: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.uk ?? p.reason}${p.detail === undefined ? "" : ` (${p.reason === "openSchema" ? "відкриває" : "ще"}: ${p.detail})`}`,
     hint: {
-      en: `A role of the query can call a function that a policy calls also as an RPC, so the platform grants EXECUTE only to a policy function, whose direct call returns no more than the policy lets the actor read (ADR-0178): no parameters, RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, the key of its table T bound to the actor. Each calling policy expression is a set atom <X> IN (SELECT <schema>.f()) or an OR of such atoms, where X is the key of the policy table (T is that table) or a reference column, the only column of one single-column foreign key onto the uuid primary key of T (composite foreign keys do not count). The check of a new row (WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) is never an atom over the key of the policy table: it is an atom over a reference column, or, in a table without one, an explicit WITH CHECK without a policy function that binds the row to the actor (<owner column> = <actor function>), never a constant. Each role of each calling policy reads T itself: a PERMISSIVE FOR SELECT policy on T TO the role with <key of T> IN (SELECT <schema>.f()), table-level SELECT on T and USAGE on its schema. One reading function per T is enough: a function with the top-level WHERE conjunct <key of T> IN (SELECT <schema>.g()), where g is a policy function of the same T that the role reads T through, needs no policy of its own on T. Rewrite the function and its policies into this form, or, when it answers with facts of the actor about another table (members, tenants), reduce it to the set function of a scope kind.`,
-      uk: `Роль запиту може кликати функцію, яку кличе політика, ще й як RPC, тож EXECUTE платформа дає лише функції політики, прямий виклик якої повертає не більше, ніж політика дозволяє актору читати (ADR-0178): без параметрів, RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, ключ її таблиці T, прив'язаний до актора. Кожен вираз політики-викликача — атом множини <X> IN (SELECT <схема>.f()) чи OR таких атомів, де X — ключ таблиці політики (T — ця таблиця) або носій посилання, єдина колонка одного одноколонкового зовнішнього ключа на первинний ключ uuid таблиці T (складені не рахуються). Перевірка нового рядка (WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) ніколи не атом над ключем таблиці політики: це атом над носієм посилання, а в таблиці без нього — явний WITH CHECK без функції політики, що прив'язує рядок до актора (<колонка власника> = <функція актора>), ніколи не константа. Кожна роль кожної політики-викликача читає T сама: PERMISSIVE-політика FOR SELECT на T TO цієї ролі з <ключ T> IN (SELECT <схема>.f()), SELECT на T на рівні таблиці й USAGE на її схему. На T досить однієї функції читання: функція з кон'юнктом верхнього рівня WHERE <ключ T> IN (SELECT <схема>.g()), де g — функція політики тієї самої T, через яку роль читає T, власної політики на T не потребує. Перепишіть функцію та її політики в цю форму або, коли вона відповідає фактами актора про іншу таблицю (учасники, тенанти), зведіть її до функції множини виду скоупу.`,
+      en: `A policy calls its function as the role of the query, so the platform grants that role EXECUTE, and only a closed schema keeps the role from calling the function directly. A policy function takes no parameters and is RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, in a closed schema: not public, and no role but the owner has USAGE on it or needs it. A schema is opened by a grant of USAGE on it, also through ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, by a grant to another role on a table, view, sequence, type or function in it, by a table of a kind, by a function declared with callers and by a function named in the metadata (the set function of a scope kind, the values function of a dimension, the handler of a subscription). To move the function: put its CREATE FUNCTION <schema>.f() into sql/<schema>/, call it as <column> IN (SELECT <schema>.f()) in every policy and by the new name in every other policy function, remove its verbatim GRANT and REVOKE (the platform derives EXECUTE from TO of the policies) and drop its old identity from sql-debt.json with simetra fix. Grant nobody USAGE on the new schema. When the function answers with the scopes of the actor (tenants, teams), it can instead become the set function of a scope kind. Only the platform calls a set function, so the policies then call simetra.rights_scope_set('<id>'::uuid) with the id of the kind. While they still call the function directly, adding the scope kind is refused, and the refusal prints the id and the replacements.`,
+      uk: `Політика кличе свою функцію від імені ролі запиту, тож платформа дає цій ролі EXECUTE, і лише закрита схема не дає ролі викликати функцію напряму. Функція політики не має параметрів і є RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, у закритій схемі: не public, і жодна роль, крім власника, не має на неї USAGE і не потребує його. Схему відкриває грант USAGE на неї, зокрема через ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, грант іншій ролі на таблицю, подання, послідовність, тип чи функцію в ній, таблиця виду, функція, задекларована з викликачами, і функція, названа в метаданих (функція множини виду скоупу, функція значень виміру, обробник підписки). Щоб перенести функцію: покладіть її CREATE FUNCTION <схема>.f() у sql/<схема>/, кличте її як <колонка> IN (SELECT <схема>.f()) у кожній політиці й за новим ім'ям у кожній іншій функції політики, приберіть її дослівні GRANT і REVOKE (EXECUTE платформа виводить з TO політик) і вилучіть стару ідентичність із sql-debt.json через simetra fix. USAGE на нову схему не давайте нікому. Коли функція відповідає скоупами актора (тенанти, команди), вона може натомість стати функцією множини виду скоупу. Функцію множини кличе лише платформа, тож політики тоді кличуть simetra.rights_scope_set('<id>'::uuid) з id виду. Поки вони кличуть функцію напряму, додати вид скоупу буде відмовлено, і відмова надрукує id та заміни.`,
+    },
+  },
+  "sql.closed-function-call": {
+    en: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.function}; only verbatim policies and functions of the same schema may call a policy function or any other function of a closed schema that holds a policy function`,
+    uk: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function}; функцію політики чи іншу функцію закритої схеми, в якій є функція політики, можуть кликати лише дослівні політики й функції тієї самої схеми`,
+    hint: {
+      en: (p) =>
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}This caller would run the function for a role that must not name it. If a policy calls the function itself, move the logic this caller needs to another function that no policy calls, in a schema without policy functions, and call that one; moving the policy function does not help. If the function itself calls a policy function, first move the shared logic out in the same way. Otherwise move the function to a schema without policy functions, or move the policy functions to a schema of their own. Declare a moved SECURITY DEFINER function in the .functions.json next to its .sql, with callers: [] when only a trigger or the owner runs it; a procedure or an aggregate cannot be declared.`,
+      uk: (p) =>
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}Цей викликач виконав би функцію для ролі, яка називати її не мусить. Якщо саму функцію кличе політика, винесіть логіку, потрібну цьому викликачеві, в іншу функцію, якої не кличе жодна політика, у схемі без функцій політик, і кличте її; перенесення функції політики не допоможе. Якщо функція сама кличе функцію політики, спершу так само винесіть спільну логіку. Інакше перенесіть функцію в схему без функцій політик або функції політик — у власну схему. Перенесену функцію SECURITY DEFINER задекларуйте в .functions.json поруч із її .sql, з callers: [], коли її виконує лише тригер чи власник; процедуру й агрегат задекларувати не можна.`,
     },
   },
   "sql.declaration-target-missing": {
@@ -2111,22 +2139,22 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.function} — форма платформи (${p.form}): її EXECUTE задають метадані, а не декларація`,
     hint: {
-      en: "Set functions of scope kinds, subscription handlers and values functions of access dimensions get their grants from the platform. Remove the declaration of this function.",
-      uk: "Функції множини видів скоупу, обробники підписок і функції значень вимірів доступу отримують гранти від платформи. Видаліть декларацію цієї функції.",
+      en: "Only the owner has EXECUTE on the set function of a scope kind and on the values function of an access dimension: the platform alone calls them. Subscription handlers and policy functions get their grants from the platform. Remove the declaration of this function.",
+      uk: "EXECUTE на функцію множини виду скоупу й на функцію значень виміру доступу має лише власник: їх кличе тільки платформа. Обробники підписок і функції політик отримують гранти від платформи. Видаліть декларацію цієї функції.",
     },
   },
   "sql.declaration-platform-form-widens": {
     en: (p) =>
       p.declined === undefined
         ? `${p.function} became a platform form (${p.form}): its declaration is removed, and the form also grants EXECUTE to ${p.roles}`
-        : `${p.function} became a platform form (${p.form}), but its declaration is not removed: the form would also grant EXECUTE to ${p.roles}; widen the declaration with declare-function or keep the function out of the platform form`,
+        : `${p.function} became a platform form (${p.form}), but its declaration is not removed: the form would also grant EXECUTE to ${p.roles}; if these roles may call it, remove its record from the .functions.json by hand, otherwise stop calling it from those policies`,
     uk: (p) =>
       p.declined === undefined
         ? `${p.function} стала формою платформи (${p.form}): її декларацію видалено, і форма відкриває EXECUTE ще й ${p.roles}`
-        : `${p.function} стала формою платформи (${p.form}), але її декларацію не видалено: форма відкрила б EXECUTE ще й ${p.roles}; розширте декларацію через declare-function або не робіть функцію формою платформи`,
+        : `${p.function} стала формою платформи (${p.form}), але її декларацію не видалено: форма відкрила б EXECUTE ще й ${p.roles}; якщо цим ролям можна її кликати, приберіть її запис із .functions.json вручну, інакше не кличте її з цих політик`,
     hint: {
-      en: "The platform derives the grants of a platform form from the metadata, and they are wider than the callers the declaration named. Check that these roles may call the function, or keep it out of the platform form.",
-      uk: "Гранти форми платформи виводить платформа з метаданих, і вони ширші за викликачів, яких називала декларація. Перевірте, що цим ролям можна кликати функцію, або не робіть її формою платформи.",
+      en: "The platform derives EXECUTE of a policy function from TO of the policies that call it, and these roles are wider than the callers the declaration named. Check that these roles may call the function, or keep it out of those policies.",
+      uk: "EXECUTE функції політики платформа виводить з TO політик, що її кличуть, і ці ролі ширші за викликачів, яких називала декларація. Перевірте, що цим ролям можна кликати функцію, або не кличте її з цих політик.",
     },
   },
   "sql.declaration-execute-widened": {
@@ -4533,6 +4561,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Регістр накопичення накопичує ресурси: без жодного йому нічого підсумовувати, а підсумки й обороти не мають значень. Додайте ресурс типу Integer чи Numeric.",
     },
   },
+  "register.no-fields": {
+    en: (p) => `Register "${p.name}" has no fields`,
+    uk: (p) => `Регістр "${p.name}" не має жодного поля`,
+    hint: {
+      en: "A register record needs at least one data column: a period, a dimension, a resource or an attribute. The recorder columns do not count, and the scope counts only for an independent register, because a movement returns neither the recorder nor the scope. Add a dimension, a resource or an attribute.",
+      uk: "Запис регістра має хоча б одну колонку даних: період, вимір, ресурс чи реквізит. Колонки реєстратора не рахуються, а скоуп рахується лише в незалежного регістра, бо рух не повертає ні реєстратора, ні скоупу. Додайте вимір, ресурс чи реквізит.",
+    },
+  },
   "register.measure-name-clash": {
     en: (p) =>
       `Measure "${p.measure}" of resource "${p.name}" has the name of another field of the register`,
@@ -5072,12 +5108,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "promote.write-path": {
     en: (p) =>
-      `${p.table} is writable through the API (${p.detail}), and the write path after promotion is an open question`,
+      `${p.writers} can write ${p.table} directly (${p.detail}; ${p.identity} at line ${p.line}), and the promotion would take that away`,
     uk: (p) =>
-      `${p.table} доступна на запис через API (${p.detail}), а шлях запису після промоції — відкрите питання`,
+      `${p.writers} може писати ${p.table} напряму (${p.detail}; ${p.identity} у рядку ${p.line}), а промоція це право забрала б`,
     hint: {
-      en: 'Revoke the write privilege or drop the write policy before promoting; see the open question "Write path after promotion" in the promotion spec.',
-      uk: "Відкличте привілей запису чи зніміть політику запису перед промоцією; див. відкрите питання «Шлях запису після промоції» у спеці промоції.",
+      en: "Only commands write a table of a kind. Move the writer to commands of the object first, then remove the privilege from the named statement and promote (for ALTER DEFAULT PRIVILEGES remove the statement or narrow it to SELECT, whatever role FOR ROLE names); or keep the table a CustomTable while something writes it directly. Reading does not stop the promotion.",
+      uk: "Таблицю виду пишуть лише команди. Спершу переведіть письменника на команди об'єкта, потім приберіть привілей із названого оператора й промотуйте (ALTER DEFAULT PRIVILEGES приберіть чи звузьте до SELECT, хоч би яку роль називав FOR ROLE); або лишіть таблицю CustomTable, доки хтось пише її напряму. Читання промоції не зупиняє.",
     },
   },
   "promote.debt-writes-table": {
@@ -6192,6 +6228,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           .join(" "),
     },
   },
+  "plan.policy-function-reachable": {
+    en: (p) =>
+      `The role ${p.role} on the target can call the policy function(s) ${p.functions} directly, past row level security: through membership it reaches EXECUTE (${p.executeRoles}) and USAGE on every schema (${p.usageRoles})`,
+    uk: (p) =>
+      `Роль ${p.role} на цілі може викликати функції політик ${p.functions} напряму, повз захист рядків: через членство вона досягає EXECUTE (${p.executeRoles}) і USAGE на кожну схему (${p.usageRoles})`,
+    hint: {
+      en: (p) =>
+        `Nothing was planned or created. No role but a superuser, the owner and roles with the rights of the owner may reach both a role with EXECUTE on a policy function and pg_read_all_data or pg_write_all_data; every membership counts, also one without INHERIT, because one session can switch between its roles. As a superuser, or as a role with ADMIN on the revoked role for the grants it made itself, run ${p.revoke} If Postgres answers "dependent privileges exist", the role losing the membership has granted it on: revoke those grants first, or add CASCADE, which also takes the right from everyone it granted it to.${p.groups === undefined ? "" : ` The REVOKE takes the right from every member of ${p.groups}; the other way out is to take ${p.role} out of ${p.groups}, also when it is a member only through another role; if ${p.role} also has the right by a direct grant, revoke that grant too.`} Then run the command again. Grant the role SELECT on the tables it needs instead.`,
+      uk: (p) =>
+        `Нічого не сплановано й не створено. Жодна роль, крім суперкористувача, власника й ролі з правами власника, не може досягати і ролі з EXECUTE на функцію політики, і pg_read_all_data чи pg_write_all_data; рахується кожне членство, також без INHERIT, бо один сеанс перемикається між своїми ролями. Від суперкористувача чи ролі з ADMIN на роль, яку відкликають (вона відкликає лише власні гранти), виконайте ${p.revoke} Якщо Postgres відповідає "dependent privileges exist", роль, яка втрачає членство, видала його далі: спершу відкличте ці гранти або додайте CASCADE, що забере право й у всіх, кому вона його дала.${p.groups === undefined ? "" : ` REVOKE забирає право в кожного члена ${p.groups}; другий вихід — вилучити ${p.role} з ${p.groups}, також коли вона член лише через іншу роль; якщо ${p.role} має право ще й прямим грантом, прямий грант теж відкличте.`} Тоді повторіть команду. Натомість дайте ролі SELECT на потрібні таблиці.`,
+    },
+  },
   "plan.platform-role-shape": {
     en: (p) =>
       `The platform role ${p.role} on the ${p.server} server has an unsafe shape (${p.violation}): a grant role must be NOLOGIN NOINHERIT with no other attribute and belong to no role; a login role must have LOGIN and no other attribute and belong only to its parents, each with INHERIT FALSE, SET TRUE and no ADMIN; members of either may only administer it, and no API request role may be a member of either`,
@@ -6324,8 +6372,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `The promotion record ${p.file} is not valid: ${p.detail}`,
     uk: (p) => `Запис промоції ${p.file} невалідний: ${p.detail}`,
     hint: {
-      en: "No plan was written. A record is never repaired by guessing; restore the file written by promote, or promote again on the state before the promotion.",
-      uk: "План не записано. Запис ніколи не виправляється вгадуванням; відновіть файл, записаний promote, або повторіть промоцію на стані до неї.",
+      en: "No plan was written. A record is never repaired by guessing; restore the file written by promote. A record of an older format: when that promotion is already applied on every target, delete the file, because the database keeps the applied promotions; otherwise promote again on the state before the promotion.",
+      uk: "План не записано. Запис ніколи не виправляється вгадуванням; відновіть файл, записаний promote. Запис старого формату: якщо цю промоцію вже застосовано на кожній цілі, видаліть файл, бо застосовані промоції пам'ятає база; інакше повторіть promote на стані до промоції.",
     },
   },
   "plan.promotion-base": {
@@ -6336,6 +6384,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "No plan was written. A promotion is applied exactly on the state it was made from: apply the commit before the promotion first, then plan the promotion.",
       uk: "План не записано. Промоція застосовується рівно на стані, з якого її зроблено: спершу застосуйте коміт до промоції, потім сплануйте промоцію.",
+    },
+  },
+  "plan.promotion-drift": {
+    en: (p) =>
+      p.cause === "unverified"
+        ? `The promotion ${p.file} needs a target equal to the state recorded at the last apply, and this platform version cannot compare the two catalog fingerprints`
+        : `The promotion ${p.file} needs a target equal to the state recorded at the last apply, and the target differs${p.objects === "" ? "" : `: ${p.objects}${Number(p.omitted) > 0 ? ` and ${p.omitted} more (grants are listed first)` : ""}`}${p.sections === "" ? "" : `; catalog fingerprint sections: ${p.sections}`}${p.roles === "" ? "" : `; the differing grants name ${p.roles}`}${p.elsewhere === "yes" ? "; none of these objects belongs to the promoted tables: the whole database must match, not only them" : ""}`,
+    uk: (p) =>
+      p.cause === "unverified"
+        ? `Промоція ${p.file} вимагає цілі, рівної стану останнього застосування, а ця версія платформи не може порівняти два відбитки каталогу`
+        : `Промоція ${p.file} вимагає цілі, рівної стану останнього застосування, а ціль відрізняється${p.objects === "" ? "" : `: ${p.objects}${Number(p.omitted) > 0 ? ` і ще ${p.omitted} (гранти названо першими)` : ""}`}${p.sections === "" ? "" : `; секції відбитка каталогу: ${p.sections}`}${p.roles === "" ? "" : `; гранти, що розійшлися, називають ${p.roles}`}${p.elsewhere === "yes" ? "; жоден із цих об'єктів не належить до таблиць промоції: збігатися має вся база, а не лише вони" : ""}`,
+    hint: {
+      en: (p) =>
+        p.cause === "unverified"
+          ? "No plan was written. Apply the commit before the promotion with this platform version first, then plan the promotion."
+          : "No plan was written. The promotion judges who writes a table from the files, so the database must equal them; no permission opens it. Apply the commit before the promotion first. That apply REVOKES every grant the files do not declare, so move its writer to commands before it. To keep a grant, declare it in sql/ and apply that; a write grant on a promoted table then stops promote with the role, the file and the line.",
+      uk: (p) =>
+        p.cause === "unverified"
+          ? "План не записано. Спершу застосуйте цією версією платформи коміт до промоції, потім сплануйте промоцію."
+          : "План не записано. Промоція судить письменника таблиці за файлами, тож база мусить їм дорівнювати; жоден дозвіл її не відкриває. Спершу застосуйте коміт до промоції. Це застосування ВІДКЛИЧЕ кожен грант, якого немає у файлах, тож до нього переведіть письменника на команди. Щоб зберегти грант, оголосіть його в sql/ і застосуйте; грант запису на таблицю промоції тоді зупинить promote з роллю, файлом і рядком.",
     },
   },
   "plan.promotion-record-mismatch": {
@@ -6392,23 +6460,25 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `The promotion record ${p.file} translates kind labels, which plans do not support yet`
           : p.reason === "sequenceSchema"
             ? `Column ${p.column} of ${p.table} in the promotion ${p.file} depends on the sequence ${p.sequence} outside the table's schema, so the plan would recreate the sequence and reset its counter`
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has an UPDATE rewrite rule, which would run other statements beside or instead of the update of the data steps, so the write could not prove the rows it wrote`
-                : `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has inheritance children or is partitioned, so one update and its preservation measure would cover different rows`
-              : p.reason === "dataStepType"
-                ? p.detail === "oldType"
-                  ? `Data step ${p.step} in the promotion ${p.file} fills ${p.column} of ${p.table}, whose type also changes, and the old type ${p.type} is not an unbounded string type, so the value written before the change could be rounded silently`
-                  : p.detail === "cast"
-                    ? `The value of data step ${p.step} in the promotion ${p.file} cannot be cast to ${p.type}, the type of ${p.column} of ${p.table} at the write`
-                    : p.detail === "unparsed"
-                      ? `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which the plan cannot name as a schema and a type, so it cannot check that the type exists on the target`
-                      : `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which ${p.detail === "changed" ? `step ${p.by} of the plan creates, changes or drops` : p.detail === "unproven" ? `step ${p.by} of the plan uses in a statement whose object the plan cannot determine, so the plan cannot prove it unchanged` : "does not exist on the target before the plan"}, while the data steps run before the engine steps`
-                : p.reason === "dataStepKey"
-                  ? `Data step ${p.step} in the promotion ${p.file} addresses rows of ${p.table} by ${p.key}, which ${p.detail === "notPrimaryKey" ? "is not the single-column primary key of the table" : p.detail === "retired" ? "is retired" : p.detail === "fillTarget" ? "is itself a fill target" : "changes its type"}`
-                  : p.reason === "dataStepReferenced"
-                    ? `Data step ${p.step} in the promotion ${p.file} changes ${p.column} of ${p.table}, which a foreign key references with ON UPDATE CASCADE, SET NULL or SET DEFAULT, so rows of other tables would change outside the preservation proof`
-                    : `Table ${p.table} of the promotion ${p.file} has no primary key, so the plan cannot prove that rows keep their values`,
+            : p.reason === "descendants"
+              ? `Table ${p.table} of the promotion ${p.file} ${p.children === "" ? "is partitioned" : `has inheritance children or partitions (${p.children})`}, so reading the table of the kind would return rows that commands do not write`
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has an UPDATE rewrite rule, which would run other statements beside or instead of the update of the data steps, so the write could not prove the rows it wrote`
+                  : `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has inheritance children or is partitioned, so one update and its preservation measure would cover different rows`
+                : p.reason === "dataStepType"
+                  ? p.detail === "oldType"
+                    ? `Data step ${p.step} in the promotion ${p.file} fills ${p.column} of ${p.table}, whose type also changes, and the old type ${p.type} is not an unbounded string type, so the value written before the change could be rounded silently`
+                    : p.detail === "cast"
+                      ? `The value of data step ${p.step} in the promotion ${p.file} cannot be cast to ${p.type}, the type of ${p.column} of ${p.table} at the write`
+                      : p.detail === "unparsed"
+                        ? `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which the plan cannot name as a schema and a type, so it cannot check that the type exists on the target`
+                        : `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which ${p.detail === "changed" ? `step ${p.by} of the plan creates, changes or drops` : p.detail === "unproven" ? `step ${p.by} of the plan uses in a statement whose object the plan cannot determine, so the plan cannot prove it unchanged` : "does not exist on the target before the plan"}, while the data steps run before the engine steps`
+                  : p.reason === "dataStepKey"
+                    ? `Data step ${p.step} in the promotion ${p.file} addresses rows of ${p.table} by ${p.key}, which ${p.detail === "notPrimaryKey" ? "is not the single-column primary key of the table" : p.detail === "retired" ? "is retired" : p.detail === "fillTarget" ? "is itself a fill target" : "changes its type"}`
+                    : p.reason === "dataStepReferenced"
+                      ? `Data step ${p.step} in the promotion ${p.file} changes ${p.column} of ${p.table}, which a foreign key references with ON UPDATE CASCADE, SET NULL or SET DEFAULT, so rows of other tables would change outside the preservation proof`
+                      : `Table ${p.table} of the promotion ${p.file} has no primary key, so the plan cannot prove that rows keep their values`,
     uk: (p) =>
       p.write === "backfill"
         ? p.reason === "dataStepTable"
@@ -6420,23 +6490,25 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           ? `Запис промоції ${p.file} перекладає мітки виду, а план їх ще не підтримує`
           : p.reason === "sequenceSchema"
             ? `Колонка ${p.column} таблиці ${p.table} промоції ${p.file} залежить від послідовності ${p.sequence} поза схемою таблиці, тож план перестворив би послідовність і скинув би її лічильник`
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має правило перезапису UPDATE, яке виконало б інші оператори поряд з оновленням кроків даних чи замість нього, тож запис не довів би записані рядки`
-                : `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має нащадків за успадкуванням чи партиціонована, тож один запис і його замір збереження охопили б різні рядки`
-              : p.reason === "dataStepType"
-                ? p.detail === "oldType"
-                  ? `Крок даних ${p.step} промоції ${p.file} заповнює ${p.column} таблиці ${p.table}, тип якої теж змінюється, а старий тип ${p.type} — не рядковий тип без межі, тож значення, записане до зміни, могло б мовчки округлитися`
-                  : p.detail === "cast"
-                    ? `Значення кроку даних ${p.step} промоції ${p.file} не приводиться до ${p.type} — типу ${p.column} таблиці ${p.table} на момент запису`
-                    : p.detail === "unparsed"
-                      ? `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, якого план не називає схемою й типом, тож не перевірить, що тип є на цілі`
-                      : `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, який ${p.detail === "changed" ? `крок плану ${p.by} створює, змінює чи знищує` : p.detail === "unproven" ? `крок плану ${p.by} вживає в операторі, предмета якого план не визначає, тож план не доведе, що тип не зміниться` : "відсутній на цілі до плану"}, а кроки даних ідуть до кроків двигуна`
-                : p.reason === "dataStepKey"
-                  ? `Крок даних ${p.step} промоції ${p.file} адресує рядки ${p.table} за ${p.key}, який ${p.detail === "notPrimaryKey" ? "не є одноколонковим первинним ключем таблиці" : p.detail === "retired" ? "виводиться з ужитку" : p.detail === "fillTarget" ? "сам є ціллю fill" : "змінює тип"}`
-                  : p.reason === "dataStepReferenced"
-                    ? `Крок даних ${p.step} промоції ${p.file} змінює ${p.column} таблиці ${p.table}, на яку посилається зовнішній ключ з ON UPDATE CASCADE, SET NULL чи SET DEFAULT, тож рядки інших таблиць змінилися б поза доказом збереження`
-                    : `Таблиця ${p.table} промоції ${p.file} не має первинного ключа, тож план не доведе, що рядки зберегли значення`,
+            : p.reason === "descendants"
+              ? `Таблиця ${p.table} промоції ${p.file} ${p.children === "" ? "партиціонована" : `має нащадків за успадкуванням чи партиції (${p.children})`}, тож читання таблиці виду повертало б рядки, яких команди не пишуть`
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має правило перезапису UPDATE, яке виконало б інші оператори поряд з оновленням кроків даних чи замість нього, тож запис не довів би записані рядки`
+                  : `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має нащадків за успадкуванням чи партиціонована, тож один запис і його замір збереження охопили б різні рядки`
+                : p.reason === "dataStepType"
+                  ? p.detail === "oldType"
+                    ? `Крок даних ${p.step} промоції ${p.file} заповнює ${p.column} таблиці ${p.table}, тип якої теж змінюється, а старий тип ${p.type} — не рядковий тип без межі, тож значення, записане до зміни, могло б мовчки округлитися`
+                    : p.detail === "cast"
+                      ? `Значення кроку даних ${p.step} промоції ${p.file} не приводиться до ${p.type} — типу ${p.column} таблиці ${p.table} на момент запису`
+                      : p.detail === "unparsed"
+                        ? `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, якого план не називає схемою й типом, тож не перевірить, що тип є на цілі`
+                        : `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, який ${p.detail === "changed" ? `крок плану ${p.by} створює, змінює чи знищує` : p.detail === "unproven" ? `крок плану ${p.by} вживає в операторі, предмета якого план не визначає, тож план не доведе, що тип не зміниться` : "відсутній на цілі до плану"}, а кроки даних ідуть до кроків двигуна`
+                  : p.reason === "dataStepKey"
+                    ? `Крок даних ${p.step} промоції ${p.file} адресує рядки ${p.table} за ${p.key}, який ${p.detail === "notPrimaryKey" ? "не є одноколонковим первинним ключем таблиці" : p.detail === "retired" ? "виводиться з ужитку" : p.detail === "fillTarget" ? "сам є ціллю fill" : "змінює тип"}`
+                    : p.reason === "dataStepReferenced"
+                      ? `Крок даних ${p.step} промоції ${p.file} змінює ${p.column} таблиці ${p.table}, на яку посилається зовнішній ключ з ON UPDATE CASCADE, SET NULL чи SET DEFAULT, тож рядки інших таблиць змінилися б поза доказом збереження`
+                      : `Таблиця ${p.table} промоції ${p.file} не має первинного ключа, тож план не доведе, що рядки зберегли значення`,
     hint: {
       en: (p) =>
         p.write === "backfill"
@@ -6447,21 +6519,23 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             : "No plan was written. Drop the cascading update of the referencing foreign key, or fill the NULL values before applying."
           : p.reason === "sequenceSchema"
             ? "No plan was written. Move the sequence into the schema of the table or remove the dependency before promoting."
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? "No plan was written. Drop the UPDATE rule of the table before promoting, or promote this table without data steps."
-                : "No plan was written. Promote this table without data steps."
-              : p.reason === "dataStepType"
-                ? p.detail === "cast"
-                  ? "No plan was written. Cast the fill expression explicitly to the type of the column."
-                  : p.detail === "unparsed"
-                    ? "No plan was written. Give the column a type the plan can name: a type name, optionally qualified with its schema, with modifiers or array bounds if needed; or promote without a data step on this column."
-                    : "No plan was written. Apply the change of the type first (a plan of its own), then promote."
-                : p.reason === "dataStepKey"
-                  ? "No plan was written. A data step addresses rows by the single-column primary key of the table, which keeps its name meaning and type through the promotion."
-                  : p.reason === "dataStepReferenced"
-                    ? "No plan was written. Drop the cascading update of the referencing foreign key, or promote without a step on this column."
-                    : "No plan was written. Promote without this part, or wait for the platform version that supports it; a table needs a primary key before it is promoted.",
+            : p.reason === "descendants"
+              ? "No plan was written. A table of a kind stands alone. As the owner of each child run ALTER TABLE <child> NO INHERIT <table> (ALTER TABLE <table> DETACH PARTITION <child> for a partition), or keep the table a CustomTable; a partitioned table cannot be promoted."
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? "No plan was written. Drop the UPDATE rule of the table before promoting, or promote this table without data steps."
+                  : "No plan was written. Promote this table without data steps."
+                : p.reason === "dataStepType"
+                  ? p.detail === "cast"
+                    ? "No plan was written. Cast the fill expression explicitly to the type of the column."
+                    : p.detail === "unparsed"
+                      ? "No plan was written. Give the column a type the plan can name: a type name, optionally qualified with its schema, with modifiers or array bounds if needed; or promote without a data step on this column."
+                      : "No plan was written. Apply the change of the type first (a plan of its own), then promote."
+                  : p.reason === "dataStepKey"
+                    ? "No plan was written. A data step addresses rows by the single-column primary key of the table, which keeps its name meaning and type through the promotion."
+                    : p.reason === "dataStepReferenced"
+                      ? "No plan was written. Drop the cascading update of the referencing foreign key, or promote without a step on this column."
+                      : "No plan was written. Promote without this part, or wait for the platform version that supports it; a table needs a primary key before it is promoted.",
       uk: (p) =>
         p.write === "backfill"
           ? p.reason === "dataStepTable"
@@ -6471,21 +6545,23 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             : "План не записано. Зніміть каскадне оновлення зовнішнього ключа, що посилається, або заповніть значення NULL до застосування."
           : p.reason === "sequenceSchema"
             ? "План не записано. Перенесіть послідовність у схему таблиці або зніміть залежність перед промоцією."
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? "План не записано. Зніміть правило UPDATE таблиці перед промоцією або промотуйте цю таблицю без кроків даних."
-                : "План не записано. Промотуйте цю таблицю без кроків даних."
-              : p.reason === "dataStepType"
-                ? p.detail === "cast"
-                  ? "План не записано. Приведіть вираз fill явно до типу колонки."
-                  : p.detail === "unparsed"
-                    ? "План не записано. Дайте колонці тип, який план може назвати: ім'я типу, за потреби кваліфіковане схемою, з модифікаторами чи межами масиву, коли треба; або промотуйте без кроку даних на цю колонку."
-                    : "План не записано. Спершу застосуйте зміну типу окремим планом, потім промотуйте."
-                : p.reason === "dataStepKey"
-                  ? "План не записано. Крок даних адресує рядки одноколонковим первинним ключем таблиці, який зберігає зміст і тип через промоцію."
-                  : p.reason === "dataStepReferenced"
-                    ? "План не записано. Зніміть каскадне оновлення зовнішнього ключа, що посилається, або промотуйте без кроку на цю колонку."
-                    : "План не записано. Промотуйте без цієї частини або дочекайтеся версії платформи, що її підтримує; таблиці потрібен первинний ключ до промоції.",
+            : p.reason === "descendants"
+              ? "План не записано. Таблиця виду стоїть сама. Від власника кожного нащадка виконайте ALTER TABLE <нащадок> NO INHERIT <таблиця> (для партиції — ALTER TABLE <таблиця> DETACH PARTITION <партиція>) або лишіть таблицю CustomTable; партиціоновану таблицю промотувати не можна."
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? "План не записано. Зніміть правило UPDATE таблиці перед промоцією або промотуйте цю таблицю без кроків даних."
+                  : "План не записано. Промотуйте цю таблицю без кроків даних."
+                : p.reason === "dataStepType"
+                  ? p.detail === "cast"
+                    ? "План не записано. Приведіть вираз fill явно до типу колонки."
+                    : p.detail === "unparsed"
+                      ? "План не записано. Дайте колонці тип, який план може назвати: ім'я типу, за потреби кваліфіковане схемою, з модифікаторами чи межами масиву, коли треба; або промотуйте без кроку даних на цю колонку."
+                      : "План не записано. Спершу застосуйте зміну типу окремим планом, потім промотуйте."
+                  : p.reason === "dataStepKey"
+                    ? "План не записано. Крок даних адресує рядки одноколонковим первинним ключем таблиці, який зберігає зміст і тип через промоцію."
+                    : p.reason === "dataStepReferenced"
+                      ? "План не записано. Зніміть каскадне оновлення зовнішнього ключа, що посилається, або промотуйте без кроку на цю колонку."
+                      : "План не записано. Промотуйте без цієї частини або дочекайтеся версії платформи, що її підтримує; таблиці потрібен первинний ключ до промоції.",
     },
   },
   "plan.promotion-applied": {
@@ -6546,16 +6622,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "No plan was written. The class property means the kind recreates the adopted element equivalently on the same table: the same columns, expression, predicate, NULLS NOT DISTINCT and deferrability. The record, a later metadata change or a hand edit broke that. Give the element the class removed in promote (it then needs the remove: permission) or make the kind recreate it equivalently.",
       uk: "План не записано. Клас property означає, що вид відтворює прийнятий елемент еквівалентно на тій самій таблиці: ті самі колонки, вираз, предикат, NULLS NOT DISTINCT і відкладеність. Запис, пізніша зміна метаданих чи ручна правка це порушили. Дайте елементу клас removed у promote (тоді потрібен дозвіл remove:) або зробіть так, щоб вид відтворював його еквівалентно.",
-    },
-  },
-  "plan.write-path": {
-    en: (p) =>
-      `The adopted tables ${p.table} of the promotion are writable through the API on the target (${p.detail}), and the write path after promotion is an open question`,
-    uk: (p) =>
-      `Прийняті таблиці ${p.table} промоції доступні на запис через API на цілі (${p.detail}), а шлях запису після промоції — відкрите питання`,
-    hint: {
-      en: 'No plan was written. Revoke the write privileges, default privileges or write policies on the target and plan again; see the open question "Write path after promotion" in the promotion spec.',
-      uk: "План не записано. Відкличте привілеї запису, типові привілеї чи політики запису на цілі й побудуйте план знову; див. відкрите питання «Шлях запису після промоції» у спеці промоції.",
     },
   },
   "plan.provider-trigger-taken": {
@@ -7186,18 +7252,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.function} без аргументів і повертає SETOF uuid: це може бути форма платформи`,
     hint: {
-      en: "Declare a scope kind with setFunction (or an access dimension with a values function) that names this function with the create or add mutation; the declaration is then removed and the platform derives EXECUTE. Otherwise keep it as a SECURITY DEFINER RPC with a check.",
-      uk: "Оголосіть вид скоупу з setFunction (чи вимір доступу з функцією значень), що називає цю функцію, мутацією create або add: декларацію буде видалено, а EXECUTE виведе платформа. Інакше лишіть її RPC SECURITY DEFINER з check.",
+      en: "Declare a scope kind with setFunction (or an access dimension with a values function) that names this function with the create or add mutation; the declaration is then removed and only the owner keeps EXECUTE, because the platform alone calls the function. Otherwise keep it as a SECURITY DEFINER RPC with a check.",
+      uk: "Оголосіть вид скоупу з setFunction (чи вимір доступу з функцією значень), що називає цю функцію, мутацією create або add: декларацію буде видалено, а EXECUTE лишиться тільки у власника, бо функцію кличе лише платформа. Інакше лишіть її RPC SECURITY DEFINER з check.",
     },
   },
   "introspect.definer-foreign-grant": {
     en: (p) =>
-      `${p.function}: EXECUTE for ${p.role} cannot be a caller (${p.reason})`,
+      `${p.function}: the folder does not reproduce EXECUTE of ${p.role} (${p.reason})`,
     uk: (p) =>
-      `${p.function}: EXECUTE для ${p.role} не може бути викликачем (${p.reason})`,
+      `${p.function}: тека не відтворює EXECUTE ролі ${p.role} (${p.reason})`,
     hint: {
-      en: "The ACL of a declared function belongs to the platform, and membership of such a role in an API role would bypass the caller check. Revoke the grant in the database, or describe the access through callers.",
-      uk: "ACL задекларованої функції належить платформі, а членство такої ролі в ролі API обійшло б перевірку викликачів. Приберіть грант у базі або опишіть доступ викликачами.",
+      en: "Introspection writes nothing while the folder would silently take a privilege away. If the privilege comes from ALTER DEFAULT PRIVILEGES, revoke that default as the role that set it and introspect again: existing functions keep their EXECUTE, and the folder then names it with a GRANT. If the grant has WITH GRANT OPTION or another grantor, revoke it and grant EXECUTE as the owner without the option. If the role does not need the function, REVOKE EXECUTE ON FUNCTION … FROM the role.",
+      uk: "Прийом нічого не пише, доки тека мовчки забирала б право. Якщо право дали ALTER DEFAULT PRIVILEGES, відкличте це типове право від ролі, що його задала, і повторіть прийом: наявні функції свій EXECUTE збережуть, а тека назве його оператором GRANT. Якщо грант має WITH GRANT OPTION чи іншого грантора, відкличте його й видайте EXECUTE від власника без опції. Якщо роль функції не потребує — REVOKE EXECUTE ON FUNCTION … FROM цієї ролі.",
     },
   },
   "introspect.definer-callers-drift": {

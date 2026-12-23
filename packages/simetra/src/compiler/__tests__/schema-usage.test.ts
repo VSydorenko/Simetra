@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
 import { PLATFORM_ROLES } from "simetra/model"
 import { acceptDebt, catalog, metaFiles, project, uuid } from "./helpers"
+import {
+  DOCS_GRANT,
+  POLICY_DEBT,
+  POLICY_FUNCTION,
+  READ_POLICY,
+  policyFiles,
+} from "./fixtures/policy-function"
 
 /**
  * `USAGE` на схему застосунку (платформна спека §6.7): кожному отримувачу
@@ -57,8 +64,31 @@ describe("USAGE on the application schema", () => {
   })
 
   it("is generated for a schema that holds only functions the platform grants", async () => {
-    // Функцію множини скоупу виконують ролі запиту й команд: без
-    // `USAGE` на її схему політика від імені запиту її не викличе
+    // Викликачам декларації `EXECUTE` без `USAGE` на схему функції нічого не дає
+    const model = await compiled({
+      "project.meta.json": project(),
+      "sql/scopes/fns.sql":
+        "CREATE FUNCTION scopes.f() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT 1 $$;\n",
+      "sql/scopes/fns.functions.json": {
+        functions: [
+          {
+            id: uuid(9002),
+            function: { schema: "scopes", name: "f" },
+            callers: ["user", "command"],
+          },
+        ],
+      },
+    })
+    expect(schemaUsage(model, "scopes").map((g) => g.sql)).toEqual(
+      [
+        "GRANT USAGE ON SCHEMA scopes TO simetra_user;",
+        `GRANT USAGE ON SCHEMA scopes TO ${COMMAND};`,
+      ].sort()
+    )
+  })
+
+  it("is not generated for a schema that holds only a scope set function", async () => {
+    // Функцію множини кличе лише власник (спека декларацій функцій §5.1)
     const model = await compiled({
       "project.meta.json": project({
         scopeKinds: [
@@ -75,12 +105,25 @@ describe("USAGE on the application schema", () => {
         scope: "org",
       }),
     })
-    expect(schemaUsage(model, "scopes").map((g) => g.sql)).toEqual(
-      [
-        "GRANT USAGE ON SCHEMA scopes TO simetra_user;",
-        `GRANT USAGE ON SCHEMA scopes TO ${COMMAND};`,
-      ].sort()
+    expect(schemaUsage(model, "scopes")).toEqual([])
+  })
+
+  // Рядок ролі запиту на закриту схему відкрив би прямий виклик: `EXECUTE` на
+  // функцію політики вона має (спека декларацій функцій §5.8).
+  it("is not generated for the closed schema of a policy function", async () => {
+    const result = await compile(
+      policyFiles(
+        POLICY_FUNCTION() +
+          READ_POLICY("simetra_user, simetra_command, app_bridge") +
+          DOCS_GRANT(),
+        POLICY_DEBT()
+      )
     )
+    expect(result.diagnostics).toEqual([])
+    expect(result.model!.sqlUnits.map((u) => u.sql)).toContain(
+      "GRANT EXECUTE ON FUNCTION sets.f() TO simetra_user;"
+    )
+    expect(schemaUsage(result.model!, "sets")).toEqual([])
   })
 
   it("leaves public and simetra to their own grants", async () => {

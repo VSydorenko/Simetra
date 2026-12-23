@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import {
   CommandFailure,
   catalogIndex,
@@ -18,6 +18,7 @@ import {
   SCOPE_KIND_ID,
   catalogEntry,
   catalogEntryAttribute,
+  catalogEntryRegister,
 } from "../../../model/runtime/__tests__/entries"
 import {
   serverFunctionAdapter,
@@ -35,6 +36,7 @@ import {
   BATCH_RETRY_PAUSE_MS,
   type CorePart,
   type CoreSource,
+  type RegisterPageQuery,
   type RowsQuery,
   type ReadLimiter,
   type ServerPort,
@@ -1234,28 +1236,36 @@ describe("CoreSource: run and version", () => {
     operation: "update",
   }
 
+  // Версії 13 і 14 — не версія рядка й зміни (4): «до» й «після» лише з дроту.
   it("sends the wire operation with the kernel hash of its object and decodes the answer", async () => {
     const p = port(() =>
       Promise.resolve({
-        rows: [wireRow],
+        operations: [{ row: wireRow, previousVersion: 13, writtenVersion: 14 }],
         changes: [wireChange],
-        reconciliation: ["version"],
-        previousVersions: [3],
         epoch: E,
       })
     )
     expect(await over(p.server).run(update)).toStrictEqual({
       ok: true,
-      rows: [
+      operations: [
         {
-          key: K,
-          version: 4,
-          versionEpoch: E,
-          values: { ref: K, version: 4, org: S, title: "x", status: "Closed" },
+          row: {
+            key: K,
+            version: 4,
+            versionEpoch: E,
+            values: {
+              ref: K,
+              version: 4,
+              org: S,
+              title: "x",
+              status: "Closed",
+            },
+          },
+          previousVersion: 13,
+          writtenVersion: 14,
         },
       ],
       changes: [{ ...wireChange, object: TASK }],
-      reconciliation: "version",
       epoch: E,
     })
     // Мітка перерахування, UUID об'єкта й хеш ядра лише цього об'єкта.
@@ -1279,10 +1289,10 @@ describe("CoreSource: run and version", () => {
   it("passes the null row of a global provision to the caller as null, without a read", async () => {
     const p = port(() =>
       Promise.resolve({
-        rows: [null],
+        operations: [
+          { row: null, previousVersion: null, writtenVersion: null },
+        ],
         changes: [],
-        reconciliation: [null],
-        previousVersions: [null],
         epoch: E,
       })
     )
@@ -1295,9 +1305,8 @@ describe("CoreSource: run and version", () => {
     }
     expect(await over(p.server).run(provision)).toStrictEqual({
       ok: true,
-      rows: [null],
+      operations: [{ row: null, previousVersion: null, writtenVersion: null }],
       changes: [],
-      reconciliation: null,
       epoch: E,
     })
     expect(p.runs.map((r) => r.operation?.action)).toEqual([
@@ -1309,17 +1318,16 @@ describe("CoreSource: run and version", () => {
   it("gives no row for an answer without rows: the key is reread", async () => {
     const p = port(() =>
       Promise.resolve({
+        operations: [{ previousVersion: 13, writtenVersion: 14 }],
+        rowsOmitted: true,
         changes: [wireChange],
-        reconciliation: ["fields"],
-        previousVersions: [3],
         epoch: E,
       })
     )
     expect(await over(p.server).run(update)).toStrictEqual({
       ok: true,
-      rows: [undefined],
+      operations: [{ row: undefined, previousVersion: 13, writtenVersion: 14 }],
       changes: [{ ...wireChange, object: TASK }],
-      reconciliation: "fields",
       epoch: E,
     })
   })
@@ -1355,37 +1363,59 @@ describe("CoreSource: run and version", () => {
     expect(p.runs).toEqual([])
   })
 
+  // Справна відповідь на `update`: кожен кейс таблиці ламає в ній рівно одне,
+  // тож відмова — саме з названої причини.
+  const element = { row: wireRow, previousVersion: 13, writtenVersion: 14 }
+  const good = { operations: [element], changes: [wireChange], epoch: E }
+  /** Та сама відповідь, де елемент операції має інші поля. */
+  const having = (fields: Record<string, unknown>) => ({
+    ...good,
+    operations: [{ ...element, ...fields }],
+  })
+  const without = (field: keyof typeof good) =>
+    Object.fromEntries(Object.entries(good).filter(([name]) => name !== field))
+  // Відповідь, справна для провізії, але не для `update`.
+  const versionless = { previousVersion: null, writtenVersion: null }
+
+  it("takes the answer the refused cases below are built from", async () => {
+    const p = port(() => Promise.resolve(good))
+    expect(await over(p.server).run(update)).toMatchObject({
+      ok: true,
+      operations: [{ row: { key: K, version: 4 }, writtenVersion: 14 }],
+    })
+  })
+
   it.each<[string, unknown]>([
-    ["no epoch", { rows: [wireRow], changes: [] }],
-    ["a null epoch", { rows: [wireRow], changes: [], epoch: null }],
-    [
-      "an epoch that is not 64 hex",
-      { rows: [wireRow], changes: [], epoch: "e" },
-    ],
-    ["a field outside the form", { changes: [], epoch: E, extra: 1 }],
+    ["no epoch", without("epoch")],
+    ["a null epoch", { ...good, epoch: null }],
+    ["an epoch that is not 64 hex", { ...good, epoch: "e" }],
+    ["a field outside the form", { ...good, extra: 1 }],
     ["not an object", "ok"],
     [
-      "two rows for one operation",
-      { rows: [wireRow, wireRow], changes: [], epoch: E },
+      "two elements for one operation",
+      { ...good, operations: [element, element] },
     ],
-    [
-      "a row of another key",
-      { rows: [{ ...wireRow, id: key(8) }], changes: [], epoch: E },
-    ],
+    ["no element for the operation", { ...good, operations: [] }],
+    ["a row of another key", having({ row: { ...wireRow, id: key(8) } })],
     [
       "a row without its version",
-      { rows: [{ id: K, title: "x" }], changes: [], epoch: E },
+      having({ row: { ...wireRow, version: undefined } }),
     ],
-    [
-      "a malformed version",
-      { rows: [{ ...wireRow, version: "4.5" }], changes: [], epoch: E },
-    ],
+    ["a malformed version", having({ row: { ...wireRow, version: "4.5" } })],
     [
       "a change of an object outside the catalog",
-      { changes: [{ ...wireChange, object: key(9) }], epoch: E },
+      { ...good, changes: [{ ...wireChange, object: key(9) }] },
     ],
     // `null` — лише позиція операції без рядка (Р-ПМ1-9), не порожній рядок.
-    ["a null row of an update", { rows: [null], changes: [], epoch: E }],
+    ["a null row of an update", having({ row: null })],
+    // Рядка немає лише разом з ознакою бюджету: перечитувати тут — вигадка.
+    ["no row without the budget flag", having({ row: undefined })],
+    ["a row next to the budget flag", { ...good, rowsOmitted: true }],
+    ["no written version", having({ writtenVersion: undefined })],
+    ["a null written version of an update", having({ writtenVersion: null })],
+    // Позицію судить надіслана операція, а не форма відповіді.
+    ["the answer of a global provision", having({ ...versionless, row: null })],
+    ["the answer of a membership provision", having(versionless)],
   ])("answers command.internal for %s", async (_, value) => {
     const p = port(() => Promise.resolve(value))
     // Сервер відповів `ok`: запис стоїть, хоч відповідь і не розібрано.
@@ -1421,12 +1451,16 @@ describe("CoreSource: run and version", () => {
     expect(done).toStrictEqual({
       ok: true,
       // Лінивого `notes` рядок `run` не несе.
-      rows: [
+      operations: [
         {
-          key: K,
-          version: next,
-          versionEpoch: E,
-          values: { ref: K, version: next, org: S, title: "b" },
+          row: {
+            key: K,
+            version: next,
+            versionEpoch: E,
+            values: { ref: K, version: next, org: S, title: "b" },
+          },
+          previousVersion: version,
+          writtenVersion: next,
         },
       ],
       changes: [
@@ -1439,7 +1473,6 @@ describe("CoreSource: run and version", () => {
           operation: "update",
         },
       ],
-      reconciliation: "version",
       epoch: E,
     })
     expect(await source.run(op)).toStrictEqual({
@@ -1452,35 +1485,6 @@ describe("CoreSource: run and version", () => {
       },
     })
   })
-
-  // Спосіб звірки приходить з відповіді сервера: `expectedValues` на
-  // об'єкті без `beforeWrite` — поля, з `beforeWrite` — версія.
-  it.each([
-    ["without beforeWrite", [], "fields"],
-    ["with beforeWrite", [TASK], "version"],
-  ] as const)(
-    "decodes how the fake judged an update with baseValues, %s",
-    async (_name, beforeWrite, expected) => {
-      const fake = createFakeSource({
-        objects: OBJECTS,
-        epoch: E,
-        beforeWrite,
-      })
-      const version = fake.insert(TASK, {
-        ref: K,
-        org: S,
-        title: "a",
-        notes: "n",
-      })
-      const done = await over(fake.server).run({
-        ...update,
-        expectedVersion: version,
-        values: { title: "b" },
-        expectedValues: { title: "a" },
-      })
-      expect(done).toMatchObject({ ok: true, reconciliation: expected })
-    }
-  )
 
   it("sends a rights part as it is and decodes its value, with or without a snapshot", async () => {
     const fake = createFakeSource({ objects: OBJECTS })
@@ -1784,5 +1788,272 @@ describe("a marker that carries what the part needs", () => {
 
   it("accepts a bare marker of an object without copies in a part without include", async () => {
     expect(await answer(task, plain, 0)).toMatchObject({ ok: true })
+  })
+})
+
+describe("CoreSource: the result part of a register page", () => {
+  const STOCK: MetadataRef = { kind: "AccumulationRegister", name: "Stock" }
+  const base = catalogEntryRegister()
+  const [orgColumn, hoursColumn] = base.virtualTables[0]!.columns
+  // Міру `Integer`-ресурсу компілятор описує `BigInt` (`measuresOf`).
+  const stock = catalogEntryRegister({
+    virtualTables: [
+      {
+        ...base.virtualTables[0]!,
+        columns: [
+          orgColumn!,
+          {
+            ...hoursColumn!,
+            name: "quantity",
+            column: "quantity",
+            type: "BigInt",
+          },
+          hoursColumn!,
+        ],
+      },
+    ],
+  })
+  const index = catalogIndex(OBJECTS, [stock])
+  const page: Extract<CorePart, { type: "result" }> = {
+    type: "result",
+    query: { register: STOCK, source: { virtualTable: "balance" }, limit: 5 },
+  }
+  const rows = (value: unknown) =>
+    ({ ok: true, value }) as WireReadParts["items"][number]
+  const STOCK_ANSWER = rows({
+    rows: [{ org_id: S, quantity: "9007199254740993", hours: "1.50" }],
+    more: true,
+  })
+  const VERSION_ANSWER = rows({ snapshotHash: "h", objects: {} })
+  const answering = (
+    answer: (item: WireReadPart) => WireReadParts["items"][number]
+  ) =>
+    vi.fn((items: readonly WireReadPart[]): Promise<WireReadParts> =>
+      Promise.resolve({ epoch: EPOCH_A, items: items.map(answer) })
+    )
+  const byType = (item: WireReadPart) =>
+    item.type === "version"
+      ? VERSION_ANSWER
+      : item.type === "query" && "register" in item.query
+        ? STOCK_ANSWER
+        : okPart(1)
+
+  it("reads the page through the server port in the request of the version, past the object adapter", async () => {
+    const server = answering(byType)
+    const override = answering(byType)
+    const adapter: SourceAdapter = {
+      capabilities: { include: true },
+      read: override,
+    }
+    const sourceFor = vi.fn((object: MetadataRef): SourceAdapter => {
+      if (object.name !== "Task") throw new Error("not an object")
+      return adapter
+    })
+    const source = boundSource(sourceFor, index, createReadLimiter(4), {
+      run: READS_ONLY.run,
+      read: server,
+    })
+    const { items } = await source.read([
+      page,
+      part({ object: TASK, id: key(1) }),
+      { type: "version" },
+    ])
+    expect(server.mock.calls.map(([wires]) => wires)).toStrictEqual([
+      [
+        { type: "version" },
+        {
+          type: "query",
+          query: {
+            register: stock.id,
+            source: { virtualTable: "balance" },
+            limit: 5,
+          },
+        },
+      ],
+    ])
+    expect(override.mock.calls.map(([wires]) => wires.length)).toEqual([1])
+    expect(sourceFor.mock.calls.map(([object]) => object.name)).not.toContain(
+      "Stock"
+    )
+    expect(items[0]).toStrictEqual({
+      ok: true,
+      rows: {
+        rows: [{ org: S, quantity: 9007199254740993n, hours: "1.50" }],
+        more: true,
+      },
+      epoch: EPOCH_A,
+    })
+  })
+
+  it("sends the page and an object of the Server Function in one request, service first", async () => {
+    const server = answering(byType)
+    const source = boundSource(
+      () => ({ capabilities: { include: true }, read: server }),
+      index,
+      createReadLimiter(4),
+      { run: READS_ONLY.run, read: server }
+    )
+    await source.read([
+      page,
+      part({ object: TASK, id: key(1) }),
+      { type: "version" },
+    ])
+    expect(
+      server.mock.calls.map(([wires]) => wires.map((wire) => wire.type))
+    ).toEqual([["version", "query", "query"]])
+  })
+
+  it.each([
+    ["a count", rows({ count: 3 })],
+    ["a marker index", rows({ rows: [0] })],
+    ["a partial marker", rows({ rows: [{ $known: 0 }] })],
+    ["a value of the wrong form", rows({ rows: [{ quantity: 1 }] })],
+  ])("answers command.internal to %s", async (_name, answer) => {
+    const source = boundSource(
+      () => READS_ONLY_ADAPTER,
+      index,
+      createReadLimiter(4),
+      { run: READS_ONLY.run, read: answering(() => answer) }
+    )
+    const { items } = await source.read([page])
+    expect(items).toStrictEqual([
+      { ok: false, error: { code: "command.internal" } },
+    ])
+  })
+
+  it.each([
+    [
+      "register",
+      { register: { kind: "AccumulationRegister", name: "Nope" } },
+      "register",
+    ],
+    [
+      "virtual table",
+      { source: { virtualTable: "balanceAndTurnovers", from: null, to: null } },
+      "source.virtualTable",
+    ],
+    [
+      "attribute in where",
+      { where: { attribute: "nope", op: "eq", value: 1 } },
+      "where.attribute",
+    ],
+    [
+      "attribute in orderBy",
+      { orderBy: [{ attribute: "nope", direction: "asc" }] },
+      "orderBy.0.attribute",
+    ],
+  ])(
+    "refuses an unknown %s before any request",
+    async (_name, change, path) => {
+      const server = answering(byType)
+      const source = boundSource(
+        () => READS_ONLY_ADAPTER,
+        index,
+        createReadLimiter(4),
+        { run: READS_ONLY.run, read: server }
+      )
+      const failure = await source
+        .read([
+          {
+            type: "result",
+            query: { ...page.query, ...change } as typeof page.query,
+          },
+        ])
+        .catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(CommandFailure)
+      expect((failure as CommandFailure).error).toMatchObject({
+        code: "command.invalid",
+        path,
+      })
+      expect(server).not.toHaveBeenCalled()
+    }
+  )
+
+  it("refuses a register the gate names, without a request", async () => {
+    const server = answering(byType)
+    const source = createCoreSource(
+      () => READS_ONLY_ADAPTER,
+      index,
+      createReadLimiter(4),
+      { run: READS_ONLY.run, read: server }
+    )
+    const { items } = await source.read([page, { type: "version" }], {
+      sleep: () => Promise.resolve(),
+      staleObject: (name) => name === "AccumulationRegister.Stock",
+    })
+    expect(items[0]).toStrictEqual({
+      ok: false,
+      error: { code: "command.stale-client", object: STOCK },
+    })
+    expect(
+      server.mock.calls.map(([wires]) => wires.map((wire) => wire.type))
+    ).toEqual([["version"]])
+  })
+
+  it("refuses a register marked while its part waits for the limiter, and sends the part of another register", async () => {
+    const hours = catalogEntryRegister({
+      id: "00000000-0000-4000-8000-0000000001a8",
+      name: "Hours",
+      kindLabel: "hours",
+    })
+    let release = () => {}
+    const busy = new Promise<void>((resolve) => (release = resolve))
+    const server = vi.fn(async (wires: readonly WireReadPart[]) => {
+      if (server.mock.calls.length === 1) await busy
+      return { epoch: EPOCH_A, items: wires.map(byType) }
+    })
+    const source = createCoreSource(
+      () => READS_ONLY_ADAPTER,
+      catalogIndex(OBJECTS, [stock, hours]),
+      createReadLimiter(1),
+      { run: READS_ONLY.run, read: server }
+    )
+    const stale = new Set<string>()
+    const options = {
+      sleep: () => Promise.resolve(),
+      staleObject: (name: string) => stale.has(name),
+    }
+    const first = source.read([{ type: "version" }], options)
+    const queued = source.read(
+      [
+        page,
+        {
+          type: "result",
+          query: { ...page.query, register: { ...STOCK, name: "Hours" } },
+        },
+      ],
+      options
+    )
+    await settle()
+    // Стан досягнуто: єдине місце зайняте, частини регістрів ще в черзі.
+    expect(server).toHaveBeenCalledTimes(1)
+    stale.add("AccumulationRegister.Stock")
+    release()
+    await first
+    const { items } = await queued
+    expect(items[0]).toStrictEqual({
+      ok: false,
+      error: { code: "command.stale-client", object: STOCK },
+    })
+    expect(items[1]).toMatchObject({ ok: true })
+    expect(
+      server.mock.calls
+        .slice(1)
+        .flatMap(([wires]) => wires)
+        .map((wire) => wire.type === "query" && wire.query)
+    ).toMatchObject([{ register: hours.id }])
+  })
+})
+
+describe("queries of the core", () => {
+  // Порожнє перетинання, а не `not.toExtend`: на об'єднанні той проходить завжди.
+  it("RowsQuery has no groups form", () => {
+    expectTypeOf<Extract<RowsQuery, { groupBy: unknown }>>().toBeNever()
+    expectTypeOf<RowsQuery>().not.toBeNever()
+  })
+
+  it("RegisterPageQuery has no groups form", () => {
+    expectTypeOf<Extract<RegisterPageQuery, { groupBy: unknown }>>().toBeNever()
+    expectTypeOf<RegisterPageQuery>().not.toBeNever()
   })
 })

@@ -6,7 +6,7 @@ import {
   literalText,
 } from "./command-context"
 import { unitCalls, unitRelations, type ReferencedName } from "./dependencies"
-import { attributeNames, expressionTexts, singleArgument } from "./heads"
+import { attributeNames, callableAsAttribute, expressionTexts } from "./heads"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
 import type { VerbatimUnit } from "./units"
@@ -101,7 +101,7 @@ export function reachableUnits(
         if (
           target.name === ref.name &&
           (ref.schema === undefined || target.schema === ref.schema) &&
-          (ref.space !== "attribute" || singleArgument(target))
+          (ref.space !== "attribute" || callableAsAttribute(target))
         ) {
           enqueue(target)
         }

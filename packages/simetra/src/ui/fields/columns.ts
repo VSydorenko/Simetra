@@ -4,12 +4,13 @@ import type {
   CatalogEntrySection,
 } from "simetra/model"
 
-/** A column of a list or a field of a card: the catalog attribute and its title. */
+/**
+ * A column of a list or a field of a card: the catalog attribute. A host shows
+ * its name through `resolveTitle(…, attribute.title, name, …)`.
+ */
 export interface FieldColumn {
   /** Логічне ім'я реквізиту: ключ значень рядка. */
   name: string
-  /** Заголовок — логічне ім'я (спека П4-D §5.1). */
-  title: string
   attribute: CatalogEntryAttribute
 }
 
@@ -44,7 +45,6 @@ function columnsOf(
     .filter((a) => include(a) && !service.has(a.column))
     .map((attribute) => ({
       name: attribute.name,
-      title: attribute.name,
       attribute,
     }))
 }

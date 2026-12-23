@@ -73,7 +73,6 @@ export {
   promotionTransition,
   readAccessDependents,
   readEquivalenceObjects,
-  readWritePath,
   renameIntent,
   stepConversions,
   unclassifiedRemovals,
@@ -118,7 +117,6 @@ export {
   type PromotionInput,
   type RenameIntent,
   type TransitionVerdict,
-  type WritePath,
 } from "./promotion"
 export {
   DEFAULT_PRIVILEGE_OBJTYPES,

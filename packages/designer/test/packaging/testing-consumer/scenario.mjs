@@ -113,7 +113,7 @@ try {
         object: ORGANIZATION,
         creatorMember: {},
       })
-      org = created.rows[0].ref
+      org = created.operations[0].row.ref
       report.org = org
       const before = await rt.as(b).read({ object: ORGANIZATION, id: org })
       report.readBefore = before.rows.map((r) => r.ref)

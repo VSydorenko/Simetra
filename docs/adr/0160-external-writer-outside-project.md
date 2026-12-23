@@ -1,6 +1,6 @@
 # ADR-0160: Зовнішній письменник — логін поза проєктом: проєкт не оголошує його, гранти рівня кластера в борг SQL не входять, гейт промоції рахує його запис
 
-Status: accepted 2026-12-11
+Status: accepted 2026-12-11; вхід гейта Пр21 наживо замінює [ADR-0193](0193-writer-judged-from-files-target-proven-equal.md)
 Decided by: architect (головна архітекторка; власник 2026-12-11 — оголошення логінів у проєкті «лише якщо найкраще»)
 Supersedes in part: [ADR-0042](0042-write-path-gate.md) (умова гейта — гранти запису лише ролям API; посилання на відкрите питання «Шлях запису після промоції»)
 Spec: [спека М2p](../superpowers/specs/2026-12-11-m2p-host-compatibility-design.md) §5.2–§5.4; [спека П2](../superpowers/specs/2026-09-28-p2-metamodel-compiler-design.md) §8.3; [спека профілю postgres](../superpowers/specs/2026-11-08-postgres-profile-design.md) §3.1; [спека промоції](../superpowers/specs/2026-10-06-promotion-design.md) §3 (Пр21), §8, §9.8

@@ -97,7 +97,11 @@ describe("reference domain in Postgres", () => {
       // Функції множини обох видів скоупу бачать рівно скоупи користувача під
       // claims запиту: контракт скоупу, на який спиратимуться RLS-політики П3.
       // `USAGE` на схему застосунку роль запиту дістає від генератора доступу
-      // (платформна спека §6.7)
+      // (платформна спека §6.7). Дослівну функцію роль запиту кличе лише через
+      // обгортку, як це робить політика: `EXECUTE` на саму функцію має власник.
+      const userKind = model.scopeKinds.find(
+        (kind) => kind.setFunction.name === "accessible_user_ids"
+      )!
       const scopes = async (claims: Record<string, unknown>) => ({
         orgs: await queryAs(
           client,
@@ -109,7 +113,7 @@ describe("reference domain in Postgres", () => {
           client,
           "user",
           claims,
-          "SELECT id FROM app.accessible_user_ids() AS id"
+          `SELECT id FROM simetra.rights_scope_set('${userKind.id}'::uuid) AS id`
         ),
       })
       expect(await scopes(claimsFor("user", user))).toEqual({

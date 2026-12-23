@@ -958,6 +958,29 @@ describe("messages catalog", () => {
     }
   })
 
+  it("register.no-fields names the register, the rule and the fix in both locales", () => {
+    for (const [locale, rule, fix] of [
+      [
+        "en",
+        "needs at least one data column",
+        "Add a dimension, a resource or an attribute",
+      ],
+      [
+        "uk",
+        "має хоча б одну колонку даних",
+        "Додайте вимір, ресурс чи реквізит",
+      ],
+    ] as const) {
+      const { message, hint } = localize(
+        diagnostic("register.no-fields", "a.meta.json", "", { name: "Notes" }),
+        locale
+      )
+      expect(message).toContain('"Notes"')
+      expect(hint).toContain(rule)
+      expect(hint).toContain(fix)
+    }
+  })
+
   it("localize returns uk text", () => {
     const d = diagnostic("identity.id-missing", "a.meta.json", "/id")
     expect(d.message).toBe("id is missing")
@@ -1427,11 +1450,8 @@ describe("messages catalog", () => {
       language: 0,
       volatility: 0,
       returns: 0,
-      outputKey: 0,
-      restrictiveBound: 0,
-      actorUnbound: 0,
+      openSchema: 0,
       checkOwnKey: 0,
-      policyShape: 0,
       policyRoles: 0,
     } satisfies Record<PolicyFunctionReason, 0>)
     for (const locale of ["en", "uk"] as const) {
@@ -1460,17 +1480,122 @@ describe("messages catalog", () => {
       schema: "public",
       name: "f",
       function: "public.f",
-      reason: "outputKey",
+      reason: "openSchema",
       line: 3,
     })
     expect(d.severity).toBe("error")
     expect(isRepairError(d)).toBe(true)
     expect(d.message).not.toContain("undefined")
-    expect(MESSAGES["sql.policy-helper-correlated"].hint).toBeDefined()
+    // Порада називає кожну функцію з метаданих, яка відкриває схему (§5.8)
+    expect(localize(d, "en").hint).toContain(
+      "a function named in the metadata (the set function of a scope kind, the values function of a dimension, the handler of a subscription)"
+    )
+    expect(localize(d, "uk").hint).toContain(
+      "функція, названа в метаданих (функція множини виду скоупу, функція значень виміру, обробник підписки)"
+    )
+  })
+
+  it("plan.policy-function-reachable names the second way out only for a membership of a group", () => {
+    const params = {
+      role: "app_login",
+      functions: "sets.f",
+      executeRoles: "feed",
+      usageRoles: "pg_read_all_data",
+      revoke: "REVOKE pg_read_all_data FROM readers GRANTED BY dba;",
+    }
+    for (const [locale, way] of [
+      ["en", "take app_login out of readers"],
+      ["uk", "вилучити app_login з readers"],
+    ] as const) {
+      const hint = (extra: Record<string, string>) =>
+        localize(
+          {
+            code: "plan.policy-function-reachable",
+            params: { ...params, ...extra },
+          },
+          locale
+        ).hint
+      expect(hint({ groups: "readers" })).toContain(params.revoke)
+      expect(hint({ groups: "readers" })).toContain(way)
+      expect(hint({})).not.toContain("app_login")
+      expect(hint({})).not.toContain("undefined")
+    }
+  })
+
+  // REVOKE членства падає, коли член передав його далі, а вихід із групи не
+  // забирає прямий грант: без цих речень порада не веде до кінця.
+  it("plan.policy-function-reachable tells what to do with dependent and direct grants", () => {
+    for (const [locale, direct] of [
+      ["en", "revoke that grant too"],
+      ["uk", "прямий грант теж відкличте"],
+    ] as const) {
+      const { hint } = localize(
+        {
+          code: "plan.policy-function-reachable",
+          params: {
+            role: "app_login",
+            functions: "sets.f",
+            executeRoles: "feed",
+            usageRoles: "pg_read_all_data",
+            revoke: "REVOKE pg_read_all_data FROM readers;",
+            groups: "readers",
+          },
+        },
+        locale
+      )
+      expect(hint).toContain("dependent privileges exist")
+      expect(hint).toContain("CASCADE")
+      expect(hint).toContain(direct)
+    }
+  })
+
+  // Порада мусить бути правдивою для кожного, кого кличуть: функція політики,
+  // функція, що сама її кличе, процедура чи агрегат, решта.
+  it("sql.closed-function-call names a way out for each called function and the builtin", () => {
+    const hint = (locale: "en" | "uk", extra: Record<string, string> = {}) =>
+      localize(
+        diagnostic("sql.closed-function-call", "a.sql", "", {
+          ...extra,
+          schema: "sets",
+          name: "f",
+          function: "sets.f",
+          unit: "function:public.w()",
+          line: 3,
+        }),
+        locale
+      ).hint
+    for (const part of [
+      "moving the policy function does not help",
+      "calls a policy function, first move the shared logic out",
+      "move the policy functions to a schema of their own",
+      "with callers: []",
+      "a procedure or an aggregate cannot be declared",
+    ])
+      expect(hint("en")).toContain(part)
+    for (const part of [
+      "перенесення функції політики не допоможе",
+      "сама кличе функцію політики, спершу так само винесіть",
+      "функції політик — у власну схему",
+      "з callers: []",
+      "процедуру й агрегат задекларувати не можна",
+    ])
+      expect(hint("uk")).toContain(part)
+    expect(hint("en")).not.toContain("pg_catalog")
+    expect(hint("en", { bare: "builtin" })).toContain(
+      "write pg_catalog.f if you mean the builtin"
+    )
+    expect(hint("uk", { bare: "builtin" })).toContain("напишіть pg_catalog.f")
+    for (const part of [
+      "If you mean the column, rename the function",
+      "SET search_path = ''",
+    ])
+      expect(hint("en", { bare: "attribute" })).toContain(part)
+    expect(hint("uk", { bare: "attribute" })).toContain("перейменуйте функцію")
+    expect(hint("en")).not.toContain("search_path")
   })
 
   it("sql.policy-helper-correlated checkOwnKey names both fixes of a new-row check and refuses a constant", () => {
-    // Виправлення checkOwnKey — атом над носієм чи прив'язка до актора, не константа (ADR-0178).
+    // Виправлення checkOwnKey — атом над носієм чи прив'язка до актора, не константа (спека декларацій функцій §5.8).
     const d = diagnostic("sql.policy-helper-correlated", "a.sql", "", {
       schema: "public",
       name: "f",
@@ -1482,10 +1607,13 @@ describe("messages catalog", () => {
     expect(en).toContain("<reference column> IN (SELECT <schema>.g())")
     expect(en).toContain("<owner column> = <actor function>")
     expect(en).toContain("never a constant")
+    expect(en).toContain("names the tenant")
+    expect(en).toContain("declare a foreign key on it")
     const uk = localize(d, "uk").message
     expect(uk).toContain("<носій посилання> IN (SELECT <схема>.g())")
     expect(uk).toContain("<колонка власника> = <функція актора>")
     expect(uk).toContain("ніколи не константою")
+    expect(uk).toContain("оголосіть на ній зовнішній ключ")
   })
 
   it("renders every fill problem of promote.expression-invalid as a sentence", () => {

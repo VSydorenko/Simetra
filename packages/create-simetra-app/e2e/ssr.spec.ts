@@ -599,7 +599,7 @@ test.describe("security: no session, anonymous session", () => {
     await context.close()
   })
 
-  test("a wrong password shows a code and no data", async ({
+  test("a wrong password shows a text and no data", async ({
     app,
     browser,
   }) => {
@@ -613,6 +613,9 @@ test.describe("security: no session, anonymous session", () => {
     await expect(page.locator("[data-simetra-error]")).toHaveAttribute(
       "data-simetra-error",
       /^command\./
+    )
+    await expect(page.locator("[data-simetra-error]")).toHaveText(
+      "Sign-in was not accepted. Check what you entered and try again."
     )
     await expect(page).toHaveURL(/\/login$/)
     await context.close()
@@ -775,7 +778,7 @@ test.describe("the Start CSRF refusal reaches the UI as command.forbidden", () =
     await page.goto(`${app.origin}/clients`)
     await page.waitForSelector("html[data-hydrated]")
     await expect(
-      page.locator('[data-panel=status] [data-error="command.forbidden"]')
+      page.locator('[data-status=status] [data-error="command.forbidden"]')
     ).toBeVisible()
     expect(errors).toEqual([])
     await context.close()

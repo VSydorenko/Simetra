@@ -55,6 +55,33 @@ async function ruleIds(code: string, file: string): Promise<string[]> {
 const importOf = (s: string) =>
   `import { probe } from "${s}"\nexport const used = probe\n`
 
+/** Пакети й входи, яких немає в переліку T5: зона моделі відмовляє їм теж. */
+const T5_REFUSED = [
+  "next-themes",
+  "clsx",
+  "@tanstack/react-router",
+  "@tanstack/react-form",
+  "@tanstack/react-virtual-core",
+  "react-dom/client",
+  "@base-ui/react",
+  "@base-ui/react/input",
+  "@base-ui/react/checkbox",
+  "lucide-react/dynamic",
+  "zod",
+  "pg",
+  "centrifuge",
+  "simetra/compiler",
+  "simetra/schema",
+  "simetra/server",
+  "simetra/shell",
+  "simetra/data/supabase",
+  "simetra/data/centrifugo",
+  "simetra/data/react/x",
+  "simetra/model/x",
+  "simetra/ui",
+  "simetra/ui/model/x",
+]
+
 describe("tier zones", () => {
   it("rejects every higher tier, bare form", async () => {
     for (let i = 0; i < TIERS.length; i++) {
@@ -198,17 +225,8 @@ describe("tier zones", () => {
     const reactCreate = (attr: string) =>
       `import React from "react"\nexport const a = React.createElement("div", { ${attr}: () => {} })\n`
 
-    // Безголові UI-бібліотеки, які називає спека, дозволені в T5; роутер,
-    // рушії даних і host-фреймворк — ні (межа фреймворку, AGENTS.md).
-    it.each(EXTS)(
-      "allows the headless form library in T5 (.%s)",
-      async (ext) => {
-        expect(
-          await restricted(importOf("@tanstack/react-form"), ui(ext))
-        ).toEqual([])
-      }
-    )
-
+    // Роутер, рушії даних і host-фреймворк у T5 заборонені (межа фреймворку,
+    // AGENTS.md); дозвільний перелік бібліотек — «T5 import list» нижче.
     it.each(
       EXTS.flatMap((ext) =>
         [
@@ -927,6 +945,32 @@ describe("tier zones", () => {
     expect(await purity(importOf("../x"), "src/ui/__fixture.ts")).toEqual([])
   })
 
+  it("a primitive does not import a host, and keeps the bans of T5", async () => {
+    const file = "src/ui/primitives/__fixture.ts"
+    for (const spec of [
+      "../list/state-cell",
+      "../card/card-host",
+      "./../list",
+      "../../ui/card/x",
+    ]) {
+      const msgs = await purity(importOf(spec), file)
+      expect(msgs, spec).toHaveLength(1)
+      expect(msgs[0], spec).toContain("t5.primitive-host")
+    }
+    for (const [spec, code] of [
+      ["zod", "t5.external-import"],
+      ["../../data/x", "t5.relative-data"],
+      ["../model/x", "t5.relative-model"],
+    ] as const)
+      expect((await purity(importOf(spec), file)).join(), spec).toContain(code)
+    for (const spec of ["../refusal", "./button", "simetra/ui/model"])
+      expect(await purity(importOf(spec), file), spec).toEqual([])
+    // Хост примітиви бере, і хост хостові не заборонено.
+    expect(
+      await purity(importOf("../list/state-cell"), "src/ui/card/__fixture.ts")
+    ).toEqual([])
+  })
+
   // Перелік тест тримає сам, як і таблицю ярусів: рядок, що випав із конфігу
   // чи тихо додався, інакше пройшов би разом із тестом.
   describe("T5 import list", () => {
@@ -934,11 +978,14 @@ describe("tier zones", () => {
 
     it.each([
       "react",
-      "@tanstack/react-form",
       "@tanstack/react-virtual",
+      "@base-ui/react/button",
+      "@base-ui/react/select",
+      "lucide-react",
       "simetra/model",
       "simetra/data",
       "simetra/data/react",
+      "simetra/ui/model",
       "./x",
       "../x",
     ])("allows %s", async (spec) => {
@@ -946,29 +993,15 @@ describe("tier zones", () => {
       expect(await restricted(importOf(spec), file)).toEqual([])
     })
 
-    it.each([
-      "next-themes",
-      "clsx",
-      "@tanstack/react-router",
-      "@tanstack/react-virtual-core",
-      "react-dom/client",
-      "zod",
-      "pg",
-      "centrifuge",
-      "simetra/compiler",
-      "simetra/schema",
-      "simetra/server",
-      "simetra/shell",
-      "simetra/data/supabase",
-      "simetra/data/centrifugo",
-      "simetra/data/react/x",
-      "simetra/model/x",
-    ])("refuses %s with one message that carries the fix", async (spec) => {
-      const msgs = await purity(importOf(spec), file)
-      expect(msgs).toHaveLength(1)
-      for (const part of [`'${spec}'`, "t5.external-import", "§9"])
-        expect(msgs[0]).toContain(part)
-    })
+    it.each(T5_REFUSED)(
+      "refuses %s with one message that carries the fix",
+      async (spec) => {
+        const msgs = await purity(importOf(spec), file)
+        expect(msgs).toHaveLength(1)
+        for (const part of [`'${spec}'`, "t5.external-import", "§9"])
+          expect(msgs[0]).toContain(part)
+      }
+    )
 
     // `./mcp` не веде в інший ярус, а перелік пропускає відносні шляхи: тут
     // відмовляє лише власний рядок блоку T5.
@@ -988,6 +1021,201 @@ describe("tier zones", () => {
       expect(
         await purity(importOf("vitest"), "src/ui/__tests__/__fixture.ts")
       ).toEqual([])
+    })
+  })
+
+  // Версії рядків у T5 порівнює лише модуль чернетки (Р-475а-6).
+  describe("T5 row versions", () => {
+    const DRAFT = "src/ui/model/draft.ts"
+    const versions = async (code: string, file: string) =>
+      (await byRule("no-restricted-syntax", code, file)).filter((m) =>
+        m.includes("t5.row-version")
+      )
+    const compare = (expression: string) =>
+      `export const f = (a: any, b: any, version: number) => ${expression}\n`
+
+    it.each([
+      "a.version > b",
+      "b < a.version",
+      "a.version >= b.version",
+      "a?.version !== b",
+      "b === a?.version",
+      "a.version! <= b",
+      "a?.version! == b",
+      'a["version"] != b',
+      "version > b",
+      "(a.version ?? 0) > b",
+      "b >= (a?.version ?? 0)",
+      "(version ?? 0) > b",
+      "Number(a.version) > b",
+      "a.row!.version - b > 0",
+      "Math.max(a.version!, b) === b",
+      'Number(a["version"]) > b',
+      // Свідома ціна: функція всередині сторони теж рахується.
+      "a.some((r: any) => r.version) === b",
+    ])("refuses %s", async (expression) => {
+      for (const file of [
+        "src/ui/__fixture.ts",
+        "src/ui/card/__fixture.tsx",
+        "src/ui/model/__fixture.ts",
+      ]) {
+        const msgs = await versions(compare(expression), file)
+        expect(msgs, file).toHaveLength(1)
+        for (const part of ["Rule: ", "Fix: ", "storeAhead"])
+          expect(msgs[0]).toContain(part)
+      }
+      expect(await versions(compare(expression), DRAFT)).toEqual([])
+      expect(
+        await versions(compare(expression), "src/ui/__tests__/__fixture.ts")
+      ).toEqual([])
+    })
+
+    it.each([
+      "a.version",
+      "a.version === undefined",
+      "a?.version != null",
+      "a.version + b",
+      "a.revision > b.revision",
+      // Версія поруч із порівнянням, а не в його стороні
+      "a.stale === b ? a.version : 0",
+      "a.version !== undefined && a.revision > b",
+      "a.send({ version: 1 }) === b",
+    ])("allows %s", async (expression) => {
+      expect(
+        await versions(compare(expression), "src/ui/__fixture.ts")
+      ).toEqual([])
+    })
+
+    // Виняток знімає лише це правило: пізніший блок замінює опції цілком.
+    it("the draft module keeps the other syntax rules", async () => {
+      const selectors = async (file: string) => {
+        const config = (await eslint.calculateConfigForFile(
+          join(PKG, file)
+        )) as {
+          rules: Record<string, [number, ...{ selector: string }[]]>
+        }
+        const [, ...options] = config.rules["no-restricted-syntax"]!
+        return options.map((o) => o.selector)
+      }
+      const rest = await selectors("src/ui/__fixture.ts")
+      const draft = await selectors(DRAFT)
+      expect(draft.length).toBeGreaterThan(0)
+      expect(rest.filter((s) => !draft.includes(s))).toHaveLength(1)
+      expect(draft.filter((s) => !rest.includes(s))).toEqual([])
+    })
+  })
+
+  // Вхід `simetra/ui/model` — модулі форми без React: хости беруть його лише
+  // пакетним шляхом, а з T4 він не дістає записувача.
+  describe("T5 model zone", () => {
+    const inside = "src/ui/model/__fixture.ts"
+    const nested = "src/ui/model/a/__fixture.ts"
+
+    it("allows ./x, simetra/model and other names of simetra/data", async () => {
+      for (const spec of ["./x", "./a/b", "simetra/model"])
+        expect(await purity(importOf(spec), inside), spec).toEqual([])
+      for (const code of [
+        `import { matchState } from "simetra/data"\nexport const used = matchState\n`,
+        `import type { MutationStatus } from "simetra/data"\nexport type Y = MutationStatus\n`,
+      ]) {
+        expect(await purity(code, inside), code).toEqual([])
+        expect(await restricted(code, inside), code).toEqual([])
+      }
+    })
+
+    it.each([
+      "react",
+      "simetra/data/react",
+      "@tanstack/react-virtual",
+      "@base-ui/react/button",
+      "@base-ui/react/select",
+      "lucide-react",
+    ])("refuses %s with the model message", async (spec) => {
+      for (const file of [inside, nested]) {
+        const msgs = await purity(importOf(spec), file)
+        expect(msgs, file).toHaveLength(1)
+        expect(msgs[0]).toContain("t5.model-import")
+        expect(msgs[0]).toContain(`'${spec}'`)
+      }
+    })
+
+    // Зона моделі не повторює заборон решти T5 (пізніший блок flat config
+    // замінює опції правила), тож кожну мусить покривати її власний перелік.
+    // Відносні шляхи йдуть за теку моделі: `./model` чи `./mcp` — її файли.
+    it.each([
+      ...T5_REFUSED,
+      "../data",
+      "../../data/x",
+      "../model",
+      "../../model",
+      "./../model/x",
+      "../../ui/model",
+      "../mcp",
+      "../../shell/mcp",
+    ])("refuses %s, as T5 does, with one own message", async (spec) => {
+      expect(
+        await purity(importOf(spec), "src/ui/card/__fixture.ts")
+      ).toHaveLength(1)
+      for (const file of [inside, nested]) {
+        const msgs = await purity(importOf(spec), file)
+        expect(msgs, file).toHaveLength(1)
+        expect(msgs[0]).toContain("t5.model-import")
+      }
+    })
+
+    // Решті T5 це дозволено, моделі — ні: вихід відносним шляхом дав би другу
+    // копію модуля в `dist/ui/model`.
+    it.each(["../messages", "./../card/x", "./a/../../x", "simetra/ui/model"])(
+      "refuses %s, which the rest of T5 may import",
+      async (spec) => {
+        const msgs = await purity(importOf(spec), inside)
+        expect(msgs).toHaveLength(1)
+        expect(msgs[0]).toContain("t5.model-import")
+      }
+    )
+
+    it.each([
+      ["writerOf", `import { writerOf } from "simetra/data"\nwriterOf()\n`],
+      [
+        "createDataRuntime",
+        `import { createDataRuntime } from "simetra/data"\ncreateDataRuntime()\n`,
+      ],
+      [
+        "a DataWriter type",
+        `import type { DataWriter } from "simetra/data"\nexport type Y = DataWriter\n`,
+      ],
+      [
+        "a namespace",
+        `import * as data from "simetra/data"\nexport const used = data\n`,
+      ],
+      ["a re-export of all", `export * from "simetra/data"\n`],
+      ["a named re-export", `export { writerOf } from "simetra/data"\n`],
+    ])("refuses the writer through %s", async (_name, code) => {
+      const msgs = await purity(code, inside)
+      expect(msgs.length).toBeGreaterThan(0)
+      for (const m of msgs) expect(m).toContain("t5.model-writer")
+    })
+
+    it.each([
+      ["src/ui/__fixture.ts", "./model"],
+      ["src/ui/__fixture.ts", "./model/x"],
+      ["src/ui/card/__fixture.ts", "../model"],
+      ["src/ui/card/__fixture.ts", "../model/x"],
+      ["src/ui/card/__fixture.ts", "./../model"],
+      ["src/ui/card/__fixture.ts", "../../ui/model"],
+      ["src/ui/card/__fixture.ts", "../../../src/ui/model/x"],
+    ])("%s: relative %s into the model is refused", async (file, spec) => {
+      const msgs = await purity(importOf(spec), file)
+      expect(msgs).toHaveLength(1)
+      expect(msgs[0]).toContain("t5.relative-model")
+    })
+
+    it("tests of the model import what the other T5 tests do", async () => {
+      for (const spec of ["vitest", "react", "../model", "../../x"])
+        expect(
+          await purity(importOf(spec), "src/ui/model/__tests__/__fixture.ts"),
+          spec
+        ).toEqual([])
     })
   })
 

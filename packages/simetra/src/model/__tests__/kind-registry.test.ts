@@ -492,6 +492,7 @@ describe("standard columns", () => {
     const keys = KIND_REGISTRY.AccumulationRegister.registerKeys!
     expect(keys(parse({}))).toEqual({
       movementsPrimaryKey: "recorder",
+      source: "movements",
       recordKeyUnique: false,
       movementIndexes: true,
       totals: true,
@@ -507,16 +508,26 @@ describe("standard columns", () => {
       "turnovers",
     ])
 
-    const info = (writeMode: string) =>
+    const info = (writeMode: string, periodicity = "NonPeriodic") =>
       KIND_REGISTRY.InformationRegister.registerKeys!(
         informationRegisterSchema.parse({
           kind: "InformationRegister",
           name: "Prices",
           writeMode,
+          periodicity,
         })
       )
+    // Зріз — лише незалежного періодичного: без періоду зрізати нічого, а
+    // підлеглий регістр сам не читається.
+    expect(
+      ["Day", "Month", "Quarter", "Year"].map(
+        (p) => info("Independent", p).virtualTables
+      )
+    ).toEqual([["sliceLast"], ["sliceLast"], ["sliceLast"], ["sliceLast"]])
+    expect(info("RecorderSubordinate", "Day").virtualTables).toEqual([])
     expect(info("Independent")).toEqual({
       movementsPrimaryKey: "none",
+      source: "records",
       recordKeyUnique: true,
       movementIndexes: false,
       totals: false,

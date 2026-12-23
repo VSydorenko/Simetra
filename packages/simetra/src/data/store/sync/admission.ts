@@ -172,7 +172,6 @@ const LATE_STALE: readonly SiteCode[] = [
   "P1",
   "P2",
   "P3",
-  "R3",
   "R7",
   "R9",
   "R10",

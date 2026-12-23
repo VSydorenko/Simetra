@@ -8,7 +8,11 @@ import {
   knownSchema,
   readQuerySchema,
   type Filter,
+  type ReadCount,
+  type ReadGroups,
   type ReadQuery,
+  type ReadResultOf,
+  type ReadRows,
   type RegisterReadQuery,
   type ServerReadQuery,
 } from "../read"
@@ -184,6 +188,12 @@ describe("knownFormAllowed", () => {
       false,
       { register: { kind: "AccumulationRegister", name: "R" }, count: true },
     ],
+    ["the groups of an object", false, { groupBy: [] }],
+    [
+      "the groups of a register",
+      false,
+      { register: { kind: "AccumulationRegister", name: "R" }, groupBy: [] },
+    ],
   ])("%s -> %s", (_, allowed, query) => {
     expect(knownFormAllowed(query)).toBe(allowed)
   })
@@ -215,6 +225,9 @@ describe("register read forms", () => {
       }),
     ],
     ["movements count", { register, source: "movements", count: true }],
+    ["records page", page("records")],
+    ["records count", { register, source: "records", count: true }],
+    ["records groups", { register, source: "records", groupBy: [] }],
     ["balance without parameters", page({ virtualTable: "balance" })],
     [
       "balance with at, recorder and inclusive",
@@ -249,21 +262,79 @@ describe("register read forms", () => {
     expect(readQuerySchema.safeParse(query).success).toBe(true)
   })
 
+  const at = "2026-03-01T10:00:00Z"
+  const recorder = { object: { kind: "Document", name: "Receipt" }, id: DOC }
+  it.each<[string, object]>([
+    ["a moment alone", { at }],
+    ["a document at its moment", { at, recorder }],
+    ["its own movements left out", { at, recorder, inclusive: false }],
+  ])("accepts a balance bounded by %s", (_, fields) => {
+    const query = page({ virtualTable: "balance", ...fields })
+    expect(readQuerySchema.safeParse(query).success).toBe(true)
+  })
+
+  // Функція віртуальної таблиці ці поля мовчки ігнорує: без відмови запит
+  // дістав би інший залишок. Правило — про наявність поля, тож `false` теж.
+  it.each<[string, object, string]>([
+    ["recorder without at", { recorder }, "recorder"],
+    [
+      "recorder and inclusive without at",
+      { recorder, inclusive: true },
+      "recorder",
+    ],
+    [
+      "inclusive without recorder, with at",
+      { at, inclusive: true },
+      "inclusive",
+    ],
+    ["inclusive alone", { inclusive: true }, "inclusive"],
+    ["inclusive: false alone", { inclusive: false }, "inclusive"],
+  ])("refuses a balance with %s", (_, fields, name) => {
+    expect(failure(page({ virtualTable: "balance", ...fields }))?.path).toEqual(
+      ["source", name]
+    )
+  })
+
+  it.each<[string, object]>([
+    ["at a moment", { at: "2026-03-01T10:00:00Z" }],
+    ["without a moment", {}],
+  ])("accepts sliceLast %s", (_, fields) => {
+    const query = page({ virtualTable: "sliceLast", ...fields })
+    expect(readQuerySchema.safeParse(query).data).toEqual(query)
+  })
+
+  it.each<[string, object, PropertyKey[]]>([
+    ["a moment without a zone", { at: "2026-03-01" }, ["source", "at"]],
+    ["a null moment", { at: null }, ["source", "at"]],
+    ["a parameter of another virtual table", { from: null }, ["source"]],
+  ])("refuses sliceLast with %s", (_, fields, path) => {
+    expect(
+      failure(page({ virtualTable: "sliceLast", ...fields }))?.path
+    ).toEqual(path)
+  })
+
   it("refuses an unknown virtual table at its path", () => {
-    expect(failure(page({ virtualTable: "slice" }))?.path).toEqual([
-      "source",
-      "virtualTable",
-    ])
+    expect(failure(page({ virtualTable: "slice" }))).toMatchObject({
+      path: ["source", "virtualTable"],
+      message: expect.stringMatching(
+        /^read\.virtual-table-unknown: .*"records"/
+      ),
+    })
     expect(failure(page({ at: "2026-03-01T10:00:00Z" }))?.path).toEqual([
       "source",
       "virtualTable",
     ])
   })
 
-  it("refuses a source that is neither movements nor an object", () => {
-    expect(failure(page("totals"))?.path).toEqual(["source"])
-    expect(failure(page(null))?.path).toEqual(["source"])
-  })
+  it.each(["totals", "record", null])(
+    "refuses the source %j, which is neither a table nor an object",
+    (source) => {
+      expect(failure(page(source))).toMatchObject({
+        path: ["source"],
+        message: expect.stringMatching(/^read\.source-unknown: .*"records"/),
+      })
+    }
+  )
 
   it.each(["2026-03-01", "2026-03-01T10:00:00", "2026-02-31T10:00:00Z", "x"])(
     "refuses at %s without a zone or a real day",
@@ -339,5 +410,77 @@ describe("register read forms", () => {
     // перетинання з формами регістра — справжня перевірка вузького типу.
     expectTypeOf<Extract<ReadQuery, { register: unknown }>>().toBeNever()
     expectTypeOf<RegisterReadQuery>().not.toBeNever()
+  })
+})
+
+describe("groups read forms", () => {
+  const object = { kind: "Catalog", name: "Task" }
+  const register = { kind: "AccumulationRegister", name: "Stock" }
+  const ID = "11111111-1111-4111-8111-111111111111"
+  const by = (...names: string[]) => names.map((attribute) => ({ attribute }))
+  const names = (n: number) => values(n).map((i) => `a${i}`)
+
+  describe.each<[string, object]>([
+    ["an object", { object }],
+    ["a register", { register, source: "movements" }],
+  ])("of %s", (_, target) => {
+    const groups = (extra: object) => ({ ...target, ...extra })
+    const failure = (extra: object) =>
+      readQuerySchema.safeParse(groups(extra)).error?.issues[0]
+
+    it.each<[string, object]>([
+      ["an empty groupBy", { groupBy: [] }],
+      ["4 attributes", { groupBy: by(...names(4)) }],
+      ["16 sums", { groupBy: [], sum: names(16) }],
+      ["one name grouped and summed", { groupBy: by("a"), sum: ["a"] }],
+      ["where", { groupBy: by("a"), where: leaf() }],
+    ])("accepts %s", (_, extra) => {
+      expect(readQuerySchema.safeParse(groups(extra)).data).toEqual(
+        groups(extra)
+      )
+    })
+
+    it.each<[string, object, PropertyKey[]]>([
+      ["5 attributes", { groupBy: by(...names(5)) }, ["groupBy"]],
+      [
+        "a repeated attribute",
+        { groupBy: by("a", "b", "a") },
+        ["groupBy", 2, "attribute"],
+      ],
+      ["an attribute as a bare name", { groupBy: ["a"] }, ["groupBy", 0]],
+      ["an empty sum", { groupBy: [], sum: [] }, ["sum"]],
+      ["17 sums", { groupBy: [], sum: names(17) }, ["sum"]],
+      ["a repeated sum", { groupBy: [], sum: ["a", "b", "a"] }, ["sum", 2]],
+      ["a bad where", { groupBy: [], where: { and: [] } }, ["where", "and"]],
+    ])("refuses %s at its path", (_, extra, path) => {
+      expect(failure(extra)?.path).toEqual(path)
+    })
+
+    // Форму обирає `groupBy`, тож відмова називає зайвим сам чужий ключ.
+    it.each<[string, unknown]>([
+      ["limit", 10],
+      ["offset", 0],
+      ["orderBy", [{ attribute: "a", direction: "asc" }]],
+      ["include", ["a"]],
+      ["count", true],
+      ["id", ID],
+      ["tabularSection", "lines"],
+    ])("refuses the extra key %s by its name", (key, value) => {
+      const issue = failure({ groupBy: [], [key]: value })
+      expect(issue?.path).toEqual([])
+      expect(issue?.message).toContain(`"${key}"`)
+    })
+  })
+
+  it("type the result by the form", () => {
+    type Page = { object: ReadQuery["object"]; limit: number }
+    type Count = { object: ReadQuery["object"]; count: true }
+    type Groups = { object: ReadQuery["object"]; groupBy: [] }
+    expectTypeOf<ReadResultOf<Groups>>().toEqualTypeOf<ReadGroups>()
+    expectTypeOf<ReadResultOf<Count>>().toEqualTypeOf<ReadCount>()
+    expectTypeOf<ReadResultOf<Page>>().toEqualTypeOf<ReadRows>()
+    expectTypeOf<
+      ReadResultOf<Extract<RegisterReadQuery, { groupBy: unknown }>>
+    >().toEqualTypeOf<ReadGroups>()
   })
 })

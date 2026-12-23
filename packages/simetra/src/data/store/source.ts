@@ -24,8 +24,9 @@ import {
   type Operation,
   type ReadQuery,
   type ReadRows,
-  type Reconciliation,
+  type RegisterReadQuery,
   type RightsValue,
+  type RunOperationResult,
   type SourceAdapter,
   type VersionValue,
   type WireOperation,
@@ -34,6 +35,7 @@ import {
   type WireReadParts,
 } from "simetra/model"
 import { effectiveEpoch } from "./epoch"
+import { scopeFieldOf } from "./object-store"
 import {
   recordOf,
   type Flight,
@@ -49,8 +51,17 @@ import { notSent } from "./write-fate"
 const BATCH_ABORTED = "batch-aborted"
 const BATCH_BUDGET = "batch-budget"
 
-/** A logical read the core sends: every form but the counts. */
-export type RowsQuery = Exclude<ReadQuery, { count: true }>
+/** A logical read the core sends: every form but the counts and the groups. */
+export type RowsQuery = Exclude<
+  ReadQuery,
+  { count: true } | { groupBy: unknown }
+>
+
+/** A page of a register source: a register read form but the count and groups. */
+export type RegisterPageQuery = Exclude<
+  RegisterReadQuery,
+  { count: true } | { groupBy: unknown }
+>
 
 /**
  * The refusal of a read the limiter never started: it was queued or asked
@@ -129,13 +140,30 @@ export function createReadLimiter(parallel: number): ReadLimiter {
 /**
  * A part of a core read (`docs/architecture/client-data.md` «Швидкодія»): a rows query, with the rows the
  * core already holds (`known`), the catalog `version` or the rights snapshot
- * (`known` — the `rightsVersion` the core holds). A part without an object
- * goes first in its request.
+ * (`known` — the `rightsVersion` the core holds); or a register page
+ * (`result`), which writes no rows to the store, so it carries no `known`.
+ * The service parts (`version`, `rights`) go first in their request.
  */
 export type CorePart =
   | { type: "query"; query: RowsQuery; known?: KnownVersions }
+  | { type: "result"; query: RegisterPageQuery }
   | { type: "version" }
   | { type: "rights"; known?: string }
+
+/**
+ * Кого читає частина: об'єкт чи регістр; службова частина — нікого. Одна на
+ * джерело, збирач і ядро: пізня відмова (`stale-client`) називає саме його.
+ */
+export const partTarget = (part: CorePart): MetadataRef | undefined => {
+  switch (part.type) {
+    case "query":
+      return part.query.object
+    case "result":
+      return part.query.register
+    default:
+      return undefined
+  }
+}
 
 /** The outcome of one read part, in the order of the parts asked for. */
 export type CoreReadItem =
@@ -156,7 +184,9 @@ const requestOfItem = new WeakMap<CoreReadItem, number>()
 export const requestOf = (item: CoreReadItem): number | undefined =>
   requestOfItem.get(item)
 
-/** The outcome of a rows part: the result of a `query` part is never a version. */
+/**
+ * The outcome of a part that reads rows (`query`, `result`): never a version.
+ */
 export type CoreRowsItem =
   | { ok: true; rows: ReadRows; epoch: string | null }
   | { ok: false; error: CommandError }
@@ -188,23 +218,20 @@ export interface ServerPort {
 }
 
 /**
- * The outcome of {@link CoreSource.run}: per operation its confirmed row,
- * `undefined` when the answer carries none (over the response budget — the
- * key is reread), or `null` when the operation has no row visible to the
- * client (`isRowlessOperation`, principals spec §5.2 — nothing to write back
- * or reread); the change set and the row version epoch of the command
- * transaction.
+ * The outcome of {@link CoreSource.run}: an element per operation, the change
+ * set and the row version epoch of the command transaction. The `row` of an
+ * element is the confirmed row, `undefined` when the answer carries none
+ * (`rowsOmitted`, over the response budget — the key is reread), or `null`
+ * when the operation has no row visible to the client (`isRowlessOperation`,
+ * principals spec §5.2 — nothing to write back or reread).
  */
 export type CoreRunResult =
   | {
       ok: true
-      rows: (ServerRow | undefined | null)[]
+      operations: (Omit<RunOperationResult, "row"> & {
+        row: ServerRow | null | undefined
+      })[]
       changes: Change[]
-      /**
-       * How the server judged the `update` of the operation (`"fields"` or
-       * `"version"`); `null` for any other action.
-       */
-      reconciliation: Reconciliation | null
       epoch: string
     }
   | { ok: false; error: CommandError }
@@ -241,8 +268,8 @@ export interface ReadOptions {
    * The late refusal of the gate (`stale-object`,
    * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»):
    * asked for each part at the start of its limiter task, after grouping. A
-   * part of an object it names goes out as `command.stale-client` without a
-   * request. Without it (a source called directly by a test) no part is
+   * part of an object or register it names goes out as `command.stale-client`
+   * without a request. Without it (a source called directly by a test) no part is
    * refused.
    */
   readonly staleObject?: (object: ObjectName) => boolean
@@ -336,7 +363,8 @@ export interface WriteLease {
  */
 export interface CoreSource {
   /**
-   * Reads parts: parts of one adapter go in requests of at most
+   * Reads parts: a `result` part goes through the Server Function whatever
+   * adapters the objects have; parts of one adapter go in requests of at most
    * `READ_BATCH_MAX` parts, a request takes one limiter slot. The epoch is
    * the answer's, per part. A failed part is its own `ok: false` item, as is
    * every part of a request the adapter rejected with `CommandFailure`. A
@@ -380,9 +408,13 @@ const internal = (): { ok: false; error: CommandError } => ({
 // Відповідь `ok: true` на `run`, яку джерело не розібрало, — дефект сервера
 // вже після його `COMMIT`: запис стоїть (`applied`, `docs/architecture/client-write.md` «Помилки»), тож це не
 // спільна помилка читання `internal()`.
-const unreadRun = (): { ok: false; error: CommandError } => ({
+const unreadRun = (detail?: string): { ok: false; error: CommandError } => ({
   ok: false,
-  error: { code: "command.internal", fate: "applied" },
+  error: {
+    code: "command.internal",
+    fate: "applied",
+    ...(detail === undefined ? {} : { detail }),
+  },
 })
 
 /**
@@ -473,11 +505,15 @@ export function createCoreSource(
         ? { ok: true, type: "rights", value: rights.data }
         : internal()
     }
-    const { query } = part
     if (!("rows" in item.value)) return internal()
     try {
-      const value = readResultFromWire(index, query, item.value)
+      const value = readResultFromWire(index, part.query, item.value)
       if (!("rows" in value)) return internal()
+      // Регістр не має ні маркерів, ні форми картки: решта перевірок — лише
+      // частини об'єкта.
+      if (part.type === "result")
+        return { ok: true, rows: value as ReadRows, epoch }
+      const { query } = part
       const entry = index.byRef.get(`${query.object.kind}.${query.object.name}`)
       if (entry !== undefined && !("tabularSection" in query)) {
         const markers = value.rows.filter((row) => isMarker(entry, row))
@@ -535,10 +571,6 @@ export function createCoreSource(
   // Лічильник запитів джерела (`requestOf`).
   let requests = 0
 
-  // Об'єкт частини; частина без об'єкта — рівня каталогу.
-  const objectOf = (part: CorePart): MetadataRef | undefined =>
-    part.type === "query" ? part.query.object : undefined
-
   // Пізня відмова шлюзу (`stale-client`, ядро даних «Звірка сумісності й
   // контракт сесії»): частина, що вже стоїть у черзі обмежувача, не йде на
   // сервер, коли дійде черга. Липкість дає позначка ядра, власної множини
@@ -547,15 +579,15 @@ export function createCoreSource(
     part: CorePart,
     staleObject: ReadOptions["staleObject"]
   ): boolean => {
-    const object = objectOf(part)
+    const target = partTarget(part)
     return (
-      object !== undefined &&
-      staleObject?.(`${object.kind}.${object.name}`) === true
+      target !== undefined &&
+      staleObject?.(`${target.kind}.${target.name}`) === true
     )
   }
   const refusal = (part: CorePart): CoreReadItem => ({
     ok: false,
-    error: { code: "command.stale-client", object: objectOf(part)! },
+    error: { code: "command.stale-client", object: partTarget(part)! },
   })
 
   // Адаптер Server Function приймає й частини без об'єкта; адаптер-
@@ -699,8 +731,8 @@ export function createCoreSource(
   }
 
   /**
-   * Рядки результату `run` за операціями. Значення — від сервера: хибна форма
-   * рядка, зміни поза каталогом, рядків не стільки, скільки операцій, чи
+   * Результат `run` за операціями. Значення — від сервера: хибна форма
+   * рядка, зміни поза каталогом, елементів не стільки, скільки операцій, чи
    * `null` не на позиції операції без рядка — дефект сервера, а не вводу ядра.
    */
   const decodeRun = (
@@ -710,50 +742,35 @@ export function createCoreSource(
   ): CoreRunResult => {
     const parsed = wireRunResultFor([operation]).safeParse(value)
     if (!parsed.success) return unreadRun()
-    const { rows, changes, epoch } = parsed.data
-    const reconciliation = parsed.data.reconciliation[0] ?? null
-    const mapped = changesFromWire(index, changes)
+    const answer = parsed.data
+    const mapped = changesFromWire(index, answer.changes)
     if (!mapped.ok) return unreadRun()
-    // Без `rows` — відповідь понад бюджет: рядок ядро перечитує за ключем.
-    if (rows === undefined) {
-      return {
-        ok: true,
-        rows: [undefined],
-        changes: mapped.value,
-        reconciliation,
-        epoch,
-      }
-    }
-    if (rows.length !== 1) return unreadRun()
+    const { epoch } = answer
+    // Елемент рівно один: кількість звірив `wireRunResultFor`.
+    const { previousVersion, writtenVersion } = answer.operations[0]!
+    const ran = (row: ServerRow | null | undefined): CoreRunResult => ({
+      ok: true,
+      operations: [{ row, previousVersion, writtenVersion }],
+      changes: mapped.value,
+      epoch,
+    })
+    // Відповідь понад бюджет: рядок ядро перечитує за ключем.
+    if (answer.rowsOmitted) return ran(undefined)
+    const wire = answer.operations[0]!.row
     // Операція без рядка, видимого клієнту (спека принципалів §5.2): ні
     // write-back, ні перечитування — читати нема чого.
-    if (rows[0] === null) {
-      return {
-        ok: true,
-        rows: [null],
-        changes: mapped.value,
-        reconciliation,
-        epoch,
-      }
-    }
+    if (wire === null) return ran(null)
     const id = "id" in operation ? operation.id : undefined
     try {
-      const row = serverRow(entry, decodeRow(entry, rows[0]!), epoch)
+      const row = serverRow(entry, decodeRow(entry, wire), epoch)
       // Рядок чужого ключа write-back записав би не туди: це дефект сервера.
       if (id !== undefined && row.key.toLowerCase() !== id.toLowerCase()) {
         return unreadRun()
       }
-      return {
-        ok: true,
-        rows: [row],
-        changes: mapped.value,
-        reconciliation,
-        epoch,
-      }
+      return ran(row)
     } catch (error) {
-      if (error instanceof WireDecodeError || error instanceof CommandFailure) {
-        return unreadRun()
-      }
+      if (error instanceof CommandFailure) return unreadRun(error.error.detail)
+      if (error instanceof WireDecodeError) return unreadRun()
       throw error
     }
   }
@@ -800,7 +817,10 @@ export function createCoreSource(
             ? { type: "rights" }
             : { type: "rights", known: part.known }
         }
-        const mapped = readPartToWire(index, part)
+        const mapped = readPartToWire(
+          index,
+          part.type === "result" ? { type: "query", query: part.query } : part
+        )
         if (!mapped.ok) throw new CommandFailure(mapped.invalid)
         return mapped.value
       })
@@ -809,18 +829,18 @@ export function createCoreSource(
       // одного адаптера йдуть разом.
       const groups = new Map<SourceAdapter | null, number[]>()
       parts.forEach((part, slot) => {
-        const object = objectOf(part)
-        if (object === undefined) return
-        const adapter = sourceFor(object)
+        if (part.type !== "query") return
+        const adapter = sourceFor(part.query.object)
         groups.set(adapter, [...(groups.get(adapter) ?? []), slot])
       })
-      // Частини каталогу ідуть у запиті Server Function; якщо жоден об'єкт її
+      // Частини каталогу (службові й сторінки регістрів: адаптера-перевизначення
+      // регістр не має) ідуть у запиті Server Function; якщо жоден об'єкт її
       // не читає, вони йдуть самі.
       const catalogue = [...groups.keys()].find(
         (adapter) => adapter?.read === server.read
       )
       parts.forEach((part, slot) => {
-        if (objectOf(part) !== undefined) return
+        if (part.type === "query") return
         const key = catalogue ?? null
         groups.set(key, [...(groups.get(key) ?? []), slot])
       })
@@ -829,12 +849,12 @@ export function createCoreSource(
         [...groups].map(([adapter, slots]) =>
           group(
             adapter,
-            // Частини без об'єкта першими (`client-data.md` «Швидкодія», «Пакет читань»): помилка бази в частині
+            // Службові частини першими (`client-data.md` «Швидкодія», «Пакет читань»): помилка бази в частині
             // даних їх не скасовує.
             [...slots].sort(
               (a, b) =>
-                Number(objectOf(parts[a]!) !== undefined) -
-                  Number(objectOf(parts[b]!) !== undefined) || a - b
+                Number(partTarget(parts[a]!) !== undefined) -
+                  Number(partTarget(parts[b]!) !== undefined) || a - b
             ),
             parts,
             wires,
@@ -944,8 +964,10 @@ const isTooLarge = (error: CommandError): boolean =>
   error.reason === LIMIT_REASONS.responseTooLarge
 
 /**
- * A confirmed row of `entry` from logical values; a row without its key or
- * version breaks the source contract and is `CommandFailure` `command.internal`.
+ * A confirmed row of `entry` from logical values; a row without its key, its
+ * version or, for a scoped object, the value of its scope field breaks the
+ * source contract and is `CommandFailure` `command.internal`. Every row the store takes from an
+ * answer is built here.
  */
 export function serverRow(
   entry: CatalogEntry,
@@ -956,6 +978,19 @@ export function serverRow(
   const version = values[entry.versionName]
   if (typeof key !== "string" || typeof version !== "number") {
     throw new CommandFailure({ code: "command.internal" })
+  }
+  // Без скоупу сховище підняло б версію рядка й лишило б його під старою
+  // парою прав, а з порожнім поклало б під пару, якої не буває: `purge` такого
+  // рядка не знайшов би. Колонка скоупу об'єкта — `NOT NULL`.
+  const scope = scopeFieldOf(entry)
+  if (
+    scope !== undefined &&
+    (typeof values[scope] !== "string" || values[scope] === "")
+  ) {
+    throw new CommandFailure({
+      code: "command.internal",
+      detail: `A row of ${entry.kind}.${entry.name} has no value in the scope field "${scope}". Every row of a scoped object carries its key, version and scope. Return the column "${entry.scopeColumn}", never empty, in every row of the answer.`,
+    })
   }
   return { key, version, versionEpoch, values }
 }

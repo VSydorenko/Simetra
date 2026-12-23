@@ -41,12 +41,13 @@ interface GraphNode {
 }
 
 /**
- * Опції агрегату, що називають функцію-складову: у дереві вони — `TypeName`, а
- * не виклик. Одна константа для графа залежностей, судді виразів і читань
- * `SECURITY DEFINER`: складова виконується в ролі власника агрегату.
+ * Опції агрегату, що називають функцію-складову: у дереві вони — `TypeName` чи
+ * рядок, а не виклик.
  */
-export const AGGREGATE_COMPONENTS: ReadonlySet<string> = new Set([
+const AGGREGATE_COMPONENTS: ReadonlySet<string> = new Set([
   "sfunc",
+  // Застаріле написання `sfunc`, яке Postgres досі приймає.
+  "sfunc1",
   "finalfunc",
   "combinefunc",
   "serialfunc",
@@ -55,6 +56,27 @@ export const AGGREGATE_COMPONENTS: ReadonlySet<string> = new Set([
   "minvfunc",
   "mfinalfunc",
 ])
+
+/**
+ * Імена функцій-складових оператора `CREATE AGGREGATE`, частинами. Одне читання
+ * для графа залежностей, судді виразів і читань `SECURITY DEFINER`: складова
+ * виконується в ролі власника агрегату. Рядок у
+ * лапках (`SFUNC = 'f'`) Postgres теж приймає і читає як ціле ім'я без схеми,
+ * тож крапка в ньому схеми не відділяє.
+ */
+export function aggregateComponents(define: unknown): string[][] {
+  return defElems((define as { definition?: unknown })?.definition).flatMap(
+    ({ defname, arg }) => {
+      if (!AGGREGATE_COMPONENTS.has(String(defname))) return []
+      const { TypeName: type, String: text } = (arg ?? {}) as {
+        TypeName?: { names?: unknown }
+        String?: { sval?: string }
+      }
+      if (type !== undefined) return [strings(type.names)]
+      return text?.sval === undefined ? [] : [[text.sval]]
+    }
+  )
+}
 
 /**
  * Простір імен цілі гранту чи коментаря за типом об'єкта. Індекс — у
@@ -176,14 +198,16 @@ export function textCalls(text: string, parse: SqlParser): ReferencedName[] {
 
 /**
  * Імена всіх просторів у тексті оператора: тіло plpgsql граф не читає, тож
- * генератор, що знає тіло, називає ребра `requires` з виразів тіла.
+ * генератор, що знає тіло, називає ребра `requires` з виразів тіла. Текст
+ * розбирається раз, а простір обирає читач: розбір — найдорожча частина
+ * компіляції.
  */
 export function textNames(
   text: string,
-  parse: SqlParser,
-  space: PgSpace
-): ReferencedName[] {
-  return names(new ReferenceCollector(parse).statementReferences(text), space)
+  parse: SqlParser
+): (space: PgSpace) => ReferencedName[] {
+  const refs = new ReferenceCollector(parse).statementReferences(text)
+  return (space) => names(refs, space)
 }
 
 function unitReferences(
@@ -626,7 +650,7 @@ class ReferenceCollector {
       }
     }
     // `CALL` несе виклик полем `funccall` без обгортки `FuncCall`: без цього
-    // процедура не була б ні залежністю, ні ланкою обходу досяжності.
+    // процедура не була б ні залежністю, ні викликом для суддів (`unitCalls`).
     const callStmt = node.CallStmt as { funccall?: { funcname?: unknown } }
     if (callStmt?.funccall !== undefined) {
       refs.push({ space: "proc", names: strings(callStmt.funccall.funcname) })
@@ -642,12 +666,8 @@ class ReferenceCollector {
     }
     const define = node.DefineStmt as Record<string, unknown> | undefined
     if (define?.kind === "OBJECT_AGGREGATE") {
-      for (const element of defElems(define.definition)) {
-        if (!AGGREGATE_COMPONENTS.has(String(element.defname))) continue
-        const arg = element.arg as Record<string, Record<string, unknown>>
-        if (arg?.TypeName !== undefined) {
-          refs.push({ space: "proc", names: strings(arg.TypeName.names) })
-        }
+      for (const names of aggregateComponents(define)) {
+        refs.push({ space: "proc", names })
       }
     }
     const fn = node.CreateFunctionStmt as Record<string, unknown> | undefined

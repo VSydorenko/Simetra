@@ -14,6 +14,8 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import type { DataError } from "../../errors"
 import { createCore, inspectCore, type CoreSession } from "../core"
+import type { Epochs } from "../epoch"
+import type { Scope } from "../session"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { collectReads, type ReadCollector } from "./oracles"
 import {
@@ -397,3 +399,20 @@ export const seededRandom = (seed: boolean | number = true) => {
 /** Значення порівнюються як їх звіряє сервер: `null` і відсутнє — одне. */
 export const same = (a: unknown, b: unknown) =>
   JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+/** A write straight into the stores of the core, past the owner of a scope. */
+export const writeInto =
+  (core: CoreSession) =>
+  <X>(fn: (scope: Scope) => X): X => {
+    let result: X
+    core.commit(() => (result = fn({ assert() {} })), core.token())
+    return result!
+  }
+
+/** Moves the clock to an epoch the case names; an epoch already gone is an error. */
+export const advanceTo =
+  (epochs: Pick<Epochs, "now" | "next">) => (at: number) => {
+    if (epochs.now() > at) throw new Error(`epoch ${at} has passed`)
+    while (epochs.now() < at) epochs.next()
+    return at
+  }

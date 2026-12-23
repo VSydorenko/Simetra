@@ -834,11 +834,12 @@ export function policyDomain(...layers: Layer[]): Map<string, string> {
  */
 export async function compiledPolicyDomain(
   sql: Record<string, string>,
-  layers: Layer[] = []
+  layers: Layer[] = [],
+  options: { repair?: true } = {}
 ): Promise<CompileResult> {
   const result = policyDomain(...layers)
   for (const [path, text] of Object.entries(sql)) result.set(path, text)
-  return compile(await acceptDebt(result))
+  return compile(await acceptDebt(result), options)
 }
 
 export const REPLY_FILE = "catalogs/TaskReply/TaskReply.meta.json"
@@ -1009,6 +1010,7 @@ export function scopeRootCarrier(): Layer {
 const REGION_NOTES_FILE =
   "information-registers/RegionNotes/RegionNotes.meta.json"
 export const REGION_NOTES_TABLE = "region_notes"
+export const REGION_NOTES_ID = uuid(6730)
 export const REGION_WRITER_ID = uuid(6733)
 export const RATE_TABLE = "rate"
 
@@ -1021,7 +1023,7 @@ export const RATE_TABLE = "rate"
 export function writableRegister(): Layer {
   return {
     [REGION_NOTES_FILE]: {
-      id: uuid(6730),
+      id: REGION_NOTES_ID,
       kind: "InformationRegister",
       name: "RegionNotes",
       physicalName: REGION_NOTES_TABLE,
@@ -1055,6 +1057,44 @@ export function writableRegister(): Layer {
         ],
       }
     ),
+  }
+}
+
+export const ORG_BANNER_ID = uuid(6734)
+export const GLOBAL_BANNER_ID = uuid(6735)
+
+/**
+ * Незалежні регістри-одинаки без вимірів і періоду: `OrgBanner` тримає один
+ * рядок на скоуп (ключ — одна колонка `uuid`), `GlobalBanner` — один рядок на
+ * базу (службова колонка `singleton`). Окремий шар: чужі фікстури й
+ * DB-засіви про них не знають.
+ */
+export function singletonRegisters(): Layer {
+  const banner = (id: string, name: string, table: string, text: string) => ({
+    id,
+    kind: "InformationRegister",
+    name,
+    physicalName: table,
+    kindLabel: table,
+    resources: [
+      {
+        id: text,
+        name: "text",
+        physicalName: "text",
+        type: "String",
+        length: 200,
+      },
+    ],
+  })
+  return {
+    "information-registers/OrgBanner/OrgBanner.meta.json": {
+      ...banner(ORG_BANNER_ID, "OrgBanner", "org_banner", uuid(6736)),
+      scope: "org",
+    },
+    "information-registers/GlobalBanner/GlobalBanner.meta.json": {
+      ...banner(GLOBAL_BANNER_ID, "GlobalBanner", "global_banner", uuid(6737)),
+      scope: "none",
+    },
   }
 }
 

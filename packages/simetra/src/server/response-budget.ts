@@ -5,12 +5,13 @@ import {
   LIMIT_REASONS,
   objectColumns,
   registerSource,
+  type RegisterTableSource,
   REQUEST_ID_MAX,
   RESPONSE_BUDGET_BYTES,
   type CatalogIndex,
   type CommandError,
-  type Reconciliation,
   type Filter,
+  type RunOperationResult,
   type WireChange,
   type WireCommandError,
   type WireOperation,
@@ -58,17 +59,32 @@ const emptyIncluded = (
     ? undefined
     : Object.fromEntries(Object.keys(included).map((id) => [id, []]))
 
-const hasKeyCondition = (filter: Filter, key: string): boolean => {
-  if ("not" in filter) return hasKeyCondition(filter.not, key)
-  if ("and" in filter) return filter.and.some((f) => hasKeyCondition(f, key))
-  if ("or" in filter) return filter.or.some((f) => hasKeyCondition(f, key))
-  return filter.attribute === key && (filter.op === "eq" || filter.op === "in")
+const hasKeyCondition = (
+  filter: Filter,
+  key: string,
+  negated = false
+): boolean => {
+  if ("not" in filter) return hasKeyCondition(filter.not, key, !negated)
+  if ("and" in filter) {
+    return filter.and.some((f) => hasKeyCondition(f, key, negated))
+  }
+  if ("or" in filter) {
+    return filter.or.some((f) => hasKeyCondition(f, key, negated))
+  }
+  if (filter.attribute !== key) return false
+  // Порожнє — звичайне значення ключа регістра, а «непорожній» рядків не
+  // називає: це сторінка.
+  return (
+    filter.op === "eq" ||
+    filter.op === "in" ||
+    (filter.op === "isNull" && !negated)
+  )
 }
 
 type QueryShape = Partial<{
   object: string
   register: string
-  source: "movements" | { virtualTable: string }
+  source: RegisterTableSource | { virtualTable: string }
   id: string
   owner: string
   limit: number
@@ -79,7 +95,8 @@ type QueryShape = Partial<{
 
 /**
  * Сторінка: форма списку чи сторінки ТЧ (`limit`), фільтр якої
- * ніде в дереві не має `eq` чи `in` за ключем цілі. Fail-closed: умова за
+ * ніде в дереві не має `eq`, `in` чи `isNull` за ключем цілі (`isNull` під `not` —
+ * не така умова, `hasKeyCondition`). Fail-closed: умова за
  * ключем будь-де — читання за ключами, а його обрізаний префікс клієнт
  * прийняв би за відсутність рядків. Невідомий об'єкт чи ТЧ — теж не сторінка.
  */
@@ -100,7 +117,7 @@ function isPage(index: CatalogIndex, query: QueryShape): boolean {
 
 /**
  * Сторінка джерела регістра: ключ джерела складений, тож читання за ключами —
- * лише коли кожна його колонка має `eq` чи `in` у фільтрі. Колонку мітки пари
+ * лише коли кожна його колонка має `eq`, `in` чи `isNull` у фільтрі. Колонку мітки пари
  * запит не називає: її покриває умова за колонкою пари (значення пари несе
  * мітку). Порожній ключ — завжди сторінка: умови за ключем немає. Невідомий
  * регістр чи джерело — не сторінка (fail-closed).
@@ -192,6 +209,7 @@ type RightsValue = z.infer<typeof rightsValueSchema>
  * Результат, що вміщується в `room` байтів значення: сам результат, обрізана
  * сторінка чи `undefined`. Fail-closed: читання за ключами,
  * картка, «ТЧ власника» й сторінка без жодного рядка в межі не ріжуться.
+ * Групи теж: обрізаний набір клієнт прийняв би за повний підсумок.
  */
 function fitQuery(
   index: CatalogIndex,
@@ -199,7 +217,9 @@ function fitQuery(
   result: WireReadResult,
   room: number
 ): WireReadResult | undefined {
-  if ("count" in result) return jsonBytes(result) <= room ? result : undefined
+  if ("count" in result || "groups" in result) {
+    return jsonBytes(result) <= room ? result : undefined
+  }
   const measured = measure(result)
   if (measured.bytes <= room) return result
   const shape = query as QueryShape
@@ -433,18 +453,24 @@ export function fitParts(
   }
 }
 
-/** The value of a `run` response in wire form. */
-export interface WireRunResult {
-  /** `null` — the position of an operation without a visible row. */
-  rows?: (WireRow | null)[]
+/** The result of one operation in wire form. */
+type WireRunOperation = RunOperationResult<WireRow>
+
+/** What a `run` response carries whatever its size. */
+interface WireRunRest {
   changes: WireChange[]
   /** The row version epoch of the command transaction (`CommandResult.epoch`). */
   epoch: string | null
-  /** Per operation position: `update` — its reconciliation, other actions — `null`. */
-  reconciliation: (Reconciliation | null)[]
-  /** Per operation position: the row version before it (`CommandResult.previousVersions`). */
-  previousVersions: (number | null)[]
 }
+
+/** The value of a `run` response in wire form. */
+export type WireRunResult =
+  | (WireRunRest & { operations: WireRunOperation[] })
+  | (WireRunRest & {
+      /** Over the budget: no element has `row`. */
+      operations: Omit<WireRunOperation, "row">[]
+      rowsOmitted: true
+    })
 
 // Ключ ТЧ закодованого рядка (`encodeRow`): рядок `run` їх не несе.
 const SECTIONS = "tabularSections"
@@ -452,40 +478,30 @@ const SECTIONS = "tabularSections"
 /**
  * Fits a `run` result into the response budget (`docs/architecture/data-read.md` «Конверт і обробник»):
  * rows lose their lazy columns and tabular sections; if the whole
- * `DataResponse` still exceeds the budget, the result goes without `rows`
- * and the client rereads by key. A batch with an issue operation
- * (`ISSUE_ROW_SCHEMAS`: `issueInvitation`, `issuePrincipalKey`) keeps its
- * rows instead: the issue row whole (its secret or key cannot be read
- * again), every catalog row cut to its key and version (invitations spec §4,
- * principal keys spec §5.3). A `null`
- * row — an operation without a visible row (principals spec §5.2) — is never
- * cut or re-encoded. `changes`, `epoch`, `reconciliation` and
- * `previousVersions` always go. Row `i` belongs to `operations[i]`
- * (`CommandResult.rows` — one row per input operation, in input order).
+ * `DataResponse` still exceeds the budget, the result carries
+ * `rowsOmitted: true`, no element has `row`, and the client rereads by key. A
+ * batch with an issue operation (`ISSUE_ROW_SCHEMAS`: `issueInvitation`,
+ * `issuePrincipalKey`) keeps its rows instead: the issue row whole (its secret
+ * or key cannot be read again), every catalog row cut to its key and version
+ * (invitations spec §4, principal keys spec §5.3). A `null` row — an operation
+ * without a visible row (principals spec §5.2) — is never cut or re-encoded.
+ * `changes`, `epoch` and both versions of every element always go. Element `i`
+ * belongs to `operations[i]` of the request; their number is judged by
+ * `wireRunResultFor`.
  *
  * `changes` never exceed the budget: there are at most `BATCH_MAX` batch
  * phases plus `BATCH_MAX` `ctx.run` phases, each a fixed set of short
  * fields, so they are always sent whole.
  *
- * Throws when the row count differs from the operation count or a row's
- * object is outside the catalog — a server defect the handler reports as
- * `command.internal`.
+ * Throws when a row's object is outside the catalog — a server defect the
+ * handler reports as `command.internal`.
  */
 export function fitRunResult(
   index: CatalogIndex,
   operations: readonly WireOperation[],
-  result: {
-    rows: (WireRow | null)[]
-    changes: WireChange[]
-    epoch: string | null
-    reconciliation: (Reconciliation | null)[]
-    previousVersions: (number | null)[]
-  },
+  result: WireRunRest & { operations: WireRunOperation[] },
   serverHash: string
 ): WireRunResult {
-  if (result.rows.length !== operations.length) {
-    throw new Error("run result rows do not match the operations")
-  }
   const lazy = new Map<string, ReadonlySet<string>>()
   const lazyOf = (object: string): ReadonlySet<string> => {
     const known = lazy.get(object)
@@ -504,34 +520,53 @@ export function fitRunResult(
     (op) => issueRowSchemaOf(op.action) !== undefined
   )
   // Позиція без рядка (`null`) іде як є: ні колонок, ні урізання в неї немає.
-  const rows = result.rows.map((row, i) => {
-    if (issues[i] || row === null) return row
+  const written = result.operations.map((item, i) => {
+    const { row } = item
+    if (issues[i] || row === null) return item
     const skip = lazyOf(operations[i]!.object)
-    return Object.fromEntries(
-      Object.entries(row).filter(([key]) => key !== SECTIONS && !skip.has(key))
-    )
+    return {
+      ...item,
+      row: Object.fromEntries(
+        Object.entries(row).filter(
+          ([key]) => key !== SECTIONS && !skip.has(key)
+        )
+      ),
+    }
   })
   // Епоха — у мірі, як у читанні: вона частина відповіді, що серіалізується.
-  const { changes, epoch, reconciliation, previousVersions } = result
+  const { changes, epoch } = result
   // Поля, які бюджет не урізає: одні й ті самі на кожному виході.
-  const kept = { changes, epoch, reconciliation, previousVersions }
-  const value = { rows, ...kept }
+  const kept = { changes, epoch }
+  const value = { operations: written, ...kept }
   if (responseBytes(value, serverHash) <= RESPONSE_BUDGET_BYTES) return value
-  if (!issues.includes(true)) return kept
+  if (!issues.includes(true)) {
+    return {
+      operations: written.map(({ previousVersion, writtenVersion }) => ({
+        previousVersion,
+        writtenVersion,
+      })),
+      rowsOmitted: true,
+      ...kept,
+    }
+  }
   // Секрет чи ключ видачі не повторити (повторна видача — новий), тож рядки
   // лишаються на своїх позиціях: рядок каталогу — лише ключ і версія, тобто
   // неповний рядок, який ядро перечитує за ключем (`docs/architecture/client-write.md` «Спроба й write-back»), а рядок
   // видачі — цілий. Такий результат вміщується завжди: ≤ `BATCH_MAX` коротких
   // рядків.
   return {
-    rows: rows.map((row, i) => {
-      if (issues[i] || row === null) return row
+    operations: written.map((item, i) => {
+      const { row } = item
+      if (issues[i] || row === null) return item
       const entry = index.byId.get(operations[i]!.object)!
-      return Object.fromEntries(
-        Object.entries(row).filter(
-          ([key]) => key === entry.key || key === entry.versionColumn
-        )
-      )
+      return {
+        ...item,
+        row: Object.fromEntries(
+          Object.entries(row).filter(
+            ([key]) => key === entry.key || key === entry.versionColumn
+          )
+        ),
+      }
     }),
     ...kept,
   }

@@ -7,6 +7,7 @@ import {
   type Batch,
   type MetadataRef,
   type ReadQuery,
+  type RunOperationResult,
   type RuntimeCatalog,
   type SessionClaims,
 } from "simetra/model"
@@ -117,7 +118,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     name: "read",
     title: "Read data",
     description:
-      "Read data under the current user's rights. Forms of `query`: a card by `id` (optionally with `tabularSections` and `include` for Ref targets); a page by `where` filter tree, `orderBy`, `offset` and `limit`; a count with `count: true`; the lines of one owner or a page or count of a tabular section with `tabularSection`; a page or count of an accumulation register with `register` and `source`: 'movements', { virtualTable: 'balance', at?, recorder?: { object, id }, inclusive? } or { virtualTable: 'balanceAndTurnovers' | 'turnovers', from, to } (moments are ISO with a time zone; null from or to is an open bound). A page over the size limit is cut from the end: the result has `truncated: true` and `continuation.offset` to pass as `offset` of the next call. Use describe to learn attribute names first.",
+      "Read data under the current user's rights. The input schema describes every form of `query` and every register `source`; moments are ISO with a time zone. Groups cover the visible rows of all your tenants: for one tenant name the scope attribute in `where`, for a total per tenant in `groupBy`. Sums over 'movements' ignore the movement kind sign and `active`: for balances and turnovers use a virtual table. A page over the size limit is cut from the end: the result has `truncated: true` and `continuation.offset` to pass as `offset` of the next call. Use describe to learn attribute names first.",
     input: z.strictObject({ query: readQuerySchema }),
     annotations: READ_ONLY,
   },
@@ -246,7 +247,7 @@ function cutPage(
 }
 
 interface CommandResultJson {
-  rows: Record<string, unknown>[]
+  operations: RunOperationResult[]
   changes: unknown[]
   epoch: string
   [key: string]: unknown
@@ -267,26 +268,34 @@ function cutCommandResult(
   )
   const slim: CommandResultJson = {
     ...data,
-    rows:
+    operations:
       entry === undefined
-        ? data.rows
-        : data.rows.map((row) => ({
-            [entry.keyName]: row[entry.keyName],
-            [entry.versionName]: row[entry.versionName],
+        ? data.operations
+        : data.operations.map((item) => ({
+            ...item,
+            row:
+              item.row === null
+                ? null
+                : {
+                    [entry.keyName]: item.row[entry.keyName],
+                    [entry.versionName]: item.row[entry.versionName],
+                  },
           })),
   }
   const build = (n: number): AgentToolSuccess => ({
     state: "done",
     data: {
       ...slim,
-      rows: slim.rows.slice(0, n),
+      operations: slim.operations.slice(0, n),
       changes: slim.changes.slice(0, n),
     },
     truncated: true,
     hint: "The change is committed; the result was cut to fit the size limit. Do not repeat the call: read the rows to see them.",
   })
-  const n = largest(0, Math.max(slim.rows.length, slim.changes.length), (k) =>
-    fits(build(k))
+  const n = largest(
+    0,
+    Math.max(slim.operations.length, slim.changes.length),
+    (k) => fits(build(k))
   )
   return build(n ?? 0)
 }

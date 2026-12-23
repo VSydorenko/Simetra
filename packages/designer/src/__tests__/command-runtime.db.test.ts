@@ -123,7 +123,7 @@ describe("command runtime over the engine target", () => {
       }),
       tabularSections: { lines: [{ ref: line, qty: "1.5", note: "first" }] },
     })
-    const [row] = created.rows
+    const row = created.operations[0]!.row
     expect(row).toMatchObject({
       ref: id,
       org: env.me.org,
@@ -184,7 +184,7 @@ describe("command runtime over the engine target", () => {
         ],
       },
     })
-    const [next] = updated.rows
+    const next = updated.operations[0]!.row
     expect(next!.tabularSections).toEqual({
       lines: [
         {
@@ -225,7 +225,7 @@ describe("command runtime over the engine target", () => {
       expectedVersion: next!.version as number,
       mark: true,
     })
-    const [last] = marked.rows
+    const last = marked.operations[0]!.row
     expect(last).toMatchObject({ deletionMark: true })
     expect(await read()).toEqual({ rows: [header(last!)] })
   })
@@ -299,7 +299,7 @@ describe("command runtime over the engine target", () => {
     const id = randomUUID()
     const created = (
       await plain.run(env.me.session, createGauge(id, { amount: "1" }))
-    ).rows[0]!
+    ).operations[0]!.row!
     const stale = created.version as number
     const other = (
       await plain.run(env.me.session, {
@@ -309,7 +309,7 @@ describe("command runtime over the engine target", () => {
         expectedVersion: stale,
         values: { reading: 7 },
       })
-    ).rows[0]!
+    ).operations[0]!.row!
     const change: Operation = {
       action: "update",
       object: GAUGE,
@@ -324,52 +324,12 @@ describe("command runtime over the engine target", () => {
       reason: "version",
       currentVersion: other.version,
     })
-    expect((await plain.run(env.me.session, change)).rows[0]).toMatchObject({
+    expect(
+      (await plain.run(env.me.session, change)).operations[0]!.row
+    ).toMatchObject({
       amount: "2.0000000000",
       reading: 7,
     })
-  })
-
-  // Відповідь `run` каже, яким шляхом сервер звіряв кожен `update` (див. client-write.md «Черга ключа запису й доказ бази»): ось що з
-  // `PreparedOperation` доходить до дроту через справжній `server/transaction.ts`.
-  // Позиція не-`update` — `null`; з `expectedValues` без модуля — "fields", з `beforeWrite` — "version".
-  it("run reports reconciliation by operation position: version with beforeWrite, fields without", async () => {
-    const plain = await runtime(fromPgPool(env.direct))
-    const hooked = await runtime(fromPgPool(env.direct), {
-      objectModules: {
-        [MODULE_KEY]: defineObjectModule({
-          beforeWrite: ({ draft }) => draft,
-        }) as ObjectModule<object>,
-      },
-    })
-    const id = randomUUID()
-    const created = await plain.run(
-      env.me.session,
-      createGauge(id, { amount: "1" })
-    )
-    expect(created.reconciliation).toEqual([null])
-    const update = (
-      version: number,
-      amount: string,
-      was: string
-    ): Operation => ({
-      action: "update",
-      object: GAUGE,
-      id,
-      expectedVersion: version,
-      values: { amount },
-      expectedValues: { amount: was },
-    })
-    const first = await plain.run(
-      env.me.session,
-      update(created.rows[0]!.version as number, "2", "1")
-    )
-    expect(first.reconciliation).toEqual(["fields"])
-    const second = await hooked.run(
-      env.me.session,
-      update(first.rows[0]!.version as number, "3", "2")
-    )
-    expect(second.reconciliation).toEqual(["version"])
   })
 
   // «До» — версія рядка під замком (`docs/architecture/posting.md` «Версія
@@ -421,7 +381,7 @@ describe("command runtime over the engine target", () => {
       outcome: { deletionMark: true, amount: "1.0000000000", reading: 7 },
     },
   ])(
-    "previousVersions after a foreign change is the version under the lock: $name",
+    "previousVersion after a foreign change is the version under the lock: $name",
     async ({ hooked, judgedBy, write, outcome }) => {
       const plain = await runtime(fromPgPool(env.direct))
       const rt = hooked
@@ -461,15 +421,18 @@ describe("command runtime over the engine target", () => {
         env.me.session,
         operation(judgedBy === "fields" ? stale : current)
       )
-      expect(done.rows[0]).toMatchObject(outcome)
+      expect(done.operations[0]!.row).toMatchObject(outcome)
       expect(await storedVersion(id)).not.toBe(current)
-      expect(done.previousVersions).toEqual([current])
+      expect(done.operations.map((o) => o.previousVersion)).toEqual([current])
+      expect(done.operations.map((o) => o.writtenVersion)).toEqual([
+        await storedVersion(id),
+      ])
     }
   )
 
   // Зсув позицій видно лише на рядках з різними версіями: схема передачі
   // судить довжину масиву, а не порядок.
-  it("previousVersions of a batch of two updates follows the operation positions", async () => {
+  it("previousVersion and writtenVersion of a batch of two updates follow the operation positions", async () => {
     const rt = await runtime(fromPgPool(env.direct))
     const [a, b] = [randomUUID(), randomUUID()]
     await rt.run(env.me.session, [createGauge(a), createGauge(b)])
@@ -486,8 +449,59 @@ describe("command runtime over the engine target", () => {
       update(a, before[0]!),
       update(b, before[1]!),
     ])
-    expect(done.rows.map((r) => r!.ref)).toEqual([a, b])
-    expect(done.previousVersions).toEqual(before)
+    expect(done.operations.map(({ row: r }) => r!.ref)).toEqual([a, b])
+    expect(done.operations.map((o) => o.previousVersion)).toEqual(before)
+    const after = [await storedVersion(a), await storedVersion(b)]
+    expect(after[0]).not.toBe(after[1])
+    expect(done.operations.map((o) => o.writtenVersion)).toEqual(after)
+  })
+
+  // І-3а: `onWrite` пише той самий рядок. Наслідок для клієнта — `conflict` від
+  // ядра за версією «після» й ціле значення хука — доводить лише Postgres.
+  it("writtenVersion is the version before onWrite: the next command with it conflicts and the hook's value stays", async () => {
+    const id = randomUUID()
+    let nested = false
+    const rt = await runtime(fromPgPool(env.direct), {
+      objectModules: {
+        [MODULE_KEY]: defineObjectModule({
+          async onWrite({ ctx, row }) {
+            if (nested) return
+            nested = true
+            await ctx.run({
+              action: "update",
+              object: GAUGE,
+              id,
+              expectedVersion: (row as { version: number }).version,
+              values: { reading: 7 },
+            })
+          },
+        }) as ObjectModule<object>,
+      },
+    })
+    const done = await rt.run(env.me.session, createGauge(id))
+    const stored = await storedVersion(id)
+    const written = done.operations[0]!.writtenVersion
+    // Запис хука пішов далі за версію операції.
+    expect(done.changes.map((c) => c.version)).toEqual([written, stored])
+    expect(written).not.toBe(stored)
+    expect(
+      await refusal(
+        rt.run(env.me.session, {
+          action: "update",
+          object: GAUGE,
+          id,
+          expectedVersion: written as number,
+          values: { reading: 1 },
+        })
+      )
+    ).toMatchObject({
+      code: "command.conflict",
+      reason: "version",
+      currentVersion: stored,
+    })
+    expect(
+      (await rt.read(env.me.session, { object: GAUGE, id })) as unknown
+    ).toMatchObject({ rows: [{ reading: 7, version: stored }] })
   })
 
   // Відмову ядра фази `ctx.run` дає Postgres; перехоплена хуком, вона однаково
@@ -543,7 +557,7 @@ describe("command runtime over the engine target", () => {
       createGauge(a),
       createGauge(b),
     ])
-    expect(result.rows.map((r) => r!.ref)).toEqual([a, b])
+    expect(result.operations.map(({ row: r }) => r!.ref)).toEqual([a, b])
     expect(await exists(GAUGE_TABLE, a)).toBe(true)
     expect(await exists(GAUGE_TABLE, b)).toBe(true)
   })

@@ -73,6 +73,7 @@ export function createPerform(context: PerformContext) {
           ok: true,
           key: "key" in target ? target.key : undefined,
           rows: [undefined],
+          writtenVersions: [undefined],
         })
       switch (op.action) {
         case "update":

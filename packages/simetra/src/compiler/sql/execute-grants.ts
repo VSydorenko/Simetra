@@ -25,7 +25,7 @@ export function executeGrants(
   external: readonly string[] = []
 ): string[] {
   const apiRoles = PROVIDER_API_ROLES
-  const roles = [...purposes.map(grantRole), ...external]
+  const roles = executeRoles(purposes, external)
   const revoked = Object.values(apiRoles).filter(
     (role) => !roles.includes(role)
   )
@@ -39,6 +39,14 @@ export function executeGrants(
       (role) => `GRANT EXECUTE ON FUNCTION ${signature} TO ${quoteIdent(role)};`
     ),
   ]
+}
+
+/** Ролі, яким платформа дає `EXECUTE`: за призначеннями, далі зовнішні. */
+export function executeRoles(
+  purposes: readonly GrantPurpose[],
+  external: readonly string[]
+): string[] {
+  return [...purposes.map(grantRole), ...external]
 }
 
 /**

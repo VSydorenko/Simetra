@@ -9,7 +9,12 @@ import {
 import { describe, expect, it } from "vitest"
 import { checkCompatibility } from "../compatibility"
 import { ID, link, orgMember, organization, region, sample } from "./fixtures"
-import { REGISTER_ID, registerCatalog } from "./register-fixtures"
+import {
+  REGISTER_ID,
+  registerCatalog,
+  RATES_ID,
+  recordsCatalog,
+} from "./register-fixtures"
 
 const catalog = runtimeCatalogSchema.parse({
   format: 1,
@@ -47,6 +52,8 @@ const part = (body: unknown): WireReadPart => wireReadPartSchema.parse(body)
 type Checked = Parameters<typeof checkCompatibility>[1]
 const read = (query: object) =>
   part({ type: "query", query: { object: sample.id, limit: 10, ...query } })
+const groups = (query: object) =>
+  part({ type: "query", query: { object: sample.id, groupBy: [], ...query } })
 const lines = (query: object) => read({ tabularSection: SECTION, ...query })
 
 const staleOf = (object: string) => ({ code: "command.stale-client", object })
@@ -336,6 +343,17 @@ describe("checkCompatibility: a read part", () => {
       "список з known — ключі known звірка не дивиться",
       read({ known: { epoch: "a".repeat(64), keys: [ID], versions: ["1"] } }),
     ],
+    [
+      "групи: пара — її column, сума",
+      groups({
+        groupBy: [{ attribute: "subject_col" }, { attribute: "code_col" }],
+        sum: ["amount_col"],
+      }),
+    ],
+    [
+      "групи за ключем і версією — далі command.invalid, не звірка",
+      groups({ groupBy: [{ attribute: "id" }, { attribute: "version" }] }),
+    ],
     ["version", part({ type: "version" })],
   ])("%s — сумісно", (_, body) => {
     expect(checkCompatibility(index, body)).toBeUndefined()
@@ -427,6 +445,21 @@ describe("checkCompatibility: a read part", () => {
       }),
       sample.id,
     ],
+    [
+      "groupBy: невідома колонка",
+      groups({ groupBy: [{ attribute: "code_col" }, { attribute: "ctid" }] }),
+      sample.id,
+    ],
+    [
+      "groupBy: колонка мітки пари",
+      groups({ groupBy: [{ attribute: "subject_type" }] }),
+      sample.id,
+    ],
+    [
+      "sum: невідома колонка",
+      groups({ sum: ["amount_col", "nope"] }),
+      sample.id,
+    ],
   ])("%s — stale-client", (_, body, object) => {
     expect(checkCompatibility(index, body)).toStrictEqual(staleOf(object))
   })
@@ -495,6 +528,7 @@ describe("checkCompatibility: a register read part (client-data «Звірка �
       {
         source: {
           virtualTable: "balance",
+          at: "2026-03-01T10:00:00Z",
           recorder: { object: UNKNOWN, id: ID },
         },
       },
@@ -518,6 +552,44 @@ describe("checkCompatibility: a register read part (client-data «Звірка �
     expect(checkCompatibility(index, registerRead(query))).toEqual(
       staleOf(REGISTER_ID)
     )
+  })
+
+  it.each<[string, string, string, boolean]>([
+    ["records of an information register", RATES_ID, "records", true],
+    ["movements of an information register", RATES_ID, "movements", false],
+    ["records of an accumulation register", REGISTER_ID, "records", false],
+  ])("%s", (_, register, source, passes) => {
+    const index = catalogIndex(recordsCatalog.objects, recordsCatalog.registers)
+    expect(
+      checkCompatibility(index, registerRead({ register, source }))
+    ).toEqual(passes ? undefined : staleOf(register))
+  })
+
+  const registerGroups = (query: object) =>
+    checkCompatibility(
+      registers,
+      part({
+        type: "query",
+        query: {
+          register: REGISTER_ID,
+          source: { virtualTable: "balance" },
+          groupBy: [],
+          ...query,
+        },
+      })
+    )
+
+  it("passes groups over the columns of the source", () => {
+    expect(
+      registerGroups({ groupBy: [{ attribute: "item_id" }], sum: ["qty"] })
+    ).toBeUndefined()
+  })
+
+  it.each<[string, object]>([
+    ["a groupBy column", { groupBy: [{ attribute: "line_number" }] }],
+    ["a sum column", { sum: ["line_number"] }],
+  ])("%s outside the source is stale-client", (_, query) => {
+    expect(registerGroups(query)).toEqual(staleOf(REGISTER_ID))
   })
 
   it("an unknown register UUID is stale-client with that UUID", () => {

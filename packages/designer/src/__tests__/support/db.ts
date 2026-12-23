@@ -545,31 +545,71 @@ export interface RuntimeActor {
   member: string
 }
 
+/** Новий користувач, учасник наявних тенантів. */
+export interface SeededMember {
+  user: string
+  /** Рядок членства в кожному тенанті, у порядку `orgs`. */
+  members: string[]
+}
+
 /**
- * Організація, користувач (реєстрацією: провізія дає ідентичність, з якої
- * `current_user_id()` читає `sub`), учасник і призначення ролей організації
- * (типово `GaugeWriter`). Призначення — довідник прав, тож засів під режимом
- * обслуговування.
+ * Кроки засіву учасника — без транзакції: {@link seedRuntimeActor} робить їх в
+ * одній зі створенням організації.
  */
-export async function seedRuntimeActor(
+async function insertMember(
   owner: pg.Client,
-  archetypes: readonly string[] = [GAUGE_WRITER_ID]
-): Promise<RuntimeActor> {
-  const org = randomUUID()
-  const member = randomUUID()
-  let user = ""
-  await seedUnderMaintenance(owner, async () => {
-    user = await signUp(owner)
-    await owner.query("INSERT INTO public.organization (id) VALUES ($1)", [org])
+  orgs: readonly string[],
+  archetypes: readonly string[]
+): Promise<SeededMember> {
+  const user = await signUp(owner)
+  const members: string[] = []
+  for (const org of orgs) {
+    const member = randomUUID()
     await owner.query(
       "INSERT INTO public.org_member (id, org_id, user_id) VALUES ($1, $2, $3)",
       [member, org, user]
     )
+    members.push(member)
     for (const archetype of archetypes)
       await owner.query(
         "INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ($1, $2, $3, $4)",
         [randomUUID(), org, member, archetype]
       )
+  }
+  return { user, members }
+}
+
+/**
+ * Користувач (реєстрацією: провізія дає ідентичність, з якої
+ * `current_user_id()` читає `sub`) — учасник наявних тенантів `orgs` з ролями
+ * `archetypes` у кожному. Призначення — довідник прав, тож засів під режимом
+ * обслуговування.
+ */
+export async function seedMember(
+  owner: pg.Client,
+  orgs: readonly string[],
+  archetypes: readonly string[]
+): Promise<SeededMember> {
+  let seeded: SeededMember = { user: "", members: [] }
+  await seedUnderMaintenance(owner, async () => {
+    seeded = await insertMember(owner, orgs, archetypes)
+  })
+  return seeded
+}
+
+/** Нова організація та її учасник ({@link seedMember}), типово `GaugeWriter`. */
+export async function seedRuntimeActor(
+  owner: pg.Client,
+  archetypes: readonly string[] = [GAUGE_WRITER_ID]
+): Promise<RuntimeActor> {
+  const org = randomUUID()
+  let user = ""
+  let member = ""
+  await seedUnderMaintenance(owner, async () => {
+    await owner.query("INSERT INTO public.organization (id) VALUES ($1)", [org])
+    const seeded = await insertMember(owner, [org], archetypes)
+    user = seeded.user
+    member = seeded.members[0]!
   })
   return { org, user, member }
 }

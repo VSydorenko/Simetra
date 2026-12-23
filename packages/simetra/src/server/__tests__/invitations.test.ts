@@ -128,7 +128,9 @@ describe("the issue phase", () => {
       objectModules: { "Catalog.OrgMember": { beforeWrite, onWrite } },
     })
     const result = await runtime.run(session, [issue])
-    expect(result.rows).toEqual([{ secret: SECRET.text, expiresAt: EXPIRES }])
+    expect(result.operations.map(({ row }) => row)).toEqual([
+      { secret: SECRET.text, expiresAt: EXPIRES },
+    ])
     expect(result.changes).toEqual([])
     expect(db.calls).toEqual([
       ...OPEN,
@@ -146,7 +148,10 @@ describe("the issue phase", () => {
     fixedSecret()
     const { db, runtime } = await setupInvitations()
     const result = await runtime.run(session, [create, issue])
-    expect(result.rows[1]).toEqual({ secret: SECRET.text, expiresAt: EXPIRES })
+    expect(result.operations[1]!.row).toEqual({
+      secret: SECRET.text,
+      expiresAt: EXPIRES,
+    })
     expect(result.changes.map((c) => c.object)).toEqual([CLIENT])
     expect(db.calls).toEqual([
       ...OPEN,
@@ -166,8 +171,8 @@ describe("the issue phase", () => {
       runtime.run(session, issue),
       runtime.run(session, issue),
     ])
-    expect(a.rows[0]!.secret).toMatch(/^[A-Za-z0-9_-]{43}$/)
-    expect(a.rows[0]!.secret).not.toBe(b.rows[0]!.secret)
+    expect(a.operations[0]!.row!.secret).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(a.operations[0]!.row!.secret).not.toBe(b.operations[0]!.row!.secret)
   })
 
   // Спека запрошень §4, крок 2 (T3): секрет ліг би в контекст агента.
@@ -364,16 +369,22 @@ describe("the issue row through the data handler", () => {
       requestId: CONTEXT.requestId,
       ok: true,
       value: {
-        rows: [
-          { id: ID, version: expect.anything() },
-          { secret: SECRET.text, expiresAt: EXPIRES },
+        operations: [
+          {
+            row: { id: ID, version: expect.anything() },
+            previousVersion: null,
+            writtenVersion: expect.any(Number),
+          },
+          {
+            row: { secret: SECRET.text, expiresAt: EXPIRES },
+            previousVersion: null,
+            writtenVersion: null,
+          },
         ],
         changes: [
           expect.objectContaining({ object: client.id, operation: "create" }),
         ],
         epoch: expect.any(String),
-        reconciliation: [null, null],
-        previousVersions: [null, null],
       },
       serverHash: "hash-1",
     })

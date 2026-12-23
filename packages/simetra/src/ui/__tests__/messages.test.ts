@@ -2,7 +2,10 @@
 import { cleanup, render } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, describe, expect, it } from "vitest"
-import { MESSAGES, MessagesProvider, useMessage } from "../messages"
+import { en, uk } from "simetra/ui/model"
+import { MessagesProvider, useTexts } from "../messages"
+
+const MESSAGES = { en, uk }
 
 afterEach(cleanup)
 
@@ -13,11 +16,15 @@ const REQUIRED_KEYS = [
   "state.failed",
   "state.conflict",
   "state.stale",
+  "state.storeAhead",
   "state.hidden",
   "state.removed",
   "state.loading",
   "state.refreshing",
   "state.purged",
+  "state.emptyList",
+  "state.problemRows",
+  "state.copied",
   "action.open",
   "action.save",
   "action.dismiss",
@@ -30,14 +37,23 @@ const REQUIRED_KEYS = [
   "action.refreshList",
   "action.refreshCard",
   "action.reloadPage",
+  "action.copyCode",
   "value.yes",
   "value.no",
+  "value.notSelected",
   "value.notInSlice",
   "app.updateRequired",
 ] as const
 
 function Probe() {
-  return createElement("span", null, useMessage("state.hidden"))
+  const { message, title } = useTexts()
+  return createElement(
+    "span",
+    null,
+    message("state.hidden"),
+    "|",
+    title("catalog.Catalog.Task.title", { uk: "Назва", en: "Title" }, "title")
+  )
 }
 
 describe("каталог повідомлень", () => {
@@ -68,13 +84,28 @@ describe("каталог повідомлень", () => {
 
   it("без провайдера — en", () => {
     const { container } = render(createElement(Probe))
-    expect(container.textContent).toBe(MESSAGES.en["state.hidden"])
+    expect(container.textContent).toBe(`${MESSAGES.en["state.hidden"]}|Title`)
   })
 
   it("провайдер перемикає локаль", () => {
     const { container } = render(
       createElement(MessagesProvider, { locale: "uk" }, createElement(Probe))
     )
-    expect(container.textContent).toBe(MESSAGES.uk["state.hidden"])
+    expect(container.textContent).toBe(`${MESSAGES.uk["state.hidden"]}|Назва`)
+  })
+
+  it("провайдер віддає translate застосунку хукові", () => {
+    const { container } = render(
+      createElement(
+        MessagesProvider,
+        {
+          locale: "uk",
+          translate: (key: string) =>
+            key.startsWith("catalog.") ? "Тема" : undefined,
+        },
+        createElement(Probe)
+      )
+    )
+    expect(container.textContent).toBe(`${MESSAGES.uk["state.hidden"]}|Тема`)
   })
 })

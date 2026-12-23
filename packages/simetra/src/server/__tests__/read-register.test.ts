@@ -5,7 +5,10 @@ import { ID, OTHER } from "./fixtures"
 import {
   DOC,
   OTHER_DOC,
+  RATES,
   STOCK,
+  rates,
+  recordsCatalog,
   registerCatalog,
   stock,
 } from "./register-fixtures"
@@ -244,6 +247,7 @@ describe("prepareRead: register sources", () => {
         register: STOCK,
         source: {
           virtualTable: "balance",
+          at: "2026-03-01T10:00:00Z",
           recorder: { object: OTHER_DOC, id: ID },
         },
         limit: 10,
@@ -254,6 +258,7 @@ describe("prepareRead: register sources", () => {
         register: STOCK,
         source: {
           virtualTable: "balance",
+          at: "2026-03-01T10:00:00Z",
           recorder: { object: { kind: "Document", name: "Missing" }, id: ID },
         },
         limit: 10,
@@ -280,6 +285,93 @@ describe("prepareRead: register sources", () => {
         limit: 10,
       })
     ).toEqual(invalid("source.virtualTable"))
+  })
+
+  // Записи — той самий будівник, що й рухи: різні лише таблиця й ключ.
+  const recordsOf = (query: object) => {
+    const prepared = prepareRead(recordsCatalog, {
+      source: "records",
+      ...query,
+    })
+    return "error" in prepared ? prepared : prepared.plan.statement
+  }
+
+  // `at` — значення споживача: у тексті оператора його бути не може.
+  it.each<[string, object, string | null]>([
+    ["at a moment", { at: AT }, AT],
+    ["without a moment", {}, null],
+  ])("a slice page %s binds p_at and orders by the key", (_, fields, at) => {
+    const sliced = {
+      ...recordsCatalog,
+      registers: [
+        {
+          ...rates,
+          virtualTables: [
+            {
+              kind: "sliceLast" as const,
+              function: { schema: "public", name: "rates_slice_last" },
+              parameters: ["at" as const],
+              columns: rates.records!.columns,
+              key: ["org_id", "region_id"],
+            },
+          ],
+        },
+      ],
+    }
+    const prepared = prepareRead(sliced, {
+      register: RATES,
+      source: { virtualTable: "sliceLast", ...fields },
+      where: { attribute: "region", op: "in", value: [ID, OTHER] },
+      limit: 10,
+    })
+    if ("error" in prepared) throw new Error(JSON.stringify(prepared.error))
+    expect(prepared.plan.statement).toEqual({
+      text:
+        `SELECT jsonb_build_object('org_id', t."org_id", 'region_id', t."region_id", ` +
+        `'rate', t."rate"::text)::text AS row ` +
+        `FROM "public"."rates_slice_last"(p_at => $1::timestamptz) t ` +
+        `WHERE t."region_id" = ANY(ARRAY[$2::uuid, $3::uuid]) ` +
+        `ORDER BY t."org_id", t."region_id" LIMIT $4`,
+      params: [at, ID, OTHER, "10"],
+    })
+  })
+
+  it("a records page is ordered by the record key; an empty key adds no order", () => {
+    expect(
+      recordsOf({
+        register: RATES,
+        where: { attribute: "region", op: "isNull" },
+        limit: 5,
+      })
+    ).toEqual({
+      text:
+        `SELECT jsonb_build_object('org_id', t."org_id", 'region_id', t."region_id",` +
+        ` 'rate', t."rate"::text)::text AS row FROM "public"."rates" t` +
+        ` WHERE t."region_id" IS NULL ORDER BY t."org_id", t."region_id" LIMIT $1`,
+      params: ["5"],
+    })
+    expect(
+      recordsOf({ register: { ...RATES, name: "Banner" }, limit: 5 })
+    ).toEqual({
+      text:
+        `SELECT jsonb_build_object('rate', t."rate"::text)::text AS row` +
+        ` FROM "public"."banner" t LIMIT $1`,
+      params: ["5"],
+    })
+  })
+
+  it.each([
+    ["records of an accumulation register", STOCK, "records"],
+    ["movements of an information register", RATES, "movements"],
+  ])("%s are command.invalid at source", (_name, register, source) => {
+    expect(recordsOf({ register, source, limit: 5 })).toEqual({
+      error: {
+        code: "command.invalid",
+        path: "source",
+        pathKind: "structural",
+        object: register,
+      },
+    })
   })
 
   it("an unknown register is command.invalid at register, without object", () => {
@@ -402,5 +494,171 @@ describe("executeRead: register rows", () => {
       [{ n: String(READ_COUNT_CAP + 1) }]
     )
     expect(await result).toEqual({ count: READ_COUNT_CAP, capped: true })
+  })
+})
+
+describe("groups of a register", () => {
+  const by = (...names: string[]) => names.map((attribute) => ({ attribute }))
+  const movements = { register: STOCK, source: "movements" }
+  const balance = { register: STOCK, source: { virtualTable: "balance" } }
+  const BALANCE =
+    `FROM "public"."stock_balance"(p_at => $1::timestamptz,` +
+    ` p_recorder_type => $2::text, p_recorder_id => $3::uuid,` +
+    ` p_inclusive => $4::boolean) t`
+
+  it("groups movements by a pair and a dimension with a filter and sums", () => {
+    expect(
+      statementOf({
+        ...movements,
+        where: { attribute: "item", op: "eq", value: OTHER },
+        groupBy: by("recorder", "item"),
+        sum: ["quantity", "lineNumber"],
+      })
+    ).toEqual({
+      text:
+        `SELECT jsonb_build_object('recorder_type', t."recorder_type",` +
+        ` 'recorder_id', t."recorder_id", 'item_id', t."item_id")::text AS key,` +
+        ` count(*) AS n, jsonb_build_object('qty', sum(t."qty")::text,` +
+        ` 'line_number', sum(t."line_number")::text)::text AS sum` +
+        ` ${MOVEMENTS} WHERE t."item_id" = $1::uuid` +
+        ` GROUP BY t."recorder_id", t."recorder_type", t."item_id" LIMIT $2`,
+      params: [OTHER, "1001"],
+      result: "groups",
+    })
+  })
+
+  it("groups a virtual table after its bound arguments and the filter", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: {
+          virtualTable: "balance",
+          at: AT,
+          recorder: { object: DOC, id: ID },
+          inclusive: true,
+        },
+        where: { attribute: "quantity", op: "gt", value: "0" },
+        groupBy: by("item"),
+        sum: ["quantity"],
+      })
+    ).toEqual({
+      text:
+        `SELECT jsonb_build_object('item_id', t."item_id")::text AS key,` +
+        ` count(*) AS n, jsonb_build_object('qty', sum(t."qty")::text)::text AS sum` +
+        ` ${BALANCE} WHERE t."qty" > $5::numeric GROUP BY t."item_id" LIMIT $6`,
+      params: [AT, "doc", ID, "true", "0", "1001"],
+      result: "groups",
+    })
+  })
+
+  it.each<[string, object, string, unknown[]]>([
+    ["movements", movements, `${MOVEMENTS} LIMIT $1`, ["1001"]],
+    [
+      "a virtual table",
+      balance,
+      `${BALANCE} LIMIT $5`,
+      [null, null, null, null, "1001"],
+    ],
+  ])("the total of %s has no GROUP BY", (_, query, tail, params) => {
+    expect(statementOf({ ...query, groupBy: [], sum: ["quantity"] })).toEqual({
+      text:
+        `SELECT '{}' AS key, count(*) AS n,` +
+        ` jsonb_build_object('qty', sum(t."qty")::text)::text AS sum ${tail}`,
+      params,
+      result: "groups",
+    })
+  })
+
+  it.each<[string, object, string]>([
+    [
+      "groupBy outside the source",
+      { ...balance, groupBy: by("lineNumber") },
+      "groupBy.0.attribute",
+    ],
+    [
+      "a sum of a UUID",
+      { ...movements, groupBy: [], sum: ["quantity", "item"] },
+      "sum.1",
+    ],
+  ])(
+    "refuses %s before the database, naming the register",
+    (_, query, path) => {
+      expect(statementOf(query)).toEqual(invalid(path))
+    }
+  )
+
+  it("refuses an attribute no filter can compare: Json in groupBy", () => {
+    const withJson = {
+      ...registerCatalog,
+      registers: [
+        {
+          ...stock,
+          movements: {
+            ...stock.movements!,
+            columns: stock.movements!.columns.map((c) =>
+              c.name === "item" ? { ...c, type: "Json" as const } : c
+            ),
+          },
+        },
+      ],
+    }
+    expect(
+      prepareRead(withJson, { ...movements, groupBy: by("item") })
+    ).toEqual(invalid("groupBy.0.attribute"))
+  })
+
+  it("known is refused with known-form", () => {
+    expect(
+      statementOf(
+        { ...movements, groupBy: [] },
+        { epoch: "a".repeat(64), keys: [], versions: [] }
+      )
+    ).toEqual(invalid("known", "known-form"))
+  })
+
+  const run = (query: unknown, rows: Record<string, unknown>[]) => {
+    const prepared = prepareRead(registerCatalog, query)
+    if ("error" in prepared) throw new Error(prepared.error.code)
+    return executeRead(
+      prepared.object,
+      prepared.plan,
+      () => Promise.resolve(rows),
+      null
+    )
+  }
+  const recorded = (label: string) => ({
+    key: JSON.stringify({ recorder_type: label, recorder_id: ID }),
+    n: "10001",
+    sum: JSON.stringify({ qty: "9007199254740993.1200" }),
+  })
+  const byRecorder = {
+    ...movements,
+    groupBy: by("recorder"),
+    sum: ["quantity"],
+  }
+
+  it("decodes a pair key, an uncapped count and a numeric sum", async () => {
+    expect(await run(byRecorder, [recorded("doc")])).toEqual({
+      groups: [
+        {
+          key: { recorder: { type: "Document.Doc", id: ID } },
+          count: 10_001,
+          sum: { quantity: "9007199254740993.1200" },
+        },
+      ],
+    })
+  })
+
+  it("an unknown recorder label is an anomaly, not a group without its key", async () => {
+    await expect(run(byRecorder, [recorded("unknown")])).rejects.toThrow(
+      "recorder_type"
+    )
+  })
+
+  it("1 001 groups are too-many-groups with the register", async () => {
+    const rows = Array.from({ length: 1001 }, () => recorded("doc"))
+    expect(await run(byRecorder, rows)).toEqual(
+      invalid("groupBy", "too-many-groups")
+    )
   })
 })

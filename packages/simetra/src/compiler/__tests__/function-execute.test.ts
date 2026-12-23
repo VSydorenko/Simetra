@@ -152,7 +152,7 @@ const sources = (
 })
 
 describe("buildFunctionExecuteUnits", () => {
-  it("a declared set function revokes PUBLIC and simetra_anon and grants simetra_user and the command role", () => {
+  it("a declared set function is revoked from PUBLIC and every API role, and nobody is granted", () => {
     const units = buildFunctionExecuteUnits(
       sources([{ schema: "public", name: "my_orgs" }], []),
       "app",
@@ -162,8 +162,7 @@ describe("buildFunctionExecuteUnits", () => {
       [
         "REVOKE EXECUTE ON FUNCTION public.my_orgs() FROM PUBLIC;",
         "REVOKE EXECUTE ON FUNCTION public.my_orgs() FROM simetra_anon;",
-        "GRANT EXECUTE ON FUNCTION public.my_orgs() TO simetra_user;",
-        `GRANT EXECUTE ON FUNCTION public.my_orgs() TO ${PLATFORM_ROLES.command};`,
+        "REVOKE EXECUTE ON FUNCTION public.my_orgs() FROM simetra_user;",
       ].sort()
     )
     for (const unit of units) {
@@ -172,20 +171,6 @@ describe("buildFunctionExecuteUnits", () => {
       expect(unit.file).toBeUndefined()
       expect(unit.module).toBe("app")
     }
-  })
-
-  it("a declared set function is executable by the command role", () => {
-    const sql = buildFunctionExecuteUnits(
-      sources([{ schema: "public", name: "my_orgs" }], []),
-      "app",
-      parse
-    ).map((u) => u.sql)
-    expect(sql).toContain(
-      `GRANT EXECUTE ON FUNCTION public.my_orgs() TO ${PLATFORM_ROLES.command};`
-    )
-    expect(sql).not.toContain(
-      `REVOKE EXECUTE ON FUNCTION public.my_orgs() FROM ${PLATFORM_ROLES.command};`
-    )
   })
 
   it("compile generates the set function grants of a scope kind", async () => {
@@ -634,7 +619,7 @@ describe("EXECUTE of an external role in TO of a policy", () => {
           DOCS_GRANT(BRIDGE),
         POLICY_DEBT()
       )
-    ).toEqual([`GRANT EXECUTE ON FUNCTION public.f() TO ${BRIDGE};`])
+    ).toEqual([`GRANT EXECUTE ON FUNCTION sets.f() TO ${BRIDGE};`])
   })
 
   it("a policy that calls simetra.current_user_id() itself: USAGE and EXECUTE on it alone", async () => {
@@ -656,7 +641,7 @@ describe("EXECUTE of an external role in TO of a policy", () => {
         POLICY_FUNCTION() +
           READ_POLICY() +
           DOCS_GRANT() +
-          `GRANT EXECUTE ON FUNCTION public.f() TO ${BRIDGE};\n`,
+          `GRANT EXECUTE ON FUNCTION sets.f() TO ${BRIDGE};\n`,
         POLICY_DEBT()
       )
     )
@@ -1037,20 +1022,20 @@ describe("sql.function-argument-type-reference", () => {
 })
 
 describe("EXECUTE of a policy function", () => {
-  // Призначення — ролі `TO` політик-викликачів `SELECT`/`ALL` з викликом у
-  // `USING`, що мають `SELECT` на T; решта ролей API відкликається.
+  // Призначення — ролі `TO` політик-викликачів (спека декларацій функцій
+  // §5.8); решта ролей API відкликається.
   const policyGrants = async (sql: string, debt: readonly string[]) => {
     const result = await compile(policyFiles(sql, debt))
     expect(result.diagnostics).toEqual([])
     return result
       .model!.sqlUnits.filter(
-        (u) => u.generator === "functionExecute" && u.sql.includes("public.f()")
+        (u) => u.generator === "functionExecute" && u.sql.includes("sets.f()")
       )
       .map((u) => u.sql)
       .sort()
   }
 
-  it("grants only the reading role of the caller policy", async () => {
+  it("grants only the role in TO of the caller policy", async () => {
     expect(
       await policyGrants(
         POLICY_FUNCTION() + READ_POLICY() + DOCS_GRANT(),
@@ -1058,40 +1043,61 @@ describe("EXECUTE of a policy function", () => {
       )
     ).toEqual(
       [
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM simetra_anon;",
-        "GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;",
+        "REVOKE EXECUTE ON FUNCTION sets.f() FROM PUBLIC;",
+        "REVOKE EXECUTE ON FUNCTION sets.f() FROM simetra_anon;",
+        "GRANT EXECUTE ON FUNCTION sets.f() TO simetra_user;",
       ].sort()
     )
   })
 
-  it("grants every reading role that selects T", async () => {
+  // Гейт `plan` судить ціль за цим переліком, а не за каталогом (§5.8)
+  it("the model names the policy functions with every role that gets EXECUTE", async () => {
+    const { model } = await compile(
+      await acceptDebt(
+        policyFiles(
+          POLICY_FUNCTION({ name: "g" }) +
+            POLICY_FUNCTION() +
+            READ_POLICY("simetra_user, simetra_command, feed_writer") +
+            READ_POLICY("feed_writer", { name: "docs_own", fn: "g" }) +
+            DOCS_GRANT()
+        )
+      )
+    )
+    expect(model?.policyFunctions).toEqual([
+      {
+        schema: "sets",
+        name: "f",
+        roles: ["simetra_user", "simetra_command", "feed_writer"],
+      },
+      { schema: "sets", name: "g", roles: ["feed_writer"] },
+    ])
+  })
+
+  it("grants every role in TO, without a grant on the table", async () => {
     expect(
       await policyGrants(
         POLICY_FUNCTION() +
           READ_POLICY("simetra_user, simetra_command") +
-          DOCS_GRANT() +
-          DOCS_GRANT("simetra_command"),
-        POLICY_DEBT(["docs_read"], ["simetra_user", "simetra_command"])
+          DOCS_GRANT(),
+        POLICY_DEBT()
       )
     ).toEqual(
       [
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM simetra_anon;",
-        "GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;",
-        "GRANT EXECUTE ON FUNCTION public.f() TO simetra_command;",
+        "REVOKE EXECUTE ON FUNCTION sets.f() FROM PUBLIC;",
+        "REVOKE EXECUTE ON FUNCTION sets.f() FROM simetra_anon;",
+        "GRANT EXECUTE ON FUNCTION sets.f() TO simetra_user;",
+        "GRANT EXECUTE ON FUNCTION sets.f() TO simetra_command;",
       ].sort()
     )
   })
 
-  // Роль політики-викликача без `SELECT` на T (`simetra_command` поряд з
-  // `simetra_user`) — відмова `policyRoles`, і гранту їй немає: RPC віддав
-  // би ключі таблиці, якої вона не читає
-  it("a reading role without SELECT on T is policyRoles and gets no grant", async () => {
+  // Роль без сесії поряд із роллю запиту — відмова `policyRoles`, і гранту
+  // немає жодній: інакше `EXECUTE` дістала б і вона.
+  it("a role without a session in TO is policyRoles, and nobody gets a grant", async () => {
     const result = await compile(
       policyFiles(
         POLICY_FUNCTION() +
-          READ_POLICY("simetra_user, simetra_command") +
+          READ_POLICY("simetra_user, simetra_anon") +
           DOCS_GRANT(),
         POLICY_DEBT()
       ),
@@ -1104,7 +1110,7 @@ describe("EXECUTE of a policy function", () => {
         d.params?.name,
         d.params?.reason,
       ])
-    ).toEqual([["sql.policy-helper-correlated", "public", "f", "policyRoles"]])
+    ).toEqual([["sql.policy-helper-correlated", "sets", "f", "policyRoles"]])
     // Гранти шару платформи (функції порожності `RichText` і поточного
     // користувача, platform-layer.test.ts) — не предмет тесту.
     expect(
@@ -1123,15 +1129,15 @@ describe("EXECUTE of a policy function", () => {
         POLICY_FUNCTION() +
           READ_POLICY() +
           DOCS_GRANT() +
-          "GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;\n",
+          "GRANT EXECUTE ON FUNCTION sets.f() TO simetra_user;\n",
         [
           ...POLICY_DEBT(),
-          "grant:grant:function:public.f():simetra_user:execute",
+          "grant:grant:function:sets.f():simetra_user:execute",
         ].sort()
       )
     )
     expect(result.diagnostics.map((d) => [d.code, d.params?.object])).toEqual([
-      ["sql.generated-grant", "public.f()"],
+      ["sql.generated-grant", "sets.f()"],
     ])
   })
 })

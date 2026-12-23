@@ -170,7 +170,7 @@ function spy() {
 async function draft(lines: readonly Line[]): Promise<Doc> {
   const id = randomUUID()
   const done = await (await rt()).run(as("w"), createOp(id, lines))
-  return { id, version: versionOf(done.rows[0]!), lines: [...lines] }
+  return { id, version: versionOf(done.operations[0]!.row!), lines: [...lines] }
 }
 
 /** Проведений звіт: чернетка й `post` від імені `w`, події з відмовою на мінус. */
@@ -179,7 +179,7 @@ async function posted(lines: readonly Line[]): Promise<Doc> {
   const done = await (
     await rt(spy().modules)
   ).run(as("w"), op("post", d, d.version))
-  return { ...d, version: versionOf(done.rows[0]!) }
+  return { ...d, version: versionOf(done.operations[0]!.row!) }
 }
 
 const stateOf = async (id: string) => ({
@@ -276,7 +276,9 @@ describe("a batch of the document carries the version (К3-20, К3-21, К3-22, �
     expect(calls).toEqual({ posting: 1, undoPosting: 0 })
     expect((await stateOf(receipt.id)).header).toMatchObject({ posted: true })
     expect(await sumOf("task_hours", x)).toBe("4.00")
-    expect(versionOf(done.rows.at(-1)!)).toBeGreaterThan(receipt.version)
+    expect(versionOf(done.operations.at(-1)!.row!)).toBeGreaterThan(
+      receipt.version
+    )
 
     // Читач бачив `receipt.version`, чужа правка його вже змінила
     expect(
@@ -376,7 +378,7 @@ describe("a batch of the document carries the version (К3-20, К3-21, К3-22, �
 // «До» — версія під замком першої фази операції (`docs/architecture/posting.md`
 // «Версія «до»»): замок, повторне відкриття й `save` змінюють рядок у базі,
 // тож версії фаз розрізняє лише Postgres.
-describe("previousVersions of a document", () => {
+describe("previousVersion and writtenVersion of a document", () => {
   it("an update by fields of a draft after a foreign change of another field gives the foreign version", async () => {
     const d = await draft([line("1", null)])
     const commands = await rt()
@@ -402,8 +404,11 @@ describe("previousVersions of a document", () => {
       as("w"),
       update({ values: { text: "new" }, expectedValues: { text: null } })
     )
-    expect(done.rows[0]).toMatchObject({ text: "new" })
-    expect(done.previousVersions).toEqual([foreign])
+    expect(done.operations[0]!.row).toMatchObject({ text: "new" })
+    expect(done.operations.map((o) => o.previousVersion)).toEqual([foreign])
+    expect(done.operations.map((o) => o.writtenVersion)).toEqual([
+      await storedVersion(d.id),
+    ])
   })
 
   it("[update, post] of a posted document: the version before the reopen, then the version the update left", async () => {
@@ -421,7 +426,14 @@ describe("previousVersions of a document", () => {
     const [updated, reposted] = done.changes.map((c) => c.version)
     expect(updated).not.toBe(before)
     expect(updated).not.toBe(reposted)
-    expect(done.previousVersions).toEqual([before, updated])
+    expect(done.operations.map((o) => o.previousVersion)).toEqual([
+      before,
+      updated,
+    ])
+    expect(done.operations.map((o) => o.writtenVersion)).toEqual([
+      updated,
+      await storedVersion(d.id),
+    ])
   })
 })
 

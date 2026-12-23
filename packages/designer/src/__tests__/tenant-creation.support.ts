@@ -426,7 +426,7 @@ export function throughCases(target: Targets, port: Port): void {
       sessionOf(creator),
       createOrganization({ title: "founder" })
     )
-    const [row] = created.rows
+    const row = created.operations[0]!.row
     const id = row![organization.keyName] as string
     const author = organization.attributes.find(
       (attribute) => attribute.column === "created_by_id"
@@ -468,14 +468,14 @@ export function throughCases(target: Targets, port: Port): void {
       action: "create",
       object: BRANCH,
     })
-    const id = created.rows[0]![branch.keyName] as string
+    const id = created.operations[0]!.row![branch.keyName] as string
     // Невидимий після створення корінь повертає версію, яку видав тригер
     // механіки, а не літерал: її читаємо під власником схеми
     const stored = await a.owner.query(
       "SELECT version::text AS v FROM public.branch WHERE id = $1",
       [id]
     )
-    expect(created.rows).toEqual([
+    expect(created.operations.map(({ row }) => row)).toEqual([
       {
         [branch.keyName]: id,
         [branch.versionName]: expect.toSatisfy(
@@ -538,7 +538,7 @@ export function throughCases(target: Targets, port: Port): void {
       createOrganization({ title: "x" }),
       createOrganization({ title: "y" }),
     ])
-    const ids = created.rows.map((r) => r![key] as string)
+    const ids = created.operations.map(({ row: r }) => r![key] as string)
     expect(new Set(ids).size).toBe(2)
     expect(await fullAccessScopes(a, creator)).toEqual([...ids].sort())
   })
@@ -564,7 +564,9 @@ export function throughCases(target: Targets, port: Port): void {
       sessionOf(creator),
       createOrganization({ title: "retry" })
     )
-    const id = created.rows[0]![objectOf(a, ORGANIZATION).keyName] as string
+    const id = created.operations[0]!.row![
+      objectOf(a, ORGANIZATION).keyName
+    ] as string
     const cores = recorded.statements.filter((s) =>
       s.text.includes("_create_root")
     )
@@ -601,7 +603,7 @@ export function throughCases(target: Targets, port: Port): void {
       objectModules: { [MEMBER_KEY]: module as ObjectModule<object> },
     })
     const created = await rt.run(sessionOf(creator), createOrganization({}))
-    const [row] = created.rows
+    const row = created.operations[0]!.row
     const id = row![objectOf(c, ORGANIZATION).keyName] as string
     // Версію видав тригер механіки: порівнюємо з прочитаною під власником схеми
     const stored = await c.owner.query(
@@ -672,7 +674,9 @@ export function throughCases(target: Targets, port: Port): void {
 
     const reader = randomUUID()
     const created = await run(TENANT_READER_ID, reader)
-    const org = created.rows[0]![objectOf(b, ORGANIZATION).keyName] as string
+    const org = created.operations[0]!.row![
+      objectOf(b, ORGANIZATION).keyName
+    ] as string
     expect(await assignmentsOf(b, org)).toEqual([
       {
         id: expect.any(String),
@@ -755,13 +759,13 @@ export function parallelCases(target: Targets, port: Port): void {
         await Promise.race([secondRun, timeout]).finally(() =>
           clearTimeout(timer)
         )
-      ).rows[0]![key] as string
+      ).operations[0]!.row![key] as string
       expect(firstDone).toBe(false)
       expect(await fullAccessScopes(a, second)).toEqual([y])
     } finally {
       release()
     }
-    const x = (await firstRun).rows[0]![key] as string
+    const x = (await firstRun).operations[0]!.row![key] as string
     expect(await fullAccessScopes(a, first)).toEqual([x])
   })
 }
@@ -802,8 +806,8 @@ export function numberedRootCases(target: Targets, port: Port): void {
     await new Promise((resolve) => setTimeout(resolve, 500))
     release()
     const ids = [
-      (await firstRun).rows[0]![key] as string,
-      (await secondRun).rows[0]![key] as string,
+      (await firstRun).operations[0]!.row![key] as string,
+      (await secondRun).operations[0]!.row![key] as string,
     ]
     const { rows } = await env.owner.query<{ code: string }>(
       "SELECT code FROM public.organization WHERE id = ANY($1::uuid[]) ORDER BY code",

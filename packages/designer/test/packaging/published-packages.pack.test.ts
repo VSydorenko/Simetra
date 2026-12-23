@@ -111,6 +111,9 @@ describe("simetra", () => {
       "./shell",
       "./shell/mcp",
       "./ui",
+      "./ui/model",
+      "./ui/styles.css",
+      "./ui/theme.css",
     ])
     expect(manifest.private).toBeUndefined()
     expect(JSON.stringify(manifest)).not.toContain("workspace:")
@@ -135,6 +138,10 @@ describe("simetra", () => {
       "dist/server/signals/index.d.ts",
       "dist/ui/index.js",
       "dist/ui/index.d.ts",
+      "dist/ui/styles.css",
+      "dist/ui/theme.css",
+      "dist/ui/model/index.js",
+      "dist/ui/model/index.d.ts",
       "dist/shell/index.js",
       "dist/shell/index.d.ts",
       "dist/shell/mcp/index.js",
@@ -149,6 +156,23 @@ describe("simetra", () => {
     expect(
       files.filter((f) => f.startsWith("src/") || f.includes("__tests__"))
     ).toEqual([])
+  })
+
+  it("resolves both stylesheet entries and the @import between them", async () => {
+    const script = [
+      'import { readFileSync } from "node:fs"',
+      'const styles = import.meta.resolve("simetra/ui/styles.css")',
+      'const theme = import.meta.resolve("simetra/ui/theme.css")',
+      'const target = /@import "([^"]+)"/.exec(readFileSync(new URL(styles), "utf8"))[1]',
+      "const imported = new URL(target, styles).href",
+      'console.log(imported === theme && readFileSync(new URL(imported), "utf8").includes("@layer simetra"))',
+    ].join("\n")
+    const { stdout } = await exec(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { cwd: consumer }
+    )
+    expect(stdout.trim()).toBe("true")
   })
 
   it("each tier is self-contained in dist", async () => {
@@ -209,14 +233,15 @@ describe("simetra", () => {
     }
   })
 
-  it("declares react, react-dom, react-virtual, react-form, react-router, centrifuge, the MCP SDK and eslint as the only peers, all optional", async () => {
+  it("declares react, react-dom, react-virtual, react-router, Base UI, Lucide, centrifuge, the MCP SDK and eslint as the only peers, all optional", async () => {
     const m = await readPackedManifest(tarballs.simetra)
     expect(m.peerDependencies).toEqual({
       // Точна версія (Р-F4-8): адаптер спирається на опції SDK саме 2.4.0
       "@modelcontextprotocol/server": "2.4.0",
+      "@base-ui/react": "^1.10.0",
+      "lucide-react": "^1.94.0",
       centrifuge: "^5.8.0",
       eslint: "^10.14.0",
-      "@tanstack/react-form": "^1.33.5",
       "@tanstack/react-router": "^1.170.46",
       "@tanstack/react-virtual": "^3.14.26",
       react: "^19.3.1",
@@ -227,7 +252,7 @@ describe("simetra", () => {
       Object.values(
         m.peerDependenciesMeta as Record<string, { optional?: boolean }>
       ).map((v) => v.optional)
-    ).toEqual([true, true, true, true, true, true, true, true])
+    ).toEqual([true, true, true, true, true, true, true, true, true])
     expect(Object.keys(m.peerDependenciesMeta as object).sort()).toEqual(
       Object.keys(m.peerDependencies as object).sort()
     )
@@ -239,13 +264,19 @@ describe("simetra", () => {
       [
         "--input-type=module",
         "-e",
-        'await import("simetra/server"); await import("simetra/server/signals"); await import("simetra/data")',
+        'await import("simetra/server"); await import("simetra/server/signals"); await import("simetra/data"); await import("simetra/ui/model")',
       ],
       { cwd: consumer }
     )
     expect(stdout).toBe("")
-    // Серверний споживач не ставить ні React, ні бібліотеку форм входу `./ui`.
-    for (const peer of ["react", "@tanstack/react-form", "centrifuge"]) {
+    // Серверний споживач не ставить ні React, ні `centrifuge`, ні бібліотек
+    // інтерфейсу.
+    for (const peer of [
+      "react",
+      "centrifuge",
+      "@base-ui/react",
+      "lucide-react",
+    ]) {
       await expect(
         readFile(join(consumer, `node_modules/${peer}/package.json`))
       ).rejects.toThrow()
@@ -381,6 +412,11 @@ console.log(JSON.stringify({ signed, forged }))
         "esm-only",
         "--format",
         "ascii",
+        // Стилі не мають типів і не резолвляться як модуль: їх резолв і
+        // `@import` перевіряє окремий кейс вище
+        "--exclude-entrypoints",
+        "ui/styles.css",
+        "ui/theme.css",
       ])
     ).resolves.toBeDefined()
   })
@@ -533,7 +569,11 @@ describe("simetra/data", () => {
     // `simetra/data/centrifugo` — окремий вхід, що його імпортує за задумом.
     const allowed = new Set([
       ...Object.keys(m.peerDependencies as object).filter(
-        (p) => !p.startsWith("@tanstack/") && p !== "eslint"
+        (p) =>
+          !p.startsWith("@tanstack/") &&
+          p !== "eslint" &&
+          p !== "@base-ui/react" &&
+          p !== "lucide-react"
       ),
       "simetra/model",
     ])
@@ -554,16 +594,22 @@ describe("simetra/data", () => {
           p !== "@tanstack/react-router" && p !== "centrifuge" && p !== "eslint"
       ),
       "simetra/data/react",
+      // Субшляхи peer-а названо поіменно: лише ті, що є в переліку T5
+      "@base-ui/react/button",
+      "@base-ui/react/select",
       // Межа ярусів дозволяє T5 імпортувати вниз; T0 залежить лише від `zod`,
       // а план вимагає кодек T0 (каталог клієнта) у хостах.
       "simetra/model",
+      // Модулі форми — окремий вхід, а не копія в `dist/ui/index`.
+      "simetra/ui/model",
     ])
     const specifiers = [
       ...(await packedSources(tarballs.simetra, "dist/ui/", ".js")).values(),
     ].flatMap(bareSpecifiers)
     expect(specifiers).toContain("@tanstack/react-virtual")
-    // Форма картки — peer входу `./ui` (чернетка `CardHost`).
-    expect(specifiers).toContain("@tanstack/react-form")
+    expect(specifiers).toContain("@base-ui/react/button")
+    expect(specifiers).toContain("@base-ui/react/select")
+    expect(specifiers).toContain("simetra/ui/model")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
   })
 
@@ -591,6 +637,8 @@ describe("simetra/data", () => {
     for (const suffix of [".js", ".d.ts"]) {
       const exported = await names(suffix)
       expect(exported).toContain("CardHost")
+      expect(exported).toContain("useExitQuestion")
+      expect(exported).not.toContain("ExitDialog")
       expect(exported).not.toContain("useCardDraft")
       expect(exported).not.toContain("UseCardDraftInput")
     }
@@ -598,12 +646,11 @@ describe("simetra/data", () => {
 
   it("the shell entry imports only its peers and the lower tiers", async () => {
     const m = await readPackedManifest(tarballs.simetra)
-    // Бібліотеку форм T6 не імпортує сам: вона приходить через `simetra/ui`.
     // `centrifuge` у переліку лише тому, що `simetra/data/centrifugo` — окремий
     // вхід; shell його не імпортує, але перелік peer-ів ширший за вхід.
     const allowed = new Set([
       ...Object.keys(m.peerDependencies as object).filter(
-        (p) => p !== "@tanstack/react-form" && p !== "eslint"
+        (p) => p !== "eslint"
       ),
       "simetra/data",
       "simetra/data/react",
@@ -762,11 +809,11 @@ describe("simetra/data in a pnpm host", () => {
       [
         "--input-type=module",
         "-e",
-        'const u = await import("simetra/ui"); console.log(typeof u.VirtualList)',
+        'const u = await import("simetra/ui"); console.log(typeof u.VirtualList, typeof u.Button, typeof u.TextField, typeof u.Notice)',
       ],
       { cwd: consumer }
     )
-    expect(stdout.trim()).toBe("function")
+    expect(stdout.trim()).toBe("function function function function")
   })
 
   it("bundles one copy of each module-state library", async () => {

@@ -1,5 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router"
 
 export const Route = createFileRoute("/")({
-  component: () => <p>Simetra</p>,
+  component: () => (
+    <main className="app-page">
+      <p>Simetra</p>
+    </main>
+  ),
 })

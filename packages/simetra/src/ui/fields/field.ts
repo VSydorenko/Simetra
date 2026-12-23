@@ -11,7 +11,11 @@ import {
   type CatalogEntryAttribute,
   type CommandError,
 } from "simetra/model"
-import { useMessage } from "../messages"
+import { useTexts } from "../messages"
+import type { FieldControl } from "../primitives/field"
+import { TextArea, TextInput } from "../primitives/input"
+import { Select } from "../primitives/select"
+import { Switch } from "../primitives/switch"
 import { refPresentation } from "./ref-presentation"
 
 /** How a logical type is shown and edited in the slice (P4-D spec §5.3). */
@@ -57,10 +61,29 @@ function fieldKind(a: CatalogEntryAttribute): FieldKind {
   }
 }
 
+/** Число стоїть праворуч: у полі вводу й у колонці списку. */
+export function isNumeric(attribute: CatalogEntryAttribute): boolean {
+  const kind = fieldKind(attribute)
+  return kind === "integer" || kind === "decimal"
+}
+
+/** Багаторядковий текст займає всю ширину картки. */
+export function isLongText(attribute: CatalogEntryAttribute): boolean {
+  return fieldKind(attribute) === "longText"
+}
+
 /** Whether the slice can edit the attribute at all; the rest is read-only. */
 export function isEditableType(attribute: CatalogEntryAttribute): boolean {
   const kind = fieldKind(attribute)
   return kind !== "object" && kind !== "uuid" && kind !== "unsupported"
+}
+
+/**
+ * How a label names the editor of the attribute: the list of an enumeration
+ * opens on a press, so its label only names it.
+ */
+export function labelBy(attribute: CatalogEntryAttribute): "for" | "id" {
+  return fieldKind(attribute) === "enum" ? "id" : "for"
 }
 
 export interface FieldViewProps {
@@ -77,14 +100,13 @@ export function FieldView({
   value,
   target,
 }: FieldViewProps): ReactElement {
-  const yes = useMessage("value.yes")
-  const no = useMessage("value.no")
-  const notInSlice = useMessage("value.notInSlice")
+  const { message } = useTexts()
   const kind = fieldKind(attribute)
   let text: string
-  if (kind === "unsupported") text = notInSlice
+  if (kind === "unsupported") text = message("value.notInSlice")
   else if (value === null || value === undefined) text = ""
-  else if (kind === "boolean") text = value === true ? yes : no
+  else if (kind === "boolean")
+    text = message(value === true ? "value.yes" : "value.no")
   else if (kind === "enum") {
     text =
       attribute.enumValues?.find((v) => v.name === value)?.label ??
@@ -105,7 +127,13 @@ export function FieldView({
   )
 }
 
-export interface FieldEditorProps {
+/**
+ * `id` and the `aria-*` properties go to the control itself. A `<label for>`
+ * names it; name an enumeration through `aria-labelledby` instead, because a
+ * press on a `for` label opens its list. `name` of an enumeration stands on
+ * the hidden input that carries the value into a form.
+ */
+export interface FieldEditorProps extends FieldControl {
   attribute: CatalogEntryAttribute
   value: unknown
   /**
@@ -166,7 +194,9 @@ export function FieldEditor({
   value,
   onChange,
   disabled,
+  ...control
 }: FieldEditorProps): ReactNode {
+  const { message } = useTexts()
   const kind = fieldKind(attribute)
   if (!isEditableType(attribute)) {
     return createElement(FieldView, { attribute, value })
@@ -182,6 +212,10 @@ export function FieldEditor({
     else onChange(next)
   }
   const common = {
+    id: control.id,
+    "aria-labelledby": control["aria-labelledby"],
+    "aria-describedby": control["aria-describedby"],
+    "aria-invalid": control["aria-invalid"],
     name: attribute.name,
     "data-field": attribute.name,
     disabled,
@@ -189,35 +223,32 @@ export function FieldEditor({
   const text = value === null || value === undefined ? "" : String(value)
   switch (kind) {
     case "boolean":
-      return createElement("input", {
+      return createElement(Switch, {
         ...common,
-        type: "checkbox",
         checked: value === true,
         onChange: (e: ChangeEvent<HTMLInputElement>) => emit(read(kind, e)),
       })
     case "longText":
-      return createElement("textarea", {
+      return createElement(TextArea, {
         ...common,
         value: text,
         onChange: (e: ChangeEvent<HTMLTextAreaElement>) => emit(e.target.value),
       })
     case "enum":
-      return createElement(
-        "select",
-        {
-          ...common,
-          value: text,
-          onChange: (e: ChangeEvent<HTMLSelectElement>) =>
-            emit(e.target.value === "" ? null : e.target.value),
-        },
-        createElement("option", { key: "", value: "" }, ""),
-        ...(attribute.enumValues ?? []).map((v) =>
-          createElement("option", { key: v.name, value: v.name }, v.label)
-        )
-      )
-    default:
-      return createElement("input", {
+      return createElement(Select, {
         ...common,
+        options: (attribute.enumValues ?? []).map((v) => ({
+          value: v.name,
+          label: v.label,
+        })),
+        value: text === "" ? null : text,
+        emptyLabel: message("value.notSelected"),
+        onChange: emit,
+      })
+    default:
+      return createElement(TextInput, {
+        ...common,
+        numeric: isNumeric(attribute),
         type:
           kind === "date"
             ? "date"
