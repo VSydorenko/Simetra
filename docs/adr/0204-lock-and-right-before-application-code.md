@@ -3,7 +3,7 @@
 Status: accepted 2026-12-23
 Decided by: architect
 Supersedes in part: [ADR-0096](0096-cas-by-fields-in-kernel.md) (звірка за версією для об'єкта з `beforeWrite`; очікувані значення в `save`)
-Spec: [життєвий цикл об'єкта](../superpowers/specs/2026-12-23-object-lifecycle-design.md) §5.1, §5.2, §5.3
+Spec: [життєвий цикл об'єкта](../superpowers/specs/2026-12-23-object-lifecycle-server-design.md) §5.1, §5.2, §5.3
 
 ## Context
 
