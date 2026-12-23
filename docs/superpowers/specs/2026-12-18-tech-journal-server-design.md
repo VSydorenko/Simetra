@@ -199,7 +199,7 @@ T3 стають подіями подробиць:
 | помилка бази, яку `logsDatabaseError` судить для журналу (Ж2 розширює правило) | `runtime.database-error` |
 | виняток хука, `misuse` контексту хука | `runtime.hook-error` |
 | аномалія відповіді бази: `COMMIT` відповів іншим тегом, відповідь не тієї форми, аномалія черги | `runtime.database-error` без `database.sqlstate`, причина `exception` |
-| відмова всередині фази цілі позначки ([поширення позначки](2026-12-22-mark-propagation-design.md) §5.5): первинні `code` і `reason`, `object` і `phase` — фази цілі, без id рядка | `runtime.target-refused`, щонайбільше одна на спробу |
+| відмова всередині фази цілі позначки ([Команда сервера](../../architecture/server-command.md) «Помилки»): первинні `code` і `reason`, `object` і `phase` — фази цілі, без id рядка | `runtime.target-refused`, щонайбільше одна на спробу |
 | ціль позначки, довідника якої каталог хоста не знає | `runtime.database-error` з `code` `runtime.mark-target-unknown` і `object` — UUID довідника |
 | пізня дія ручки транзакції | `runtime.late-action`, щонайбільше одна на чергу |
 | виняток звільнення з'єднання (після `COMMIT` чи після відкату) | `runtime.release-error` |

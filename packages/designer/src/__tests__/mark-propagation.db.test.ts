@@ -31,8 +31,8 @@ import {
 } from "./support/db"
 
 /**
- * Поширення позначки через `run` (спека поширення позначки §5.4–§5.6): форма
- * відповіді справжньої функції переліку, `NULL` у версії ядра цілі, версії
+ * Поширення позначки через `run` (`docs/architecture/server-command.md` «Фази цілей
+ * позначки»): форма відповіді справжньої функції переліку, `NULL` у версії ядра цілі, версії
  * рядків, відкат і сигнали — рішення Postgres, порт-фейк їх не доводить.
  */
 
@@ -231,7 +231,7 @@ describe("mark propagation through run", () => {
     )
   })
 
-  // І-10. Відмова хука, а не бази: помилка SQL сама перервала б транзакцію.
+  // Відмова хука, а не бази: помилка SQL сама перервала б транзакцію.
   it("a rejection in onWrite of the last target rolls back every phase before it", async () => {
     const t = await plant(env, chain())
     const seen: string[] = []
@@ -366,7 +366,7 @@ describe("mark propagation through run", () => {
     expect(rows).toEqual([{ mark: true }, { mark: true }])
   })
 
-  // І-7: пакет, у якому рядок змінила лише платформа, проходить, а зміна хука
+  // Пакет, у якому рядок змінила лише платформа, проходить, а зміна хука
   // не губиться. Хук кореня міняє рядок до фази цілі: версія «до» тоді не
   // версія операції.
   describe("a batch of the group and its row", () => {
@@ -543,7 +543,7 @@ describe("mark propagation through run", () => {
     ])
   })
 
-  // І-8, відмова на `COMMIT`: порушення настає у фазі цілі, а відмову дає вже
+  // Відмова на `COMMIT`: порушення настає у фазі цілі, а відмову дає вже
   // команда, тож вона називає об'єкт, але не id рядка й не версію.
   it("a deferred constraint broken by a target's hook refuses on COMMIT, unreduced", async () => {
     const t = await plant(env, chain())

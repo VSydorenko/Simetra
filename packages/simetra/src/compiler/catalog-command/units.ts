@@ -2185,8 +2185,8 @@ function markDeletionFunction(
           invalid(sqlLiteral(E.invalid.expectedVersion)),
         ])),
     ...parts.context(action, root),
-    // Замки ієрархій усього замикання — завжди й до замка рядка (спека
-    // поширення позначки §5.3): перелік цілей іде вже після ядра кореня, і
+    // Замки ієрархій усього замикання — завжди й до замка рядка
+    // (`docs/architecture/write-core.md` «Порядок замків»): перелік цілей іде вже після ядра кореня, і
     // замок, узятий аж там, дві команди брали б навхрест. Власний серед них
     // потрібен і обробнику `beforeWrite`, що присвоює батька.
     ...(contract.marking?.locks ?? []).map(
@@ -2690,7 +2690,7 @@ const principalNotPending = `RAISE EXCEPTION USING ERRCODE = '${E.principalNotPe
  * рівня в скоупі учасника (функції фактів, права початку транзакції) —
  * `no-right`. Запис — функція провізії; ядро повертає рядок учасника після
  * заповнення, як `update` довідника членства (Р-ПМ1-9), і версію «до», яку
- * функція провізії прочитала під своїм замком (Р-1061-8).
+ * функція провізії прочитала під своїм замком.
  */
 function principalProvisionMemberFunction(
   contract: CatalogCommandContract,

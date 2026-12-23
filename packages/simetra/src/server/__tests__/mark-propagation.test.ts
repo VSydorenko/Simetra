@@ -39,8 +39,8 @@ import {
 } from "./harness"
 
 /**
- * Поширення позначки видалення в T3 (спека поширення позначки §5.4, §5.5):
- * порядок операторів, версії, лік фаз і зведення відмов. Перелік дає фейк; що
+ * Поширення позначки видалення в T3 (`docs/architecture/server-command.md`
+ * «Фази цілей позначки», «Помилки»): порядок операторів, версії, лік фаз і зведення відмов. Перелік дає фейк; що
  * саме він містить, доводять тести бази.
  */
 
@@ -641,7 +641,7 @@ describe("a refusal of the list", () => {
     )
   })
 
-  // Р-1061-7: стара збірка хоста над новою базою.
+  // Стара збірка хоста над новою базою.
   it.each([
     ["is not in the host catalog", key(77)],
     ["has no markDeletion in the host catalog", unmarkable.id],
@@ -883,7 +883,7 @@ describe("a refusal inside a target phase", () => {
   ])("%s", async (_, args, error, primary) => {
     const { error: thrown, db, log } = await fails(...args)
     expect(thrown).toStrictEqual({ ...error, fate: "not_applied" })
-    // І-10: перша ціль відбулась, а команда відкочена.
+    // Перша ціль відбулась, а команда відкочена.
     expect(cores(db.calls, "deal")[0]).toEqual([DEAL_1, null, "true"])
     expect(texts(db.calls)).not.toContain("COMMIT")
     expect(db.calls.slice(-2)).toEqual([ROLLBACK, { release: false }])
