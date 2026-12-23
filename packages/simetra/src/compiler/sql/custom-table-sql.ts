@@ -16,7 +16,7 @@ export const CASCADING_FK_ACTIONS: ReadonlySet<FkAction> = new Set([
 ])
 
 /** Вираз метаданих таблиці: JSON-вказівник поля, текст і чи це `DEFAULT`. */
-export interface DeclaredExpression {
+interface DeclaredExpression {
   pointer: string
   text: string
   column?: true

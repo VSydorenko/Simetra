@@ -114,8 +114,8 @@ const EXECUTE_NARROWED_HINTS: Record<
     uk: "Функція SECURITY DEFINER без сесії не має користувача для перевірки, тож план відкличе цей EXECUTE. Якщо потрібен анонімний доступ, спершу зробіть функцію SECURITY INVOKER.",
   },
   "outside-assignments": {
-    en: "The platform derives the EXECUTE of this function from its declaration or its platform form, and this role is not among them, so the plan revokes it. Name the role in the derived assignments (the callers of the declaration, or a caller policy of the policy function with the role and SELECT on its table) if it must keep the access.",
-    uk: "EXECUTE цієї функції платформа виводить з її декларації чи форми платформи, і цієї ролі серед них немає, тож план його відкличе. Якщо доступ має лишитися, назвіть роль у виведених призначеннях (викликачі декларації чи політика-викликач функції політики з цією роллю і SELECT на її таблиці).",
+    en: "The platform derives the EXECUTE of this function from its declaration or its platform form, and this role is not among them, so the plan revokes it. To keep the access of a declared function, name the role in the callers of the declaration; of a policy function, add a caller policy with the role and SELECT on its table. Do not name the role for a set function of a scope kind: only its owner executes it, so call simetra.rights_scope_set('<scope kind id>'::uuid) instead. A values function of an access dimension has no wrapper: the extent of a role grant sets the access by the dimension.",
+    uk: "EXECUTE цієї функції платформа виводить з її декларації чи форми платформи, і цієї ролі серед них немає, тож план його відкличе. Щоб зберегти доступ до задекларованої функції, назвіть роль у викликачах декларації; до функції політики — додайте політику-викликача з цією роллю і SELECT на її таблиці. Для функції множини виду скоупу роль не називайте: її виконує лише власник, тож кличте simetra.rights_scope_set('<id виду скоупу>'::uuid). Функція значень виміру доступу обгортки не має: доступ за виміром задає обсяг (extent) гранту ролі.",
   },
 }
 
@@ -2127,8 +2127,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.function} — форма платформи (${p.form}): її EXECUTE задають метадані, а не декларація`,
     hint: {
-      en: "Set functions of scope kinds, subscription handlers and values functions of access dimensions get their grants from the platform. Remove the declaration of this function.",
-      uk: "Функції множини видів скоупу, обробники підписок і функції значень вимірів доступу отримують гранти від платформи. Видаліть декларацію цієї функції.",
+      en: "Only the owner has EXECUTE on the set function of a scope kind and on the values function of an access dimension: the platform alone calls them. Subscription handlers and policy functions get their grants from the platform. Remove the declaration of this function.",
+      uk: "EXECUTE на функцію множини виду скоупу й на функцію значень виміру доступу має лише власник: їх кличе тільки платформа. Обробники підписок і функції політик отримують гранти від платформи. Видаліть декларацію цієї функції.",
     },
   },
   "sql.declaration-platform-form-widens": {
@@ -2141,8 +2141,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         ? `${p.function} стала формою платформи (${p.form}): її декларацію видалено, і форма відкриває EXECUTE ще й ${p.roles}`
         : `${p.function} стала формою платформи (${p.form}), але її декларацію не видалено: форма відкрила б EXECUTE ще й ${p.roles}; розширте декларацію через declare-function або не робіть функцію формою платформи`,
     hint: {
-      en: "The platform derives the grants of a platform form from the metadata, and they are wider than the callers the declaration named. Check that these roles may call the function, or keep it out of the platform form.",
-      uk: "Гранти форми платформи виводить платформа з метаданих, і вони ширші за викликачів, яких називала декларація. Перевірте, що цим ролям можна кликати функцію, або не робіть її формою платформи.",
+      en: "The platform derives EXECUTE of a policy function from TO of the policies that call it, and these roles are wider than the callers the declaration named. Check that these roles may call the function, or keep it out of those policies.",
+      uk: "EXECUTE функції політики платформа виводить з TO політик, що її кличуть, і ці ролі ширші за викликачів, яких називала декларація. Перевірте, що цим ролям можна кликати функцію, або не кличте її з цих політик.",
     },
   },
   "sql.declaration-execute-widened": {

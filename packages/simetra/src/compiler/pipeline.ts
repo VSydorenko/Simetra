@@ -677,7 +677,8 @@ export async function runStages(
   const users = usersContractOf(stage1.objects, physical)
   // Дослівні функції множини видів скоупу — факт актора `scopeSets`
   // (`docs/architecture/rights.md` «Політики читання»): ті самі функції, що
-  // отримують гранти форми `setFunction`, з видом.
+  // названі в `setFunction` метаданих, з видом. `EXECUTE` на них — лише
+  // власнику.
   const scopeSetFunctions = scopeKinds
     .filter((kind) =>
       stage1.project!.scopeKinds.some(

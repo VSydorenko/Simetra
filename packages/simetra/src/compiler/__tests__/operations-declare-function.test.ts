@@ -25,6 +25,7 @@ import {
 } from "./helpers"
 import {
   POLICY_FUNCTIONS_FILE,
+  POLICY_SQL,
   declaredPolicyFiles,
 } from "./fixtures/policy-function"
 import { withRoles } from "./fixtures/rights"
@@ -430,6 +431,34 @@ describe("declareFunction: other records and verbatim grants", () => {
     )
     expect(warning!.params).toMatchObject({ name: "f", declined: 1 })
     expect(result.written).toBe(true)
+  })
+
+  // Мутація: `toPlatformFormsAfter` без `except` — перехід відхилено, і
+  // мутація відмовляє з `sql.declaration-platform-form`.
+  it("removes the record of a function this change turns into a policy function", async () => {
+    // Сусід `sets.h` з викликачами відкриває схему, тож `sets.f` — ще не форма
+    const files = declaredPolicyFiles({ f: [] })
+    files.set(
+      POLICY_SQL,
+      files.get(POLICY_SQL)! +
+        "CREATE FUNCTION sets.h() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT 1 $$;\n"
+    )
+    const h = { function: { schema: "sets", name: "h" } }
+    const opened = JSON.parse(files.get(POLICY_FUNCTIONS_FILE)!) as {
+      functions: unknown[]
+    }
+    opened.functions.push({ id: uuid(7200), ...h, callers: ["user"] })
+    files.set(POLICY_FUNCTIONS_FILE, JSON.stringify(opened))
+    const result = await declare(files, { ...h, callers: [] })
+    expect(codesOf(result)).toEqual([])
+    expect(
+      recordsOf(result, POLICY_FUNCTIONS_FILE).map((r) => r.function.name)
+    ).toEqual(["h"])
+    const [warning] = result.diagnostics.filter(
+      (d) => d.code === "sql.declaration-platform-form-widens"
+    )
+    expect(warning!.params).toMatchObject({ name: "f", roles: "user" })
+    expect(warning!.params).not.toHaveProperty("declined")
   })
 
   it("removes a record the platform form covers with the same callers", async () => {
