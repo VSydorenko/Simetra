@@ -249,6 +249,58 @@ describe.concurrent("widened rights", () => {
     })
   })
 
+  // Метадані партиціоновану таблицю й складений тип не оголошують, але жива
+  // база їх має, і план замінює їх поданням та переліком. Наявність судить
+  // «відношення» чи «тип», а не точний вид: заміна не новий об'єкт
+  it("asks for a wider right of an object that replaces one of another exact kind", async () => {
+    const same = await compiled({
+      [NOTES]: notes({ type: "Text" }),
+      "pg-enums/Hue/Hue.meta.json": {
+        id: uuid(9303),
+        kind: "PgEnum",
+        name: "Hue",
+        physicalName: "hue",
+        values: ["red"],
+      },
+      "sql/app/rights.sql": [
+        "CREATE VIEW app.v AS SELECT 1 AS x;",
+        `GRANT SELECT ON TABLE app.v TO ${USER};`,
+      ].join("\n"),
+    })
+    await inTarget(EMPTY, async (url) => {
+      await establish(url, same)
+      // Складений тип `PUBLIC` відкриває сам: без `REVOKE` перелік, що його
+      // заміняє, нічого б не розширив
+      await query(
+        url,
+        `drop view app.v;
+         create table app.v (x integer) partition by range (x);
+         drop type app.hue;
+         create type app.hue as (a integer);
+         revoke all on type app.hue from public`
+      )
+      expect(
+        await query(
+          url,
+          `select c.relkind, t.typtype
+           from pg_class c, pg_type t
+           where c.oid = 'app.v'::regclass and t.oid = 'app.hue'::regtype`
+        )
+      ).toEqual([{ relkind: "p", typtype: "c" }])
+      const artifact = planned(await plan(url, same))
+      expect(artifact.permissionItems).toEqual([
+        {
+          token: "access:app.v",
+          summary: [`grants SELECT on relation app.v to ${USER}`],
+        },
+        {
+          token: "access:type:app.hue",
+          summary: ["grants USAGE on type app.hue to public"],
+        },
+      ])
+    })
+  })
+
   it("asks nothing for an added attribute of an existing table", async () => {
     const before = await compiled({ [PARTY]: party() })
     const after = await compiled({
