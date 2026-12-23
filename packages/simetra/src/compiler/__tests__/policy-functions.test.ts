@@ -915,6 +915,7 @@ describe("checkPolicyFunctionHeads", () => {
       foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
+      sets: new Map(),
       parse,
       plpgsql,
     }
@@ -941,6 +942,7 @@ describe("checkPolicyFunctionHeads", () => {
       foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
+      sets: new Map(),
       parse,
       plpgsql,
     }
@@ -971,6 +973,7 @@ describe("checkPolicyFunctionHeads", () => {
       foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
+      sets: new Map(),
       parse,
       plpgsql,
     }

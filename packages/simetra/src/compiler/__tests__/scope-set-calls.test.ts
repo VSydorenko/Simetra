@@ -655,6 +655,49 @@ describe("sql.scope-set-direct-call in repair mode: one error per call site", ()
   })
 })
 
+// Тіло функції множини судиться як власний корінь: його вади не лягають на
+// голову, що її кличе, інакше режим ремонту лишався б без моделі.
+describe("a head calling a set function is not charged with its body", () => {
+  const ORG_ASSIGNMENTS = "public.org_role_assignments"
+  const teamIds = (body: string, pinned = PINNED) =>
+    `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinned} AS $$ ${body} $$;\n`
+
+  it.each([
+    {
+      name: "a body that reads a rights table",
+      set: teamIds(`SELECT a.id FROM ${ORG_ASSIGNMENTS} a`),
+      own: [],
+    },
+    {
+      name: "a shell with another TimeZone",
+      set: teamIds(
+        "SELECT NULL::uuid",
+        PINNED.replace("'UTC'", "'Europe/Kyiv'")
+      ),
+      own: [{ code: "sql.head-settings", file: SCOPE_FUNCTIONS_FILE }],
+    },
+  ])("$name", async ({ set, own }) => {
+    const sql = {
+      [SHARED]: query(
+        "public.region_ids",
+        DIRECT,
+        `STABLE SECURITY DEFINER ${PINNED}`
+      ),
+      [SCOPE_FUNCTIONS_FILE]: set,
+    }
+    const layers = [dimensionFunction()]
+    const all = [teamScopeKind(), promotableTaskNote(), ...layers]
+    expect(await findings(sql, layers, { repair: true })).toEqual([
+      ...own,
+      refusal(SHARED, "function:public.region_ids()"),
+    ])
+    expect(
+      (await compiledPolicyDomain(sql, all, { repair: true })).model
+    ).toBeDefined()
+    expect((await compiledPolicyDomain(sql, all)).model).toBeUndefined()
+  })
+})
+
 /*
  * Збирач знає функцію множини, лише коли вона є в SQL. Поки її немає, кликати
  * нічого, а проєкт відмовляє помилка поза класом ремонту; щойно вона з'явиться,
@@ -667,14 +710,18 @@ describe("a set function the metadata names but no file creates", () => {
   const layers = [mirror({ parentDefault: DIRECT })]
 
   it("is refused as missing, without a model in repair mode either", async () => {
+    // Без `DEFAULT` таблиці: його виклик відмовив би й перелік виразів, і
+    // відсутність моделі не доводила б, що її прибирає саме ця помилка.
     const result = await compiledPolicyDomain(
       { ...CALLS, [SCOPE_FUNCTIONS_FILE]: "" },
-      [teamScopeKind(), promotableTaskNote(), ...layers],
+      [teamScopeKind(), promotableTaskNote()],
       { repair: true }
     )
-    expect(result.diagnostics.map((d) => d.code)).toContain(
-      "scope.set-function-missing"
-    )
+    expect(
+      result.diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => d.code)
+    ).toEqual(["scope.set-function-missing"])
     expect(result.model).toBeUndefined()
   })
 
@@ -802,6 +849,17 @@ describe("sql.dimension-values-direct-call: a project with a dimension only", ()
         query("tools.w", "tools.dims()", "STABLE SECURITY DEFINER") +
         "REVOKE EXECUTE ON FUNCTION tools.w() FROM PUBLIC, simetra_anon, simetra_user;\n",
       unit: "function:tools.w()",
+    },
+    {
+      // Голова: обхід у тіло `tools.dims` не заходить, відмовляє лише збирач.
+      name: "a policy function (head)",
+      sql:
+        query(
+          "sets.mine",
+          "tools.dims()",
+          `STABLE SECURITY DEFINER ${PINNED}`
+        ) + POLICY.replace("tools.dims()", "sets.mine()"),
+      unit: "function:sets.mine()",
     },
     {
       name: "a view",

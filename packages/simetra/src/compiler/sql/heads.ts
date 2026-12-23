@@ -28,6 +28,7 @@ import { unitCalls, unitRelations } from "./dependencies"
 import { routineBody } from "./function-body"
 import { FOREIGN_SESSION_FUNCTIONS } from "./provider-foreign"
 import { relationNameText, type SqlParser } from "./parse"
+import { platformSetFunctions, type PlatformSet } from "./scope-set-calls"
 import type {
   PlpgsqlExpression,
   PlpgsqlParser,
@@ -107,7 +108,8 @@ export interface HeadJudgement {
  * пошуку предвизначеного й віртуальних таблиць і поіменні функції провайдера
  * (`docs/architecture/application-sql.md` «Голови»); `builtins` — дозвільний
  * перелік вбудованих; `wrappers` — `схема.ім'я` обгортки блоку рухів за
- * `blockHeadKey`.
+ * `blockHeadKey`; `sets` — функції множини й значень виміру, у тіло яких
+ * обхід не заходить.
  */
 export interface HeadScope {
   units: readonly VerbatimUnit[]
@@ -117,6 +119,7 @@ export interface HeadScope {
   foreign: ReadonlySet<string>
   builtins: ReadonlySet<string>
   wrappers: ReadonlyMap<string, string>
+  sets: ReadonlyMap<string, PlatformSet>
   parse: SqlParser
   plpgsql: PlpgsqlParser
 }
@@ -185,6 +188,7 @@ export function headScope(
     // вбудована загального переліку не стає дозволеною в голові сама.
     builtins: new Set(HEAD_BUILTINS),
     wrappers,
+    sets: platformSetFunctions(project),
     parse,
     plpgsql,
   }
@@ -983,6 +987,10 @@ class Walk {
       if (!this.scope.builtins.has(name)) this.report(chain, "call", qualified)
       return
     }
+    // Межа двох суддів: виклик функції множини відмовляє `checkFunctionCallers`
+    // за тим самим набором `platformSetFunctions`, а тіло судиться як власний
+    // корінь (`queryHeads`).
+    if (this.scope.sets.has(qualified)) return
     const routines = this.index.routinesNamed(name, schema)
     if (routines.length > 0) {
       if (routines.some((u) => u.class !== "function")) {
@@ -1266,8 +1274,8 @@ function handlersOf(
 
 /**
  * Функції множини й функції значень виміру — функції-запити: корені голів.
- * Ціллю виклику голови дослівна функція множини не буває (`Walk.call`,
- * Р-F1-10) — її тіло судиться лише як корінь свого виду.
+ * Обхід іншої голови в їхнє тіло не заходить (`Walk.call`, Р-F1-10): воно
+ * судиться лише як власний корінь.
  */
 export function queryHeads(project: Project): Set<string> {
   return new Set([
