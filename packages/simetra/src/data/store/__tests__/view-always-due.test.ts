@@ -6,7 +6,7 @@ import { QUIET_MS } from "../receiver"
 import { DISCARDS_MAX } from "../session"
 import { createCoreSource, createReadLimiter } from "../source"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import type { Key, ViewHandle, ViewSpec } from "../types"
+import type { CoreLimits, Key, ViewHandle, ViewSpec } from "../types"
 import {
   ORG,
   S,
@@ -493,6 +493,45 @@ describe("the rights past the discard bound (#1182)", () => {
     }
   }
 
+  const LINES = [{ ref: key(901), qty: 1, lineNumber: 1 }]
+  const LINES_VIEW: ViewSpec = {
+    kind: "section",
+    object: TASK,
+    owner: key(1),
+    section: "lines",
+  }
+
+  /**
+   * Сесія зі знімком прав, що бачила обидві епохи; `cross` заводить її за межу
+   * записами покинутої епохи, а не читаннями виглядів, тож їхній стан — власний.
+   */
+  const atBound = async (limits: Partial<CoreLimits> = {}) => {
+    const h = setup({ rightsSnapshot: true, objects: [taskR, org], limits })
+    grant(h.fake, ANY())
+    seed(h.fake, 1, 9)
+    const pass = (epoch: string) =>
+      h.core.commit(
+        (w) =>
+          void w.apply(
+            TASK,
+            { rows: [], absent: [] },
+            h.core.readEpoch(),
+            epoch
+          ),
+        h.core.token()
+      )
+    pass(EA)
+    pass(EB)
+    h.fake.epoch = EB
+    h.core.requestRights()
+    await settle()
+    const cross = () => {
+      for (let i = 0; i < DISCARDS_MAX; i++) pass(EA)
+      expect(h.inspect.versionEpochs().unavailable).toBe(true)
+    }
+    return { ...h, cross }
+  }
+
   it("the lost scope hides the value: one read of the rights, no read of rows", async () => {
     const h = await pastBound()
     grant(h.fake, LOST())
@@ -515,7 +554,7 @@ describe("the rights past the discard bound (#1182)", () => {
     expect(h.rowReads()).toBe(0)
   })
 
-  it("any to own to any: the hidden value stays hidden, a new session reads it", async () => {
+  it("any to own to any: the hidden value stays hidden", async () => {
     const h = await pastBound()
     grant(h.fake, OWN())
     await advance(INTERVAL)
@@ -527,6 +566,39 @@ describe("the rights past the discard bound (#1182)", () => {
     await advance(INTERVAL)
     expect(h.view.getSnapshot().rows).toMatchObject([{ state: "hidden" }])
     expect(h.rowReads()).toBe(0)
+  })
+
+  // Вигляди показані й `ready`: їх не позначено межею, тож читання спиняє лише
+  // таблиця допуску. ТЧ ховає рядки разом із власником.
+  it("a shown row and its section: no read on any change of the rights, a new session reads both", async () => {
+    const h = await atBound()
+    h.fake.setLines(TASK, key(1), "lines", LINES)
+    const view = h.core.view(keysView(1))
+    watch(view)
+    await settle()
+    const section = h.core.view(LINES_VIEW)
+    watch(section)
+    await settle()
+    expect(section.getSnapshot()).toMatchObject({
+      status: "ready",
+      section: { complete: true, lines: [{ values: { qty: 1 } }] },
+    })
+    h.cross()
+    const from = readsOf(h.fake, TASK).length
+    for (const next of [OWN, ANY, OWN, ANY]) {
+      grant(h.fake, next())
+      await advance(INTERVAL)
+      expect(h.core.rights()?.rightsVersion).toBe(h.fake.rightsVersion)
+      expect(view.getSnapshot()).toMatchObject({
+        status: "ready",
+        rows: [{ state: "hidden" }],
+      })
+      expect(section.getSnapshot()).toMatchObject({
+        status: "ready",
+        section: { complete: false, lines: [] },
+      })
+      expect(readsOf(h.fake, TASK)).toHaveLength(from)
+    }
 
     const fresh = createCore({
       subject: "u1",
@@ -541,13 +613,145 @@ describe("the rights past the discard bound (#1182)", () => {
       rightsSnapshot: true,
     })
     collectCore(fresh, h.fake)
-    const view = fresh.view(keysView(1))
-    watch(view)
+    const again = fresh.view(keysView(1))
+    watch(again)
+    const lines = fresh.view(LINES_VIEW)
+    watch(lines)
     await settle()
-    expect(view.getSnapshot().rows).toMatchObject([
+    expect(again.getSnapshot().rows).toMatchObject([
       { state: "synced", values: { title: "t1" } },
     ])
+    expect(lines.getSnapshot()).toMatchObject({
+      status: "ready",
+      section: { complete: true, lines: [{ values: { qty: 1 } }] },
+    })
     fresh.close("disposed")
+  })
+
+  it("resume() reads the rights, but not an aged view", async () => {
+    const h = await atBound()
+    const view = h.core.view(keysView(1))
+    watch(view)
+    await settle()
+    h.cross()
+    h.core.suspend()
+    await advance(2 * INTERVAL)
+    const from = readsOf(h.fake, TASK).length
+    const rights = h.fake.rightsReads.length
+    h.core.resume()
+    await settle()
+    expect(h.fake.rightsReads).toHaveLength(rights + 1)
+    expect(readsOf(h.fake, TASK)).toHaveLength(from)
+    expect(view.getSnapshot()).toMatchObject({ status: "ready" })
+  })
+
+  // Завантаження, що вже почалось, мусить дійти кінцевого стану: дає його
+  // відкинута відповідь, тож один запит за межею — ціна цього.
+  const UNAVAILABLE = {
+    status: "error",
+    error: { code: "command.unavailable" },
+  }
+
+  it("a first load in its discard pause at the crossing (M8): one read, then the error", async () => {
+    const h = await atBound()
+    h.fake.epoch = EA
+    const view = h.core.view(keysView(1))
+    watch(view)
+    await settle()
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    expect(view.getSnapshot().status).toBe("loading")
+    h.cross()
+    const from = readsOf(h.fake, TASK).length
+    await advance(3 * INTERVAL)
+    expect(readsOf(h.fake, TASK)).toHaveLength(from + 1)
+    expect(view.getSnapshot()).toMatchObject(UNAVAILABLE)
+  })
+
+  it("a page in its discard pause at the crossing (P2): one read, then the error; the direction is free", async () => {
+    const h = await atBound({ windowPage: 3 })
+    const view = h.core.view({ kind: "window", object: TASK })
+    watch(view)
+    await settle()
+    expect(view.getSnapshot().rows).toHaveLength(3)
+    h.fake.epoch = EA
+    view.loadAfter()
+    await settle()
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    h.cross()
+    const from = readsOf(h.fake, TASK).length
+    await advance(3 * INTERVAL)
+    expect(readsOf(h.fake, TASK)).toHaveLength(from + 1)
+    expect(view.getSnapshot()).toMatchObject(UNAVAILABLE)
+    // Нова дія користувача читає: зайнятий напрямок її проковтнув би.
+    view.loadAfter()
+    await settle()
+    expect(readsOf(h.fake, TASK)).toHaveLength(from + 2)
+  })
+
+  /** Перше завантаження в польоті за межею; `narrow` застосовує знімок прав. */
+  const loadingPastBound = async () => {
+    const h = await atBound()
+    h.fake.hold = () => true
+    const view = h.core.view(keysView(1))
+    watch(view)
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    h.cross()
+    const from = readsOf(h.fake, TASK).length
+    const narrow = async (snapshot: ReturnType<typeof ANY>) => {
+      grant(h.fake, snapshot)
+      h.core.requestRights()
+      await settle()
+      expect(h.core.rights()?.rightsVersion).toBe(h.fake.rightsVersion)
+    }
+    return {
+      ...h,
+      view,
+      narrow,
+      reads: () => readsOf(h.fake, TASK).length - from,
+    }
+  }
+
+  it("a first load superseded by narrowed rights (M6): one read, then the error; later snapshots read nothing", async () => {
+    const h = await loadingPastBound()
+    await h.narrow(OWN())
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await advance(INTERVAL)
+    expect(h.reads()).toBe(1)
+    expect(h.view.getSnapshot()).toMatchObject(UNAVAILABLE)
+    for (const next of [ANY, OWN]) {
+      await h.narrow(next())
+      await advance(INTERVAL)
+    }
+    expect(h.reads()).toBe(1)
+    expect(h.view.getSnapshot()).toMatchObject(UNAVAILABLE)
+  })
+
+  it("two narrowings in a row over one load: one read per superseded flight, none after the error", async () => {
+    const h = await loadingPastBound()
+    // Обидва знімки заступають той самий політ: наступник у черзі один.
+    await h.narrow(OWN())
+    await h.narrow(ANY())
+    expect(h.reads()).toBe(0)
+    h.fake.take(0).answer()
+    await settle()
+    expect(h.reads()).toBe(1)
+    expect(h.view.getSnapshot().status).toBe("loading")
+    // Тепер летить наступник: його заступає ще один знімок.
+    await h.narrow(OWN())
+    expect(h.reads()).toBe(1)
+    h.fake.take(0).answer()
+    await settle()
+    expect(h.reads()).toBe(2)
+    h.fake.take(0).answer()
+    await settle()
+    expect(h.view.getSnapshot()).toMatchObject(UNAVAILABLE)
+    await h.narrow(ANY())
+    await advance(INTERVAL)
+    expect(h.reads()).toBe(2)
+    expect(h.fake.pending).toHaveLength(0)
+    expect(h.view.getSnapshot()).toMatchObject(UNAVAILABLE)
   })
 
   it("failing reads of the rights without a requirement: one per interval, the value stays", async () => {

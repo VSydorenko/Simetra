@@ -3608,7 +3608,7 @@ export async function runModelOn(
     sub.status === "error" && sub.error === EPOCH_UNAVAILABLE
   // Після межі відкинутих планувальник не читає жодного вигляду до нової
   // сесії (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): не лише того, що сам у `unavailable`. Явне читання
-  // (`revalidate`, `resume()`) цього правила не знає.
+  // (`revalidate`) цього правила не знає, а `resume()` — знає (R6, §5.3 спеки ядра).
   const sessionDown = () => inspect.versionEpochs().unavailable
   /** Ціль планувальника очима моделі (`client-data.md` «Стан цілі»), не функцією ядра. */
   const isTarget = (sub: Subset, tab: boolean = core.visible) =>
@@ -4998,8 +4998,10 @@ export async function runModelOn(
         // Вимогу «ціль відстала від шапки» читає перший `commit`, що зачепив
         // вигляд, і в паузі збою теж (спека ядра §5.2; рядки 14 і 25 §5.14).
         const byHeader = (sub: Subset) => requires(sub, "target-behind-header")
+        // За межею відкинутих `resume()` рядків не читає: жоден вигляд, хоч старий.
+        const down = sessionDown()
         const youngNow = (sub: Subset) =>
-          !byResume(sub) && !byTick(sub) && !byRequirement(sub)
+          down || (!byResume(sub) && !byTick(sub) && !byRequirement(sub))
         for (const sub of readers) {
           if (inPause(sub, at)) pausedViews.set(sub, pauseOf(dueOf(sub)))
           if (youngNow(sub)) youngViews.set(sub, tracker.rereads(sub.targetId))

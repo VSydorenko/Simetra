@@ -306,7 +306,7 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   M1: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   M2: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   M3: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
-  M4: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
+  M4: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": P },
   M5: { closed: R, "stale-object": R, "discard-bound": P, "tab-hidden": P },
   M6: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   M7: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": D },
@@ -317,8 +317,8 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   R1: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   R2: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   R4: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
-  R5: { closed: R, "stale-object": R, "discard-bound": P, "tab-hidden": P },
-  R6: { closed: R, "stale-object": R, "discard-bound": P, "tab-hidden": D },
+  R5: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": P },
+  R6: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   R7: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   R9: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": D },
   // R10 судить схований об'єкт, а не ціль: несумісного тримача відмовляє
@@ -326,12 +326,10 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   R10: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": P },
   R12: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": P },
   R13: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
-  R14: { closed: R, "stale-object": R, "discard-bound": P, "tab-hidden": P },
-  // R15 судить позначку вигляду, а не межу сесії: хвіст над виглядом, чий
-  // політ упав збоєм, читає й за межею (рішення архітекторки 25.11).
-  R15: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
-  R16: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
-  R17: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
+  R14: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": P },
+  R15: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": P },
+  R16: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": P },
+  R17: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": P },
   R18: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": D },
   // Новий шлях запису (спека ядра §5.2): базові клітинки, вкладку не судить.
   R19: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": P },
