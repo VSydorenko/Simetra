@@ -2586,6 +2586,7 @@ describe("promoteObject: tabular sections, documents, registers, data steps", ()
       "nondeterministicWindow",
     ],
     ["missing_column", "unknownColumn"],
+    ["distinct 1", "syntax"],
     ["1 as n", "syntax"],
     ["(1", "syntax"],
     // Недоведене детерміноване: поза знімком IMMUTABLE-функцій каталогу
