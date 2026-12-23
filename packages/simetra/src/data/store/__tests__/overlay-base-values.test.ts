@@ -384,6 +384,39 @@ describe("update with baseValues (client-write.md «update: база — клі�
     }
   })
 
+  it("beforeWrite: two changed fields go with the checked row's version; a foreign change of one of them refuses both", async () => {
+    for (const foreign of [false, true]) {
+      const h = beforeWrite()
+      const { version } = await mounted(h)
+      const theirs = foreign ? h.fake.edit(TASK, K, { notes: "theirs" }) : 0
+      const values = { title: "c", notes: "n" }
+      const m = h.core.update(TASK, K, values, {
+        expectedVersion: version,
+        baseValues: { title: "t1", notes: "body 1" },
+      })
+      const result = await m.settled
+      expect(h.port.runs).toBe(1)
+      expect(ops(h)[0]).toMatchObject({ expectedVersion: version, values })
+      if (!foreign) {
+        expect(result).toMatchObject({ ok: true })
+        continue
+      }
+      // Сервер з `beforeWrite` судить версією: відмова `version`, а повтор
+      // версійного шляху бачить розбіжну клітинку `notes`.
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: "command.conflict", reason: "version" },
+      })
+      await settle()
+      expect(h.port.runs).toBe(1)
+      expect(h.fake.row(TASK, K)!.version).toBe(theirs)
+      expect(h.fake.row(TASK, K)!.values).toMatchObject({
+        title: "t1",
+        notes: "theirs",
+      })
+    }
+  })
+
   it("two quick edits of one field: the second runs over the shown value of the first", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
@@ -917,10 +950,11 @@ describe("the successor of a refused head keeps the caller's base (K1, client-wr
   }
 
   it("the refused head has left and its successor runs over the caller's base", async () => {
-    const { h, card, next, left } = await refusedHead((h, version) =>
-      h.core.update(TASK, K, { title: "b" }, base(version))
+    const { h, card, next, left, settledEarly } = await refusedHead(
+      (h, version) => h.core.update(TASK, K, { title: "b" }, base(version))
     )
     expect(left).toBe(true)
+    expect(settledEarly).toBe(false)
     expect(await next.settled).toMatchObject({
       ok: true,
       rows: [{ values: { title: "b" } }],
@@ -969,6 +1003,51 @@ describe("the successor of a refused head keeps the caller's base (K1, client-wr
     expect(shown(rowOf(card)).values).toMatchObject({
       title: "a",
       notes: "n",
+    })
+  })
+
+  it("P1: the refused head did commit — a changed successor gets conflict against the confirmed row, not ok", async () => {
+    const { h, card, next, settledEarly } = await refusedHead(
+      (h, version) => h.core.update(TASK, K, { title: "b" }, base(version)),
+      { committed: true }
+    )
+    expect(settledEarly).toBe(false)
+    expect(await next.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict" },
+    })
+    expect(h.port.runs).toBe(1)
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: next.id, state: "conflict" },
+    ])
+    expect(mutationOf(shown(rowOf(card)))).toMatchObject({
+      id: next.id,
+      state: "conflict",
+    })
+  })
+
+  it("P2: the refused head did commit — conflict without a run, no partial write of the other field", async () => {
+    const { h, next } = await refusedHead(
+      (h, version) =>
+        h.core.update(
+          TASK,
+          K,
+          { title: "b", notes: "n" },
+          {
+            expectedVersion: version,
+            baseValues: { title: "t1", notes: "body 1" },
+          }
+        ),
+      { committed: true }
+    )
+    expect(await next.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict" },
+    })
+    expect(h.port.runs).toBe(1)
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({
+      title: "a",
+      notes: "body 1",
     })
   })
 

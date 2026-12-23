@@ -543,18 +543,19 @@ export const QUEUE_SEQUENCES = {
   twoRefusals: [
     ...reset,
     { t: "fields", k: 0, values: { title: "b", notes: "y" } },
-    f("title", "c"),
+    f("title", "b", "row"),
+    ans("failed"),
     ans("failed"),
     tick,
-    { t: "fields", k: 0, values: { title: "b", notes: "z" } },
+    { t: "fields", k: 0, values: { title: "c", notes: "z" } },
     ans("ok"),
   ],
-  // Прапорець туди й назад, а між ними повтор показаного значення: повтор —
-  // `noop`, і базу відмовленої бере правка за ним.
+  // Прапорець: найближча правка має іншу базу, ніж відмовлене значення, а
+  // дальша — саме його. Через найближчу не перестрибують: базу не передано.
   toggle: [
     ...reset,
     f("title", "b"),
-    f("title", "b"),
+    f("title", "b", "row"),
     f("title", "a"),
     ans("failed"),
     ans("ok"),

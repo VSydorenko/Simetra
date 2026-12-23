@@ -82,6 +82,21 @@ const CANCEL_OVER_FOREIGN: readonly Step[] = [
   { t: "answer", pick: 0, how: "ok" },
 ]
 
+/**
+ * В14 over a free key: the refusal of K1 and two live calls fill the journal,
+ * and a changed value over the refusal takes its place, then is refused too.
+ */
+const FULL_OVER_FREE: readonly Step[] = [
+  { t: "drain" },
+  { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+  { t: "answer", pick: 0, how: "failed" },
+  { t: "tick" },
+  { t: "command", k: 1, values: { title: "c" }, version: "shown" },
+  { t: "command", k: 2, values: { title: "c" }, version: "shown" },
+  { t: "field", k: 0, field: "title", value: "c", base: "shown" },
+  { t: "answer", pick: 2, how: "failed" },
+]
+
 /** The cells of the row `markDeletion` (§5.12): the property with marks judges them. */
 const MARK_CELLS: readonly ActionCell[] = ACTION_CELLS.filter((c) =>
   c.startsWith("markDeletion ")
@@ -371,6 +386,21 @@ describe("journal model: the judges on every step", () => {
     expect(
       journalJudgements.firedBy["ЗП-4"]["таблиця дій"] ?? 0
     ).toBeGreaterThan(0)
+  })
+
+  // Запис поверх відмови за повної межі: закріплений сид майже весь В14.write
+  // дає зайнятим ключем під ЗП-3, тож вимогливі судження І-поля — звідси.
+  it("В14.write: at the journal limit a changed value takes the place of the refusal it covers", async () => {
+    resetJournalJudgements()
+    for (const beforeWrite of [false, true]) {
+      const run = await runJournal(FULL_OVER_FREE, beforeWrite)
+      expect(run.calls.at(-1)!.journalAt).toBe(3)
+      expect(run.runs.at(-1)!.call).toBe(run.calls.at(-1))
+    }
+    const { demandingBy, excused } = judgementsOf("В14.write")
+    expect(demandingBy["І-поле: виклик"] ?? 0).toBeGreaterThan(0)
+    expect(demandingBy["І-поле"] ?? 0).toBeGreaterThan(0)
+    expect(excused).toEqual({})
   })
 
   // Після `cancel` P клітинка M — її база B, тож передперевірка відмовляє без

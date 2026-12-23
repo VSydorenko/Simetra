@@ -289,7 +289,8 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
     const t = await open(beforeWrite)
     t.edit({ title: "b", notes: "y" })
     await t.answer(BUSY)
-    t.edit({ title: "x" })
+    // Те саме значення, що в старшої: базу третьої підходять обидві відмови.
+    t.edit({ title: "b" }, { title: "z" })
     await t.drain()
     expect(t.h.inspect.mutations()).toHaveLength(2)
     t.edit({ title: "c", notes: "z" })

@@ -209,6 +209,16 @@ describe("a field equal to its base is no edit (field-refusal spec §5.2, row 1)
     })
   })
 
+  it("an update given no field at all is a noop, the same as one left with none", async () => {
+    const t = await open()
+    expect(mutationStatus(t.edit({}, {}))).toMatchObject({
+      state: "settled",
+      result: NOOP,
+    })
+    expect(t.h.inspect.mutations()).toEqual([])
+    expect(t.h.port.runs).toBe(0)
+  })
+
   it("without baseValues every given field goes, also one equal to the row", async () => {
     const t = await open()
     t.h.port.hold = false
