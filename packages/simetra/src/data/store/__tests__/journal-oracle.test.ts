@@ -688,6 +688,23 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
     ).toBe(true)
   })
 
+  // За один `drain` команда осідає відмовою, відповідь «рядка немає» стирає
+  // чергу, стара відмова виходить під командою, і лише тоді злив скасовує саму
+  // команду (сид -841232781, стиснуто).
+  it("Ж3: an erased refusal left for a command the same step then cancels", async () => {
+    for (const beforeWrite of [false, true])
+      await runHeader(
+        [
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          { t: "command", k: 0, values: { title: "a" }, version: "shown" },
+          { t: "holdReads", on: true },
+          { t: "remove", k: 0 },
+        ],
+        beforeWrite
+      )
+  })
+
   // Відмовлений межею виклик у чергу не стає, тож Ж4 ключа не судить: рахунок
   // перечитування від нього назвав би доведеним те, чого ніхто не перевірив.
   it.each([

@@ -172,6 +172,9 @@ export function journalWriteModel(
         const c = made.get(snap.call)
         if (c === undefined || what === "overwrite") return
         if (!applies(snap, what, source)) return
+        // Стирання до дії в тому самому кроці (`drain`): кого покрила мутація,
+        // судять із нею, як у `core-model.ts`.
+        if (what !== "retry") erasures.check()
         if (what === "retry") {
           retrying.set(snap.call, writes.begin(c.key))
           writes.retrying(c)
