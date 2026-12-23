@@ -370,8 +370,8 @@ function transitionSql(
       : next && old
         ? `coalesce(n.${q(config.parent)}, o.${q(config.parent)})`
         : `${next ? "n" : "o"}.${q(config.parent)}`
-  const before = old ? "to_jsonb(o)" : "NULL::jsonb"
-  const after = next ? "to_jsonb(n)" : "NULL::jsonb"
+  const before = old ? "to_jsonb(o.*)" : "NULL::jsonb"
+  const after = next ? "to_jsonb(n.*)" : "NULL::jsonb"
   const rows = `SELECT ${scopeKind} AS scope_kind_id, ${scope} AS scope, ${key} AS row_id, ${parent} AS parent_id, ${before} AS before, ${after} AS after FROM ${source}`
   const versionRows =
     operation === "UPDATE"
@@ -880,7 +880,8 @@ interface RowMatch {
  * транзакцією, береться з журналу — звуження за неключовою колонкою
  * (`parent` дельти) до з'єднання загубило б рядок, у якого вона змінилась.
  * Гілка журналу — лише ця транзакція (індекс за `xid`); для неключової
- * колонки остаточний фільтр над `doc` робить викликач.
+ * колонки остаточний фільтр над `doc` робить викликач. Документ рядка —
+ * `<псевдонім>.*`: однойменна колонка перемагає псевдонім.
  */
 function stateRows(
   table: PhysicalTable,
@@ -893,7 +894,7 @@ function stateRows(
     match.any === true ? `= ANY (${match.value})` : `= ${match.value}`
   const live = `l.${q(match.column)} ${equals}`
   if (state === "after")
-    return `SELECT to_jsonb(l) AS doc FROM ${name} l WHERE ${live}`
+    return `SELECT to_jsonb(l.*) AS doc FROM ${name} l WHERE ${live}`
   const key = column(table, KEY, style)
   const journal = [
     // Перший образ вставки творця — `NULL`: призначення функції
@@ -905,7 +906,7 @@ function stateRows(
   return [
     `(SELECT DISTINCT ON (j.row_id) j.before AS doc FROM ${journal}${journalMatch} ORDER BY j.row_id, j.seq)`,
     "UNION ALL",
-    `SELECT to_jsonb(l) FROM ${name} l WHERE ${live}`,
+    `SELECT to_jsonb(l.*) FROM ${name} l WHERE ${live}`,
     `  AND NOT EXISTS (SELECT 1 FROM ${journal} AND j.row_id = l.${q(key)})`,
   ].join("\n")
 }

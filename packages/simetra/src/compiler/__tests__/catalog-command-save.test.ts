@@ -387,7 +387,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     const materialize = at(
       shape,
       "assign",
-      `SELECT (SELECT coalesce(jsonb_agg(to_jsonb(n) ORDER BY x.ord), '[]') FROM ${owned} CROSS JOIN LATERAL (SELECT ${["line_region_id", "related_id", "subject_type", "subject_id"].map(after).join(", ")}) AS n)`
+      `SELECT (SELECT coalesce(jsonb_agg(to_jsonb(n.*) ORDER BY x.ord), '[]') FROM ${owned} CROSS JOIN LATERAL (SELECT ${["line_region_id", "related_id", "subject_type", "subject_id"].map(after).join(", ")}) AS n)`
     )
     expect(materialize).toBeGreaterThan(0)
     expect(shape[materialize]!.target).toEqual({ variable: "v_after" })

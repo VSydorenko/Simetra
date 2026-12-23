@@ -28,8 +28,8 @@ import {
 } from "./support/db"
 
 /**
- * Замки поширення позначки (спека поширення позначки §5.2, §5.3): що бачить
- * команда після очікування й чи чекає вона взагалі, вирішує Postgres між
+ * Замки поширення позначки (`docs/architecture/write-core.md` «Поширення
+ * позначки», «Порядок замків»): що бачить команда після очікування й чи чекає вона взагалі, вирішує Postgres між
  * з'єднаннями над закоміченими даними.
  */
 
@@ -134,7 +134,7 @@ describe("<t>_mark_targets: locks", () => {
     return outcome
   }
 
-  // І-2. Хто має право — чекає на рядок (стан), хто не має — дістає відмову,
+  // Хто має право — чекає на рядок (стан), хто не має — дістає відмову,
   // не торкнувшись замка.
   it("a row without the right is refused, not waited for", async () => {
     const g = await seedGroup(env.all.member)
@@ -157,7 +157,7 @@ describe("<t>_mark_targets: locks", () => {
     await holder.query("ROLLBACK")
   })
 
-  // І-3. Чужа зміна без впливу на право — контроль: перелік той самий.
+  // Чужа зміна без впливу на право — контроль: перелік той самий.
   it("a right lost while waiting for the row is judged again", async () => {
     const g = await seedGroup(env.own.members[0]!)
     expect
@@ -182,7 +182,7 @@ describe("<t>_mark_targets: locks", () => {
       .toMatchObject(SUBORDINATE)
   })
 
-  // І-12: випадає перенесена угода й рядок під нею, решта лишається.
+  // Випадає перенесена угода й рядок під нею, решта лишається.
   it("a row moved to another owner while waiting is not listed", async () => {
     const g = await seedGroup(env.all.member)
     expect(
@@ -216,7 +216,7 @@ describe("<t>_mark_targets: locks", () => {
     await caller.query("ROLLBACK")
   })
 
-  // І-5а: сталий знімок не побачив би закоміченого за час очікування.
+  // Сталий знімок не побачив би закоміченого за час очікування.
   it("refuses outside READ COMMITTED", async () => {
     const g = await seedGroup(env.all.member)
     await open(env.all.user, g.party, "REPEATABLE READ")
@@ -323,7 +323,7 @@ describe("mark propagation next to other commands", () => {
     }
   }
 
-  // І-11. Ключ рядка `c` менший за ключ його групи `g`, тож позначка власника
+  // Ключ рядка `c` менший за ключ його групи `g`, тож позначка власника
   // замикає спершу `c`, а позначка групи — спершу `g`. Навхрест їм не дає стати
   // advisory-замок ієрархії угод: його бере й ядро власника.
   it("marks an owner and a group below it at once without a deadlock", async () => {
@@ -400,7 +400,7 @@ describe("mark propagation next to other commands", () => {
     expect(wait).toBe(row)
   })
 
-  // І-12 через увесь ланцюг: ні позначки, ні зняття публікації, ні зміни в
+  // Через увесь ланцюг: ні позначки, ні зняття публікації, ні зміни в
   // наборі.
   it("leaves alone a target moved to another owner meanwhile", async () => {
     const t = await plant(env, [

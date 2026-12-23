@@ -348,7 +348,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     ])
   })
 
-  it("window page of loadAfter: the repeat takes the place of its own page, in server order", async () => {
+  it("window page of loadAfter: a page with a rejected row does not enter the window, its repeat does, in server order", async () => {
     const h = setup({ limits: { windowPage: 2 } })
     seed(h.fake, 1, 5)
     const spec: ViewSpec = { kind: "window", object: TASK }
@@ -364,6 +364,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     await bury()
     page.answer()
     await settle()
+    expect(keysIn(handle.getSnapshot())).toEqual([key(1), key(2)])
     // Повтор у польоті тримає напрямок: ще один `loadAfter` нічого не шле.
     handle.loadAfter()
     await settle()

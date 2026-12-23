@@ -917,7 +917,8 @@ const markTargetsSchema = z.array(
 )
 
 /**
- * Поширення позначки на підлеглі рядки (спека поширення позначки §5.4): перелік
+ * Поширення позначки на підлеглі рядки (`docs/architecture/server-command.md`
+ * «Фази цілей позначки»): перелік
  * функції бази, далі звичайна фаза `markDeletion` на кожну ціль у його порядку.
  * Перелік сталий: фаза йде на кожну ціль, хоч би що змінив хук іншої.
  */
@@ -1541,7 +1542,7 @@ async function runProvisionPhase(
     const row = decodeCoreRow(tx, object, () => saved.row)
     if (merged) await tx.invalidate(object, row.scope, writePhase(object, op))
     // Провізія версії не звіряє, але рухає її. «До» — з бази: версія носія
-    // приховала б зміну рядка, яку між операціями зробив хук (Р-1061-8).
+    // приховала б зміну рядка, яку між операціями зробив хук.
     chain.platformChanged(
       op,
       saved.previousVersion,

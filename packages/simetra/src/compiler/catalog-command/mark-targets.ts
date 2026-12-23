@@ -64,8 +64,8 @@ interface Member {
 }
 
 /**
- * Генератор `<t>_mark_targets(p_id, p_mark, p_limit)` (спека поширення позначки
- * §5.2): перелік підлеглих рядків, чию позначку команда ще має змінити.
+ * Генератор `<t>_mark_targets(p_id, p_mark, p_limit)` (`docs/architecture/write-core.md`
+ * «Поширення позначки»): перелік підлеглих рядків, чию позначку команда ще має змінити.
  * Кому вона потрібна, каже контракт ядра (`functions.markTargets`).
  *
  * `SECURITY DEFINER` з `row_security = off`: під правами викликача невидимий
@@ -113,7 +113,7 @@ export function buildMarkTargetsUnits(input: MarkTargetsInput): SqlUnit[] {
  * бере новий знімок і бачить закомічене за час очікування.
  *
  * Advisory-замків ієрархії тут немає: їх і рядок кореня бере раніше
- * `<t>_mark_deletion` (§5.3).
+ * `<t>_mark_deletion` («Порядок замків»).
  */
 function markTargetsFunction(
   root: CatalogCommandContract,

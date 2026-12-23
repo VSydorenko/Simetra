@@ -6,7 +6,8 @@ import {
   literalText,
 } from "./command-context"
 import { unitCalls, unitRelations, type ReferencedName } from "./dependencies"
-import { attributeNames, callableAsAttribute, expressionTexts } from "./heads"
+import { attributeNames, callableAsAttribute } from "./attribute-names"
+import { expressionTexts } from "./heads"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
 import type { VerbatimUnit } from "./units"
