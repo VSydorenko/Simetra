@@ -64,7 +64,7 @@ const HUE = {
   values: ["red", "green"],
 }
 
-/** Модель #1185: функція політики читає таблиці того самого плану. */
+/** Функція політики читає таблиці того самого плану. */
 const policyModel = () => {
   const files = policyFiles(POLICY_FUNCTION() + READ_POLICY() + DOCS_GRANT())
   files.set("pg-enums/Hue/Hue.meta.json", JSON.stringify(HUE))
@@ -144,7 +144,7 @@ const controlRights = (dir: string): Promise<string[]> =>
   })
 
 describe("global default privileges of the applying role", () => {
-  it("leave no trace on the plan's objects and survive a rehearsal, an apply and a failed step (#1185)", async () => {
+  it("leave no trace on the plan's objects and survive a rehearsal, an apply and a failed step", async () => {
     const files = await policyModel()
     const dir = await projectOf(files)
     const control = await controlRights(dir)
