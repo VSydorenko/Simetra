@@ -125,6 +125,8 @@ export const erasedSince = (e: Erasure, step: number): Tri => {
 export interface KeyAnswer {
   readonly asked: readonly Key[]
   readonly found: readonly Key[]
+  /** The session had left the epoch of the answer when it arrived (`answeredKeys`). */
+  readonly abandoned?: boolean
 }
 
 /**
@@ -144,10 +146,13 @@ export interface KeyAnswer {
  *   `removed` already went on (the core erases again only when the answer
  *   passed the epoch gate), a list of several keys without the key (the core
  *   may erase without the view going `removed`), an answer «no row» for a key
- *   no view shows; Н-5: a purge of a pair (or a rights pass denying it)
- *   erases the queues whose attempt started in that scope by the store, so a
- *   call whose key could have had that scope since the call (the fake's
- *   scope of it was that one, or there was no row) is unknown;
+ *   no view shows; an absence read before a call and applied after it (Н-1
+ *   too: the view waits for its `include` read, so an absence not seen applied
+ *   stays open while the fake holds a read); Н-5: a purge of a pair
+ *   (or a rights pass denying it) erases the queues whose attempt started in
+ *   that scope by the store, so the whole queue of a key is unknown when one
+ *   call of it could have had that scope since the call (the fake's scope of
+ *   the key was that one, or there was no row);
  * - `kept` otherwise.
  *
  * A fact is sticky: an erasure stays at its step, and an unknown stays
@@ -163,8 +168,10 @@ export function erasureClassifier<R>(deps: {
   const facts = new Map<R, Erasure>()
   /** The calls `queued` at the last moment. */
   const queued = new Set<R>()
-  /** Whether the key's view showed it `removed` at the last moment. */
+  /** Whether the key's view showed it `removed` when a view last showed it. */
   const removedSeen = new Map<Key, boolean>()
+  /** The answers «no row» of a key not seen applied, while the fake holds a read. */
+  const openAbsence = new Map<Key, number>()
   /** The scopes of each key at the last moment (`undefined` — not known). */
   const scopeNow = new Map<Key, readonly (string | undefined)[]>()
   /** The scopes the key of each call had on the fake since the call. */
@@ -194,31 +201,32 @@ export function erasureClassifier<R>(deps: {
     /** The model purged the key (a purge of the key or of its pair the model knows). */
     purge: (key: Key) => erase(key),
     /**
-     * The model purged a pair, or a rights pass denies it (Н-5): a call in
-     * the journal whose key could have had the scope since the call is
-     * unknown; the others stay kept (the self-test judges them).
+     * The model purged a pair, or a rights pass denies it (Н-5): the queue of
+     * a key one of whose calls could have had the scope since the call is
+     * unknown whole, as the core erases it; the other keys stay kept (the
+     * self-test judges them).
      */
     purgeScope: (scope: string) => {
+      const hit = new Set<Key>()
       for (const c of deps.calls()) {
         const seen = scopesOf(c)
-        if (
-          deps.inJournal(c) &&
-          facts.get(c) === undefined &&
-          (seen.has(scope) || seen.has(undefined))
-        )
-          facts.set(c, { kind: "unknown", cause: "Н-5", step: deps.step() })
+        if (deps.inJournal(c) && (seen.has(scope) || seen.has(undefined)))
+          hit.add(deps.keyOf(c))
       }
+      for (const key of hit) unknown(key, "Н-5")
     },
     /**
      * The facts of a moment: the public status of each call, the rows of the
      * keys the views show (`undefined` — none), the fake's answers by key
-     * since the last moment, and the scopes each key may have in the store
-     * (`undefined` — not known; only a runner with pair purges gives them).
+     * since the last moment, whether the fake still holds a read, and the
+     * scopes each key may have in the store (`undefined` — not known; only a
+     * runner with pair purges gives them).
      */
     observe: (moment: {
       readonly statuses: ReadonlyMap<R, MutationStatus | undefined>
       readonly rows: ReadonlyMap<Key, RowView | undefined>
       readonly answers: readonly KeyAnswer[]
+      readonly readsInFlight: boolean
       readonly scopes?: ReadonlyMap<Key, readonly (string | undefined)[]>
     }) => {
       // Скоуп ключа від виклику: мить перед ним і кожна мить після.
@@ -243,10 +251,16 @@ export function erasureClassifier<R>(deps: {
         if (s?.state === "queued") queued.add(c)
       for (const c of settled) erase(deps.keyOf(c), settled)
       const was = new Map(removedSeen)
+      const entered = new Set<Key>()
       for (const [key, row] of moment.rows) {
         const removed = row?.state === "removed"
-        if (removed && was.get(key) !== true) erase(key)
-        removedSeen.set(key, removed)
+        if (removed && was.get(key) !== true) {
+          erase(key)
+          entered.add(key)
+        }
+        // Ключ, якого жоден вигляд не показує, епізоду не закінчує: той самий
+        // `removed`, показаний знову, — не новий перехід.
+        if (row !== undefined) removedSeen.set(key, removed)
       }
       for (const a of moment.answers) {
         if (a.asked.length > 1) {
@@ -262,6 +276,19 @@ export function erasureClassifier<R>(deps: {
         if (row === undefined) unknown(key, "Н-3")
         else if (row.state === "removed" && was.get(key) === true)
           unknown(key, "Н-1")
+      }
+      // Стирання датує застосування відсутності, а не доставка. Публічно видно
+      // лише перехід у `removed` — застосування однієї з них; решта може
+      // лягти будь-коли, доки фейк тримає читання, тож виклик над `removed`
+      // за цей час — «невідомо». Після відповідей миті: їхня причина точніша.
+      for (const key of openAbsence.keys())
+        if (moment.rows.get(key)?.state === "removed") unknown(key, "Н-1")
+      for (const key of moment.answers.flatMap(absentKeys))
+        openAbsence.set(key, (openAbsence.get(key) ?? 0) + 1)
+      for (const [key, count] of openAbsence) {
+        const left = entered.has(key) ? count - 1 : count
+        if (moment.readsInFlight && left > 0) openAbsence.set(key, left)
+        else openAbsence.delete(key)
       }
     },
   }
@@ -291,6 +318,129 @@ export const keyAnswer = (
     return marked === undefined ? [] : [marked as Key]
   })
   return { asked, found }
+}
+
+/** The keys an answer says have no row. */
+const absentKeys = (a: KeyAnswer): Key[] =>
+  a.asked.filter((key) => !a.found.includes(key))
+
+/**
+ * The answers of the fake by keys, each once, in the order they left it: a
+ * read answered out of turn does not hold back the later ones. Every reader
+ * takes its own function. The epochs of the answers alone tell the abandoned
+ * one, as the session orders them: a non-empty epoch other than the current
+ * is a switch, unless an earlier switch left it.
+ */
+export const answeredKeys = (
+  fake: Pick<FakeSource, "index" | "answers">
+): (() => KeyAnswer[]) => {
+  let taken = 0
+  let current: string | null = null
+  const left = new Set<string>()
+  return () => {
+    const out: KeyAnswer[] = []
+    for (; taken < fake.answers.length; taken++) {
+      const { epoch, reads } = fake.answers[taken]!
+      const abandoned = epoch !== null && left.has(epoch)
+      if (epoch !== null && epoch !== current && !abandoned) {
+        if (current !== null) left.add(current)
+        current = epoch
+      }
+      for (const r of reads) {
+        const a = keyAnswer(fake, r)
+        if (a !== undefined) out.push({ ...a, abandoned })
+      }
+    }
+    return out
+  }
+}
+
+// ── Подія → ключі, чиї черги стерто ──
+
+/** The write model the erasures go to (Ж1–Ж4). */
+interface ErasedQueues {
+  readonly eraseKeys: (keys: Iterable<Key>) => void
+  readonly eraseScope: (scope: string | null) => void
+  readonly mayErase: (key: Key) => void
+  readonly removedSlot: (key: Key) => void
+}
+
+/**
+ * Which event erased the queue of which key (field-refusal spec §5.11), one
+ * derivation for Ж1–Ж4 of both runners and the classifier; the unit is the
+ * key queue. The causes: a purge of keys; a purge of a pair or a rights pass;
+ * the slot going `removed`; an answer «no row» of an epoch not abandoned that
+ * took the slot away. Two facts stay with the core's journal (`mayErase`): a
+ * repeated answer «no row» of a `removed` slot, and a slot gone with an
+ * answer of an abandoned epoch. A slot gone without an answer erases nothing.
+ *
+ * The slots are core state, so only Ж1–Ж4 hear them: the classifier gets the
+ * purges and reads the rest from the public facts (`observe`).
+ */
+export function queueErasures(deps: {
+  readonly answered: () => readonly KeyAnswer[]
+  /** The stored slots of the task keys. */
+  readonly slots: () => {
+    keys(): Iterable<Key>
+    get(key: Key): { readonly removed?: unknown } | undefined
+  }
+  readonly queues: ErasedQueues
+  readonly classifier?:
+    | {
+        readonly purge: (keys: readonly Key[]) => void
+        readonly purgeScope: (scope: string) => void
+      }
+    | undefined
+}) {
+  const { queues, classifier } = deps
+  /** The slots of the last check, and whether each was `removed`. */
+  let before = new Map<Key, boolean>()
+  // Межа: підтвердження прав зі знятим винятком кореня (`core.ts`) запускає
+  // прохід без `onRightsReplaced`, тож цієї події раннер не бачить. Стирання
+  // там дало б червоне Ж3, а не тиху зелень.
+  return {
+    purge: (keys: readonly Key[]) => {
+      queues.eraseKeys(keys)
+      classifier?.purge(keys)
+    },
+    /** `stored` — the scopes the store held before the purge or the pass. */
+    purgePair: (
+      scope: string,
+      stored: Iterable<readonly [Key, string | null | undefined]>
+    ) => {
+      classifier?.purgeScope(scope)
+      queues.eraseScope(scope)
+      queues.eraseKeys(
+        [...stored].filter(([, at]) => at === scope).map(([key]) => key)
+      )
+    },
+    /** The slots of a check, before Ж3 judges it. */
+    check: () => {
+      const slots = deps.slots()
+      const now = new Map(
+        [...slots.keys()].map((k) => [k, slots.get(k)?.removed !== undefined])
+      )
+      const absent = new Map<Key, "erased" | "abandoned">()
+      for (const a of deps.answered())
+        for (const key of absentKeys(a))
+          if (a.abandoned !== true) absent.set(key, "erased")
+          else if (!absent.has(key)) absent.set(key, "abandoned")
+      for (const [key, removed] of now) {
+        if (!removed) continue
+        if (before.get(key) !== true) queues.eraseKeys([key])
+        queues.mayErase(key)
+        queues.removedSlot(key)
+      }
+      // Ключ без власника слота `removed` не тримає: перехід і зникнення
+      // вкладаються в один крок, і свідок стирання — лише відповідь.
+      for (const key of before.keys()) {
+        if (now.has(key)) continue
+        if (absent.get(key) === "erased") queues.eraseKeys([key])
+        else if (absent.has(key)) queues.mayErase(key)
+      }
+      before = now
+    },
+  }
 }
 
 /**
@@ -371,22 +521,4 @@ export const keyReadHeld = (
     })
     ? { kind: "unknown", cause: "Н-4" }
     : FREE
-}
-
-/**
- * The key a fake read answered «no row» for — a card by `id`, or a list of
- * exactly that key; `undefined` — another read or not answered «no row».
- * The input of Ж1–Ж4 (`journal-oracle-deps.ts`), not of the judges: they
- * take erasure from `erasureClassifier`.
- */
-export const noRowKey = (r: FakeReadLog): unknown => {
-  if (
-    r.response === undefined ||
-    !("rows" in r.response) ||
-    r.response.rows.length > 0
-  )
-    return undefined
-  const q = r.query as { id?: unknown } | undefined
-  const keys = keysOf(r.query)
-  return q?.id ?? (keys.length === 1 ? keys[0] : undefined)
 }

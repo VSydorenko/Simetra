@@ -1,7 +1,11 @@
-import type { WriteFate } from "simetra/model"
+import { readPartToWire, type WriteFate } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { DataError, what } from "../../errors"
-import type { FakeReadLog, FakeSource } from "../testing/fake-source"
+import {
+  createFakeSource,
+  type FakeReadLog,
+  type FakeSource,
+} from "../testing/fake-source"
 import {
   DEFAULT_CORE_LIMITS,
   type Key,
@@ -12,16 +16,18 @@ import {
 import {
   FREE,
   HELD,
+  answeredKeys,
   emptyUnits,
   erasureClassifier,
   keyReadHeld,
+  queueErasures,
   unknownOverBound,
   type Erasure,
   type KeyHold,
   type Tri,
   type Unknown,
 } from "./journal-facts"
-import type { AnyMutationStatus } from "./core-support"
+import { OBJECTS, key, type AnyMutationStatus } from "./core-support"
 import type { ExpectedBase } from "./journal-base"
 import {
   confirmedCells,
@@ -616,12 +622,14 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
       over: {
         statuses?: [Rec, MutationStatus][]
         answers?: { asked: Key[]; found: Key[] }[]
+        readsInFlight?: boolean
       } = {}
     ) => {
       c.observe({
         statuses: new Map(over.statuses ?? []),
         rows: new Map([[K, r]]),
         answers: over.answers ?? [],
+        readsInFlight: over.readsInFlight ?? false,
       })
       step++
     }
@@ -748,6 +756,7 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
         statuses: new Map(),
         rows: new Map(),
         answers: [],
+        readsInFlight: false,
         scopes: new Map<Key, (string | undefined)[]>([
           [K, ["s1"]],
           ["k2", ["s2"]],
@@ -763,6 +772,126 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
     expect(c.of(a)).toEqual({ kind: "kept" })
     expect(c.of(b)).toEqual({ kind: "unknown", cause: "Н-5", step: 0 })
     expect(c.of(d)).toEqual({ kind: "unknown", cause: "Н-5", step: 0 })
+  })
+
+  // Одиниця стирання — черга ключа, як у ядрі (`eraseScope`): переїзд рядка
+  // дає двом викликам ключа різні скоупи, а стирає їх пара одного.
+  it("unknown Н-5: a pair purge takes the whole queue of the key, by the scope of one call of it", () => {
+    const { c, make } = setup()
+    const scoped = (scope: string) =>
+      c.observe({
+        statuses: new Map(),
+        rows: new Map(),
+        answers: [],
+        readsInFlight: false,
+        scopes: new Map([
+          [K, [scope]],
+          ["k2", ["s2"]],
+        ]),
+      })
+    scoped("s1")
+    const moved = make()
+    scoped("s2")
+    const later = make()
+    const other = make("k2")
+    scoped("s2")
+    c.purgeScope("s1")
+    const unknown = { kind: "unknown", cause: "Н-5", step: 0 }
+    expect([moved, later, other].map(c.of)).toEqual([
+      unknown,
+      unknown,
+      { kind: "kept" },
+    ])
+  })
+
+  it("kept: a removed row shown again after no view showed it is the same episode", () => {
+    const { c, make, shown, moment } = setup()
+    moment(shown("removed"))
+    const a = make()
+    moment(undefined)
+    moment(shown("removed"))
+    expect(c.of(a)).toEqual({ kind: "kept" })
+  })
+
+  // Відсутність прочитано до виклику, а застосовано після: ядро стирає в мить
+  // застосування, і публічно її не видно, доки фейк тримає ще одне читання.
+  it("unknown Н-1: a call made while an absence read before it may not be applied yet", () => {
+    const { c, make, shown, moment, noRow } = setup()
+    /** The absences answered at the moment the row goes `removed`, then a call. */
+    const during = (absences: number, readsInFlight = true) => {
+      moment(shown("synced"))
+      moment(shown("removed"), {
+        answers: Array.from({ length: absences }, () => noRow),
+        readsInFlight,
+      })
+      const a = make()
+      moment(shown("removed"), { readsInFlight })
+      return c.of(a)
+    }
+    // Перехід у `removed` — застосування одної відсутності; друга ще чекає.
+    expect(during(2)).toEqual({ kind: "unknown", cause: "Н-1", step: 2 })
+    expect(during(2, false)).toEqual({ kind: "kept" })
+    expect(during(1)).toEqual({ kind: "kept" })
+  })
+
+  describe("the queue erased with a slot that left the store (Ж1–Ж4)", () => {
+    const TASK_ID = key(1)
+    /** One card read answered «no row» in each epoch; the slot leaves with the last. */
+    const erasedBy = async (epochs: string[], slotLeaves = true) => {
+      const fake = createFakeSource({ objects: OBJECTS, mode: "manual" })
+      const slots = new Map<Key, { removed?: unknown }>([[TASK_ID, {}]])
+      const events: string[] = []
+      const erasures = queueErasures({
+        answered: answeredKeys(fake),
+        slots: () => slots,
+        queues: {
+          eraseKeys: (keys) => events.push(...[...keys].map(() => "erased")),
+          eraseScope: () => events.push("scope"),
+          mayErase: () => events.push("by the core's journal"),
+          removedSlot: () => events.push("removed"),
+        },
+      })
+      const send = () => {
+        const part = readPartToWire(fake.index, {
+          type: "query",
+          query: { object: { kind: "Catalog", name: "Task" }, id: TASK_ID },
+        })
+        if (!part.ok) throw new Error("fixture: query does not map")
+        return fake.server.read([part.value])
+      }
+      // Читання без відповіді попереду журналу не ховає пізніших.
+      void send()
+      erasures.check()
+      for (const [i, epoch] of epochs.entries()) {
+        fake.epoch = epoch
+        const answer = send()
+        fake.take(1).answer()
+        await answer
+        if (i < epochs.length - 1) erasures.check()
+      }
+      if (slotLeaves) slots.delete(TASK_ID)
+      erasures.check()
+      return events
+    }
+    it.each<{ by: string; epochs: string[]; events: string[] }>([
+      { by: "no answer", epochs: [], events: [] },
+      { by: "an answer «no row»", epochs: ["a"], events: ["erased"] },
+      {
+        by: "the first answer of a new epoch",
+        epochs: ["a", "b"],
+        events: ["erased"],
+      },
+      {
+        by: "an answer of an abandoned epoch",
+        epochs: ["a", "b", "a"],
+        events: ["by the core's journal"],
+      },
+    ])("$by: $events", async ({ epochs, events }) => {
+      expect(await erasedBy(epochs)).toEqual(events)
+    })
+    it("a slot that stays is not erased by an answer of an abandoned epoch", async () => {
+      expect(await erasedBy(["a", "b", "a"], false)).toEqual([])
+    })
   })
 
   describe("the re-read holds the key: held, free, unknown Н-4", () => {

@@ -6,8 +6,7 @@ import {
   anyHold,
   emptyUnits,
   erasureClassifier,
-  keyAnswer,
-  type KeyAnswer,
+  answeredKeys,
   type UnknownCause,
 } from "./journal-facts"
 import { expectedBases, handedOver } from "./journal-base"
@@ -500,20 +499,14 @@ export function journalJudges(): JournalJudges {
      * виклику й дії та наприкінці кроку, бо стирання стосується лише
      * викликів, зроблених до нього.
      */
-    const answered = new Set<object>()
+    const answered = answeredKeys(facts.fake)
     const observe = () => {
       if (closed) return
-      const answers: KeyAnswer[] = []
-      for (const r of facts.fake.log) {
-        if (r.response === undefined || answered.has(r)) continue
-        answered.add(r)
-        const a = keyAnswer(facts.fake, r)
-        if (a !== undefined) answers.push(a)
-      }
       erasure.observe({
         statuses: new Map(facts.calls.map((c) => [c, facts.statusOf(c)])),
         rows: new Map(KEYS.map((k) => [k, facts.rowOf(k)])),
-        answers,
+        answers: answered(),
+        readsInFlight: facts.fake.pending.length > 0,
       })
     }
 

@@ -1,14 +1,14 @@
 import { coreInternals, inspectCore } from "../core"
-import { DEFAULT_CORE_LIMITS, type Key, type Mutation } from "../types"
+import { DEFAULT_CORE_LIMITS, type Mutation } from "../types"
 import { TASK, mutationOf } from "./core-support"
-import { noRowKey } from "./journal-facts"
+import { answeredKeys, queueErasures } from "./journal-facts"
 import {
   createWriteModel,
   type ArrivedRun,
   type ModelAttempt,
   type WriteCall,
 } from "./journal-model"
-import { JOURNAL_MAX, KEYS } from "./journal-oracle-keys"
+import { JOURNAL_MAX } from "./journal-oracle-keys"
 import {
   factOf,
   type ActionSnapshot,
@@ -119,8 +119,6 @@ export function journalWriteModel(
     const arrivedOf = new Map<HeldRun, ArrivedRun>()
     /** The attempt a `retry` of the call is about to start. */
     const retrying = new Map<CallRecord, ModelAttempt>()
-    const wasRemoved = new Set<Key>()
-    let stored = new Set<Key>()
 
     const track = (c: CallRecord, attempt: ModelAttempt, m: Mutation) => {
       writes.track(attempt, m)
@@ -146,60 +144,11 @@ export function journalWriteModel(
       return now?.id === snap.status.id && now[what] !== undefined
     }
 
-    /**
-     * The keys a read answered «no row» since the last check (`noRowKey`: a
-     * card, or a list of that one key) — an input of Ж1–Ж4, not of the
-     * judges. The cursor stops at the first read not answered yet.
-     */
-    // Лишається входом Ж1–Ж4, хоч судді стирання беруть лише з класифікатора:
-    // `core-model.ts` бачить перехід у `removed` на кожній перевірці, а раннер
-    // журналу — ні (слот без власника зникає без `removed`), тож стирання
-    // черги відповіддю «рядка немає» Ж3 дізнається лише звідси. Хибна
-    // здогадка тут дає червоне Ж3 (стерто в моделі, не в журналі ядра), а не
-    // зелене: вхід не послаблює суд.
-    let logSeen = 0
-    const noRowSince = () => {
-      const keys = new Set<Key>()
-      const log = facts.fake.log
-      let i = logSeen
-      for (; i < log.length && log[i]!.response !== undefined; i++) {
-        const k = noRowKey(log[i]!)
-        const key = KEYS.find((x) => x === k)
-        if (key !== undefined) keys.add(key)
-      }
-      logSeen = i
-      return keys
-    }
-
-    /** The bookkeeping of erasure at a check, as `core-model.ts` (`removed`, store keys). */
-    const noteErasures = () => {
-      const rows = taskRows()
-      const now = new Set<Key>()
-      for (const k of KEYS) {
-        const e = rows.get(k)
-        if (e === undefined) continue
-        now.add(k)
-        if (e.removed === undefined) {
-          wasRemoved.delete(k)
-          continue
-        }
-        if (!wasRemoved.has(k)) writes.eraseKeys([k])
-        wasRemoved.add(k)
-        writes.mayErase(k)
-        writes.removedSlot(k)
-      }
-      // Слот зник зі сховища (як `core-model.ts`: `mayErase`). Коли за цю
-      // перевірку фейк відповів на читання ключа «рядка немає», слот зник
-      // цією відповіддю, і вона стерла чергу ключа — ключ без власника слота
-      // `removed` не тримає, тож переходу модель не побачить.
-      const noRow = noRowSince()
-      for (const k of stored)
-        if (!now.has(k)) {
-          if (noRow.has(k)) writes.eraseKeys([k])
-          writes.mayErase(k)
-        }
-      stored = now
-    }
+    const erasures = queueErasures({
+      answered: answeredKeys(facts.fake),
+      slots: taskRows,
+      queues: writes,
+    })
 
     return {
       call: (c) => {
@@ -289,12 +238,12 @@ export function journalWriteModel(
         for (const c of made.values())
           for (const a of c.attempts)
             if (a.result === undefined && a.key === k) a.purged = true
-        writes.eraseKeys([k])
+        erasures.purge([k])
       },
       step: (_step, index) => {
         label = `step ${index}`
         writes.bind()
-        noteErasures()
+        erasures.check()
         writes.judgeJournal(flag)
         // Ж3 судив кожен записаний виклик: кредит НВП — лише коли вони є.
         if (made.size > 0) judged?.([...made.keys()])

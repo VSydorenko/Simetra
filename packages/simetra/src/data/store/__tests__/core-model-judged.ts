@@ -11,10 +11,9 @@ import {
   anyHold,
   emptyUnits,
   erasureClassifier,
-  keyAnswer,
+  answeredKeys,
   keyReadHeld,
   unknownOverBound,
-  type KeyAnswer,
   type KeyHold,
   type RefusedAt,
   type UnknownCause,
@@ -359,16 +358,9 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
    * виклику й дії та наприкінці кроку, бо стирання стосується лише
    * викликів, зроблених до нього.
    */
-  const answered = new Set<object>()
+  const answered = answeredKeys(deps.fake)
   const observe = () => {
     if (deps.closed()) return
-    const answers: KeyAnswer[] = []
-    for (const r of deps.fake.log) {
-      if (r.response === undefined || answered.has(r)) continue
-      answered.add(r)
-      const a = keyAnswer(deps.fake, r)
-      if (a !== undefined) answers.push(a)
-    }
     // Усі ключі з першої миті: перехід у `removed` — від показаного раніше.
     const keys = new Set([
       ...KEYS,
@@ -378,7 +370,8 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     erasure.observe({
       statuses: new Map(calls.map((c) => [c, statusOf(c)])),
       rows: new Map([...keys].map((k) => [k, rowOf(k)])),
-      answers,
+      answers: answered(),
+      readsInFlight: deps.fake.pending.length > 0,
       // Скоуп у сховищі з публічних фактів: `org` рядка на фейку й у
       // вигляді; ключа без рядка у вигляді сховище могло не тримати —
       // скоуп старту невідомий.
