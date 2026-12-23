@@ -77,7 +77,7 @@ export function checkFunctionCallers(
   const byName = new Map<string, Callee[]>()
   for (const unit of units) {
     if (!ROUTINES.has(unit.class)) continue
-    const set = sets.get(`${unit.schema}.${unit.name}`)
+    const set = sets.get(qualifiedName(unit.schema, unit.name))
     if (set === undefined && !closed(unit)) continue
     const callee: Callee =
       set !== undefined

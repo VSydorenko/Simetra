@@ -42,7 +42,7 @@ import {
 } from "./query-shape"
 import { splitAssignment } from "./rewrite/plpgsql-body"
 import { statementTargets } from "./unit-target"
-import { functionIdentity, unitIdentity } from "./identity"
+import { functionIdentity, qualifiedName, unitIdentity } from "./identity"
 import { attributeNames, callableAsAttribute } from "./attribute-names"
 import type { VerbatimUnit } from "./units"
 
@@ -103,7 +103,7 @@ export interface HeadJudgement {
 }
 
 /**
- * Що голова може читати й кликати. `readable` — `схема.ім'я` таблиць виду й
+ * Що голова може читати й кликати. `readable` — `qualifiedName` таблиць виду й
  * `CustomTable` знімка поза схемою платформи; `trusted` — функції, що лише
  * читають: поточний користувач платформи, згенеровані функції членства,
  * пошуку предвизначеного й віртуальних таблиць і поіменні функції провайдера
@@ -174,14 +174,14 @@ export function headScope(
     readable: new Map(
       physical.tables
         .filter((t) => t.schema !== PLATFORM_SCHEMA)
-        .map((t) => [`${t.schema}.${t.name}`, t])
+        .map((t) => [qualifiedName(t.schema, t.name), t])
     ),
     trusted: new Set([
-      ...PLATFORM_READ_FUNCTIONS.map((f) => `${f.schema}.${f.name}`),
+      ...PLATFORM_READ_FUNCTIONS.map((f) => qualifiedName(f.schema, f.name)),
       ...membershipFunctions,
       ...derived
         .filter((f) => f.reads === true)
-        .map((f) => `${f.schema}.${f.name}`),
+        .map((f) => qualifiedName(f.schema, f.name)),
       ...PROVIDER_FUNCTIONS,
     ]),
     foreign: FOREIGN_SESSION_FUNCTIONS,
@@ -944,6 +944,7 @@ class Walk {
       return
     }
     const qualified = `${schema}.${name}`
+    const key = qualifiedName(schema, name)
     if (schema === "pg_catalog") {
       if (!this.scope.builtins.has(name)) this.report(chain, "call", qualified)
       return
@@ -951,7 +952,7 @@ class Walk {
     // Межа двох суддів: виклик функції множини відмовляє `checkFunctionCallers`
     // за тим самим набором `platformSetFunctions`, а тіло судиться як власний
     // корінь (`queryHeads`).
-    if (this.scope.sets.has(qualified)) return
+    if (this.scope.sets.has(key)) return
     const routines = this.index.routinesNamed(name, schema)
     if (routines.length > 0) {
       if (routines.some((u) => u.class !== "function")) {
@@ -961,8 +962,7 @@ class Walk {
       }
       return
     }
-    if (!this.scope.trusted.has(qualified))
-      this.report(chain, "call", qualified)
+    if (!this.scope.trusted.has(key)) this.report(chain, "call", qualified)
   }
 
   /**
@@ -975,7 +975,7 @@ class Walk {
     const routines = this.index
       .routinesNamed(name)
       .filter((u) => u.class !== "function" || callableAsAttribute(u))
-      .filter((u) => !this.scope.sets.has(`${u.schema}.${u.name}`))
+      .filter((u) => !this.scope.sets.has(qualifiedName(u.schema, u.name)))
     if (routines.some((u) => u.class !== "function")) {
       this.report(chain, "call", name)
       return
@@ -997,20 +997,21 @@ class Walk {
       return
     }
     const qualified = `${schema}.${name}`
+    const key = qualifiedName(schema, name)
     const views = this.index.viewsNamed(schema, name)
     for (const view of views) this.enqueue(view, chain)
-    const table = this.scope.readable.get(qualified)
+    const table = this.scope.readable.get(key)
     if (table === undefined) {
       if (views.length === 0) this.report(chain, "relation", qualified)
       return
     }
-    if (!this.step.quiet) this.relations.push({ chain, relation: qualified })
+    if (!this.step.quiet) this.relations.push({ chain, relation: key })
     // Ключ обходу ділить множину з ідентичностями одиниць, тож складається
     // тим самим правилом `identity.ts`. Політики читання судяться завжди в
     // контексті `session`, тож таблиця — раз.
-    const key = unitIdentity("table", schema, name)
-    if (this.visited.has(key)) return
-    this.visited.set(key, "session")
+    const step = unitIdentity("table", schema, name)
+    if (this.visited.has(step)) return
+    this.visited.set(step, "session")
     if (table.rowLevelSecurity !== "off")
       for (const policy of this.index.policiesOn(table))
         this.enqueue(policy, chain)

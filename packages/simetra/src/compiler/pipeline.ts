@@ -208,7 +208,7 @@ function validMembershipFunctions(
   return new Set(
     membershipsOf(valid, physical, project).flatMap((m) =>
       [m.myMember, m.setFunction].flatMap((fn) =>
-        fn === undefined ? [] : [`${fn.schema}.${fn.name}`]
+        fn === undefined ? [] : [qualifiedName(fn.schema, fn.name)]
       )
     )
   )
