@@ -149,7 +149,7 @@ describe("playwright-gate", () => {
       expect(ACCEPTANCE_MIN_TESTS).toBe(3)
       expect(FILES_MIN_TESTS).toBe(5)
       expect(THEME_MIN_TESTS).toBe(3)
-      expect(APP_THEME_MIN_TESTS).toBe(7)
+      expect(APP_THEME_MIN_TESTS).toBe(9)
       expect(LOGIN_NATIVE_MIN_TESTS).toBe(2)
     })
 
@@ -158,7 +158,7 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(5),
         ...theme(3),
-        ...appTheme(7),
+        ...appTheme(9),
         ...loginNative(1)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
@@ -171,7 +171,7 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(4),
         ...theme(3),
-        ...appTheme(7),
+        ...appTheme(9),
         ...loginNative(2)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
@@ -185,7 +185,7 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(5),
         ...theme(3),
-        ...appTheme(7),
+        ...appTheme(9),
         ...loginNative(2)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([])
@@ -197,7 +197,7 @@ describe("playwright-gate", () => {
         spec("accept.spec.ts"),
         ...files(5),
         ...theme(3),
-        ...appTheme(7),
+        ...appTheme(9),
         ...loginNative(2)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
@@ -210,7 +210,7 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(5),
         ...theme(2),
-        ...appTheme(7),
+        ...appTheme(9),
         ...loginNative(2)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
@@ -223,11 +223,11 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(5),
         ...theme(3),
-        ...appTheme(6),
+        ...appTheme(8),
         ...loginNative(2)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
-        "required spec theme.spec.ts has 6 passed test(s), needs 7",
+        "required spec theme.spec.ts has 8 passed test(s), needs 9",
       ])
     })
 
@@ -238,7 +238,7 @@ describe("playwright-gate", () => {
             ...acceptance(2),
             ...files(5),
             ...theme(3),
-            ...appTheme(7),
+            ...appTheme(9),
             ...loginNative(2)
           ),
           REQUIRED_SPECS
@@ -254,7 +254,7 @@ describe("playwright-gate", () => {
           spec("ssr.spec.ts"),
           ...acceptance(3, "skipped"),
           ...theme(3),
-          ...appTheme(7),
+          ...appTheme(9),
           ...loginNative(2)
         ),
         REQUIRED_SPECS
@@ -280,7 +280,7 @@ describe("playwright-gate", () => {
             specs: [
               ...files(5),
               ...theme(3),
-              ...appTheme(7),
+              ...appTheme(9),
               ...loginNative(2),
             ],
           },
@@ -306,7 +306,7 @@ describe("playwright-gate", () => {
         reportOf(
           ...[0, 1, 2].map(failing),
           ...theme(3),
-          ...appTheme(7),
+          ...appTheme(9),
           ...loginNative(2)
         ),
         REQUIRED_SPECS
@@ -327,7 +327,7 @@ describe("playwright-gate", () => {
             once,
             ...files(5),
             ...theme(3),
-            ...appTheme(7),
+            ...appTheme(9),
             ...loginNative(2)
           ),
           REQUIRED_SPECS
@@ -342,7 +342,7 @@ describe("playwright-gate", () => {
         ...Array.from({ length: 3 }, () => spec("my-acceptance.spec.ts")),
         ...files(5),
         ...theme(3),
-        ...appTheme(7),
+        ...appTheme(9),
         ...loginNative(2)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toHaveLength(1)
@@ -370,7 +370,7 @@ describe("playwright-gate", () => {
             ...acceptance(3),
             ...files(5),
             ...theme(3),
-            ...appTheme(7),
+            ...appTheme(9),
             ...loginNative(2)
           )
         )
