@@ -337,7 +337,8 @@ export const BATCH_MAX = 500
 // До #1249. Команда тримає advisory-замки ієрархій замикання до `COMMIT`, а
 // замок один на таблицю для всіх тенантів: доки йдуть фази цілей (близько 45 мс
 // кожна), чужі створення з батьком і зміни батька чекають не довше за
-// `lockTimeoutMs`. Тому межа — на транзакцію, а не на корінь.
+// `lockTimeoutMs`. Тому межа — на транзакцію, а не на корінь; часу під замком
+// від явних операцій пакета й фаз `ctx.run` вона не обмежує.
 /**
  * The most subordinate rows `markDeletion` may spread to in one command
  * transaction, all roots together; past it the command fails with
