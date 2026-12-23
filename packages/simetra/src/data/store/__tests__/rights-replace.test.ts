@@ -3378,7 +3378,8 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
   })
 
-  it("an unavailable session stops awaiting the snapshot and notifies", async () => {
+  /** Сесія без знімка прав, що бачила обидві епохи: далі відповіді A відкидаються. */
+  const withoutSnapshot = async () => {
     const h = harness({ now: () => Date.now() })
     seed(h.fake, 1, 2)
     // Перший пакет несе частину `rights`: її збій лишає ядро без знімка.
@@ -3390,26 +3391,67 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     watch(h.core.view(keys(2)))
     await settle()
     expect(h.core.rights()).toBeUndefined()
-    // Утримувач ставить вимогу, її читання висить: читання в польоті.
+    const pass = async (ms: number) => {
+      for (let i = 0; i < ms / 200; i++) {
+        await vi.advanceTimersByTimeAsync(200)
+        await settle()
+      }
+    }
+    const crossBound = async () => {
+      h.fake.epoch = EA
+      for (let i = 0; i < 4 * DISCARDS_MAX; i++) {
+        if (h.inspect.versionEpochs().unavailable) break
+        void h.core.revalidate(TASK, { visibleOnly: false })
+        await pass(1_000)
+      }
+      expect(h.inspect.versionEpochs().unavailable).toBe(true)
+    }
+    const seen: CanAnswer[] = []
+    return {
+      ...h,
+      pass,
+      crossBound,
+      seen,
+      answer: () => canOf(h.core, "read", TASK, { scope: S }),
+      hold: () =>
+        h.core.onRightsChange(() =>
+          seen.push(canOf(h.core, "read", TASK, { scope: S }))
+        ),
+    }
+  }
+
+  // Межа відкинутих прав не зупиняє, тож очікування скінченне з тієї самої
+  // причини, що й до неї: збої вичерпують бюджет повтору.
+  it("past the discard bound failing reads of the rights spend the budget: the answer stops awaiting and notifies", async () => {
+    const h = await withoutSnapshot()
+    await h.crossBound()
+    const reads = h.fake.rightsReads.length
+    h.hold()
+    expect(h.answer()).toBe("awaiting-snapshot")
+    await h.pass(10_000)
+    expect(h.fake.rightsReads.length - reads).toBe(1 + 3)
+    expect(h.answer()).toBe("server-decides")
+    expect(h.seen.at(-1)).toBe("server-decides")
+    // Далі — лише інтервал: одне читання, і відповідь знову суд бази.
+    await h.pass(2 * 60_000)
+    expect(h.fake.rightsReads.length - reads).toBe(1 + 3 + 2)
+    expect(h.answer()).toBe("server-decides")
+    expect(h.seen.at(-1)).toBe("server-decides")
+  })
+
+  it("a hanging read of the rights awaits past the discard bound as before it; its answer decides", async () => {
+    const h = await withoutSnapshot()
     h.fake.rightsError = undefined
     h.fake.holdRights = true
-    const seen: CanAnswer[] = []
-    h.core.onRightsChange(() =>
-      seen.push(canOf(h.core, "read", TASK, { scope: S }))
-    )
+    h.hold()
     await settle()
-    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("awaiting-snapshot")
-    // Кожна відповідь покинутої епохи A відкидається до межі сесії.
-    h.fake.epoch = EA
-    for (let i = 0; i < 4 * DISCARDS_MAX; i++) {
-      if (h.inspect.versionEpochs().unavailable) break
-      void h.core.revalidate(TASK, { visibleOnly: false })
-      await vi.advanceTimersByTimeAsync(1_000)
-      await settle()
-    }
-    expect(h.inspect.versionEpochs().unavailable).toBe(true)
-    // Політ прав досі стоїть, але відповідей сесія вже не пише.
-    expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
-    expect(seen.at(-1)).toBe("server-decides")
+    expect(h.answer()).toBe("awaiting-snapshot")
+    await h.crossBound()
+    expect(h.answer()).toBe("awaiting-snapshot")
+    h.fake.holdRights = false
+    h.fake.releaseRights()
+    await settle()
+    expect(h.answer()).toBe("allowed")
+    expect(h.seen.at(-1)).toBe("allowed")
   })
 })

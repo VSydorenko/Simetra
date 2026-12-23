@@ -8,7 +8,7 @@ import {
   type ReactElement,
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
-import type { CatalogEntry, CatalogIndex, OrderBy } from "simetra/model"
+import type { CatalogEntry, CatalogIndex, Filter, OrderBy } from "simetra/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   FieldView,
@@ -33,6 +33,13 @@ import { VirtualList } from "./virtual-list"
 export interface ListHostProps {
   /** Logical object name `"<kind>.<name>"`. */
   object: string
+  /**
+   * The condition of the application: the list shows only the rows that match
+   * it, and the user cannot remove it. It narrows what is shown and protects
+   * nothing: access is held by the policies of the server. A route that
+   * preloads the list gives the same condition to {@link listQuery}.
+   */
+  where?: Filter
   /** Sort order; by the key by default. */
   orderBy?: OrderBy
   /** `Ref` attributes whose targets come with the rows; by default every single-target `Ref` column. */
@@ -46,20 +53,21 @@ const isObjectRef = (column: FieldColumn) =>
   column.attribute.pair === undefined
 
 /**
- * The read of a list: sort order and `include`. One function for the host and
- * the route loader (P4-D spec §6), so the view a loader preloads is the view
- * the host subscribes to.
+ * The read of a list: the condition of the application, sort order and
+ * `include`. One function for the host and the route loader (P4-D spec §6), so
+ * the view a loader preloads is the view the host subscribes to.
  */
 export function listQuery(
   entry: CatalogEntry,
-  options: { orderBy?: OrderBy; include?: readonly string[] } = {}
-): { orderBy: OrderBy; include?: readonly string[] } {
+  options: Pick<ListHostProps, "where" | "orderBy" | "include"> = {}
+): { where?: Filter; orderBy: OrderBy; include?: readonly string[] } {
   const include =
     options.include ??
     headerColumns(entry)
       .filter(isObjectRef)
       .map((column) => column.name)
   return {
+    ...(options.where === undefined ? {} : { where: options.where }),
     orderBy: options.orderBy ?? [
       { attribute: entry.keyName, direction: "asc" },
     ],
@@ -99,6 +107,8 @@ export interface ListRowProps {
   onOpen(key: string): void
   /** «Remove» of a `removed` row. */
   onRemove(): void
+  /** The client is incompatible (`isStale` of the view): the panel says so. */
+  outdated?: boolean
 }
 
 /** One row of {@link ListHost}; not part of the public API. */
@@ -153,7 +163,13 @@ export function ListRow(props: ListRowProps): ReactElement {
           )
         : null,
       // Комірок між ними немає, тож колонку стану диктору каже номер.
-      createElement(StateCell, { state, colIndex: props.columns.length + 1 })
+      createElement(StateCell, {
+        state,
+        colIndex: props.columns.length + 1,
+        // Рядки сховав несумісний клієнт, а не зміна доступу: причину каже
+        // панель, а назва стану тут була б хибною.
+        named: !(state === "hidden" && props.outdated === true),
+      })
     )
   }
   const open = () => props.onOpen(row.key)
@@ -203,6 +219,18 @@ export function ListRow(props: ListRowProps): ReactElement {
 
 const NO_ROWS: readonly RowView[] = []
 
+/**
+ * The rows and the order a list shows, by value: another one is another list,
+ * and its scroll place is its own. `include` changes neither.
+ */
+function listKey(object: string, query: ReturnType<typeof listQuery>): string {
+  // `bigint` у JSON не входить, а операндом умови буває.
+  return JSON.stringify(
+    [object, query.where ?? null, query.orderBy],
+    (_, v: unknown) => (typeof v === "bigint" ? String(v) : v)
+  )
+}
+
 const isProblem = (row: RowView) => stateTone(row.state) !== undefined
 
 /**
@@ -223,8 +251,13 @@ export function ListHost(props: ListHostProps): ReactElement {
   const titleId = useId()
   const columns = useMemo(() => headerColumns(entry), [entry])
   const query = useMemo(
-    () => listQuery(entry, { orderBy: props.orderBy, include: props.include }),
-    [entry, props.orderBy, props.include]
+    () =>
+      listQuery(entry, {
+        where: props.where,
+        orderBy: props.orderBy,
+        include: props.include,
+      }),
+    [entry, props.where, props.orderBy, props.include]
   )
   const view = useRows({ object, ...query })
 
@@ -299,6 +332,9 @@ export function ListHost(props: ListHostProps): ReactElement {
             )
           )
         : createElement(VirtualList, {
+            // `chain` свій у кожного вигляду й збігається в різних: без ключа
+            // вигляд, що вже в пам'яті, відкрився б на місці попереднього.
+            key: listKey(object, query),
             rows,
             atStart: view.atStart,
             atEnd: view.atEnd,
@@ -315,6 +351,7 @@ export function ListHost(props: ListHostProps): ReactElement {
                 catalog,
                 onOpen: openCard,
                 onRemove: view.refresh,
+                outdated: view.isStale,
               }),
           })
   return createElement(

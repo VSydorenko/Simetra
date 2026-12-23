@@ -12,13 +12,8 @@ import { callersOfRole } from "./execute-grants"
 import { isExternalRole } from "./external-roles"
 import { checkHeadSettings } from "./function-settings-shell"
 import { PUBLIC } from "./grant-facts"
-import {
-  attributeNames,
-  callableAsAttribute,
-  headDiagnostic,
-  judgeQueryFunction,
-  type HeadScope,
-} from "./heads"
+import { attributeNames, callableAsAttribute } from "./attribute-names"
+import { headDiagnostic, judgeQueryFunction, type HeadScope } from "./heads"
 import { functionIdentity } from "./identity"
 import type { KindTables } from "./kind-tables"
 import type { SqlParser } from "./parse"
@@ -470,6 +465,7 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
         function: `${unit.schema}.${unit.name}`,
         reason: reason!,
         ...(detail === "" ? {} : { detail }),
+        ...(rest.length === 0 ? {} : { also: rest.join(",") }),
         line: unit.line,
       })
     )

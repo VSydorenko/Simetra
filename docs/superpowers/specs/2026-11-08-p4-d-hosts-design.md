@@ -427,7 +427,7 @@ Server Function з результатом дає лише **e2e-збірка**
   createFileRoute('/clients/$id')(entityCardRoute(Client))
   ```
 
-  `entityListRoute(object, options?: { orderBy?, include? })` дає опції
+  `entityListRoute(object, options?: { where?, orderBy?, include? })` дає опції
   маршруту: `loader` з `preload` вигляду списку, `component` з `ListHost`,
   `ssr: true`, `staticData: { simetraList: <id об'єкта> }`.
   `entityCardRoute(object)` — те саме для `useRow` і `CardHost` з `id` з

@@ -94,12 +94,14 @@ import {
 } from "./rights/system-catalogs"
 import { checkLinks } from "./stages/links"
 import { buildModel, enumTypeOf, kindLabelOf, rowTypesOf } from "./stages/model"
+import { ownerGraphOf } from "./stages/owner-closure"
 import {
   buildMovementFunctions,
   movementWrapperName,
 } from "./movement-functions"
 import { buildAuthorUnits } from "./author-units"
 import { catalogCommandContracts } from "./catalog-command/contracts"
+import { buildMarkTargetsUnits } from "./catalog-command/mark-targets"
 import { buildCatalogCommandUnits } from "./catalog-command/units"
 import { buildSignalUnits } from "./signal/units"
 import { buildStorageUnits } from "./platform/storage"
@@ -158,7 +160,11 @@ import { buildExternalSessionUnits } from "./external-session-units"
 import { buildSchemaUsageUnits } from "./schema-usage"
 import { loadPlpgsqlParser } from "./sql/plpgsql"
 import { checkDeclaredForms } from "./sql/declared-forms"
+import { PLATFORM_READ_FUNCTIONS } from "./platform/names"
+import { qualifiedName } from "./sql/identity"
+import { callSites } from "./sql/call-sites"
 import { checkFunctionCallers } from "./sql/function-callers"
+import { checkGeneratedAttributes } from "./sql/generated-calls"
 import { policyFunctions, type PolicyFunctions } from "./sql/policy-functions"
 import { assertPinnedSearchPath } from "./sql/pinned-search-path"
 import { embedRowRules } from "./sql/row-rule"
@@ -202,7 +208,7 @@ function validMembershipFunctions(
   return new Set(
     membershipsOf(valid, physical, project).flatMap((m) =>
       [m.myMember, m.setFunction].flatMap((fn) =>
-        fn === undefined ? [] : [`${fn.schema}.${fn.name}`]
+        fn === undefined ? [] : [qualifiedName(fn.schema, fn.name)]
       )
     )
   )
@@ -321,6 +327,16 @@ export async function runStages(
     calls,
     policies
   )
+  const sites =
+    stage1.project === undefined
+      ? []
+      : callSites({
+          units: sql.units,
+          objects: stage1.objects,
+          project: stage1.project,
+          parse,
+          plpgsql,
+        })
   const early = [
     ...upstream,
     ...sql.diagnostics,
@@ -411,11 +427,9 @@ export async function runStages(
       ? []
       : checkFunctionCallers({
           units: sql.units,
-          objects: stage1.objects,
           project: stage1.project,
           policies,
-          parse,
-          plpgsql,
+          sites,
         })),
     // Виклики подань і політик — дозвільний перелік виразів
     // (`docs/architecture/application-sql.md` «Виклики функцій платформи»).
@@ -1115,6 +1129,7 @@ export async function runStages(
       scopeKinds
     )
   )
+  const ownerGraph = ownerGraphOf(stage1.objects, stage1.project.defaultSchema)
   // Ядро команд довідника — над рештою одиниць: функції, які кличе його
   // тіло (функції прав, множин, джерел копій), — ребра `requires`, а
   // обробники `beforeWrite` вирішують замок ієрархії
@@ -1128,7 +1143,7 @@ export async function runStages(
         physical,
         objects: stage1.objects,
         attributeCase: stage1.project.naming.attributeCase,
-        usersObjectId: users?.objectId,
+        owners: ownerGraph,
         scopeRootIds: new Set(
           scopeKinds.flatMap((k) =>
             "objectId" in k.root ? [k.root.objectId] : []
@@ -1278,6 +1293,26 @@ export async function runStages(
       parse,
       plpgsql,
     }),
+    // Перелік цілей позначки — лише разом з ядрами: advisory-замки й рядок
+    // кореня для нього бере `<t>_mark_deletion`.
+    ...buildMarkTargetsUnits({
+      catalogCommands,
+      owners: ownerGraph,
+      contracts: {
+        access,
+        rights,
+        roles,
+        users,
+        membership,
+        membershipSources: sources.membershipSources,
+      },
+      physical,
+      attributeCase: stage1.project.naming.attributeCase,
+      module,
+      units: baseUnits,
+      parse,
+      plpgsql,
+    }),
     ...signalUnits,
     ...storageUnits,
     ...rightsSignals.units,
@@ -1395,10 +1430,25 @@ export async function runStages(
     sqlUnits.filter((unit) => !grants.flagged.has(unit)),
     (unit) => describeGenerated[must(unit.generator)](unit)
   )
+  // Підписи згенерованих функцій відомі лише тут, тож запис `x.f`, що їх
+  // кличе, судиться після генерації; прямий виклик — у стадіях 4 і 5.
+  const attributes = checkGeneratedAttributes(
+    sites,
+    sqlUnits,
+    new Set(
+      [
+        ...PLATFORM_READ_FUNCTIONS,
+        ...(derived ?? []).filter(
+          (f) => f.reads === true || f.membership === true
+        ),
+      ].map((f) => qualifiedName(f.schema, f.name))
+    )
+  )
   if (
     triggerConflicts.length > 0 ||
     grants.diagnostics.length > 0 ||
-    collisions.length > 0
+    collisions.length > 0 ||
+    attributes.length > 0
   ) {
     return {
       ok: false,
@@ -1407,6 +1457,7 @@ export async function runStages(
         ...triggerConflicts,
         ...grants.diagnostics,
         ...collisions,
+        ...attributes,
       ]),
     }
   }

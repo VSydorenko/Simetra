@@ -68,6 +68,7 @@ import {
 } from "../rights/invitations"
 import { checkRoles } from "../rights/role-checks"
 import { checkSystemCatalogs } from "../rights/system-catalogs"
+import { isHierarchical, ownerGraphOf } from "./owner-closure"
 import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import {
   expressionCallDiagnostic,
@@ -84,7 +85,7 @@ import { qualifiedName } from "../sql/identity"
 import type { SqlParser } from "../sql/parse"
 import { pgNamespaceKeys, type VerbatimUnit } from "../sql/units"
 import { PROJECT_FILE, objectKey, type ParsedObject } from "./files"
-import { hasRootForeignKey } from "./scope-root"
+import { hasRootForeignKey, rootReferences } from "./scope-root"
 import { registerTargetError, type ResolvedReference } from "./identity"
 import {
   hasScopeKeyUnique,
@@ -264,6 +265,7 @@ export function checkIntegrity(
     }
   }
 
+  diagnostics.push(...checkOwnerClosure(objects, project.defaultSchema))
   diagnostics.push(...checkDefaultValues(references, byId))
   diagnostics.push(...checkStandardOverrides(objects, style, numberings))
   diagnostics.push(...checkUniqueWithinPlace(objects, numberings))
@@ -296,6 +298,57 @@ export function checkIntegrity(
     }
   }
   return diagnostics
+}
+
+/**
+ * Підлеглі довідники (`docs/architecture/write-core.md` «Поширення позначки»): `owners` без циклів, і
+ * все, на що поширюється позначка, можна позначити. Власника недопустимого
+ * виду замикання не бачить — його вже названо `catalog.owner-kind`.
+ */
+function checkOwnerClosure(
+  objects: readonly ParsedObject[],
+  defaultSchema: string
+): Diagnostic[] {
+  const graph = ownerGraphOf(objects, defaultSchema)
+  const found = graph.cycles.map(({ path, ownerIndex }) =>
+    diagnostic("catalog.owner-cycle", path[0]!.file, `/owners/${ownerIndex}`, {
+      cycle: path.map((o) => `"${o.name}"`).join(" → "),
+    })
+  )
+  for (const object of objects) {
+    const reason = unmarkableReason(object, graph.hasOwners(object))
+    if (reason === undefined) continue
+    found.push(
+      diagnostic(
+        "catalog.subordinate-unmarkable",
+        object.file,
+        graph.hasOwners(object) ? "/owners" : "/hierarchyType",
+        { name: object.name, reason }
+      )
+    )
+  }
+  return found
+}
+
+/** Чому позначка не може поширитися на довідник; `undefined` — може. */
+function unmarkableReason(
+  object: ParsedObject,
+  owned: boolean
+): "rights" | "not-marked" | "no-operation" | undefined {
+  const def = KIND_REGISTRY[object.kind]
+  // Довідник прав відкликає доступ позначкою, тож йому заборонена й власна
+  // ієрархія: зняття позначки з батька мовчки повернуло б доступ.
+  if (def.rightsSystem?.(object.data) !== undefined) {
+    return owned || isHierarchical(object) ? "rights" : undefined
+  }
+  if (!owned) return undefined
+  if (def.notMarked?.(object.data) === true) return "not-marked"
+  // Провізійованому рядку реєстр видів дію називає, але функції позначки
+  // ядро команд не будує.
+  const markable =
+    def.provisioned?.(object.data) !== true &&
+    def.actions(object.data).some((a) => a.name === "markDeletion")
+  return markable ? undefined : "no-operation"
 }
 
 /**
@@ -1875,32 +1928,45 @@ function checkScope(
       }
       continue
     }
+    // Відмова називає всю форму носія й усе, чого бракує, а не по одному
+    const expected = {
+      scope: kind.name,
+      references: rootReferences(kind, byKey),
+    }
     if (table.scopeColumn === undefined) {
-      found.push(diagnostic("scope.custom-table-column", object.file, ""))
+      const candidates = table.columns.filter(
+        (c) => isUuidColumn(c) && hasRootForeignKey(table, c.name, kind, byKey)
+      )
+      found.push(
+        diagnostic("scope.custom-table-column", object.file, "", {
+          ...expected,
+          candidates: candidates.map((c) => c.name).join(", "),
+        })
+      )
       continue
     }
     const columnId = scopeColumnOf.get(object.id ?? "")
     const column = table.columns.find((c) => c.id === columnId)
     // Невідому колонку вже звітувала стадія 2.
     if (columnId === undefined || column === undefined) continue
-    const isUuid = isUuidColumn(column)
-    if (!isUuid) {
+    const notUuid = !isUuidColumn(column)
+    // Права джерела членства читають скоуп з `scopeColumn`: без FK на ключ
+    // кореня колонка могла б нести довільний uuid, тобто чужий тенант.
+    const noRootForeignKey = !hasRootForeignKey(
+      table,
+      table.scopeColumn,
+      kind,
+      byKey
+    )
+    if (notUuid || noRootForeignKey)
       found.push(
         diagnostic("scope.custom-table-column", object.file, "/scopeColumn", {
+          ...expected,
           column: table.scopeColumn,
+          ...(notUuid ? { notUuid: 1 } : {}),
+          ...(noRootForeignKey ? { noRootForeignKey: 1 } : {}),
         })
       )
-    } else if (!hasRootForeignKey(table, table.scopeColumn, kind, byKey)) {
-      // Права джерела членства читають скоуп з `scopeColumn`: без FK на ключ
-      // кореня колонка могла б нести довільний uuid, тобто чужий тенант.
-      found.push(
-        diagnostic("scope.custom-table-column", object.file, "/scopeColumn", {
-          column: table.scopeColumn,
-          noRootForeignKey: 1,
-          scope: kind.name,
-        })
-      )
-    }
   }
 
   // Поліморфний `Ref` дає кілька посилань з одним елементом: `crossScope`

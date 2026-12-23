@@ -40,7 +40,7 @@ describe("Button", () => {
     expect(button.getAttribute("aria-busy")).toBeNull()
   })
 
-  // І5: вимкнена чи зайнята кнопка не діє. Увімкнена спершу доводить, що
+  // Вимкнена чи зайнята кнопка не діє. Увімкнена спершу доводить, що
   // натиск і надсилання взагалі доходять.
   it.each([{ disabled: true }, { busy: true }])(
     "takes no press and submits nothing with %o",

@@ -1296,14 +1296,12 @@ describe("answerOf: the four answers", () => {
     over: Partial<{
       catalogRights: boolean
       reading: boolean
-      unavailable: boolean
     }> = {}
   ): CoreCanAnswer => ({
     answer: "unknown",
     cause: "snapshot",
     catalogRights: true,
     reading: true,
-    unavailable: false,
     ...over,
   })
   const cases: [string, CoreCanAnswer | undefined, CanAnswer][] = [
@@ -1322,11 +1320,6 @@ describe("answerOf: the four answers", () => {
     [
       "вирішить знімок: каталог без знімка прав",
       awaiting({ catalogRights: false }),
-      "server-decides",
-    ],
-    [
-      "вирішить знімок: сесія unavailable",
-      awaiting({ unavailable: true }),
       "server-decides",
     ],
     [

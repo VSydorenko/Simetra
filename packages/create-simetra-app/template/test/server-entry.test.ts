@@ -197,7 +197,7 @@ describe("host.data-refusal of the body limit", () => {
     ])
   })
 
-  // Форма входу до гідратації надсилається рідним POST (#492): введене — у тілі
+  // Форма входу до гідратації надсилається рідним POST: введене — у тілі
   it("carries nothing typed into the refused form", async () => {
     const typed = "MadeUpPassword492"
     const response = await entry().fetch(

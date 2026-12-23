@@ -1484,7 +1484,6 @@ describe("messages catalog", () => {
       line: 3,
     })
     expect(d.severity).toBe("error")
-    expect(isRepairError(d)).toBe(true)
     expect(d.message).not.toContain("undefined")
     // Порада називає кожну функцію з метаданих, яка відкриває схему (§5.8)
     expect(localize(d, "en").hint).toContain(
@@ -1594,6 +1593,32 @@ describe("messages catalog", () => {
     expect(hint("en")).not.toContain("search_path")
   })
 
+  it("sql.policy-helper-correlated opens with the broken condition and hints only at the named reasons", () => {
+    const of = (reason: string, also?: string) =>
+      localize(
+        diagnostic("sql.policy-helper-correlated", "a.sql", "", {
+          schema: "public",
+          name: "f",
+          function: "public.f",
+          reason,
+          ...(also === undefined ? {} : { also, detail: also }),
+          line: 3,
+        }),
+        "en"
+      )
+    const one = of("parameters")
+    expect(one.message.split(". ")[0]).toBe(
+      "Function public.f cannot serve the policy that calls it: it takes parameters"
+    )
+    expect(one.hint).toContain("RETURNS SETOF uuid")
+    expect(one.hint).not.toContain("A schema is opened by")
+    expect(one.hint).not.toContain("WITH CHECK")
+    // Друга причина тієї ж функції дістає своє виправлення одразу
+    const two = of("parameters", "language,openSchema")
+    expect(two.hint).toContain("A schema is opened by")
+    expect(two.hint!.split("RETURNS SETOF uuid")).toHaveLength(2)
+  })
+
   it("sql.policy-helper-correlated checkOwnKey names both fixes of a new-row check and refuses a constant", () => {
     // Виправлення checkOwnKey — атом над носієм чи прив'язка до актора, не константа (спека декларацій функцій §5.8).
     const d = diagnostic("sql.policy-helper-correlated", "a.sql", "", {
@@ -1603,14 +1628,14 @@ describe("messages catalog", () => {
       reason: "checkOwnKey",
       line: 3,
     })
-    const en = localize(d, "en").message
-    expect(en).toContain("<reference column> IN (SELECT <schema>.g())")
+    const en = localize(d, "en").hint!.toLowerCase()
+    expect(en).toContain("<reference column> in (select <schema>.g())")
     expect(en).toContain("<owner column> = <actor function>")
     expect(en).toContain("never a constant")
     expect(en).toContain("names the tenant")
     expect(en).toContain("declare a foreign key on it")
-    const uk = localize(d, "uk").message
-    expect(uk).toContain("<носій посилання> IN (SELECT <схема>.g())")
+    const uk = localize(d, "uk").hint!.toLowerCase()
+    expect(uk).toContain("<носій посилання> in (select <схема>.g())")
     expect(uk).toContain("<колонка власника> = <функція актора>")
     expect(uk).toContain("ніколи не константою")
     expect(uk).toContain("оголосіть на ній зовнішній ключ")

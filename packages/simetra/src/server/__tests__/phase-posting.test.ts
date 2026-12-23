@@ -443,7 +443,10 @@ describe("the version carrier", () => {
         },
       },
     })
-    expect(await failureOf(result)).toMatchObject({ code: "command.invalid" })
+    expect(await failureOf(result)).toMatchObject({
+      code: "command.invalid",
+      path: "expectedVersion",
+    })
   })
 })
 
@@ -469,8 +472,12 @@ describe("static refusals of the batch rule", () => {
     ["[update by fields, post]", [fields, act("post")]],
     ["[update by fields, unpost]", [fields, act("unpost")]],
     ["[update by fields, update without version]", [fields, upd({}, null)]],
-  ])("refuses %s as command.invalid", (_, input) => {
-    expect(refusal(input)).toMatchObject({ code: "command.invalid" })
+  ])("refuses %s as command.invalid of expectedVersion", (_, input) => {
+    expect(refusal(input)).toMatchObject({
+      code: "command.invalid",
+      path: "expectedVersion",
+      pathKind: "structural",
+    })
   })
 
   it.each<[string, unknown]>([

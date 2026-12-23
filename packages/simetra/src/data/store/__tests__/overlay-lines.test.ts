@@ -770,14 +770,23 @@ describe("refusals of a line delta", () => {
       ownerVersion: version(h) - 1,
       lines: [{ key: L1 }, { key: L2 }],
     })
-    const target = h.inspect
-      .sync()
-      .find((t) => t.target.kind === "view" && t.target.spec.kind === "section")
-    expect(target?.requirements).toEqual([{ kind: "target-behind-header" }])
+    const requirements = () =>
+      h.inspect
+        .sync()
+        .find(
+          (t) => t.target.kind === "view" && t.target.spec.kind === "section"
+        )?.requirements
+    // Читання йшли за вимогою, тож їхній збій лишає ще й вимогу складу.
+    expect(requirements()).toEqual([
+      { kind: "composition-unconfirmed", epoch: expect.any(Number) },
+      { kind: "target-behind-header" },
+    ])
     h.fake.hold = undefined
     await vi.advanceTimersByTimeAsync(60_000)
     await pump()
     expect(shownLines(h.section)).toEqual([line(L2, 2, "b")])
+    // Одне застосоване читання знімає обидві.
+    expect(requirements()).toEqual([])
   })
 })
 
@@ -985,6 +994,136 @@ describe("the header of a delta's run lands in the commit that settles it (clien
     expect(await delta.settled).toMatchObject({ ok: true })
     expect(atSettle).toEqual([])
     expect(filtered.getSnapshot().rows.map((r) => r.key)).toEqual([])
+  })
+})
+
+// Випадкова модель Ж1–Ж4 дельт не судить, тож покриття дельти — тут.
+describe("a newer delta covers a refused one of the same line (field-refusal spec §5.4)", () => {
+  const BUSY: CommandError = { code: "command.busy", fate: "not_applied" }
+  const change = (h: Owner, ref: string, values: Values, base: Values) =>
+    h.core.updateLine(TASK, K, "lines", ref, values, { baseValues: base })
+  const stateOf = (m: Mutation) => statusSourceOf(m)!.status().state
+
+  it.each([
+    { name: "its field", ref: L1, values: { qty: 4 }, leaves: true },
+    {
+      name: "its field and one more",
+      ref: L1,
+      values: { qty: 4, comment: "z" },
+      leaves: true,
+    },
+    {
+      name: "another field",
+      ref: L1,
+      values: { comment: "z" },
+      leaves: false,
+    },
+    {
+      name: "the field of another line",
+      ref: L2,
+      values: { qty: 4 },
+      leaves: false,
+    },
+  ])(
+    "a refusal that settles behind a delta of $name: leaves $leaves",
+    async ({ ref, values, leaves }) => {
+      const h = await owner()
+      h.port.refuse = BUSY
+      const older = change(h, L1, { qty: 3 }, { qty: 1 })
+      // База — показане в дельті, що ще летить: її дельтам не передають.
+      const shownLine = ref === L1 ? { qty: 3, comment: "a" } : { qty: 2 }
+      const newer = change(h, ref, values, shownLine)
+      expect(stateOf(newer)).toBe("queued")
+      await pump(12)
+      expect(stateOf(older)).toBe(leaves ? "settled" : "failed")
+      expect(h.inspect.mutations().map((m) => m.id)).toEqual(
+        leaves ? [newer.id] : [older.id, newer.id]
+      )
+      expect(stateOf(newer)).toBe(leaves ? "conflict" : "failed")
+      expect(h.port.runs).toHaveLength(leaves ? 1 : 2)
+    }
+  )
+
+  it("a refusal erased with its queue leaves for any newer mutation", async () => {
+    const h = await owner()
+    h.port.refuse = BUSY
+    const older = change(h, L1, { qty: 3 }, { qty: 1 })
+    const newer = change(h, L2, { qty: 4 }, { qty: 2 })
+    await pump(12)
+    expect(h.inspect.mutations().map((m) => m.id)).toEqual([older.id, newer.id])
+    h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
+    expect(stateOf(older)).toBe("settled")
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: newer.id, state: "failed", erased: true },
+    ])
+  })
+
+  /** A refused header edit, then a started delta that waits for its section; `purge` erases the key. */
+  const behindWaiting = async (error: CommandError) => {
+    const h = await owner({ view: false })
+    h.port.refuse = error
+    const refused = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version(h), baseValues: { title: "t1" } }
+    )
+    // Перечитування підтвердження відмови доходить до кінця: ключ вільний.
+    await pump(12)
+    h.port.refuse = undefined
+    h.fake.hold = () => true
+    const seen = watch(h.core.view(SECTION))
+    await pump()
+    const delta = change(h, L1, { qty: 3 }, { qty: 1 })
+    await pump()
+    expect(stateOf(delta)).toBe("pending")
+    expect(h.port.runs).toHaveLength(1)
+    const older = stateOf(refused)
+    h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
+    const requirements = h.inspect
+      .sync()
+      .flatMap((t) => t.requirements)
+      .filter((r) => r.kind === "section-unconfirmed")
+    expect(requirements).toEqual([])
+    expect(await delta.settled).toMatchObject({
+      ok: false,
+      error: { code: "data.mutation-erased" },
+    })
+    expect(h.port.runs).toHaveLength(1)
+    return { h, refused, older, seen }
+  }
+
+  it("an erased refusal leaves for a started delta that waits for its section: the journal is empty, the key free", async () => {
+    const { h, refused, older, seen } = await behindWaiting(BUSY)
+    expect(older).toBe("failed")
+    expect(stateOf(refused)).toBe("settled")
+    expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    const next = h.core.update(
+      TASK,
+      K,
+      { title: "next" },
+      { expectedVersion: version(h) }
+    )
+    expect(stateOf(next)).toBe("pending")
+    expect(await next.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toHaveLength(2)
+    seen.unsubscribe()
+  })
+
+  it("an erased unknown stays behind the same delta: nobody has shown its fate", async () => {
+    const { h, refused, older, seen } = await behindWaiting({
+      code: "command.unavailable",
+      fate: "unknown",
+    })
+    expect(older).toBe("unknown")
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: refused.id, state: "unknown", erased: true },
+    ])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    seen.unsubscribe()
   })
 })
 

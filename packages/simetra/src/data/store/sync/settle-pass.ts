@@ -154,7 +154,7 @@ export function rulesOf(flight: Flight): ResolvedRules {
   return {
     ...rules,
     keysFailure: keysFailureOf(flight.site as SiteCode, reason),
-    discardedAnswer: keysDiscarded(reason),
+    discardedAnswer: keysDiscarded(flight.site as SiteCode, reason),
   }
 }
 

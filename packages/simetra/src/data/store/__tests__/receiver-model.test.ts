@@ -770,7 +770,9 @@ async function runOn(
     // й докази вимог у стані спокою.
     const before = o2.evaluated()
     const problem = o2.step({
-      now: clock,
+      // Годинник ядра, а не `clock`: строки `sync()` — у ньому, а `clock`
+      // починається після першої хвилі й відстає.
+      now: performance.now(),
       states: h.inspect.sync(),
       events: h.reads.events.filter(
         (e) => e.attempt === undefined || ownNumbers.has(e.attempt)
@@ -919,6 +921,18 @@ describe("receiver model: the disconnect mark and the composition against the se
   // Регресії класу «розрив» (раунди 1–5): кожна — кроки, на яких падала
   // попередня реалізація.
   it.each<[string, Step[]]>([
+    [
+      "#1204: a wave over a view in its failure pause promises no read by the wave time",
+      [
+        { t: "hold" },
+        { t: "revalidate" },
+        { t: "release", ok: false, at: false, broken: false },
+        { t: "releaseInFlight", v: 0, org: false, at: false },
+        { t: "hold" },
+        { t: "time", ms: 2000 },
+        { t: "releaseInFlight", v: 0, org: false, at: false },
+      ],
+    ],
     [
       "C1: two joins after a gap, recovered first, no wave yet",
       [

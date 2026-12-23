@@ -490,9 +490,9 @@ export const Route = createFileRoute("/clients/$id")(entityCardRoute(Client))
   view and renders `ListHost`; the card route preloads the card and its
   tabular sections for the `id` path parameter and renders `CardHost`. Both
   set `ssr: true`, so the first paint already carries the user's own rows.
-- `entityListRoute(entity, { orderBy, include })` takes optional `orderBy`
-  (for example `[{ attribute: "description", direction: "asc" }]`) and
-  `include` references.
+- `entityListRoute(entity, { where, orderBy, include })`: all optional.
+  `where` is a constant condition, not protection (server policies are). For one
+  per user write a route: the same `where` in its `listQuery` and `ListHost`.
 - Do not add a data-fetching loader, a query or a store by hand: the data
   runtime of the request is already in the router context, and the route
   helpers use it.

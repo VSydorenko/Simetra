@@ -6,7 +6,8 @@ import {
   literalText,
 } from "./command-context"
 import { unitCalls, unitRelations, type ReferencedName } from "./dependencies"
-import { attributeNames, callableAsAttribute, expressionTexts } from "./heads"
+import { attributeNames, callableAsAttribute } from "./attribute-names"
+import { expressionTexts } from "./heads"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
 import type { VerbatimUnit } from "./units"
@@ -79,21 +80,62 @@ export function reachableUnits(
   parse: SqlParser,
   plpgsql: PlpgsqlParser
 ): VerbatimUnit[] {
+  const analysis = analyze(head, parse, plpgsql)
+  return unitsFrom(
+    analysis.refs,
+    emptyPathOf(head, analysis, units),
+    new Set([head.identity]),
+    units,
+    parse,
+    plpgsql
+  )
+}
+
+/**
+ * Відношення й виклики запиту і кожної одиниці моделі, якої він досягає, —
+ * тим самим розбором і обходом, що `reachableUnits` і `unitReads`. Запит —
+ * тіло обгортки з порожнім `search_path`, тож запис `x.f` у ньому функції
+ * моделі не кличе; некваліфіковане ім'я — збіг у будь-якій схемі
+ * (fail-closed).
+ */
+export function queryReads(
+  tree: unknown,
+  units: readonly VerbatimUnit[],
+  parse: SqlParser,
+  plpgsql: PlpgsqlParser
+): Pick<UnitReads, "relations" | "calls"> {
+  const refs = treeReferences(tree, parse, true).filter(
+    (ref) => ref.space !== "attribute"
+  )
+  const reached = unitsFrom(refs, false, new Set(), units, parse, plpgsql).map(
+    (unit) => unitReads(unit, units, parse, plpgsql)
+  )
+  return {
+    relations: [
+      ...refs.filter((ref) => ref.space === "rel"),
+      ...reached.flatMap((r) => r.relations),
+    ],
+    calls: [
+      ...refs.filter((ref) => ref.space === "proc"),
+      ...reached.flatMap((r) => r.calls),
+    ],
+  }
+}
+
+/** Обхід одиниць моделі від посилань `start`; `visited` — уже пройдені. */
+function unitsFrom(
+  start: readonly Reference[],
+  startEmptyPath: boolean,
+  visited: Set<string>,
+  units: readonly VerbatimUnit[],
+  parse: SqlParser,
+  plpgsql: PlpgsqlParser
+): VerbatimUnit[] {
   const routines = units.filter((u) => ROUTINES.has(u.class))
   const views = units.filter((u) => VIEWS.has(u.class))
   const reached: VerbatimUnit[] = []
-  const visited = new Set<string>([head.identity])
-  const queue: VerbatimUnit[] = [head]
-  const enqueue = (unit: VerbatimUnit) => {
-    if (visited.has(unit.identity)) return
-    visited.add(unit.identity)
-    reached.push(unit)
-    queue.push(unit)
-  }
-  for (let unit = queue.shift(); unit !== undefined; unit = queue.shift()) {
-    const analysis = analyze(unit, parse, plpgsql)
-    const emptyPath = emptyPathOf(unit, analysis, units)
-    for (const ref of analysis.refs) {
+  const follow = (refs: readonly Reference[], emptyPath: boolean) => {
+    for (const ref of refs) {
       const empty = emptyPath && !ref.bound
       if (ref.schema === undefined && empty) continue
       const pool = ref.space === "rel" ? views : routines
@@ -103,10 +145,18 @@ export function reachableUnits(
           (ref.schema === undefined || target.schema === ref.schema) &&
           (ref.space !== "attribute" || callableAsAttribute(target))
         ) {
-          enqueue(target)
+          if (visited.has(target.identity)) continue
+          visited.add(target.identity)
+          reached.push(target)
         }
       }
     }
+  }
+  follow(start, startEmptyPath)
+  // `reached` росте під час обходу: він сам є чергою.
+  for (const unit of reached) {
+    const analysis = analyze(unit, parse, plpgsql)
+    follow(analysis.refs, emptyPathOf(unit, analysis, units))
   }
   return reached
 }

@@ -771,6 +771,7 @@ function principalKinds(
             key: membership.keyColumn,
             scope: membership.scopeColumn,
             user: membership.userColumn,
+            version: member.versionColumn,
             ...(deletion === undefined ? {} : { deletion }),
           },
           member: {
@@ -934,12 +935,14 @@ function textColumns(table: PhysicalTable, row: string): string | undefined {
 /**
  * Рядок результату ядра: `to_jsonb` без колонок, що не є полями сутності
  * (нормалізовані колонки пошуку), — те саме правило, що й у картки читання
- * (`rowWithoutSearch`), тож форма одна (Рт1).
+ * (`rowWithoutSearch`), тож форма одна (Рт1). `whole` — рядок цілком: у
+ * змінної-запису це її ім'я, у псевдоніма таблиці — `<псевдонім>.*`, бо голе
+ * ім'я спершу шукається серед колонок.
  */
-const rowJson = (table: PhysicalTable, row: string) => {
+const rowJson = (table: PhysicalTable, row: string, whole = row) => {
   const text = textColumns(table, row)
   const json = rowWithoutSearch(
-    `to_jsonb(${row})`,
+    `to_jsonb(${whole})`,
     table.columns.filter((c) => c.origin.searchOf !== undefined)
   )
   return text === undefined ? json : `${json} || ${text}`
@@ -1175,8 +1178,9 @@ interface CoreParts {
    * Рядок «до» під замком (спека П4 §6.6: після контексту) і версія. Сила замка —
    * за дією функції (спека П4 §6.6): зміна — `NO KEY UPDATE`, видалення — `UPDATE`.
    * `byFields` — `save`: заданий `p_expected_values` заміняє перевірку версії
-   * перевіркою полів. `versionOptional` — `lock`: без `p_expected_version`
-   * версію не звіряють (`docs/architecture/posting.md` «Операції й пакет», операція виду `fields`).
+   * перевіркою полів. `versionOptional` — без `p_expected_version` версію не
+   * звіряють: `lock` (`docs/architecture/posting.md` «Операції й пакет», операція
+   * виду `fields`) і позначка довідника, що буває ціллю поширення.
    */
   lockedOld: (
     root: string,
@@ -1431,7 +1435,7 @@ function saveFunction(
         // колонкою застосунку. `v_old` тут завжди присвоєний: базу поряд зі
         // створенням відхилив вхід.
         ifThen("p_expected_values IS NOT NULL", [
-          `RETURN jsonb_build_object('row', v_result, 'previousVersion', v_old.${q(contract.versionColumn)}::text)::text;`,
+          returnWithPrevious("v_result", `v_old.${q(contract.versionColumn)}`),
         ])
       ),
     ]
@@ -1810,7 +1814,7 @@ function sectionLines(
     afterColumns.length === 0
       ? []
       : [
-          `v_after := (SELECT coalesce(jsonb_agg(to_jsonb(n) ORDER BY x.ord), '[]') FROM ${owned} CROSS JOIN LATERAL (SELECT ${afterColumns.map(afterValue).join(", ")}) AS n);`,
+          `v_after := (SELECT coalesce(jsonb_agg(to_jsonb(n.*) ORDER BY x.ord), '[]') FROM ${owned} CROSS JOIN LATERAL (SELECT ${afterColumns.map(afterValue).join(", ")}) AS n);`,
         ]
   const afterRows = `${owned} ${afterOf}`
   const references = section.references.flatMap((reference) =>
@@ -1942,7 +1946,7 @@ function resultLines(
           "v_tabular := '{}';",
           ...contract.tabularSections.flatMap((section) =>
             ifThen(`p_item -> 'tabular' ? ${sqlLiteral(section.table.name)}`, [
-              `v_tabular := v_tabular || jsonb_build_object(${sqlLiteral(section.table.name)}, (SELECT coalesce(jsonb_agg(${rowJson(section.table, "r")} ORDER BY r.${q(section.lineNumber)}), '[]') FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${root}));`,
+              `v_tabular := v_tabular || jsonb_build_object(${sqlLiteral(section.table.name)}, (SELECT coalesce(jsonb_agg(${rowJson(section.table, "r", "r.*")} ORDER BY r.${q(section.lineNumber)}), '[]') FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${root}));`,
             ])
           ),
           "v_result := v_result || jsonb_build_object('tabular', v_tabular);",
@@ -1951,6 +1955,13 @@ function resultLines(
     "RETURN v_result::text;",
   ]
 }
+
+/**
+ * Відповідь ядра з версією рядка під замком: `{ row, previousVersion }`. Її
+ * форму розгортає T3 (`unwrapPrevious`, `server/phase.ts`).
+ */
+const returnWithPrevious = (row: string, version: string) =>
+  `RETURN jsonb_build_object('row', ${row}, 'previousVersion', ${version}::text)::text;`
 
 /**
  * Оболонка функції ядра: `SECURITY INVOKER`, порожній `search_path` і опції
@@ -2130,6 +2141,12 @@ function markDeletionFunction(
 ): string {
   const { table, key } = contract
   const root = "p_id"
+  // Ціль поширення версії не несе, тож ядро довідника, який може нею бути,
+  // приймає `NULL` і повертає версію «до». CAS це не слабить: позначка змінює
+  // одну колонку, а рядок цілі вже замкнено цією транзакцією переліком
+  // `<t>_mark_targets`. Самого замка ядро перевірити не може, тож `NULL`
+  // передає лише T3 і лише для фази цілі.
+  const target = contract.marking?.target === true
   // Позначку пише лише ця функція (спека П4 §6.6); колонка — за `origin`.
   const mark = q(
     standardColumn(table, deletionMarkColumn(), parts.facts.attributeCase).name
@@ -2164,14 +2181,20 @@ function markDeletionFunction(
   ])
   const statements = [
     ...ifThen("p_mark IS NULL", [invalid(sqlLiteral(E.invalid.mark))]),
-    ...ifThen("p_expected_version IS NULL", [
-      invalid(sqlLiteral(E.invalid.expectedVersion)),
-    ]),
+    ...(target
+      ? []
+      : ifThen("p_expected_version IS NULL", [
+          invalid(sqlLiteral(E.invalid.expectedVersion)),
+        ])),
     ...parts.context(action, root),
-    // Обробник `beforeWrite`, що присвоює батька, спрацьовує й на `UPDATE`
-    // позначки: замок ієрархії — до замка рядка (спека П4 §6.6).
-    ...(contract.hierarchy?.lockAlways === true ? [parts.lock] : []),
-    ...parts.lockedOld(root, "NO KEY UPDATE"),
+    // Замки ієрархій усього замикання — завжди й до замка рядка
+    // (`docs/architecture/write-core.md` «Порядок замків»): перелік цілей іде вже після ядра кореня, і
+    // замок, узятий аж там, дві команди брали б навхрест. Власний серед них
+    // потрібен і обробнику `beforeWrite`, що присвоює батька.
+    ...(contract.marking?.locks ?? []).map(
+      (hierarchy) => `PERFORM ${hierarchyLockSql(hierarchy)};`
+    ),
+    ...parts.lockedOld(root, "NO KEY UPDATE", false, target),
     ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
     // Колонка й значення — з переходу дії `post` (факт реєстру), не з виду:
     // проведений документ не позначається. Після права, щоб без права стан
@@ -2210,7 +2233,19 @@ function markDeletionFunction(
       signalOp("markDeletion"),
       `v_row.${q(contract.versionColumn)}`
     ),
-    ...resultLines(contract, root, false),
+    ...resultLines(
+      contract,
+      root,
+      false,
+      target
+        ? ifThen("p_expected_version IS NULL", [
+            returnWithPrevious(
+              "v_result",
+              `v_old.${q(contract.versionColumn)}`
+            ),
+          ])
+        : []
+    ),
   ]
   return coreFunction(
     fn,
@@ -2656,7 +2691,8 @@ const principalNotPending = `RAISE EXCEPTION USING ERRCODE = '${E.principalNotPe
  * — `principal.not-pending`; без `administerRights` на «Призначеннях ролей»
  * рівня в скоупі учасника (функції фактів, права початку транзакції) —
  * `no-right`. Запис — функція провізії; ядро повертає рядок учасника після
- * заповнення, як `update` довідника членства (Р-ПМ1-9).
+ * заповнення, як `update` довідника членства (Р-ПМ1-9), і версію «до», яку
+ * функція провізії прочитала під своїм замком.
  */
 function principalProvisionMemberFunction(
   contract: CatalogCommandContract,
@@ -2692,7 +2728,7 @@ function principalProvisionMemberFunction(
       `NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, `v_old.${q(m.scope)}`)}`,
       [noRight]
     ),
-    `PERFORM ${relation(PRINCIPAL_PROVISION_FUNCTION)}(${root}, p_user, p_kind, p_description);`,
+    `v_before := ${relation(PRINCIPAL_PROVISION_FUNCTION)}(${root}, p_user, p_kind, p_description);`,
     `SELECT * INTO v_row FROM ${relation(table)} r WHERE r.${q(key)} = ${root};`,
     // Рядок змінила функція провізії, тож сигнал зміни (реалтайм
     // «Ядро команди») дає ядро — з версією «після», як `update` довідника.
@@ -2701,12 +2737,12 @@ function principalProvisionMemberFunction(
       signalOp("update"),
       `v_row.${q(contract.versionColumn)}`
     ),
-    ...resultLines(contract, root, false),
+    returnWithPrevious(rowJson(table, "v_row"), "v_before"),
   ]
   return coreFunction(
     principalProvisionFunctionName(table),
     "p_member uuid, p_user uuid, p_kind text, p_description text",
-    ["v_old record;", "v_row record;", "v_result jsonb;"],
+    ["v_old record;", "v_row record;", "v_before bigint;"],
     statements
   )
 }

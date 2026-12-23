@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { isObjectOrigin } from "simetra/model"
+import {
+  formatMetaFile,
+  formatProjectFile,
+  isObjectOrigin,
+} from "simetra/model"
 import {
   applyChanges,
   compile,
@@ -134,6 +138,23 @@ async function promoted(
 }
 
 describe("promoteObject: catalog from one CustomTable", () => {
+  it("writes the files in the canonical form of formatMetaFile", async () => {
+    const { result } = await promoted(promotionProject(PARTS))
+    expect(result.ok).toBe(true)
+    const written = result.changes.filter(
+      (c) => c.content !== null && c.path.endsWith(".meta.json")
+    )
+    expect(written.length).toBeGreaterThan(1)
+    for (const { path, content } of written) {
+      const data = JSON.parse(content!) as Json
+      expect(content, path).toBe(
+        path === "project.meta.json"
+          ? formatProjectFile(data)
+          : formatMetaFile(data)
+      )
+    }
+  })
+
   // Чернетка `into.data` ще без id: спільний нумератор названо логічним іменем,
   // а ефективний нумератор побудованого об'єкта — це нумератор з його id.
   it("resolves the shared numerator named in into.data by its logical name", async () => {

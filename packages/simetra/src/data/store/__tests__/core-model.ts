@@ -104,6 +104,7 @@ import {
   type ModelEntry,
   type WriteCall,
 } from "./journal-model"
+import { keyReadsOf, queueErasures } from "./journal-facts"
 import { coreJournalJudges } from "./core-model-judged"
 import {
   answeredOk,
@@ -886,10 +887,6 @@ export async function runModelOn(
   // `slot` — запис сховища: слот, що зник і з'явився знову між двома
   // перевірками, — вже інший слот, і його не порівнюємо з тим, що був.
   const wasRemoved = new Map<string, { divergent: boolean; slot: object }>()
-  // Ключі задач у сховищі на попередній перевірці: слот, що зник між
-  // перевірками, міг стати `removed` і піти (витіснення, звільнення) за один
-  // крок — перехід, що стирає чергу ключа, модель тоді не бачить.
-  let storedTasks = new Set<Key>()
   const maxVersion = new Map<string, number>()
   const storeVersion = new Map<string, number>()
   // Версії порівнюються в межах однієї епохи: до першого перемикання
@@ -973,6 +970,13 @@ export async function runModelOn(
   const deliveredVersion = (object: ObjectName, k: Key, version: number) =>
     (deliveries.get(id(object, k)) ?? []).some((d) => d.rows.get(k) === version)
 
+  // Картка, завантажена вже на виході з кроку, показана зі сховища: читання
+  // за цей синхронний виклик не встигло б осісти.
+  const noteShown = (v: number) => {
+    const sub = internals.registry.find(SPECS[v]!)
+    if (SPECS[v]!.kind === "card" && sub?.loaded)
+      tracker.shownFromStore(sub.targetId)
+  }
   const subscribe = (v: number, label: string) => {
     if (subs[v] !== undefined) return
     const held = [...internals.registry.subsets()]
@@ -983,6 +987,7 @@ export async function runModelOn(
         checkFrame(v)
         if (isPlaced(SPECS[v]!) && closed === undefined) observe(v)
       })
+      noteShown(v)
     } catch (error) {
       if (!(error instanceof DataError) || error.code !== "data.views-limit")
         throw error
@@ -1013,6 +1018,7 @@ export async function runModelOn(
       )
         fail(label, "preload refused with a spare hold")
     }
+    noteShown(v)
     promise?.catch((error: unknown) => errors.push(error))
     if (promise !== undefined)
       // Утримання `preload` складаються: довше не скорочується коротшим.
@@ -1198,14 +1204,12 @@ export async function runModelOn(
     if (capturedLines !== undefined && capturedLines !== "unknown")
       pairs.add(capturedLines)
     for (const scope of pairs)
-      if (scope !== null && grantDenies(g, TASK, scope)) {
-        writes.eraseScope(scope)
-        writes.eraseKeys(
-          taskScopes.filter(([, at]) => at === scope).map(([k]) => k)
-        )
-      }
+      if (scope !== null && grantDenies(g, TASK, scope))
+        erasures.purgePair(scope, taskScopes)
+    // Чи була пара у сховищі, класифікатор не знає: «невідомо» — для кожної.
     for (const scope of SCOPES)
-      if (grantDenies(g, TASK, scope)) judges?.purgeScope(scope)
+      if (!pairs.has(scope) && grantDenies(g, TASK, scope))
+        judges?.purgeScope(scope)
     // Звужений об'єкт: значення — лише з читання, що надійшло на сервер після
     // заміни (прохід звуження й надгробок пари — `docs/architecture/client-data.md`
     // «Сховища, власність рядка й версія», «Втрата доступу»).
@@ -1565,9 +1569,7 @@ export async function runModelOn(
     if (sizes.pairBurials > 2)
       fail(label, `pair burials ${sizes.pairBurials} > 2 objects`)
 
-    const tasksNow = new Set(objectOf(TASK).rows.keys())
-    for (const k of storedTasks) if (!tasksNow.has(k)) writes.mayErase(k)
-    storedTasks = tasksNow
+    erasures.check()
     for (const name of [TASK, ORG]) {
       const o = objectOf(name)
       for (const k of o.rows.keys()) {
@@ -1609,11 +1611,6 @@ export async function runModelOn(
             const entry = name === TASK ? journal.get(k) : undefined
             if (entry !== undefined && entry.created < checks)
               entry.erased = true
-            if (name === TASK) writes.eraseKeys([k])
-          }
-          if (name === TASK) {
-            writes.mayErase(k)
-            writes.removedSlot(k)
           }
           wasRemoved.set(id(name, k), {
             divergent: e.removed.divergent,
@@ -1875,7 +1872,6 @@ export async function runModelOn(
               .map((h) => h.getSnapshot().rows),
           journal: () => inspect.mutations(),
           violation: (message) => asyncViolations.push(message),
-          now: () => clock,
         })
   const watched = createWriteModel({
     storedScope: (key) => objectOf(TASK).rows.get(key)?.scope,
@@ -1891,39 +1887,19 @@ export async function runModelOn(
     rowsOf: (key) => rowsOf(key),
     mutations: () => inspect.mutations(),
     journalSize: () => inspect.serviceSizes().journal,
-    keyReads: (key, from) => {
-      const ref = objectOf(TASK).ref
-      return fake.log.slice(from).flatMap((entry) => {
-        const q = entry.query as
-          | {
-              object?: { kind: string; name: string }
-              id?: unknown
-              where?: { op?: unknown; value?: unknown }
-            }
-          | undefined
-        if (
-          q?.object?.kind !== ref.kind ||
-          q.object.name !== ref.name ||
-          "tabularSection" in q
-        )
-          return []
-        const value = q.where?.value
-        const byKey =
-          q.id === key ||
-          (q.where?.op === "in" &&
-            Array.isArray(value) &&
-            value.length === 1 &&
-            value[0] === key)
-        return byKey
-          ? [entry.response !== undefined || entry.error !== undefined]
-          : []
-      })
-    },
+    keyReads: (key, from) => keyReadsOf(fake, objectOf(TASK).ref, key, from),
     limiterFree: () => fake.inFlight < DEFAULT_CORE_LIMITS.readParallel,
     removed: (key) => objectOf(TASK).rows.get(key)?.removed !== undefined,
     staleClient: () => staled.has(TASK),
+    dateErasures: () => erasures.check(),
   })
   const writes = judges === undefined ? watched : judges.watch(watched)
+  const erasures = queueErasures({
+    fake,
+    slots: () => objectOf(TASK).rows,
+    queues: writes,
+    classifier: judges,
+  })
   /** Binds the `run`s that arrived to the calls of the write profile. */
   const bindRuns = () => {
     if (write === undefined) return
@@ -2071,7 +2047,6 @@ export async function runModelOn(
     const heard = (answer: "ok" | CommandError["code"], reason?: string) => {
       const bound = held.arrived?.bound
       if (bound === undefined) return
-      judges?.heard(bound.call, answer)
       bound.answer = answer
       bound.reason = reason
       // CAS фейка за полями відмовив: Ж2 судив стан, де база розійшлась.
@@ -3650,8 +3625,8 @@ export async function runModelOn(
       heldByPage(sub) ||
       (due.pausedUntil !== undefined || due.failures > 0
         ? pausedAt(due, at)
-        : // Вигляд, що ще не читався (картка зі сховища, гідратований),
-          // строку не має (`client-data.md` «Стан цілі», «Строк вигляду»): його рядок свіжіє виглядом-носієм.
+        : // Без відмітки (гідрований, ще не читаний) вигляд строку не має
+          // (`client-data.md` «Стан цілі», «Строк вигляду»).
           due.refreshedAt === undefined || at - due.refreshedAt < minAge)
     )
   }
@@ -3668,6 +3643,26 @@ export async function runModelOn(
       [...inspect.scheduledDue().keys()].some((name) => !staled.has(name))
     if (core.visible && (targets.length > 0 || deferred) && timers !== 1)
       fail(label, "scheduler has no timer on a visible tab with a target")
+    // Показаний вигляд має обов'язок читання (`client-data.md` «Ціль і
+    // вимога»). Без нього лишаються тільки стани, з яких читання не буде.
+    for (const sub of live) {
+      if (!core.visible || listenersOf(sub) === 0 || !shown(sub)) continue
+      if (!sub.alive || sub.purged || !sub.loaded) continue
+      if (exhausted(sub) || sessionDown()) continue
+      const { object, include } = sub.form
+      if (
+        [object.name, ...include.map((step) => step.target)].some((name) =>
+          staled.has(name)
+        )
+      )
+        continue
+      const duty = syncedViews().get(sub.targetId)
+      if (duty !== undefined && !hasOwnDuty(duty))
+        fail(
+          label,
+          `a shown view has no read to come: ${object.name} ${sub.form.spec.kind}`
+        )
+    }
     // Межа збіжності: вигляд, безперервно видимий на видимій вкладці й без
     // збою, перечитується не пізніше `max(від, строк) + I` (читання, що йде,
     // робить вигляд не-ціллю: `rt` тут — від відправки до відповіді).
@@ -3775,7 +3770,6 @@ export async function runModelOn(
       object === TASK && objectOf(TASK).sections.get(K1, "lines") !== undefined
     act()
     if (closed !== undefined) return undefined
-    if (object === TASK) judges?.purgeScope(scope)
     dropOwedPair(object, scope, stored)
     const purgedKeys = {
       object,
@@ -3795,10 +3789,7 @@ export async function runModelOn(
       }
       // Ядро стирає черги ключів зі спробою цього скоупу чи невідомого й
       // ключі, чиї рядки прибрано з пари (`eraseScope`, `erase`).
-      writes.eraseScope(scope)
-      writes.eraseKeys(
-        [...stored].filter(([, at]) => at === scope).map(([k]) => k)
-      )
+      erasures.purgePair(scope, stored)
     }
     for (const k of purgedKeys.keys) markPurged(id(object, k))
     // Власник без шапки в сховищі, чиї рядки ТЧ прибрано, — прибраний;
@@ -4164,8 +4155,7 @@ export async function runModelOn(
             if (a.result === undefined && a.key === target) a.purged = true
           const entry = journal.get(target)
           if (entry !== undefined) entry.erased = true
-          writes.eraseKeys([target])
-          judges?.purge([target])
+          erasures.purge([target])
         }
         purgedKeys = { object, keys: [target] }
         dropOwedKey(object, target)
@@ -4698,8 +4688,11 @@ export async function runModelOn(
         }
         fake.setVisibleScopes(visibility)
         if (write !== undefined) {
-          if (s.cancel && rowsOf(k)[0]?.state === "removed")
+          if (s.cancel && rowsOf(k)[0]?.state === "removed") {
+            // Чергу стерто до дії: кого покрила мутація, судять із нею.
+            erasures.check()
             writeAct(k, "cancel", label)
+          }
           break
         }
         const entry = journal.get(k)
@@ -5413,7 +5406,7 @@ export async function runModelOn(
       )
       for (const [sub, rereads] of readsAtStart) {
         if (tracker.rereads(sub.targetId) === rereads) continue
-        // Пачка сигналів і хвиля читають за подією каналу, а не за строком:
+        // Пачка сигналів читає за подією каналу, а не за строком:
         // межа відкинутих і пауза після збою стосуються планувальника (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»;
         // `client-data.md` «Стан цілі», «Пауза збоїв»). Вигляд пропускається, лише коли кожне його перечитування
         // кроку зараховано названому сигналом (бюджет приймача).
@@ -5424,14 +5417,9 @@ export async function runModelOn(
         if (s.t !== "resume" && exhaustedAtStart.has(sub))
           fail(label, "a read started by the scheduler after the discard limit")
         const was = dueAtStart.get(sub)!
-        // Пауза діє на такт і на `resume()`; строк перемикання епохи її
+        // Пауза діє на такт, хвилю й `resume()`; строк перемикання епохи її
         // не знає (`client-data.md` «Стан цілі», «Пауза збоїв»).
-        if (
-          pausedAt(was, clock) &&
-          !readsObject(sub, dueNow) &&
-          // Хвиля приєднання перечитує вигляд явно, як `revalidate`.
-          !bySignal(sub, true)
-        )
+        if (pausedAt(was, clock) && !readsObject(sub, dueNow))
           fail(label, `a view was read inside its ${pauseOf(was)}`)
       }
     }
@@ -5614,40 +5602,6 @@ export async function runModelOn(
           state = "first-load-error"
         else if (syncedViews().get(sub.targetId)?.dueCause === "retry")
           state = "retry-pause"
-        else if (
-          (spec.kind === "card" || spec.kind === "section") &&
-          sub.loaded
-        ) {
-          const duty = syncedViews().get(sub.targetId)
-          // Рядок 17: звужений стан — усі тримачі рядка без підписника (лише
-          // `preload`), тож `viewDueAt` тримача такт не вибирає. Тримач
-          // підписаний чи рядок тримає лише сам вигляд — О3 судить.
-          const rowKey = spec.kind === "card" ? spec.key : spec.owner
-          // Облік моделі, а не поля `Subset`: вигляди, що тримають той самий ключ.
-          const others = SPECS.flatMap((other, w) => {
-            if (w === v || other.object !== spec.object) return []
-            // Показ вигляду (знімок) — це і є його володіння ключем: після
-            // `purge` вигляд ключа не показує і його не тримає.
-            const covers =
-              other.kind === "section"
-                ? other.owner === rowKey
-                : handles[w]!.getSnapshot().rows.some(
-                    (row) => row.key === rowKey
-                  )
-            const held =
-              subs[w] !== undefined ||
-              (preloadUntil.get(w) ?? -1) > clock ||
-              (unsubAt.has(w) && clock < unsubAt.get(w)! + RELEASE_MS)
-            return covers && held ? [w] : []
-          })
-          if (
-            duty !== undefined &&
-            !hasOwnDuty(duty) &&
-            others.length > 0 &&
-            others.every((w) => subs[w] === undefined)
-          )
-            state = "card-without-duty"
-        }
         return [
           {
             id: sub.targetId,
@@ -6180,13 +6134,13 @@ export const RIGHTS_BUDGET_MS = 600_000
  * судять О1–О4. `CORE_MODEL_RUNS` діє в обох режимах.
  */
 // Закріплено рішенням архітекторки 25.11: зелені на повному числі прогонів.
-// Сид запису — 2, не 1: сценарії черги ключа зсунули шлях сида 1, і він
-// не набирав лічильника (г) повтору після `rebase`.
+// Сид запису — 126, не 2: поля, рівні базі, вже не йдуть, і шлях сида 2 не
+// дає ні відмови `fields` від CAS, ні стирання повторною «рядка немає».
 export const PINNED_SEEDS = {
   plain: 1,
   rights: 1,
   signals: 1,
-  write: 2,
+  write: 126,
   wide: 1,
 } as const
 export const searchOracles = process.env.CORE_MODEL_SEED === "random"

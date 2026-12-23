@@ -373,7 +373,9 @@ describe("стадія 4: скоуп", () => {
         owners: [{ kind: "Catalog", name: "Organization" }],
       }),
     })
+    // Власник самого себе — ще й цикл `owners`.
     expect(scopeDiagnostics(result)).toEqual([
+      ["catalog.owner-cycle", "error", ORG, "/owners/0"],
       ["scope.root-self-reference", "error", ORG, "/owners/0"],
     ])
   })
@@ -732,6 +734,43 @@ describe("стадія 4: скоуп", () => {
         result.diagnostics.find((d) => d.code === "scope.custom-table-column")
           ?.params
       ).toMatchObject({ noRootForeignKey: 1, scope })
+    })
+
+    // Одна відмова несе всю форму: інакше автор діставав би її по частині
+    it("one refusal names the whole form and everything missing", async () => {
+      const refusal = async (table: unknown) =>
+        (
+          await compileScoped({ [CP]: counterparty(), [SETTINGS]: table })
+        ).diagnostics.find((d) => d.code === "scope.custom-table-column")!
+      const ROOT =
+        '"references": {"object":{"kind":"Catalog","name":"Organization"},"key":"ref"}'
+
+      const fitting = await refusal(
+        carrier("org", [orgFk()], { scopeColumn: undefined })
+      )
+      expect(fitting.params).toMatchObject({ candidates: "owner" })
+      expect(fitting.hint).toContain(ROOT)
+
+      const none = await refusal(carrier("org", [], { scopeColumn: undefined }))
+      expect(none.params).toMatchObject({ candidates: "" })
+      expect(none.message).toContain("foreign key to the root key")
+
+      const both = await refusal(
+        carrier("org", [], {
+          columns: [
+            col(980, "id", "id"),
+            {
+              id: uuid(981),
+              name: "owner",
+              physicalName: "owner",
+              type: "String",
+              length: 20,
+            },
+          ],
+        })
+      )
+      expect(both.params).toMatchObject({ notUuid: 1, noRootForeignKey: 1 })
+      expect(both.hint).toContain(ROOT)
     })
 
     it("accepts a foreign key to the key of a CustomTable root", async () => {

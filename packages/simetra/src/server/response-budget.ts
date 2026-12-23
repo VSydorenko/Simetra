@@ -490,8 +490,9 @@ const SECTIONS = "tabularSections"
  * `wireRunResultFor`.
  *
  * `changes` never exceed the budget: there are at most `BATCH_MAX` batch
- * phases plus `BATCH_MAX` `ctx.run` phases, each a fixed set of short
- * fields, so they are always sent whole.
+ * phases plus `BATCH_MAX` phases the server starts itself (`ctx.run` phases
+ * and deletion-mark targets together), each a fixed set of short fields, so
+ * they are always sent whole.
  *
  * Throws when a row's object is outside the catalog — a server defect the
  * handler reports as `command.internal`.

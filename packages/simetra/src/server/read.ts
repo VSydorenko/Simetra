@@ -40,6 +40,9 @@ import {
   type RuntimeRegister,
   type RuntimeSection,
   type WireReadGroup,
+  PAIR_LABEL_COLLATION,
+  virtualTableSource,
+  type VirtualTableSourceColumn,
 } from "simetra/model"
 import type { z } from "zod"
 import {
@@ -177,7 +180,7 @@ function cardProjection(object: RuntimeObject): string {
 }
 
 /**
- * Проєкція рядка картки за описами реквізитів: `to_jsonb(t)` таблиці об'єкта
+ * Проєкція рядка картки за описами реквізитів: `to_jsonb(t.*)` таблиці об'єкта
  * без нормалізованих колонок пошуку. Джерела регістра — інша проєкція
  * ({@link sourceRowProjection}): функція з однією колонкою для `to_jsonb`
  * скалярна.
@@ -190,7 +193,7 @@ function rowProjection(attributes: readonly RuntimeAttribute[]): string {
   // Нормалізовані колонки пошуку — не поля: картка знімає їх тим самим
   // правилом, що й результат ядра.
   const json = rowWithoutSearch(
-    "to_jsonb(t)",
+    "to_jsonb(t.*)",
     attributes.flatMap((a) =>
       a.search === undefined ? [] : [{ name: a.search }]
     )
@@ -967,6 +970,17 @@ function sourceArguments(
   return args
 }
 
+/** Колонки результату функції; мітка пари — з колляцією своєї колонки. */
+const resultColumns = (
+  columns: readonly RuntimeAttribute[]
+): VirtualTableSourceColumn[] =>
+  columns.flatMap(({ column, pair }) => [
+    ...(pair === undefined
+      ? []
+      : [{ name: pair.typeColumn, collation: PAIR_LABEL_COLLATION }]),
+    { name: column },
+  ])
+
 /**
  * План читання регістра (регістри «Серверне читання»): `FROM` основної таблиці чи
  * функції віртуальної таблиці з аргументами лише зв'язаними параметрами;
@@ -999,7 +1013,8 @@ function buildRegisterPlan(
     const args = sourceArguments(catalog, register, table, virtual, bind)
     if ("error" in args) return args
     const { schema, name } = table.function
-    from = `${ident(schema)}.${ident(name)}(${args.join(", ")}) t`
+    const call = `${ident(schema)}.${ident(name)}(${args.join(", ")})`
+    from = `${virtualTableSource(call, resultColumns(table.columns))} t`
   } else {
     from = `${tableOf(table)} t`
   }

@@ -82,6 +82,7 @@ Parent: [Технологічний журнал, зріз А](2026-12-18-tech-j
 | `runtime.database-error` | T3, #368 | `error` | `callId`, `database` | `code` (лише код причини аномалії з закритого переліку `AnomalyCode`), `requestId`, `traceId`, `spanId`, `attempt`, `object`, `operation`, `phase` | помилка бази чи виняток (аномалія відповіді) |
 | `runtime.internal-error` | T3, Ж2 | `error` | `callId` | `requestId`, `traceId`, `spanId`, `attempt` | виняток (кинуте значення, яке межа виклику не класифікувала як відмову) |
 | `runtime.hook-error` | T3, #368 | `error` | `callId`, `attempt`, `object`, `phase` | `requestId`, `traceId`, `spanId`, `operation` | виняток |
+| `runtime.target-refused` | T3, #1061 | `warn` | `callId`, `attempt`, `object`, `phase`, `code` | `requestId`, `traceId`, `spanId`, `reason` | — |
 | `runtime.late-action` | T3, #368 | `warn` | `callId` | `requestId`, `traceId`, `spanId`, `attempt` | — |
 | `runtime.release-error` | T3, #368 | `warn` | `callId` | `requestId`, `traceId`, `spanId`, `attempt` | виняток |
 | `runtime.after-commit-error` | T3, #368 | `error` | `callId` | `requestId`, `traceId`, `spanId` | виняток |
@@ -198,6 +199,8 @@ T3 стають подіями подробиць:
 | помилка бази, яку `logsDatabaseError` судить для журналу (Ж2 розширює правило) | `runtime.database-error` |
 | виняток хука, `misuse` контексту хука | `runtime.hook-error` |
 | аномалія відповіді бази: `COMMIT` відповів іншим тегом, відповідь не тієї форми, аномалія черги | `runtime.database-error` без `database.sqlstate`, причина `exception` |
+| відмова всередині фази цілі позначки ([Команда сервера](../../architecture/server-command.md) «Помилки»): первинні `code` і `reason`, `object` і `phase` — фази цілі, без id рядка | `runtime.target-refused`, щонайбільше одна на спробу |
+| ціль позначки, довідника якої каталог хоста не знає | `runtime.database-error` з `code` `runtime.mark-target-unknown` і `object` — UUID довідника |
 | пізня дія ручки транзакції | `runtime.late-action`, щонайбільше одна на чергу |
 | виняток звільнення з'єднання (після `COMMIT` чи після відкату) | `runtime.release-error` |
 | виняток `afterCommit` чи відмова `defer` | `runtime.after-commit-error` |

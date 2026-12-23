@@ -5,8 +5,9 @@ import {
   projectSchema,
   type SqlUnitClass,
 } from "simetra/model"
-import { isRepairError, repairKeys, type Diagnostic } from "../diagnostics"
+import { repairKeys, type Diagnostic } from "../diagnostics"
 import { staticFormSources } from "../sql/closed-forms"
+import { callSites } from "../sql/call-sites"
 import { checkFunctionCallers } from "../sql/function-callers"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
@@ -110,11 +111,9 @@ function judge(
   })
   const diagnostics = checkFunctionCallers({
     units,
-    objects,
     project,
     policies,
-    parse,
-    plpgsql,
+    sites: callSites({ units, objects, project, parse, plpgsql }),
   })
   return { units, policies, diagnostics }
 }
@@ -698,12 +697,11 @@ describe("checkFunctionCallers: who may call", () => {
 describe("closed function calls in a compile", () => {
   const compiled = async (
     sql: string,
-    edit: (files: Map<string, string>) => void = () => {},
-    options: { repair?: true } = {}
+    edit: (files: Map<string, string>) => void = () => {}
   ) => {
     const files = policyFiles(BASE + DOCS_GRANT() + sql)
     edit(files)
-    return compile(await acceptDebt(files), options)
+    return compile(await acceptDebt(files))
   }
   const errors = (diagnostics: readonly Diagnostic[]) =>
     diagnostics.filter((d) => d.severity === "error")
@@ -723,17 +721,13 @@ describe("closed function calls in a compile", () => {
     expect(errors((await compiled("")).diagnostics)).toEqual([])
   })
 
-  it("is a repair-class error keyed by the called function", async () => {
+  it("is keyed by the called function", async () => {
     const sql = `${HELPER}CREATE VIEW public.v AS SELECT sets.f() AS id;\n`
     const strict = errors((await compiled(sql)).diagnostics)
     expect(strict.map((d) => d.code)).toEqual(["sql.closed-function-call"])
-    expect(strict.map(isRepairError)).toEqual([true])
     expect(repairKeys(strict)).toEqual([
       { code: "sql.closed-function-call", schema: "sets", name: "f" },
     ])
-    const repair = await compiled(sql, undefined, { repair: true })
-    expect(repair.ok).toBe(false)
-    expect(repair.model).toBeDefined()
   })
 
   it.each<{ name: string; pointer: string; field: Record<string, unknown> }>([

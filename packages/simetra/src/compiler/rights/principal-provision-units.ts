@@ -63,6 +63,7 @@ export interface PrincipalProvisionKind {
     key: string
     scope: string
     user: string
+    version: string
     deletion?: string
   }
   member: {
@@ -96,7 +97,10 @@ export interface PrincipalProvisionGlobal {
  * знімок прав початку (тим самим тілом, що тригер знімка), ключ черги
  * `principal-provision` (лише рівень скоупу, Р-ПМ1-5), рядок «Користувачів»,
  * факт рівня, і лише тоді заповнення учасника — правило членства вимагає
- * факт. Рядка `simetra.identities` функція не пише (І14).
+ * факт. Рядка `simetra.identities` функція не пише (І14). Повертає версію
+ * рядка учасника під СВОЇМ замком, до заповнення: ядро читає рядок без замка,
+ * тож його версія могла б бути старшою за чужу зміну, яку провізія вже
+ * застала. Глобальний рівень рядка учасника не має — `NULL`.
  */
 export function principalProvisionFunction(
   kinds: readonly PrincipalProvisionKind[],
@@ -168,7 +172,7 @@ export function principalProvisionFunction(
         ...insertUser,
         fact(`, ${id}, v_old.${q(m.scope)}, p_member`),
         `UPDATE ${qualified(m.table)} m SET ${q(m.user)} = p_user WHERE m.${q(m.key)} = p_member;`,
-        "RETURN;",
+        `RETURN v_old.${q(m.version)};`,
       ]),
       "END IF;",
     ]
@@ -184,7 +188,7 @@ export function principalProvisionFunction(
           ...snapshot,
           ...insertUser,
           fact(""),
-          "RETURN;",
+          "RETURN NULL;",
         ]
   const lines = [
     ...ifRefuse(ACT_CLAIM_SQL),
@@ -218,7 +222,7 @@ export function principalProvisionFunction(
   const tag = dollarTag(body)
   return (
     `CREATE OR REPLACE FUNCTION ${qualified(PRINCIPAL_PROVISION_FUNCTION)}(p_member uuid, p_user uuid, p_kind text, p_description text)\n` +
-    `RETURNS void\n` +
+    `RETURNS bigint\n` +
     `LANGUAGE plpgsql VOLATILE SECURITY DEFINER\n` +
     `SET search_path = ''\n` +
     `AS ${tag}\n${body}\n${tag};`

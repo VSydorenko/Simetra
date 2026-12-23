@@ -17,6 +17,7 @@ import {
   ticketParentHandler,
   writeRoles,
 } from "./fixtures/rights"
+import { markPropagationLayer } from "./fixtures/mark-propagation"
 import { snakeCaseTwin } from "./fixtures/snake-case"
 import {
   bodyShape,
@@ -94,8 +95,8 @@ const rightsIf = (
  */
 const lockedRow = (table: string, strength: "NO KEY UPDATE" | "UPDATE") =>
   `SELECT * FROM public.${table} r WHERE r.id = p_id FOR ${strength}`
-const lock = (table: string) =>
-  `SELECT pg_advisory_xact_lock(${HIERARCHY_LOCK_SPACE}, 'public.${table}'::regclass::oid::int)`
+const lock = (relation: string) =>
+  `SELECT pg_advisory_xact_lock(${HIERARCHY_LOCK_SPACE}, '${relation}'::regclass::oid::int)`
 /** `DETAIL` відмови оператора `raise` — рядкові константи його опцій. */
 const raiseDetail = (s: Shape[number]) =>
   s.expressions.flatMap((e) =>
@@ -127,6 +128,11 @@ describe("<t>_mark_deletion", () => {
       ctx: ifAt(shape, context(action, table)),
       locked: at(shape, "execsql", lockedRow(table, "NO KEY UPDATE")),
       version: ifAt(shape, "v_old.version IS DISTINCT FROM p_expected_version"),
+      // Довідник, що буває ціллю поширення: версію звіряють, лише коли її дано.
+      optional: ifAt(
+        shape,
+        "p_expected_version IS NOT NULL AND v_old.version IS DISTINCT FROM p_expected_version"
+      ),
       before: ifAt(shape, rightsIf(model, table, action, "v_old", "update")),
       assign: shape.findIndex(
         (s) =>
@@ -140,51 +146,83 @@ describe("<t>_mark_deletion", () => {
     }
   }
 
-  it("порядок: NULL-входи → контекст → замок → версія → право «до» → позначка → право «після» → предвизначений → UPDATE → GET DIAGNOSTICS → рядок", () => {
-    const s = markSteps(domain, "ticket", "markDeletion")
-    expectOrder([
-      s.mark,
-      s.version0,
-      s.ctx,
-      s.locked,
-      s.version,
-      s.before,
-      s.assign,
-      s.after,
-      s.predefined,
-      s.update,
-    ])
-    expect(s.shape[s.locked]!.target).toEqual({ variable: "v_old" })
-    expect(lockStrengths(s.shape[s.locked]!.expressions[0]!.tree)).toEqual([
-      "LCS_FORNOKEYUPDATE",
-    ])
-    expect(s.shape[s.update + 1]).toMatchObject({
-      type: "getdiag",
-      target: { variable: "v_count" },
-    })
-    expect(ifAt(s.shape, "v_count = 0", s.update + 2)).toBe(s.update + 2)
-    // Рядок дає сам `UPDATE` (спека П4 §6.6): повторного читання після нього немає.
-    expect(s.shape[s.update]!.target).toEqual({ variable: "v_row" })
-    expect(s.shape.filter((x) => x.target?.variable === "v_row")).toHaveLength(
-      1
-    )
-    // Автор зміни — поточний користувач, як у `save`.
-    expect(
-      s.shape.find(
-        (x) =>
-          x.type === "assign" &&
-          same(
-            x.expressions[0]?.tree,
-            tree("SELECT (SELECT simetra.current_user_id())")
-          )
+  // `region` ціллю поширення не буває, тож версія в нього обов'язкова; `ticket`
+  // ієрархічний: версію звіряють, лише коли її дано.
+  it.each([
+    ["region", false],
+    ["ticket", true],
+  ])(
+    "порядок %s: NULL-входи → контекст → замок → версія → право «до» → позначка → право «після» → предвизначений → UPDATE → GET DIAGNOSTICS → рядок",
+    (table, target) => {
+      const s = markSteps(domain, table, "markDeletion")
+      expect([s.version, s.optional].map((i) => i >= 0)).toEqual(
+        target ? [false, true] : [true, false]
       )
-    ).toBeDefined()
-    // Відмови входу називають параметр.
-    expect(raiseDetail(s.shape[s.mark + 1]!)).toContain("p_mark")
-    expect(raiseDetail(s.shape[s.version0 + 1]!)).toContain(
-      "p_expected_version"
-    )
-  })
+      // У цілі `NULL` лише вибирає форму відповіді, а не відмовляє.
+      if (target) expect(s.version0).toBeGreaterThan(s.update)
+      expectOrder([
+        s.mark,
+        ...(target ? [] : [s.version0]),
+        s.ctx,
+        s.locked,
+        target ? s.optional : s.version,
+        s.before,
+        s.assign,
+        s.after,
+        s.predefined,
+        s.update,
+      ])
+      expect(s.shape[s.locked]!.target).toEqual({ variable: "v_old" })
+      expect(lockStrengths(s.shape[s.locked]!.expressions[0]!.tree)).toEqual([
+        "LCS_FORNOKEYUPDATE",
+      ])
+      expect(s.shape[s.update + 1]).toMatchObject({
+        type: "getdiag",
+        target: { variable: "v_count" },
+      })
+      expect(ifAt(s.shape, "v_count = 0", s.update + 2)).toBe(s.update + 2)
+      // Рядок дає сам `UPDATE` (спека П4 §6.6): повторного читання після нього немає.
+      expect(s.shape[s.update]!.target).toEqual({ variable: "v_row" })
+      expect(
+        s.shape.filter((x) => x.target?.variable === "v_row")
+      ).toHaveLength(1)
+      // Автор зміни — поточний користувач, як у `save`; `region` автора не веде.
+      expect(
+        s.shape.some(
+          (x) =>
+            x.type === "assign" &&
+            same(
+              x.expressions[0]?.tree,
+              tree("SELECT (SELECT simetra.current_user_id())")
+            )
+        )
+      ).toBe(target)
+      // Відмови входу називають параметр.
+      expect(raiseDetail(s.shape[s.mark + 1]!)).toContain("p_mark")
+      if (!target)
+        expect(raiseDetail(s.shape[s.version0 + 1]!)).toContain(
+          "p_expected_version"
+        )
+      // Обгортку з версією «до» дістає лише виклик без версії.
+      const returns = s.shape.flatMap((x, i) =>
+        x.type === "return" ? [i] : []
+      )
+      expect(returns.map((i) => s.shape[i]!.expressions[0]?.tree)).toEqual(
+        [
+          ...(target
+            ? [
+                "SELECT jsonb_build_object('row', v_result, 'previousVersion', v_old.version::text)::text",
+              ]
+            : []),
+          "SELECT v_result::text",
+        ].map((sql) => tree(sql))
+      )
+      if (target)
+        expect(
+          ifAt(s.shape, "p_expected_version IS NULL", returns[0]! - 1)
+        ).toBe(returns[0]! - 1)
+    }
+  )
 
   // Відмова проведеного (`docs/architecture/posting.md` «Ядро документа»,
   // «Інваріант реєстратора»): гілка — за переходом дії `post`, а не за видом;
@@ -232,25 +270,68 @@ describe("<t>_mark_deletion", () => {
     expect([...relations]).toEqual(["ticket"])
   })
 
-  describe("обробник beforeWrite присвоює parent_id — замок до замка рядка", () => {
-    it.each([
-      ["присвоює", "NEW.parent_id := NULL;", true],
-      ["не присвоює", "NEW.description := 'x';", false],
-    ])("обробник %s parent_id", async (_, body, always) => {
-      const handler = ticketParentHandler(body)
+  // `docs/architecture/write-core.md` «Порядок замків»: замки всіх ієрархій замикання — завжди, за
+  // схемою й іменем, а не в порядку власників, і до замка рядка.
+  describe("advisory-замки замикання", () => {
+    /** Відношення замків у порядку операторів; усі — між контекстом і рядком. */
+    function hierarchyLocks(model: CompiledModel, table: string) {
+      const shape = bodyShape(sqlOf(model, `${table}_mark_deletion${MARK}`))
+      const row = shape.findIndex((s) => s.target?.variable === "v_old")
+      expect(row).toBeGreaterThan(0)
+      return shape.flatMap((s, i) => {
+        if (s.type !== "perform") return []
+        // Ім'я відношення — один із рядкових вузлів виклику; решта (ім'я
+        // функції) того самого дерева не дасть.
+        const relation = nodes(s.expressions, "sval")
+          .map((v) => (v as { sval: string }).sval)
+          .find((name) => same(s.expressions[0]!.tree, tree(lock(name))))
+        if (relation === undefined) return []
+        expect(i).toBeLessThan(row)
+        expect(i).toBeGreaterThan(ifAt(shape, context("markDeletion", table)))
+        return [relation]
+      })
+    }
+
+    it("беруться за іменем таблиці, а не за порядком власників", async () => {
+      const model = await compiled(
+        compileRights(policyDomain(markPropagationLayer()))
+      )
+      expect(
+        ["party", "vendor", "deal", "aline", "area", "plot", "region"].map(
+          (table) => [table, hierarchyLocks(model, table)]
+        )
+      ).toEqual([
+        ["party", ["public.deal", "public.party"]],
+        ["vendor", ["public.deal"]],
+        ["deal", ["public.deal"]],
+        ["aline", []],
+        ["area", ["public.area"]],
+        ["plot", []],
+        ["region", []],
+      ])
+    })
+
+    it("схема — раніше за ім'я", async () => {
+      const model = await compiled(
+        compileRights(
+          policyDomain(markPropagationLayer(), {
+            "catalogs/Deal/Deal.meta.json": { schema: "sales" },
+          })
+        )
+      )
+      expect(hierarchyLocks(model, "party")).toEqual([
+        "public.party",
+        "sales.deal",
+      ])
+    })
+
+    // Обробник, що присвоює батька, замка не додає й не переставляє.
+    it("обробник beforeWrite присвоює parent_id — той самий один замок", async () => {
+      const handler = ticketParentHandler("NEW.parent_id := NULL;")
       const model = await compiled(
         compiledPolicyDomain(handler.sql, [commandCoreLayer(), handler.layer])
       )
-      const shape = bodyShape(markSql(model, "ticket"))
-      const locked = at(shape, "perform", lock("ticket"))
-      if (always) {
-        expect(locked).toBe(ifAt(shape, context("markDeletion", "ticket")) + 2)
-        expect(locked).toBeLessThan(
-          at(shape, "execsql", lockedRow("ticket", "NO KEY UPDATE"))
-        )
-      } else {
-        expect(locked).toBe(-1)
-      }
+      expect(hierarchyLocks(model, "ticket")).toEqual(["public.ticket"])
     })
   })
 })
