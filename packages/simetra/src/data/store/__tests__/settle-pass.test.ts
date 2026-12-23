@@ -724,7 +724,7 @@ describe("rulesOf: the table cell of a flight", () => {
     expect(rulesOf(flightOf("page")).discardedAnswer).toBe("pause-then-retry")
   })
 
-  it("resolves a keys flight by its reason and its row code", () => {
+  it("resolves a keys flight by its reason", () => {
     const keys = (reason: ReadReason, site: SiteCode) => {
       const permit = passGate.admit(
         reason === "requirement"
@@ -740,15 +740,11 @@ describe("rulesOf: the table cell of a flight", () => {
       keysFailure: "composition-unconfirmed",
       discardedAnswer: "composition-unconfirmed",
     })
-    expect(keys("requirement", "K3")).toMatchObject({
-      keysFailure: "requirement-budget",
-      discardedAnswer: "nothing",
-    })
-    // K2 — перевизначення коду: збій і відкинуте як K1, а не як хвіст K3.
-    expect(keys("requirement", "K2")).toMatchObject({
-      keysFailure: "composition-unconfirmed",
-      discardedAnswer: "composition-unconfirmed",
-    })
+    for (const site of ["K2", "K3"] as const)
+      expect(keys("requirement", site)).toMatchObject({
+        keysFailure: "composition-unconfirmed",
+        discardedAnswer: "composition-unconfirmed",
+      })
     expect(keys("write-confirm", "K4")).toMatchObject({
       keysFailure: "reply-to-requester",
       discardedAnswer: "reply-discarded",
