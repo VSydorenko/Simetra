@@ -865,7 +865,7 @@ describe("a refusal inside a target phase", () => {
 
   it("a deadlock of a target phase repeats the whole transaction", async () => {
     let deadlocks = 0
-    const { db, runtime } = await marking(TARGETS, {}, (text, params) =>
+    const { db, runtime, log } = await marking(TARGETS, {}, (text, params) =>
       text.includes("deal_mark_deletion") && last(params) && deadlocks++ === 0
         ? refused({ code: "40P01", message: "deadlock detected" })
         : undefined
@@ -875,6 +875,8 @@ describe("a refusal inside a target phase", () => {
     expect(
       texts(db.calls).filter((t) => t === "COMMIT" || t === "ROLLBACK")
     ).toEqual(["ROLLBACK", "COMMIT"])
+    // Команда вдалась: події про відмову цілі немає.
+    expect(log).not.toHaveBeenCalled()
   })
 
   it("a lost connection of a target phase is destroyed", async () => {

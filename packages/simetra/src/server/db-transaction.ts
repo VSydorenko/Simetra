@@ -1122,7 +1122,13 @@ class Transaction implements TransactionHandle {
       target === undefined
         ? terminal.failure
         : new CommandFailure(targetError(error))
-    if (target !== undefined && this.#terminal === undefined) {
+    // Повтор — не відмова команди: `command.retry-exhausted` і так без полів,
+    // а подія лишилася б і в команди, яку повтор довів до кінця.
+    if (
+      target !== undefined &&
+      this.#terminal === undefined &&
+      !terminal.retry
+    ) {
       this.record(targetRefusedDetail(target, error))
     }
     this.#terminal ??= { ...terminal, failure }
