@@ -3,15 +3,10 @@ import { compile } from "simetra/compiler"
 import { describe, expect, it } from "vitest"
 import { claimsFor, commandAs, withRollback } from "./connection"
 import { insert } from "./rights-seed"
-import {
-  TEAM_KIND,
-  deployPinDomain,
-  reachDomain,
-  withPin,
-} from "./scope-pin.support"
+import { deployPinDomain, reachDomain, withPin } from "./scope-pin.support"
 
 /**
- * Досяжне агентом (#725): перевірка посилання ядра команди читає ціль `Ref`
+ * Перевірка посилання ядра команди читає ціль `Ref`
  * під роллю команд, тож дослівна політика прийнятої таблиці-цілі виконується
  * в транзакції агента. Агент, закріплений за командою A, не ставить
  * посилання на рядок команди B. DB-рівень: що бачить `EXISTS` перевірки
@@ -19,13 +14,11 @@ import {
  * множини в такій політиці компілятор відмовляє (`scope-set-calls.test.ts`).
  */
 
-const WRAPPER = `simetra.rights_scope_set('${TEAM_KIND}'::uuid)`
-
 type Outcome = "accepted" | { code: string; detail?: string }
 
 describe("a command of an agent pinned to A cannot reference a B row through an adopted table's policy", () => {
   it("the wrapper: the B reference is refused, the A reference accepted", async () => {
-    const result = await compile(await reachDomain(WRAPPER))
+    const result = await compile(await reachDomain())
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
     await withRollback(async (client) => {
       const seed = await deployPinDomain(client, "role", result.model!)

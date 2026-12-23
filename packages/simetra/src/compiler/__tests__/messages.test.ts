@@ -1586,13 +1586,11 @@ describe("messages catalog", () => {
     )
     expect(hint("uk", { bare: "builtin" })).toContain("напишіть pg_catalog.f")
     for (const part of [
-      "If you mean the column, rename the function of the closed schema",
+      "If you mean the column, rename the function",
       "SET search_path = ''",
     ])
       expect(hint("en", { bare: "attribute" })).toContain(part)
-    expect(hint("uk", { bare: "attribute" })).toContain(
-      "перейменуйте функцію закритої схеми"
-    )
+    expect(hint("uk", { bare: "attribute" })).toContain("перейменуйте функцію")
     expect(hint("en")).not.toContain("search_path")
   })
 

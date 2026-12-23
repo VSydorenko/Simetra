@@ -824,10 +824,22 @@ const BARE_NAME = {
   },
   attribute: {
     en: (name: unknown) =>
-      `Postgres reads x.${name} as a column and also as the call ${name}(x). If you mean the column, rename the function of the closed schema, or give a caller that is a function with a text body SET search_path = ''. `,
+      `Postgres reads x.${name} as a column and also as the call ${name}(x). If you mean the column, rename the function, or give a caller that is a function with a text body SET search_path = ''. `,
     uk: (name: unknown) =>
-      `Postgres читає x.${name} і як колонку, і як виклик ${name}(x). Якщо йдеться про колонку, перейменуйте функцію закритої схеми або дайте викликачеві, коли він функція з рядковим тілом, SET search_path = ''. `,
+      `Postgres читає x.${name} і як колонку, і як виклик ${name}(x). Якщо йдеться про колонку, перейменуйте функцію або дайте викликачеві, коли він функція з рядковим тілом, SET search_path = ''. `,
   },
+}
+
+/**
+ * Функцію множини впізнають за схемою та іменем, без аргументів: виклик її
+ * перевантаження відмовлено так само, а заміна з підказки змінила б його зміст
+ * (спека декларацій функцій §5.8).
+ */
+const SET_FUNCTION_OVERLOAD = {
+  en: (call: unknown) =>
+    `If this call passes arguments, it means an overload of ${call}, not the function itself: give the overload another name and call it by that name. Otherwise: `,
+  uk: (call: unknown) =>
+    `Якщо цей виклик передає аргументи, він кличе перевантаження ${call}, а не саму функцію: дайте перевантаженню інше ім'я і кличте за ним. Інакше: `,
 }
 
 const ROW_RULE_GRAMMAR = {
@@ -1820,9 +1832,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind === "" ? "без id" : p.kind}; її кличе лише платформа`,
     hint: {
       en: (p) =>
-        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}${p.kind === "" ? `${FIX_IDS.en} Then compile again: the replacement carries the id of the kind.` : `Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${p.wrapper}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${p.kind}", remove the record of ${p.call} from its .functions.json, if there is one, and make the replacements.`}`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.en(p.call)}${p.kind === "" ? `${FIX_IDS.en} Then compile again: the replacement carries the id of the kind.` : `Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${p.wrapper}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${p.kind}", remove the record of ${p.call} from its .functions.json, if there is one, and make the replacements.`}`,
       uk: (p) =>
-        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}${p.kind === "" ? `${FIX_IDS.uk} Потім скомпілюйте ще раз: заміна містить id виду.` : `Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик. Зовнішня роль виконати його не може: політика з такою роллю в TO кличе функцію політики в закритій схемі, а та — ${p.wrapper}. Якщо цією помилкою відмовлено додати вид скоупу, нічого не записано: запишіть вид у project.meta.json самі з "id": "${p.kind}", приберіть запис ${p.call} з його .functions.json, якщо він є, і зробіть заміни.`}`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.uk(p.call)}${p.kind === "" ? `${FIX_IDS.uk} Потім скомпілюйте ще раз: заміна містить id виду.` : `Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик. Зовнішня роль виконати його не може: політика з такою роллю в TO кличе функцію політики в закритій схемі, а та — ${p.wrapper}. Якщо цією помилкою відмовлено додати вид скоупу, нічого не записано: запишіть вид у project.meta.json самі з "id": "${p.kind}", приберіть запис ${p.call} з його .functions.json, якщо він є, і зробіть заміни.`}`,
     },
   },
   "sql.dimension-values-direct-call": {
@@ -1832,9 +1844,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію значень виміру доступу "${p.dimension}"; її кличе лише платформа`,
     hint: {
       en: (p) =>
-        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}Remove the call: a direct call reads the values past the actor snapshot. To limit rows by the dimension, give the grant of a role "extent": { "dimension": "${p.dimension}" }. For any other need write your own function with its own query; a policy calls it as a policy function in a closed schema.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.en(p.call)}Remove the call: a direct call reads the values past the actor snapshot. To limit rows by the dimension, give the grant of a role "extent": { "dimension": "${p.dimension}" }. For any other need write your own function with its own query; a policy calls it as a policy function in a closed schema.`,
       uk: (p) =>
-        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}Приберіть виклик: прямий виклик читає значення повз знімок актора. Щоб обмежити рядки за виміром, дайте гранту ролі "extent": { "dimension": "${p.dimension}" }. Для іншої потреби напишіть власну функцію зі своїм запитом; політика кличе її як функцію політики в закритій схемі.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.uk(p.call)}Приберіть виклик: прямий виклик читає значення повз знімок актора. Щоб обмежити рядки за виміром, дайте гранту ролі "extent": { "dimension": "${p.dimension}" }. Для іншої потреби напишіть власну функцію зі своїм запитом; політика кличе її як функцію політики в закритій схемі.`,
     },
   },
   "sql.namespace-conflict": {

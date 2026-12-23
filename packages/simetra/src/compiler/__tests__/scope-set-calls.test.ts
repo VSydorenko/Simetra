@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
 import { repairKeys, type Diagnostic } from "../diagnostics"
+import { diagnostic } from "../diagnostics"
 import { pinnedSettingsClause } from "../sql/head-settings"
 import {
   CHECKLIST_TABLE,
@@ -232,7 +233,7 @@ describe("sql.scope-set-direct-call: a verbatim set function only through its wr
         .filter((d) => d.code === "sql.scope-set-direct-call")
         .map((d) => d.hint)
     ).toEqual([
-      `Call ${WRAPPER} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${WRAPPER}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${TEAM_KIND_ID}", remove the record of public.team_ids from its .functions.json, if there is one, and make the replacements.`,
+      `If this call passes arguments, it means an overload of public.team_ids, not the function itself: give the overload another name and call it by that name. Otherwise: Call ${WRAPPER} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${WRAPPER}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${TEAM_KIND_ID}", remove the record of public.team_ids from its .functions.json, if there is one, and make the replacements.`,
     ])
   })
 
@@ -254,7 +255,7 @@ describe("sql.scope-set-direct-call: a verbatim set function only through its wr
         .filter((d) => d.code === "sql.scope-set-direct-call")
         .map((d) => d.hint)
     ).toEqual([
-      "Run simetra fix to assign ids. Then compile again: the replacement carries the id of the kind.",
+      "If this call passes arguments, it means an overload of public.team_ids, not the function itself: give the overload another name and call it by that name. Otherwise: Run simetra fix to assign ids. Then compile again: the replacement carries the id of the kind.",
     ])
   })
 
@@ -741,6 +742,31 @@ describe("an overload of a set function shares its refusal", () => {
   ])("$name", async ({ fn, expected }) => {
     expect(await findings(overload(fn), [])).toEqual(expected)
   })
+
+  // Заміна з підказки змінила б зміст виклику з аргументами.
+  it.each([
+    {
+      code: "sql.scope-set-direct-call" as const,
+      params: { kind: TEAM_KIND_ID, wrapper: WRAPPER },
+    },
+    {
+      code: "sql.dimension-values-direct-call" as const,
+      params: { dimension: "region" },
+    },
+  ])(
+    "$code: the hint names another name as the way out",
+    ({ code, params }) => {
+      const { hint } = diagnostic(code, SHARED, "", {
+        unit: "view:public.v",
+        call: "public.f",
+        name: "f",
+        ...params,
+      })
+      expect(hint).toContain(
+        "an overload of public.f, not the function itself: give the overload another name"
+      )
+    }
+  )
 })
 
 /*

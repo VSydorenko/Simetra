@@ -223,14 +223,13 @@ export const setOf = (query: string) =>
 export const FOLDER_WRITER_ID = uuid(95)
 
 /**
- * Довідник `Folder` з `Ref` на прийняту `TeamDoc` під RLS (#725, клас
- * «досяжне агентом»): перевірка посилання ядра команди читає `team_doc` під
+ * Довідник `Folder` з `Ref` на прийняту `TeamDoc` під RLS: перевірка посилання ядра команди читає `team_doc` під
  * роллю команд, тож дослівна політика `team_doc` виконується в транзакції
- * агента. `set` — вираз множини команд у політиці: прямий виклик дослівної
- * функції чи обгортка. Грант `SELECT` ролі команд — той, що застосунку
+ * агента. Множину команд політика бере через обгортку: прямий виклик
+ * дослівної функції не компілюється. Грант `SELECT` ролі команд — той, що застосунку
  * потрібен, аби посилатися на прийняту таблицю.
  */
-export function reachDomain(set: string): Promise<Map<string, string>> {
+export function reachDomain(): Promise<Map<string, string>> {
   const files = pinDomain("role")
   for (const [file, data] of Object.entries({
     "catalogs/Folder/Folder.meta.json": catalog("Folder", {
@@ -285,7 +284,7 @@ export function reachDomain(set: string): Promise<Map<string, string>> {
     files.set(file, JSON.stringify(data))
   files.set(
     "sql/public/team-doc.sql",
-    `CREATE POLICY team_doc_read ON public.team_doc FOR SELECT USING (team IN (SELECT t.v FROM ${set} AS t(v)));\n` +
+    `CREATE POLICY team_doc_read ON public.team_doc FOR SELECT USING (team IN (SELECT t.v FROM simetra.rights_scope_set('${TEAM_KIND}'::uuid) AS t(v)));\n` +
       "GRANT SELECT ON TABLE public.team_doc TO simetra_command;\n"
   )
   return acceptDebt(files)
