@@ -1717,10 +1717,11 @@ describe("reads in flight during a narrowing", () => {
   /** A loaded full list of tasks whose refresh is held from now on. */
   async function heldRefresh(h: ReturnType<typeof harness>) {
     const list = h.core.view({ kind: "full", object: TASK })
-    watch(list)
+    const { seen } = watch(list)
     await settle()
     return {
       list,
+      seen,
       async hold() {
         h.fake.hold = (read) => read.object === TASK
         list.refresh()
@@ -1733,15 +1734,16 @@ describe("reads in flight during a narrowing", () => {
     }
   }
 
-  it("a page started before, answered after: a row of a pair without a stored row is not written; the view is re-read", async () => {
+  it("a refresh started before, answered after: a row of a pair without a stored row is not written; the load runs again", async () => {
     const h = harness()
     seed(h.fake, 1, 1)
-    const { list, hold } = await heldRefresh(h)
+    const { list, seen, hold } = await heldRefresh(h)
     // Рядок пари S, якого сховище не має, — лише в утриманому читанні.
     h.fake.insert(TASK, taskValues(2))
     const held = await hold()
     h.fake.setVisibleScopes([T])
     grant(h.fake, ONLY_T_PLUS_OWN())
+    const from = seen.length
     h.core.requestRights()
     await settle()
     const pages = h.fake.log.filter(isPage).length
@@ -1751,22 +1753,27 @@ describe("reads in flight during a narrowing", () => {
     expect(shown(list, 1) || shown(list, 2)).toBe(false)
     // Склад не підтверджено: вигляд перечитано читанням після звуження.
     expect(h.fake.log.filter(isPage).length).toBeGreaterThan(pages)
-    // Показаний рядок пари лишає місце `removed` без значень; рядка, якого
-    // список не показував, немає й під банером.
+    // «Оновити» перезапущено: список складено заново, тож місця `removed`
+    // прихований рядок не лишає; рядка, якого список не показував, немає й під
+    // банером.
     expect(list.getSnapshot()).toMatchObject({
       status: "ready",
       hasNewRows: false,
+      rows: [],
     })
-    expect(list.getSnapshot().rows).toHaveLength(1)
-    const [place] = list.getSnapshot().rows
-    expect(place).toMatchObject({ key: key(1), state: "removed" })
-    expect(place).not.toHaveProperty("values")
+    const narrowed = [...seen.slice(from), list.getSnapshot()]
+    expect(narrowed.length).toBeGreaterThan(1)
+    for (const snap of narrowed) {
+      expect(snap.hasNewRows).toBe(false)
+      expect(snap.rows.map((r) => r.key)).not.toContain(key(2))
+      for (const place of snap.rows) expect(place).not.toHaveProperty("values")
+    }
   })
 
   // Місце `removed` має лише рядок, який список уже показував: про рядок, що
   // приїхав лише старшою відповіддю, не дізнатися з жодного знімка.
   it.each(["full", "window"] as const)(
-    "%s: an older answer with a shown and a never shown forbidden row leaves a place without values for the first and no trace of the second in any snapshot",
+    "%s: an older answer with a shown and a never shown forbidden row leaves a place without values for the first until the list is composed anew, and no trace of the second in any snapshot",
     async (kind) => {
       const h = harness()
       seed(h.fake, 1, 1)
@@ -1803,27 +1810,27 @@ describe("reads in flight during a narrowing", () => {
       const last = list.getSnapshot()
       expect(last).toMatchObject({ status: "ready", hasNewRows: false })
       expect(last.staleComposition).toBeUndefined()
-      expect(last.rows).toMatchObject([
-        { key: key(1), state: "removed" },
-        { key: key(3), state: "synced" },
-      ])
+      // «Оновити» перезапущено: у новому складі місця забороненого рядка немає.
+      expect(last.rows).toMatchObject([{ key: key(3), state: "synced" }])
+      expect(last.rows).toHaveLength(1)
       const narrowed = [...seen.slice(from), last]
       expect(narrowed.length).toBeGreaterThan(1)
       for (const snap of narrowed) {
         expect(snap.hasNewRows).toBe(false)
         expect(snap.rows.map((r) => r.key)).not.toContain(key(2))
         const place = snap.rows.find((r) => r.key === key(1))
-        expect(place).toBeDefined()
-        expect(place).not.toHaveProperty("values")
+        // Місце тримає кожен знімок, крім нового складу.
+        if (snap !== last) expect(place).toBeDefined()
+        if (place !== undefined) expect(place).not.toHaveProperty("values")
       }
     }
   )
 
-  // Надгробок пари вимоги вигляду не ставить: без вимоги складу вигляд, що
-  // не тримає жодного схованого рядка, не перечитався б.
-  it("a view holding no stored row: the older page is rejected and the composition requirement re-reads it", async () => {
+  // Вигляд, що не тримає жодного схованого рядка, хвіст схованих рядків не
+  // перечитав би: дозволений рядок приносить лише перезапуск завантаження.
+  it("a view holding no stored row: the older answer is rejected and the load runs again", async () => {
     const h = harness()
-    const { list, hold } = await heldRefresh(h)
+    const { list, seen, hold } = await heldRefresh(h)
     expect(list.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
     h.fake.insert(TASK, taskValues(2))
     const held = await hold()
@@ -1837,20 +1844,16 @@ describe("reads in flight during a narrowing", () => {
     // Відповідь старшого читання не записано; перечитування — після звуження.
     expect(rowsOf(h.core).get(key(2))).toBeUndefined()
     expect(h.fake.log.filter(isPage)).toHaveLength(pages + 1)
+    for (const snap of [...seen, list.getSnapshot()])
+      expect(snap).toMatchObject({ rows: [], hasNewRows: false })
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
-    // Склад показаного списку не змінився: дозволений рядок — під банером.
-    expect(list.getSnapshot()).toMatchObject({
-      status: "ready",
-      rows: [],
-      hasNewRows: true,
-    })
-    list.showNew()
-    await settle()
+    // «Оновити» перезапущено: дозволений рядок — у новому складі, без банера.
     expect(list.getSnapshot()).toMatchObject({
       status: "ready",
       rows: [{ key: key(2), state: "synced" }],
+      hasNewRows: false,
     })
   })
 
@@ -3082,7 +3085,7 @@ describe("the root create exception (client-data.md «Виняток create ко
    */
   async function heldListInWindow(h: Opened, r: string) {
     const list = h.core.view({ kind: "full", object: TASK })
-    watch(list)
+    const { seen } = watch(list)
     await settle()
     h.fake.insert(TASK, taskValues(3, { org: r }))
     h.fake.hold = (read) => read.object === TASK
@@ -3092,7 +3095,7 @@ describe("the root create exception (client-data.md «Виняток create ко
     const held = h.fake.take(0)
     h.fake.setVisibleScopes(undefined)
     h.fake.setObjectScopes(ORG, [S, T])
-    return { list, held }
+    return { list, seen, held }
   }
 
   const listKeys = (list: ReturnType<CoreSession["view"]>) =>
@@ -3101,19 +3104,19 @@ describe("the root create exception (client-data.md «Виняток create ко
       .rows.filter((row) => row.state !== "removed")
       .map((row) => row.key)
 
-  // Завантажений тримач: перезапуску (`invalidateLoads`) немає, стару
-  // сторінку відкидає лише надгробок дозволеної пари R, а вимога
-  // складу перечитує вигляд.
+  // Завантажений тримач: зняття R перезапускає його завантаження
+  // (`invalidateLoads`), стара відповідь нічого не пише, а рядок дозволеної пари
+  // R приносить нове.
   it.each<[string, (h: Opened) => void]>([
     ["the known lift", () => {}],
     ["a replacement that lifts R", (h) => grant(h.fake, orgOnly())],
   ])(
-    "%s: a page of a loaded list started in the window writes no row of an allowed pair of R; the composition re-read shows it",
+    "%s: a refresh of a loaded list started in the window writes no row of an allowed pair of R; the load that runs again shows it",
     async (_, lift) => {
       const h = await opened({ ...taskR, publicRead: "anon" })
       h.fake.holdRights = true
       const r = await createRoot(h)
-      const { list, held } = await heldListInWindow(h, r)
+      const { list, seen, held } = await heldListInWindow(h, r)
       lift(h)
       h.fake.releaseRights()
       await settle()
@@ -3122,16 +3125,15 @@ describe("the root create exception (client-data.md «Виняток create ко
       await settle()
       expect(rowsOf(h.core).get(key(3))).toBeUndefined()
       expect(listKeys(list)).toEqual([key(2)])
-      // Вимога складу стоїть: перечитування вигляду ще в польоті.
+      for (const snap of [...seen, list.getSnapshot()])
+        expect(snap.rows.map((row) => row.key)).not.toContain(key(3))
+      // Нове завантаження вигляду ще в польоті.
       expect(h.fake.pending).toHaveLength(1)
       h.fake.hold = undefined
       h.fake.deliverAll()
       await settle()
-      // Склад показаного списку не змінився: дозволений рядок — під банером.
-      expect(listKeys(list)).toEqual([key(2)])
-      expect(list.getSnapshot().hasNewRows).toBe(true)
-      list.showNew()
-      await settle()
+      // Список складено заново: дозволений рядок — на місці, без банера.
+      expect(list.getSnapshot().hasNewRows).toBe(false)
       expect(rowsOf(h.core).get(key(3))?.scope).toBe(r)
       expect(listKeys(list)).toEqual([key(2), key(3)])
     }
