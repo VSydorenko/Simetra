@@ -6,6 +6,13 @@ the design of the pool, the stack guard and the run tag — postgres-profile
 spec `docs/superpowers/specs/2026-11-08-postgres-profile-design.md` §10 and
 ADR-0124. This file holds the operating details.
 
+## Contents
+
+- [Stacks and DB runs](#stacks-and-db-runs)
+- [Property tests: pinned seeds and the search](#property-tests-pinned-seeds-and-the-search)
+
+## Stacks and DB runs
+
 - A local stack is started only through its `pnpm db:pg:*` commands (pinned
   images), never through a global `docker compose` without the project name.
 - The DB stacks are a pool of local `postgres` stacks (`SIMETRA_STACK=N`, 1…9;
@@ -86,3 +93,45 @@ ADR-0124. This file holds the operating details.
 The demo database is removed with `pnpm demo:drop`. Versions live in
 `.node-version`, `package.json` and the stack files
 (`docker/*/compose.yaml`, `docker/postgres/Dockerfile`).
+
+## Property tests: pinned seeds and the search
+
+- Every `fc.assert` and `fc.check` takes its seed and number of runs from
+  `packages/simetra/test/property-run.ts` (held by
+  `property-run-guard.test.ts`): `propertyRun(name, { seed, runs })` for a
+  property the search moves, `fixedRun(seed, runs)` for an expectation that
+  belongs to one seed (a self-check that must find its defect). Randomness
+  inside a run (`Math.random`, generated ids) is seeded too, with
+  `innerSeed(run, pinned)`. A replay keeps its own `seed` and `path`.
+- Without variables every property runs on its pinned seed, so CI gives one
+  answer for one commit; the log names each seed
+  (`property <name>: seed <n>, runs <n>`). Coverage counters are judged only
+  there: put them behind `if (searching) return`.
+- `CORE_MODEL_SEED=random` draws new seeds, `CORE_MODEL_SEED=<n>` replays the
+  seed of an issue, `CORE_MODEL_RUNS=<n>` sets the runs of every property in
+  any mode; time budgets grow with the runs (`budgetFor`).
+- The search runs in `.github/workflows/model-search.yml`: daily on `main` and
+  by hand on a branch. It blocks nothing. A counterexample on `main` makes an
+  issue with the seed, the path and the steps
+  (`scripts/model-search/report.mts`); the same message of the same property in
+  an open issue is a known finding: only a log line with the number of that
+  issue, no comment; its new seed is in `Summary` and the artifact. On a branch, and for a red run without
+  a counterexample, only the run is red; its `Summary` job tells a finding from
+  a search the time limit cut and from another failure. A new
+  file with a property is added to the matrix of the workflow.
+- **Pin a finding by its steps**, as a case of `model-regressions.test.ts` (or
+  of the model's own file) with a literal list of steps, not only by its seed:
+  the next change of a generator gives the same seed another sequence. The
+  jitter and the ids of a search run come from the seed of the finding, so a
+  case of the core model sets `runState.pinnedRandom` to that seed; without it
+  the steps may pass by the defect. The
+  case must be red on the code before the fix; a replay that stays green under
+  the mutation of its rule is removed, because it only looks like protection.
+- A PR that changes `packages/simetra/src/data/**` has a long run of its head
+  commit before hand-off with no new finding beyond the known issues:
+  `gh workflow run model-search.yml --ref <branch>`, with the link in the PR
+  description. The branch must contain the workflow file. To compare, take the
+  marker (`<!-- model-search:… -->`) of each finding from the `Summary` job and
+  look for it in the bodies of the open `bug` issues (`gh issue list --label bug
+  --state open --limit 1000 --json number,body`). A known finding makes no
+  second issue, and the run stays red.

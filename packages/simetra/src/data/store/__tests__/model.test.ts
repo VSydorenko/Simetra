@@ -29,15 +29,22 @@ import {
   runModel,
   RUNS,
   WRITE_RUNS,
+  PLAIN_ORACLE_SEED,
   property,
   wideProperty,
   writeProperty,
   BUDGET_MS,
   RIGHTS_BUDGET_MS,
-  searchOracles,
   assertPlacementJudged,
   judgedRun,
 } from "./core-model"
+import {
+  budgetFor,
+  fixedRun,
+  innerSeed,
+  propertyRun,
+  searching,
+} from "../../../../test/property-run"
 
 /*
  * Модельний тест ядра — гейт блоку (`docs/architecture/client-data.md` «Інваріанти», «Діагностика й
@@ -66,6 +73,19 @@ afterEach(async () => {
 })
 
 const WRITE_JITTER_SEED = 35
+/** Properties of this file: they share the time limit of the search. */
+const PROPERTIES = 9
+/**
+ * A run without O1–O4. The search takes it too: a finding stops its judged twin
+ * early, and then only this one reaches the rest of the sequences; the old
+ * verdict of the key queue (`!judge` in `core-model.ts`) runs only here.
+ */
+const unjudgedRun = (profile: string, runs: number) =>
+  propertyRun(`core-model/${profile} without O1–O4`, {
+    seed: PLAIN_ORACLE_SEED,
+    runs,
+  })
+
 /** An own write of a wide run settles, then the hidden tab rests. */
 const IDLE_WIDE: Step[] = [
   { t: "sub", v: WIDE_WINDOW },
@@ -96,15 +116,21 @@ describe("core model", () => {
   it(
     "holds the invariants over random interleavings",
     async () => {
-      await fc.assert(
-        property([], true, false, false, REVALIDATE_MS, searchOracles),
-        {
-          numRuns: RUNS,
-          ...interruptWithin(BUDGET_MS),
-        }
-      )
+      const run = unjudgedRun("plain", RUNS)
+      runState.pinnedRandom = innerSeed(run, true)
+      try {
+        await fc.assert(
+          property([], true, false, false, REVALIDATE_MS, false),
+          {
+            ...run,
+            ...interruptWithin(budgetFor(BUDGET_MS, RUNS, PROPERTIES)),
+          }
+        )
+      } finally {
+        runState.pinnedRandom = true
+      }
     },
-    BUDGET_MS
+    budgetFor(BUDGET_MS, RUNS, PROPERTIES)
   )
 
   it(
@@ -115,16 +141,17 @@ describe("core model", () => {
       runState.tickReads = 0
       runState.idleChecks = 0
       resetPlacementCounters()
-      runState.pinnedRandom = !searchOracles
+      const run = judgedRun("plain")
+      runState.pinnedRandom = innerSeed(run, true)
       try {
         await fc.assert(property(), {
-          numRuns: RUNS,
-          ...judgedRun("plain"),
-          ...interruptWithin(BUDGET_MS),
+          ...run,
+          ...interruptWithin(budgetFor(BUDGET_MS, RUNS, PROPERTIES)),
         })
       } finally {
-        runState.pinnedRandom = false
+        runState.pinnedRandom = true
       }
+      if (searching) return
       assertEvaluated(runState.o2Checks, "the plain property")
       assertO3Evaluated(runState.o3Checks, "the plain property")
       assertPlacementJudged(
@@ -138,7 +165,7 @@ describe("core model", () => {
         "no step in an idle window (plain)"
       ).toBeGreaterThan(0)
     },
-    BUDGET_MS
+    budgetFor(BUDGET_MS, RUNS, PROPERTIES)
   )
 
   // Каталог зі знімком прав: ті самі кроки й кроки знімка — втрата
@@ -148,15 +175,18 @@ describe("core model", () => {
   it(
     "holds the invariants with the rights snapshot",
     async () => {
-      await fc.assert(
-        property([], true, true, false, REVALIDATE_MS, searchOracles),
-        {
-          numRuns: RUNS,
-          ...interruptWithin(RIGHTS_BUDGET_MS),
-        }
-      )
+      const run = unjudgedRun("rights", RUNS)
+      runState.pinnedRandom = innerSeed(run, true)
+      try {
+        await fc.assert(property([], true, true, false, REVALIDATE_MS, false), {
+          ...run,
+          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)),
+        })
+      } finally {
+        runState.pinnedRandom = true
+      }
     },
-    RIGHTS_BUDGET_MS
+    budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)
   )
 
   it(
@@ -167,16 +197,17 @@ describe("core model", () => {
       runState.tickReads = 0
       runState.idleChecks = 0
       resetPlacementCounters()
-      runState.pinnedRandom = !searchOracles
+      const run = judgedRun("rights")
+      runState.pinnedRandom = innerSeed(run, true)
       try {
         await fc.assert(property([], true, true), {
-          numRuns: RUNS,
-          ...judgedRun("rights"),
-          ...interruptWithin(RIGHTS_BUDGET_MS),
+          ...run,
+          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)),
         })
       } finally {
-        runState.pinnedRandom = false
+        runState.pinnedRandom = true
       }
+      if (searching) return
       assertEvaluated(runState.o2Checks, "the rights property")
       assertO3Evaluated(runState.o3Checks, "the rights property")
       assertPlacementJudged(
@@ -190,7 +221,7 @@ describe("core model", () => {
         "no step in an idle window (rights)"
       ).toBeGreaterThan(0)
     },
-    RIGHTS_BUDGET_MS
+    budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)
   )
 
   // Приймач сигналів: ті самі кроки й кроки знімка прав плюс сигнали
@@ -200,15 +231,18 @@ describe("core model", () => {
   it(
     "holds the invariants with the signal receiver",
     async () => {
-      await fc.assert(
-        property([], true, true, true, REVALIDATE_MS, searchOracles),
-        {
-          numRuns: RUNS,
-          ...interruptWithin(RIGHTS_BUDGET_MS),
-        }
-      )
+      const run = unjudgedRun("signals", RUNS)
+      runState.pinnedRandom = innerSeed(run, true)
+      try {
+        await fc.assert(property([], true, true, true, REVALIDATE_MS, false), {
+          ...run,
+          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)),
+        })
+      } finally {
+        runState.pinnedRandom = true
+      }
     },
-    RIGHTS_BUDGET_MS
+    budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)
   )
 
   it(
@@ -219,16 +253,17 @@ describe("core model", () => {
       runState.tickReads = 0
       runState.idleChecks = 0
       resetPlacementCounters()
-      runState.pinnedRandom = !searchOracles
+      const run = judgedRun("signals")
+      runState.pinnedRandom = innerSeed(run, true)
       try {
         await fc.assert(property([], true, true, true), {
-          numRuns: RUNS,
-          ...judgedRun("signals"),
-          ...interruptWithin(RIGHTS_BUDGET_MS),
+          ...run,
+          ...interruptWithin(budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)),
         })
       } finally {
-        runState.pinnedRandom = false
+        runState.pinnedRandom = true
       }
+      if (searching) return
       assertEvaluated(runState.o2Checks, "the signals property")
       assertO3Evaluated(runState.o3Checks, "the signals property")
       assertPlacementJudged(
@@ -242,7 +277,7 @@ describe("core model", () => {
         "no step in an idle window (signals)"
       ).toBeGreaterThan(0)
     },
-    RIGHTS_BUDGET_MS
+    budgetFor(RIGHTS_BUDGET_MS, RUNS, PROPERTIES)
   )
 
   // Профіль запису: запис із чергою ключа поверх
@@ -251,19 +286,20 @@ describe("core model", () => {
   it(
     "holds the write invariants over random interleavings",
     async () => {
-      // Джитер профілю запису закріплено LCG із засівом 35, тож засів
-      // fast-check і шлях відтворюють падіння; пошук лишає справжній random.
-      runState.pinnedRandom = !searchOracles && WRITE_JITTER_SEED
+      const run = unjudgedRun("write", WRITE_RUNS)
+      runState.pinnedRandom = innerSeed(run, WRITE_JITTER_SEED)
       try {
-        await fc.assert(writeProperty(searchOracles), {
-          numRuns: WRITE_RUNS,
-          ...interruptWithin(RIGHTS_BUDGET_MS),
+        await fc.assert(writeProperty(false), {
+          ...run,
+          ...interruptWithin(
+            budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
+          ),
         })
       } finally {
-        runState.pinnedRandom = false
+        runState.pinnedRandom = true
       }
     },
-    RIGHTS_BUDGET_MS
+    budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
   )
 
   it(
@@ -276,16 +312,19 @@ describe("core model", () => {
       resetWriteCounters()
       resetPlacementCounters()
       resetCoreJournalJudgements()
-      runState.pinnedRandom = !searchOracles
+      const run = judgedRun("write")
+      runState.pinnedRandom = innerSeed(run, true)
       try {
         await fc.assert(writeProperty(true), {
-          numRuns: WRITE_RUNS,
-          ...judgedRun("write"),
-          ...interruptWithin(RIGHTS_BUDGET_MS),
+          ...run,
+          ...interruptWithin(
+            budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
+          ),
         })
       } finally {
-        runState.pinnedRandom = false
+        runState.pinnedRandom = true
       }
+      if (searching) return
       assertEvaluated(runState.o2Checks, "the write property")
       assertO3Evaluated(runState.o3Checks, "the write property")
       assertPlacementJudged(
@@ -380,9 +419,9 @@ describe("core model", () => {
         "no caller error thrown (pinned)"
       ).toBeGreaterThan(0)
       // Судді журналу: кожен увімкнений дав вимогливе судження.
-      if (!searchOracles) assertCoreJournalJudged()
+      assertCoreJournalJudged()
     },
-    RIGHTS_BUDGET_MS
+    budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
   )
 
   // Профіль ширини оракула розміщення (спека #792 §5.1): нові
@@ -398,16 +437,19 @@ describe("core model", () => {
       wideDemands.cond1 = {}
       wideDemands.any = {}
       wideDemands.org = 0
-      runState.pinnedRandom = !searchOracles
+      const run = judgedRun("wide")
+      runState.pinnedRandom = innerSeed(run, true)
       try {
         await fc.assert(wideProperty(), {
-          numRuns: WRITE_RUNS,
-          ...judgedRun("wide"),
-          ...interruptWithin(RIGHTS_BUDGET_MS),
+          ...run,
+          ...interruptWithin(
+            budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
+          ),
         })
       } finally {
-        runState.pinnedRandom = false
+        runState.pinnedRandom = true
       }
+      if (searching) return
       assertEvaluated(runState.o2Checks, "the wide property")
       assertO3Evaluated(runState.o3Checks, "the wide property")
       assertPlacementJudged(
@@ -422,7 +464,6 @@ describe("core model", () => {
         ],
         ["4", "5", "7", "9", "13"]
       )
-      if (searchOracles) return
       // Нові вигляди судились: умова 1 у `full` задач за
       // `rank` і в `full` організацій за `name`, вимогливе судження у
       // вікні з фільтром, умова 2, розміщення `full` понад межу, вигляд
@@ -456,32 +497,27 @@ describe("core model", () => {
         "no demanding placement judgement of a key placed by a window page (wide)"
       ).toBeGreaterThan(0)
     },
-    RIGHTS_BUDGET_MS
+    budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
   )
 
   // Вікно спокою О4 закріплений сид ширини зачіпає лише випадково: стан дає
   // спрямований прогін того самого профілю, окремо від його лічильників.
   it("judges a step in an idle window of a wide run", async () => {
     runState.idleChecks = 0
-    runState.pinnedRandom = true
-    try {
-      await modelRun(
-        runModel(
-          IDLE_WIDE,
-          true,
-          "full",
-          [],
-          true,
-          true,
-          true,
-          REVALIDATE_MS,
-          true,
-          { beforeWrite: false, wide: {} }
-        )
+    await modelRun(
+      runModel(
+        IDLE_WIDE,
+        true,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        true,
+        { beforeWrite: false, wide: {} }
       )
-    } finally {
-      runState.pinnedRandom = false
-    }
+    )
     expect(
       runState.idleChecks,
       "no step in an idle window (wide)"
@@ -529,8 +565,7 @@ describe("the time budget of a property", () => {
     async () => {
       await expect(
         fc.assert(counted, {
-          seed: TIME_BUDGET_SEED,
-          numRuns: 1_000_000,
+          ...fixedRun(TIME_BUDGET_SEED, 1_000_000),
           ...interruptWithin(SMALL_BUDGET_MS),
         })
       ).rejects.toThrow(/interrupted/i)

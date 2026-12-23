@@ -24,10 +24,6 @@ import {
   type EngineSetting,
 } from "../engine"
 import { applyDiagnostic } from "./diagnostic"
-import {
-  DEFAULT_PRIVILEGE_OBJTYPES,
-  type GlobalDefaultPrivilege,
-} from "./environment"
 import { DRIFT_REASONS, type DriftReport } from "./drift"
 import { FINGERPRINT_SECTIONS, type CatalogFingerprint } from "./fingerprint"
 import { PLPGSQL_CHECK_MODES, type PlpgsqlCheckMode } from "./function-checks"
@@ -39,13 +35,17 @@ import {
 } from "./locks"
 import { DATA_TRIGGER_MODES, type DataTable } from "./promotion/data"
 import type { ServerFacts } from "./server"
-import { STEP_CLASSES, type PermissionItem, type PlanStep } from "./steps"
+import {
+  PERMISSION_KINDS,
+  STEP_CLASSES,
+  type PermissionItem,
+  type PlanStep,
+} from "./steps"
 
 /**
  * Форма файлу плану; читач порівнює її з поточною, а не вгадує. Файл
  * старішого формату отримує чесну відмову «формат застарів», а не «це не
- * план»: сплануй знову. Формат несе кроки середовища й глобальні типові
- * привілеї ролі плану (спека промоції §7.2) поверх кроків із походженням і
+ * план»: сплануй знову. Формат несе кроки з походженням і
  * сторожами, блокувань із режимами й преамбули двигуна, шлях ревалідації,
  * факти сервера й голову ledger цілі (спека промоції §8), сигнатури функцій
  * платформи (`platformFunctions`) — раннер виключає їх з `plpgsql_check` і
@@ -59,7 +59,7 @@ import { STEP_CLASSES, type PermissionItem, type PlanStep } from "./steps"
  * їхніх блоків. Межа — лише схеми, переліку замків провайдера немає: файл
  * із ними — старіший формат, а не зіпсований.
  */
-export const PLAN_FORMAT = 12
+export const PLAN_FORMAT = 13
 
 /**
  * Таблиця одиниці, чиї дані план зберігає (спека промоції §7.2): імена до й
@@ -96,18 +96,12 @@ export interface SectionTable {
 
 /**
  * Секція промоції артефакту (спека промоції §8). Під `planHash`:
- * дозвіл прийняв саме цей запис, ці пункти й ці перейменування. Пункти
- * дозволу раннер рахує звідси, а не з `requiredPermissions`.
+ * дозвіл прийняв саме цей запис і ці перейменування.
  */
 export interface PromotionSection {
   /** `promotionRecordHash(record)`: те, що ledger запам'ятає як застосоване. */
   recordHash: string
   record: PromotionRecord
-  /**
-   * Пункти `access:`, `delete:`, `update:`, `remove:`, `repair:` з тим, що
-   * людина переглядає.
-   */
-  permissionItems: PermissionItem[]
   preservation: PreservedTable[]
   /**
    * Перейменування колонок наміру в порядку його кроків. Таблиця — у новому
@@ -167,8 +161,18 @@ export interface PlanArtifact {
   targetFingerprint: CatalogFingerprint
   desiredFingerprint: CatalogFingerprint
   steps: PlanStep[]
-  /** Пункти дозволу: `drift`, коли дрейф є, далі id кроків. */
+  /**
+   * Токени дозволу: `drift`, коли дрейф є, далі `permissionItems` і id кроків.
+   * Лише показ: раннер рахує їх сам.
+   */
   requiredPermissions: string[]
+  /**
+   * Пункти дозволу з тим, що людина переглядає: розширення прав (`access:`,
+   * платформна спека §6.6) у кожному плані, а в промоції ще й зміна доступу,
+   * `delete:`, `update:`, `remove:`, `repair:` (спека промоції §8). Під
+   * `planHash`: раннер рахує дозволи звідси, а не з `requiredPermissions`.
+   */
+  permissionItems: PermissionItem[]
   /**
    * Дрейф цілі від marker (платформна спека §6.2); `null` — дрейфу немає.
    * Під хешем: дозвіл `drift` прийняв саме цей дрейф, а не будь-який.
@@ -252,14 +256,6 @@ export interface PlanArtifact {
   /** Секція промоції; `null` — план без промоції. Поле є завжди, як `drift`. */
   promotion: PromotionSection | null
   /**
-   * Середовище, з яким план доведено (спека промоції §7.2): глобальні
-   * типові привілеї `role` на цілі, рядками `aclexplode`, відсортовано. Під
-   * хешем: кроки середовища правильні саме для цього переліку, тож раннер
-   * перед блокуваннями читає його на цілі знову, і інший перелік —
-   * `apply.target-changed`. Поле є завжди; порожній перелік — їх немає.
-   */
-  environment: { defaultPrivileges: GlobalDefaultPrivilege[] }
-  /**
    * Сумісність хостів попереднього застосування з цим планом. Під хешем:
    * оператор погоджує план, бачачи саме цей звіт. Лише показ — план за ним
    * нічого не відмовляє.
@@ -298,9 +294,6 @@ const dataTriggers = z.array(
 const promotionSectionSchema = z.strictObject({
   recordHash: hashSchema,
   record: promotionRecordSchema,
-  permissionItems: z.array(
-    z.strictObject({ token: z.string(), summary: z.array(z.string()) })
-  ),
   preservation: z.array(
     z.strictObject({
       before: z.strictObject({ schema: z.string(), table: z.string() }),
@@ -384,7 +377,6 @@ const stepSchema = z.strictObject({
     "carriers",
     "versions",
     "seeds",
-    "environment",
   ]),
   sql: z.string(),
   verb: z.enum(ENGINE_ACTION_VERBS),
@@ -455,6 +447,12 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
   desiredFingerprint: fingerprintSchema,
   steps: z.array(stepSchema),
   requiredPermissions: z.array(z.string()),
+  permissionItems: z.array(
+    z.strictObject({
+      token: z.templateLiteral([z.enum(PERMISSION_KINDS), z.string()]),
+      summary: z.array(z.string()),
+    })
+  ),
   drift: z
     .strictObject({
       reason: z.enum(DRIFT_REASONS),
@@ -508,16 +506,6 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
   platformFunctions: z.array(z.string()),
   desiredInvalid: z.array(z.string()),
   promotion: promotionSectionSchema.nullable(),
-  environment: z.strictObject({
-    defaultPrivileges: z.array(
-      z.strictObject({
-        objtype: z.enum(DEFAULT_PRIVILEGE_OBJTYPES),
-        grantee: z.string(),
-        privilege: z.string(),
-        grantable: z.boolean(),
-      })
-    ),
-  }),
   hostCompatibility: z.discriminatedUnion("status", [
     z.strictObject({ status: z.literal("compatible") }),
     z.strictObject({

@@ -74,6 +74,9 @@ touch it (§ 6).
   failure of its own oracle, never a broader message another check also
   produces. The model grows with its mechanism: a block that adds a mechanism
   to the core adds its steps and invariants to the model in the same block.
+- A property takes its seed and number of runs from `propertyRun`; how the
+  pinned seeds, the search and the pinning of a finding work —
+  `references/stacks-and-ci.md`.
 - A code defect the model finds is never answered by weakening the oracle.
   Keep a minimal explicit replay of the failing steps (`it.fails` or a skipped
   seed that links the issue) and report the fork to the architect.

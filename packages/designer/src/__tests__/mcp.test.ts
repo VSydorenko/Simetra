@@ -34,6 +34,7 @@ import {
   tagMapping,
   useTmpProjects,
 } from "./helpers/catalog"
+import { PERMISSION_KINDS } from "simetra/schema"
 import { expectClean } from "../../../simetra/test/support"
 
 const CURRENCY = "catalogs/Currency/Currency.meta.json"
@@ -254,13 +255,28 @@ describe("apply over MCP", () => {
         "s1",
         "access:app.items",
         "delete:app.items.items_group_fkey",
+        "update:app.items.items_group_fkey",
         "remove:app.items",
         "repair:app.items",
         'repair:"app"."items"',
         // Ім'я з комою — лише масивом MCP: `--allow` CLI ділить за комою
         'access:app."a,b"',
+        // Ім'я з переносом рядка схема артефакту приймає — вхід теж мусить
+        'access:app."a\nb"',
       ])
     ).toBe(true)
+    // Кожен вид, який видає план, — той самий перелік, що й у генератора
+    expect(PERMISSION_KINDS).toEqual([
+      "access:",
+      "delete:",
+      "update:",
+      "remove:",
+      "repair:",
+    ])
+    for (const kind of PERMISSION_KINDS) {
+      expect(allow([`${kind}app.items`]), kind).toBe(true)
+      expect(allow([kind]), kind).toBe(false)
+    }
     expect(allow(["access:"])).toBe(false)
     // Ремонт без таблиці — не пункт дозволу
     expect(allow(["repair"])).toBe(false)

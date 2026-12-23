@@ -63,6 +63,19 @@ describe("messages catalog", () => {
     }
   )
 
+  // Звіт іншого формату лагодить лише нова репетиція: відмова це й каже
+  it.each([
+    ["en", "Rehearse this plan again on a copy"],
+    ["uk", "Відрепетируйте цей план знову на копії"],
+  ] as const)(
+    "apply.rehearsal-stale for another format names the action (%s)",
+    (locale, action) => {
+      const entry = MESSAGES["apply.rehearsal-stale"]
+      const hint = entry.hint![locale]
+      expect(typeof hint === "string" ? hint : hint({})).toContain(action)
+    }
+  )
+
   it("lists the laziness rules", () => {
     expect(ALL_RULES as string[]).toEqual(
       expect.arrayContaining([
@@ -1757,6 +1770,40 @@ describe("messages catalog", () => {
 
   // Збій `ALTER TABLE` на тригері — не проблема даних, а запис (спека
   // промоції §7.2) іде під закріпленим `search_path`
+  it.each(["en", "uk"] as const)(
+    "apply.permission-required names the wider right, the rule and the exact --allow (%s)",
+    (locale) => {
+      const code = "apply.permission-required" as const
+      const access = "grants EXECUTE on function app.f(integer) to public"
+      const allow = "access:function:app.f"
+      const wide = localize(
+        { code, params: { items: `s1, ${allow}`, access, allow } },
+        locale
+      )
+      expect(wide.message).toContain(access)
+      expect(wide.message).toContain(locale === "en" ? "Rule: " : "Правило: ")
+      expect(wide.hint).toContain(`--allow '${allow}'`)
+      // `--allow` ділить за комою, тож токен із комою — лише списком MCP
+      const listed = '["access:app.\\"a,b\\""]'
+      const comma = localize(
+        {
+          code,
+          params: { items: 'access:app."a,b"', access, allowList: listed },
+        },
+        locale
+      )
+      expect(comma.hint).toContain(listed)
+      expect(comma.hint).toContain("MCP")
+      expect(comma.hint).not.toContain("--allow '")
+      const plain = localize({ code, params: { items: "s1" } }, locale)
+      expect(plain.message).not.toContain("undefined")
+      expect(plain.message).not.toContain(
+        locale === "en" ? "Rule: " : "Правило: "
+      )
+      expect(plain.hint).not.toContain("--allow")
+    }
+  )
+
   it("chooses the hint of apply.data-step-failed by the statement", () => {
     const hint = (params: Record<string, string>, locale: "en" | "uk") =>
       localize(

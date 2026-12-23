@@ -51,7 +51,7 @@ import {
 } from "./build-plan.support"
 
 /**
- * Конвеєр плану `buildPlan` на справжній базі — тригери провайдера, середовище, зміна типу й блокування. Спільна
+ * Конвеєр плану `buildPlan` на справжній базі — тригери провайдера, типові привілеї ролі, зміна типу й блокування. Спільна
  * підготовка — `build-plan.support.ts`; конвеєр розділено на файли, щоб шарди
  * DB-джоби CI були рівними (один файл займав понад половину джоби).
  */
@@ -61,242 +61,34 @@ useBuildPlanRoles()
 // Конкурентно: ціль і копії кожного тесту — власні бази, ролі створює лише
 // `beforeAll`, а лічильники двигунів-шпигунів — локальні для тесту
 describe.concurrent("buildPlan", () => {
-  describe("environment", () => {
-    /** Двигун, що рахує копії: збір кроків середовища — окрема копія. */
-    function counting(): { engine: SchemaEngine; clones: () => number } {
+  // Типові привілеї ролі знімає раннер (спека промоції §7.2 «Типові привілеї
+  // ролі», ADR-0199); права об'єктів — у `default-privileges.db.test.ts`
+  describe("global default privileges of the role", () => {
+    it("do not change the plan nor take a copy of their own", async () => {
+      const model = await compiled({ [PARTY]: party() })
       let clones = 0
-      return {
-        engine: {
-          ...engine,
-          withTargetClone: (o, target, scope, fn) => {
-            clones++
-            return engine.withTargetClone(o, target, scope, fn)
-          },
+      const counting: SchemaEngine = {
+        ...engine,
+        withTargetClone: (o, target, scope, fn) => {
+          clones++
+          return engine.withTargetClone(o, target, scope, fn)
         },
-        clones: () => clones,
       }
-    }
-
-    it("carries no environment and runs one proof without global default privileges", async () => {
-      const model = await compiled({ [PARTY]: party() })
       await inTarget(EMPTY, async (url) => {
-        const { engine: over, clones } = counting()
-        const artifact = planned(await plan(url, model, over))
-        expect(artifact.environment).toEqual({ defaultPrivileges: [] })
-        expect(
-          artifact.steps.filter((s) => s.origin === "environment")
-        ).toEqual([])
-        expect(clones()).toBe(1)
-      })
-    })
-
-    it("records the role's global default privileges and proves the plan with environment steps", async () => {
-      const model = await compiled({ [PARTY]: party() })
-      await inTarget(EMPTY, async (url) => {
+        const without = planned(await plan(url, model))
         await query(
           url,
           `alter default privileges for role ${SESSION_OWNER} grant select on tables to ${ANON} with grant option;
            alter default privileges for role ${SESSION_OWNER} revoke all on functions from public`
         )
-        const { engine: over, clones } = counting()
-        const outcome = await plan(url, model, over)
-        const artifact = planned(outcome)
-        expect(artifact.environment.defaultPrivileges).toEqual([
-          {
-            objtype: "f",
-            grantee: SESSION_OWNER,
-            privilege: "EXECUTE",
-            grantable: false,
-          },
-          {
-            objtype: "r",
-            grantee: ANON,
-            privilege: "SELECT",
-            grantable: true,
-          },
-          ...[
-            "DELETE",
-            "INSERT",
-            "MAINTAIN",
-            "REFERENCES",
-            "SELECT",
-            "TRIGGER",
-            "TRUNCATE",
-            "UPDATE",
-          ].map((privilege) => ({
-            objtype: "r",
-            grantee: SESSION_OWNER,
-            privilege,
-            grantable: false,
-          })),
-        ])
-        // Збір і доказ — дві копії
-        expect(clones()).toBe(2)
-        // Кроки середовища — наприкінці, `catalogOnly`, без дозволу й сліду
-        const environment = artifact.steps.filter(
-          (s) => s.origin === "environment"
-        )
-        expect(environment.length).toBeGreaterThan(0)
-        expect(artifact.steps.slice(-environment.length)).toEqual(environment)
-        expect(new Set(environment.map((s) => s.class))).toEqual(
-          new Set(["catalogOnly"])
-        )
-        expect(environment.map((s) => s.sql)).toContain(
-          `REVOKE ALL ON TABLE "simetra"."marker" FROM "${ANON}"`
-        )
-        expect(artifact.requiredPermissions).toEqual([])
+        const outcome = await plan(url, model, counting)
+        expect(planned(outcome).planHash).toBe(without.planHash)
+        expect(clones).toBe(1)
         expect(codes(outcome)).not.toContain("apply.lock-footprint-exceeded")
       })
     })
 
-    it("refuses when the copy cannot reproduce the global default privileges", async () => {
-      const model = await compiled({ [PARTY]: party() })
-      // Копія, у якій уже є чужий глобальний ADP: засів його не знімає, бо
-      // торкається лише видів із переліку цілі
-      const polluted: SchemaEngine = {
-        ...engine,
-        withTargetClone: (o, target, scope, fn) =>
-          engine.withTargetClone(o, target, scope, async (clone) => {
-            await query(
-              clone.url,
-              `alter default privileges for role ${SESSION_OWNER} grant usage on types to ${ANON}`
-            )
-            return fn(clone)
-          }),
-      }
-      await inTarget(EMPTY, async (url) => {
-        await query(
-          url,
-          `alter default privileges for role ${SESSION_OWNER} revoke all on functions from public`
-        )
-        const outcome = await plan(url, model, polluted)
-        expect(outcome.status).toBe("refused")
-        expect(errors(outcome)).toEqual(["engine.clone-failed"])
-        expect(
-          String(
-            outcome.diagnostics.find((d) => d.code === "engine.clone-failed")
-              ?.params.detail
-          )
-        ).toMatch(/global default privileges/)
-      })
-    })
-
-    /**
-     * Двигун, чия копія працює від іншої ролі (`COPIER`), ніж
-     * ціль. Не
-     * суперкористувач стеку: об'єкти системної ролі провайдера межа двигуна не
-     * бачить, і доказ відмовив би з іншої причини. `setup` виконується на
-     * копії від `COPIER`.
-     */
-    const otherCopyRole = (setup?: string): SchemaEngine => ({
-      ...engine,
-      withTargetClone: (o, target, scope, fn) =>
-        engine.withTargetClone(o, target, scope, async (clone) => {
-          const database = new URL(clone.url).pathname.slice(1)
-          await query(
-            clone.url,
-            `grant create on database "${database}" to ${COPIER}`
-          )
-          const url = loginUrl(clone.url, COPIER, COPIER_PASSWORD)
-          if (setup !== undefined) await query(url, setup)
-          return fn({ url })
-        }),
-    })
-
-    const cloneFailure = (outcome: PlanOutcome): string =>
-      String(
-        outcome.diagnostics.find((d) => d.code === "engine.clone-failed")
-          ?.params.detail
-      )
-
-    it("refuses a copy of another role when the target has global default privileges", async () => {
-      // Засів для ролі плану не діяв би на об'єкти, які створює роль копії:
-      // доказ тихо позеленів би, а на цілі `anon` читав би нові таблиці
-      const model = await compiled({ [PARTY]: party() })
-      await inTarget(EMPTY, async (url) => {
-        await query(
-          url,
-          `alter default privileges for role ${SESSION_OWNER} grant select on tables to ${ANON}`
-        )
-        const outcome = await plan(url, model, otherCopyRole())
-        expect(outcome.status).toBe("refused")
-        expect(errors(outcome)).toEqual(["engine.clone-failed"])
-        expect(cloneFailure(outcome)).toContain(
-          `the target's environment cannot be reproduced by another role: objects on the copy are created by ${COPIER}, on the target by ${SESSION_OWNER}`
-        )
-        expect(cloneFailure(outcome)).toContain(
-          `the target has them for ${SESSION_OWNER}`
-        )
-      })
-    })
-
-    it("does not refuse a copy of another role when neither side has global default privileges", async () => {
-      // Відмова за іншої ролі копії спрацьовує лише за глобальних ADP хоч з
-      // одного боку. Сам доказ від іншої ролі копії тут і без неї не сходиться — права власника схем і
-      // таблиць іншої ролі двигун бачить як зайві гранти, — тож тест тримає
-      // лише те, що засів не додає своєї відмови. Копія під іншою роллю не
-      // доводить план, що створює об'єкти: права власника цієї ролі виглядають
-      // зайвими грантами (plan.proof-not-empty) — див. «Відомі обмеження» плану
-      const model = await compiled({ [PARTY]: party() })
-      await inTarget(EMPTY, async (url) => {
-        const outcome = await plan(url, model, otherCopyRole())
-        expect(errors(outcome)).not.toContain("engine.clone-failed")
-      })
-    })
-
-    it("refuses a copy whose own role has global default privileges on it", async () => {
-      // Власний глобальний ADP ролі копії дав би об'єктам доказу права, яких
-      // на цілі не буде
-      const model = await compiled({ [PARTY]: party() })
-      await inTarget(EMPTY, async (url) => {
-        const outcome = await plan(
-          url,
-          model,
-          otherCopyRole(
-            `alter default privileges for role ${COPIER} grant select on tables to ${ANON}`
-          )
-        )
-        expect(errors(outcome)).toEqual(["engine.clone-failed"])
-        expect(cloneFailure(outcome)).toContain(
-          `the copy has them for ${COPIER}`
-        )
-      })
-    })
-
-    it("passes on the warnings of the collection copy", async () => {
-      const model = await compiled({ [PARTY]: party() })
-      const warning = {
-        code: "engine.unrepresentable" as const,
-        severity: "warning" as const,
-        message: "a warning of the collection copy",
-        params: {},
-      }
-      let clones = 0
-      // Попередження — лише від першої копії, тобто копії збору
-      const warns: SchemaEngine = {
-        ...engine,
-        withTargetClone: async (o, target, scope, fn) => {
-          const outcome = await engine.withTargetClone(o, target, scope, fn)
-          clones++
-          return clones === 1 && outcome.status === "loaded"
-            ? { ...outcome, diagnostics: [...outcome.diagnostics, warning] }
-            : outcome
-        },
-      }
-      await inTarget(EMPTY, async (url) => {
-        await query(
-          url,
-          `alter default privileges for role ${SESSION_OWNER} revoke all on functions from public`
-        )
-        const outcome = await plan(url, model, warns)
-        planned(outcome)
-        expect(clones).toBe(2)
-        expect(outcome.diagnostics).toContainEqual(warning)
-      })
-    })
-
-    it("refuses a proof copy with a global default privilege the target lacks", async () => {
-      // Порожній перелік теж звіряється: копія не має привносити свого
+    it("on the proof copy are neutralized as well", async () => {
       const model = await compiled({ [PARTY]: party() })
       const polluted: SchemaEngine = {
         ...engine,
@@ -310,8 +102,39 @@ describe.concurrent("buildPlan", () => {
           }),
       }
       await inTarget(EMPTY, async (url) => {
-        const outcome = await plan(url, model, polluted)
-        expect(errors(outcome)).toEqual(["engine.clone-failed"])
+        planned(await plan(url, model, polluted))
+      })
+    })
+
+    // Копія, що працює від іншої ролі, ніж ціль, — відоме обмеження: дужка
+    // знімає привілеї ролі копії, а доказ відмовляє сам — тут уже на першому
+    // кроці, який створює схему для ролі плану
+    it("do not let a copy of another role prove the plan", async () => {
+      const model = await compiled({ [PARTY]: party() })
+      const otherRole: SchemaEngine = {
+        ...engine,
+        withTargetClone: (o, target, scope, fn) =>
+          engine.withTargetClone(o, target, scope, async (clone) => {
+            const database = new URL(clone.url).pathname.slice(1)
+            await query(
+              clone.url,
+              `grant create on database "${database}" to ${COPIER}`
+            )
+            return fn({ url: loginUrl(clone.url, COPIER, COPIER_PASSWORD) })
+          }),
+      }
+      await inTarget(EMPTY, async (url) => {
+        await query(
+          url,
+          `alter default privileges for role ${SESSION_OWNER} grant select on tables to ${ANON}`
+        )
+        const outcome = await plan(url, model, otherRole)
+        expect(outcome.status).toBe("refused")
+        expect(
+          outcome.diagnostics.filter((d) => d.severity === "error")
+        ).toMatchObject([
+          { code: "apply.step-failed", params: { sqlstate: "42501" } },
+        ])
       })
     })
   })

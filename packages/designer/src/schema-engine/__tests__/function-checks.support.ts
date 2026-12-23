@@ -200,6 +200,7 @@ export async function planFor(
     engine: engine.identity,
     steps,
     requiredPermissions: [],
+    permissionItems: [],
     drift: null,
     role: OWNER,
     locks: locksOf(steps),
@@ -212,7 +213,6 @@ export async function planFor(
     platformFunctions,
     desiredInvalid: [],
     promotion: null,
-    environment: { defaultPrivileges: [] },
     resultCatalog: EMPTY_MODEL,
     targetFingerprint: await read(url),
     ...(await reader.transaction({ url }, "rollback", async (tx) => ({

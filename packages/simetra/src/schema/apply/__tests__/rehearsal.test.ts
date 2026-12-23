@@ -170,6 +170,23 @@ describe("rehearsal file", () => {
     ).toMatchObject({ ok: false, reason: "format" })
   })
 
+  // Перелік фаз — частина формату: старий звіт із прибраною фазою — не
+  // зіпсований файл, а звіт іншого формату
+  it("reports a format 2 report with a removed phase as format", () => {
+    const old = {
+      ...report(),
+      format: 2,
+      durations: {
+        ...report().durations,
+        phases: [{ phase: "environment", ms: 1 }],
+      },
+    }
+    expect(parseRehearsal(JSON.stringify(old))).toMatchObject({
+      ok: false,
+      reason: "format",
+    })
+  })
+
   it("refuses a fractional or negative duration and a fractional count", () => {
     for (const text of [
       withSteps([{ id: "s1", ms: 1.5 }]),

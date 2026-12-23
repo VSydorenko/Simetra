@@ -49,16 +49,14 @@ export type StepClass = (typeof STEP_CLASSES)[number]
  * дозвіл, і класом.
  */
 export interface PlanStep {
-  /** `s1`, `s2`, … наскрізно: кроки наміру, двигуна, копій, далі середовища. */
+  /** `s1`, `s2`, … наскрізно: кроки наміру, двигуна, копій. */
   id: string
   /**
    * Звідки крок: намір платформи (перейменування промоції, спека промоції
    * §7.2) виконується до diff двигуна, тож двигун своїх перейменувань не
-   * вгадує. Крок середовища (спека промоції §7.2) — дія двигуна, яка
-   * повертає об'єктам плану права бажаного стану попри глобальні типові
-   * привілеї ролі; такі кроки стоять наприкінці плану. Крок копій носіїв
+   * вгадує. Крок копій носіїв
    * (спека промоції §7.2) заповнює копії наявних рядків після кроків двигуна, що
-   * створюють колонки-копії, і до кроків середовища. Крок заповнення
+   * створюють колонки-копії. Крок заповнення
    * (платформна спека §6.6) стоїть у блоці двигуна безпосередньо перед
    * кроком, що робить його колонку `NOT NULL`.
    * Крок засіву (Р-B2-7) вставляє передвизначений рядок після блоку
@@ -77,7 +75,6 @@ export interface PlanStep {
     | "carriers"
     | "versions"
     | "seeds"
-    | "environment"
   sql: string
   verb: EngineAction["verb"]
   class: StepClass
@@ -1108,40 +1105,44 @@ const NEEDS_PERMISSION: ReadonlySet<StepClass> = new Set<StepClass>([
 export const DRIFT_PERMISSION = "drift"
 
 /**
- * Пункт дозволу промоції (спека промоції §8): токен `access:`,
- * `delete:`, `update:`, `remove:` чи `repair:` і те, що людина переглядає
- * перед дозволом.
+ * Види пунктів дозволу — префікси токенів — у порядку перегляду: спершу зміна
+ * доступу, потім семантика видалення й оновлення, далі видалене з дозволом і
+ * ремонт наявних значень. Єдиний перелік: з нього виведено тип токена, схему
+ * артефакту й вхід `allow` інструмента `apply`, тож план не видасть пункту,
+ * якого вхід не приймає.
  */
-export interface PermissionItem {
-  token: string
-  summary: string[]
-}
-
-/** Що в плані дозволяють: кроки, дрейф і пункти промоції. */
-export interface PermissionSubject {
-  steps: readonly PlanStep[]
-  drift: DriftReport | null
-  promotion: { permissionItems: readonly PermissionItem[] } | null
-}
-
-/**
- * Групи токенів промоції в порядку перегляду: спершу зміна доступу, потім
- * семантика видалення й оновлення, далі видалене з дозволом і ремонт наявних
- * значень.
- */
-const PROMOTION_GROUPS = [
+export const PERMISSION_KINDS = [
   "access:",
   "delete:",
   "update:",
   "remove:",
   "repair:",
 ] as const
-
-const groupOf = (token: string): number =>
-  PROMOTION_GROUPS.findIndex((prefix) => token.startsWith(prefix))
+export type PermissionKind = (typeof PERMISSION_KINDS)[number]
+export type PermissionToken = `${PermissionKind}${string}`
 
 /**
- * Порядок пунктів промоції: група, усередині — за кодовими одиницями, а не
+ * Пункт дозволу плану: токен `access:` (розширення прав, платформна спека
+ * §6.6, і зміна доступу промоції), `delete:`, `update:`, `remove:` чи
+ * `repair:` (спека промоції §8) і те, що людина переглядає перед дозволом.
+ */
+export interface PermissionItem {
+  token: PermissionToken
+  summary: string[]
+}
+
+/** Що в плані дозволяють: кроки, дрейф і пункти дозволу. */
+export interface PermissionSubject {
+  steps: readonly PlanStep[]
+  drift: DriftReport | null
+  permissionItems: readonly PermissionItem[]
+}
+
+const groupOf = (token: string): number =>
+  PERMISSION_KINDS.findIndex((prefix) => token.startsWith(prefix))
+
+/**
+ * Порядок пунктів дозволу: група, усередині — за кодовими одиницями, а не
  * за локаллю, щоб порядок не залежав від машини.
  */
 export function comparePermissionItems(
@@ -1163,26 +1164,29 @@ const needsPermission = (step: PlanStep): boolean =>
 /**
  * Пункти, яким потрібен явний дозвіл: дрейф першим — його переглядають до
  * кроків, бо кроки показують, що станеться з об'єктами, які дрейфнули, —
- * далі пункти промоції (`access:`, `delete:`, `update:`, `remove:`,
+ * далі пункти дозволу (`access:`, `delete:`, `update:`, `remove:`,
  * `repair:`), бо вони кажуть, чим стане таблиця, а не як туди дійти, і
  * насамкінець id кроків у порядку плану.
  */
 export function requiredPermissions(plan: PermissionSubject): string[] {
-  const promotion = [...(plan.promotion?.permissionItems ?? [])]
+  const items = [...plan.permissionItems]
     .sort(comparePermissionItems)
     .map((i) => i.token)
   return [
     ...(plan.drift === null ? [] : [DRIFT_PERMISSION]),
-    ...new Set(promotion),
+    ...new Set(items),
     ...plan.steps.filter(needsPermission).map((s) => s.id),
   ]
 }
 
+/** Скільки рядків зміни доступу називає відмова; решту показує план. */
+const ACCESS_LINE_LIMIT = 20
+
 /**
  * Дозволи `allow` проти плану. Пункти рахуються тут із кроків, дрейфу й
- * пунктів промоції, а не беруться з поля `requiredPermissions` артефакту:
+ * `permissionItems`, а не беруться з поля `requiredPermissions` артефакту:
  * поле лише показ. Зайвий пункт — теж відмова: дозвіл на крок, якого немає
- * чи який дозволу не потребує, на дрейф чи пункт промоції, яких план не має,
+ * чи який дозволу не потребує, на дрейф чи пункт, яких план не має,
  * означає, що автор дозволяв інший план.
  */
 export function checkPermissions(
@@ -1193,11 +1197,32 @@ export function checkPermissions(
   const allowed = new Set(allow)
   const missing = required.filter((id) => !allowed.has(id))
   const unknown = [...allowed].filter((id) => !required.includes(id))
+  // Зміну доступу відмова називає сама: токен каже лише об'єкт, а право й роль —
+  // рядки пункту (платформна спека §6.6)
+  const access = plan.permissionItems.filter(
+    (i) => i.token.startsWith("access:") && missing.includes(i.token)
+  )
+  const lines = access.flatMap((i) => i.summary)
   return [
     ...(missing.length > 0
       ? [
           applyDiagnostic("apply.permission-required", "error", {
             items: missing.join(", "),
+            ...(lines.length === 0
+              ? {}
+              : {
+                  access: lines
+                    .slice(0, ACCESS_LINE_LIMIT)
+                    .concat(lines.length > ACCESS_LINE_LIMIT ? ["…"] : [])
+                    .join("; "),
+                }),
+            // `--allow` ділить за комою, тож ім'я з комою проходить лише
+            // списком MCP — тоді ним ідуть усі відсутні пункти
+            ...(missing.some((token) => token.includes(","))
+              ? { allowList: JSON.stringify(missing) }
+              : lines.length === 0
+                ? {}
+                : { allow: access.map((i) => i.token).join(",") }),
           }),
         ]
       : []),

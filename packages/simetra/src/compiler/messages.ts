@@ -352,6 +352,24 @@ const COPY_LEDGER_HINT = {
   uk: "База, що отримала ті самі плани окремими застосуваннями, — не копія: кожне застосування записує випадковий ідентифікатор, тож голова її ledger інша.",
 }
 
+/** Етапи `apply.default-privileges` (спека промоції §7.2). */
+const DEFAULT_PRIVILEGES_STAGE: Readonly<
+  Record<string, { en: string; uk: string }>
+> = {
+  lock: {
+    en: "Another session changed the global default privileges of the applying role while the apply was taking its lock on them",
+    uk: "Інша сесія змінила глобальні типові привілеї ролі застосування, поки застосування брало на них замок",
+  },
+  neutralize: {
+    en: "The applying role still has global default privileges after the apply set them to the built-in ones",
+    uk: "Роль застосування досі має глобальні типові привілеї після того, як застосування повернуло їх до вбудованих",
+  },
+  restore: {
+    en: "The global default privileges of the applying role after the steps are not the ones the apply read before them",
+    uk: "Глобальні типові привілеї ролі застосування після кроків не ті, які застосування прочитало до них",
+  },
+}
+
 /** Причини `apply.rehearsal-stale`: чим звіт не відповідає плану чи цілі. */
 const REHEARSAL_STALE: Readonly<Record<string, { en: string; uk: string }>> = {
   plan: {
@@ -5561,12 +5579,42 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "apply.permission-required": {
     en: (p) =>
-      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), or a promotion's access change, delete or update semantics, removal or repair of existing values`,
+      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), a right wider than the database gives now, or a promotion's access change, delete or update semantics, removal or repair of existing values${
+        p.access === undefined
+          ? ""
+          : `. The plan changes access: ${p.access}. Rule: a change that gives a role or PUBLIC a right it does not have on an existing object, and any access change of a promoted table, is applied only with its access: item allowed`
+      }`,
     uk: (p) =>
-      `Пункти плану ${p.items} потребують явного дозволу: крок, що знищує дані чи знімає гарантію, дрейф (зміна бази повз платформу) або зміна доступу, семантика видалення чи оновлення, видалення чи ремонт наявних значень промоції`,
+      `Пункти плану ${p.items} потребують явного дозволу: крок, що знищує дані чи знімає гарантію, дрейф (зміна бази повз платформу), право, ширше за те, що база дає зараз, або зміна доступу, семантика видалення чи оновлення, видалення чи ремонт наявних значень промоції${
+        p.access === undefined
+          ? ""
+          : `. План змінює доступ: ${p.access}. Правило: зміна, що дає ролі чи PUBLIC право, якого вони на наявному об'єкті не мають, і будь-яка зміна доступу промотованої таблиці застосовується лише з дозволеним пунктом access:`
+      }`,
     hint: {
-      en: "Review these items in the plan and allow each one: a step by its id, drift by the word drift, a promotion item by its access:, delete:, update:, remove: or repair: token.",
-      uk: "Перегляньте ці пункти в плані й дозвольте кожен: крок — за його id, дрейф — словом drift, пункт промоції — його токеном access:, delete:, update:, remove: чи repair:.",
+      en: (p) =>
+        `Review these items in the plan and allow each one: a step by its id, drift by the word drift, any other item by its token, as the plan prints it.${
+          p.allowList !== undefined
+            ? ` A name here has a comma, and the command line splits its allow value on commas: call the apply tool over MCP and add these items to its allow list: ${p.allowList}.`
+            : p.allow === undefined
+              ? ""
+              : ` For the access change add --allow '${p.allow}' (the allow list of the apply tool over MCP).`
+        }${
+          p.access === undefined
+            ? ""
+            : " If the access must stay as it is, narrow the grant in the metadata or sql/ and plan again."
+        }`,
+      uk: (p) =>
+        `Перегляньте ці пункти в плані й дозвольте кожен: крок — за його id, дрейф — словом drift, решту — токеном, як його друкує план.${
+          p.allowList !== undefined
+            ? ` Ім'я тут містить кому, а командний рядок ділить значення allow за комою: викличте інструмент apply через MCP і додайте ці пункти до його списку allow: ${p.allowList}.`
+            : p.allow === undefined
+              ? ""
+              : ` Для зміни доступу додайте --allow '${p.allow}' (через MCP — список allow інструмента apply).`
+        }${
+          p.access === undefined
+            ? ""
+            : " Якщо доступ має лишитися, звузьте грант у метаданих чи sql/ і сплануйте знову."
+        }`,
     },
   },
   "apply.permission-unknown": {
@@ -5575,8 +5623,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Дозволені пункти ${p.items} відсутні в плані або не потребують дозволу`,
     hint: {
-      en: "Allow only the ids of destructive and relaxation steps of this plan, drift only when the plan reports drift, and only the promotion items (access:, delete:, update:, remove:, repair:) the plan lists; a stale item means the permission was given for another plan.",
-      uk: "Дозволяйте лише id деструктивних кроків і послаблень цього плану, drift — лише коли план повідомляє дрейф, і лише ті пункти промоції (access:, delete:, update:, remove:, repair:), які план перелічує; застарілий пункт означає, що дозвіл давали іншому плану.",
+      en: "Allow only the ids of destructive and relaxation steps of this plan, drift only when the plan reports drift, and only the items the plan lists, each by its token as the plan prints it; a stale item means the permission was given for another plan.",
+      uk: "Дозволяйте лише id деструктивних кроків і послаблень цього плану, drift — лише коли план повідомляє дрейф, і лише ті пункти, які план перелічує, — кожен токеном, як його друкує план; застарілий пункт означає, що дозвіл давали іншому плану.",
     },
   },
   "apply.first-apply": {
@@ -5913,6 +5961,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         p.after === "data"
           ? "Нічого не записано. Значення, які записали кроки даних, порушують обмеження DEFERRABLE або їх відхиляє відкладений тригер: виправте вираз кроку чи дані, які він читає."
           : "Нічого не записано. Крок лишає рядки, що порушують обмеження DEFERRABLE, або їх відхиляє відкладений тригер: виправте крок або дані, з якими він працює.",
+    },
+  },
+  "apply.default-privileges": {
+    en: (p) =>
+      `${DEFAULT_PRIVILEGES_STAGE[String(p.stage)]?.en ?? `The global default privileges of the applying role failed at stage ${p.stage}`}. The transaction was rolled back`,
+    uk: (p) =>
+      `${DEFAULT_PRIVILEGES_STAGE[String(p.stage)]?.uk ?? `Збій глобальних типових привілеїв ролі застосування на етапі ${p.stage}`}. Транзакцію відкочено`,
+    hint: {
+      en: "Nothing was written. The apply sets the role's global default privileges to the built-in ones while its steps create objects and restores them before the commit, so nobody else may change them meanwhile. Let the session that runs ALTER DEFAULT PRIVILEGES for this role finish and apply again; the plan is still valid. If it repeats without such a session, report it with the rows of pg_default_acl for the role.",
+      uk: "Нічого не записано. Застосування повертає глобальні типові привілеї ролі до вбудованих, доки його кроки створюють об'єкти, і відновлює їх перед комітом, тож тим часом їх не може міняти ніхто інший. Дочекайтеся кінця сесії, що виконує ALTER DEFAULT PRIVILEGES для цієї ролі, і застосуйте знову; план і далі чинний. Якщо відмова повторюється без такої сесії, повідомте про неї з рядками pg_default_acl цієї ролі.",
     },
   },
   "apply.function-reissue-failed": {

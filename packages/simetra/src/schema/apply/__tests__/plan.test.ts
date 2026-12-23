@@ -869,7 +869,7 @@ describe("buildPlan: a merged trigger replacement over a foreign trigger", () =>
       requiredPermissions({
         steps: steps as PlanStep[],
         drift: null,
-        promotion: null,
+        permissionItems: [],
       })
     ).toEqual([merged[0]!.id])
   })
@@ -1125,12 +1125,16 @@ async function promotedTag(domain: Domain = policyDomain) {
   return { before, desired, records }
 }
 
+/** Права межі, як їх повертає читання: фейкові бази об'єктів не мають. */
+const NO_RIGHTS = { rights: '{"objects":[],"rights":[]}' }
+
 /** Копія цілі гілки промоції: усе читає порожнім, кроки наміру приймає. */
 const emptyScratch: ApplyDatabase = {
   statement: () => Promise.reject(new Error("no statement expected")),
   transaction: (_db, _end, fn) =>
     fn({
-      query: async <R extends Record<string, unknown>>() => [] as R[],
+      query: async <R extends Record<string, unknown>>(sql: string) =>
+        (sql.includes("as rights") ? [NO_RIGHTS] : []) as unknown as R[],
       extract: () => Promise.reject(new Error("no extract expected")),
     }),
 }
@@ -1157,8 +1161,7 @@ const EMPTY_CATALOG: CatalogModel = { tables: [], enumTypes: [], units: [] }
 /**
  * Фейкова ціль Postgres 17 з marker `model`: колонки копій таблиць
  * `notCopies` у знімку marker — звичайні колонки. Відбиток і модель
- * каталогу збігаються з marker, тож гейт дрейфу пропускає. Глобальних ADP
- * немає, тож збір середовища копії не бере. `lockTables` — таблиці сліду, на
+ * каталогу збігаються з marker, тож гейт дрейфу пропускає. `lockTables` — таблиці сліду, на
  * які план питає право `LOCK`; це читання кидає `ReachedLockRights`.
  */
 async function fakeTarget(
@@ -1264,7 +1267,7 @@ async function fakeTarget(
     if (sql.includes("rolname AS name"))
       return (params[0] as string[]).map((name) => ({ name }))
     if (sql.includes("AS session")) return [{ session: "app" }]
-    if (sql.includes("surface_rel")) return [fingerprint]
+    if (sql.includes("surface_rel")) return [{ ...fingerprint, ...NO_RIGHTS }]
     if (sql.includes("current_setting(s.name)"))
       return (params[0] as string[]).map(() => ({ value: "on" }))
     if (sql.includes("AS source_owned")) {
@@ -1301,8 +1304,8 @@ async function fakeTarget(
     // Факти `plpgsql_check`: розширення немає — план іде далі з
     // діагностикою, а не падає
     if (sql.includes('AS "checkSchemaTaken"')) return [{ installed: false }]
-    // Право `LOCK` на таблиці сліду читається вже після збору середовища:
-    // кроки копій до нього дійшли, далі план фейкам не потрібен
+    // Право `LOCK` на таблиці сліду читається вже після всіх
+    // кроків: кроки копій до нього дійшли, далі план фейкам не потрібен
     if (sql.includes("AS lockable")) {
       const tables = JSON.parse(params[0] as string) as Named[]
       lockTables.push(...tables)

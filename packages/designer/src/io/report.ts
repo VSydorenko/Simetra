@@ -138,7 +138,7 @@ const qualified = (schema: string, name: string): string =>
  * дозволяє. Таблиця, що лишає своє ім'я, рядка перейменування не дає:
  * `a -> a` читався б як зміна, якої немає.
  */
-function promotionLines(p: PlanPromotion, needs: Set<string>): string[] {
+function promotionLines(p: PlanPromotion): string[] {
   const lines = [
     `promotion: ${p.kind} ${p.name} (${p.objectId})`,
     `  record hash: ${p.recordHash}`,
@@ -167,12 +167,6 @@ function promotionLines(p: PlanPromotion, needs: Set<string>): string[] {
       lines.push(
         `    triggers disabled during the write: ${t.triggers.map((x) => quoteIdent(x.name)).join(", ")}`
       )
-  }
-  for (const item of p.permissionItems) {
-    lines.push(
-      `  ${item.token}${needs.has(item.token) ? ` (needs allow: ${item.token})` : ""}`
-    )
-    for (const s of item.summary) lines.push(`    ${s}`)
   }
   return lines
 }
@@ -210,7 +204,16 @@ export function renderPlan(
       lines.push(`  fingerprint sections: ${d.drift.sections.join(", ")}`)
     for (const path of d.drift.paths) lines.push(`  ${path}`)
   }
-  if (d.promotion !== null) lines.push(...promotionLines(d.promotion, needs))
+  if (d.promotion !== null) lines.push(...promotionLines(d.promotion))
+  if (d.permissionItems.length > 0) {
+    lines.push("permission items:")
+    for (const item of d.permissionItems) {
+      lines.push(
+        `  ${item.token}${needs.has(item.token) ? ` (needs allow: ${item.token})` : ""}`
+      )
+      for (const s of item.summary) lines.push(`    ${s}`)
+    }
+  }
   const stepLine = (s: PlanData["steps"][number]): string => {
     const tags = [
       `lock ${s.lockClass}`,
@@ -236,22 +239,10 @@ export function renderPlan(
         : []),
     ]
   }
-  // Кроки середовища — окремою групою (спека промоції §7.2): вони не
-  // з метаданих, а з глобальних типових привілеїв ролі на цілі, і без цього
-  // пояснення пара `REVOKE ALL` + `GRANT` виглядала б зайвою. Пара не
-  // скорочується: це вивід двигуна
-  const environment = d.steps.filter((s) => s.origin === "environment")
-  const steps = d.steps.filter((s) => s.origin !== "environment")
-  if (steps.length === 0) lines.push("steps: none")
+  if (d.steps.length === 0) lines.push("steps: none")
   else {
-    lines.push(`steps (${steps.length}):`)
-    lines.push(...steps.flatMap((s) => [stepLine(s), ...backfillLines(s)]))
-  }
-  if (environment.length > 0) {
-    lines.push(
-      `environment rights: the global default privileges of role ${quoteIdent(d.environment.role)}:`
-    )
-    lines.push(...environment.map(stepLine))
+    lines.push(`steps (${d.steps.length}):`)
+    lines.push(...d.steps.flatMap((s) => [stepLine(s), ...backfillLines(s)]))
   }
   // Замки наперед — одна точка очікування застосування; неявний замок —
   // таблиці немає серед них, але крок її таки блокує (спека промоції §7.2)

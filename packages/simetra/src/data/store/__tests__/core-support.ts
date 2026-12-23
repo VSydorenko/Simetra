@@ -1,3 +1,4 @@
+import { vi } from "vitest"
 import type {
   CatalogEntry,
   CatalogEntryAttribute,
@@ -393,6 +394,32 @@ export const seededRandom = (seed: boolean | number = true) => {
     let t = Math.imul(a ^ (a >>> 15), 1 | a)
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/**
+ * Replaces both sources of randomness of a run, `Math.random` (the jitter of
+ * the core) and `crypto.randomUUID` (the key of a created row), with streams
+ * started from `seed`; returns the restore.
+ */
+export function pinRandomness(seed: boolean | number): () => void {
+  const { random } = Math
+  Math.random = seededRandom(seed)
+  // Ключ створення обирає кошик горизонту й місце рядка. Потік ключів — свій:
+  // спільний зсунув би джитер закріплених прогонів.
+  const next = seededRandom(seed)
+  const hex = (digits: number) =>
+    Math.floor(next() * 16 ** digits)
+      .toString(16)
+      .padStart(digits, "0")
+  const ids = vi
+    .spyOn(crypto, "randomUUID")
+    .mockImplementation(
+      () => `${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(12)}`
+    )
+  return () => {
+    ids.mockRestore()
+    Math.random = random
   }
 }
 

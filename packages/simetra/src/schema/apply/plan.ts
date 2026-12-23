@@ -10,6 +10,7 @@ import {
   type CompiledModel,
   type Node,
   type PredefinedSeedContract,
+  type PromotionRecord,
   type RuleCode,
   type SqlParser,
   type SqlUnit,
@@ -85,13 +86,6 @@ import {
 import { desiredForApply, type ApplyDesired } from "./desired"
 import { applyDiagnostic } from "./diagnostic"
 import { driftGate } from "./drift"
-import {
-  environmentMismatch,
-  environmentSteps,
-  readGlobalDefaultPrivileges,
-  renderGlobalDefaultPrivileges,
-  type GlobalDefaultPrivilege,
-} from "./environment"
 import { executePlan, type ExecutablePlan } from "./execute"
 import {
   blindWarning,
@@ -103,11 +97,13 @@ import {
   compareFingerprints,
   FINGERPRINT_SECTIONS,
   FINGERPRINT_VERSION,
-  readFingerprint,
+  readFingerprintWithRights,
   readOwners,
+  readRights,
   type CatalogFingerprint,
   type FingerprintSection,
   type ObjectOwner,
+  type ObjectRights,
 } from "./fingerprint"
 import { readInvalidObjects } from "./validity"
 import { readShadowEnvironment } from "./shadow-environment"
@@ -132,6 +128,7 @@ import {
 } from "./port"
 import {
   accessChanges,
+  addedColumns,
   adoptedReplacements,
   canonicalRenames,
   castGuardForms,
@@ -208,6 +205,7 @@ import {
   rightsSourceInput,
   type RightsOrphans,
 } from "./rights-sources"
+import { rightsDifference, widenedRights } from "./rights-widening"
 import { planRowVersionSteps, rowVersionFirstTables } from "./row-version"
 import { appliedStorageSource, storageTables } from "./storage-facts"
 import { tableKey } from "./table-key"
@@ -246,16 +244,27 @@ export type PlanOutcome =
  */
 const PROOF_PLAN_HASH = "proof"
 
-/** Скільки шляхів різниці моделей називає відмова точності копії. */
+/** Скільки розбіжностей називає відмова точності копії. */
 const MISMATCH_PATH_LIMIT = 20
+
+const limited = (paths: readonly string[]): string =>
+  paths
+    .slice(0, MISMATCH_PATH_LIMIT)
+    .concat(paths.length > MISMATCH_PATH_LIMIT ? ["…"] : [])
+    .join(", ")
+
+/** Копія не така, як ціль: чим звірено (`how`) і що розійшлося. */
+const clonedUnlike = (how: string, detail: string): EngineDiagnostic =>
+  applyDiagnostic("plan.clone-mismatch", "error", { how, detail })
 
 /** Скільки об'єктів називає відмова власників; решту дає лише `count`. */
 const OWNER_LIMIT = 20
 
-/** Модель і відбиток однієї бази, зняті під однією межею. */
+/** Модель, відбиток і дієві права однієї бази, зняті під однією межею. */
 interface Witness {
   extracted: Extracted
   fingerprint: CatalogFingerprint
+  rights: ObjectRights
 }
 
 const refused = (diagnostics: EngineDiagnostic[]): PlanOutcome => ({
@@ -904,13 +913,13 @@ export async function buildPlan(
     db: DbConnection,
     scope: EngineScope
   ): Promise<Witness> => {
-    const [extracted, fingerprint] = await Promise.all([
+    const [extracted, read] = await Promise.all([
       engine.extract(db, scope),
       dbs.reader.transaction(db, "rollback", (tx) =>
-        readFingerprint(tx, scope)
+        readFingerprintWithRights(tx, scope)
       ),
     ])
-    return { extracted, fingerprint }
+    return { extracted, ...read }
   }
 
   // 1–2. Бажаний стан і стан застосування цілі; пошкоджений стан лагодять
@@ -1355,10 +1364,7 @@ export async function buildPlan(
       withNumbering.length
     ),
   ]
-  // 7б. Кроки середовища (спека промоції §7.2) — наприкінці плану; клас
-  // і дозволи рахуються вже з ними
-  // 7б′. Блок `versions` — після кроків двигуна й копій, до середовища: id
-  // наскрізні, а крок середовища рахується вже з ним
+  // 7б. Блок `versions` — після кроків двигуна й копій: id наскрізні
   const withVersions = [
     ...withCarriers,
     ...planRowVersionSteps({
@@ -1371,27 +1377,19 @@ export async function buildPlan(
       offset: withCarriers.length,
     }),
   ]
-  // 7б′′. Кроки засіву (Р-B2-7) — після DDL і блоку `versions`
-  const withSeeds = [
+  // 7б′. Кроки засіву (Р-B2-7) — після DDL і блоку `versions`
+  const steps = [
     ...withVersions,
     ...predefinedSeedSteps(seeded.seeds, withVersions.length),
   ]
-  const collected = await collectEnvironment({
-    engine,
-    dbs,
-    o,
-    scope,
-    witness,
-    live,
-    desired: target.extracted.catalog,
-    role: targetOwners.session,
-    steps: withSeeds,
-    parse,
+  // Розширення прав — різниця дієвих прав цілі й бажаної тіні, до доказу
+  // (платформна спека §6.6)
+  const permissionItems = widenedRights(live.rights, target.rights)
+  const permissions = requiredPermissions({
+    steps,
+    drift,
+    permissionItems,
   })
-  if (!collected.ok) return refused([...diagnostics, ...collected.diagnostics])
-  const { environment } = collected
-  const steps = [...withSeeds, ...collected.steps]
-  const permissions = requiredPermissions({ steps, drift, promotion: null })
   // Слід кроків — те саме правило, що й для плану з промоцією (спека промоції §7.2); без
   // промоції імена вихідного стану й кроків збігаються
   const {
@@ -1436,6 +1434,7 @@ export async function buildPlan(
       engine: engine.identity,
       steps,
       requiredPermissions: permissions,
+      permissionItems,
       drift,
       role: targetOwners.session,
       ...identity,
@@ -1448,7 +1447,6 @@ export async function buildPlan(
       platformFunctions: planPlatformFunctions(model),
       desiredInvalid: target.desiredInvalid,
       promotion: null,
-      environment,
       targetFingerprint: live.fingerprint,
       desiredFingerprint: target.fingerprint,
       // Модель бажаної тіні лише для marker копії, яку буде викинуто;
@@ -1471,6 +1469,7 @@ export async function buildPlan(
     desiredFingerprint: target.fingerprint,
     steps,
     requiredPermissions: permissions,
+    permissionItems,
     drift,
     role: targetOwners.session,
     ...identity,
@@ -1483,7 +1482,6 @@ export async function buildPlan(
     platformFunctions: planPlatformFunctions(model),
     desiredInvalid: target.desiredInvalid,
     promotion: null,
-    environment,
     hostCompatibility: hosts,
     resultCatalog: proof.resultCatalog,
   })
@@ -1493,7 +1491,6 @@ export async function buildPlan(
     rightsOrphans,
     diagnostics: dedupe([
       ...diagnostics,
-      ...collected.diagnostics,
       ...undeclared,
       ...lockWarnings,
       ...checkDiagnostics,
@@ -1754,6 +1751,8 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
         scratch: dbs.scratch,
         clone,
         scope,
+        live: live.rights,
+        record,
         intent,
         oldTables,
         newTables,
@@ -1913,8 +1912,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     ),
   ]
 
-  // Кроки середовища (спека промоції §7.2): копія цілі в старих іменах
-  // проходить кроки наміру, двигуна й копій, тож залишок — у нових
   const withVersions = [
     ...withCarriers,
     ...planRowVersionSteps({
@@ -1937,25 +1934,10 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     }),
   ]
   // Кроки засіву (Р-B2-7) — після DDL і блоку `versions`, у нових іменах
-  const withSeeds = [
+  const steps = [
     ...withVersions,
     ...predefinedSeedSteps(seeded.seeds, withVersions.length),
   ]
-  const collected = await collectEnvironment({
-    engine,
-    dbs,
-    o,
-    scope,
-    witness: c.witness,
-    live,
-    desired: target.extracted.catalog,
-    role: c.targetOwners.session,
-    steps: withSeeds,
-    parse,
-  })
-  if (!collected.ok) return refused([...withClone, ...collected.diagnostics])
-  const { environment } = collected
-  const steps = [...withSeeds, ...collected.steps]
 
   // Залежні доступу (спека промоції §8) — з живої цілі, у старих іменах, транзакцією
   // READ ONLY
@@ -1985,7 +1967,10 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     access,
     promotion.facts.deleteSemantics,
     removals,
-    dataSection
+    dataSection,
+    // Права «до» — копія після наміру: до нього її звірено з ціллю, а намір
+    // лише перейменовує й додає колонки (платформна спека §6.6)
+    widenedRights(analysis.rights, target.rights)
   )
   // Слід кроків двигуна — від копії після наміру, у нових іменах, і
   // перекладається в старі (спека промоції §7.2)
@@ -2026,7 +2011,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
   const section: PromotionSection = {
     recordHash: promotion.recordHash,
     record,
-    permissionItems,
     preservation: preservationPlan(
       record,
       analysis.intent,
@@ -2045,7 +2029,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
   const permissions = requiredPermissions({
     steps,
     drift: null,
-    promotion: section,
+    permissionItems,
   })
 
   // Доказ усього плану на другій, свіжій копії. Залежні й приведення змін
@@ -2064,6 +2048,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       engine: engine.identity,
       steps,
       requiredPermissions: permissions,
+      permissionItems,
       drift: null,
       role: c.targetOwners.session,
       ...c.identity,
@@ -2076,7 +2061,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       platformFunctions: planPlatformFunctions(c.model),
       desiredInvalid: target.desiredInvalid,
       promotion: section,
-      environment,
       targetFingerprint: live.fingerprint,
       desiredFingerprint: target.fingerprint,
       resultCatalog: target.extracted.model,
@@ -2096,6 +2080,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     desiredFingerprint: target.fingerprint,
     steps,
     requiredPermissions: permissions,
+    permissionItems,
     drift: null,
     role: c.targetOwners.session,
     ...c.identity,
@@ -2108,7 +2093,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     platformFunctions: planPlatformFunctions(c.model),
     desiredInvalid: target.desiredInvalid,
     promotion: section,
-    environment,
     hostCompatibility: c.hostCompatibility,
     resultCatalog: proof.resultCatalog,
   })
@@ -2118,7 +2102,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     rightsOrphans: c.rightsOrphans,
     diagnostics: dedupe([
       ...withClone,
-      ...collected.diagnostics,
       ...lockWarnings,
       ...narrowings,
       ...checkDiagnostics,
@@ -2163,6 +2146,11 @@ type CloneAnalysis =
       steps: PlanStep[]
       /** Модель копії після наміру: вихідний стан кроків двигуна. */
       model: CatalogModel
+      /**
+       * Права цілі під новими іменами: копія після наміру без колонок, які він
+       * додав, — на цілі їх немає.
+       */
+      rights: ObjectRights
       /** Таблиці й колонки, які створюють кроки двигуна (`createdByPlan`). */
       created: CreatedByPlan
       /** Намір разом із тимчасовими іменами канонічних перейменувань. */
@@ -2215,6 +2203,31 @@ async function runOnClone(
 }
 
 /**
+ * Права копії після наміру без колонок, які додав сам намір (`ADD COLUMN`
+ * незмаплених цілей кроків даних): для цілі вони нові, як і колонки кроків
+ * двигуна, тож їхні права розширенням не є.
+ */
+function withoutAddedColumns(
+  rights: ObjectRights,
+  record: PromotionRecord
+): ObjectRights {
+  const added = new Set(
+    record.tables.flatMap((t) =>
+      addedColumns(record, t.schema, t.from).map(
+        (column) =>
+          `${quoteIdent(t.schema)}.${quoteIdent(t.to)}.${quoteIdent(column)}`
+      )
+    )
+  )
+  return {
+    ...rights,
+    objects: rights.objects.filter(
+      (o) => o.kind !== "column" || !added.has(o.ident)
+    ),
+  }
+}
+
+/**
  * Посилання дії двигуна (нові імена наміру промоції) в іменах цілі до
  * наміру: таблиця — за `tablesNewToOld`, об'єкт, відведений вбік, — за
  * `tempNames`. Індекс адресується без таблиці, тож його ім'я лишається.
@@ -2245,6 +2258,9 @@ async function analyseOnClone(p: {
   scratch: ApplyDatabase
   clone: DbConnection
   scope: EngineScope
+  /** Дієві права цілі: копія до наміру мусить мати ті самі. */
+  live: ObjectRights
+  record: PromotionRecord
   intent: RenameIntent
   /** Таблиці одиниці в старих іменах: їхні колонки й обмеження займає намір. */
   oldTables: readonly TableName[]
@@ -2268,6 +2284,8 @@ async function analyseOnClone(p: {
   ) => ReturnType<typeof backfillActions>
 }): Promise<CloneAnalysis> {
   const { engine, scratch, clone, scope, parse } = p
+  const rightsOf = (): Promise<ObjectRights> =>
+    scratch.transaction(clone, "rollback", (tx) => readRights(tx, scope))
   try {
     // Тимчасові імена наміру вже зайняті — відмова плану, а не сирий
     // `42701`/`42P07` кроку наміру на копії
@@ -2285,6 +2303,14 @@ async function analyseOnClone(p: {
             names: taken.join(", "),
           }),
         ],
+      }
+    // Права копії стають правами цілі «до», тож мусять їм дорівнювати: ширша
+    // копія сховала б розширення, бо право, якого ціль не дає, було б наявним
+    const unlike = rightsDifference(p.live, await rightsOf())
+    if (unlike.length > 0)
+      return {
+        ok: false,
+        diagnostics: [clonedUnlike("rights", limited(unlike))],
       }
     // Форма сторожа приведення кроків даних (спека промоції §7.2) —
     // до кроків наміру: вираз написано в старих іменах
@@ -2310,6 +2336,7 @@ async function analyseOnClone(p: {
       id: stepId(renames.length + i),
     }))
     await runOnClone(scratch, clone, names)
+    const rights = withoutAddedColumns(await rightsOf(), p.record)
 
     const extracted = await engine.extract(clone, scope)
     const enginePlan = engine.plan(extracted.catalog, p.desired, scope, {
@@ -2375,6 +2402,7 @@ async function analyseOnClone(p: {
       ok: true,
       steps,
       model: extracted.model,
+      rights,
       created: createdByPlan(actions),
       intent: withTempNames(p.intent, canonical.tempNames),
       equivalence,
@@ -2669,199 +2697,6 @@ function unparsableSteps(
   })
 }
 
-/** Діагностика збою засіву копії: копія не відтворила середовища цілі. */
-const environmentFailed = (reason?: string): EngineDiagnostic =>
-  applyDiagnostic("engine.clone-failed", "error", {
-    detail: `the copy could not reproduce the target's global default privileges${reason === undefined ? "" : `: ${reason}`}`,
-  })
-
-/**
- * Засів копії глобальними типовими привілеями ролі плану й звірка засіву
- * тим самим запитом, що читав ціль (спека промоції §7.2). Порожній перелік теж
- * звіряється: копія без засіву не має мати чужих глобальних ADP. Сіяти тоді
- * нічого, тож звірка — транзакцією лише читання: писати в копію нічого. Збій
- * оператора (скажімо, роль сесії копії не член ролі плану) — так само
- * невідтворене середовище, а не стан цілі.
- *
- * Глобальний ADP діє лише на об'єкти, які створює його роль, а кроки на
- * копії створює роль сесії копії. Тож за іншої ролі копії засів для ролі плану нічого б не
- * дав, і доказ тихо позеленів би; так само власні глобальні ADP ролі копії
- * дали б її об'єктам права, яких на цілі не буде. Інша
- * роль з глобальними ADP хоч з одного боку — гучна відмова, а без них —
- * допустима, як і раніше. Засів «для ролі копії» з мапою одержувачів
- * відхилено: друга мапа ролей розійшлася б із семантикою тихо.
- */
-async function seedEnvironment(
-  dbs: PlanDatabases,
-  clone: DbConnection,
-  role: string,
-  privileges: readonly GlobalDefaultPrivilege[]
-): Promise<EngineDiagnostic[]> {
-  const statements = renderGlobalDefaultPrivileges(role, privileges)
-  try {
-    const copy = await dbs.reader.transaction(clone, "rollback", async (tx) => {
-      const [who] = await tx.query<{ role: string }>(
-        "SELECT current_user AS role"
-      )
-      if (who === undefined) throw new Error("current_user returned no row")
-      return {
-        role: who.role,
-        own:
-          who.role === role
-            ? []
-            : await readGlobalDefaultPrivileges(tx, who.role),
-      }
-    })
-    if (copy.role !== role && (privileges.length > 0 || copy.own.length > 0))
-      return [
-        environmentFailed(
-          `the target's environment cannot be reproduced by another role: objects on the copy are created by ${quoteIdent(copy.role)}, on the target by ${quoteIdent(role)}, and global default privileges apply only to objects of their own role (${
-            privileges.length > 0
-              ? `the target has them for ${quoteIdent(role)}`
-              : `the copy has them for ${quoteIdent(copy.role)}`
-          })`
-        ),
-      ]
-    const seeded = await (
-      statements.length === 0 ? dbs.reader : dbs.scratch
-    ).transaction(
-      clone,
-      statements.length === 0 ? "rollback" : "commit",
-      async (tx) => {
-        for (const statement of statements) await tx.query(statement)
-        return readGlobalDefaultPrivileges(tx, role)
-      }
-    )
-    return environmentMismatch(privileges, seeded) ? [environmentFailed()] : []
-  } catch (error) {
-    if (error instanceof ApplyDbError) return [environmentFailed(error.message)]
-    if (error instanceof ApplyConnectionLost)
-      return [
-        environmentFailed(
-          "the connection to the copy was lost; nothing was written to the database"
-        ),
-      ]
-    throw error
-  }
-}
-
-type EnvironmentResult =
-  | {
-      ok: true
-      environment: { defaultPrivileges: GlobalDefaultPrivilege[] }
-      /** Кроки `origin: "environment"` з id після кроків плану. */
-      steps: PlanStep[]
-      /** Попередження порту копії збору; план їх дедуплікує з рештою. */
-      diagnostics: EngineDiagnostic[]
-    }
-  | { ok: false; diagnostics: EngineDiagnostic[] }
-
-/**
- * Кроки середовища (спека промоції §7.2). Глобальні типові
- * привілеї ролі плану читаються з цілі (READ ONLY); є вони — перша копія
- * засівається ними, проходить усі кроки плану сирою транзакцією з `COMMIT`
- * (раннер у режимі `proof` звірив би відбиток і відкотився б раніше, ніж
- * залишок можна обчислити), а план «копія → бажана тінь» стає кроками
- * середовища, якщо він — лише гранти на об'єктах, які створює сам план.
- * Семантику ADP дає сам Postgres, а не друга реалізація в T2; механізм
- * доводить прогін доказу. Без глобальних ADP копії немає.
- */
-async function collectEnvironment(p: {
-  engine: SchemaEngine
-  dbs: PlanDatabases
-  o: ShadowOptions
-  scope: EngineScope
-  witness: (db: DbConnection, scope: EngineScope) => Promise<Witness>
-  live: Witness
-  desired: Extracted["catalog"]
-  role: string
-  steps: readonly PlanStep[]
-  parse: SqlParser
-}): Promise<EnvironmentResult> {
-  const { engine, dbs, scope, live, role, parse } = p
-  const defaultPrivileges = await dbs.reader.transaction(
-    p.o.target,
-    "rollback",
-    (tx) => readGlobalDefaultPrivileges(tx, role)
-  )
-  const environment = { defaultPrivileges }
-  if (defaultPrivileges.length === 0)
-    return { ok: true, environment, steps: [], diagnostics: [] }
-
-  const outcome = await engine.withTargetClone(
-    p.o,
-    live.extracted,
-    scope,
-    async (clone): Promise<EnvironmentResult> => {
-      const seeded = await seedEnvironment(dbs, clone, role, defaultPrivileges)
-      if (seeded.length > 0) return { ok: false, diagnostics: seeded }
-      // Неточна копія дала б залишок, не пов'язаний із середовищем: її
-      // називає своя відмова, а не «доказ не порожній»
-      const mismatch = cloneMismatch(
-        engine,
-        scope,
-        live,
-        await p.witness(clone, scope)
-      )
-      if (mismatch.length > 0) return { ok: false, diagnostics: mismatch }
-      try {
-        await runOnClone(dbs.scratch, clone, p.steps)
-      } catch (error) {
-        if (error instanceof IntentStepFailed)
-          return { ok: false, diagnostics: [error.diagnostic] }
-        if (error instanceof ApplyConnectionLost)
-          return {
-            ok: false,
-            diagnostics: [
-              applyDiagnostic("engine.clone-failed", "error", {
-                detail:
-                  "the connection to the copy was lost while collecting the environment steps, so the plan could not be built; nothing was written to the database",
-              }),
-            ],
-          }
-        throw error
-      }
-      const after = await engine.extract(clone, scope)
-      // Опції — від живої цілі: кроки середовища застосовують до неї
-      const residual = engine.plan(after.catalog, p.desired, scope, {
-        optionsFrom: live.extracted.catalog,
-      })
-      const planErrors = errorsOf(residual)
-      if (planErrors.length > 0) return { ok: false, diagnostics: planErrors }
-      const offset = p.steps.length
-      const unparsable = unparsableSteps(residual.actions, parse, offset)
-      if (unparsable.length > 0) return { ok: false, diagnostics: unparsable }
-      const admitted = environmentSteps(
-        residual.actions,
-        p.steps.flatMap((s) => s.produced),
-        parse
-      )
-      if ("refusal" in admitted)
-        return { ok: false, diagnostics: [admitted.refusal] }
-      // Клас — від моделі копії після кроків: це вихідний стан кроків
-      // середовища; гранти завжди `catalogOnly`
-      const steps = classifySteps(
-        admitted.steps,
-        after.model,
-        parse,
-        offset
-      ).map((s): PlanStep => ({ ...s, origin: "environment" }))
-      return { ok: true, environment, steps, diagnostics: [] }
-    }
-  )
-  if (outcome.status === "shadow-failed")
-    return { ok: false, diagnostics: outcome.diagnostics }
-  return outcome.value.ok && !hasError(outcome.diagnostics)
-    ? { ...outcome.value, diagnostics: outcome.diagnostics }
-    : {
-        ok: false,
-        diagnostics: [
-          ...outcome.diagnostics,
-          ...(outcome.value.ok ? [] : outcome.value.diagnostics),
-        ],
-      }
-}
-
 type ProofResult =
   | { ok: true; resultCatalog: CatalogModel; diagnostics: EngineDiagnostic[] }
   | { ok: false; diagnostics: EngineDiagnostic[] }
@@ -2892,15 +2727,6 @@ async function prove(
     p.live.extracted,
     p.scope,
     async (clone): Promise<ProofResult> => {
-      // Глобальні типові привілеї ролі — до прогону: Postgres застосує їх до
-      // кожного об'єкта кроків так само, як на цілі (спека промоції §7.2)
-      const seeded = await seedEnvironment(
-        dbs,
-        clone,
-        p.plan.role,
-        p.plan.environment.defaultPrivileges
-      )
-      if (seeded.length > 0) return { ok: false, diagnostics: seeded }
       const copy = await witness(clone, p.scope)
       const mismatch = cloneMismatch(engine, p.scope, p.live, copy)
       if (mismatch.length > 0) return { ok: false, diagnostics: mismatch }
@@ -3044,8 +2870,6 @@ function cloneMismatch(
   live: Witness,
   copy: Witness
 ): EngineDiagnostic[] {
-  const mismatch = (how: string, detail: string) =>
-    applyDiagnostic("plan.clone-mismatch", "error", { how, detail })
   const out: EngineDiagnostic[] = []
   const copyToLive = engine.plan(
     copy.extracted.catalog,
@@ -3057,7 +2881,7 @@ function cloneMismatch(
   out.push(...errorsOf(copyToLive))
   if (actions.length > 0)
     out.push(
-      mismatch(
+      clonedUnlike(
         "plan",
         `${actions.length} engine action(s), the first is \`${actions[0]!.sql}\``
       )
@@ -3070,18 +2894,9 @@ function cloneMismatch(
     { columnOrder: true }
   )
   if (differences.length > 0)
-    out.push(
-      mismatch(
-        "model",
-        differences
-          .slice(0, MISMATCH_PATH_LIMIT)
-          .map((d) => d.path)
-          .concat(differences.length > MISMATCH_PATH_LIMIT ? ["…"] : [])
-          .join(", ")
-      )
-    )
+    out.push(clonedUnlike("model", limited(differences.map((d) => d.path))))
   const sections = differingAcross(live.fingerprint, copy.fingerprint)
   if (sections.length > 0)
-    out.push(mismatch("fingerprint", sections.join(", ")))
+    out.push(clonedUnlike("fingerprint", sections.join(", ")))
   return out
 }
