@@ -236,6 +236,28 @@ describe("sql.scope-set-direct-call: a verbatim set function only through its wr
     ])
   })
 
+  // Заміна з порожнім id не компілювалася б: спершу id дає `simetra fix`.
+  it("a kind without an id: the hint asks for simetra fix and prints no replacement", async () => {
+    const kinds = (
+      teamScopeKind()["project.meta.json"] as {
+        scopeKinds: Record<string, unknown>[]
+      }
+    ).scopeKinds.map(({ id, ...kind }) =>
+      id === TEAM_KIND_ID ? kind : { id, ...kind }
+    )
+    const result = await compiledPolicyDomain(
+      { [PROJECT_MODULE]: query("public.project_teams", DIRECT) },
+      [{ "project.meta.json": { scopeKinds: kinds } }, promotableTaskNote()]
+    )
+    expect(
+      result.diagnostics
+        .filter((d) => d.code === "sql.scope-set-direct-call")
+        .map((d) => d.hint)
+    ).toEqual([
+      "Run simetra fix to assign ids. Then compile again: the replacement carries the id of the kind.",
+    ])
+  })
+
   it.each(FORMS)(
     "$name: the same SQL through the wrapper compiles",
     async (form) => {

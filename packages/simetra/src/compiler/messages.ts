@@ -1815,14 +1815,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "sql.scope-set-direct-call": {
     en: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}; only the platform may call it`,
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of ${p.kind === "" ? "a scope kind without an id" : `scope kind ${p.kind}`}; only the platform may call it`,
     uk: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}; її кличе лише платформа`,
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind === "" ? "без id" : p.kind}; її кличе лише платформа`,
     hint: {
       en: (p) =>
-        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${p.wrapper}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${p.kind}" and make the replacements.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}${p.kind === "" ? `${FIX_IDS.en} Then compile again: the replacement carries the id of the kind.` : `Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${p.wrapper}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${p.kind}" and make the replacements.`}`,
       uk: (p) =>
-        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик. Зовнішня роль виконати його не може: політика з такою роллю в TO кличе функцію політики в закритій схемі, а та — ${p.wrapper}. Якщо цією помилкою відмовлено додати вид скоупу, нічого не записано: запишіть вид у project.meta.json самі з "id": "${p.kind}" і зробіть заміни.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}${p.kind === "" ? `${FIX_IDS.uk} Потім скомпілюйте ще раз: заміна містить id виду.` : `Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик. Зовнішня роль виконати його не може: політика з такою роллю в TO кличе функцію політики в закритій схемі, а та — ${p.wrapper}. Якщо цією помилкою відмовлено додати вид скоупу, нічого не записано: запишіть вид у project.meta.json самі з "id": "${p.kind}" і зробіть заміни.`}`,
     },
   },
   "sql.dimension-values-direct-call": {
