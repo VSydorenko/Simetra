@@ -162,9 +162,9 @@ describe("x.f is judged as the call f(x)", () => {
   )
 
   it.each([
-    // Шість обов'язкових параметрів чи жодного: запис `x.f` нею не буває.
-    ["a function with several required parameters", "rights_require"],
-    ["a function without parameters", "current_user_id"],
+    // Кілька обов'язкових параметрів чи жодного: запис `x.f` нею не буває.
+    ["a function with several required parameters", "task_report_save"],
+    ["a function without parameters", "command_current"],
     // Функцію членства SQL застосунку кличе й прямо.
     ["a generated function that only reads", "org_member_my_member"],
   ])("clean: a view column named like %s", async (_, name) => {
@@ -183,9 +183,10 @@ describe("x.f is judged as the call f(x)", () => {
     expect(refusal!.hint).toContain("rename it")
   })
 
-  it("a function called as x.f is created before the view", async () => {
+  // За абеткою `a_fn` стояла б першою: порядок тримає лише ребро.
+  it("a function called as x.f is created before its caller", async () => {
     const { model } = await compiled({
-      [FILE]: `CREATE VIEW public.a_view AS SELECT (i.id).z_fn AS z FROM public.task_report i;
+      [FILE]: `CREATE FUNCTION public.a_fn(p uuid) RETURNS boolean LANGUAGE sql STABLE BEGIN ATOMIC SELECT (p).z_fn; END;
 CREATE FUNCTION public.z_fn(p uuid) RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS 'SELECT p IS NULL';
 `,
     })
@@ -193,7 +194,8 @@ CREATE FUNCTION public.z_fn(p uuid) RETURNS boolean LANGUAGE sql STABLE SET sear
       model!.creationOrder.findIndex(
         (n) => n.type === "unit" && n.identity === identity
       )
-    expect(at("view:public.a_view")).toBeGreaterThan(
+    expect(at("function:public.z_fn(uuid)")).toBeGreaterThanOrEqual(0)
+    expect(at("function:public.a_fn(uuid)")).toBeGreaterThan(
       at("function:public.z_fn(uuid)")
     )
   })
