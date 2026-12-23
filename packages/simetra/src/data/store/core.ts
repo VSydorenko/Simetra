@@ -121,6 +121,7 @@ import {
   inPause,
   requirementHold,
   requirementPending,
+  requireUnreadKeys,
   settleTarget,
   type Subset,
   type SubsetRegistry,
@@ -136,6 +137,7 @@ import {
   revalidateHolders,
   revalidateHydrated,
   holdersOf,
+  holdsKeys,
   tailCause,
   requirementDue,
   viewDue,
@@ -1953,19 +1955,22 @@ export function createCore(options: {
     // Осідання хвоста: без повтору (`client-data.md` «Життєвий цикл») ключі перечитує вигляд. Відповідь
     // пишеться лише для ключів, що на мить `commit` мають власника (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»);
     // збій читання області запису не має — прохід лише знімає оренду.
-    const settleTail = (rows: readonly ServerRow[] | undefined) =>
+    const settleTail = (
+      answer: { rows: readonly ServerRow[] } | { error: unknown }
+    ) =>
       settlePass<SettleEntry>(
         session,
         [
           {
             flight,
-            ...(rows === undefined ? { failure: { error: undefined } } : {}),
+            ...("rows" in answer ? {} : { failure: answer }),
           },
         ],
         {
           token: required(flight.token, "its token"),
           what: `tail ${o.name}`,
-          refused: () => true,
+          // Закритий обмежувач — сесію закрито: писати нікуди.
+          refused: (error) => error instanceof ReadLimiterClosed,
           // Відкинута відповідь не пише нічого; без автоповтору (`client-data.md` «Життєвий цикл») ключі
           // перечитує вигляд.
           gate: () =>
@@ -1976,6 +1981,7 @@ export function createCore(options: {
           apply: (_entry, scope) => {
             const readEpoch = required(flight.epoch, "its start epoch")
             const got = new Set<Key>()
+            const { rows } = answer as { rows?: readonly ServerRow[] }
             for (const row of required(rows, "its answer")) {
               got.add(row.key)
               // Ключ без запису — і перший запис без колонки скоупу (П11),
@@ -1991,6 +1997,18 @@ export function createCore(options: {
           },
           applyFailed: (_entry, error) =>
             log({ kind: "listener-failed", error }),
+          // Черга ключа збою не пам'ятає: борг переходить тримачам ключів.
+          // Доводить його й інше читання, не старше за хвіст.
+          settleTarget: (settled, outcome, _evidence, failure) =>
+            requireUnreadKeys(
+              holdersOf(writerContext, o.name).filter((s) =>
+                holdsKeys(s, o.name, keys)
+              ),
+              settled,
+              outcome,
+              failure,
+              required(settled.epoch, "its start epoch")
+            ),
         }
       )
     // Мутація «осідання повз прохід» (самотест): хвіст пише відповідь
@@ -2017,8 +2035,8 @@ export function createCore(options: {
         (rows) =>
           defects.has("settle-bypasses-pass")
             ? settleBypassingPass(rows)
-            : settleTail(rows),
-        () => settleTail(undefined)
+            : settleTail({ rows }),
+        (error: unknown) => settleTail({ error })
       )
       .finally(() => {
         if (o.keyQueue !== undefined) o.keyQueue = flightSettled(o.keyQueue)

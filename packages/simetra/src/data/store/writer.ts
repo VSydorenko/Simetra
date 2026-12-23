@@ -1530,20 +1530,12 @@ export async function revalidateHolders(
   why: ReadWhy
 ): Promise<void> {
   const groups = new Map<ObjectState, Read[]>()
-  const holdsOf = (s: Subset, object: ObjectName, keys: ReadonlySet<Key>) => {
-    const included = s.included.get(object)
-    return (
-      (s.form.object.name === object &&
-        [...keys].some((k) => s.owned.has(k))) ||
-      (included !== undefined && [...keys].some((k) => included.has(k)))
-    )
-  }
   for (const s of ctx.registry.subsets()) {
     if (!s.alive || s.purged || !s.loaded) continue
     // ТЧ, чию вимогу шапки вже читає перевірка вигляду (`check`), другим
     // читанням не перечитуємо (рядок 22: обмінів на `hide` стільки ж, як на `main`).
     if (s.form.spec.kind === "section" && ctx.registry.readsByCheck(s)) continue
-    if (![...hidden].some(([object, keys]) => holdsOf(s, object, keys)))
+    if (![...hidden].some(([object, keys]) => holdsKeys(s, object, keys)))
       continue
     // Закриття судить шлюз: відмовлений вигляд у прохід не йде.
     const read = admitViews(ctx, [s], why)
@@ -2062,6 +2054,20 @@ export function deniedPairs(
 const holds = (s: Subset, object: ObjectName) =>
   s.form.object.name === object ||
   s.form.include.some((step) => step.target === object)
+
+/** Вигляд тримає один із ключів: своїм рядком чи ціллю `include`. */
+export function holdsKeys(
+  s: Subset,
+  object: ObjectName,
+  keys: Iterable<Key>
+): boolean {
+  const included = s.included.get(object)
+  return [...keys].some(
+    (k) =>
+      (s.form.object.name === object && s.owned.has(k)) ||
+      included?.has(k) === true
+  )
+}
 
 /** The live views that may hold rows of the object: its own views and views whose `include` targets it. */
 export function holdersOf(ctx: WriterContext, object: ObjectName): Subset[] {

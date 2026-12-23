@@ -1,4 +1,4 @@
-import { failureOf, type Attempts, type SettleDetail } from "./attempts"
+import { failureOf, skipOf, type Attempts, type SettleDetail } from "./attempts"
 import {
   CommandFailure,
   type CatalogIndex,
@@ -359,6 +359,31 @@ export const inPause = (state: TargetState): boolean =>
   state.failures > 0 || state.retryAt !== undefined
 
 /**
+ * Читання ключів, яке не застосувалось, лишає виглядам вимогу «склад не
+ * підтверджено» — одне правило приймача (K1, K2) й хвоста (K3): його клітинку
+ * вибирає наслідок проходу. Відмова `stale-client` — не збій: об'єкт
+ * несумісний, і повторне читання рядків не дало б.
+ */
+export function requireUnreadKeys(
+  views: Iterable<Subset>,
+  flight: Flight,
+  outcome: SettleOutcome,
+  failure: { readonly error: unknown } | undefined,
+  since: number
+) {
+  const rules = rulesOf(flight)
+  const left =
+    outcome === "discarded-by-epoch"
+      ? rules.discardedAnswer
+      : outcome === "failed" && skipOf(failure?.error) === undefined
+        ? rules.keysFailure
+        : undefined
+  if (left !== "composition-unconfirmed") return
+  for (const s of views)
+    settleTarget(s, flight, outcome, failure, { unconfirmedSince: since })
+}
+
+/**
  * Крок 7 проходу осідання (ядро даних «Осідання») — єдиний шов стану
  * цілі-вигляду для завантаження, сторінки й системного перечитування. Другого
  * тіла немає: лічильник збоїв і відновлення `status` колись уже розійшлись у
@@ -386,7 +411,7 @@ export function settleTarget(
     /** Звіт запису кроку 5 (епоха читання ТЧ, яку взяло сховище). */
     readonly report?: WriteReport
     /**
-     * Збій читання ключів приймача (клітинка `keysFailure`): вигляд об'єкта
+     * Збій читання ключів (`requireUnreadKeys`): вигляд об'єкта
      * лише чекає перечитування з цієї епохи — вимога «склад не підтверджено»,
      * без збереженого банера, `status` і паузи збоїв: сам вигляд не збійнув.
      * Так само — відповідь, відкинута за епохою чи не застосована.
