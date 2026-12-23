@@ -240,12 +240,15 @@ describe("the issue of a search finding", () => {
     expect(issue!.body).toContain("test: error::boom ::set-output")
   })
 
-  it("a `##[` command in the first line of a message reaches neither the log nor the title", () => {
-    const result = run({ ...FINDING, error: "boom ##[add-mask]y" })
-    expect(result.status).toBe(0)
-    expect(commands(result)).toEqual([])
-    expect(state().issues[0]!.title).toContain("boom #[add-mask]y")
-  })
+  it.each(["##[", "###[", "#####["])(
+    "a `%s` command in the first line of a message reaches neither the log nor the title",
+    (start) => {
+      const result = run({ ...FINDING, error: `boom ${start}add-mask]y` })
+      expect(result.status).toBe(0)
+      expect(commands(result)).toEqual([])
+      expect(state().issues[0]!.title).toContain("boom #[add-mask]y")
+    }
+  )
 
   it.each([
     ["long text", "x".repeat(100_000), "y".repeat(200_000)],

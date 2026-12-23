@@ -36,7 +36,8 @@ const FINDINGS_MAX = 30
 export const oneLine = (text: string): string =>
   text
     .replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
-    .replaceAll("##[", "#[")
+    // Увесь ряд `#`: заміна самого `##[` лишала б його з `###[`.
+    .replaceAll(/#{2,}\[/g, "#[")
     .replace(/^[\s:]+/, "")
 
 const messageOf = (error: unknown) =>
