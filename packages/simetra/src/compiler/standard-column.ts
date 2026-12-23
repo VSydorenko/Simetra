@@ -69,17 +69,26 @@ export function standardColumn<C extends StandardCarrier>(
 }
 
 /**
- * Фізичні колонки запису регістра: ключ (носій скоупу, виміри, період) у
- * порядку обмеження бази й решта — ресурси та реквізити в порядку таблиці.
- * Одне джерело для контракту регістра й грантів ролі команд. Колонки поза
- * описом (`singleton`, реєстратор, копії) не входять ні туди, ні туди.
+ * Фізичні колонки запису регістра за частинами; `key` — ключ запису (носій
+ * скоупу, виміри, період) у порядку обмеження бази, `fields` — ресурси й
+ * реквізити. Одне джерело для контракту регістра й грантів ролі команд. Колонки
+ * поза описом (`singleton`, реєстратор, копії) не входять у жодну частину.
  */
 export function recordColumnsOf(
   register: { kind: string; data: unknown },
   table: { columns: readonly PhysicalColumn[] },
   attributeCase: AttributeCase
-): { key: PhysicalColumn[]; fields: PhysicalColumn[] } {
-  const { dimensions, resources, attributes } = register.data as Record<
+): Record<
+  | "carrier"
+  | "dimensions"
+  | "period"
+  | "resources"
+  | "attributes"
+  | "key"
+  | "fields",
+  PhysicalColumn[]
+> {
+  const data = register.data as Record<
     "dimensions" | "resources" | "attributes",
     readonly Pick<Attribute, "id">[]
   >
@@ -92,14 +101,22 @@ export function recordColumnsOf(
         ids.has(c.origin.elementId)
     )
   }
-  const period = findStandardColumn(table, periodColumn(), attributeCase)
+  const carrier = table.columns.filter(
+    (c) => c.origin.scopeKindId !== undefined
+  )
+  const dimensions = columnsOf(data.dimensions)
+  const periodOf = findStandardColumn(table, periodColumn(), attributeCase)
+  const period = periodOf === undefined ? [] : [periodOf]
+  const resources = columnsOf(data.resources)
+  const attributes = columnsOf(data.attributes)
   return {
-    key: [
-      ...table.columns.filter((c) => c.origin.scopeKindId !== undefined),
-      ...columnsOf(dimensions),
-      ...(period === undefined ? [] : [period]),
-    ],
-    fields: columnsOf([...resources, ...attributes]),
+    carrier,
+    dimensions,
+    period,
+    resources,
+    attributes,
+    key: [...carrier, ...dimensions, ...period],
+    fields: [...resources, ...attributes],
   }
 }
 
