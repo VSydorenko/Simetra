@@ -3226,6 +3226,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Присвоюйте це в хуку команди (П4): BEFORE-тригер спрацьовує до чи після тригера носіїв залежно від імені, тож записані там копія чи крок шляху розійдуться з джерелом.",
     },
   },
+  "subscription.handler-assigns-record-key": {
+    en: (p) =>
+      `Handler ${p.function} assigns a column of the record key or replaces the row (${p.problem}); the scope, the dimensions and the period of an independent information register record never change`,
+    uk: (p) =>
+      `Обробник ${p.function} присвоює колонку ключа запису або підміняє рядок (${p.problem}); скоуп, виміри й період запису незалежного регістра відомостей не змінюються`,
+    hint: {
+      en: "Change only resources and attributes of NEW and return NEW, or NULL to skip the write. Set the key in the record that is written: the database checks column rights against the SET list, not against what a trigger assigns, so the handler would move the record to another key. If the handler also serves another object, give the register its own subscription and handler.",
+      uk: "Змінюйте лише ресурси й реквізити NEW і повертайте NEW або NULL, щоб пропустити запис. Ключ задавайте в самому записі, який пишуть: база звіряє права колонок зі списком SET, а не з присвоєнням тригера, тож обробник переніс би запис на інший ключ. Якщо обробник служить ще й іншому об'єкту, дайте регістру власну підписку й обробник.",
+    },
+  },
   "subscription.handler-reads-carrier": {
     en: (p) =>
       `A beforeWrite handler reads the rights carrier copy NEW.${p.column}: on INSERT it may still hold the value from the request, not the derived one`,
@@ -4275,8 +4285,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `"${p.action}" на ${p.object} з обсягом ${p.extent} вимагає "${p.requires}", якої роль ${p.role} не дає з тим самим обсягом чи any`,
     hint: {
-      en: "Grant the required action too, or deny the action that requires it.",
-      uk: "Дайте й потрібну дію або заберіть дію, яка її вимагає.",
+      en: (p) =>
+        `Grant the required action too, or deny the action that requires it.${p.kernel === "recordSet" ? " The platform has no operation that writes records of an independent information register yet: the grant is checked, but no command can use it." : ""}`,
+      uk: (p) =>
+        `Дайте й потрібну дію або заберіть дію, яка її вимагає.${p.kernel === "recordSet" ? " Операції, яка пише записи незалежного регістра відомостей, платформа ще не має: грант перевіряється, але жодна команда ним не скористається." : ""}`,
     },
   },
   "rights.custom-table-no-contract": {
@@ -4651,6 +4663,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "A register record needs at least one data column: a period, a dimension, a resource or an attribute. The recorder columns do not count, and the scope counts only for an independent register, because a movement returns neither the recorder nor the scope. Add a dimension, a resource or an attribute.",
       uk: "Запис регістра має хоча б одну колонку даних: період, вимір, ресурс чи реквізит. Колонки реєстратора не рахуються, а скоуп рахується лише в незалежного регістра, бо рух не повертає ні реєстратора, ні скоупу. Додайте вимір, ресурс чи реквізит.",
+    },
+  },
+  "register.field-unique": {
+    en: (p) =>
+      `Field "${p.name}" of independent information register "${p.register}" cannot be unique`,
+    uk: (p) =>
+      `Поле "${p.name}" незалежного регістра відомостей "${p.register}" не може бути унікальним`,
+    hint: {
+      en: "Only the record key (scope, dimensions, period) makes a record unique: adding a record under the append right is defined to skip any uniqueness conflict, so a unique field would drop records silently. Remove unique; if the value identifies the record and is not a dimension yet, declare it as a dimension.",
+      uk: "Унікальність запису дає лише його ключ (скоуп, виміри, період): за правилом права append додавання пропускає запис із будь-яким конфліктом унікальності, тож унікальне поле мовчки губило б записи. Приберіть unique; якщо значення визначає запис, а поле ще не вимір, оголосіть його виміром.",
     },
   },
   "register.measure-name-clash": {

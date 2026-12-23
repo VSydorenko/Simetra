@@ -82,6 +82,8 @@ interface CatalogTarget {
   readonly scopeKind: string | undefined
   readonly signal: boolean
   readonly publicRead: CatalogEntry["publicRead"]
+  /** Контракт прав; у регістра — лише незалежного. */
+  readonly rights: CatalogEntry["rights"]
   readonly section: "objects" | "registers"
   /** Хеш, який звіряє частина `version`. */
   readonly versionHash: string
@@ -120,7 +122,12 @@ export function catalogIndex(
     entry: CatalogEntry | CatalogEntryRegister,
     own: Pick<
       CatalogTarget,
-      "scopeKind" | "signal" | "publicRead" | "section" | "versionHash"
+      | "scopeKind"
+      | "signal"
+      | "publicRead"
+      | "rights"
+      | "section"
+      | "versionHash"
     >
   ) => {
     const { id, kind, name, kindLabel } = entry
@@ -142,6 +149,7 @@ export function catalogIndex(
       scopeKind: o.scopeKindId,
       signal: o.signal,
       publicRead: o.publicRead,
+      rights: o.rights,
       section: "objects",
       versionHash: o.kernelHash,
     })
@@ -151,6 +159,7 @@ export function catalogIndex(
       scopeKind: r.scopeKind,
       signal: r.signal,
       publicRead: undefined,
+      rights: r.rights,
       section: "registers",
       versionHash: r.readHash,
     })

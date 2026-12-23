@@ -706,6 +706,7 @@ export function checkIdentity(
     }
     checkDimensionTypes(object, diagnostics)
     checkResources(object, diagnostics)
+    checkUniqueFields(object, diagnostics)
     checkDataColumns(
       object,
       project !== undefined && scopeKinds.length === 0,
@@ -1437,6 +1438,34 @@ function checkResources(object: ParsedObject, diagnostics: Diagnostic[]) {
   diagnostics.push(
     diagnostic("register.no-resources", object.file, "/resources", { name })
   )
+}
+
+/**
+ * Поле незалежного регістра не буває `unique`: `append` пише `ON CONFLICT DO
+ * NOTHING` без цілі конфлікту, бо ціль вимагала б права читання, тож Postgres
+ * мовчки пропустив би запис і за чужою унікальністю. Ознака — форма ядра.
+ */
+function checkUniqueFields(object: ParsedObject, diagnostics: Diagnostic[]) {
+  const def = KIND_REGISTRY[object.kind]
+  if (def.commandKernel?.(object.data) !== "recordSet") return
+  const data = object.data as Record<string, unknown>
+  for (const field of def.columnFields) {
+    const elements = (data[field] ?? []) as {
+      name: string
+      unique?: boolean | "ignoreCase"
+    }[]
+    elements.forEach((element, index) => {
+      if (element.unique === undefined || element.unique === false) return
+      diagnostics.push(
+        diagnostic(
+          "register.field-unique",
+          object.file,
+          toPointer([field, index, "unique"]),
+          { name: element.name, register: object.name }
+        )
+      )
+    })
+  }
 }
 
 /**

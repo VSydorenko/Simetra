@@ -500,6 +500,42 @@ describe("command role over an independent register", () => {
     ).toEqual(GRANT_DENIAL)
   })
 
+  // Чому обробнику `beforeWrite` ключ забороняє компілятор
+  // (`subscription.handler-assigns-record-key`): грант колонки Postgres звіряє
+  // зі списком `SET`, а присвоєння тригера не судить. Тригер ставить власник
+  // повз модель, бо модель з таким обробником не компілюється.
+  it("a BEFORE trigger moves the key the column grant protects", async () => {
+    const client = tx.client()
+    const KEYS = `SELECT price::int AS price, region_id FROM ${T} ORDER BY price`
+    const update = () =>
+      run(
+        "writer",
+        "write",
+        `UPDATE ${T} SET price = 7 WHERE region_id = {r1}`,
+        KEYS
+      )
+    const r2 = { price: 2, region_id: ids.r2 }
+    expect(await update()).toEqual({
+      rows: [],
+      after: [r2, { price: 7, region_id: ids.r1 }],
+    })
+    await client.query("SAVEPOINT key_trigger")
+    try {
+      await client.query(
+        `CREATE FUNCTION public.move_price_key() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$ BEGIN NEW.region_id := '${ids.r2}'; RETURN NEW; END $$`
+      )
+      await client.query(
+        `CREATE TRIGGER move_price_key BEFORE UPDATE ON ${T} FOR EACH ROW EXECUTE FUNCTION public.move_price_key()`
+      )
+      expect(await update()).toEqual({
+        rows: [],
+        after: [r2, { price: 7, region_id: ids.r2 }],
+      })
+    } finally {
+      await client.query("ROLLBACK TO SAVEPOINT key_trigger")
+    }
+  })
+
   // Рухи пише лише проведення: ознака запису — форма ядра з даних об'єкта, а
   // не вид регістра.
   it.each([

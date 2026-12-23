@@ -834,6 +834,20 @@ describe("append and write of an independent register (ADR-0191)", () => {
       ])
     ).toEqual([["rights.requires-missing", "write", requires]])
   })
+
+  // Факт форми ядра в параметрах: за ним підказка каже, що операції запису
+  // регістра ще немає. Параметри довідника («Task» вище) його не мають.
+  it("names the record-set kernel of the register", async () => {
+    const [found] = await errors(notes(grant(NOTES, ["read", "write"], region)))
+    expect(found!.params).toEqual({
+      object: "RegionNotes",
+      action: "write",
+      requires: "append",
+      extent: "region",
+      role: "RegionWriter",
+      kernel: "recordSet",
+    })
+  })
 })
 
 describe("root create requires nothing", () => {

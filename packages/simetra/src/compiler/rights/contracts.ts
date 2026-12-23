@@ -747,6 +747,13 @@ export function rightsProjection(
     dimensionNames: new Map(
       project.accessDimensions.map((d) => [must(d.id), d.name])
     ),
+    recordSets: new Set(
+      objects
+        .filter(
+          (o) => KIND_REGISTRY[o.kind].commandKernel?.(o.data) === "recordSet"
+        )
+        .map((o) => must(o.id))
+    ),
   }
   const rows: RightsProjectionRow[] = []
   const diagnostics = new Map<string, Diagnostic>()

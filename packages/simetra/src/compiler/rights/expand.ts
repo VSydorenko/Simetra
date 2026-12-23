@@ -46,6 +46,11 @@ export interface ExpandContext {
   /** Імена об'єктів і вимірів за id — для параметрів діагностик. */
   objectNames: ReadonlyMap<string, string>
   dimensionNames: ReadonlyMap<string, string>
+  /**
+   * Об'єкти з формою ядра `recordSet`: їхньої операції запису ще немає, і
+   * діагностика вимог каже це (#1127).
+   */
+  recordSets: ReadonlySet<string>
 }
 
 type Source = RightsProjectionRow["sources"][number]
@@ -420,6 +425,9 @@ export function expandRole(
             requires: actionName(contract, required),
             extent: extentName(row.extent),
             role: roleName,
+            ...(ctx.recordSets.has(row.objectId)
+              ? { kernel: "recordSet" }
+              : {}),
           }
         )
       )
