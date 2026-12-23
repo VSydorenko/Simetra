@@ -2135,11 +2135,11 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) =>
       p.declined === undefined
         ? `${p.function} became a platform form (${p.form}): its declaration is removed, and the form also grants EXECUTE to ${p.roles}`
-        : `${p.function} became a platform form (${p.form}), but its declaration is not removed: the form would also grant EXECUTE to ${p.roles}; widen the declaration with declare-function or keep the function out of the platform form`,
+        : `${p.function} became a platform form (${p.form}), but its declaration is not removed: the form would also grant EXECUTE to ${p.roles}; if these roles may call it, remove its record from the .functions.json by hand, otherwise stop calling it from those policies`,
     uk: (p) =>
       p.declined === undefined
         ? `${p.function} стала формою платформи (${p.form}): її декларацію видалено, і форма відкриває EXECUTE ще й ${p.roles}`
-        : `${p.function} стала формою платформи (${p.form}), але її декларацію не видалено: форма відкрила б EXECUTE ще й ${p.roles}; розширте декларацію через declare-function або не робіть функцію формою платформи`,
+        : `${p.function} стала формою платформи (${p.form}), але її декларацію не видалено: форма відкрила б EXECUTE ще й ${p.roles}; якщо цим ролям можна її кликати, приберіть її запис із .functions.json вручну, інакше не кличте її з цих політик`,
     hint: {
       en: "The platform derives EXECUTE of a policy function from TO of the policies that call it, and these roles are wider than the callers the declaration named. Check that these roles may call the function, or keep it out of those policies.",
       uk: "EXECUTE функції політики платформа виводить з TO політик, що її кличуть, і ці ролі ширші за викликачів, яких називала декларація. Перевірте, що цим ролям можна кликати функцію, або не кличте її з цих політик.",

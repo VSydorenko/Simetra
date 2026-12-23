@@ -1066,6 +1066,9 @@ describe("fixFiles: function declarations (repair mode)", () => {
       const [warning] = warnings
       expect(warning!.params?.declined).toBe(1)
       expect(warning!.message).toContain("its declaration is not removed")
+      // `declare-function` формі платформи відмовляє, тож порада його не називає
+      expect(warning!.message).toContain("remove its record")
+      expect(warning!.message).not.toContain("declare-function")
       expect(warning!.message).not.toContain("declaration is removed")
       expect(result.written).toBeUndefined()
     })
