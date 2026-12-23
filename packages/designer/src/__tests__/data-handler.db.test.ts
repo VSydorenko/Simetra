@@ -458,16 +458,23 @@ describe("data handler: the epoch of expectedVersion", () => {
         await restored()
       const before = await signals()
       const refused = await send([update], form, { versionEpoch: epoch })
+      // Стан — перед кодом відмови: звірка після `COMMIT` дала б той самий код
+      // над уже записаним рядком. Хук виконано, тож відмова стоїть після фаз.
+      expect({
+        row: await stored(id),
+        ran: { ...ran },
+        signals: await signals(),
+      }).toEqual({
+        row: { reading: 77, version },
+        ran: { beforeWrite: 1, afterCommit: 0 },
+        signals: before,
+      })
       expect(refusalOf(refused)).toEqual({
         code: "command.conflict",
         reason: "version",
         object: objectId(GAUGE),
         fate: "not_applied",
       })
-      expect(await stored(id)).toEqual({ reading: 77, version })
-      // Хук виконано, тож відмова стоїть після фаз, а його дія — ні.
-      expect(ran).toEqual({ beforeWrite: 1, afterCommit: 0 })
-      expect(await signals()).toBe(before)
 
       // Контроль: та сама команда з епохою бази проходить, і тоді є і дія, і
       // сигнал — інакше їхня відсутність вище нічого не доводила б.
