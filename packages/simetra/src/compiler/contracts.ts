@@ -453,7 +453,7 @@ export interface AccessContract {
   rights?: { objectId: string }
   /**
    * Запис ролі команд (`docs/architecture/rights.md` «Політики запису й ядро
-   * команди») — лише таблиць виду з `commandWrites`: фізичні колонки вставки й
+   * команди») — лише таблиць об'єкта з ядром команд: фізичні колонки вставки й
    * зміни в порядку таблиці і чи можна видаляти рядки. Немає — роль команд лише
    * читає таблицю.
    */
@@ -1131,10 +1131,10 @@ export function derivedFunctionLabels(
     )
   }
   // Функції ядра команд (`docs/architecture/write-core.md` «Функції ядра») — з
-  // надлишком, як функції ефектів: резервуються на кожен об'єкт виду з
-  // `commandWrites`, хоч би які дії й ролі він мав, — зайве резервування лише
+  // надлишком, як функції ефектів: резервуються на кожен об'єкт з
+  // ядром, хоч би які дії й ролі він мав, — зайве резервування лише
   // звужує простір імен.
-  if (KIND_REGISTRY[object.kind].commandWrites === true) {
+  if (KIND_REGISTRY[object.kind].commandKernel?.(object.data) === "object") {
     labels.push(
       { label: CATALOG_COMMAND_LABELS.save, description: "command save" },
       {
@@ -1338,7 +1338,9 @@ export function derivedFunctions(
       // (`docs/architecture/rights-administration.md` «Id кореня й
       // `creatorMember`») — на кожному довіднику членства; її кличе ядро кореня
       // й інструмент обслуговування.
-      if (KIND_REGISTRY[object.kind].commandWrites === true) {
+      if (
+        KIND_REGISTRY[object.kind].commandKernel?.(object.data) === "object"
+      ) {
         add(
           object,
           memberCheckFunctionName(table),
@@ -1375,7 +1377,10 @@ export function derivedFunctions(
     }
     // Ядро провізії глобального рівня на «Користувачах» (спека М9 §5.2) — з
     // надлишком, як ядро рівня скоупу.
-    if (isUsers(object) && KIND_REGISTRY[object.kind].commandWrites === true) {
+    if (
+      isUsers(object) &&
+      KIND_REGISTRY[object.kind].commandKernel?.(object.data) === "object"
+    ) {
       add(
         object,
         principalProvisionFunctionName(table),

@@ -367,7 +367,7 @@ describe("rights.public-read-published-read (Р-D1-13)", () => {
 
 describe("rights.public-read-published-immutable (проведення «Ядро документа»)", () => {
   it("fires for a kind with command writes but without the conditional publicRead fact", () => {
-    // Через файли недосяжне до задачі, що вмикає `commandWrites` у документа:
+    // Через файли недосяжне до задачі, що дає документу ядро команд:
     // факт підміняємо на довіднику, а контекст — мінімальний виклик перевірки.
     const ctx = {
       objects: [

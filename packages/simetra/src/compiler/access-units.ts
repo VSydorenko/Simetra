@@ -149,7 +149,7 @@ export function accessContracts(
           ? publishedColumnsOf(table, physical, attributeCase)
           : undefined
       const publishedRead = main ? kind.publishedRead?.(object.data) : undefined
-      const command = kind.commandWrites
+      const command = kind.commandKernel?.(object.data)
         ? commandColumns(table, {
             attributeCase,
             main,

@@ -103,7 +103,7 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
         standardElementId(must(object.id), { logicalName })
       )
     )
-    // Незмінні для шапки колонки. Вид з `commandWrites` — усе поза
+    // Незмінні для шапки колонки. Об'єкт з ядром команд — усе поза
     // колонками зміни ролі команд (`docs/architecture/rights.md` «Словник дій і
     // граф вимог»): джерело те саме, що для гранту, тож шапка не обіцяє того,
     // чого роль не змінить. Решта видів — ключ `ref` і авторство
@@ -111,7 +111,7 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
     // скоупу шапка назвати не може, бо у кореня виду скоупу вона і є `ref`, а
     // власну колонку скоупу платформа додає без імені елемента
     // (`rights.attribute-unknown`).
-    const immutableIds = def.commandWrites
+    const immutableIds = def.commandKernel?.(object.data)
       ? outsideCommandUpdate(object, ctx)
       : new Set(
           [keyColumn(false), ...authorColumns()].map((column) =>
@@ -294,16 +294,17 @@ export function checkPublishedPublicRead(
         ?.conditional === true
     if (!conditional) return []
     const def = KIND_REGISTRY[object.kind]
-    const code = !def.commandWrites
-      ? "rights.public-read-published-kind"
-      : !def.conditionalPublicRead
-        ? "rights.public-read-published-immutable"
-        : !rightsFunctions
-          ? "rights.public-read-published-rights"
-          : def.rightsExtents.length === 0 ||
-              !def.actions(object.data).some((a) => a.name === "read")
-            ? "rights.public-read-published-read"
-            : undefined
+    const code =
+      def.commandKernel?.(object.data) !== "object"
+        ? "rights.public-read-published-kind"
+        : !def.conditionalPublicRead
+          ? "rights.public-read-published-immutable"
+          : !rightsFunctions
+            ? "rights.public-read-published-rights"
+            : def.rightsExtents.length === 0 ||
+                !def.actions(object.data).some((a) => a.name === "read")
+              ? "rights.public-read-published-read"
+              : undefined
     return code === undefined
       ? []
       : [diagnostic(code, object.file, "/publicRead", { object: object.name })]
@@ -1454,8 +1455,8 @@ function outsideCommandUpdate(
 /**
  * Кастомна дія не називає колонку переходу (`docs/architecture/rights.md`
  * «Словник дій і граф вимог»): інакше вона була б обхідною дорогою повз право
- * `post`/`markDeletion`. Не називає й незмінної колонки, а на виді з
- * `commandWrites` — колонки поза колонками зміни ролі команд: тригер ефектів чи
+ * `post`/`markDeletion`. Не називає й незмінної колонки, а на об'єкті
+ * з ядром команд — колонки поза колонками зміни ролі команд: тригер ефектів чи
  * грант однаково відмовили б її зміну, тож декларація тихо нічого б не дала.
  */
 function forbiddenHeader(

@@ -496,6 +496,13 @@ export interface StandardTabularSectionDef {
   title: LocalizedString
 }
 
+/**
+ * Форма ядра команд: `object` — один рядок з версією й табличними частинами
+ * (довідник, документ), `recordSet` — набір записів за ключем (незалежний
+ * регістр відомостей).
+ */
+export type CommandKernel = "object" | "recordSet"
+
 export interface KindDefinition {
   kind: MetadataKind
   /** Тека виду в `metadata/` (спека §3). */
@@ -537,12 +544,15 @@ export interface KindDefinition {
    */
   interfaceDeclaration?: "component" | "subsystem"
   /**
-   * Об'єкти виду пише роль команд (`docs/architecture/rights.md` «Політики
-   * запису й ядро команди»): таблиці отримують поколонкові `INSERT`/`UPDATE` і
-   * `DELETE` рядків ТЧ. Немає — роль команд лише читає; рухи регістрів пише
-   * проведення (`docs/architecture/posting.md` «Привілейований шлях»).
+   * Форма ядра, яким об'єкт пише роль команд (`docs/architecture/rights.md`
+   * «Політики запису й ядро команди»), — функція від даних об'єкта: чи є ядро,
+   * вирішує не лише вид. Є ядро — таблиці отримують поколонкові
+   * `INSERT`/`UPDATE` і `DELETE`; немає — роль команд лише читає, а рухи
+   * регістрів пише проведення (`docs/architecture/posting.md` «Привілейований
+   * шлях»). Самі `actions` ознакою не є: дії з DML має й константа, а ядра не
+   * має.
    */
-  commandWrites?: true
+  commandKernel?(obj: unknown): CommandKernel | undefined
   materializes: "table" | "enumType" | "none"
   /**
    * Що приймає `<Ім'я>.sql` об'єкта (спека П2 §3, «Дослівний SQL»):

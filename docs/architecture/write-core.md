@@ -33,7 +33,7 @@
 Ядро має основна таблиця об'єкта, коли є все (`catalogCommandContracts`,
 `buildCatalogCommandUnits`):
 
-- вид з фактом реєстру `commandWrites`;
+- форма ядра об'єкта в реєстрі видів (`commandKernel`) — `object`;
 - у проєкті є функції прав: без них немає ні контексту команди, ні чим судити;
 - об'єкт має дію зміни: `update`, а на довідниках прав — `administerRights`.
 

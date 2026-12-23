@@ -114,7 +114,7 @@ export const documentKind: KindDefinition = {
   search: { defaultFields: () => ["number"] },
   writePattern: "server",
   conditionalPublicRead: false,
-  commandWrites: true,
+  commandKernel: () => "object",
   actions: () => [
     ...recordActions(documentKind.tabularSectionColumns !== undefined),
     postAction,
