@@ -8,6 +8,7 @@ import {
   catalogIndex,
   operationToWire,
   type MetadataRef,
+  type ObjectModule,
   type Operation,
   type SessionClaims,
 } from "simetra/model"
@@ -20,12 +21,15 @@ import {
 } from "simetra/server"
 import {
   GLOBAL_ADMIN_ID,
+  MEMBER_FILE,
   ORG_ADMIN_ID,
   PROJECT_FILE,
   TASK_VIEWER_ID,
   adminRoles,
+  attribute,
   policyDomain,
   profileLayer,
+  refAttribute,
   signUp,
 } from "../../../simetra/test/support"
 import {
@@ -48,6 +52,15 @@ import {
 const MEMBER: MetadataRef = { kind: "Catalog", name: "OrgMember" }
 const ASSIGNMENTS: MetadataRef = { kind: "Catalog", name: "OrgRoleAssignments" }
 const PRINCIPALS = { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 }
+/** `OrgMember` з реквізитом застосунку: його міняють і хук, і пакет. */
+const TITLED_MEMBER = {
+  [MEMBER_FILE]: {
+    attributes: [
+      refAttribute(6005, "user", "user_id", { kind: "Catalog", name: "Users" }),
+      attribute("title", { type: "String", length: 50 }),
+    ],
+  },
+}
 const REQUEST_ROLE = readRoleOf()!
 const HTTP: RequestOrigin = {
   secFetchSite: "same-origin",
@@ -66,10 +79,10 @@ async function refusal(work: Promise<unknown>) {
 }
 
 describe("principal provision through the runtime", () => {
-  it("provisions in a batch with the member and its assignment, refuses its repeat, gives null on the global level and refuses an agent", async () => {
+  it("provisions in a batch with the member and its assignment, refuses its repeat, gives null on the global level, refuses an agent and never overwrites a hook change", async () => {
     const project = profileLayer()
     const { model, diagnostics } = await compile(
-      policyDomain(adminRoles(), {
+      policyDomain(adminRoles(), TITLED_MEMBER, {
         [PROJECT_FILE]: { ...project[PROJECT_FILE], principals: PRINCIPALS },
       })
     )
@@ -125,8 +138,12 @@ describe("principal provision through the runtime", () => {
               const handle = createDataHandler(runtime, {
                 diagnostics: () => undefined,
               })
-              const run = (session: SessionClaims, batch: Operation[]) =>
-                handle(
+              const run = (
+                session: SessionClaims,
+                batch: Operation[],
+                handler = handle
+              ) =>
+                handler(
                   session,
                   {
                     subject: session.sub,
@@ -277,6 +294,77 @@ describe("principal provision through the runtime", () => {
                 fate: "not_applied",
               })
               expect(await userRow(agent)).toEqual([])
+
+              // Р-1061-8: `update` після провізії успадковує версію, лише
+              // коли між `create` і провізією рядка ніхто не змінив. Зміну
+              // хука пакет не перезаписує, а дістає конфлікт.
+              const titled = (id: string): Operation[] => [
+                {
+                  action: "create",
+                  object: MEMBER,
+                  id,
+                  values: { org: admin.org },
+                },
+                {
+                  action: "provisionPrincipal",
+                  object: MEMBER,
+                  id,
+                  user: randomUUID(),
+                  kind: "machine",
+                  description: "Robot",
+                },
+                {
+                  action: "update",
+                  object: MEMBER,
+                  id,
+                  values: { title: "batch" },
+                },
+              ]
+              const titleOf = async (id: string) =>
+                (
+                  await owner.query(
+                    "SELECT title FROM public.org_member WHERE id = $1",
+                    [id]
+                  )
+                ).rows
+              const calm = randomUUID()
+              expect(
+                await run(sessionOf(admin.user), titled(calm))
+              ).toMatchObject({ ok: true })
+              expect(await titleOf(calm)).toEqual([{ title: "batch" }])
+
+              let hooked = 0
+              const renaming: ObjectModule<object> = {
+                async onWrite({ ctx, row }) {
+                  if (!ctx.isNew) return
+                  await ctx.run({
+                    action: "update",
+                    object: MEMBER,
+                    id: ctx.id,
+                    expectedVersion: (row as { version: number }).version,
+                    values: { title: "hook" },
+                  })
+                  hooked++
+                },
+              }
+              const withHook = createDataHandler(
+                await createCommandRuntime({
+                  database: fromPgPool(pool),
+                  catalog,
+                  diagnostics: () => undefined,
+                  objectModules: { "Catalog.OrgMember": renaming },
+                }),
+                { diagnostics: () => undefined }
+              )
+              const lost = randomUUID()
+              expect(
+                await run(sessionOf(admin.user), titled(lost), withHook)
+              ).toMatchObject({
+                ok: false,
+                error: { code: "command.conflict", fate: "not_applied" },
+              })
+              expect(hooked).toBe(1)
+              expect(await titleOf(lost)).toEqual([])
             } finally {
               await pool.end()
             }

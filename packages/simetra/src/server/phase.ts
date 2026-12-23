@@ -864,8 +864,11 @@ interface PhaseResult {
   writtenVersion: number | null
 }
 
-/** Відповідь `save` за полями: рядок і версія під замком ядра (`write-core.md` «Зміна шапки»). */
-const fieldSaveSchema = z.strictObject({
+/**
+ * Відповідь ядра, що саме знає версію «до»: рядок і версія під замком — `save`
+ * за полями (`write-core.md` «Зміна шапки») і провізія учасника.
+ */
+const withPreviousSchema = z.strictObject({
   row: z.record(z.string(), z.unknown()),
   previousVersion: z
     .string()
@@ -875,24 +878,24 @@ const fieldSaveSchema = z.strictObject({
 })
 
 /**
- * Розгортає відповідь `save` за полями до декодування рядка: декодер зайвих
+ * Розгортає таку відповідь до декодування рядка: декодер зайвих
  * ключів не бачить. Відповідь не тієї форми — відкат без запасного значення:
  * T3 знає тут лише версію клієнта, а не рядка під замком, тож чужа зміна
- * зникла б мовчки. Найімовірніша причина — `save` від іншої збірки
+ * зникла б мовчки. Найімовірніша причина — функція від іншої збірки
  * платформи, тож подія несе її код, а текст винятку каже, що робити
  * операторові.
  */
-function unwrapFieldSave(
+function unwrapPrevious(
   tx: TransactionHandle,
-  object: RuntimeObject,
+  { object, target }: Target,
   text: string
-): z.infer<typeof fieldSaveSchema> {
-  const saved = coreJson(fieldSaveSchema, text)
+): z.infer<typeof withPreviousSchema> {
+  const saved = coreJson(withPreviousSchema, text)
   if (saved === undefined) {
     tx.anomaly(
       new Error(
-        `${SAVE_SHAPE_MISMATCH}: the save function of ${object.kind}.${object.name} ` +
-          "answered an update by fields without { row, previousVersion }. " +
+        `${SAVE_SHAPE_MISMATCH}: the function ${fn(target)} of ${object.kind}.${object.name} ` +
+          "answered without { row, previousVersion }. " +
           "The database function and this host must come from the same simetra build. " +
           "Apply the metadata with this version of simetra, then restart the hosts."
       ),
@@ -985,9 +988,7 @@ export async function runPhase(
   )
   // Форму відповіді визначає лише `p_expected_values` виклику (`callOf`).
   const saved =
-    op.reconciliation === "fields"
-      ? unwrapFieldSave(tx, object, text)
-      : undefined
+    op.reconciliation === "fields" ? unwrapPrevious(tx, found, text) : undefined
   const row = decodeCoreRow(tx, object, () =>
     saved === undefined ? (JSON.parse(text) as unknown) : saved.row
   )
@@ -1432,16 +1433,16 @@ async function runProvisionPhase(
       params: [op.id, op.user!, op.kind, op.description],
     }
     const { text, merged } = await callCore(tx, found, op, call, object.signal)
-    const row = decodeCoreRow(tx, object, () => JSON.parse(text) as unknown)
+    const saved = unwrapPrevious(tx, found, text)
+    const row = decodeCoreRow(tx, object, () => saved.row)
     if (merged) await tx.invalidate(object, row.scope, writePhase(object, op))
-    // Провізія рядка учасника версії не звіряє, але рухає її: учасника, уже
-    // в носії пакета (створеного раніше в ньому), наступна операція бере з
-    // версією після провізії, а не застарілою. Ознака `verified` — та сама.
-    const held = chain.get(keyOf(op))
-    if (held !== undefined) {
-      const version = row.row[object.versionName] as number
-      chain.platformChanged(op, held.version, version)
-    }
+    // Провізія версії не звіряє, але рухає її. «До» — з бази: версія носія
+    // приховала б зміну рядка, яку між операціями зробив хук (Р-1061-8).
+    chain.platformChanged(
+      op,
+      saved.previousVersion,
+      row.row[object.versionName] as number
+    )
     recordChange(tx, object, op, row, "update")
     return row.row
   }

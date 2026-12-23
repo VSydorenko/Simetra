@@ -771,6 +771,7 @@ function principalKinds(
             key: membership.keyColumn,
             scope: membership.scopeColumn,
             user: membership.userColumn,
+            version: member.versionColumn,
             ...(deletion === undefined ? {} : { deletion }),
           },
           member: {
@@ -1431,7 +1432,7 @@ function saveFunction(
         // колонкою застосунку. `v_old` тут завжди присвоєний: базу поряд зі
         // створенням відхилив вхід.
         ifThen("p_expected_values IS NOT NULL", [
-          `RETURN jsonb_build_object('row', v_result, 'previousVersion', v_old.${q(contract.versionColumn)}::text)::text;`,
+          returnWithPrevious("v_result", `v_old.${q(contract.versionColumn)}`),
         ])
       ),
     ]
@@ -1951,6 +1952,13 @@ function resultLines(
     "RETURN v_result::text;",
   ]
 }
+
+/**
+ * Відповідь ядра з версією рядка під замком: `{ row, previousVersion }`. Її
+ * форму розгортає T3 (`unwrapPrevious`, `server/phase.ts`).
+ */
+const returnWithPrevious = (row: string, version: string) =>
+  `RETURN jsonb_build_object('row', ${row}, 'previousVersion', ${version}::text)::text;`
 
 /**
  * Оболонка функції ядра: `SECURITY INVOKER`, порожній `search_path` і опції
@@ -2656,7 +2664,8 @@ const principalNotPending = `RAISE EXCEPTION USING ERRCODE = '${E.principalNotPe
  * — `principal.not-pending`; без `administerRights` на «Призначеннях ролей»
  * рівня в скоупі учасника (функції фактів, права початку транзакції) —
  * `no-right`. Запис — функція провізії; ядро повертає рядок учасника після
- * заповнення, як `update` довідника членства (Р-ПМ1-9).
+ * заповнення, як `update` довідника членства (Р-ПМ1-9), і версію «до», яку
+ * функція провізії прочитала під своїм замком (Р-1061-8).
  */
 function principalProvisionMemberFunction(
   contract: CatalogCommandContract,
@@ -2692,7 +2701,7 @@ function principalProvisionMemberFunction(
       `NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, `v_old.${q(m.scope)}`)}`,
       [noRight]
     ),
-    `PERFORM ${relation(PRINCIPAL_PROVISION_FUNCTION)}(${root}, p_user, p_kind, p_description);`,
+    `v_before := ${relation(PRINCIPAL_PROVISION_FUNCTION)}(${root}, p_user, p_kind, p_description);`,
     `SELECT * INTO v_row FROM ${relation(table)} r WHERE r.${q(key)} = ${root};`,
     // Рядок змінила функція провізії, тож сигнал зміни (реалтайм
     // «Ядро команди») дає ядро — з версією «після», як `update` довідника.
@@ -2701,12 +2710,12 @@ function principalProvisionMemberFunction(
       signalOp("update"),
       `v_row.${q(contract.versionColumn)}`
     ),
-    ...resultLines(contract, root, false),
+    returnWithPrevious(rowJson(table, "v_row"), "v_before"),
   ]
   return coreFunction(
     principalProvisionFunctionName(table),
     "p_member uuid, p_user uuid, p_kind text, p_description text",
-    ["v_old record;", "v_row record;", "v_result jsonb;"],
+    ["v_old record;", "v_row record;", "v_before bigint;"],
     statements
   )
 }

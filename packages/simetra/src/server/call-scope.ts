@@ -50,7 +50,7 @@ export const CALL_DETAILS_MAX = CALL_RECORDS_MAX - 2
 type DatabaseFields = NonNullable<DiagnosticEvent["database"]>
 
 /**
- * Код аномалії: `save` у базі відповів формою іншої збірки `simetra`. Текст
+ * Код аномалії: ядро в базі відповіло формою іншої збірки `simetra`. Текст
  * винятку типовий приймач не пише (ADR-0173), тож причину оператор бачить за
  * кодом.
  */
