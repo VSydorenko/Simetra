@@ -44,8 +44,8 @@ import {
   OBJECTS,
   VALUES,
   type Field,
-  type LineField,
 } from "./journal-oracle-keys"
+import { changedOf } from "./journal-base"
 import { markCall } from "./journal-oracle-mark"
 import { wireFate, type RunFact } from "./write-fate-judge"
 import type { Act, AnswerHow, BaseMode, Step } from "./journal-oracle-steps"
@@ -91,7 +91,10 @@ export interface CallRecord {
   readonly line?: Key
   /** `ownerVersion` of the section view at an `updateLine`: the version its caller saw. */
   readonly ownerVersion?: number
+  /** The fields the call changes: those equal to its base are out (`changedOf`). */
   readonly values: Values
+  /** What the caller of a header `update` gave, before the discard. */
+  readonly given?: Values
   readonly baseValues: Values | undefined
   /** The mark of a `markDeletion`; `undefined` for the other methods. */
   readonly mark?: boolean
@@ -517,7 +520,8 @@ export async function createJournalRun(options: JournalRunOptions) {
       {
         method,
         key: k,
-        values,
+        values: changedOf(values, baseValues),
+        given: values,
         baseValues,
         expectedVersion,
         ...(from === undefined ? {} : { from }),
@@ -587,37 +591,27 @@ export async function createJournalRun(options: JournalRunOptions) {
     )
 
   /** `updateLine` with `baseValues` (§5.2 Б1 for the delta: the cells of the call). */
-  const lineUpdate = (line: Key, name: LineField, value: unknown) => {
-    const shown = lineOf(line)?.values[name]
-    const base = {
-      [name]:
-        shown !== undefined
-          ? shown
-          : (fake.linesOf(TASK, K1, "lines").find((l) => l.ref === line)?.[
-              name
-            ] ?? null),
-    }
+  const lineUpdate = (line: Key, values: Values) => {
+    const shown = lineOf(line)?.values
+    const stored = fake.linesOf(TASK, K1, "lines").find((l) => l.ref === line)
+    const base = Object.fromEntries(
+      Object.keys(values).map((f) => [
+        f,
+        shown?.[f] === undefined ? (stored?.[f] ?? null) : shown[f],
+      ])
+    )
     return record(
       {
         method: "line",
         key: K1,
         line,
         ownerVersion: section.getSnapshot().section?.ownerVersion,
-        values: { [name]: value },
+        values,
         baseValues: base,
         expectedVersion: undefined,
       },
       () =>
-        core.updateLine(
-          TASK,
-          K1,
-          "lines",
-          line,
-          { [name]: value },
-          {
-            baseValues: base,
-          }
-        )
+        core.updateLine(TASK, K1, "lines", line, values, { baseValues: base })
     )
   }
 
@@ -641,9 +635,9 @@ export async function createJournalRun(options: JournalRunOptions) {
    * `overwrite` as the caller (§5.3): `update` with base `server`
    * of the snapshot — the field of the row the snapshot showed — and its
    * version. Only a one-field `update` with a base in `conflict`, and only
-   * with a known `server`.
+   * with a known `server`; `undefined` — not such a refusal.
    */
-  const overwrite = (snap: ActionSnapshot) => {
+  const overwriteOf = (snap: ActionSnapshot) => {
     const c = snap.call
     // Лише однополева мутація шапки з базою (§5.3): `repeat` може повторити
     // й виклик з кількома полями чи без бази.
@@ -663,19 +657,32 @@ export async function createJournalRun(options: JournalRunOptions) {
       !Object.hasOwn(row.values, name)
     )
       return undefined
-    return update(
-      "overwrite",
-      c.key,
-      { [name]: c.values[name] },
-      { [name]: row.values[name] },
-      row.version,
-      snap
-    )
+    return { name, row, value: c.values[name], server: row.values[name] }
   }
 
-  const act = (snap: ActionSnapshot, what: Act, source: "status" | "row") => {
+  const act = (
+    snap: ActionSnapshot,
+    what: Act,
+    source: "status" | "row"
+  ): CallRecord | undefined => {
+    const over = what === "overwrite" ? overwriteOf(snap) : undefined
+    // Значення відмови вже на сервері: писати нічого, і `overwrite` діє як
+    // `cancel` (спека відмови поля §5.3) — `update` був би `noop` і лишив би
+    // відмову.
+    if (over !== undefined && sameValue(over.value, over.server))
+      return act(snap, "cancel", source)
     notify("act", snap, what, source)
-    if (what === "overwrite") return overwrite(snap)
+    if (what === "overwrite")
+      return over === undefined
+        ? undefined
+        : update(
+            "overwrite",
+            snap.call.key,
+            { [over.name]: over.value },
+            { [over.name]: over.server },
+            over.row.version,
+            snap
+          )
     // Дія рядка — замикання `RowView.mutation` того самого знімка.
     const shown = mutationOf(snap.row)
     const actions =
@@ -920,14 +927,17 @@ export async function createJournalRun(options: JournalRunOptions) {
         break
       }
       case "line":
-        lineUpdate(LINES[s.line % LINES.length]!, s.field, s.value)
+        lineUpdate(LINES[s.line % LINES.length]!, {
+          [s.field]: s.value,
+          ...("comment" in s ? { comment: s.comment } : {}),
+        })
         break
       case "repeat":
         if (lastFull !== undefined)
           update(
             "repeat",
             lastFull.key,
-            lastFull.values,
+            lastFull.given ?? lastFull.values,
             lastFull.baseValues,
             lastFull.expectedVersion ?? shownVersion(lastFull.key)
           )
