@@ -520,7 +520,12 @@ export function createObjectStore(options: {
     }
   }
 
-  function clearMarks(e: RowEntry, row: ServerRow, readEpoch: number) {
+  function clearMarks(
+    e: RowEntry,
+    row: ServerRow,
+    readEpoch: number,
+    lazyRead: boolean
+  ) {
     const lifted = session.verdict.lifts(e, readEpoch)
     if (lifted.minVersion) delete e.stale.minVersion
     if (lifted.hidden) {
@@ -528,12 +533,15 @@ export function createObjectStore(options: {
       // Зняти позначку може лише те, що читання довело: ліниве поле, якого
       // воно не несло, лишилось від читання, старшого за позначку. Без
       // значення й версії поле не прочитане, тож картка дочитує його сама.
-      if (e.row !== undefined) e.row = { ...e.row, values: row.values }
-      for (const field of lazyFields) {
-        if (Object.hasOwn(row.values, field)) continue
-        e.lazyVersions.delete(field)
-        e.lazyEpochs.delete(field)
-      }
+      if (e.row !== undefined)
+        e.row = {
+          ...e.row,
+          values: row.values,
+          versionEpoch: effectiveEpoch(row.versionEpoch, e.versionEpoch),
+        }
+      e.lazyVersions.clear()
+      e.lazyEpochs.clear()
+      setLazy(e, row, lazyRead)
     }
     markChannels(e, readEpoch)
   }
@@ -852,7 +860,7 @@ export function createObjectStore(options: {
       if (incomingScope !== undefined) e.scope = incomingScope
       e.writtenEpoch = Math.max(e.writtenEpoch, readEpoch)
       setLazy(e, row, lazyRead)
-      clearMarks(e, row, readEpoch)
+      clearMarks(e, row, readEpoch, lazyRead)
       markEpoch(e, row, readEpoch)
       if (!moved && !revivedPastHorizon) return result
       hideByHorizon(e, row.key)
