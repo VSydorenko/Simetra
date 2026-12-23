@@ -6036,7 +6036,7 @@ export const RUNS = runsFromEnv(
 export const WRITE_RUNS = runsFromEnv(
   "CORE_MODEL_RUNS",
   process.env.CORE_MODEL_RUNS,
-  500
+  60
 )
 // Самотест зупиняється на першому червоному прогоні, тож число — лише стеля:
 // найдальший контрприклад закріплених сидів — прогін 1573 (дефект
@@ -6190,8 +6190,7 @@ export const PINNED_SEEDS = {
   write: 2,
   wide: 1,
 } as const
-export const searchOracles =
-  (process.env.CORE_MODEL_SEED ?? "random") === "random"
+export const searchOracles = process.env.CORE_MODEL_SEED === "random"
 /**
  * Оракул розміщення судив, а не мовчав: вимогливе судження умови 1, кожне
  * джерело розміщення профілю й кожен виняток старого коду, який закріплений

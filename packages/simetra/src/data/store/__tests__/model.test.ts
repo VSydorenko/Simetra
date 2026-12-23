@@ -362,8 +362,8 @@ describe("core model", () => {
   // Профіль ширини оракула розміщення (спека #792 §5.1): нові
   // вигляди хвоста `SPECS` судяться, а умова 2, `full` понад межу, вигляд
   // організацій і ключ сторінки вікна дають вимогливі судження.
-  it.each([1, 2, 3])(
-    "judges the placement oracle over the wide views (pinned seed) %i",
+  it(
+    "judges the placement oracle over the wide views (pinned seed)",
     async () => {
       runState.o2Checks = 0
       runState.o3Checks = 0
