@@ -138,6 +138,12 @@ describe("Select", () => {
     expect(popup()).toBeNull()
   })
 
+  it("names the open list by the label of the field", async () => {
+    const o = mount()
+    await pressKey(o.trigger)
+    expect(screen.getByRole("listbox", { name: "Status" })).toBe(popup())
+  })
+
   it("does not open on a press of its label", async () => {
     mount()
     // jsdom, як і браузер, передає натиск підпису з `for` на кнопку.

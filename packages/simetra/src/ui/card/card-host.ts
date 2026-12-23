@@ -253,9 +253,16 @@ function Section(props: {
     { className: "simetra-card__section" },
     heading,
     // Широка таблиця прокручується у своїй рамці, а не разом зі сторінкою.
+    // WebKit сам не дає такій рамці фокуса, тож клавіатура дістала б лише
+    // видимі колонки.
     createElement(
       "div",
-      { className: "simetra-card__table-box" },
+      {
+        role: "region",
+        "aria-labelledby": headingId,
+        tabIndex: 0,
+        className: "simetra-card__table-box",
+      },
       createElement(
         "table",
         {

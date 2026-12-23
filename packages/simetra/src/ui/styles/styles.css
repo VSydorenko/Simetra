@@ -129,7 +129,9 @@
     font-size: var(--text-xs);
   }
 
-  .simetra-input {
+  /* Однорядкове поле, багаторядкове й вибір — один вигляд контрола */
+  .simetra-input,
+  .simetra-select {
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
@@ -158,7 +160,6 @@
   .simetra-input--multiline {
     display: block;
     height: auto;
-    min-height: calc(var(--spacing) * 21);
     padding-block: calc(var(--spacing) * 2);
     line-height: var(--leading-textarea);
     resize: vertical;
@@ -168,17 +169,28 @@
    * Прозоре обведення стає видимим у режимі примусових кольорів, де тіні й
    * кольору рамки немає.
    */
-  .simetra-input:focus-visible {
+  .simetra-input:focus-visible,
+  .simetra-select:focus-visible,
+  .simetra-select[data-popup-open] {
     border-color: var(--color-accent);
     outline: 2px solid transparent;
     box-shadow: var(--shadow-focus-field);
   }
 
-  .simetra-input[aria-invalid="true"] {
+  .simetra-input[aria-invalid="true"],
+  .simetra-select[aria-invalid="true"] {
     border-color: var(--color-tone-red);
   }
 
-  .simetra-input:disabled {
+  /* Рамка тут каже відмову, а не фокус, а саме кільце надто бліде */
+  .simetra-input[aria-invalid="true"]:focus-visible,
+  .simetra-select[aria-invalid="true"]:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: var(--outline-focus-offset);
+  }
+
+  .simetra-input:disabled,
+  .simetra-select:disabled {
     background: var(--color-surface-sunken);
     color: var(--color-text-tertiary);
     opacity: 1;
@@ -223,7 +235,7 @@
     margin-block: auto;
     border: 1px solid transparent;
     border-radius: var(--radius-full);
-    background: var(--color-text-faint);
+    background: var(--color-text-tertiary);
   }
 
   .simetra-switch:checked::before {
@@ -255,41 +267,15 @@
     display: flex;
     align-items: center;
     gap: calc(var(--spacing) * 2);
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-    height: var(--spacing-control-lg);
-    margin: 0;
-    padding: 0 calc(var(--spacing) * 2.5);
-    border: 1px solid var(--color-line-control);
-    border-radius: var(--radius-md);
-    background: var(--color-surface);
-    color: var(--color-text);
-    font-family: var(--font-sans);
-    font-size: var(--text-input);
     text-align: start;
     cursor: pointer;
-    transition: border-color var(--duration);
   }
 
   .simetra-select[data-placeholder] {
     color: var(--color-text-tertiary);
   }
 
-  .simetra-select:focus-visible,
-  .simetra-select[data-popup-open] {
-    border-color: var(--color-accent);
-    outline: 2px solid transparent;
-    box-shadow: var(--shadow-focus-field);
-  }
-
-  .simetra-select[aria-invalid="true"] {
-    border-color: var(--color-tone-red);
-  }
-
   .simetra-select:disabled {
-    background: var(--color-surface-sunken);
-    color: var(--color-text-tertiary);
     cursor: default;
   }
 
@@ -547,12 +533,6 @@
 
   .simetra-list__panel .simetra-button {
     flex: none;
-  }
-
-  /* Довший за дві лінії текст прокручується сам і не витісняє дій */
-  .simetra-list__panel .simetra-notice__text {
-    max-height: calc(var(--text-sm) * var(--leading-text) * 2);
-    overflow-y: auto;
   }
 
   .simetra-list__grid {
@@ -906,6 +886,8 @@
     font-size: var(--text-input);
   }
 
+  /* Багаторядковий контрол і його показ — одна найменша висота */
+  .simetra-input--multiline,
   .simetra-card__value--long {
     min-height: calc(var(--spacing) * 21);
   }
@@ -951,6 +933,11 @@
     margin-block: var(--spacing);
   }
 
+  /* Значення, що різниться з правкою лише переносами, має це показати */
+  .simetra-card__server > [data-server] {
+    white-space: pre-wrap;
+  }
+
   .simetra-card__server-label {
     color: var(--color-text-secondary);
   }
@@ -969,6 +956,11 @@
     overflow-x: auto;
     border: 1px solid var(--color-line);
     border-radius: var(--radius-xl);
+  }
+
+  .simetra-card__table-box:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: var(--outline-focus-offset);
   }
 
   .simetra-card__table {

@@ -84,7 +84,10 @@ export function Select(props: SelectProps): ReactElement {
         },
         createElement(
           BaseSelect.Popup,
-          { className: "simetra-select__popup" },
+          {
+            className: "simetra-select__popup",
+            "aria-labelledby": trigger["aria-labelledby"],
+          },
           items.map((item) =>
             createElement(
               BaseSelect.Item,

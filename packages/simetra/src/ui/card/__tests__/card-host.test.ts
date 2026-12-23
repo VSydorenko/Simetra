@@ -492,6 +492,13 @@ describe("CardHost — показ", () => {
     ].map((tr) => tr.getAttribute("data-line-key"))
     expect(lines).toEqual([key(11), key(12)])
     expect(c.querySelector('[data-section="lines"] input')).toBeNull()
+    // Прокрутна рамка ТЧ доступна з клавіатури й має назву.
+    const box = c.querySelector('[data-section="lines"]')!.parentElement!
+    expect(box.getAttribute("role")).toBe("region")
+    expect(box.tabIndex).toBe(0)
+    expect(
+      document.getElementById(box.getAttribute("aria-labelledby")!)?.tagName
+    ).toBe("H2")
     // Без змін «Зберегти» вимкнено.
     expect(button(c, "action.save")?.disabled).toBe(true)
     // Позитивний контроль: з `update: true` перерахування — `select`.
