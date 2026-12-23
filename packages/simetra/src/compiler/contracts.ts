@@ -139,12 +139,10 @@ export interface PostingContract {
  */
 export function balanceReadOf(
   register: RegisterContract
-):
-  | { table: VirtualTableContract; key: string[]; keyCode: QualifiedName }
-  | undefined {
+): { table: VirtualTableContract; keyCode: QualifiedName } | undefined {
   const table = register.virtualTables.find((t) => t.kind === "balance")
   if (table === undefined || register.keyCode === undefined) return undefined
-  return { table, key: table.key, keyCode: register.keyCode }
+  return { table, keyCode: register.keyCode }
 }
 
 export interface VirtualTableContract {
@@ -2076,8 +2074,7 @@ function registerContract(
   }
   // Носій скоупу — перша колонка кожної віртуальної таблиці й частина ключа
   // групування `(носій, виміри…)` (спека §7): RLS ріже рядки за скоупом, а
-  // групувати без носія не можна. Параметром він не є, окремого поля ключа
-  // контракт не має — порядок колонок несе ключ.
+  // групувати без носія не можна. Параметром він не є.
   const carrier = table.columns.filter(
     (c) => c.origin.scopeKindId !== undefined
   )

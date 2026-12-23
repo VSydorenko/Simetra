@@ -820,8 +820,7 @@ export function balanceCheckFunction(
 ): { fn: QualifiedName; sql: string } | undefined {
   const found = balanceReadOf(r.register)
   if (found === undefined) return undefined
-  const { keyCode } = found
-  const balance = { ...found.table, key: found.key }
+  const { table: balance, keyCode } = found
   const fn: QualifiedName = {
     schema: contract.table.schema,
     name: balanceCheckName(contract.table, r.table),
