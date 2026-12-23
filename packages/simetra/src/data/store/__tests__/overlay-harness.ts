@@ -34,7 +34,7 @@ export const K = key(1)
 export interface Port {
   /** Holds each `run` until {@link release}; the server writes on release. */
   hold: boolean
-  /** Rewrites the raw value of a `run` answer (drop `rows`, another epoch). */
+  /** Rewrites the raw value of a `run` answer (`withoutRows`, another epoch). */
   transform: ((value: Record<string, unknown>) => unknown) | undefined
   /** Refuses each `run` with this error instead of serving it. */
   refuse: CommandError | undefined

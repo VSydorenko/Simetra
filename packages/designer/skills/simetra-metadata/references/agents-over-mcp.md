@@ -84,7 +84,8 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
   `{ operations: [{ row, previousVersion, writtenVersion }], changes, epoch }`.
   `result.rows[i]` is `result.operations[i].row`,
   `result.previousVersions[i]` is `result.operations[i].previousVersion`,
-  and `reconciliation` is gone: read `result.operations[i].writtenVersion`.
+  and `writtenVersion` is new. `reconciliation` is gone without a replacement:
+  a refused check comes as `command.conflict`, not as a field of the result.
 
 The input schema of `data-read` lists every form of a query with its keys and
 its meaning; an example of each follows the rules below. A form is picked by
