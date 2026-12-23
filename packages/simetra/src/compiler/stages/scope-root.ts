@@ -64,7 +64,8 @@ export function rootReferences(
     const { schema, table, column } = kind.root.external
     return JSON.stringify({ external: { schema, table, columns: [column] } })
   }
-  const { object } = kind.root
+  const { kind: rootKind, name } = kind.root.object
+  const object = { kind: rootKind, name }
   const root = byKey.get(objectKey(object.kind, object.name))
   return JSON.stringify(
     root !== undefined && isDeclaredTable(root)
