@@ -168,6 +168,60 @@ describe.each(RULE)("$name: leaves $leaves", ({ older, newer, leaves }) => {
   })
 })
 
+/*
+ * Відмова `command.internal` з відкритим перечитуванням, а людина вже пише
+ * нове в те саме поле. `written` — сервер встиг записати й відмовлене: тоді
+ * нове йому суперечить, і рядок показує власний `conflict`, а не стару відмову.
+ */
+describe("a new update over failed command.internal, its re-read open: the row does not stay failed", () => {
+  it.each([
+    { form: "with a base", base: { title: "b" }, written: false },
+    { form: "without a base", base: undefined, written: false },
+    { form: "with a base", base: { title: "b" }, written: true },
+    { form: "without a base", base: undefined, written: true },
+  ])(
+    "$form, the refused value written: $written",
+    async ({ base, written }) => {
+      const t = await open()
+      const write = (title: string, over: Values | undefined) =>
+        over === undefined ? t.command({ title }) : t.edit({ title }, over)
+      holdReads(t.h.fake)
+      const refused = write("b", base && { title: "t1" })
+      if (written) t.h.fake.edit(TASK, K, { title: "b" })
+      await t.answer(INTERNAL)
+      expect(t.row().state).toBe("failed")
+      expect(t.h.inspect.keyBusy(TASK, K)).toBe(true)
+
+      const newer = write("c", base)
+      // Уже на виклику: `ok` новішої зняв би стару відмову й сам.
+      expect(t.journal()).toEqual([newer.id])
+      expect(await refused.settled).toEqual({ ok: false, error: INTERNAL })
+      expect(t.row().state).not.toBe("failed")
+      expect(t.fieldsOf()).toEqual({ title: "c" })
+
+      t.h.fake.hold = undefined
+      t.h.fake.deliverAll()
+      await settle()
+      await t.answer()
+      if (written) {
+        expect(t.row().state).toBe("conflict")
+        expect(await newer.settled).toMatchObject({
+          ok: false,
+          error: { code: "command.conflict" },
+        })
+        // Набране лишається в полі: чужим для бази воно не затерте.
+        expect(t.fieldsOf()).toEqual({ title: "c" })
+        expect(t.h.fake.row(TASK, K)!.values.title).toBe("b")
+        return
+      }
+      expect(t.row()).toMatchObject({ state: "synced", values: { title: "c" } })
+      expect(await newer.settled).toMatchObject({ ok: true })
+      expect(t.journal()).toEqual([])
+      expect(t.h.fake.row(TASK, K)!.values.title).toBe("c")
+    }
+  )
+})
+
 it("a refusal a command does not cover keeps its value, base and retry", async () => {
   const t = await open()
   const refused = t.edit({ title: "b" }, { title: "t1" })
@@ -244,7 +298,15 @@ describe("a newer mutation that drops without a run", () => {
   }
 
   /** A newer edit that started and waits for the re-read of its base: no `run` yet. */
-  async function waiting(older: Write, error: CommandError) {
+  async function waiting(
+    older: Write,
+    error: CommandError,
+    // Типова новіша відмови не покриває: забирає її лише стирання.
+    { write, takes }: { write: Write; takes: boolean } = {
+      write: edit({ notes: "z" }, { notes: "body 1" }),
+      takes: false,
+    }
+  ) {
     const t = await open()
     const refused = older(t)
     await t.answer(error)
@@ -252,20 +314,22 @@ describe("a newer mutation that drops without a run", () => {
     t.h.core.commit((w) => w.markStale(TASK, [K], 9), t.h.core.token())
     holdReads(t.h.fake)
     const { runs } = t.h.port
-    const newer = t.edit({ notes: "z" }, { notes: "body 1" })
+    const newer = write(t)
     expect(stateOf(newer)).toBe("pending")
-    expect(t.journal()).toEqual([refused.id, newer.id])
+    expect(t.journal()).toEqual(takes ? [newer.id] : [refused.id, newer.id])
+    expect(t.h.port.runs).toBe(runs)
     const drop = async () => {
       t.purge()
       t.h.fake.hold = undefined
       t.h.fake.deliverAll()
-      expect(await newer.settled).toMatchObject(ERASED)
       await settle()
-      expect(stateOf(newer)).toBe("dropped")
+      // Стан — до `settled`: надісланий `run` інакше висів би до тайм-ауту.
       expect(t.h.port.runs).toBe(runs)
+      expect(stateOf(newer)).toBe("dropped")
+      expect(await newer.settled).toMatchObject(ERASED)
       expect(t.h.inspect.keyBusy(TASK, K)).toBe(false)
     }
-    return { t, refused, drop }
+    return { t, refused, newer, drop }
   }
 
   // Обидві долі хост дістав через `settled`, а значення стерто з правами:
@@ -279,6 +343,47 @@ describe("a newer mutation that drops without a run", () => {
     expect(t.journal()).toEqual([])
     expect(await refused.settled).toMatchObject({ ok: false, error: BUSY })
     expect(statusOf(refused)).toMatchObject(left)
+  })
+
+  // Новіша забрала відмову ще на своєму виклику, тож стирання бере останню
+  // копію правки: обидві долі хост має з `settled` (§5.11).
+  describe("the newer one took the refusal over at its call", () => {
+    async function replaced() {
+      const w = await waiting(edit({ title: "b" }, { title: "t1" }), BUSY, {
+        write: edit({ title: "c" }, { title: "b" }),
+        takes: true,
+      })
+      expect(statusOf(w.refused)).toMatchObject(left)
+      return w
+    }
+
+    it("erased before its run: the journal is empty, both settled refused, nothing is sent", async () => {
+      const { t, refused, drop } = await replaced()
+      const { version } = t.h.fake.row(TASK, K)!
+      await drop()
+      expect(t.journal()).toEqual([])
+      expect(await refused.settled).toMatchObject({ ok: false, error: BUSY })
+      expect(t.h.fake.row(TASK, K)).toMatchObject({
+        version,
+        values: { title: "t1" },
+      })
+    })
+
+    it("not erased: it runs with its value over the base it took", async () => {
+      const { t, newer } = await replaced()
+      t.h.fake.hold = undefined
+      t.h.fake.deliverAll()
+      await settle()
+      expect(stateOf(newer)).toBe("pending")
+      expect(t.h.port.requests.at(-1)!.operation).toMatchObject({
+        values: { title: "c" },
+        // Відмовлене «b» до сервера не дійшло: база — те, що було під ним.
+        expectedValues: { title: "t1" },
+      })
+      await t.answer()
+      expect(await newer.settled).toMatchObject({ ok: true })
+      expect(t.h.fake.row(TASK, K)!.values.title).toBe("c")
+    })
   })
 
   it("an erased unknown stays: nobody has shown its fate", async () => {

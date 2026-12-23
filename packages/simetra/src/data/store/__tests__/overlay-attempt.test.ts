@@ -214,10 +214,11 @@ describe("ok only from the attempt's own run, which carries every changed field 
     void m2.settled.then((r) => (early = r))
     await settle()
     const settledBeforeRead = early
+    const busyBeforeRead = h.inspect.keyBusy(TASK, K)
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
-    return { h, m2, settledBeforeRead }
+    return { h, card, m2, settledBeforeRead, busyBeforeRead }
   }
 
   const unknown = { code: "command.unavailable", fate: "unknown" } as const
@@ -244,17 +245,23 @@ describe("ok only from the attempt's own run, which carries every changed field 
   })
 
   it("M1 unknown and dismissed, its re-read open: the key is busy, M2 is a noop all the same", async () => {
-    const { h, m2, settledBeforeRead } = await revertBehind(
-      unknown,
-      (h, m1) => {
+    const { h, card, m2, settledBeforeRead, busyBeforeRead } =
+      await revertBehind(unknown, (h, m1) => {
         mutationOf(shown(m1))!.dismiss!()
         expect(h.inspect.mutations()).toEqual([])
         expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-      }
-    )
+      })
     expect(settledBeforeRead).toMatchObject(noop)
     expect(await m2.settled).toMatchObject(noop)
     expect(h.port.runs).toBe(1)
+    // `noop` не каже, що `t1` на сервері: вимога перечитати стоїть далі, і
+    // саме вона показує записане `B`.
+    expect(busyBeforeRead).toBe(true)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    expect(shown(rowOf(card))).toMatchObject({
+      state: "synced",
+      values: { title: "B" },
+    })
   })
 
   it("M1 unknown after its re-read: the key is free, M2 is a noop and the journal still holds M1", async () => {
