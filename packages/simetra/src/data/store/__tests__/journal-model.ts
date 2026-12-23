@@ -225,11 +225,9 @@ const JOURNAL_STATES = [
 type JournalStateOfCall = (typeof JOURNAL_STATES)[number]
 
 /**
- * Лічильники прогонів профілю запису: оракул без своїх станів порожній
- * (відкинуте поле; другий `run` версійного шляху; клітинка — передана
- * база, відмінна від `baseValues`; відмова `conflict` `fields` CAS
- * фейка; кожен стан Ж3; відмова межі журналу; старт, чию локальну відмову
- * судили, і не судили — рядок не підтверджено).
+ * Лічильники профілю запису: оракул без своїх станів порожній (відкинуте поле;
+ * другий `run` версійного шляху; клітинка — передана база; відмова `fields` CAS
+ * фейка; кожен стан Ж3; межа журналу; локальна відмова, суджена й ні).
  */
 const emptyWriteCounters = () => ({
   /** Fields equal to their base a judged `noop` or `run` left out. */
@@ -673,7 +671,10 @@ export function createWriteModel(deps: WriteModelDeps) {
           (c.action === given.action &&
             carriesAll({ ...edit(c), values: given.values }, edit(c))))
     )
-    const key = keyState(given.key)
+    // `noop` у журнал не стає: ні черги, ні бази, ні суду запису він не міняє,
+    // тож і перечитувань Ж4 за нього не рахує.
+    const joins = !isNoop({ values: given.values, base: given.baseValues })
+    const key = keyState(given.key, joins)
     // Межа журналу (`client-data.md` «Сховища, власність рядка й версія», `CoreLimits.journalMax`): рахує мутації журналу; новий запис росте
     // журнал, коли стає в чергу чи не замінює жодної відмови.
     const count = calls.filter(inJournal).length
@@ -712,8 +713,7 @@ export function createWriteModel(deps: WriteModelDeps) {
           : deps.storedScope(given.key),
     })
     attempt.call = made
-    // `noop` у журнал не стає: ні черги, ні бази, ні суду запису він не міняє.
-    if (isNoop(edit(made))) return made
+    if (!joins) return made
     calls.push(made)
     bases.calling(edit(made))
     return made
