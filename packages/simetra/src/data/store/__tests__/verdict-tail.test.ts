@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { ViewSpec } from "../types"
 import { PLACES, ROW, stageOf, type Input } from "./apply-oracle"
 import {
   TASK,
@@ -204,10 +205,39 @@ describe("a row hidden in a denied pair", () => {
     expect(w.entry()).toMatchObject({ removed: true })
     w.fake.hold = undefined
     w.fake.setObjectScopes(TASK, undefined)
+    const before = w.reads()
     await w.rights(BOTH)
+    expect(w.entry()).toMatchObject({ removed: true })
+    expect(w.reads()).toBe(before)
     await vi.advanceTimersByTimeAsync(TICK)
     await settle()
     expect(w.entry()).toMatchObject({ shown: "20", removed: false })
+    w.close()
+  })
+
+  // Склад списку сталий (ADR-0080): рядок без запису для нього новий.
+  it.each<ViewSpec>([
+    { kind: "full", object: TASK },
+    { kind: "keys", object: TASK, keys: [K1] },
+  ])("the right returns, no entry, $kind: only the hint", async (spec) => {
+    const w = await openRow(BOTH, spec)
+    w.fake.setObjectScopes(TASK, [T])
+    await w.rights(scopes(T))
+    expect(w.rows.get(K1)).toBeUndefined()
+    w.fake.setObjectScopes(TASK, undefined)
+    const seenBy = () => {
+      const { rows, hasNewRows } = w.view.getSnapshot()
+      return [rows.length, hasNewRows]
+    }
+    const before = w.reads()
+    await w.rights(BOTH)
+    expect([seenBy(), w.reads()]).toEqual([[0, false], before])
+    await vi.advanceTimersByTimeAsync(TICK)
+    await settle()
+    expect([seenBy(), w.rows.get(K1)]).toEqual([[0, true], undefined])
+    w.view.refresh()
+    await settle()
+    expect([seenBy(), w.entry().shown]).toEqual([[1, false], "10"])
     w.close()
   })
 })
@@ -251,6 +281,11 @@ describe("a slot that appeared while the tail was in flight", () => {
       await settle()
       const { removed } = w.entry()
       const tail = w.keyReads() === 1
+      // Поставлений хвіст і повертає рядок: нової події не було.
+      if (tail) {
+        await w.drain()
+        expect(w.entry()).toMatchObject({ shown: "10", removed: false })
+      }
       w.close()
       return { read: 20, seen: seen({ removed, tail }) }
     },
@@ -294,7 +329,8 @@ describe("a saved value whose confirming read was refused", () => {
   ])
 
   // На `main` відповідь під позначкою пише сам `put` (рядки 1 і 2), тож хвоста
-  // тут ще немає: межа запитів — ціль, а точний хвіст судять клітинки вище.
+  // тут ще немає: точний хвіст судять клітинки вище. Б1, закривши їх, міняє
+  // межу на рівність.
   it.each(cases)("%s, %s: %i requests at most", async (reason, field, most) => {
     const card = { kind: "card", ...AT } as const
     const list = { kind: "full", object: TASK } as const
@@ -321,6 +357,10 @@ describe("a saved value whose confirming read was refused", () => {
     await settle()
     expect(await m.settled).toMatchObject({ ok: true })
     await w.drain()
+    // Перечитування з паузою теж запит: далі сервер відповідає сам.
+    w.fake.hold = undefined
+    await vi.advanceTimersByTimeAsync(5_000)
+    await settle()
     const row = w.view.getSnapshot().rows[0]
     expect(isValued(row) && row).toMatchObject({
       ...{ values: value, staleFields: [] },
