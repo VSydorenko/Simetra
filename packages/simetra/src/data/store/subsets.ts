@@ -191,7 +191,7 @@ export interface Subset extends ReaderTarget {
   checkHeld: boolean
   /**
    * The key (card) or owner (section) was purged (`client-data.md` «Стани рядка й правило стабільності», «Виняток безпеки»): the view shows
-   * `purged` and reads nothing until released.
+   * `purged` and reads nothing until a user action or a new hold opens it again.
    */
   purged: boolean
   /**
@@ -1401,13 +1401,43 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   /**
+   * Дія користувача над виглядом. Над `purged` це нове відкриття: доступ
+   * судить сервер, а підписники лишаються. Рядки й ТЧ прибрав сам `purge`,
+   * старшу відповідь відкидають надгробки й покоління завантаження.
+   */
+  function userLoad(form: Form) {
+    const s = subsets.get(form.specKey)
+    if (s === undefined || !s.alive) return
+    if (s.purged) {
+      session.commit(
+        () => {
+          s.purged = false
+          s.loaded = false
+          s.status = "loading"
+          s.error = undefined
+          s.headerState = undefined
+          s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+        },
+        session.token(),
+        `view ${form.specKey}`
+      )
+    }
+    load(s, USER_LOAD)
+  }
+
+  /**
    * The subset of a form, created on its first hold. A new held form over
    * `viewsMax` first releases a hold without a subscription (preload,
    * release delay), oldest first, then refuses synchronously (П16).
    */
   function acquire(form: Form): Subset {
     const found = subsets.get(form.specKey)
-    if (found !== undefined) return found
+    // `purged` без підписників нікому нічого не показує й сам не прочитає:
+    // нове утримання — нове відкриття, а не чекання `releaseDelayMs` чи строку
+    // `preload`.
+    if (found !== undefined && !(found.purged && found.listeners.size === 0))
+      return found
+    if (found !== undefined) release(found)
     if (subsets.size >= limits.viewsMax) {
       const spare = [...subsets.values()].find((x) => x.listeners.size === 0)
       if (spare === undefined)
@@ -1718,12 +1748,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       // Несумісний об'єкт не читається (ядро даних «Звірка сумісності й
       // контракт сесії»): `load` питає шлюз (M5), і вигляд лишається `isStale`.
       refresh() {
-        const s = live()
-        if (s !== undefined) load(s, USER_LOAD)
+        userLoad(form)
       },
       showNew() {
-        const s = live()
-        if (s !== undefined) load(s, USER_LOAD)
+        userLoad(form)
       },
       loadBefore() {
         const s = live()

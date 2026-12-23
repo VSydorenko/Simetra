@@ -90,6 +90,33 @@ export function serverEvents(runtime: DataRuntime) {
     ),
   })
 
+  /** A new snapshot of the rights and its signal; the client reads it at once. */
+  const signalRights = async (next: RightsSnapshot) => {
+    fake.rightsSnapshot = next
+    fake.rightsVersion = (++seq).toString(16).padStart(64, "0")
+    // Зсув перечитування прав випадковий; у тесті він нульовий, але лише
+    // на час події.
+    const random = Math.random
+    Math.random = () => 0
+    try {
+      signals.emit(
+        channelTopic({
+          kind: "rights",
+          scopeKindId: ZERO_UUID,
+          scope: ZERO_UUID,
+        }),
+        {
+          id: String(++seq),
+          op: "rights",
+        }
+      )
+      await sleep(10)
+      await settle()
+    } finally {
+      Math.random = random
+    }
+  }
+
   return {
     /**
      * The row changed on the server, but the read that answers the signal
@@ -156,32 +183,21 @@ export function serverEvents(runtime: DataRuntime) {
      * row.
      */
     async rightsNarrowed(options: { hold?: boolean | "except-keys" } = {}) {
-      fake.rightsSnapshot = narrowed()
-      fake.rightsVersion = (++seq).toString(16).padStart(64, "0")
       if (options.hold === true) fake.mode = "manual"
       else if (options.hold === "except-keys")
         fake.hold = (read) => !isKeys(read)
-      // Зсув перечитування прав випадковий; у тесті він нульовий, але лише
-      // на час події.
-      const random = Math.random
-      Math.random = () => 0
-      try {
-        signals.emit(
-          channelTopic({
-            kind: "rights",
-            scopeKindId: ZERO_UUID,
-            scope: ZERO_UUID,
-          }),
-          {
-            id: String(++seq),
-            op: "rights",
-          }
-        )
-        await sleep(10)
-        await settle()
-      } finally {
-        Math.random = random
-      }
+      await signalRights(narrowed())
+    },
+
+    /**
+     * The user lost the access to every scope: the rows are purged, a card or
+     * section of them is `purged`. The returned function gives the access
+     * back by one more snapshot; a purged view waits for a user action.
+     */
+    async accessLost() {
+      const before = fake.rightsSnapshot
+      await signalRights({ ...before, scopeSets: [], rights: [] })
+      return () => signalRights(before)
     },
 
     /** Answers the reads the fake held and goes back to answering at once. */
