@@ -496,6 +496,67 @@ export interface RefusedAt {
 }
 
 /**
+ * The confirming re-read after a refusal the server answered (`client-write.md`
+ * «Черга ключа запису й доказ бази», «Спроба й write-back»): the core re-reads the key by key — one key, card or
+ * list form, through the read limiter — and holds the key until that read
+ * settles or `REREAD_TIMEOUT_MS` passes; a key without an owner it does not
+ * re-read. The model answers every read itself, so it sees that read.
+ */
+export interface Reread {
+  /** The length of the fake read log at the refusal: the re-read comes after. */
+  readonly from: number
+  /** The model clock of its limit. */
+  readonly until: number
+  /** A subscribed view showed the key at the refusal: the core re-reads it. */
+  readonly owned: boolean
+  /** It settled (answered, timed out, or never sent): the key is free of it. */
+  closed: boolean
+}
+
+/** Коди, після яких ядро ставить перечитування підтвердження. */
+export const REREAD_CODES: ReadonlySet<string> = new Set([
+  "command.conflict",
+  "command.unavailable",
+  "command.forbidden",
+  "command.internal",
+])
+
+/** The judgements of Ж4 over a re-read, by the reader: a call, a start, a call that waits. `unsure` is not demanding. */
+export const emptyRereads = () => {
+  const none = () => ({ closed: 0, pending: 0, unsure: 0 })
+  return { call: none(), start: none(), wait: none() }
+}
+
+/**
+ * The answers of Ж4 over a re-read a pinned run never gave: a call and a
+ * start on a key the re-read left, a call and a waiting one on a key it holds.
+ * A start on a held key and a wait on a free one are violations.
+ */
+export const silentRereads = (r: ReturnType<typeof emptyRereads>) =>
+  Object.entries({
+    "call closed": r.call.closed,
+    "call pending": r.call.pending,
+    "start closed": r.start.closed,
+    "wait pending": r.wait.pending,
+  })
+    .filter(([, count]) => count === 0)
+    .map(([answer]) => answer)
+
+/** Counts one judgement over the attempts of a key while the limit of a re-read of it has not passed. */
+export const countReread = (
+  into: ReturnType<typeof emptyRereads>["call"],
+  own: readonly { readonly reread?: Reread }[],
+  states: readonly ("closed" | "pending" | "unsure")[],
+  now: number
+) => {
+  if (!own.some(({ reread }) => reread !== undefined && now < reread.until))
+    return
+  if (states.includes("pending")) into.pending++
+  else if (states.includes("unsure")) into.unsure++
+  else into.closed++
+}
+
+/**
  * The confirming re-read of a refusal holds the key (`client-write.md` «Черга ключа запису й доказ бази»):
  * `free` once `REREAD_TIMEOUT_MS` passed since the refusal — the core
  * releases the key at that deadline, though the fake may still hold the read;

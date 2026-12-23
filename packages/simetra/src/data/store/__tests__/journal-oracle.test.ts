@@ -17,7 +17,7 @@ import {
   TAIL_SCENARIOS,
   type Step,
 } from "./journal-oracle-steps"
-import { unknownOverBound } from "./journal-facts"
+import { silentRereads, unknownOverBound } from "./journal-facts"
 import {
   ACTION_CELLS,
   JOURNAL_EXCEPTIONS,
@@ -472,6 +472,7 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
           ...kept,
         }).filter(([, count]) => count === 0)
       ).toEqual([])
+      expect(silentRereads(writeCounters.rereads)).toEqual([])
       expect(unknownOverBound(journalJudgements.units)).toEqual([])
       for (const s of NVP_STEPS)
         expect(

@@ -31,7 +31,13 @@ import {
   handedOver,
   type EditFacts,
 } from "./journal-base"
-import { KEPT } from "./journal-facts"
+import {
+  countReread,
+  emptyRereads,
+  KEPT,
+  REREAD_CODES,
+  type Reread,
+} from "./journal-facts"
 
 /*
  * Модель запису ядра: власний журнал викликів моделі й спроб, які вони дали.
@@ -102,24 +108,6 @@ export interface ModelAttempt {
    * row, `false` — the row was not confirmed.
    */
   localJudged?: boolean
-}
-
-/**
- * The confirming re-read after a refusal the server answered (`client-write.md`
- * «Черга ключа запису й доказ бази», «Спроба й write-back»): the core re-reads the key by key — one key, card or
- * list form, through the read limiter — and holds the key until that read
- * settles or `REREAD_TIMEOUT_MS` passes; a key without an owner it does not
- * re-read. The model answers every read itself, so it sees that read.
- */
-interface Reread {
-  /** The length of the fake read log at the refusal: the re-read comes after. */
-  readonly from: number
-  /** The model clock of its limit. */
-  readonly until: number
-  /** A subscribed view showed the key at the refusal: the core re-reads it. */
-  readonly owned: boolean
-  /** It settled (answered, timed out, or never sent): the key is free of it. */
-  closed: boolean
 }
 
 /** A mutation in the journal as the model tracks it. */
@@ -260,6 +248,8 @@ export const writeCounters = {
   unsureFree: 0,
   /** Calls that replaced a covered refusal on a key the model knows free. */
   freeReplace: 0,
+  /** Ж4 over a confirming re-read not past its limit, by the reader and the answer. */
+  rereads: emptyRereads(),
   /** Ж3 judged a key queue erased by a repeated answer «no row» of a `removed` slot. */
   removedErasures: 0,
   /** Calls of each write method that settled `ok` (each action reached `ok`). */
@@ -294,6 +284,7 @@ export function resetWriteCounters() {
   writeCounters.versionKept = { foreign: 0, older: 0, epoch: 0, refused: 0 }
   writeCounters.unsureFree = 0
   writeCounters.freeReplace = 0
+  writeCounters.rereads = emptyRereads()
   writeCounters.removedErasures = 0
   writeCounters.settledOk = { update: 0, markDeletion: 0, create: 0 }
   writeCounters.placed = 0
@@ -554,15 +545,6 @@ export function createWriteModel(deps: WriteModelDeps) {
     (unsettled(c) && !c.cancelled && !c.dismissed && !current(c).mustFail) ||
     refusedInJournal(c)
 
-  // Коди, після яких ядро ставить перечитування підтвердження (`client-write.md`
-  // «Черга ключа запису й доказ бази»): ключ тримає воно, доки не осяде чи не мине його межа.
-  const REREAD_CODES: ReadonlySet<string> = new Set([
-    "command.conflict",
-    "command.unavailable",
-    "command.forbidden",
-    "command.internal",
-  ])
-
   /**
    * A refusal its server answered sets the confirming re-read (`client-write.md`
    * «Черга ключа запису й доказ бази»): `conflict`, `unavailable`, `forbidden`, `internal` — but not a
@@ -633,6 +615,8 @@ export function createWriteModel(deps: WriteModelDeps) {
     const own = calls.filter((c) => c.key === key).flatMap((c) => c.attempts)
     if (own.some((a) => a.result === undefined)) return "busy"
     const rereads = own.map((a) => rereadOf(a, record))
+    if (record)
+      countReread(writeCounters.rereads.call, own, rereads, deps.now())
     if (rereads.includes("pending")) return "busy"
     return rereads.includes("unsure") ? "unsure" : "free"
   }
@@ -881,8 +865,11 @@ export function createWriteModel(deps: WriteModelDeps) {
     // звільнити ключ наступнику — двох власників ключа судить лише живий
     // старт.
     const holds = statusOf(current(made))?.state === "pending"
-    for (const c of calls) {
-      if (c === made || c.key !== made.key) continue
+    const others = calls.filter((c) => c !== made && c.key === made.key)
+    const own = others.flatMap((c) => c.attempts)
+    const rereads = own.map((a) => rereadOf(a))
+    countReread(writeCounters.rereads.start, own, rereads, deps.now())
+    for (const c of others) {
       const state = statusOf(current(c))?.state
       if (holds && state === "pending")
         deps.violation(
@@ -1445,7 +1432,9 @@ export function createWriteModel(deps: WriteModelDeps) {
         continue
       // Ключ вільний, щойно осіло перечитування підтвердження кожної
       // відмови (чи минула його межа, `REREAD_TIMEOUT_MS`).
-      if (own.some((a) => rereadOf(a) !== "closed")) continue
+      const rereads = own.map((a) => rereadOf(a))
+      countReread(writeCounters.rereads.wait, own, rereads, now)
+      if (rereads.some((state) => state !== "closed")) continue
       const last = Math.max(...own.map((a) => a.settledAt ?? -Infinity))
       flag(
         `${key}: Ж4: ${waiting.map((c) => current(c).id).join(",")} queued, the key free for ${now - last} ms`

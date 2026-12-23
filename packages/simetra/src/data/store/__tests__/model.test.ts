@@ -13,6 +13,7 @@ import {
   assertCoreJournalJudged,
   resetCoreJournalJudgements,
 } from "./core-model-judged"
+import { silentRereads } from "./journal-facts"
 import {
   REVALIDATE_MS,
   STATUS_FULL,
@@ -358,6 +359,11 @@ describe("core model", () => {
         writeCounters.freeReplace,
         "no refusal replaced on a key the model knows free (pinned)"
       ).toBeGreaterThan(0)
+      // Ж4 про перечитування підтвердження судив вимогливо в кожного читача.
+      expect(
+        silentRereads(writeCounters.rereads),
+        "Ж4 readers with no demanding judgement of a re-read (pinned)"
+      ).toEqual([])
       expect(
         writeCounters.removedErasures,
         "no queue erased by a repeated «no row» judged (pinned)"
