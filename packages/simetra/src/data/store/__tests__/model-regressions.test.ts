@@ -1391,6 +1391,40 @@ describe("core model regressions", () => {
     )
   })
 
+  // #1182: крок `closeInFlight` без запису в дорозі доводить сесію до межі
+  // відкинутих (`exhaust`) і чекає понад інтервал. Планувальник виходив за
+  // межею для всіх цілей, тож вимога знімка прав стояла з минулим строком.
+  it("reads the rights by the deadline of their requirement past the discard bound (#1182)", async () => {
+    const steps: Step[] = [
+      { t: "refreshTokens" },
+      { t: "refreshTokens" },
+      { t: "closeInFlight" },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "ahead", pick: 0, own: false },
+      { t: "act", k: 0, act: "retry" },
+      { t: "ahead", pick: 0, own: false },
+      { t: "hide", org: false, k: 0 },
+      { t: "cancelAhead", pick: 0 },
+      { t: "rights", what: "lose", object: 0, scope: 0 },
+      { t: "run", pick: 0, how: "conflict", at: 0 },
+      {
+        t: "signal",
+        org: false,
+        k: 0,
+        op: "update",
+        ch: 0,
+        ver: 0,
+        change: false,
+      },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+    ]
+    await modelRun(
+      runModel(steps, true, "full", [], true, true, true, REVALIDATE_MS, true, {
+        beforeWrite: false,
+      })
+    )
+  })
+
   // #942 Б0: пауза відкинутих росте з кожним відкинутим проходом. Два
   // перечитування поспіль відповідають покинутою епохою (A → B → A); після
   // другого такт читає не раніше ніж через подвоєну паузу.
