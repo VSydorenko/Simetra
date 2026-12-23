@@ -17,7 +17,6 @@ import {
   LISTS,
   OUTCOMES,
   PLACES,
-  PROJECT,
   ROW,
   TARGET,
   WINDOW,
@@ -28,6 +27,7 @@ import {
   type Place,
   type PlaceName,
 } from "./apply-oracle"
+import { PROJECT } from "./rights-support"
 import {
   advanceTo,
   ORG,

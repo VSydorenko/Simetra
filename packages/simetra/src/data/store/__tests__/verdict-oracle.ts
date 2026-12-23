@@ -803,8 +803,9 @@ export const CELLS: readonly Cell[] = [
     [[], "unowned", GIVEN_KEPT, { unowned: true }],
     ...each(KEY, "skipped marked", KEPT, { unowned: true }),
     // Без власника судиться пара відповіді, а не збережена.
-    // DP<R тут клітинки не має: запис без власника живе лише в межах `commit`, і
-    // справжній шлях до нього веде журнал (рядок 24).
+    // DP<R тут клітинки не має, також над EH<R: `main` рядок віддає, А.2 —
+    // відмовляє, але запис без власника живе лише в межах `commit`, тож цього
+    // стану справжній код не досягає. Без запису його судить рядок 24.
     [["P:T"], "skipped marked", KEPT, { ...moved, unowned: true }],
     [["HZ:T"], "skipped marked", KEPT, { ...moved, unowned: true }],
     [["DP"], "skipped denied", KEPT, { ...moved, unowned: true }],

@@ -4,7 +4,10 @@ import {
   type RightsSnapshot,
 } from "simetra/model"
 import {
+  OBJECT_ID,
   SCOPE_KIND_ID,
+  catalogEntry,
+  catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import type { FakeSource } from "../testing/fake-source"
@@ -67,3 +70,31 @@ export const scopes = (...of: string[]) =>
     ]),
     of
   )
+
+export const PROJECT = "Catalog.Project"
+const PROJECT_ID = "00000000-0000-4000-8000-0000000000d7"
+const { attributes } = catalogEntry()
+const rights = catalogRights()
+const ref = (name: string, object: string) =>
+  catalogEntryAttribute({
+    ...{ name, column: `${name}_id`, type: "Ref", required: false },
+    ref: { object, constraint: `task_${name}_id_fkey` },
+  })
+// Ціль — третій об'єкт: у неї свій скоуп, тож вона теж переїжджає.
+export const TARGET_OBJECTS: readonly CatalogEntry[] = [
+  catalogEntry({
+    rights,
+    attributes: [
+      ...attributes,
+      ref("project", PROJECT_ID),
+      ref("parent", OBJECT_ID),
+    ],
+  }),
+  catalogEntry({
+    ...{ id: PROJECT_ID, name: "Project", kindLabel: "project", rights },
+    table: { schema: "public", name: "project" },
+    attributes: attributes.slice(0, 2),
+    tabularSections: [],
+  }),
+  { ...org, rights },
+]

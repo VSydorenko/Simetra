@@ -1,10 +1,3 @@
-import type { CatalogEntry } from "simetra/model"
-import {
-  OBJECT_ID,
-  catalogEntry,
-  catalogEntryAttribute,
-  catalogRights,
-} from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
 import type { Scope } from "../session"
 import { requirementOf } from "../sync/target-state"
@@ -16,14 +9,20 @@ import {
   TASK,
   isKeys,
   key,
-  org,
   settle,
   setup,
   watch,
   type FakeRead,
 } from "./core-support"
 import { journalOfCore } from "./mark-journal"
-import { T, grant, readRow, snapshotOf } from "./rights-support"
+import {
+  PROJECT,
+  T,
+  TARGET_OBJECTS,
+  grant,
+  readRow,
+  snapshotOf,
+} from "./rights-support"
 import { S } from "./store-support"
 import { seen, type Observation } from "./verdict-divergences"
 import {
@@ -47,34 +46,6 @@ const EARLY = 10
 const R = 20
 const LATE = 40
 const E = "e".repeat(64)
-
-export const PROJECT = "Catalog.Project"
-const PROJECT_ID = "00000000-0000-4000-8000-0000000000d7"
-const { attributes } = catalogEntry()
-const rights = catalogRights()
-const ref = (name: string, object: string) =>
-  catalogEntryAttribute({
-    ...{ name, column: `${name}_id`, type: "Ref", required: false },
-    ref: { object, constraint: `task_${name}_id_fkey` },
-  })
-// Ціль — третій об'єкт: у неї свій скоуп, тож вона теж переїжджає.
-export const OBJECTS: readonly CatalogEntry[] = [
-  catalogEntry({
-    rights,
-    attributes: [
-      ...attributes,
-      ref("project", PROJECT_ID),
-      ref("parent", OBJECT_ID),
-    ],
-  }),
-  catalogEntry({
-    ...{ id: PROJECT_ID, name: "Project", kindLabel: "project", rights },
-    table: { schema: "public", name: "project" },
-    attributes: attributes.slice(0, 2),
-    tabularSections: [],
-  }),
-  { ...org, rights },
-]
 
 /** The judged row, its target, the neighbours before and after it. */
 export const ROW = key(5)
@@ -153,7 +124,7 @@ export async function stageOf(
   const denies = marks.includes("DP<R")
   const h = setup({
     epoch: E,
-    objects: OBJECTS,
+    objects: TARGET_OBJECTS,
     limits: { tombstonesMax: 2, ...place.limits },
     ...(denies ? { rightsSnapshot: true } : {}),
   })

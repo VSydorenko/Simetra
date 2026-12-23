@@ -4,7 +4,6 @@ import type { AttemptEvent } from "../attempts"
 import { coreInternals, inspectCore } from "../core"
 import { visibleRow, type RowEntry } from "../object-store"
 import type { ViewSpec } from "../types"
-import { OBJECTS } from "./apply-oracle"
 import { RIGHTS_BUDGET_MS, searchOracles } from "./core-model"
 import {
   TASK,
@@ -20,7 +19,7 @@ import {
   type FakeRead,
 } from "./core-support"
 import { stateOf } from "./mark-journal"
-import { T, scopes } from "./rights-support"
+import { T, TARGET_OBJECTS, scopes } from "./rights-support"
 import { S } from "./store-support"
 import { openWorld } from "./verdict-world"
 
@@ -116,7 +115,9 @@ function classOf(place: PlaceName, left: Unseen | undefined, e?: RowEntry) {
 }
 
 async function model(place: PlaceName, page = place === "window" ? 1 : 2) {
-  const w = await openWorld(scopes(S, T), [...OBJECTS], { windowPage: page })
+  const w = await openWorld(scopes(S, T), [...TARGET_OBJECTS], {
+    windowPage: page,
+  })
   const { core, fake, epochs, rows, sections } = w
   const { registry } = coreInternals(core)
   const found: (number | string)[] = []
