@@ -428,10 +428,16 @@ describe("beyond the observation of a cell", () => {
     ["RS<R", [], { proof: 20, epoch: 25 }],
     ["RS=R", [], { proof: 20, epoch: 25 }],
     ["RS>R", [], { proof: 44, epoch: 45 }],
+    // Доказ новіший за прийняте значення, але старший за позначку.
+    ["RS>R", [], { proof: 44, epoch: 45, divergent: false }, "early"],
     // Надгробок пари, новіший за R, доказу не приймає.
     ["RS<R", ["P:S"], { proof: 14, epoch: 15 }],
-  ] as const)("a repeated absence over %s, %s", async (entry, marks, slot) => {
-    const { after } = await verdictOf({ kind: "absence", entry, marks })
+  ] as const)("a repeated absence over %s, %s", async (...line) => {
+    const [entry, marks, slot, stored] = line
+    const input = { kind: "absence", entry, marks } as const
+    const { after } = await verdictOf(
+      stored === undefined ? input : { ...input, stored }
+    )
     expect(after!.removed).toMatchObject(slot)
   })
 })
