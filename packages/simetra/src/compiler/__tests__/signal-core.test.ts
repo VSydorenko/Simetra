@@ -96,7 +96,7 @@ describe("command core: the signal call", () => {
     expect(shape[at + 1]!.target).toEqual({ variable: "v_result" })
     expect(shape[at]!.expressions[0]!.tree).toEqual(
       call(
-        `'${objectIdOf(core, "ticket")}'::uuid, '${ORG_KIND_ID}'::uuid, v_row.org_id, jsonb_build_object('id', v_row.id), v_row.version, CASE WHEN p_expected_version IS NULL THEN 'create' ELSE 'update' END`
+        `'${objectIdOf(core, "ticket")}'::uuid, '${ORG_KIND_ID}'::uuid, v_row.org_id, jsonb_build_object('id', v_row.id), v_row.version, CASE WHEN $2 IS NULL THEN 'create' ELSE 'update' END`
       )
     )
   })
@@ -144,7 +144,7 @@ describe("command core: the signal call", () => {
     const zero = `'${ZERO_UUID}'::uuid`
     expect(shape[at]!.expressions[0]!.tree).toEqual(
       call(
-        `'${objectIdOf(core, "global_roles")}'::uuid, ${zero}, ${zero}, jsonb_build_object('id', v_row.id), v_row.version, CASE WHEN p_expected_version IS NULL THEN 'create' ELSE 'update' END`
+        `'${objectIdOf(core, "global_roles")}'::uuid, ${zero}, ${zero}, jsonb_build_object('id', v_row.id), v_row.version, CASE WHEN $2 IS NULL THEN 'create' ELSE 'update' END`
       )
     )
   })
@@ -193,7 +193,7 @@ describe("command core: the signal call", () => {
     const [at] = signalCalls(shape) as [number]
     expect(shape[at]!.expressions[0]!.tree).toEqual(
       call(
-        `'${objectIdOf(roots, "organization")}'::uuid, '${ORG_KIND_ID}'::uuid, v_row.id, jsonb_build_object('id', v_row.id), v_row.version, CASE WHEN p_expected_version IS NULL THEN 'create' ELSE 'update' END`
+        `'${objectIdOf(roots, "organization")}'::uuid, '${ORG_KIND_ID}'::uuid, v_row.id, jsonb_build_object('id', v_row.id), v_row.version, CASE WHEN $2 IS NULL THEN 'create' ELSE 'update' END`
       )
     )
   })
@@ -210,9 +210,7 @@ describe("command core: the signal call", () => {
         s.type === "perform" &&
         JSON.stringify(s.expressions[0]?.tree) ===
           JSON.stringify(
-            tree(
-              "SELECT simetra.org_id_root_creator(v_in.id, p_member_id, p_member)"
-            )
+            tree("SELECT simetra.org_id_root_creator(v_in.id, $3, $2)")
           )
     )
     const memberRead = shape.findIndex(

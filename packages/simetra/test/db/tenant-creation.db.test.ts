@@ -10,6 +10,7 @@ import {
   SESSION_CLAIMS_SETTING,
   type CommandContext,
 } from "simetra/model"
+import { compileWithCodeNames } from "../../src/compiler/__tests__/fixtures/name-scope"
 import {
   GLOBAL_ADMIN_ID,
   GLOBAL_FOUNDER_ID,
@@ -21,7 +22,6 @@ import {
   TENANT_OPERATOR_ID,
   TENANT_OWNER_ID,
   TENANT_READER_ID,
-  compileRights,
   policyDomain,
   tenantOperator,
   tenantSelfService,
@@ -194,7 +194,7 @@ function scenario(files: () => Map<string, string>) {
     immediate = false
   ) => commandSteps(tx.client(), claims(user), list, { immediate })
   const open = async (seed: (client: pg.Client) => Promise<void>) => {
-    const result = await compileRights(files())
+    const result = await compileWithCodeNames(files())
     expect(result.diagnostics).toEqual([])
     compiled = result.model!
     const client = await tx.open()

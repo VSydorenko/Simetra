@@ -42,8 +42,9 @@ import {
 } from "./query-shape"
 import { splitAssignment } from "./rewrite/plpgsql-body"
 import { statementTargets } from "./unit-target"
-import { functionIdentity, unitIdentity } from "./identity"
-import { inputArgumentTypes, type VerbatimUnit } from "./units"
+import { functionIdentity, qualifiedName, unitIdentity } from "./identity"
+import { attributeNames, callableAsAttribute } from "./attribute-names"
+import type { VerbatimUnit } from "./units"
 
 /*
  * Голови (`docs/architecture/application-sql.md` «Голови»): SQL застосунку, що
@@ -102,7 +103,7 @@ export interface HeadJudgement {
 }
 
 /**
- * Що голова може читати й кликати. `readable` — `схема.ім'я` таблиць виду й
+ * Що голова може читати й кликати. `readable` — `qualifiedName` таблиць виду й
  * `CustomTable` знімка поза схемою платформи; `trusted` — функції, що лише
  * читають: поточний користувач платформи, згенеровані функції членства,
  * пошуку предвизначеного й віртуальних таблиць і поіменні функції провайдера
@@ -173,14 +174,14 @@ export function headScope(
     readable: new Map(
       physical.tables
         .filter((t) => t.schema !== PLATFORM_SCHEMA)
-        .map((t) => [`${t.schema}.${t.name}`, t])
+        .map((t) => [qualifiedName(t.schema, t.name), t])
     ),
     trusted: new Set([
-      ...PLATFORM_READ_FUNCTIONS.map((f) => `${f.schema}.${f.name}`),
+      ...PLATFORM_READ_FUNCTIONS.map((f) => qualifiedName(f.schema, f.name)),
       ...membershipFunctions,
       ...derived
         .filter((f) => f.reads === true)
-        .map((f) => `${f.schema}.${f.name}`),
+        .map((f) => qualifiedName(f.schema, f.name)),
       ...PROVIDER_FUNCTIONS,
     ]),
     foreign: FOREIGN_SESSION_FUNCTIONS,
@@ -572,46 +573,6 @@ function qualifiedOperators(value: unknown): string[] {
 }
 
 /**
- * Імена записів `x.f` і `(x).f`: Postgres читає їх і як колонку, і як виклик
- * `f(x)`. Кожен рядок ланцюжка, а не лише останній: у `(d).g[1]`, `(d).g.id` і
- * `(d).g.*` викликом є `g`, за яким іде ще ланка. У `ColumnRef` перший рядок —
- * псевдонім, параметр чи схема, а не виклик; середній теж беремо, бо в
- * `LANGUAGE sql` запис `p.g.*` кличе `g(p)`.
- */
-export function attributeNames(value: unknown): string[] {
-  if (Array.isArray(value)) return value.flatMap(attributeNames)
-  if (typeof value !== "object" || value === null) return []
-  const node = value as Record<string, unknown>
-  const ref = node.ColumnRef as { fields?: unknown[] } | undefined
-  const { indirection } = (node.A_Indirection ?? {}) as {
-    indirection?: unknown[]
-  }
-  const found = [
-    ...(ref?.fields?.slice(1) ?? []),
-    ...(indirection ?? []),
-  ].flatMap(
-    (link) => (link as { String?: { sval?: string } }).String?.sval ?? []
-  )
-  return [...found, ...Object.values(node).flatMap(attributeNames)]
-}
-
-/**
- * Чи кличе підпрограму й запис `x.f`: агрегат або функція, що має хоч один
- * вхідний параметр. Рівно один не потрібен: решту доповнюють `DEFAULT` і
- * `VARIADIC`. Типу першого параметра не звіряємо: у `LANGUAGE sql` запис `p.f`
- * кличе `f(p)` і для скалярного `p`.
- */
-export function callableAsAttribute(unit: VerbatimUnit): boolean {
-  if (unit.class === "aggregate") return true
-  const fn = (unit.tree as { CreateFunctionStmt?: object }).CreateFunctionStmt
-  return (
-    fn !== undefined &&
-    inputArgumentTypes(fn as Parameters<typeof inputArgumentTypes>[0]).length >
-      0
-  )
-}
-
-/**
  * Тексти виразу plpgsql як оператори SQL. На відміну від
  * `plpgsqlExpressionTrees` ціль присвоєння теж читається: індекс
  * `a[public.f()] := …` — виклик; нерозбірна межа присвоєння — `undefined`
@@ -983,6 +944,7 @@ class Walk {
       return
     }
     const qualified = `${schema}.${name}`
+    const key = qualifiedName(schema, name)
     if (schema === "pg_catalog") {
       if (!this.scope.builtins.has(name)) this.report(chain, "call", qualified)
       return
@@ -990,7 +952,7 @@ class Walk {
     // Межа двох суддів: виклик функції множини відмовляє `checkFunctionCallers`
     // за тим самим набором `platformSetFunctions`, а тіло судиться як власний
     // корінь (`queryHeads`).
-    if (this.scope.sets.has(qualified)) return
+    if (this.scope.sets.has(key)) return
     const routines = this.index.routinesNamed(name, schema)
     if (routines.length > 0) {
       if (routines.some((u) => u.class !== "function")) {
@@ -1000,8 +962,7 @@ class Walk {
       }
       return
     }
-    if (!this.scope.trusted.has(qualified))
-      this.report(chain, "call", qualified)
+    if (!this.scope.trusted.has(key)) this.report(chain, "call", qualified)
   }
 
   /**
@@ -1014,7 +975,7 @@ class Walk {
     const routines = this.index
       .routinesNamed(name)
       .filter((u) => u.class !== "function" || callableAsAttribute(u))
-      .filter((u) => !this.scope.sets.has(`${u.schema}.${u.name}`))
+      .filter((u) => !this.scope.sets.has(qualifiedName(u.schema, u.name)))
     if (routines.some((u) => u.class !== "function")) {
       this.report(chain, "call", name)
       return
@@ -1036,20 +997,21 @@ class Walk {
       return
     }
     const qualified = `${schema}.${name}`
+    const key = qualifiedName(schema, name)
     const views = this.index.viewsNamed(schema, name)
     for (const view of views) this.enqueue(view, chain)
-    const table = this.scope.readable.get(qualified)
+    const table = this.scope.readable.get(key)
     if (table === undefined) {
       if (views.length === 0) this.report(chain, "relation", qualified)
       return
     }
-    if (!this.step.quiet) this.relations.push({ chain, relation: qualified })
+    if (!this.step.quiet) this.relations.push({ chain, relation: key })
     // Ключ обходу ділить множину з ідентичностями одиниць, тож складається
     // тим самим правилом `identity.ts`. Політики читання судяться завжди в
     // контексті `session`, тож таблиця — раз.
-    const key = unitIdentity("table", schema, name)
-    if (this.visited.has(key)) return
-    this.visited.set(key, "session")
+    const step = unitIdentity("table", schema, name)
+    if (this.visited.has(step)) return
+    this.visited.set(step, "session")
     if (table.rowLevelSecurity !== "off")
       for (const policy of this.index.policiesOn(table))
         this.enqueue(policy, chain)

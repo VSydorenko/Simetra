@@ -34,6 +34,7 @@ import {
   PRINCIPAL_PROVISION_FUNCTION,
 } from "./principal-names"
 import { SERVICE_USERS_TABLE, serviceKindsSql } from "./service-users"
+import { LOCALS, local } from "../plpgsql-text"
 
 const q = quoteIdent
 
@@ -121,7 +122,7 @@ export function principalProvisionFunction(
   const indent = (lines: readonly string[]) => lines.map((l) => `  ${l}`)
   const snapshot = rightsSnapshotLines(contracts, physical, style)
   const u = (column: string) => `u.${q(column)}`
-  const exists = `PERFORM 1 FROM ${qualified(users.table)} u WHERE ${u(users.keyColumn)} = p_user;`
+  const exists = `PERFORM 1 FROM ${qualified(users.table)} u WHERE ${u(users.keyColumn)} = $2;`
   const conflict = `RAISE EXCEPTION USING ERRCODE = '${E.conflict.errcode}', MESSAGE = '${E.conflict.message}', DETAIL = '${E.conflict.exists}';`
   // Наявний `id` — `exists`, як у гілці створення ядра. Окремої перевірки до
   // вставки немає: `23505` ловить і наявний рядок, і паралельну вставку того
@@ -129,7 +130,7 @@ export function principalProvisionFunction(
   // порушення іншого ключа виходить далі.
   const insertUser = [
     "BEGIN",
-    `  INSERT INTO ${qualified(users.table)} (${[users.keyColumn, users.descriptionColumn, users.kindColumn].map(q).join(", ")}) VALUES (p_user, p_description, p_kind);`,
+    `  INSERT INTO ${qualified(users.table)} (${[users.keyColumn, users.descriptionColumn, users.kindColumn].map(q).join(", ")}) VALUES ($2, $4, $3);`,
     "EXCEPTION WHEN unique_violation THEN",
     `  ${exists}`,
     `  IF FOUND THEN ${conflict} END IF;`,
@@ -137,7 +138,7 @@ export function principalProvisionFunction(
     "END;",
   ]
   const fact = (level: string) =>
-    `INSERT INTO ${qualified(SERVICE_USERS_TABLE)} (user_id, kind${level === "" ? "" : ", scope_kind_id, scope, member"}) VALUES (p_user, p_kind${level});`
+    `INSERT INTO ${qualified(SERVICE_USERS_TABLE)} (user_id, kind${level === "" ? "" : ", scope_kind_id, scope, member"}) VALUES ($2, $3${level});`
   const branches = kinds.flatMap((kind) => {
     const m = kind.membership
     const id = uuidLiteral(kind.kindId)
@@ -152,7 +153,7 @@ export function principalProvisionFunction(
         // ядро лише відсіює, а зміна, закомічена між ядром і замком, видна
         // кожному наступному оператору (`READ COMMITTED`). Функції фактів до
         // знімка транзакції читають живий стан; знімок пишеться нижче.
-        `SELECT * INTO v_old FROM ${qualified(m.table)} m WHERE m.${q(m.key)} = p_member FOR NO KEY UPDATE;`,
+        `SELECT * INTO v_old FROM ${qualified(m.table)} m WHERE m.${q(m.key)} = $1 FOR NO KEY UPDATE;`,
         ...ifRefuse("NOT FOUND"),
         ...ifRefuse(
           `(${rightsCheck(kind.member.rights, kind.member.updateAction, kind.member.main, "v_old", "update")}) IS NOT TRUE`
@@ -167,11 +168,11 @@ export function principalProvisionFunction(
         ...snapshot,
         // Режиму обслуговування для провізії немає: ⊆ судиться завжди.
         `INSERT INTO ${qualified(PENDING_TABLE)} (xid, kind, key, scope_kind_id, scope, maintenance)`,
-        `VALUES (txid_current(), ${sqlLiteral(PRINCIPAL_PENDING_KIND)}, p_member, ${id}, v_old.${q(m.scope)}, false)`,
+        `VALUES (txid_current(), ${sqlLiteral(PRINCIPAL_PENDING_KIND)}, $1, ${id}, v_old.${q(m.scope)}, false)`,
         "ON CONFLICT (xid, kind, scope_kind_id, key) DO NOTHING;",
         ...insertUser,
-        fact(`, ${id}, v_old.${q(m.scope)}, p_member`),
-        `UPDATE ${qualified(m.table)} m SET ${q(m.user)} = p_user WHERE m.${q(m.key)} = p_member;`,
+        fact(`, ${id}, v_old.${q(m.scope)}, $1`),
+        `UPDATE ${qualified(m.table)} m SET ${q(m.user)} = $2 WHERE m.${q(m.key)} = $1;`,
         `RETURN v_old.${q(m.version)};`,
       ]),
       "END IF;",
@@ -182,7 +183,7 @@ export function principalProvisionFunction(
       ? []
       : [
           ...ifRefuse(
-            `v_object IS DISTINCT FROM ${sqlLiteral(global.usersLabel)} OR v_root IS DISTINCT FROM p_user`
+            `v_object IS DISTINCT FROM ${sqlLiteral(global.usersLabel)} OR v_root IS DISTINCT FROM $2`
           ),
           ...ifRefuse(`NOT ${globalAdministerRights(global.assignmentsLabel)}`),
           ...snapshot,
@@ -195,20 +196,21 @@ export function principalProvisionFunction(
     `SELECT c.action, c.object, c.root INTO v_action, v_object, v_root FROM ${qualified(COMMAND_FUNCTIONS.current)}() c;`,
     `v_actor := ${CURRENT_USER};`,
     ...ifRefuse(
-      `v_actor IS NULL OR v_action IS DISTINCT FROM 'provisionPrincipal' OR p_user IS NULL OR p_kind IS NULL OR p_kind NOT IN (${serviceKindsSql()})`
+      `${local("v_actor")} IS NULL OR v_action IS DISTINCT FROM 'provisionPrincipal' OR $2 IS NULL OR $3 IS NULL OR $3 NOT IN (${serviceKindsSql()})`
     ),
     // Знімок іншого актора в транзакції — та сама відмова, що в тригера знімка.
     ...ifRefuse(
-      `EXISTS (SELECT 1 FROM ${qualified(SNAPSHOT_TABLES.header)} h WHERE h.xid = txid_current() AND h.actor IS DISTINCT FROM v_actor)`
+      `EXISTS (SELECT 1 FROM ${qualified(SNAPSHOT_TABLES.header)} h WHERE h.xid = txid_current() AND h.actor IS DISTINCT FROM ${local("v_actor")})`
     ),
-    "IF p_member IS NULL THEN",
+    "IF $1 IS NULL THEN",
     ...indent([...globalBranch, context]),
     "END IF;",
-    ...ifRefuse("v_root IS DISTINCT FROM p_member"),
+    ...ifRefuse("v_root IS DISTINCT FROM $1"),
     ...branches,
     context,
   ]
   const body = [
+    `<<${LOCALS}>>`,
     "DECLARE",
     "  v_action text;",
     "  v_object text;",

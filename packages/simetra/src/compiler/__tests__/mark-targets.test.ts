@@ -156,17 +156,18 @@ const lockOf = (table: string, targets: string) =>
   `SELECT ARRAY(SELECT k.id FROM (SELECT r.id AS id FROM public.${table} r WHERE r.id = ANY (${targets}) ORDER BY r.id FOR NO KEY UPDATE) k)`
 const isolation = "current_setting('transaction_isolation') <> 'read committed'"
 const context = (action: string, label: string) =>
-  `(SELECT simetra.command_action()) IS DISTINCT FROM '${action}' OR (SELECT simetra.command_root('${label}')) IS DISTINCT FROM p_id`
+  `(SELECT simetra.command_action()) IS DISTINCT FROM '${action}' OR (SELECT simetra.command_root('${label}')) IS DISTINCT FROM $1`
 const noRight = (action: string, table: string) =>
-  `NOT EXISTS (SELECT 1 FROM public.${table} r WHERE r.id = p_id AND ${TENANT} AND ${right(action, table)})`
+  `NOT EXISTS (SELECT 1 FROM public.${table} r WHERE r.id = $1 AND ${TENANT} AND ${right(action, table)})`
 const limit =
-  "(cardinality(v_targets_1) + cardinality(v_targets_2) + cardinality(v_targets_3) > p_limit) IS NOT FALSE"
+  "(cardinality(shell.v_targets_1) + cardinality(shell.v_targets_2) + cardinality(shell.v_targets_3) > $3) IS NOT FALSE"
 
 const partyWalk = (locked: boolean) => {
-  const both = (n: number) => (locked ? `AND w.id = ANY (v_targets_${n})` : "")
+  const both = (n: number) =>
+    locked ? `AND w.id = ANY (shell.v_targets_${n})` : ""
   return `
   WITH RECURSIVE walk(object, id, marked) AS (
-    SELECT '${PARTY}'::uuid, r.id, r.deletion_mark FROM public.party r WHERE r.id = p_id
+    SELECT '${PARTY}'::uuid, r.id, r.deletion_mark FROM public.party r WHERE r.id = $1
     UNION
     SELECT n.object, n.id, n.marked FROM walk w CROSS JOIN LATERAL (
       SELECT '${PARTY}'::uuid, r.id, r.deletion_mark FROM public.party r WHERE w.object = '${PARTY}'::uuid AND r.parent_id = w.id
@@ -179,16 +180,16 @@ const partyWalk = (locked: boolean) => {
     ) n(object, id, marked)
   )
   SELECT
-    ARRAY(SELECT w.id FROM walk w WHERE w.object = '${PARTY}'::uuid AND w.marked IS DISTINCT FROM p_mark AND w.id <> p_id ${both(1)} ORDER BY w.id),
-    ARRAY(SELECT w.id FROM walk w WHERE w.object = '${DEAL}'::uuid AND w.marked IS DISTINCT FROM p_mark ${both(2)} ORDER BY w.id),
-    ARRAY(SELECT w.id FROM walk w WHERE w.object = '${LINE}'::uuid AND w.marked IS DISTINCT FROM p_mark ${both(3)} ORDER BY w.id)`
+    ARRAY(SELECT w.id FROM walk w WHERE w.object = '${PARTY}'::uuid AND w.marked IS DISTINCT FROM $2 AND w.id <> $1 ${both(1)} ORDER BY w.id),
+    ARRAY(SELECT w.id FROM walk w WHERE w.object = '${DEAL}'::uuid AND w.marked IS DISTINCT FROM $2 ${both(2)} ORDER BY w.id),
+    ARRAY(SELECT w.id FROM walk w WHERE w.object = '${LINE}'::uuid AND w.marked IS DISTINCT FROM $2 ${both(3)} ORDER BY w.id)`
 }
 
-/** Довідники замикання `Party` у порядку §5.3: власник раніше за підлеглий. */
+/** Довідники замикання `Party` у порядку проєкту: власник раніше за підлеглий. */
 const CLOSURE = [
-  ["party", "v_targets_1", PARTY],
-  ["deal", "v_targets_2", DEAL],
-  ["aline", "v_targets_3", LINE],
+  ["party", "shell.v_targets_1", PARTY],
+  ["deal", "shell.v_targets_2", DEAL],
+  ["aline", "shell.v_targets_3", LINE],
 ] as const
 
 /** Усі знайдені й строго зростають. */
@@ -202,7 +203,7 @@ describe("<t>_mark_targets: order of steps", () => {
   const firstWalk = (s: ReturnType<typeof stepsOf>) =>
     s.at("execsql", partyWalk(false))
   const lastLock = (s: ReturnType<typeof stepsOf>) =>
-    s.at("execsql", lockOf("aline", "v_targets_3"))
+    s.at("execsql", lockOf("aline", "shell.v_targets_3"))
 
   it("refuses outside READ COMMITTED before anything else", () => {
     const s = stepsOf("party")
@@ -242,7 +243,7 @@ describe("<t>_mark_targets: order of steps", () => {
     expectOrder([
       firstWalk(s),
       ...judged,
-      s.at("execsql", lockOf("party", "v_targets_1")),
+      s.at("execsql", lockOf("party", "shell.v_targets_1")),
     ])
     for (const index of judged) {
       expect(s.refusal(index)).toEqual(
@@ -256,9 +257,9 @@ describe("<t>_mark_targets: order of steps", () => {
     const s = stepsOf("party")
     const index = s.ifAt(limit)
     expectOrder([
-      s.ifAt(denied("aline", "v_targets_3")),
+      s.ifAt(denied("aline", "shell.v_targets_3")),
       index,
-      s.at("execsql", lockOf("party", "v_targets_1")),
+      s.at("execsql", lockOf("party", "shell.v_targets_1")),
     ])
     expect(s.refusal(index)).toEqual(
       expect.arrayContaining([
@@ -289,11 +290,11 @@ describe("<t>_mark_targets: order of steps", () => {
     expect(index).toBe(lastLock(s) + 1)
     // Між обходами набір кожного довідника заміняють ключі самого замка.
     expect(functionOf("party").sql.match(/INTO [^;]+/g)).toEqual([
-      "INTO v_targets_1, v_targets_2, v_targets_3",
-      "INTO v_targets_1",
-      "INTO v_targets_2",
-      "INTO v_targets_3",
-      "INTO v_targets_1, v_targets_2, v_targets_3",
+      "INTO shell.v_targets_1, shell.v_targets_2, shell.v_targets_3",
+      "INTO shell.v_targets_1",
+      "INTO shell.v_targets_2",
+      "INTO shell.v_targets_3",
+      "INTO shell.v_targets_1, shell.v_targets_2, shell.v_targets_3",
     ])
   })
 
@@ -334,7 +335,7 @@ describe("<t>_mark_targets: closure and rights", () => {
       `w.object = '${VENDOR}'::uuid AND r.owner_type = 'vendor' AND r.owner_id = w.id`
     )
     expect(sql).not.toContain("'party'")
-    expect(sql).not.toContain("v_targets_1")
+    expect(sql).not.toContain("shell.v_targets_1")
   })
 
   // Право цілі — дія її довідника; кореня довідника прав — `administerRights`.
@@ -344,8 +345,8 @@ describe("<t>_mark_targets: closure and rights", () => {
     expectOrder([
       s.ifAt(context("administerRights", root)),
       s.ifAt(noRight("administerRights", root)),
-      s.ifAt(denied("note", "v_targets_2")),
-      s.at("execsql", lockOf("note", "v_targets_2")),
+      s.ifAt(denied("note", "shell.v_targets_2")),
+      s.at("execsql", lockOf("note", "shell.v_targets_2")),
     ])
     expect(functionOf(root).sql).toContain(
       `w.object = '${ORG_ASSIGNMENTS_ID}'::uuid AND r.owner_id = w.id`
@@ -372,7 +373,7 @@ describe("<t>_mark_targets: closure and rights", () => {
         `(${regions} AND ${contained(`'${action}', 'ticket', 'dimension', '00000000-0000-4000-8000-000000006060'::uuid`)})`,
       ].join(" OR ")})`
     const s = stepsOf("ticket")
-    const condition = `EXISTS (SELECT 1 FROM public.ticket r WHERE r.id = ANY (v_targets_1) AND (${TENANT} AND ${every("read")} AND ${TENANT} AND ${every("markDeletion")}) IS NOT TRUE)`
+    const condition = `EXISTS (SELECT 1 FROM public.ticket r WHERE r.id = ANY (shell.v_targets_1) AND (${TENANT} AND ${every("read")} AND ${TENANT} AND ${every("markDeletion")}) IS NOT TRUE)`
     const first = s.ifAt(condition)
     expectOrder([first, s.ifAt(condition, first + 1)])
   })
@@ -383,10 +384,10 @@ describe("<t>_mark_targets: closure and rights", () => {
     const s = stepsOf("area")
     expectOrder([
       s.ifAt(
-        "NOT EXISTS (SELECT 1 FROM public.area r WHERE r.id = p_id AND (SELECT simetra.has_right('markDeletion', 'area', 'any', NULL)))"
+        "NOT EXISTS (SELECT 1 FROM public.area r WHERE r.id = $1 AND (SELECT simetra.has_right('markDeletion', 'area', 'any', NULL)))"
       ),
       s.ifAt(
-        `EXISTS (SELECT 1 FROM public.plot r WHERE r.id = ANY (v_targets_2) AND (${[
+        `EXISTS (SELECT 1 FROM public.plot r WHERE r.id = ANY (shell.v_targets_2) AND (${[
           TENANT,
           "((r.org_id = ANY (ARRAY(SELECT simetra.rights_any('read', 'plot')))) OR (r.site_id = ANY (ARRAY(SELECT simetra.rights_container('read', 'plot', 'any', NULL)))))",
           TENANT,
@@ -394,7 +395,7 @@ describe("<t>_mark_targets: closure and rights", () => {
         ].join(" AND ")}) IS NOT TRUE)`
       ),
       s.ifAt(
-        `EXISTS (SELECT 1 FROM public.poster r WHERE r.id = ANY (v_targets_3) AND ((SELECT simetra.current_user_id()) IS NOT NULL AND ${TENANT} AND ${right("markDeletion", "poster")}) IS NOT TRUE)`
+        `EXISTS (SELECT 1 FROM public.poster r WHERE r.id = ANY (shell.v_targets_3) AND ((SELECT simetra.current_user_id()) IS NOT NULL AND ${TENANT} AND ${right("markDeletion", "poster")}) IS NOT TRUE)`
       ),
     ])
     for (const id of [AREA_ID, PLOT_ID, POSTER_ID]) {

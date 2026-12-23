@@ -38,6 +38,7 @@ import {
   issueSetSql,
   type InvitationPutKind,
 } from "./invitation-put-units"
+import { LOCALS, local } from "../plpgsql-text"
 
 const q = quoteIdent
 
@@ -140,30 +141,33 @@ export function invitationAcceptFunction(
     reason: string | null,
     where: { kind: string; scope: string; member: string } | null
   ) =>
-    `INSERT INTO ${qualified(INVITATION_JOURNAL_TABLE)} (event, reason, scope_kind_id, scope, member, actor) VALUES (${sqlLiteral(event)}, ${reason === null ? "NULL" : sqlLiteral(reason)}, ${where === null ? "NULL, NULL, NULL" : `${where.kind}, ${where.scope}, ${where.member}`}, v_actor);`
+    `INSERT INTO ${qualified(INVITATION_JOURNAL_TABLE)} (event, reason, scope_kind_id, scope, member, actor) VALUES (${sqlLiteral(event)}, ${reason === null ? "NULL" : sqlLiteral(reason)}, ${where === null ? "NULL, NULL, NULL" : `${where.kind}, ${where.scope}, ${where.member}`}, ${local("v_actor")});`
   const answer = (outcome: string, reason: string) =>
     `RETURN jsonb_build_object('outcome', ${sqlLiteral(outcome)}, 'reason', ${sqlLiteral(reason)});`
   const failed = (
     reason: string,
     where: { kind: string; scope: string; member: string } | null
   ) => [journal("failed", reason, where), answer("failed", reason)]
-  const record = { kind: "v_kind", scope: "v_scope", member: "v_member" }
+  const record = {
+    kind: "v_kind",
+    scope: local("v_scope"),
+    member: local("v_member"),
+  }
   const header = (fact: string) =>
-    `NOT EXISTS (SELECT 1 FROM ${qualified(T.header)} h WHERE h.xid = txid_current() AND h.fact = ${sqlLiteral(fact)} AND h.actor = v_actor)`
+    `NOT EXISTS (SELECT 1 FROM ${qualified(T.header)} h WHERE h.xid = txid_current() AND h.fact = ${sqlLiteral(fact)} AND h.actor = ${local("v_actor")})`
   const provenance = `t.xid = txid_current() AND t.provenance = ${sqlLiteral(INVITATION_PROVENANCE)}`
   const branches = kinds.flatMap((kind) => {
     const m = kind.membership
     const id = uuidLiteral(kind.kindId)
     const pending = [
-      `m.${q(m.key)} = v_member`,
-      `m.${q(m.scope)} = v_scope`,
+      `m.${q(m.key)} = ${local("v_member")}`,
+      `m.${q(m.scope)} = ${local("v_scope")}`,
       `m.${q(m.user)} IS NULL`,
       ...(m.deletion === undefined ? [] : [`NOT m.${q(m.deletion)}`]),
     ].join(" AND ")
-    const gone = `DELETE FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.member = v_member AND i.scope_kind_id = ${id};`
-    const changed = `(${issueSetSql(kind.catalog, physical, style, "v_member", "v_scope")}) IS DISTINCT FROM v_assignments`
-    const ids =
-      "ARRAY(SELECT (e.value ->> 'id')::uuid FROM jsonb_array_elements(v_assignments) e)"
+    const gone = `DELETE FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.member = ${local("v_member")} AND i.scope_kind_id = ${id};`
+    const changed = `(${issueSetSql(kind.catalog, physical, style, local("v_member"), local("v_scope"))}) IS DISTINCT FROM ${local("v_assignments")}`
+    const ids = `ARRAY(SELECT (e.value ->> 'id')::uuid FROM jsonb_array_elements(${local("v_assignments")}) e)`
     const inputs = issueInputs(contracts, kind.catalog, physical, style, ids)
     // Суд видавця (спека запрошень §5, «Суд видавця»): суд видачі над `issued_by`
     // запису — `update` на рядку учасника, `administerRights` у скоупі й
@@ -171,8 +175,8 @@ export function invitationAcceptFunction(
     // генератори, що в ядра видачі й черги COMMIT, лише з суб'єктом-видавцем.
     // `refuse` — що робить кожна частина, що не покриває.
     const issuer = (refuse: string) => [
-      `IF NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, "v_scope", { subject: "v_issuer" })} THEN ${refuse} END IF;`,
-      `IF NOT ${subjectUpdatesRow(contracts, kind.member.access, kind.member.rights, kind.member.main, kind.member.updateAction, "v_issuer", "v_member")} THEN ${refuse} END IF;`,
+      `IF NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, local("v_scope"), { subject: local("v_issuer") })} THEN ${refuse} END IF;`,
+      `IF NOT ${subjectUpdatesRow(contracts, kind.member.access, kind.member.rights, kind.member.main, kind.member.updateAction, local("v_issuer"), local("v_member"))} THEN ${refuse} END IF;`,
       escalationSql(
         assignmentGrantSet(
           kind.catalog,
@@ -180,13 +184,13 @@ export function invitationAcceptFunction(
           "after",
           style,
           { ids },
-          "v_scope"
+          local("v_scope")
         ),
         NO_GRANTS,
         catalogStorageKind(kind.catalog),
         {
           coverage: {
-            from: `(${userCoverageRows(contracts, physical, style, "v_issuer")}) s`,
+            from: `(${userCoverageRows(contracts, physical, style, local("v_issuer"))}) s`,
           },
           refuse,
         }
@@ -206,18 +210,24 @@ export function invitationAcceptFunction(
         // учасника, потім запис (ядро, тригер існування); зворотний порядок
         // тут дав би взаємне блокування. Перевидача, що чекала на учасника,
         // запис уже замінила — старий секрет тепер невідомий.
-        `PERFORM 1 FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.secret_hash = p_hash FOR UPDATE;`,
+        `PERFORM 1 FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.secret_hash = $1 FOR UPDATE;`,
         "IF NOT FOUND THEN",
         ...failed("unknown", null).map((l) => `  ${l}`),
         "END IF;",
         // (5) Замки, потім звірка з набором видачі тією самою формою.
-        ...issueSetLocks(kind.catalog, physical, style, "v_member", "v_scope"),
+        ...issueSetLocks(
+          kind.catalog,
+          physical,
+          style,
+          local("v_member"),
+          local("v_scope")
+        ),
         `IF ${changed} THEN`,
         `  ${gone}`,
         ...failed("changed", record).map((l) => `  ${l}`),
         "END IF;",
         // (6) Актор уже учасник скоупу: секрет дійсний, запис лишається.
-        `IF EXISTS (SELECT 1 FROM ${qualified(m.table)} m WHERE m.${q(m.scope)} = v_scope AND m.${q(m.user)} = v_actor) THEN`,
+        `IF EXISTS (SELECT 1 FROM ${qualified(m.table)} m WHERE m.${q(m.scope)} = ${local("v_scope")} AND m.${q(m.user)} = ${local("v_actor")}) THEN`,
         ...failed("already-member", record).map((l) => `  ${l}`),
         "END IF;",
         // Перша точка суду видавця — до заповнення: видалений видавець, що
@@ -234,9 +244,9 @@ export function invitationAcceptFunction(
         "BEGIN",
         ...[
           // (7) Контекст платформної дії саме цього учасника.
-          `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, jsonb_build_object('action', ${sqlLiteral(acceptInvitationAction.name)}, 'object', ${sqlLiteral(kind.kindLabel)}, 'root', v_member)::text, true);`,
+          `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, jsonb_build_object('action', ${sqlLiteral(acceptInvitationAction.name)}, 'object', ${sqlLiteral(kind.kindLabel)}, 'root', ${local("v_member")})::text, true);`,
           // (8) Заповнення користувача: тригер знімка бере обидва факти до зміни.
-          `UPDATE ${qualified(m.table)} m SET ${q(m.user)} = v_actor WHERE m.${q(m.key)} = v_member;`,
+          `UPDATE ${qualified(m.table)} m SET ${q(m.user)} = ${local("v_actor")} WHERE m.${q(m.key)} = ${local("v_member")};`,
           ...ifRefuse(`${header("rights")} OR ${header("scopes")}`),
           `IF ${changed} THEN`,
           `  RAISE EXCEPTION USING ERRCODE = '${CHANGED_STATE}';`,
@@ -247,7 +257,7 @@ export function invitationAcceptFunction(
           // глобального рівня рядок скоупу не серіалізує — відоме обмеження
           // (спека запрошень §10). Видавець = актор: після заповнення суд
           // тривіальний, а перша точка вже вирішила.
-          "IF v_issuer IS DISTINCT FROM v_actor THEN",
+          `IF ${local("v_issuer")} IS DISTINCT FROM ${local("v_actor")} THEN`,
           ...issuer(`RAISE EXCEPTION USING ERRCODE = '${ISSUER_STATE}';`).map(
             (line) => `  ${line}`
           ),
@@ -271,12 +281,12 @@ export function invitationAcceptFunction(
         `WHERE EXISTS (SELECT 1 FROM ${qualified(T.typed)} t WHERE ${provenance} AND t.storage = d.storage AND t.storage_id IS NOT DISTINCT FROM d.storage_id AND t.custom_role = d.custom_role);`,
         `INSERT INTO ${qualified(T.holders)} (xid, level, level_id, scope)`,
         `SELECT txid_current(), h.level, h.level_id, h.scope FROM (${inputs.holders}) h;`,
-        `INSERT INTO ${qualified(T.scopes)} (xid, scope_kind_id, scope, member, catalog) VALUES (txid_current(), ${id}, v_scope, v_member, true);`,
+        `INSERT INTO ${qualified(T.scopes)} (xid, scope_kind_id, scope, member, catalog) VALUES (txid_current(), ${id}, ${local("v_scope")}, ${local("v_member")}, true);`,
         // (10) Одноразовість: запис зникає разом із прийняттям.
         gone,
         journal("accepted", null, record),
         `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, v_context, true);`,
-        "RETURN jsonb_build_object('outcome', 'accepted', 'scopeKind', v_kind, 'scope', v_scope, 'member', v_member);",
+        `RETURN jsonb_build_object('outcome', 'accepted', 'scopeKind', v_kind, 'scope', ${local("v_scope")}, 'member', ${local("v_member")});`,
       ].map((line) => `  ${line}`),
       "END IF;",
     ]
@@ -287,7 +297,7 @@ export function invitationAcceptFunction(
     // скоуп запрошення закріпленням не звужений. Хибне значення claim —
     // помилка читача.
     `v_actor := ${CURRENT_USER};`,
-    `IF v_actor IS NULL OR ${ACT_CLAIM_SQL} OR ${CURRENT_PIN} IS NOT NULL THEN`,
+    `IF ${local("v_actor")} IS NULL OR ${ACT_CLAIM_SQL} OR ${CURRENT_PIN} IS NOT NULL THEN`,
     ...failed("actor", null).map((l) => `  ${l}`),
     "END IF;",
     // Знімок чи кеш прав початку вже є — дописані входи змішалися б із
@@ -296,13 +306,13 @@ export function invitationAcceptFunction(
       `EXISTS (SELECT 1 FROM ${qualified(T.header)} h WHERE h.xid = txid_current()) OR EXISTS (SELECT 1 FROM ${qualified(T.start)} s WHERE s.xid = txid_current())`
     ),
     // (2) Спроби одного актора — по черзі; ліміт — до пошуку секрету.
-    `PERFORM pg_advisory_xact_lock(${INVITATION_LOCK_SPACE}, hashtext(v_actor::text));`,
-    `IF (SELECT count(*) FROM ${qualified(INVITATION_JOURNAL_TABLE)} j WHERE j.actor = v_actor AND j.event = 'failed' AND j.at > now() - interval '1 hour') >= ${INVITATION_FAILED_LIMIT} THEN`,
+    `PERFORM pg_advisory_xact_lock(${INVITATION_LOCK_SPACE}, hashtext(${local("v_actor")}::text));`,
+    `IF (SELECT count(*) FROM ${qualified(INVITATION_JOURNAL_TABLE)} j WHERE j.actor = ${local("v_actor")} AND j.event = 'failed' AND j.at > now() - interval '1 hour') >= ${INVITATION_FAILED_LIMIT} THEN`,
     `  ${answer("rate-limited", "rate-limited")}`,
     "END IF;",
     // (3) Запис за хешем — без замка: замок запису береться після замка
     // учасника (крок 4), у порядку решти шляхів.
-    `SELECT i.member, i.scope_kind_id, i.scope, i.assignments, i.expires_at, i.issued_by INTO v_member, v_kind, v_scope, v_assignments, v_expires, v_issuer FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.secret_hash = p_hash;`,
+    `SELECT i.member, i.scope_kind_id, i.scope, i.assignments, i.expires_at, i.issued_by INTO v_member, v_kind, v_scope, v_assignments, v_expires, v_issuer FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.secret_hash = $1;`,
     "IF NOT FOUND THEN",
     ...failed("unknown", null).map((l) => `  ${l}`),
     "END IF;",
@@ -314,6 +324,7 @@ export function invitationAcceptFunction(
     context,
   ]
   const body = [
+    `<<${LOCALS}>>`,
     "DECLARE",
     "  v_actor uuid;",
     "  v_member uuid;",

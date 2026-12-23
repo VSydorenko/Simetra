@@ -527,7 +527,25 @@ describe("rights readers: general refusals", () => {
     ).toEqual([KEY])
   })
 
+  it("accepts a variable with the label of its block", () => {
+    expect(
+      observeProbe(
+        "adopted",
+        plpgsqlProbe(`${BASE} WHERE r.id = shell.v_id`),
+        "rights"
+      )
+    ).toEqual([KEY])
+  })
+
   it.each<[string, string, string?, string?]>([
+    [
+      "an undeclared name under the block label",
+      `${BASE} WHERE r.id = shell.v_other`,
+    ],
+    [
+      "a relation alias that shadows the block label",
+      `${BASE} CROSS JOIN public.task shell WHERE r.id = shell.v_id`,
+    ],
     [
       "a variable named like a column",
       `${BASE} WHERE r.id = archetype`,
@@ -620,7 +638,7 @@ describe("rights readers: named form of invitation_accept", () => {
   const accept = (alias: string, statement?: string) =>
     plpgsqlProbe(
       statement ??
-        `PERFORM 1 FROM public.org_role_assignments ${alias} WHERE ${alias}.id = ANY (ARRAY(SELECT (e.value ->> 'id')::uuid FROM jsonb_array_elements(v_assignments) e))`,
+        `PERFORM 1 FROM public.org_role_assignments ${alias} WHERE ${alias}.id = ANY (ARRAY(SELECT (e.value ->> 'id')::uuid FROM jsonb_array_elements(shell.v_assignments) e))`,
       "v_assignments jsonb; v_other jsonb;",
       "invitation_accept(p_hash bytea)"
     )
@@ -631,14 +649,18 @@ describe("rights readers: named form of invitation_accept", () => {
   })
 
   const base = (alias: string) =>
-    `PERFORM 1 FROM public.org_role_assignments ${alias} WHERE ${alias}.id = ANY (ARRAY(SELECT (e.value ->> 'id')::uuid FROM jsonb_array_elements(v_assignments) e))`
+    `PERFORM 1 FROM public.org_role_assignments ${alias} WHERE ${alias}.id = ANY (ARRAY(SELECT (e.value ->> 'id')::uuid FROM jsonb_array_elements(shell.v_assignments) e))`
   it.each(
     ["l", "a"].flatMap((alias) =>
       (
         [
           [
             "another variable",
-            (s: string) => s.replace("(v_assignments)", "(v_other)"),
+            (s: string) => s.replace("v_assignments)", "v_other)"),
+          ],
+          [
+            "the variable without the block label",
+            (s: string) => s.replace("shell.v_assignments", "v_assignments"),
           ],
           ["<>", (s: string) => s.replace(".id = ANY", ".id <> ANY")],
           [
@@ -655,12 +677,9 @@ describe("rights readers: named form of invitation_accept", () => {
             (s: string) => s.replace(" e))", " e(value)))"),
           ],
           [
-            "a relation alias that shadows the variable",
+            "a relation alias that shadows the label",
             (s: string) =>
-              s.replace(
-                " WHERE ",
-                " CROSS JOIN public.task v_assignments WHERE "
-              ),
+              s.replace(" WHERE ", " CROSS JOIN public.task shell WHERE "),
           ],
         ] as const
       ).map(([name, perturb]) => [alias, name, perturb(base(alias))] as const)

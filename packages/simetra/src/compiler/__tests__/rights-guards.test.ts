@@ -135,7 +135,7 @@ const insertInto = (statement: unknown) =>
  * підвищення версії, журнал, черга. Решта операторів кроком не є.
  */
 function steps(sql: string): string[] {
-  const context = expr("v_action IS NULL AND NOT v_maintenance")
+  const context = expr("shell.v_action IS NULL AND NOT shell.v_maintenance")
   return bodyShape(sql).flatMap((s) => {
     const trees = s.expressions.map((e) => e.tree)
     if (s.type === "if" && trees.some((t) => contains(t, context)))
@@ -209,7 +209,7 @@ const image = (operation: Operation, column: string) =>
 
 /** Причина журналу вставки призначення — оракул тесту. */
 const rootCreatorReason = (relation: string) =>
-  `CASE WHEN v_maintenance THEN 'maintenance' WHEN EXISTS (SELECT 1 FROM simetra.rights_tx_typed t WHERE t.xid = txid_current() AND t.provenance = 'root-creator' AND t.assignment = r.row_id) AND NOT EXISTS (SELECT 1 FROM simetra.rights_journal j WHERE j.xid = txid_current() AND j.relation = '${relation}' AND j.row_id = r.row_id) THEN 'root-creator' ELSE 'command' END`
+  `CASE WHEN shell.v_maintenance THEN 'maintenance' WHEN EXISTS (SELECT 1 FROM simetra.rights_tx_typed t WHERE t.xid = txid_current() AND t.provenance = 'root-creator' AND t.assignment = r.row_id) AND NOT EXISTS (SELECT 1 FROM simetra.rights_journal j WHERE j.xid = txid_current() AND j.relation = '${relation}' AND j.row_id = r.row_id) THEN 'root-creator' ELSE 'command' END`
 
 const refusal = (detail: string, table: string) =>
   `RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'command.forbidden', DETAIL = '${detail}', TABLE = '${table}';`
@@ -255,7 +255,10 @@ describe("rights guard statement triggers", () => {
         (s) =>
           s.type === "if" &&
           s.expressions.some((e) =>
-            contains(e.tree, expr("v_action IS NULL AND NOT v_maintenance"))
+            contains(
+              e.tree,
+              expr("shell.v_action IS NULL AND NOT shell.v_maintenance")
+            )
           )
       )
       // Гілка контексту — лише відмова `rights-context`.
@@ -342,12 +345,12 @@ describe("rights guard statement triggers", () => {
           expr(
             config.table.endsWith("_assignments") && operation === "INSERT"
               ? rootCreatorReason(`public.${config.table}`)
-              : "CASE WHEN v_maintenance THEN 'maintenance' ELSE 'command' END"
+              : "CASE WHEN shell.v_maintenance THEN 'maintenance' ELSE 'command' END"
           )
         )
         expect(values.actor, at).toEqual(
           expr(
-            "CASE WHEN v_maintenance THEN NULL ELSE simetra.current_user_id() END"
+            "CASE WHEN shell.v_maintenance THEN NULL ELSE simetra.current_user_id() END"
           )
         )
       })
@@ -736,7 +739,7 @@ describe("rights guard transaction check", () => {
       const context = body.findIndex((st) =>
         isDeepStrictEqual(
           st.expressions[0]?.tree,
-          tree(`SELECT v_action IS NULL OR (${maintenanceSql()})`)
+          tree(`SELECT shell.v_action IS NULL OR (${maintenanceSql()})`)
         )
       )
       expect(context, table).toBeGreaterThanOrEqual(0)
@@ -768,7 +771,7 @@ describe("rights guard transaction check", () => {
         isDeepStrictEqual(
           e.tree,
           tree(
-            "SELECT EXISTS (SELECT 1 FROM simetra.rights_tx_header WHERE xid = txid_current() AND actor IS DISTINCT FROM v_actor)"
+            "SELECT EXISTS (SELECT 1 FROM simetra.rights_tx_header WHERE xid = txid_current() AND actor IS DISTINCT FROM shell.v_actor)"
           )
         )
       )
@@ -812,7 +815,7 @@ describe("rights guard transaction check", () => {
       ).toBe(true)
       expect(statements.at(-1)!.expressions[0]!.tree, fact).toEqual(
         tree(
-          `INSERT INTO simetra.rights_tx_header (xid, fact, actor) VALUES (txid_current(), '${fact}', v_actor)`
+          `INSERT INTO simetra.rights_tx_header (xid, fact, actor) VALUES (txid_current(), '${fact}', shell.v_actor)`
         )
       )
     }
@@ -991,7 +994,7 @@ describe("rights guard transaction check", () => {
       for (const sql of [
         `SELECT DISTINCT ON (j.row_id) j.before AS doc FROM ${journal}${"parent" in config ? "" : ` AND j.row_id = ${value}`} ORDER BY j.row_id, j.seq`,
         `SELECT 1 FROM ${journal} AND j.row_id = l.id`,
-        `SELECT to_jsonb(l) AS doc FROM public.${config.table} l WHERE l.${column} = ${value}`,
+        `SELECT to_jsonb(l.*) AS doc FROM public.${config.table} l WHERE l.${column} = ${value}`,
       ])
         expect(
           contains(checkTrees, select(sql)),
@@ -1193,7 +1196,7 @@ describe("rights guard transaction check", () => {
     // рівень поза ним (Р-F1-7).
     const holders = domain.contracts.rightsCatalogs.map((catalog) =>
       tree(
-        `INSERT INTO simetra.rights_tx_holders (xid, level, level_id, scope) SELECT txid_current(), '${catalog.level.level}', ${catalog.level.level === "scope" ? `'${catalog.level.scopeKindId}'::uuid` : "NULL::uuid"}, h.scope FROM (${holderRows("all", { fullAccess: true }, catalog, domain.contracts, domain.physical, style)}) h WHERE h.actor = v_actor${catalog.level.level === "scope" ? " AND ((SELECT simetra.current_pin()) IS NULL OR h.scope = (SELECT simetra.current_pin()))" : ""}`
+        `INSERT INTO simetra.rights_tx_holders (xid, level, level_id, scope) SELECT txid_current(), '${catalog.level.level}', ${catalog.level.level === "scope" ? `'${catalog.level.scopeKindId}'::uuid` : "NULL::uuid"}, h.scope FROM (${holderRows("all", { fullAccess: true }, catalog, domain.contracts, domain.physical, style)}) h WHERE h.actor = shell.v_actor${catalog.level.level === "scope" ? " AND ((SELECT simetra.current_pin()) IS NULL OR h.scope = (SELECT simetra.current_pin()))" : ""}`
       )
     )
     expect(
@@ -1220,7 +1223,7 @@ describe("rights guard transaction check", () => {
         ),
         ...holders,
         tree(
-          "INSERT INTO simetra.rights_tx_header (xid, fact, actor) VALUES (txid_current(), 'rights', v_actor)"
+          "INSERT INTO simetra.rights_tx_header (xid, fact, actor) VALUES (txid_current(), 'rights', shell.v_actor)"
         ),
       ])
       expect(funcNames(rights!.statements), table).not.toContain(
@@ -1752,7 +1755,7 @@ describe("rights guards of membership and users outside commands", () => {
     // `current_user_id()` NULL, і `=` пропустив би заповнення будь-ким.
     expect(contextRefusals(membersFn("UPDATE").sql)).toEqual([
       tree(
-        "SELECT v_action IS NULL AND NOT v_maintenance AND EXISTS (SELECT 1 FROM old_rows o JOIN new_rows n ON n.id = o.id WHERE o.user_id IS DISTINCT FROM n.user_id AND NOT (o.user_id IS NULL AND n.user_id IS NOT DISTINCT FROM simetra.current_user_id() AND NOT EXISTS (SELECT 1 FROM public.org_member other WHERE other.org_id = n.org_id AND other.user_id = n.user_id AND other.id <> n.id)))"
+        "SELECT shell.v_action IS NULL AND NOT shell.v_maintenance AND EXISTS (SELECT 1 FROM old_rows o JOIN new_rows n ON n.id = o.id WHERE o.user_id IS DISTINCT FROM n.user_id AND NOT (o.user_id IS NULL AND n.user_id IS NOT DISTINCT FROM simetra.current_user_id() AND NOT EXISTS (SELECT 1 FROM public.org_member other WHERE other.org_id = n.org_id AND other.user_id = n.user_id AND other.id <> n.id)))"
       ),
     ])
     expect(contextRefusals(membersFn("DELETE").sql)).toEqual([])
@@ -1761,7 +1764,7 @@ describe("rights guards of membership and users outside commands", () => {
   it("refuses reactivating a user or changing its kind outside a command, allowing invalidation", () => {
     expect(contextRefusals(usersFn("UPDATE").sql)).toEqual([
       tree(
-        "SELECT v_action IS NULL AND NOT v_maintenance AND EXISTS (SELECT 1 FROM old_rows o JOIN new_rows n ON n.id = o.id WHERE o.user_kind IS DISTINCT FROM n.user_kind OR (o.invalid IS DISTINCT FROM n.invalid AND NOT (o.invalid = false AND n.invalid = true)))"
+        "SELECT shell.v_action IS NULL AND NOT shell.v_maintenance AND EXISTS (SELECT 1 FROM old_rows o JOIN new_rows n ON n.id = o.id WHERE o.user_kind IS DISTINCT FROM n.user_kind OR (o.invalid IS DISTINCT FROM n.invalid AND NOT (o.invalid = false AND n.invalid = true)))"
       ),
     ])
   })
@@ -1866,8 +1869,12 @@ describe("rights guards of root creation", () => {
         table
       ).toEqual([
         expr(rootCreatorReason(`public.${table}`)),
-        expr("CASE WHEN v_maintenance THEN 'maintenance' ELSE 'command' END"),
-        expr("CASE WHEN v_maintenance THEN 'maintenance' ELSE 'command' END"),
+        expr(
+          "CASE WHEN shell.v_maintenance THEN 'maintenance' ELSE 'command' END"
+        ),
+        expr(
+          "CASE WHEN shell.v_maintenance THEN 'maintenance' ELSE 'command' END"
+        ),
       ])
       expect(fn.requires, table).toContainEqual({
         type: "table",
@@ -1882,7 +1889,9 @@ describe("rights guards of root creation", () => {
         table
       ).toEqual(
         OPERATIONS.map(() =>
-          expr("CASE WHEN v_maintenance THEN 'maintenance' ELSE 'command' END")
+          expr(
+            "CASE WHEN shell.v_maintenance THEN 'maintenance' ELSE 'command' END"
+          )
         )
       )
     }

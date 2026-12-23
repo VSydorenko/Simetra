@@ -6,6 +6,7 @@ import {
   PLATFORM_ROLES,
   type CommandContext,
 } from "simetra/model"
+import { compileWithCodeNames } from "../../src/compiler/__tests__/fixtures/name-scope"
 import {
   MEMBER_EDITOR_ID,
   NOTE_OWN_CREATOR_ID,
@@ -102,7 +103,7 @@ describe("catalog command core", () => {
   const notices: string[] = []
 
   beforeAll(async () => {
-    const result = await compileRights(
+    const result = await compileWithCodeNames(
       withSql(
         policyDomain(
           writeRoles(),

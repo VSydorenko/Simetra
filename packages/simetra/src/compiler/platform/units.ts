@@ -43,6 +43,7 @@ import {
   RICH_TEXT_IS_EMPTY_FUNCTION,
   SCOPE_PIN_ERROR,
 } from "./names"
+import { LOCALS, local } from "../plpgsql-text"
 
 /**
  * Призначення ролей, що кличуть функцію сесії: у політиці її виконує роль
@@ -380,6 +381,7 @@ function currentUserFunction(
   principals: boolean
 ): string {
   return plpgsqlFunction(`${qualified(CURRENT_USER)}()`, "uuid", "STABLE", [
+    `<<${LOCALS}>>`,
     "DECLARE",
     `  v_claims jsonb := nullif(current_setting(${sqlLiteral(SESSION_CLAIMS_SETTING)}, true), '')::jsonb;`,
     "  v_subject text := v_claims ->> 'sub';",
@@ -390,7 +392,7 @@ function currentUserFunction(
     `    FROM ${qualified(IDENTITIES)} i`,
     `    JOIN ${qualified(users.table)} u ON u.${quoteIdent(users.keyColumn)} = i.user_id`,
     `    WHERE i.provider = ${sqlLiteral(source.providerKey)}`,
-    "      AND i.subject = v_subject",
+    `      AND i.subject = ${local("v_subject")}`,
     `      AND NOT u.${quoteIdent(users.invalidColumn)}`,
     // Службовий рядок людською гілкою не входить навіть з ідентичністю
     // (спека ключів §5.4): лише своїми гілками, з `principals` чи без.
@@ -443,8 +445,8 @@ function serviceBranches(
     "    RETURN (",
     ...machineKeyUserLines(
       users,
-      "decode(v_claims ->> 'principal_key', 'hex')",
-      ["k.user_id::text = v_subject"]
+      `decode(${local("v_claims")} ->> 'principal_key', 'hex')`,
+      [`k.user_id::text = ${local("v_subject")}`]
     ).map((line) => `      ${line}`),
     "    );",
     "  END IF;",
@@ -457,7 +459,7 @@ function serviceBranches(
     "    RETURN (",
     `      SELECT ${user(users.keyColumn)}`,
     `      FROM ${qualified(users.table)} u`,
-    `      WHERE ${user(users.keyColumn)} = v_subject::uuid`,
+    `      WHERE ${user(users.keyColumn)} = ${local("v_subject")}::uuid`,
     `        AND ${user(users.kindColumn)} = ${sqlLiteral(system)}`,
     `        AND NOT ${user(users.invalidColumn)}`,
     "    );",
@@ -522,28 +524,28 @@ function provisionFunction(users: UsersContract): string {
       "  v_user_id uuid;",
       "BEGIN",
       `  INSERT INTO ${qualified(IDENTITIES)} (provider, subject, user_id)`,
-      "  VALUES (p_provider, p_subject, p_user_id)",
+      "  VALUES ($1, $2, $3)",
       "  ON CONFLICT DO NOTHING",
       "  RETURNING user_id INTO v_user_id;",
       "  IF v_user_id IS NULL THEN",
       "    SELECT i.user_id INTO v_user_id",
       `    FROM ${qualified(IDENTITIES)} i`,
-      "    WHERE i.provider = p_provider AND i.subject = p_subject;",
+      "    WHERE i.provider = $1 AND i.subject = $2;",
       "    RETURN v_user_id;",
       "  END IF;",
       `  INSERT INTO ${qualified(users.table)} (${key}, ${quoteIdent(users.descriptionColumn)})`,
-      `  VALUES (p_user_id, left(p_display_name, ${users.descriptionLength}))`,
+      `  VALUES ($3, left($4, ${users.descriptionLength}))`,
       `  ON CONFLICT (${key}) DO NOTHING;`,
-      `  IF ${isServiceUserSql(users, "p_user_id")} THEN`,
+      `  IF ${isServiceUserSql(users, "$3")} THEN`,
       `    RAISE EXCEPTION USING ERRCODE = '${COMMAND_CORE_ERRORS.forbidden.errcode}', MESSAGE = '${COMMAND_CORE_ERRORS.forbidden.message}', DETAIL = '${COMMAND_CORE_ERRORS.forbidden.effect}', TABLE = ${sqlLiteral(users.table.name)};`,
       "  END IF;",
       "  IF EXISTS (",
       `    SELECT 1 FROM ${qualified(users.table)} u`,
-      `    WHERE u.${key} = p_user_id AND u.${quoteIdent(users.invalidColumn)}`,
+      `    WHERE u.${key} = $3 AND u.${quoteIdent(users.invalidColumn)}`,
       "  ) THEN",
       `    RAISE EXCEPTION USING ERRCODE = '${COMMAND_CORE_ERRORS.userInvalid.errcode}', MESSAGE = '${COMMAND_CORE_ERRORS.userInvalid.message}', DETAIL = '${COMMAND_CORE_ERRORS.userInvalid.provision}', TABLE = ${sqlLiteral(users.table.name)};`,
       "  END IF;",
-      "  RETURN p_user_id;",
+      "  RETURN $3;",
       "END",
     ]
   )
@@ -591,6 +593,7 @@ function onRemovedFunction(
   source: IdentitySource
 ): string {
   return plpgsqlFunction(`${qualified(ON_REMOVED)}()`, "trigger", undefined, [
+    `<<${LOCALS}>>`,
     "DECLARE",
     "  v_user_id uuid;",
     "BEGIN",
@@ -599,8 +602,8 @@ function onRemovedFunction(
     `    AND i.subject = OLD.${quoteIdent(source.keyColumn)}::text`,
     "  RETURNING i.user_id INTO v_user_id;",
     "  IF v_user_id IS NOT NULL THEN",
-    `    UPDATE ${qualified(users.table)} SET ${quoteIdent(users.invalidColumn)} = true`,
-    `    WHERE ${quoteIdent(users.keyColumn)} = v_user_id;`,
+    `    UPDATE ${qualified(users.table)} u SET ${quoteIdent(users.invalidColumn)} = true`,
+    `    WHERE u.${quoteIdent(users.keyColumn)} = ${local("v_user_id")};`,
     "  END IF;",
     "  RETURN NULL;",
     "END",

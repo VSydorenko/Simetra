@@ -1,11 +1,11 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { PLATFORM_ROLES, PROVIDER_API_ROLES } from "simetra/model"
+import { compileWithCodeNames } from "../../src/compiler/__tests__/fixtures/name-scope"
 import {
   ORG_ADMIN_ID,
   ORG_KIND_ID,
   PROJECT_FILE,
-  compileRights,
   policyDomain,
   tenantSelfService,
   type Layer,
@@ -56,7 +56,7 @@ describe("principal key functions", () => {
   const ids: Seed = {}
 
   beforeAll(async () => {
-    const result = await compileRights(
+    const result = await compileWithCodeNames(
       policyDomain(tenantSelfService(), PROJECT)
     )
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])

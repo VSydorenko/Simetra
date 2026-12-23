@@ -1365,10 +1365,8 @@ describe("core model regressions", () => {
   })
 
   // #1067: рядок сторінки `loadAfter` відкинув новіший доказ відсутності; ядро
-  // перечитало ту саму сторінку й поставило її на місце попередньої
-  // (`writePage`, `instead`), тож рядок ліг у межах крайньої сторінки, а не за
-  // самим краєм.
-  it("accepts a re-read of the edge page of a window that lands in the place of the page (#1067)", async () => {
+  // перечитало ту саму сторінку, і у вікно вона входить цілою, за краєм.
+  it("accepts a re-read of the edge page of a window whose first answer was rejected (#1067)", async () => {
     const steps: Step[] = [
       { t: "sub", v: 11 },
       { t: "sub", v: 3 },
@@ -1393,12 +1391,12 @@ describe("core model regressions", () => {
     await modelRun(runModel(steps, false, "full", [], true))
   })
 
-  // Межа дозволу вище: сторінка по два рядки, у польоті одна.
+  // Межа дозволу: сторінка по два рядки, у польоті одна, і входить вона цілою.
   it.each([
     { why: "a page after the end", now: "abcdef", grew: true },
     { why: "a page before the start", now: "efabcd", grew: true },
-    { why: "a row inside the last page", now: "abced", grew: true },
-    { why: "a row inside the first page", now: "aebcd", grew: true },
+    { why: "a row inside the last page", now: "abced", grew: false },
+    { why: "a row inside the first page", now: "aebcd", grew: false },
     { why: "a row between the edge pages", now: "abecd", grew: false },
     { why: "old keys in another order", now: "abdce", grew: false },
     { why: "an old key lost", now: "abcefg", grew: false },
