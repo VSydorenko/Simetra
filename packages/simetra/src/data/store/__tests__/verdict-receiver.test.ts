@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { keyId, pairId } from "../epoch"
 import type { Values } from "../types"
 import { PLACES, stageOf } from "./apply-oracle"
 import { TASK, isKeys, isSection, settle, taskValues } from "./core-support"
@@ -177,6 +178,57 @@ describe("the version of the signal after the write", () => {
     const got = await settled({ marks: [name], above: true, newer: true })
     expect(got).toMatchObject({ hidden: false, min: undefined, paused: 0 })
   })
+  // Сховання й слот, новіші за читання, вердикт називає раніше за надгробок. На
+  // позначку версії після них не чекало б уже жодне читання (#374).
+  const covered = (["K", "P:S"] as const).flatMap((name) =>
+    (["hidden", "removed"] as const).map((state) => [name, state] as const)
+  )
+  it.each(covered)(
+    "%s, then a newer read, then %s: no wait, no re-read",
+    async (name, state) => {
+      const w = await openRow(BOTH)
+      const version = w.fake.edit(TASK, K1, { title: "20" })
+      w.hold()
+      await w.signal(version + 5)
+      const since = w.epochs.now()
+      const old = w.fake.take(isKeys)
+      const target = name === "K" ? { keys: [K1] } : { scope: S }
+      w.commit((c) => c.purge(TASK, target))
+      await settle()
+      w.view.refresh()
+      await settle()
+      await w.drain()
+      expect(w.entry()).toMatchObject({ shown: "20", hidden: false })
+      if (state === "hidden") {
+        const lagging = w.fake.clock
+        w.fake.edit(TASK, K1, { title: "30" })
+        await w.reread()
+        await w.drain()
+        w.commit((c) => c.hide(TASK, [K1]))
+        await settle()
+        await w.drain((read) => read.answer(lagging))
+      } else {
+        const at = w.start()
+        w.commit((c) => c.apply(TASK, { rows: [], absent: [K1] }, at, null))
+        await settle()
+        await w.drain((read) => read.fail("command.unavailable"))
+      }
+      const id = name === "K" ? keyId(TASK, K1) : pairId(TASK, S)
+      expect(w.epochs.buriedSince(id, since)).toBe(true)
+      expect(w.entry()).toMatchObject({ [state]: true, min: undefined })
+      old.answer()
+      await settle()
+      expect(w.entry()).toMatchObject({ [state]: true, min: undefined })
+      // Крім хвоста відмови, запитів немає й після паузи дочитування.
+      expect(w.keyReads()).toBe(1)
+      await w.drain((read) => read.fail("command.unavailable"))
+      const before = w.reads()
+      await vi.advanceTimersByTimeAsync(PAUSE)
+      expect([w.reads() - before, w.entry().min]).toEqual([0, undefined])
+      w.close()
+    }
+  )
+
   // Решта відмов іде в правило сигналу, хоч би що сталося з рядком.
   it.each<[string, Case]>([
     ["`hide`", { marks: ["HM"], above: true, newer: true }],

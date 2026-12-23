@@ -965,10 +965,19 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       // правами, ключа): відповідь, що стартувала до purge, після нього
       // нічого не пише й не шле — ні позначки мінімальної версії рядку, який
       // вигляди тримають уже з новішого читання, ні дочитування. Рядок гоїть
-      // хвіст самої відмови.
+      // хвіст самої відмови. Причина відмови називає лише першу позначку:
+      // сховання чи слот, новіші за читання, заступають надгробок, тож ключ і
+      // збережену пару питаємо окремо. Сама заборона пари сюди не входить.
       const put = written.get(row.key)
       if (put?.result === "rejected" && put.reason === "buried") continue
-      const scope = o.rows.get(key)?.scope ?? null
+      const entry = o.rows.get(key)
+      if (
+        session.verdict
+          .marks(object, key, entry, undefined, readEpoch)
+          .some(({ kind }) => kind === "certain")
+      )
+        continue
+      const scope = entry?.scope ?? null
       // Лише горизонт витіснення: надгробок міг бути purge, а міг — хибним
       // збігом кошика. Реакція та сама, що в сховищах (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»):
       // сховати значення й перечитати ключ без `minVersion` — позначка, яку
