@@ -786,14 +786,15 @@ const SET_FUNCTION_REASON: Readonly<
     uk: "вона без SET search_path = ''",
   },
 }
-/** Причини `sql.policy-helper-correlated` (спека декларацій функцій §5.8). */
+/**
+ * Причини `sql.policy-helper-correlated` (спека декларацій функцій §5.8):
+ * порушена умова — перше речення повідомлення, виправлення — підказка, і
+ * підказка несе лише виправлення названих причин.
+ */
 const POLICY_FUNCTION_REASON: Readonly<
   Record<PolicyFunctionReason, { en: string; uk: string }>
 > = {
-  parameters: {
-    en: "it takes parameters, but a policy function is one set of keys that the query computes once, not a test of a row",
-    uk: "вона приймає параметри, а функція політики — одна множина ключів, яку запит обчислює один раз, а не перевірка рядка",
-  },
+  parameters: { en: "it takes parameters", uk: "вона приймає параметри" },
   language: { en: "its language is not sql", uk: "її мова не sql" },
   volatility: { en: "it is not STABLE", uk: "вона не STABLE" },
   returns: {
@@ -801,17 +802,60 @@ const POLICY_FUNCTION_REASON: Readonly<
     uk: "вона не повертає SETOF uuid",
   },
   openSchema: {
-    en: "its schema is not closed, so a role could reach the function past row level security; move the function to a schema that only the owner uses and that holds no function named in the metadata",
-    uk: "її схема не закрита, тож роль могла б дістатися функції повз захист рядків; перенесіть функцію в схему, якою користується лише власник і в якій немає функцій, названих у метаданих",
+    en: "its schema is not closed, so a role could reach the function past row level security",
+    uk: "її схема не закрита, тож роль могла б дістатися функції повз захист рядків",
   },
   checkOwnKey: {
-    en: "a calling policy checks a new row (its WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) with the function over a column that identifies the row of its own table (the primary key, or a column of a composite or missing primary key or a unique column, when it is in no foreign key) or in a form the compiler does not recognize, but the set holds no key of a new row and for UPDATE sees only the old row; if such a column names the tenant and is not the whole primary key, declare a foreign key on it; in an explicit WITH CHECK call the function only as an atom over another column of the policy table, <reference column> IN (SELECT <schema>.g()), or, in a table without a reference column, write a check without a policy function that binds the row to the actor, such as <owner column> = <actor function>, never a constant",
-    uk: "політика-викликач перевіряє новий рядок (її WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) функцією над колонкою, що називає рядок власної таблиці (первинний ключ, а також колонка складеного чи відсутнього первинного ключа або унікальна колонка, якщо вона не входить у зовнішній ключ), або у формі, якої компілятор не розпізнав, але в множині немає ключа нового рядка, а для UPDATE вона бачить лише старий рядок; якщо така колонка називає тенанта й не є всім первинним ключем, оголосіть на ній зовнішній ключ; у явному WITH CHECK кличте функцію лише атомом над іншою колонкою таблиці політики, <носій посилання> IN (SELECT <схема>.g()), а в таблиці без носія посилання пишіть перевірку без функції політики, що прив'язує рядок до актора, наприклад <колонка власника> = <функція актора>, ніколи не константою",
+    en: "a calling policy checks a new row (its WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) with the function over a column that identifies the row of its own table (the primary key, or a column of a composite or missing primary key or a unique column, when it is in no foreign key) or in a form the compiler does not recognize, but the set holds no key of a new row and for UPDATE sees only the old row",
+    uk: "політика-викликач перевіряє новий рядок (її WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) функцією над колонкою, що називає рядок власної таблиці (первинний ключ, а також колонка складеного чи відсутнього первинного ключа або унікальна колонка, якщо вона не входить у зовнішній ключ), або у формі, якої компілятор не розпізнав, але в множині немає ключа нового рядка, а для UPDATE вона бачить лише старий рядок",
   },
   policyRoles: {
-    en: "a calling policy names in TO PUBLIC, CURRENT_USER, a role without a session or a platform, provider or predefined role outside the purposes; name only roles of the user or command purposes or named external roles (a Supabase name such as authenticated is not external: rename the role)",
-    uk: "політика-викликач називає в TO PUBLIC, CURRENT_USER, роль без сесії або роль платформи, провайдера чи передвизначену роль поза призначеннями; називайте лише ролі призначень user чи command або іменовані зовнішні ролі (ім'я Supabase на зразок authenticated зовнішнім не є: перейменуйте роль)",
+    en: "a calling policy names in TO PUBLIC, CURRENT_USER, a role without a session or a platform, provider or predefined role outside the purposes",
+    uk: "політика-викликач називає в TO PUBLIC, CURRENT_USER, роль без сесії або роль платформи, провайдера чи передвизначену роль поза призначеннями",
   },
+}
+
+/** Одна форма на причини `parameters`, `language`, `volatility` і `returns`. */
+const POLICY_FUNCTION_SHAPE = {
+  en: `A policy function is one set of keys that the query computes once, not a test of a row: it takes no parameters and is RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, in a closed schema. Call it as <column> IN (SELECT <schema>.f()).`,
+  uk: `Функція політики — одна множина ключів, яку запит обчислює один раз, а не перевірка рядка: вона не має параметрів і є RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, у закритій схемі. Кличте її як <колонка> IN (SELECT <схема>.f()).`,
+}
+
+const POLICY_FUNCTION_FIX: Readonly<
+  Record<PolicyFunctionReason, { en: string; uk: string }>
+> = {
+  parameters: POLICY_FUNCTION_SHAPE,
+  language: POLICY_FUNCTION_SHAPE,
+  volatility: POLICY_FUNCTION_SHAPE,
+  returns: POLICY_FUNCTION_SHAPE,
+  openSchema: {
+    en: "Move the function to a closed schema: not public, no role but the owner has USAGE on it or needs it, and it holds no function named in the metadata. A schema is opened by a grant of USAGE on it, also through ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, by a grant to another role on a table, view, sequence, type or function in it, by a table of a kind, by a function declared with callers and by a function named in the metadata (the set function of a scope kind, the values function of a dimension, the handler of a subscription). To move the function: put its CREATE FUNCTION <schema>.f() into sql/<schema>/, call it as <column> IN (SELECT <schema>.f()) in every policy and by the new name in every other policy function, remove its verbatim GRANT and REVOKE (the platform derives EXECUTE from TO of the policies) and drop its old identity from sql-debt.json with simetra fix. Grant nobody USAGE on the new schema.",
+    uk: "Перенесіть функцію в закриту схему: не public, жодна роль, крім власника, не має на неї USAGE і не потребує його, і в ній немає функцій, названих у метаданих. Схему відкриває грант USAGE на неї, зокрема через ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, грант іншій ролі на таблицю, подання, послідовність, тип чи функцію в ній, таблиця виду, функція, задекларована з викликачами, і функція, названа в метаданих (функція множини виду скоупу, функція значень виміру, обробник підписки). Щоб перенести функцію: покладіть її CREATE FUNCTION <схема>.f() у sql/<схема>/, кличте її як <колонка> IN (SELECT <схема>.f()) у кожній політиці й за новим ім'ям у кожній іншій функції політики, приберіть її дослівні GRANT і REVOKE (EXECUTE платформа виводить з TO політик) і вилучіть стару ідентичність із sql-debt.json через simetra fix. USAGE на нову схему не давайте нікому.",
+  },
+  checkOwnKey: {
+    en: "If such a column names the tenant and is not the whole primary key, declare a foreign key on it; in an explicit WITH CHECK call the function only as an atom over another column of the policy table, <reference column> IN (SELECT <schema>.g()), or, in a table without a reference column, write a check without a policy function that binds the row to the actor, such as <owner column> = <actor function>, never a constant.",
+    uk: "Якщо така колонка називає тенанта й не є всім первинним ключем, оголосіть на ній зовнішній ключ; у явному WITH CHECK кличте функцію лише атомом над іншою колонкою таблиці політики, <носій посилання> IN (SELECT <схема>.g()), а в таблиці без носія посилання пишіть перевірку без функції політики, що прив'язує рядок до актора, наприклад <колонка власника> = <функція актора>, ніколи не константою.",
+  },
+  policyRoles: {
+    en: "Name in TO only roles of the user or command purposes or named external roles (a Supabase name such as authenticated is not external: rename the role).",
+    uk: "Називайте в TO лише ролі призначень user чи command або іменовані зовнішні ролі (ім'я Supabase на зразок authenticated зовнішнім не є: перейменуйте роль).",
+  },
+}
+
+const POLICY_FUNCTION_ALTERNATIVE = {
+  en: "When the function answers with the scopes of the actor (tenants, teams), it can instead become the set function of a scope kind. Only the platform calls a set function, so the policies then call simetra.rights_scope_set('<id>'::uuid) with the id of the kind. While they still call the function directly, adding the scope kind is refused, and the refusal prints the id and the replacements.",
+  uk: "Коли функція відповідає скоупами актора (тенанти, команди), вона може натомість стати функцією множини виду скоупу. Функцію множини кличе лише платформа, тож політики тоді кличуть simetra.rights_scope_set('<id>'::uuid) з id виду. Поки вони кличуть функцію напряму, додати вид скоупу буде відмовлено, і відмова надрукує id та заміни.",
+}
+
+/** Виправлення кожної причини функції по разу, далі — інший вихід. */
+function policyFunctionHint(p: DiagnosticParams, locale: Locale): string {
+  const fixes = [String(p.reason), ...String(p.also ?? "").split(",")].flatMap(
+    (r) =>
+      Object.hasOwn(POLICY_FUNCTION_FIX, r)
+        ? [POLICY_FUNCTION_FIX[r as PolicyFunctionReason][locale]]
+        : []
+  )
+  return [...new Set(fixes), POLICY_FUNCTION_ALTERNATIVE[locale]].join(" ")
 }
 
 /** Вихід, коли функцію збігло голе ім'я, а автор мав на увазі інше. */
@@ -2075,12 +2119,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "sql.policy-helper-correlated": {
     en: (p) =>
-      `Function ${p.function} at line ${p.line} is called by a verbatim policy but is not a policy function: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.en ?? p.reason}${p.detail === undefined ? "" : ` (${p.reason === "openSchema" ? "opened by" : "also"}: ${p.detail})`}`,
+      `Function ${p.function} cannot serve the policy that calls it: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.en ?? p.reason}. A function that a verbatim policy calls must be a policy function; this one is at line ${p.line}${p.detail === undefined ? "" : ` (${p.reason === "openSchema" ? "opened by" : "also"}: ${p.detail})`}`,
     uk: (p) =>
-      `Функцію ${p.function} у рядку ${p.line} кличе дослівна політика, але вона не функція політики: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.uk ?? p.reason}${p.detail === undefined ? "" : ` (${p.reason === "openSchema" ? "відкриває" : "ще"}: ${p.detail})`}`,
+      `Функція ${p.function} не годиться політиці, що її кличе: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.uk ?? p.reason}. Функція, яку кличе дослівна політика, мусить бути функцією політики; ця — у рядку ${p.line}${p.detail === undefined ? "" : ` (${p.reason === "openSchema" ? "відкриває" : "ще"}: ${p.detail})`}`,
     hint: {
-      en: `A policy calls its function as the role of the query, so the platform grants that role EXECUTE, and only a closed schema keeps the role from calling the function directly. A policy function takes no parameters and is RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, in a closed schema: not public, and no role but the owner has USAGE on it or needs it. A schema is opened by a grant of USAGE on it, also through ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, by a grant to another role on a table, view, sequence, type or function in it, by a table of a kind, by a function declared with callers and by a function named in the metadata (the set function of a scope kind, the values function of a dimension, the handler of a subscription). To move the function: put its CREATE FUNCTION <schema>.f() into sql/<schema>/, call it as <column> IN (SELECT <schema>.f()) in every policy and by the new name in every other policy function, remove its verbatim GRANT and REVOKE (the platform derives EXECUTE from TO of the policies) and drop its old identity from sql-debt.json with simetra fix. Grant nobody USAGE on the new schema. When the function answers with the scopes of the actor (tenants, teams), it can instead become the set function of a scope kind. Only the platform calls a set function, so the policies then call simetra.rights_scope_set('<id>'::uuid) with the id of the kind. While they still call the function directly, adding the scope kind is refused, and the refusal prints the id and the replacements.`,
-      uk: `Політика кличе свою функцію від імені ролі запиту, тож платформа дає цій ролі EXECUTE, і лише закрита схема не дає ролі викликати функцію напряму. Функція політики не має параметрів і є RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, у закритій схемі: не public, і жодна роль, крім власника, не має на неї USAGE і не потребує його. Схему відкриває грант USAGE на неї, зокрема через ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, грант іншій ролі на таблицю, подання, послідовність, тип чи функцію в ній, таблиця виду, функція, задекларована з викликачами, і функція, названа в метаданих (функція множини виду скоупу, функція значень виміру, обробник підписки). Щоб перенести функцію: покладіть її CREATE FUNCTION <схема>.f() у sql/<схема>/, кличте її як <колонка> IN (SELECT <схема>.f()) у кожній політиці й за новим ім'ям у кожній іншій функції політики, приберіть її дослівні GRANT і REVOKE (EXECUTE платформа виводить з TO політик) і вилучіть стару ідентичність із sql-debt.json через simetra fix. USAGE на нову схему не давайте нікому. Коли функція відповідає скоупами актора (тенанти, команди), вона може натомість стати функцією множини виду скоупу. Функцію множини кличе лише платформа, тож політики тоді кличуть simetra.rights_scope_set('<id>'::uuid) з id виду. Поки вони кличуть функцію напряму, додати вид скоупу буде відмовлено, і відмова надрукує id та заміни.`,
+      en: (p) => policyFunctionHint(p, "en"),
+      uk: (p) => policyFunctionHint(p, "uk"),
     },
   },
   "sql.closed-function-call": {
@@ -2837,8 +2881,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `${p.kind} "${p.name}" does not declare its scope`,
     uk: (p) => `${p.kind} "${p.name}" не оголошує свій скоуп`,
     hint: {
-      en: 'Once the project declares a scope kind, every scoped object sets "scope" to a kind name or "none".',
-      uk: 'Щойно проєкт оголошує вид скоупу, кожен об\'єкт задає "scope" як ім\'я виду або "none".',
+      en: (p) =>
+        `Once the project declares a scope kind, every scoped object sets "scope" to a kind name or "none".${p.kind === "CustomTable" ? ' With a kind name a CustomTable that is not the root also needs "scopeColumn": a uuid column that is the single column of a foreign key to the root key of the kind.' : ""}`,
+      uk: (p) =>
+        `Щойно проєкт оголошує вид скоупу, кожен об'єкт задає "scope" як ім'я виду або "none".${p.kind === "CustomTable" ? ' З іменем виду CustomTable, що не є коренем, потребує ще "scopeColumn": колонки uuid, єдиної в зовнішньому ключі на ключ кореня виду.' : ""}`,
     },
   },
   "scope.unknown-kind": {
@@ -2967,25 +3013,47 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "scope.custom-table-column": {
     en: (p) =>
-      p.column === undefined
-        ? "Scoped CustomTable must name its scope column in scopeColumn"
-        : p.unscoped !== undefined
-          ? `scopeColumn "${p.column}" is set, but the table has no scope kind`
-          : p.root !== undefined
-            ? `scopeColumn "${p.column}" is set on the root of its scope kind: the root key is the scope value`
-            : p.noRootForeignKey !== undefined
-              ? `scopeColumn "${p.column}" must be the single column of a foreign key to the root key of scope kind "${p.scope}"`
-              : `scopeColumn "${p.column}" must be a uuid column`,
+      p.unscoped !== undefined
+        ? `scopeColumn "${p.column}" is set, but the table has no scope kind`
+        : p.root !== undefined
+          ? `scopeColumn "${p.column}" is set on the root of its scope kind: the root key is the scope value`
+          : p.column === undefined
+            ? `The table of scope kind "${p.scope}" does not name its scope column in scopeColumn${p.candidates === "" ? ", and no uuid column of the table has a single-column foreign key to the root key" : ` (columns that fit: ${p.candidates})`}`
+            : `scopeColumn "${p.column}" cannot carry scope kind "${p.scope}": ${[
+                ...(p.notUuid === undefined ? [] : ["it is not a uuid column"]),
+                ...(p.noRootForeignKey === undefined
+                  ? []
+                  : [
+                      "it is not the single column of a foreign key to the root key",
+                    ]),
+              ].join(", and ")}`,
     uk: (p) =>
-      p.column === undefined
-        ? "CustomTable зі скоупом має назвати колонку скоупу в scopeColumn"
-        : p.unscoped !== undefined
-          ? `scopeColumn "${p.column}" задано, але таблиця не має виду скоупу`
+      p.unscoped !== undefined
+        ? `scopeColumn "${p.column}" задано, але таблиця не має виду скоупу`
+        : p.root !== undefined
+          ? `scopeColumn "${p.column}" задано на корені власного виду скоупу: ключ кореня і є значенням скоупу`
+          : p.column === undefined
+            ? `Таблиця виду скоупу "${p.scope}" не називає колонки скоупу в scopeColumn${p.candidates === "" ? ", і жодна її колонка uuid не має одноколонкового зовнішнього ключа на ключ кореня" : ` (підходять колонки: ${p.candidates})`}`
+            : `scopeColumn "${p.column}" не може нести вид скоупу "${p.scope}": ${[
+                ...(p.notUuid === undefined ? [] : ["це не колонка uuid"]),
+                ...(p.noRootForeignKey === undefined
+                  ? []
+                  : ["це не єдина колонка зовнішнього ключа на ключ кореня"]),
+              ].join(", і ")}`,
+    hint: {
+      en: (p) =>
+        p.unscoped !== undefined
+          ? "Set scope to a scope kind of the project, or remove scopeColumn."
           : p.root !== undefined
-            ? `scopeColumn "${p.column}" задано на корені власного виду скоупу: ключ кореня і є значенням скоупу`
-            : p.noRootForeignKey !== undefined
-              ? `scopeColumn "${p.column}" має бути єдиною колонкою зовнішнього ключа на ключ кореня виду скоупу "${p.scope}"`
-              : `scopeColumn "${p.column}" має бути колонкою uuid`,
+            ? "Remove scopeColumn: the root of a scope kind has none."
+            : `A scoped CustomTable needs all of this: "scope": "${p.scope}"; "scopeColumn": "<column>"; that column is uuid; and in foreignKeys an entry with a "name", "columns": ["<column>"] and "references": ${p.references}.`,
+      uk: (p) =>
+        p.unscoped !== undefined
+          ? "Задайте scope як вид скоупу проєкту або приберіть scopeColumn."
+          : p.root !== undefined
+            ? "Приберіть scopeColumn: корінь виду скоупу його не має."
+            : `CustomTable зі скоупом потребує всього разом: "scope": "${p.scope}"; "scopeColumn": "<колонка>"; ця колонка — uuid; і в foreignKeys запис з "name", "columns": ["<колонка>"] і "references": ${p.references}.`,
+    },
   },
   "scope.cross-scope-redundant": {
     en: () => "crossScope has no effect: the reference is allowed without it",
@@ -4775,6 +4843,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `The platform derives this column from search and owns it, so the plan is blocked until the index or constraint is fixed. Build it over the source column "${p.field}", or remove it and rely on the prefix index that search derives for the field.`,
       uk: (p) =>
         `Цю колонку виводить із search і нею володіє платформа, тож план заблоковано, доки індекс чи обмеження не виправлено. Побудуйте його над колонкою-джерелом "${p.field}" або приберіть і покладіться на префіксний індекс, який search виводить для поля.`,
+    },
+  },
+  "customTable.sql-form": {
+    en: (p) =>
+      p.expected === "type"
+        ? `The pgType text of ${p.schema}.${p.name} is not exactly one type name`
+        : `The SQL text of ${p.schema}.${p.name} is not exactly one expression`,
+    uk: (p) =>
+      p.expected === "type"
+        ? `Текст pgType таблиці ${p.schema}.${p.name} — не рівно одна назва типу`
+        : `Текст SQL таблиці ${p.schema}.${p.name} — не рівно один вираз`,
+    hint: {
+      en: (p) =>
+        p.expected === "type"
+          ? 'The platform puts this text into DDL as it is, so it holds one type name with an optional modifier and array bounds, such as numeric(12,2), extensions.vector(3) or text[]. Write NOT NULL, the default and the collation in the fields "notNull", "default" and "collation" of the column. Instead of serial use an integer type with nextval of a declared sequence in "default". End a -- comment with a line break or remove it, and use constants or names in the modifier.'
+          : "The platform puts this text into DDL as it is, so it holds one expression: no second element after a comma, no alias, no FROM or other clause, no semicolon, balanced parentheses, and a -- comment ends with a line break. Remove the extra part, or split the text into separate checks, index keys or columns. In a column default put an expression with COLLATE, AT TIME ZONE, IS, IN, LIKE, BETWEEN, NOT, AND or OR in parentheses: (now() AT TIME ZONE 'utc').",
+      uk: (p) =>
+        p.expected === "type"
+          ? 'Платформа вставляє цей текст у DDL як є, тож у ньому одна назва типу з необов\'язковим модифікатором і вимірами масиву, як-от numeric(12,2), extensions.vector(3) чи text[]. NOT NULL, значення за замовчуванням і колляцію пишіть у полях "notNull", "default" і "collation" колонки. Замість serial беріть цілий тип і nextval оголошеної послідовності в "default". Коментар -- закінчуйте новим рядком або приберіть, у модифікаторі лишайте константи чи імена.'
+          : "Платформа вставляє цей текст у DDL як є, тож у ньому один вираз: без другого елемента після коми, псевдоніма, FROM чи іншої частини запиту, крапки з комою, з парними дужками, а коментар -- закінчується новим рядком. Приберіть зайву частину або рознесіть текст на окремі перевірки, ключі індексу чи колонки. У значенні колонки за замовчуванням вираз із COLLATE, AT TIME ZONE, IS, IN, LIKE, BETWEEN, NOT, AND чи OR беріть у дужки: (now() AT TIME ZONE 'utc').",
     },
   },
   "customTable.column-unknown": {

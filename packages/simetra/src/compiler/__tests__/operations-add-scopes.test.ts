@@ -279,7 +279,7 @@ describe("addElement: scopes", () => {
     expect(result.changes.map((c) => c.path)).toContain(ORDERS)
   })
 
-  // Р-1151-4: до появи виду прямі виклики помилками не були, тож мутація їх не
+  // До появи виду прямі виклики помилками не були, тож мутація їх не
   // додає; вид автор записує сам з id із відмови й робить названі заміни.
   it("refuses a kind whose set function is called directly, and the refusal is enough to write it by hand", async () => {
     const files = await adoptedFolder()

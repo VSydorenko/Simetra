@@ -90,6 +90,22 @@ table — call only allowlisted builtins, functions of the model by
 SQL text are refused there. A column default may also call
 `nextval('<schema>.<sequence>')` of a sequence declared in the model.
 
+The platform puts these texts of an adopted table, and the `pgType` of a `Raw`
+column, into DDL as they are, so each holds exactly one expression or one type
+name (`customTable.sql-form`):
+
+- An expression has no second element after a comma, no alias, no `FROM` or
+  other clause and no semicolon; a `--` comment ends with a line break. Split
+  the text into separate checks, index keys or columns.
+- A column default is inserted without parentheses. Put an expression with
+  `COLLATE`, `AT TIME ZONE`, `IS`, `IN`, `LIKE`, `BETWEEN`, `NOT`, `AND` or
+  `OR` in parentheses: `(now() AT TIME ZONE 'utc')`.
+- `pgType` is a type name with an optional modifier and array bounds:
+  `numeric(12,2)`, `extensions.vector(3)`, `text[]`. `NOT NULL`, the default
+  and the collation go to the fields `notNull`, `default` and `collation`.
+  `serial` and its variants are not types: use an integer type and `nextval`
+  of a declared sequence in `default`.
+
 The shell of every judged function (volatility, `SECURITY`, `search_path`,
 `SET` options) is read from its `CREATE FUNCTION`. A separate
 `ALTER FUNCTION` that changes it is refused

@@ -341,5 +341,8 @@ describe("renderComments", () => {
       COMMENT ON COLUMN app.items.note IS 'It''s a note';"
     `)
     expect(renderComments(table())).toEqual([])
+    expect(
+      sql(renderComments(table({ name: "Owner items", comment: "Items" })))
+    ).toBe(`COMMENT ON TABLE app."Owner items" IS 'Items';`)
   })
 })

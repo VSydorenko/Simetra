@@ -50,7 +50,13 @@ import type { ReadCollector } from "./oracles"
 import { T, grant, orgRoot, readRow, scopes, taskR } from "./rights-support"
 import { K1, OBJECT, S, harness, row } from "./store-support"
 import { divergentCell, seen } from "./verdict-divergences"
-import { CELLS, titleOf, verdictOf, writeBackTo } from "./verdict-oracle"
+import {
+  CELLS,
+  titleOf,
+  verdictOf,
+  writeBackTo,
+  type Cell,
+} from "./verdict-oracle"
 import { CHANNEL, openWorld } from "./verdict-world"
 
 /*
@@ -270,15 +276,18 @@ describe("no violation outside the rows of the report", () => {
   // К1, К2 і К5 — клітинки `HM` і `HZ` живого запису, К3 і К4 — його `HZ:T`:
   // їхню послідовність і значення судить оракул, тут — лише клас порушення.
   const leaking = CELLS.filter((c) => c.leaks && c.kind !== "section")
+  // Вік збереженого значення міняє літерал рядка звіту, а не порушення.
+  const classOfRow = ({ divergence }: Cell) =>
+    divergence === 53 ? 2 : divergence
   it.each(leaking.map((cell) => [titleOf(cell), cell] as const))(
     "the leaking cell is of its own class: %s",
     async (_, cell) => {
       const { journal } = await verdictOf(cell)
-      expect(classesOf(journal.violations)).toEqual([cell.divergence])
+      expect(classesOf(journal.violations)).toEqual([classOfRow(cell)])
     }
   )
   it("every class has a leaking cell; 18 has the case below", () => {
-    const cells = new Set([18, ...leaking.map((c) => c.divergence)])
+    const cells = new Set([18, ...leaking.map(classOfRow)])
     expect(cells).toEqual(new Set(CLASSES.map((c) => c.divergence)))
   })
 
@@ -576,6 +585,19 @@ describe("the stored lines of a header that moved", () => {
       ...[undefined, undefined],
       [],
     ])
+    w.close()
+  })
+
+  // Право на S рядки довело, коли їх читали; шапка в T його не заступає.
+  it("go with the old pair, the header stays", async () => {
+    const w = await world(BOTH)
+    w.put(w.start(), "old")
+    const at = w.start()
+    w.lines(at, S)
+    w.put(w.start(), "new", { org: T })
+    expect([w.shown(), w.linesAt(), w.fired()]).toEqual(["new", at, []])
+    await purge({ scope: S })(w)
+    expect([w.shown(), w.linesAt(), w.fired()]).toEqual(["new", undefined, []])
     w.close()
   })
 
