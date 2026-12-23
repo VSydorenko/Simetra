@@ -637,6 +637,8 @@ describe("simetra/data", () => {
     for (const suffix of [".js", ".d.ts"]) {
       const exported = await names(suffix)
       expect(exported).toContain("CardHost")
+      expect(exported).toContain("useExitQuestion")
+      expect(exported).not.toContain("ExitDialog")
       expect(exported).not.toContain("useCardDraft")
       expect(exported).not.toContain("UseCardDraftInput")
     }

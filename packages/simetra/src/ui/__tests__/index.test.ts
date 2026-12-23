@@ -30,6 +30,8 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "CopyCodeButton",
     "ExitBy",
     "ExitGuard",
+    "ExitQuestion",
+    "ExitQuestionInput",
     "FieldColumn",
     "FieldEditor",
     "FieldEditorProps",
@@ -59,6 +61,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "listQuery",
     "refPresentation",
     "useCatalogEntry",
+    "useExitQuestion",
     "useNavigation",
   ])
 })
