@@ -84,6 +84,7 @@ const CURRENT_USER = "function:simetra.current_user_id()"
 /** Очікувана функція поточного користувача з тілом після `BEGIN`. */
 const currentUser = (body: string) =>
   `CREATE FUNCTION simetra.current_user_id() RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+<<shell>>
 DECLARE
   v_claims jsonb := nullif(current_setting('${SESSION_CLAIMS_SETTING}', true), '')::jsonb;
   v_subject text := v_claims ->> 'sub';
@@ -336,7 +337,7 @@ describe("platform layer", () => {
     FROM simetra.identities i
     JOIN app.users u ON u.id = i.user_id
     WHERE i.provider = 'better-auth'
-      AND i.subject = v_subject
+      AND i.subject = shell.v_subject
       AND NOT u.invalid
       AND u.user_kind IN ('human', 'agent')
   );`)
@@ -375,11 +376,11 @@ describe("platform layer", () => {
       SELECT k.user_id
       FROM simetra.principal_keys k
       JOIN public.users u ON u.id = k.user_id
-      WHERE k.secret_hash = decode(v_claims ->> 'principal_key', 'hex')
+      WHERE k.secret_hash = decode(shell.v_claims ->> 'principal_key', 'hex')
         AND k.kind = 'permanent'
         AND k.revoked_at IS NULL
         AND k.expires_at > now()
-        AND k.user_id::text = v_subject
+        AND k.user_id::text = shell.v_subject
         AND u.user_kind = 'machine'
         AND NOT u.invalid
     );
@@ -393,7 +394,7 @@ describe("platform layer", () => {
     RETURN (
       SELECT u.id
       FROM public.users u
-      WHERE u.id = v_subject::uuid
+      WHERE u.id = shell.v_subject::uuid
         AND u.user_kind = 'system'
         AND NOT u.invalid
     );
@@ -403,7 +404,7 @@ describe("platform layer", () => {
     FROM simetra.identities i
     JOIN public.users u ON u.id = i.user_id
     WHERE i.provider = 'better-auth'
-      AND i.subject = v_subject
+      AND i.subject = shell.v_subject
       AND NOT u.invalid
       AND u.user_kind IN ('human', 'agent')
   );`)
@@ -491,12 +492,12 @@ describe("platform layer", () => {
     })
     const provision = unit(model, PROVISION).sql
     expect(provision).toContain("ON CONFLICT DO NOTHING")
-    expect(provision).toContain("left(p_display_name, 60)")
+    expect(provision).toContain("left($4, 60)")
     expect(provision).toContain("ON CONFLICT (id) DO NOTHING")
     // Недійсний користувач: власний SQLSTATE платформи, перевірка після вставки
     // «Користувачів» (інакше наявна ідентичність її б проходила).
     expect(provision).toContain("ERRCODE = 'SF002'")
-    expect(provision).toContain("u.id = p_user_id AND u.invalid")
+    expect(provision).toContain("u.id = $3 AND u.invalid")
     expect(provision.indexOf("ERRCODE = 'SF002'")).toBeGreaterThan(
       provision.indexOf("ON CONFLICT (id) DO NOTHING")
     )

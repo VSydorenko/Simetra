@@ -19,10 +19,8 @@ import {
   SITE_ROLE_ID,
   markPropagationLayer,
 } from "../../src/compiler/__tests__/fixtures/mark-propagation"
-import {
-  compileRights,
-  policyDomain,
-} from "../../src/compiler/__tests__/fixtures/rights"
+import { compileWithCodeNames } from "../../src/compiler/__tests__/fixtures/name-scope"
+import { policyDomain } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
 import {
   asRole,
@@ -79,7 +77,7 @@ describe("<t>_mark_targets", () => {
   }
 
   beforeAll(async () => {
-    const result = await compileRights(
+    const result = await compileWithCodeNames(
       policyDomain(markPropagationLayer(), profileLayer())
     )
     expect(result.diagnostics).toEqual([])

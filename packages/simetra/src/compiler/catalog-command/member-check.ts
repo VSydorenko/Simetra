@@ -55,7 +55,7 @@ export function memberCheckFunction(
     [
       ...inputLines({
         table,
-        param: "p_member",
+        param: "$1",
         target: "v_in",
         shape: "p_member",
         keys,
@@ -66,9 +66,9 @@ export function memberCheckFunction(
       `v_new := jsonb_populate_record(NULL::${q(table.schema)}.${q(table.name)}, ${sqlLiteral("{}")});`,
       ...keys.map(
         (c) =>
-          `v_new.${q(c)} := CASE WHEN p_member ? ${sqlLiteral(c)} THEN v_in.${q(c)} ELSE ${defaultOf(table, c)} END;`
+          `v_new.${q(c)} := CASE WHEN $1 ? ${sqlLiteral(c)} THEN v_in.${q(c)} ELSE ${defaultOf(table, c)} END;`
       ),
-      `${scope} := p_scope;`,
+      `${scope} := $2;`,
       ...referenceChecks(
         references,
         newRow({

@@ -203,6 +203,7 @@ describe("buildPostingUnits: state rule of a posted header", () => {
 describe("buildPostingUnits: tabular sections", () => {
   it("refuses a row change while the owner is posted, reading the header with FOR KEY SHARE", () => {
     expect(bodyOf(rights, "task_checklist")).toEqual([
+      "<<shell>>",
       "DECLARE",
       "  v_owner uuid;",
       "  v_posted boolean;",
@@ -211,7 +212,7 @@ describe("buildPostingUnits: tabular sections", () => {
       `    ${REFUSE}`,
       "  END IF;",
       "  FOR v_owner IN SELECT DISTINCT o FROM unnest(ARRAY[OLD.parent_id, NEW.parent_id]) AS o WHERE o IS NOT NULL LOOP",
-      "    SELECT h.posted INTO v_posted FROM public.task h WHERE h.id = v_owner FOR KEY SHARE;",
+      "    SELECT h.posted INTO v_posted FROM public.task h WHERE h.id = shell.v_owner FOR KEY SHARE;",
       "    IF v_posted IS TRUE THEN",
       "      IF TG_OP = 'UPDATE' AND NOT (OLD.parent_id IS DISTINCT FROM NEW.parent_id OR OLD.id IS DISTINCT FROM NEW.id OR OLD.org_id IS DISTINCT FROM NEW.org_id OR OLD.line_number IS DISTINCT FROM NEW.line_number OR OLD.note IS DISTINCT FROM NEW.note) THEN",
       "        CONTINUE;",

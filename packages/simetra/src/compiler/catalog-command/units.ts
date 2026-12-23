@@ -27,7 +27,7 @@ import type {
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { hierarchyLockSql } from "../hierarchy-units"
-import { ifThen, indent } from "../plpgsql-text"
+import { LOCALS, ifThen, indent, local } from "../plpgsql-text"
 import { CURRENT_USER } from "../membership-functions"
 import { CURRENT_PIN } from "../platform/names"
 import { isSignalObject, tenantBoundary } from "../access-units"
@@ -109,6 +109,17 @@ const relation = (t: { schema: string; name: string }) =>
   `${q(t.schema)}.${q(t.name)}`
 
 const E = COMMAND_CORE_ERRORS
+
+/**
+ * Параметри ядер за позицією, а не за іменем: поле застосунку може зватися
+ * так само (`LOCALS`). Імена в сигнатурах лишаються описом для читача.
+ */
+const ITEM = "$1"
+const ROOT_ID = "$1"
+const EXPECTED_VERSION = "$2"
+const EXPECTED_VALUES = "$3"
+const MARK = "$3"
+
 /** `DETAIL` — SQL-вираз: літерал ключа чи конкатенація з `v_key`. */
 const invalid = (detail: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.invalid.errcode}', MESSAGE = '${E.invalid.message}', DETAIL = ${detail};`
@@ -963,7 +974,7 @@ export function fieldsDiffer(
   return keys
     .map(
       (c) =>
-        `(p_expected_values ? ${sqlLiteral(c)} AND (v_expected -> ${sqlLiteral(c)}) IS DISTINCT FROM (v_current -> ${sqlLiteral(c)}))`
+        `(${EXPECTED_VALUES} ? ${sqlLiteral(c)} AND (v_expected -> ${sqlLiteral(c)}) IS DISTINCT FROM (v_current -> ${sqlLiteral(c)}))`
     )
     .join(" OR ")
 }
@@ -1264,7 +1275,7 @@ function coreParts(
       // якої сили, тож відсутній і чужий рядок — та сама відмова (Рт4).
       ...ifThen("NOT FOUND", [noRight]),
       ...ifThen(
-        `${byFields ? "p_expected_values IS NULL AND " : ""}${versionOptional ? "p_expected_version IS NOT NULL AND " : ""}v_old.${q(contract.versionColumn)} IS DISTINCT FROM p_expected_version`,
+        `${byFields ? `${EXPECTED_VALUES} IS NULL AND ` : ""}${versionOptional ? `${EXPECTED_VERSION} IS NOT NULL AND ` : ""}v_old.${q(contract.versionColumn)} IS DISTINCT FROM ${EXPECTED_VERSION}`,
         [
           conflict(
             E.conflict.version,
@@ -1357,7 +1368,7 @@ function saveFunction(
       ? []
       : contract.hierarchy.lockAlways
         ? [lock]
-        : ifThen(`p_item ? ${sqlLiteral(contract.hierarchy.parent)}`, [lock])),
+        : ifThen(`${ITEM} ? ${sqlLiteral(contract.hierarchy.parent)}`, [lock])),
     ...parts.lockedOld(root, "NO KEY UPDATE", true),
     ...rightsIf(
       contract.actions.update,
@@ -1370,7 +1381,7 @@ function saveFunction(
     ...fieldsCheck(contract),
     "v_new := v_old;",
     ...contract.updateKeys.flatMap((c) =>
-      ifThen(`p_item ? ${sqlLiteral(c)}`, [`v_new.${q(c)} := v_in.${q(c)};`])
+      ifThen(`${ITEM} ? ${sqlLiteral(c)}`, [`v_new.${q(c)} := v_in.${q(c)};`])
     ),
     ...(updatedBy === undefined
       ? []
@@ -1414,7 +1425,7 @@ function saveFunction(
     [
       ...saveInputLines(contract),
       ...expectedInputLines(contract),
-      "IF p_expected_version IS NULL THEN",
+      `IF ${EXPECTED_VERSION} IS NULL THEN`,
       ...indent(createBranch),
       "ELSE",
       ...indent(updateBranch),
@@ -1423,7 +1434,7 @@ function saveFunction(
       // Після DML шапки й ТЧ, з версією «після» (реалтайм «Ядро команди»).
       ...parts.signal(
         "v_row",
-        `CASE WHEN p_expected_version IS NULL THEN ${signalOp("create")} ELSE ${signalOp("update")} END`,
+        `CASE WHEN ${EXPECTED_VERSION} IS NULL THEN ${signalOp("create")} ELSE ${signalOp("update")} END`,
         `v_row.${q(contract.versionColumn)}`
       ),
       ...resultLines(
@@ -1434,7 +1445,7 @@ function saveFunction(
         // ядра (`write-core.md` «Зміна шапки»). Обгортка, а не ключ рядка: ключ міг би збігтися з
         // колонкою застосунку. `v_old` тут завжди присвоєний: базу поряд зі
         // створенням відхилив вхід.
-        ifThen("p_expected_values IS NOT NULL", [
+        ifThen(`${EXPECTED_VALUES} IS NOT NULL`, [
           returnWithPrevious("v_result", `v_old.${q(contract.versionColumn)}`),
         ])
       ),
@@ -1488,7 +1499,7 @@ export function inputLines(spec: InputSpec): string[] {
     ...(spec.guard ?? []),
     ...(isBranched(keys)
       ? [
-          "IF p_expected_version IS NULL THEN",
+          `IF ${EXPECTED_VERSION} IS NULL THEN`,
           ...indent([unknown(keys.create)]),
           "ELSE",
           ...indent([unknown(keys.update)]),
@@ -1523,7 +1534,7 @@ const isBranched = (
 function saveInputLines(contract: CatalogCommandContract): string[] {
   return inputLines({
     table: contract.table,
-    param: "p_item",
+    param: ITEM,
     target: "v_in",
     shape: E.invalid.item,
     keys: {
@@ -1536,7 +1547,7 @@ function saveInputLines(contract: CatalogCommandContract): string[] {
     // ключів створення назвав би першим невідомим ключем `id`, а не причину.
     ...(contract.actions.create === undefined
       ? {
-          guard: ifThen("p_expected_version IS NULL", [
+          guard: ifThen(`${EXPECTED_VERSION} IS NULL`, [
             invalid(sqlLiteral(E.invalid.create)),
           ]),
         }
@@ -1559,14 +1570,14 @@ function expectedInputLines(contract: CatalogCommandContract): string[] {
   const refuse = invalid(sqlLiteral(E.invalid.expectedValues))
   const keysOf = (param: string, except: string) =>
     `ARRAY(SELECT k.k FROM jsonb_object_keys(${param}) AS k(k)${except} ORDER BY k.k)`
-  return ifThen("p_expected_values IS NOT NULL", [
+  return ifThen(`${EXPECTED_VALUES} IS NOT NULL`, [
     ...ifThen(
-      "p_expected_version IS NULL OR p_item ? 'tabular' OR p_expected_values = '{}'::jsonb",
+      `${EXPECTED_VERSION} IS NULL OR ${ITEM} ? 'tabular' OR ${EXPECTED_VALUES} = '{}'::jsonb`,
       [refuse]
     ),
     ...inputLines({
       table: contract.table,
-      param: "p_expected_values",
+      param: EXPECTED_VALUES,
       target: "v_exp",
       shape: E.invalid.expectedValues,
       keys: contract.updateKeys,
@@ -1574,7 +1585,7 @@ function expectedInputLines(contract: CatalogCommandContract): string[] {
       fail: () => refuse,
     }),
     ...ifThen(
-      `${keysOf("p_item", ` WHERE k.k <> ${sqlLiteral(contract.key)}`)} IS DISTINCT FROM ${keysOf("p_expected_values", "")}`,
+      `${keysOf(ITEM, ` WHERE k.k <> ${sqlLiteral(contract.key)}`)} IS DISTINCT FROM ${keysOf(EXPECTED_VALUES, "")}`,
       [refuse]
     ),
   ])
@@ -1587,7 +1598,7 @@ function expectedInputLines(contract: CatalogCommandContract): string[] {
 function fieldsCheck(contract: CatalogCommandContract): string[] {
   if (contract.updateKeys.length === 0) return []
   const { table, versionColumn } = contract
-  return ifThen("p_expected_values IS NOT NULL", [
+  return ifThen(`${EXPECTED_VALUES} IS NOT NULL`, [
     `v_expected := ${rowJson(table, "v_exp")};`,
     `v_current := ${rowJson(table, "v_old")};`,
     ...ifThen(fieldsDiffer(table, contract.updateKeys), [
@@ -1628,7 +1639,7 @@ function createLines(
     `v_new := jsonb_populate_record(NULL::${t}, '{}');`,
     ...contract.createKeys.map(
       (c) =>
-        `v_new.${q(c)} := CASE WHEN p_item ? ${sqlLiteral(c)} THEN v_in.${q(c)} ELSE ${defaultOf(table, c)} END;`
+        `v_new.${q(c)} := CASE WHEN ${ITEM} ? ${sqlLiteral(c)} THEN v_in.${q(c)} ELSE ${defaultOf(table, c)} END;`
     ),
     ...parts.authors.map((c) => `v_new.${q(c)} := ${CURRENT_USER};`),
     ...parts.references,
@@ -1700,14 +1711,14 @@ function headerUpdate(contract: CatalogCommandContract): string[] {
   }
   const keys = keyColumns(contract.table)
   const form = (columns: readonly string[]) => [
-    `UPDATE ${relation(contract.table)} SET ${columns
+    `UPDATE ${relation(contract.table)} r SET ${columns
       .map(
         (c) =>
-          `${q(c)} = CASE WHEN p_item ? ${sqlLiteral(c)} THEN v_in.${q(c)} ELSE ${q(c)} END`
+          `${q(c)} = CASE WHEN ${ITEM} ? ${sqlLiteral(c)} THEN v_in.${q(c)} ELSE r.${q(c)} END`
       )
       .join(
         ", "
-      )} WHERE ${q(contract.key)} = v_in.${q(contract.key)} RETURNING * INTO v_row;`,
+      )} WHERE r.${q(contract.key)} = v_in.${q(contract.key)} RETURNING * INTO v_row;`,
     // Одразу за `UPDATE`: відкликання права між замком і `UPDATE` (`READ
     // COMMITTED`) — політики застосовуються знову й дають нуль рядків.
     "GET DIAGNOSTICS v_count = ROW_COUNT;",
@@ -1724,7 +1735,7 @@ function headerUpdate(contract: CatalogCommandContract): string[] {
     `IF ${changed
       .map(
         (c) =>
-          `(p_item ? ${sqlLiteral(c)} AND v_in.${q(c)} IS DISTINCT FROM v_old.${q(c)})`
+          `(${ITEM} ? ${sqlLiteral(c)} AND v_in.${q(c)} IS DISTINCT FROM v_old.${q(c)})`
       )
       .join(" OR ")} THEN`,
     ...indent(form(contract.updateKeys)),
@@ -1741,16 +1752,16 @@ function tabularLines(
   scopeKindId: string | undefined
 ): string[] {
   if (contract.tabularSections.length === 0) {
-    return ifThen("p_item ? 'tabular'", [
+    return ifThen(`${ITEM} ? 'tabular'`, [
       invalid(sqlLiteral(E.invalid.tabular)),
     ])
   }
   const names = contract.tabularSections.map((s) => s.table.name)
-  return ifThen("p_item ? 'tabular'", [
-    ...ifThen("jsonb_typeof(p_item -> 'tabular') IS DISTINCT FROM 'object'", [
+  return ifThen(`${ITEM} ? 'tabular'`, [
+    ...ifThen(`jsonb_typeof(${ITEM} -> 'tabular') IS DISTINCT FROM 'object'`, [
       invalid(sqlLiteral(E.invalid.tabular)),
     ]),
-    `SELECT k.k INTO v_key FROM jsonb_object_keys(p_item -> 'tabular') AS k(k) WHERE k.k <> ALL (${textArray(names)}) ORDER BY k.k LIMIT 1;`,
+    `SELECT k.k INTO v_key FROM jsonb_object_keys(${ITEM} -> 'tabular') AS k(k) WHERE k.k <> ALL (${textArray(names)}) ORDER BY k.k LIMIT 1;`,
     ...ifThen("v_key IS NOT NULL", [
       invalid(`${sqlLiteral(`${E.invalid.tabular}.`)} || v_key`),
     ]),
@@ -1768,7 +1779,7 @@ function sectionLines(
 ): string[] {
   const ts = relation(section.table)
   const name = section.table.name
-  const items = `p_item -> 'tabular' -> ${sqlLiteral(name)}`
+  const items = `${ITEM} -> 'tabular' -> ${sqlLiteral(name)}`
   const detail = (suffix?: string) =>
     sqlLiteral(
       `${E.invalid.tabular}.${name}${suffix === undefined ? "" : `.${suffix}`}`
@@ -1809,7 +1820,7 @@ function sectionLines(
   // Обчислене в кожному операторі заново, нестабільне значення за
   // замовчуванням дало б перевірці одне значення, а запису — інше.
   const owned = `${elements} LEFT JOIN ${ts} o ON o.${key} = v.${key} AND o.${parent} = ${root}`
-  const afterOf = `CROSS JOIN LATERAL jsonb_populate_record(NULL::${ts}, v_after -> (x.ord - 1)::int) AS n`
+  const afterOf = `CROSS JOIN LATERAL jsonb_populate_record(NULL::${ts}, ${local("v_after")} -> (x.ord - 1)::int) AS n`
   const materialize =
     afterColumns.length === 0
       ? []
@@ -1861,7 +1872,7 @@ function sectionLines(
     ),
     `${q(section.lineNumber)} = x.ord`,
   ].join(", ")
-  return ifThen(`p_item -> 'tabular' ? ${sqlLiteral(name)}`, [
+  return ifThen(`${ITEM} -> 'tabular' ? ${sqlLiteral(name)}`, [
     ...ifThen(`jsonb_typeof(${items}) IS DISTINCT FROM 'array'`, [
       invalid(detail()),
     ]),
@@ -1892,7 +1903,7 @@ function sectionLines(
     // Видимий рядок іншого власника — та сама відмова, що невидимий
     // (`23505` нижче, спека П4 §6.6).
     ...ifThen(
-      `EXISTS (SELECT 1 FROM ${ts} r WHERE r.${key} = ANY (v_ids) AND r.${parent} <> ${root})`,
+      `EXISTS (SELECT 1 FROM ${ts} r WHERE r.${key} = ANY (${local("v_ids")}) AND r.${parent} <> ${root})`,
       [noRight]
     ),
     ...materialize,
@@ -1902,8 +1913,8 @@ function sectionLines(
     // і очікувані кількості. `DELETE` чи `UPDATE`, що зачепив менше рядків
     // (політика `DELETE`/`UPDATE` відсікла рядок, видимий замку), інакше
     // мовчки загубив би зміну — це відмова, як нуль рядків шапки.
-    `SELECT count(*) FILTER (WHERE l.${key} <> ALL (v_ids)), count(*) FILTER (WHERE l.${key} = ANY (v_ids)) INTO v_ts_delete, v_ts_update FROM (SELECT r.${key} FROM ${ts} r WHERE r.${parent} = ${root} ORDER BY r.${key} FOR NO KEY UPDATE) AS l;`,
-    `DELETE FROM ${ts} r WHERE r.${parent} = ${root} AND r.${key} <> ALL (v_ids);`,
+    `SELECT count(*) FILTER (WHERE l.${key} <> ALL (${local("v_ids")})), count(*) FILTER (WHERE l.${key} = ANY (${local("v_ids")})) INTO v_ts_delete, v_ts_update FROM (SELECT r.${key} FROM ${ts} r WHERE r.${parent} = ${root} ORDER BY r.${key} FOR NO KEY UPDATE) AS l;`,
+    `DELETE FROM ${ts} r WHERE r.${parent} = ${root} AND r.${key} <> ALL (${local("v_ids")});`,
     "GET DIAGNOSTICS v_count = ROW_COUNT;",
     ...ifThen("v_count IS DISTINCT FROM v_ts_delete", [noRight]),
     `UPDATE ${ts} r SET ${set} FROM ${elements} WHERE r.${key} = v.${key} AND r.${parent} = ${root};`,
@@ -1942,10 +1953,10 @@ function resultLines(
     `v_result := ${rowJson(table, "v_row")};`,
     ...(!tabular || contract.tabularSections.length === 0
       ? []
-      : ifThen("p_item ? 'tabular'", [
+      : ifThen(`${ITEM} ? 'tabular'`, [
           "v_tabular := '{}';",
           ...contract.tabularSections.flatMap((section) =>
-            ifThen(`p_item -> 'tabular' ? ${sqlLiteral(section.table.name)}`, [
+            ifThen(`${ITEM} -> 'tabular' ? ${sqlLiteral(section.table.name)}`, [
               `v_tabular := v_tabular || jsonb_build_object(${sqlLiteral(section.table.name)}, (SELECT coalesce(jsonb_agg(${rowJson(section.table, "r", "r.*")} ORDER BY r.${q(section.lineNumber)}), '[]') FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${root}));`,
             ])
           ),
@@ -1979,6 +1990,7 @@ export function coreFunction(
   statements: readonly string[]
 ): string {
   const body = [
+    `<<${LOCALS}>>`,
     "DECLARE",
     ...indent(declarations),
     "BEGIN",
@@ -2049,29 +2061,29 @@ function createRootFunction(
       : []),
     ...inputLines({
       table,
-      param: "p_item",
+      param: ITEM,
       target: "v_in",
       shape: E.invalid.item,
       keys: contract.createKeys,
       tabular: false,
       // ТЧ кореня заповнює наступна зміна, коли творець уже має права в
       // скоупі (спека П4 §6.13); причина — до першого невідомого ключа.
-      guard: ifThen("p_item ? 'tabular'", [
+      guard: ifThen(`${ITEM} ? 'tabular'`, [
         invalid(sqlLiteral(E.invalid.tabular)),
       ]),
       key,
       fail: invalid,
     }),
     ...(creator === undefined
-      ? ifThen("p_member IS NOT NULL OR p_member_id IS NOT NULL", [
+      ? ifThen("$2 IS NOT NULL OR $3 IS NOT NULL", [
           invalid(sqlLiteral(E.invalid.creatorMember)),
         ])
       : [
           ...ifThen(
-            "p_member IS NULL OR p_member_id IS NULL OR jsonb_typeof(p_member) IS DISTINCT FROM 'object'",
+            "$2 IS NULL OR $3 IS NULL OR jsonb_typeof($2) IS DISTINCT FROM 'object'",
             [invalid(sqlLiteral(E.invalid.creatorMember))]
           ),
-          `v_column := ${relation(creator.facts.membership.check)}(p_member, ${root});`,
+          `v_column := ${relation(creator.facts.membership.check)}($2, ${root});`,
           ...ifThen("v_column IS NOT NULL", [
             invalid(`${sqlLiteral(`${E.invalid.creatorMember}.`)} || v_column`),
           ]),
@@ -2085,7 +2097,7 @@ function createRootFunction(
     ...(creator === undefined
       ? []
       : [
-          `PERFORM ${relation(creator.facts.fn)}(${root}, p_member_id, p_member);`,
+          `PERFORM ${relation(creator.facts.fn)}(${root}, $3, $2);`,
           insertedVersion(creator.member, "v_member_version"),
         ]),
     ...visible(contract, "v_row", root, "v_result", "v_root_version"),
@@ -2094,7 +2106,7 @@ function createRootFunction(
       : visible(
           creator.member,
           "v_member_row",
-          "p_member_id",
+          "$3",
           "v_member",
           "v_member_version"
         )),
@@ -2140,7 +2152,7 @@ function markDeletionFunction(
   parts: CoreParts
 ): string {
   const { table, key } = contract
-  const root = "p_id"
+  const root = ROOT_ID
   // Ціль поширення версії не несе, тож ядро довідника, який може нею бути,
   // приймає `NULL` і повертає версію «до». CAS це не слабить: позначка змінює
   // одну колонку, а рядок цілі вже замкнено цією транзакцією переліком
@@ -2180,10 +2192,10 @@ function markDeletionFunction(
     ...(parts.updatedBy === undefined ? [] : [q(parts.updatedBy)]),
   ])
   const statements = [
-    ...ifThen("p_mark IS NULL", [invalid(sqlLiteral(E.invalid.mark))]),
+    ...ifThen(`${MARK} IS NULL`, [invalid(sqlLiteral(E.invalid.mark))]),
     ...(target
       ? []
-      : ifThen("p_expected_version IS NULL", [
+      : ifThen(`${EXPECTED_VERSION} IS NULL`, [
           invalid(sqlLiteral(E.invalid.expectedVersion)),
         ])),
     ...parts.context(action, root),
@@ -2206,7 +2218,7 @@ function markDeletionFunction(
           [posted]
         )),
     "v_new := v_old;",
-    `v_new.${mark} := p_mark;`,
+    `v_new.${mark} := ${MARK};`,
     ...(couple === undefined
       ? []
       : [`v_new.${couple.column} := ${couple.value};`]),
@@ -2224,7 +2236,7 @@ function markDeletionFunction(
       : ifThen(`v_old.${q(contract.predefinedColumn)} IS NOT NULL`, [
           invalid(sqlLiteral(E.invalid.predefined)),
         ])),
-    `UPDATE ${relation(table)} SET ${mark} = p_mark${couple === undefined ? "" : `, ${couple.column} = ${couple.value}`} WHERE ${q(key)} = ${root} RETURNING * INTO v_row;`,
+    `UPDATE ${relation(table)} r SET ${mark} = ${MARK}${couple === undefined ? "" : `, ${couple.column} = ${couple.value}`} WHERE r.${q(key)} = ${root} RETURNING * INTO v_row;`,
     // Відкликання права між замком і `UPDATE` — нуль рядків, відмова.
     "GET DIAGNOSTICS v_count = ROW_COUNT;",
     ...ifThen("v_count = 0", [noRight]),
@@ -2238,7 +2250,7 @@ function markDeletionFunction(
       root,
       false,
       target
-        ? ifThen("p_expected_version IS NULL", [
+        ? ifThen(`${EXPECTED_VERSION} IS NULL`, [
             returnWithPrevious(
               "v_result",
               `v_old.${q(contract.versionColumn)}`
@@ -2278,7 +2290,7 @@ function publicationFunction(
   parts: CoreParts
 ): string {
   const { table, key } = contract
-  const root = "p_id"
+  const root = ROOT_ID
   const rights = must(
     parts.facts.rights.actions.find((a) => a.action === action)
   )
@@ -2298,7 +2310,7 @@ function publicationFunction(
     ...(parts.updatedBy === undefined ? [] : [q(parts.updatedBy)]),
   ])
   const statements = [
-    ...ifThen("p_expected_version IS NULL", [
+    ...ifThen(`${EXPECTED_VERSION} IS NULL`, [
       invalid(sqlLiteral(E.invalid.expectedVersion)),
     ]),
     ...parts.context(action, root),
@@ -2321,7 +2333,7 @@ function publicationFunction(
       )
     ),
     ...parts.rightsIf(action, "update", "v_new", E.forbidden.newCarrier),
-    `UPDATE ${relation(table)} SET ${published} = ${value} WHERE ${q(key)} = ${root} RETURNING * INTO v_row;`,
+    `UPDATE ${relation(table)} r SET ${published} = ${value} WHERE r.${q(key)} = ${root} RETURNING * INTO v_row;`,
     "GET DIAGNOSTICS v_count = ROW_COUNT;",
     ...ifThen("v_count = 0", [noRight]),
     ...parts.signal(
@@ -2448,7 +2460,7 @@ function requiredOnPostLines(contract: CatalogCommandContract): string[] {
       )
     )
     return required.columns.flatMap(({ columns }) => [
-      `SELECT r.${q(section.lineNumber)} INTO v_line FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = p_id AND (${emptyCondition(section, columns)}) ORDER BY r.${q(section.lineNumber)} LIMIT 1;`,
+      `SELECT r.${q(section.lineNumber)} INTO v_line FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${ROOT_ID} AND (${emptyCondition(section, columns)}) ORDER BY r.${q(section.lineNumber)} LIMIT 1;`,
       ...ifThen("FOUND", [
         `RAISE EXCEPTION USING ERRCODE = '${E.requiredOnPost.errcode}', MESSAGE = '${E.requiredOnPost.message}', TABLE = ${sqlLiteral(section.table.name)}, COLUMN = ${sqlLiteral(must(columns[0]))}, DETAIL = v_line::text;`,
       ]),
@@ -2470,7 +2482,7 @@ function postingStateFunction(
   parts: CoreParts
 ): string {
   const { table, key, posting } = contract
-  const root = "p_id"
+  const root = ROOT_ID
   const post = kind === "post"
   // Контекст і право `reopen` — дії `unpost` (проведення «Операції й пакет»).
   const action = post ? "post" : "unpost"
@@ -2495,7 +2507,7 @@ function postingStateFunction(
     ...(parts.updatedBy === undefined ? [] : [q(parts.updatedBy)]),
   ])
   const statements = [
-    ...ifThen("p_expected_version IS NULL", [
+    ...ifThen(`${EXPECTED_VERSION} IS NULL`, [
       invalid(sqlLiteral(E.invalid.expectedVersion)),
     ]),
     ...parts.context(action, root),
@@ -2522,7 +2534,7 @@ function postingStateFunction(
     ...(movements === undefined
       ? []
       : [`PERFORM ${relation(movements)}(${root});`]),
-    `UPDATE ${relation(table)} SET ${sets.map(([column, to]) => `${column} = ${to}`).join(", ")} WHERE ${q(key)} = ${root} RETURNING * INTO v_row;`,
+    `UPDATE ${relation(table)} r SET ${sets.map(([column, to]) => `${column} = ${to}`).join(", ")} WHERE r.${q(key)} = ${root} RETURNING * INTO v_row;`,
     // Відкликання права між замком і `UPDATE` — нуль рядків, відмова.
     "GET DIAGNOSTICS v_count = ROW_COUNT;",
     ...ifThen("v_count = 0", [noRight]),
@@ -2559,7 +2571,7 @@ function lockFunction(
   fn: QualifiedName,
   parts: CoreParts
 ): string {
-  const root = "p_id"
+  const root = ROOT_ID
   const action = contract.actions.update
   const statements = [
     ...parts.context(action, root),
@@ -2591,7 +2603,7 @@ function deleteFunction(
   parts: CoreParts
 ): string {
   const { table, key, scopeColumn } = contract
-  const root = "p_id"
+  const root = ROOT_ID
   // Скоуп рядка «до» потрібен набору змін для write-back (`docs/architecture/client-write.md` «Спроба й write-back»); у кореня
   // виду скоупу скоуп — сам ключ, і другий запис його лише дублював би.
   const scope =
@@ -2601,7 +2613,7 @@ function deleteFunction(
   const statements = [
     // Без версії `lockedOld` дав би `conflict`: вхід без версії — помилка
     // виклику, як у позначці видалення, а не конфлікт.
-    ...ifThen("p_expected_version IS NULL", [
+    ...ifThen(`${EXPECTED_VERSION} IS NULL`, [
       invalid(sqlLiteral(E.invalid.expectedVersion)),
     ]),
     ...parts.context(action, root),
@@ -2610,7 +2622,7 @@ function deleteFunction(
     // одразу, а не підвищує її вже на `DELETE`.
     ...parts.lockedOld(root, "UPDATE"),
     ...parts.rightsIf(action, "delete", "v_old", E.forbidden.noRight),
-    `DELETE FROM ${relation(table)} WHERE ${q(key)} = ${root};`,
+    `DELETE FROM ${relation(table)} r WHERE r.${q(key)} = ${root};`,
     // Відкликання права між замком і `DELETE` — нуль рядків, відмова.
     "GET DIAGNOSTICS v_count = ROW_COUNT;",
     ...ifThen("v_count = 0", [noRight]),
@@ -2647,7 +2659,7 @@ function invitationIssueFunction(
   parts: CoreParts
 ): string {
   const { table, key } = contract
-  const root = "p_member"
+  const root = "$1"
   const action = contract.actions.update
   const m = invitation.facts.membership
   const statements = [
@@ -2670,7 +2682,7 @@ function invitationIssueFunction(
       `NOT ${scopeAdministerRights(invitation.facts.assignmentsLabel, invitation.facts.kindId, `v_old.${q(m.scope)}`)}`,
       [noRight]
     ),
-    `RETURN jsonb_build_object('expiresAt', ${relation(INVITATION_PUT_FUNCTION)}(${root}, p_hash))::text;`,
+    `RETURN jsonb_build_object('expiresAt', ${relation(INVITATION_PUT_FUNCTION)}(${root}, $2))::text;`,
   ]
   return coreFunction(
     invitationIssueFunctionName(table),
@@ -2700,7 +2712,7 @@ function principalProvisionMemberFunction(
   parts: CoreParts
 ): string {
   const { table, key } = contract
-  const root = "p_member"
+  const root = "$1"
   const m = kind.membership
   const statements = [
     ...parts.context(provisionPrincipalMemberAction.name, root),
@@ -2728,7 +2740,7 @@ function principalProvisionMemberFunction(
       `NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, `v_old.${q(m.scope)}`)}`,
       [noRight]
     ),
-    `v_before := ${relation(PRINCIPAL_PROVISION_FUNCTION)}(${root}, p_user, p_kind, p_description);`,
+    `v_before := ${relation(PRINCIPAL_PROVISION_FUNCTION)}(${root}, $2, $3, $4);`,
     `SELECT * INTO v_row FROM ${relation(table)} r WHERE r.${q(key)} = ${root};`,
     // Рядок змінила функція провізії, тож сигнал зміни (реалтайм
     // «Ядро команди») дає ядро — з версією «після», як `update` довідника.
@@ -2760,13 +2772,13 @@ function principalProvisionUsersFunction(
   global: PrincipalProvisionGlobal,
   parts: CoreParts
 ): string {
-  const root = "p_user"
+  const root = "$1"
   const statements = [
     ...parts.context(provisionPrincipalUsersAction.name, root),
     ...ifThen(`NOT ${globalAdministerRights(global.assignmentsLabel)}`, [
       noRight,
     ]),
-    `PERFORM ${relation(PRINCIPAL_PROVISION_FUNCTION)}(NULL, ${root}, p_kind, p_description);`,
+    `PERFORM ${relation(PRINCIPAL_PROVISION_FUNCTION)}(NULL, ${root}, $2, $3);`,
     "RETURN NULL;",
   ]
   return coreFunction(

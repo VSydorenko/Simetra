@@ -8,6 +8,7 @@ import {
   SESSION_CLAIMS_SETTING,
   type CommandContext,
 } from "simetra/model"
+import { compileWithCodeNames } from "../../src/compiler/__tests__/fixtures/name-scope"
 import {
   INVITATIONS,
   MEMBER_EDITOR_ID,
@@ -218,7 +219,7 @@ describe("invitations: acceptance", () => {
   })
 
   beforeAll(async () => {
-    const result = await compileRights(
+    const result = await compileWithCodeNames(
       policyDomain(
         INVITATIONS,
         adminRoles(),

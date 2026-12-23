@@ -37,6 +37,7 @@ import type {
   ObservedRelation,
   UnitParse,
 } from "./reader-types"
+import { LOCALS } from "../plpgsql-text"
 
 /**
  * Межа тенанта дослівної функції виду — платформні обгортки, що кличуть її
@@ -628,8 +629,8 @@ function listItems(node: unknown): unknown[] {
 
 /**
  * Зовнішнє значення — закрита граматика: стала, параметр (`$1`), приведення
- * такого значення, ім'я тіла (параметр, змінна, `запис.поле`,
- * `функція.параметр`), яке не затіняє псевдонім відношення запиту. Виклик
+ * такого значення, ім'я тіла (параметр, змінна, `<мітка>.<змінна>`,
+ * `запис.поле`, `функція.параметр`), яке не затіняє псевдонім відношення запиту. Виклик
  * функції, підзапит, вираз і будь-який інший вузол — відмова.
  */
 function externalValue(
@@ -657,6 +658,7 @@ function externalValue(
       if (ref.length !== 2) return false
       return (
         names.variables.has(head) ||
+        (head === LOCALS && names.variables.has(ref[1]!)) ||
         (head === names.functionName && names.params.has(ref[1]!))
       )
     }
@@ -790,7 +792,10 @@ function namedForm(
         fn !== undefined &&
         qualifiedName(fn.funcname) === "?.jsonb_array_elements" &&
         ((fn.args ?? []) as unknown[]).length === 1 &&
-        sameRef(columnRef((fn.args as unknown[])[0]), [ISSUE_SET_VARIABLE]) &&
+        sameRef(columnRef((fn.args as unknown[])[0]), [
+          LOCALS,
+          ISSUE_SET_VARIABLE,
+        ]) &&
         externalValue((fn.args as unknown[])[0], names, bound) &&
         where.length === 0 &&
         issueSetTarget(target, e)
