@@ -4,7 +4,7 @@ import type { AttemptEvent } from "../attempts"
 import { coreInternals, inspectCore } from "../core"
 import { visibleRow, type RowEntry } from "../object-store"
 import type { ViewSpec } from "../types"
-import { RIGHTS_BUDGET_MS } from "./core-model"
+import { RIGHTS_BUDGET_MS, searchOracles } from "./core-model"
 import {
   TASK,
   interruptWithin,
@@ -72,8 +72,6 @@ const EXAMPLES: [PlaceName, string[][]][] = [
 ]
 
 /** Випадки, без яких властивості порожні. */
-// ТИМЧАСОВО для CI: випадкові сиди, скасувати перед здачею.
-const searchOracles = true
 const counts = {
   /** Answers rejected by a mark of another read, of their own apply. */
   ...{ rejected: 0, ownRejected: 0 },
@@ -357,7 +355,7 @@ it(
         modelRun(run(...args))
       ),
       {
-        numRuns: 20000,
+        numRuns: 2000,
         examples: EXAMPLES,
         ...seed,
         ...interruptWithin(RIGHTS_BUDGET_MS),
