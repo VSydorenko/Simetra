@@ -25,7 +25,13 @@ import {
   notPosted,
   posted,
 } from "./catalog-command/units"
-import { ifThen, indent, readCommittedOnly } from "./plpgsql-text"
+import {
+  LOCALS,
+  ifThen,
+  indent,
+  local,
+  readCommittedOnly,
+} from "./plpgsql-text"
 import { copyColumns } from "./copy-columns"
 import { standardColumn } from "./standard-column"
 import {
@@ -357,7 +363,7 @@ function stateBody(
   }
   lines.push(
     `  FOR v_owner IN SELECT DISTINCT o FROM unnest(ARRAY[OLD.${hk}, NEW.${hk}]) AS o WHERE o IS NOT NULL LOOP`,
-    `    SELECT h.${hp} INTO v_posted FROM ${relation(header)} h WHERE h.${q(headerKey(header))} = v_owner FOR KEY SHARE;`,
+    `    SELECT h.${hp} INTO v_posted FROM ${relation(header)} h WHERE h.${q(headerKey(header))} = ${local("v_owner")} FOR KEY SHARE;`,
     "    IF v_posted IS TRUE THEN",
     ...exceptions,
     `      ${REFUSE}`,
@@ -367,6 +373,7 @@ function stateBody(
     "END"
   )
   return [
+    `<<${LOCALS}>>`,
     "DECLARE",
     "  v_owner uuid;",
     "  v_posted boolean;",
@@ -678,7 +685,7 @@ function movementFunction(
   const slots = post
     ? registers.map((r) =>
         registerSlot(r.register, input.physical, input.attributeCase, {
-          array: arrayOf(r),
+          array: local(arrayOf(r)),
           recorderType: label,
           recorderId: DOCUMENT,
         })
@@ -712,7 +719,7 @@ function movementFunction(
     // 7. Вставка з масиву запиту: явний перелік колонок без генерованих.
     ...(post
       ? registers.flatMap((r) => [
-          `INSERT INTO ${qualified(r.table)} (${r.insert.map(q).join(", ")}) SELECT ${r.insert.map((c) => `n.${q(c)}`).join(", ")} FROM unnest(${arrayOf(r)}) n;`,
+          `INSERT INTO ${qualified(r.table)} (${r.insert.map(q).join(", ")}) SELECT ${r.insert.map((c) => `n.${q(c)}`).join(", ")} FROM unnest(${local(arrayOf(r))}) n;`,
           ...(signalled.has(r)
             ? [
                 `GET DIAGNOSTICS ${INSERTED} = ROW_COUNT;`,
@@ -754,6 +761,7 @@ function movementFunction(
       : []),
   ]
   const body = [
+    `<<${LOCALS}>>`,
     "DECLARE",
     ...indent(declarations),
     "BEGIN",
@@ -856,7 +864,6 @@ export function balanceCheckFunction(
     (c) => c.origin.scopeKindId !== undefined
   )
   const touched = sqlLiteral(`${r.register.registerId}:${contract.kindLabel}:`)
-  const block = "shell"
   const [id, moment, at] = [DOCUMENT, "$2", "$3"]
   const codes = `ARRAY(SELECT jsonb_array_elements_text(coalesce(nullif(current_setting(${sqlLiteral(TOUCHED_KEYS_SETTING)}, true), ''), '{}')::jsonb -> (${touched} || ${id}::text)))`
   const narrowing = [
@@ -867,7 +874,7 @@ export function balanceCheckFunction(
     ...(carrier === undefined
       ? []
       : [`b.${q(carrier.name)} = ${documentCarrier(contract)}`]),
-    `${qualified(keyCode)}(${balance.key.map((k) => `b.${q(k)}`).join(", ")}) = ANY(${block}.v_codes)`,
+    `${qualified(keyCode)}(${balance.key.map((k) => `b.${q(k)}`).join(", ")}) = ANY(${local("v_codes")})`,
   ]
   const read = (bound: string, recorder: string) =>
     `RETURN QUERY SELECT b.* FROM ${virtualTableSource(`${qualified(balance.function)}(${bound}, ${recorder})`, balance.columns)} b WHERE ${narrowing.join(" AND ")};`
@@ -911,7 +918,7 @@ export function balanceCheckFunction(
     "RETURN;",
   ]
   const body = [
-    `<<${block}>>`,
+    `<<${LOCALS}>>`,
     "DECLARE",
     ...indent(["v_old record;", "v_action text;", "v_codes text[];"]),
     "BEGIN",

@@ -236,7 +236,7 @@ describe("<doc>_post_movements", () => {
       expect(sql.split(wrapper)).toHaveLength(2)
     }
     for (const t of ["task_hours", "task_turnover", "report_note"]) {
-      expect(sql).toContain(`FROM unnest(v_m${REGISTERS.indexOf(t) + 1})`)
+      expect(sql).toContain(`FROM unnest(shell.v_m${REGISTERS.indexOf(t) + 1})`)
     }
     const s = shape()
     // Рядки запиту нумеруються за порядком запиту (WITH ORDINALITY + ORDER BY).
@@ -299,7 +299,7 @@ describe("<doc>_post_movements", () => {
         model.physical,
         model.project.naming.attributeCase,
         {
-          array: `v_m${REGISTERS.indexOf(t) + 1}`,
+          array: `shell.v_m${REGISTERS.indexOf(t) + 1}`,
           recorderType: "'task_report'",
           recorderId: "$1",
         }
@@ -326,8 +326,8 @@ describe("<doc>_post_movements", () => {
       .filter((l) => l.trim().startsWith("WITH up AS (INSERT INTO"))
     expect(slots).toHaveLength(3)
     for (const [table, array] of [
-      ["task_hours", "v_m2"],
-      ["task_turnover", "v_m3"],
+      ["task_hours", "shell.v_m2"],
+      ["task_turnover", "shell.v_m3"],
     ] as const) {
       const mine = slots.filter((l) =>
         l.includes(`FROM public.${table} o WHERE`)
