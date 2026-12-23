@@ -73,25 +73,40 @@ Attributes on `<html>` switch what the theme offers: `data-theme` (`light`,
 application sets them and keeps the choice.
 
 The row height of a list is the variable `--spacing-row`; set it on a wrapper to
-change one list: `<div style={{ "--spacing-row": "32px" }}>`. Use whole pixels.
-A phone screen and a narrow container have their own height.
+change one list, with a CSS class or inline:
+
+```tsx
+<div style={{ "--spacing-row": "32px" } as React.CSSProperties}>
+```
+
+Use whole pixels. The standard list has its own height on a phone screen and in
+a narrow container. For a `VirtualList` in your own wrapper, the height on a
+phone is up to the wrapper.
 
 ### With Tailwind
 
-Declare the order of layers as the first line of the application stylesheet, so
-that Tailwind's base does not reset platform controls and utilities win over
-platform classes:
+Declare the order of layers so that Tailwind's base does not reset platform
+controls and utilities win over platform classes:
 
 ```css
 @layer theme, base, simetra, components, utilities;
 ```
 
+The first appearance of a layer across all stylesheets fixes the order. So the
+stylesheet with this line must load before `simetra/ui/styles.css`, or import it
+itself after the line. A line in a stylesheet that loads later changes nothing.
+
 ### Browsers
 
 The supported browsers are Chrome 123, Safari 17.5 and Firefox 128 or newer: the
-theme is written with `light-dark()`. Older browsers are not fully supported:
-theme colours there may be inexact or missing, while text, borders and actions
-stay visible.
+theme is written with `light-dark()`. Older browsers are not fully supported,
+and what a person sees there depends on the build of your application:
+
+- a build that lowers `light-dark()` in CSS (Vite does with its default targets,
+  as in the application template) keeps the theme colours, possibly inexact;
+- without lowering, popups such as the select list and the exit dialog have a
+  transparent background, and the screen is not usable. Lower `light-dark()` in
+  your build to avoid this.
 
 ## License
 

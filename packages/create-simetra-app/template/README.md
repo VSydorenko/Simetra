@@ -50,9 +50,13 @@ theme tokens; the [`simetra` README](https://www.npmjs.com/package/simetra)
 describes the tokens, the `<html>` attributes, the row height, Tailwind and the
 supported browsers.
 
+With Tailwind, your stylesheet with the `@layer` line must load before the
+platform stylesheet (put its link first in the root route), or import
+`simetra/ui/styles.css` itself after that line.
+
 Supported browsers: Chrome 123, Safari 17.5 and Firefox 128 or newer. Older
-ones are not fully supported: colours may be inexact, and the screens stay
-usable.
+ones are not fully supported. The template's build lowers `light-dark()`, so
+colours there may be inexact.
 
 ## Development database
 
