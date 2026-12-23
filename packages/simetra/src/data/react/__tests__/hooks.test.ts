@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from "@testing-library/react"
-import { Component, StrictMode, createElement, type ReactNode } from "react"
+import {
+  Component,
+  StrictMode,
+  Suspense,
+  createElement,
+  startTransition,
+  use,
+  useLayoutEffect,
+  type ReactNode,
+} from "react"
 import { renderToString } from "react-dom/server"
 import { hydrateRoot } from "react-dom/client"
 import type {
@@ -35,7 +44,7 @@ import {
   taskValues,
 } from "../../store/__tests__/core-support"
 import { createFakeSource } from "../../store/testing/fake-source"
-import type { RowView } from "../../store/types"
+import { DEFAULT_CORE_LIMITS, type RowView } from "../../store/types"
 import {
   DataRuntimeProvider,
   useCan,
@@ -1463,5 +1472,84 @@ describe("useCan", () => {
       })
       expect(fake.rightsReads).toHaveLength(2)
     })
+  })
+})
+
+describe("useRow().now()", () => {
+  const opened = () => {
+    const made = makeRuntime()
+    seed(made.fake, 1, 3)
+    return { ...made, holder: createRuntimeHolder(made.runtime) }
+  }
+  const NEVER = new Promise<never>(() => {})
+
+  it("рантайму ще не було — не purged; тримач закрито — purged", () => {
+    const holder = createRuntimeHolder()
+    const card = mount(holder, () => useRow({ object: TASK, id: key(1) }))
+    expect(card.last().now()).toEqual({ row: undefined, purged: false })
+    act(() => holder.replace(undefined, "signed-out"))
+    expect(card.last().now()).toEqual({ row: undefined, purged: true })
+  })
+
+  it("дає рядок і закриття миті виклику, яких кадр ще не показав", async () => {
+    const { holder, core } = opened()
+    const card = mount(holder, () => useRow({ object: TASK, id: key(1) }))
+    await flush()
+    const frame = card.last()
+    act(() => {
+      core.commit((w) => w.hide(TASK, [key(1)]), core.token())
+      expect(frame.row?.state).not.toBe("hidden")
+      expect(frame.now().row?.state).toBe("hidden")
+      holder.replace(undefined, "signed-out")
+      expect(frame.now()).toEqual({ row: undefined, purged: true })
+      expect(card.last()).toBe(frame)
+    })
+  })
+
+  it("незакомічений кадр іншого рядка не підміняє показаного", async () => {
+    const { holder } = opened()
+    const rendered: string[] = []
+    const shown = { current: undefined as UseRowResult | undefined }
+    const Card = ({ id }: { id: string }) => {
+      const card = useRow({ object: TASK, id })
+      rendered.push(id)
+      useLayoutEffect(() => void (shown.current = card))
+      return null
+    }
+    const Sibling = ({ id }: { id: string }) => {
+      if (id === key(2)) use(NEVER)
+      return null
+    }
+    const tree = (id: string) =>
+      createElement(DataRuntimeProvider, {
+        holder,
+        children: createElement(
+          Suspense,
+          { fallback: null },
+          createElement(Card, { id }),
+          createElement(Sibling, { id })
+        ),
+      })
+    const view = render(tree(key(1)))
+    await flush()
+    await act(async () => startTransition(() => view.rerender(tree(key(2)))))
+    expect(rendered.at(-1)).toBe(key(2))
+    expect(shown.current!.now().row?.key).toBe(key(1))
+  })
+
+  it("після розмонтування й звільнення вигляду не кидає й не каже purged", async () => {
+    const { holder, core } = opened()
+    const card = mount(holder, () => useRow({ object: TASK, id: key(1) }))
+    await flush()
+    vi.useFakeTimers()
+    try {
+      card.unmount()
+      expect(card.last().now().row?.key).toBe(key(1))
+      vi.advanceTimersByTime(DEFAULT_CORE_LIMITS.releaseDelayMs)
+      expect(core.activeViews(TASK)).toHaveLength(0)
+      expect(card.last().now().purged).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

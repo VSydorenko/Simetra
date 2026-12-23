@@ -728,8 +728,9 @@ export type CoreLogEntry =
    */
   | { kind: "stale-age"; ageMs: number; object?: ObjectName }
   /**
-   * A batch or a rejoin wave re-read: counts of objects and of their visible
-   * views, the ones actually read (an invisible view only gets `needsRefresh`).
+   * A batch or a rejoin wave, at the moment of the event: counts of objects
+   * and of their visible views — those it raised the requirement of, or those
+   * whose keys it reads. The due time of a view reads it later.
    */
   | { kind: "revalidate-burst"; objects: number; views: number }
 
@@ -878,7 +879,7 @@ export interface Writer {
    * `unconfirmedSince` (a `readEpoch()` value) raises the requirement «the
    * composition is not confirmed since this epoch» (`client-data.md` «Ціль і вимога»): only a successful
    * read of the view that started at it or later lifts it; a visible view is read
-   * by the mechanism that raised it, an invisible one on becoming visible,
+   * by its due time, an invisible one on becoming visible,
    * and until then its snapshot shows `needsRefresh`.
    */
   markViews(

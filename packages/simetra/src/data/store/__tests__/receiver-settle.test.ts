@@ -11,6 +11,7 @@ import { QUIET_MS } from "../receiver"
 import type { Key, ViewSpec } from "../types"
 import {
   TASK,
+  isSection,
   key,
   org,
   S,
@@ -133,23 +134,21 @@ describe("settlement of a key read: step 9 and the single flight", () => {
     expect(handle.getSnapshot().rows[0]!.state).not.toBe("stale")
   })
 
-  it("starts the next batch only after the whole one settled, while the answer of a ready object is already written", async () => {
-    // Об'єкт A (з ТЧ власника) осідає сам; повний вигляд B читається сторінками
-    // по одному рядку, тож його друга сторінка тримається. Нова пачка не
-    // стартує, доки B не осяде (single-flight), а шапка A лягає після ТЧ.
+  it("starts the next batch only after the key read of every object settled, while the answer of a ready object is already written", async () => {
+    // Об'єкт A (з ТЧ власника) осідає сам. Другий, B, пачка теж читає ключем, а
+    // ТЧ цього ключа вже летіла: шапка B чекає її хвоста. Нова пачка не стартує,
+    // доки B не осяде (single-flight), а шапка A лягає після ТЧ.
     const entry = catalogEntry({
       id: "00000000-0000-4000-8000-000000007001",
       name: "Pair0",
       kindLabel: "pair0",
       table: { schema: "public", name: "pair0" },
-      tabularSections: [],
     })
     const transport = createFakeSignalTransport()
     const h = setup({
       rightsSnapshot: true,
       signals: transport,
       objects: [org, task, entry],
-      limits: { fullPageSize: 1 },
     })
     h.fake.rightsSnapshot = {
       userId: USER,
@@ -163,10 +162,16 @@ describe("settlement of a key read: step 9 and the single flight", () => {
     const B = `Catalog.${entry.name}`
     seed(h.fake, 1, 3)
     h.fake.insert(B, taskValues(1))
-    h.fake.insert(B, taskValues(2))
     const header = h.core.view(keysView(key(1)))
     header.subscribe(() => {})
-    h.core.view({ kind: "full", object: B }).subscribe(() => {})
+    const other = h.core.view({ kind: "keys", object: B, keys: [key(1)] })
+    other.subscribe(() => {})
+    h.fake.setLines(B, key(1), "lines", [
+      { ref: key(900), qty: 1, lineNumber: 1 },
+    ])
+    h.core
+      .view({ kind: "section", object: B, owner: key(1), section: "lines" })
+      .subscribe(() => {})
     h.fake.setLines(TASK, key(1), "lines", [
       { ref: key(900), qty: 1, lineNumber: 1 },
     ])
@@ -208,7 +213,10 @@ describe("settlement of a key read: step 9 and the single flight", () => {
         keys: { id: key(1) },
         row_ver: version,
       })
-    h.fake.mode = "manual"
+    h.fake.hold = (r) => r.object === B && isSection(r)
+    void h.core.revalidate(B, { visibleOnly: true })
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
     const version = h.fake.setLines(TASK, key(1), "lines", [
       { ref: key(901), qty: 2, lineNumber: 1 },
     ])
@@ -216,33 +224,115 @@ describe("settlement of a key read: step 9 and the single flight", () => {
     transport.emit(topicOf(entry.id), {
       id: String(++seq),
       object: entry.id,
-      op: "invalidate",
+      op: "update",
+      keys: { id: key(1) },
+      row_ver: h.fake.edit(B, key(1), { title: "b" }),
     })
     await vi.advanceTimersByTimeAsync(QUIET_MS)
     await settle()
-    // Перший запит пачки: шапка й ТЧ A, перша сторінка B.
-    while (h.fake.pending.length > 0) h.fake.take().answer()
-    await settle()
-    // Друга сторінка B ще в польоті, а A уже записано.
-    expect(h.fake.pending.some((r) => r.object === B)).toBe(true)
+    // ТЧ B ще в польоті, тож шапка B чекає, а A уже записано.
+    expect(h.fake.pending).toHaveLength(1)
+    expect(other.getSnapshot().rows[0]).not.toMatchObject({
+      values: { title: "b" },
+    })
     expect(refsOf()).toEqual([key(901)])
     // Шапка осідає після польоту ТЧ власника (`sectionsOf`). Рядок 22:
     // ТЧ власника першою пише й власну частину шапки.
     expect(order).toEqual(["header", "section", "header"])
     // Друга пачка A закрилась, але перша ще не осіла: читання немає.
+    const from = h.fake.requests.length
     const second = h.fake.edit(TASK, key(1), { title: "second" })
     signalTask(second)
     await vi.advanceTimersByTimeAsync(QUIET_MS)
     await settle()
-    expect(h.fake.pending.some((r) => r.object === TASK)).toBe(false)
+    expect(h.fake.requests).toHaveLength(from)
     expect(header.getSnapshot().rows[0]).not.toMatchObject({
       values: { title: "second" },
     })
-    h.fake.mode = "auto"
+    h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
+    expect(other.getSnapshot().rows[0]).toMatchObject({
+      values: { title: "b" },
+    })
     expect(header.getSnapshot().rows[0]).toMatchObject({
       values: { title: "second" },
     })
+  })
+
+  // Рядок 29 §5.14 спеки ядра: перечитування цілого об'єкта — вимога його
+  // виглядів, а не робота пачки, тож сигнали інших об'єктів його не чекають.
+  it("starts the next batch while the whole re-read of another object of the first one is still in flight", async () => {
+    const entry = catalogEntry({
+      id: "00000000-0000-4000-8000-000000007002",
+      name: "Pair1",
+      kindLabel: "pair1",
+      table: { schema: "public", name: "pair1" },
+      tabularSections: [],
+    })
+    const transport = createFakeSignalTransport()
+    const h = setup({
+      rightsSnapshot: true,
+      signals: transport,
+      objects: [org, task, entry],
+      limits: { fullPageSize: 1 },
+    })
+    h.fake.rightsSnapshot = {
+      userId: USER,
+      scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
+      rights: [read, { ...read, object: entry.kindLabel }],
+      members: [],
+      heldContainers: [],
+      dimensionValues: [],
+    }
+    h.fake.rightsVersion = "1".repeat(64)
+    const B = `Catalog.${entry.name}`
+    seed(h.fake, 1, 1)
+    // Повний вигляд B читається сторінками по одному рядку: перша їде в
+    // запиті пачки, другу сервер тримає.
+    h.fake.insert(B, taskValues(1))
+    h.fake.insert(B, taskValues(2))
+    const view = h.core.view(keysView(key(1)))
+    view.subscribe(() => {})
+    const whole = h.core.view({ kind: "full", object: B })
+    whole.subscribe(() => {})
+    await settle()
+    h.fake.mode = "manual"
+    const edit = (title: string) =>
+      transport.emit(
+        channel,
+        change("update", key(1), h.fake.edit(TASK, key(1), { title }))
+      )
+    edit("first")
+    transport.emit(
+      channelTopic({
+        kind: "changes",
+        scopeKindId: SCOPE_KIND_ID,
+        scope: S,
+        object: entry.id,
+      }),
+      { id: String(++seq), object: entry.id, op: "invalidate" }
+    )
+    await closeBatch()
+    while (h.fake.pending.length > 0) h.fake.take().answer()
+    h.fake.hold = (r) => r.object === B
+    h.fake.mode = "auto"
+    await settle()
+    expect(view.getSnapshot().rows[0]).toMatchObject({
+      values: { title: "first" },
+    })
+    expect(h.fake.pending.map((r) => r.object)).toEqual([B])
+    edit("second")
+    await closeBatch()
+    expect(view.getSnapshot().rows[0]).toMatchObject({
+      values: { title: "second" },
+    })
+    // Перечитування B те саме й досі летить; вимогу знімає його відповідь.
+    expect(h.fake.pending.map((r) => r.object)).toEqual([B])
+    expect(whole.getSnapshot().staleComposition).toBe(true)
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(whole.getSnapshot().staleComposition).toBeUndefined()
   })
 })
