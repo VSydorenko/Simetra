@@ -19,7 +19,7 @@ import {
   createFakeSignalTransport,
   type FakeSignalTransport,
 } from "../testing/fake-signal-transport"
-import type { CoreLimits, ServerRow, ViewSpec } from "../types"
+import type { CoreLimits, ServerRow, Values, ViewSpec } from "../types"
 import {
   ORG,
   S,
@@ -38,6 +38,7 @@ import {
   taskValues,
   watch,
   isValued,
+  writeInto,
 } from "./core-support"
 import { withoutRows } from "./overlay-harness"
 import {
@@ -3412,4 +3413,60 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     expect(canOf(h.core, "read", TASK, { scope: S })).toBe("server-decides")
     expect(seen.at(-1)).toBe("server-decides")
   })
+})
+
+// Ключ без власника переїхав у дозволену T: сховище судить пару відповіді, а
+// пару старту — лише журнал. Перший знімок надгробка не ставить: діє сам бар'єр.
+it("the row of an attempt from a pair the first snapshot denies is not given, wherever it moved", async () => {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const { core, fake } = setup({
+    rightsSnapshot: true,
+    objects: [taskR, orgRoot],
+    epoch: EA,
+    server: (fake) => ({
+      read: (items) => fake.server.read(items),
+      async run(request) {
+        await held
+        const value = (await fake.server.run(request)) as {
+          operations: { row: Values }[]
+        }
+        const operations = value.operations.map((o) => ({
+          ...o,
+          row: { ...o.row, org_id: T },
+        }))
+        return { ...value, operations }
+      },
+    }),
+  })
+  fake.holdRights = true
+  grant(fake, scopes(T))
+  // Перша відповідь дає ядру поточну епоху версій.
+  watch(core.view({ kind: "full", object: ORG }))
+  await settle()
+  fake.insert(TASK, taskValues(1, { org: S }))
+  const { epochs } = coreInternals(core)
+  const rows = rowsOf(core)
+  const write = writeInto(core)
+  const values = taskValues(1, { org: S })
+  const kept = { key: key(1), version: 1, versionEpoch: EA, values }
+  write((s) => rows.put(s, kept, epochs.next(), true))
+  const expectedVersion = fake.row(TASK, key(1))!.version
+  const change = { title: "new" }
+  const { settled } = core.update(TASK, key(1), change, { expectedVersion })
+  await settle()
+  write((s) => {
+    rows.own(s, key(1))
+    rows.disown(s, key(1))
+  })
+  expect(rows.get(key(1))).toBeUndefined()
+  const start = epochs.now()
+  core.requestRights()
+  fake.releaseRights()
+  await settle()
+  const pair = pairId(TASK, S)
+  expect(epochs.tombstoneAt(pair)).toBeUndefined()
+  expect(epochs.buriedSince(pair, start)).toBe(true)
+  release()
+  expect(await settled).toMatchObject({ ok: true, rows: [undefined] })
 })

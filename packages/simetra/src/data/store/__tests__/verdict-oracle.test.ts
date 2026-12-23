@@ -307,7 +307,7 @@ describe("the data of the table", () => {
       /journal/,
       /live/,
       ["DP"],
-      "the scope of the start is known: `markedSince` asks its pair through the same `barred` as the write-back",
+      "the scope of the start is known: its denied pair is judged by the journal alone (`rights-replace.test.ts`)",
     ],
     [
       /absence/,
