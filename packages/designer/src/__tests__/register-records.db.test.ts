@@ -5,8 +5,10 @@ import {
   catalogIndex,
   readResultFromWire,
   type Filter,
+  type MetadataRef,
   type ReadGroups,
   type ServerReadQuery,
+  type SessionClaims,
 } from "simetra/model"
 import { fromPgPool, type CommandRuntime } from "simetra/server"
 import {
@@ -41,6 +43,7 @@ import {
   postingRuntimeFiles,
   wireRead,
 } from "./posting-runtime.support"
+import { guest } from "./read-anonymous.support"
 
 /**
  * Читання записів незалежного регістра відомостей (джерело `records`) під RLS
@@ -57,6 +60,8 @@ const GLOBAL_BANNER = {
   kind: "InformationRegister",
   name: "GlobalBanner",
 } as const
+
+const OPEN_HOURS = { kind: "InformationRegister", name: "OpenHours" } as const
 
 const RECORDS_READER_ID = uuid(9985)
 const GLOBAL_BANNER_READER_ID = uuid(9986)
@@ -115,6 +120,40 @@ const recordsLayer = (): Layer => ({
     "global",
     { grants: [grant([GLOBAL_BANNER], ["read"], "any")] }
   ),
+})
+
+/**
+ * Регістр, відкритий гостям. Закрита пара йому — `GlobalBanner`: той самий
+ * вид без скоупу, але без `publicRead`.
+ */
+const guestLayer = (): Layer => ({
+  "information-registers/OpenHours/OpenHours.meta.json": {
+    id: uuid(9989),
+    kind: "InformationRegister",
+    name: "OpenHours",
+    physicalName: "open_hours",
+    kindLabel: "open_hours",
+    scope: "none",
+    publicRead: "anon",
+    dimensions: [
+      {
+        id: uuid(9990),
+        name: "day",
+        physicalName: "day",
+        type: "String",
+        length: 10,
+      },
+    ],
+    resources: [
+      {
+        id: uuid(9991),
+        name: "hours",
+        physicalName: "hours",
+        type: "String",
+        length: 20,
+      },
+    ],
+  },
 })
 
 // Сталі id: порядок сторінки — літерал, а не сортування в тесті.
@@ -178,6 +217,9 @@ async function seedRecords(
     [orgs.org, orgs.other]
   )
   await owner.query("INSERT INTO public.global_banner (text) VALUES ('all')")
+  await owner.query(
+    "INSERT INTO public.open_hours (day, hours) VALUES ('tue', '10-18'), ('mon', '9-17')"
+  )
 }
 
 /**
@@ -192,7 +234,8 @@ const target = heldTarget(
     postingRuntimeFiles(
       writableRegister(),
       singletonRegisters(),
-      recordsLayer()
+      recordsLayer(),
+      guestLayer()
     ),
   async (owner) => {
     const full = await seedRuntimeActor(owner, [
@@ -459,5 +502,46 @@ describe("records of a singleton register", () => {
       path: "where.attribute",
       pathKind: "structural",
     })
+  })
+})
+
+// --- гість -------------------------------------------------------------------
+
+describe("records under the guest role", () => {
+  // Рядки двох таблиць гостю відкриває чи закриває лише їхній `publicRead`.
+  // Мутація: `publicRead: "anon"` у `GlobalBanner`.
+  it("a guest reads a page and a count of the register open to guests and is refused the other", async () => {
+    expect(await seeded("open_hours")).toBe(2)
+    expect(await seeded("global_banner")).toBe(1)
+    const forms = (register: MetadataRef): ServerReadQuery[] => [
+      { register, source: "records", limit: 10 },
+      { register, source: "records", count: true },
+    ]
+    const open = [
+      {
+        rows: [
+          { day: "mon", hours: "9-17" },
+          { day: "tue", hours: "10-18" },
+        ],
+      },
+      { count: 2 },
+    ]
+    const read = (session: SessionClaims, register: MetadataRef) =>
+      Promise.all(forms(register).map((query) => rt.read(session, query)))
+
+    // Закритий регістр не порожній: користувач з правом його рядок бачить.
+    expect(await read(as("everywhere"), OPEN_HOURS)).toEqual(open)
+    expect(await read(as("everywhere"), GLOBAL_BANNER)).toEqual([
+      { rows: [{ text: "all" }] },
+      { count: 1 },
+    ])
+
+    expect(await read(guest(true), OPEN_HOURS)).toEqual(open)
+    for (const query of forms(GLOBAL_BANNER))
+      expect(await commandRefusal(rt.read(guest(true), query))).toEqual({
+        code: "command.forbidden",
+        reason: "rls",
+        object: GLOBAL_BANNER,
+      })
   })
 })
