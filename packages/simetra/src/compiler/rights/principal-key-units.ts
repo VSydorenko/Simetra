@@ -30,7 +30,7 @@ import {
 } from "./guard-units"
 import { holderPolicyAdmits } from "./holders"
 import { ACT_CLAIM_SQL, SESSION_KEY_HASH_SQL } from "./invitation-put-units"
-import { ifThen, readCommittedOnly } from "../plpgsql-text"
+import { LOCALS, ifThen, local, readCommittedOnly } from "../plpgsql-text"
 import {
   PRINCIPAL_ENROLL_FUNCTION,
   PRINCIPAL_KEY_PUT_FUNCTION,
@@ -92,7 +92,7 @@ const READ_COMMITTED_ONLY = readCommittedOnly(PRINCIPAL_KEY_ISOLATION_ERROR)
  * ізоляції в кожній функції, що пише його ключі: видачі, вхід і відкликання
  * одного принципала йдуть одна за одною. Рівень принципала — з того самого рядка, не з аргументу.
  */
-const LOCK = `SELECT f.scope_kind_id, f.scope INTO v_kind, v_scope FROM ${qualified(SERVICE_USERS_TABLE)} f WHERE f.user_id = p_user FOR NO KEY UPDATE;`
+const LOCK = `SELECT f.scope_kind_id, f.scope INTO v_kind, v_scope FROM ${qualified(SERVICE_USERS_TABLE)} f WHERE f.user_id = $1 FOR NO KEY UPDATE;`
 
 /**
  * Актор — окремим оператором після замка (спека ключів §5.3, самовидача): у
@@ -103,7 +103,7 @@ const LOCK = `SELECT f.scope_kind_id, f.scope INTO v_kind, v_scope FROM ${qualif
  */
 const ACTOR = [
   `v_actor := ${CURRENT_USER};`,
-  ...ifThen("v_actor IS NULL", [unauthenticated]),
+  ...ifThen(`${local("v_actor")} IS NULL`, [unauthenticated]),
 ]
 
 /** Рядок ключа `k` — живий постійний принципала `user`. */
@@ -123,10 +123,10 @@ function levelOf(catalog: RightsCatalogContract): {
   scope: string
 } {
   return catalog.level.level === "global"
-    ? { when: "v_kind IS NULL", scope: uuidLiteral(ZERO_UUID) }
+    ? { when: `${local("v_kind")} IS NULL`, scope: uuidLiteral(ZERO_UUID) }
     : {
-        when: `v_kind = ${uuidLiteral(catalog.level.scopeKindId)}`,
-        scope: "v_scope",
+        when: `${local("v_kind")} = ${uuidLiteral(catalog.level.scopeKindId)}`,
+        scope: local("v_scope"),
       }
 }
 
@@ -172,7 +172,7 @@ function serviceIssuerAtLevel(
       ? GLOBAL_SERVICE_LEVEL
       : {
           scopeKindId: uuidLiteral(catalog.level.scopeKindId),
-          scope: "v_scope",
+          scope: local("v_scope"),
         }
   return serviceLevelFilter(users, true, issuer, level)!
 }
@@ -217,9 +217,9 @@ function snapshotIssuer(input: PrincipalKeyInput): string {
   const arms = input.levels.map(({ catalog }) => {
     const level = levelOf(catalog)
     // Сталі рівня — ті самі, що пише знімок у `rights_tx_holders`.
-    return `(${level.when} AND EXISTS (SELECT 1 FROM ${holders} h WHERE h.xid = txid_current() AND h.level = ${sqlLiteral(catalog.level.level)} AND h.level_id IS NOT DISTINCT FROM ${catalogStorageKind(catalog)} AND h.scope = ${level.scope}) AND ${serviceIssuerAtLevel(input.users, catalog, "v_actor")})`
+    return `(${level.when} AND EXISTS (SELECT 1 FROM ${holders} h WHERE h.xid = txid_current() AND h.level = ${sqlLiteral(catalog.level.level)} AND h.level_id IS NOT DISTINCT FROM ${catalogStorageKind(catalog)} AND h.scope = ${level.scope}) AND ${serviceIssuerAtLevel(input.users, catalog, local("v_actor"))})`
   })
-  return `${holderPolicyAdmits("keyIssuer", input.users, "v_actor")} AND ${anyOf(arms)}`
+  return `${holderPolicyAdmits("keyIssuer", input.users, local("v_actor"))} AND ${anyOf(arms)}`
 }
 
 /** Вставка ключа: id і строк — від бази, з часом бази. */
@@ -248,7 +248,7 @@ function definer(
   const body = [
     ...(declare.length === 0
       ? []
-      : ["DECLARE", ...declare.map((l) => `  ${l}`)]),
+      : [`<<${LOCALS}>>`, "DECLARE", ...declare.map((l) => `  ${l}`)]),
     "BEGIN",
     ...lines.map((line) => `  ${line}`),
     "END",
@@ -288,44 +288,44 @@ export function principalKeyPutFunction(input: PrincipalKeyInput): string {
     ...ifThen("NOT v_fact", [noRight]),
     // Суд актора — до виду принципала (як `principal.not-pending` провізії):
     // інакше актор без права дізнавався б, чи uuid — дійсна машина.
-    "IF v_actor IS DISTINCT FROM p_user THEN",
+    `IF ${local("v_actor")} IS DISTINCT FROM $1 THEN`,
     ...[
       // Знімок іншого актора в транзакції — та сама відмова, що в тригера
       // знімка.
       ...ifThen(
-        `EXISTS (SELECT 1 FROM ${qualified(SNAPSHOT_TABLES.header)} h WHERE h.xid = txid_current() AND h.actor IS DISTINCT FROM v_actor)`,
+        `EXISTS (SELECT 1 FROM ${qualified(SNAPSHOT_TABLES.header)} h WHERE h.xid = txid_current() AND h.actor IS DISTINCT FROM ${local("v_actor")})`,
         [refusal(E.forbidden.rightsContext)]
       ),
       ...rightsSnapshotLines(input.contracts, input.physical, input.style),
       ...ifThen(`NOT (${snapshotIssuer(input)})`, [noRight]),
     ].map((line) => `  ${line}`),
     "END IF;",
-    ...ifThen(`NOT ${isLiveMachineUserSql(input.users, "p_user")}`, [
+    ...ifThen(`NOT ${isLiveMachineUserSql(input.users, "$1")}`, [
       raise(E.principalNotMachine),
     ]),
-    "IF v_actor = p_user THEN",
+    `IF ${local("v_actor")} = $1 THEN`,
     ...[
       ...ifThen(
-        `(SELECT count(*) FROM ${keys} k WHERE ${livePermanent("p_user")}) >= 2`,
+        `(SELECT count(*) FROM ${keys} k WHERE ${livePermanent("$1")}) >= 2`,
         [raise(E.principalKeyLimit)]
       ),
       ...insertKey({
-        user: "p_user",
-        hash: "p_hash",
+        user: "$1",
+        hash: "$2",
         kind: PERMANENT,
-        issuedBy: "v_actor",
+        issuedBy: local("v_actor"),
         entryKey: "NULL",
         interval: `${input.expiry.keyExpiresInDays} days`,
       }),
       result(PERMANENT),
     ].map((line) => `  ${line}`),
     "END IF;",
-    `UPDATE ${keys} k SET revoked_at = now(), revoked_by = v_actor WHERE k.user_id = p_user AND k.kind = ${sqlLiteral(ENTRY)} AND ${liveKeyConditions("k").join(" AND ")};`,
+    `UPDATE ${keys} k SET revoked_at = now(), revoked_by = ${local("v_actor")} WHERE k.user_id = $1 AND k.kind = ${sqlLiteral(ENTRY)} AND ${liveKeyConditions("k").join(" AND ")};`,
     ...insertKey({
-      user: "p_user",
-      hash: "p_hash",
+      user: "$1",
+      hash: "$2",
       kind: ENTRY,
-      issuedBy: "v_actor",
+      issuedBy: local("v_actor"),
       entryKey: "NULL",
       interval: `${input.expiry.entryKeyExpiresInHours} hours`,
     }),
@@ -357,7 +357,7 @@ export function principalKeyPutFunction(input: PrincipalKeyInput): string {
  * видів.
  */
 export function principalKeyRevokeFunction(input: PrincipalKeyInput): string {
-  const key = "k.id = p_key AND k.user_id = p_user"
+  const key = "k.id = $2 AND k.user_id = $1"
   const lines = [
     ...READ_COMMITTED_ONLY,
     LOCK,
@@ -366,13 +366,13 @@ export function principalKeyRevokeFunction(input: PrincipalKeyInput): string {
     ...ACTOR,
     ...ifThen("NOT v_fact", [noRight]),
     ...ifThen(
-      `p_key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${keys} k WHERE ${key})`,
+      `$2 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${keys} k WHERE ${key})`,
       [noRight]
     ),
-    "IF v_actor = p_user THEN",
+    `IF ${local("v_actor")} = $1 THEN`,
     ...[
       ...ifThen(
-        `p_key IS NULL OR EXISTS (SELECT 1 FROM ${keys} k WHERE ${key} AND encode(k.secret_hash, 'hex') = ${SESSION_KEY_HASH_SQL})`,
+        `$2 IS NULL OR EXISTS (SELECT 1 FROM ${keys} k WHERE ${key} AND encode(k.secret_hash, 'hex') = ${SESSION_KEY_HASH_SQL})`,
         [raise(E.principalOwnSessionKey)]
       ),
       ...ifThen(
@@ -383,7 +383,7 @@ export function principalKeyRevokeFunction(input: PrincipalKeyInput): string {
     `ELSIF NOT ${administerAtLevel(input.levels)} THEN`,
     `  ${noRight}`,
     "END IF;",
-    `UPDATE ${keys} k SET revoked_at = now(), revoked_by = v_actor WHERE k.user_id = p_user AND (p_key IS NULL OR k.id = p_key) AND ${liveKeyConditions("k").join(" AND ")};`,
+    `UPDATE ${keys} k SET revoked_at = now(), revoked_by = ${local("v_actor")} WHERE k.user_id = $1 AND ($2 IS NULL OR k.id = $2) AND ${liveKeyConditions("k").join(" AND ")};`,
   ]
   return definer(
     `${qualified(PRINCIPAL_KEY_REVOKE_FUNCTION)}(p_user uuid, p_key uuid)`,
@@ -404,14 +404,14 @@ export function principalKeysOfFunction(input: PrincipalKeyInput): string {
   const lines = [
     ...ifThen(ACT_CLAIM_SQL, [noRight]),
     ...ACTOR,
-    `SELECT f.scope_kind_id, f.scope INTO v_kind, v_scope FROM ${qualified(SERVICE_USERS_TABLE)} f WHERE f.user_id = p_user;`,
+    `SELECT f.scope_kind_id, f.scope INTO v_kind, v_scope FROM ${qualified(SERVICE_USERS_TABLE)} f WHERE f.user_id = $1;`,
     ...ifThen("NOT FOUND", [noRight]),
     ...ifThen(
-      `v_actor IS DISTINCT FROM p_user AND NOT ${administerAtLevel(input.levels)}`,
+      `${local("v_actor")} IS DISTINCT FROM $1 AND NOT ${administerAtLevel(input.levels)}`,
       [noRight]
     ),
     "RETURN QUERY",
-    `SELECT k.id, k.kind, k.issued_by, k.entry_key_id, k.issued_at, k.expires_at, k.revoked_by, k.revoked_at FROM ${keys} k WHERE k.user_id = p_user ORDER BY k.issued_at, k.id;`,
+    `SELECT k.id, k.kind, k.issued_by, k.entry_key_id, k.issued_at, k.expires_at, k.revoked_by, k.revoked_at FROM ${keys} k WHERE k.user_id = $1 ORDER BY k.issued_at, k.id;`,
   ]
   return definer(
     `${qualified(PRINCIPAL_KEYS_OF_FUNCTION)}(p_user uuid)`,
@@ -437,7 +437,7 @@ export function principalSessionFunction(
     [],
     [
       "RETURN (",
-      ...machineKeyUserLines(input.users, "p_hash", []).map((l) => `  ${l}`),
+      ...machineKeyUserLines(input.users, "$1", []).map((l) => `  ${l}`),
       ");",
     ]
   )
@@ -457,25 +457,25 @@ export function principalSessionFunction(
 export function principalEnrollFunction(input: PrincipalKeyInput): string {
   const lines = [
     ...READ_COMMITTED_ONLY,
-    `SELECT f.user_id, f.scope_kind_id, f.scope INTO v_user, v_kind, v_scope FROM ${qualified(SERVICE_USERS_TABLE)} f JOIN ${keys} k ON k.user_id = f.user_id WHERE k.secret_hash = p_entry_hash FOR NO KEY UPDATE OF f;`,
+    `SELECT f.user_id, f.scope_kind_id, f.scope INTO v_user, v_kind, v_scope FROM ${qualified(SERVICE_USERS_TABLE)} f JOIN ${keys} k ON k.user_id = f.user_id WHERE k.secret_hash = $1 FOR NO KEY UPDATE OF f;`,
     ...ifThen("NOT FOUND", ["RETURN NULL;"]),
-    `UPDATE ${keys} k SET revoked_at = now(), revoked_by = v_user WHERE k.secret_hash = p_entry_hash AND k.kind = ${sqlLiteral(ENTRY)} AND ${liveKeyConditions("k").join(" AND ")}`,
+    `UPDATE ${keys} k SET revoked_at = now(), revoked_by = ${local("v_user")} WHERE k.secret_hash = $1 AND k.kind = ${sqlLiteral(ENTRY)} AND ${liveKeyConditions("k").join(" AND ")}`,
     "RETURNING k.id, k.issued_by INTO v_entry, v_issuer;",
     ...ifThen("NOT FOUND", ["RETURN NULL;"]),
     ...ifThen(
-      `NOT ${isLiveMachineUserSql(input.users, "v_user")} OR NOT ${entryKeyIssuerJudge(input, "v_issuer")}`,
+      `NOT ${isLiveMachineUserSql(input.users, local("v_user"))} OR NOT ${entryKeyIssuerJudge(input, local("v_issuer"))}`,
       ["RETURN NULL;"]
     ),
-    `UPDATE ${keys} k SET revoked_at = now(), revoked_by = v_user WHERE ${livePermanent("v_user")};`,
+    `UPDATE ${keys} k SET revoked_at = now(), revoked_by = ${local("v_user")} WHERE ${livePermanent(local("v_user"))};`,
     ...insertKey({
-      user: "v_user",
-      hash: "p_new_hash",
+      user: local("v_user"),
+      hash: "$2",
       kind: PERMANENT,
-      issuedBy: "v_issuer",
+      issuedBy: local("v_issuer"),
       entryKey: "v_entry",
       interval: `${input.expiry.keyExpiresInDays} days`,
     }),
-    "RETURN jsonb_build_object('userId', v_user, 'keyId', v_id, 'expiresAt', v_expires);",
+    `RETURN jsonb_build_object('userId', ${local("v_user")}, 'keyId', v_id, 'expiresAt', v_expires);`,
   ]
   return definer(
     `${qualified(PRINCIPAL_ENROLL_FUNCTION)}(p_entry_hash bytea, p_new_hash bytea)`,

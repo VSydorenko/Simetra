@@ -3998,6 +3998,9 @@ export async function runModelOn(
         userViews = new Set([s.v])
         if (s.showNew) handles[s.v]!.showNew()
         else handles[s.v]!.refresh()
+        // Дія над `purged` — нове відкриття (#1197).
+        if (!closed && internals.registry.find(SPECS[s.v]!)?.purged)
+          fail(label, `refresh() leaves view ${s.v} purged`)
         break
       case "page": {
         const v = WINDOWS[s.w]!

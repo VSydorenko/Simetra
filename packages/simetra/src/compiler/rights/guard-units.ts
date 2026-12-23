@@ -64,6 +64,7 @@ import { holderRows, type HolderPolicy } from "./holders"
 import { triggeredRelationTable } from "./relation-table"
 import type { SnapshotSources } from "./snapshot-sources"
 import { rightsLevelOf } from "./system-catalogs"
+import { LOCALS, local } from "../plpgsql-text"
 
 /** Контракти запобіжників прав і аналізу джерел знімка. */
 export type GuardContracts = Pick<
@@ -388,7 +389,7 @@ function transitionSql(
   return [
     `PERFORM ${ref(RIGHTS_FUNCTIONS.bump)}(s.scope_kind_id, s.scope) FROM (SELECT DISTINCT r.scope_kind_id, r.scope FROM (${versionRows}) r) s;`,
     `INSERT INTO ${ref(platform("rights_journal"))} (xid, scope_kind_id, scope, actor, reason, action, object, relation, operation, row_id, parent_id, before, after)`,
-    `SELECT txid_current(), r.scope_kind_id, r.scope, CASE WHEN v_maintenance THEN NULL ELSE ${ref(platform(CURRENT_USER_FUNCTION_NAME))}() END, CASE WHEN v_maintenance THEN 'maintenance'${creator} ELSE 'command' END, v_action, ${sqlLiteral(config.object)}, ${sqlLiteral(relation)}, ${sqlLiteral(operation)}, r.row_id, r.parent_id, r.before, r.after FROM (${rows}) r;`,
+    `SELECT txid_current(), r.scope_kind_id, r.scope, CASE WHEN ${local("v_maintenance")} THEN NULL ELSE ${ref(platform(CURRENT_USER_FUNCTION_NAME))}() END, CASE WHEN ${local("v_maintenance")} THEN 'maintenance'${creator} ELSE 'command' END, ${local("v_action")}, ${sqlLiteral(config.object)}, ${sqlLiteral(relation)}, ${sqlLiteral(operation)}, r.row_id, r.parent_id, r.before, r.after FROM (${rows}) r;`,
     pendingSql(config, operation, style),
   ].join("\n")
 }
@@ -406,13 +407,14 @@ function catalogBody(config: CatalogTable, style: AttributeCase): string {
         .join("\n")}`
   )
   return [
+    `<<${LOCALS}>>`,
     "DECLARE",
     "  v_action text;",
     "  v_maintenance boolean;",
     "BEGIN",
     `  v_maintenance := (${maintenanceSql()});`,
     `  SELECT c.action INTO v_action FROM ${ref(COMMAND_FUNCTIONS.current)}() c;`,
-    `  IF v_action IS NULL AND NOT v_maintenance THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.rightsContext, config.table)} END IF;`,
+    `  IF ${local("v_action")} IS NULL AND NOT ${local("v_maintenance")} THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.rightsContext, config.table)} END IF;`,
     `  ${branches.join("\n  ")}\n  END IF;`,
     "  RETURN NULL;",
     "END",
@@ -467,7 +469,7 @@ function rightsFactRows(
         contracts,
         physical,
         style,
-        "v_actor",
+        local("v_actor"),
         "all"
       )
       // Носії рахуються повз «мої скоупи», тож закріплення (Р-F1-4) — тут, на
@@ -654,7 +656,7 @@ function factBlock(fact: SnapshotFact, rows: readonly string[]): string[] {
   return [
     `IF NOT ${factPresent(fact)} THEN`,
     ...rows.map((l) => `  ${l}`),
-    `  INSERT INTO ${HEADER} (xid, fact, actor) VALUES (txid_current(), ${sqlLiteral(fact)}, v_actor);`,
+    `  INSERT INTO ${HEADER} (xid, fact, actor) VALUES (txid_current(), ${sqlLiteral(fact)}, ${local("v_actor")});`,
     "END IF;",
   ]
 }
@@ -691,14 +693,15 @@ function snapshotBody(
   const currentUser = `${ref(platform(CURRENT_USER_FUNCTION_NAME))}()`
   const missing = facts.map((fact) => `(${sqlLiteral(fact)})`).join(", ")
   return [
+    `<<${LOCALS}>>`,
     "DECLARE",
     "  v_action text;",
     "  v_actor uuid;",
     "BEGIN",
     `  SELECT c.action INTO v_action FROM ${ref(COMMAND_FUNCTIONS.current)}() c;`,
-    `  IF v_action IS NULL OR (${maintenanceSql()}) THEN RETURN NULL; END IF;`,
+    `  IF ${local("v_action")} IS NULL OR (${maintenanceSql()}) THEN RETURN NULL; END IF;`,
     `  v_actor := ${currentUser};`,
-    `  IF EXISTS (SELECT 1 FROM ${HEADER} WHERE xid = txid_current() AND actor IS DISTINCT FROM v_actor) THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.rightsContext)} END IF;`,
+    `  IF EXISTS (SELECT 1 FROM ${HEADER} WHERE xid = txid_current() AND actor IS DISTINCT FROM ${local("v_actor")}) THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.rightsContext)} END IF;`,
     `  IF NOT EXISTS (SELECT 1 FROM (VALUES ${missing}) f(fact) WHERE NOT EXISTS (SELECT 1 FROM ${HEADER} h WHERE h.xid = txid_current() AND h.fact = f.fact)) THEN RETURN NULL; END IF;`,
     // Рядки завершених транзакцій прибирає наступний знімок: чужі
     // видимі рядки — лише закомічені, а замок рядка й видалення — один
@@ -858,7 +861,7 @@ function pendingSql(
       : []),
     actorPending(),
   ]
-  return pendingInsert(rows, "v_maintenance")
+  return pendingInsert(rows, local("v_maintenance"))
 }
 
 /**
@@ -1505,7 +1508,7 @@ function memberEventBody(
   const changed =
     operation === "UPDATE"
       ? [
-          `IF v_action IS NULL AND NOT v_maintenance AND EXISTS (SELECT 1 FROM old_rows o JOIN new_rows n ON n.${key} = o.${key}`,
+          `IF ${local("v_action")} IS NULL AND NOT ${local("v_maintenance")} AND EXISTS (SELECT 1 FROM old_rows o JOIN new_rows n ON n.${key} = o.${key}`,
           `  WHERE o.${user} IS DISTINCT FROM n.${user} AND NOT (o.${user} IS NULL AND n.${user} IS NOT DISTINCT FROM ${ref(platform(CURRENT_USER_FUNCTION_NAME))}()`,
           `    AND NOT EXISTS (SELECT 1 FROM ${ref(member.table)} other WHERE other.${scope} = n.${scope} AND other.${user} = n.${user} AND other.${key} <> n.${key})))`,
           `THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.rightsContext)} END IF;`,
@@ -1553,7 +1556,7 @@ function memberEventBody(
         })
       : []
   return [
-    "DECLARE v_action text; v_maintenance boolean;",
+    `<<${LOCALS}>> DECLARE v_action text; v_maintenance boolean;`,
     "BEGIN",
     `  v_maintenance := (${maintenanceSql()});`,
     `  SELECT c.action INTO v_action FROM ${ref(COMMAND_FUNCTIONS.current)}() c;`,
@@ -1562,7 +1565,7 @@ function memberEventBody(
     `  ${bumpRows(operation, member.scopeKindId, member.scopeColumn)}`,
     pendingInsert(
       [...(holder === undefined ? [] : [holder]), ...grown, actorPending()],
-      "v_maintenance"
+      local("v_maintenance")
     ),
     "  RETURN NULL; END",
   ]
@@ -1607,7 +1610,7 @@ function usersEventBody(
   const update =
     operation === "UPDATE"
       ? [
-          `IF v_action IS NULL AND NOT v_maintenance AND EXISTS (SELECT 1 FROM old_rows o JOIN new_rows n ON n.${key} = o.${key}`,
+          `IF ${local("v_action")} IS NULL AND NOT ${local("v_maintenance")} AND EXISTS (SELECT 1 FROM old_rows o JOIN new_rows n ON n.${key} = o.${key}`,
           ` WHERE o.${kind} IS DISTINCT FROM n.${kind} OR (o.${invalid} IS DISTINCT FROM n.${invalid} AND NOT (o.${invalid} = false AND n.${invalid} = true)))`,
           `THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.rightsContext)} END IF;`,
         ].join("\n")
@@ -1620,7 +1623,7 @@ function usersEventBody(
       ? `IF EXISTS (SELECT 1 FROM old_rows o JOIN new_rows n ON n.${key} = o.${key} WHERE o.${invalid} IS DISTINCT FROM n.${invalid} OR o.${kind} IS DISTINCT FROM n.${kind}) THEN PERFORM ${ref(RIGHTS_FUNCTIONS.bump)}(${sqlLiteral(ZERO_UUID)}::uuid, ${sqlLiteral(ZERO_UUID)}::uuid); END IF;`
       : ""
   return [
-    "DECLARE v_action text; v_maintenance boolean;",
+    `<<${LOCALS}>> DECLARE v_action text; v_maintenance boolean;`,
     "BEGIN",
     `  v_maintenance := (${maintenanceSql()});`,
     `  SELECT c.action INTO v_action FROM ${ref(COMMAND_FUNCTIONS.current)}() c;`,

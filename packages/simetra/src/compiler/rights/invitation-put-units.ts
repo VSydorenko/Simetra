@@ -31,6 +31,7 @@ import {
   rightsSnapshotLines,
   type RightsFactContracts,
 } from "./guard-units"
+import { LOCALS, local } from "../plpgsql-text"
 
 const q = quoteIdent
 
@@ -206,7 +207,7 @@ export function invitationPutFunction(
     const m = kind.membership
     const id = uuidLiteral(kind.kindId)
     const pending = [
-      `m.${q(m.key)} = p_member`,
+      `m.${q(m.key)} = $1`,
       `m.${q(m.user)} IS NULL`,
       ...(m.deletion === undefined ? [] : [`NOT m.${q(m.deletion)}`]),
     ].join(" AND ")
@@ -216,22 +217,22 @@ export function invitationPutFunction(
         `SELECT m.${q(m.scope)} INTO v_scope FROM ${qualified(m.table)} m WHERE ${pending};`,
         ...ifRefuse("NOT FOUND"),
         ...ifRefuse(
-          `NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, "v_scope")}`
+          `NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, local("v_scope"))}`
         ),
         ...ifRefuse(
-          `EXISTS (SELECT 1 FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.member = p_member AND i.scope_kind_id <> ${id})`
+          `EXISTS (SELECT 1 FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.member = $1 AND i.scope_kind_id <> ${id})`
         ),
         ...rightsSnapshotLines(contracts, physical, style),
-        `DELETE FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.member = p_member AND i.scope_kind_id = ${id};`,
+        `DELETE FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.member = $1 AND i.scope_kind_id = ${id};`,
         "GET DIAGNOSTICS v_count = ROW_COUNT;",
         `v_expires := now() + interval ${sqlLiteral(`${kind.expiresInHours} hours`)};`,
         `INSERT INTO ${qualified(INVITATIONS_TABLE)} (member, scope_kind_id, scope, secret_hash, assignments, issued_by, expires_at)`,
-        `VALUES (p_member, ${id}, v_scope, p_hash, (${issueSetSql(kind.catalog, physical, style, "p_member", "v_scope")}), v_actor, v_expires);`,
+        `VALUES ($1, ${id}, ${local("v_scope")}, $2, (${issueSetSql(kind.catalog, physical, style, "$1", local("v_scope"))}), ${local("v_actor")}, v_expires);`,
         `INSERT INTO ${qualified(INVITATION_JOURNAL_TABLE)} (event, scope_kind_id, scope, member, actor)`,
-        `VALUES (CASE WHEN v_count = 0 THEN 'issued' ELSE 'reissued' END, ${id}, v_scope, p_member, v_actor);`,
+        `VALUES (CASE WHEN v_count = 0 THEN 'issued' ELSE 'reissued' END, ${id}, ${local("v_scope")}, $1, ${local("v_actor")});`,
         // Режиму обслуговування для видачі немає: ⊆ судиться завжди.
         `INSERT INTO ${qualified(PENDING_TABLE)} (xid, kind, key, scope_kind_id, scope, maintenance)`,
-        `VALUES (txid_current(), ${sqlLiteral(INVITATION_PENDING_KIND)}, p_member, ${id}, v_scope, false)`,
+        `VALUES (txid_current(), ${sqlLiteral(INVITATION_PENDING_KIND)}, $1, ${id}, ${local("v_scope")}, false)`,
         "ON CONFLICT (xid, kind, scope_kind_id, key) DO NOTHING;",
         "RETURN v_expires;",
       ].map((line) => `  ${line}`),
@@ -243,16 +244,17 @@ export function invitationPutFunction(
     `SELECT c.action, c.object, c.root INTO v_action, v_object, v_root FROM ${qualified(COMMAND_FUNCTIONS.current)}() c;`,
     `v_actor := ${CURRENT_USER};`,
     ...ifRefuse(
-      `v_actor IS NULL OR v_action IS DISTINCT FROM 'update' OR v_root IS DISTINCT FROM p_member`
+      `${local("v_actor")} IS NULL OR v_action IS DISTINCT FROM 'update' OR v_root IS DISTINCT FROM $1`
     ),
     // Знімок іншого актора в транзакції — та сама відмова, що в тригера знімка.
     ...ifRefuse(
-      `EXISTS (SELECT 1 FROM ${qualified(SNAPSHOT_TABLES.header)} h WHERE h.xid = txid_current() AND h.actor IS DISTINCT FROM v_actor)`
+      `EXISTS (SELECT 1 FROM ${qualified(SNAPSHOT_TABLES.header)} h WHERE h.xid = txid_current() AND h.actor IS DISTINCT FROM ${local("v_actor")})`
     ),
     ...branches,
     context,
   ]
   const body = [
+    `<<${LOCALS}>>`,
     "DECLARE",
     "  v_action text;",
     "  v_object text;",

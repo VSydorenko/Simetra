@@ -1134,6 +1134,12 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "старт вигляду над рядком, уже наявним у сховищі (картка): готовий без читання",
   "subsets.ts::start field:status":
     "старт вигляду над наявним рядком: `ready` без читання",
+  "subsets.ts::userLoad field:loaded":
+    "нове відкриття `purged` дією користувача: вигляд ще нічого не прочитав",
+  "subsets.ts::userLoad field:status":
+    "нове відкриття `purged` дією користувача: `loading`, як у нового вигляду",
+  "subsets.ts::userLoad field:error":
+    "нове відкриття `purged` дією користувача: помилка до втрати доступу не його",
   "subsets.ts::load field:status":
     "початок завантаження (`loading`/`refreshing`) у `commit` старту, до відповіді",
   "subsets.ts::attempt field:status":

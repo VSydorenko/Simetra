@@ -14,7 +14,13 @@ import {
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { dollarTag } from "../movement-functions"
-import { ifThen, indent, readCommittedOnly } from "../plpgsql-text"
+import {
+  LOCALS,
+  ifThen,
+  indent,
+  local,
+  readCommittedOnly,
+} from "../plpgsql-text"
 import { hasRightsFunctions, uuidLiteral } from "../rights/functions"
 import {
   ROW,
@@ -61,6 +67,8 @@ interface Member {
   under: string[]
   /** Масив ключів цілей; у кореня без ієрархії цілей немає. */
   targets?: string
+  /** Ім'я цього масиву в `DECLARE`. */
+  variable?: string
 }
 
 /**
@@ -122,18 +130,19 @@ function markTargetsFunction(
 ): string {
   const members = membersOf(root, input)
   const targets = members.filter(
-    (m): m is Member & { targets: string } => m.targets !== undefined
+    (m): m is Member & { targets: string; variable: string } =>
+      m.targets !== undefined
   )
   const action = must(root.actions.markDeletion, "mark action")
   const judged = targets.flatMap((member) => judge(member, input))
   const statements = [
     ...readCommittedOnly(MARK_TARGETS_ISOLATION_ERROR),
     // 1. Контекст: дія позначки з цим коренем.
-    ...contextGuard(sqlLiteral(root.kindLabel), action, "p_id"),
+    ...contextGuard(sqlLiteral(root.kindLabel), action, "$1"),
     // 2. Право на корінь з межею тенанта.
     ...ifThen(
       `NOT EXISTS (SELECT 1 FROM ${qualified(root.table)} ${ROW} WHERE ${[
-        `${ROW}.${q(root.key)} = p_id`,
+        `${ROW}.${q(root.key)} = $1`,
         ...rowConditions(rightsOf(root, input), action, input),
       ].join(" AND ")})`,
       [noRight]
@@ -144,7 +153,7 @@ function markTargetsFunction(
     ...judged,
     // 5. Межа кількості; `NULL` межі — відмова, а не «без межі».
     ...ifThen(
-      `(${targets.map((m) => `cardinality(${m.targets})`).join(" + ")} > p_limit) IS NOT FALSE`,
+      `(${targets.map((m) => `cardinality(${m.targets})`).join(" + ")} > $3) IS NOT FALSE`,
       [rightsRefusal(E.invalid, E.invalid.subordinatesTooMany)]
     ),
     // 6. Замок цілей у порядку довідників проєкту, далі за ключем: сталий
@@ -166,8 +175,9 @@ function markTargetsFunction(
     "RETURN;",
   ]
   const body = [
+    `<<${LOCALS}>>`,
     "DECLARE",
-    ...indent(targets.map((m) => `${m.targets} uuid[];`)),
+    ...indent(targets.map((m) => `${m.variable} uuid[];`)),
     "BEGIN",
     ...indent(statements),
     "END",
@@ -181,6 +191,11 @@ function markTargetsFunction(
     `SET row_security = off\n` +
     `AS ${tag}\n${body}\n${tag};`
   )
+}
+
+const targetsOf = (index: number) => {
+  const variable = `v_targets_${index + 1}`
+  return { variable, targets: local(variable) }
 }
 
 /** Замикання кореня в порядку проєкту: корінь перший. */
@@ -225,9 +240,7 @@ function membersOf(
           : [`w.object = ${id} AND ${ROW}.${q(parent)} = w.id`]),
         ...owned,
       ],
-      ...(contract === root && parent === undefined
-        ? {}
-        : { targets: `v_targets_${index + 1}` }),
+      ...(contract === root && parent === undefined ? {} : targetsOf(index)),
     }
   })
 }
@@ -302,8 +315,8 @@ function walk(members: readonly Member[], locked: boolean): string {
             into: m.targets,
             keys: `ARRAY(SELECT w.id FROM walk w WHERE ${[
               `w.object = ${m.object}`,
-              `w.marked IS DISTINCT FROM p_mark`,
-              ...(m === root ? ["w.id <> p_id"] : []),
+              `w.marked IS DISTINCT FROM $2`,
+              ...(m === root ? ["w.id <> $1"] : []),
               ...(locked ? [`w.id = ANY (${m.targets})`] : []),
             ].join(" AND ")} ORDER BY w.id)`,
           },
@@ -311,7 +324,7 @@ function walk(members: readonly Member[], locked: boolean): string {
   )
   return (
     `WITH RECURSIVE walk(object, id, marked) AS (` +
-    `${row(root!, `${ROW}.${q(root!.contract.key)} = p_id`)} UNION ` +
+    `${row(root!, `${ROW}.${q(root!.contract.key)} = $1`)} UNION ` +
     `SELECT n.object, n.id, n.marked FROM walk w CROSS JOIN LATERAL (${steps.join(" UNION ALL ")}) n(object, id, marked)) ` +
     `SELECT ${found.map((f) => f.keys).join(", ")} INTO ${found.map((f) => f.into).join(", ")};`
   )

@@ -71,6 +71,7 @@ import { checkSystemCatalogs } from "../rights/system-catalogs"
 import { isHierarchical, ownerGraphOf } from "./owner-closure"
 import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import {
+  expressionAttributeProblems,
   expressionCallDiagnostic,
   expressionCallProblem,
   modelSequenceDefault,
@@ -1727,6 +1728,11 @@ export function checkDeclaredExpressions(
             : [[problem.call, problem] as const]
         })
       )
+      for (const problem of expressionAttributeProblems(
+        parsed.statements.map((s) => s.stmt),
+        scope
+      ))
+        if (!problems.has(problem.call)) problems.set(problem.call, problem)
       for (const problem of problems.values()) {
         found.push(
           expressionCallDiagnostic(problem, object.file, pointer, name)
