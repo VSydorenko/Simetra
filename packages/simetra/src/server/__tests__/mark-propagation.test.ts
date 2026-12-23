@@ -362,7 +362,7 @@ describe("propagation of markDeletion", () => {
 })
 
 describe("versions of target phases", () => {
-  // Спека §5.4: група й рядок, вибрані разом, інакше завжди давали б конфлікт.
+  // `docs/architecture/posting.md` «Операції й пакет»: група й рядок, вибрані разом, інакше завжди давали б конфлікт.
   it.each([
     ["the version before the mark moves on", BEFORE, String(AFTER)],
     ["another version goes to the core as is", BEFORE - 1, String(BEFORE - 1)],

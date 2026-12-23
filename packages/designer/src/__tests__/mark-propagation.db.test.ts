@@ -191,7 +191,7 @@ describe("mark propagation through run", () => {
     })
   })
 
-  // І-1б. Стан: на саму групу право є, угода — чужого виконавця.
+  // Стан: на саму групу право є, угода — чужого виконавця.
   it("a target without the right refuses before any hook of a target and changes no row", async () => {
     const t = await plant(env, chain({ assignee_id: env.all.member }))
     const seen: string[] = []

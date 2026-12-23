@@ -216,7 +216,7 @@ describe("<t>_mark_targets: locks", () => {
     await caller.query("ROLLBACK")
   })
 
-  // І-5а: сталий знімок не побачив би закоміченого за час очікування.
+  // Сталий знімок не побачив би закоміченого за час очікування.
   it("refuses outside READ COMMITTED", async () => {
     const g = await seedGroup(env.all.member)
     await open(env.all.user, g.party, "REPEATABLE READ")
