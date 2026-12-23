@@ -6,8 +6,9 @@ import { QUIET_MS } from "../receiver"
 import { DISCARDS_MAX } from "../session"
 import { createCoreSource, createReadLimiter } from "../source"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import type { ViewHandle, ViewSpec } from "../types"
+import type { Key, ViewHandle, ViewSpec } from "../types"
 import {
+  ORG,
   S,
   TASK,
   isCard,
@@ -20,6 +21,7 @@ import {
   settle,
   setup,
   task,
+  taskValues,
   watch,
 } from "./core-support"
 import {
@@ -52,6 +54,12 @@ const keysView = (...ns: number[]): ViewSpec => ({
   kind: "keys",
   object: TASK,
   keys: ns.map((n) => key(n)),
+})
+
+const cardView = (n: number): ViewSpec => ({
+  kind: "card",
+  object: TASK,
+  key: key(n),
 })
 
 const advance = async (ms: number) => {
@@ -554,4 +562,121 @@ describe("the rights past the discard bound (#1182)", () => {
       { state: "stale", values: { title: "t1" } },
     ])
   })
+})
+
+/*
+ * Картка, показана зі сховища, читання на показі не шле, але строк має свій, із
+ * миті показу: тримач її рядка може піти чи не читатися (#361).
+ */
+describe("a card shown from the store has its own due time", () => {
+  const ROW = S as Key
+  const orgList = { kind: "keys", object: ORG, keys: [ROW] } as const
+
+  /** Список тримає рядок, картка показана зі сховища — без запиту. */
+  const shownCard = async () => {
+    const h = setup()
+    h.fake.insert(ORG, { ref: ROW, name: "old" })
+    const list = h.core.view(orgList)
+    const offList = list.subscribe(() => {})
+    await settle()
+    const card = h.core.view({ kind: "card", object: ORG, key: ROW })
+    const offCard = card.subscribe(() => {})
+    await settle()
+    expect(card.getSnapshot().status).toBe("ready")
+    expect(h.fake.requests).toEqual([1])
+    return { ...h, card, offCard, offList }
+  }
+
+  it("#361: the last other holder of the row leaves — the card is read an interval after it was shown", async () => {
+    const h = await shownCard()
+    h.offList()
+    await advance(5_000)
+    const version = h.fake.edit(ORG, ROW, { name: "new" })
+    await advance(INTERVAL - 5_000 - 1)
+    expect(h.fake.requests).toEqual([1])
+    await advance(1)
+    expect(h.fake.requests).toEqual([1, 1])
+    expect(h.card.getSnapshot().rows[0]).toMatchObject({ version })
+  })
+
+  it("#361: an invisible holder of the row does not stand for the card", async () => {
+    const h = await shownCard()
+    h.core.setVisible(orgList, false)
+    const version = h.fake.edit(ORG, ROW, { name: "new" })
+    await advance(INTERVAL)
+    expect(h.fake.requests).toEqual([1, 1])
+    expect(h.card.getSnapshot().rows[0]).toMatchObject({ version })
+  })
+
+  it("#361: two cards of one row with different include do not wait for each other", async () => {
+    // Без лінивих атрибутів: рядка списку картці досить, і на показі вона не
+    // читає (інакше строк дало б власне читання).
+    const eager = {
+      ...task,
+      attributes: task.attributes.filter((a) => a.load !== "lazy"),
+    }
+    const h = setup({ objects: [eager, org] })
+    const orgKey = key(10_001)
+    h.fake.insert(ORG, { ref: orgKey, name: "o" })
+    h.fake.insert(
+      TASK,
+      taskValues(1, { org: orgKey, status: null, subject: null })
+    )
+    const off = h.core
+      .view({ kind: "full", object: TASK, include: ["org"] })
+      .subscribe(() => {})
+    await settle()
+    const plain = h.core.view(cardView(1))
+    const included = h.core.view({
+      kind: "card",
+      object: TASK,
+      key: key(1),
+      include: ["org"],
+    })
+    watch(plain)
+    watch(included)
+    await settle()
+    expect(h.fake.requests).toHaveLength(1)
+    off()
+    const version = h.fake.edit(TASK, key(1), { title: "new" })
+    await advance(INTERVAL)
+    expect(plain.getSnapshot().rows[0]).toMatchObject({ version })
+    expect(included.getSnapshot().rows[0]).toMatchObject({ version })
+  })
+
+  it("a repeated show without a new mount does not put the due time off", async () => {
+    const h = await shownCard()
+    h.offList()
+    await advance(30_000)
+    watch(h.card)
+    h.offCard()
+    watch(h.card)
+    await advance(30_000 - 1)
+    expect(h.fake.requests).toEqual([1])
+    await advance(1)
+    expect(h.fake.requests).toEqual([1, 1])
+  })
+
+  // Число запитів за два інтервали від миті показу картки. Разом зі списком
+  // картка їде тим самим пакетом такту; показана посеред інтервалу — своїм.
+  it.each([
+    ["at once", 0, [2, 2]],
+    ["half an interval later", INTERVAL / 2, [1, 1, 1, 1]],
+  ])(
+    "a list and a card of the same row shown %s: the requests of two intervals",
+    async (_, after, expected) => {
+      const h = setup()
+      h.fake.insert(ORG, { ref: ROW, name: "old" })
+      watch(h.core.view(orgList))
+      await settle()
+      await advance(after)
+      const from = h.fake.requests.length
+      watch(h.core.view({ kind: "card", object: ORG, key: ROW }))
+      await settle()
+      expect(h.fake.requests).toHaveLength(from)
+      await advance(2 * INTERVAL)
+      // Перший запит списку, до показу картки, у вікно лічби не входить.
+      expect(h.fake.requests.slice(from)).toEqual(expected)
+    }
+  )
 })

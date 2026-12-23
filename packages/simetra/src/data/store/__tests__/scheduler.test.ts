@@ -240,7 +240,7 @@ describe("scheduler: one timer", () => {
 })
 
 describe("scheduler: views never read", () => {
-  it("a card shown from the store has no due time: 0 reads before the tick of the list holding its row", async () => {
+  it("a card shown from the store: 0 reads on the show and before the tick of the list holding its row", async () => {
     const h = build()
     await loadedTask(h, orgKeys(1))
     await advance(30_000)
