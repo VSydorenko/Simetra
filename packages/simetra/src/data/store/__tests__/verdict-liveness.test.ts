@@ -282,7 +282,8 @@ async function model(place: PlaceName, page = place === "window" ? 1 : 2) {
   await settle()
   lacking = fake.setObjectScopes(TASK, [S])
   fake.setObjectScopes(TASK, undefined)
-  return { step, drain, look, banners, end, found, close: w.close }
+  const atEnd = () => view.getSnapshot().atEnd
+  return { step, drain, look, banners, atEnd, end, found, close: w.close }
 }
 
 beforeEach(() => {
@@ -305,6 +306,8 @@ it.each<[PlaceName, string[], boolean]>([
   expect(m.look()).toEqual(["rejected", false])
   await m.drain()
   expect(m.look()[1]).toBe(repeated)
+  // За краю крок `load` кличе `refresh()`, і кейс доводив би не сторінку.
+  expect(m.atEnd()).toBe(false)
   await m.step("load").then(m.drain)
   expect([m.look(), m.found]).toEqual([[undefined, true], []])
   m.close()
