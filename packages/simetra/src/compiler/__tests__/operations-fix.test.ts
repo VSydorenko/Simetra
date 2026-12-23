@@ -5,12 +5,12 @@ import {
   fixFiles,
   type SchemaPathResolver,
 } from "simetra/compiler"
-import {
-  formatMetaFile,
-  formatSqlFunctionsFile,
-  metadataIdSchema,
-} from "simetra/model"
+import { formatMetaFile, metadataIdSchema } from "simetra/model"
 import { guardStatement } from "../operations/fix-repair"
+import {
+  POLICY_FUNCTIONS_FILE,
+  declaredPolicyFiles,
+} from "./fixtures/policy-function"
 import { readReferenceDomain } from "./fixtures/reference-domain"
 import {
   REASSIGN_ACTION_ID,
@@ -1032,33 +1032,43 @@ describe("fixFiles: function declarations (repair mode)", () => {
       return files
     }
 
-    it("removes the declaration the forms cover with the same callers", async () => {
-      const files = teamFiles(["user", "command"])
-      expect(errorCodes(await compile(files, { repair: true }))).toContain(
-        "sql.declaration-platform-form"
-      )
-      const result = await fixFiles(files, options())
-      expect(result.ok).toBe(true)
-      expect(
-        result.changes.find((c) => c.path === TEAM_FUNCTIONS)?.content
-      ).toBeNull()
-    })
+    // Функція множини викликачів не має (спека декларацій функцій §5.1):
+    // декларація втрачає їх без попередження.
+    it.each([[["user", "command"]], [[]]])(
+      "removes the declaration of a set function with callers %j",
+      async (callers) => {
+        const files = teamFiles(callers)
+        expect(errorCodes(await compile(files, { repair: true }))).toContain(
+          "sql.declaration-platform-form"
+        )
+        const result = await fixFiles(files, options())
+        expect(result.ok).toBe(true)
+        expect(
+          result.changes.find((c) => c.path === TEAM_FUNCTIONS)?.content
+        ).toBeNull()
+        expect(result.diagnostics.map((d) => d.code)).not.toContain(
+          "sql.declaration-platform-form-widens"
+        )
+      }
+    )
 
     it("does not write a form wider than the declaration and reports the warning", async () => {
-      const files = teamFiles([])
+      const files = declaredPolicyFiles({ f: [] })
       const result = await fixFiles(files, options())
-      expect(result.changes.map((c) => c.path)).not.toContain(TEAM_FUNCTIONS)
+      expect(result.changes.map((c) => c.path)).not.toContain(
+        POLICY_FUNCTIONS_FILE
+      )
       expect(errorCodes(result)).toContain("sql.declaration-platform-form")
-      expect(
-        result.diagnostics
-          .filter((d) => d.code === "sql.declaration-platform-form-widens")
-          .map((d) => d.params?.roles)
-      ).toEqual(["user, command"])
-      const [warning] = result.diagnostics.filter(
+      const warnings = result.diagnostics.filter(
         (d) => d.code === "sql.declaration-platform-form-widens"
       )
+      expect(warnings.map((d) => d.params?.roles)).toEqual(["user"])
+      const [warning] = warnings
       expect(warning!.params?.declined).toBe(1)
       expect(warning!.message).toContain("its declaration is not removed")
+      // `declare-function` формі платформи відмовляє, тож порада його не називає
+      expect(warning!.message).toContain("remove its record")
+      expect(warning!.message).not.toContain("declare-function")
       expect(warning!.message).not.toContain("declaration is removed")
       expect(result.written).toBeUndefined()
     })
@@ -1100,65 +1110,30 @@ describe("fixFiles: function declarations (repair mode)", () => {
   })
 
   describe("(г) per record, not per file", () => {
-    const FUNCTIONS_PAIR = "sql/public/pair.functions.json"
-    const scopeKind = (n: number, name: string, setFunction: string) => ({
-      id: uuid(n),
-      name,
-      physicalName: `${name}_id`,
-      root: {
-        external: { schema: "public", table: `${name}s`, column: "id" },
-      },
-      setFunction: { schema: "public", name: setFunction },
-    })
-    const fn = (name: string) =>
-      `CREATE FUNCTION public.${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT NULL::uuid $$;\n`
-
     // Мутація: суд над цілим файлом (`widened = new Set(files)`) — безпечний
     // запис лишається з `sql.declaration-platform-form`.
     it("removes the safe record and keeps the widening one in the same file", async () => {
-      const files = metaFiles({
-        "project.meta.json": project({
-          scopeKinds: [
-            scopeKind(9411, "team", "team_ids"),
-            scopeKind(9412, "org", "org_ids"),
-          ],
-        }),
-        "catalogs/Item/Item.meta.json": catalog("Item", { scope: "none" }),
-        "sql/public/pair.sql": fn("team_ids") + fn("org_ids"),
-        [FUNCTIONS_PAIR]: formatSqlFunctionsFile({
-          functions: [
-            {
-              id: uuid(9413),
-              function: { name: "team_ids" },
-              callers: [],
-            },
-            {
-              id: uuid(9414),
-              function: { name: "org_ids" },
-              callers: ["user", "command"],
-            },
-          ],
-        }),
-      })
-      files.delete(SCOPE_FUNCTIONS_FILE)
+      const files = declaredPolicyFiles({ f: [], g: ["user"] })
       const result = await fixFiles(files, options())
-      const next = applyChanges(files, result.changes).get(FUNCTIONS_PAIR)!
+      const next = applyChanges(files, result.changes).get(
+        POLICY_FUNCTIONS_FILE
+      )!
       expect(
         (
           JSON.parse(next) as { functions: { function: { name: string } }[] }
         ).functions.map((f) => f.function.name)
-      ).toEqual(["team_ids"])
+      ).toEqual(["f"])
       const warnings = result.diagnostics.filter(
         (d) => d.code === "sql.declaration-platform-form-widens"
       )
       expect(warnings.map((d) => [d.params?.name, d.params?.declined])).toEqual(
-        [["team_ids", 1]]
+        [["f", 1]]
       )
       expect(
         result.diagnostics
           .filter((d) => d.code === "sql.declaration-platform-form")
           .map((d) => d.params?.name)
-      ).toEqual(["team_ids"])
+      ).toEqual(["f"])
     })
   })
 

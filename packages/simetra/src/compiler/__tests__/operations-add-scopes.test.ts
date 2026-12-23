@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   addElement,
   applyChanges,
+  compile,
   type AddElementInput,
   type SchemaPathResolver,
 } from "simetra/compiler"
@@ -30,8 +31,8 @@ const LOGS = "custom-tables/Logs/Logs.meta.json"
 const SCOPE_FUNCTIONS = "sql/public/scope-functions.sql"
 
 // Дослівна політика скоупу прийнятої таблиці: мутація її не торкається,
-// межу в базі тримає саме вона.
-const ORDERS_POLICY = `CREATE POLICY orders_tenant ON public.orders USING (org_id IN (SELECT public.org_ids()));`
+// межу в базі тримає саме вона. Свою множину вона читає підзапитом.
+const ORDERS_POLICY = `CREATE POLICY orders_tenant ON public.orders USING (org_id IN (SELECT o.id FROM public.organization o));`
 
 const column = (name: string, physicalName: string, n: number) => ({
   id: uuid(n),
@@ -105,20 +106,6 @@ describe("addElement: scopes", () => {
     const result = await addElement(files, addOrg(ALL), options())
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect(result.ok).toBe(true)
-    // Дослівна політика прийнятої таблиці кличе функцію множини напряму: це
-    // борг (Р-F1-10), попередження на самій одиниці, а не відмова мутації.
-    expect(
-      result.diagnostics
-        .filter((d) => d.code === "sql.debt-scope-set-call")
-        .map((d) => [d.severity, d.file, d.params?.unit, d.params?.call])
-    ).toEqual([
-      [
-        "warning",
-        ORDERS_SQL,
-        "policy:public.orders.orders_tenant",
-        "public.org_ids",
-      ],
-    ])
     expect(result.changes.map((c) => c.path).sort()).toEqual(
       [PROJECT_FILE, ORGANIZATION, ORDERS, LOGS].sort()
     )
@@ -290,5 +277,62 @@ describe("addElement: scopes", () => {
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect(result.ok).toBe(true)
     expect(result.changes.map((c) => c.path)).toContain(ORDERS)
+  })
+
+  // Р-1151-4: до появи виду прямі виклики помилками не були, тож мутація їх не
+  // додає; вид автор записує сам з id із відмови й робить названі заміни.
+  it("refuses a kind whose set function is called directly, and the refusal is enough to write it by hand", async () => {
+    const files = await adoptedFolder()
+    files.set(
+      ORDERS_SQL,
+      `CREATE POLICY orders_tenant ON public.orders USING (org_id IN (SELECT public.org_ids()));\nCREATE VIEW public.my_orgs WITH (security_invoker = true) AS SELECT o.v FROM public.org_ids() AS o(v);\n`
+    )
+    const before = await acceptDebt(files)
+    // До появи виду функція — звичайна definer-функція, яку кличе політика:
+    // помилки ремонту інші, тож відмова нижче — саме про прямі виклики.
+    expect(codes(await compile(before))).toEqual([
+      "sql.closed-function-call",
+      "sql.policy-helper-correlated",
+    ])
+
+    const result = await addElement(before, addOrg(ALL), options())
+    expect(result.ok).toBe(false)
+    expect(result.written).toBeUndefined()
+    const direct = result.diagnostics.filter((d) => d.severity === "error")
+    expect(
+      direct.map((d) => [d.code, d.file, d.params?.unit, d.params?.line])
+    ).toEqual([
+      [
+        "sql.scope-set-direct-call",
+        ORDERS_SQL,
+        "policy:public.orders.orders_tenant",
+        1,
+      ],
+      ["sql.scope-set-direct-call", ORDERS_SQL, "view:public.my_orgs", 2],
+    ])
+    const [{ kind, call, wrapper }] = direct.map((d) => d.params!) as [Json]
+    expect(wrapper).toBe(`simetra.rights_scope_set('${kind}'::uuid)`)
+    for (const d of direct) expect(d.hint).toContain(wrapper)
+
+    // Рівно те, що каже підказка: id — з відмови, а не з джерела id тесту.
+    const byHand = new Map(before)
+    const edit = (file: string, fields: Json) =>
+      byHand.set(
+        file,
+        JSON.stringify({ ...JSON.parse(byHand.get(file)!), ...fields })
+      )
+    edit(PROJECT_FILE, {
+      scopeKinds: [{ ...orgKind, id: kind, physicalName: "org_id" }],
+    })
+    edit(ORGANIZATION, ALL.Organization)
+    edit(ORDERS, ALL.Orders)
+    edit(LOGS, ALL.Logs)
+    byHand.set(
+      ORDERS_SQL,
+      byHand.get(ORDERS_SQL)!.replaceAll(`${call}()`, String(wrapper))
+    )
+    const after = await compile(byHand)
+    expect(after.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect(after.ok).toBe(true)
   })
 })

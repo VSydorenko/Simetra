@@ -650,7 +650,7 @@ class ReferenceCollector {
       }
     }
     // `CALL` несе виклик полем `funccall` без обгортки `FuncCall`: без цього
-    // процедура не була б ні залежністю, ні ланкою обходу досяжності.
+    // процедура не була б ні залежністю, ні викликом для суддів (`unitCalls`).
     const callStmt = node.CallStmt as { funccall?: { funcname?: unknown } }
     if (callStmt?.funccall !== undefined) {
       refs.push({ space: "proc", names: strings(callStmt.funccall.funcname) })

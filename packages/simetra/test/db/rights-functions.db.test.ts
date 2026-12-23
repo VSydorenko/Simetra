@@ -38,7 +38,7 @@ import {
   mineEquivalence,
   roleGrantsEquivalence,
 } from "./closure-oracle"
-import { queryAs, claimsFor } from "./connection"
+import { queryAs, queryAsOwner, claimsFor } from "./connection"
 import { TASK, scopeKindModel, seedScopeKind } from "./rights-functions.support"
 import {
   type Delta,
@@ -587,8 +587,17 @@ describe("dimension value function of a service user", () => {
         )
       )
       .toEqual(keys(["A", "B"]))
+    // Функцію множини кличе лише власник: її вихід для S — з claims S.
     expect
-      .soft(await as("S", set("public.org_ids()")))
+      .soft(
+        outcome({
+          rows: await queryAsOwner<{ v: unknown }>(
+            tx.client(),
+            actorClaims(key("S")),
+            set("public.org_ids()")
+          ),
+        })
+      )
       .toEqual(keys(["A", "B"]))
     expect.soft(await as("h", tasks)).toEqual(keys(["tA", "tB"]))
     expect.soft(await as("S", tasks)).toEqual(keys(["tA"]))

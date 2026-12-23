@@ -23,6 +23,7 @@ import {
   type ReverseResult,
 } from "simetra/schema"
 import {
+  SCOPE_FUNCTIONS_FILE,
   catalog,
   metaFiles,
   project,
@@ -30,6 +31,7 @@ import {
 } from "../../compiler/__tests__/helpers"
 
 import {
+  dimensionFunction,
   teamScopeKind,
   withRoles,
 } from "../../compiler/__tests__/fixtures/rights"
@@ -888,7 +890,7 @@ describe("platform forms of the kept folder", () => {
   })
 
   // Форма метаданих фактів не вимагає, але за наявним фактом звуження
-  // називає те саме правило: `simetra_anon` поза призначеннями функції множини.
+  // називає те саме правило: призначень функція множини не має.
   // Мутація: форма метаданих пропускається до звірки з фактом
   it("the live EXECUTE of the set function beyond its assignments: introspect.execute-narrowed", async () => {
     const result = await reverseGenerate(
@@ -902,45 +904,167 @@ describe("platform forms of the kept folder", () => {
     )
     expect(
       warning(result, "introspect.execute-narrowed").map((d) => d.params)
-    ).toEqual([
-      {
+    ).toEqual(
+      ["simetra_user", "simetra_anon", PLATFORM_ROLES.command].map((role) => ({
         function: "public.team_ids",
-        role: "simetra_anon",
-        reason: "anonymous",
-      },
-    ])
+        role,
+        reason: role === "simetra_anon" ? "anonymous" : "outside-assignments",
+      }))
+    )
   })
+
+  const definerSet = (name: string) =>
+    `CREATE FUNCTION public.${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT gen_random_uuid() $$;`
+  const grantTo = (name: string, roles: string) =>
+    `GRANT EXECUTE ON FUNCTION public.${name}() TO ${roles};`
+  /** Помилки прийому про грант на форму. */
+  const grantErrors = (result: ReverseResult) =>
+    codes(errorsOf(result)).filter(
+      (code) =>
+        code === "sql.generated-grant" || code.startsWith("introspect.definer")
+    )
+
+  // Стара база: `EXECUTE` ролей профілю на функцію, яку кличе лише платформа.
+  // Мутація: гранти форми лишаються дослівними
+  it.each([
+    { name: "the set function", fn: "team_ids", layer: teamScopeKind() },
+    {
+      name: "the values function of a dimension",
+      fn: "region_ids",
+      layer: dimensionFunction(),
+    },
+  ])(
+    "the old grants of the profile roles on $name are named and not written",
+    async ({ fn, layer }) => {
+      const roles = [
+        "simetra_user",
+        "simetra_anon",
+        PLATFORM_ROLES.command as string,
+      ]
+      const base = model(
+        [
+          definerSet(fn),
+          `REVOKE EXECUTE ON FUNCTION public.${fn}() FROM PUBLIC;`,
+          ...roles.map((role) => grantTo(fn, role)),
+        ].join("\n")
+      )
+      const executeFacts = facts(fact(fn, { grants: roles }))
+      // Тека вже знає форму: без SQL функції її компіляція призначень не дає
+      const kept = withRoles(layer).set(SCOPE_FUNCTIONS_FILE, definerSet(fn))
+      const first = await reverseGenerate(base, options(kept, executeFacts))
+      expect(errorsOf(first)).toEqual([])
+      expect(first.changes).not.toEqual([])
+      expect(
+        warning(first, "introspect.execute-narrowed").map((d) => d.params)
+      ).toEqual(
+        roles.map((role) => ({
+          function: `public.${fn}`,
+          role,
+          reason: role === "simetra_anon" ? "anonymous" : "outside-assignments",
+        }))
+      )
+      expect(
+        [...first.files.values()].filter((text) => /GRANT EXECUTE/.test(text))
+      ).toEqual([])
+      // Повторний прийом у щойно записану теку теж без помилок
+      const again = await reverseGenerate(
+        base,
+        options(first.files, executeFacts)
+      )
+      expect(errorsOf(again)).toEqual([])
+    }
+  )
 
   const scopeGrants = [
     {
       name: "a grant to a role of the application",
-      sql: "GRANT EXECUTE ON FUNCTION public.team_ids() TO app_reader;",
+      sql: grantTo("team_ids", "app_reader"),
+      executeFacts: undefined,
+      expected: ["sql.generated-grant"],
+    },
+    {
+      // Один оператор на роль профілю й чужу: разом із ним зник би чужий грант
+      name: "a grant to a profile role and a role of the application",
+      sql: grantTo("team_ids", "simetra_user, app_reader"),
+      executeFacts: facts(
+        fact("team_ids", { grants: ["simetra_user", "app_reader"] })
+      ),
+      expected: ["sql.generated-grant"],
     },
     {
       name: "a grant with the grant option",
-      sql: "GRANT EXECUTE ON FUNCTION public.team_ids() TO simetra_user WITH GRANT OPTION;",
+      sql: grantTo("team_ids", "simetra_user WITH GRANT OPTION"),
+      executeFacts: facts(
+        fact("team_ids", { grants: ["simetra_user"], grantable: true })
+      ),
+      expected: ["introspect.definer-foreign-grant"],
+    },
+    {
+      // Без факту назвати втрату нічим, тож грант не зникає мовчки
+      name: "a grant to a profile role without the facts",
+      sql: grantTo("team_ids", "simetra_user"),
+      executeFacts: undefined,
+      expected: ["sql.generated-grant"],
     },
   ]
   it.each(scopeGrants)(
-    "$name on the set function is only generated-grant, nothing is written",
-    async (c) => {
+    "$name on the set function is refused, nothing is written",
+    async ({ sql, executeFacts, expected }) => {
       const result = await reverseGenerate(
-        model(
-          `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT gen_random_uuid() $$;\n` +
-            c.sql
-        ),
-        options(withRoles(teamScopeKind()), undefined)
+        model(`${definerSet("team_ids")}\n${sql}`),
+        options(withRoles(teamScopeKind()), executeFacts)
       )
-      expect(
-        codes(result.diagnostics).filter(
-          (code) =>
-            code.startsWith("sql.generated-grant") ||
-            code.startsWith("introspect.definer")
-        )
-      ).toEqual(["sql.generated-grant"])
+      expect(grantErrors(result).sort()).toEqual(expected)
       expect(result.changes).toEqual([])
     }
   )
+
+  // Знімають лише гранти форм, які кличе сама платформа.
+  // Мутація: гранти знято з кожної функції з виведеним `EXECUTE`
+  it("a grant on an invoker function with a kept declaration stays in the folder", async () => {
+    const invoker =
+      "CREATE FUNCTION public.rpc(p_id uuid) RETURNS void LANGUAGE plpgsql STABLE SET search_path = '' AS $$ BEGIN NULL; END $$;"
+    const grant = "GRANT EXECUTE ON FUNCTION public.rpc(uuid) TO simetra_anon;"
+    const existing = withRoles()
+      .set("sql/public/rpc.sql", `${invoker}\n`)
+      .set(
+        "sql/public/rpc.functions.json",
+        JSON.stringify({
+          functions: [
+            { id: uuid(700_900), function: { name: "rpc" }, callers: ["user"] },
+          ],
+        })
+      )
+    const result = await reverseGenerate(
+      model(`${invoker}\n${grant}`),
+      options(existing, facts(fact("rpc", { grants: ["simetra_anon"] })))
+    )
+    expect(
+      [...result.files.values()].filter((text) => text.includes("GRANT"))
+    ).toEqual([`${grant}\n`])
+  })
+
+  it("a grant on a subscription handler is still sql.generated-grant, nothing is written", async () => {
+    const touch =
+      "CREATE FUNCTION public.touch() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN RETURN NEW; END $$;"
+    const existing = withRoles({
+      "event-subscriptions/Touch/Touch.meta.json": {
+        id: uuid(990_001),
+        kind: "EventSubscription",
+        name: "Touch",
+        physicalName: "touch",
+        sources: [{ kind: "Catalog", name: "Region" }],
+        event: "beforeWrite",
+        handler: { schema: "public", name: "touch" },
+      },
+    }).set("sql/public/touch.sql", `${touch}\n`)
+    const result = await reverseGenerate(
+      model(`${touch}\n${grantTo("touch", "simetra_user")}`),
+      options(existing, facts(fact("touch", { grants: ["simetra_user"] })))
+    )
+    expect(grantErrors(result)).toEqual(["sql.generated-grant"])
+    expect(result.changes).toEqual([])
+  })
 })
 
 describe("a subscription handler whose name holds a dot", () => {

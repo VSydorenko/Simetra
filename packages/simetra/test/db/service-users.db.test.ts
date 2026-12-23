@@ -46,6 +46,7 @@ import {
   claimsFor,
   commandSteps,
   queryAs,
+  queryAsOwner,
   rollbackDatabase,
   setLocalSetting,
   type CommandStep,
@@ -1201,9 +1202,14 @@ describe("rights_explain caller visibility of a service actor (verbatim set func
     const explained = `SELECT count(*)::int AS v FROM simetra.rights_explain('organization', '${A}', '${key("root")}')`
     // Передумови: дослівна функція дає S скоуп A, гейт аналізу S проходить
     // (`administerRights` довідника призначень в A), а RLS рядок A ховає.
+    // Функцію множини кличе лише власник, тож передумову читає він з claims S.
     expect(
-      await as("S", `SELECT '${A}'::uuid IN (SELECT public.org_ids()) AS v`)
-    ).toBe(true)
+      await queryAsOwner(
+        tx.client(),
+        actorClaims(key("S")),
+        `SELECT '${A}'::uuid IN (SELECT public.org_ids()) AS v`
+      )
+    ).toEqual([{ v: true }])
     expect(
       await as(
         "S",

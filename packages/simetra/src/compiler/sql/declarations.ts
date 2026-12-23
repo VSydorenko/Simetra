@@ -130,35 +130,21 @@ export function declaredFunctions(
 export type PlatformForm =
   "setFunction" | "subscriptionHandler" | "dimension" | "policyFunction"
 
-/** Форма, яку називають метадані: її призначення сталі. */
+/** Форма, яку називають метадані: `EXECUTE` на неї має лише власник. */
 export type StaticPlatformForm = Exclude<PlatformForm, "policyFunction">
 
 /**
- * Призначення `EXECUTE` кожної форми платформи: їх виводить генератор
- * (`buildFunctionExecuteUnits`), а перехід декларації у форму порівнює
- * з ними викликачів. Функцію множини кличе політика від імені запиту (ролі
- * користувача й команд); обробник — тригер, функцію значень виміру
- * — тіло `rights_dimension_values*` від власника, тож обом не потрібна жодна
- * роль API.
- */
-export const PLATFORM_FORM_PURPOSES: Readonly<
-  Record<StaticPlatformForm, readonly GrantPurpose[]>
-> = {
-  setFunction: ["user", "command"],
-  subscriptionHandler: [],
-  dimension: [],
-}
-
-/**
- * Призначення `EXECUTE` форми: власні призначення джерела (функція політики),
- * інакше — сталі призначення форми метаданих.
+ * Призначення `EXECUTE` форми: їх виводить генератор
+ * (`buildFunctionExecuteUnits`), а перехід декларації у форму порівнює з ними
+ * викликачів. Призначення має лише функція політики: її кличе роль запиту.
+ * Решту кличе власник — функції множини скоупу й значень виміру з тіл функцій
+ * прав, обробник із тригера, — тож з `EXECUTE` роль лише обійшла б
+ * закріплення й знімок актора.
  */
 export function formPurposes(
   source: PlatformFormSource
 ): readonly GrantPurpose[] {
-  return source.form === "policyFunction"
-    ? source.purposes
-    : PLATFORM_FORM_PURPOSES[source.form]
+  return source.purposes ?? []
 }
 
 export interface PlatformFormFunction {

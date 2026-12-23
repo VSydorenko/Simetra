@@ -18,6 +18,7 @@ import {
 } from "../diagnostics"
 import { completeAndCompile } from "../operations/fix"
 import { compileInput } from "../operations/refuse"
+import { declaredPolicyFiles } from "./fixtures/policy-function"
 import { counterpartyMapping, promotionProject } from "./fixtures/promotion"
 import {
   acceptDebt,
@@ -253,16 +254,15 @@ describe("mutations on a folder with repair-class errors only", () => {
       ["project.meta.json", false],
       [TEAM_FUNCTIONS, true],
     ])
-    expect(
-      result.diagnostics
-        .filter((d) => d.code === "sql.declaration-platform-form-widens")
-        .map((d) => d.params?.roles)
-    ).toEqual(["user, command"])
+    // Функція множини викликачів не має: перехід нічого не розширює.
+    expect(result.diagnostics.map((d) => d.code)).not.toContain(
+      "sql.declaration-platform-form-widens"
+    )
   })
 
-  // Мутація: перехід без `declineWidening` для всіх змінених записів —
-  // чужа зміна видаляє запис, який `fix` відхилив, і `EXECUTE` розширюється.
-  it("an unrelated add keeps a declined declaration of an existing form", async () => {
+  // Функція множини викликачів не має (спека декларацій функцій §5.1): її
+  // декларацію прибирає й чужа зміна, і `EXECUTE` від того не розширюється.
+  it("an unrelated add removes the declaration of an existing set function", async () => {
     const files = repairOnly({
       "project.meta.json": project({
         scopeKinds: [
@@ -293,16 +293,28 @@ describe("mutations on a folder with repair-class errors only", () => {
     // створив би другу.
     files.delete(SCOPE_FUNCTIONS_FILE)
     const result = await addElement(files, addNote, options())
-    expect(result.changes.map((c) => c.path)).not.toContain(TEAM_FUNCTIONS)
-    expect(keys(result)).toContainEqual([
-      "sql.declaration-platform-form",
-      "public",
-      "team_ids",
+    expect(result.changes.map((c) => [c.path, c.content === null])).toEqual([
+      [ITEM, false],
+      [TEAM_FUNCTIONS, true],
     ])
-    const [warning] = result.diagnostics.filter(
-      (d) => d.code === "sql.declaration-platform-form-widens"
+    expect(keys(result)).toEqual([F_KEY])
+    expect(result.diagnostics.map((d) => d.code)).not.toContain(
+      "sql.declaration-platform-form-widens"
     )
-    expect(warning!.params).toMatchObject({ name: "team_ids", declined: 1 })
+  })
+
+  // Функцій політик `add` не бачить: тека, яку судить перехід, ще не має id
+  // нового елемента, і стадія моделі на ній не будується. Тож запис не
+  // видаляє перехід, а називає помилка класу ремонту. Відмову від
+  // розширення доводять випадки `fix` і `declare-function`.
+  it("an unrelated add leaves the declaration of a policy function as it is", async () => {
+    const files = declaredPolicyFiles({ f: [] })
+    files.set(ITEM, JSON.stringify(catalog("Item", { scope: "none" })))
+    const result = await addElement(files, addNote, options())
+    expect(result.changes.map((c) => c.path)).toEqual([ITEM])
+    expect(keys(result)).toEqual([
+      ["sql.declaration-platform-form", "sets", "f"],
+    ])
   })
 
   it("rename refuses", async () => {

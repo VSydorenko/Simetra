@@ -871,8 +871,8 @@ describe("policyFunctions: recognition", () => {
     ).toEqual(none)
   })
 
-  // Одна причина: форму `SETOF text` й відкриту схему функції значень
-  // ремонтувати не треба, треба не кликати її з політики.
+  // Виклик функції значень із політики судить `checkFunctionCallers`; форму
+  // `SETOF text` й відкриту схему ремонтувати не треба.
   it.each<{ name: string; sql: string }>([
     { name: "in the form of a policy function", sql: fn() + POLICY },
     {
@@ -885,8 +885,11 @@ describe("policyFunctions: recognition", () => {
         policy(undefined, { cmd: "ALL", to: "PUBLIC" }) +
         "GRANT USAGE ON SCHEMA sets TO simetra_user;\n",
     },
-  ])("refuses a values function of a dimension $name", ({ sql }) => {
-    expect(judged(sql, { forms: DIMENSION })).toEqual(refused("dimension"))
+  ])("skips a values function of a dimension $name", ({ sql }) => {
+    expect(judged(sql, { forms: DIMENSION })).toEqual({
+      diagnostics: [],
+      functions: [],
+    })
   })
 
   it("is a repair-class error keyed by the function", () => {
@@ -908,12 +911,11 @@ describe("checkPolicyFunctionHeads", () => {
     const scope = {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
-      expressions: new Map(),
       trusted: new Set(["simetra.current_user_id"]),
       foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
-      scopeSets: new Map(),
+      sets: new Map(),
       parse,
       plpgsql,
     }
@@ -936,12 +938,11 @@ describe("checkPolicyFunctionHeads", () => {
     const scope = {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
-      expressions: new Map(),
       trusted: new Set(["simetra.current_user_id"]),
       foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
-      scopeSets: new Map(),
+      sets: new Map(),
       parse,
       plpgsql,
     }
@@ -968,12 +969,11 @@ describe("checkPolicyFunctionHeads", () => {
     const scope = {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
-      expressions: new Map(),
       trusted: new Set(["simetra.current_user_id"]),
       foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
-      scopeSets: new Map(),
+      sets: new Map(),
       parse,
       plpgsql,
     }
@@ -1071,11 +1071,22 @@ describe("policy functions in a compile", () => {
   // Форми метаданих теж дає конвеєр: функція значень виміру відкриває свою
   // схему, а сама політиці не служить.
   it.each([
-    ["openSchema", "f", "sets.f", "function:sets.dims()"],
-    ["dimension", "dims", "sets.dims", undefined],
+    [
+      "f",
+      [
+        "sql.policy-helper-correlated",
+        "sets.f",
+        "openSchema",
+        "function:sets.dims()",
+      ],
+    ],
+    [
+      "dims",
+      ["sql.dimension-values-direct-call", "sets.dims", undefined, undefined],
+    ],
   ])(
-    "the values function of a dimension beside a policy function is %s",
-    async (reason, called, refusedFunction, detail) => {
+    "a policy beside the values function of a dimension calls sets.%s",
+    async (called, refusal) => {
       const debt = policyFiles(
         POLICY_FUNCTION() +
           POLICY_FUNCTION({ name: "dims" }) +
@@ -1105,13 +1116,11 @@ describe("policy functions in a compile", () => {
       expect(
         (await compile(await acceptDebt(files))).diagnostics.map((d) => [
           d.code,
-          d.params?.function,
+          d.params?.function ?? d.params?.call,
           d.params?.reason,
           d.params?.detail,
         ])
-      ).toEqual([
-        ["sql.policy-helper-correlated", refusedFunction, reason, detail],
-      ])
+      ).toEqual([refusal])
     }
   )
 

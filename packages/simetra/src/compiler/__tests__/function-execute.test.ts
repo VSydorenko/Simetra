@@ -152,7 +152,7 @@ const sources = (
 })
 
 describe("buildFunctionExecuteUnits", () => {
-  it("a declared set function revokes PUBLIC and simetra_anon and grants simetra_user and the command role", () => {
+  it("a declared set function is revoked from PUBLIC and every API role, and nobody is granted", () => {
     const units = buildFunctionExecuteUnits(
       sources([{ schema: "public", name: "my_orgs" }], []),
       "app",
@@ -162,8 +162,7 @@ describe("buildFunctionExecuteUnits", () => {
       [
         "REVOKE EXECUTE ON FUNCTION public.my_orgs() FROM PUBLIC;",
         "REVOKE EXECUTE ON FUNCTION public.my_orgs() FROM simetra_anon;",
-        "GRANT EXECUTE ON FUNCTION public.my_orgs() TO simetra_user;",
-        `GRANT EXECUTE ON FUNCTION public.my_orgs() TO ${PLATFORM_ROLES.command};`,
+        "REVOKE EXECUTE ON FUNCTION public.my_orgs() FROM simetra_user;",
       ].sort()
     )
     for (const unit of units) {
@@ -172,20 +171,6 @@ describe("buildFunctionExecuteUnits", () => {
       expect(unit.file).toBeUndefined()
       expect(unit.module).toBe("app")
     }
-  })
-
-  it("a declared set function is executable by the command role", () => {
-    const sql = buildFunctionExecuteUnits(
-      sources([{ schema: "public", name: "my_orgs" }], []),
-      "app",
-      parse
-    ).map((u) => u.sql)
-    expect(sql).toContain(
-      `GRANT EXECUTE ON FUNCTION public.my_orgs() TO ${PLATFORM_ROLES.command};`
-    )
-    expect(sql).not.toContain(
-      `REVOKE EXECUTE ON FUNCTION public.my_orgs() FROM ${PLATFORM_ROLES.command};`
-    )
   })
 
   it("compile generates the set function grants of a scope kind", async () => {

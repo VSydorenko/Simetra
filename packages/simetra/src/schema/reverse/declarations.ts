@@ -153,6 +153,12 @@ export interface FunctionDeclarations {
 
 const FACTED: ReadonlySet<string> = new Set(["function", "procedure"])
 
+/** Форми, які кличе лише платформа: жодна роль не має на них `EXECUTE`. */
+const OWNER_ONLY_FORMS: ReadonlySet<string | undefined> = new Set([
+  "setFunction",
+  "dimension",
+])
+
 const joined = (list: readonly string[]) =>
   list.length === 0 ? "none" : list.join(", ")
 
@@ -592,6 +598,14 @@ export async function declareFunctions(
       for (const fact of ownFacts) {
         foreign(fact)
         narrowed(fact, elsewhere.purposes)
+        // База, розгорнута до правила «лише власник», ще тримає `EXECUTE`
+        // ролей профілю на функції множини чи значень виміру. Дослівним він
+        // став би `sql.generated-grant` і зупинив прийом, тож у теку не йде:
+        // план його відкличе, а роль з `USAGE` на схему щойно названо. Без
+        // факту назвати нічого, і грант лишається, щоб право не зникло мовчки
+        if (OWNER_ONLY_FORMS.has(elsewhere.form))
+          for (const owned of derivedGrants(unit.identity, grants, []))
+            result.dropped.add(owned)
       }
       continue
     }
