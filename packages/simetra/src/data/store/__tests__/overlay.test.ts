@@ -759,7 +759,7 @@ describe("the key queue (client-write.md «Черга ключа запису й
     })
   })
 
-  it("a refused predecessor without a base stays with its actions; the successor runs from the caller's version", async () => {
+  it("a refused predecessor covered only in part stays with its actions; the successor runs from the caller's version", async () => {
     const h = harness()
     const { card, seen, version } = await mounted(h)
     h.port.hold = true
@@ -767,7 +767,7 @@ describe("the key queue (client-write.md «Черга ключа запису й
     const first = h.core.update(
       TASK,
       K,
-      { title: "a" },
+      { title: "a", notes: "n" },
       { expectedVersion: version }
     )
     const second = h.core.update(

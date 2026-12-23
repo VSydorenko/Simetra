@@ -4,17 +4,20 @@ import type { AnyMutationStatus } from "./core-support"
 import {
   and,
   erasedNow,
+  isErasure,
   isUnknown,
   not,
+  or,
   type Erasure,
   type Tri,
   type Unknown,
 } from "./journal-facts"
 
 /*
- * Один власник трьох фактів моделі (`docs/architecture/client-write.md`
- * «`update`: база — клітинки й версія», «Передача бази»): «нічого не
- * записано», покриття відмови правкою з базою й очікувана база виклику. Їх
+ * Один власник чотирьох фактів моделі (`docs/architecture/client-write.md`
+ * «`update`: база — клітинки й версія», «Передача бази»): поля,
+ * що відрізняються від бази виклику (таблиця відкидання), «нічого не
+ * записано», покриття відмови новішим викликом і очікувана база виклику. Їх
  * читають обидві родини суддів — Ж1–Ж4 (`journal-model.ts`) і НТП з І-полем
  * (`journal-invariants.ts`); самі судження лишаються в них. Вхід — історія
  * викликів, публічний стан мутації й доля з фактів фейка
@@ -27,10 +30,11 @@ import {
 export interface EditFacts {
   readonly seq: number
   readonly key: Key
-  /** A header `update`, a line delta, or another write without field cells. */
-  readonly method: "update" | "line" | "markDeletion"
+  /** The action of the call: one covers only its own kind. */
+  readonly method: "update" | "create" | "line" | "markDeletion"
   /** The line of a delta. */
   readonly line: Key | undefined
+  /** The fields the call changes: those equal to its base are out ({@link changedOf}). */
   readonly values: Values
   /** `baseValues` of the caller. */
   readonly base: Values | undefined
@@ -38,6 +42,8 @@ export interface EditFacts {
   readonly status: () => AnyMutationStatus | undefined
   /** What the fake did with its current attempt (`write-fate-judge.ts`). */
   readonly fate: () => WriteFate
+  /** A host saw its attempt leave the key queue for its start. */
+  readonly started: () => boolean
   /** Whether its fields were erased while it was in the journal. */
   readonly erased: () => Erasure
 }
@@ -54,8 +60,44 @@ const REFUSAL: ReadonlySet<string> = new Set(["failed", "conflict", "unknown"])
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
+/**
+ * «Таблиця відкидання», row 1 (field-refusal spec §5.2): the fields of an
+ * `update` that differ from the base its caller gave; without a base — all.
+ * Модель рахує сама, з даного викликачем: ні черга, ні відповідь ядра на це
+ * не впливають, тож хибне «рівне» ядра тут не повториться.
+ */
+export const changedOf = (values: Values, base: Values | undefined): Values =>
+  base === undefined
+    ? values
+    : Object.fromEntries(
+        Object.entries(values).filter(([f, v]) => !same(v, base[f]))
+      )
+
+/** How many fields the discard took out: the base covers every given field. */
+export const discardedOf = (c: Pick<EditFacts, "values" | "base">) =>
+  Object.keys(c.base ?? c.values).length - Object.keys(c.values).length
+
+/** The call changes nothing: the core owes a local `noop`. */
+export const isNoop = (c: Pick<EditFacts, "values" | "base">) =>
+  c.base !== undefined && Object.keys(c.values).length === 0
+
+/** The status right after the call is the one of a local `noop` over the key. */
+export const settledNoop = (
+  key: Key,
+  status: AnyMutationStatus | undefined
+) => {
+  const result = status?.state === "settled" ? status.result : undefined
+  return (
+    result?.ok === true &&
+    result.key === key &&
+    [result.rows, result.writtenVersions].every(
+      (of) => of.length === 1 && of[0] === undefined
+    )
+  )
+}
+
 /** The attempt ended with a refusal, still in the journal or out of it. */
-const refused = (c: EditFacts) => {
+export const refused = (c: EditFacts) => {
   const s = c.status()
   return (
     s !== undefined &&
@@ -88,6 +130,22 @@ export const coversEdit = (newer: EditFacts, older: EditFacts) =>
   (older.base === undefined || newer.base !== undefined)
 
 /**
+ * «Що покрито» (field-refusal spec §5.4): {@link coversEdit}, and an erased
+ * refusal by any newer call of the key. Unknown when only the erasure of
+ * `older` would make it cover.
+ */
+export const covers = (newer: EditFacts, older: EditFacts): Tri =>
+  newer.seq > older.seq &&
+  newer.key === older.key &&
+  or(coversEdit(newer, older), erasedNow(older.erased()))
+
+/** The attempt settled `ok`. */
+export const settledOk = (c: EditFacts) => {
+  const s = c.status()
+  return s?.state === "settled" && s.result?.ok === true
+}
+
+/**
  * The base a field may go with: one value, or two — the caller's and the
  * handed over one — when the erasure of the refused edit is unknown
  * (`journal-facts.ts`). A value outside them is wrong either way, so an
@@ -109,13 +167,14 @@ export const handedOver = (c: EditFacts, expected: ExpectedBase, f: string) =>
   c.base !== undefined && isBase(expected, c.base[f]) === false
 
 /**
- * «Очікувана база» of every call of one run. A refused header edit with a
- * base that wrote nothing leaves once a newer edit with a base covers it; the
- * nearest newer header call of its fields takes its bases, when it is such an
- * edit, still waits and was made from the refused values. A newer edit that
- * was erased before the refusal, or in its very moment, stands in the journal
- * no more and covers nobody. The answer depends
- * on which calls stood in the journal at that moment, so the runner tells the
+ * Which refusals of one run leave for a newer call, and the «очікувана база»
+ * of every call. A refusal leaves once a newer call of the journal covers it;
+ * one the server may have written (`unknown`) — only for a call made over it,
+ * or once the covering one settled `ok`: at its own settle the user has not
+ * seen it yet. A refused header edit with a base that wrote nothing hands its
+ * bases to the nearest newer header call of its fields, when that one covers
+ * it, still waits and was made from the refused values. The answer depends on
+ * which calls stood in the journal at that moment, so the runner tells the
  * moments: around each call and action, and after each step.
  */
 export function expectedBases<C extends EditFacts>() {
@@ -136,31 +195,41 @@ export function expectedBases<C extends EditFacts>() {
 
   /** Which refusals leave, and what the nearest newer edit takes from each. */
   const supersede = () => {
-    const header = journal.filter((c) => c.method === "update")
-    for (const older of header) {
-      if (older === retrying || older === entrant) continue
-      if (older.base === undefined || left.has(older) || !wroteNothing(older))
+    for (const older of journal) {
+      if (older === retrying || older === entrant || left.get(older) === true)
         continue
-      const fields = Object.keys(older.values)
-      const newer = header.filter(
-        (c) =>
-          c.seq > older.seq &&
-          c.key === older.key &&
-          erasedNow(c.erased()) !== true &&
-          // Стерта в черзі вийшла тим самим `commit`, що й відмова: публічний
-          // стан каже це раніше, ніж історія прогону датує стирання.
-          c.status()?.state !== "dropped" &&
-          fields.some((f) => Object.hasOwn(c.values, f))
+      if (!refused(older)) continue
+      const later = journal.filter(
+        (c) => c.seq > older.seq && c.key === older.key
       )
-      const leaves = and(
-        not(erasedNow(older.erased())),
-        newer.some((c) => coversEdit(c, older))
+      // Стерта новіша — стирання всієї черги: публічний стан каже це раніше,
+      // ніж історія прогону датує стирання старшої. `dropped` закриття чи
+      // зміни сесії полів не стирає.
+      const erased = or(
+        erasedNow(older.erased()),
+        later.some((c) => isErasure(c.status()))
       )
+      // Та, що чекала в черзі, вийшла зі стиранням і не покриває нікого; та,
+      // що стартувала, ще стояла й осіла стертою згодом.
+      const standing = later.filter(
+        (c) => c.status()?.state !== "dropped" || c.started()
+      )
+      const silent = wroteNothing(older)
+      const by = standing.filter((c) => silent || c === entrant || settledOk(c))
+      const edited = by.some((c) => coversEdit(c, older))
+      const leaves = or(edited, by.length > 0 && erased)
       if (leaves === false) continue
       left.set(older, leaves)
-      const nearest = newer[0]!
+      const based = older.method === "update" && older.base !== undefined
+      if (!edited || !silent || !based) continue
+      const fields = Object.keys(older.values)
+      const nearest = standing.find(
+        (c) =>
+          c.method === "update" &&
+          fields.some((f) => Object.hasOwn(c.values, f))
+      )!
       const takes = and(
-        leaves,
+        not(erased),
         coversEdit(nearest, older) && waiting.has(nearest),
         ...fields.map((f) => isBase(given(nearest, f), older.values[f]))
       )
@@ -198,7 +267,7 @@ export function expectedBases<C extends EditFacts>() {
     )
   }
 
-  /** The entrant stands in the journal before its start is judged. */
+  /** The entrant stands in the journal before its start is judged: the user saw what it covers. */
   const enter = () => {
     if (entrant === undefined || journal.includes(entrant)) return
     journal.push(entrant)
@@ -239,7 +308,7 @@ export function expectedBases<C extends EditFacts>() {
       else sync()
       return given(c, f)
     },
-    /** The refusal left for a newer edit that covers it. */
+    /** The refusal left for a newer call that covers it. */
     leftFor: (c: C): Tri => left.get(c) ?? false,
   }
 }
