@@ -1176,8 +1176,9 @@ interface CoreParts {
    * Рядок «до» під замком (спека П4 §6.6: після контексту) і версія. Сила замка —
    * за дією функції (спека П4 §6.6): зміна — `NO KEY UPDATE`, видалення — `UPDATE`.
    * `byFields` — `save`: заданий `p_expected_values` заміняє перевірку версії
-   * перевіркою полів. `versionOptional` — `lock`: без `p_expected_version`
-   * версію не звіряють (`docs/architecture/posting.md` «Операції й пакет», операція виду `fields`).
+   * перевіркою полів. `versionOptional` — без `p_expected_version` версію не
+   * звіряють: `lock` (`docs/architecture/posting.md` «Операції й пакет», операція
+   * виду `fields`) і позначка довідника, що буває ціллю поширення.
    */
   lockedOld: (
     root: string,
@@ -2138,6 +2139,12 @@ function markDeletionFunction(
 ): string {
   const { table, key } = contract
   const root = "p_id"
+  // Ціль поширення версії не несе, тож ядро довідника, який може нею бути,
+  // приймає `NULL` і повертає версію «до». CAS це не слабить: позначка змінює
+  // одну колонку, а рядок цілі вже замкнено цією транзакцією переліком
+  // `<t>_mark_targets`. Самого замка ядро перевірити не може, тож `NULL`
+  // передає лише T3 і лише для фази цілі.
+  const target = contract.marking?.target === true
   // Позначку пише лише ця функція (спека П4 §6.6); колонка — за `origin`.
   const mark = q(
     standardColumn(table, deletionMarkColumn(), parts.facts.attributeCase).name
@@ -2172,14 +2179,20 @@ function markDeletionFunction(
   ])
   const statements = [
     ...ifThen("p_mark IS NULL", [invalid(sqlLiteral(E.invalid.mark))]),
-    ...ifThen("p_expected_version IS NULL", [
-      invalid(sqlLiteral(E.invalid.expectedVersion)),
-    ]),
+    ...(target
+      ? []
+      : ifThen("p_expected_version IS NULL", [
+          invalid(sqlLiteral(E.invalid.expectedVersion)),
+        ])),
     ...parts.context(action, root),
-    // Обробник `beforeWrite`, що присвоює батька, спрацьовує й на `UPDATE`
-    // позначки: замок ієрархії — до замка рядка (спека П4 §6.6).
-    ...(contract.hierarchy?.lockAlways === true ? [parts.lock] : []),
-    ...parts.lockedOld(root, "NO KEY UPDATE"),
+    // Замки ієрархій усього замикання — завжди й до замка рядка (спека
+    // поширення позначки §5.3): перелік цілей іде вже після ядра кореня, і
+    // замок, узятий аж там, дві команди брали б навхрест. Власний серед них
+    // потрібен і обробнику `beforeWrite`, що присвоює батька.
+    ...(contract.marking?.locks ?? []).map(
+      (hierarchy) => `PERFORM ${hierarchyLockSql(hierarchy)};`
+    ),
+    ...parts.lockedOld(root, "NO KEY UPDATE", false, target),
     ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
     // Колонка й значення — з переходу дії `post` (факт реєстру), не з виду:
     // проведений документ не позначається. Після права, щоб без права стан
@@ -2218,7 +2231,19 @@ function markDeletionFunction(
       signalOp("markDeletion"),
       `v_row.${q(contract.versionColumn)}`
     ),
-    ...resultLines(contract, root, false),
+    ...resultLines(
+      contract,
+      root,
+      false,
+      target
+        ? ifThen("p_expected_version IS NULL", [
+            returnWithPrevious(
+              "v_result",
+              `v_old.${q(contract.versionColumn)}`
+            ),
+          ])
+        : []
+    ),
   ]
   return coreFunction(
     fn,

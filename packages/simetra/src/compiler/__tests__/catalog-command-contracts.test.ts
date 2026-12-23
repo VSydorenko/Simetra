@@ -19,6 +19,7 @@ import {
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
 import { handlerAssigns } from "../stages/links"
+import { ownerGraphOf } from "../stages/owner-closure"
 import { findStandardColumn } from "../standard-column"
 import {
   LANGUAGES_TABLE,
@@ -59,6 +60,7 @@ function contractsOf(model: CompiledModel): CatalogCommandContract[] {
     physical: model.physical,
     objects: model.objects,
     attributeCase: model.project.naming.attributeCase,
+    owners: ownerGraphOf(model.objects, model.project.defaultSchema),
     scopeRootIds: new Set(
       model.scopeKinds.flatMap((k) =>
         "objectId" in k.root ? [k.root.objectId] : []
@@ -205,6 +207,8 @@ describe("catalogCommandContracts", () => {
         ...("markDeletion" in actions ? ["markDeletion"] : []),
         ...("delete" in actions ? ["delete"] : []),
         ...("createRoot" in actions ? ["createRoot"] : []),
+        // `ticket` ієрархічний, тож має підлеглі рядки.
+        ...(table === "ticket" ? ["markTargets"] : []),
       ].sort()
     )
   })
@@ -702,20 +706,22 @@ function physicalOf(value: unknown): unknown {
   )
 }
 
-it("ім'я save довідника, зайняте дослівною функцією, — physical.function-duplicate", async () => {
-  const { diagnostics } = await compiledPolicyDomain(
-    {
-      "sql/public/clash.sql":
-        "CREATE FUNCTION public.ticket_save() RETURNS integer LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT 1 $$;",
-    },
-    [commandCoreLayer()]
-  )
-  expect(
-    diagnostics
-      .filter((d) => d.code === "physical.function-duplicate")
-      .map((d) => ({ file: d.file, name: d.params?.name }))
-  ).toEqual([{ file: TICKET_FILE, name: "ticket_save" }])
-})
+it.each(["ticket_save", "ticket_mark_targets"])(
+  "ім'я %s довідника, зайняте дослівною функцією, — physical.function-duplicate",
+  async (name) => {
+    const { diagnostics } = await compiledPolicyDomain(
+      {
+        "sql/public/clash.sql": `CREATE FUNCTION public.${name}() RETURNS integer LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT 1 $$;`,
+      },
+      [commandCoreLayer()]
+    )
+    expect(
+      diagnostics
+        .filter((d) => d.code === "physical.function-duplicate")
+        .map((d) => ({ file: d.file, name: d.params?.name }))
+    ).toEqual([{ file: TICKET_FILE, name }])
+  }
+)
 
 // Ребра тіла — ідентичності за правилом `identity.ts` (спека П2 §3): функція й
 // таблиця з ім'ям у лапках мають своє ребро, а однойменна в нижньому

@@ -49,11 +49,13 @@ import {
 import { objectKey, type ParsedObject } from "../stages/files"
 import { handlerAssigns } from "../stages/links"
 import { fieldForeignKey, kindLabelOf } from "../stages/model"
+import { isHierarchical, type OwnerGraph } from "../stages/owner-closure"
 
 /** Мітки імен функцій ядра довідника: ім'я — `derived(<таблиця>, <мітка>)`. */
 export const CATALOG_COMMAND_LABELS = {
   save: "save",
   markDeletion: "mark_deletion",
+  markTargets: "mark_targets",
   delete: "delete",
   createRoot: "create_root",
   publish: "publish",
@@ -88,6 +90,12 @@ export interface CatalogCommandContract {
   functions: {
     save: QualifiedName
     markDeletion?: QualifiedName
+    /**
+     * Перелік підлеглих рядків, чию позначку змінить команда (спека поширення
+     * позначки §5.2): лише поряд з `markDeletion` і лише в довідника, що має
+     * підлеглі. Один факт для генератора функції й каталогу рантайму.
+     */
+    markTargets?: QualifiedName
     delete?: QualifiedName
     /** Ядра публікації — лише умовного об'єкта (Р-D1-11). */
     publish?: QualifiedName
@@ -115,6 +123,8 @@ export interface CatalogCommandContract {
   carrierLinks: CarrierLink[]
   predefinedColumn?: string
   versionColumn: string
+  /** Поширення позначки (спека поширення позначки §5.3): лише поряд з ядром позначки. */
+  marking?: CatalogMarking
   /**
    * Оболонка проведення документа (`docs/architecture/posting.md` «Ядра
    * проведення»): ядра `post`, `unpost`, `lock`, `reopen` і функції рухів, які
@@ -128,6 +138,21 @@ export interface CatalogCommandContract {
   }
   /** `lockAlways` — обробник `beforeWrite` може присвоїти батька (спека П4 §6.6). */
   hierarchy?: { parent: string; lockAlways: boolean }
+}
+
+/** Місце довідника в поширенні позначки. */
+export interface CatalogMarking {
+  /**
+   * Ієрархічні таблиці замикання за схемою й іменем: ядро позначки бере їхні
+   * advisory-замки завжди, до замка рядка. Без них обхід униз розійшовся б із
+   * паралельним перенесенням рядка.
+   */
+  locks: QualifiedName[]
+  /**
+   * Чи може рядок бути ціллю: довідник ієрархічний або має власників. Лише
+   * тоді ядро приймає `NULL` у версії.
+   */
+  target: boolean
 }
 
 /** ТЧ довідника в контракті ядра; ключ ТЧ у `p_item.tabular` — `table.name`. */
@@ -199,6 +224,8 @@ export function catalogCommandContracts(input: {
   physical: PhysicalSnapshot
   objects: readonly ParsedObject[]
   attributeCase: AttributeCase
+  /** Замикання `owners` проєкту — одне для всіх контрактів. */
+  owners: OwnerGraph
   scopeRootIds: ReadonlySet<string>
   subscriptions: readonly EventSubscriptionContract[]
   /** Одиниці SQL, серед яких обробники підписок (ідентичність без аргументів). */
@@ -274,6 +301,10 @@ export function catalogCommandContracts(input: {
         createRoot === undefined || createKeys.length === 0
           ? rest
           : { ...rest, createRoot }
+      const marking =
+        actions.markDeletion === undefined
+          ? undefined
+          : markingOf(object, input.owners, physical)
 
       return [
         {
@@ -292,6 +323,14 @@ export function catalogCommandContracts(input: {
                     CATALOG_COMMAND_LABELS.markDeletion
                   ),
                 }),
+            ...(marking?.spreads === true
+              ? {
+                  markTargets: derived(
+                    table,
+                    CATALOG_COMMAND_LABELS.markTargets
+                  ),
+                }
+              : {}),
             ...(actions.delete === undefined
               ? {}
               : { delete: derived(table, CATALOG_COMMAND_LABELS.delete) }),
@@ -352,6 +391,9 @@ export function catalogCommandContracts(input: {
           ),
           ...(predefinedColumn === undefined ? {} : { predefinedColumn }),
           versionColumn: standardColumn(table, versionColumn(), style).name,
+          ...(marking === undefined
+            ? {}
+            : { marking: { locks: marking.locks, target: marking.target } }),
           ...(postsMovements(object.kind, object.data)
             ? {
                 posting: {
@@ -376,6 +418,32 @@ export function catalogCommandContracts(input: {
         compareStrings(a.table.schema, b.table.schema) ||
         compareStrings(a.table.name, b.table.name)
     )
+}
+
+/**
+ * Місце об'єкта в поширенні позначки. Вид без власників (документ) граф не
+ * знає: підлеглих він не має й підлеглим не буває.
+ */
+function markingOf(
+  object: ParsedObject,
+  owners: OwnerGraph,
+  physical: PhysicalSnapshot
+): (CatalogMarking & { spreads: boolean }) | undefined {
+  if (KIND_REGISTRY[object.kind].ownerKinds === undefined) return undefined
+  const id = object.id ?? ""
+  return {
+    spreads: owners.hasSubordinates(id),
+    target: isHierarchical(object) || owners.hasOwners(object),
+    locks: owners
+      .closureOf(id)
+      .filter(isHierarchical)
+      .map((member) => must(mainTableOf(physical, member.id ?? "")))
+      .map(({ schema, name }) => ({ schema, name }))
+      .sort(
+        (a, b) =>
+          compareStrings(a.schema, b.schema) || compareStrings(a.name, b.name)
+      ),
+  }
 }
 
 /**

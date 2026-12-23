@@ -94,12 +94,14 @@ import {
 } from "./rights/system-catalogs"
 import { checkLinks } from "./stages/links"
 import { buildModel, enumTypeOf, kindLabelOf, rowTypesOf } from "./stages/model"
+import { ownerGraphOf } from "./stages/owner-closure"
 import {
   buildMovementFunctions,
   movementWrapperName,
 } from "./movement-functions"
 import { buildAuthorUnits } from "./author-units"
 import { catalogCommandContracts } from "./catalog-command/contracts"
+import { buildMarkTargetsUnits } from "./catalog-command/mark-targets"
 import { buildCatalogCommandUnits } from "./catalog-command/units"
 import { buildSignalUnits } from "./signal/units"
 import { buildStorageUnits } from "./platform/storage"
@@ -1109,6 +1111,7 @@ export async function runStages(
       scopeKinds
     )
   )
+  const ownerGraph = ownerGraphOf(stage1.objects, stage1.project.defaultSchema)
   // Ядро команд довідника — над рештою одиниць: функції, які кличе його
   // тіло (функції прав, множин, джерел копій), — ребра `requires`, а
   // обробники `beforeWrite` вирішують замок ієрархії
@@ -1122,6 +1125,7 @@ export async function runStages(
         physical,
         objects: stage1.objects,
         attributeCase: stage1.project.naming.attributeCase,
+        owners: ownerGraph,
         scopeRootIds: new Set(
           scopeKinds.flatMap((k) =>
             "objectId" in k.root ? [k.root.objectId] : []
@@ -1268,6 +1272,26 @@ export async function runStages(
         : { principals: stage1.project.principals }),
       pinReader: hasPinReader(stage1.project),
       units: [...baseUnits, ...signalUnits],
+      parse,
+      plpgsql,
+    }),
+    // Перелік цілей позначки — лише разом з ядрами: advisory-замки й рядок
+    // кореня для нього бере `<t>_mark_deletion`.
+    ...buildMarkTargetsUnits({
+      catalogCommands,
+      owners: ownerGraph,
+      contracts: {
+        access,
+        rights,
+        roles,
+        users,
+        membership,
+        membershipSources: sources.membershipSources,
+      },
+      physical,
+      attributeCase: stage1.project.naming.attributeCase,
+      module,
+      units: baseUnits,
       parse,
       plpgsql,
     }),

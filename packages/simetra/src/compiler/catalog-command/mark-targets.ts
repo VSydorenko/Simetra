@@ -8,7 +8,6 @@ import {
   type PhysicalSnapshot,
 } from "simetra/model"
 import {
-  derived,
   qualified,
   type QualifiedName,
   type RightsContract,
@@ -37,13 +36,9 @@ import { bodyRequires, contextGuard, noRight } from "./units"
 const q = quoteIdent
 const E = COMMAND_CORE_ERRORS
 
-/** Мітка імені функції переліку: `derived(<таблиця>, <мітка>)`. */
-export const MARK_TARGETS_LABEL = "mark_targets"
-
 export interface MarkTargetsInput {
   catalogCommands: readonly CatalogCommandContract[]
   owners: OwnerGraph
-  objects: readonly ParsedObject[]
   contracts: RowConditionInput["contracts"] & {
     rights: readonly RightsContract[]
   }
@@ -71,7 +66,7 @@ interface Member {
 /**
  * Генератор `<t>_mark_targets(p_id, p_mark, p_limit)` (спека поширення позначки
  * §5.2): перелік підлеглих рядків, чию позначку команда ще має змінити.
- * Лише довідники, що мають підлеглі й операцію `markDeletion`.
+ * Кому вона потрібна, каже контракт ядра (`functions.markTargets`).
  *
  * `SECURITY DEFINER` з `row_security = off`: під правами викликача невидимий
  * підлеглий рядок мовчки лишився б без позначки, а не дав відмови. Тож межу
@@ -79,20 +74,10 @@ interface Member {
  */
 export function buildMarkTargetsUnits(input: MarkTargetsInput): SqlUnit[] {
   if (!hasRightsFunctions(input.contracts)) return []
-  const kinds = new Map(input.objects.map((o) => [o.id ?? "", o.kind]))
   return input.catalogCommands
-    .filter(({ objectId, actions }) => {
-      const kind = kinds.get(objectId)
-      // Підлеглі бувають лише у виду з власниками: інших граф не знає.
-      return (
-        actions.markDeletion !== undefined &&
-        kind !== undefined &&
-        KIND_REGISTRY[kind].ownerKinds !== undefined &&
-        input.owners.hasSubordinates(objectId)
-      )
-    })
     .flatMap((root) => {
-      const fn = derived(root.table, MARK_TARGETS_LABEL)
+      const fn = root.functions.markTargets
+      if (fn === undefined) return []
       const sql = markTargetsFunction(root, fn, input)
       const unit = (text: string, requires?: SqlUnit["requires"]): SqlUnit => ({
         ...generatedUnit(text, fn.schema, input.parse),
@@ -165,9 +150,11 @@ function markTargetsFunction(
     // 6. Замок цілей у порядку довідників проєкту, далі за ключем: сталий
     // порядок не дає двом командам замкнути спільні рядки навхрест. Потім
     // другий обхід і право над замкненими рядками.
+    // Ключі замкнених рядків віддає сам замок: рядок, який за час очікування
+    // видалили й створили знову, другий обхід знайде, але замка на ньому немає.
     ...targets.map(
       ({ contract, targets: keys }) =>
-        `PERFORM 1 FROM ${qualified(contract.table)} ${ROW} WHERE ${ROW}.${q(contract.key)} = ANY (${keys}) ORDER BY ${ROW}.${q(contract.key)} FOR NO KEY UPDATE;`
+        `SELECT ARRAY(SELECT k.id FROM (SELECT ${ROW}.${q(contract.key)} AS id FROM ${qualified(contract.table)} ${ROW} WHERE ${ROW}.${q(contract.key)} = ANY (${keys}) ORDER BY ${ROW}.${q(contract.key)} FOR NO KEY UPDATE) k) INTO ${keys};`
     ),
     walk(members, true),
     ...judged,

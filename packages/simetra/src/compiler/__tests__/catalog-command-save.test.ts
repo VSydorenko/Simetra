@@ -19,6 +19,7 @@ import { hasPinReader } from "../platform/units"
 import { hasEmptySearchPath, pinnedSettingProblem } from "../sql/closed-forms"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
+import { ownerGraphOf } from "../stages/owner-closure"
 import {
   TICKET_CHECKLIST_TABLE,
   catalog,
@@ -74,6 +75,7 @@ function contractOf(
     physical: model.physical,
     objects: model.objects,
     attributeCase: model.project.naming.attributeCase,
+    owners: ownerGraphOf(model.objects, model.project.defaultSchema),
     scopeRootIds: new Set(
       model.scopeKinds.flatMap((k) =>
         "objectId" in k.root ? [k.root.objectId] : []
@@ -791,16 +793,21 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
       expect(s[bare]!.depth).toBe(top)
     })
 
-    it("обгортка є лише в save: решта функцій ядра віддає свій результат", () => {
+    // Позначка — теж, але лише в довідника, що буває ціллю поширення: `ticket`
+    // ієрархічний (форма — `catalog-command-mark.test.ts`).
+    it("обгортка є лише в save і позначці цілі: решта функцій ядра віддає свій результат", () => {
       const wrapped = (u: { sql: string }) => u.sql.includes("previousVersion")
       const core = domain.sqlUnits.filter(
         (u) => u.generator === "catalogCommand" && u.class === "function"
       )
       const isSave = (u: { identity: string }) =>
         u.identity.endsWith("_save(jsonb,int8,jsonb)")
-      expect(core.filter((u) => !isSave(u)).length).toBeGreaterThan(0)
+      const isWrapped = (u: { identity: string }) =>
+        isSave(u) ||
+        u.identity === "function:public.ticket_mark_deletion(uuid,int8,bool)"
+      expect(core.filter((u) => !isWrapped(u)).length).toBeGreaterThan(0)
       expect(core.filter(wrapped).map((u) => u.identity)).toEqual(
-        core.filter(isSave).map((u) => u.identity)
+        core.filter(isWrapped).map((u) => u.identity)
       )
     })
 
@@ -948,6 +955,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
       [
         "public.ticket_save(jsonb, bigint, jsonb)",
         "public.ticket_mark_deletion(uuid, bigint, boolean)",
+        "public.ticket_mark_targets(uuid, boolean, integer)",
       ]
         .flatMap((fn) => executeGrants(fn, ["command"]))
         .map((sql) => JSON.stringify(tree(sql)))

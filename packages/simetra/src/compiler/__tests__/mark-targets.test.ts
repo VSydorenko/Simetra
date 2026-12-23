@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest"
-import type { CompiledModel } from "simetra/compiler"
+import { buildRuntimeCatalog, type CompiledModel } from "simetra/compiler"
 import { catalogCommandContracts } from "../catalog-command/contracts"
 import { buildMarkTargetsUnits } from "../catalog-command/mark-targets"
 import { loadSqlParser } from "../sql/parse"
@@ -8,13 +8,23 @@ import type { SqlUnit } from "../sql/units"
 import { ownerGraphOf } from "../stages/owner-closure"
 import { expectClean, uuid } from "./helpers"
 import {
+  AREA_ID,
+  DEAL_ID as DEAL,
+  LINE_ID as LINE,
+  PARTY_ID as PARTY,
+  PLOT_ID,
+  POSTER_ID,
+  VENDOR_ID as VENDOR,
+  markPropagationLayer,
+  ownedBy,
+} from "./fixtures/mark-propagation"
+import {
   ORG_ASSIGNMENTS_ID,
   USERS_FILE,
   adminRoles,
   catalog,
   commandCoreLayer,
   compileRights,
-  objects,
   policyDomain,
   writeRoles,
   type Layer,
@@ -27,35 +37,21 @@ import {
   tree,
 } from "./fixtures/sql-shape"
 
-const PARTY = uuid(8801)
-const VENDOR = uuid(8802)
-const DEAL = uuid(8803)
-const LINE = uuid(8804)
 const NOTE = uuid(8805)
 
-const file = (name: string) => `catalogs/${name}/${name}.meta.json`
-const owners = (...names: string[]) => ({
-  owners: objects(...names.map((n): [string, string] => ["Catalog", n])),
-})
-
 /**
- * `Party` (ієрархія) і `Vendor` → `Deal` (два види власника, своя ієрархія) →
- * `Line`; довідник прав «Призначення ролей» → `Note`. Імена таблиць ідуть
- * проти порядку власників: `party` > `deal` > `aline`. «Користувачі»
- * ієрархічні: підлеглі є, а операції позначки немає.
+ * Поверх шару поширення: довідник прав «Призначення ролей» → `Note`, а
+ * «Користувачі» ієрархічні — підлеглі є, а операції позначки немає.
  */
 const layer = (): Layer => ({
-  [file("Party")]: catalog(PARTY, "Party", "party", {
-    hierarchyType: "FoldersAndItems",
-  }),
-  [file("Vendor")]: catalog(VENDOR, "Vendor", "vendor"),
-  [file("Deal")]: catalog(DEAL, "Deal", "deal", {
-    ...owners("Party", "Vendor"),
-    hierarchyType: "ItemsOnly",
-  }),
-  [file("Line")]: catalog(LINE, "Line", "aline", owners("Deal")),
+  ...markPropagationLayer(),
   [USERS_FILE]: { hierarchyType: "ItemsOnly" },
-  [file("Note")]: catalog(NOTE, "Note", "note", owners("OrgRoleAssignments")),
+  "catalogs/Note/Note.meta.json": catalog(
+    NOTE,
+    "Note",
+    "note",
+    ownedBy("OrgRoleAssignments")
+  ),
 })
 
 let model: CompiledModel
@@ -78,6 +74,7 @@ async function build(patch: (input: Input) => Input = (i) => i) {
         physical: model.physical,
         objects: model.objects,
         attributeCase,
+        owners: ownerGraphOf(model.objects, model.project.defaultSchema),
         scopeRootIds: new Set(
           model.scopeKinds.flatMap((k) =>
             "objectId" in k.root ? [k.root.objectId] : []
@@ -88,7 +85,6 @@ async function build(patch: (input: Input) => Input = (i) => i) {
         ...parsers,
       }),
       owners: ownerGraphOf(model.objects, "public"),
-      objects: model.objects,
       contracts: model.contracts,
       physical: model.physical,
       attributeCase,
@@ -106,7 +102,7 @@ beforeAll(async () => {
   )
   expectClean(result)
   model = result.model!
-  units = await build()
+  units = model.sqlUnits.filter((u) => u.sql.includes("_mark_targets("))
 })
 
 const functionOf = (table: string) =>
@@ -147,10 +143,17 @@ const TENANT =
   "r.org_id = ANY (ARRAY(SELECT public.org_member_member_scopes()))"
 const right = (action: string, label: string) =>
   `r.org_id = ANY (ARRAY(SELECT simetra.rights_any('${action}', '${label}')))`
+const MY_MEMBERS =
+  "r.assignee_id = ANY (ARRAY(SELECT simetra.rights_my_members('00000000-0000-4000-8000-000000006001'::uuid)))"
+/** Право дії над рядком: у `Deal` ще й власні угоди за `assignee`. */
+const allowed = (action: string, table: string) =>
+  table === "deal"
+    ? `(${right(action, table)} OR (${MY_MEMBERS} AND r.org_id = ANY (ARRAY(SELECT simetra.rights_own('${action}', '${table}')))))`
+    : right(action, table)
 const denied = (table: string, targets: string) =>
-  `EXISTS (SELECT 1 FROM public.${table} r WHERE r.id = ANY (${targets}) AND (${TENANT} AND ${right("read", table)} AND ${TENANT} AND ${right("markDeletion", table)}) IS NOT TRUE)`
+  `EXISTS (SELECT 1 FROM public.${table} r WHERE r.id = ANY (${targets}) AND (${TENANT} AND ${allowed("read", table)} AND ${TENANT} AND ${allowed("markDeletion", table)}) IS NOT TRUE)`
 const lockOf = (table: string, targets: string) =>
-  `SELECT 1 FROM public.${table} r WHERE r.id = ANY (${targets}) ORDER BY r.id FOR NO KEY UPDATE`
+  `SELECT ARRAY(SELECT k.id FROM (SELECT r.id AS id FROM public.${table} r WHERE r.id = ANY (${targets}) ORDER BY r.id FOR NO KEY UPDATE) k)`
 const isolation = "current_setting('transaction_isolation') <> 'read committed'"
 const context = (action: string, label: string) =>
   `(SELECT simetra.command_action()) IS DISTINCT FROM '${action}' OR (SELECT simetra.command_root('${label}')) IS DISTINCT FROM p_id`
@@ -199,7 +202,7 @@ describe("<t>_mark_targets: order of steps", () => {
   const firstWalk = (s: ReturnType<typeof stepsOf>) =>
     s.at("execsql", partyWalk(false))
   const lastLock = (s: ReturnType<typeof stepsOf>) =>
-    s.at("perform", lockOf("aline", "v_targets_3"))
+    s.at("execsql", lockOf("aline", "v_targets_3"))
 
   it("refuses outside READ COMMITTED before anything else", () => {
     const s = stepsOf("party")
@@ -239,7 +242,7 @@ describe("<t>_mark_targets: order of steps", () => {
     expectOrder([
       firstWalk(s),
       ...judged,
-      s.at("perform", lockOf("party", "v_targets_1")),
+      s.at("execsql", lockOf("party", "v_targets_1")),
     ])
     for (const index of judged) {
       expect(s.refusal(index)).toEqual(
@@ -255,7 +258,7 @@ describe("<t>_mark_targets: order of steps", () => {
     expectOrder([
       s.ifAt(denied("aline", "v_targets_3")),
       index,
-      s.at("perform", lockOf("party", "v_targets_1")),
+      s.at("execsql", lockOf("party", "v_targets_1")),
     ])
     expect(s.refusal(index)).toEqual(
       expect.arrayContaining([
@@ -269,7 +272,7 @@ describe("<t>_mark_targets: order of steps", () => {
   it("locks only the targets: catalogs in project order, rows by key", () => {
     const s = stepsOf("party")
     expectOrder(
-      CLOSURE.map(([table, targets]) => s.at("perform", lockOf(table, targets)))
+      CLOSURE.map(([table, targets]) => s.at("execsql", lockOf(table, targets)))
     )
     // Інших замків немає: рядок кореня й advisory-замки бере `_mark_deletion`.
     expect(
@@ -284,8 +287,12 @@ describe("<t>_mark_targets: order of steps", () => {
     const s = stepsOf("party")
     const index = s.at("execsql", partyWalk(true))
     expect(index).toBe(lastLock(s) + 1)
+    // Між обходами набір кожного довідника заміняють ключі самого замка.
     expect(functionOf("party").sql.match(/INTO [^;]+/g)).toEqual([
       "INTO v_targets_1, v_targets_2, v_targets_3",
+      "INTO v_targets_1",
+      "INTO v_targets_2",
+      "INTO v_targets_3",
       "INTO v_targets_1, v_targets_2, v_targets_3",
     ])
   })
@@ -338,7 +345,7 @@ describe("<t>_mark_targets: closure and rights", () => {
       s.ifAt(context("administerRights", root)),
       s.ifAt(noRight("administerRights", root)),
       s.ifAt(denied("note", "v_targets_2")),
-      s.at("perform", lockOf("note", "v_targets_2")),
+      s.at("execsql", lockOf("note", "v_targets_2")),
     ])
     expect(functionOf(root).sql).toContain(
       `w.object = '${ORG_ASSIGNMENTS_ID}'::uuid AND r.owner_id = w.id`
@@ -346,28 +353,53 @@ describe("<t>_mark_targets: closure and rights", () => {
     expect(functionOf(root).sql).toContain(`SELECT '${NOTE}'::uuid, t.key`)
   })
 
-  // Носії власності, виміру й контейнера: умова цілі — уся диз'юнкція предикатів,
-  // а не лише `any`, і рядок з носієм `NULL` — відмова.
+  // Носії власності, виміру й контейнера: умова цілі — уся диз'юнкція предикатів
+  // за читанням і за позначкою, а рядок з носієм `NULL` — відмова.
   it("judges a target with carriers by every predicate, NULL-safe", () => {
-    const judged = stepsOf("ticket").shape.find(
-      (x) =>
-        nodes(x.expressions, "booltesttype").length > 0 &&
-        x.type === "if" &&
-        JSON.stringify(x.expressions).includes("rights_my_members")
-    )
-    const text = JSON.stringify(judged!.expressions[0]!.tree)
-    for (const name of [
-      "org_member_member_scopes",
-      "rights_any",
-      "rights_own",
-      "rights_dim",
-      "rights_container",
-    ]) {
-      expect(text).toContain(name)
-    }
-    expect(nodes(judged!.expressions[0]!.tree, "booltesttype")).toEqual([
-      "IS_NOT_TRUE",
+    const regions =
+      "r.region_id = ANY (ARRAY(SELECT simetra.rights_dimension_values('00000000-0000-4000-8000-000000006060'::uuid)))"
+    const scoped = (call: string) =>
+      `r.org_id = ANY (ARRAY(SELECT simetra.${call}))`
+    const contained = (call: string) =>
+      `r.project_id = ANY (ARRAY(SELECT simetra.rights_container(${call})))`
+    const every = (action: string) =>
+      `(${[
+        `(${scoped(`rights_any('${action}', 'ticket')`)})`,
+        `(${MY_MEMBERS} AND ${scoped(`rights_own('${action}', 'ticket')`)})`,
+        `(${regions} AND ${scoped(`rights_dim('${action}', 'ticket', '00000000-0000-4000-8000-000000006060'::uuid)`)})`,
+        `(${contained(`'${action}', 'ticket', 'any', NULL`)})`,
+        `(${MY_MEMBERS} AND ${contained(`'${action}', 'ticket', 'own', NULL`)})`,
+        `(${regions} AND ${contained(`'${action}', 'ticket', 'dimension', '00000000-0000-4000-8000-000000006060'::uuid`)})`,
+      ].join(" OR ")})`
+    const s = stepsOf("ticket")
+    const condition = `EXISTS (SELECT 1 FROM public.ticket r WHERE r.id = ANY (v_targets_1) AND (${TENANT} AND ${every("read")} AND ${TENANT} AND ${every("markDeletion")}) IS NOT TRUE)`
+    const first = s.ifAt(condition)
+    expectOrder([first, s.ifAt(condition, first + 1)])
+  })
+
+  // Глобальний корінь межі не має, а скоуплена ціль має — і тоді, коли її
+  // читання відкриває `publicRead`: межу дає дія позначки.
+  it("a global root keeps the tenant boundary of its scoped targets", () => {
+    const s = stepsOf("area")
+    expectOrder([
+      s.ifAt(
+        "NOT EXISTS (SELECT 1 FROM public.area r WHERE r.id = p_id AND (SELECT simetra.has_right('markDeletion', 'area', 'any', NULL)))"
+      ),
+      s.ifAt(
+        `EXISTS (SELECT 1 FROM public.plot r WHERE r.id = ANY (v_targets_2) AND (${[
+          TENANT,
+          "((r.org_id = ANY (ARRAY(SELECT simetra.rights_any('read', 'plot')))) OR (r.site_id = ANY (ARRAY(SELECT simetra.rights_container('read', 'plot', 'any', NULL)))))",
+          TENANT,
+          "((r.org_id = ANY (ARRAY(SELECT simetra.rights_any('markDeletion', 'plot')))) OR (r.site_id = ANY (ARRAY(SELECT simetra.rights_container('markDeletion', 'plot', 'any', NULL)))))",
+        ].join(" AND ")}) IS NOT TRUE)`
+      ),
+      s.ifAt(
+        `EXISTS (SELECT 1 FROM public.poster r WHERE r.id = ANY (v_targets_3) AND ((SELECT simetra.current_user_id()) IS NOT NULL AND ${TENANT} AND ${right("markDeletion", "poster")}) IS NOT TRUE)`
+      ),
     ])
+    for (const id of [AREA_ID, PLOT_ID, POSTER_ID]) {
+      expect(functionOf("area").sql).toContain(`SELECT '${id}'::uuid, t.key`)
+    }
   })
 })
 
@@ -379,12 +411,26 @@ describe("<t>_mark_targets: unit", () => {
         .map((u) => u.name)
         .sort()
     ).toEqual([
+      "area_mark_targets",
       "deal_mark_targets",
       "org_role_assignments_mark_targets",
       "party_mark_targets",
       "ticket_mark_targets",
       "vendor_mark_targets",
     ])
+    // Каталог рантайму називає функцію рівно там, де вона є: поле без функції
+    // зламало б кожну позначку, а функція без поля її не поширила б.
+    expect(
+      buildRuntimeCatalog(model)
+        .objects.flatMap((o) => o.operations?.markDeletion?.targets ?? [])
+        .map((fn) => `${fn.schema}.${fn.name}`)
+        .sort()
+    ).toEqual(
+      units
+        .filter((u) => u.class === "function")
+        .map((u) => `${u.schema}.${u.name}`)
+        .sort()
+    )
     // «Користувачі» фікстури ієрархічні, але позначки не мають.
     expect(
       ownerGraphOf(model.objects, "public").hasSubordinates(
@@ -444,6 +490,8 @@ describe("<t>_mark_targets: unit", () => {
       "function:simetra.command_action()",
       "function:simetra.command_root(text)",
       "function:simetra.rights_any(text,text)",
+      "function:simetra.rights_my_members(uuid)",
+      "function:simetra.rights_own(text,text)",
       "public.aline",
       "public.deal",
       "public.party",
