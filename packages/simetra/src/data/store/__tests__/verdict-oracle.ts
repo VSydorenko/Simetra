@@ -484,7 +484,7 @@ export async function verdictOf(input: Input): Promise<Verdict> {
     tail: tail.includes(K1) || outcome.tail,
     required: null,
     hasNewRows: false,
-    minVersion: false,
+    minVersion: header?.stale.minVersion !== undefined,
   }
   // До закриття: воно спорожнює сховища.
   journal.check()
@@ -539,7 +539,7 @@ const each = (
 
 const NOTHING = seen({})
 const WRITTEN = seen({ values: { title: 20 } })
-const LOWER = seen({ values: { title: 20 }, tail: true })
+const LOWER = seen({ values: { title: 20 }, tail: true, minVersion: true })
 const COVERED = seen({ values: { title: 20 }, hidden: true, tail: true })
 const KEPT = seen({ values: { title: 40 } })
 const REFUSED = seen({ values: { title: 40 }, tail: true })
