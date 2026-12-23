@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compile } from "simetra/compiler"
+import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import type { PhysicalSnapshot, PhysicalTable } from "simetra/model"
 import {
   attribute,
@@ -767,5 +767,94 @@ describe("derived table column collisions", () => {
     ).toEqual([
       ["physical.column-duplicate", STOCK, "/resources/0/physicalName"],
     ])
+  })
+})
+
+// Рядок регістра без жодної колонки даних не мав би поля в читанні: перелік
+// колонок запису каталогу порожній, і сторінка падала б разом із сусідами
+// пакета. Носій скоупу — колонка даних, `singleton` — ні.
+describe("stage 2: a register has a data column", () => {
+  const NOTES = "information-registers/Notes/Notes.meta.json"
+  const notes = (register: Record<string, unknown> = {}) => ({
+    id: uuid(6),
+    kind: "InformationRegister",
+    name: "Notes",
+    physicalName: "notes",
+    kindLabel: "notes",
+    ...register,
+  })
+  const plain = (register?: Record<string, unknown>) =>
+    metaFiles({ [PROJECT]: project(), [NOTES]: notes(register) })
+  const scoped = (register?: Record<string, unknown>) =>
+    scopedFiles({ [NOTES]: notes(register) })
+  const integer = (name: string) => [attribute(name, { type: "Integer" })]
+
+  it.each([
+    ["in a project without scope kinds", () => plain()],
+    ["with scope none", () => scoped({ scope: "none" })],
+  ])("an empty register %s is an error", async (_, files) => {
+    expect(await diagnosticsOf(files())).toEqual([
+      ["register.no-fields", NOTES, ""],
+    ])
+  })
+
+  it.each<[string, () => Map<string, string>, string[]]>([
+    ["the scope carrier", () => scoped({ scope: "org" }), ["org_id"]],
+    ["the period", () => plain({ periodicity: "Day" }), ["period"]],
+    ["one dimension", () => plain({ dimensions: integer("shelf") }), ["shelf"]],
+    ["one resource", () => plain({ resources: integer("rate") }), ["rate"]],
+    ["one attribute", () => plain({ attributes: integer("mark") }), ["mark"]],
+  ])("%s alone is enough: a record has a column", async (_, files, columns) => {
+    const result = await compile(files())
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const entry = buildRuntimeCatalog(result.model!).registers!.find(
+      (r) => r.id === uuid(6)
+    )!
+    expect(entry.records!.columns.map((c) => c.column)).toEqual(columns)
+  })
+
+  // Одна помилка — одна діагностика: про скоуп чи ресурси вже сказано, а
+  // підлеглий регістр має колонки реєстратора.
+  it.each<[string, () => Map<string, string>, string[]]>([
+    [
+      "a missing scope declaration",
+      () => scoped(),
+      ["scope.declaration-missing"],
+    ],
+    [
+      "an unknown scope",
+      () => scoped({ scope: "crew" }),
+      ["scope.unknown-kind"],
+    ],
+    [
+      "an accumulation register without fields",
+      () =>
+        stockFiles({
+          scope: "none",
+          dimensions: [],
+          resources: [],
+        }),
+      ["register.no-resources"],
+    ],
+    [
+      "a subordinate register without fields",
+      () =>
+        plainMetaFiles({
+          [PROJECT]: project(),
+          [SALE]: document("Sale"),
+          [NOTES]: notes({
+            writeMode: "RecorderSubordinate",
+            recorderTypes: [{ kind: "Document", name: "Sale" }],
+          }),
+        }),
+      [],
+    ],
+  ])("%s is not reported as an empty register", async (_, files, codes) => {
+    const { diagnostics } = await compile(files())
+    expect(
+      diagnostics
+        .map((d) => d.code)
+        .filter((code) => /^(register|scope)\./.test(code))
+    ).toEqual(codes)
   })
 })

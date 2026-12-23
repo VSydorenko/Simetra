@@ -4520,6 +4520,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Регістр накопичення накопичує ресурси: без жодного йому нічого підсумовувати, а підсумки й обороти не мають значень. Додайте ресурс типу Integer чи Numeric.",
     },
   },
+  "register.no-fields": {
+    en: (p) => `Register "${p.name}" has no fields`,
+    uk: (p) => `Регістр "${p.name}" не має жодного поля`,
+    hint: {
+      en: "A register record needs at least one data column: without a scope, a period, a recorder, dimensions, resources and attributes a record holds nothing to read. Add a dimension, a resource or an attribute.",
+      uk: "Запис регістра має хоча б одну колонку даних: без скоупу, періоду, реєстратора, вимірів, ресурсів і реквізитів у ньому нічого читати. Додайте вимір, ресурс чи реквізит.",
+    },
+  },
   "register.measure-name-clash": {
     en: (p) =>
       `Measure "${p.measure}" of resource "${p.name}" has the name of another field of the register`,

@@ -26,7 +26,9 @@
 ресурсу (`register.no-resources`), з виміром `Json` чи масивом `Json`
 (`register.dimension-json`: `jsonb` під `UNIQUE` зливає `1.0` і `1.00`, а код
 ключа їх розрізняв би) і з мірою, чиє ім'я збігається з іншим полем
-(`register.measure-name-clash`) — `packages/simetra/src/compiler/stages/identity.ts`.
+(`register.measure-name-clash`), а будь-який регістр — без жодної колонки даних
+(`register.no-fields`: у записі нічого читати) —
+`packages/simetra/src/compiler/stages/identity.ts`.
 Вимір-масив одновимірний з нижньою межею 1 (`addArrayShapeChecks` у
 `packages/simetra/src/compiler/stages/model.ts`), тож код ключа ін'єктивний.
 

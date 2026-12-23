@@ -55,7 +55,9 @@ function refTo(kind: string, name: string) {
 describe("stage 4: integrity", () => {
   it("reference to a register is not referenceable", async () => {
     const result = await compileWith({
-      "information-registers/Prices/Prices.meta.json": register("Prices"),
+      "information-registers/Prices/Prices.meta.json": register("Prices", {
+        resources: [attribute("amount", { type: "Integer" })],
+      }),
       [NOTE]: catalog("Note", {
         attributes: [
           attribute("price", refTo("InformationRegister", "Prices")),

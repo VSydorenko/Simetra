@@ -705,6 +705,11 @@ export function checkIdentity(
     }
     checkDimensionTypes(object, diagnostics)
     checkResources(object, diagnostics)
+    checkDataColumns(
+      object,
+      project !== undefined && scopeKinds.length === 0,
+      diagnostics
+    )
     resolveMembershipUser(object, references)
     resolveCustomActionRequires(object, references)
     resolveCustomActionReferences(object, objectsByName, references)
@@ -1430,6 +1435,32 @@ function checkResources(object: ParsedObject, diagnostics: Diagnostic[]) {
   if ((resources ?? []).length > 0) return
   diagnostics.push(
     diagnostic("register.no-resources", object.file, "/resources", { name })
+  )
+}
+
+/**
+ * Регістр без жодної колонки даних: запис не має жодного поля, тож читання
+ * його рядка порожнє й падає разом із сусідами пакета. Службова колонка
+ * `singleton` полем не є. Носія скоупу немає лише тоді, коли скоуп
+ * вирішено: пропущене чи невідоме оголошення вже звітує свою діагностику, і
+ * друга на той самий регістр збивала б із причини.
+ */
+function checkDataColumns(
+  object: ParsedObject,
+  withoutScopeKinds: boolean,
+  diagnostics: Diagnostic[]
+) {
+  const def = KIND_REGISTRY[object.kind]
+  if (def.registerKeys === undefined) return
+  const data = object.data as Record<string, unknown>
+  const unscoped =
+    data.scope === NO_SCOPE || (data.scope === undefined && withoutScopeKinds)
+  if (!unscoped) return
+  if (def.standardColumns(object.data, undefined).length > 0) return
+  if (def.columnFields.some((f) => ((data[f] ?? []) as unknown[]).length > 0))
+    return
+  diagnostics.push(
+    diagnostic("register.no-fields", object.file, "", { name: object.name })
   )
 }
 
