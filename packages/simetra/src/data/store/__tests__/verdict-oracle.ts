@@ -135,9 +135,17 @@ async function open(input: Input): Promise<Stage> {
       async run(request) {
         if (kind !== "journal") return server.run(request)
         await held
-        const value = (await server.run(request)) as { rows: Values[] }
+        const value = (await server.run(request)) as {
+          operations: { row: Values }[]
+        }
         const pair = input.pair === "T" ? { org_id: T } : {}
-        return { ...value, rows: value.rows.map((r) => ({ ...r, ...pair })) }
+        return {
+          ...value,
+          operations: value.operations.map((o) => ({
+            ...o,
+            row: { ...o.row, ...pair },
+          })),
+        }
       },
     }),
   })
