@@ -104,6 +104,15 @@
   `packages/simetra/src/server/hook-context.ts`), обіцянка методу ручки — теж
   (`handled`, `packages/simetra/src/server/db-transaction.ts`). Відмова `40001`
   чи `40P01` веде до повтору.
+- **Відмову фази цілі позначки зводить черга.** Публічну помилку міняє єдиний
+  запис відмови (`fail`, `packages/simetra/src/server/db-transaction.ts`), тож
+  байдуже, хто її дав: ядро, `ctx.reject`, `ctx.read` чи вкладений `ctx.run`.
+  Ознаку фази несе асинхронний кадр команди (`Frame.target`,
+  `packages/simetra/src/server/hook-context.ts`), і її успадковує все, що
+  запустив хук цілі. Повтор і долю з'єднання вирішує первинна помилка; подію
+  `runtime.target-refused` пише відмова, яка не веде до повтору. Відмова на
+  `COMMIT` кадру не має. Що лишається в помилці — [Команда
+  сервера](server-command.md) «Помилки».
 - **Межа `COMMIT`.** Перевірка пам'яті відмов і ознаки «тіло лишило
   роботу» — одна синхронна точка перед надсиланням `COMMIT`; до неї відмова
   веде лише до `ROLLBACK`, після неї результат вирішує лише відповідь на
@@ -256,9 +265,10 @@
 
 - Запис іде в `READ COMMITTED`: запобіжники прав, тригер ієрархії, функції
   ключів принципала й контроль залишку мусять бачити закомічене на момент свого
-  оператора. Функції ієрархії, ключів і залишку в іншій ізоляції відмовляють
-  самі (`HIERARCHY_ISOLATION_ERROR`, `PRINCIPAL_KEY_ISOLATION_ERROR`,
-  `BALANCE_CHECK_ISOLATION_ERROR`,
+  оператора. Функції ієрархії, ключів, залишку й переліку цілей позначки в іншій
+  ізоляції відмовляють самі (`HIERARCHY_ISOLATION_ERROR`,
+  `PRINCIPAL_KEY_ISOLATION_ERROR`, `BALANCE_CHECK_ISOLATION_ERROR`,
+  `MARK_TARGETS_ISOLATION_ERROR` — `mark-targets.isolation`,
   `packages/simetra/src/model/runtime/core.ts`).
 - `snapshot` беруть лише там, де кілька операторів мусять бачити один знімок:
   пакет частин читання, робочі простори, авторизація каналів. Решта читань —
