@@ -63,16 +63,30 @@ const CASES: readonly Case[] = [
   {
     name: "read error of a stale client",
     view: { status: "error", error: READ_ERROR, isStale: true },
-    polite: textOf(READ_ERROR!) + en["app.updateRequired"],
+    polite: en["app.updateRequired"],
     assertive: "",
-    actions: () => ["action.copyCode"],
+    actions: () => ["action.reloadPage"],
   },
   {
     name: "stale client",
     view: { isStale: true },
     polite: en["app.updateRequired"],
     assertive: "",
-    actions: () => [],
+    actions: () => ["action.reloadPage"],
+  },
+  {
+    name: "re-reading stale client",
+    view: { status: "refreshing", isStale: true },
+    polite: en["app.updateRequired"],
+    assertive: "",
+    actions: () => ["action.reloadPage"],
+  },
+  {
+    name: "purge of a stale client",
+    view: { status: "purged", reason: "signed-out", isStale: true },
+    polite: "",
+    assertive: en["state.purged"],
+    actions: () => ["action.reloadPage"],
   },
   {
     name: "data changed",
@@ -95,9 +109,9 @@ const CASES: readonly Case[] = [
     name: "read error of a stale client over changed data",
     view: { status: "error", error: READ_ERROR, isStale: true },
     changed: true,
-    polite: textOf(READ_ERROR!) + en["app.updateRequired"],
+    polite: en["app.updateRequired"],
     assertive: "",
-    actions: (refresh) => ["action.copyCode", refresh],
+    actions: () => ["action.reloadPage"],
   },
   {
     name: "refusal without a field",
@@ -268,6 +282,21 @@ describe.each(HOSTS)("HostStatus of the $host", ({ refreshLabel }) => {
     expect(tone()).toBe("danger")
     rerender(view({ status: "purged", reason: "signed-out" }, host))
     expect(tone()).toBeNull()
+  })
+
+  it("a stale client says neither the host's note nor its action", () => {
+    const host = {
+      note: "note",
+      tone: "danger",
+      actions: createElement("button", null, "host action"),
+    } as const
+    const { container } = render(view({ isStale: true }, host))
+    const status = region(container, "status")
+    expect(status.textContent).toBe(en["app.updateRequired"])
+    expect(status.closest(".simetra-notice")!.getAttribute("data-tone")).toBe(
+      "warning"
+    )
+    expect(labels(container)).toEqual([en["action.reloadPage"]])
   })
 
   it("says the host's note politely and shows its action, but not after a purge", () => {
