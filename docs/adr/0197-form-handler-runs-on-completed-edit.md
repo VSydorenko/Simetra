@@ -1,6 +1,6 @@
 # ADR-0197: залежні значення рахує один синхронний обробник форми, коли правку завершено
 
-Status: accepted 2026-12-22
+Status: accepted 2026-12-22; дані з бази й «Перезаписати» замінює [ADR-0202](0202-object-moments-and-calls-without-write.md), реєстрацію обробника — [ADR-0203](0203-object-code-declared-in-metadata.md)
 Decided by: architect
 Spec: [модель інтерфейсу](../superpowers/specs/2026-11-26-ui-model-design.md) §5.11
 
