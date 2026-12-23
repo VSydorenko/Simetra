@@ -366,6 +366,60 @@ describe("ListHost", () => {
     expect(harness.events.viewRequests(TASK)).toHaveLength(read)
   })
 
+  it("інша where над виглядом із пам'яті — місце нового списку, а не попереднього; та сама за значенням — список той самий", async () => {
+    const harness = makeRuntime()
+    const other = key(901)
+    for (let n = 1; n <= 80; n++)
+      harness.fake.insert(TASK, taskValues(n, n > 40 ? { org: other } : {}))
+    const holder = createRuntimeHolder(harness.runtime)
+    const list = (org: string, extra?: ReactNode) =>
+      createElement(
+        CatalogProvider,
+        { catalog: harness.catalog },
+        createElement(
+          NavigationProvider,
+          { adapter: navigation() },
+          createElement(
+            DataRuntimeProvider,
+            { holder },
+            createElement(ListHost, {
+              object: TASK,
+              where: { attribute: "org", op: "eq", value: org },
+            }),
+            extra
+          )
+        )
+      )
+    // Другий список тримає вигляд іншого скоупу в пам'яті.
+    const warm = createElement(ListHost, {
+      object: TASK,
+      where: { attribute: "org", op: "eq", value: other },
+    })
+    const { container, rerender } = render(list(S, warm))
+    await flush()
+    const area = () =>
+      container.querySelector<HTMLElement>('[data-scroll="list"]')!
+    const first = area()
+    act(() => {
+      first.scrollTop = 10 * ROW_HEIGHT
+      fireEvent.scroll(first)
+    })
+    rerender(list(S, warm))
+    expect(area()).toBe(first)
+    expect(area().scrollTop).toBe(10 * ROW_HEIGHT)
+
+    // Фокус стояв у списку, який зникає: на `body` він не лишається.
+    act(() => first.querySelector<HTMLElement>('[role="row"]')!.focus())
+    expect(first.contains(document.activeElement)).toBe(true)
+    rerender(list(other, warm))
+    expect(area()).not.toBe(first)
+    expect(area().scrollTop).toBe(0)
+    expect(
+      area().querySelector("[data-row-key]")!.getAttribute("data-row-key")
+    ).toBe(key(41))
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
   it("клік і Enter відкривають картку", async () => {
     const { view, nav } = await ready()
     fireEvent.click(rowOf(view.container, 2))

@@ -211,6 +211,18 @@ export function ListRow(props: ListRowProps): ReactElement {
 
 const NO_ROWS: readonly RowView[] = []
 
+/**
+ * The rows and the order a list shows, by value: another one is another list,
+ * and its scroll place is its own. `include` changes neither.
+ */
+function listKey(object: string, query: ReturnType<typeof listQuery>): string {
+  // `bigint` у JSON не входить, а операндом умови буває.
+  return JSON.stringify(
+    [object, query.where ?? null, query.orderBy],
+    (_, v: unknown) => (typeof v === "bigint" ? String(v) : v)
+  )
+}
+
 const isProblem = (row: RowView) => stateTone(row.state) !== undefined
 
 /**
@@ -312,6 +324,9 @@ export function ListHost(props: ListHostProps): ReactElement {
             )
           )
         : createElement(VirtualList, {
+            // `chain` свій у кожного вигляду й збігається в різних: без ключа
+            // вигляд, що вже в пам'яті, відкрився б на місці попереднього.
+            key: listKey(object, query),
             rows,
             atStart: view.atStart,
             atEnd: view.atEnd,
