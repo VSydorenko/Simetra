@@ -494,11 +494,14 @@ describe("a database applied before EXECUTE on the set function was owner-only",
     const granted = ROLES.flatMap((role) => [
       `GRANT EXECUTE ON FUNCTION ${FN} TO ${quoteIdent(role)};`,
       `GRANT USAGE ON SCHEMA scopes TO ${quoteIdent(role)};`,
-    ]).map((sql): SqlUnit => ({
-      ...generatedUnit(sql, "scopes", parser()),
-      module: model.project.name,
-      generator: sql.includes("SCHEMA") ? "schemaUsage" : "functionExecute",
-    }))
+    ])
+      .map((sql): SqlUnit => ({
+        ...generatedUnit(sql, "scopes", parser()),
+        module: model.project.name,
+        generator: sql.includes("SCHEMA") ? "schemaUsage" : "functionExecute",
+      }))
+      // Дослівний грант автора з тією самою ідентичністю лишається його
+      .filter((u) => !model.sqlUnits.some((m) => m.identity === u.identity))
     const replaced = new Set([
       ...granted.map((u) => u.identity),
       ...ROLES.map((r) => `grant:revoke:function:${FN}:${r}:execute`),
@@ -532,9 +535,10 @@ describe("a database applied before EXECUTE on the set function was owner-only",
   const each = (granted: boolean) =>
     ROLES.map((role) => ({ role, execute: granted, usage: granted }))
 
-  // DB-рівень: для ролі команд згенерованого `REVOKE` немає, її старі права
-  // бачить лише витяг живої бази, а крок відкликання складає двигун.
-  it("plan and apply revoke the old EXECUTE of both roles and the schema USAGE derived from it, and the next plan is empty", async () => {
+  /** Тека з видом `org` і функцією множини `scopes.org_ids`. */
+  const orgScopesModel = async (
+    extra: Record<string, string> = {}
+  ): Promise<CompiledModel> => {
     const compiled = await compile(
       metaFiles({
         "project.meta.json": project({
@@ -552,10 +556,17 @@ describe("a database applied before EXECUTE on the set function was owner-only",
           "Organization",
           { scope: "org" }
         ),
+        ...extra,
       })
     )
     expect(errors(compiled.diagnostics)).toEqual([])
-    const model = compiled.model!
+    return compiled.model!
+  }
+
+  // DB-рівень: для ролі команд згенерованого `REVOKE` немає, її старі права
+  // бачить лише витяг живої бази, а крок відкликання складає двигун.
+  it("plan and apply revoke the old EXECUTE of both roles and the schema USAGE derived from it, and the next plan is empty", async () => {
+    const model = await orgScopesModel()
     const { scope } = await engineScope(model)
     await inTarget("SELECT 1;", scope, async (target) => {
       await applyAndConverge(target, beforeOwnerOnly(model), () => {})
@@ -570,6 +581,38 @@ describe("a database applied before EXECUTE on the set function was owner-only",
         )
       })
       expect(await privileges(target)).toEqual(each(false))
+    })
+  })
+
+  it("the upgrade keeps the schema USAGE the author granted verbatim to the query role", async () => {
+    const [userRole, command] = ROLES
+    const model = await orgScopesModel({
+      "sql/scopes/grants.sql": `GRANT USAGE ON SCHEMA scopes TO ${quoteIdent(userRole!)};\n`,
+      // Грант ролі платформи — борг, як його записує `introspect`
+      "sql-debt.json": JSON.stringify({
+        units: [`grant:grant:schema:scopes:${userRole}:usage`],
+      }),
+    })
+    const { scope } = await engineScope(model)
+    await inTarget("SELECT 1;", scope, async (target) => {
+      await applyAndConverge(target, beforeOwnerOnly(model), () => {})
+      expect(await privileges(target)).toEqual(each(true))
+
+      await applyAndConverge(target, model, (steps) => {
+        expect(steps.map((s) => s.sql).sort()).toEqual(
+          [
+            ...ROLES.map(
+              (role) =>
+                `REVOKE ALL ON FUNCTION "scopes"."org_ids"() FROM "${role}"`
+            ),
+            `REVOKE ALL ON SCHEMA "scopes" FROM "${command}"`,
+          ].sort()
+        )
+      })
+      expect(await privileges(target)).toEqual([
+        { role: userRole, execute: false, usage: true },
+        { role: command, execute: false, usage: false },
+      ])
     })
   })
 })
