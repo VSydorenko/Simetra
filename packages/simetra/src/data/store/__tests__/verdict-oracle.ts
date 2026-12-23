@@ -272,6 +272,15 @@ export function expectMarks(
     throw new Error(`marks ${names.join()} instead of ${marks.join()}`)
 }
 
+/**
+ * The only write back to a store past the writer (`writer-gate-guard.test.ts`):
+ * the tests of the block judge the store itself.
+ */
+export const writeBackTo = (
+  rows: ObjectStore,
+  ...args: Parameters<ObjectStore["writeBack"]>
+) => rows.writeBack(...args)
+
 /** Builds the input, gives the stores one answer started at R and looks. */
 export async function verdictOf(input: Input): Promise<Verdict> {
   const { kind, entry, marks } = input
@@ -411,13 +420,13 @@ export async function verdictOf(input: Input): Promise<Verdict> {
       judged((s) => rows.put(s, marked, R, true))
     },
     "write-back"() {
-      const result = judged((s) => rows.writeBack(s, answer, R))
+      const result = judged((s) => writeBackTo(rows, s, answer, R))
       // Пропущену відповідь ключа з власником викликач перечитує.
       const skipped = result === "skipped"
       outcome = { answered: !skipped, tail: skipped && owned }
     },
     "write-back-new"() {
-      const result = judged((s) => rows.writeBack(s, answer, R, true))
+      const result = judged((s) => writeBackTo(rows, s, answer, R, true))
       const gone = result === "skipped" || result === "older"
       outcome = { answered: !gone, tail: false }
     },

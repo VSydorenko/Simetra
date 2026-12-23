@@ -49,7 +49,7 @@ import type { ReadCollector } from "./oracles"
 import { T, grant, orgRoot, readRow, scopes, taskR } from "./rights-support"
 import { K1, OBJECT, S, harness, row } from "./store-support"
 import { divergentCell, seen } from "./verdict-divergences"
-import { CELLS, titleOf, verdictOf } from "./verdict-oracle"
+import { CELLS, titleOf, verdictOf, writeBackTo } from "./verdict-oracle"
 import { CHANNEL, openWorld } from "./verdict-world"
 
 /*
@@ -442,7 +442,7 @@ const REPLAYS: Record<string, (w: World, at: number) => void> = {
   "write-back": (w, at) =>
     w.write((s) => {
       w.rows.own(s, K1)
-      w.rows.writeBack(s, w.answer("late"), at)
+      writeBackTo(w.rows, s, w.answer("late"), at)
     }),
 }
 
@@ -467,7 +467,7 @@ describe("an answer older than the mark, author by author", () => {
     // Позначка сховала чи прибрала рядок, і стара відповідь його не вертає.
     expect(w.fired()).toEqual([])
     if (w.rows.get(K1) === undefined)
-      w.write((s) => w.rows.writeBack(s, w.answer("late"), at, true))
+      w.write((s) => writeBackTo(w.rows, s, w.answer("late"), at, true))
     expect(w.fired()).toEqual([])
     w.put(at, "late")
     expect(w.fired()).toEqual([])

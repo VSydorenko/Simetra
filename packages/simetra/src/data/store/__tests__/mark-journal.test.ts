@@ -12,6 +12,7 @@ import {
   type MarkJournal,
 } from "./mark-journal"
 import { K1, OBJECT, S, T, harness, partial, row } from "./store-support"
+import { writeBackTo } from "./verdict-oracle"
 
 const U = key(77)
 const V = "e".repeat(64)
@@ -48,7 +49,7 @@ function leaky(tombstonesMax = 1000) {
     writeBack: (at: number) =>
       write((scope) => {
         store.own(scope, K1)
-        return store.writeBack(scope, answer({}), at)
+        return writeBackTo(store, scope, answer({}), at)
       }),
     section: (stored: OwnerScope, at = now()) =>
       write((scope) => {
