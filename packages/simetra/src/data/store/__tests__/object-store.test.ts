@@ -767,6 +767,38 @@ describe("ObjectStore.purge", () => {
   })
 })
 
+describe("the reason and `since` of a refusal", () => {
+  /** The rights deny the pair T for the reads that started before now. */
+  const denyT = (h: Harness) =>
+    h.session.epochs.setBarrier({
+      appliedEpoch: h.session.epochs.next(),
+      denies: (_, scope) => scope === T,
+      exempts: () => false,
+      guards: () => true,
+    })
+
+  it("a denied pair is named apart from a buried one and has no `since`", () => {
+    const h = harness()
+    put(h, row(K1, 1, { org: S }))
+    put(h, row(K2, 1, { org: T }))
+    const early = h.now()
+    denyT(h)
+    expect(put(h, row(K3, 1, { org: T }), early)).toBe("rejected denied")
+    expect(put(h, row(K2, 2, { org: T }), early)).toBe("rejected denied")
+    expect(put(h, row(K1, 2, { org: T }), early)).toBe("hidden denied")
+  })
+
+  // Слот зніме повтор читання, хоч відкинув рядок надгробок пари.
+  it("a newer slot gives its epoch whatever mark refused the row", () => {
+    const h = harness()
+    const early = h.now()
+    put(h, row(K1, 1, { org: S }))
+    remove(h, K1)
+    purgeScope(h, T)
+    expect(put(h, row(K1, 2, { org: T }), early)).toBe("rejected buried 1")
+  })
+})
+
 describe("ObjectStore.own / disown", () => {
   it("disown of a removed slot leaves a tombstone: an old response returns no values", () => {
     const h = harness()
@@ -1038,6 +1070,14 @@ describe("a read that lifts `hidden` keeps only what it brought", () => {
     const card = { ...row(K1, 2, { notes: "new" }), versionEpoch: E }
     put(h, card, h.now(), true)
     expect(lazy(e)).toEqual({ notes: "new", version: 2, epoch: E })
+  })
+
+  // Значення без версії — «поле не прочитане»: картка дочитує його сама.
+  it("a list read that carries the lazy field: its value, but no version", () => {
+    const { h, e } = hidden()
+    put(h, { ...row(K1, 1, { notes: "new" }), versionEpoch: E })
+    expect(e.stale.hidden).toBeUndefined()
+    expect(lazy(e)).toEqual({ ...NONE, notes: "new" })
   })
 
   it("a read that does not lift, or finds no mark, keeps it", () => {

@@ -800,12 +800,13 @@ export interface Writer {
    * «Спроба й write-back»), and
    * only the journal calls it. A row is written by the version rule only for
    * a key with an owner, whose stored row and session are in `epoch`; it
-   * never lifts `hidden`, `removed` or a tombstone. Returns the keys the
-   * caller re-reads by key: such a mark, a key or pair tombstone newer than
-   * `readEpoch` (the start of the attempt), another epoch. A key without an
-   * owner is not returned unless its `epoch` differs from the session's
-   * (nothing to write — the answer row stands), nor is a row older than the
-   * stored one (the store holds a newer confirmed version).
+   * never lifts a mark. Returns the keys whose answer the store skipped and the
+   * caller re-reads by key: `epoch` is not the one of the session or of the
+   * stored row, or the verdict refuses the row (`StoreVerdict.judge`,
+   * `write-back`; `readEpoch` — the start of the attempt). A key without an
+   * owner is judged by its epoch and the marks alone and otherwise not
+   * returned (nothing to write — the answer row stands), nor is a row older
+   * than the stored one (the store holds a newer confirmed version).
    *
    * `created` — the rows of an own `create` (`docs/architecture/client-write.md`,
    * «`create`»): a key without
