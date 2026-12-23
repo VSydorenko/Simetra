@@ -942,7 +942,17 @@ async function runTargetPhases(
     writePhase(object, op)
   )
   const listed = markTargetsSchema.safeParse(rows)
-  if (!listed.success) coreAnomaly(tx, object)
+  if (!listed.success) {
+    tx.anomaly(
+      new Error(
+        `${SAVE_SHAPE_MISMATCH}: the function ${ident(list.schema)}.${ident(list.name)} of ${object.kind}.${object.name} ` +
+          "answered without rows of { object, key }, both UUIDs. " +
+          "The database function and this host must come from the same simetra build. " +
+          "Apply the metadata with this version of simetra, then restart the hosts."
+      ),
+      SAVE_SHAPE_MISMATCH
+    )
+  }
   // Лік усього переліку — одним кроком і до першої фази: паралельні `ctx.run`
   // дістали той самий залишок, тож межу функції пройшов би кожен.
   if (!tx.countSpawned(listed.data.length)) {

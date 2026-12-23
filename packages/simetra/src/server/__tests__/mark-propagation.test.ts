@@ -343,7 +343,7 @@ describe("propagation of markDeletion", () => {
   })
 
   it("refuses a list of another shape", async () => {
-    const { db, runtime } = await marking([
+    const { db, runtime, log } = await marking([
       { object: deal.id, key: "not a key" },
     ])
     expect(await failureOf(runtime.run(session, mark()))).toStrictEqual({
@@ -351,6 +351,12 @@ describe("propagation of markDeletion", () => {
       fate: "not_applied",
     })
     expect(cores(db.calls, "deal")).toEqual([])
+    // Оператору — функція переліку, а не «рядок ядра», і без значень.
+    const [record, ...rest] = recordsOf(log)
+    expect(rest).toEqual([])
+    expect(record!.event.code).toBe("runtime.save-shape-mismatch")
+    expect(record!.cause!.message).toContain("party_mark_targets")
+    expect(JSON.stringify(record)).not.toContain("not a key")
   })
 })
 
