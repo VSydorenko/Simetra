@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { Field, type FieldControl } from "../field"
 import { TextArea, TextInput } from "../input"
 import { Switch } from "../switch"
+import { TextField } from "../text-field"
 
 afterEach(cleanup)
 
@@ -41,6 +42,34 @@ describe("Field", () => {
     )
     expect(container.querySelector("label")!.hasAttribute("for")).toBe(false)
     expect(container.textContent).toBe("Titleabc")
+  })
+})
+
+describe("TextField", () => {
+  it("is one native input with its label, refusal and native properties", () => {
+    const { container, rerender } = render(
+      createElement(TextField, {
+        label: "Email",
+        name: "email",
+        type: "email",
+        autoComplete: "username",
+        inputMode: "email",
+        required: true,
+      })
+    )
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Email",
+    })
+    expect(container.querySelectorAll("input")).toHaveLength(1)
+    expect(input.name).toBe("email")
+    expect(input.type).toBe("email")
+    expect(input.required).toBe(true)
+    expect(input.getAttribute("autocomplete")).toBe("username")
+    expect(input.getAttribute("inputmode")).toBe("email")
+    rerender(createElement(TextField, { label: "Email", error: "Unknown" }))
+    expect(
+      screen.getByRole("textbox", { name: "Email", description: "Unknown" })
+    ).toBe(input)
   })
 })
 

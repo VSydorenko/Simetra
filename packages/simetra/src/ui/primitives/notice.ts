@@ -11,16 +11,33 @@ const GLYPHS = {
   danger: CircleAlert,
 } satisfies Record<NoticeTone, unknown>
 
-/**
- * A message band: the text, the code to copy and the actions.
- */
-export function Notice(props: {
-  /** `undefined` draws no band: a place that has nothing to say yet. */
-  tone: NoticeTone | undefined
+export interface NoticeProps {
+  tone: NoticeTone
+  /** The text. A live region or a `role` is the caller's, inside it. */
   children?: ReactNode
+  /** The code of a refusal: adds a button that copies it for support. */
   code?: string
+  /** The buttons at the end of the band. */
   actions?: ReactNode
-}): ReactElement {
+}
+
+/**
+ * A message band: a refusal, a warning or a remark that belongs to the screen.
+ * The refusal of one field goes to `error` of `TextField`. It does not close
+ * itself and announces nothing. There is no `className` or `style`: the theme
+ * tokens change the look.
+ */
+export function Notice(props: NoticeProps): ReactElement {
+  return NoticeBand(props)
+}
+
+/**
+ * The band of a place that may have nothing to say yet: without a tone it
+ * draws none, and its children keep their places.
+ */
+export function NoticeBand(
+  props: Omit<NoticeProps, "tone"> & { tone: NoticeTone | undefined }
+): ReactElement {
   const Glyph = props.tone === undefined ? undefined : GLYPHS[props.tone]
   return createElement(
     "div",

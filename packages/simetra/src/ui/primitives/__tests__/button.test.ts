@@ -73,4 +73,13 @@ describe("Button", () => {
     expect(o.button.getAttribute("aria-busy")).toBe("true")
     expect(o.button.textContent).toBe("Go")
   })
+
+  it("carries the markers of the application and keeps its own", () => {
+    const { container } = render(
+      createElement(Button, { "data-provider": "acme", variant: "ghost" }, "Go")
+    )
+    const button = container.querySelector("button")!
+    expect(button.getAttribute("data-provider")).toBe("acme")
+    expect(button.getAttribute("data-variant")).toBe("ghost")
+  })
 })

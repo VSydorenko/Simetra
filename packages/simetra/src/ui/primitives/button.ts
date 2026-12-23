@@ -15,29 +15,43 @@ export interface ButtonProps {
   onClick?(): void
   ref?: Ref<HTMLButtonElement>
   children?: ReactNode
+  /** A marker of the application on the element. */
+  [marker: `data-${string}`]: string | undefined
 }
 
 /**
- * The platform button. A disabled or busy one is `aria-disabled` and keeps the
- * focus.
+ * The platform button: any action of a screen. A disabled or busy one is
+ * `aria-disabled` and keeps the focus. A disabled `submit` still submits its
+ * form natively before hydration, so the form declares `method="post"`. There
+ * is no `className` or `style`: the theme tokens change the look.
  */
 export function Button(props: ButtonProps): ReactElement {
-  const { variant = "secondary", busy = false, type = "button" } = props
+  const {
+    variant = "secondary",
+    busy = false,
+    disabled = false,
+    type = "button",
+    onClick,
+    ref,
+    children,
+    ...markers
+  } = props
   return createElement(
     BaseButton,
     {
-      ref: props.ref,
+      ref,
       type,
-      className: "simetra-button",
       // Розкладом: тип Base UI не знає атрибутів `data-*`.
+      ...markers,
       ...{ "data-variant": variant },
+      className: "simetra-button",
       "aria-busy": busy || undefined,
-      disabled: busy || props.disabled === true,
+      disabled: busy || disabled,
       // Рідний `disabled` скинув би фокус на `body`, щойно кнопку вимкнено
       // після власного натиску (спека візуальної мови §5.10).
       focusableWhenDisabled: true,
-      onClick: props.onClick,
+      onClick,
     },
-    props.children
+    children
   )
 }

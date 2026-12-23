@@ -14,7 +14,7 @@ import { UpdateRequiredLabel } from "../list/state-cell"
 import { useTexts } from "../messages"
 import { RefusalText } from "../refusal"
 import { Button } from "./button"
-import { Notice, type NoticeTone } from "./notice"
+import { NoticeBand, type NoticeTone } from "./notice"
 
 /** What the status reads from `useRows` and `useRow` alike. */
 export type HostStatusView = Pick<
@@ -61,7 +61,7 @@ export function HostStatus(props: {
   return createElement(
     "div",
     { className: "simetra-status" },
-    createElement(Notice, {
+    createElement(NoticeBand, {
       tone:
         readError !== undefined
           ? "danger"
@@ -102,7 +102,7 @@ export function HostStatus(props: {
         view.isStale ? createElement(UpdateRequiredLabel) : null
       ),
     }),
-    createElement(Notice, {
+    createElement(NoticeBand, {
       tone:
         shownRefusal?.code === "command.conflict"
           ? // Не збій: правки цілі, а рішення за людиною.
