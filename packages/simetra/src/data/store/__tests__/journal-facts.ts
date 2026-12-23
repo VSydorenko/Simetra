@@ -76,7 +76,9 @@ export interface StoredSlot {
 /**
  * The epoch of a call without `versionEpoch` (`client-write.md` «Версія
  * спроби»): the one of the stored row whose version the call names, else the
- * one of the session.
+ * one of the session. Межа оракула: це копія правила продукту, а не
+ * незалежний суд, і випадкові прогони хиби в ньому не бачать; правило тримають
+ * лише прямі тести `overlay-version-path.test.ts`.
  */
 export const callEpochOf = (
   now: {
