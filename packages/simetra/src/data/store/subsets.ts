@@ -350,10 +350,12 @@ export function requirementHold(
   if (s.paging.size > 0) return "page-in-flight"
   // Збій і відкинуту відповідь повторює кінець паузи (планувальник), не негайне коло.
   // Межу відкинутих і вкладку судить шлюз у мить читання (M7, R13, R18).
-  return state.failures > 0 || state.retryAt !== undefined
-    ? "paused"
-    : undefined
+  return inPause(state) ? "paused" : undefined
 }
+
+/** The view waits for the end of its pause: after failures or a discarded answer. */
+export const inPause = (state: TargetState): boolean =>
+  state.failures > 0 || state.retryAt !== undefined
 
 /**
  * Крок 7 проходу осідання (ядро даних «Осідання») — єдиний шов стану

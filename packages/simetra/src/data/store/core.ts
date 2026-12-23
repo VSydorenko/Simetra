@@ -118,6 +118,7 @@ import { MIN_VERSION_RETRIES } from "./sync/retry-budget"
 import {
   createRegistry,
   required,
+  inPause,
   requirementHold,
   requirementPending,
   settleTarget,
@@ -3515,7 +3516,10 @@ export function createCore(options: {
     return earliest(
       viewDue(writerContext, s),
       byTick ? scheduled.get(object) : undefined,
-      byTick && wave?.objects.has(object) === true ? wave.at : undefined
+      // Вимога, яку поставить хвиля, чекає кінця паузи: його вже дає `viewDue`.
+      byTick && wave?.objects.has(object) === true && !inPause(s.targetState)
+        ? wave.at
+        : undefined
     )
   }
 
