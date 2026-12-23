@@ -25,7 +25,9 @@ import {
   REGION_NOTES_ID,
   commandCoreLayer,
   compileRights,
+  objects,
   policyDomain,
+  refAttribute,
   singletonRegisters,
   writableRegister,
   writeRoles,
@@ -34,7 +36,7 @@ import {
 import { NOTE_FILE, postingK3Layer } from "./fixtures/posting-k3"
 import { readReferenceDomain } from "./fixtures/reference-domain"
 import { LEDGER_ID, registersK4WithRoles } from "./fixtures/registers-k4"
-import { uuid } from "./helpers"
+import { attribute, uuid } from "./helpers"
 
 // Запис регістра й операції проведення в серверному каталозі рантайму
 // (`docs/architecture/posting.md` «Ядро документа»): розділ `registers`,
@@ -52,6 +54,8 @@ beforeAll(async () => {
   catalog = buildRuntimeCatalog(model)
 })
 
+const REGION_NOTES_FILE =
+  "information-registers/RegionNotes/RegionNotes.meta.json"
 const HOURS = "00000000-0000-4000-8000-000000006530"
 const TURNOVER = "00000000-0000-4000-8000-000000009820"
 const NOTE = "00000000-0000-4000-8000-000000009830"
@@ -460,6 +464,71 @@ describe("регістри відомостей у розділі registers", ()
       ["org_id", "performer_id", "period", "rate", "currency_id"].map(record)
     )
     expect(slice!.columns).toHaveLength(rates.records!.columns.length)
+  })
+
+  // Функція зрізу віддає дві колонки пари; запис каталогу зводить їх в одне
+  // поле з міткою всередині, як у `records`.
+  it("вимір-пара у зрізі — одне поле, те саме, що в records", async () => {
+    const { model: built, catalog: withPair } = await compiledWith(
+      writableRegister(),
+      {
+        [REGION_NOTES_FILE]: {
+          periodicity: "Day",
+          dimensions: [
+            refAttribute(6731, "region", "region_id", {
+              kind: "Catalog",
+              name: "Region",
+            }),
+            attribute("holder", {
+              type: "Ref",
+              allowedTypes: objects(
+                ["Catalog", "Region"],
+                ["Catalog", "Project"]
+              ),
+            }),
+          ],
+        },
+      }
+    )
+    const contract = built.contracts.registers.find(
+      (r) => r.registerId === REGION_NOTES_ID
+    )!
+    expect(contract.virtualTables[0]!.columns.map((c) => c.name)).toEqual([
+      "org_id",
+      "region_id",
+      "holder_type",
+      "holder_id",
+      "period",
+      "note",
+    ])
+    const { records, virtualTables } = withPair.registers!.find(
+      (r) => r.id === REGION_NOTES_ID
+    )!
+    const [slice] = virtualTables
+    expect(slice!.key).toEqual([
+      "org_id",
+      "region_id",
+      "holder_type",
+      "holder_id",
+    ])
+    expect(slice!.columns.map((c) => c.column)).toEqual([
+      "org_id",
+      "region_id",
+      "holder_id",
+      "period",
+      "note",
+    ])
+    const pairOf = (columns: NonNullable<typeof records>["columns"]) =>
+      columns.filter((c) => c.name === "holder")
+    expect(pairOf(slice!.columns)).toMatchObject([
+      {
+        pair: {
+          typeColumn: "holder_type",
+          targets: [{ label: "region" }, { label: "project" }],
+        },
+      },
+    ])
+    expect(pairOf(slice!.columns)).toEqual(pairOf(records!.columns))
   })
 })
 
