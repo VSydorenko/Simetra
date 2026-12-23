@@ -624,6 +624,60 @@ export function classFixtures(): ClassFixture[] {
       expected: [{ name: "pg_trgm", schema: "extensions" }],
     },
     {
+      // Рендер вставляє ці тексти дослівно, тож компілятор приймає лише рівно
+      // один вираз чи одну назву типу (`customTable.sql-form`). Що так пише сам
+      // Postgres (`pg_get_expr`, `format_type`), доводить лише база
+      name: "expression and type texts as Postgres prints them",
+      schemas: ["app"],
+      sql: `
+      CREATE SCHEMA app;
+      CREATE SCHEMA IF NOT EXISTS extensions;
+      CREATE EXTENSION citext WITH SCHEMA extensions;
+      CREATE EXTENSION ltree WITH SCHEMA extensions;
+      CREATE TABLE app.sample (
+        id uuid PRIMARY KEY,
+        email extensions.citext,
+        paths extensions.ltree[],
+        span interval day to second(3),
+        flags bit varying(8),
+        prices numeric(12,2)[],
+        at timestamp(3) without time zone DEFAULT (now() AT TIME ZONE 'utc'),
+        label text DEFAULT ('a' COLLATE "C"),
+        filled boolean DEFAULT (now() IS NOT NULL AND true),
+        size integer GENERATED ALWAYS AS (CASE WHEN label IS NULL THEN 0 ELSE length(label) END) STORED,
+        CONSTRAINT sample_label_check CHECK (label IS NULL OR label <> '1, 2) -- note')
+      );
+      CREATE INDEX sample_label_idx ON app.sample ((label || 'x'), (label COLLATE "C"))
+        WHERE label IS NOT NULL AND NOT filled;
+    `,
+      property: (shape) => {
+        const t = table(shape, "app.sample")
+        return {
+          types: t.columns.map((c) => c.type),
+          defaults: t.columns.flatMap((c) => c.default ?? []),
+        }
+      },
+      expected: {
+        types: [
+          "uuid",
+          "extensions.citext",
+          "extensions.ltree[]",
+          "interval day to second(3)",
+          "bit varying(8)",
+          "numeric(12,2)[]",
+          "timestamp(3) without time zone",
+          "text",
+          "boolean",
+          "integer",
+        ],
+        defaults: [
+          "(now() AT TIME ZONE 'utc'::text)",
+          "('a'::text COLLATE \"C\")",
+          "((now() IS NOT NULL) AND true)",
+        ],
+      },
+    },
+    {
       // Розширення в схемі застосунку друкується з `SCHEMA app` і лишається
       // гучним боргом: функція розширення перевантажила б функції моделі
       name: "extension in an application schema stays a loud debt",

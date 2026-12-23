@@ -1,5 +1,6 @@
 import type { CompiledModel } from "../../compile"
 import type { FillProblem } from "../../diagnostics"
+import { plainSelect, singleTarget } from "../../sql/expression-form"
 import type { SqlParser } from "../../sql/parse"
 import type { PromoteInput } from "../inputs"
 import { CATALOG_FUNCTIONS } from "./catalog-functions"
@@ -121,14 +122,6 @@ const AGGREGATE_MARKERS = [
   "agg_within_group",
 ] as const
 
-/** Поля `SelectStmt` форми `SELECT <вираз> FROM <таблиця>`; решта — інша форма. */
-const PLAIN_SELECT: Readonly<Record<string, string | undefined>> = {
-  targetList: undefined,
-  fromClause: undefined,
-  op: "SETOP_NONE",
-  limitOption: "LIMIT_OPTION_DEFAULT",
-}
-
 const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`
 
 const strings = (nodes: unknown): string[] | undefined => {
@@ -224,28 +217,12 @@ export function fillStepKind(
 ): { kind: StepKind; columns: string[] } | { reason: FillProblem } {
   if (table.key === undefined) return { reason: "noKey" }
   // Перевод рядка перед FROM: коментар `--` у виразі не ковтає таблицю.
-  const parsed = parse(
-    `SELECT ${expression}\nFROM ${quoteIdent(table.schema)}.${quoteIdent(table.name)}`
+  const select = plainSelect(
+    `SELECT ${expression}\nFROM ${quoteIdent(table.schema)}.${quoteIdent(table.name)}`,
+    parse
   )
-  if (!parsed.ok) return { reason: "syntax" }
-  if (parsed.statements.length !== 1) return { reason: "multipleStatements" }
-  const select = (parsed.statements[0]!.stmt as { SelectStmt?: unknown })
-    .SelectStmt
-  if (!isRecordNode(select)) return { reason: "syntax" }
-  for (const [field, value] of Object.entries(select)) {
-    if (!Object.hasOwn(PLAIN_SELECT, field)) {
-      // Об'єднання й CTE несуть другий запит; решта — інша форма оператора.
-      return {
-        reason:
-          field === "withClause" || field === "larg" ? "subquery" : "syntax",
-      }
-    }
-    const expected = PLAIN_SELECT[field]
-    if (expected !== undefined && value !== expected) {
-      return { reason: field === "op" ? "subquery" : "syntax" }
-    }
-  }
-  const from = select.fromClause as unknown[] | undefined
+  if ("reason" in select) return select
+  const { from, targets } = select
   const range = (from?.[0] as { RangeVar?: Record<string, unknown> })?.RangeVar
   if (
     from?.length !== 1 ||
@@ -256,23 +233,18 @@ export function fillStepKind(
   ) {
     return { reason: "foreignTable" }
   }
-  const targets = select.targetList as unknown[] | undefined
-  if (targets?.length !== 1) return { reason: "multipleTargets" }
-  const target = (targets[0] as { ResTarget?: Record<string, unknown> })
-    .ResTarget
   // Ім'я виводу П3 дає саме: `AS` у виразі зламав би його обгортку.
-  if (target === undefined || target.name !== undefined) {
-    return { reason: "syntax" }
-  }
+  const target = singleTarget(targets)
+  if ("reason" in target) return target
 
   const walker = new ExpressionWalker(table, functions)
-  const problem = walker.walk(target.val)
+  const problem = walker.walk(target.value)
   if (problem !== undefined) return { reason: problem }
   const columns = [...walker.columns]
   const fillsNulls =
     mapped !== undefined
-      ? nullFallback(target.val, mapped.source, table)
-      : target.val
+      ? nullFallback(target.value, mapped.source, table)
+      : target.value
   if (fillsNulls === undefined) {
     if (walker.readsNow) return { reason: "volatile" }
     if (walker.readsTimeString) return { reason: "specialTimeLiteral" }

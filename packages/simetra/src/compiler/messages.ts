@@ -4810,6 +4810,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Цю колонку виводить із search і нею володіє платформа, тож план заблоковано, доки індекс чи обмеження не виправлено. Побудуйте його над колонкою-джерелом "${p.field}" або приберіть і покладіться на префіксний індекс, який search виводить для поля.`,
     },
   },
+  "customTable.sql-form": {
+    en: (p) =>
+      p.expected === "type"
+        ? `The pgType text of ${p.schema}.${p.name} is not exactly one type name`
+        : `The SQL text of ${p.schema}.${p.name} is not exactly one expression`,
+    uk: (p) =>
+      p.expected === "type"
+        ? `Текст pgType таблиці ${p.schema}.${p.name} — не рівно одна назва типу`
+        : `Текст SQL таблиці ${p.schema}.${p.name} — не рівно один вираз`,
+    hint: {
+      en: (p) =>
+        p.expected === "type"
+          ? 'The platform puts this text into DDL as it is, so it holds one type name with an optional modifier and array bounds, such as numeric(12,2), extensions.vector(3) or text[]. Write NOT NULL, the default and the collation in the fields "notNull", "default" and "collation" of the column. Instead of serial use an integer type with nextval of a declared sequence in "default". End a -- comment with a line break or remove it, and use constants or names in the modifier.'
+          : "The platform puts this text into DDL as it is, so it holds one expression: no second element after a comma, no alias, no FROM or other clause, no semicolon, balanced parentheses, and a -- comment ends with a line break. Remove the extra part, or split the text into separate checks, index keys or columns. In a column default put an expression with COLLATE, AT TIME ZONE, IS, IN, LIKE, BETWEEN, NOT, AND or OR in parentheses: (now() AT TIME ZONE 'utc').",
+      uk: (p) =>
+        p.expected === "type"
+          ? 'Платформа вставляє цей текст у DDL як є, тож у ньому одна назва типу з необов\'язковим модифікатором і вимірами масиву, як-от numeric(12,2), extensions.vector(3) чи text[]. NOT NULL, значення за замовчуванням і колляцію пишіть у полях "notNull", "default" і "collation" колонки. Замість serial беріть цілий тип і nextval оголошеної послідовності в "default". Коментар -- закінчуйте новим рядком або приберіть, у модифікаторі лишайте константи чи імена.'
+          : "Платформа вставляє цей текст у DDL як є, тож у ньому один вираз: без другого елемента після коми, псевдоніма, FROM чи іншої частини запиту, крапки з комою, з парними дужками, а коментар -- закінчується новим рядком. Приберіть зайву частину або рознесіть текст на окремі перевірки, ключі індексу чи колонки. У значенні колонки за замовчуванням вираз із COLLATE, AT TIME ZONE, IS, IN, LIKE, BETWEEN, NOT, AND чи OR беріть у дужки: (now() AT TIME ZONE 'utc').",
+    },
+  },
   "customTable.column-unknown": {
     en: (p) => `${p.table} has no column "${p.column}"`,
     uk: (p) => `У ${p.table} немає колонки "${p.column}"`,

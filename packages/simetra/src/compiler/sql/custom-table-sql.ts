@@ -3,9 +3,10 @@ import type { CustomTable } from "simetra/model"
 type FkAction = CustomTable["foreignKeys"][number]["onDelete"]
 
 /*
- * SQL, прикріплений до прийнятої таблиці в метаданих: спільне для суддів
- * стадії 4 (`checkDeclaredExpressions`, цілісність FK), збирача викликів
- * (`checkFunctionCallers`) і боргу SQL, тож одне правило — одне місце.
+ * SQL, прикріплений до прийнятої таблиці в метаданих: спільне для судді форми
+ * (`checkDeclaredForms`), суддів стадії 4 (`checkDeclaredExpressions`,
+ * цілісність FK), збирача викликів (`checkFunctionCallers`) і боргу SQL, тож
+ * одне правило — одне місце.
  */
 
 /** Дії FK, що змінюють дочірні рядки разом з батьківським. */
@@ -26,9 +27,10 @@ interface DeclaredExpression {
  * Усі SQL-вирази метаданих прийнятої таблиці
  * (`docs/architecture/application-sql.md` «Виклики функцій платформи»):
  * значення за замовчуванням, генеровані колонки, CHECK, ключі-вирази й
- * предикати індексів. Postgres обчислює їх на записі в таблицю, тож їх судить
- * дозвільний перелік виразів, а виклики в них — `checkFunctionCallers`. Нове
- * SQL-поле схеми без запису тут червонить тест повноти.
+ * предикати індексів. Postgres обчислює їх на записі в таблицю, тож форму
+ * кожного судить `checkDeclaredForms`, вміст — дозвільний перелік виразів, а
+ * виклики в них — `checkFunctionCallers`. Нове SQL-поле схеми без запису тут
+ * червонить тест повноти.
  */
 export function declaredExpressions(table: CustomTable): DeclaredExpression[] {
   const expressions: DeclaredExpression[] = []

@@ -123,7 +123,11 @@ function routineSources(
   ]
 }
 
-/** Розібрані тексти; нерозбірний уже відмовив його власний суддя. */
+/**
+ * Розібрані тексти; нерозбірний уже відмовив його власний суддя: текст тіла —
+ * `checkFunctionBodies`, блок рухів — `checkLinks`, вираз прийнятої таблиці —
+ * `checkDeclaredForms`.
+ */
 function textSources(
   texts: readonly string[],
   parse: SqlParser,

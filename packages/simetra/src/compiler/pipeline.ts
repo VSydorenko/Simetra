@@ -159,6 +159,7 @@ import { copyColumns } from "./copy-columns"
 import { buildExternalSessionUnits } from "./external-session-units"
 import { buildSchemaUsageUnits } from "./schema-usage"
 import { loadPlpgsqlParser } from "./sql/plpgsql"
+import { checkDeclaredForms } from "./sql/declared-forms"
 import { checkFunctionCallers } from "./sql/function-callers"
 import { policyFunctions, type PolicyFunctions } from "./sql/policy-functions"
 import { assertPinnedSearchPath } from "./sql/pinned-search-path"
@@ -325,6 +326,11 @@ export async function runStages(
   const early = [
     ...upstream,
     ...sql.diagnostics,
+    // Форма виразів і типів прийнятих таблиць — перед суддями, які їх читають:
+    // нерозібраний текст ті пропускають, бо тут уже є помилка.
+    ...(stage1.project === undefined
+      ? []
+      : checkDeclaredForms(stage1.objects, stage1.project, parse)),
     ...checkSqlModules(
       stage1.objects,
       sql.units,
