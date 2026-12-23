@@ -1,4 +1,5 @@
 import {
+  BATCH_MAX,
   PINNED_SESSION_SETTINGS,
   PLATFORM_ROLES,
   PLATFORM_SCHEMA,
@@ -638,7 +639,11 @@ export interface TransactionHandle {
   user: string
   act: { sub: string } | undefined
   actClaim: boolean
-  nestedPhases: number
+  /**
+   * Counts `count` phases the server starts on its own (a `ctx.run` call) in
+   * one synchronous step; `false` when the attempt has passed `BATCH_MAX`.
+   */
+  countSpawned(count: number): boolean
   /** Phases started in this attempt: the next phase takes this number (`phase` of an event). */
   phases: number
   /** The runtime state without the port: the connection belongs to the shell. */
@@ -709,8 +714,8 @@ class Transaction implements TransactionHandle {
    * (`claims ? 'act'`), а не лише `act` з рядковим `sub`.
    */
   actClaim = false
-  /** Фази, які вже почав `ctx.run` у цій спробі (межа `BATCH_MAX`, Ф1). */
-  nestedPhases = 0
+  /** Породжені фази спроби: їх почав сервер, а не вхідний пакет (Ф1). */
+  private spawnedPhases = 0
   /** Лічильник фаз спроби: номер фази в подіях журналу. */
   phases = 0
   /**
@@ -785,6 +790,15 @@ class Transaction implements TransactionHandle {
         () => undefined
       )
     )
+
+  /**
+   * Лік і звірка — один синхронний крок: інакше паралельні `ctx.run` бачили б
+   * той самий залишок.
+   */
+  countSpawned(count: number): boolean {
+    this.spawnedPhases += count
+    return this.spawnedPhases <= BATCH_MAX
+  }
 
   /** Обмежений вигляд для режимів читання: відправник, `asRole` і запис у журнал виклику. */
   body(): ShellBody {

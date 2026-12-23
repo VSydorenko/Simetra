@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import {
-  BATCH_MAX,
   CommandFailure,
   WireEncodeError,
   encodeColumns,
@@ -189,10 +188,10 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
         const depth = frame.depth + 1
         if (depth > tx.state.maxDepth) tx.abort({ code: "command.depth" })
         // Глибина не обмежує ширини: хук у циклі інакше тримав би транзакцію
-        // й замки на будь-якій кількості фаз. Лічаться лише фази `ctx.run`:
+        // й замки на будь-якій кількості фаз. Лічаться лише породжені фази:
         // межа вхідного пакета — окремий вхідний контракт (`BATCH_MAX`
         // конверта, `docs/architecture/data-read.md` «Конверт і обробник»).
-        if (++tx.nestedPhases > BATCH_MAX) {
+        if (!tx.countSpawned(1)) {
           tx.abort({ code: "command.depth", reason: "phases" })
         }
         return frames.run({ ...frame, depth }, () => phase.runNested(operation))
