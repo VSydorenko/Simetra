@@ -1634,8 +1634,8 @@ function foreignKeyTargetProblem(
  * (`sql.expression-call-not-allowed`): `set_config` і виконання тексту SQL у
  * нього не входять. Виклик функції платформи поза переліком, що читає, —
  * `sql.platform-function-call`. Єдиний виняток — `nextval` послідовності моделі
- * у `DEFAULT` (колонка `serial`). Вираз, що не розбирається, судить Postgres
- * під час застосування.
+ * у `DEFAULT` (колонка `serial`). Вираз, що не розбирається чи містить не рівно
+ * один вираз, уже відмовив `checkDeclaredForms`.
  */
 export function checkDeclaredExpressions(
   objects: readonly ParsedObject[],
