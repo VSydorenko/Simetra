@@ -37,6 +37,8 @@ export function HostStatus(props: {
    */
   dataRefresh?: { readonly label: MessageKey; onClick(): void }
   refusal?: Refusal
+  /** The title of the field the refusal is about, when the field cannot say it. */
+  refusalField?: string
   /** The host's own text of the state, said with it. */
   note?: ReactNode
   /**
@@ -130,6 +132,9 @@ export function HostStatus(props: {
           : createElement(
               "span",
               { "data-save-error": shownRefusal.code },
+              props.refusalField === undefined
+                ? null
+                : `${props.refusalField}: `,
               createElement(RefusalText, { error: shownRefusal })
             )
       ),

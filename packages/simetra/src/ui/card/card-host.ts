@@ -424,9 +424,11 @@ function Status(
     entry: CatalogEntry
     /** The refusal of the write that no field shows. */
     refusal: CardDraft["error"]
+    /** The title of the field it is about, when the card shows the field. */
+    refusalField: string | undefined
   }
 ): ReactElement {
-  const { card, draft, entry, refusal } = props
+  const { card, draft, entry, refusal, refusalField } = props
   const { row } = card
   const { shown } = draft
   const state: CardStateEntry = CARD_STATES[draft.state]
@@ -472,6 +474,7 @@ function Status(
   return createElement(HostStatus, {
     view,
     refusal,
+    refusalField,
     tone,
     // Перечитування конфлікту, що впало, від того, що йде, ядро не відрізняє.
     dataRefresh:
@@ -599,6 +602,12 @@ function CardBody(props: CardHostProps): ReactElement {
     error !== undefined &&
     refusedFields.some(({ name }) => fieldErrors[name] === error)
 
+  // Поле видно, а редактора немає: відмову каже смуга, тож вона називає й поле.
+  const refusedView =
+    atField || error === undefined
+      ? undefined
+      : fields.find(({ name }) => fieldErrors[name] === error)
+
   const root = useRef<HTMLDivElement | null>(null)
   const actions = useRef<HTMLDivElement | null>(null)
   // Дія чи відкритий вибір зникли — фокус лишається в картці.
@@ -651,6 +660,13 @@ function CardBody(props: CardHostProps): ReactElement {
         draft,
         entry,
         refusal: atField ? undefined : error,
+        refusalField:
+          refusedView &&
+          title(
+            `catalog.${object}.${refusedView.name}`,
+            refusedView.attribute.title,
+            refusedView.name
+          ),
       }),
       createElement(Actions, {
         object,

@@ -2100,13 +2100,18 @@ describe("CardHost — стан, дії й фокус", () => {
   it("відмова реквізиту, якого картка не показує, — у наполегливому регіоні", async () => {
     const o = await opened()
     await (await pressed(o)).answer(invalid("org"))
+    // Назви в картці немає, тож і смуга її не вигадує.
     expect(
       o.c.querySelector('[data-status="security"] [data-save-error]')
-    ).not.toBeNull()
+        ?.textContent
+    ).toBe(text("outcome.invalid"))
   })
 
   // Без редактора відмову ні з чим зв'язати: диктор не дійшов би до неї.
   describe("відмова поля, яке стало лише для читання", () => {
+    /** Назва поля з його підпису: смуга мусить казати ту саму. */
+    const label = (o: Opened) =>
+      slot(o.c, "title").querySelector("label")!.textContent
     async function readOnlyRefusal() {
       const o = await opened()
       o.wire.replies.push(invalid("title"))
@@ -2135,7 +2140,8 @@ describe("CardHost — стан, дії й фокус", () => {
       expect(
         o.c.querySelector('[data-status="security"] [data-save-error]')
           ?.textContent
-      ).toBe(text("outcome.invalid"))
+      ).toBe(`${label(o)}: ${text("outcome.invalid")}`)
+      expect(label(o)).not.toBe("")
       expect(o.c.querySelectorAll("[data-save-error]")).toHaveLength(1)
     })
 
@@ -2146,24 +2152,29 @@ describe("CardHost — стан, дії й фокус", () => {
         "purged",
         async (o) => act(() => o.holder.replace(undefined, "signed-out")),
       ],
-    ])("%s — ні тексту, ні коду відмови, ні значень", async (_, event) => {
-      const o = await readOnlyRefusal()
-      const secrets = [
-        text("outcome.invalid"),
-        "data-save-error",
-        "command.invalid",
-        "t1",
-        "body 1",
-      ]
-      for (const secret of secrets) expect(o.frames.at(-1)).toContain(secret)
-      const before = o.frames.length
-      await event(o)
-      const frames = o.frames.slice(before)
-      expect(frames.length).toBeGreaterThan(0)
-      for (const frame of frames)
-        for (const secret of [...secrets, "other"])
-          expect(frame).not.toContain(secret)
-    })
+    ])(
+      "%s — ні тексту, ні назви поля, ні коду відмови, ні значень",
+      async (_, event) => {
+        const o = await readOnlyRefusal()
+        const secrets = [
+          text("outcome.invalid"),
+          `${label(o)}: `,
+          `>${label(o)}<`,
+          "data-save-error",
+          "command.invalid",
+          "t1",
+          "body 1",
+        ]
+        for (const secret of secrets) expect(o.frames.at(-1)).toContain(secret)
+        const before = o.frames.length
+        await event(o)
+        const frames = o.frames.slice(before)
+        expect(frames.length).toBeGreaterThan(0)
+        for (const frame of frames)
+          for (const secret of [...secrets, "other"])
+            expect(frame).not.toContain(secret)
+      }
+    )
   })
 
   it("відмова запису поза карткою фокуса не рухає", async () => {

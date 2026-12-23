@@ -292,6 +292,8 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
         "data-save-error",
         "command.invalid"
       )
+      await expect(refused).toBeVisible()
+      await expect(refused).toContainText("Country: ")
       await page.waitForTimeout(500)
 
       // Позитивний контроль: підміна дійшла, сервер відмовив саме за `country`
@@ -311,7 +313,7 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
       })
 
       // Правки лишаються в кожному кадрі після кліку. `country` редактора не
-      // має, тож відмову каже наполегливий регіон, один раз
+      // має, тож відмову каже наполегливий регіон, один раз і з назвою поля
       const frames = await framesSince(page, before)
       for (const frame of frames)
         expect(frame).toMatchObject({ value: EDIT, fieldError: null })
