@@ -331,8 +331,7 @@ export interface IdentifiedElement {
   element: Record<string, unknown>
 }
 
-export type VirtualTableKind =
-  "balance" | "balanceAndTurnovers" | "turnovers" | "sliceLast" | "sliceFirst"
+export type VirtualTableKind = "balance" | "balanceAndTurnovers" | "turnovers"
 
 /**
  * Ключі таблиць регістра (спека П2 §7, «Ключі й індекси регістрів»): факт
@@ -348,9 +347,16 @@ export interface RegisterKeySpec {
   /**
    * `UNIQUE NULLS NOT DISTINCT (носій скоупу, виміри…, period)` — ключ запису:
    * необов'язковий вимір може бути `NULL`, і два порожні значення — той самий
-   * ключ. Він же служить зрізу останніх/перших за ключем.
+   * ключ.
    */
   recordKeyUnique: boolean
+  /**
+   * Чим є основна таблиця для читання: `records` — самі записи (незалежний
+   * регістр відомостей), `movements` — рухи реєстраторів (регістр
+   * накопичення). Немає — основна таблиця не читається (регістр відомостей,
+   * підлеглий реєстратору).
+   */
+  source?: "records" | "movements"
   /**
    * Індекси рухів `(носій, виміри…, period, recorder_type, recorder_id)` і
    * `(носій, period)` — для залишків за ключем і оборотів за період; регістру

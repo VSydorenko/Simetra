@@ -15,6 +15,7 @@ import {
   OBJECT_ID,
   ORGANIZATION_ID,
   catalogEntry,
+  catalogEntryRecords,
   catalogEntryRegister,
   catalogEntrySection,
   catalogRights,
@@ -603,13 +604,61 @@ describe("register entries of the catalogs", () => {
     ).toBe(true)
   })
 
+  it("accept an entry with records", () => {
+    expect(
+      clientCatalogSchema.safeParse(client(catalogEntryRecords())).error
+    ).toBeUndefined()
+    // Ключ одинака без скоупу порожній.
+    const { columns } = catalogEntryRecords().records!
+    expect(
+      clientCatalogSchema.safeParse(
+        client(catalogEntryRecords({ records: { columns, key: [] } }))
+      ).error
+    ).toBeUndefined()
+  })
+
   const base = catalogEntryRegister()
   const [balance] = base.virtualTables
   it.each<[string, unknown, (string | number)[]]>([
     [
       "a movements key naming no column",
-      { ...base, movements: { ...base.movements, key: ["missing"] } },
+      { ...base, movements: { ...base.movements!, key: ["missing"] } },
       ["registers", 0, "movements", "key"],
+    ],
+    [
+      "both records and movements",
+      { ...base, records: base.movements },
+      ["registers", 0],
+    ],
+    [
+      "neither records nor movements",
+      { ...base, movements: undefined, virtualTables: [] },
+      ["registers", 0],
+    ],
+    [
+      "a records key naming no column",
+      catalogEntryRecords({
+        records: { ...catalogEntryRecords().records!, key: ["missing"] },
+      }),
+      ["registers", 0, "records", "key"],
+    ],
+    [
+      "a records column of two attributes",
+      catalogEntryRecords({
+        records: {
+          columns: [
+            ...catalogEntryRecords().records!.columns,
+            catalogEntryRecords().records!.columns[0]!,
+          ],
+          key: ["org_id"],
+        },
+      }),
+      ["registers", 0, "records", "columns"],
+    ],
+    [
+      "a missing signal",
+      { ...base, signal: undefined },
+      ["registers", 0, "signal"],
     ],
     [
       "a virtual table key naming no column",
@@ -633,11 +682,11 @@ describe("register entries of the catalogs", () => {
       {
         ...base,
         movements: {
-          ...base.movements,
+          ...base.movements!,
           columns: [
-            ...base.movements.columns,
+            ...base.movements!.columns,
             {
-              ...base.movements.columns[0]!,
+              ...base.movements!.columns[0]!,
               name: "kind",
               column: "recorder_type",
             },
@@ -651,8 +700,8 @@ describe("register entries of the catalogs", () => {
       {
         ...base,
         movements: {
-          ...base.movements,
-          columns: base.movements.columns.filter((c) => c.pair === undefined),
+          ...base.movements!,
+          columns: base.movements!.columns.filter((c) => c.pair === undefined),
         },
       },
       ["registers", 0, "virtualTables", 0, "parameters"],
@@ -662,8 +711,8 @@ describe("register entries of the catalogs", () => {
       {
         ...base,
         movements: {
-          ...base.movements,
-          columns: base.movements.columns.map((c) =>
+          ...base.movements!,
+          columns: base.movements!.columns.map((c) =>
             c.pair === undefined
               ? c
               : {
@@ -722,7 +771,7 @@ describe("register entries of the catalogs", () => {
         runtimeCatalogSchema.safeParse(
           runtime({
             ...entry,
-            movements: { ...entry.movements, key: ["missing"] },
+            movements: { ...entry.movements!, key: ["missing"] },
           })
         )
       )

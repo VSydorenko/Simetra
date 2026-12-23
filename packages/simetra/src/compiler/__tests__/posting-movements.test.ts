@@ -475,7 +475,7 @@ describe("функції рухів: invalidate регістра", () => {
     }
   })
 
-  it("періодичний регістр відомостей (зрізи без ключа) — без гілки й без виклику (регістри «Серверне читання»)", async () => {
+  it("періодичний регістр відомостей (віртуальних таблиць нема) — без гілки й без виклику (регістри «Серверне читання»)", async () => {
     const { model: sliced, diagnostics } = await compileRights(
       policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer(), {
         "information-registers/ReportNote/ReportNote.meta.json": {
@@ -487,10 +487,8 @@ describe("функції рухів: invalidate регістра", () => {
     const note = sliced!.contracts.registers.find(
       (r) => r.registerId === NOTE_ID
     )!
-    expect(note.virtualTables.map((t) => t.kind)).toEqual([
-      "sliceLast",
-      "sliceFirst",
-    ])
+    expect(note.virtualTables).toEqual([])
+    expect(note).not.toHaveProperty("source")
     expect(oracleBranches(sliced!)).not.toContain(NOTE_ID)
     const post = sliced!.sqlUnits.find(
       (u) => u.identity === identity("post_movements")
