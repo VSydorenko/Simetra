@@ -911,12 +911,10 @@ describe("checkPolicyFunctionHeads", () => {
     const scope = {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
-      expressions: new Map(),
       trusted: new Set(["simetra.current_user_id"]),
       foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
-      scopeSets: new Map(),
       parse,
       plpgsql,
     }
@@ -939,12 +937,10 @@ describe("checkPolicyFunctionHeads", () => {
     const scope = {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
-      expressions: new Map(),
       trusted: new Set(["simetra.current_user_id"]),
       foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
-      scopeSets: new Map(),
       parse,
       plpgsql,
     }
@@ -971,12 +967,10 @@ describe("checkPolicyFunctionHeads", () => {
     const scope = {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
-      expressions: new Map(),
       trusted: new Set(["simetra.current_user_id"]),
       foreign: new Set<string>(),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
-      scopeSets: new Map(),
       parse,
       plpgsql,
     }

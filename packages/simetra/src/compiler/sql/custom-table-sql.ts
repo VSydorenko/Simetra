@@ -4,8 +4,8 @@ type FkAction = CustomTable["foreignKeys"][number]["onDelete"]
 
 /*
  * SQL, прикріплений до прийнятої таблиці в метаданих: спільне для суддів
- * стадії 4 (`checkDeclaredExpressions`, цілісність FK) і замикання обходу
- * голів (`Walk.relation`, #725), тож одне правило — одне місце.
+ * стадії 4 (`checkDeclaredExpressions`, цілісність FK), збирача викликів
+ * (`checkFunctionCallers`) і боргу SQL, тож одне правило — одне місце.
  */
 
 /** Дії FK, що змінюють дочірні рядки разом з батьківським. */
@@ -27,9 +27,8 @@ export interface DeclaredExpression {
  * (`docs/architecture/application-sql.md` «Виклики функцій платформи»):
  * значення за замовчуванням, генеровані колонки, CHECK, ключі-вирази й
  * предикати індексів. Postgres обчислює їх на записі в таблицю, тож їх судить
- * дозвільний перелік виразів, а замикання досяжного агентом веде від досягнутої
- * таблиці крізь них (#725). Нове SQL-поле схеми без запису тут червонить тест
- * повноти.
+ * дозвільний перелік виразів, а виклики в них — `checkFunctionCallers`. Нове
+ * SQL-поле схеми без запису тут червонить тест повноти.
  */
 export function declaredExpressions(table: CustomTable): DeclaredExpression[] {
   const expressions: DeclaredExpression[] = []

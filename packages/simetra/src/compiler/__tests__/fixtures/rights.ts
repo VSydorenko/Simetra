@@ -834,11 +834,12 @@ export function policyDomain(...layers: Layer[]): Map<string, string> {
  */
 export async function compiledPolicyDomain(
   sql: Record<string, string>,
-  layers: Layer[] = []
+  layers: Layer[] = [],
+  options: { repair?: true } = {}
 ): Promise<CompileResult> {
   const result = policyDomain(...layers)
   for (const [path, text] of Object.entries(sql)) result.set(path, text)
-  return compile(await acceptDebt(result))
+  return compile(await acceptDebt(result), options)
 }
 
 export const REPLY_FILE = "catalogs/TaskReply/TaskReply.meta.json"

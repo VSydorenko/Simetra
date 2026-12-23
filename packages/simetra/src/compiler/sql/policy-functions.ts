@@ -17,7 +17,6 @@ import {
   callableAsAttribute,
   headDiagnostic,
   judgeQueryFunction,
-  scopeSetDiagnostics,
   type HeadScope,
 } from "./heads"
 import { functionIdentity } from "./identity"
@@ -570,12 +569,9 @@ export function checkPolicyFunctionHeads(
     ...functions.flatMap(({ unit }) => {
       const head = `${unit.schema}.${unit.name}`
       const judgement = judgeQueryFunction(unit, scope, [head], true)
-      return [
-        ...scopeSetDiagnostics(judgement, unit.file, unit.line),
-        ...judgement.findings.map((finding) =>
-          headDiagnostic(unit.file, head, unit.line, finding, scope.foreign)
-        ),
-      ]
+      return judgement.findings.map((finding) =>
+        headDiagnostic(unit.file, head, unit.line, finding, scope.foreign)
+      )
     }),
   ]
 }

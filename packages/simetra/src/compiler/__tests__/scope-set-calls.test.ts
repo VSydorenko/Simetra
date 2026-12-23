@@ -183,13 +183,17 @@ const refusal = (file: string, unit: string) => ({
 })
 
 /** Помилки компіляції; у відмов прямого виклику — ще й місце. */
-async function findings(sql: Record<string, string>, layers: Layer[]) {
+async function findings(
+  sql: Record<string, string>,
+  layers: Layer[],
+  options: { repair?: true } = {}
+) {
   // Функцію множини `public.team_ids` дає фікстура (`SCOPE_FUNCTIONS_FILE`).
-  const result = await compiledPolicyDomain(sql, [
-    teamScopeKind(),
-    promotableTaskNote(),
-    ...layers,
-  ])
+  const result = await compiledPolicyDomain(
+    sql,
+    [teamScopeKind(), promotableTaskNote(), ...layers],
+    options
+  )
   return result.diagnostics
     .filter((d) => d.severity === "error")
     .map((d) => ({
@@ -240,7 +244,7 @@ describe("sql.scope-set-direct-call: a verbatim set function only through its wr
   )
 })
 
-// --- Досяжне агентом: замикання обходу від ядер команд (#725) ---------------
+// --- Борг, який виконує транзакція агента (#725) -----------------------------
 
 const NOTE_LINK_FILE = "catalogs/NoteLink/NoteLink.meta.json"
 const MIRROR_FILE = "custom-tables/ChecklistMirror/ChecklistMirror.meta.json"
@@ -569,8 +573,8 @@ describe("sql.scope-set-direct-call: debt reachable by an agent is no exception 
     }
   )
 
-  // Крок досяжності судить лише прямий виклик множини: тригер таблиці, яку
-  // читає голова, форму голови (`plpgsql`, запис) не проходить і не мусить.
+  // Читання таблиці головою не робить її тригер ланкою: форму голови
+  // (`plpgsql`, запис) він не проходить і не мусить.
   it("a trigger of a table a head reads is not judged by the head form", async () => {
     expect(
       await findings(
@@ -606,6 +610,58 @@ describe("sql.scope-set-direct-call: debt reachable by an agent is no exception 
       expect(await findings(form.sql(WRAPPER), form.layers)).toEqual([])
     }
   )
+})
+
+// Режим ремонту рання помилка не спиняє, тож місце бачать і судді голів, доменів
+// та функцій політик: другої помилки на той самий виклик вони не додають.
+describe("sql.scope-set-direct-call in repair mode: one error per call site", () => {
+  it.each([
+    ...FORMS.map(({ name, sql, layers, file, unit }) => ({
+      name,
+      sql: sql(DIRECT),
+      layers: layers?.(DIRECT) ?? [],
+      expected: refusal(file, unit),
+    })),
+    ...REACH.map(({ name, sql, layers, unit }) => ({
+      name,
+      sql: sql(DIRECT),
+      layers,
+      expected: refusal(SHARED, unit),
+    })),
+  ])("$name", async ({ sql, layers, expected }) => {
+    expect(await findings(sql, layers, { repair: true })).toEqual([expected])
+  })
+})
+
+/*
+ * Збирач знає функцію множини, лише коли вона є в SQL. Поки її немає, кликати
+ * нічого, а проєкт відмовляє помилка поза класом ремонту; щойно вона з'явиться,
+ * ті самі місця відмовляє збирач.
+ */
+describe("a set function the metadata names but no file creates", () => {
+  const CALLS = {
+    [SHARED]: `CREATE DOMAIN public.team_ref AS uuid CHECK (VALUE IS DISTINCT FROM ${DIRECT});\n`,
+  }
+  const layers = [mirror({ parentDefault: DIRECT })]
+
+  it("is refused as missing, without a model in repair mode either", async () => {
+    const result = await compiledPolicyDomain(
+      { ...CALLS, [SCOPE_FUNCTIONS_FILE]: "" },
+      [teamScopeKind(), promotableTaskNote(), ...layers],
+      { repair: true }
+    )
+    expect(result.diagnostics.map((d) => d.code)).toContain(
+      "scope.set-function-missing"
+    )
+    expect(result.model).toBeUndefined()
+  })
+
+  it("once created, is refused at both call sites", async () => {
+    expect(await findings(CALLS, layers)).toEqual([
+      refusal(MIRROR_FILE, "public.checklist_mirror"),
+      refusal(SHARED, "domain:public.team_ref"),
+    ])
+  })
 })
 
 describe("a set function has no allowed caller", () => {
@@ -676,15 +732,19 @@ describe("a set function has no allowed caller", () => {
  * мусить судити з самих метаданих.
  */
 describe("sql.dimension-values-direct-call: a project with a dimension only", () => {
+  const DIMS = query(
+    "tools.dims",
+    "public.docs",
+    `STABLE SECURITY DEFINER ${PINNED}`
+  )
+    .replace("t.v", "t.id")
+    .replace("AS t(v)", "t")
   const dimensionOnly = async (
     sql: string,
-    options: { repair?: true } = {}
+    options: { repair?: true } = {},
+    dims = DIMS
   ) => {
-    const files = policyFiles(
-      query("tools.dims", "public.docs", `STABLE SECURITY DEFINER ${PINNED}`)
-        .replace("t.v", "t.id")
-        .replace("AS t(v)", "t") + sql
-    )
+    const files = policyFiles(dims + sql)
     files.set(
       "project.meta.json",
       JSON.stringify(
@@ -732,6 +792,14 @@ describe("sql.dimension-values-direct-call: a project with a dimension only", ()
     ])
   })
 
+  it("a missing values function leaves no model in repair mode", async () => {
+    const { diagnostics, model } = await dimensionOnly("", { repair: true }, "")
+    expect(errors(diagnostics).map(([code]) => code)).toEqual([
+      "rights.dimension-function-missing",
+    ])
+    expect(model).toBeUndefined()
+  })
+
   it("is a repair-class error keyed by the called function", async () => {
     const strict = await dimensionOnly(POLICY)
     expect(repairKeys(strict.diagnostics)).toEqual([
@@ -766,7 +834,7 @@ describe("sql.scope-set-direct-call: the repair class", () => {
     expect(repair.model).toBeDefined()
   })
 
-  // Те саме в режимі ремонту: суддя голів стадії 5 ключа не губить.
+  // Голову в режимі ремонту судить і стадія 5: ключ лишається один.
   it("keeps the key when a head makes the call", async () => {
     const files = await acceptDebt(
       new Map([
@@ -775,9 +843,9 @@ describe("sql.scope-set-direct-call: the repair class", () => {
       ])
     )
     const { diagnostics } = await compile(files, { repair: true })
-    expect(
-      new Set(repairKeys(diagnostics).map((k) => `${k.schema}|${k.name}`))
-    ).toEqual(new Set(["public|team_ids"]))
+    expect(repairKeys(diagnostics)).toEqual([
+      { code: "sql.scope-set-direct-call", schema: "public", name: "team_ids" },
+    ])
   })
 })
 
