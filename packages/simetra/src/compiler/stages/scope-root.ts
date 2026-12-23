@@ -51,3 +51,28 @@ export function hasRootForeignKey(
     )
   })
 }
+
+/**
+ * `references` зовнішнього ключа на ключ кореня виду, який прийме
+ * `hasRootForeignKey`, — готовий JSON для підказки відмови.
+ */
+export function rootReferences(
+  kind: ScopeKind,
+  byKey: ReadonlyMap<string, ParsedObject>
+): string {
+  if ("external" in kind.root) {
+    const { schema, table, column } = kind.root.external
+    return JSON.stringify({ external: { schema, table, columns: [column] } })
+  }
+  const { kind: rootKind, name } = kind.root.object
+  const object = { kind: rootKind, name }
+  const root = byKey.get(objectKey(object.kind, object.name))
+  return JSON.stringify(
+    root !== undefined && isDeclaredTable(root)
+      ? {
+          object,
+          columns: (root.data as CustomTable).primaryKey?.columns ?? [],
+        }
+      : { object, key: "ref" }
+  )
+}

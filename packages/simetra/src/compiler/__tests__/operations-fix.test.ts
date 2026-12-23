@@ -5,7 +5,7 @@ import {
   fixFiles,
   type SchemaPathResolver,
 } from "simetra/compiler"
-import { formatMetaFile, metadataIdSchema } from "simetra/model"
+import { metadataIdSchema } from "simetra/model"
 import { guardStatement } from "../operations/fix-repair"
 import {
   POLICY_FUNCTIONS_FILE,
@@ -348,11 +348,8 @@ describe("fixFiles", () => {
     )
   })
 
-  it("canonical form", async () => {
-    const files = readReferenceDomain()
-    const path = "catalogs/Currency/Currency.meta.json"
-    const data = JSON.parse(files.get(path)!) as Json
-    // Ключі в зворотному порядку, на кожному рівні — один і той самий зміст.
+  describe("form of the files", () => {
+    // Ключі в зворотному порядку на кожному рівні, один рядок: зміст той самий
     const reversed = (value: unknown): unknown =>
       Array.isArray(value)
         ? value.map(reversed)
@@ -363,15 +360,35 @@ describe("fixFiles", () => {
                 .map(([k, v]) => [k, reversed(v)])
             )
           : value
-    files.set(path, JSON.stringify(reversed(data)))
-    const result = await fixFiles(files, options())
-    const change = result.changes.find((c) => c.path === path)
-    expect(change?.content).toBe(
-      formatMetaFile({
-        ...data,
-        $schema: schemaPath(path, "catalogs.schema.json"),
-      })
-    )
+    const path = "catalogs/Currency/Currency.meta.json"
+    const authored = async () => {
+      const files = readReferenceDomain()
+      return applyChanges(files, (await fixFiles(files, options())).changes)
+    }
+
+    // Мутація: прибрати `keepUnfixed`
+    it("a run that fixes nothing changes no byte, whatever the form of the files", async () => {
+      const files = await authored()
+      for (const [file, text] of files)
+        if (file.endsWith(".json"))
+          files.set(file, JSON.stringify(reversed(JSON.parse(text))))
+      const result = await fixFiles(files, options())
+      expect(result.ok).toBe(true)
+      expect(result.changes).toEqual([])
+    })
+
+    it("a file with a fix gets the canonical form, the others keep their text", async () => {
+      const files = await authored()
+      const canonical = files.get(path)!
+      for (const [file, text] of files)
+        if (file.endsWith(".json"))
+          files.set(file, JSON.stringify(reversed(JSON.parse(text))))
+      const data = JSON.parse(files.get(path)!) as Json
+      delete data.$schema
+      files.set(path, JSON.stringify(data))
+      const result = await fixFiles(files, options())
+      expect(result.changes).toEqual([{ path, content: canonical }])
+    })
   })
 
   it("same hash", async () => {

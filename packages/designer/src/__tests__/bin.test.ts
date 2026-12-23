@@ -51,6 +51,24 @@ it("--version prints the package version", async () => {
   expect(stdout.trim()).toBe(version)
 }, 60_000)
 
+// Правило стоїть у `main.ts` над кожною командою: інструментом і рештою.
+// Мутація: зареєструвати команди без `withoutRepeatedFlags`
+it.each([
+  ["apply", "missing.plan.json", "--allow=a", "--allow=b"],
+  ["init", "--agents=codex", "--agents=cursor"],
+])(
+  "%s refuses a repeated flag with code 2",
+  async (...args) => {
+    await expect(
+      exec(process.execPath, [BIN, ...args], { cwd: PACKAGE })
+    ).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining("cli.flag-repeated"),
+    })
+  },
+  60_000
+)
+
 it("init rejects an unknown agent with code 2", async () => {
   await expect(
     exec(process.execPath, [BIN, "init", "--agents", "bogus"], {

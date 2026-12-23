@@ -43,7 +43,8 @@ export function HostStatus(props: {
   note?: ReactNode
   /**
    * The band under the host's text; without it the text stands on its own. A
-   * read error and an incompatible client set their own.
+   * read error and an incompatible client set their own; the client shows
+   * neither the host's text nor its actions, only the update and a reload.
    */
   tone?: NoticeTone
   /** The host's own actions. */
@@ -55,59 +56,69 @@ export function HostStatus(props: {
   // відмови запису, чиї дані вже приховано.
   const purged = view.status === "purged"
   const readError = view.status === "error" ? view.error : undefined
+  // `isStale` хука — несумісний клієнт (`docs/architecture/client-data.md`
+  // «Звірка сумісності й контракт сесії»), не застарілість рядка. Він нічого не
+  // читає, тож решта тексту й дій про читання — наслідки цього самого факту.
+  const outdated = view.isStale && !purged
   const shownRefusal = purged ? undefined : refusal
   const action = (key: MessageKey, onClick: () => void) =>
     createElement(Button, { onClick }, message(key))
+  // Перезавантаження скидає стан сторінки цілком: після винятку безпеки в
+  // пам'яті не лишається нічого від попередньої сесії, а несумісний клієнт дістає
+  // нову збірку. Правку в картці береже її сторож виходу: браузер питає сам.
+  const reload = () =>
+    action("action.reloadPage", () => window.location.reload())
 
   return createElement(
     "div",
     { className: "simetra-status" },
     createElement(NoticeBand, {
-      tone:
-        readError !== undefined
-          ? "danger"
-          : view.isStale
-            ? "warning"
-            : purged
-              ? undefined
-              : props.tone,
-      code: readError?.code,
+      tone: purged
+        ? undefined
+        : outdated
+          ? "warning"
+          : readError !== undefined
+            ? "danger"
+            : props.tone,
+      code: outdated ? undefined : readError?.code,
       // Живі регіони стоять у DOM завжди: скринрідер оголошує зміну вмісту
       // наявного регіону, а не щойно вставлений регіон.
       children: createElement(
         "div",
         { "aria-live": "polite", "data-status": "status" },
-        view.status === "loading" ? message("state.loading") : null,
-        view.status === "refreshing" ? message("state.refreshing") : null,
-        purged ? null : props.note,
-        readError === undefined
-          ? null
-          : createElement(
-              "span",
-              { "data-error": readError.code },
-              createElement(RefusalText, { error: readError })
-            ),
-        // `isStale` хука — несумісний клієнт
-        // (`docs/architecture/client-data.md` «Звірка сумісності й контракт
-        // сесії»), не застарілість рядка.
-        view.isStale
+        outdated
           ? createElement(
               "span",
-              { "data-app": "update-required" },
+              { "data-app": "update-required", "data-error": readError?.code },
               message("app.updateRequired")
             )
-          : null
+          : createElement(
+              Fragment,
+              null,
+              view.status === "loading" ? message("state.loading") : null,
+              view.status === "refreshing" ? message("state.refreshing") : null,
+              purged ? null : props.note,
+              readError === undefined
+                ? null
+                : createElement(
+                    "span",
+                    { "data-error": readError.code },
+                    createElement(RefusalText, { error: readError })
+                  )
+            )
       ),
-      actions: createElement(
-        Fragment,
-        null,
-        offersReadRetry(view) ? action("action.retry", view.refresh) : null,
-        purged ? null : props.actions,
-        // «Повторити» вже перечитує те саме: другої такої кнопки поруч немає.
-        purged || offersReadRetry(view) || dataRefresh === undefined
-          ? null
-          : action(dataRefresh.label, dataRefresh.onClick)
-      ),
+      actions: outdated
+        ? reload()
+        : createElement(
+            Fragment,
+            null,
+            offersReadRetry(view) ? action("action.retry", view.refresh) : null,
+            purged ? null : props.actions,
+            // «Повторити» вже перечитує те саме: другої такої кнопки поруч немає.
+            purged || offersReadRetry(view) || dataRefresh === undefined
+              ? null
+              : action(dataRefresh.label, dataRefresh.onClick)
+          ),
     }),
     createElement(NoticeBand, {
       tone:
@@ -138,11 +149,7 @@ export function HostStatus(props: {
               createElement(RefusalText, { error: shownRefusal })
             )
       ),
-      actions: purged
-        ? // Виняток безпеки скидає стан сторінки цілком: перезавантаження —
-          // єдина дія, що не лишає в пам'яті нічого від попередньої сесії.
-          action("action.reloadPage", () => window.location.reload())
-        : null,
+      actions: purged ? reload() : null,
     })
   )
 }
