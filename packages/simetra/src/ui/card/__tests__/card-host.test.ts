@@ -1141,7 +1141,8 @@ describe("useCardDraft — запис", () => {
     click(o.c, "action.save")
     await flush()
     expect(draftState(o.c)).toBe("unknown")
-    expect(status(o.c)).toBe(text("state.unknown"))
+    // Наслідок каже смуга відмови: назва стану поруч суперечила б їй.
+    expect(status(o.c)).toBe("")
     // Запис міг відбутися: тексту «спробуйте ще раз» тут немає.
     expect(o.c.querySelector("[data-save-error]")?.textContent).toBe(
       text("outcome.fateUnknown")
@@ -1619,6 +1620,11 @@ describe("useCardDraft — закриття, сховування, несумі�
     expect(o.c.querySelector('[data-app="update-required"]')?.textContent).toBe(
       text("app.updateRequired")
     )
+    // Одне речення: доступ не мінявся, а перечитати цей клієнт не може.
+    expect(status(o.c)).toBe(text("app.updateRequired"))
+    expect(button(o.c, "action.reloadPage")).toBeDefined()
+    // Правка ще в чернетці: перезавантаження браузер зупинить питанням.
+    expect(o.guards.at(-1)!.unload()).toBe(true)
     expect(input(o.c, "title")).toBeNull()
     // Клієнт не може перевірити права несумісного об'єкта: значень рядка й
     // чернетки в DOM немає (так само, як у `hidden`).
@@ -2352,7 +2358,8 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     await flush()
     expect(card(o.c).getAttribute("data-state")).toBe("failed")
     expect(draftState(o.c)).toBe("unknown")
-    expect(status(o.c)).toBe(text("state.unknown"))
+    expect(status(o.c)).toBe("")
+    expect(reason(o.c)).toBe(text("outcome.fateUnknown"))
   })
 
   it("помилка читання — текст, код лише в data-error, кнопка поза живим регіоном", async () => {
