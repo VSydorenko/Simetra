@@ -232,7 +232,7 @@ describe("sql.scope-set-direct-call: a verbatim set function only through its wr
         .filter((d) => d.code === "sql.scope-set-direct-call")
         .map((d) => d.hint)
     ).toEqual([
-      `Call ${WRAPPER} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${WRAPPER}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${TEAM_KIND_ID}" and make the replacements.`,
+      `Call ${WRAPPER} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${WRAPPER}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${TEAM_KIND_ID}", remove the record of public.team_ids from its .functions.json, if there is one, and make the replacements.`,
     ])
   })
 
