@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from "react"
 import type { RowView } from "simetra/data/react"
+import { useReturnFocus } from "../return-focus"
 import { createRowHeight, slotHeight } from "./row-height"
 
 export interface VirtualListProps {
@@ -56,8 +57,11 @@ const noopSubscribe = () => () => {}
  * visible row keeps its place (exactly so for a whole number of pixels).
  *
  * Slots are keyed by the row key and stand under one `translateY`. Rows added
- * or trimmed at the edges leave the first visible row in place. A new `chain`
- * remounts the list at its `target`.
+ * or trimmed at the edges leave the first visible row in place, except while the
+ * loading slot of the start edge is in view: then that slot keeps its place, and
+ * the new rows push the others down. A new `chain` remounts the list at its
+ * `target`. When scrolling takes the focused row out of the page, the focus moves
+ * to the scroll area, so the scroll keys go on working.
  */
 export function VirtualList(props: VirtualListProps): ReactNode {
   // Новий ланцюжок (перехід, нове сортування) монтує список наново з
@@ -162,7 +166,15 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
     observeElementOffset: (list, report) =>
       observeElementOffset(list, (_offset, isScrolling) => {
         see(list)
-        report(list.scrollElement?.scrollTop ?? 0, isScrolling)
+        // Схована область має нульову прокрутку. Відкладений звіт про кінець
+        // прокрутки приходить і тоді, а місце списку лишається тим самим.
+        const node = list.scrollElement
+        report(
+          node && node.clientHeight > 0
+            ? node.scrollTop
+            : (list.scrollOffset ?? 0),
+          isScrolling
+        )
       }),
     // Якір читання за ключем на prepend і обрізання країв.
     anchorTo: "end",
@@ -220,6 +232,15 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
   // Перше число — до малювання. У схованій області слотів немає, а показана
   // дістає їх уже після спостерігача, тож поява слотів — теж привід звірити.
   const hasSlots = items.length > 0
+  // Прокрутка виносить рядок із фокусом за вікно: фокус переходить на саму
+  // область, і клавіші прокрутки діють далі. Рядок, якого немає вже в даних, —
+  // справа хоста: він знає сусідів.
+  const onFocus = useReturnFocus((focused) => {
+    const key = focused.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey
+    const kept = rows.some((row) => String(row.key) === key)
+    const left = !items.some((it) => String(it.key) === key)
+    return () => (kept && left ? [el.current] : [])
+  })
   useLayoutEffect(() => {
     if (hasSlots) see(virtualizer)
   }, [see, virtualizer, hasSlots])
@@ -231,6 +252,9 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
       "data-scroll": "list",
       className: "simetra-virtual",
       style: { height },
+      // Поза порядком Tab: лише ціль для фокусу рядка, який пішов за вікно.
+      tabIndex: -1,
+      onFocus,
       onScroll: active ? undefined : rowHeights.activate,
     },
     createElement(

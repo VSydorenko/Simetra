@@ -353,6 +353,26 @@ describe("фокус, чий елемент зник", () => {
     )
   })
 
+  it("прокрутка винесла рядок за вікно — фокус на області прокрутки", async () => {
+    const o = await open(60)
+    const scroll = o.c.querySelector<HTMLElement>("[data-scroll]")!
+    const scrollTo = (top: number) =>
+      act(() => {
+        scroll.scrollTop = top
+        fireEvent.scroll(scroll)
+      })
+    o.row(1).focus()
+    expect(document.activeElement).toBe(o.row(1))
+    // Рядок іще у вікні віртуалізатора — фокус на ньому.
+    scrollTo(80)
+    expect(document.activeElement).toBe(o.row(1))
+    scrollTo(1200)
+    expect(o.slot(1)).toBeNull()
+    expect(document.activeElement).toBe(scroll)
+    scrollTo(1800)
+    expect(document.activeElement).toBe(scroll)
+  })
+
   it("зникла кнопка панелі «Повторити» — фокус на сітці", async () => {
     const o = await open()
     o.show({ status: "error", error: { code: "command.unavailable" } })

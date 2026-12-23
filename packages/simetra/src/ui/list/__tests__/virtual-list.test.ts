@@ -35,7 +35,10 @@ beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, "scrollTop", {
     configurable: true,
     get(this: Element) {
-      return scrollTops.get(this) ?? 0
+      // Схована область розкладки не має: браузер віддає нуль, а місце пам'ятає.
+      return this.closest<HTMLElement>("[hidden]") === null
+        ? (scrollTops.get(this) ?? 0)
+        : 0
     },
     set(this: Element, v: number) {
       scrollTops.set(this, Math.min(Math.max(0, v), maxScroll(this)))
@@ -411,6 +414,30 @@ describe("VirtualList — висота рядка з --spacing-row", () => {
     resized()
     expect(topOfKey(host, "r500")).toBe(0)
     expectCovered(host)
+  })
+
+  it("список, схований одразу після прокрутки, вертається на те саме місце", () => {
+    vi.useFakeTimers()
+    try {
+      const host = mount("40px", createElement(VirtualList, props(many)))
+      const resized = () =>
+        act(() => {
+          heightChanged()
+          for (const { cb } of observers) cb()
+        })
+      scrollTo(host, 500 * 40)
+      host.hidden = true
+      resized()
+      expect(scroller(host).scrollTop).toBe(0)
+      // Звіт про кінець прокрутки приходить уже схованому списку.
+      act(() => void vi.advanceTimersByTime(1000))
+      host.hidden = false
+      resized()
+      expect(topOfKey(host, "r500")).toBe(0)
+      expectCovered(host)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("рядок, схований майже цілком, після зменшення висоти лишається першим видимим", () => {
