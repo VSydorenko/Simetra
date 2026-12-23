@@ -121,6 +121,13 @@ describe("checkHeads: Rule 3 — query functions", () => {
       expected: [],
     },
     {
+      // Таблиця `public."b.c"` і відношення `"public.b".c` — різні імена.
+      name: "dotted-relation",
+      sql: setFunction('SELECT n.id FROM "public.b".c n'),
+      layers: [{ [TASK_NOTE_FILE]: { physicalName: "b.c" } }],
+      expected: [found("relation", "public.b.c", SET_FUNCTION)],
+    },
+    {
       name: "plpgsql-link",
       sql:
         setFunction("SELECT public.helper()") +

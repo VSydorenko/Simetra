@@ -167,7 +167,7 @@ Mechanisms touched: ядро даних T4 — склад і стан вигля
 | --- | --- | --- | --- |
 | завантаження `full` у межі | `readers.ts::fullLayout` → `readers.ts::setLayout` у `readFull`; скидає `placed` | завантаження, `refresh()`, `showNew()` | склад за видимим рядком сховища, а ключ без видимих значень — за рядком відповіді; фільтр і сортування локальні; `removed` лишається на старому індексі. Значень розміщення немає |
 | перша сторінка / нова серія вікна | `readers.ts::writePage` (`replace`), `readers.ts::setLayout(keysOfPages)`; скидає `placed` | `readFull` понад межу, `readWindowFirst` | серверний порядок відповіді; ключі, чий слот видимий чи ні, лягають однаково |
-| сторінка, що приєднується | `readers.ts::writePage` (`append`/`prepend`, повтор за `instead`) | `readWindowMore` | лише рядки, яких вікно ще не тримає; рядок, що вже в складі, значення оновлює, місця не міняє |
+| сторінка, що приєднується | `readers.ts::writePage` (`append`/`prepend`) | `readWindowMore` | лише рядки, яких вікно ще не тримає; рядок, що вже в складі, значення оновлює, місця не міняє |
 | вигляд `keys` | `readers.ts::readKeysForm` (`setLayout`); `writer.ts::rebuildLayout` лише під дефектом `reread-changes-layout` | завантаження | оголошені ключі; поза §5.3 |
 | власне створення | `writer.ts::placeCreated` → `writer.ts::placeFirst` | `overlay.ts::settleCreate` | ключ першим (першої сторінки вікна), ключ, що вже в складі, не міняється; додає ключ у `placed` |
 | вихід власного запису з фільтра | `writer.ts::judgeOwnRow` (виймає з `layout`, `window`, `placed`, `owned`) | `overlay.ts::judgeIfDone` | вирішує журнал за значеннями суду; склад зберігає ключ, чий фільтр приймає |

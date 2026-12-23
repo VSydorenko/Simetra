@@ -19,10 +19,8 @@ import {
   SITE_ROLE_ID,
   markPropagationLayer,
 } from "../../src/compiler/__tests__/fixtures/mark-propagation"
-import {
-  compileRights,
-  policyDomain,
-} from "../../src/compiler/__tests__/fixtures/rights"
+import { compileWithCodeNames } from "../../src/compiler/__tests__/fixtures/name-scope"
+import { policyDomain } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
 import {
   asRole,
@@ -45,8 +43,8 @@ import {
 } from "./rights-seed"
 
 /**
- * `<t>_mark_targets` і ядро позначки на справжньому Postgres (спека
- * поширення позначки §5.2, §5.3). Функція йде повз RLS, тож права й межу
+ * `<t>_mark_targets` і ядро позначки на справжньому Postgres
+ * (`docs/architecture/write-core.md` «Поширення позначки»). Функція йде повз RLS, тож права й межу
  * тенанта тримає лише її тіло, а чи виконується воно й що бачить — вирішує
  * Postgres. Кличеться напряму: через `run` ту саму `subordinate` дала б і
  * фаза цілі, тож зелений кейс про саму функцію нічого не довів би. Відмову
@@ -79,7 +77,7 @@ describe("<t>_mark_targets", () => {
   }
 
   beforeAll(async () => {
-    const result = await compileRights(
+    const result = await compileWithCodeNames(
       policyDomain(markPropagationLayer(), profileLayer())
     )
     expect(result.diagnostics).toEqual([])

@@ -68,7 +68,7 @@ const COMMIT = { text: "COMMIT", params: [] }
 // Оператор читання — за таблицею: створення рантайму теж шле `SELECT`.
 const READ = 'FROM "public"."rights_role" t'
 const isRead = (text: string) => text.includes(READ)
-const CARD = `SELECT to_jsonb(t)::text AS row ${READ}`
+const CARD = `SELECT to_jsonb(t.*)::text AS row ${READ}`
 const LIST = `SELECT jsonb_build_object('id', t."id", 'version', t."version", 'code', t."code")::text AS row ${READ}`
 const byId = {
   text: `${CARD} WHERE t."id" = $1::uuid LIMIT 1`,
@@ -116,7 +116,7 @@ const failed = (statement: unknown, end: unknown[]) => [
 
 const R1 = "77777777-7777-4777-8777-777777777777"
 const linkCard = {
-  text: `SELECT to_jsonb(t)::text AS row FROM "public"."link" t WHERE t."id" = $1::uuid LIMIT 1`,
+  text: `SELECT to_jsonb(t.*)::text AS row FROM "public"."link" t WHERE t."id" = $1::uuid LIMIT 1`,
   params: [ID],
 }
 const regions = {

@@ -334,10 +334,10 @@ export function buildStorageUnits(input: StorageInput): SqlUnit[] {
       ...dispatch(
         objects,
         (o) => [
-          `IF COALESCE(pg_catalog.cardinality(p_ids), 0) > ${PAGE_SIZE} THEN`,
+          `IF COALESCE(pg_catalog.cardinality($2), 0) > ${PAGE_SIZE} THEN`,
           `  ${badArgument("p_ids")}`,
           "END IF;",
-          `RETURN QUERY SELECT ${key(o)} FROM ${mainTable(o)} t WHERE ${key(o)} = ANY (p_ids);`,
+          `RETURN QUERY SELECT ${key(o)} FROM ${mainTable(o)} t WHERE ${key(o)} = ANY ($2);`,
         ],
         badArgument("p_object")
       ),
@@ -358,7 +358,7 @@ export function buildStorageUnits(input: StorageInput): SqlUnit[] {
       ...dispatch(
         objects,
         (o) => [
-          `RETURN QUERY SELECT ${key(o)} FROM ${mainTable(o)} t WHERE p_after IS NULL OR ${key(o)} > p_after ORDER BY ${key(o)} LIMIT ${PAGE_SIZE};`,
+          `RETURN QUERY SELECT ${key(o)} FROM ${mainTable(o)} t WHERE $2 IS NULL OR ${key(o)} > $2 ORDER BY ${key(o)} LIMIT ${PAGE_SIZE};`,
         ],
         badArgument("p_object")
       ),

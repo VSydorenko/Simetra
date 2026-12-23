@@ -80,7 +80,7 @@ const rightsOf = (model: CompiledModel, table: string) =>
     (r) => r.objectId === mainOf(model, table).origin.objectId
   )!
 const context = (action: string, label: string) =>
-  `(SELECT simetra.command_action()) IS DISTINCT FROM '${action}' OR (SELECT simetra.command_root('${label}')) IS DISTINCT FROM p_id`
+  `(SELECT simetra.command_action()) IS DISTINCT FROM '${action}' OR (SELECT simetra.command_root('${label}')) IS DISTINCT FROM $1`
 const rightsIf = (
   model: CompiledModel,
   table: string,
@@ -94,7 +94,7 @@ const rightsIf = (
  * `KEY SHARE` RI-перевірок), видалення — `UPDATE` (`DELETE` з ним конфліктує).
  */
 const lockedRow = (table: string, strength: "NO KEY UPDATE" | "UPDATE") =>
-  `SELECT * FROM public.${table} r WHERE r.id = p_id FOR ${strength}`
+  `SELECT * FROM public.${table} r WHERE r.id = $1 FOR ${strength}`
 const lock = (relation: string) =>
   `SELECT pg_advisory_xact_lock(${HIERARCHY_LOCK_SPACE}, '${relation}'::regclass::oid::int)`
 /** `DETAIL` відмови оператора `raise` — рядкові константи його опцій. */
@@ -119,26 +119,26 @@ describe("<t>_mark_deletion", () => {
     const update = at(
       shape,
       "execsql",
-      `UPDATE public.${table} SET deletion_mark = p_mark WHERE id = p_id RETURNING *`
+      `UPDATE public.${table} r SET deletion_mark = $3 WHERE r.id = $1 RETURNING *`
     )
     return {
       shape,
-      mark: ifAt(shape, "p_mark IS NULL"),
-      version0: ifAt(shape, "p_expected_version IS NULL"),
+      mark: ifAt(shape, "$3 IS NULL"),
+      version0: ifAt(shape, "$2 IS NULL"),
       ctx: ifAt(shape, context(action, table)),
       locked: at(shape, "execsql", lockedRow(table, "NO KEY UPDATE")),
-      version: ifAt(shape, "v_old.version IS DISTINCT FROM p_expected_version"),
+      version: ifAt(shape, "v_old.version IS DISTINCT FROM $2"),
       // Довідник, що буває ціллю поширення: версію звіряють, лише коли її дано.
       optional: ifAt(
         shape,
-        "p_expected_version IS NOT NULL AND v_old.version IS DISTINCT FROM p_expected_version"
+        "$2 IS NOT NULL AND v_old.version IS DISTINCT FROM $2"
       ),
       before: ifAt(shape, rightsIf(model, table, action, "v_old", "update")),
       assign: shape.findIndex(
         (s) =>
           s.type === "assign" &&
           s.target?.variable.startsWith("v_new") === true &&
-          same(s.expressions[0]?.tree, tree("SELECT p_mark"))
+          same(s.expressions[0]?.tree, tree("SELECT $3"))
       ),
       after: ifAt(shape, rightsIf(model, table, action, "v_new", "update")),
       predefined: ifAt(shape, "v_old.predefined_name IS NOT NULL"),
@@ -147,7 +147,7 @@ describe("<t>_mark_deletion", () => {
   }
 
   // `region` ціллю поширення не буває, тож версія в нього обов'язкова; `ticket`
-  // ієрархічний: версію звіряють, лише коли її дано (Р-1061-3).
+  // ієрархічний: версію звіряють, лише коли її дано.
   it.each([
     ["region", false],
     ["ticket", true],
@@ -218,9 +218,9 @@ describe("<t>_mark_deletion", () => {
         ].map((sql) => tree(sql))
       )
       if (target)
-        expect(
-          ifAt(s.shape, "p_expected_version IS NULL", returns[0]! - 1)
-        ).toBe(returns[0]! - 1)
+        expect(ifAt(s.shape, "$2 IS NULL", returns[0]! - 1)).toBe(
+          returns[0]! - 1
+        )
     }
   )
 
@@ -270,7 +270,7 @@ describe("<t>_mark_deletion", () => {
     expect([...relations]).toEqual(["ticket"])
   })
 
-  // Спека поширення позначки §5.3: замки всіх ієрархій замикання — завжди, за
+  // `docs/architecture/write-core.md` «Порядок замків»: замки всіх ієрархій замикання — завжди, за
   // схемою й іменем, а не в порядку власників, і до замка рядка.
   describe("advisory-замки замикання", () => {
     /** Відношення замків у порядку операторів; усі — між контекстом і рядком. */
@@ -343,14 +343,14 @@ describe("<t>_delete", () => {
     const remove = at(
       shape,
       "execsql",
-      `DELETE FROM public.${table} WHERE id = p_id`
+      `DELETE FROM public.${table} r WHERE r.id = $1`
     )
     const order = [
       // Без версії — `command.invalid`, а не конфлікт, як у позначці.
-      ifAt(shape, "p_expected_version IS NULL"),
+      ifAt(shape, "$2 IS NULL"),
       ifAt(shape, context("administerRights", table)),
       at(shape, "execsql", lockedRow(table, "UPDATE")),
-      ifAt(shape, "v_old.version IS DISTINCT FROM p_expected_version"),
+      ifAt(shape, "v_old.version IS DISTINCT FROM $2"),
       ifAt(
         shape,
         rightsIf(domain, table, "administerRights", "v_old", "delete")
@@ -379,7 +379,7 @@ describe("<t>_delete", () => {
     expect(shape[remove + 5]!.type).toBe("return")
     expect(shape[remove + 5]!.expressions[0]!.tree).toEqual(
       tree(
-        "SELECT jsonb_build_object('id', p_id, 'version', v_old.version::text, 'org_id', v_old.org_id)::text"
+        "SELECT jsonb_build_object('id', $1, 'version', v_old.version::text, 'org_id', v_old.org_id)::text"
       )
     )
     expect(shape).toHaveLength(remove + 6)
@@ -432,10 +432,7 @@ describe("функції за роллю довідника", () => {
       .filter(
         ({ s }) =>
           s.type === "if" &&
-          same(
-            s.expressions[0]?.tree,
-            tree("SELECT p_expected_version IS NULL")
-          )
+          same(s.expressions[0]?.tree, tree("SELECT $2 IS NULL"))
       )
     // Перша — відмова `create` до перевірки ключів: інакше порожній перелік
     // ключів створення назвав би причиною перший ключ (`id`), а не `create`.
@@ -572,14 +569,13 @@ describe("обидва стилі: колонка позначки за origin",
       at(
         shape,
         "execsql",
-        "UPDATE public.ticket SET deletion_mark = p_mark WHERE id = p_id RETURNING *"
+        "UPDATE public.ticket r SET deletion_mark = $3 WHERE r.id = $1 RETURNING *"
       )
     ).toBeGreaterThan(0)
     expect(
       shape.find(
         (s) =>
-          s.type === "assign" &&
-          same(s.expressions[0]?.tree, tree("SELECT p_mark"))
+          s.type === "assign" && same(s.expressions[0]?.tree, tree("SELECT $3"))
       )
     ).toBeDefined()
   })
@@ -610,7 +606,7 @@ describe("умовний publicRead: позначка знімає публік�
 
   it("v_new і UPDATE ставлять published = false незалежно від p_mark", () => {
     const shape = bodyShape(markSql(conditional, "region"))
-    const mark = assignOf(shape, "deletion_mark", "p_mark")
+    const mark = assignOf(shape, "deletion_mark", "$3")
     const published = assignOf(shape, "published", "false")
     const after = ifAt(
       shape,
@@ -619,7 +615,7 @@ describe("умовний publicRead: позначка знімає публік�
     const update = at(
       shape,
       "execsql",
-      "UPDATE public.region SET deletion_mark = p_mark, published = false WHERE id = p_id RETURNING *"
+      "UPDATE public.region r SET deletion_mark = $3, published = false WHERE r.id = $1 RETURNING *"
     )
     // Право «після» судить стан без публікації — той, що запише `UPDATE`.
     expectOrder([mark, published, after, update])
@@ -653,14 +649,14 @@ describe("умовний publicRead: позначка знімає публік�
       const update = at(
         shape,
         "execsql",
-        "UPDATE public.region SET published = true WHERE id = p_id RETURNING *"
+        "UPDATE public.region r SET published = true WHERE r.id = $1 RETURNING *"
       )
       const marked = ifAt(shape, "v_old.deletion_mark IS DISTINCT FROM false")
       const order = [
-        ifAt(shape, "p_expected_version IS NULL"),
+        ifAt(shape, "$2 IS NULL"),
         ifAt(shape, context("publish", "region")),
         at(shape, "execsql", lockedRow("region", "NO KEY UPDATE")),
-        ifAt(shape, "v_old.version IS DISTINCT FROM p_expected_version"),
+        ifAt(shape, "v_old.version IS DISTINCT FROM $2"),
         ifAt(
           shape,
           rightsIf(conditional, "region", "publish", "v_old", "update")
@@ -692,7 +688,7 @@ describe("умовний publicRead: позначка знімає публік�
         at(
           shape,
           "execsql",
-          "UPDATE public.region SET published = false WHERE id = p_id RETURNING *"
+          "UPDATE public.region r SET published = false WHERE r.id = $1 RETURNING *"
         )
       ).toBeGreaterThan(0)
       expect(ifAt(shape, "v_old.deletion_mark IS DISTINCT FROM false")).toBe(-1)

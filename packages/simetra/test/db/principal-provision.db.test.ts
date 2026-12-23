@@ -8,6 +8,7 @@ import {
   PROVIDER_API_ROLES,
   type CommandContext,
 } from "simetra/model"
+import { compileWithCodeNames } from "../../src/compiler/__tests__/fixtures/name-scope"
 import {
   INVITATIONS,
   ORG_ADMIN_ID,
@@ -308,7 +309,7 @@ describe("principal provision", () => {
   })
 
   beforeAll(async () => {
-    const result = await compileRights(
+    const result = await compileWithCodeNames(
       policyDomain(tenantSelfService(), ACTORS, PROJECT)
     )
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
@@ -830,7 +831,7 @@ describe("principal provision: the window between the core and the lock", () => 
     expect(outcome).toEqual({ code: "P0001", message: "principal.not-pending" })
   }, 30_000)
 
-  // Р-1061-8: рядок змінено між читанням ядра й замком. Версія «до» — та, яку
+  // Рядок змінено між читанням ядра й замком. Версія «до» — та, яку
   // застав замок: з версією ядра T3 не побачив би цієї зміни в пакеті.
   it("answers the version the lock found, not the one the core read before it", async () => {
     await locker.query("BEGIN")

@@ -24,6 +24,7 @@ import {
 import { compareStrings } from "./diagnostics"
 import { closedFunction } from "./membership-functions"
 import { dollarTag } from "./movement-functions"
+import { LOCALS, local } from "./plpgsql-text"
 import { definerTrigger } from "./rights/definer"
 import type { CreationNode } from "./sql/dependencies"
 import { executeGrants } from "./sql/execute-grants"
@@ -563,13 +564,6 @@ function aggregateUpserts(
   return { statements, where }
 }
 
-/**
- * Мітка блоку тригера: змінна в операторі над таблицею з колонками застосунку
- * йде з нею, бо вимір з іменем змінної зробив би голу назву неоднозначною
- * (`42702`).
- */
-const TRIGGER_BLOCK = "shell"
-
 /** Оператори однієї події: регістри «Тригер підсумків». */
 function operationBody(
   shape: RegisterShape,
@@ -585,11 +579,11 @@ function operationBody(
   // замкнені цією транзакцією, тож ніхто їх між операторами не змінив, а
   // пошук за ключем через `=` пропустив би ключ з `NULL`.
   statements.push(
-    `DELETE FROM ${qualified(shape.turnovers.table)} WHERE ctid = ANY (${TRIGGER_BLOCK}.v_turnovers);`
+    `DELETE FROM ${qualified(shape.turnovers.table)} WHERE ctid = ANY (${local("v_turnovers")});`
   )
   if (shape.totals !== undefined) {
     statements.push(
-      `DELETE FROM ${qualified(shape.totals.table)} WHERE ctid = ANY (${TRIGGER_BLOCK}.v_totals);`
+      `DELETE FROM ${qualified(shape.totals.table)} WHERE ctid = ANY (${local("v_totals")});`
     )
   }
   if (keyCode !== undefined)
@@ -671,7 +665,7 @@ function triggerBody(
     ].join("\n")
   }
   return [
-    `<<${TRIGGER_BLOCK}>>`,
+    `<<${LOCALS}>>`,
     "DECLARE",
     "  v_turnovers tid[];",
     "  v_totals tid[];",
