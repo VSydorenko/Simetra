@@ -4,20 +4,19 @@ import {
   canonicalSnapshot,
   compile,
 } from "simetra/compiler"
-import { PROVIDER_API_ROLES, quoteIdent } from "simetra/model"
+import { PROVIDER_API_ROLES } from "simetra/model"
 import {
   executePlan,
   type ApplyDatabase,
   type ApplyTransaction,
 } from "simetra/schema"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import {
   acceptDebt,
+  asStackSuperuser,
   catalog,
   metaFiles,
   project,
-  testRoleName,
-  testSuperuserUrl,
   uuid,
   waitForLock,
 } from "../../../simetra/test/support"
@@ -27,6 +26,10 @@ import {
   policyFiles,
   READ_POLICY,
 } from "../../../simetra/src/compiler/__tests__/fixtures/policy-function"
+import {
+  neutralizeDefaultPrivileges,
+  restoreDefaultPrivileges,
+} from "../../../simetra/src/schema/apply/default-privileges"
 import { createApplyDatabase } from "../schema-engine"
 import {
   apply,
@@ -38,13 +41,7 @@ import {
   usePromotionCleanup,
   writeFiles,
 } from "./promotion-commit.support"
-import {
-  dropRoles,
-  ownerLoginOf,
-  planOn,
-  query,
-  withIdentityTarget,
-} from "./support/db"
+import { ownerLoginOf, planOn, query, withIdentityTarget } from "./support/db"
 
 /**
  * Глобальні типові привілеї ролі на час застосування (спека промоції §7.2
@@ -58,13 +55,6 @@ usePromotionCleanup()
 
 const USER = PROVIDER_API_ROLES.user
 const ANON = PROVIDER_API_ROLES.anonymous
-
-/** Одержувач, чиє ім'я без лапок не відновити; роль створює суперкористувач. */
-const QUOTED = `${testRoleName("defaults")}-Mixed`
-beforeAll(() =>
-  query(testSuperuserUrl(), `CREATE ROLE ${quoteIdent(QUOTED)} NOLOGIN`)
-)
-afterAll(() => dropRoles(QUOTED))
 
 const HUE = {
   id: uuid(9801),
@@ -95,14 +85,13 @@ const usersModel = () =>
   )
 
 /** Рядки глобальних типових привілеїв ролі сесії, як їх зберігає каталог. */
+const DEFAULT_PRIVILEGES = `
+  SELECT defaclobjtype::text AS kind, defaclacl::text AS acl
+    FROM pg_default_acl
+   WHERE defaclnamespace = 0 AND defaclrole = current_user::regrole
+   ORDER BY defaclobjtype::text COLLATE "C"`
 const defaultPrivileges = (url: string) =>
-  query<{ kind: string; acl: string }>(
-    url,
-    `SELECT defaclobjtype::text AS kind, defaclacl::text AS acl
-       FROM pg_default_acl
-      WHERE defaclnamespace = 0 AND defaclrole = current_user::regrole
-      ORDER BY defaclobjtype::text COLLATE "C"`
-  )
+  query<{ kind: string; acl: string }>(url, DEFAULT_PRIVILEGES)
 
 /**
  * Дієві права кожного об'єкта поза системними схемами рядком «вид об'єкт:
@@ -173,7 +162,7 @@ describe("global default privileges of the applying role", () => {
       await query(
         url,
         `ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO ${USER} WITH GRANT OPTION;
-         ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO ${USER}, ${quoteIdent(QUOTED)};
+         ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO ${USER};
          ALTER DEFAULT PRIVILEGES REVOKE ALL ON SEQUENCES FROM CURRENT_USER;
          ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
          ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO ${ANON};
@@ -234,6 +223,46 @@ describe("global default privileges of the applying role", () => {
       expect(await defaultPrivileges(url)).toEqual(before)
     })
   }, 120_000)
+
+  // Роль з іменем «PUBLIC» Postgres дозволяє: без лапок оператори дужки
+  // стосувалися б усіх, а не її. Тегу прогону роль не має, тож з транзакції
+  // вона не вийде: порт пропускає лише оператори дужки, і `COMMIT` (мутація)
+  // не лишить її на спільному стеку
+  it("of a grantee named PUBLIC are not restored to everyone", async () => {
+    await withIdentityTarget(async (url) => {
+      const client = new pg.Client({ connectionString: url })
+      await client.connect()
+      try {
+        await client.query("BEGIN")
+        await asStackSuperuser(client, () =>
+          client.query('CREATE ROLE "PUBLIC" NOLOGIN')
+        )
+        await client.query(
+          'ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO "PUBLIC"'
+        )
+        const before = (await client.query(DEFAULT_PRIVILEGES)).rows as {
+          acl: string
+        }[]
+        expect(before).toHaveLength(1)
+        expect(before[0]!.acl).toContain("PUBLIC")
+        const tx: ApplyTransaction = {
+          query: async <R extends Record<string, unknown>>(sql: string) => {
+            if (!/^(ALTER DEFAULT PRIVILEGES|SELECT) [^;]*$/.test(sql))
+              throw new Error(`not a statement of the bracket: ${sql}`)
+            return (await client.query(sql)).rows as R[]
+          },
+          extract: () => Promise.reject(new Error("no extract expected")),
+        }
+        const read = await neutralizeDefaultPrivileges(tx)
+        expect((await client.query(DEFAULT_PRIVILEGES)).rows).toEqual([])
+        await restoreDefaultPrivileges(tx, read)
+        expect((await client.query(DEFAULT_PRIVILEGES)).rows).toEqual(before)
+      } finally {
+        await client.query("ROLLBACK")
+        await client.end()
+      }
+    })
+  })
 
   /** Перші оператори замка, нейтралізації й кроків плану. */
   const LOCK = "ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR ALL ON "
