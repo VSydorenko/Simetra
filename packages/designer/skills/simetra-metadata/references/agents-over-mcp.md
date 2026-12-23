@@ -291,7 +291,7 @@ without `at`. Name the keys in `where`; another moment is another read:
     "register": { "kind": "InformationRegister", "name": "Rates" },
     "source": { "virtualTable": "sliceLast", "at": "2026-12-31T23:59:59Z" },
     "where": {
-      "attribute": "currency",
+      "attribute": "project",
       "op": "in",
       "value": [
         "0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e",
