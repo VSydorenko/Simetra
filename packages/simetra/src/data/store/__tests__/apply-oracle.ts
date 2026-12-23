@@ -221,10 +221,9 @@ export async function stageOf(
   for (let n = 0; n < 5; n++) fake.edit(TASK, neighbour, {})
   let hole: number | undefined
   if (place.moved) {
-    // Мить, коли рядка в сторінках немає: він переїхав між частинами.
-    fake.remove(TASK, ROW)
-    hole = fake.clock
-    fake.insert(TASK, values(ROW))
+    // Мить, коли сторінки рядка не бачать; версії вона не змінює.
+    hole = fake.setObjectScopes(TASK, [])
+    fake.setObjectScopes(TASK, undefined)
   }
   const brought = { title: String(R), ...(input.pair ? { org: T } : {}) }
   const plain = { title: String(R) }
@@ -337,9 +336,14 @@ export async function stageOf(
     const { put } = o.rows
     o.rows.put = (scope, row, epoch, lazy) => {
       puts.reads.add(epoch)
-      if (o.name === object && row.key === judged)
-        puts.judged.push(row.marker === undefined ? "row" : "marker")
-      return put(scope, row, epoch, lazy)
+      if (o.name !== object || row.key !== judged)
+        return put(scope, row, epoch, lazy)
+      // Прийнятий маркер сховище пише ще одним `put`: місце — за викликом.
+      const at = puts.judged.push("") - 1
+      const result = put(scope, row, epoch, lazy)
+      const kind = row.marker === undefined ? "row" : "marker"
+      puts.judged[at] = `${kind} ${result}`
+      return result
     }
   }
   /** Answers the held read, both its requests; sees its very `commit`. */
@@ -389,6 +393,8 @@ interface Outcome {
   readonly input: Input
   /** The verdict and `since`, as the cell of А.2 names them. */
   readonly verdict: string
+  /** What the `put` of `main` answers. */
+  readonly put: "written" | "stale-inserted" | "rejected"
   /** The judged key itself: a row of a place that takes it, or a target. */
   readonly sees: Observation
   /** The values of an accepted row give its targets; the epoch they show. */
@@ -428,10 +434,18 @@ const TARGETS_OF_REJECTED = [
 const HINT = { divergence: 41, at: LISTS } as const
 
 export const OUTCOMES: readonly Outcome[] = [
-  { input: none, verdict: "write", sees: own(20), target: 20, hint: true },
+  {
+    input: none,
+    verdict: "write",
+    put: "written",
+    sees: own(20),
+    target: 20,
+    hint: true,
+  },
   {
     input: { ...none, marks: ["K"] },
     verdict: "reject buried 25",
+    put: "rejected",
     sees: seen({ required: 25 }),
     on: [{ divergence: 38, at: ["writeAgain card"] }, HINT],
   },
@@ -439,6 +453,7 @@ export const OUTCOMES: readonly Outcome[] = [
   {
     input: { ...none, marks: ["K"], later: true },
     verdict: "reject buried 25",
+    put: "rejected",
     sees: seen({ required: 25 }),
     on: [
       { divergence: 38, at: ["writeAgain card"] },
@@ -452,15 +467,21 @@ export const OUTCOMES: readonly Outcome[] = [
   {
     input: { ...none, marks: ["P:S"] },
     verdict: "reject buried",
+    put: "rejected",
     sees: seen({}),
   },
   ...(["HM", "HZ:K", "HZ:S"] as const).map((mark): Outcome => ({
-    ...{ input: { ...none, marks: [mark] }, verdict: "hide unproven" },
+    ...{
+      input: { ...none, marks: [mark] },
+      verdict: "hide unproven",
+      put: "stale-inserted",
+    },
     ...{ sees: own(20, { hidden: true }), target: 20, hint: true },
   })),
   {
     input: { ...none, marks: ["DP<R"], pair: "T" },
     verdict: "reject denied",
+    put: "written",
     sees: seen({}),
     on: [
       { divergence: 39, at: WITH },
@@ -468,97 +489,118 @@ export const OUTCOMES: readonly Outcome[] = [
       HINT,
     ],
   },
-  { input: live, verdict: "write", sees: own(20), target: 20 },
+  { input: live, verdict: "write", put: "written", sees: own(20), target: 20 },
   // Є запис — гоїть хвіст, хоч `since` і відомий.
   {
     input: { ...live, marks: ["K"] },
     verdict: "reject buried 25",
+    put: "rejected",
     ...{ sees: own(40), target: 20 },
   },
   {
     input: { ...live, marks: ["P:S"] },
     verdict: "reject buried",
+    put: "rejected",
     ...{ sees: own(40), target: 20 },
   },
   ...(["HM", "HZ:K", "HZ:S"] as const).map((mark): Outcome => ({
-    ...{ input: { ...live, marks: [mark] }, verdict: "reject unproven" },
+    ...{
+      input: { ...live, marks: [mark] },
+      verdict: "reject unproven",
+      put: "written",
+    },
     ...{ sees: own(40), target: 20, verdictRow: mark === "HM" ? 1 : 2 },
   })),
   {
     input: { ...live, marks: ["P:T"], pair: "T" },
     verdict: "hide moved-into-marked",
+    put: "stale-inserted",
     ...{ sees: own(40, { hidden: true }), target: 20 },
   },
   {
     input: { ...live, marks: ["HZ:T"], pair: "T" },
     verdict: "hide moved-into-marked",
+    put: "stale-inserted",
     ...{ sees: own(40, { hidden: true }), target: 20, verdictRow: 6 },
   },
   {
     input: { ...live, marks: ["DP<R"], pair: "T" },
     verdict: "hide denied",
+    put: "written",
     ...{ sees: own(40, { hidden: true }), target: 20, verdictRow: 22 },
   },
   {
     input: { ...live, version: "lower" },
     verdict: "reject older-version",
+    put: "rejected",
     ...{ sees: own(40), target: 20 },
   },
   // Нуль-відповідь і цілі несе без епохи: утримувана лишає своє значення.
   {
     input: { ...live, epoch: "null" },
     verdict: "stale null-epoch-mark",
+    put: "stale-inserted",
     ...{ sees: own(40), target: both },
   },
   {
     input: { ...live, epoch: "null again" },
     verdict: "reject null-epoch-repeat",
+    put: "rejected",
     ...{ sees: own(40), target: both },
   },
   {
     input: { entry: "EH>R", marks: [] },
     verdict: "reject hidden-newer",
+    put: "written",
     ...{ sees: own(40, { hidden: true }), target: 20, verdictRow: 5 },
   },
   {
     input: { entry: "RS>R", marks: [] },
     verdict: "reject absent-newer 45",
+    put: "rejected",
     sees: GONE,
     on: [{ divergence: 42, at: ["readFull"] }, ...TARGETS_OF_REJECTED],
   },
   {
     input: { entry: "RS<R", marks: [] },
     verdict: "write",
+    put: "written",
     ...{ sees: own(20), target: 20 },
   },
   {
     input: { entry: "RS<R", marks: [], version: "lower" },
     verdict: "write lower-version",
+    put: "stale-inserted",
     ...{ sees: own(20), target: 20 },
   },
   {
     input: { entry: "RS<R", marks: ["P:S"] },
     verdict: "reject buried",
+    put: "rejected",
     ...{ sees: GONE, on: TARGETS_OF_REJECTED },
   },
   {
     input: { ...live, marker: "same" },
     verdict: "write",
+    put: "written",
     ...{ sees: own(10), target: 20 },
   },
   {
     input: { ...live, marker: "older" },
     verdict: "reject marker-mismatch",
+    put: "rejected",
     ...{ sees: own(40), target: 20 },
   },
   {
     input: { entry: "EH>R", marks: [], marker: "same" },
     verdict: "reject marker-hidden",
+    put: "rejected",
     ...{ sees: own(10, { hidden: true }), target: 20 },
   },
   {
     input: { entry: "RS>R", marks: [], marker: "same" },
     verdict: "reject marker-mismatch",
+    put: "rejected",
     sees: GONE,
     on: [
       { divergence: 42, at: ["readFull"] },
@@ -593,8 +635,9 @@ export function verdictInput({ input }: Outcome): VerdictInput {
 export function unreachable(
   name: PlaceName,
   role: Role,
-  { input }: Outcome
+  outcome: Outcome
 ): string | undefined {
+  const { input } = outcome
   const { spec, mode, moved }: Place = PLACES[name]
   if (role === "target" && !("include" in spec))
     return "the view has no `include`"
@@ -605,8 +648,8 @@ export function unreachable(
   if (input.marker === undefined) return undefined
   if (role === "target" && mode === "load")
     return "`include.ts::completeIncluded` reads targets without `known`"
-  if (role === "row" && moved)
-    return "the row is inserted again, so its version is another"
+  if (moved && outcome.put === "rejected")
+    return "not staged: the marks would have to land during its second request"
   if (role === "row" && mode === "load" && spec.kind === "window")
     return "`window.ts::fetchPage` sends no `known`"
   return undefined

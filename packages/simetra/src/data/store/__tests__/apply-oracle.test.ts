@@ -9,7 +9,7 @@ import {
 } from "vitest"
 import { coreInternals } from "../core"
 import { visibleRow } from "../object-store"
-import type { ViewSpec, Writer } from "../types"
+import type { Values, ViewSpec, Writer } from "../types"
 import { rereadKey } from "../writer"
 import {
   BEFORE,
@@ -23,10 +23,10 @@ import {
   WINDOW,
   stageOf,
   underVerdict,
-  unreachable,
   verdictInput,
   type Cell,
   type Input,
+  type Place,
   type PlaceName,
 } from "./apply-oracle"
 import {
@@ -78,7 +78,8 @@ describe("the places of А.4", () => {
     const outside =
       role === "row" && input.entry === "none" && LISTS.includes(place)
     const kind = input.marker === undefined ? "row" : "marker"
-    expect(puts.judged[0]).toBe(outside ? undefined : kind)
+    const put = outside ? undefined : `${kind} ${outcome.put}`
+    expect(puts.judged[0]).toBe(put)
     for (const read of puts.reads) expect(read).toBe(20)
     // Рядки 1 і 2 — самі порушення видимості; горизонт пари дає його й сусідові.
     const wide = input.marks.includes("HZ:S")
@@ -117,27 +118,63 @@ describe("the places of А.4", () => {
     )
   })
 
-  it("every place gives every reason of А.6 or says why it cannot", () => {
-    const reasons = [
-      ...["buried", "denied", "absent-newer", "hidden-newer", "unproven"],
-      ...["marker-mismatch", "marker-hidden", "null-epoch-repeat"],
-      ...["older-version", "moved-into-marked"],
-    ]
-    const missing = Object.keys(PLACES).flatMap((name) =>
-      (["row", "target"] as const).flatMap((role) =>
-        reasons.filter((reason) => {
-          const place = name as PlaceName
-          const of = OUTCOMES.filter((o) => o.verdict.includes(` ${reason}`))
+  /** The rows of А.6 that the store of rows gives; of a section — not here. */
+  const REASONS = [
+    ...["buried", "denied", "absent-newer", "hidden-newer", "unproven"],
+    ...["marker-absent", "marker-mismatch", "marker-hidden", "stale-object"],
+    ...["null-epoch-repeat", "older-version", "moved-into-marked"],
+  ]
+  const MARKER = ["marker-mismatch", "marker-hidden"]
+  const OWN = REASONS.filter((r) => !/marker-absent|stale-object/.test(r))
+  /** Named by hand, apart from the filter of the data: one line per reason. */
+  const ABSENT: readonly (readonly [
+    place: RegExp,
+    role: RegExp,
+    reasons: readonly string[],
+    why: string,
+  ])[] = [
+    [/Keys|Section/, /target/, OWN, "the view has no `include`"],
+    [/moved/, /target/, OWN, "the targets are read as in `readWindowAgain`"],
+    [/^writePage/, /row/, MARKER, "`window.ts::fetchPage` sends no `known`"],
+    // Досяжне, але не поставлене: `known` другого читання вже бачить позначки.
+    [/moved/, /row/, MARKER, "the marks would have to land during its read"],
+    [
+      /^readFull$|over|^writePage|^readCard/,
+      /target/,
+      MARKER,
+      "`include.ts::completeIncluded` reads targets without `known`",
+    ],
+    [
+      /./,
+      /./,
+      ["marker-absent"],
+      "`known` names only owned entries; only a purge drops one, and it drops the answer too",
+    ],
+    [/./, /./, ["stale-object"], "judged below, «an incompatible object»"],
+  ]
+
+  it("every place gives every reason of А.6 or is named with its cause", () => {
+    const used = new Set<unknown>()
+    const wrong: string[] = []
+    for (const place of Object.keys(PLACES))
+      for (const role of ["row", "target"])
+        for (const reason of REASONS) {
           const cells = CELLS.filter(
             (c) =>
-              c.place === place && c.role === role && of.includes(c.outcome)
+              c.place === place &&
+              c.role === role &&
+              c.outcome.verdict.split(" ")[1] === reason
           )
-          const why = of.every((o) => unreachable(place, role, o) !== undefined)
-          return cells.length > 0 === why
-        })
-      )
-    )
-    expect(missing).toEqual([])
+          const why = ABSENT.filter(
+            ([p, r, reasons]) =>
+              p.test(place) && r.test(role) && reasons.includes(reason)
+          )
+          for (const rule of why) used.add(rule)
+          if (cells.length > 0 !== (why.length === 0) || why.length > 1)
+            wrong.push(`${place} ${role} ${reason}: ${cells.length}`)
+        }
+    expect(wrong).toEqual([])
+    expect(ABSENT.filter((rule) => !used.has(rule))).toEqual([])
     const titles = CELLS.map(({ title }) => title)
     expect(new Set(titles).size).toBe(titles.length)
   })
@@ -151,7 +188,14 @@ function finish(st: Stage) {
 }
 const NONE = { entry: "none", marks: [] } as const
 const LIVE = { entry: "live", marks: [] } as const
-const BURIED = { entry: "none", marks: ["K"] } as const
+/** The read of another view proves the key absent: its tombstone is at 25. */
+async function buried(place: Place, role: "row" | "target", before?: Values) {
+  const st = await stageOf(place, role, NONE, before)
+  const key = role === "row" ? ROW : TARGET
+  st.write((s) => st.rows.remove(s, key, st.epochs.now()))
+  expect(st.epochs.now()).toBe(25)
+  return st
+}
 const commit = ({ core }: Pick<Stage, "core">, fn: (w: Writer) => void) =>
   core.commit(fn, core.token())
 /** One bucket: tombstones of another object evicted, the horizon is of all. */
@@ -163,7 +207,7 @@ describe("the order of the answer, its repeats and other reads", () => {
   // Повтор стартував після надгробка, але до відмови: рядок він приймає.
   const settled = async () => {
     const append = PLACES["writePage append"]
-    const st = await stageOf(append, "target", BURIED, { project: TARGET })
+    const st = await buried(append, "target", { project: TARGET })
     st.at(27)
     const page = new Set(st.fake.pending)
     void st.core.revalidate(TASK, { visibleOnly: true })
@@ -220,7 +264,7 @@ describe("the order of the answer, its repeats and other reads", () => {
   })
 
   it("a rejected page repeats itself and the whole view, counted apart", async () => {
-    const st = await stageOf(PLACES["writePage append"], "row", BURIED)
+    const st = await buried(PLACES["writePage append"], "row")
     await st.answer()
     const { log } = st.fake
     const before = log.length
@@ -258,7 +302,7 @@ describe("the marks of the apply itself and the proof of absence", () => {
     const got = await st.answer((read, round) =>
       round === 0 && isKeys(read) ? undefined : st.hole
     )
-    expect(st.puts.judged).toEqual(["row"])
+    expect(st.puts.judged).toEqual(["row rejected"])
     expect(got).toEqual(seen({ removed: true, owned: true }))
     const { rereads } = st.subset()
     await st.release()
@@ -291,7 +335,7 @@ describe("a declared key without an entry", () => {
   it.each(places)(
     "%s: the demanded load puts the row back",
     async (_, name) => {
-      const st = await stageOf(PLACES[name], "row", BURIED)
+      const st = await buried(PLACES[name], "row")
       expect((await st.answer()).required).toBe(25)
       await st.release()
       const back = { owned: true, removed: false, required: null }
@@ -301,7 +345,7 @@ describe("a declared key without an entry", () => {
   )
 
   it.each(places)("%s: a re-read that met the demand", async (kind, name) => {
-    const st = await stageOf(PLACES[name], "row", BURIED)
+    const st = await buried(PLACES[name], "row")
     await st.answer()
     for (const read of [...st.fake.pending]) read.fail("command.unavailable")
     await settle()
@@ -380,7 +424,7 @@ describe("outside a view the result of `put` asks for nothing", () => {
     commit(st, (w) =>
       w.apply(TASK, { rows: [row, alien], absent: [] }, 20, "e".repeat(64))
     )
-    expect(st.puts.judged).toEqual(["row"])
+    expect(st.puts.judged).toEqual(["row rejected"])
     expect(st.look()).toEqual(seen({ removed: true, owned: true }))
     expect(st.rows.get(BEFORE)).toBeUndefined()
     finish(st)
@@ -397,7 +441,7 @@ describe("outside a view the result of `put` asks for nothing", () => {
     st.write((s) => st.rows.remove(s, ROW, now))
     st.fake.take((r) => r === tail).answer()
     await settle()
-    expect(st.puts.judged).toEqual(["row"])
+    expect(st.puts.judged).toEqual(["row rejected"])
     expect(st.look()).toMatchObject({ removed: true, required: null })
     finish(st)
   })
