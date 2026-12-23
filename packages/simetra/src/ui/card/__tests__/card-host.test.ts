@@ -262,7 +262,7 @@ const input = (c: HTMLElement, name: string) =>
   slot(c, name)?.querySelector<HTMLInputElement>(
     `input[data-field="${name}"], textarea[data-field="${name}"]`
   ) ?? null
-// Вимкнена кнопка лишається у фокусі (Р-492-11): `disabled` читається з
+// Вимкнена кнопка лишається у фокусі: `disabled` читається з
 // `aria-disabled`.
 const button = (c: HTMLElement, k: MessageKey) => {
   const found = [...c.querySelectorAll("button")].find(
