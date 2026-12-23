@@ -4,14 +4,20 @@ import {
   canonicalSnapshot,
   compile,
 } from "simetra/compiler"
-import { PROVIDER_API_ROLES } from "simetra/model"
-import { executePlan, type ApplyDatabase } from "simetra/schema"
-import { describe, expect, it } from "vitest"
+import { PROVIDER_API_ROLES, quoteIdent } from "simetra/model"
+import {
+  executePlan,
+  type ApplyDatabase,
+  type ApplyTransaction,
+} from "simetra/schema"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   acceptDebt,
   catalog,
   metaFiles,
   project,
+  testRoleName,
+  testSuperuserUrl,
   uuid,
   waitForLock,
 } from "../../../simetra/test/support"
@@ -32,7 +38,13 @@ import {
   usePromotionCleanup,
   writeFiles,
 } from "./promotion-commit.support"
-import { ownerLoginOf, planOn, query, withIdentityTarget } from "./support/db"
+import {
+  dropRoles,
+  ownerLoginOf,
+  planOn,
+  query,
+  withIdentityTarget,
+} from "./support/db"
 
 /**
  * Глобальні типові привілеї ролі на час застосування (спека промоції §7.2
@@ -46,6 +58,13 @@ usePromotionCleanup()
 
 const USER = PROVIDER_API_ROLES.user
 const ANON = PROVIDER_API_ROLES.anonymous
+
+/** Одержувач, чиє ім'я без лапок не відновити; роль створює суперкористувач. */
+const QUOTED = `${testRoleName("defaults")}-Mixed`
+beforeAll(() =>
+  query(testSuperuserUrl(), `CREATE ROLE ${quoteIdent(QUOTED)} NOLOGIN`)
+)
+afterAll(() => dropRoles(QUOTED))
 
 const HUE = {
   id: uuid(9801),
@@ -154,7 +173,7 @@ describe("global default privileges of the applying role", () => {
       await query(
         url,
         `ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO ${USER} WITH GRANT OPTION;
-         ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO ${USER};
+         ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO ${USER}, ${quoteIdent(QUOTED)};
          ALTER DEFAULT PRIVILEGES REVOKE ALL ON SEQUENCES FROM CURRENT_USER;
          ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
          ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO ${ANON};
@@ -199,7 +218,7 @@ describe("global default privileges of the applying role", () => {
     })
   }, 240_000)
 
-  it("on schemas leave no trace on a schema the plan creates (#167)", async () => {
+  it("leave no trace on a schema the plan creates (#167)", async () => {
     const dir = await projectOf(await usersModel())
     const control = await controlRights(dir)
     await onTarget(async (url) => {
@@ -216,18 +235,27 @@ describe("global default privileges of the applying role", () => {
     })
   }, 120_000)
 
+  /** Перші оператори замка, нейтралізації й кроків плану. */
+  const LOCK = "ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR ALL ON "
+  const NEUTRALIZE = "ALTER DEFAULT PRIVILEGES REVOKE ALL ON "
+  const CREATE = "CREATE SCHEMA "
+
   /**
-   * Порт, що зупиняє застосування між читанням стану й нейтралізацією: саме
-   * там чужа зміна, якої замок не тримає, зникла б мовчки.
+   * Порт, що перед першим оператором із префіксом виконує дію: зміну іншої
+   * сесії там, де вона зникла б мовчки (до замка, між читанням і
+   * нейтралізацією), або читання в самій транзакції.
+   * `reached` — префікси, до яких застосування дійшло.
    */
-  function pausedBeforeNeutralizing(pause: () => Promise<void>): {
+  function interposed(
+    actions: Record<string, (tx: ApplyTransaction) => Promise<unknown>>
+  ): {
     db: ApplyDatabase
-    reached: () => boolean
+    reached: string[]
   } {
     const inner = createApplyDatabase({ readOnly: false })
-    let reached = false
+    const reached: string[] = []
     return {
-      reached: () => reached,
+      reached,
       db: {
         statement: (target, sql) => inner.statement(target, sql),
         transaction: (target, end, fn) =>
@@ -235,13 +263,11 @@ describe("global default privileges of the applying role", () => {
             fn({
               extract: (scope) => tx.extract(scope),
               query: async (sql, params) => {
-                if (
-                  !reached &&
-                  sql.startsWith("ALTER DEFAULT PRIVILEGES REVOKE ALL ON ")
-                ) {
-                  reached = true
-                  await pause()
-                }
+                for (const [prefix, action] of Object.entries(actions))
+                  if (sql.startsWith(prefix) && !reached.includes(prefix)) {
+                    reached.push(prefix)
+                    await action(tx)
+                  }
                 return tx.query(sql, params)
               },
             })
@@ -255,7 +281,8 @@ describe("global default privileges of the applying role", () => {
     await onTarget(async (url) => {
       await query(
         url,
-        `ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO ${USER}`
+        `ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO ${USER};
+         ALTER DEFAULT PRIVILEGES REVOKE ALL ON SEQUENCES FROM CURRENT_USER;`
       )
       // Типові привілеї в план не входять: один план — на обидва застосування
       const outcome = await planOn(url, model!)
@@ -277,13 +304,14 @@ describe("global default privileges of the applying role", () => {
       try {
         // Рядок виду, якого до застосування не було, замок не тримає: його не
         // чіпають, а звірка відмовляє застосуванню
-        const added = pausedBeforeNeutralizing(async () => {
-          await admin.query(
-            `ALTER DEFAULT PRIVILEGES GRANT USAGE ON TYPES TO ${USER}`
-          )
+        const added = interposed({
+          [NEUTRALIZE]: () =>
+            admin.query(
+              "ALTER DEFAULT PRIVILEGES REVOKE USAGE ON TYPES FROM PUBLIC"
+            ),
         })
         const refused = await run(added.db)
-        expect(added.reached()).toBe(true)
+        expect(added.reached).toEqual([NEUTRALIZE])
         expect(refused).toMatchObject({
           status: "refused",
           diagnostics: [
@@ -293,32 +321,54 @@ describe("global default privileges of the applying role", () => {
             },
           ],
         })
-        const before = await defaultPrivileges(url)
-        expect(before.map((r) => r.kind)).toEqual(["T", "f"])
-        expect(before[0]!.acl).toContain(`${USER}=U/`)
-        expect(before[1]!.acl).toContain(`${USER}=X/`)
+        expect((await defaultPrivileges(url)).map((r) => r.kind)).toEqual([
+          "S",
+          "T",
+          "f",
+        ])
 
-        // Наявний рядок під замком: чекає й падає інша сесія. Зміна не
-        // повертає вид до вбудованого: зняття рядка бере ще й замок об'єкта,
-        // і тоді конфлікт виходить взаємним блокуванням (`40P01`)
+        // Зміна наявного рядка до замка застосуванням уже прочитана й
+        // відновлена, а після читання — чекає й падає в іншій сесії. Друга
+        // не повертає вид до вбудованого: зняття рядка бере ще й замок
+        // об'єкта, і тоді конфлікт виходить взаємним блокуванням (`40P01`)
         const { rows } = await admin.query<{ pid: number }>(
           "SELECT pg_backend_pid() AS pid"
         )
+        let before: Awaited<ReturnType<typeof defaultPrivileges>> = []
+        let left: unknown
         let change: Promise<string> = Promise.resolve("not started")
-        const held = pausedBeforeNeutralizing(async () => {
-          change = admin
-            .query(
+        const held = interposed({
+          [LOCK]: async () => {
+            await admin.query(
               `ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO ${ANON}`
             )
-            .then(
-              () => "changed",
-              (error: pg.DatabaseError) => error.code ?? error.message
+            before = await defaultPrivileges(url)
+          },
+          [NEUTRALIZE]: async () => {
+            change = admin
+              .query(
+                `ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO ${USER} WITH GRANT OPTION`
+              )
+              .then(
+                () => "changed",
+                (error: pg.DatabaseError) => error.code ?? error.message
+              )
+            await Promise.race([change, waitForLock(observer, rows[0]!.pid)])
+          },
+          // Перший крок плану: глобальних рядків ролі немає жодного, і виду з
+          // порожнім переліком теж. На правах об'єктів його не видно: двигун
+          // видає їх повною парою
+          [CREATE]: async (tx) => {
+            left = await tx.query(
+              "SELECT defaclobjtype::text AS kind FROM pg_default_acl WHERE defaclnamespace = 0"
             )
-          await Promise.race([change, waitForLock(observer, rows[0]!.pid)])
+          },
         })
         expect(await run(held.db)).toMatchObject({ status: "committed" })
-        expect(held.reached()).toBe(true)
+        expect(held.reached).toEqual([LOCK, NEUTRALIZE, CREATE])
+        expect(left).toEqual([])
         expect(await change).toBe("XX000")
+        expect(before.find((r) => r.kind === "f")!.acl).toContain(`${ANON}=X/`)
         expect(await defaultPrivileges(url)).toEqual(before)
       } finally {
         await admin.end()
