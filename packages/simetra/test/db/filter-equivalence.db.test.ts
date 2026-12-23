@@ -31,6 +31,7 @@ import {
 } from "../../src/model/runtime/__tests__/filter-fixture"
 import { executeRead, prepareRead } from "../../src/server/read"
 import { testDatabaseName, testDatabaseUrl, withRollback } from "./connection"
+import { budgetFor, propertyRun } from "../property-run"
 
 /*
  * Еквівалентність обчислювача фільтра T4 будівнику T3 (`docs/architecture/client-data.md`
@@ -344,46 +345,50 @@ const named = (names: readonly string[]) =>
   names.map((name, i) => fixtureRow(i + 1, { name }))
 
 describe("T4 filter evaluator against the T3 read builder", () => {
-  it("selects the same keys as the builder on fixtures and generated filters", async () => {
-    await withRollback(async (client) => {
-      // Обчислювач порівнює рядки колатором en-US — колляцією бази (читання даних «Запит читання»).
-      const { rows: collation } = await client.query(
-        "SELECT datlocprovider AS provider, datlocale AS locale" +
-          " FROM pg_database WHERE datname = current_database()"
-      )
-      expect(collation).toEqual([{ provider: "i", locale: "en-US" }])
-      const rows = await seeded(client)
-      expect(rows).toHaveLength(FILTER_ROWS.length)
-      const keyOf = (n: number) => FILTER_ROWS[n - 1]!.ref as string
+  it(
+    "selects the same keys as the builder on fixtures and generated filters",
+    async () => {
+      await withRollback(async (client) => {
+        // Обчислювач порівнює рядки колатором en-US — колляцією бази (читання даних «Запит читання»).
+        const { rows: collation } = await client.query(
+          "SELECT datlocprovider AS provider, datlocale AS locale" +
+            " FROM pg_database WHERE datname = current_database()"
+        )
+        expect(collation).toEqual([{ provider: "i", locale: "en-US" }])
+        const rows = await seeded(client)
+        expect(rows).toHaveLength(FILTER_ROWS.length)
+        const keyOf = (n: number) => FILTER_ROWS[n - 1]!.ref as string
 
-      for (const [name, filter, expected] of FILTER_CASES) {
-        const server = await serverKeys(client, filter)
-        expect(server, name).toEqual({ keys: expected.map(keyOf).sort() })
-        expect(clientKeys(rows, filter), name).toEqual(server)
-      }
-      for (const [name, filter, error] of FILTER_REFUSALS) {
-        const server = await serverKeys(client, filter)
-        expect(server, name).toEqual({ error })
-        expect(clientKeys(rows, filter), name).toEqual(server)
-      }
+        for (const [name, filter, expected] of FILTER_CASES) {
+          const server = await serverKeys(client, filter)
+          expect(server, name).toEqual({ keys: expected.map(keyOf).sort() })
+          expect(clientKeys(rows, filter), name).toEqual(server)
+        }
+        for (const [name, filter, error] of FILTER_REFUSALS) {
+          const server = await serverKeys(client, filter)
+          expect(server, name).toEqual({ error })
+          expect(clientKeys(rows, filter), name).toEqual(server)
+        }
 
-      // Кожен прогін — під точкою збереження: помилка драйвера в одному
-      // фільтрі не перериває транзакцію й не отруює звуження контрприкладу.
-      await fc.assert(
-        fc.asyncProperty(tree(3), async (filter) => {
-          await client.query("SAVEPOINT filter_case")
-          try {
-            expect(clientKeys(rows, filter)).toEqual(
-              await serverKeys(client, filter)
-            )
-          } finally {
-            await client.query("ROLLBACK TO SAVEPOINT filter_case")
-          }
-        }),
-        { numRuns: 200 }
-      )
-    })
-  })
+        // Кожен прогін — під точкою збереження: помилка драйвера в одному
+        // фільтрі не перериває транзакцію й не отруює звуження контрприкладу.
+        await fc.assert(
+          fc.asyncProperty(tree(3), async (filter) => {
+            await client.query("SAVEPOINT filter_case")
+            try {
+              expect(clientKeys(rows, filter)).toEqual(
+                await serverKeys(client, filter)
+              )
+            } finally {
+              await client.query("ROLLBACK TO SAVEPOINT filter_case")
+            }
+          }),
+          propertyRun("filter-equivalence", { seed: 1, runs: 200 })
+        )
+      })
+    },
+    budgetFor(30_000, 200)
+  )
 
   // Перебір, а не вибірка: генератор вище клітинку може й не витягти.
   it("judges every attribute × operator cell as the builder does", async () => {

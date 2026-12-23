@@ -23,12 +23,11 @@ import {
   watch,
 } from "./core-support"
 import {
+  PINNED_SEEDS,
   RIGHTS_BUDGET_MS,
   RUNS,
   WRITE_RUNS,
-  judgedRun,
   runModelOn,
-  searchOracles,
 } from "./core-model"
 import {
   QUEUE_SCENARIOS,
@@ -58,6 +57,12 @@ import {
   type Cell,
 } from "./verdict-oracle"
 import { CHANNEL, openWorld } from "./verdict-world"
+import {
+  budgetFor,
+  innerSeed,
+  propertyRun,
+  searching,
+} from "../../../../test/property-run"
 
 /*
  * Властивість видимості (спека вердикту §6.1): жодне видиме значення не старше
@@ -203,9 +208,14 @@ describe("no violation outside the rows of the report", () => {
     ],
   ] as const
 
+  const PROPERTY_BUDGET_MS = budgetFor(RIGHTS_BUDGET_MS, 2 * WRITE_RUNS)
   it.each(profiles)(
     "%s: only the known classes, and every one of them",
-    async (name, steps, numRuns) => {
+    async (name, steps, runs) => {
+      const params = propertyRun(`verdict-properties/${name}`, {
+        seed: PINNED_SEEDS[name],
+        runs,
+      })
       const counts = { values: 0, lines: 0, met: 0, evicted: 0 }
       const authors: Partial<Record<MarkAuthor, number>> = {}
       const fired = new Set<number | string>()
@@ -214,7 +224,7 @@ describe("no violation outside the rows of the report", () => {
         const held: { core?: CoreSession; reads?: ReadCollector } = {}
         let journal: MarkJournal | undefined
         const { random } = Math
-        if (!searchOracles) Math.random = seededRandom()
+        Math.random = seededRandom(innerSeed(params, true))
         // Ключ створення обирає кошик горизонту: випадковий міняв би й знахідки.
         let made = 0
         const ids = vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
@@ -258,9 +268,9 @@ describe("no violation outside the rows of the report", () => {
           fc.boolean(),
           (...args) => modelRun(run(...args))
         ),
-        { numRuns, ...judgedRun(name), ...interruptWithin(RIGHTS_BUDGET_MS) }
+        { ...params, ...interruptWithin(PROPERTY_BUDGET_MS) }
       )
-      if (searchOracles) return
+      if (searching) return
       expect([...fired].sort()).toEqual([1, 18, 2])
       for (const [what, count] of Object.entries(counts))
         expect(count, what).toBeGreaterThan(0)
@@ -270,7 +280,7 @@ describe("no violation outside the rows of the report", () => {
         ...["purgeKeys", "purgeScope", "remove"],
       ])
     },
-    RIGHTS_BUDGET_MS
+    PROPERTY_BUDGET_MS
   )
 
   // К1, К2 і К5 — клітинки `HM` і `HZ` живого запису, К3 і К4 — його `HZ:T`:

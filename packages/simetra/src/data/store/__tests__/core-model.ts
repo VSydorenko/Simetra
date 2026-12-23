@@ -54,9 +54,10 @@ import {
   modelRun,
   mutationOf,
   keysOf,
-  seededRandom,
+  pinRandomness,
   setup,
 } from "./core-support"
+import { propertyRun, runsFromEnv } from "../../../../test/property-run"
 import { collectCore, type ReadCollector, type StampedEvent } from "./oracles"
 import { type AttemptEvent } from "../attempts"
 import { createO2 } from "./o2"
@@ -263,10 +264,12 @@ export const runState = {
       }
     | undefined,
   /**
-   * Закріплений прогін О2/О3 детермінований: джитер ядра (`Math.random`: перемикання
-   * епохи, хвиля приєднання) іде з генератора, що стартує однаково в кожному прогоні.
+   * Кожен прогін детермінований: джитер ядра (`Math.random`: перемикання епохи,
+   * хвиля приєднання) і ключі створення йдуть з генератора, що стартує однаково
+   * в кожному прогоні. Пошук ставить тут сид властивості; `false` — випадковість
+   * прогону підміняє сам тест.
    */
-  pinnedRandom: false as boolean | number,
+  pinnedRandom: true as boolean | number,
   /** Повторів ядра (`retry`), що надіслали `run`: спрямований прогін не порожній. */
   retried: 0,
 }
@@ -307,8 +310,10 @@ export async function runModel(
 ) {
   const held: { core?: CoreSession; reads?: ReadCollector } = {}
   runInterval = intervalMs
-  const realRandom = Math.random
-  if (runState.pinnedRandom) Math.random = seededRandom(runState.pinnedRandom)
+  const restore =
+    runState.pinnedRandom === false
+      ? undefined
+      : pinRandomness(runState.pinnedRandom)
   try {
     await runModelOn(
       steps,
@@ -336,7 +341,7 @@ export async function runModel(
     held.reads?.stop()
     held.core?.close("disposed")
     runInterval = REVALIDATE_MS
-    Math.random = realRandom
+    restore?.()
   }
   const timers = vi.getTimerCount()
   if (timers !== 0) fail("end", `${timers} timers after close`)
@@ -5960,37 +5965,13 @@ export async function runModelOn(
   }
 }
 
-// Порожнє чи незадане — число за замовчуванням; нечислове чи неплюсове
-// значення — помилка, а не тихі нуль прогонів, що виглядали б зеленим гейтом.
-// Закріплені прогони стають зеленими від 75 прогонів (60 — ще ні): 150 — з
-// удвічі запасом. Повний прогін: `CORE_MODEL_RUNS=10000
-// CORE_SELF_CHECK_RUNS=10000 pnpm --filter simetra test model`.
-export function runsFromEnv(
-  name: string,
-  raw: string | undefined,
-  fallback: number
-): number {
-  if (raw === undefined || raw.trim() === "") return fallback
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n <= 0)
-    throw new Error(
-      `${name} must be a positive integer, got ${JSON.stringify(raw)}`
-    )
-  return n
-}
-export const RUNS = runsFromEnv(
-  "CORE_MODEL_RUNS",
-  process.env.CORE_MODEL_RUNS,
-  150
-)
-// Профіль запису — менше прогонів за замовчуванням (умова архітекторки
-// 06.12: нові властивості не подовжують файлу); `CORE_MODEL_RUNS` задає
-// повний прогін і для нього.
-export const WRITE_RUNS = runsFromEnv(
-  "CORE_MODEL_RUNS",
-  process.env.CORE_MODEL_RUNS,
-  60
-)
+// Числа прогонів закріплених сидів; `CORE_MODEL_RUNS` міняє їх у
+// `propertyRun`. Закріплені прогони стають зеленими від 75 прогонів (60 — ще
+// ні): 150 — з удвічі запасом.
+export const RUNS = 150
+// Профіль запису — менше прогонів (умова архітекторки 06.12: нові властивості
+// не подовжують файлу).
+export const WRITE_RUNS = 60
 // Самотест зупиняється на першому червоному прогоні, тож число — лише стеля:
 // найдальший контрприклад закріплених сидів — прогін 1573 (дефект
 // `rights-pass-by-diff`), стеля — з удвічі запасом. Не вистачить прогонів —
@@ -6079,8 +6060,7 @@ export const wideProperty = () =>
 
 export const writeProperty = (judge: boolean) =>
   fc.asyncProperty(
-    // Сценарії черги ключа — лише в судженому прогоні (закріпленому й
-    // ручному пошуку `CORE_MODEL_SEED=random`): вони виводять на світло дефект
+    // Сценарії черги ключа — лише в судженому прогоні: вони виводять на світло дефект
     // позначки `needsRefresh` поля сортування (#791), що валить випадковий
     // прогін без сида. Виправлять #791 — сценарії
     // повернуться й у випадковий профіль.
@@ -6124,14 +6104,11 @@ export const BUDGET_MS = 300_000
 export const RIGHTS_BUDGET_MS = 600_000
 
 /*
- * Режими властивостей (рішення архітекторки 25.11). Лише інваріанти ядра, крім
- * О1–О4, шукають контрприклади на НОВИХ сидах у кожному прогоні.
- * О1, О2, О3 і О4 у шлюзі судять ЗАКРІПЛЕНІ сиди з тим самим числом прогонів і
- * детермінованим джитером ядра: на новому сиді вони
- * знаходять прогалини `main`, а не регресії; новий сид пошуку — не виняток, а
- * рядок списку відкладених блоків SK-4 і SK-5. Пошук О1–О4 на нових сидах — окрема
- * команда (не в CI): `CORE_MODEL_SEED=random`; тоді й випадкові властивості
- * судять О1–О4. `CORE_MODEL_RUNS` діє в обох режимах.
+ * Кожна властивість іде на закріпленому сиді з детермінованим джитером ядра
+ * (`propertyRun`): новий сид знаходить прогалини `main`, а не регресії PR, тож
+ * його шукає окремий прогін (`CORE_MODEL_SEED=random`). Той самий прогін, що й
+ * закріплений, судить О1–О4 на нових сидах, тому властивості без О1–О4 він
+ * пропускає.
  */
 // Закріплено рішенням архітекторки 25.11: зелені на повному числі прогонів.
 // Сид запису — 126, не 2: поля, рівні базі, вже не йдуть, і шлях сида 2 не
@@ -6143,7 +6120,8 @@ export const PINNED_SEEDS = {
   write: 126,
   wide: 1,
 } as const
-export const searchOracles = process.env.CORE_MODEL_SEED === "random"
+/** Сид властивостей без О1–О4: не 1, бо інакше це той самий прогін, що й судженої. */
+export const PLAIN_ORACLE_SEED = 2
 /**
  * Оракул розміщення судив, а не мовчав: вимогливе судження умови 1, кожне
  * джерело розміщення профілю й кожен виняток старого коду, який закріплений
@@ -6155,7 +6133,6 @@ export const assertPlacementJudged = (
   sources: readonly PlacementSource[],
   exceptions: readonly PlacementException[]
 ) => {
-  if (searchOracles) return
   expect(
     placementCounters.demanded1,
     `no demanding placement judgement of condition 1 (${profile})`
@@ -6179,5 +6156,9 @@ export const assertPlacementJudged = (
         `no demanding placement judgement of a key placed by ${source} (${profile})`
       ).toBeGreaterThan(0)
 }
+/** The run of a judged core property: O1–O4 on the pinned seed or in the search. */
 export const judgedRun = (profile: keyof typeof PINNED_SEEDS) =>
-  searchOracles ? {} : { seed: PINNED_SEEDS[profile] }
+  propertyRun(`core-model/${profile}`, {
+    seed: PINNED_SEEDS[profile],
+    runs: profile === "write" || profile === "wide" ? WRITE_RUNS : RUNS,
+  })

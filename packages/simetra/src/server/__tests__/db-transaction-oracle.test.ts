@@ -51,6 +51,7 @@ import {
   type Wanted,
 } from "./db-transaction-oracle-model"
 import { catalog } from "./fixtures"
+import { fixedRun } from "../../../test/property-run"
 
 /**
  * Проба кадру команди: та сама `inCommand`, але її кадр видно й тесту —
@@ -432,8 +433,10 @@ const HOOK_PHASE = {
   additionalProperties: new Map(),
   runNested: async () => null,
 } as unknown as HookPhase
+// Сид тут — вимір добутку (`seedsOf` перебирає порядки), а не пошук: перемикач
+// сидів його не міняє.
 const schedulerOf = (seed: number) =>
-  fc.sample(fc.scheduler(), { seed, numRuns: 1 })[0]!
+  fc.sample(fc.scheduler(), fixedRun(seed, 1))[0]!
 
 /** Дія збереженою ручкою (чи `ctx`) — пізня дія тіла й виклик хоста. */
 function actOn(

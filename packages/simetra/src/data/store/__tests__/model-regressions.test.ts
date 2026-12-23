@@ -917,7 +917,7 @@ describe("core model regressions", () => {
           ...interruptWithin(BUDGET_MS),
         })
       } finally {
-        runState.pinnedRandom = false
+        runState.pinnedRandom = true
       }
       expect(
         placementCounters.exceptions[row] ?? 0,
@@ -1252,7 +1252,7 @@ describe("core model regressions", () => {
           )
         )
       } finally {
-        runState.pinnedRandom = false
+        runState.pinnedRandom = true
       }
     }
   )
@@ -1479,10 +1479,12 @@ describe("core model regressions", () => {
       answer,
     ]
     // Розкид строку перемикання епохи не має потрапити в межі паузи.
+    runState.pinnedRandom = false
     vi.spyOn(Math, "random").mockReturnValue(0.5)
     try {
       await modelRun(runModel(steps, false, "full"))
     } finally {
+      runState.pinnedRandom = true
       vi.mocked(Math.random).mockRestore()
     }
   })
@@ -1526,7 +1528,7 @@ describe("core model regressions", () => {
         )
       )
     } finally {
-      runState.pinnedRandom = false
+      runState.pinnedRandom = true
     }
   }
   it.each<{ page: string; steps: readonly Step[] }>([
@@ -2136,7 +2138,7 @@ describe("core model regressions", () => {
           )
         }
       } finally {
-        runState.pinnedRandom = false
+        runState.pinnedRandom = true
       }
     }
   )

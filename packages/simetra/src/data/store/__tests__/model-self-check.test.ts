@@ -29,6 +29,7 @@ import {
   BUDGET_MS,
   RIGHTS_BUDGET_MS,
 } from "./core-model"
+import { fixedRun } from "../../../../test/property-run"
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
@@ -279,8 +280,7 @@ describe("core model self-check", () => {
       // (дефект горизонту) займає кілька тисяч прогонів.
       const checks = !WITHOUT_SCHEDULER_CHECKS.includes(flag)
       const result = await fc.check(property([flag], checks), {
-        numRuns: SELF_CHECK_RUNS,
-        seed: SELF_CHECK_SEEDS[flag] ?? 1,
+        ...fixedRun(SELF_CHECK_SEEDS[flag] ?? 1, SELF_CHECK_RUNS),
         // Достатньо знайти червоний прогін: ужимання контрприкладу лише
         // подовжує самотест.
         endOnFailure: true,
@@ -312,8 +312,7 @@ describe("core model self-check", () => {
     "turns red with the rights defect %s",
     async (flag) => {
       const result = await fc.check(property([flag], true, true), {
-        numRuns: SELF_CHECK_RUNS,
-        seed: RIGHTS_SELF_CHECK_SEEDS[flag] ?? 1,
+        ...fixedRun(RIGHTS_SELF_CHECK_SEEDS[flag] ?? 1, SELF_CHECK_RUNS),
         endOnFailure: true,
         ...interruptWithin(RIGHTS_BUDGET_MS),
       })
@@ -373,8 +372,7 @@ describe("core model self-check", () => {
   // суддя стану (`failed` замість `unknown`). Насіння 1 — перший такий прогін.
   it("turns red with fate-ignored over a delivered applied answer", async () => {
     const result = await fc.check(property(["fate-ignored"], true), {
-      numRuns: SELF_CHECK_RUNS,
-      seed: 1,
+      ...fixedRun(1, SELF_CHECK_RUNS),
       endOnFailure: true,
       ...interruptWithin(BUDGET_MS),
     })
@@ -518,8 +516,7 @@ describe("core model self-check", () => {
           }
         )
       const result = await fc.check(run([flag]), {
-        numRuns: SELF_CHECK_RUNS,
-        seed: SELF_CHECK_SEEDS[flag] ?? 1,
+        ...fixedRun(SELF_CHECK_SEEDS[flag] ?? 1, SELF_CHECK_RUNS),
         endOnFailure: true,
         ...interruptWithin(RIGHTS_BUDGET_MS),
       })
@@ -571,9 +568,11 @@ describe("core model self-check", () => {
       runState.tickReads = 0
       const example = SELF_CHECK_EXAMPLES[flag]
       const result = await fc.check(property([flag], true, true, true), {
-        numRuns: SELF_CHECK_RUNS,
+        ...fixedRun(
+          SIGNAL_SELF_CHECK_SEEDS[flag] ?? SELF_CHECK_SEEDS[flag] ?? 1,
+          SELF_CHECK_RUNS
+        ),
         ...(example === undefined ? {} : { examples: [example] }),
-        seed: SIGNAL_SELF_CHECK_SEEDS[flag] ?? SELF_CHECK_SEEDS[flag] ?? 1,
         endOnFailure: true,
         ...interruptWithin(RIGHTS_BUDGET_MS),
       })

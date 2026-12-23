@@ -31,6 +31,11 @@ import {
   taskValues,
   isValued,
 } from "./core-support"
+import {
+  budgetFor,
+  propertyRun,
+  searching,
+} from "../../../../test/property-run"
 
 /*
  * Модель приймача над справжнім ядром (`docs/architecture/realtime.md`
@@ -885,7 +890,7 @@ async function runOn(
   }
 }
 
-const RUNS = Number(process.env.CORE_MODEL_RUNS ?? 200)
+const RUNS = 200
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -899,7 +904,7 @@ afterEach(async () => {
 })
 
 // Бюджет властивості: таймаут vitest і межа fast-check — з нього одного.
-const PROPERTY_BUDGET_MS = RUNS * 400 + 10_000
+const PROPERTY_BUDGET_MS = budgetFor(90_000, RUNS)
 
 describe("receiver model: the disconnect mark and the composition against the server truth", () => {
   it(
@@ -911,8 +916,12 @@ describe("receiver model: the disconnect mark and the composition against the se
           fc.array(STEP, { maxLength: 40, size: "medium" }),
           (steps) => modelRun(run(steps))
         ),
-        { numRuns: RUNS, ...interruptWithin(PROPERTY_BUDGET_MS) }
+        {
+          ...propertyRun("receiver-model", { seed: 1, runs: RUNS }),
+          ...interruptWithin(PROPERTY_BUDGET_MS),
+        }
       )
+      if (searching) return
       assertEvaluated(o2Checks, "the receiver property")
     },
     PROPERTY_BUDGET_MS
