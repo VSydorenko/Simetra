@@ -1680,6 +1680,28 @@ describe("messages catalog", () => {
 
   // Збій `ALTER TABLE` на тригері — не проблема даних, а запис (спека
   // промоції §7.2) іде під закріпленим `search_path`
+  it.each(["en", "uk"] as const)(
+    "apply.permission-required names the wider right, the rule and the exact --allow (%s)",
+    (locale) => {
+      const code = "apply.permission-required" as const
+      const access = "grants EXECUTE on function app.f(integer) to public"
+      const allow = "access:function:app.f"
+      const wide = localize(
+        { code, params: { items: `s1, ${allow}`, access, allow } },
+        locale
+      )
+      expect(wide.message).toContain(access)
+      expect(wide.message).toContain(locale === "en" ? "Rule: " : "Правило: ")
+      expect(wide.hint).toContain(`--allow '${allow}'`)
+      const plain = localize({ code, params: { items: "s1" } }, locale)
+      expect(plain.message).not.toContain("undefined")
+      expect(plain.message).not.toContain(
+        locale === "en" ? "Rule: " : "Правило: "
+      )
+      expect(plain.hint).not.toContain("--allow")
+    }
+  )
+
   it("chooses the hint of apply.data-step-failed by the statement", () => {
     const hint = (params: Record<string, string>, locale: "en" | "uk") =>
       localize(

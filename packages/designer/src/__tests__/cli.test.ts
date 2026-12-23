@@ -610,8 +610,13 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         ],
         locks: [],
         implicitLocks: [],
-        requiredPermissions: ["drift", "s1"],
-        permissionItems: [],
+        requiredPermissions: ["drift", "access:function:app.f", "s1"],
+        permissionItems: [
+          {
+            token: "access:function:app.f",
+            summary: ["grants EXECUTE on function app.f(integer) to public"],
+          },
+        ],
         plpgsqlCheck: "transient",
         rightsOrphans: NO_ORPHANS,
         hostCompatibility: { status: "compatible" },
@@ -636,6 +641,14 @@ describe("cli adapter", TOOL_PIPELINE, () => {
       expect(stdout).toContain(data.file)
       expect(stdout).toContain("needs allow: drift")
       expect(stdout).toContain("needs allow: s1")
+      // Розширення прав — у плані без промоції: об'єкт, право й роль під токеном
+      expect(stdout).toContain(
+        [
+          "permission items:",
+          "  access:function:app.f (needs allow: access:function:app.f)",
+          "    grants EXECUTE on function app.f(integer) to public",
+        ].join("\n")
+      )
       expect(stdout).not.toContain("second line")
       // Режим `plpgsql_check` — рядком
       expect(stdout.split("\n")).toContain(

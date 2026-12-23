@@ -295,6 +295,45 @@ describe.concurrent("buildPlan", () => {
         { target: { to: "attribute", name: "label" }, expression },
       ]
 
+      it("asks for the rights the promotion widens, but not for a column its intent adds", async () => {
+        const NORM_FN =
+          "CREATE FUNCTION app.norm(p text) RETURNS text LANGUAGE sql IMMUTABLE SET search_path = '' AS $fn$ SELECT p $fn$;\n"
+        const p = await promotedItems({ sql: { [NORM]: NORM_FN } })
+        const outcome = await planPromotion(p, {
+          // Прийнята база тримає функцію закритою
+          settled: "revoke all on function app.norm(text) from public",
+        })
+        const artifact = planned(outcome)
+        // Колонку додає намір, і власний грант вона дістає
+        expect(
+          artifact.steps
+            .filter((s) => s.origin === "intent")
+            .map((s) => s.sql)
+            .filter((sql) => sql.includes("ADD COLUMN"))
+        ).toEqual(["ALTER TABLE app.item ADD COLUMN deletion_mark boolean"])
+        expect(
+          artifact.steps.some((s) =>
+            /GRANT .*deletion_mark.* TO "?simetra_command/i.test(s.sql)
+          )
+        ).toBe(true)
+        const items = new Map(
+          artifact.permissionItems.map((i) => [i.token, i.summary])
+        )
+        // Розширення таблиці одиниці — у її ж пункті, під новим іменем
+        const table = items.get("access:app.item")!
+        expect(table).toContain(
+          "grants UPDATE on column app.item.code to simetra_command"
+        )
+        expect(
+          table.filter(
+            (l) => l.startsWith("grants ") && l.includes("deletion_mark")
+          )
+        ).toEqual([])
+        expect(items.get("access:function:app.norm")).toEqual([
+          "grants EXECUTE on function app.norm(text) to public",
+        ])
+      })
+
       it("refuses an inherited table", async () => {
         const outcome = await planPromotion(await promotedItems(), {
           drift:

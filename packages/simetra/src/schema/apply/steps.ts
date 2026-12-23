@@ -1175,6 +1175,9 @@ export function requiredPermissions(plan: PermissionSubject): string[] {
   ]
 }
 
+/** Скільки рядків зміни доступу називає відмова; решту показує план. */
+const ACCESS_LINE_LIMIT = 20
+
 /**
  * Дозволи `allow` проти плану. Пункти рахуються тут із кроків, дрейфу й
  * `permissionItems`, а не беруться з поля `requiredPermissions` артефакту:
@@ -1190,11 +1193,26 @@ export function checkPermissions(
   const allowed = new Set(allow)
   const missing = required.filter((id) => !allowed.has(id))
   const unknown = [...allowed].filter((id) => !required.includes(id))
+  // Зміну доступу відмова називає сама: токен каже лише об'єкт, а право й роль —
+  // рядки пункту (платформна спека §6.6)
+  const access = plan.permissionItems.filter(
+    (i) => i.token.startsWith("access:") && missing.includes(i.token)
+  )
+  const lines = access.flatMap((i) => i.summary)
   return [
     ...(missing.length > 0
       ? [
           applyDiagnostic("apply.permission-required", "error", {
             items: missing.join(", "),
+            ...(lines.length === 0
+              ? {}
+              : {
+                  access: lines
+                    .slice(0, ACCESS_LINE_LIMIT)
+                    .concat(lines.length > ACCESS_LINE_LIMIT ? ["…"] : [])
+                    .join("; "),
+                  allow: access.map((i) => i.token).join(","),
+                }),
           }),
         ]
       : []),

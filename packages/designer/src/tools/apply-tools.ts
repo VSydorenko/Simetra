@@ -447,7 +447,7 @@ const timeoutMs = z.number().int().positive()
 export const applyTool = defineTool({
   name: "apply",
   description:
-    "Apply a reviewed plan file to the live database in one transaction, or rehearse it (rolled back; still takes the plan's locks). A rehearsal also builds the desired shadow and proves the resulting state with the engine on the same connection, holding the plan's locks a little longer; a successful rehearsal writes its report to plans/<from>-<to>.rehearsal.json next to the plan. Needs the plan's hash; destructive and relaxing steps need `allow` by id, drift needs `drift`, and a promotion needs its access:, delete:, update:, remove: and repair: items and a valid report from a rehearsal on a copy of the target with data.",
+    "Apply a reviewed plan file to the live database in one transaction, or rehearse it (rolled back; still takes the plan's locks). A rehearsal also builds the desired shadow and proves the resulting state with the engine on the same connection, holding the plan's locks a little longer; a successful rehearsal writes its report to plans/<from>-<to>.rehearsal.json next to the plan. Needs the plan's hash; destructive and relaxing steps need `allow` by id, drift needs `drift`, a right wider than the target gives now needs its access: item, and a promotion needs its access:, delete:, update:, remove: and repair: items and a valid report from a rehearsal on a copy of the target with data.",
   input: z.strictObject({
     plan: z.string().min(1).meta({
       description:
@@ -466,7 +466,7 @@ export const applyTool = defineTool({
       .optional()
       .meta({
         description:
-          "Plan items to permit: step ids (s1, s2, …), drift, access:<table>, delete:<table>.<constraint>, remove:<table>, repair:<table>.",
+          "Plan items to permit: step ids (s1, s2, …), drift, access:<table>, access:function:<schema>.<name>, access:schema:<name>, access:type:<name>, delete:<table>.<constraint>, remove:<table>, repair:<table>.",
       }),
     rehearse: z.boolean().optional(),
     lockTimeoutMs: timeoutMs.optional(),

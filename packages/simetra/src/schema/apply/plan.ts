@@ -10,6 +10,7 @@ import {
   type CompiledModel,
   type Node,
   type PredefinedSeedContract,
+  type PromotionRecord,
   type RuleCode,
   type SqlParser,
   type SqlUnit,
@@ -96,11 +97,13 @@ import {
   compareFingerprints,
   FINGERPRINT_SECTIONS,
   FINGERPRINT_VERSION,
-  readFingerprint,
+  readFingerprintWithRights,
   readOwners,
+  readRights,
   type CatalogFingerprint,
   type FingerprintSection,
   type ObjectOwner,
+  type ObjectRights,
 } from "./fingerprint"
 import { readInvalidObjects } from "./validity"
 import { readShadowEnvironment } from "./shadow-environment"
@@ -125,6 +128,7 @@ import {
 } from "./port"
 import {
   accessChanges,
+  addedColumns,
   adoptedReplacements,
   canonicalRenames,
   castGuardForms,
@@ -189,7 +193,6 @@ import {
   redefined,
   requiredPermissions,
   stepId,
-  type PermissionItem,
   type PlanAction,
   type PlanStep,
 } from "./steps"
@@ -202,6 +205,7 @@ import {
   rightsSourceInput,
   type RightsOrphans,
 } from "./rights-sources"
+import { rightsDifference, widenedRights } from "./rights-widening"
 import { planRowVersionSteps, rowVersionFirstTables } from "./row-version"
 import { appliedStorageSource, storageTables } from "./storage-facts"
 import { tableKey } from "./table-key"
@@ -240,16 +244,27 @@ export type PlanOutcome =
  */
 const PROOF_PLAN_HASH = "proof"
 
-/** Скільки шляхів різниці моделей називає відмова точності копії. */
+/** Скільки розбіжностей називає відмова точності копії. */
 const MISMATCH_PATH_LIMIT = 20
+
+const limited = (paths: readonly string[]): string =>
+  paths
+    .slice(0, MISMATCH_PATH_LIMIT)
+    .concat(paths.length > MISMATCH_PATH_LIMIT ? ["…"] : [])
+    .join(", ")
+
+/** Копія не така, як ціль: чим звірено (`how`) і що розійшлося. */
+const clonedUnlike = (how: string, detail: string): EngineDiagnostic =>
+  applyDiagnostic("plan.clone-mismatch", "error", { how, detail })
 
 /** Скільки об'єктів називає відмова власників; решту дає лише `count`. */
 const OWNER_LIMIT = 20
 
-/** Модель і відбиток однієї бази, зняті під однією межею. */
+/** Модель, відбиток і дієві права однієї бази, зняті під однією межею. */
 interface Witness {
   extracted: Extracted
   fingerprint: CatalogFingerprint
+  rights: ObjectRights
 }
 
 const refused = (diagnostics: EngineDiagnostic[]): PlanOutcome => ({
@@ -898,13 +913,13 @@ export async function buildPlan(
     db: DbConnection,
     scope: EngineScope
   ): Promise<Witness> => {
-    const [extracted, fingerprint] = await Promise.all([
+    const [extracted, read] = await Promise.all([
       engine.extract(db, scope),
       dbs.reader.transaction(db, "rollback", (tx) =>
-        readFingerprint(tx, scope)
+        readFingerprintWithRights(tx, scope)
       ),
     ])
-    return { extracted, fingerprint }
+    return { extracted, ...read }
   }
 
   // 1–2. Бажаний стан і стан застосування цілі; пошкоджений стан лагодять
@@ -1367,7 +1382,9 @@ export async function buildPlan(
     ...withVersions,
     ...predefinedSeedSteps(seeded.seeds, withVersions.length),
   ]
-  const permissionItems: PermissionItem[] = []
+  // Розширення прав — різниця дієвих прав цілі й бажаної тіні, до доказу
+  // (платформна спека §6.6)
+  const permissionItems = widenedRights(live.rights, target.rights)
   const permissions = requiredPermissions({
     steps,
     drift,
@@ -1734,6 +1751,8 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
         scratch: dbs.scratch,
         clone,
         scope,
+        live: live.rights,
+        record,
         intent,
         oldTables,
         newTables,
@@ -1948,7 +1967,10 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     access,
     promotion.facts.deleteSemantics,
     removals,
-    dataSection
+    dataSection,
+    // Права «до» — копія після наміру: до нього її звірено з ціллю, а намір
+    // лише перейменовує й додає колонки (платформна спека §6.6)
+    widenedRights(analysis.rights, target.rights)
   )
   // Слід кроків двигуна — від копії після наміру, у нових іменах, і
   // перекладається в старі (спека промоції §7.2)
@@ -2124,6 +2146,11 @@ type CloneAnalysis =
       steps: PlanStep[]
       /** Модель копії після наміру: вихідний стан кроків двигуна. */
       model: CatalogModel
+      /**
+       * Права цілі під новими іменами: копія після наміру без колонок, які він
+       * додав, — на цілі їх немає.
+       */
+      rights: ObjectRights
       /** Таблиці й колонки, які створюють кроки двигуна (`createdByPlan`). */
       created: CreatedByPlan
       /** Намір разом із тимчасовими іменами канонічних перейменувань. */
@@ -2176,6 +2203,31 @@ async function runOnClone(
 }
 
 /**
+ * Права копії після наміру без колонок, які додав сам намір (`ADD COLUMN`
+ * незмаплених цілей кроків даних): для цілі вони нові, як і колонки кроків
+ * двигуна, тож їхні права розширенням не є.
+ */
+function withoutAddedColumns(
+  rights: ObjectRights,
+  record: PromotionRecord
+): ObjectRights {
+  const added = new Set(
+    record.tables.flatMap((t) =>
+      addedColumns(record, t.schema, t.from).map(
+        (column) =>
+          `${quoteIdent(t.schema)}.${quoteIdent(t.to)}.${quoteIdent(column)}`
+      )
+    )
+  )
+  return {
+    ...rights,
+    objects: rights.objects.filter(
+      (o) => o.kind !== "column" || !added.has(o.ident)
+    ),
+  }
+}
+
+/**
  * Посилання дії двигуна (нові імена наміру промоції) в іменах цілі до
  * наміру: таблиця — за `tablesNewToOld`, об'єкт, відведений вбік, — за
  * `tempNames`. Індекс адресується без таблиці, тож його ім'я лишається.
@@ -2206,6 +2258,9 @@ async function analyseOnClone(p: {
   scratch: ApplyDatabase
   clone: DbConnection
   scope: EngineScope
+  /** Дієві права цілі: копія до наміру мусить мати ті самі. */
+  live: ObjectRights
+  record: PromotionRecord
   intent: RenameIntent
   /** Таблиці одиниці в старих іменах: їхні колонки й обмеження займає намір. */
   oldTables: readonly TableName[]
@@ -2229,6 +2284,8 @@ async function analyseOnClone(p: {
   ) => ReturnType<typeof backfillActions>
 }): Promise<CloneAnalysis> {
   const { engine, scratch, clone, scope, parse } = p
+  const rightsOf = (): Promise<ObjectRights> =>
+    scratch.transaction(clone, "rollback", (tx) => readRights(tx, scope))
   try {
     // Тимчасові імена наміру вже зайняті — відмова плану, а не сирий
     // `42701`/`42P07` кроку наміру на копії
@@ -2246,6 +2303,14 @@ async function analyseOnClone(p: {
             names: taken.join(", "),
           }),
         ],
+      }
+    // Права копії стають правами цілі «до», тож мусять їм дорівнювати: ширша
+    // копія сховала б розширення, бо право, якого ціль не дає, було б наявним
+    const unlike = rightsDifference(p.live, await rightsOf())
+    if (unlike.length > 0)
+      return {
+        ok: false,
+        diagnostics: [clonedUnlike("rights", limited(unlike))],
       }
     // Форма сторожа приведення кроків даних (спека промоції §7.2) —
     // до кроків наміру: вираз написано в старих іменах
@@ -2271,6 +2336,7 @@ async function analyseOnClone(p: {
       id: stepId(renames.length + i),
     }))
     await runOnClone(scratch, clone, names)
+    const rights = withoutAddedColumns(await rightsOf(), p.record)
 
     const extracted = await engine.extract(clone, scope)
     const enginePlan = engine.plan(extracted.catalog, p.desired, scope, {
@@ -2336,6 +2402,7 @@ async function analyseOnClone(p: {
       ok: true,
       steps,
       model: extracted.model,
+      rights,
       created: createdByPlan(actions),
       intent: withTempNames(p.intent, canonical.tempNames),
       equivalence,
@@ -2803,8 +2870,6 @@ function cloneMismatch(
   live: Witness,
   copy: Witness
 ): EngineDiagnostic[] {
-  const mismatch = (how: string, detail: string) =>
-    applyDiagnostic("plan.clone-mismatch", "error", { how, detail })
   const out: EngineDiagnostic[] = []
   const copyToLive = engine.plan(
     copy.extracted.catalog,
@@ -2816,7 +2881,7 @@ function cloneMismatch(
   out.push(...errorsOf(copyToLive))
   if (actions.length > 0)
     out.push(
-      mismatch(
+      clonedUnlike(
         "plan",
         `${actions.length} engine action(s), the first is \`${actions[0]!.sql}\``
       )
@@ -2829,18 +2894,9 @@ function cloneMismatch(
     { columnOrder: true }
   )
   if (differences.length > 0)
-    out.push(
-      mismatch(
-        "model",
-        differences
-          .slice(0, MISMATCH_PATH_LIMIT)
-          .map((d) => d.path)
-          .concat(differences.length > MISMATCH_PATH_LIMIT ? ["…"] : [])
-          .join(", ")
-      )
-    )
+    out.push(clonedUnlike("model", limited(differences.map((d) => d.path))))
   const sections = differingAcross(live.fingerprint, copy.fingerprint)
   if (sections.length > 0)
-    out.push(mismatch("fingerprint", sections.join(", ")))
+    out.push(clonedUnlike("fingerprint", sections.join(", ")))
   return out
 }

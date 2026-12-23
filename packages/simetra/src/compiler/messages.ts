@@ -5557,12 +5557,30 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "apply.permission-required": {
     en: (p) =>
-      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), or a promotion's access change, delete or update semantics, removal or repair of existing values`,
+      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), a right wider than the database gives now, or a promotion's access change, delete or update semantics, removal or repair of existing values${
+        p.access === undefined
+          ? ""
+          : `. The plan changes access: ${p.access}. Rule: a change that gives a role or PUBLIC a right it does not have on an existing object, and any access change of a promoted table, is applied only with its access: item allowed`
+      }`,
     uk: (p) =>
-      `Пункти плану ${p.items} потребують явного дозволу: крок, що знищує дані чи знімає гарантію, дрейф (зміна бази повз платформу) або зміна доступу, семантика видалення чи оновлення, видалення чи ремонт наявних значень промоції`,
+      `Пункти плану ${p.items} потребують явного дозволу: крок, що знищує дані чи знімає гарантію, дрейф (зміна бази повз платформу), право, ширше за те, що база дає зараз, або зміна доступу, семантика видалення чи оновлення, видалення чи ремонт наявних значень промоції${
+        p.access === undefined
+          ? ""
+          : `. План змінює доступ: ${p.access}. Правило: зміна, що дає ролі чи PUBLIC право, якого вони на наявному об'єкті не мають, і будь-яка зміна доступу промотованої таблиці застосовується лише з дозволеним пунктом access:`
+      }`,
     hint: {
-      en: "Review these items in the plan and allow each one: a step by its id, drift by the word drift, a promotion item by its access:, delete:, update:, remove: or repair: token.",
-      uk: "Перегляньте ці пункти в плані й дозвольте кожен: крок — за його id, дрейф — словом drift, пункт промоції — його токеном access:, delete:, update:, remove: чи repair:.",
+      en: (p) =>
+        `Review these items in the plan and allow each one: a step by its id, drift by the word drift, any other item by its access:, delete:, update:, remove: or repair: token.${
+          p.allow === undefined
+            ? ""
+            : ` For the access change add --allow '${p.allow}' (the allow list of the apply tool over MCP); if the access must stay as it is, narrow the grant in the metadata or sql/ and plan again.`
+        }`,
+      uk: (p) =>
+        `Перегляньте ці пункти в плані й дозвольте кожен: крок — за його id, дрейф — словом drift, решту — токеном access:, delete:, update:, remove: чи repair:.${
+          p.allow === undefined
+            ? ""
+            : ` Для зміни доступу додайте --allow '${p.allow}' (через MCP — список allow інструмента apply); якщо доступ має лишитися, звузьте грант у метаданих чи sql/ і сплануйте знову.`
+        }`,
     },
   },
   "apply.permission-unknown": {
@@ -5571,8 +5589,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Дозволені пункти ${p.items} відсутні в плані або не потребують дозволу`,
     hint: {
-      en: "Allow only the ids of destructive and relaxation steps of this plan, drift only when the plan reports drift, and only the promotion items (access:, delete:, update:, remove:, repair:) the plan lists; a stale item means the permission was given for another plan.",
-      uk: "Дозволяйте лише id деструктивних кроків і послаблень цього плану, drift — лише коли план повідомляє дрейф, і лише ті пункти промоції (access:, delete:, update:, remove:, repair:), які план перелічує; застарілий пункт означає, що дозвіл давали іншому плану.",
+      en: "Allow only the ids of destructive and relaxation steps of this plan, drift only when the plan reports drift, and only the access:, delete:, update:, remove: and repair: items the plan lists; a stale item means the permission was given for another plan.",
+      uk: "Дозволяйте лише id деструктивних кроків і послаблень цього плану, drift — лише коли план повідомляє дрейф, і лише ті пункти access:, delete:, update:, remove: і repair:, які план перелічує; застарілий пункт означає, що дозвіл давали іншому плану.",
     },
   },
   "apply.first-apply": {

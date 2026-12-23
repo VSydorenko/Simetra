@@ -555,6 +555,9 @@ describe.concurrent("promotion lifecycle", () => {
       const byCodeUnits = (lines: string[]) => [...lines].sort()
       const command = (table: string, privileges: string) =>
         `extra grant:grant:table:app.${table}:simetra_command:${privileges}`
+      // Ті самі гранти ще й розширенням дієвих прав (платформна спека §6.6)
+      const widened = (object: string, ...privileges: string[]) =>
+        privileges.map((p) => `grants ${p} on ${object} to simetra_command`)
       expect(data.permissionItems).toEqual([
         {
           token: "access:app.item",
@@ -566,7 +569,17 @@ describe.concurrent("promotion lifecycle", () => {
             command("item", "insert(id)"),
             command("item", "select"),
             command("item", "update(deletion_mark)"),
-          ]),
+          ]).concat(
+            byCodeUnits([
+              ...widened("column app.item.code", "INSERT", "UPDATE"),
+              ...widened("column app.item.deletion_mark", "UPDATE"),
+              ...widened("column app.item.description", "INSERT", "UPDATE"),
+              ...widened("column app.item.group_id", "INSERT", "UPDATE"),
+              ...widened("column app.item.id", "INSERT"),
+              ...widened("relation app.item", "SELECT"),
+              `grants SELECT on relation app.item to ${USER}`,
+            ])
+          ),
         },
         {
           token: "access:app.item_lines",
@@ -577,7 +590,20 @@ describe.concurrent("promotion lifecycle", () => {
             command("item_lines", "insert(line_number),update(line_number)"),
             command("item_lines", "insert(parent_id)"),
             command("item_lines", "insert(qty),update(qty)"),
-          ]),
+          ]).concat(
+            byCodeUnits([
+              ...widened("column app.item_lines.id", "INSERT"),
+              ...widened(
+                "column app.item_lines.line_number",
+                "INSERT",
+                "UPDATE"
+              ),
+              ...widened("column app.item_lines.parent_id", "INSERT"),
+              ...widened("column app.item_lines.qty", "INSERT", "UPDATE"),
+              ...widened("relation app.item_lines", "DELETE", "SELECT"),
+              `grants SELECT on relation app.item_lines to ${USER}`,
+            ])
+          ),
         },
         {
           token: "delete:app.item.item_group_id_fkey",

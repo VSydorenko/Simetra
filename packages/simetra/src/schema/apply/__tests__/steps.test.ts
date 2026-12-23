@@ -1139,6 +1139,29 @@ describe("checkPermissions", () => {
       { token: "delete:app.items.items_group_fkey", summary: [] },
       { token: "access:app.items", summary: [] },
     ]
+    it("names the right and the token of a missing access item, and only of it", () => {
+      const items = [
+        {
+          token: "access:function:app.f",
+          summary: ["grants EXECUTE on function app.f(integer) to public"],
+        },
+        { token: "access:app.items", summary: ["missing policy:app.items.p"] },
+        { token: "remove:app.items", summary: ["Items#comment"] },
+      ]
+      expect(
+        checkPermissions(
+          { steps: steps(), drift: null, permissionItems: items },
+          ["access:app.items", "s1"]
+        ).map((d) => d.params)
+      ).toEqual([
+        {
+          items: "access:function:app.f, remove:app.items, s3",
+          access: "grants EXECUTE on function app.f(integer) to public",
+          allow: "access:function:app.f",
+        },
+      ])
+    })
+
     const checkPromotion = (allow: string[]) =>
       checkPermissions(
         { steps: steps(), drift: null, permissionItems },

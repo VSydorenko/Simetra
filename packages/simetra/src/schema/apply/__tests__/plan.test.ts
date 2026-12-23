@@ -1125,12 +1125,16 @@ async function promotedTag(domain: Domain = policyDomain) {
   return { before, desired, records }
 }
 
+/** Права межі, як їх повертає читання: фейкові бази об'єктів не мають. */
+const NO_RIGHTS = { rights: '{"objects":[],"rights":[]}' }
+
 /** Копія цілі гілки промоції: усе читає порожнім, кроки наміру приймає. */
 const emptyScratch: ApplyDatabase = {
   statement: () => Promise.reject(new Error("no statement expected")),
   transaction: (_db, _end, fn) =>
     fn({
-      query: async <R extends Record<string, unknown>>() => [] as R[],
+      query: async <R extends Record<string, unknown>>(sql: string) =>
+        (sql.includes("as rights") ? [NO_RIGHTS] : []) as unknown as R[],
       extract: () => Promise.reject(new Error("no extract expected")),
     }),
 }
@@ -1263,7 +1267,7 @@ async function fakeTarget(
     if (sql.includes("rolname AS name"))
       return (params[0] as string[]).map((name) => ({ name }))
     if (sql.includes("AS session")) return [{ session: "app" }]
-    if (sql.includes("surface_rel")) return [fingerprint]
+    if (sql.includes("surface_rel")) return [{ ...fingerprint, ...NO_RIGHTS }]
     if (sql.includes("current_setting(s.name)"))
       return (params[0] as string[]).map(() => ({ value: "on" }))
     if (sql.includes("AS source_owned")) {

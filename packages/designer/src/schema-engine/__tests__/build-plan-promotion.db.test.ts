@@ -181,14 +181,18 @@ describe.concurrent("buildPlan", () => {
         },
       ])
       // `access:app.counterparty` — згенерований грант читання таблиці виду
+      // `access:schema:app` — у схемі прийнятих таблиць ролі платформи ще не мали
+      // `USAGE`, а види його потребують (платформна спека §6.6)
       expect(artifact.permissionItems.map((i) => i.token)).toEqual([
         "access:app.counterparty",
         "access:app.counterparty_contacts",
+        "access:schema:app",
         "remove:app.counterparty",
       ])
-      expect(artifact.requiredPermissions.slice(0, 3)).toEqual([
+      expect(artifact.requiredPermissions.slice(0, 4)).toEqual([
         "access:app.counterparty",
         "access:app.counterparty_contacts",
+        "access:schema:app",
         "remove:app.counterparty",
       ])
       // Блокування — у старих іменах, до кроку наміру
@@ -207,6 +211,30 @@ describe.concurrent("buildPlan", () => {
           .map((d) => d.code)
       ).toEqual(["plan.schema-only-proof"])
       expect(errors(outcome)).toEqual([])
+    })
+
+    it("refuses when the copy it analyses gives wider rights than the target", async () => {
+      // Лише перша копія: з неї план бере права «до». Копія доказу точна, тож
+      // її звірка цієї різниці не бачить
+      let clones = 0
+      const wider: SchemaEngine = {
+        ...engine,
+        withTargetClone: (o, target, scope, fn) =>
+          engine.withTargetClone(o, target, scope, async (clone) => {
+            if (++clones === 1)
+              await query(clone.url, `grant select on ${OLD} to ${ANON}`)
+            return fn(clone)
+          }),
+      }
+      const outcome = await planPromotion(await promoted(), { engine: wider })
+      expect(outcome.status).toBe("refused")
+      expect(params(outcome, "plan.clone-mismatch")).toEqual([
+        {
+          how: "rights",
+          detail: `extra grants SELECT on relation ${OLD} to ${ANON}`,
+        },
+      ])
+      expect(clones).toBe(1)
     })
 
     it("drops the derived search column of a promoted table before its source changes type", async () => {

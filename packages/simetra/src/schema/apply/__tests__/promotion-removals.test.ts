@@ -1385,7 +1385,7 @@ describe("access and permission items", () => {
         dependents: ["policy app.debts.debts_read", "view app.items_view"],
       },
     ])
-    expect(promotionPermissionItems(changes, [], [], [])).toEqual([
+    expect(promotionPermissionItems(changes, [], [], [], [])).toEqual([
       {
         token: "access:app.catalog_items",
         summary: [
@@ -1395,6 +1395,37 @@ describe("access and permission items", () => {
           "dependent view app.items_view",
         ],
       },
+    ])
+  })
+
+  it("puts widened rights into the item of the promoted table", () => {
+    const changes = [
+      {
+        table: { schema: "app", name: "items" },
+        policies: ["missing policy:app.items.items_read"],
+        grants: [],
+        dependents: [],
+      },
+    ]
+    const widened = [
+      {
+        token: "access:app.items",
+        summary: ["grants SELECT on relation app.items to r"],
+      },
+      {
+        token: "access:schema:app",
+        summary: ["grants USAGE on schema app to r"],
+      },
+    ]
+    expect(promotionPermissionItems(changes, [], [], [], widened)).toEqual([
+      {
+        token: "access:app.items",
+        summary: [
+          "missing policy:app.items.items_read",
+          "grants SELECT on relation app.items to r",
+        ],
+      },
+      widened[1],
     ])
   })
 
@@ -1438,7 +1469,7 @@ describe("access and permission items", () => {
       },
     ])
     expect(
-      promotionPermissionItems(changes, [], [], []).map((i) => i.token)
+      promotionPermissionItems(changes, [], [], [], []).map((i) => i.token)
     ).toEqual(["access:app.items"])
     // Той самий доступ — жодної зміни й жодного пункту
     const same = model(
@@ -1687,6 +1718,7 @@ describe("access and permission items", () => {
         },
       ],
       [],
+      [],
       []
     )
     // Порядок — група (`delete:` перед `update:`), далі кодові одиниці
@@ -1772,7 +1804,7 @@ describe("access and permission items", () => {
       parse
     )
     expect(steps.map((s) => s.class)).toEqual(["catalogOnly"])
-    const permissionItems = promotionPermissionItems([], [], removals, [])
+    const permissionItems = promotionPermissionItems([], [], removals, [], [])
     expect(permissionItems).toEqual([
       {
         token: "remove:app.items",
@@ -1839,7 +1871,7 @@ describe("access and permission items", () => {
       parse
     )
     expect(steps.map((s) => s.class)).toEqual(["catalogOnly"])
-    expect(promotionPermissionItems([], [], removals, [])).toEqual([
+    expect(promotionPermissionItems([], [], removals, [], [])).toEqual([
       {
         token: "remove:app.catalog_items",
         summary: ["tables.app.items.columns.org_ref.default"],
@@ -1892,7 +1924,7 @@ describe("access and permission items", () => {
         tables: [{ schema: "app", name: "items_lines" }],
       },
     ])
-    const permissionItems = promotionPermissionItems([], [], removals, [])
+    const permissionItems = promotionPermissionItems([], [], removals, [], [])
     expect(permissionItems.map((i) => i.token)).toEqual([
       "remove:app.items_lines",
     ])
@@ -1920,7 +1952,7 @@ describe("access and permission items", () => {
       model([table("items")])
     )
     expect(removals.map((r) => r.covered)).toEqual(["rowRule"])
-    expect(promotionPermissionItems([], [], removals, [])).toEqual([])
+    expect(promotionPermissionItems([], [], removals, [], [])).toEqual([])
   })
 })
 
