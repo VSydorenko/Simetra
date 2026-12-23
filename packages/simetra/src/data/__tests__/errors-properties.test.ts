@@ -906,6 +906,47 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         ),
     },
   ],
+  "data.value-not-copyable": [
+    {
+      site: "data-writer.ts",
+      channels: ["values", "baseValues", "rowKey"],
+      delivery: "thrown",
+      run: (p) =>
+        writerOf(runtimeWith()).update(
+          TASK,
+          p.key("rowKey"),
+          { title: p.text("values") },
+          {
+            expectedVersion: 1,
+            baseValues: { title: [new Set([p.text("baseValues")])] },
+          }
+        ),
+    },
+    {
+      site: "data-writer.ts",
+      channels: ["creatorMember"],
+      delivery: "thrown",
+      run: (p) =>
+        writerOf(runtimeWith()).create(
+          ORG,
+          {},
+          { creatorMember: { user: new Set([p.key("creatorMember")]) } }
+        ),
+    },
+    {
+      site: "data-writer.ts",
+      channels: ["values", "lineKey", "rowKey"],
+      delivery: "thrown",
+      run: (p) =>
+        writerOf(runtimeWith()).addLine(
+          TASK,
+          p.key("rowKey"),
+          "lines",
+          p.line("lineKey"),
+          { comment: new Set([p.text("values")]) }
+        ),
+    },
+  ],
   "data.creator-member-not-taken": [
     {
       site: "store/overlay.ts",
