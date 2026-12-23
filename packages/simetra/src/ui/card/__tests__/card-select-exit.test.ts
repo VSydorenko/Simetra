@@ -243,7 +243,7 @@ describe("CardHost — відкритий список вибору зникає
   })
 })
 
-describe("CardHost — заголовок не називає схованого рядка (І2)", () => {
+describe("CardHost — заголовок не називає схованого рядка", () => {
   const heading = (o: Opened) => o.container.querySelector("h1")!.textContent
 
   it.each(ENDS)("%s — у жодному кадрі", async (_, row, event) => {
