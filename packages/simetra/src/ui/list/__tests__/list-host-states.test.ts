@@ -413,6 +413,16 @@ describe("фокус, чий елемент зник", () => {
     )
   })
 
+  // Перечитування монтує список наново, а тут він той самий: область прокрутки
+  // не перехоплює фокуса, який належить сусідові.
+  it("рядок зник із даних того самого списку — фокус на наступному", async () => {
+    const o = await open()
+    o.row(2).focus()
+    o.show({ rows: (rows) => rows.filter((row) => row.key !== key(2)) })
+    expect(o.slot(2)).toBeNull()
+    expect(document.activeElement).toBe(o.row(3))
+  })
+
   it("прокрутка винесла рядок за вікно — фокус на області прокрутки", async () => {
     const o = await open(60)
     const scroll = o.c.querySelector<HTMLElement>("[data-scroll]")!
