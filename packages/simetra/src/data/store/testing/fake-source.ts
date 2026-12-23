@@ -120,6 +120,12 @@ export interface FakeReadLog {
   error?: unknown
 }
 
+/** One answer of the fake: its version epoch and the read parts it brought. */
+export interface FakeAnswer {
+  readonly epoch: string | null
+  readonly reads: readonly FakeReadLog[]
+}
+
 /** One part of a request as the fake received it. */
 export interface FakePart {
   readonly type: "query" | "rights" | "version"
@@ -250,6 +256,11 @@ export interface FakeSource {
   readonly pending: readonly FakeRead[]
   /** Every read received, in order. */
   readonly log: readonly FakeReadLog[]
+  /**
+   * Hears every answer as it leaves the fake, before the core does: the parts
+   * of one read request, or one `run` (`reads` is empty).
+   */
+  onAnswer(listener: (answer: FakeAnswer) => void): void
   /** Requests received and not yet fully delivered. */
   readonly inFlight: number
   /** The largest {@link inFlight} seen since creation or {@link resetCounters}. */
@@ -470,6 +481,10 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   const oversized = new Set<string>()
   const pending: FakeRead[] = []
   const log: FakeReadLog[] = []
+  const answerListeners: ((answer: FakeAnswer) => void)[] = []
+  const answered = (answer: FakeAnswer) => {
+    for (const listener of answerListeners) listener(answer)
+  }
   let clock = 0
   // Видимість — теж ревізії на годиннику: відповідь на мить `at` бачить
   // права тієї миті (застаріла репліка разом зі зміною доступу).
@@ -965,6 +980,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     }
     switch (fake.afterWrite) {
       case undefined:
+        answered({ epoch: value.epoch, reads: [] })
         return value
       case "applied":
         throw new CommandFailure({ code: "command.internal", fate: "applied" })
@@ -996,11 +1012,13 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         inFlight++
         maxInFlight = Math.max(maxInFlight, inFlight)
         const slots: WireReadParts["items"][number][] = []
+        const reads: FakeReadLog[] = []
         let left = items.length
         let rejected = false
         const settle = () => {
           if (rejected || --left > 0) return
           inFlight--
+          answered({ epoch: fake.epoch, reads })
           resolve({ epoch: fake.epoch, items: slots })
         }
         const fail = (error: unknown) => {
@@ -1086,6 +1104,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
             issuedAt: clock,
           }
           log.push(entry)
+          reads.push(entry)
           let done = false
           const deliver = (outcome: () => WireReadResult) => {
             if (done) throw new Error("fake: read already delivered")
@@ -1206,6 +1225,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     },
     get log() {
       return log
+    },
+    onAnswer(listener) {
+      answerListeners.push(listener)
     },
     get inFlight() {
       return inFlight

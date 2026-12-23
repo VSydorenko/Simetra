@@ -2,11 +2,20 @@ import { channelTopic } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
 import { coreInternals, createCore, type CoreSession } from "../core"
+import { mutationStatus } from "../mutation-status"
 import { QUIET_MS } from "../receiver"
 import { DISCARDS_MAX } from "../session"
 import { createCoreSource, createReadLimiter } from "../source"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import type { CoreLimits, Key, ViewHandle, ViewSpec } from "../types"
+import type {
+  CoreLimits,
+  Key,
+  Mutation,
+  Values,
+  ViewHandle,
+  ViewSpec,
+} from "../types"
+import { REREAD_TIMEOUT_MS } from "../writer"
 import {
   ORG,
   S,
@@ -216,6 +225,108 @@ describe("a refused write whose key re-read was not applied (row 5)", () => {
     h.fake.deliverAll()
     await advance(BEFORE_INTERVAL)
     expect(shown(rowOf(card)).version).toBeGreaterThan(version)
+  })
+})
+
+/*
+ * Відмову забрала новіша правка (`supersede`), доки перечитування ключа ще
+ * летить: вимога збою — виглядам об'єкта, а не запису журналу, тож вихід
+ * відмови її не скасовує. Стерта картка ключа стає `purged` і не читається,
+ * тому наслідок видно на картці іншого рядка.
+ */
+describe("a refusal left the journal while its key re-read was open, then the re-read fails", () => {
+  const BUSY: Refusal = { code: "command.busy", fate: "not_applied" }
+  const INTERNAL: Refusal = { code: "command.internal", fate: "not_applied" }
+  const LOST: Refusal = { code: "command.unavailable", fate: "unknown" }
+
+  /** Two cards, foreign changes of both rows, the key re-reads and `run`s held. */
+  const world = async () => {
+    const h = harness()
+    seed(h.fake, 2, 2)
+    const { card, version } = await mounted(h)
+    const other = h.core.view(cardView(2))
+    watch(other)
+    await settle()
+    h.port.hold = true
+    h.fake.hold = isKeys
+    for (const n of [1, 2]) h.fake.edit(TASK, key(n), { notes: "theirs" })
+    const notesOf = (view: ViewHandle) => shown(rowOf(view)).values.notes
+    return {
+      h,
+      card,
+      notesOf,
+      edit: (title: string) =>
+        h.core.update(
+          TASK,
+          K,
+          { title },
+          { expectedVersion: version, baseValues: { title: "t1" } }
+        ),
+      command: (values: Values) =>
+        h.core.update(TASK, K, values, { expectedVersion: version }),
+      answer: async (refusal: Refusal) => {
+        h.port.refuse = refusal
+        h.port.release()
+        await settle()
+        h.port.refuse = undefined
+      },
+      purge: () =>
+        h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token()),
+      /** The open re-read of the key fails: the other card is read before the interval. */
+      failReread: async () => {
+        expect(h.fake.pending.filter(isKeys)).toHaveLength(1)
+        await advance(REREAD_TIMEOUT_MS - 1_000)
+        expect(notesOf(other)).not.toBe("theirs")
+        h.fake.take(isKeys).fail("command.unavailable")
+        // Вигляди за вимогою читають теж ключами.
+        h.fake.hold = undefined
+        await advance(BEFORE_INTERVAL)
+        expect(notesOf(other)).toBe("theirs")
+      },
+    }
+  }
+  const stateOf = (m: Mutation) => mutationStatus(m)!.state
+
+  it.each([
+    { name: "command.internal", refusal: INTERNAL, purged: false },
+    { name: "unknown", refusal: LOST, purged: false },
+    { name: "command.internal, erased", refusal: INTERNAL, purged: true },
+    { name: "unknown, erased", refusal: LOST, purged: true },
+  ])(
+    "$name, taken out by a newer edit: the views are read, the newer edit starts",
+    async ({ refusal, purged }) => {
+      const t = await world()
+      const older = t.edit("mine")
+      await t.answer(refusal)
+      if (purged) t.purge()
+      const newer = t.edit("c")
+      expect(stateOf(older)).toBe("settled")
+      expect(stateOf(newer)).toBe("queued")
+      expect(t.h.inspect.mutations().map((m) => m.id)).toEqual([newer.id])
+      await t.failReread()
+      if (!purged) expect(t.notesOf(t.card)).toBe("theirs")
+      expect(stateOf(newer)).toBe("pending")
+      expect(t.h.port.runs).toBe(2)
+    }
+  )
+
+  // Ключ під відкритим перечитуванням відмови зайнятий, тож правка, що вже
+  // стартувала, має своє перечитування — версійного шляху.
+  it("a refusal erased behind a started edit whose own re-read is open: the views are read, the key is free", async () => {
+    const t = await world()
+    const older = t.command({ notes: "z" })
+    await t.answer(BUSY)
+    const newer = t.edit("c")
+    await t.answer(VERSION)
+    expect([older, newer].map(stateOf)).toEqual(["failed", "pending"])
+    t.purge()
+    expect(stateOf(older)).toBe("settled")
+    expect(t.h.inspect.mutations()).toMatchObject([
+      { id: newer.id, state: "pending", erased: true },
+    ])
+    await t.failReread()
+    expect(t.h.inspect.keyBusy(TASK, K)).toBe(false)
+    expect(stateOf(t.edit("d"))).toBe("pending")
   })
 })
 
