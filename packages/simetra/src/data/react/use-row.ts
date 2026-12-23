@@ -65,8 +65,8 @@ export interface UseRowResult {
    * close of the same event is already there. For judging in an event handler
    * what an exit would lose; never for display (use {@link row}) and never for
    * a consent of the user, which belongs to the frame they saw. `purged` — the
-   * runtime of this frame was closed or replaced; `false` while there was none
-   * yet. A missing `row` alone means no loss: the header is not read, or the
+   * runtime of this frame was closed or replaced, or the access to the row was
+   * withdrawn; `false` while there was no runtime yet. A missing `row` alone means no loss: the header is not read, or the
    * card was unmounted and its view released. Do not rely on it after unmount.
    */
   now(): { readonly row: RowView | undefined; readonly purged: boolean }

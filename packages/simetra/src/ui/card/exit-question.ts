@@ -21,11 +21,12 @@ interface StoppedMove {
 /**
  * Guards the exits of a card and returns the question to render, `null`
  * while there is none. `atRisk` answers for the moment of the call and is
- * stable; `purged` — the view of the card was closed.
+ * stable; `purged` answers for the same moment whether the view of the card
+ * was closed.
  */
 export function useExitQuestion(
   atRisk: () => ExitRisk,
-  purged: boolean
+  purged: () => boolean
 ): ReactElement | null {
   // Зупинений перехід — у посиланні, бо сторож відповідає між кадрами; стан
   // лише дає кадр, у якому факт буде прочитано знову.
@@ -75,7 +76,7 @@ export function useExitQuestion(
     if (exitAnswer(atRisk(), "inApp") !== "leave") return
     // Картку закрито: зупинений перехід застарів і побіг би поруч із
     // перенаправленням на вхід, яке сторож уже не зупиняє.
-    if (purged) take()
+    if (purged()) take()
     else release()
   })
   useEffect(() => {
