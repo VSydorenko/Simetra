@@ -287,6 +287,35 @@ describe("a narrowing of rights restarts a load of a shown view", () => {
     }
   )
 
+  // Дозволених рядків рівно межа, понад неї — лише рядок забороненої пари.
+  // Без звуження та сама відповідь список обрізає: контроль, що межу перейдено.
+  it.each([
+    ["the pair revoked", true, { atEnd: true, truncated: false }],
+    ["no narrowing", false, { atEnd: false, truncated: true }],
+  ])(
+    "full at exactly fullLimit allowed rows, %s while refresh() flies",
+    async (_, revoked, marks) => {
+      const h = open({ fullLimit: 2 })
+      for (const n of [1, 2]) add(h, n)
+      const { view, seen } = await shown(h, FULL)
+      add(h, 3, T)
+      h.fake.hold = isPage
+      view.refresh()
+      await settle()
+      expect(h.fake.pending).toHaveLength(1)
+      const from = seen.length
+      if (revoked) await narrow(h, ONLY_S(), [S])
+      await late(h)
+      expect(marksOf(view)).toEqual(marks)
+      expect(keysShown(view)).toEqual(keys(1, 2))
+      if (revoked)
+        for (const snap of seen.slice(from))
+          expect({ atEnd: snap.atEnd, truncated: snap.truncated }).toEqual(
+            marks
+          )
+    }
+  )
+
   // Звуження приходить частіше, ніж відповідь: нове завантаження чекає, доки
   // осяде старе, тож усі звуження за цей час коштують одного.
   it.each([2, 3, 5])(
