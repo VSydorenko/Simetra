@@ -140,7 +140,7 @@ describe("an action opens the view anew", () => {
       expect(view.getSnapshot().status).toBe("purged")
       await CAUSES["the rights snapshot"].giveBack(w)
       first.stop()
-      if (how === "preload") w.core.preload(SPECS[place])
+      if (how === "preload") void w.core.preload(SPECS[place])
       else watch(view)
       await settle()
       expect(view.getSnapshot().status).toBe("ready")
@@ -153,7 +153,7 @@ describe("an action opens the view anew", () => {
     "%s: the first subscriber of a view that only a preload held",
     async (place) => {
       const w = await openRow(BOTH)
-      w.core.preload(SPECS[place])
+      void w.core.preload(SPECS[place])
       await settle()
       await CAUSES["the rights snapshot"].lose(w)
       const view = w.core.view(SPECS[place])
