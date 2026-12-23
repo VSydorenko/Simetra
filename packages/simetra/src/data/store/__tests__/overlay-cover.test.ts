@@ -235,6 +235,127 @@ describe("an erased refusal is covered by any newer mutation", () => {
   })
 })
 
+describe("a newer mutation that drops without a run", () => {
+  const ERASED = { ok: false, error: { code: "data.mutation-erased" } }
+  const CHANGED: CommandError = {
+    code: "command.unauthenticated",
+    reason: "session-changed",
+    fate: "not_applied",
+  }
+
+  /** A newer edit that started and waits for the re-read of its base: no `run` yet. */
+  async function waiting(older: Write, error: CommandError) {
+    const t = await open()
+    const refused = older(t)
+    await t.answer(error)
+    // Непідтверджена клітинка: правка стартує з перечитування, а не з `run`.
+    t.h.core.commit((w) => w.markStale(TASK, [K], 9), t.h.core.token())
+    holdReads(t.h.fake)
+    const { runs } = t.h.port
+    const newer = t.edit({ notes: "z" }, { notes: "body 1" })
+    expect(stateOf(newer)).toBe("pending")
+    expect(t.journal()).toEqual([refused.id, newer.id])
+    const drop = async () => {
+      t.purge()
+      t.h.fake.hold = undefined
+      t.h.fake.deliverAll()
+      expect(await newer.settled).toMatchObject(ERASED)
+      await settle()
+      expect(stateOf(newer)).toBe("dropped")
+      expect(t.h.port.runs).toBe(runs)
+      expect(t.h.inspect.keyBusy(TASK, K)).toBe(false)
+    }
+    return { t, refused, drop }
+  }
+
+  // Обидві долі хост дістав через `settled`, а значення стерто з правами:
+  // порожній журнал нічого не ховає.
+  it("an erased refusal leaves for it: the journal is empty, both settled", async () => {
+    const { t, refused, drop } = await waiting(
+      edit({ title: "b" }, { title: "t1" }),
+      BUSY
+    )
+    await drop()
+    expect(t.journal()).toEqual([])
+    expect(await refused.settled).toMatchObject({ ok: false, error: BUSY })
+    expect(statusOf(refused)).toMatchObject(left)
+  })
+
+  it("an erased unknown stays: nobody has shown its fate", async () => {
+    const { t, refused, drop } = await waiting(
+      edit({ title: "b" }, { title: "t1" }),
+      LOST
+    )
+    await drop()
+    expect(t.journal()).toEqual([refused.id])
+    expect(statusOf(refused)).toMatchObject({
+      state: "unknown",
+      dismiss: expect.any(Function),
+    })
+  })
+
+  // Та, що чекала в черзі, вийшла зі стиранням і не покриває нікого.
+  it("an erased refusal stays when the newer one never started", async () => {
+    const t = await open()
+    holdReads(t.h.fake)
+    const refused = t.edit({ title: "b" }, { title: "t1" })
+    await t.answer(INTERNAL)
+    const newer = t.edit({ notes: "z" }, { notes: "body 1" })
+    expect(stateOf(newer)).toBe("queued")
+    t.purge()
+    expect(await newer.settled).toMatchObject(ERASED)
+    expect(t.h.inspect.mutations()).toMatchObject([
+      { id: refused.id, state: "failed", erased: true },
+    ])
+    expect(statusOf(refused)).toHaveProperty("cancel")
+  })
+
+  // Стирання бере чергу цілою. Стерта лише новіша лишила б у журналі
+  // значення, на яке прав уже немає; новіша іншого ключа чужої не бере.
+  it("a purge erases the older refusal too, and only of its key", async () => {
+    const t = await open()
+    const other = t.command({ title: "x" }, key(2))
+    await t.answer(BUSY)
+    const { t: same, refused, drop } = await waiting(mark, BUSY)
+    await drop()
+    expect(same.journal()).toEqual([])
+    expect(stateOf(refused)).toBe("settled")
+    t.command({ title: "c" })
+    t.purge()
+    expect(t.h.inspect.mutations()).toMatchObject([
+      { id: other.id, state: "failed", erased: false },
+      { erased: true },
+    ])
+  })
+
+  // Відмову зі значенням забирає лише мутація, що стоїть у журналі, а не
+  // та, що з нього випадає: інакше обидві правки зникли б без сліду.
+  it.each([
+    {
+      name: "a refusal it covers in part",
+      older: command({ title: "b", notes: "y" }),
+      error: BUSY,
+      fields: { title: "b", notes: "y" },
+    },
+    {
+      name: "an unknown it covers",
+      older: command({ title: "b" }),
+      error: LOST,
+      fields: { title: "b" },
+    },
+  ])("$name keeps its value", async ({ older, error, fields }) => {
+    const t = await open()
+    const refused = older(t)
+    const newer = t.command({ title: "c" })
+    await t.answer(error)
+    expect(stateOf(newer)).toBe("pending")
+    await t.answer(CHANGED)
+    expect(stateOf(newer)).toBe("dropped")
+    expect(t.journal()).toEqual([refused.id])
+    expect(t.fieldsOf()).toEqual(fields)
+  })
+})
+
 describe("a covered unknown", () => {
   /** An `unknown` edit with a newer edit of its field in the queue. */
   const lost = async (t: World, newer: Write) => {
@@ -293,6 +414,20 @@ describe("a covered unknown", () => {
     expect(t.journal()).toEqual([next.id])
   })
 
+  // Стерта — та сама доля: правило для `unknown` одне.
+  it("is replaced at the call once erased, by any newer mutation", async () => {
+    const t = await open()
+    const older = t.command({ title: "b" })
+    await t.answer(LOST)
+    t.purge()
+    expect(t.h.inspect.mutations()).toMatchObject([
+      { id: older.id, state: "unknown", erased: true },
+    ])
+    const next = t.command({ notes: "z" })
+    expect(statusOf(older)).toMatchObject(left)
+    expect(t.journal()).toEqual([next.id])
+  })
+
   it("is replaced at the call also while an earlier covering one flies", async () => {
     const t = await open()
     const { older, next } = await lost(t, command({ title: "c" }))
@@ -307,6 +442,27 @@ describe("a covered unknown", () => {
     const last = t.command({ notes: "z" })
     expect(stateOf(older)).toBe("unknown")
     expect(t.journal()).toEqual([older.id, next.id, last.id])
+  })
+
+  // Ключ тримає перечитування самої `unknown`: нова правка ще `queued`, і
+  // лише доля не дає їй бази, з якої чужий запис `t1` здався б своїм.
+  it("hands its base to nobody at the call on a busy key", async () => {
+    const t = await open()
+    holdReads(t.h.fake)
+    const older = t.edit({ title: "b" }, { title: "t1" })
+    await t.answer(LOST)
+    const next = t.edit({ title: "c" }, { title: "b" })
+    expect(stateOf(next)).toBe("queued")
+    expect(stateOf(older)).toBe("settled")
+    t.h.fake.hold = undefined
+    t.h.fake.deliverAll()
+    await settle()
+    await t.answer()
+    expect(await next.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict" },
+    })
+    expect(t.h.fake.row(TASK, K)!.values.title).toBe("t1")
   })
 
   // Базу `unknown` не передають ні на виклику, ні на осіданні `ok`: чи лягло
