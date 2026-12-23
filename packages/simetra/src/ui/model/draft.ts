@@ -86,7 +86,10 @@ export type DraftEvent =
   /** Drops every edit and starts a new generation. */
   | { readonly type: "reset" }
 
-const pairOf = ({ version, versionEpoch }: DraftBase): DraftBase => ({
+const pairOf = (
+  version: number,
+  versionEpoch: string | undefined
+): DraftBase => ({
   version,
   ...(versionEpoch === undefined ? {} : { versionEpoch }),
 })
@@ -96,7 +99,7 @@ const baseOf = (
   version: number | undefined,
   versionEpoch: string | undefined
 ): DraftBase | undefined =>
-  version === undefined ? undefined : pairOf({ version, versionEpoch })
+  version === undefined ? undefined : pairOf(version, versionEpoch)
 
 const freshDraft = (generation: number): Draft => ({
   fields: {},
@@ -175,7 +178,11 @@ export interface DraftWrite {
   readonly values: Readonly<Record<string, unknown>>
   /** The base of the draft: pass both, a number is comparable only within its epoch. */
   readonly expectedVersion: number
-  /** Absent when the base has no epoch. */
+  /**
+   * Pass it on to the writer: without it the core falls back to the epoch of
+   * the stored row and may not see a foreign row of a new epoch, so the save
+   * would overwrite it. Absent only when the base has no epoch.
+   */
   readonly versionEpoch?: string
 }
 
@@ -217,8 +224,15 @@ export interface DraftStore {
     version: number | undefined,
     versionEpoch: string | undefined
   ): void
-  /** «Overwrite»: the user accepted the shown server row as the new base. */
-  rebase(row: DraftBase): void
+  /**
+   * «Overwrite»: the user accepted the shown server row as the new base. Pass
+   * both fields of the row; `versionEpoch: undefined` only when the row has
+   * none.
+   */
+  rebase(row: {
+    readonly version: number
+    readonly versionEpoch: string | undefined
+  }): void
   /** Drops every edit; an answer to an older attempt is ignored from now on. */
   reset(): void
 }
@@ -271,7 +285,8 @@ export function createDraftStore(): DraftStore {
           base: baseOf(version, versionEpoch),
         })
     },
-    rebase: (row) => apply({ type: "rebase", base: pairOf(row) }),
+    rebase: ({ version, versionEpoch }) =>
+      apply({ type: "rebase", base: pairOf(version, versionEpoch) }),
     reset: () => apply({ type: "reset" }),
   }
 }

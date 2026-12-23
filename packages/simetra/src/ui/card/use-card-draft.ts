@@ -178,7 +178,10 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     if (!canOverwrite || shown === undefined) return
     // «Перезаписати» — свідома згода з поточним серверним рядком: він і є
     // новою базою.
-    store.rebase(shown)
+    store.rebase({
+      version: shown.version,
+      versionEpoch: shown.versionEpoch,
+    })
     send()
   }
 

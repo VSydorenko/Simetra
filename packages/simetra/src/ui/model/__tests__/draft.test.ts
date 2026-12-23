@@ -609,12 +609,12 @@ describe("база чернетки — номер і епоха", () => {
   it("rebase: пара прийнятого рядка, також коли номер той самий чи епохи немає", () => {
     const store = createDraftStore()
     editIn(store, "title", E)
-    store.rebase(rowAt(5, undefined, F))
+    store.rebase({ version: 5, versionEpoch: F })
     expectSent(store, {
       expectedVersion: 5,
       versionEpoch: F,
     })
-    store.rebase(rowAt(6))
+    store.rebase({ version: 6, versionEpoch: undefined })
     expectSent(store, { expectedVersion: 6 })
   })
 
@@ -787,7 +787,7 @@ describe("властивості чернетки над випадковими 
           case "rebase":
             // «Перезаписати»: нова база й одразу нова спроба.
             if (!writable) break
-            store.rebase({ version })
+            store.rebase({ version, versionEpoch: undefined })
             oracle.base = version
             rebased = true
             attempt([...oracle.edits], send(store))
