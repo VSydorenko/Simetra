@@ -79,14 +79,14 @@ const rightsIf = (
 ) =>
   `(${rightsCheck(rightsOf(table), action, mainOf(table), row, dml)}) IS NOT TRUE`
 const context = (action: string, label = "task_report") =>
-  `(SELECT simetra.command_action()) IS DISTINCT FROM '${action}' OR (SELECT simetra.command_root('${label}')) IS DISTINCT FROM p_id`
+  `(SELECT simetra.command_action()) IS DISTINCT FROM '${action}' OR (SELECT simetra.command_root('${label}')) IS DISTINCT FROM $1`
 const lockedRow = (strength: "NO KEY UPDATE" | "UPDATE") =>
-  `SELECT * FROM public.task_report r WHERE r.id = p_id FOR ${strength}`
-const VERSION = "v_old.version IS DISTINCT FROM p_expected_version"
+  `SELECT * FROM public.task_report r WHERE r.id = $1 FOR ${strength}`
+const VERSION = "v_old.version IS DISTINCT FROM $2"
 const CLEAR =
-  "UPDATE public.task_report SET posted = false, posted_at = NULL, posted_by_id = NULL WHERE id = p_id RETURNING *"
+  "UPDATE public.task_report r SET posted = false, posted_at = NULL, posted_by_id = NULL WHERE r.id = $1 RETURNING *"
 const SET_POSTED =
-  "UPDATE public.task_report SET posted = true, posted_at = now(), posted_by_id = (SELECT simetra.current_user_id()) WHERE id = p_id RETURNING *"
+  "UPDATE public.task_report r SET posted = true, posted_at = now(), posted_by_id = (SELECT simetra.current_user_id()) WHERE r.id = $1 RETURNING *"
 
 /** Індекси кроків строго зростають і всі знайдені. */
 function expectOrder(order: number[]) {
@@ -164,7 +164,7 @@ describe("<doc>_post", () => {
     const s = shape()
     const locked = at(s, "execsql", lockedRow("UPDATE"))
     expectOrder([
-      ifAt(s, "p_expected_version IS NULL"),
+      ifAt(s, "$2 IS NULL"),
       ifAt(s, context("post")),
       locked,
       ifAt(s, VERSION),
@@ -174,9 +174,9 @@ describe("<doc>_post", () => {
       at(
         s,
         "execsql",
-        "SELECT r.line_number FROM public.task_report_lines r WHERE r.parent_id = p_id AND (r.spent IS NULL) ORDER BY r.line_number LIMIT 1"
+        "SELECT r.line_number FROM public.task_report_lines r WHERE r.parent_id = $1 AND (r.spent IS NULL) ORDER BY r.line_number LIMIT 1"
       ),
-      at(s, "perform", "SELECT public.task_report_post_movements(p_id)"),
+      at(s, "perform", "SELECT public.task_report_post_movements($1)"),
       at(s, "execsql", SET_POSTED),
     ])
     // Замок — `FOR UPDATE` (проведення «Порядок замків»): `NO KEY UPDATE` не конфліктує з паралельним
@@ -222,7 +222,7 @@ describe("<doc>_post", () => {
     const s = shape()
     expect(hasDelete(s)).toBe(false)
     expect(
-      at(s, "perform", "SELECT public.task_report_unpost_movements(p_id)")
+      at(s, "perform", "SELECT public.task_report_unpost_movements($1)")
     ).toBe(-1)
   })
 
@@ -242,20 +242,20 @@ describe("<doc>_unpost", () => {
     const s = bodyShape(sqlOf("unpost"))
     const locked = at(s, "execsql", lockedRow("UPDATE"))
     expectOrder([
-      ifAt(s, "p_expected_version IS NULL"),
+      ifAt(s, "$2 IS NULL"),
       ifAt(s, context("unpost")),
       locked,
       ifAt(s, VERSION),
       ifAt(s, "v_old.posted IS NOT TRUE"),
       ifAt(s, rightsIf("task_report", "unpost", "v_old")),
-      at(s, "perform", "SELECT public.task_report_unpost_movements(p_id)"),
+      at(s, "perform", "SELECT public.task_report_unpost_movements($1)"),
       at(s, "execsql", CLEAR),
     ])
     expect(raiseValues(s[ifAt(s, "v_old.posted IS NOT TRUE") + 1]!)).toEqual(
       expect.arrayContaining([E.notPosted.errcode, E.notPosted.message])
     )
     expect(
-      at(s, "perform", "SELECT public.task_report_post_movements(p_id)")
+      at(s, "perform", "SELECT public.task_report_post_movements($1)")
     ).toBe(-1)
   })
 })
@@ -269,14 +269,14 @@ describe("<doc>_lock", () => {
     expectOrder([
       ifAt(s, context("update")),
       locked,
-      ifAt(s, `p_expected_version IS NOT NULL AND ${VERSION}`),
+      ifAt(s, `$2 IS NOT NULL AND ${VERSION}`),
       ifAt(s, rightsIf("task_report", "update", "v_old")),
     ])
     expect(lockStrengths(s[locked]!.expressions[0]!.tree)).toEqual([
       "LCS_FORNOKEYUPDATE",
     ])
     // Версію не вимагає: `p_expected_version IS NULL` не відмова.
-    expect(ifAt(s, "p_expected_version IS NULL")).toBe(-1)
+    expect(ifAt(s, "$2 IS NULL")).toBe(-1)
   })
 
   it("рядок повертає без змін: ні UPDATE, ні рухів, ні сигналу", () => {
@@ -297,7 +297,7 @@ describe("<doc>_reopen", () => {
   it("порядок: версія → контекст unpost → замок FOR UPDATE → версія → not-posted → право unpost → UPDATE", () => {
     const s = shape()
     expectOrder([
-      ifAt(s, "p_expected_version IS NULL"),
+      ifAt(s, "$2 IS NULL"),
       ifAt(s, context("unpost")),
       at(s, "execsql", lockedRow("UPDATE")),
       ifAt(s, VERSION),

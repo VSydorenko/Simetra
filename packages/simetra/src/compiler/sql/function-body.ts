@@ -17,6 +17,7 @@ import {
   routineLanguage,
   ruledFunctions,
 } from "./closed-forms"
+import { builtinAttributes } from "./attribute-names"
 import { outlivesTransaction } from "./builtin-exclusions"
 import {
   callsSqlText,
@@ -643,6 +644,9 @@ function sessionCall(
     if (name !== undefined && outlivesTransaction(name))
       return { code: "sql.function-body-session-builtin", call: name, line }
   }
+  const attribute = builtinAttributes(node).find(outlivesTransaction)
+  if (attribute !== undefined)
+    return { code: "sql.function-body-session-builtin", call: attribute, line }
   for (const child of Object.values(node)) {
     const found = sessionCall(child, line)
     if (found !== undefined) return found

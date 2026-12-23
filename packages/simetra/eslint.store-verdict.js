@@ -28,7 +28,7 @@ const READERS =
 const OTHER_EPOCHS = `/^(?:${[
   ...["page", "item", "answer", "result", "lines", "head", "known"],
   ...["group", "extra", "raw", "written", "ran", "unconfirmed"],
-  ...["flight", "rightsFlight", "start", "input", "evidence", "change"],
+  ...["flight", "rightsFlight", "settled", "start", "input", "evidence", "change"],
   ...["state", "stale"],
 ].join("|")})$/`
 const MARKS = "/^(?:removed|hidden|minVersion)$/"

@@ -497,7 +497,11 @@ export interface ViewHandle {
    * held form would exceed `viewsMax`.
    */
   subscribe(listener: () => void): () => void
-  /** A user action: re-reads the view; may change its composition. */
+  /**
+   * A user action: re-reads the view; may change its composition. A view
+   * `purged` by a loss of access opens anew: `loading`, then the answer of the
+   * server; without the right — `ready` with no row. After `close()` nothing.
+   */
   refresh(): void
   /** A user action: re-reads the view and clears `hasNewRows`. */
   showNew(): void

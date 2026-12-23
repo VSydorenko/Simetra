@@ -4,14 +4,15 @@ import type { Evidence } from "./evidence"
 import type { Flight } from "./flight"
 import {
   FLIGHT_KIND_RULES,
-  keysDiscarded,
-  keysFailureOf,
+  KEYS_DISCARDED,
+  KEYS_FAILURE,
+  KEYS_REASONS,
   type DiscardedAnswer,
   type FlightKind,
   type FlightKindRules,
   type KeysFailure,
 } from "./flight-kinds"
-import type { SettleOutcome, SiteCode } from "./vocabulary"
+import type { SettleOutcome } from "./vocabulary"
 
 /*
  * Прохід осідання (`docs/architecture/client-data.md` «Осідання»): одна область
@@ -125,9 +126,9 @@ export interface SettleHooks<E extends SettleEntry, D = unknown> {
   settled?(entry: E, outcome: SettleOutcome, detail: D | undefined): void
 }
 
-/** Правила польоту: рядок таблиці виду й клітинки, що залежать від причини й коду. */
+/** Правила польоту: рядок таблиці виду й клітинки, що залежать від причини. */
 export interface ResolvedRules extends FlightKindRules {
-  /** Збій ключів: перевизначення коду рядка, інакше правило причини. */
+  /** Збій ключів: правило причини. */
   readonly keysFailure?: KeysFailure
   /** Відкинута відповідь: для ключів — за причиною. */
   readonly discardedAnswer: DiscardedAnswer
@@ -138,8 +139,6 @@ const kindOf = (flight: Flight): FlightKind => {
     throw new Error("a flight settles with its kind")
   return flight.kind
 }
-
-const KEYS_REASONS = ["signal", "requirement", "write-confirm"] as const
 
 /** Правила польоту з таблиці виду; політ без виду осісти не може. */
 export function rulesOf(flight: Flight): ResolvedRules {
@@ -153,8 +152,8 @@ export function rulesOf(flight: Flight): ResolvedRules {
     )
   return {
     ...rules,
-    keysFailure: keysFailureOf(flight.site as SiteCode, reason),
-    discardedAnswer: keysDiscarded(flight.site as SiteCode, reason),
+    keysFailure: KEYS_FAILURE[reason],
+    discardedAnswer: KEYS_DISCARDED[reason],
   }
 }
 

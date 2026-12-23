@@ -505,7 +505,7 @@ describe("довідник ролі «мови»: ключі ядра — кол
     )
     expect(save.sql).toMatch(
       new RegExp(
-        `UPDATE public\\.${LANGUAGES_TABLE} SET description = [^;]*, state = [^;]* WHERE id = v_in\\.id`
+        `UPDATE public\\.${LANGUAGES_TABLE} r SET description = [^;]*, state = [^;]* WHERE r\\.id = v_in\\.id`
       )
     )
     expect(save.sql).not.toMatch(/ SET [^;]*\b(code|is_primary) = /)

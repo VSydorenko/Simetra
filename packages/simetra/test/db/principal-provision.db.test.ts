@@ -8,6 +8,7 @@ import {
   PROVIDER_API_ROLES,
   type CommandContext,
 } from "simetra/model"
+import { compileWithCodeNames } from "../../src/compiler/__tests__/fixtures/name-scope"
 import {
   INVITATIONS,
   ORG_ADMIN_ID,
@@ -308,7 +309,7 @@ describe("principal provision", () => {
   })
 
   beforeAll(async () => {
-    const result = await compileRights(
+    const result = await compileWithCodeNames(
       policyDomain(tenantSelfService(), ACTORS, PROJECT)
     )
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])

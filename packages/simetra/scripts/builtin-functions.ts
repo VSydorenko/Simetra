@@ -19,6 +19,7 @@
 import { writeFileSync } from "node:fs"
 import pg from "pg"
 import {
+  ATTRIBUTE_BUILTIN_QUERY,
   REGCLASS_PARAMETER_QUERY,
   excludedBuiltin,
 } from "../src/compiler/sql/builtin-exclusions.ts"
@@ -61,6 +62,11 @@ try {
   const names = rows
     .map((row) => row.name)
     .filter((n) => !excludedBuiltin(n, regclassSet))
+  const attributes = await client.query<{ name: string; volatile: boolean }>(
+    `${ATTRIBUTE_BUILTIN_QUERY} ORDER BY proname COLLATE "C"`
+  )
+  const list = (rows: readonly { name: string }[]) =>
+    rows.map(({ name }) => `  ${JSON.stringify(name)},`).join("\n")
   const text = `// Згенеровано \`pnpm --filter simetra builtin-functions\` над PostgreSQL ${version.rows[0]!.server_version}.
 // Не правити вручну: генератор — packages/simetra/scripts/builtin-functions.ts,
 // виключення — packages/simetra/src/compiler/sql/builtin-exclusions.ts.
@@ -80,6 +86,20 @@ ${names.map((name) => `  ${JSON.stringify(name)},`).join("\n")}
  */
 export const REGCLASS_BUILTINS: readonly string[] = [
 ${regclass.map((name) => `  ${JSON.stringify(name)},`).join("\n")}
+]
+
+/**
+ * Імена вбудованих, які Postgres кличе й записом \`x.f\`
+ * (\`ATTRIBUTE_BUILTIN_QUERY\`). Вироку перелік не дає: чи дозволено виклик,
+ * кажуть ті самі правила, що для \`f(x)\`.
+ */
+export const ATTRIBUTE_BUILTINS: readonly string[] = [
+${list(attributes.rows)}
+]
+
+/** Ті з \`ATTRIBUTE_BUILTINS\`, що мають таке перевантаження \`VOLATILE\`. */
+export const VOLATILE_ATTRIBUTE_BUILTINS: readonly string[] = [
+${list(attributes.rows.filter((row) => row.volatile))}
 ]
 `
   writeFileSync(OUTPUT, text)

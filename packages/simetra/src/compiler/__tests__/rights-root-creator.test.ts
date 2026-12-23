@@ -98,8 +98,8 @@ const context = (action: string, object: string, root: string) =>
 function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
   const member = commandContractOf(m, "org_member", { parse, plpgsql })
   const forced = new Map([
-    ["id", "p_member_id"],
-    ["org_id", "p_root"],
+    ["id", "$2"],
+    ["org_id", "$1"],
     ["user_id", ME],
   ])
   const columns = [...new Set([...forced.keys(), ...member.createKeys])]
@@ -110,7 +110,7 @@ function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
   const values = columns.map(
     (c) =>
       forced.get(c) ??
-      `CASE WHEN p_member ? '${c}' THEN v_in.${c} ELSE ${absent(c)} END`
+      `CASE WHEN $3 ? '${c}' THEN v_in.${c} ELSE ${absent(c)} END`
   )
   const header = (fact: string) =>
     `NOT EXISTS (SELECT 1 FROM simetra.rights_tx_header h WHERE h.xid = txid_current() AND h.fact = '${fact}' AND h.actor = ${ME})`
@@ -126,13 +126,13 @@ function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
     ],
     [
       "if",
-      "v_action IS DISTINCT FROM 'create' OR v_object IS DISTINCT FROM 'organization' OR v_root IS DISTINCT FROM p_root",
+      "v_action IS DISTINCT FROM 'create' OR v_object IS DISTINCT FROM 'organization' OR v_root IS DISTINCT FROM $1",
     ],
     ["refuse"],
     // (2) маркер цієї транзакції, виду, кореня й актора
     [
       "execsql",
-      `DELETE FROM simetra.rights_tx_root_marker m WHERE m.xid = txid_current() AND m.scope_kind_id = ${K} AND m.root = p_root AND m.actor = ${ME}`,
+      `DELETE FROM simetra.rights_tx_root_marker m WHERE m.xid = txid_current() AND m.scope_kind_id = ${K} AND m.root = $1 AND m.actor = ${ME}`,
     ],
     ["getdiag"],
     ["if", "v_count = 0"],
@@ -140,14 +140,14 @@ function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
     // (3) скоуп без учасників і призначень
     [
       "if",
-      "EXISTS (SELECT 1 FROM public.org_member r WHERE r.org_id = p_root) OR EXISTS (SELECT 1 FROM public.org_role_assignments r WHERE r.org_id = p_root)",
+      "EXISTS (SELECT 1 FROM public.org_member r WHERE r.org_id = $1) OR EXISTS (SELECT 1 FROM public.org_role_assignments r WHERE r.org_id = $1)",
     ],
     ["refuse"],
     // (4) повторна перевірка рядка членства (прямий виклик оминає ядро),
     // далі членство творця під власним контекстом
     [
       "if",
-      "public.org_member_simetra_member_check(p_member - ARRAY['id', 'org_id', 'user_id']::text[], p_root) IS NOT NULL",
+      "public.org_member_simetra_member_check($3 - ARRAY['id', 'org_id', 'user_id']::text[], $1) IS NOT NULL",
     ],
     ["refuse"],
     ["assign", "v_context := current_setting('simetra.command', true)"],
@@ -157,11 +157,8 @@ function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
       "assign",
       "v_prefix := coalesce(current_setting('simetra.number_prefix', true), '')",
     ],
-    ["perform", context("create", "org_member", "p_member_id")],
-    [
-      "assign",
-      "v_in := jsonb_populate_record(NULL::public.org_member, p_member)",
-    ],
+    ["perform", context("create", "org_member", "$2")],
+    ["assign", "v_in := jsonb_populate_record(NULL::public.org_member, $3)"],
     [
       "execsql",
       `INSERT INTO public.org_member (${columns.join(", ")}) VALUES (${values.join(", ")})`,
@@ -179,19 +176,19 @@ function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
     ["assign", "v_assignment := gen_random_uuid()"],
     [
       "execsql",
-      `INSERT INTO simetra.rights_tx_typed (xid, storage, storage_id, scope_kind_id, scope, container, custom_role, archetype, level, level_id, provenance, assignment) VALUES (txid_current(), 'scope', ${K}, ${K}, p_root, NULL, NULL, ${ROLE}, 'scope', ${K}, 'root-creator', v_assignment)`,
+      `INSERT INTO simetra.rights_tx_typed (xid, storage, storage_id, scope_kind_id, scope, container, custom_role, archetype, level, level_id, provenance, assignment) VALUES (txid_current(), 'scope', ${K}, ${K}, $1, NULL, NULL, ${ROLE}, 'scope', ${K}, 'root-creator', v_assignment)`,
     ],
     ...(fullAccess
       ? [
           [
             "execsql",
-            `INSERT INTO simetra.rights_tx_holders (xid, level, level_id, scope) VALUES (txid_current(), 'scope', ${K}, p_root)`,
+            `INSERT INTO simetra.rights_tx_holders (xid, level, level_id, scope) VALUES (txid_current(), 'scope', ${K}, $1)`,
           ] as const,
         ]
       : []),
     [
       "execsql",
-      `INSERT INTO simetra.rights_tx_scopes (xid, scope_kind_id, scope, member, catalog) VALUES (txid_current(), ${K}, p_root, p_member_id, true)`,
+      `INSERT INTO simetra.rights_tx_scopes (xid, scope_kind_id, scope, member, catalog) VALUES (txid_current(), ${K}, $1, $2, true)`,
     ],
     // (8) призначення під administerRights «Призначень»
     [
@@ -200,7 +197,7 @@ function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
     ],
     [
       "execsql",
-      `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES (v_assignment, p_root, p_member_id, ${ROLE})`,
+      `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES (v_assignment, $1, $2, ${ROLE})`,
     ],
     // (9) контекст кореня
     [
