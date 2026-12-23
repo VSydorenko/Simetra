@@ -160,7 +160,7 @@ import { copyColumns } from "./copy-columns"
 import { buildExternalSessionUnits } from "./external-session-units"
 import { buildSchemaUsageUnits } from "./schema-usage"
 import { loadPlpgsqlParser } from "./sql/plpgsql"
-import { checkClosedFunctionCalls } from "./sql/closed-function-calls"
+import { checkFunctionCallers } from "./sql/function-callers"
 import { policyFunctions, type PolicyFunctions } from "./sql/policy-functions"
 import { assertPinnedSearchPath } from "./sql/pinned-search-path"
 import { embedRowRules } from "./sql/row-rule"
@@ -429,7 +429,7 @@ export async function runStages(
     // політики, щоб автор бачив обидві одразу.
     ...(stage1.project === undefined
       ? []
-      : checkClosedFunctionCalls({
+      : checkFunctionCallers({
           units: sql.units,
           objects: stage1.objects,
           defaultSchema: stage1.project.defaultSchema,

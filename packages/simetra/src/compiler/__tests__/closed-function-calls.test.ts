@@ -3,7 +3,7 @@ import { compile } from "simetra/compiler"
 import { SQL_UNIT_CLASSES, type SqlUnitClass } from "simetra/model"
 import { isRepairError, repairKeys, type Diagnostic } from "../diagnostics"
 import type { PlatformFormSource } from "../sql/closed-forms"
-import { checkClosedFunctionCalls } from "../sql/closed-function-calls"
+import { checkFunctionCallers } from "../sql/function-callers"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
 import { policyFunctions } from "../sql/policy-functions"
@@ -73,7 +73,7 @@ function judge(sql: string, { objects = [], forms = [] }: Extra = {}) {
     declared: [],
     parse,
   })
-  const diagnostics = checkClosedFunctionCalls({
+  const diagnostics = checkFunctionCallers({
     units,
     objects,
     defaultSchema: "public",
@@ -93,7 +93,7 @@ const calls = (sql: string, extra?: Extra) =>
 
 const W = "function:public.w()"
 
-describe("checkClosedFunctionCalls: every class of SQL units", () => {
+describe("checkFunctionCallers: every class of SQL units", () => {
   const MOVEMENTS: ParsedObject[] = [
     {
       kind: "Document",
@@ -191,7 +191,7 @@ describe("checkClosedFunctionCalls: every class of SQL units", () => {
   })
 })
 
-describe("checkClosedFunctionCalls: the forms of a call", () => {
+describe("checkFunctionCallers: the forms of a call", () => {
   const definer = (body: string) =>
     routine(body, { options: `SECURITY DEFINER ${EMPTY_PATH}` })
   const pl = (body: string) =>
@@ -452,7 +452,7 @@ describe("checkClosedFunctionCalls: the forms of a call", () => {
   })
 })
 
-describe("checkClosedFunctionCalls: who may call", () => {
+describe("checkFunctionCallers: who may call", () => {
   const VOLATILE = POLICY_SHELL.replace("STABLE", "VOLATILE")
   const G_READ = READ_POLICY(undefined, { name: "g_read", fn: "g" })
   const CALLS_F = ["d.id IN (SELECT sets.f())"]

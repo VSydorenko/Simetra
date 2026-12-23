@@ -696,8 +696,8 @@ definer-функції: оператор теки такого гранту не
 - судяться вирази прийнятих таблиць і кожен клас одиниць SQL
   (`SQL_UNIT_CLASSES`, `packages/simetra/src/model/physical/catalog.ts`); запит
   рухів — у блоці документа. Для закритих функцій не судяться лише `policy` і
-  класи, що функцій не виконують (`CLOSED_CALL_CLASSES`,
-  `packages/simetra/src/compiler/sql/closed-function-calls.ts`). Подання,
+  класи, що функцій не виконують (`CALLER_CLASSES`,
+  `packages/simetra/src/compiler/sql/function-callers.ts`). Подання,
   тригер, процедура, агрегат чи домен тієї самої схеми — не виняток;
 - закритою тут є схема з функцією політики, також відхиленою.
 - функцію політики з відкритої схеми кличуть лише політики й функції політик

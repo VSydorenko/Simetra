@@ -29,7 +29,7 @@ import type { VerbatimUnit } from "./units"
  * інакше — чому за одиницею класу не судять. Повний `Record`: новий клас одиниці без
  * рішення тут не проходить перевірки типів.
  */
-export const CLOSED_CALL_CLASSES: Readonly<
+export const CALLER_CLASSES: Readonly<
   Record<SqlUnitClass, "unit" | { none: string }>
 > = {
   function: "unit",
@@ -148,7 +148,7 @@ interface Callee {
   bare?: "builtin" | "attribute"
 }
 
-export interface ClosedFunctionCallsInput {
+export interface FunctionCallersInput {
   units: readonly VerbatimUnit[]
   objects: readonly ParsedObject[]
   defaultSchema: string
@@ -167,8 +167,8 @@ export interface ClosedFunctionCallsInput {
  * функція політики, її не кличе: з нею він не переїде. Подання, тригер чи
  * процедура тієї самої схеми — не виняток: їх виконує роль, яка схеми не бачить.
  */
-export function checkClosedFunctionCalls(
-  input: ClosedFunctionCallsInput
+export function checkFunctionCallers(
+  input: FunctionCallersInput
 ): Diagnostic[] {
   const { units, objects, defaultSchema, policies, parse, plpgsql } = input
   if (policies.candidates.length === 0) return []
@@ -232,7 +232,7 @@ export function checkClosedFunctionCalls(
     )
 
   const ofUnits = units.flatMap((unit) => {
-    if (CLOSED_CALL_CLASSES[unit.class] !== "unit") return []
+    if (CALLER_CLASSES[unit.class] !== "unit") return []
     const routine = unit.class === "function" || unit.class === "procedure"
     const sources = routine
       ? routineSources(unit, units, parse, plpgsql)
