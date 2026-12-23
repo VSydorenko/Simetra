@@ -8,6 +8,7 @@ import {
   writeRoles,
 } from "./fixtures/rights"
 import { postingK3Layer, reportNoteBlock } from "./fixtures/posting-k3"
+import { callableAsAttribute } from "../sql/attribute-names"
 import { acceptDebt, uuid } from "./helpers"
 
 /**
@@ -151,6 +152,46 @@ describe("x.f is judged as the call f(x)", () => {
     expect(direct[0]![3]).toBe(qualified)
     expect(attribute).toEqual(direct)
   })
+
+  // Перелік — з самої моделі: нова згенерована функція потрапляє сюди сама.
+  // Групи нарізно: прямий виклик функції платформи спиняє компіляцію раніше, ніж
+  // судяться згенеровані.
+  it.each([
+    ["the platform", true, "simetra.rights_visible_users_of"],
+    ["the application", false, "public.task_report_task_hours_movements"],
+  ])(
+    "a view gives every generated function of %s the same verdict in both forms",
+    async (_group, platform, sample) => {
+      const { model } = await compileRights(base())
+      const names = model!.sqlUnits
+        .filter(
+          (u) =>
+            u.generator !== undefined &&
+            ["function", "movementQuery"].includes(u.class) &&
+            (u.schema === "simetra") === platform &&
+            callableAsAttribute(u)
+        )
+        .map((u) => [u.schema, u.name] as const)
+      const view = async (
+        expression: (schema: string, name: string) => string
+      ) =>
+        errors(
+          await compiled({
+            [FILE]: names
+              .map(
+                ([schema, name], i) =>
+                  `CREATE VIEW public.probe_${i} AS SELECT ${expression(schema, name)} IS NULL AS flag FROM public.task_report i;`
+              )
+              .join("\n"),
+          })
+        )
+          .map(([code, , , callee]) => `${String(code)} ${String(callee)}`)
+          .sort()
+      const direct = await view((schema, name) => `${schema}.${name}(i.id)`)
+      expect(direct).toContain(`sql.platform-function-call ${sample}`)
+      expect(await view((_, name) => `(i.id).${name}`)).toEqual(direct)
+    }
+  )
 
   it.each(PLACES)(
     "%s: a column no function is named after is clean",

@@ -94,7 +94,8 @@
 | функція сесії Supabase (`auth.uid`, `auth.jwt`, `auth.role`) | `sql.provider-function-foreign` |
 | політика кличе `current_user_id()` не підзапитом `(select …)` | `sql.bare-current-user` |
 
-- Запис `x.f` судиться так само, як виклик `f(x)`, у кожній формі, яку Postgres
+- Запис `x.f` судиться проти функцій платформи й згенерованих так само, як
+  виклик `f(x)`, у кожній формі, яку Postgres
   зв'язує під час створення: подання, `BEGIN ATOMIC`, `RETURN`, значення за
   замовчуванням, `CHECK`, ключ індексу. Виклик — функція з не більш як одним
   обов'язковим параметром (`compiler/sql/attribute-names.ts::callableAsAttribute`).

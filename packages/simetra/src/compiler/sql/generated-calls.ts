@@ -1,10 +1,16 @@
-import { PLATFORM_SCHEMA } from "simetra/model"
+import { PLATFORM_SCHEMA, type SqlUnitClass } from "simetra/model"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import type { CallSite } from "./call-sites"
 import { expressionCallDiagnostic } from "./expression-calls"
 import { callableAsAttribute } from "./attribute-names"
 import { qualifiedName } from "./identity"
 import type { SqlUnit } from "./units"
+
+/** Класи згенерованих функцій; обгортка запиту рухів має свій. */
+const FUNCTIONS: ReadonlySet<SqlUnitClass> = new Set([
+  "function",
+  "movementQuery",
+])
 
 /**
  * Запис `x.f`, яким Postgres кличе згенеровану функцію
@@ -23,7 +29,7 @@ export function checkGeneratedAttributes(
   for (const unit of units) {
     if (
       unit.generator === undefined ||
-      unit.class !== "function" ||
+      !FUNCTIONS.has(unit.class) ||
       callable.has(qualifiedName(unit.schema, unit.name)) ||
       !callableAsAttribute(unit)
     )
