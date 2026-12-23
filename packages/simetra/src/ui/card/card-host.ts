@@ -585,7 +585,7 @@ function CardBody(props: CardHostProps): ReactElement {
   const fields = useMemo(() => cardFields(entry), [entry])
   const card = useRow({ object, id, ...query })
   const draft = useCardDraft({ object, id, card })
-  const exitQuestion = useExitQuestion(draft.atRisk, card.status === "purged")
+  const exitQuestion = useExitQuestion(draft.atRisk, () => card.now().purged)
   const { title } = useTexts()
   const headingId = useId()
   const row = card.row

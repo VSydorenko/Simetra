@@ -725,6 +725,25 @@ describe("сторож виходу на справжньому роутері",
       await expectLogin(o)
     })
 
+    it("закриття між кадром питання і його ефектом забуває зупинене посилання", async () => {
+      const o = await onCard()
+      type(o, "mine")
+      const at = o.router.state.location.href
+      let closed = 0
+      const observer = new MutationObserver(() => {
+        if (question(o) === null) return
+        observer.disconnect()
+        closed++
+        o.runtime.dispose()
+      })
+      observer.observe(o.container, { childList: true, subtree: true })
+      await unscheduled(() => void o.router.navigate({ to: "/o" }))
+      await drain()
+      expect(closed).toBe(1)
+      expect(question(o)).toBeNull()
+      expect(o.router.state.location.href).toBe(at)
+    })
+
     it("перехід повз сторожів веде на свою адресу", async () => {
       const o = await onCard()
       type(o, "mine")
