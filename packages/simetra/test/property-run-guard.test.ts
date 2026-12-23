@@ -87,6 +87,15 @@ function scan(files: ReadonlyMap<string, string | undefined>) {
     return undefined
   }
 
+  const ofFastCheck = (symbol: ts.Symbol | undefined) =>
+    symbol !== undefined &&
+    (symbol.flags & ts.SymbolFlags.Alias
+      ? checker.getAliasedSymbol(symbol)
+      : symbol
+    ).declarations?.some((d) =>
+      d.getSourceFile().fileName.includes("/node_modules/fast-check/")
+    ) === true
+
   const own = (type: ts.Type, name: string) => {
     const symbol = type.getProperty(name)
     return symbol === undefined || symbol.flags & ts.SymbolFlags.Optional
@@ -136,6 +145,17 @@ function scan(files: ReadonlyMap<string, string | undefined>) {
         refuse(node, "re-exports fast-check past the guard")
         return
       }
+      // Модуль, що віддає `fc` далі, сховав би виклики файлів без тексту
+      // `fast-check`.
+      if (
+        (ts.isExportSpecifier(node) || ts.isExportAssignment(node)) &&
+        ofFastCheck(
+          ts.isExportSpecifier(node)
+            ? checker.getExportSpecifierLocalTargetSymbol(node)
+            : checker.getSymbolAtLocation(node.expression)
+        )
+      )
+        refuse(node, "re-exports fast-check past the guard")
       const named =
         ts.isIdentifier(node) &&
         ts.isPropertyAccessExpression(node.parent) &&
@@ -202,6 +222,8 @@ const BYPASSES: Readonly<Record<string, string>> = {
   "runs that override the helper": `${FC}${USE}fc.assert(${PROPERTY}, { ...${RUN}, numRuns: 5 })`,
   "the helper on one branch only": `${FC}${USE}fc.assert(${PROPERTY}, Math.random() > 1 ? ${RUN} : {})`,
   "a re-export": `export { assert } from "fast-check"`,
+  "a re-export of the import": `${FC}export { fc }`,
+  "a re-export as the default": `${FC}export default fc`,
 }
 const ALLOWED: Readonly<Record<string, string>> = {
   "the helper alone": `${FC}${USE}fc.assert(${PROPERTY}, ${RUN})`,
