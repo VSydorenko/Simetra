@@ -25,8 +25,9 @@ export interface EntityListRouteOptions {
    * The condition of the application, for the loader and the host alike. It
    * narrows what is shown and protects nothing: access is held by the policies
    * of the server. The options are read once, at module level, so the condition
-   * is constant. For one that depends on the user, write your own route with
-   * the same `where` in `listQuery` of its loader and in `ListHost`.
+   * is constant. For one that depends on the user, write your own route: the
+   * same `where` in `listQuery` of its loader and in `ListHost`, and the
+   * `staticData` of this one, without which `openList` does not find it.
    */
   where?: Filter
   orderBy?: OrderBy
