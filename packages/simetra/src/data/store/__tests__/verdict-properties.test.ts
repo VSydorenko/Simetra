@@ -2,7 +2,7 @@ import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { RightsSnapshot } from "simetra/model"
 import { coreInternals, type CoreSession } from "../core"
-import { keyId, type Epochs } from "../epoch"
+import { keyId, pairId, type Epochs } from "../epoch"
 import { visibleRow } from "../object-store"
 import type { OwnerScope } from "../section-store"
 import type { ViewSpec, Values, Writer } from "../types"
@@ -42,6 +42,7 @@ import {
   expectClean,
   journalOf,
   journalOfCore,
+  stateOf,
   type MarkAuthor,
   type MarkJournal,
   type Violation,
@@ -49,7 +50,7 @@ import {
 import type { ReadCollector } from "./oracles"
 import { T, grant, orgRoot, readRow, scopes, taskR } from "./rights-support"
 import { K1, OBJECT, S, harness, row } from "./store-support"
-import { divergentCell, seen } from "./verdict-divergences"
+import { DIVERGENCES, divergentCell, seen } from "./verdict-divergences"
 import {
   CELLS,
   titleOf,
@@ -494,18 +495,30 @@ describe("an answer older than the mark, author by author", () => {
   })
 })
 
-/** The marks of the row itself: over the key or the pair S. */
-const OVER_ROW: Record<string, Place> = {
-  hideKeys: hide,
-  hideOwner: (w) => w.epochs.hide(keyId(TASK, K1)),
-  async "an evicted mark of the key"(w) {
-    await purge({ keys: [K1] })(w)
-    w.evict()
-  },
-  async "an evicted mark of the pair"(w) {
-    await purge({ scope: S })(w)
-    w.evict()
-  },
+const evict: Place = (w) => w.evict()
+/** The marks of the row itself: the author, the id, how it is placed. */
+const OVER_ROW: Record<
+  string,
+  readonly [by: MarkAuthor, id: string, place: Place, evict?: Place]
+> = {
+  hideKeys: ["hideKeys", keyId(TASK, K1), hide],
+  hideOwner: [
+    "hideOwner",
+    keyId(TASK, K1),
+    (w) => w.epochs.hide(keyId(TASK, K1)),
+  ],
+  "an evicted mark of the key": [
+    "purgeKeys",
+    keyId(TASK, K1),
+    purge({ keys: [K1] }),
+    evict,
+  ],
+  "an evicted mark of the pair": [
+    "purgeScope",
+    pairId(TASK, S),
+    purge({ scope: S }),
+    evict,
+  ],
 }
 /** The first snapshot, the mark of the pair T and its author. */
 const OVER_PAIR: Record<
@@ -518,8 +531,7 @@ const OVER_PAIR: Record<
 }
 
 // Правило нижчої версії (рядок 29) стоїть на тому, що видиме значення живого
-// запису не старше за позначку, яка його покриває (А.3). Епоху прийнятих
-// значень читає `remove`, тож доказ відсутності — частина послідовності.
+// запису не старше за позначку, яка його покриває (А.3).
 describe("a live row under a mark of its own and a mark of the other pair", () => {
   const cases = Object.keys(OVER_ROW).flatMap((over) =>
     Object.keys(OVER_PAIR).flatMap((pair) =>
@@ -528,14 +540,25 @@ describe("a live row under a mark of its own and a mark of the other pair", () =
   )
   it.each(cases)("%s, %s, an answer of version %i", async (over, pair, v) => {
     const [first, place, by] = OVER_PAIR[pair]!
+    const [rowBy, id, placeOverRow, push] = OVER_ROW[over]!
     const w = await world(first)
     const put = (at: number, title: string, version: number, org = S) => {
       const row = { ...w.answer(title, { org }), version }
-      w.write((s) => void w.rows.put(s, row, at, true))
+      return w.write((s) => {
+        w.rows.drainTail()
+        w.rows.put(s, row, at, true)
+        return w.rows.drainTail()
+      })
     }
     put(w.start(), "old", 5)
     const at = w.start()
-    await OVER_ROW[over]!(w)
+    const none = w.journal.marks.length
+    await placeOverRow(w)
+    const own = w.journal.marks.slice(none).filter((m) => m.id === id)
+    expect(own.map((m) => m.by)).toEqual([rowBy])
+    await push?.(w)
+    expect(own[0]!.held()).toBe(push === undefined)
+    expect(w.epochs.evictedSince(id, at)).toBe(push !== undefined)
     const before = w.journal.marks.length
     await place(w)
     expect(w.journal.marks.slice(before).map((m) => m.by)).toEqual([by])
@@ -543,9 +566,14 @@ describe("a live row under a mark of its own and a mark of the other pair", () =
     const absence = w.start()
     expect([w.shown(), w.fired()]).toEqual(["new", []])
 
-    // Нижча версія переїзду не доводить (`main` рядок ще ховає), вища ховає.
-    put(at, "late", v, T)
-    expect(v === 4 ? ["new", undefined] : [undefined]).toContain(w.shown())
+    // Вища версія переїзд доводить і ховає; нижча — ні, та доки рядок 29
+    // відкритий, `main` ховає й за неї. Хвіст один у кожному разі.
+    const open = DIVERGENCES.some(({ n }) => n === 29)
+    const tail = put(at, "late", v, T)
+    const hides = v === 6 || open
+    expect([w.shown(), stateOf(w.rows.get(K1)), tail]).toEqual(
+      hides ? [undefined, "hidden", [K1]] : ["new", "live", [K1]]
+    )
     expect(w.fired()).toEqual([])
     // Схованого рядка стара відповідь зі збереженої пари не вертає.
     if (w.shown() === undefined) put(at, "late", 5)
