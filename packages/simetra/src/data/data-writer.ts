@@ -57,7 +57,8 @@ export interface DataWriter {
    * its own `run`. With none left it is a local `noop`: it settles
    * `{ ok: true, rows: [undefined], writtenVersions: [undefined] }` at once,
    * outside the journal and without the write admission or a `run`, and
-   * leaves every refusal in place. A base is the value the user saw in the field:
+   * leaves every refusal in place; `ok` without a `run` does not confirm
+   * the value on the server. A base is the value the user saw in the field:
    * over an own edit still in flight, the value of that edit
    * (`RowView.fields`). A base is a plain value (JSON, a `bigint`, or
    * an array with `bigint` items): anything else, at any depth, settles `conflict`, even when
