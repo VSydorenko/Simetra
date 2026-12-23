@@ -269,8 +269,14 @@ describe("simetra", () => {
       { cwd: consumer }
     )
     expect(stdout).toBe("")
-    // Серверний споживач не ставить ні React, ні `centrifuge`.
-    for (const peer of ["react", "centrifuge"]) {
+    // Серверний споживач не ставить ні React, ні `centrifuge`, ні бібліотек
+    // інтерфейсу.
+    for (const peer of [
+      "react",
+      "centrifuge",
+      "@base-ui/react",
+      "lucide-react",
+    ]) {
       await expect(
         readFile(join(consumer, `node_modules/${peer}/package.json`))
       ).rejects.toThrow()

@@ -44,9 +44,16 @@ describe("тема", () => {
           name: m[1]!,
         }))
       )
-    // Сама тема теж читає свої змінні, тож непорожність доводить відомий
-    // читач із TypeScript
-    expect(uses.map((u) => u.file)).toContain("list/virtual-list.ts")
+    // Сама тема теж читає свої змінні, тож непорожність доводять відомі читачі
+    // з TypeScript і зі стилів компонентів
+    expect(uses).toContainEqual({
+      file: "list/virtual-list.ts",
+      name: "--spacing-row",
+    })
+    expect(uses).toContainEqual({
+      file: "styles/styles.css",
+      name: "--spacing-row",
+    })
     expect(
       uses.filter(
         (u) => !declared.has(u.name) && !SET_BY_BASE_UI.includes(u.name)

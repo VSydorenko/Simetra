@@ -243,7 +243,8 @@ describe("скелетон, порожньо й виняток безпеки", 
       ).toBe(false)
   })
 
-  it("висоту панелі дає лише файл стилів, та сама в кожному стані", async () => {
+  // Саму висоту доводить браузер: `theme.spec.ts` шаблону.
+  it("розмітка не дає панелі власного розміру в жодному стані", async () => {
     const o = await open()
     const panel = o.c.querySelector<HTMLElement>("[data-region=panel]")!
     for (const state of [

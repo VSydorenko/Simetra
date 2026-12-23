@@ -444,6 +444,72 @@ test("reduced motion drops the press scale", async ({ app, browser }) => {
   }
 })
 
+test("the list panel keeps its height with a band and without one", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await session(app, browser)
+  try {
+    await open(app, page, "/countries")
+    const panel = page.locator("[data-region=panel]")
+    const band = panel.locator('[data-tone="danger"]')
+    // Вузький контейнер має власну висоту слота, тож звіряються обидві
+    const heights = async () => {
+      const seen: number[] = []
+      for (const viewport of [PHONE, DESKTOP]) {
+        await page.setViewportSize(viewport)
+        seen.push((await panel.boundingBox())!.height)
+      }
+      return seen
+    }
+    await expect(band).toHaveCount(0)
+    const plain = await heights()
+
+    // Відмова читання дає смугу з текстом і діями (`ssr.spec.ts` пояснює тіло)
+    await page.route("**/_serverFn/**", (route) =>
+      route.fulfill({
+        status: 403,
+        headers: { "content-type": "text/plain;charset=UTF-8" },
+        body: "Forbidden",
+      })
+    )
+    await page.reload()
+    await expect(band).toBeVisible()
+    expect(await heights()).toEqual(plain)
+  } finally {
+    await context.close()
+  }
+})
+
+test("the scroll keys go on working after the focused row leaves the window", async ({
+  app,
+  browser,
+}) => {
+  const { context, page } = await session(app, browser)
+  try {
+    await open(app, page, "/countries")
+    const scroll = page.locator("[data-scroll=list]")
+    const row = page.locator("[data-row-key]").first()
+    const key = await row.getAttribute("data-row-key")
+    await row.locator("[role=row]").focus()
+    let top = 0
+    for (let press = 1; press <= 2; press++) {
+      await page.keyboard.press("PageDown")
+      await expect
+        .poll(async () => (await view(scroll)).scrollTop)
+        .toBeGreaterThan(top)
+      // Плавна прокрутка скінчилась: інакше друга сторінка — ще рух першої
+      await page.waitForTimeout(500)
+      top = (await view(scroll)).scrollTop
+      await expect(scroll).toBeFocused()
+    }
+    // Рядок, на якому стояв фокус, справді пішов за вікно
+    await expect(page.locator(`[data-row-key="${key}"]`)).toHaveCount(0)
+  } finally {
+    await context.close()
+  }
+})
+
 const sideways = (page: Page) =>
   page.evaluate(() => {
     const nodes = [
