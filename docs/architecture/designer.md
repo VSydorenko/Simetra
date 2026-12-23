@@ -84,7 +84,9 @@ MCP  simetra mcp│  src/mcp ─┼─► src/tools: каталог + invoke ─
   будь-якому плані, `delete:`/`update:`/`remove:`/`repair:` у промоції — і кроки з походженням та
   класом перетворення. `allow` у `apply` приймає `s<N>`, `drift`,
   `access:<schema>.<relation>`, `access:function:<schema>.<name>`, `access:schema:<name>`,
-  `access:type:<schema>.<name>`, `delete:<table>.<constraint>`, `update:<table>.<constraint>`, `remove:<table>`, `repair:<table>`; CLI
+  `access:type:<schema>.<name>`, `delete:<schema>.<table>.<constraint>`,
+  `update:<schema>.<table>.<constraint>`, `remove:<schema>.<table>`,
+  `repair:<schema>.<table>`; CLI
   `--allow` ділить за комою, тож імена з комою — лише масивом через MCP.
   Промоцію застосовують із `COMMIT` лише з чинним звітом репетиції на копії
   цілі з даними: `apply` читає `plans/<from>-<to>.rehearsal.json` і без нього

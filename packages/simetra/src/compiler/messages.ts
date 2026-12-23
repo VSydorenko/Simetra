@@ -5570,7 +5570,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       }`,
     hint: {
       en: (p) =>
-        `Review these items in the plan and allow each one: a step by its id, drift by the word drift, any other item by its access:, delete:, update:, remove: or repair: token.${
+        `Review these items in the plan and allow each one: a step by its id, drift by the word drift, any other item by its token, as the plan prints it.${
           p.allowList !== undefined
             ? ` A name here has a comma, and the command line splits its allow value on commas: call the apply tool over MCP and add these items to its allow list: ${p.allowList}.`
             : p.allow === undefined
@@ -5582,7 +5582,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             : " If the access must stay as it is, narrow the grant in the metadata or sql/ and plan again."
         }`,
       uk: (p) =>
-        `Перегляньте ці пункти в плані й дозвольте кожен: крок — за його id, дрейф — словом drift, решту — токеном access:, delete:, update:, remove: чи repair:.${
+        `Перегляньте ці пункти в плані й дозвольте кожен: крок — за його id, дрейф — словом drift, решту — токеном, як його друкує план.${
           p.allowList !== undefined
             ? ` Ім'я тут містить кому, а командний рядок ділить значення allow за комою: викличте інструмент apply через MCP і додайте ці пункти до його списку allow: ${p.allowList}.`
             : p.allow === undefined
@@ -5601,8 +5601,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Дозволені пункти ${p.items} відсутні в плані або не потребують дозволу`,
     hint: {
-      en: "Allow only the ids of destructive and relaxation steps of this plan, drift only when the plan reports drift, and only the access:, delete:, update:, remove: and repair: items the plan lists; a stale item means the permission was given for another plan.",
-      uk: "Дозволяйте лише id деструктивних кроків і послаблень цього плану, drift — лише коли план повідомляє дрейф, і лише ті пункти access:, delete:, update:, remove: і repair:, які план перелічує; застарілий пункт означає, що дозвіл давали іншому плану.",
+      en: "Allow only the ids of destructive and relaxation steps of this plan, drift only when the plan reports drift, and only the items the plan lists, each by its token as the plan prints it; a stale item means the permission was given for another plan.",
+      uk: "Дозволяйте лише id деструктивних кроків і послаблень цього плану, drift — лише коли план повідомляє дрейф, і лише ті пункти, які план перелічує, — кожен токеном, як його друкує план; застарілий пункт означає, що дозвіл давали іншому плану.",
     },
   },
   "apply.first-apply": {

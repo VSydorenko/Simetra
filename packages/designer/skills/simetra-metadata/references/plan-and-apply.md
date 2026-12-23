@@ -58,9 +58,10 @@ object needs its `access:` item in `allow` in every plan: `access:<schema>.<rela
 `access:type:<schema>.<name>`. New objects and columns need none. RLS policies and
 a renamed function are not covered: review them.
 
-A promotion plan's `allow` also takes its listed `access:<table>`, `remove:<t>`,
-`repair:<t>`, `delete:<t>.<constraint>` and `update:<t>.<constraint>` items; a
-repair rewrites existing values with the fill expression shown.
+A promotion plan's `allow` also takes its listed `access:<schema>.<relation>`,
+`remove:<schema>.<table>`, `repair:<schema>.<table>` (rewrites existing values
+with the fill expression shown), `delete:<schema>.<table>.<constraint>` and
+`update:<schema>.<table>.<constraint>` items.
 A promotion is applied only with a valid rehearsal report: rehearse the plan on
 a copy of the target with data first. Point the rehearsal at the copy through
 the connection variable: `simetra apply --rehearse --database-url-env <VAR>`

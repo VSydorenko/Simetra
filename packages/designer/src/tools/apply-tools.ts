@@ -458,15 +458,19 @@ const ALLOW_FORMS: Readonly<Record<PermissionKind, readonly string[]>> = {
     "access:schema:<name>",
     "access:type:<schema>.<name>",
   ],
-  "delete:": ["delete:<table>.<constraint>"],
-  "update:": ["update:<table>.<constraint>"],
-  "remove:": ["remove:<table>"],
-  "repair:": ["repair:<table>"],
+  "delete:": ["delete:<schema>.<table>.<constraint>"],
+  "update:": ["update:<schema>.<table>.<constraint>"],
+  "remove:": ["remove:<schema>.<table>"],
+  "repair:": ["repair:<schema>.<table>"],
 }
 
-/** Id кроку, дрейф чи пункт виду зі спільного переліку плану. */
+/**
+ * Id кроку, дрейф чи пункт виду зі спільного переліку плану. Хвіст — будь-які
+ * символи, і перенос рядка теж: ім'я в лапках його містить, а схема артефакту
+ * такий пункт приймає.
+ */
 const ALLOW_ITEM = new RegExp(
-  `^(?:s[1-9][0-9]*|${DRIFT_PERMISSION}|(?:${PERMISSION_KINDS.join("|")}).+)$`
+  `^(?:s[1-9][0-9]*|${DRIFT_PERMISSION}|(?:${PERMISSION_KINDS.join("|")})[\\s\\S]+)$`
 )
 
 export const applyTool = defineTool({
