@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { createEpochs, pairId } from "../epoch"
+import { createEpochs, pairId, rowNewerThanBase } from "../epoch"
 
 const limits = { seenMax: 100, tombstonesMax: 100, horizonBuckets: 65_536 }
 
@@ -125,5 +125,30 @@ describe("createEpochs", () => {
     expect(e.buriedSince("o\u0000d", early)).toBe(false)
     expect(e.evictedSince("o\u0000a", early)).toBe(false)
     expect(e.evictedSince("o\u0000c", early)).toBe(false)
+  })
+})
+
+describe("rowNewerThanBase", () => {
+  const EA = "a".repeat(64)
+  const EB = "b".repeat(64)
+
+  it.each([
+    ["another epoch, an equal number", 5, EB, 5, EA, true],
+    ["another epoch, a lower number", 3, EB, 5, EA, true],
+    ["another epoch, a higher number", 7, EB, 5, EA, true],
+    ["one epoch, an equal number", 5, EA, 5, EA, false],
+    ["one epoch, a lower number", 3, EA, 5, EA, false],
+    ["one epoch, a higher number", 7, EA, 5, EA, true],
+    ["no epoch of the row, an equal number", 5, null, 5, EA, false],
+    ["no epoch of the row, a higher number", 7, undefined, 5, EA, true],
+    ["no epoch of the base, an equal number", 5, EA, 5, undefined, false],
+    ["no epoch of the base, a higher number", 7, EA, 5, null, true],
+  ] as const)("%s", (_, version, versionEpoch, base, baseEpoch, newer) => {
+    expect(
+      rowNewerThanBase(
+        { version, versionEpoch },
+        { version: base, versionEpoch: baseEpoch }
+      )
+    ).toBe(newer)
   })
 })

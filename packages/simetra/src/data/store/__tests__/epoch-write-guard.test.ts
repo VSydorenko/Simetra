@@ -89,6 +89,19 @@ const ALLOWED: Record<string, string> = {
   // правилом епох (`client-write.md` «Спроба й write-back», «Правило епохи write-back»).
   "overlay.ts ranDelta row-value":
     "the run's answer row held on the attempt until its settle writeBack",
+  // `RowView` — заморожений показ рядка хосту, а не стан: епоху він бере з
+  // утримуваного запису, у сховище з нього нічого не пишеться, а рядок без
+  // епохи поля не має, тож `heldEpoch` з його `null` тут не підходить.
+  "snapshot.ts computeRowView epoch-shorthand": "shows the held epoch",
+  "snapshot.ts computeRowView row-spread": "builds a view, not state",
+  "snapshot.ts withRefs row-spread": "a view with refs keeps its own epoch",
+  "snapshot.ts get row-value": "the cache of row views",
+  "include.ts refsOf row-value": "the target views of one row view",
+  "subsets.ts computeSnapshot row-value": "a self-test defect keeps a view",
+  "subsets.ts computeSnapshot row-value kept.set":
+    "a self-test defect keeps a view",
+  "subsets.ts computeSnapshot row-value refViews.set":
+    "the views with refs of a subset",
 }
 
 const BASE_OPTIONS: ts.CompilerOptions = {

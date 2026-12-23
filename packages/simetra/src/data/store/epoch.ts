@@ -188,6 +188,26 @@ export function differentEpochs(
   return a != null && b != null && a !== b
 }
 
+/** A row version with the version epoch it belongs to; no epoch — not known. */
+export interface VersionPair {
+  readonly version: number
+  readonly versionEpoch?: string | null | undefined
+}
+
+/**
+ * Whether a row is newer than the base of an edit, the one comparison of the
+ * pair (`docs/architecture/client-write.md` «`update`: база — клітинки й
+ * версія»): a row of another version epoch is another row, newer whatever its
+ * number; in one epoch the number decides, and also when the epoch of either
+ * side is not known.
+ */
+export function rowNewerThanBase(row: VersionPair, base: VersionPair): boolean {
+  return (
+    differentEpochs(row.versionEpoch, base.versionEpoch) ||
+    row.version > base.version
+  )
+}
+
 /**
  * The epoch a write keeps in store state (`docs/architecture/client-data.md` «Сховища, власність рядка й
  * версія», «Епоха версій»): the incoming

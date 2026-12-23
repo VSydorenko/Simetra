@@ -368,6 +368,16 @@ export type RowDisplayState = RowState | "hidden"
 interface RowWithValues {
   readonly key: Key
   readonly version: number
+  /**
+   * The row version epoch `version` belongs to
+   * (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»);
+   * absent — the row has none. The base of a write is the pair: numbers of
+   * different epochs do not compare. A draft that outlives the shown row must
+   * keep both and pass them as `expectedVersion` and `versionEpoch`; a command
+   * over the row shown now may omit the epoch — then a fallback picks one,
+   * which is not a protection (`UpdateOptions.versionEpoch`).
+   */
+  readonly versionEpoch?: string
   readonly values: Values
   /** The lazy fields read with an older row version (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»). */
   readonly staleFields: readonly string[]
@@ -396,8 +406,8 @@ type RowInMutation<M extends RowMutation<"live">> = RowWithValues & {
 /**
  * A row as a view shows it, one variant per
  * `state`. `removed` and `hidden` keep the place without values: they carry
- * no `values`, `version`, `fields`, `staleFields` or `refs`, so the values of
- * a hidden row never reach the host.
+ * no `values`, `version`, `versionEpoch`, `fields`, `staleFields` or `refs`,
+ * so the values of a hidden row never reach the host.
  */
 export type RowView =
   | {
