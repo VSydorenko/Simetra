@@ -4685,8 +4685,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Блок запиту рухів у рядку ${p.line} читає регістр накопичення "${p.register}" (${p.relation}) прямо або через подання чи функцію`,
     hint: {
-      en: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement.",
-      uk: "Запит рухів виконується один раз до замків ключів, тож його рядки не мають залежати від залишків регістра: читайте лише документи й довідники або використайте рух конструктора.",
+      en: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement. Every overload of a called function counts: if only another overload reads the register, give the function you call its own name.",
+      uk: "Запит рухів виконується один раз до замків ключів, тож його рядки не мають залежати від залишків регістра: читайте лише документи й довідники або використайте рух конструктора. Рахується кожне перевантаження функції, яку кличе запит: якщо регістр читає лише інше перевантаження, дайте своїй функції окреме ім'я.",
     },
   },
   "posting.recorder-not-allowed": {

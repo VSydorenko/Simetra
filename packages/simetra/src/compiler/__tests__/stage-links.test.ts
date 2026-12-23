@@ -467,24 +467,43 @@ CREATE FUNCTION public.helper(n int) RETURNS numeric LANGUAGE sql STABLE SET sea
     expect(found).toHaveLength(1)
   })
 
-  // Тіло, якого обхід не прочитав, не проходить мовчки: його відмовляє
-  // перелік операторів тіла, борг теж.
-  it("a body with dynamic text the walk cannot read is an error", async () => {
+  // Чого обхід не простежує, те не проходить мовчки: відмовляє інший суддя,
+  // борг теж.
+  it.each([
+    [
+      "a body with dynamic text",
+      "SELECT public.body_fn('stock_totals') ORDER BY 1",
+      `CREATE FUNCTION public.body_fn(t text) RETURNS numeric LANGUAGE plpgsql STABLE SET search_path = '' AS $$ DECLARE n numeric; BEGIN EXECUTE 'SELECT sum(qty) FROM public.' || t INTO n; RETURN n; END $$;`,
+      ["sql.function-body-statement", undefined],
+    ],
+    [
+      "a call of a function outside the model",
+      "SELECT public.outside_fn() ORDER BY 1",
+      "",
+      ["sql.head-not-allowed", "public.outside_fn"],
+    ],
+    [
+      "a call outside the model from a function of the model",
+      "SELECT public.body_fn() ORDER BY 1",
+      `CREATE FUNCTION public.body_fn() RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS 'SELECT public.outside_fn()';`,
+      ["sql.function-body-statement", undefined],
+    ],
+  ])("refused by another judge: %s", async (_name, query, shared, expected) => {
     const result = await compile(
       await acceptDebt(
         metaFiles({
           "project.meta.json": project(),
           ...salesDocument({}, { posting: undefined }),
-          [SALE_SQL]: block("SELECT public.body_fn('stock_totals') ORDER BY 1"),
-          [SHARED]: `CREATE FUNCTION public.body_fn(t text) RETURNS numeric LANGUAGE plpgsql STABLE SET search_path = '' AS $$ DECLARE n numeric; BEGIN EXECUTE 'SELECT sum(qty) FROM public.' || t INTO n; RETURN n; END $$;`,
+          [SALE_SQL]: block(query),
+          [SHARED]: shared,
         })
       )
     )
     expect(
       result.diagnostics
         .filter((d) => d.severity === "error")
-        .map((d) => d.code)
-    ).toEqual(["sql.function-body-statement"])
+        .map((d) => [d.code, d.params?.detail])
+    ).toEqual([expected])
   })
 
   it.each([
