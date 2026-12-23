@@ -38,7 +38,7 @@ jobs:
         include:
           - name: core model
             file: src/data/store/__tests__/model.test.ts
-            runs: 3000
+            runs: 5000
           - name: journal model
             file: src/data/store/__tests__/journal-oracle.test.ts
             runs: 5000

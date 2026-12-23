@@ -51,7 +51,7 @@ export function parseFinding(name: string, text: string): Finding {
 
 /**
  * The message without what differs between two counterexamples of one defect:
- * the step (a JSON object), numbers and ids.
+ * the step (a JSON object), numbers, ids, lists of them and sort values.
  */
 export function normalized(error: string): string {
   let text = error
@@ -63,8 +63,13 @@ export function normalized(error: string): string {
   return (
     text
       .replaceAll(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "#")
+      // Об'єкт — теж дані прогону: та сама вада показує себе на будь-якому.
+      .replaceAll(/\b[A-Z]\p{L}+\.[A-Z]\p{L}+/gu, "…")
+      // Значення сортування в дужках: `(null, t3)`, `(o20)`.
+      .replaceAll(/\([^()\n]*\d[^()\n]*\)/g, "(…)")
       // Цифра впритул до літери — назва правила (`O2`, `Ж4`), а не число.
       .replaceAll(/(?<![\p{L}\d])-?\d+(?:\.\d+)?/gu, "#")
+      .replaceAll(/#(?:, ?#)+/g, "#")
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line !== "")

@@ -174,6 +174,17 @@ describe("the marker of a finding", () => {
     expect(normalized(FINDING.error)).toBe(
       "step # …: O2: view # has no promise"
     )
+    // Справжні повідомлення однієї вади на двох сидах.
+    expect(
+      normalized("view 15: row 1 placed by (null, t3), shows (null, m14)")
+    ).toBe(normalized("view 11: row 4 placed by (t1), shows (o20)"))
+    expect(normalized("Catalog.Task/a1: hidden, no such row")).toBe(
+      normalized("Catalog.Organization/a1: hidden, no such row")
+    )
+    expect(normalized("window 1,2,3 ⊄ server 4,5")).toBe(
+      normalized("window 7,8 ⊄ server 9")
+    )
+    expect(normalized("O2: view 1")).not.toBe(normalized("O3: view 1"))
     const at = (id: string) => ({ ...FINDING, error: `row ${id} is lost` })
     expect(markerOf(at("a0000000-0000-4000-8000-00000000000b"))).toBe(
       markerOf(at("c1234567-89ab-4def-a012-3456789abcde"))
