@@ -40,7 +40,7 @@ import {
   momentOf,
   targetOf as balanceTargetOf,
 } from "./balance-check"
-import { callHook, hookError, type HookPhase } from "./hook-context"
+import { callHook, hookError, inTarget, type HookPhase } from "./hook-context"
 import { z } from "zod"
 import {
   decidingIssue,
@@ -49,7 +49,7 @@ import {
   literal,
   operationRefusalPath,
 } from "./read"
-import { SAVE_SHAPE_MISMATCH } from "./call-scope"
+import { MARK_TARGET_UNKNOWN, SAVE_SHAPE_MISMATCH } from "./call-scope"
 import type { TransactionHandle } from "./db-transaction"
 import type { Statement } from "./transaction"
 import { checkNumberPrefix } from "./number-prefix"
@@ -527,7 +527,7 @@ const fn = (target: RuntimeOperationTarget) =>
  * виконується до замка рядка й може читати застарілий стан чи дописати в
  * чернетку поле без бази, тож для такого об'єкта ядру йде `NULL` і
  * перевіряється версія — суворіше, без тихого перезапису. `version` — з
- * носія версій, `null` — лише в `create`.
+ * носія версій, `null` — лише в `create` і фазі цілі позначки.
  */
 function callOf(
   { object, target }: Target,
@@ -558,7 +558,11 @@ function callOf(
     case "markDeletion":
       return {
         text: `SELECT ${fn(target)}($1::uuid, $2::bigint, $3::boolean) AS r`,
-        params: [op.id, String(version), String(op.mark)],
+        params: [
+          op.id,
+          version === null ? null : String(version),
+          String(op.mark),
+        ],
       }
     case "delete":
     case "publish":
@@ -866,7 +870,8 @@ interface PhaseResult {
 
 /**
  * Відповідь ядра, що саме знає версію «до»: рядок і версія під замком — `save`
- * за полями (`write-core.md` «Зміна шапки») і провізія учасника.
+ * за полями (`write-core.md` «Зміна шапки»), позначка без версії (фаза цілі) і
+ * провізія учасника.
  */
 const withPreviousSchema = z.strictObject({
   row: z.record(z.string(), z.unknown()),
@@ -905,6 +910,80 @@ function unwrapPrevious(
   return saved
 }
 
+/** Рядок переліку цілей: UUID довідника й ключ рядка. */
+const markTargetsSchema = z.array(
+  z.strictObject({ object: z.guid(), key: z.guid() })
+)
+
+/**
+ * Поширення позначки на підлеглі рядки (спека поширення позначки §5.4): перелік
+ * функції бази, далі звичайна фаза `markDeletion` на кожну ціль у його порядку.
+ * Перелік сталий: фаза йде на кожну ціль, хоч би що змінив хук іншої.
+ */
+async function runTargetPhases(
+  tx: TransactionHandle,
+  found: Target,
+  op: PreparedOperation & { action: "markDeletion" },
+  chain: Chain
+): Promise<void> {
+  const { object } = found
+  const list = object.operations?.markDeletion?.targets
+  if (list === undefined) return
+  // Контекст кореня — знову й в одній одиниці черги з викликом: `ctx.run` хука
+  // кореня міг його змінити.
+  const { rows } = await tx.enqueue(
+    [
+      contextOf(found, op),
+      {
+        text: `SELECT object, key FROM ${ident(list.schema)}.${ident(list.name)}($1::uuid, $2::boolean, $3::integer)`,
+        params: [op.id, String(op.mark), String(tx.spawnable)],
+      },
+    ],
+    writePhase(object, op)
+  )
+  const listed = markTargetsSchema.safeParse(rows)
+  if (!listed.success) coreAnomaly(tx, object)
+  // Лік усього переліку — одним кроком і до першої фази: паралельні `ctx.run`
+  // дістали той самий залишок, тож межу функції пройшов би кожен.
+  if (!tx.countSpawned(listed.data.length)) {
+    tx.abort({
+      code: "command.invalid",
+      reason: LIMIT_REASONS.subordinatesTooMany,
+    })
+  }
+  // Усі цілі — за каталогом до першої фази: невідома відмовляє без хуків.
+  const targets = listed.data.map(({ object: id, key }) => {
+    const target = tx.state.catalog.objects.find((o) => o.id === id)
+    if (target?.operations?.markDeletion === undefined) {
+      tx.anomaly(
+        new Error(
+          `${MARK_TARGET_UNKNOWN}: a subordinate row belongs to the catalog ${id}, ` +
+            "which this host's metadata catalog does not have or cannot mark. " +
+            "The mark spreads only to catalogs the host knows. " +
+            "Deploy the application build with the new metadata catalog, then repeat the command."
+        ),
+        MARK_TARGET_UNKNOWN,
+        id
+      )
+    }
+    return { object: target, key }
+  })
+  for (const { object: target, key } of targets) {
+    const phase: PreparedOperation = {
+      action: "markDeletion",
+      object: refOf(target),
+      id: key,
+      mark: op.mark,
+      reconciliation: "version",
+      postFollows: false,
+    }
+    // Номер фази `runPhase` бере синхронно на вході, тож це він і є.
+    await inTarget({ object: target.id, phase: tx.phases }, () =>
+      runPhase(tx, phase, false, chain, "target")
+    )
+  }
+}
+
 /**
  * One phase: `beforeWrite`, the command context and the core call as one
  * queue unit, the row decoded before `COMMIT`, then `onWrite`. Повертає
@@ -916,7 +995,11 @@ export async function runPhase(
   fullTabularArrays = false,
   // Носій версій запуску (проведення «Операції й пакет»): `attempt` дає свій на
   // спробу, `ctx.run` — свій на вкладений запуск.
-  chain = new Chain()
+  chain = new Chain(),
+  // `target` — фаза цілі позначки. Лише вона йде без версії: рядок уже замкнув
+  // перелік у цій транзакції, а версію «до» повертає ядро. Вдруге позначка від
+  // неї не поширюється: перелік уже несе всі підлеглі рядки.
+  role: "operation" | "target" = "operation"
 ): Promise<PhaseResult> {
   // Номер фази в спробі — на вході фази, для кожної операції: лік на
   // черзі, тож повтор починає знову з 0, а хуки фази (і членства кореня)
@@ -945,8 +1028,9 @@ export async function runPhase(
   }
   const { object } = found
   // `delete`, `publish`, `unpublish` поза згорткою: версія — власна.
-  const ov = inChain(op.action) ? OpVersion.begin(chain, op) : undefined
-  if (inChain(op.action) && ov === undefined) {
+  const chained = role === "operation" && inChain(op.action)
+  const ov = chained ? OpVersion.begin(chain, op) : undefined
+  if (chained && ov === undefined) {
     tx.abort(withObject(invalid(), object))
   }
   const creation = rootCreateOf(tx.state.catalog, object, op)
@@ -965,7 +1049,7 @@ export async function runPhase(
   const next = ov === undefined ? chain.own(op) : ov.next()
   if (!fullTabularArrays) await checkTabularRows(tx, found, op, next)
   // `create` версії не має, навіть коли ключ уже є в носії пакета.
-  const version = op.action === "create" ? null : next
+  const version = op.action === "create" || role === "target" ? null : next
   if (version === undefined) {
     throw new Error("internal: phase without an effective version")
   }
@@ -986,17 +1070,26 @@ export async function runPhase(
     undefined,
     draft.numberPrefix
   )
-  // Форму відповіді визначає лише `p_expected_values` виклику (`callOf`).
+  // Форму відповіді визначають лише аргументи виклику (`callOf`): `save` —
+  // `p_expected_values`, позначка — `NULL` у версії.
   const saved =
-    op.reconciliation === "fields" ? unwrapPrevious(tx, found, text) : undefined
+    op.reconciliation === "fields" || role === "target"
+      ? unwrapPrevious(tx, found, text)
+      : undefined
   const row = decodeCoreRow(tx, object, () =>
     saved === undefined ? (JSON.parse(text) as unknown) : saved.row
   )
   const written = row.row[object.versionName] as number
   ov?.record(written)
+  if (role === "target") {
+    chain.platformChanged(op, saved!.previousVersion, written)
+  }
   if (merged) await tx.invalidate(object, row.scope, writePhase(object, op))
   recordChange(tx, object, op, row)
   await onWrite(tx, phase, module, row.row)
+  if (op.action === "markDeletion" && role === "operation") {
+    await runTargetPhases(tx, found, op, chain)
+  }
   // «До» — версія під замком першої фази (`docs/architecture/posting.md`
   // «Версія «до»»): у документа це замок, бо `save` бачить уже версію після
   // повторного відкриття.

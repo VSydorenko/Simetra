@@ -1,5 +1,6 @@
 import type { MetadataRef } from "../schemas/metadata-ref"
 import type { RuntimeCatalog } from "./catalog"
+import { COMMAND_CORE_ERRORS } from "./core"
 import type { Shortage } from "./module"
 import type { ObjectOperation } from "./operation"
 
@@ -80,6 +81,14 @@ export const LIMIT_REASONS = {
    * attempt is not sent (`command.unavailable`, `not_applied`; `docs/architecture/client-write.md` «`update`: база — клітинки й версія»).
    */
   baseUnread: "base-unread",
+  /**
+   * `markDeletion` of a row with more subordinate rows than the transaction
+   * may still start phases for (`BATCH_MAX` per transaction; the `ctx.run`
+   * phases of hooks count too). Mark in parts, from the bottom up: first the
+   * lower groups and subordinate rows, then this row. A row that already has
+   * the requested mark is not counted.
+   */
+  subordinatesTooMany: COMMAND_CORE_ERRORS.invalid.subordinatesTooMany,
 } as const
 
 /**

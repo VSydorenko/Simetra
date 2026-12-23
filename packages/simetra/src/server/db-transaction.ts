@@ -13,12 +13,18 @@ import {
   type CommandError,
   type RuntimeObject,
 } from "simetra/model"
-import { logsDatabaseError, mapDatabaseError, type ErrorPhase } from "./errors"
-import { inCommand } from "./hook-context"
+import {
+  logsDatabaseError,
+  mapDatabaseError,
+  targetError,
+  type ErrorPhase,
+} from "./errors"
+import { currentTarget, inCommand } from "./hook-context"
 import {
   anomalyDetail,
   activeCall,
   currentCall,
+  targetRefusedDetail,
   thrownDetail,
   type AnomalyCode,
   type AttemptDetail,
@@ -617,8 +623,11 @@ export interface TransactionHandle {
   /** Asks for a refusal; `detail` goes to the call's journal buffer. */
   close(error: CommandError, detail?: AttemptDetail): CommandFailure
   abort(error: CommandError): never
-  /** `code` names the cause in the journal event; the caller still gets `command.internal`. */
-  anomaly(error: unknown, code?: AnomalyCode): never
+  /**
+   * `code` and the catalog UUID `object` name the cause in the journal event;
+   * the caller still gets `command.internal`.
+   */
+  anomaly(error: unknown, code?: AnomalyCode, object?: string): never
   /**
    * A refusal from the command frame: a nested runtime call, `ctx` outside its
    * hook; `detail` goes to the call's journal buffer.
@@ -640,10 +649,13 @@ export interface TransactionHandle {
   act: { sub: string } | undefined
   actClaim: boolean
   /**
-   * Counts `count` phases the server starts on its own (a `ctx.run` call) in
-   * one synchronous step; `false` when the attempt has passed `BATCH_MAX`.
+   * Counts `count` phases the server starts on its own (a `ctx.run` call,
+   * deletion-mark targets) in one synchronous step; `false` when the attempt
+   * has passed `BATCH_MAX`.
    */
   countSpawned(count: number): boolean
+  /** Phases {@link countSpawned} still accepts. */
+  readonly spawnable: number
   /** Phases started in this attempt: the next phase takes this number (`phase` of an event). */
   phases: number
   /** The runtime state without the port: the connection belongs to the shell. */
@@ -798,6 +810,10 @@ class Transaction implements TransactionHandle {
   countSpawned(count: number): boolean {
     this.spawnedPhases += count
     return this.spawnedPhases <= BATCH_MAX
+  }
+
+  get spawnable(): number {
+    return Math.max(0, BATCH_MAX - this.spawnedPhases)
   }
 
   /** Обмежений вигляд для режимів читання: відправник, `asRole` і запис у журнал виклику. */
@@ -1093,11 +1109,25 @@ class Transaction implements TransactionHandle {
 
   /**
    * Перша відмова вирішує транзакцію: код — її, а ознака знищення — АБО всіх.
+   *
+   * Єдиний запис відмови, тож і єдине місце, де зводиться помилка фази цілі
+   * позначки: хоч би хто її дав — ядро, `ctx.reject`, `ctx.read` чи вкладений
+   * `ctx.run`. Міняється лише публічна помилка; повтор і доля з'єднання — від
+   * первинної. Викликач бере повернуту відмову, а не свою.
    */
   private fail(terminal: Terminal): CommandFailure {
-    this.#terminal ??= terminal
+    const target = currentTarget(this)
+    const { error } = terminal.failure
+    const failure =
+      target === undefined
+        ? terminal.failure
+        : new CommandFailure(targetError(error))
+    if (target !== undefined && this.#terminal === undefined) {
+      this.record(targetRefusedDetail(target, error))
+    }
+    this.#terminal ??= { ...terminal, failure }
     this.#doomed ||= terminal.destroy
-    return terminal.failure
+    return failure
   }
 
   /**
@@ -1119,11 +1149,11 @@ class Transaction implements TransactionHandle {
   /**
    * Аномалія — відповідь бази не тієї форми чи непередбачений виняток:
    * `command.internal`, повна помилка — у журнал після запису відмови.
-   * `code` називає причину в події, назовні він не йде.
+   * `code` і `object` називають причину в події, назовні вони не йдуть.
    */
-  anomaly(error: unknown, code?: AnomalyCode): never {
+  anomaly(error: unknown, code?: AnomalyCode, object?: string): never {
     const failure = this.#request(refusal(INTERNAL))
-    this.record(thrownDetail(error, code))
+    this.record(thrownDetail(error, code, object))
     throw failure
   }
 
@@ -1134,12 +1164,13 @@ class Transaction implements TransactionHandle {
    * змінює коду транзакції.
    */
   refuse(error: CommandError, detail?: AttemptDetail): CommandFailure {
-    const failure = new CommandFailure(error)
+    let failure: CommandFailure
     if (this.#exit !== undefined) {
       this.#late()
+      failure = new CommandFailure(error)
     } else {
+      failure = this.fail(refusal(error))
       this.#requested.add(failure)
-      this.fail({ failure, retry: false, destroy: false })
     }
     if (detail !== undefined) this.record(detail)
     return failure
@@ -1147,8 +1178,9 @@ class Transaction implements TransactionHandle {
 
   #request(terminal: Terminal): CommandFailure {
     if (this.#exit === undefined) {
-      this.#requested.add(terminal.failure)
-      return this.fail(terminal)
+      const failure = this.fail(terminal)
+      this.#requested.add(failure)
+      return failure
     }
     return this.#late()
   }
