@@ -14,7 +14,7 @@ import {
   platformFormSources,
 } from "./closed-forms"
 import type { DeclaredFunction } from "./declarations"
-import { AGGREGATE_COMPONENTS } from "./dependencies"
+import { aggregateComponents } from "./dependencies"
 import { grantRole } from "./execute-grants"
 import { isExternalRole } from "./external-roles"
 import {
@@ -303,24 +303,8 @@ function definerComponent(
   unit: VerbatimUnit,
   units: readonly VerbatimUnit[]
 ): boolean {
-  const define = (
-    unit.tree as {
-      DefineStmt?: {
-        definition?: {
-          DefElem?: {
-            defname?: string
-            arg?: { TypeName?: { names?: { String?: { sval?: string } }[] } }
-          }
-        }[]
-      }
-    }
-  ).DefineStmt
-  const names = (define?.definition ?? []).flatMap(({ DefElem: e }) =>
-    e !== undefined && AGGREGATE_COMPONENTS.has(e.defname ?? "")
-      ? [(e.arg?.TypeName?.names ?? []).map((n) => n.String?.sval ?? "")]
-      : []
-  )
-  return names.some((parts) => {
+  const { DefineStmt: define } = unit.tree as { DefineStmt?: unknown }
+  return aggregateComponents(define).some((parts) => {
     const name = parts.at(-1)
     const schema = parts.length > 1 ? parts.at(-2) : undefined
     return units.some(

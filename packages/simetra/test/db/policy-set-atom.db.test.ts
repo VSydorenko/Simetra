@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
-import { PROVIDER_API_ROLES } from "simetra/model"
+import { PROVIDER_API_ROLES, SQL_DEBT_FILE } from "simetra/model"
+import { renderDesiredState } from "simetra/schema"
 import {
   acceptDebt,
   catalog,
@@ -13,19 +14,25 @@ import {
 } from "../../src/compiler/__tests__/helpers"
 import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
-import { asRole, claimsFor, queryAs, withRollback } from "./connection"
+import {
+  asRole,
+  claimsFor,
+  queryAs,
+  restoreOwnerRole,
+  withRollback,
+} from "./connection"
 import { deploy, insert } from "./rights-seed"
 
 /**
- * Атом множини над носієм посилання (спека декларацій функцій §5.8,
- * ADR-0178): суддя приймає носій у запису й читанні та відмовляє атому над
- * власним ключем у перевірці нового рядка (`checkOwnKey`). Юніт-тести судді
- * доводять вердикт; цей файл — що вердикт безпечний у Postgres: прийнятий
- * варіант розгортається в транзакції тесту, і Postgres — суддя запису (RLS
- * дає `42501` чи пропускає) і прямого виклику функції (ключі ⊆ того, що
- * актор бачить у таблиці функції під RLS). Відмовлений варіант звіряє лише
- * свою причину й не розгортається; під мутацією судді він розгортається, і
- * оракул червоніє.
+ * Атом множини над носієм посилання (спека декларацій функцій §5.8): суддя
+ * приймає носій у записі й читанні та відмовляє функції політики над власним
+ * ключем у перевірці нового рядка (`checkOwnKey`). Юніт-тести судді доводять
+ * вердикт; цей файл — що він означає в Postgres: прийнятий варіант
+ * розгортається в транзакції тесту, і Postgres — суддя запису (RLS дає `42501`
+ * чи пропускає). Прийнятий атом перевіряє лише свою колонку, тож колонку
+ * тенанта автор перевіряє сам. Прямий виклик функції — `42501` у кожному варіанті: схема
+ * закрита. Відмовлений варіант звіряє лише свою причину й не розгортається;
+ * під мутацією судді він розгортається, і оракул червоніє.
  */
 
 const USER_ROLE = PROVIDER_API_ROLES.user
@@ -100,8 +107,8 @@ const ITEMS = customTable("Items", {
   foreignKeys: [foreignKey("items_doc_fk", "docId", "Docs")],
 })
 
-/** `public.f` — документи команд актора. */
-const F = `CREATE FUNCTION public.f() RETURNS SETOF uuid ${SHELL} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE m.user_id = ${ACTOR} $$;\n`
+/** `sets.f` — документи команд актора. */
+const F = `CREATE FUNCTION sets.f() RETURNS SETOF uuid ${SHELL} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE m.user_id = ${ACTOR} $$;\n`
 
 const CARRIER_GRANTS =
   `GRANT SELECT ON TABLE public.docs TO ${USER_ROLE};\n` +
@@ -111,7 +118,7 @@ const DOCS_READ = policy(
   "docs_read",
   "docs",
   "SELECT",
-  "USING (id IN (SELECT public.f()))"
+  "USING (id IN (SELECT sets.f()))"
 )
 
 const carrierFiles = (callers: string) =>
@@ -124,14 +131,13 @@ const carrierFiles = (callers: string) =>
   )
 
 /**
- * `member` — у команді A, `outsider` — ні в якій. У A — документи `docA` і
+ * `member` — у команді A. У A — документи `docA` і
  * `docA2`, у B — `docB`; рядок `item` P посилається на `docA`.
  */
 async function seedCarrier(client: pg.Client) {
   const [teamA, teamB] = [randomUUID(), randomUUID()]
   const ids = {
     member: await signUp(client),
-    outsider: await signUp(client),
     docA: randomUUID(),
     docA2: randomUUID(),
     docB: randomUUID(),
@@ -168,14 +174,14 @@ const NODES = customTable("Nodes", {
   foreignKeys: [foreignKey("nodes_parent_fk", "parentId", "Nodes")],
 })
 
-/** `public.g` — вузли команд актора; від `parent_id` не залежить. */
-const G = `CREATE FUNCTION public.g() RETURNS SETOF uuid ${SHELL} AS $$ SELECT n.id FROM public.nodes n JOIN public.members m ON m.team_id = n.team_id WHERE m.user_id = ${ACTOR} $$;\n`
+/** `sets.g` — вузли команд актора; від `parent_id` не залежить. */
+const G = `CREATE FUNCTION sets.g() RETURNS SETOF uuid ${SHELL} AS $$ SELECT n.id FROM public.nodes n JOIN public.members m ON m.team_id = n.team_id WHERE m.user_id = ${ACTOR} $$;\n`
 
 const NODES_READ = policy(
   "nodes_read",
   "nodes",
   "SELECT",
-  "USING (id IN (SELECT public.g()))"
+  "USING (id IN (SELECT sets.g()))"
 )
 
 const selfFiles = (callers: string) =>
@@ -186,6 +192,88 @@ const selfFiles = (callers: string) =>
       `GRANT SELECT, INSERT, UPDATE ON TABLE public.nodes TO ${USER_ROLE};\n`
   )
 
+/** Складений ключ `(team_id, id)`: рядок називає `id`. */
+const CARDS = customTable("Cards", {
+  physicalName: "cards",
+  rowLevelSecurity: "enabled",
+  columns: [column(7261, "team_id"), column(7262, "id")],
+  primaryKey: { name: "cards_pkey", columns: ["teamId", "id"] },
+})
+
+/** `sets.g` — картки команд актора. */
+const CARD_KEYS = G.replace("public.nodes", "public.cards")
+
+const cardFiles = (callers: string) =>
+  files(
+    { "custom-tables/Cards/Cards.meta.json": CARDS },
+    CARD_KEYS +
+      callers +
+      `GRANT SELECT, UPDATE ON TABLE public.cards TO ${USER_ROLE};\n`
+  )
+
+/**
+ * Дитина картки: ключ `(team_id, row_id)`, складений FK на пару батька й
+ * колонка без FK.
+ */
+const DETAILS = customTable("Details", {
+  physicalName: "details",
+  rowLevelSecurity: "enabled",
+  columns: [
+    column(7271, "team_id"),
+    column(7272, "row_id"),
+    column(7273, "card_id"),
+    column(7274, "loose_id"),
+  ],
+  primaryKey: { name: "details_pkey", columns: ["teamId", "rowId"] },
+  foreignKeys: [
+    {
+      ...foreignKey("details_card_fk", "cardId", "Cards"),
+      columns: ["teamId", "cardId"],
+      references: {
+        object: { kind: "CustomTable", name: "Cards" },
+        columns: ["teamId", "id"],
+      },
+    },
+  ],
+})
+
+/** `sets.t` — команди актора. */
+const T = `CREATE FUNCTION sets.t() RETURNS SETOF uuid ${SHELL} AS $$ SELECT m.team_id FROM public.members m WHERE m.user_id = ${ACTOR} $$;\n`
+
+const detailFiles = (fn: string, atom: string) =>
+  files(
+    {
+      "custom-tables/Cards/Cards.meta.json": CARDS,
+      "custom-tables/Details/Details.meta.json": DETAILS,
+    },
+    fn +
+      policy(
+        "details_upd",
+        "details",
+        "UPDATE",
+        `USING (${atom}) WITH CHECK (${atom})`
+      ) +
+      `GRANT UPDATE ON TABLE public.details TO ${USER_ROLE};\n`
+  )
+
+/** Картка актора в його команді; `foreign` — команда, де його немає. */
+async function seedCards(client: pg.Client) {
+  const team = randomUUID()
+  const ids = {
+    member: await signUp(client),
+    team,
+    card: randomUUID(),
+    foreign: randomUUID(),
+  }
+  await insert(client, "members", {
+    id: randomUUID(),
+    team_id: team,
+    user_id: ids.member,
+  })
+  await insert(client, "cards", { team_id: team, id: ids.card })
+  return ids
+}
+
 /**
  * У команді A — корінь `root` (без батька) і `child` під ним, у B — корінь
  * `foreign`: він існує (FK пропускає), але поза `g()` актора.
@@ -194,7 +282,6 @@ async function seedSelf(client: pg.Client) {
   const [teamA, teamB] = [randomUUID(), randomUUID()]
   const ids = {
     member: await signUp(client),
-    outsider: await signUp(client),
     root: randomUUID(),
     child: randomUUID(),
     foreign: randomUUID(),
@@ -294,26 +381,9 @@ async function writeAs(
   }
 }
 
-/**
- * Ключі прямого виклику `fn`, яких актор не бачить у `table` під RLS; якщо
- * котрийсь запит відмовлено — обидві відповіді (оракул підмножини тоді не
- * застосовний, і рядок червоніє з видимою причиною).
- */
-async function unseen(
-  client: pg.Client,
-  actor: string,
-  fn: string,
-  table: string
-): Promise<string[] | { shown: string[] | string; called: string[] | string }> {
-  const shown = await keysAs(client, actor, `SELECT id FROM public.${table}`)
-  const called = await keysAs(
-    client,
-    actor,
-    `SELECT id FROM public.${fn}() AS id`
-  )
-  if (!Array.isArray(shown) || !Array.isArray(called)) return { shown, called }
-  return called.filter((k) => !shown.includes(k))
-}
+/** Прямий виклик функції політики `sets.<fn>` від ролі користувача. */
+const callAs = (client: pg.Client, actor: string, fn: string) =>
+  keysAs(client, actor, `SELECT id FROM sets.${fn}() AS id`)
 
 /** Помилки компіляції як (код, функція, причина, деталь). */
 function refusals(result: Awaited<ReturnType<typeof compile>>) {
@@ -340,19 +410,19 @@ describe("set atoms over a reference carrier in Postgres", () => {
             "items_ins",
             "items",
             "INSERT",
-            "WITH CHECK (doc_id IN (SELECT public.f()))"
+            "WITH CHECK (doc_id IN (SELECT sets.f()))"
           ) +
           policy(
             "items_upd",
             "items",
             "UPDATE",
-            "USING (doc_id IN (SELECT public.f())) WITH CHECK (doc_id IN (SELECT public.f()))"
+            "USING (doc_id IN (SELECT sets.f())) WITH CHECK (doc_id IN (SELECT sets.f()))"
           ) +
           policy(
             "items_read",
             "items",
             "SELECT",
-            "USING (doc_id IN (SELECT public.f()))"
+            "USING (doc_id IN (SELECT sets.f()))"
           )
       )
     )
@@ -385,13 +455,7 @@ describe("set atoms over a reference carrier in Postgres", () => {
         ),
         moveVisible: await move(ids.docA2),
         moveInvisible: await move(ids.docB),
-        member: await keysAs(
-          client,
-          ids.member,
-          "SELECT id FROM public.f() AS id"
-        ),
-        memberUnseen: await unseen(client, ids.member, "f", "docs"),
-        outsiderUnseen: await unseen(client, ids.outsider, "f", "docs"),
+        direct: await callAs(client, ids.member, "f"),
       }).toEqual({
         insertVisible: 1,
         insertInvisible: "42501",
@@ -399,9 +463,7 @@ describe("set atoms over a reference carrier in Postgres", () => {
         returning: [ids.returned],
         moveVisible: 1,
         moveInvisible: "42501",
-        member: [ids.docA, ids.docA2].sort(),
-        memberUnseen: [],
-        outsiderUnseen: [],
+        direct: "42501",
       })
     })
   })
@@ -410,7 +472,7 @@ describe("set atoms over a reference carrier in Postgres", () => {
   // оновлення — атомом над носієм на себе. `WHERE id` вимагає права читання,
   // тож Postgres перевіряє новий рядок і політикою читання, але вона — над
   // ключем, який перенесення не змінює: відмову дає лише перевірка запису.
-  it("accepts a self-carrier atom in a check; the call returns only visible keys", async () => {
+  it("accepts a self-carrier atom in a check; the direct call is refused", async () => {
     const result = await compile(
       await selfFiles(
         NODES_READ +
@@ -418,7 +480,7 @@ describe("set atoms over a reference carrier in Postgres", () => {
             "nodes_upd",
             "nodes",
             "UPDATE",
-            "USING (id IN (SELECT public.g())) WITH CHECK (parent_id IN (SELECT public.g()))"
+            "USING (id IN (SELECT sets.g())) WITH CHECK (parent_id IN (SELECT sets.g()))"
           )
       )
     )
@@ -436,95 +498,18 @@ describe("set atoms over a reference carrier in Postgres", () => {
       expect({
         moveVisible: await move(ids.root),
         moveInvisible: await move(ids.foreign),
-        member: await keysAs(
-          client,
-          ids.member,
-          "SELECT id FROM public.g() AS id"
-        ),
-        memberUnseen: await unseen(client, ids.member, "g", "nodes"),
-        outsiderUnseen: await unseen(client, ids.outsider, "g", "nodes"),
+        direct: await callAs(client, ids.member, "g"),
       }).toEqual({
         moveVisible: 1,
         moveInvisible: "42501",
-        member: [ids.root, ids.child].sort(),
-        memberUnseen: [],
-        outsiderUnseen: [],
+        direct: "42501",
       })
     })
   })
 
-  // `f` звужує `h` — функцію читання `docs` — і власного атома в політиці
-  // читання не має: `EXECUTE` дає доказ включенням, а Postgres — суддя, що
-  // прямий виклик лишається в межах видимого.
-  it("accepts a function that narrows the reading one; the call returns only visible keys", async () => {
-    const reading = F.replace("public.f(", "public.h(")
-    const narrowed = `CREATE FUNCTION public.f() RETURNS SETOF uuid ${SHELL} AS $$ SELECT d.id FROM public.docs d JOIN public.items i ON i.doc_id = d.id WHERE d.id IN (SELECT public.h()) $$;\n`
-    const result = await compile(
-      await files(
-        {
-          "custom-tables/Docs/Docs.meta.json": DOCS,
-          "custom-tables/Items/Items.meta.json": ITEMS,
-        },
-        reading +
-          narrowed +
-          policy(
-            "docs_read",
-            "docs",
-            "SELECT",
-            "USING (id IN (SELECT public.h()))"
-          ) +
-          policy(
-            "items_ins",
-            "items",
-            "INSERT",
-            "WITH CHECK (doc_id IN (SELECT public.f()))"
-          ) +
-          CARRIER_GRANTS
-      )
-    )
-    expect(refusals(result)).toEqual([])
-    await withRollback(async (client) => {
-      await deploy(client, result.model!)
-      const ids = await seedCarrier(client)
-      // Рядок під `docB`: без включення `f` віддала б і чужий ключ.
-      await insert(client, "items", { id: randomUUID(), doc_id: ids.docB })
-      const add = (doc: string) =>
-        writeAs(
-          client,
-          ids.member,
-          "INSERT INTO public.items (id, doc_id) VALUES ($1, $2)",
-          [randomUUID(), doc]
-        )
-      expect({
-        member: await keysAs(
-          client,
-          ids.member,
-          "SELECT id FROM public.f() AS id"
-        ),
-        memberUnseen: await unseen(client, ids.member, "f", "docs"),
-        outsider: await keysAs(
-          client,
-          ids.outsider,
-          "SELECT id FROM public.f() AS id"
-        ),
-        insertNarrowed: await add(ids.docA),
-        // Видимий документ поза звуженням і невидимий документ.
-        insertVisibleOnly: await add(ids.docA2),
-        insertInvisible: await add(ids.docB),
-      }).toEqual({
-        member: [ids.docA],
-        memberUnseen: [],
-        outsider: [],
-        insertNarrowed: 1,
-        insertVisibleOnly: "42501",
-        insertInvisible: "42501",
-      })
-    })
-  })
-
-  it("accepts a carrier that is also a part of a composite foreign key; the atom is not wider than C", async () => {
-    const teams = `CREATE FUNCTION public.f() RETURNS SETOF uuid ${SHELL} AS $$ SELECT t.id FROM public.teams t JOIN public.members m ON m.team_id = t.id WHERE m.user_id = ${ACTOR} $$;\n`
-    const atom = "team_id IN (SELECT public.f())"
+  it("accepts a carrier that is also a part of a composite foreign key", async () => {
+    const teams = `CREATE FUNCTION sets.f() RETURNS SETOF uuid ${SHELL} AS $$ SELECT t.id FROM public.teams t JOIN public.members m ON m.team_id = t.id WHERE m.user_id = ${ACTOR} $$;\n`
+    const atom = "team_id IN (SELECT sets.f())"
     const result = await compile(
       await files(
         {
@@ -536,7 +521,7 @@ describe("set atoms over a reference carrier in Postgres", () => {
             "teams_read",
             "teams",
             "SELECT",
-            "USING (id IN (SELECT public.f()))"
+            "USING (id IN (SELECT sets.f()))"
           ) +
           policy("pages_read", "pages", "SELECT", `USING (${atom})`) +
           policy("pages_ins", "pages", "INSERT", `WITH CHECK (${atom})`) +
@@ -571,174 +556,321 @@ describe("set atoms over a reference carrier in Postgres", () => {
         )
       expect({
         pages: await keysAs(client, member, "SELECT id FROM public.pages"),
-        teamsUnseen: await unseen(client, member, "f", "teams"),
+        direct: await callAs(client, member, "f"),
         insertOwn: await add(teamA, pageA),
         insertForeign: await add(teamB, pageB),
       }).toEqual({
         pages: [pageA],
-        teamsUnseen: [],
+        direct: "42501",
         insertOwn: 1,
         insertForeign: "42501",
       })
     })
   })
 
+  // Ремонт `sql.closed-function-call` (спека §5.8) від початку до бази:
+  // definer-функція тригера лежала в закритій схемі; автор переніс її у
+  // відкриту й задекларував без викликачів. Борг — той самий перелік, що й до
+  // перенесення. Право на функцію Postgres звіряє, коли тригер створюють, а не
+  // коли він спрацьовує: це вердикт бази.
+  it("a trigger function moved out of the closed schema and declared without callers still fires", async () => {
+    const files = (schema: string) =>
+      selfFiles(
+        NODES_READ +
+          policy(
+            "nodes_ins",
+            "nodes",
+            "INSERT",
+            "WITH CHECK (parent_id IN (SELECT sets.g()))"
+          ) +
+          // Команду ставить тригер: політики її не судять, а актор не пише.
+          `CREATE FUNCTION ${schema}.inherit_team() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$ BEGIN NEW.team_id := COALESCE((SELECT n.team_id FROM public.nodes n WHERE n.id = NEW.parent_id), NEW.team_id); RETURN NEW; END $$;\n` +
+          `CREATE TRIGGER nodes_team BEFORE INSERT ON public.nodes FOR EACH ROW EXECUTE FUNCTION ${schema}.inherit_team();\n`
+      )
+    const before = await files("sets")
+    expect(refusals(await compile(before))).toEqual([
+      ["sql.closed-function-call", "sets.inherit_team", undefined, undefined],
+    ])
+    const result = await compile(
+      new Map([
+        ...(await files("app")),
+        [SQL_DEBT_FILE, before.get(SQL_DEBT_FILE)!],
+        [
+          "sql/public/policies.functions.json",
+          JSON.stringify({
+            functions: [
+              {
+                id: uuid(7281),
+                function: { schema: "app", name: "inherit_team" },
+                callers: [],
+              },
+            ],
+          }),
+        ],
+      ])
+    )
+    expect(result.diagnostics).toEqual([])
+    expect(renderDesiredState(result.model!).sql).toMatch(
+      /REVOKE (?:ALL|EXECUTE) ON FUNCTION app\.inherit_team\(\) FROM PUBLIC/
+    )
+    await withRollback(async (client) => {
+      await deploy(client, result.model!)
+      const ids = await seedSelf(client)
+      const { rows } = await client.query(
+        "SELECT has_function_privilege($1, 'app.inherit_team()', 'EXECUTE') AS execute",
+        [USER_ROLE]
+      )
+      expect(rows).toEqual([{ execute: false }])
+      const node = randomUUID()
+      await asRole(client, "user", claimsFor("user", ids.member))
+      await client.query(
+        "INSERT INTO public.nodes (id, parent_id) VALUES ($1, $2)",
+        [node, ids.root]
+      )
+      await restoreOwnerRole(client)
+      const inserted = await client.query(
+        "SELECT c.team_id = p.team_id AS inherited FROM public.nodes c JOIN public.nodes p ON p.id = c.parent_id WHERE c.id = $1",
+        [node]
+      )
+      expect(inserted.rows).toEqual([{ inherited: true }])
+    })
+  })
+
+  // Запис атрибута — теж виклик: `(NEW).teams[1]` кличе `teams(NEW)`. Тригер
+  // виконує власник, тож закрита функція віддала б акторові команду, якої він
+  // не бачить. Іншої відмови варіант не має: під мутацією судді він
+  // розгортається, і рядок переїжджає.
+  it("a definer trigger calls a closed function as an attribute: refused, or the row stays in its team", async () => {
+    const result = await compile(
+      await selfFiles(
+        NODES_READ +
+          policy(
+            "nodes_upd",
+            "nodes",
+            "UPDATE",
+            "USING (parent_id IN (SELECT sets.g()))"
+          ) +
+          `CREATE FUNCTION sets.teams(c public.nodes, extra int DEFAULT 0) RETURNS uuid[] LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT ARRAY(SELECT n.team_id FROM public.nodes n WHERE n.team_id <> c.team_id) $$;\n` +
+          "CREATE FUNCTION public.take_team() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = sets AS $$ BEGIN NEW.team_id := (NEW).teams[1]; RETURN NEW; END $$;\n" +
+          "CREATE TRIGGER nodes_team BEFORE UPDATE ON public.nodes FOR EACH ROW EXECUTE FUNCTION public.take_team();\n"
+      )
+    )
+    const errors = refusals(result)
+    if (errors.length > 0) {
+      expect(errors).toEqual([
+        ["sql.closed-function-call", "sets.teams", undefined, undefined],
+      ])
+      return
+    }
+    await withRollback(async (client) => {
+      await deploy(client, result.model!)
+      const ids = await seedSelf(client)
+      await asRole(client, "user", claimsFor("user", ids.member))
+      const written = await client.query(
+        "UPDATE public.nodes SET parent_id = $1",
+        [ids.root]
+      )
+      await restoreOwnerRole(client)
+      expect(written.rowCount).toBe(1)
+      const { rows } = await client.query(
+        "SELECT c.team_id = p.team_id AS stays FROM public.nodes c JOIN public.nodes p ON p.id = $1 WHERE c.id = $2",
+        [ids.root, ids.child]
+      )
+      expect(rows).toEqual([{ stays: true }])
+    })
+  })
+
+  // `checkOwnKey` не доводить, що перевірено колонку тенанта (спека §5.8).
+  // Батько з тим самим `id` є і в чужій команді, тож FK перенесення не
+  // зупиняє: вирішує лише політика. Близнюк — перенесення у власну команду.
+  it.each<{
+    name: string
+    fn: string
+    atom: string
+    foreign: number | string
+  }>([
+    {
+      name: "the tenant column: Postgres refuses the move to a foreign team",
+      fn: T,
+      atom: "team_id IN (SELECT sets.t())",
+      foreign: "42501",
+    },
+    {
+      name: "only a column of a composite foreign key: the row moves to a foreign team (known limitation, not wanted)",
+      fn: CARD_KEYS,
+      atom: "card_id IN (SELECT sets.g())",
+      foreign: 1,
+    },
+    {
+      name: "only a column without a foreign key: the row moves to a foreign team (known limitation, not wanted)",
+      fn: CARD_KEYS,
+      atom: "loose_id IN (SELECT sets.g())",
+      foreign: 1,
+    },
+  ])("accepts an atom over $name", async ({ fn, atom, foreign }) => {
+    const result = await compile(await detailFiles(fn, atom))
+    expect(refusals(result)).toEqual([])
+    await withRollback(async (client) => {
+      await deploy(client, result.model!)
+      const ids = await seedCards(client)
+      const second = randomUUID()
+      await insert(client, "members", {
+        id: randomUUID(),
+        team_id: second,
+        user_id: ids.member,
+      })
+      for (const team_id of [second, ids.foreign])
+        await insert(client, "cards", { team_id, id: ids.card })
+      await insert(client, "details", {
+        team_id: ids.team,
+        row_id: randomUUID(),
+        card_id: ids.card,
+        loose_id: ids.card,
+      })
+      const move = (team: string) =>
+        writeAs(client, ids.member, "UPDATE public.details SET team_id = $1", [
+          team,
+        ])
+      expect({
+        own: await move(second),
+        foreign: await move(ids.foreign),
+      }).toEqual({ own: 1, foreign })
+    })
+  })
+
+  // Суддя бачить лише definer-функцію, яку політика називає прямо (спека
+  // §5.8). `BEGIN ATOMIC` зв'язує ім'я під час створення, тож обгортка працює й
+  // без `USAGE`; рядкове тіло роль запиту не виконає.
+  it.each<{ name: string; body: string; moved: number | string }>([
+    {
+      name: "BEGIN ATOMIC hides the key atom and the row moves under a foreign parent (known limitation, not wanted)",
+      body: "BEGIN ATOMIC SELECT sets.g(); END",
+      moved: 1,
+    },
+    {
+      name: "a text body fails on the schema",
+      body: "AS $$ SELECT sets.g() $$",
+      moved: "42501",
+    },
+  ])("an invoker wrapper of a policy function: $name", async (row) => {
+    const atom = "id IN (SELECT sets.w())"
+    const result = await compile(
+      await selfFiles(
+        NODES_READ +
+          `CREATE FUNCTION sets.w() RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = '' ${row.body};\n` +
+          policy(
+            "nodes_upd",
+            "nodes",
+            "UPDATE",
+            `USING (${atom}) WITH CHECK (${atom})`
+          )
+      )
+    )
+    expect(refusals(result)).toEqual([])
+    await withRollback(async (client) => {
+      await deploy(client, result.model!)
+      const ids = await seedSelf(client)
+      expect(
+        await writeAs(
+          client,
+          ids.member,
+          "UPDATE public.nodes SET parent_id = $1 WHERE id = $2",
+          [ids.foreign, ids.child]
+        )
+      ).toEqual(row.moved)
+    })
+  })
+
   // Варіанти, які суддя відмовляє. Відмова звіряється повністю (з `detail`):
   // друга причина лишила б варіант відмовленим під мутацією першої, і
   // мутація хибно «вижила б». Під мутацією судді варіант розгортається, і
-  // оракул Postgres червоніє:
-  // - «a sole self-carrier read policy» — мутація `readsDirectly` «будь-який
-  //   атом чи виклик у USING» (інваріант 6): прямий виклик `g` дає корінь, що
-  //   актор не бачить (видима дитина, невидимий батько);
-  // - «a key atom beside a self-carrier atom in WITH CHECK» — мутація
-  //   `checkOwnKey` `every` замість `some` (інваріант 4, варіант б):
-  //   перенесення під чужий корінь проходить — атом над ключем бачить той
-  //   самий ключ на знімку оператора;
-  // - «FOR ALL USING (<key atom>) without WITH CHECK» — мутація «лише
-  //   синтаксичний with_check» (інваріант 4): перенесення проходить;
-  // - «a role that only writes P with a carrier atom» — мутація «пропустити
-  //   policyRoles для ролей політик іншої таблиці» (інваріант 7): роль
-  //   отримує `EXECUTE`, а в C не бачить нічого;
-  // - «a nested atom over a self-carrier» — мутація «вкладений атом над
-  //   будь-якою колонкою T»: прямий виклик `k` дає дитину видимого вузла з
-  //   чужої команди, якої актор не бачить.
-  it.each<{
-    name: string
-    fixture: "self" | "carrier" | "nested"
-    callers: string
-    fn: string
-    reason: string
-    moves: boolean
-  }>([
-    {
-      name: "a sole self-carrier read policy",
-      fixture: "self",
-      callers: policy(
-        "nodes_read",
-        "nodes",
-        "SELECT",
-        "USING (parent_id IN (SELECT public.g()))"
-      ),
-      fn: "g",
-      reason: "policyRoles",
-      moves: false,
-    },
+  // перенесення під чужий корінь проходить: атом над ключем бачить той самий
+  // ключ на знімку оператора.
+  it.each<{ name: string; callers: string; cards?: true }>([
     {
       name: "a key atom beside a self-carrier atom in WITH CHECK",
-      fixture: "self",
       callers:
         NODES_READ +
         policy(
           "nodes_upd",
           "nodes",
           "UPDATE",
-          "USING (id IN (SELECT public.g())) WITH CHECK (id IN (SELECT public.g()) OR parent_id IN (SELECT public.g()))"
+          "USING (id IN (SELECT sets.g())) WITH CHECK (id IN (SELECT sets.g()) OR parent_id IN (SELECT sets.g()))"
         ),
-      fn: "g",
-      reason: "checkOwnKey",
-      moves: true,
+    },
+    {
+      name: "a key atom under AND and IS TRUE in WITH CHECK",
+      callers:
+        NODES_READ +
+        policy(
+          "nodes_upd",
+          "nodes",
+          "UPDATE",
+          "USING (id IN (SELECT sets.g())) WITH CHECK (team_id IS NOT NULL AND (id IN (SELECT sets.g())) IS TRUE)"
+        ),
     },
     {
       name: "FOR ALL USING (<key atom>) without WITH CHECK",
-      fixture: "self",
       callers: policy(
         "nodes_all",
         "nodes",
         "ALL",
-        "USING (id IN (SELECT public.g()))"
+        "USING (id IN (SELECT sets.g()))"
       ),
-      fn: "g",
-      reason: "checkOwnKey",
-      moves: true,
     },
     {
-      name: "a role that only writes P with a carrier atom",
-      fixture: "carrier",
-      callers: policy(
-        "items_ins",
-        "items",
-        "INSERT",
-        "WITH CHECK (doc_id IN (SELECT public.f()))"
-      ),
-      fn: "f",
-      reason: "policyRoles",
-      moves: false,
-    },
-    {
-      name: "a nested atom over a self-carrier",
-      fixture: "nested",
+      name: "an atom over a part of a composite key",
+      cards: true,
       callers:
-        NODES_READ +
-        `CREATE FUNCTION public.k() RETURNS SETOF uuid ${SHELL} AS $$ SELECT n.id FROM public.nodes n WHERE n.parent_id IN (SELECT public.g()) $$;\n` +
         policy(
-          "nodes_upd",
-          "nodes",
+          "cards_read",
+          "cards",
+          "SELECT",
+          "USING (id IN (SELECT sets.g()))"
+        ) +
+        policy(
+          "cards_upd",
+          "cards",
           "UPDATE",
-          "USING (id IN (SELECT public.k())) WITH CHECK (parent_id IN (SELECT public.g()))"
+          "USING (id IN (SELECT sets.g())) WITH CHECK (id IN (SELECT sets.g()))"
         ),
-      fn: "k",
-      reason: "policyRoles",
-      moves: false,
     },
   ])(
-    "$name: refused, or Postgres keeps the call and the write within what the actor sees",
-    async ({ fixture, callers, fn, reason, moves }) => {
+    "$name: refused, or Postgres keeps the write within what the actor sees",
+    async ({ callers, cards }) => {
       const result = await compile(
-        await (fixture === "carrier" ? carrierFiles : selfFiles)(callers)
+        await (cards === true ? cardFiles : selfFiles)(callers)
       )
       const errors = refusals(result)
       if (errors.length > 0) {
         expect(errors).toEqual([
-          ["sql.policy-helper-correlated", `public.${fn}`, reason, undefined],
+          ["sql.policy-helper-correlated", "sets.g", "checkOwnKey", undefined],
         ])
         return
       }
       await withRollback(async (client) => {
         await deploy(client, result.model!)
-        if (fixture === "carrier") {
-          const ids = await seedCarrier(client)
-          // Без ключа для актора підмножина була б порожньою істиною.
-          expect({
-            called: await keysAs(
+        if (cards === true) {
+          const ids = await seedCards(client)
+          expect(
+            await keysAs(
               client,
               ids.member,
-              "SELECT id FROM public.f() AS id"
-            ),
-            unseen: await unseen(client, ids.member, "f", "docs"),
-          }).toEqual({ called: [ids.docA, ids.docA2].sort(), unseen: [] })
+              "UPDATE public.cards SET team_id = $1 WHERE id = $2 RETURNING id",
+              [ids.foreign, ids.card]
+            )
+          ).toEqual("42501")
           return
         }
         const ids = await seedSelf(client)
-        if (fixture === "nested") {
-          await client.query(
-            "UPDATE public.nodes SET parent_id = $1 WHERE id = $2",
-            [ids.root, ids.foreign]
-          )
-          expect(await unseen(client, ids.member, "k", "nodes")).toEqual([])
-          return
-        }
-        expect({
-          called: await keysAs(
+        expect(
+          await keysAs(
             client,
             ids.member,
-            "SELECT id FROM public.g() AS id"
-          ),
-          unseen: await unseen(client, ids.member, "g", "nodes"),
-          ...(moves
-            ? {
-                moveInvisible: await keysAs(
-                  client,
-                  ids.member,
-                  "UPDATE public.nodes SET parent_id = $1 WHERE id = $2 RETURNING id",
-                  [ids.foreign, ids.child]
-                ),
-              }
-            : {}),
-        }).toEqual({
-          called: [ids.root, ids.child].sort(),
-          unseen: [],
-          ...(moves ? { moveInvisible: "42501" } : {}),
-        })
+            "UPDATE public.nodes SET parent_id = $1 WHERE id = $2 RETURNING id",
+            [ids.foreign, ids.child]
+          )
+        ).toEqual("42501")
       })
     }
   )
