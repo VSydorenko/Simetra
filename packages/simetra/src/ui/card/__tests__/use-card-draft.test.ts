@@ -110,6 +110,35 @@ describe("useCardDraft — сховище чернетки", () => {
     expect(o.draft.current).toMatchObject({ state: "idle", edited: new Set() })
   })
 
+  // Стандартні редактори такого не дають; власний редактор хоста може.
+  it("значення без повної копії: save кидає викликачеві, правки лишаються й виправлена йде", async () => {
+    const o = await opened()
+    act(() => {
+      o.draft.current.setValue("notes", "kept")
+      o.draft.current.setValue("title", new Date(0))
+    })
+    act(() =>
+      expect(() => o.draft.current.save()).toThrow(
+        expect.objectContaining({ code: "data.value-not-copyable" })
+      )
+    )
+    expect(o.sent()).toEqual([])
+    expect(o.draft.current).toMatchObject({
+      state: "idle",
+      canSave: true,
+      edited: new Set(["notes", "title"]),
+    })
+    act(() => o.draft.current.setValue("title", "fixed"))
+    await act(async () => {
+      o.draft.current.save()
+      await settle()
+    })
+    expect(o.sent()).toMatchObject([
+      { values: { title: "fixed", notes: "kept" } },
+    ])
+    expect(o.draft.current).toMatchObject({ state: "idle", edited: new Set() })
+  })
+
   it("purged скидає чернетку й без перемонтування: рядок, що повернувся, правок не має", async () => {
     const o = await opened()
     act(() => o.draft.current.setValue("title", "mine"))
