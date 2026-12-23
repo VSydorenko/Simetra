@@ -36,6 +36,19 @@ export type ErrorPhase =
     }
   | { kind: "read"; object: ReadTarget }
 
+/**
+ * The public error of a refusal inside a deletion-mark target phase: only
+ * `code` and `reason`, and any `command.forbidden` is `subordinate`.
+ */
+// Решта полів (об'єкт, шлях, поточна версія, нестача) описує підлеглий рядок:
+// клієнт узяв би їх за стан кореня, а без права на ціль не має їх бачити.
+export function targetError({ code, reason }: CommandError): CommandError {
+  if (code === E.forbidden.message) {
+    return { code, reason: E.forbidden.subordinate }
+  }
+  return reason === undefined ? { code } : { code, reason }
+}
+
 /** Значення причин запису T0: усе, крім `errcode` і `message`. */
 const valuesOf = (entry: Record<string, string>): readonly string[] =>
   Object.entries(entry)

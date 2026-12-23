@@ -351,6 +351,10 @@ export const DIAGNOSTIC_EVENT_NAMES = {
     required: ["callId", "attempt", "object", "phase"],
     allowed: [...TRACE, "operation"],
   },
+  "runtime.target-refused": {
+    required: ["callId", "attempt", "object", "phase", "code"],
+    allowed: [...TRACE, "reason"],
+  },
   "runtime.internal-error": {
     required: ["callId"],
     allowed: [...TRACE, "attempt"],

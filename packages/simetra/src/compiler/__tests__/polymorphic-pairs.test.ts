@@ -131,7 +131,7 @@ function manyOwners(): Map<string, string> {
   delete item.containerBinding
   item.owners = [
     { kind: "Catalog", name: "Partner" },
-    { kind: "Catalog", name: "Item" },
+    { kind: "Catalog", name: "Users" },
   ]
   files.set(path, JSON.stringify(item))
   // Ні кроком шляху мапінгу доступу: шляхи фікстури йдуть через власника.

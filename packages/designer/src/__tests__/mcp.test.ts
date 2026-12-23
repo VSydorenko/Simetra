@@ -6,6 +6,7 @@ import type { Diagnostic } from "simetra/compiler"
 import { elementNameSchema, objectNameSchema } from "simetra/model"
 import { afterEach, describe, expect, it } from "vitest"
 import { TOOL_PIPELINE } from "./helpers/budget"
+import { LINE, LINE_FILE, markParty, markProject } from "./helpers/mark-project"
 import { connectMcp } from "./helpers/mcp-client"
 import { z } from "zod"
 import { databaseResource } from "../io/database"
@@ -915,6 +916,35 @@ describe("data over MCP", TOOL_PIPELINE, () => {
       (r.out as unknown as { refusal: { reason: string } }).refusal.reason
     ).toBe("data-write-disabled")
     expect(spy.opens()).toBe(0)
+  })
+
+  // Підлеглий довідник з модулем: designer його хуків не виконав би.
+  it("data-command refuses markDeletion over a subordinate catalog with a module", async () => {
+    const spy = spyData()
+    const run = async (dir: string) => {
+      const client = await connectWith({
+        dir,
+        readOnly: false,
+        allowDataWrite: true,
+        data: spy.data,
+      })
+      return call(client, "data-command", { operations: [markParty] })
+    }
+    const r = await run(await markProject(LINE_FILE))
+    expect(r.isError).toBe(true)
+    expect(r.out).toMatchObject({
+      error: {
+        code: "command.invalid",
+        reason: "object-module",
+        object: LINE,
+      },
+    })
+    expect(r.text).toContain("Catalog.Line")
+    expect(r.text).toContain("Run the command through the application.")
+    expect(spy.opens()).toBe(0)
+    // Без модуля в замиканні політика пропускає, і виклик доходить до бази.
+    await run(await markProject())
+    expect(spy.opens()).toBe(1)
   })
 
   it("--read-only wins over --allow-data-write", async () => {

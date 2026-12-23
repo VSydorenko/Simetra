@@ -1,6 +1,7 @@
 import {
   batchSchema,
   CommandFailure,
+  MARK_TARGETS_MAX,
   metadataRefSchema,
   readQuerySchema,
   thrownFate,
@@ -133,8 +134,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   {
     name: "remove",
     title: "Mark or delete rows",
-    description:
-      "Mark rows of ONE object for deletion, unmark them, or delete them, in one transaction. `operations` is a non-empty list of { action: 'markDeletion' | 'delete', object, id, expectedVersion, ... }; markDeletion takes `mark: true | false`. Prefer markDeletion: it can be undone, delete cannot. A row changed by another user fails with command.conflict: read it again and resend. When the result is too large the rows are cut to key and version and `truncated` is true, but the change is done. Do not repeat a remove because of `truncated`.",
+    description: `Mark rows of ONE object for deletion, unmark them, or delete them, in one transaction. \`operations\` is a non-empty list of { action: 'markDeletion' | 'delete', object, id, expectedVersion, ... }; markDeletion takes \`mark: true | false\` and applies to every subordinate row too (children in the hierarchy, rows it owns): \`changes\` lists them, and one refused row refuses the call. Reason \`subordinate\`: the user may not mark one of them, or its hook was refused a right. Reason \`subordinates-too-many\`: one call marks at most ${MARK_TARGETS_MAX} subordinate rows, all operations together (changes made by application hooks may lower that); mark in parts, one call per part, from the bottom up. Prefer markDeletion to delete: unmarking brings the rows back, though it does not restore publication and also clears marks set separately on subordinate rows. A row changed by another user fails with command.conflict: read it again and resend. When the result is too large the rows are cut to key and version and \`truncated\` is true, but the change is done. Do not repeat a remove because of \`truncated\`.`,
     input: removeInput,
     annotations: WRITES,
   },
