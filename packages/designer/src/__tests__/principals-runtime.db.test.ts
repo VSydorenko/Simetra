@@ -295,7 +295,7 @@ describe("principal provision through the runtime", () => {
               })
               expect(await userRow(agent)).toEqual([])
 
-              // Р-1061-8: `update` після провізії успадковує версію, лише
+              // `update` після провізії успадковує версію, лише
               // коли між `create` і провізією рядка ніхто не змінив. Зміну
               // хука пакет не перезаписує, а дістає конфлікт.
               const titled = (id: string): Operation[] => [
