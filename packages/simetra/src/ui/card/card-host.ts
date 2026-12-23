@@ -479,7 +479,7 @@ function Status(
     tone,
     // Перечитування конфлікту, що впало, від того, що йде, ядро не відрізняє.
     dataRefresh:
-      card.needsRefresh || unreadKey !== undefined
+      unreadKey !== undefined
         ? { label: "action.refreshCard", onClick: card.refresh }
         : undefined,
     note: createElement(
