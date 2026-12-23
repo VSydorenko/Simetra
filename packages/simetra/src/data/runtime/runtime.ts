@@ -696,7 +696,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   bindRuntimeHandle(runtime, {
     send,
     core,
-    writer: createWriter(core),
+    writer: createWriter(core, index),
     can: canOf,
   })
   return runtime

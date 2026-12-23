@@ -997,7 +997,7 @@ describe("defaults (client-write.md «create»)", () => {
     const h = withCatalog()
     h.core.requestRights()
     await settle()
-    const writer = createWriter(h.core)
+    const writer = createWriter(h.core, h.fake.index)
     expect(writer.defaults(TASK)).toEqual({
       title: "untitled",
       count: 3,
@@ -1011,7 +1011,9 @@ describe("defaults (client-write.md «create»)", () => {
 
   it("leaves the user carrier empty without a rights snapshot", () => {
     const h = withCatalog()
-    expect(createWriter(h.core).defaults(TASK)).not.toHaveProperty("author")
+    expect(
+      createWriter(h.core, h.fake.index).defaults(TASK)
+    ).not.toHaveProperty("author")
   })
 
   it("throws data.unknown-object for a name outside the catalog", () => {

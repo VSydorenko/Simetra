@@ -14,6 +14,7 @@ import {
   DataError,
   count as countOf,
   ident,
+  knownField,
   namesOf,
   what,
   type Ident,
@@ -1573,6 +1574,14 @@ export function createOverlay(deps: {
     )
   }
 
+  // Масив чи функція з іменованими полями покрили б `values`, але знімка
+  // записувача не мають: у журнал ліг би живий об'єкт викликача.
+  const baseCovers = (values: Values, base: unknown): boolean =>
+    typeof base === "object" &&
+    base !== null &&
+    !Array.isArray(base) &&
+    Object.keys(values).every((f) => Object.hasOwn(base, f))
+
   /** The cells of a mutation: the caller's `baseValues` of its fields. */
   const cellsOf = (values: Values, baseValues: Values | undefined) =>
     new Map<string, unknown>(
@@ -2940,18 +2949,6 @@ export function createOverlay(deps: {
     )
   }
 
-  // Ім'я поля з `values` потрапляє в `what` лише знайдене в каталозі:
-  // ключ чи версія (поза атрибутами) лишаються без імені.
-  const knownField = (
-    fields: readonly { readonly name: string }[],
-    name: string
-  ): What => {
-    const field = fields.find((f) => f.name === name)
-    return field === undefined
-      ? what`a field outside the attributes`
-      : what`${ident(field.name)}`
-  }
-
   /**
    * Caller errors of the header `values` of `create` and `update` and of the
    * `creatorMember` record: a name outside the fields the operation writes
@@ -3046,11 +3043,7 @@ export function createOverlay(deps: {
     })
     if (!mapped.ok && "unknown" in mapped)
       throw unknownAttribute(action, on, s.attributes)
-    if (
-      action === "updateLine" &&
-      (baseValues === undefined ||
-        !Object.keys(values).every((f) => Object.hasOwn(baseValues, f)))
-    )
+    if (action === "updateLine" && !baseCovers(values, baseValues))
       throw new DataError(
         "data.base-values-incomplete",
         what`updateLine on ${on}.${sn}: baseValues do not cover every field of values; pass a plain object: field → the value the user saw in it`
@@ -3118,10 +3111,7 @@ export function createOverlay(deps: {
       const based = baseValues !== undefined
       // Поле без клітинки не звірити й не покласти в `expectedValues`: така
       // база — помилка викликача, до журналу й транспорту.
-      if (
-        based &&
-        !Object.keys(values).every((f) => Object.hasOwn(baseValues, f))
-      )
+      if (based && !baseCovers(values, baseValues))
         throw new DataError(
           "data.base-values-incomplete",
           what`update on ${on}: baseValues do not cover every field of values; pass a plain object: field → the value the user saw in it`
