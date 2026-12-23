@@ -143,7 +143,10 @@ export interface Lifted {
   readonly removed: boolean
 }
 
-/** The freshness judge of the store: the only place that compares marks. */
+/**
+ * The freshness judge of the store. Paths that still compare marks themselves
+ * are listed in `STORE_VERDICT_PENDING` (`eslint.store-verdict.js`).
+ */
 export interface StoreVerdict {
   /**
    * Every mark over the key, the pair of `stored` and the pair `incoming`
