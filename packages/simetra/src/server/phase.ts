@@ -436,7 +436,8 @@ export function prepareInput(
     keys.push(keyOf(prepared))
     if (inChain(prepared.action)) {
       const step = chainStep(verified.get(keys[i]!), factsOf(prepared))
-      if ("refusal" in step) fail(invalid())
+      // Кожна відмова згортки — про версію: її бракує або її не перевірено
+      if ("refusal" in step) fail(invalid("expectedVersion", "structural"))
       verified.set(keys[i]!, step.verified)
     }
     if (prepared.action === "create" || prepared.action === "update") {
@@ -945,7 +946,7 @@ export async function runPhase(
   // `delete`, `publish`, `unpublish` поза згорткою: версія — власна з дроту.
   const ov = inChain(op.action) ? OpVersion.begin(chain, op) : undefined
   if (inChain(op.action) && ov === undefined) {
-    tx.abort(withObject(invalid(), object))
+    tx.abort(withObject(invalid("expectedVersion", "structural"), object))
   }
   const creation = rootCreateOf(tx.state.catalog, object, op)
   if (creation !== undefined) {
