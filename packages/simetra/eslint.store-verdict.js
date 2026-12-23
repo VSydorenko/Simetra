@@ -23,11 +23,21 @@ const FIELDS = "/^(?:hiddenAt|appliedEpoch)$/"
 const READERS =
   "/^(?:buriedSince|evictedSince|buriedOrEvictedSince|hiddenSince|lastPairBurial|tombstoneAt|hiddenMarkAt|denied|markedSince)$/"
 
-// Носії епохи, що не є позначкою: відповідь і її частини, політ, вимога, слот
+// Носії епохи, що не є позначкою: відповідь і її частини, спроба запису й база
+// її звірки (епоха версій), політ, вимога, слот
 // знімка SSR, стан цілі й `stale.epoch` (рядок покинутої епохи версій).
 const OTHER_EPOCHS = `/^(?:${[
-  ...["page", "item", "answer", "result", "lines", "head", "known"],
-  ...["group", "extra", "raw", "written", "ran", "unconfirmed"],
+  ...["page", "item", "part", "answer", "result", "lines", "head", "known"],
+  ...[
+    "group",
+    "extra",
+    "raw",
+    "written",
+    "ran",
+    "unconfirmed",
+    "attempt",
+    "base",
+  ],
   ...[
     "flight",
     "rightsFlight",
