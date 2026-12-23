@@ -1,4 +1,5 @@
-import { encodeItemValue, type CatalogEntryAttribute } from "simetra/model"
+import { plainCopy, type CatalogIndex } from "simetra/model"
+import { DataError, ident, knownField, what } from "./errors"
 import { runtimeHandleOf } from "./runtime/handle"
 import type { DataRuntime } from "./runtime/runtime"
 import type { CoreSession } from "./store/core"
@@ -36,7 +37,13 @@ export interface DataWriter {
    * the version of the row in `values` or for an attribute the catalog does
    * not let `update` write, `data.unknown-attribute` for a field the object
    * does not declare, `data.base-values-incomplete` for `baseValues` that do
-   * not cover every field of `values`, `data.version-required`. A refusal by the write
+   * not cover every field of `values`, `data.version-required`, and before
+   * them `data.value-not-copyable` for a field of `values` or `baseValues`
+   * that has no full copy: a field is plain data — primitives, arrays and
+   * plain objects of them; at any depth a `Date`, a class instance, a
+   * function, a symbol, a cycle, a hole or a getter that throws has none. A
+   * copied value that does not fit the type of the attribute settles
+   * `command.invalid` with its `path`. A refusal by the write
    * state settles failed with its `DataError`, without the transport and
    * with the journal unchanged: `data.journal-full`. An update of a key
    * whose attempt is in flight waits in the key queue and starts once that
@@ -68,9 +75,7 @@ export interface DataWriter {
    * leaves every refusal in place; `ok` without a `run` does not confirm
    * the value on the server. A base is the value the user saw in the field:
    * over an own edit still in flight, the value of that edit
-   * (`RowView.fields`). A base is a plain value (JSON, a `bigint`, or
-   * an array with `bigint` items): anything else, at any depth, settles `conflict`, even when
-   * it looks equal to the stored value. The bases are checked before the attempt against
+   * (`RowView.fields`). The bases are checked before the attempt against
    * the confirmed row; when the stored row is not confirmed — missing,
    * removed, hidden, marked stale by a version epoch switch or a newer known
    * version, of another epoch, or no current epoch is known yet (after
@@ -122,7 +127,9 @@ export interface DataWriter {
    * `values` or in `creatorMember`, or for an attribute the catalog does not
    * let `create` write in either, `data.unknown-attribute` for a field the
    * object does not declare, `data.creator-member-not-taken` for
-   * `creatorMember` on an object that is not a scope root with a creator;
+   * `creatorMember` on an object that is not a scope root with a creator,
+   * and before them `data.value-not-copyable` for a field of `values` or
+   * `creatorMember` that has no full copy, as in {@link update};
    * `data.journal-full` settles failed without the transport.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
@@ -177,6 +184,8 @@ export interface DataWriter {
    * `mark` (`data.perform-mark-required`), a payload that is neither an
    * object nor `undefined` (`data.perform-payload-invalid`), and `tabularSections` in
    * `update` or `create` until #806 (`data.perform-tabular-sections-pending`).
+   * A field of `values` or `creatorMember` that has no full copy is
+   * `data.value-not-copyable`, as in {@link update}, before every other code.
    * `DataError` `data.version-required` for an `expectedVersion` that is not
    * a safe integer of at least 1 or a `versionEpoch` that is not an epoch; it is thrown before the `noop` decision.
    */
@@ -213,7 +222,9 @@ export interface DataWriter {
    * `data.field-not-writable` for `values` that name the line id, owner or
    * number, or for a field the line does not take (an attribute without
    * `insert`: on the wire a line is its key and its insert attributes),
-   * `data.unknown-attribute` for a field the section does not declare;
+   * `data.unknown-attribute` for a field the section does not declare,
+   * `data.value-not-copyable` for a field that has no full copy, as in
+   * {@link update};
    * `data.tabular-incomplete` for an owner with neither the full
    * lines of the section in the store nor a held `section` view. An owner
    * that is `removed` settles `conflict` (`owner-removed`) instead.
@@ -235,10 +246,9 @@ export interface DataWriter {
    * is written. The bases are checked, after the earlier mutations of the
    * owner have settled, against the line in the confirmed section: a
    * difference settles `conflict` (reason `fields`), a line that
-   * is gone `conflict` (`line-missing`), both without the transport. A base is
-   * a plain value (JSON, a `bigint`, or an array with `bigint` items): anything else, at
-   * any depth, settles `conflict`, even when it looks equal to the stored value;
-   * a base of `undefined` counts as `null`.
+   * is gone `conflict` (`line-missing`), both without the transport. A base
+   * of `undefined` counts as `null`; a base that has no full copy is
+   * `data.value-not-copyable`, as in `values`.
    * `data.base-values-incomplete` also for `baseValues` that do not cover
    * every field, and `data.field-not-writable` for a field without `update`: stricter than the server on purpose, which
    * checks a line against the insert attributes only.
@@ -275,68 +285,50 @@ export interface DataWriter {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v)
 
-const JSON_FIELD = { type: "Json" } as CatalogEntryAttribute
+type ValueInput = "values" | "baseValues" | "creatorMember"
+type Refuse = (input: ValueInput, field?: string) => DataError
 
-/** Копія чистого `Json` тим самим кодуванням, яке судить його на дроті. */
-function jsonCopy(value: unknown): unknown {
-  const encoded = encodeItemValue(JSON_FIELD, value, "", "attribute")
-  if ("error" in encoded) throw new Error("no copy")
-  return encoded.value
+/**
+ * Повна копія запису значень або помилка викликача. Примітив і `null` на
+ * місці запису судить ядро; масив чи функція з полями копії не мають.
+ */
+function valuesOf<T>(values: T, input: ValueInput, refuse: Refuse): T {
+  if (Object(values) !== values) return values
+  if (!isRecord(values)) throw refuse(input)
+  // `fromEntries` лишає власний ключ `__proto__` даними.
+  return Object.fromEntries(
+    Object.keys(values).map((name) => {
+      let copy: ReturnType<typeof plainCopy>
+      try {
+        copy = plainCopy(values[name])
+      } catch {
+        // Геттер самого поля кинув: копії немає.
+      }
+      if (copy === undefined) throw refuse(input, name)
+      return [name, copy.value]
+    })
+  ) as T
 }
 
 /**
- * Повна копія значення поля або `unfit(field)`: часткової немає. Примітив — як
- * є. Масив іде за індексами: реквізит-масив `BigInt` несе `bigint`, а `Json` —
- * ні.
+ * Знімок власних полів об'єкта; глибоко — лише запис значень `name`. Так ідуть
+ * опції методу: ядро читає з них поля й не судить їхнього виду, тож функція чи
+ * масив з полями пронесли б живу базу. Не-об'єкт судить ядро.
  */
-function fieldCopy(field: unknown, unfit: (field: unknown) => unknown) {
-  if (Object(field) !== field) return field
-  try {
-    if (!Array.isArray(field)) return jsonCopy(field)
-    const out: unknown[] = []
-    for (let i = 0; i < field.length; i++) {
-      const item: unknown = field[i]
-      out.push(typeof item === "bigint" ? item : jsonCopy(item))
-    }
-    return out
-  } catch {
-    return unfit(field)
-  }
-}
-
-// Значення без копії лишається викликачевим: його відхиляє кодування.
-const asIs = (field: unknown) => field
-// База без копії не рівна нічому, також іншій такій базі: звірка дає `conflict`.
-const noBase = () => Symbol("no base")
-
-/**
- * Знімок запису значень. Не-об'єкт, `null` і масив лишаються як є: їх
- * відхиляє перевірка з кодом, а копія приховала б вид помилки.
- */
-function valuesOf<T>(values: T, unfit: (field: unknown) => unknown = asIs): T {
-  if (!isRecord(values)) return values
-  const out: Record<string, unknown> = { ...values }
-  for (const name of Object.keys(out)) out[name] = fieldCopy(out[name], unfit)
+function fieldsOf<T>(input: T, name?: ValueInput, refuse?: Refuse): T {
+  if (Object(input) !== input) return input
+  const out = { ...(input as Record<string, unknown>) }
+  if (name === undefined || refuse === undefined || !(name in out))
+    return out as T
+  // `baseValues` не записом відхиляє ядро своїм кодом (`baseCovers`).
+  if (name !== "baseValues" || isRecord(out[name]))
+    out[name] = valuesOf(out[name], name, refuse)
   return out as T
 }
 
-/**
- * Знімок опцій, цілі чи `payload`; глибоко — лише їхні записи значень.
- */
-function inputOf<T>(input: T): T {
-  if (!isRecord(input)) return input
-  const out: Record<string, unknown> = { ...input }
-  for (const name of ["values", "creatorMember"])
-    if (name in out) out[name] = valuesOf(out[name])
-  if ("baseValues" in out) {
-    const base = out.baseValues
-    // Масив чи функція з полями пройшли б перевірку покриття, але лишились би
-    // об'єктом викликача: порожній запис дає `data.base-values-incomplete`.
-    const live = Object(base) === base && !isRecord(base)
-    out.baseValues = live ? {} : valuesOf(base, noBase)
-  }
-  return out as T
-}
+/** Знімок цілі чи `payload` дії `perform`: хибний вид лишається, його відхиляє ядро. */
+const inputOf = <T>(input: T, name?: ValueInput, refuse?: Refuse): T =>
+  isRecord(input) ? fieldsOf(input, name, refuse) : input
 
 /**
  * Builds the writer of a core; `createDataRuntime` calls it once and keeps
@@ -344,49 +336,111 @@ function inputOf<T>(input: T): T {
  * `baseValues`, `creatorMember`, `payload`, the targets of `perform`) is
  * copied once here, on the public boundary, each field in full: neither a getter
  * nor a later change by the caller, also inside a `Json` value, changes a
- * queued edit or its base. A field that has no full copy (not JSON) stays the
- * caller's value in `values`, judged by the encoding as it is; in `baseValues`
- * it matches nothing.
+ * queued edit or its base. A field that has no full copy is
+ * `data.value-not-copyable`, thrown before the core sees the call. `index` is
+ * the client catalog: the error names only what it declares.
  */
-export function createWriter(core: CoreSession): DataWriter {
+export function createWriter(
+  core: CoreSession,
+  index: Pick<CatalogIndex, "byRef" | "byId">
+): DataWriter {
   const perform = core.perform as (
     object: ObjectName,
     action: string,
     target: PerformTarget,
     payload?: PerformPayload
   ) => Mutation | readonly Mutation[]
+
+  const refusing =
+    (
+      action: "update" | "create" | "perform" | "addLine" | "updateLine",
+      object: ObjectName,
+      section?: string
+    ): Refuse =>
+    (input, field) => {
+      const entry = index.byRef.get(object)
+      const lines = entry?.tabularSections.find((s) => s.name === section)
+      const membership = entry?.creatorMembership
+      const owner =
+        input === "creatorMember"
+          ? membership === undefined
+            ? undefined
+            : index.byId.get(membership)
+          : section === undefined
+            ? entry
+            : lines
+      const on =
+        entry === undefined
+          ? what`an object outside the catalog`
+          : what`${ident(`${entry.kind}.${entry.name}`)}`
+      const at = lines === undefined ? on : what`${on}.${ident(lines.name)}`
+      return new DataError(
+        "data.value-not-copyable",
+        field === undefined
+          ? what`${ident(action)} on ${at}: ${ident(input)} is not a plain object of fields`
+          : what`${ident(action)} on ${at}: ${ident(input)} has no full copy of ${knownField(owner?.attributes ?? [], field)}`
+      )
+    }
+
   return Object.freeze({
-    update: (object, id, values, options) =>
-      core.update(object, id, valuesOf(values), inputOf(options)),
-    create: (object, values, options) =>
-      core.create(object, valuesOf(values), inputOf(options)),
+    update: (object, id, values, options) => {
+      const refuse = refusing("update", object)
+      return core.update(
+        object,
+        id,
+        valuesOf(values, "values", refuse),
+        fieldsOf(options, "baseValues", refuse)
+      )
+    },
+    create: (object, values, options) => {
+      const refuse = refusing("create", object)
+      return core.create(
+        object,
+        valuesOf(values, "values", refuse),
+        fieldsOf(options, "creatorMember", refuse)
+      )
+    },
     markDeletion: (object, id, mark, options) =>
-      core.markDeletion(object, id, mark, inputOf(options)),
+      core.markDeletion(object, id, mark, fieldsOf(options)),
     perform: ((
       object: ObjectName,
       action: string,
       target: PerformTarget,
       payload?: PerformPayload
-    ) =>
-      perform(
+    ) => {
+      const refuse = refusing("perform", object)
+      const targetOf = <T>(one: T) => inputOf(one, "creatorMember", refuse)
+      return perform(
         object,
         action,
         Array.isArray(target)
-          ? (target.map(inputOf) as PerformTarget)
-          : inputOf(target),
-        inputOf(payload)
-      )) as DataWriter["perform"],
+          ? (target.map((one) => targetOf(one)) as PerformTarget)
+          : targetOf(target),
+        // Позначка полів не бере: зайве поле `payload` ігнорується, не судиться.
+        action === "markDeletion"
+          ? inputOf(payload)
+          : inputOf(payload, "values", refuse)
+      )
+    }) as DataWriter["perform"],
     addLine: (object, owner, section, line, values) =>
-      core.addLine(object, owner, section, line, valuesOf(values)),
-    updateLine: (object, owner, section, line, values, options) =>
-      core.updateLine(
+      core.addLine(
         object,
         owner,
         section,
         line,
-        valuesOf(values),
-        inputOf(options)
+        valuesOf(values, "values", refusing("addLine", object, section))
       ),
+    updateLine: (object, owner, section, line, values, options) => {
+      const refuse = refusing("updateLine", object, section)
+      return core.updateLine(
+        object,
+        owner,
+        section,
+        line,
+        valuesOf(values, "values", refuse),
+        fieldsOf(options, "baseValues", refuse)
+      )
+    },
     removeLine: (object, owner, section, line) =>
       core.removeLine(object, owner, section, line),
     defaults: (object) => core.defaults(object),
