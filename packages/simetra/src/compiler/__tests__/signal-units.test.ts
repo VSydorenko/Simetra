@@ -13,12 +13,14 @@ import { loadPlpgsqlParser } from "../sql/plpgsql"
 import { SIGNAL_INSERT_POLICY, buildSignalUnits } from "../signal/units"
 import {
   ANNOUNCEMENT_ID,
+  ORG_BANNER_ID,
   ORG_KIND_ID,
   TASK_FILE,
   TASK_ID,
   compileRights,
   policyDomain,
   promotableTaskNote,
+  singletonRegisters,
   writeRoles,
 } from "./fixtures/rights"
 import { acceptDebt, catalog, metaFiles, project, uuid } from "./helpers"
@@ -163,6 +165,34 @@ describe("signal authorization units", () => {
     expect(lines.find((l) => l.startsWith("  v_key := CASE"))).not.toContain(
       TASK_HOURS_ID
     )
+  })
+
+  // Ключ скоупленого одинака — одна колонка `uuid`, як у сигнального об'єкта:
+  // регістр відсіює лише його контракт (`docs/architecture/registers.md`
+  // «Сигнал»).
+  it("a scoped singleton register is not a signal object, though its key is one uuid column", async () => {
+    const { model: singleton } = await compileRights(
+      policyDomain(writeRoles(), singletonRegisters())
+    )
+    const table = singleton!.physical.tables.find(
+      (t) => t.name === "org_banner"
+    )!
+    expect(
+      table.primaryKey!.columns.map(
+        (key) => table.columns.find((c) => c.name === key)!.type
+      )
+    ).toEqual(["uuid"])
+    expect(isSignalObject(singleton!, ORG_BANNER_ID)).toBe(false)
+    const payload = singleton!.sqlUnits.find(
+      (u) =>
+        u.class === "function" &&
+        u.identity.startsWith(
+          `function:simetra.${SIGNAL_FUNCTIONS.payloadAllowed.name}(`
+        )
+    )!.sql
+    expect(
+      payload.split("\n").find((l) => l.startsWith("  v_key := CASE"))
+    ).not.toContain(ORG_BANNER_ID)
   })
 
   it("subscribes to a scoped object by the scope and a row-free read right, without the container (invariant 8)", () => {

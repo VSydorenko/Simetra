@@ -1059,6 +1059,44 @@ export function writableRegister(): Layer {
   }
 }
 
+export const ORG_BANNER_ID = uuid(6734)
+export const GLOBAL_BANNER_ID = uuid(6735)
+
+/**
+ * Незалежні регістри-одинаки без вимірів і періоду: `OrgBanner` тримає один
+ * рядок на скоуп (ключ — одна колонка `uuid`), `GlobalBanner` — один рядок на
+ * базу (службова колонка `singleton`). Окремий шар: чужі фікстури й
+ * DB-засіви про них не знають.
+ */
+export function singletonRegisters(): Layer {
+  const banner = (id: string, name: string, table: string, text: string) => ({
+    id,
+    kind: "InformationRegister",
+    name,
+    physicalName: table,
+    kindLabel: table,
+    resources: [
+      {
+        id: text,
+        name: "text",
+        physicalName: "text",
+        type: "String",
+        length: 200,
+      },
+    ],
+  })
+  return {
+    "information-registers/OrgBanner/OrgBanner.meta.json": {
+      ...banner(ORG_BANNER_ID, "OrgBanner", "org_banner", uuid(6736)),
+      scope: "org",
+    },
+    "information-registers/GlobalBanner/GlobalBanner.meta.json": {
+      ...banner(GLOBAL_BANNER_ID, "GlobalBanner", "global_banner", uuid(6737)),
+      scope: "none",
+    },
+  }
+}
+
 export const TASK_WRITER_ID = uuid(6721)
 export const TASK_MARKER_ID = uuid(6722)
 export const PROJECT_WRITER_ID = uuid(6723)

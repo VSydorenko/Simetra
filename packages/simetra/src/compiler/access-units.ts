@@ -625,11 +625,21 @@ export function isSignalObject(
   model: Pick<CompiledModel, "physical"> & {
     contracts: Pick<
       Contracts,
-      "access" | "roles" | "users" | "membership" | "membershipSources"
+      | "access"
+      | "registers"
+      | "roles"
+      | "users"
+      | "membership"
+      | "membershipSources"
     >
   },
   objectId: string
 ): boolean {
+  // Канал регістра — окрема гілка (`registerChannelAccess`): він несе лише
+  // `invalidate`. Скоуплений одинак має ключ з одного `uuid`, тож за самою
+  // формою ключа дістав би другу гілку на той самий UUID.
+  if (model.contracts.registers.some((r) => r.registerId === objectId))
+    return false
   // Той самий вхід пише виклик сигналу в ядрі, тож рішення одне (реалтайм
   // «Сигнальний об'єкт»).
   const main = mainTableOf(model.physical, objectId)

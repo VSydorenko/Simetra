@@ -378,6 +378,19 @@ describe("readHash запису регістра", () => {
     )
   })
 
+  // Літерали зняті до появи джерела `records`: хеш поля `movements` звіряють уже
+  // розгорнуті клієнти, тож назва поля в хешованій формі — частина контракту.
+  it("регістра накопичення сталий: форма хешу не змінилась", () => {
+    expect(
+      [HOURS, TURNOVER].map(
+        (id) => catalog.registers!.find((r) => r.id === id)!.readHash
+      )
+    ).toEqual([
+      "50ad906eee45240856814d8fe47bd8c427f1f2b45f12b0d51987e197bc0c40b3",
+      "dd3edc2653f310c235ed050bbb8c2a29cc8d089b5dfac50f969c45e5c647213d",
+    ])
+  })
+
   it("різні регістри мають різні хеші", () => {
     const [hours, turnover] = catalog.registers!
     expect(hours!.readHash).not.toBe(turnover!.readHash)
