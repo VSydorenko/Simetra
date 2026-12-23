@@ -154,9 +154,17 @@ async function opened() {
   const trigger = screen.getByRole("combobox", { name: "status" })
   act(() => trigger.focus())
   await act(async () => void fireEvent.click(trigger, { detail: 0 }))
-  await waitFor(() =>
-    expect(screen.getByRole("listbox").hasAttribute("data-open")).toBe(true)
-  )
+  // Відкриття усталене, лише коли записано його останній кадр: замок
+  // прокрутки стоїть, фокус у списку, вхідну анімацію знято. Інакше під
+  // навантаженням пізній кадр відкриття, ще зі значеннями, лягав після події.
+  await waitFor(() => {
+    const list = screen.getByRole("listbox")
+    expect(list.hasAttribute("data-open")).toBe(true)
+    expect(list.contains(document.activeElement)).toBe(true)
+    expect(document.body.style.overflow).toBe("hidden")
+    expect(frames.at(-1)).toContain("overflow: hidden")
+    expect(frames.at(-1)).not.toContain("data-starting-style")
+  })
   return {
     container: view.container,
     events: serverEvents(runtime),
