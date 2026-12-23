@@ -3,6 +3,9 @@ export { ListHost, listQuery, type ListHostProps } from "./list/list-host"
 export { CardHost, cardQuery, type CardHostProps } from "./card/card-host"
 export { CatalogProvider, useCatalogEntry } from "./catalog"
 export { MessagesProvider } from "./messages"
+export { Button, type ButtonProps } from "./primitives/button"
+export { Notice, type NoticeProps } from "./primitives/notice"
+export { TextField, type TextFieldProps } from "./primitives/text-field"
 export { CopyCodeButton, RefusalText } from "./refusal"
 export {
   NavigationProvider,

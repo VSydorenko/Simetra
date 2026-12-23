@@ -13,7 +13,7 @@ import { listQuery } from "simetra/ui"
 import clientCatalogJson from "../template/generated/client-catalog.json" with { type: "json" }
 import type { App, TestUser } from "./fixtures"
 import { send } from "./http"
-import { decodeResponse } from "./serialization"
+import { decodeResponse, encodePayload } from "./serialization"
 
 const catalog = clientCatalogSchema.parse(clientCatalogJson)
 const index = catalogIndex(catalog.objects)
@@ -57,6 +57,38 @@ export async function freshSession(app: App, user: TestUser): Promise<string> {
   if (reply.status !== 200)
     throw new Error(`sign-in answered ${reply.status}: ${reply.text}`)
   return reply.setCookie.map((c) => c.split(";")[0]).join("; ")
+}
+
+/**
+ * Відмова запису `Client` без зміни бази: у запиті `run` країну підмінено на
+ * неіснуючу, і відмовляє справжнє зовнішнє обмеження. Повертає лічильник
+ * підмін: без нього тест не знає, чи відмову дала саме підміна.
+ */
+export async function refuseCountryWrite(
+  page: Page,
+  app: App
+): Promise<() => number> {
+  let rewritten = 0
+  await page.route(
+    `**/_serverFn/${app.functionId("dataFn")}`,
+    async (route) => {
+      const body = JSON.parse(route.request().postData() ?? "{}") as {
+        t: unknown
+      }
+      const { data } = decodeResponse(JSON.stringify(body.t)) as {
+        data: { request: { type: string; operation?: { values?: object } } }
+      }
+      if (data.request.type !== "run") return route.continue()
+      rewritten += 1
+      data.request.operation!.values = {
+        ...data.request.operation!.values,
+        // Провід несе колонки таблиці: `country` — колонка `country_id`
+        country_id: "00000000-0000-4000-8000-000000000000",
+      }
+      await route.continue({ postData: encodePayload(data) })
+    }
+  )
+  return () => rewritten
 }
 
 // -------------------------------------------------------------- журнал dataFn

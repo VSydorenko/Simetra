@@ -1,0 +1,116 @@
+import { Select as BaseSelect } from "@base-ui/react/select"
+import { Check, ChevronDown } from "lucide-react"
+import { createElement, type ReactElement } from "react"
+import type { FieldControl } from "./field"
+
+export interface SelectOption {
+  value: string
+  label: string
+}
+
+export interface SelectProps extends FieldControl {
+  options: readonly SelectOption[]
+  /** `null` — nothing is chosen; a value outside `options` is shown as it is. */
+  value: string | null
+  /** The label of the empty choice, which gives `null`. */
+  emptyLabel: string
+  onChange(value: string | null): void
+  name?: string
+  disabled?: boolean
+  "data-field"?: string
+}
+
+// Відступ списку від поля, px: рушій позиції приймає лише число.
+const OFFSET = 4
+
+/**
+ * The choice of one value from a list. The list opens in a portal of `body`,
+ * so it lives exactly as long as this element: unmounting the select removes
+ * the list at once, without its exit transition.
+ */
+export function Select(props: SelectProps): ReactElement {
+  const {
+    id,
+    options,
+    value,
+    emptyLabel,
+    onChange,
+    name,
+    disabled,
+    ...trigger
+  } = props
+  const items = [{ value: null, label: emptyLabel }, ...options]
+  return createElement(
+    BaseSelect.Root<string>,
+    {
+      id,
+      value,
+      // Ім'я лише тут: його дістає прихований input Base UI, тож форма має
+      // один елемент зі значенням, як із рідним `<select>`.
+      name,
+      disabled,
+      // Base UI кличе й тоді, коли підтверджено чинний пункт. Рідний
+      // `<select>` тут мовчить, а чернетка записала б правку без зміни.
+      onValueChange: (next) => {
+        if (next !== value) onChange(next)
+      },
+    },
+    createElement(
+      BaseSelect.Trigger,
+      { ...trigger, className: "simetra-select" },
+      // Текст дає наш рендер, а не сховище Base UI: воно дістає значення лише
+      // ефектом після коміту, і один коміт показував би старий вибір.
+      createElement(
+        BaseSelect.Value,
+        { className: "simetra-select__value" },
+        items.find((item) => item.value === value)?.label ?? value
+      ),
+      createElement(ChevronDown, {
+        className: "simetra-select__glyph",
+        size: "1em",
+        "aria-hidden": true,
+      })
+    ),
+    createElement(
+      BaseSelect.Portal,
+      null,
+      createElement(
+        BaseSelect.Positioner,
+        // Список під полем, а не поверх нього: поверх нього руху немає.
+        {
+          className: "simetra-select__positioner",
+          alignItemWithTrigger: false,
+          sideOffset: OFFSET,
+        },
+        createElement(
+          BaseSelect.Popup,
+          {
+            className: "simetra-select__popup",
+            "aria-labelledby": trigger["aria-labelledby"],
+          },
+          items.map((item) =>
+            createElement(
+              BaseSelect.Item,
+              {
+                // Префікс: порожній вибір не збігається з жодним значенням.
+                key: item.value === null ? "empty" : `value:${item.value}`,
+                value: item.value,
+                className: "simetra-select__item",
+              },
+              createElement(
+                BaseSelect.ItemText,
+                { className: "simetra-select__text" },
+                item.label
+              ),
+              createElement(
+                BaseSelect.ItemIndicator,
+                { className: "simetra-select__glyph" },
+                createElement(Check, { size: "1em", "aria-hidden": true })
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+}
