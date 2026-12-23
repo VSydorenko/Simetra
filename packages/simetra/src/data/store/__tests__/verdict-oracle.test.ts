@@ -49,7 +49,7 @@ vi.mock("../session", async (importOriginal) => {
 
 /** The kinds whose path does not ask the verdict yet; the list only shrinks. */
 const NOT_MOVED: ReadonlySet<Kind> = new Set<Kind>([
-  ...(["marker", "journal", "restore"] as const),
+  ...(["journal", "restore"] as const),
 ])
 
 /**

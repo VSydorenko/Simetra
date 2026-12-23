@@ -446,8 +446,12 @@ export async function verdictOf(input: Input): Promise<Verdict> {
     const judgement = asked()
     const { result, reason } = { reason: undefined, ...put }
     since = put.result === "rejected" ? put.since : undefined
-    if (judgement === undefined) verdict = undefined
-    else if (judgement.act !== "write") {
+    if (judgement === undefined) {
+      // Маркер звіряє копію до вердикту, тож причину каже лише сховище. Його
+      // `since` — зі стану, а не з вердикту: тут його не стверджуємо.
+      verdict = reason?.startsWith("marker-") ? `reject ${reason}` : undefined
+      since = undefined
+    } else if (judgement.act !== "write") {
       verdict = `${judgement.act} ${judgement.reason}`
       // Сховище каже викликачеві саме те, що дав суд.
       const of = judgement.act === "reject" ? judgement.since : undefined
@@ -486,7 +490,7 @@ export async function verdictOf(input: Input): Promise<Verdict> {
       const values = { ...marker.values, title: R }
       const epoch = copy === "epoch" ? E2 : E
       const marked = { ...marker, versionEpoch: epoch, values, marker }
-      judged((s) => rows.put(s, marked, R, true))
+      answered(marked, R)
     },
     "write-back"() {
       const result = writeBack("write-back", false)

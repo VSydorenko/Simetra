@@ -31,13 +31,7 @@ import {
   taskValues,
   watch,
 } from "./core-support"
-import {
-  PINNED_SEEDS,
-  RIGHTS_BUDGET_MS,
-  RUNS,
-  WRITE_RUNS,
-  runModelOn,
-} from "./core-model"
+import { RIGHTS_BUDGET_MS, RUNS, WRITE_RUNS, runModelOn } from "./core-model"
 import {
   QUEUE_SCENARIOS,
   RIGHTS_STEP,
@@ -138,6 +132,13 @@ describe("no visible value is older than a mark that covers it", () => {
     ],
   ] as const
 
+  // Засіви власні, а не спільні `PINNED_SEEDS`: ті не доходять до
+  // `counts.outlived` — старої відповіді над живим рядком, від чиєї позначки
+  // лишився самий горизонт. Це один випадок на сотні прогонів (у `signals`, де
+  // кроки прав розведено сигналами, — на тисячу), а без нього суд, що горизонту
+  // не питає, був би зеленим.
+  const SEEDS = { rights: 20, signals: 31, write: 11 } as const
+
   const PROPERTY_BUDGET_MS = budgetFor(
     RIGHTS_BUDGET_MS,
     2 * WRITE_RUNS,
@@ -147,10 +148,10 @@ describe("no visible value is older than a mark that covers it", () => {
     "%s: no violation, over marks of every author",
     async (name, steps, runs) => {
       const params = propertyRun(`verdict-properties/${name}`, {
-        seed: PINNED_SEEDS[name],
+        seed: SEEDS[name],
         runs,
       })
-      const counts = { values: 0, lines: 0, met: 0, evicted: 0 }
+      const counts = { values: 0, lines: 0, met: 0, evicted: 0, outlived: 0 }
       const authors: Partial<Record<MarkAuthor, number>> = {}
       const fired = new Set<string>()
 
@@ -182,6 +183,7 @@ describe("no visible value is older than a mark that covers it", () => {
           counts.values += journal!.counts.values
           counts.lines += journal!.counts.lines
           counts.met += journal!.counts.met
+          counts.outlived += journal!.counts.outlived
           for (const mark of journal!.marks) {
             authors[mark.by] = (authors[mark.by] ?? 0) + 1
             if (!mark.held()) counts.evicted++

@@ -636,8 +636,11 @@ describe("`rereadKey` gives its asker only an accepted row", () => {
 })
 
 describe("`lifts`: a partial read shows no older lazy value", () => {
-  /** The card is read at 10; the tail, a list read, starts at 20. */
-  const partial = (mark: (st: Lazy) => void, loaded: boolean) => async () => {
+  /**
+   * The card is read at 10; the tail, a list read, starts at 20. `at` — the
+   * epoch of the hidden entry before the tail answers.
+   */
+  const partial = (mark: Act, loaded: boolean, at: number) => async () => {
     const limits = { tombstonesMax: 2, horizonBuckets: 1 }
     const { core, fake, reads } = setup({ limits, epoch: "e".repeat(64) })
     const st = { core }
@@ -664,7 +667,7 @@ describe("`lifts`: a partial read shows no older lazy value", () => {
     const { rows } = objects.get(TASK)!
     const hidden = rows.get(ROW)!
     expect([hidden.stale.hidden?.epoch, hidden.row?.values.notes]).toEqual([
-      ...[20, "10"],
+      ...[at, "10"],
     ])
     fake.edit(TASK, ROW, { title: "20" })
     // Хвіст і системне перечитування картки — обидва списковою формою.
@@ -683,11 +686,14 @@ describe("`lifts`: a partial read shows no older lazy value", () => {
     })
   }
   type Lazy = Pick<Stage, "core">
+  type Act = (st: Lazy) => void
   const hide = (st: Lazy) => commit(st, (w) => w.hide(TASK, [ROW]))
   const cells = {
-    "inserted hidden under `hide`": partial(hide, false),
-    "inserted hidden under the horizon": partial(evict, false),
-    "loaded, then hidden": partial(hide, true),
+    // Під самою міткою `hide` вставка бере її епоху (А.2); горизонт епохи
+    // витісненого не називає, тож там вона свіжа.
+    "inserted hidden under `hide`": partial(hide, false, 11),
+    "inserted hidden under the horizon": partial(evict, false, 20),
+    "loaded, then hidden": partial(hide, true, 20),
   }
   it.each(Object.entries(cells))("a card %s", async (_, observe) => {
     expect(await observe()).toEqual(seen({ values: { title: 20 } }))

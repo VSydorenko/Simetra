@@ -96,9 +96,11 @@ export function journalOf(
   const reported = new Set<string>()
   /**
    * What was judged: a run without values proves nothing. `met` — a value and a
-   * mark that covers its key or pair, whichever of the two is newer.
+   * mark that covers its key or pair, whichever of the two is newer. `outlived` —
+   * a read answered an older row over a shown one, and of the newer marks over
+   * the key or the stored pair only the horizon is left: written or refused.
    */
-  const counts = { values: 0, lines: 0, met: 0 }
+  const counts = { values: 0, lines: 0, met: 0, outlived: 0 }
   // Джерела тримає сам об'єкт значень і масив рядків ТЧ: перемикання епохи й
   // зміна запису ТЧ їх лишають, а чужа заміна приносить нові — без джерела.
   const sourcesOf = new WeakMap<Values, Map<string, Source>>()
@@ -251,6 +253,21 @@ export function journalOf(
   function observeRows(o: ObservedObject) {
     const { rows } = o
 
+    /** Only the horizon refuses an answer started at `at` over this row. */
+    function onlyHorizon(key: Key, at: number) {
+      const e = rows.get(key)
+      // `hiddenAt` запису переживає мітку `hide`, тож горизонт там не один.
+      if (e === undefined || stateOf(e) !== "live" || (e.hiddenAt ?? -1) > at)
+        return false
+      const ids = [keyId(o.name, key), pairId(o.name, e.scope)]
+      const newer = marks.filter(
+        ({ id, at: placed, covers }) =>
+          placed > at &&
+          (id === undefined ? covers(o.name, e.scope) : ids.includes(id))
+      )
+      return newer.length > 0 && newer.every((mark) => !mark.held())
+    }
+
     function write<T>(
       by: Source["by"],
       key: Key,
@@ -291,6 +308,8 @@ export function journalOf(
     const { put, writeBack, restore } = rows
     rows.put = (scope, row, at, lazyRead) => {
       const run = () => put(scope, row, at, lazyRead)
+      // До запису: відкинута відповідь сліду в сховищі не лишає.
+      if (!row.marker && onlyHorizon(row.key, at)) counts.outlived++
       // Маркер значень не несе: сховище кличе `put` ще раз зі справжнім рядком.
       return row.marker ? run() : write("put", row.key, row, at, run)
     }
