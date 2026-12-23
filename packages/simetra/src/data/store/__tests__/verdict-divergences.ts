@@ -382,7 +382,7 @@ export const DIVERGENCES: readonly Divergence[] = [
     read: 50,
     main: seen({ removed: true, owned: true, answered: true }),
     target: seen({ removed: true, owned: true }),
-    closes: "Б2",
+    closes: "Б1",
   },
   {
     n: 46,
@@ -395,7 +395,7 @@ export const DIVERGENCES: readonly Divergence[] = [
       answered: true,
     }),
     target: seen({ values: { title: 40 }, hidden: true, owned: true }),
-    closes: "Б2",
+    closes: "Б1",
   },
   {
     n: 47,
@@ -403,7 +403,7 @@ export const DIVERGENCES: readonly Divergence[] = [
     read: 50,
     main: seen({ answered: true }),
     target: seen({}),
-    closes: "Б2",
+    closes: "Б1",
   },
   {
     n: 48,
