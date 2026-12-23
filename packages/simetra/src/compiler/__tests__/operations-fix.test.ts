@@ -5,6 +5,7 @@ import {
   fixFiles,
   type SchemaPathResolver,
 } from "simetra/compiler"
+import { metadataIdSchema } from "simetra/model"
 import { guardStatement } from "../operations/fix-repair"
 import {
   POLICY_FUNCTIONS_FILE,
