@@ -153,6 +153,12 @@ export interface CatalogMarking {
    * тоді ядро приймає `NULL` у версії.
    */
   target: boolean
+  /**
+   * Id довідників замикання, корінь перший, далі в порядку проєкту: чиї рядки
+   * може змінити позначка. За ним designer відмовляє довіднику з модулем, а
+   * власного обходу `owners` не має.
+   */
+  closure: string[]
 }
 
 /** ТЧ довідника в контракті ядра; ключ ТЧ у `p_item.tabular` — `table.name`. */
@@ -393,7 +399,13 @@ export function catalogCommandContracts(input: {
           versionColumn: standardColumn(table, versionColumn(), style).name,
           ...(marking === undefined
             ? {}
-            : { marking: { locks: marking.locks, target: marking.target } }),
+            : {
+                marking: {
+                  locks: marking.locks,
+                  target: marking.target,
+                  closure: marking.closure,
+                },
+              }),
           ...(postsMovements(object.kind, object.data)
             ? {
                 posting: {
@@ -431,11 +443,12 @@ function markingOf(
 ): (CatalogMarking & { spreads: boolean }) | undefined {
   if (KIND_REGISTRY[object.kind].ownerKinds === undefined) return undefined
   const id = object.id ?? ""
+  const closure = owners.closureOf(id)
   return {
     spreads: owners.hasSubordinates(id),
     target: isHierarchical(object) || owners.hasOwners(object),
-    locks: owners
-      .closureOf(id)
+    closure: closure.map((member) => member.id ?? ""),
+    locks: closure
       .filter(isHierarchical)
       .map((member) => must(mainTableOf(physical, member.id ?? "")))
       .map(({ schema, name }) => ({ schema, name }))
