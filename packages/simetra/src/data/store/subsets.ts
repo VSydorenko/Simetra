@@ -1231,11 +1231,13 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     if (
       stands !== undefined &&
       stands.mark === mark.id &&
+      // eslint-disable-next-line no-restricted-syntax -- порядок доказів шапки: вимога проти епохи слота, а не епоха читання (А.7)
       stands.since >= mark.epoch
     )
       return
     s.targetState = addRequirement(s.targetState, {
       kind: "owner-header",
+      // eslint-disable-next-line no-restricted-syntax -- постановка вимоги з епохи слота, без порівняння з читанням (А.7)
       since: mark.epoch,
       mark: mark.id,
       tried: undefined,
