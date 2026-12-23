@@ -2,7 +2,7 @@
 
 Status: accepted 2026-12-22
 Decided by: architect
-Spec: [поширення позначки](../superpowers/specs/2026-12-22-mark-propagation-design.md) §5
+Spec: `c4b4f55d4:docs/superpowers/specs/2026-12-22-mark-propagation-design.md` §5; стан — [Ядро запису](../architecture/write-core.md) «Поширення позначки», [Команда сервера](../architecture/server-command.md) «Фази цілей позначки»
 
 ## Context
 

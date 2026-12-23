@@ -18,6 +18,7 @@ import {
 } from "../contracts"
 import { compareStrings, diagnostic, type Diagnostic } from "../diagnostics"
 import { PROJECT_FILE, type ParsedObject } from "../stages/files"
+import { qualifiedName } from "../sql/identity"
 import { type ResolvedReference } from "../stages/identity"
 import { membershipOfScopeKind, type RightsCheckContext } from "./checks"
 import {
@@ -319,7 +320,7 @@ export function rightsCatalogTables(
   return new Set(
     physical.tables
       .filter((t) => isObjectOrigin(t.origin) && ids.has(t.origin.objectId))
-      .map((t) => `${t.schema}.${t.name}`)
+      .map((t) => qualifiedName(t.schema, t.name))
   )
 }
 

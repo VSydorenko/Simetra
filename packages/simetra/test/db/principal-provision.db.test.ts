@@ -830,7 +830,7 @@ describe("principal provision: the window between the core and the lock", () => 
     expect(outcome).toEqual({ code: "P0001", message: "principal.not-pending" })
   }, 30_000)
 
-  // Р-1061-8: рядок змінено між читанням ядра й замком. Версія «до» — та, яку
+  // Рядок змінено між читанням ядра й замком. Версія «до» — та, яку
   // застав замок: з версією ядра T3 не побачив би цієї зміни в пакеті.
   it("answers the version the lock found, not the one the core read before it", async () => {
     await locker.query("BEGIN")

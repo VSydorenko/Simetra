@@ -955,23 +955,25 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     // чи `purge` прибирає його з `paging`, і пізня відповідь нічого не пише:
     // вона могла б принести рядок, якого на мить `purge` у сховищі не було.
     const generation = ++pageGenerations
-    s.paging.set(direction, generation)
+    const page: { readonly generation: number; epoch: number | undefined } = {
+      generation,
+      epoch: undefined,
+    }
+    s.paging.set(direction, page)
     const token = session.childToken(
       () =>
         s.alive &&
         (ctx.defects.has("page-without-generation") ||
-          s.paging.get(direction) === generation)
+          s.paging.get(direction)?.generation === generation)
     )
     const what = `view ${s.form.specKey} page ${direction}`
     // Позначку знімаємо всередині `commit`, що пише результат, — до
     // сповіщення: підписник цієї сторінки може одразу просити наступну.
     // Покоління нового ланцюжка чи `purge` вона не чіпає.
     const release = () => {
-      if (s.paging.get(direction) === generation) s.paging.delete(direction)
+      if (s.paging.get(direction)?.generation === generation)
+        s.paging.delete(direction)
     }
-    // Сторінка, яку записала попередня спроба цього читання: повтор за
-    // вимогою «склад не підтверджено» (П15) стає на її місце.
-    let written: number | undefined
     // Повтор сторінки питає шлюз у мить рішення, після дочірнього токена.
     const retry = (site: "P2" | "P3") => {
       const again = admitView({ reason: "retry", site }, target)
@@ -989,6 +991,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         token,
       })
       const readEpoch = required(flight.epoch, "its start epoch")
+      page.epoch = readEpoch
       const verdict = { again: false, discarded: false }
       const settlePage = (entry: ViewEntry) =>
         settleView(s, target, what, entry, {
@@ -998,9 +1001,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
             s.answerRejected = false
           },
           apply: ({ read }, scope) => {
-            const before = s.window?.generation
             required(read, "its answer").write(scope)
-            if (s.window?.generation !== before) written = s.window?.generation
             // Мутація самотесту: осідання сторінки знімає чужу вимогу «склад не
             // підтверджено», яку може зняти лише читання всього вигляду.
             if (ctx.defects.has("page-drops-requirement"))
@@ -1014,12 +1015,14 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
             // Відкинуте читання чи повтор за вимогою ще піде: позначка
             // тримає дублікати.
             if (!verdict.discarded && !verdict.again) release()
+            // У паузі відповіді в польоті немає: повтор почнеться вже за
+            // новими правами, тож звуженню скасовувати нічого.
+            if (verdict.discarded) page.epoch = undefined
           },
         })
       return readGated(
         ctx,
-        (c) =>
-          readWindowMore(c, s, readEpoch, token, direction, cursor, written),
+        (c) => readWindowMore(c, s, readEpoch, token, direction, cursor),
         flight
       ).then(
         (read) => {
