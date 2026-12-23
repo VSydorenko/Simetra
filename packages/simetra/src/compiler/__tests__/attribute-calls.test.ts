@@ -221,7 +221,7 @@ describe("x.f is judged as the call f(x)", () => {
     const [refusal] = diagnostics.filter((d) => d.severity === "error")
     expect(refusal!.code).toBe("sql.platform-function-call")
     expect(refusal!.params?.attribute).toBe("rights_visible_users_of")
-    expect(refusal!.hint).toContain("rename it")
+    expect(refusal!.hint).toContain("rename it or its alias")
   })
 
   // За абеткою `a_fn` стояла б першою: порядок тримає лише ребро.
@@ -248,5 +248,150 @@ CREATE FUNCTION public.z_fn(p uuid) RETURNS bigint LANGUAGE sql STABLE SET searc
 `,
     })
     expect(errors(result)).toEqual([])
+  })
+})
+
+describe("x.f is judged as the call of a builtin", () => {
+  const TEXT = "'SELECT 1'::text"
+  const body = (language: string, expression: string) => ({
+    [FILE]: `CREATE FUNCTION public.probe_fn() RETURNS boolean LANGUAGE ${language} VOLATILE SET search_path = '' AS $$ ${
+      language === "sql"
+        ? `SELECT ${expression}`
+        : `BEGIN RETURN ${expression}; END`
+    } $$;\n`,
+  })
+  // Значення не залежить від місця: вбудована `pg_catalog` видима скрізь.
+  const EVERYWHERE: [string, (e: string) => Record<string, string>][] = [
+    ...PLACES.map(
+      ([place, , files]) => [place, files] as [string, typeof files]
+    ),
+    ["a text body in SQL", (e) => body("sql", e)],
+    ["a text body in plpgsql", (e) => body("plpgsql", e)],
+    [
+      "a policy",
+      (e) => ({
+        ...table({ table: { rowLevelSecurity: "enabled" } }),
+        [FILE]: `CREATE POLICY probe_p ON public.probe FOR SELECT TO simetra_user USING (${e});\n`,
+      }),
+    ],
+    ["a movement query", (e) => movementQuery(`${e}`)],
+  ]
+
+  it.each(EVERYWHERE)("%s", async (_place, files) => {
+    const direct = errors(await compiled(files(`ts_stat(${TEXT}) IS NULL`)))
+    expect(direct).toHaveLength(1)
+    expect(errors(await compiled(files(`(${TEXT}).ts_stat IS NULL`)))).toEqual(
+      direct
+    )
+    expect(errors(await compiled(files(`(${TEXT}).lower IS NULL`)))).toEqual([])
+  })
+
+  it.each(["sql", "plpgsql"])(
+    "a session builtin in a text body in %s",
+    async (language) => {
+      const direct = errors(
+        await compiled(body(language, "pg_advisory_lock(1::bigint) IS NULL"))
+      )
+      expect(direct[0]![0]).toBe("sql.function-body-session-builtin")
+      expect(
+        errors(
+          await compiled(body(language, "(1::bigint).pg_advisory_lock IS NULL"))
+        )
+      ).toEqual(direct)
+    }
+  )
+})
+
+const REPORT_FILE = "documents/TaskReport/TaskReport.meta.json"
+/** Запит рухів регістра `ReportNote`; `condition` — умова `WHERE`. */
+function movementQuery(
+  condition: string,
+  from = "public.task_report d"
+): Record<string, string> {
+  return {
+    "documents/TaskReport/TaskReport.sql": `-- @movements ReportNote
+SELECT 'x'::text AS note FROM ${from} WHERE d.id = p_document_id AND ${condition} ORDER BY 1
+-- @end
+`,
+  }
+}
+
+describe("x.f in a movement query: a column of a table of the query wins", () => {
+  /** Документ з реквізитами `names`. */
+  const withFields = async (
+    names: readonly string[],
+    files: Record<string, string>
+  ) => {
+    const all = new Map(base())
+    const meta = JSON.parse(all.get(REPORT_FILE)!) as { attributes?: object[] }
+    all.set(
+      REPORT_FILE,
+      JSON.stringify({
+        ...meta,
+        attributes: [
+          ...(meta.attributes ?? []),
+          ...names.map((name, i) => ({
+            id: uuid(98900 + i),
+            name: name.replace(/_(.)/g, (_, c: string) => c.toUpperCase()),
+            physicalName: name,
+            type: "Integer",
+          })),
+        ],
+      })
+    )
+    for (const [path, content] of Object.entries(files)) all.set(path, content)
+    const { diagnostics } = await compileRights(await acceptDebt(all))
+    return diagnostics
+      .filter((d) => d.severity === "error")
+      .map((d) => [d.code, d.params?.construct, d.params?.detail])
+  }
+  const refused = (name: string, construct = "call") => [
+    ["sql.head-not-allowed", construct, name],
+  ]
+
+  it("the fields money and age of the document are read as columns", async () => {
+    expect(
+      await withFields(
+        ["money", "age"],
+        movementQuery("d.money > 0 AND d.age > 0")
+      )
+    ).toEqual([])
+  })
+
+  it.each([
+    ["no table of the query has the column", [], "d.date.age IS NULL", "age"],
+    // Імена, які відмовляють і вирази, і VOLATILE — колонка не рятує.
+    ["a name refused everywhere", ["ts_stat"], "d.ts_stat > 0", "ts_stat"],
+    [
+      "a volatile builtin",
+      ["pg_advisory_xact_lock"],
+      "d.pg_advisory_xact_lock > 0",
+      "pg_advisory_xact_lock",
+    ],
+  ] as const)("refused: %s", async (_name, fields, condition, name) => {
+    expect(await withFields(fields, movementQuery(condition))).toEqual(
+      refused(name)
+    )
+  })
+
+  it("a column of a subquery is refused, and the hint names the alias", async () => {
+    const files = new Map(base())
+    for (const [path, content] of Object.entries(
+      movementQuery("d.age > 0", "(SELECT p_document_id AS id, 1 AS age) d")
+    ))
+      files.set(path, content)
+    const { diagnostics } = await compileRights(files)
+    const [refusal] = diagnostics.filter((d) => d.severity === "error")
+    expect(refusal!.params?.detail).toBe("age")
+    expect(refusal!.hint).toContain("its alias")
+  })
+
+  it("a setting read as x.f is refused like a hidden name", async () => {
+    expect(
+      await withFields(
+        [],
+        movementQuery("('role'::text).current_setting IS NULL")
+      )
+    ).toEqual(refused("current_setting", "setting"))
   })
 })

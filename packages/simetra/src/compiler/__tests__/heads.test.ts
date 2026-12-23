@@ -121,6 +121,13 @@ describe("checkHeads: Rule 3 — query functions", () => {
       expected: [],
     },
     {
+      name: "builtin-as-x.f",
+      sql: setFunction(
+        "SELECT n.id FROM public.task_notes n WHERE (1::float8).pg_sleep IS NULL"
+      ),
+      expected: [found("call", "pg_sleep", SET_FUNCTION)],
+    },
+    {
       // Таблиця `public."b.c"` і відношення `"public.b".c` — різні імена.
       name: "dotted-relation",
       sql: setFunction('SELECT n.id FROM "public.b".c n'),
@@ -1265,6 +1272,17 @@ describe("judgeHandler: Rule 2 — a handler only checks", () => {
       name: "set_config",
       body: "PERFORM set_config('x.y', 'z', true);",
       expected: [found("call", "set_config", HANDLER)],
+    },
+    {
+      // Поле рядка тригера: plpgsql виклику `age(NEW)` не шукає.
+      name: "trigger-row-field",
+      body: "IF NEW.age > 0 OR OLD.money > 0 THEN RAISE EXCEPTION 'x'; END IF;",
+      expected: [],
+    },
+    {
+      name: "builtin-as-x.f",
+      body: "PERFORM (1::float8).pg_sleep;",
+      expected: [found("call", "pg_sleep", HANDLER)],
     },
     {
       name: "side-effects data CTE",

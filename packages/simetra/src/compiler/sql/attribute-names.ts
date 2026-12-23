@@ -1,4 +1,5 @@
 import type { CreateFunctionStmt } from "libpg-query"
+import { ATTRIBUTE_BUILTINS } from "./builtin-functions"
 import { requiredArguments, inputArgumentTypes, type SqlUnit } from "./units"
 
 /**
@@ -12,17 +13,50 @@ export function attributeNames(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(attributeNames)
   if (typeof value !== "object" || value === null) return []
   const node = value as Record<string, unknown>
+  return [
+    ...nodeAttributes(node),
+    ...Object.values(node).flatMap(attributeNames),
+  ]
+}
+
+/** Імена записів `x.f` самого вузла. */
+function nodeAttributes(node: Record<string, unknown>): string[] {
   const ref = node.ColumnRef as { fields?: unknown[] } | undefined
   const { indirection } = (node.A_Indirection ?? {}) as {
     indirection?: unknown[]
   }
-  const found = [
-    ...(ref?.fields?.slice(1) ?? []),
-    ...(indirection ?? []),
-  ].flatMap(
+  return [...(ref?.fields?.slice(1) ?? []), ...(indirection ?? [])].flatMap(
     (link) => (link as { String?: { sval?: string } }).String?.sval ?? []
   )
-  return [...found, ...Object.values(node).flatMap(attributeNames)]
+}
+
+const BUILTINS: ReadonlySet<string> = new Set(ATTRIBUTE_BUILTINS)
+
+/**
+ * Записи `x.f` вузла, якими Postgres може кликати вбудовану `f`: `pg_catalog`
+ * є в кожному шляху пошуку, тож порожній `search_path` їх не спиняє. Чи
+ * дозволено виклик, каже суддя місця за тим самим правилом, що для `f(x)`.
+ */
+export function builtinAttributes(node: Record<string, unknown>): string[] {
+  return nodeAttributes(node).filter((name) => BUILTINS.has(name))
+}
+
+/**
+ * Те саме для цілого дерева. Записи тригера `NEW.f` і `OLD.f` не рахуються:
+ * plpgsql читає в них лише поле рядка, а виклику не шукає.
+ */
+export function treeBuiltinAttributes(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(treeBuiltinAttributes)
+  if (typeof value !== "object" || value === null) return []
+  const node = value as Record<string, unknown>
+  const [first] =
+    (node.ColumnRef as { fields?: { String?: { sval?: string } }[] })?.fields ??
+    []
+  const record = first?.String?.sval
+  return [
+    ...(record === "new" || record === "old" ? [] : builtinAttributes(node)),
+    ...Object.values(node).flatMap(treeBuiltinAttributes),
+  ]
 }
 
 /**
