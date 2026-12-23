@@ -3,15 +3,20 @@ import { describe, expect, it } from "vitest"
 import type pg from "pg"
 import type { CompiledModel, RegisterContract } from "simetra/compiler"
 import { PLATFORM_ROLES, PROVIDER_API_ROLES, quoteIdent } from "simetra/model"
-import { attribute } from "../../src/compiler/__tests__/helpers"
+import { attribute, uuid } from "../../src/compiler/__tests__/helpers"
 import { registersK4 } from "../../src/compiler/__tests__/fixtures/registers-k4"
 import {
   HOURS_TABLES,
   ORG_MEMBER_ROLE_ID,
+  ROLE_FILE,
   TASK_HOURS_FILE,
   type Layer,
   compileRights,
+  grant,
+  objects,
   policyDomain,
+  refAttribute,
+  role,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
 import {
@@ -58,7 +63,9 @@ import {
  * DB, бо доказ — що Postgres сам робить з функцією: чи інлайнить її, під чиїм
  * RLS читає три таблиці, за яким шляхом розв'язує імена тіла й які індекси
  * бере в загальному плані. Оракул — пряма сума рухів
- * (`register-virtual-tables.support.ts`).
+ * (`register-virtual-tables.support.ts`). Зріз останніх регістра відомостей —
+ * лише його план; рядки зрізу перевіряє
+ * `packages/designer/src/__tests__/register-records.db.test.ts`.
  */
 
 const HOURS: Shape = {
@@ -872,6 +879,225 @@ describe("register virtual tables: a reader under RLS narrows by dimensions", ()
           ).toEqual([])
           expect(scan.filter ?? "", where).toContain("simetra_key_code")
         }
+    })
+  }, 300_000)
+})
+
+const SLICE_TABLE = "region_rate"
+const SLICE_READER_ID = uuid(99201)
+
+/**
+ * Періодичний регістр відомостей з виміром кожної форми умови: посилання (він
+ * же вимір доступу), рядок з довжиною (typmod дає `RelabelType` над колонкою) і
+ * пара, чия мітка в таблиці має колляцію `"C"`, а в результаті функції — типову.
+ * Читає його лише роль з обсягом виміру.
+ */
+const sliceLayer = (): Layer => ({
+  "information-registers/RegionRate/RegionRate.meta.json": {
+    id: uuid(99202),
+    kind: "InformationRegister",
+    name: "RegionRate",
+    physicalName: SLICE_TABLE,
+    kindLabel: SLICE_TABLE,
+    scope: "org",
+    periodicity: "Day",
+    access: [{ attribute: "region", dimension: "region" }],
+    dimensions: [
+      refAttribute(99203, "region", "region_id", {
+        kind: "Catalog",
+        name: "Region",
+      }),
+      attribute("code", { type: "String", length: 20 }),
+      attribute("holder", {
+        type: "Ref",
+        allowedTypes: objects(["Catalog", "Region"], ["Catalog", "Project"]),
+      }),
+    ],
+    resources: [
+      attribute("rate", { type: "Numeric", precision: 10, scale: 2 }),
+    ],
+  },
+  [ROLE_FILE("RegionRateReader")]: role(
+    SLICE_READER_ID,
+    "RegionRateReader",
+    { scopeKind: "org" },
+    {
+      grants: [
+        grant(objects(["InformationRegister", "RegionRate"]), ["read"], {
+          dimension: "region",
+        }),
+      ],
+    }
+  ),
+})
+
+describe("register virtual tables: a condition on a dimension of the slice reaches the record key index under RLS", () => {
+  // Мутації: зріз проєктує вираз (`COALESCE`) замість колонки одного виміру —
+  // `region_id`, `code`, `holder_id`.
+  it("a reference, a string with a length, a pair and an empty dimension are index conditions in a generic and a custom plan", async () => {
+    await withRollback(async (client) => {
+      await deployRights(client, await rightsModel(sliceLayer()))
+      await client.query(
+        `INSERT INTO public.organization (id) SELECT gen_random_uuid() FROM generate_series(1, 200)`
+      )
+      await client.query(
+        `INSERT INTO public.region (id, org_id) SELECT gen_random_uuid(), o.id FROM public.organization o, generate_series(1, 10)`
+      )
+      // 200 тенантів × 10 регіонів × 20 ключів × 6 дат (обсяг плану); у ключа
+      // 20 порожній рядок, у ключа 19 — порожня пара.
+      await client.query(
+        `INSERT INTO public.${SLICE_TABLE} (org_id, region_id, code, holder_type, holder_id, period, rate)
+         SELECT k.org_id, k.region_id, k.code, k.holder_type, k.holder_id, make_timestamptz(2026, m, 1, 0, 0, 0, 'UTC'), m
+           FROM (SELECT r.org_id, r.id AS region_id, CASE WHEN g < 20 THEN 'k' || g END AS code,
+                        CASE WHEN g <> 19 THEN 'region' END AS holder_type, CASE WHEN g <> 19 THEN gen_random_uuid() END AS holder_id
+                   FROM public.region r, generate_series(1, 20) g) k, generate_series(1, 6) m`
+      )
+      await client.query(`ANALYZE public.${SLICE_TABLE}`)
+
+      const org = (
+        await client.query<{ id: string }>(
+          "SELECT id FROM public.organization ORDER BY id LIMIT 1"
+        )
+      ).rows[0]!.id
+      const regions = (
+        await client.query<{ id: string }>(
+          "SELECT id FROM public.region WHERE org_id = $1 ORDER BY id LIMIT 2",
+          [org]
+        )
+      ).rows.map((r) => r.id)
+      const reader = await signUp(client)
+      const member = randomUUID()
+      await seedRow(client, "org_member", {
+        id: member,
+        org_id: org,
+        user_id: reader,
+      })
+      await seedRow(client, "org_role_assignments", {
+        org_id: org,
+        ...assignmentRow(member, { archetype: SLICE_READER_ID }),
+      })
+      for (const id of regions)
+        await seedRow(client, "member_region", {
+          org_id: org,
+          member_id: member,
+          region_id: id,
+        })
+      const holder = (
+        await client.query<{ id: string }>(
+          `SELECT holder_id AS id FROM public.${SLICE_TABLE} WHERE region_id = $1 AND code = 'k1' LIMIT 1`,
+          [regions[0]]
+        )
+      ).rows[0]!.id
+
+      const at = "2026-03-15T00:00:00Z"
+      const slice = (where: string) =>
+        `SELECT * FROM public.${SLICE_TABLE}_slice_last($1) t${where} ORDER BY t.org_id, t.region_id, t.code, t.holder_type, t.holder_id LIMIT 200`
+      // Обсяг діє: з десяти регіонів тенанта читач бачить ключі двох, по
+      // одному запису на ключ.
+      const visible = await readAs(client, reader, {
+        sql: slice(""),
+        params: [at],
+      })
+      expect(visible).toHaveLength(40)
+      expect(new Set(visible.map((r) => r.region_id))).toEqual(new Set(regions))
+
+      const explain = async (where: string, types: string[], args: string[]) =>
+        asUser(client, reader, async () => {
+          const generic = await genericPlan(
+            client,
+            ["timestamptz", ...types],
+            slice(where),
+            [at, ...args].map((arg) => literal(client, arg))
+          )
+          await client.query("SET LOCAL plan_cache_mode = force_custom_plan")
+          const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
+            `EXPLAIN (FORMAT JSON) ${slice(where)}`,
+            [at, ...args]
+          )
+          return { generic, custom: planNodes(rows[0]!["QUERY PLAN"]) }
+        })
+      // Умова запиту — рівність параметру чи літералу: політика обсягу сама
+      // додає `region_id = ANY (…)`, тож імені колонки замало.
+      const cases: {
+        label: string
+        where: string
+        types: string[]
+        args: string[]
+        generic: RegExp
+        custom: RegExp
+      }[] = [
+        {
+          label: "reference",
+          where: " WHERE t.region_id = $2",
+          types: ["uuid"],
+          args: [regions[0]!],
+          generic: /\(region_id = \$2\)/,
+          custom: new RegExp(`\\(region_id = '${regions[0]}'::uuid\\)`),
+        },
+        {
+          label: "string with a length",
+          where: " WHERE t.code = $2",
+          types: ["text"],
+          args: ["k1"],
+          generic: /\(\(code\)::text = \$2\)/,
+          custom: /\(\(code\)::text = 'k1'::text\)/,
+        },
+        {
+          label: "pair",
+          where: " WHERE (t.holder_type = $2 AND t.holder_id = $3)",
+          types: ["text", "uuid"],
+          args: ["region", holder],
+          generic: /\(holder_id = \$3\)/,
+          custom: new RegExp(`\\(holder_id = '${holder}'::uuid\\)`),
+        },
+        {
+          label: "empty reference",
+          where: " WHERE t.region_id IS NULL",
+          types: [],
+          args: [],
+          generic: /\(region_id IS NULL\)/,
+          custom: /\(region_id IS NULL\)/,
+        },
+        {
+          label: "empty string",
+          where: " WHERE t.code IS NULL",
+          types: [],
+          args: [],
+          generic: /\(\(code\)::character varying IS NULL\)/,
+          custom: /\(\(code\)::character varying IS NULL\)/,
+        },
+        {
+          label: "empty pair",
+          where: " WHERE (t.holder_type IS NULL AND t.holder_id IS NULL)",
+          types: [],
+          args: [],
+          generic: /\(holder_id IS NULL\)/,
+          custom: /\(holder_id IS NULL\)/,
+        },
+      ]
+      const control = await explain("", [], [])
+      for (const { label, where, types, args, ...expected } of cases) {
+        const plans = await explain(where, types, args)
+        for (const mode of ["generic", "custom"] as const) {
+          const name = `${label}: ${mode}`
+          // Скан таблиці в плані й означає, що функцію вбудовано.
+          expect(
+            plans[mode].filter((n) => n.type === "Function Scan"),
+            name
+          ).toEqual([])
+          const conditions = (nodes: PlanNode[]) =>
+            scans(nodes, SLICE_TABLE, 1, name).flatMap((scan) =>
+              scan.arms.map((arm) => arm.condition)
+            )
+          expect(conditions(plans[mode]).join("\n"), name).toMatch(
+            expected[mode]
+          )
+          expect(
+            conditions(control[mode]).join("\n"),
+            `no where: ${name}`
+          ).not.toMatch(expected[mode])
+        }
+      }
     })
   }, 300_000)
 })
