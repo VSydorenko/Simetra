@@ -797,6 +797,14 @@ describe("the reason and `since` of a refusal", () => {
     purgeScope(h, T)
     expect(put(h, row(K1, 2, { org: T }), early)).toBe("rejected buried 1")
   })
+
+  it("a tombstone the read has seen gives no `since` under a purged pair", () => {
+    const h = harness()
+    remove(h, K1)
+    const later = h.now()
+    purgeScope(h, S)
+    expect(put(h, row(K1, 1), later)).toBe("rejected buried")
+  })
 })
 
 describe("ObjectStore.own / disown", () => {
