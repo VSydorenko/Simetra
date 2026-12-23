@@ -41,7 +41,9 @@ const PLACES = {
   full: { kind: "full", ...list },
   /** The same list, whose other row refers to the row. */
   linked: { kind: "full", ...list },
+  /** The row is on the second page, or on the first one with the other. */
   window: { kind: "window", ...list },
+  whole: { kind: "window", ...list },
   keys: { kind: "keys", object: TASK, keys: [K] },
   card: { kind: "card", object: TASK, key: K },
   section: { kind: "section", object: TASK, owner: K, section: "lines" },
@@ -64,6 +66,12 @@ const STEP = fc.constantFrom(...ACTS).map((s) => [s])
 const GROUP = fc.oneof({ weight: 9, arbitrary: STEP }, fc.constant(OWN))
 const STEPS = fc.array(GROUP, { maxLength: 14, size: "max" })
 
+// Рядки 17 і 38 звіту: випадково 38 трапляється раз на тисячі прогонів.
+const EXAMPLES: [PlaceName, string[][]][] = [
+  ["card", [["new none", "load", "absence", "new none"]]],
+  ["card", [["old all", "reread", "absence", "old none"]]],
+]
+
 /** Випадки, без яких властивості порожні. */
 const counts = {
   /** Answers rejected by a mark of another read, of their own apply. */
@@ -72,8 +80,9 @@ const counts = {
   ...{ pageRepeats: 0, viewRereads: 0 },
   /** A section read proved its own header absent. */
   ownHeaders: 0,
-  /** Unseen rows the core brought back itself; a later read did; only hints. */
-  ...{ healed: 0, shown: 0, hinted: 0 },
+  /** Unseen rows the core brought back itself; a later read did, only hints or
+   * leaves it to the next page of a window. */
+  ...{ healed: 0, shown: 0, hinted: 0, nextPage: 0 },
 }
 
 /** What a demand reads again, if the attempt has one. */
@@ -106,8 +115,8 @@ function classOf(place: PlaceName, left: Unseen | undefined, e?: RowEntry) {
   return `unseen: ${place} ${kind} ${result} over ${before}, now ${now}`
 }
 
-async function model(place: PlaceName) {
-  const w = await openWorld(scopes(S, T), [...OBJECTS], { windowPage: 1 })
+async function model(place: PlaceName, page = place === "window" ? 1 : 2) {
+  const w = await openWorld(scopes(S, T), [...OBJECTS], { windowPage: page })
   const { core, fake, epochs, rows, sections } = w
   const { registry } = coreInternals(core)
   const found: (number | string)[] = []
@@ -220,39 +229,60 @@ async function model(place: PlaceName) {
     if (s === "reread") void core.revalidate(TASK, { visibleOnly: true })
     else if (s === "hide") w.commit((c) => c.hide(TASK, [K]))
     else if (s === "absence") w.write((at) => rows.remove(at, K, w.start()))
-    else if (place === "window" && !subset()?.atEnd) view.loadAfter()
+    else if (s === "load" && subset()?.window && !subset()?.atEnd)
+      view.loadAfter()
     else view.refresh()
     await settled()
   }
 
-  // Рядок поза складом — лише підказка; перше завантаження склад збирає саме.
-  const hinted = () =>
-    !composed() && unseen?.kind !== "first" && view.getSnapshot().hasNewRows
-  /** Both properties at the end: with no new event, then with one more read. */
+  const inFull = () => shown() === true && composed()
+  // Показаний список рядка без запису сам не вставляє, лише показує банер
+  // (ADR-0080); перше завантаження і наявний запис він не рятує.
+  const outside = () =>
+    unseen?.kind !== "first" && !composed() && rows.get(K) === undefined
+  const hinted = () => {
+    const { hasNewRows, needsRefresh } = view.getSnapshot()
+    return outside() && (hasNewRows || needsRefresh)
+  }
+  /** The next page: `atEnd` already says that the window goes on. */
+  const past = () => {
+    const { window, atEnd, layout } = subset()!
+    return outside() && !!window && !atEnd && layout.every((key) => key < K)
+  }
+  /** Both properties at the end: with no new event, then with later reads. */
   async function end() {
     const before = unseen
     await drain()
     const e = rows.get(K)
-    if ((unseen || stateOf(e) === "hidden") && !shown() && !hinted())
+    const waits = unseen !== undefined || stateOf(e) === "hidden"
+    if (waits && !shown() && !hinted() && !past())
       found.push(classOf(place, unseen, e))
     else if (before && shown()) counts.healed++
-    // Вікно читає рядок поза складом лише своєю сторінкою.
-    const paged = place === "window" && !composed()
-    for (const s of paged ? ["load", "load"] : ["reread"])
-      await step(s).then(drain)
-    if (shown() || hinted()) counts[shown() ? "shown" : "hinted"]++
-    else found.push(`unseen after a later read: ${stateOf(rows.get(K))}`)
+    await step("reread").then(drain)
+    if (shown()) counts.shown++
+    else if (hinted()) counts.hinted++
+    else if (past()) counts.nextPage++
+    else found.push(`re-read: now ${stateOf(rows.get(K))}`)
+    if (!inFull() && !past()) await step("refresh").then(drain)
+    if (!inFull() && past()) await step("load").then(drain)
+    if (!inFull()) found.push("unseen after `refresh()` or `loadAfter()`")
+  }
+  const look = () => [unseen?.result, inFull()]
+  const banners = () => {
+    const { hasNewRows, needsRefresh } = view.getSnapshot()
+    return { entry: stateOf(rows.get(K)), hasNewRows, needsRefresh }
   }
 
   // Деінде ціль маскувала б рядок складу: вимогу ставлять обидва.
   const target = place === "linked" ? K : null
   fake.insert(TASK, taskValues(1, { org: S, parent: target }))
   fake.insert(TASK, taskValues(5, { org: T, parent: K }))
+  fake.insert(TASK, taskValues(7, { org: S }))
   watch(view)
   await settle()
   lacking = fake.setObjectScopes(TASK, [S])
   fake.setObjectScopes(TASK, undefined)
-  return { step, end, found, close: w.close }
+  return { step, drain, look, banners, end, found, close: w.close }
 }
 
 beforeEach(() => {
@@ -262,6 +292,35 @@ afterEach(async () => {
   await settleRuns()
   vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+// `atEnd: false` замінює банер, лише доки `loadAfter()` приносить рядок.
+it.each<[PlaceName, string[], boolean]>([
+  ["whole", ["new all", "refresh", "absence", "old none"], false],
+  // Сторінка з одного рядка: курсор уже за ним, і вертає його лише її повтор.
+  ["window", ["old none", "load", "absence", "old none", "old none"], true],
+])("%s: `loadAfter()` shows a rejected row", async (place, steps, repeated) => {
+  const m = await model(place)
+  for (const s of steps) await m.step(s)
+  expect(m.look()).toEqual(["rejected", false])
+  await m.drain()
+  expect(m.look()[1]).toBe(repeated)
+  await m.step("load").then(m.drain)
+  expect([m.look(), m.found]).toEqual([[undefined, true], []])
+  m.close()
+})
+
+// Модель приймає обидва банери, тож `needsRefresh` маскував би втрату цього.
+it("a window read whole hints at a row inside it by `hasNewRows`", async () => {
+  const m = await model("whole", 3)
+  await m.step("new all")
+  const none = { entry: "none", hasNewRows: false, needsRefresh: false }
+  expect(m.banners()).toEqual(none)
+  await m.step("reread").then(m.drain)
+  expect(m.banners()).toEqual({ ...none, hasNewRows: true })
+  await m.step("refresh").then(m.drain)
+  expect([m.look(), m.found]).toEqual([[undefined, true], []])
+  m.close()
 })
 
 it(
@@ -282,14 +341,18 @@ it(
         vi.clearAllTimers()
       }
     }
-    // Повтор сторінки дає лише вікно, рядок 38 — лише картка: їх удвічі більше.
-    const names = ["window", "card", ...Object.keys(PLACES)] as PlaceName[]
+    const names = Object.keys(PLACES) as PlaceName[]
     const seed = searchOracles ? {} : { seed: 1 }
     await fc.assert(
       fc.asyncProperty(fc.constantFrom(...names), STEPS, (...args) =>
         modelRun(run(...args))
       ),
-      { numRuns: 2000, ...seed, ...interruptWithin(RIGHTS_BUDGET_MS) }
+      {
+        numRuns: 2000,
+        examples: EXAMPLES,
+        ...seed,
+        ...interruptWithin(RIGHTS_BUDGET_MS),
+      }
     )
     if (searchOracles) return
     expect([...fired].sort()).toEqual([17, 38])
