@@ -132,6 +132,26 @@ const PLAIN_TYPE: ReadonlySet<string> = new Set([
   "location",
 ])
 
+/**
+ * Скорочення граматики колонки, а не типи: Postgres розгортає їх у цілий тип,
+ * послідовність, `DEFAULT` і `NOT NULL`, яких немає в моделі. Порівнює він саме
+ * ім'я без схеми, тож лапки цього не змінюють.
+ */
+const SERIAL: ReadonlySet<unknown> = new Set([
+  "smallserial",
+  "serial2",
+  "serial",
+  "serial4",
+  "bigserial",
+  "serial8",
+])
+
+function isSerial(names: unknown): boolean {
+  if (!Array.isArray(names) || names.length !== 1) return false
+  const [name] = names as { String?: { sval?: string } }[]
+  return SERIAL.has(name?.String?.sval)
+}
+
 /** Чи `CAST` розібрано як приведення самої константи `NULL` до назви типу. */
 function castsNullToType(value: unknown): boolean {
   const cast = isRecordNode(value) ? value.TypeCast : undefined
@@ -144,6 +164,7 @@ function castsNullToType(value: unknown): boolean {
   // Postgres: виклик у ньому не побачив би жоден суддя викликів.
   const modifiers = (type.typmods as unknown[] | undefined) ?? []
   return (
+    !isSerial(type.names) &&
     Object.keys(type).every((field) => PLAIN_TYPE.has(field)) &&
     modifiers.every(
       (m) => isRecordNode(m) && ("A_Const" in m || "ColumnRef" in m)

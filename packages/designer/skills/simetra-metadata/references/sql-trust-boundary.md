@@ -103,6 +103,8 @@ name (`customTable.sql-form`):
 - `pgType` is a type name with an optional modifier and array bounds:
   `numeric(12,2)`, `extensions.vector(3)`, `text[]`. `NOT NULL`, the default
   and the collation go to the fields `notNull`, `default` and `collation`.
+  `serial` and its variants are not types: use an integer type and `nextval`
+  of a declared sequence in `default`.
 
 The shell of every judged function (volatility, `SECURITY`, `search_path`,
 `SET` options) is read from its `CREATE FUNCTION`. A separate

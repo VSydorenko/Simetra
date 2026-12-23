@@ -196,6 +196,9 @@ describe("the type of a Raw column", () => {
     ["a cast", "uuid::text"],
     ["a set", "SETOF uuid"],
     ["a call in the modifier", "numeric(length('a'))"],
+    ["a serial shorthand", "serial"],
+    ["a serial shorthand in other case", "BIGSERIAL"],
+    ["a quoted serial shorthand", '"serial8"'],
     ["nothing", " "],
   ])("refuses %s", async (_, text) => {
     const result = await compile(files("pgType", text))
@@ -225,6 +228,8 @@ describe("the type of a Raw column", () => {
     "extensions.geography(PolygonZM,4326)",
     "extensions.citext",
     "public.ltree[]",
+    // Тип застосунку: скороченням Postgres вважає лише ім'я без схеми.
+    "app.serial",
     'app."Mixed ""Name"""',
     'app."Mixed-Case"(4)[]',
   ])("takes %s", async (text) => {
