@@ -4,7 +4,7 @@
 Здача частинами: рядок архітекторці після задач 1 і 2 разом; окремий рядок після задачі 3 (HEAD і діапазон комітів). Диф задач 1, 2, 3, 7 читає `chief-architect`. Приймає `client-data-architect`; права додатково читає `chief-architect`.
 Приймання: chief-architect: інваріанти безпеки й задачі 1, 2, 3, 7
 Якорі: `main` після злиття PR #1211. Якорі `core.ts`, `readers.ts`, `writer.ts` — після #942 (PR 1 і PR 1б). Якорі `overlay.ts` — після #1189.
-Лише CI: повні рівні й довгі сиди моделей. Локально — `run-tests unit --filter <файл>`, по одному файлу на виклик; мутації й `typecheck` — через чергу машини (`.agents/briefs/machine-rule.md`). `--changed` заборонено.
+Лише CI: повні рівні й довгі сиди моделей. Локально — `run-tests unit --filter <файл>`, по одному файлу на виклик; мутації й `typecheck` — через чергу машини (правило машини в брифах архітекторки). `--changed` заборонено.
 Ready form: немає. Правило свіжості власне: воно судить епохи цього ядра; ADR-0175 уже відкинув варіанти.
 
 ## Мета
@@ -62,7 +62,7 @@ Ready form: немає. Правило свіжості власне: воно �
 
 | Задача | Файли | Чекає |
 | --- | --- | --- |
-| 1 | `verdict.ts` (новий), `epoch.ts`, `session.ts`, `section-store.ts`, `subsets.ts`; `packages/simetra/eslint.store-verdict.js` (новий), `packages/simetra/eslint.config.js` | — |
+| 1 | `verdict.ts` (новий), `epoch.ts`, `session.ts`, `section-store.ts`, `subsets.ts`; новий модуль зони `eslint.store-verdict` у корені пакета, `packages/simetra/eslint.config.js` | — |
 | 2 | `verdict.ts`, `object-store.ts`, `epoch.ts` | — |
 | 2a | `object-store.ts`, `core.ts` (`ops.put`), `readers.ts`, `types.ts` і `writer.ts` (`Writer.apply`, `patchRows`), `receiver.ts` (виклик `apply`) | #942 PR 1 і PR 1б |
 | 3 | `verdict.ts`, `object-store.ts`, `readers.ts` (`readSection`, пара рядків ТЧ), `writer.ts` (`rereadKey`), `receiver.ts` (`settleJob`, зупинка на `buried`) | — |
@@ -83,7 +83,7 @@ Ready form: немає. Правило свіжості власне: воно �
 
 ## Інваріанти безпеки
 
-Кожна мутація червонить названий тест. Мутації — у новому коді; старі переліки `mutations/{fast,slow,old}.json` Б0 і `897-mutations.md` переносяться, а не викидаються.
+Кожна мутація червонить названий тест. Мутації — у новому коді; старі переліки `mutations/{fast,slow,old}.json` Б0 і перелік мутацій #897 (бриф лінії spec-cleanup) переносяться, а не викидаються.
 
 | # | Інваріант | Мутація → тест |
 | --- | --- | --- |
