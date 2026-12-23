@@ -1265,18 +1265,20 @@ describe("policy functions of debt", () => {
       },
       options(
         existing,
-        facts(fact("f", executes), ...others.map((n) => fact(n, executes)))
+        facts(
+          ...["f", ...others].map((n) =>
+            fact(n, { schema: "sets", ...executes })
+          )
+        )
       )
     )
   }
   const EXECUTE = [
-    "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-    "GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;",
+    "REVOKE EXECUTE ON FUNCTION sets.f() FROM PUBLIC;",
+    "GRANT EXECUTE ON FUNCTION sets.f() TO simetra_user;",
   ].join("\n")
   const functionGrants = (files: ReadonlyMap<string, string>) =>
-    [...files.values()].filter((text) =>
-      text.includes("ON FUNCTION public.f()")
-    )
+    [...files.values()].filter((text) => text.includes("ON FUNCTION sets.f()"))
   const functionFiles = (files: ReadonlyMap<string, string>) =>
     [...files.keys()].filter((p) => p.endsWith(".functions.json"))
 
@@ -1298,7 +1300,7 @@ describe("policy functions of debt", () => {
     const policies = await formPolicies(result.files)
     expect(
       policies.functions.map((p) => `${p.function.schema}.${p.function.name}`)
-    ).toEqual(["public.f"])
+    ).toEqual(["sets.f"])
     const compiled = await compile(result.files)
     expect(compiled.diagnostics.filter((d) => d.severity === "error")).toEqual(
       []
@@ -1309,7 +1311,7 @@ describe("policy functions of debt", () => {
           (u) => u.generator === "functionExecute" && u.sql.startsWith("GRANT")
         )
         .map((u) => u.sql)
-    ).toEqual(["GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;"])
+    ).toEqual(["GRANT EXECUTE ON FUNCTION sets.f() TO simetra_user;"])
   })
 
   it("EXECUTE of an external role in TO of the calling policy is derived, not verbatim", async () => {
@@ -1319,14 +1321,14 @@ describe("policy functions of debt", () => {
         DOCS_GRANT() +
         DOCS_GRANT("app_bridge") +
         EXECUTE +
-        "\nGRANT EXECUTE ON FUNCTION public.f() TO app_bridge;",
+        "\nGRANT EXECUTE ON FUNCTION sets.f() TO app_bridge;",
       { grants: ["simetra_user", "app_bridge"] }
     )
     expect(errorsOf(result)).toEqual([])
     expect(functionGrants(result.files)).toEqual([])
     const compiled = await compile(result.files)
     expect(compiled.model!.sqlUnits.map((u) => u.sql)).toContain(
-      "GRANT EXECUTE ON FUNCTION public.f() TO app_bridge;"
+      "GRANT EXECUTE ON FUNCTION sets.f() TO app_bridge;"
     )
   })
 
@@ -1374,13 +1376,13 @@ describe("policy functions of debt", () => {
           READ_POLICY() +
           DOCS_GRANT() +
           EXECUTE +
-          `\nGRANT EXECUTE ON FUNCTION public.f() TO ${role};`,
+          `\nGRANT EXECUTE ON FUNCTION sets.f() TO ${role};`,
         { grants: ["simetra_user"] }
       )
       expect(functionFiles(result.files)).toEqual([])
       expect(functionGrants(result.files)).toEqual([
         expect.stringContaining(
-          `GRANT EXECUTE ON FUNCTION public.f() TO ${role};`
+          `GRANT EXECUTE ON FUNCTION sets.f() TO ${role};`
         ),
       ])
       expect(
@@ -1399,10 +1401,10 @@ describe("policy functions of debt", () => {
   const narrowedOf = (result: ReverseResult) =>
     warning(result, "introspect.execute-narrowed").map((d) => d.params)
   const ALL_OUTSIDE = [
-    { function: "public.f", role: "simetra_anon", reason: "anonymous" },
-    // Роль команд не читає T (немає `SELECT`), тож призначень не має
+    { function: "sets.f", role: "simetra_anon", reason: "anonymous" },
+    // Ролі команд немає в `TO` політики-викликача, тож призначень не має
     {
-      function: "public.f",
+      function: "sets.f",
       role: PLATFORM_ROLES.command,
       reason: "outside-assignments",
     },
@@ -1410,7 +1412,7 @@ describe("policy functions of debt", () => {
   it.each([
     {
       path: "a grant unit to simetra_anon",
-      sql: `${EXECUTE}\nGRANT EXECUTE ON FUNCTION public.f() TO simetra_anon;`,
+      sql: `${EXECUTE}\nGRANT EXECUTE ON FUNCTION sets.f() TO simetra_anon;`,
       grants: ["simetra_user", "simetra_anon"],
       narrowed: [ALL_OUTSIDE[0]],
     },
@@ -1422,7 +1424,7 @@ describe("policy functions of debt", () => {
     },
     {
       path: "a grant unit to PUBLIC",
-      sql: `${EXECUTE}\nGRANT EXECUTE ON FUNCTION public.f() TO PUBLIC;`,
+      sql: `${EXECUTE}\nGRANT EXECUTE ON FUNCTION sets.f() TO PUBLIC;`,
       grants: ["PUBLIC"],
       narrowed: ALL_OUTSIDE,
     },
@@ -1470,14 +1472,18 @@ describe("policy functions of debt", () => {
           POLICY_FUNCTION() +
             READ_POLICY() +
             DOCS_GRANT() +
-            "CREATE FUNCTION public.f(p uuid) RETURNS void LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT $$;"
+            "CREATE FUNCTION sets.f(p uuid) RETURNS void LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT $$;"
         ),
       },
       options(
         policyProject(),
         facts(
-          fact("f", { grants: ["PUBLIC"] }),
-          fact("f", { grants: ["PUBLIC"], identityArguments: "p uuid" })
+          fact("f", { schema: "sets", grants: ["PUBLIC"] }),
+          fact("f", {
+            schema: "sets",
+            grants: ["PUBLIC"],
+            identityArguments: "p uuid",
+          })
         )
       )
     )
@@ -1544,7 +1550,7 @@ describe("policy functions of debt", () => {
         POLICY_FUNCTION() +
         READ_POLICY() +
         DOCS_GRANT() +
-        `${EXECUTE}\nGRANT EXECUTE ON FUNCTION public.f() TO simetra_anon;`
+        `${EXECUTE}\nGRANT EXECUTE ON FUNCTION sets.f() TO simetra_anon;`
       const executes = { grants: ["simetra_user", "simetra_anon"] }
       const fresh = await adopt(sql, executes)
       const repeated = await adopt(sql, executes, await first())
@@ -1561,8 +1567,8 @@ describe("policy functions of debt", () => {
           READ_POLICY("simetra_command") +
           DOCS_GRANT("simetra_command") +
           [
-            "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-            "GRANT EXECUTE ON FUNCTION public.f() TO simetra_user;",
+            "REVOKE EXECUTE ON FUNCTION sets.f() FROM PUBLIC;",
+            "GRANT EXECUTE ON FUNCTION sets.f() TO simetra_user;",
           ].join("\n"),
         { grants: ["simetra_user"] },
         await first()
@@ -1570,7 +1576,7 @@ describe("policy functions of debt", () => {
       expect(errorsOf(result)).toEqual([])
       expect(narrowedOf(result)).toEqual([
         {
-          function: "public.f",
+          function: "sets.f",
           role: "simetra_user",
           reason: "outside-assignments",
         },
@@ -1583,7 +1589,7 @@ describe("policy functions of debt", () => {
               u.generator === "functionExecute" && u.sql.startsWith("GRANT")
           )
           .map((u) => u.sql)
-      ).toEqual(["GRANT EXECUTE ON FUNCTION public.f() TO simetra_command;"])
+      ).toEqual(["GRANT EXECUTE ON FUNCTION sets.f() TO simetra_command;"])
     })
   })
 
@@ -1595,7 +1601,7 @@ describe("policy functions of debt", () => {
         READ_POLICY() +
         DOCS_GRANT() +
         EXECUTE +
-        "\nGRANT EXECUTE ON FUNCTION public.f() TO app_reader;",
+        "\nGRANT EXECUTE ON FUNCTION sets.f() TO app_reader;",
       { grants: ["simetra_user", "app_reader"] }
     )
     expect(codes(errorsOf(result))).toEqual(["sql.generated-grant"])

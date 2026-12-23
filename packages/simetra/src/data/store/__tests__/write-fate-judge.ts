@@ -83,7 +83,7 @@ export function wireFate(fact: RunFact): WriteFate {
  * sent without a recorded fact is a gap of the model, judged `unknown`
  * (never toward `retry`).
  */
-const heldFate = (attempt: ModelAttempt): WriteFate =>
+export const heldFate = (attempt: ModelAttempt): WriteFate =>
   fateOfRun(facts.get(attempt)?.at(-1), attempt.sent)
 
 /**
@@ -120,15 +120,17 @@ export const judgedRetry = (attempt: ModelAttempt, code: string) =>
   heldFate(attempt) === "not_applied" && RETRYABLE.has(code)
 
 /**
- * The same over the `run`s of the attempt as the oracle runner records them
- * (`undefined` — not answered yet).
+ * {@link heldFate} over the `run`s of the attempt as the oracle runner records
+ * them (`undefined` — not answered yet).
  */
+export const fateAfter = (runs: readonly (RunFact | undefined)[]): WriteFate =>
+  fateOfRun(runs.at(-1), runs.length > 0)
+
+/** {@link judgedRetry} over the same `run`s. */
 export const retryAfter = (
   runs: readonly (RunFact | undefined)[],
   code: string
-) =>
-  fateOfRun(runs.at(-1), runs.length > 0) === "not_applied" &&
-  RETRYABLE.has(code)
+) => fateAfter(runs) === "not_applied" && RETRYABLE.has(code)
 
 /**
  * A `retry` offered over a write that stands would write it twice: judged

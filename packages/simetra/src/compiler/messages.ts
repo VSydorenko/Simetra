@@ -791,8 +791,8 @@ const POLICY_FUNCTION_REASON: Readonly<
   Record<PolicyFunctionReason, { en: string; uk: string }>
 > = {
   parameters: {
-    en: "it takes parameters, so a direct call can ask about another row or user",
-    uk: "вона приймає параметри, тож прямий виклик може спитати про інший рядок чи користувача",
+    en: "it takes parameters, but a policy function is one set of keys that the query computes once, not a test of a row",
+    uk: "вона приймає параметри, а функція політики — одна множина ключів, яку запит обчислює один раз, а не перевірка рядка",
   },
   language: { en: "its language is not sql", uk: "її мова не sql" },
   volatility: { en: "it is not STABLE", uk: "вона не STABLE" },
@@ -800,29 +800,37 @@ const POLICY_FUNCTION_REASON: Readonly<
     en: "it does not return SETOF uuid",
     uk: "вона не повертає SETOF uuid",
   },
-  outputKey: {
-    en: "its output is not the bare key column of the one table T, read from T once, where T is the table its atoms name in every calling policy: the policy table for an atom over its key, the referenced table for an atom over a reference column; atoms over it that name different tables give no one T, so split it into one policy function per table",
-    uk: "її вивід — не голий ключ єдиної таблиці T, прочитаної з T один раз, де T — таблиця, яку називають її атоми в кожній політиці-викликачі: таблиця політики для атома над її ключем, таблиця посилання для атома над носієм посилання; атоми над нею, що називають різні таблиці, єдиної T не дають, тож розділіть її на окрему функцію політики для кожної таблиці",
+  dimension: {
+    en: "it is the values function of an access dimension, which no role of the query may execute; write a separate policy function for the policy",
+    uk: "вона — функція значень виміру доступу, якої жодна роль запиту виконати не може; напишіть для політики окрему функцію політики",
   },
-  restrictiveBound: {
-    en: "a RESTRICTIVE SELECT policy of T that applies to its callers is not a conjunct of its WHERE over T, or reads what means another thing in the owner's body (session roles, role and privilege functions, tables under RLS, views)",
-    uk: "RESTRICTIVE-політика SELECT таблиці T, що діє на викликачів, не стоїть кон'юнктом її WHERE над T або читає те, що в тілі власника означає інше (ролі сесії, функції ролей і привілеїв, таблиці під RLS, подання)",
-  },
-  actorUnbound: {
-    en: "its result is not bound to the actor: one SELECT over base tables joined by equalities, with a top-level WHERE conjunct <column> = simetra.current_user_id(), or <column> IN (SELECT <schema>.g()) over another policy or set function",
-    uk: "її результат не прив'язаний до актора: один SELECT над базовими таблицями, з'єднаними рівностями, з кон'юнктом верхнього рівня WHERE <колонка> = simetra.current_user_id() або <колонка> IN (SELECT <схема>.g()) над іншою функцією політики чи функцією множини",
+  openSchema: {
+    en: "its schema is not closed, so a role could reach the function past row level security; move the function to a schema that only the owner uses and that holds no function named in the metadata",
+    uk: "її схема не закрита, тож роль могла б дістатися функції повз захист рядків; перенесіть функцію в схему, якою користується лише власник і в якій немає функцій, названих у метаданих",
   },
   checkOwnKey: {
-    en: "a calling policy checks a new row (its WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) with an atom over the key of its own table, but the set holds no key of a new row and for UPDATE sees only the old row; check the new row with an atom over a reference column in an explicit WITH CHECK, <reference column> IN (SELECT <schema>.g()) where g is the policy function of the referenced table, or, in a table without a reference column, with an explicit WITH CHECK without a policy function that binds the row to the actor, such as <owner column> = <actor function>, never a constant",
-    uk: "політика-викликач перевіряє новий рядок (її WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) атомом над ключем власної таблиці, але в множині немає ключа нового рядка, а для UPDATE вона бачить лише старий рядок; перевіряйте новий рядок атомом над носієм посилання в явному WITH CHECK, <носій посилання> IN (SELECT <схема>.g()), де g — функція політики таблиці посилання, а в таблиці без носія посилання — явним WITH CHECK без функції політики, що прив'язує рядок до актора, наприклад <колонка власника> = <функція актора>, ніколи не константою",
-  },
-  policyShape: {
-    en: "a calling policy expression is not one set atom <X> IN (SELECT <schema>.f()) or an OR of such atoms over policy functions, where X is a bare column of the policy table: its key, or a reference column, the only column of exactly one single-column foreign key onto the single-column uuid primary key of a table (composite foreign keys through the column do not count); AND, NOT, other conditions, expressions and other columns are not the form",
-    uk: "вираз політики-викликача — не один атом множини <X> IN (SELECT <схема>.f()) чи OR таких атомів над функціями політик, де X — гола колонка таблиці політики: її ключ або носій посилання, єдина колонка рівно одного одноколонкового зовнішнього ключа на одноколонковий первинний ключ uuid таблиці (складені зовнішні ключі через цю колонку не рахуються); AND, NOT, інші умови, вирази й інші колонки — не форма",
+    en: "a calling policy checks a new row (its WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) with the function over a column that identifies the row of its own table (the primary key, or a column of a composite or missing primary key or a unique column, when it is in no foreign key) or in a form the compiler does not recognize, but the set holds no key of a new row and for UPDATE sees only the old row; if such a column names the tenant and is not the whole primary key, declare a foreign key on it; in an explicit WITH CHECK call the function only as an atom over another column of the policy table, <reference column> IN (SELECT <schema>.g()), or, in a table without a reference column, write a check without a policy function that binds the row to the actor, such as <owner column> = <actor function>, never a constant",
+    uk: "політика-викликач перевіряє новий рядок (її WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) функцією над колонкою, що називає рядок власної таблиці (первинний ключ, а також колонка складеного чи відсутнього первинного ключа або унікальна колонка, якщо вона не входить у зовнішній ключ), або у формі, якої компілятор не розпізнав, але в множині немає ключа нового рядка, а для UPDATE вона бачить лише старий рядок; якщо така колонка називає тенанта й не є всім первинним ключем, оголосіть на ній зовнішній ключ; у явному WITH CHECK кличте функцію лише атомом над іншою колонкою таблиці політики, <носій посилання> IN (SELECT <схема>.g()), а в таблиці без носія посилання пишіть перевірку без функції політики, що прив'язує рядок до актора, наприклад <колонка власника> = <функція актора>, ніколи не константою",
   },
   policyRoles: {
-    en: "a calling policy names PUBLIC, a role without a session or outside the purposes, or a role that does not read T itself: no PERMISSIVE FOR SELECT or ALL policy on T itself TO the role (or PUBLIC) calls the function through an atom over the key of T in USING (an atom over a reference column does not count) and the function narrows no policy function that does, or the role has no table-level SELECT on T or no USAGE on the schema of T; name in TO only roles of the user or command purposes or named external roles (a Supabase name such as authenticated is not external: rename the role), and give each of them a PERMISSIVE FOR SELECT policy on T TO the role with USING (<key of T> IN (SELECT <schema>.f())), or add the top-level conjunct <key of T> IN (SELECT <schema>.g()) to the WHERE of the function, where g is a policy function of the same T that such a policy already calls for the role; the role also needs SELECT on T and USAGE on its schema",
-    uk: "політика-викликач називає PUBLIC, роль без сесії чи поза призначеннями або роль, що не читає T сама: жодна PERMISSIVE-політика FOR SELECT чи ALL на самій T TO цієї ролі (чи PUBLIC) не кличе функцію в USING атомом над ключем T (атом над носієм посилання не рахується) і функція не звужує функцію політики, для якої така політика є, або роль не має SELECT на T на рівні таблиці чи USAGE на схему T; називайте в TO лише ролі призначень user чи command або іменовані зовнішні ролі (ім'я Supabase на зразок authenticated зовнішнім не є: перейменуйте роль) й дайте кожній PERMISSIVE-політику FOR SELECT на T TO цієї ролі з USING (<ключ T> IN (SELECT <схема>.f())) або додайте у WHERE функції кон'юнкт верхнього рівня <ключ T> IN (SELECT <схема>.g()), де g — функція політики тієї самої T, яку така політика вже кличе для цієї ролі; роль потребує ще SELECT на T та USAGE на її схему",
+    en: "a calling policy names in TO PUBLIC, CURRENT_USER, a role without a session or a platform, provider or predefined role outside the purposes; name only roles of the user or command purposes or named external roles (a Supabase name such as authenticated is not external: rename the role)",
+    uk: "політика-викликач називає в TO PUBLIC, CURRENT_USER, роль без сесії або роль платформи, провайдера чи передвизначену роль поза призначеннями; називайте лише ролі призначень user чи command або іменовані зовнішні ролі (ім'я Supabase на зразок authenticated зовнішнім не є: перейменуйте роль)",
+  },
+}
+
+/** Вихід, коли функцію збігло голе ім'я, а автор мав на увазі інше. */
+const BARE_NAME = {
+  builtin: {
+    en: (name: unknown) =>
+      `This name has no schema: write pg_catalog.${name} if you mean the builtin. `,
+    uk: (name: unknown) =>
+      `Ім'я тут без схеми: напишіть pg_catalog.${name}, якщо йдеться про вбудовану. `,
+  },
+  attribute: {
+    en: (name: unknown) =>
+      `Postgres reads x.${name} as a column and also as the call ${name}(x). If you mean the column, rename the function of the closed schema, or give a caller that is a function with a text body SET search_path = ''. `,
+    uk: (name: unknown) =>
+      `Postgres читає x.${name} і як колонку, і як виклик ${name}(x). Якщо йдеться про колонку, перейменуйте функцію закритої схеми або дайте викликачеві, коли він функція з рядковим тілом, SET search_path = ''. `,
   },
 }
 
@@ -2059,12 +2067,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "sql.policy-helper-correlated": {
     en: (p) =>
-      `Function ${p.function} at line ${p.line} is called by a verbatim policy but is not a policy function: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.en ?? p.reason}${p.detail === undefined ? "" : ` (also: ${p.detail})`}`,
+      `Function ${p.function} at line ${p.line} is called by a verbatim policy but is not a policy function: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.en ?? p.reason}${p.detail === undefined ? "" : ` (${p.reason === "openSchema" ? "opened by" : "also"}: ${p.detail})`}`,
     uk: (p) =>
-      `Функцію ${p.function} у рядку ${p.line} кличе дослівна політика, але вона не функція політики: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.uk ?? p.reason}${p.detail === undefined ? "" : ` (ще: ${p.detail})`}`,
+      `Функцію ${p.function} у рядку ${p.line} кличе дослівна політика, але вона не функція політики: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.uk ?? p.reason}${p.detail === undefined ? "" : ` (${p.reason === "openSchema" ? "відкриває" : "ще"}: ${p.detail})`}`,
     hint: {
-      en: `A role of the query can call a function that a policy calls also as an RPC, so the platform grants EXECUTE only to a policy function, whose direct call returns no more than the policy lets the actor read (ADR-0178): no parameters, RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, the key of its table T bound to the actor. Each calling policy expression is a set atom <X> IN (SELECT <schema>.f()) or an OR of such atoms, where X is the key of the policy table (T is that table) or a reference column, the only column of one single-column foreign key onto the uuid primary key of T (composite foreign keys do not count). The check of a new row (WITH CHECK, or USING of FOR ALL or FOR UPDATE without WITH CHECK) is never an atom over the key of the policy table: it is an atom over a reference column, or, in a table without one, an explicit WITH CHECK without a policy function that binds the row to the actor (<owner column> = <actor function>), never a constant. Each role of each calling policy reads T itself: a PERMISSIVE FOR SELECT policy on T TO the role with <key of T> IN (SELECT <schema>.f()), table-level SELECT on T and USAGE on its schema. One reading function per T is enough: a function with the top-level WHERE conjunct <key of T> IN (SELECT <schema>.g()), where g is a policy function of the same T that the role reads T through, needs no policy of its own on T. Rewrite the function and its policies into this form, or, when it answers with facts of the actor about another table (members, tenants), reduce it to the set function of a scope kind.`,
-      uk: `Роль запиту може кликати функцію, яку кличе політика, ще й як RPC, тож EXECUTE платформа дає лише функції політики, прямий виклик якої повертає не більше, ніж політика дозволяє актору читати (ADR-0178): без параметрів, RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, ключ її таблиці T, прив'язаний до актора. Кожен вираз політики-викликача — атом множини <X> IN (SELECT <схема>.f()) чи OR таких атомів, де X — ключ таблиці політики (T — ця таблиця) або носій посилання, єдина колонка одного одноколонкового зовнішнього ключа на первинний ключ uuid таблиці T (складені не рахуються). Перевірка нового рядка (WITH CHECK чи USING у FOR ALL або FOR UPDATE без WITH CHECK) ніколи не атом над ключем таблиці політики: це атом над носієм посилання, а в таблиці без нього — явний WITH CHECK без функції політики, що прив'язує рядок до актора (<колонка власника> = <функція актора>), ніколи не константа. Кожна роль кожної політики-викликача читає T сама: PERMISSIVE-політика FOR SELECT на T TO цієї ролі з <ключ T> IN (SELECT <схема>.f()), SELECT на T на рівні таблиці й USAGE на її схему. На T досить однієї функції читання: функція з кон'юнктом верхнього рівня WHERE <ключ T> IN (SELECT <схема>.g()), де g — функція політики тієї самої T, через яку роль читає T, власної політики на T не потребує. Перепишіть функцію та її політики в цю форму або, коли вона відповідає фактами актора про іншу таблицю (учасники, тенанти), зведіть її до функції множини виду скоупу.`,
+      en: `A policy calls its function as the role of the query, so the platform grants that role EXECUTE, and only a closed schema keeps the role from calling the function directly. A policy function takes no parameters and is RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, in a closed schema: not public, and no role but the owner has USAGE on it or needs it. A schema is opened by a grant of USAGE on it, also through ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, by a grant to another role on a table, view, sequence, type or function in it, by a table of a kind, by a function declared with callers and by a function named in the metadata (the set function of a scope kind, the values function of a dimension, the handler of a subscription). To move the function: put its CREATE FUNCTION <schema>.f() into sql/<schema>/, call it as <column> IN (SELECT <schema>.f()) in every policy and by the new name in every other policy function, remove its verbatim GRANT and REVOKE (the platform derives EXECUTE from TO of the policies) and drop its old identity from sql-debt.json with simetra fix. Grant nobody USAGE on the new schema. When the function answers with the scopes of the actor (tenants, teams), it can instead become the set function of a scope kind.`,
+      uk: `Політика кличе свою функцію від імені ролі запиту, тож платформа дає цій ролі EXECUTE, і лише закрита схема не дає ролі викликати функцію напряму. Функція політики не має параметрів і є RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, у закритій схемі: не public, і жодна роль, крім власника, не має на неї USAGE і не потребує його. Схему відкриває грант USAGE на неї, зокрема через ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, грант іншій ролі на таблицю, подання, послідовність, тип чи функцію в ній, таблиця виду, функція, задекларована з викликачами, і функція, названа в метаданих (функція множини виду скоупу, функція значень виміру, обробник підписки). Щоб перенести функцію: покладіть її CREATE FUNCTION <схема>.f() у sql/<схема>/, кличте її як <колонка> IN (SELECT <схема>.f()) у кожній політиці й за новим ім'ям у кожній іншій функції політики, приберіть її дослівні GRANT і REVOKE (EXECUTE платформа виводить з TO політик) і вилучіть стару ідентичність із sql-debt.json через simetra fix. USAGE на нову схему не давайте нікому. Коли функція відповідає скоупами актора (тенанти, команди), вона може натомість стати функцією множини виду скоупу.`,
+    },
+  },
+  "sql.closed-function-call": {
+    en: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.function}; only verbatim policies and functions of the same schema may call a policy function or any other function of a closed schema that holds a policy function`,
+    uk: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function}; функцію політики чи іншу функцію закритої схеми, в якій є функція політики, можуть кликати лише дослівні політики й функції тієї самої схеми`,
+    hint: {
+      en: (p) =>
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}This caller would run the function for a role that must not name it. If a policy calls the function itself, move the logic this caller needs to another function that no policy calls, in a schema without policy functions, and call that one; moving the policy function does not help. If the function itself calls a policy function, first move the shared logic out in the same way. Otherwise move the function to a schema without policy functions, or move the policy functions to a schema of their own. Declare a moved SECURITY DEFINER function in the .functions.json next to its .sql, with callers: [] when only a trigger or the owner runs it; a procedure or an aggregate cannot be declared.`,
+      uk: (p) =>
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}Цей викликач виконав би функцію для ролі, яка називати її не мусить. Якщо саму функцію кличе політика, винесіть логіку, потрібну цьому викликачеві, в іншу функцію, якої не кличе жодна політика, у схемі без функцій політик, і кличте її; перенесення функції політики не допоможе. Якщо функція сама кличе функцію політики, спершу так само винесіть спільну логіку. Інакше перенесіть функцію в схему без функцій політик або функції політик — у власну схему. Перенесену функцію SECURITY DEFINER задекларуйте в .functions.json поруч із її .sql, з callers: [], коли її виконує лише тригер чи власник; процедуру й агрегат задекларувати не можна.`,
     },
   },
   "sql.declaration-target-missing": {
@@ -6157,6 +6177,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         ]
           .filter((part) => part !== undefined)
           .join(" "),
+    },
+  },
+  "plan.policy-function-reachable": {
+    en: (p) =>
+      `The role ${p.role} on the target can call the policy function(s) ${p.functions} directly, past row level security: through membership it reaches EXECUTE (${p.executeRoles}) and USAGE on every schema (${p.usageRoles})`,
+    uk: (p) =>
+      `Роль ${p.role} на цілі може викликати функції політик ${p.functions} напряму, повз захист рядків: через членство вона досягає EXECUTE (${p.executeRoles}) і USAGE на кожну схему (${p.usageRoles})`,
+    hint: {
+      en: (p) =>
+        `Nothing was planned or created. No role but a superuser, the owner and roles with the rights of the owner may reach both a role with EXECUTE on a policy function and pg_read_all_data or pg_write_all_data; every membership counts, also one without INHERIT, because one session can switch between its roles. As a superuser, or as a role with ADMIN on the revoked role for the grants it made itself, run ${p.revoke} If Postgres answers "dependent privileges exist", the role losing the membership has granted it on: revoke those grants first, or add CASCADE, which also takes the right from everyone it granted it to.${p.groups === undefined ? "" : ` The REVOKE takes the right from every member of ${p.groups}; the other way out is to take ${p.role} out of ${p.groups}, also when it is a member only through another role; if ${p.role} also has the right by a direct grant, revoke that grant too.`} Then run the command again. Grant the role SELECT on the tables it needs instead.`,
+      uk: (p) =>
+        `Нічого не сплановано й не створено. Жодна роль, крім суперкористувача, власника й ролі з правами власника, не може досягати і ролі з EXECUTE на функцію політики, і pg_read_all_data чи pg_write_all_data; рахується кожне членство, також без INHERIT, бо один сеанс перемикається між своїми ролями. Від суперкористувача чи ролі з ADMIN на роль, яку відкликають (вона відкликає лише власні гранти), виконайте ${p.revoke} Якщо Postgres відповідає "dependent privileges exist", роль, яка втрачає членство, видала його далі: спершу відкличте ці гранти або додайте CASCADE, що забере право й у всіх, кому вона його дала.${p.groups === undefined ? "" : ` REVOKE забирає право в кожного члена ${p.groups}; другий вихід — вилучити ${p.role} з ${p.groups}, також коли вона член лише через іншу роль; якщо ${p.role} має право ще й прямим грантом, прямий грант теж відкличте.`} Тоді повторіть команду. Натомість дайте ролі SELECT на потрібні таблиці.`,
     },
   },
   "plan.platform-role-shape": {

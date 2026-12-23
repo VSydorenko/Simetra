@@ -19,9 +19,11 @@ import {
   type RefusedAt,
   type UnknownCause,
 } from "./journal-facts"
+import { expectedBases } from "./journal-base"
 import {
   JOURNAL_EXCEPTIONS,
   JUDGES,
+  confirmedCells,
   judgeAction,
   judgeActions,
   judgeCovered,
@@ -44,7 +46,7 @@ import type {
   WriteCall,
   createWriteModel,
 } from "./journal-model"
-import { judgedRetry } from "./write-fate-judge"
+import { heldFate, judgedRetry } from "./write-fate-judge"
 
 /*
  * Судді журналу (`journal-invariants.ts`) у профілі запису раннера ядра
@@ -68,7 +70,7 @@ export const CORE_JUDGES = {
   "НТП (а)": "on",
   "НТП (б)": {
     partly:
-      "only a call with a base (CAS by value): the core runner keeps no journal of fake writes with their author, so НТП (б) of a call without a base (the author and the version, ЗП-5) is judged only in the journal runner",
+      "only a call with a base (CAS by value): the core runner keeps no journal of fake writes with their author, so НТП (б) of a call without a base (the author and the version) is judged only in the journal runner",
   },
   Б2: "on",
   "І-поле": "on",
@@ -259,7 +261,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     inJournal: (c) => inJournal(c),
     step: () => stepIndex,
   })
-  const recounted = new Map<WriteCall, Set<JudgedCall>>()
+  const bases = expectedBases<JudgedCall>()
   const firstState = new Map<
     WriteCall,
     { state: JudgedState | undefined; full: boolean; journal: boolean }
@@ -308,8 +310,6 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
         if (state !== undefined)
           before.set(j(p), { state, inJournal: inJournal(p) })
       }
-    const own = new Set<JudgedCall>()
-    recounted.set(c, own)
     return {
       subject: c,
       seq: c.seq,
@@ -321,11 +321,11 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
       line: undefined,
       values: c.values,
       base: c.baseValues,
+      expected: (f) => bases.baseOf(j(c), f),
       seen: c.expectedVersion,
       step: stepIndex,
       before,
       busyAt: busyKey(c.key, c),
-      recounted: own,
       accepted: () => {
         const first = firstState.get(c)
         const s = first?.state
@@ -341,10 +341,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
       status: () => statusOf(c),
       inJournal: () => inJournal(c),
       erased: () => erasure.of(c),
-      refused: () => {
-        const result = current(c).result
-        return result !== undefined && !result.ok
-      },
+      fate: () => heldFate(current(c)),
       attemptRuns: () => current(c).runs.map((r) => r.answer),
       retryable: () => {
         const { result } = current(c)
@@ -353,13 +350,6 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
         )
       },
     }
-  }
-
-  /** `cancel` recounts the cells of the successors that wait (the model's `recounted`). */
-  const syncRecounted = () => {
-    for (const c of calls)
-      for (const p of c.recounted)
-        if (judged.has(p)) recounted.get(c)?.add(j(p))
   }
 
   /**
@@ -423,8 +413,9 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
       // `failed` з «Скасувати» — відмова, що лягла в журнал.
       journal: status?.state === "failed" && status.cancel !== undefined,
     })
-    if (deps.closed() || !fields(made)) return
     const call = j(made)
+    bases.called(call.accepted())
+    if (deps.closed() || !fields(made)) return
     // Заміна в мить виклику: відмова, що була в журналі, осіла без дії
     // користувача.
     const replaced = [...call.before]
@@ -450,30 +441,36 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
         // Попередники фіксуються до того, як ядро побачить виклик.
         judged.set(made, adapt(made))
         calls.push(made)
+        bases.calling(j(made))
         return made
       },
       started: (made) => {
         wm.started(made)
+        // Статус нової спроби `retry` публічний лише тепер.
+        bases.retried()
         if (startedOnce.has(made)) return
         startedOnce.add(made)
         started(made)
       },
       arrive: (request) => {
         const run = wm.arrive(request)
+        bases.sync()
         arrivals.push({ run, judged: false })
         return run
       },
       retrying: (made) => {
         act(made, "retry")
+        bases.retrying(j(made))
         return wm.retrying(made)
       },
       cancel: (made) => {
         act(made, "cancel")
+        bases.acted(j(made))
         wm.cancel(made)
-        syncRecounted()
       },
       dismiss: (made) => {
         act(made, "dismiss")
+        bases.acted(j(made))
         wm.dismiss(made)
       },
     }
@@ -524,7 +521,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     if (call === undefined || !fields(call) || call.baseValues === undefined)
       return
     if (deps.closed()) return
-    const op = run!.operation as { values?: Values; expectedValues?: Values }
+    const op = run!.operation as { values?: Values }
     // Версія рядка — мить годинника фейка: рядок на мить перед записом —
     // значення клітинки, поверх якого він ліг.
     const version = deps.fake.row(TASK, call.key)?.version ?? 0
@@ -538,9 +535,6 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
           fields: Object.keys(op.values ?? {}),
           cells: [],
           prior: (f) => prior?.values[f],
-          ...(op.expectedValues === undefined
-            ? {}
-            : { expected: op.expectedValues }),
         },
       ],
       0,
@@ -583,7 +577,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     report = (message) => pending.push(message)
     observe()
     selfTest()
-    syncRecounted()
+    bases.sync()
     // Дріт: кожен прив'язаний `run` судиться раз.
     for (const a of arrivals) {
       const call = a.run.bound?.call
@@ -644,7 +638,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
       if (rows !== undefined)
         judgeSurface(all, [...KEYS, ...m().ownKeys()], rowOfView, verdict)
     }
-    judgeNoRun(all, verdict)
+    judgeNoRun(all, (c) => confirmedCells(c, rowOf(c.key)), verdict)
     stepIndex++
     report = deps.violation
     const first = pending.splice(0)[0]

@@ -43,6 +43,10 @@ export type JsonRow = Record<string, unknown>
 export interface JsonCommandResult {
   rows: JsonRow[]
   changes: Change[]
+  /** By operation position, as in `CommandResult`. */
+  previousVersions: (number | null)[]
+  /** By operation position, as in `CommandResult`. */
+  writtenVersions: (number | null)[]
   /** Row version epoch read in the command transaction; `null` — the database has no epoch. */
   epoch: string | null
 }
@@ -356,7 +360,7 @@ async function onRuntime<D>(
 export const dataReadTool = defineTool({
   name: "data-read",
   description:
-    "Reads rows under RLS as the user given by --as: a card by id, a page by filter tree (where, orderBy, offset, limit up to 200) or a capped count. A card may carry its tabular sections; a card or a page may include the target rows of Ref attributes. A tabular section reads as the lines of one owner (with ownerVersion), a page or a count. An accumulation register reads as a page or a count with `register` and `source`: 'movements', { virtualTable: 'balance', at?, recorder?: { object, id }, inclusive? } or { virtualTable: 'balanceAndTurnovers' | 'turnovers', from, to } (moments are ISO with a time zone; null from or to is an open bound). `groupBy` with optional `sum`, over an object or a register source, returns whole groups or is refused with too-many-groups (no order, offset or limit; `groupBy: []` is one total row); groups cover all visible tenants, and sums over movements ignore the movement kind sign and `active` (use a virtual table for balances). BigInt values come as decimal strings. A runtime error comes as data.error with a code.",
+    "Reads data under RLS as the user given by --as. The input schema describes every form of `query` and every register `source`; moments are ISO with a time zone. Groups cover the visible rows of all their tenants: for one tenant name the scope attribute in `where`, for a total per tenant in `groupBy`. Sums over 'movements' ignore the movement kind sign and `active`: for balances and turnovers use a virtual table. BigInt values come as decimal strings. A runtime error comes as data.error with a code.",
   input: z.strictObject({ query: readQuerySchema }),
   files: "read",
   database: "none",

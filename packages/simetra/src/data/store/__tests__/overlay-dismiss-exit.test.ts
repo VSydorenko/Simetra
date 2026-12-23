@@ -1,78 +1,60 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { createJournalRun, type CallRecord } from "./journal-oracle-runner"
-import type { Step } from "./journal-oracle-steps"
+import { expect, it } from "vitest"
+import { TASK, mutationOf, settle } from "./core-support"
+import { K, harness, holdReads, mounted, rowOf, shown } from "./overlay-harness"
 
 /*
- * Вид виходу `dismiss` — не `cancel` (`docs/architecture/client-write.md`
- * «Черга ключа запису й доказ бази»): `run` мутації `unknown` міг
- * закомітитись, тож її клітинка лишається наступникам. Послідовність поза
- * `SCENARIOS` моделі журналу: генератор бере сценарії звідти, і новий зсунув
- * би закріплений прогін.
+ * Доля `unknown` бази не передає (`docs/architecture/client-write.md`
+ * «`update`: база — клітинки й версія»): її `run` міг закомітитись, тож вихід
+ * `dismiss` лишає наступниці базу її викликача.
  */
 
-beforeEach(() => {
-  vi.useFakeTimers()
-})
-afterEach(() => {
-  vi.useRealTimers()
-})
-
-const title = (value: string): Step => ({
-  t: "field",
-  k: 0,
-  field: "title",
-  value,
-  base: "shown",
-})
-const act = (what: "dismiss" | "cancel", back: number): Step => ({
-  t: "act",
-  back,
-  act: what,
-  from: "now",
-  source: "status",
-})
-
-// `rebaseQueued` перераховує клітинки M лише після `cancel` Q: якби `dismiss`
-// лишив P скасованим, клітинкою M стала б показана база `t1`, і
-// передперевірка проти рядка `b` відмовила б без `run`.
-it("a dismissed unknown write still gives its cell to a successor after the one between them is cancelled", async () => {
-  const run = await createJournalRun({ beforeWrite: false })
-  const state = (call: CallRecord) => run.statusOf(call)?.state
-  try {
-    for (const step of [title("b"), title("c"), title("a")])
-      await run.step(step)
-    const [p, q, m] = run.calls as [CallRecord, CallRecord, CallRecord]
-    // Передумова: уся черга стоїть з тією самою показаною базою.
-    expect([p, q, m].map((c) => c.baseValues)).toEqual([
-      { title: "t1" },
-      { title: "t1" },
-      { title: "t1" },
+it.each([
+  { committed: true, outcome: { ok: true }, server: "c", runs: 2 },
+  {
+    committed: false,
+    outcome: {
+      ok: false,
+      error: { code: "command.conflict", reason: "fields" },
+    },
+    server: "t1",
+    runs: 1,
+  },
+])(
+  "a dismissed unknown write hands its base to nobody, committed $committed",
+  async ({ committed, outcome, server, runs }) => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    h.port.refuse = { code: "command.internal", fate: "unknown" }
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "c" },
+      { expectedVersion: version, baseValues: { title: "b" } }
+    )
+    holdReads(h.fake)
+    if (committed) h.fake.edit(TASK, K, { title: "b" })
+    h.port.release()
+    expect(await first.settled).toMatchObject({ ok: false })
+    h.port.refuse = undefined
+    h.port.hold = false
+    // Друга ще чекає перечитування: `dismiss` іде до її старту.
+    expect(h.inspect.mutations().map((m) => m.state)).toEqual([
+      "unknown",
+      "queued",
     ])
-    expect([p, q, m].map(state)).toEqual(["pending", "queued", "queued"])
-
-    await run.step({ t: "answer", pick: 0, how: "committed" })
-    expect(state(p)).toBe("unknown")
-    await run.step(act("dismiss", 2))
-    expect(state(p)).toBe("settled")
-
-    // Утримане перечитування відмови Q тримає ключ: M ще не стартувала, коли
-    // `cancel` перераховує її клітинки.
-    await run.step({ t: "holdReads", on: true })
-    await run.step({ t: "answer", pick: 0, how: "failed" })
-    expect([q, m].map(state)).toEqual(["failed", "queued"])
-    await run.step(act("cancel", 1))
-    expect([q, m].map(state)).toEqual(["settled", "queued"])
-
-    await run.step({ t: "holdReads", on: false })
-    expect(run.runs).toHaveLength(3)
-    expect(run.runs[2]!.operation).toMatchObject({
-      values: { title: "a" },
-      expectedValues: { title: "b" },
-    })
-    await run.step({ t: "answer", pick: 0, how: "ok" })
-    expect(await m.mutation!.settled).toMatchObject({ ok: true })
-    expect(run.fake.row("Catalog.Task", m.key)?.values.title).toBe("a")
-  } finally {
-    await run.close()
+    mutationOf(shown(rowOf(card)))!.dismiss!()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(await second.settled).toMatchObject(outcome)
+    expect(h.port.runs).toBe(runs)
+    expect(h.fake.row(TASK, K)!.values.title).toBe(server)
   }
-})
+)

@@ -465,7 +465,7 @@ describe("sql.function-settings-shell on a policy function and its link", () => 
   const ALTER_FILE = "sql/public/alter.sql"
   const G =
     "CREATE FUNCTION public.g() RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT m.team_id FROM public.members m $$;\n"
-  it.each(["public.f", "public.g"])(
+  it.each(["sets.f", "public.g"])(
     "rejects ALTER FUNCTION %s() SET TimeZone",
     async (target) => {
       const files = policyFiles(

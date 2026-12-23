@@ -19,7 +19,19 @@ import type {
 } from "../types"
 import { REREAD_TIMEOUT_MS } from "../writer"
 import { isValued, same, type AnyMutationStatus } from "./core-support"
-import { judgedRetry, judgedState, retryAfterApplied } from "./write-fate-judge"
+import {
+  heldFate,
+  judgedRetry,
+  judgedState,
+  retryAfterApplied,
+} from "./write-fate-judge"
+import {
+  carriesAll,
+  expectedBases,
+  handedOver,
+  type EditFacts,
+} from "./journal-base"
+import { KEPT } from "./journal-facts"
 
 /*
  * Модель запису ядра: власний журнал викликів моделі й спроб, які вони дали.
@@ -32,8 +44,9 @@ import { judgedRetry, judgedState, retryAfterApplied } from "./write-fate-judge"
  *
  * Оракули:
  * - Ж1: `ok` лише від сервера;
- * - Ж2: `run` несе кожне дане поле (клітинки й версія спроби з `baseValues`
- *   звіряються з рядком фейка на цій версії);
+ * - Ж2: `run` несе кожне дане поле (клітинки — очікувана база,
+ *   `journal-base.ts`; вони й версія спроби з `baseValues` звіряються з рядком
+ *   фейка на цій версії);
  * - Ж3: жодної загубленої правки (кожен виклик — рівно в одному стані, який
  *   бачить хост);
  * - Ж4: межа журналу, порядок і поступ черги ключа.
@@ -74,8 +87,10 @@ export interface ModelAttempt {
   settledAt?: number
   /** The confirming re-read its refusal sets (`client-write.md` «Черга ключа запису й доказ бази»), as the model sees it. */
   reread?: Reread
-  /** The version the server wrote for an `ok` answer of a live attempt. */
+  /** The version the own phase of an `ok` answer of a live attempt wrote. */
   runVersion?: number
+  /** The version epoch of that answer. */
+  runEpoch?: string | null
   result?: MutationResult
   /** The mutation the call returned: its host status shows `queued`. */
   mutation?: Mutation
@@ -119,11 +134,7 @@ export interface ModelEntry {
   readonly created: number
 }
 
-/**
- * One call of the write API in the write profile: what the caller
- * gave, and the predecessors of its key queue at the moment of the call
- * (`client-write.md` «Черга ключа запису й доказ бази»).
- */
+/** One call of the write API in the write profile: what the caller gave. */
 export interface WriteCall {
   readonly seq: number
   /**
@@ -140,22 +151,21 @@ export interface WriteCall {
   readonly baseValues: Values | undefined
   readonly expectedVersion: number
   /**
-   * The predecessors (`client-write.md` «Черга ключа запису й доказ бази»): earlier calls of the key
-   * live at the call — unsettled, not cancelled, fields not erased. A refusal
-   * settled before the call or an erased call gives no cell: the server does
-   * not have its value.
+   * The version the call sends without a base (`client-write.md` «Черга ключа
+   * запису й доказ бази»): the caller's, moved by the own writes it waited for.
    */
-  readonly before: readonly WriteCall[]
-  /**
-   * Predecessors cancelled while this call had not started: `cancel`
-   * recounts the cells only of successors not yet started.
-   */
-  readonly recounted: Set<WriteCall>
+  sends: number
+  /** How many own writes moved it. */
+  moved: number
+  /** The version epoch at the call. */
+  readonly epoch: string | null
+  /** Why an own write settled beside it left its version: the last cause. */
+  kept?: "foreign" | "older" | "epoch" | "refused"
   /** The attempts of the call: the first and each `retry`. */
   readonly attempts: ModelAttempt[]
-  /** The user cancelled it: it gives no cell to a later start. */
+  /** The user cancelled it. */
   cancelled: boolean
-  /** «Скасувати показ» of `unknown`: it still gives its cells. */
+  /** «Скасувати показ» of `unknown`. */
   dismissed: boolean
   /** A purge or `removed` erased its fields (the core's `erase`, `eraseScope`). */
   erased: boolean
@@ -169,18 +179,10 @@ export interface WriteCall {
   erasable: boolean
   /** A new call of the same fields replaced the refusal (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»). */
   replaced: boolean
+  /** It left for a newer edit at its settle, not at a call on a free key. */
+  leftOnSettle?: boolean
   /** The call settled `data.journal-full` before the journal (Ж4, межа). */
   full: boolean
-  /** The cells, fixed once the call started (its first `run` or settle). */
-  cells?: ReadonlyMap<string, Cell>
-  /**
-   * The version of its version path inherited from a predecessor with a
-   * proved base (`client-write.md` «Черга ключа запису й доказ бази»), and that base — fixed once the call
-   * started, like the cells; `undefined` version — the caller's.
-   */
-  inherited?: { readonly version: number | undefined; readonly base?: number }
-  /** (г) is counted once per call, not per `run` of it. */
-  rebasedCounted?: boolean
 }
 
 /** The write methods of the write profile. */
@@ -188,11 +190,6 @@ export type WriteAction = "update" | "markDeletion" | "create"
 
 /** The prefix of the placeholder key of an own `create` before its `run`. */
 const NEW_KEY = "new:"
-
-/** The cell of a field: a value, or `NO_CELL` — the field has none. */
-type Cell =
-  { readonly value: unknown; readonly inherited: boolean } | typeof NO_CELL
-const NO_CELL = "none"
 
 /** A `run` the model's port received in the write profile. */
 export interface ArrivedRun {
@@ -237,27 +234,28 @@ type JournalStateOfCall = (typeof JOURNAL_STATES)[number]
 
 /**
  * Лічильники прогонів профілю запису: оракул без своїх станів порожній
- * (поле, рівне базі; другий `run` версійного шляху; клітинка від
- * попередника, відмінна від `baseValues`; відмова `conflict` `fields` CAS
+ * (поле, рівне базі; другий `run` версійного шляху; клітинка — передана
+ * база, відмінна від `baseValues`; відмова `conflict` `fields` CAS
  * фейка; кожен стан Ж3; відмова межі журналу; старт, чию локальну відмову
  * судили, і не судили — рядок не підтверджено).
  */
 export const writeCounters = {
   equalToBase: 0,
   secondRuns: 0,
-  inherited: 0,
+  /** A cell judged equal to a base a refused edit handed over, not the caller's. */
+  baseHanded: 0,
+  /** A refused edit judged out of the journal since its settle: a newer one covers it. */
+  leftOnSettle: 0,
   fieldsRefusals: 0,
   journalFull: 0,
   localJudged: 0,
   localUnjudged: 0,
-  /** (а) A proof accepted over a predecessor with `baseValues` (`beforeWrite` run). */
-  proofAccepted: 0,
-  /** (б) A proof refused over such a predecessor without `beforeWrite` (it settled `ok`, sent the successor's version). */
-  proofRefused: 0,
-  /** (в) A proof accepted through the chain of a proven predecessor. */
-  proofChained: 0,
-  /** (г) A rebased link of the chain: its successor sent the caller's version. */
-  rebasedLinks: 0,
+  /** A `run` judged at a version own writes moved from the caller's. */
+  versionMoved: 0,
+  /** The same over two own writes or more. */
+  versionChained: 0,
+  /** A `run` judged at the version the last own write beside it did not move, by the cause. */
+  versionKept: { foreign: 0, older: 0, epoch: 0, refused: 0 },
   /** Calls on a key the model could not tell free or busy (free or busy key). */
   unsureFree: 0,
   /** Calls that replaced a covered refusal on a key the model knows free. */
@@ -285,15 +283,15 @@ export const writeCounters = {
 export function resetWriteCounters() {
   writeCounters.equalToBase = 0
   writeCounters.secondRuns = 0
-  writeCounters.inherited = 0
+  writeCounters.baseHanded = 0
+  writeCounters.leftOnSettle = 0
   writeCounters.fieldsRefusals = 0
   writeCounters.journalFull = 0
   writeCounters.localJudged = 0
   writeCounters.localUnjudged = 0
-  writeCounters.proofAccepted = 0
-  writeCounters.proofRefused = 0
-  writeCounters.proofChained = 0
-  writeCounters.rebasedLinks = 0
+  writeCounters.versionMoved = 0
+  writeCounters.versionChained = 0
+  writeCounters.versionKept = { foreign: 0, older: 0, epoch: 0, refused: 0 }
   writeCounters.unsureFree = 0
   writeCounters.freeReplace = 0
   writeCounters.removedErasures = 0
@@ -312,6 +310,12 @@ export const unseenJournalStates = () =>
 export interface WriteModelDeps {
   /** The stored scope of the task key now; `undefined` — no row. */
   readonly storedScope: (key: Key) => string | null | undefined
+  /**
+   * The version epoch the core knows now: its diagnostics, not the history of
+   * the fake. Межа оракула: яку епоху ядро вже прийняло, публічні факти не
+   * кажуть, тож хибу самого `versionEpochs` Ж2 не побачить.
+   */
+  readonly epoch: () => string | null
   /** The length of the fake read log now. */
   readonly logLength: () => number
   /** The runtime is closed. */
@@ -322,8 +326,6 @@ export interface WriteModelDeps {
   readonly violation: (message: string) => void
   /** The write profile: calls, the key queue and Ж1–Ж4. */
   readonly write: boolean
-  /** The fake of the run judges the version of tasks (`FakeSourceInit.beforeWrite`). */
-  readonly beforeWrite: boolean
   readonly index: CatalogIndex
   /** The model clock (ms). */
   readonly now: () => number
@@ -421,6 +423,9 @@ export function createWriteModel(deps: WriteModelDeps) {
     if (result.ok && attempt.purged && result.rows[0] !== undefined)
       deps.violation(`${at}: settled with a row of a key purged in flight`)
     if (deps.write) {
+      moveVersions(attempt, result)
+      // Осідання — мить передачі: стирання черги відповіддю перечитування — вже після неї.
+      syncReplaced()
       judgeSettled(attempt, result, at)
       noteReread(attempt, result)
       if (result.ok) noteOwnConfirm(attempt, result.rows[0])
@@ -459,6 +464,66 @@ export function createWriteModel(deps: WriteModelDeps) {
   // ── Профіль запису: журнал викликів, черга ключа, Ж1–Ж2 ──
   const calls: WriteCall[] = []
   const arrived: ArrivedRun[] = []
+
+  const bases = expectedBases<EditFacts>()
+  const factsOf = new Map<WriteCall, EditFacts>()
+  /** The call as the shared facts see it. */
+  const edit = (c: WriteCall): EditFacts => {
+    const known = factsOf.get(c)
+    if (known !== undefined) return known
+    const made: EditFacts = {
+      seq: c.seq,
+      get key() {
+        return c.key
+      },
+      method: c.action === "markDeletion" ? "markDeletion" : "update",
+      line: undefined,
+      values: c.values,
+      base: c.baseValues,
+      status: () => statusOf(current(c)),
+      fate: () => heldFate(current(c)),
+      erased: () =>
+        c.erased || erasedNow(c) ? { kind: "erased", step: 0 } : KEPT,
+    }
+    factsOf.set(c, made)
+    return made
+  }
+
+  /**
+   * The one rule of the version in the key queue (`client-write.md` «Черга
+   * ключа запису й доказ бази»), from the fake, but for the epoch of now
+   * (`WriteModelDeps.epoch`): an own write that settled `ok`
+   * took the row from the version before it to its own; a newer call still
+   * waiting that sends the version before it sends the own one, when the
+   * answer and the call belong to the epoch of now. A foreign write in
+   * between, a refusal and an older call (its `retry` waits) leave it.
+   */
+  const moveVersions = (attempt: ModelAttempt, result: MutationResult) => {
+    const own = attempt.call
+    if (own === undefined || attempt.cancelled) return
+    const after = result.ok ? attempt.runVersion : undefined
+    if (result.ok && after === undefined) return
+    const before =
+      after === undefined
+        ? undefined
+        : deps.serverRow(own.key, after - 1)?.version
+    for (const c of calls) {
+      if (c === own || c.key !== own.key || c.cancelled) continue
+      // `run` наступника ще не прив'язано, хоч він міг стартувати в тому
+      // самому `commit`: `bind` іде після мікрозадач кроку.
+      if (!unsettled(c) || current(c).runs.length > 0) continue
+      if (after === undefined) {
+        if (c.seq > own.seq) c.kept = "refused"
+        continue
+      }
+      if (c.sends !== before) c.kept = "foreign"
+      else if (c.seq < own.seq) c.kept = "older"
+      else if (c.epoch === deps.epoch() && attempt.runEpoch === c.epoch) {
+        c.sends = after
+        c.moved++
+      } else c.kept = "epoch"
+    }
+  }
 
   const current = (call: WriteCall) => call.attempts[call.attempts.length - 1]!
   const unsettled = (call: WriteCall) => current(call).result === undefined
@@ -598,12 +663,9 @@ export function createWriteModel(deps: WriteModelDeps) {
     JSON.parse(JSON.stringify(deps.rowsOf(key))) as RowView[]
 
   /**
-   * A call of the write API (`client-write.md` «Черга ключа запису й доказ бази»): її попередники
-   * фіксуються зараз — ранші виклики ключа, живі в черзі (неосілі, не
-   * скасовані, поля не стерто). Відмова, що осіла до
-   * виклику, і стертий виклик клітинки не дають: сервер їхнього значення не
-   * має. Модель фіксує й те, що судить після виклику (`started`): межу
-   * журналу й заміну відмов (Ж4, `client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»).
+   * A call of the write API: модель фіксує те, що судить після виклику
+   * (`started`): межу журналу й заміну відмов (Ж4, `client-data.md` «Стани
+   * рядка й правило стабільності», «Дії мутації в рядку»).
    */
   const call = (
     attempt: ModelAttempt,
@@ -626,17 +688,17 @@ export function createWriteModel(deps: WriteModelDeps) {
       attempt.scope = attempt.startScope = createScope(given.values)
     }
     const ofKey = calls.filter((c) => c.key === given.key)
-    const live = ofKey.filter((c) => unsettled(c) && !c.cancelled && !c.erased)
     // Новий запис вільного ключа замінює відмови, чиї поля він покриває, і
     // стерті (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»); на зайнятому стає в чергу.
-    // Відмову заміняє лише та сама дія: позначка без полів інакше
-    // порожньо «покривала» б кожне `update`.
+    // Відмову заміняє лише та сама дія. База тут не важить: на вільному ключі
+    // нинішній код знімає й відмову з базою викликом без неї (ЗП-3 спеки #810
+    // §5.13), тож це не `coversEdit`.
     const covered = ofKey.filter(
       (c) =>
         refusedInJournal(c) &&
         (c.erased ||
           (c.action === given.action &&
-            Object.keys(c.values).every((f) => Object.hasOwn(given.values, f))))
+            carriesAll({ ...edit(c), values: given.values }, edit(c))))
     )
     const key = keyState(given.key)
     // Межа журналу (`client-data.md` «Сховища, власність рядка й версія», `CoreLimits.journalMax`): рахує мутації журналу; новий запис росте
@@ -652,8 +714,9 @@ export function createWriteModel(deps: WriteModelDeps) {
     const made: WriteCall = {
       seq: calls.length,
       ...given,
-      before: live,
-      recounted: new Set(),
+      sends: given.expectedVersion,
+      moved: 0,
+      epoch: deps.epoch(),
       attempts: [attempt],
       cancelled: false,
       dismissed: false,
@@ -677,6 +740,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     })
     attempt.call = made
     calls.push(made)
+    bases.calling(edit(made))
     return made
   }
 
@@ -693,7 +757,8 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /** What a `retry` sees before its start (the new oracle). */
-  const retrying = (made: WriteCall) =>
+  const retrying = (made: WriteCall) => {
+    bases.retrying(edit(made))
     prior.set(made, {
       rows: rowsNow(made.key),
       ids: ids(),
@@ -706,6 +771,7 @@ export function createWriteModel(deps: WriteModelDeps) {
           ? createScope(made.values)
           : deps.storedScope(made.key),
     })
+  }
 
   /**
    * After the call or `retry` returned (its start, if the key was free, is
@@ -719,6 +785,13 @@ export function createWriteModel(deps: WriteModelDeps) {
     prior.delete(made)
     const attempt = current(made)
     const status = statusOf(attempt)
+    if (made.attempts.length > 1) bases.retried()
+    else
+      bases.called(
+        status !== undefined &&
+          (status.state !== "failed" || status.cancel !== undefined) &&
+          !["refused", "dropped", "settled"].includes(status.state)
+      )
     if (before === undefined || status === undefined || deps.closed()) return
     const at = `${made.key} ${attempt.id}`
     const full =
@@ -848,8 +921,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       )
       return
     }
-    const cells = cellsOf(made)
-    const fields = [...cells.keys()].filter((f) => cells.get(f) !== NO_CELL)
+    const fields = made.baseValues === undefined ? [] : Object.keys(made.values)
     const row = rows.find(
       (r): r is Extract<RowView, { values: Values }> =>
         isValued(r) &&
@@ -867,42 +939,10 @@ export function createWriteModel(deps: WriteModelDeps) {
     attempt.localJudged = true
     const exact = (a: unknown, b: unknown) =>
       JSON.stringify(a) === JSON.stringify(b)
-    if (
-      fields.every((f) => {
-        const cell = cells.get(f) as Exclude<Cell, typeof NO_CELL>
-        return exact(cell.value, row.values[f])
-      })
-    )
+    if (fields.every((f) => exact(cellOf(made, f), row.values[f])))
       deps.violation(
         `${made.key} ${attempt.id}: local refusal: conflict without a run, every cell equals the confirmed row at ${row.version} ${JSON.stringify(Object.fromEntries(fields.map((f) => [f, row.values[f]])))}`
       )
-  }
-
-  /**
-   * The cells of the call (`client-write.md` «Черга ключа запису й доказ бази»): of each field — the value
-   * of the nearest predecessor that carries it, except one cancelled before
-   * the call started; else the caller's `baseValues`; else none.
-   */
-  const cellsOf = (made: WriteCall) => {
-    if (made.cells !== undefined) return made.cells
-    const nearest = made.before
-      .filter((p) => !made.recounted.has(p))
-      .sort((a, b) => b.seq - a.seq)
-    const cells = new Map<string, Cell>()
-    for (const field of Object.keys(made.values)) {
-      const carrier = nearest.find((p) => Object.hasOwn(p.values, field))
-      cells.set(
-        field,
-        carrier !== undefined
-          ? { value: carrier.values[field], inherited: true }
-          : made.baseValues !== undefined &&
-              Object.hasOwn(made.baseValues, field)
-            ? { value: made.baseValues[field], inherited: false }
-            : NO_CELL
-      )
-    }
-    made.cells = cells
-    return cells
   }
 
   /** Every `run` that arrived, answered or not (Ж4). */
@@ -1040,115 +1080,9 @@ export function createWriteModel(deps: WriteModelDeps) {
     }
   }
 
-  /** The nearest predecessor of the call not cancelled before its start. */
-  const nearestOf = (made: WriteCall): WriteCall | undefined =>
-    made.before
-      .filter((p) => !made.recounted.has(p))
-      .sort((a, b) => b.seq - a.seq)[0]
-
-  /** The version the call's last `run` sent (after a `rebase` — the newer one). */
-  const sentOf = (call: WriteCall): number | undefined =>
-    current(call).runs[current(call).runs.length - 1]?.version
-
-  /**
-   * The base a settled call proves for its key queue (`client-write.md` «Черга ключа запису й доказ бази»):
-   * the version its chain of version-judged writes starts from. The oracle
-   * takes it from the run history — `runs`, `runVersion`, the settle result —
-   * and `deps.beforeWrite` of the fake, never from the core's journal.
-   * `chained` — a write with `baseValues` that continued the chain of its
-   * own predecessor. `undefined` — it proves nothing: not `ok`, or
-   * a write with `baseValues` that the fake judged by fields.
-   */
-  const proofOf = (
-    p: WriteCall
-  ): { readonly base: number; readonly chained: boolean } | undefined => {
-    const settled = current(p)
-    const sent = sentOf(p)
-    if (
-      settled.result?.ok !== true ||
-      settled.runVersion === undefined ||
-      sent === undefined
-    )
-      return undefined
-    if (p.baseValues !== undefined) {
-      if (!deps.beforeWrite) return undefined
-      // База ланцюга — після осідання: версія, яку слав останній `run`, а
-      // не версія старту (перечитування й `rebase` її міняють).
-      const prev = nearestOf(p)
-      const prevProof = prev === undefined ? undefined : proofOf(prev)
-      return prev !== undefined &&
-        prevProof !== undefined &&
-        sent === current(prev).runVersion
-        ? { base: prevProof.base, chained: true }
-        : { base: sent, chained: false }
-    }
-    inheritedVersion(p)
-    const own = p.inherited
-    return {
-      base: own?.base !== undefined && sent === own.version ? own.base : sent,
-      chained: false,
-    }
-  }
-
-  /**
-   * (г) A write with `baseValues` judged by version whose first `run` sent
-   * the version its predecessor wrote and, after a `rebase`, another one: it
-   * proves only the version it finally sent, and its successor that sent the
-   * caller's version had no proof to inherit.
-   */
-  const rebasedLink = (base: WriteCall): boolean => {
-    const attempt = current(base)
-    const prev = nearestOf(base)
-    return (
-      deps.beforeWrite &&
-      base.baseValues !== undefined &&
-      attempt.result?.ok === true &&
-      attempt.runs.length > 1 &&
-      prev !== undefined &&
-      current(prev).runVersion !== undefined &&
-      attempt.runs[0]!.version === current(prev).runVersion &&
-      sentOf(base) !== attempt.runs[0]!.version
-    )
-  }
-
-  /**
-   * Версія шляху версії позаду власного попередника (`client-write.md` «Черга ключа запису й доказ бази»):
-   * найближчий попередник виклику, не скасований до його старту, що осів
-   * `ok` з доведеною базою (`proofOf`), — версія відповіді сервера на його
-   * запис. Попередник з `baseValues` доводить базу лише в прогоні з
-   * `beforeWrite` фейка. Немає такого (попередника нема, він відмовлений,
-   * без відповіді, судився за полями чи від іншої версії) — `undefined`:
-   * тоді версія викликача, і сервер судить її. Фіксується на старті виклику,
-   * як клітинки.
-   */
-  function inheritedVersion(made: WriteCall): number | undefined {
-    if (made.inherited !== undefined) return made.inherited.version
-    made.inherited = { version: undefined }
-    if (made.action === "create" || made.baseValues !== undefined)
-      return undefined
-    const nearest = nearestOf(made)
-    if (nearest === undefined) return undefined
-    const proof = proofOf(nearest)
-    const wrote = current(nearest).runVersion
-    // (б) Без `beforeWrite` сервер судить `update` з `baseValues` за полями:
-    // його `ok` не доводить проміжку, хоч слав він саме версію наступника.
-    if (
-      nearest.baseValues !== undefined &&
-      !deps.beforeWrite &&
-      current(nearest).result?.ok === true &&
-      wrote !== undefined &&
-      sentOf(nearest) === made.expectedVersion
-    )
-      writeCounters.proofRefused++
-    if (proof === undefined || wrote === undefined) return undefined
-    if (proof.base !== made.expectedVersion) return undefined
-    made.inherited = { version: wrote, base: proof.base }
-    if (nearest.baseValues !== undefined) {
-      writeCounters.proofAccepted++
-      if (proof.chained) writeCounters.proofChained++
-    }
-    return wrote
-  }
+  /** The cell of a field of a call with a base: its expected base (Ж knows every erasure, so it is one). */
+  const cellOf = (made: WriteCall, f: string) =>
+    bases.baseOf(edit(made), f).values[0]
 
   /**
    * Ж1 (другий `run`) і Ж2 (`client-write.md` «`update`: база — клітинки й версія», «`ok` лише з `run`»; «Конфлікт»):
@@ -1186,38 +1120,12 @@ export function createWriteModel(deps: WriteModelDeps) {
       flag(`Ж2: ${op.action} for a ${made.action} call`)
       return
     }
-    // Позаду власного осілого попередника версія викликача дала б
-    // `conflict` між своїми правками — він не чесний (`client-write.md` «Черга ключа запису й доказ бази»).
-    const inherited =
-      made.baseValues === undefined ? inheritedVersion(made) : undefined
-    if (
-      made.baseValues === undefined &&
-      made.action !== "create" &&
-      inherited === undefined &&
-      version === made.expectedVersion
-    ) {
-      const prev = nearestOf(made)
-      if (
-        prev !== undefined &&
-        made.rebasedCounted !== true &&
-        rebasedLink(prev)
-      ) {
-        made.rebasedCounted = true
-        writeCounters.rebasedLinks++
-      }
-    }
     if (op.action === "markDeletion") {
       // Позначка — за id і версією, без клітинок (`client-write.md`): версія викликача чи
-      // успадкована й дана позначка, навіть рівна поточній.
+      // зрушена й дана позначка, навіть рівна поточній.
       if (op.mark !== made.mark)
         flag(`Ж2: mark ${String(op.mark)}, the call gave ${String(made.mark)}`)
-      const expected = inherited ?? made.expectedVersion
-      if (version !== expected)
-        flag(
-          inherited === undefined
-            ? `Ж2: markDeletion at ${version}, the caller's ${made.expectedVersion}`
-            : `Ж2: markDeletion at ${version}, its own predecessor answered ${inherited} with a proved base`
-        )
+      judgeVersion(made, version, flag)
       return
     }
     if (op.action === "create") {
@@ -1252,7 +1160,6 @@ export function createWriteModel(deps: WriteModelDeps) {
       flag(
         `Ж2: values ${JSON.stringify(values)}, the call gave ${JSON.stringify(made.values)}`
       )
-    const cells = cellsOf(made)
     const expected = op.expectedValues
     const row = deps.serverRow(made.key, version)
     const rowHolds = row !== undefined && row.version === version
@@ -1269,19 +1176,14 @@ export function createWriteModel(deps: WriteModelDeps) {
           `Ж2: expectedValues ${JSON.stringify(expected)} for fields ${given.join(",")}`
         )
       for (const f of given) {
-        const cell = cells.get(f)!
-        if (cell === NO_CELL || !same(cell.value, expected[f]))
+        const cell = cellOf(made, f)
+        if (!same(cell, expected[f]))
           flag(
             `Ж2: cell ${f} ${JSON.stringify(expected[f])}, the model ${JSON.stringify(cell)}`
           )
+        else if (handedOver(edit(made), bases.baseOf(edit(made), f), f))
+          writeCounters.baseHanded++
         if (same(values[f], expected[f])) writeCounters.equalToBase++
-        // Успадкування судилось: клітинка від попередника, не `baseValues`.
-        if (
-          cell !== NO_CELL &&
-          cell.inherited &&
-          !same(cell.value, made.baseValues[f])
-        )
-          writeCounters.inherited++
       }
       // Версія спроби з `baseValues` — версія рядка, з яким звірено кожну
       // клітинку: рядок сервера на цій версії несе саме ці значення.
@@ -1297,47 +1199,36 @@ export function createWriteModel(deps: WriteModelDeps) {
     }
     if (expected !== undefined)
       flag("Ж2: a call without baseValues sent expectedValues")
-    // Без `baseValues` позаду власного осілого попередника — версія, яку
-    // сервер відповів на його запис, лише з доведеною базою (`client-write.md`
-    // «Черга ключа запису й доказ бази»); інакше версія викликача,
-    // або версія рядка, з яким звірено успадковану клітинку кожного поля
-    // (чернетка явного режиму, `page-hosts.md` «Чернетка картки»).
-    if (version === inherited) return
-    if (version === made.expectedVersion) {
-      // Версія викликача позаду доведеного ланцюга власних записів —
-      // `conflict` між своїми правками.
-      if (inherited !== undefined)
-        flag(
-          `Ж2: update at the caller's ${version}, its own predecessor proved ${inherited}`
-        )
+    judgeVersion(made, version, flag)
+  }
+
+  /** Ж2 of a write without a base: the caller's version, or the one own writes moved it to. */
+  const judgeVersion = (
+    made: WriteCall,
+    version: number,
+    flag: (message: string) => void
+  ) => {
+    if (version !== made.sends) {
+      flag(
+        `Ж2: ${made.action} at ${version}, the caller's ${made.expectedVersion}, own writes before it left ${made.sends}`
+      )
       return
     }
-    const checked =
-      rowHolds &&
-      given.every((f) => {
-        const cell = cells.get(f)!
-        return cell !== NO_CELL && same(cell.value, row.values[f])
-      })
-    if (!checked)
-      flag(
-        `Ж2: version ${version}, the caller's ${made.expectedVersion}, and no inherited cell of each field matches it`
-      )
+    if (made.moved > 0) writeCounters.versionMoved++
+    if (made.moved > 1) writeCounters.versionChained++
+    if (made.kept !== undefined) writeCounters.versionKept[made.kept]++
   }
 
   /**
    * Ж1 (`client-write.md` «`update`: база — клітинки й версія», «`ok` лише з `run`»):
    * `ok` осідає лише після відповіді `ok` сервера моделі на `run`,
-   * прив'язаний до цієї спроби. Осілий виклик фіксує свої клітинки.
+   * прив'язаний до цієї спроби.
    */
   const judgeSettled = (
     attempt: ModelAttempt,
     result: MutationResult,
     at: string
   ) => {
-    if (attempt.call !== undefined) {
-      cellsOf(attempt.call)
-      inheritedVersion(attempt.call)
-    }
     if (!result.ok) {
       // Локальна відмова, якої нове правило не бачило на старті (старт через
       // перечитування — звірка з його відповіддю, а не з рядком знімка).
@@ -1358,28 +1249,26 @@ export function createWriteModel(deps: WriteModelDeps) {
       )
   }
 
-  /**
-   * The user cancelled the call (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»). Its successors that have not started
-   * — the host status of their mutation is `queued` — recount their cells
-   * without it; a started successor's cells are already on the wire (`client-write.md` «Черга ключа запису й доказ бази»;
-   * рішення контролера 06.12).
-   */
+  /** The user cancelled the call (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»). */
   const cancel = (made: WriteCall) => {
+    bases.acted(edit(made))
     made.cancelled = true
     if (current(made).result === undefined) current(made).cancelled = true
-    for (const next of calls) {
-      if (next.cells !== undefined || !next.before.includes(made)) continue
-      const mutation = current(next).mutation
-      const status =
-        mutation === undefined ? undefined : statusSourceOf(mutation)?.status()
-      if (status?.state === "queued") next.recounted.add(made)
-    }
   }
 
-  /** «Скасувати показ» of `unknown`: its cells stay with its successors (`client-write.md` «Черга ключа запису й доказ бази»). */
+  /** «Скасувати показ» of `unknown`. */
   const dismiss = (made: WriteCall) => {
+    bases.acted(edit(made))
     made.dismissed = true
     if (current(made).result === undefined) current(made).cancelled = true
+  }
+
+  /** The refusals that left for a newer edit (`journal-base.ts`): Ж3 wants them out of the journal. */
+  const syncReplaced = () => {
+    bases.sync()
+    for (const c of calls)
+      if (!c.replaced && bases.leftFor(edit(c)) === true)
+        c.replaced = c.leftOnSettle = true
   }
 
   /**
@@ -1403,6 +1292,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       return
     }
     syncErasable(flag)
+    syncReplaced()
     const inCore = new Map(deps.mutations().map((m) => [m.id, m]))
     const expected = new Set<string>()
     const state = (
@@ -1475,6 +1365,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       }
       if (c.cancelled || c.dismissed || c.replaced) {
         state(c, a, "acted", ["settled"])
+        if (c.leftOnSettle) writeCounters.leftOnSettle++
         continue
       }
       // Відмова лишається в журналі з діями свого стану, доки користувач не

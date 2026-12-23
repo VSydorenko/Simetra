@@ -78,6 +78,13 @@ export interface CompiledScopeKind {
   }
 }
 
+/** Функція політики (спека декларацій функцій §5.8) і ролі з `EXECUTE` на неї. */
+export interface CompiledPolicyFunction {
+  schema: string
+  name: string
+  roles: string[]
+}
+
 export interface CompiledModel {
   project: Project
   /** Порядок METADATA_KINDS, далі ім'я. */
@@ -120,6 +127,13 @@ export interface CompiledModel {
    * змінило б `snapshotHash` кожного проєкту.
    */
   copyColumns: ReadonlyMap<string, ReadonlySet<string>>
+  /**
+   * Функції політик за схемою й іменем: `plan` судить за ними дієве право на
+   * цілі (спека декларацій функцій §5.8), де самих функцій ще може не бути.
+   * Похідне від одиниць, тож канонічний знімок його не читає і хеш від нього
+   * не залежить.
+   */
+  policyFunctions: CompiledPolicyFunction[]
   /**
    * Спільний порядок створення енам-типів, таблиць і одиниць: розширення
    * перші, далі топологічно з tie-break (тип вузла, схема, ім'я/ідентичність).
@@ -238,22 +252,14 @@ export async function physicalNames(
   files: ReadonlyMap<string, string>
 ): Promise<Pick<CompiledModel, "project" | "physical"> | undefined> {
   const stage1 = readFiles(files)
-  const { stage3 } = sqlStage(
-    stage1,
-    await loadSqlParser(),
-    await loadPlpgsqlParser()
-  )
+  const { stage3 } = sqlStage(stage1, await loadSqlParser())
   return stage3 === undefined || stage1.project === undefined
     ? undefined
     : { project: stage1.project, physical: stage3.physical }
 }
 
 async function sqlStageOf(files: ReadonlyMap<string, string>) {
-  const [parse, plpgsql] = await Promise.all([
-    loadSqlParser(),
-    loadPlpgsqlParser(),
-  ])
-  return sqlStage(readFiles(files), parse, plpgsql)
+  return sqlStage(readFiles(files), await loadSqlParser())
 }
 
 /**
@@ -277,11 +283,7 @@ export async function currentDebt(
     loadSqlParser(),
     loadPlpgsqlParser(),
   ])
-  const { stage3, sql, declared, calls, policies } = sqlStage(
-    stage1,
-    parse,
-    plpgsql
-  )
+  const { stage3, sql, declared, calls, policies } = sqlStage(stage1, parse)
   if (
     stage3 === undefined ||
     sql.diagnostics.some((d) => d.code === "sql.parse")

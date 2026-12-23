@@ -58,7 +58,10 @@ exist yet, before it builds any shadow database.
 A grant on a table, sequence, function, schema and the other objects of the
 application database is desired state: `plan` creates it, and it **revokes** a
 grant on a managed object that the project does not declare. A grant made by
-hand outside the project does not survive the next `plan`.
+hand outside the project does not survive the next `plan`. One exception: when
+the grantee holds the grant `WITH GRANT OPTION` and has granted it on, the
+revoke fails and stops `apply` (`2BP01`). Until you run `REVOKE … CASCADE` by
+hand, every role in that chain keeps the privilege.
 
 ### What the project declares
 
@@ -69,7 +72,7 @@ Name every object with its schema and every login by name:
 | `ON TABLE` a `CustomTable` (columns too) or a view of the application | any |
 | `ON FUNCTION schema.name(argument types)` of the application | `EXECUTE` |
 | `ON SEQUENCE` that the `DEFAULT` of a `CustomTable` column names in `nextval` | `USAGE`, `SELECT` |
-| `ON SCHEMA` of the application | `USAGE` only |
+| `ON SCHEMA` of the application, except the schema of a policy function | `USAGE` only |
 
 Outside this form: `ALL … IN SCHEMA`, `WITH GRANT OPTION`, `GRANTED BY`,
 `PUBLIC`, a platform role, a provider role, a `pg_*` role. The Supabase names
@@ -101,9 +104,11 @@ the grants and policies of the login are enough, as in most reads, prefer
 Do not write these grants: name the login in `TO` of the policy, and the
 platform generates them.
 
-- `EXECUTE` on a policy function. The login must read the table itself: a
-  `PERMISSIVE FOR SELECT` policy `TO` the login, `SELECT` on the table and
-  `USAGE` on its schema, as for the role of a user request.
+- `EXECUTE` on a policy function. The function lives in a closed schema, and no
+  `USAGE` on that schema is derived: do not declare it, and declare no grant to
+  the login on anything else in that schema. The policy still runs the function,
+  and a direct call by the login fails with `42501`. The grants on the table
+  itself, and `USAGE` on its schema, stay yours to declare.
 - `USAGE` on the schema `simetra` and `EXECUTE` on `simetra.current_user_id()`,
   when a policy that names the login calls that function itself. Nothing else in
   that schema is open to the login.
@@ -119,7 +124,8 @@ cluster-level objects belong to the operator.
 | `sql.debt-grows`                 | The grant is outside the declared form: name the object with its schema, one of the objects and privileges in "What the project declares".           |
 | `sql.definer-caller-unchecked`   | `PUBLIC`, an API role or the command role can execute an undeclared `SECURITY DEFINER` function. Revoke `EXECUTE` from them, or declare the function.  |
 | `sql.definer-reads-rls`          | A warning: the login reads a table under row level security as the owner of the function or view. Make sure that is what you want.                  |
-| `sql.policy-helper-correlated`   | Reason `policyRoles`: the login is in `TO` of a policy but does not read the table of the policy function itself.                                  |
+| `sql.policy-helper-correlated`   | Reason `openSchema`: the schema of a policy function is open, for example by a `USAGE` or function grant to the login. Remove the grant, or move the object it names. |
+| `plan.policy-function-reachable` | A role on the target reaches both `EXECUTE` on a policy function (this login, or a role it is a member of) and `pg_read_all_data` or `pg_write_all_data`, so it could call the function directly. Revoke the membership that the hint names, and declare `SELECT` on the tables the login needs instead. |
 | `sql.statement-not-allowed`      | `GRANT`/`REVOKE`/`COMMENT` on a database or another cluster-level object in a `.sql` file (detail `clusterObject`). Move `GRANT CONNECT` into the operator script. |
 | `engine.shadow-load-failed`      | No longer expected for a missing role: `plan.role-missing` comes before the shadow.                                                                 |
 

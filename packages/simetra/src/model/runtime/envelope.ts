@@ -334,16 +334,6 @@ const runRequestSchema = z.union([
 ])
 
 /**
- * How the server judged an `update` of a `run` (P4 spec §6.4, §6.9): `fields`
- * — compare-and-set by the expected values, the row version was not checked;
- * `version` — by the row version.
- */
-// Тип у T0, бо його читають і T3 (пише), і T4 (доказ бази черги ключа).
-export const reconciliationSchema = z.enum(["fields", "version"])
-
-export type Reconciliation = z.infer<typeof reconciliationSchema>
-
-/**
  * The value of a `run` response as the client accepts it (`docs/architecture/data-read.md`
  * «Конверт і обробник», `docs/architecture/client-write.md` «Спроба й write-back»): a row per operation in wire form (absent over the response budget),
  * the change set and the row version epoch of the command transaction.
@@ -359,14 +349,12 @@ export const wireRunResultSchema = z.strictObject({
   // `rows` немає зовсім); допустимий він лише на позиції операції без рядка.
   rows: z.array(z.union([wireRowSchema, z.null()])).optional(),
   changes: z.array(wireChangeSchema),
-  // Позиція `update` — вид звірки, будь-якої іншої дії — `null`. Обов'язкове:
-  // його не урізає бюджет відповіді, як і `changes`. Позицію перевіряє
-  // `wireRunResultFor`.
-  reconciliation: z.array(reconciliationSchema.nullable()),
-  // Версія рядка до операції (`CommandResult.previousVersions`). Обов'язкове й
-  // поза бюджетом, як `reconciliation`; де на позиції `null` — судить
-  // `wireRunResultFor`.
+  // Версії рядка до операції й та, яку лишила її власна фаза
+  // (`CommandResult.previousVersions`, `CommandResult.writtenVersions`).
+  // Обов'язкові: бюджет відповіді їх не урізає, як і `changes`; де на позиції `null` —
+  // судить `wireRunResultFor`.
   previousVersions: z.array(z.int().nullable()),
+  writtenVersions: z.array(z.int().nullable()),
   epoch: versionEpochSchema,
 })
 
@@ -419,15 +407,38 @@ export const ACTIONS_WITHOUT_PREVIOUS_VERSION: readonly string[] = [
 ] satisfies readonly ObjectOperation[]
 
 /**
+ * The actions whose position in `writtenVersions` is `null` — the operation
+ * leaves no row with a version: a closed list. Every other action carries an
+ * integer.
+ */
+// Окремий від `ACTIONS_WITHOUT_PREVIOUS_VERSION` перелік: `create` версії «до»
+// не має, а «після» має; `delete` — навпаки: версія у відповіді його ядра
+// належить уже видаленому рядку. `provisionPrincipal` — той самий свідомий
+// виняток, що й для «до», на обох рівнях.
+export const ACTIONS_WITHOUT_WRITTEN_VERSION: readonly string[] = [
+  "delete",
+  "issueInvitation",
+  "provisionPrincipal",
+  "issuePrincipalKey",
+  "revokePrincipalKey",
+] satisfies readonly ObjectOperation[]
+
+/** The version arrays of a run result: field, actions without it, its name. */
+const VERSION_FIELDS = [
+  ["previousVersions", ACTIONS_WITHOUT_PREVIOUS_VERSION, "previous version"],
+  ["writtenVersions", ACTIONS_WITHOUT_WRITTEN_VERSION, "written version"],
+] as const
+
+/**
  * The run result checked against the operations of its request (invitations
  * spec §4, principal keys spec §5.3): the row of an issue operation must be
  * its issue row (`ISSUE_ROW_SCHEMAS`) and must be present (the response
  * budget never cuts it); a row of any other operation must not be shaped
  * like an issue row. The row of a rowless operation
  * ({@link isRowlessOperation}) is `null`, and `null` at any other position
- * is a server defect. `reconciliation` and `previousVersions` have one entry
- * per operation, `null` only where the action has none. Messages carry no
- * value, so a refused secret or key does not reach an error text.
+ * is a server defect. `previousVersions` and `writtenVersions` have one entry per operation, `null` only where the action
+ * has none. Messages carry no value, so a refused secret or key does not reach
+ * an error text.
  */
 // Позиція рядка — позиція операції (`rows` — по рядку на операцію у вхідному
 // порядку), тож варіант розрізняє запит, а не вміст рядка.
@@ -435,45 +446,28 @@ export function wireRunResultFor(
   operations: readonly { action: string; user?: unknown }[]
 ) {
   return wireRunResultSchema.superRefine((result, ctx) => {
-    if (result.reconciliation.length !== operations.length) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["reconciliation"],
-        message: "reconciliation must have one entry per operation",
-      })
-    }
-    if (result.previousVersions.length !== operations.length) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["previousVersions"],
-        message: "previousVersions must have one entry per operation",
-      })
-    }
-    operations.forEach((op, i) => {
-      const previous = result.previousVersions[i]
-      const versionless = ACTIONS_WITHOUT_PREVIOUS_VERSION.includes(op.action)
-      if (previous !== undefined && versionless !== (previous === null)) {
+    for (const [field] of VERSION_FIELDS) {
+      if (result[field].length !== operations.length) {
         ctx.addIssue({
           code: "custom",
-          path: ["previousVersions", i],
-          message: versionless
-            ? `${op.action} has no previous version, it must be null`
-            : `the previous version of ${op.action} must be an integer`,
+          path: [field],
+          message: `${field} must have one entry per operation`,
         })
       }
-      const judged = result.reconciliation[i]
-      if (
-        judged !== undefined &&
-        (op.action === "update") === (judged === null)
-      ) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["reconciliation", i],
-          message:
-            op.action === "update"
-              ? "the reconciliation of update must be fields or version"
-              : `${op.action} has no reconciliation, it must be null`,
-        })
+    }
+    operations.forEach((op, i) => {
+      for (const [field, without, name] of VERSION_FIELDS) {
+        const version = result[field][i]
+        const versionless = without.includes(op.action)
+        if (version !== undefined && versionless !== (version === null)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [field, i],
+            message: versionless
+              ? `${op.action} has no ${name}, it must be null`
+              : `the ${name} of ${op.action} must be an integer`,
+          })
+        }
       }
       const row = result.rows?.[i]
       const rowless = isRowlessOperation(op)
