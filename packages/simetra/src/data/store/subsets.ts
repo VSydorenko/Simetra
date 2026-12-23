@@ -970,9 +970,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     const release = () => {
       if (s.paging.get(direction) === generation) s.paging.delete(direction)
     }
-    // Сторінка, яку записала попередня спроба цього читання: повтор за
-    // вимогою «склад не підтверджено» (П15) стає на її місце.
-    let written: number | undefined
     // Повтор сторінки питає шлюз у мить рішення, після дочірнього токена.
     const retry = (site: "P2" | "P3") => {
       const again = admitView({ reason: "retry", site }, target)
@@ -999,9 +996,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
             s.answerRejected = false
           },
           apply: ({ read }, scope) => {
-            const before = s.window?.generation
             required(read, "its answer").write(scope)
-            if (s.window?.generation !== before) written = s.window?.generation
             // Мутація самотесту: осідання сторінки знімає чужу вимогу «склад не
             // підтверджено», яку може зняти лише читання всього вигляду.
             if (ctx.defects.has("page-drops-requirement"))
@@ -1019,8 +1014,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         })
       return readGated(
         ctx,
-        (c) =>
-          readWindowMore(c, s, readEpoch, token, direction, cursor, written),
+        (c) => readWindowMore(c, s, readEpoch, token, direction, cursor),
         flight
       ).then(
         (read) => {

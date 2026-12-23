@@ -787,12 +787,6 @@ interface PageWrite {
   /** The read went past the order's end in its direction. */
   readonly end: boolean
   readonly readEpoch: number
-  /**
-   * The generation of the page an earlier attempt of the same page read
-   * wrote: this answer takes its place instead of joining the edge after it
-   * (a re-attempt for «composition not confirmed», П15).
-   */
-  readonly instead?: number
 }
 
 /**
@@ -816,50 +810,50 @@ function writePage(
   for (const row of page.rows)
     if (ops.put(scope, o, row, page.readEpoch, false) === "rejected")
       requireDropped(ctx, s, row, page.readEpoch)
-  // Повтор тієї самої сторінки стає на місце сторінки свого попереднього
-  // запису: рядок, що бракував, лягає в її межах, а не окремою сторінкою за
-  // краєм.
-  const at = replace
-    ? -1
-    : prev.pages.findIndex((p) => p.generation === page.instead)
-  const others = at < 0 ? prev.pages : prev.pages.filter((_, i) => i !== at)
-  const instead = new Set(at < 0 ? [] : prev.pages[at]!.keys)
-  const held = at < 0 ? s.layoutSet : new Set(keysOfPages(others))
-  const fresh = replace
-    ? [...page.rows]
-    : page.rows.filter((row) => !held.has(row.key))
-  s.owned = diffOwn(ops, scope, o, s.owned, [
-    ...(replace ? [] : [...s.owned].filter((key) => !instead.has(key))),
-    ...fresh.map((row) => row.key),
-  ])
   // Рядок сторінки, чий `put` відхилено, лишається `removed` або без запису
   // (надгробок ключа з доказу відсутності): його цілей не беремо.
   const alive = page.rows.filter((row) => seated(o.rows.get(row.key)))
-  applyIncluded(
-    ctx,
-    scope,
-    s,
-    aliveIncluded(
-      page.included,
-      includeKeys(
-        form.include,
-        alive.map((row) => row.values)
-      )
-    ),
-    page.readEpoch,
-    !replace
-  )
+  const targets = () =>
+    applyIncluded(
+      ctx,
+      scope,
+      s,
+      aliveIncluded(
+        page.included,
+        includeKeys(
+          form.include,
+          alive.map((row) => row.values)
+        )
+      ),
+      page.readEpoch,
+      !replace
+    )
+  // Сторінка входить у вікно цілою: без відкинутого рядка вона не доводить ні
+  // краю, ні кінця, і наступне читання минуло б його. Вікно й курсор лишаються,
+  // а те саме читання йде ще раз. Відкинута ціль `include` повторює сторінку так
+  // само, тож цілі пишуться до рішення; новий ланцюжок бере свої рядки раніше,
+  // ніж відпускає старі цілі.
+  if (!replace) {
+    targets()
+    if (s.answerRejected) return
+  }
+  const fresh = replace
+    ? [...page.rows]
+    : page.rows.filter((row) => !s.layoutSet.has(row.key))
+  s.owned = diffOwn(ops, scope, o, s.owned, [
+    ...(replace ? [] : s.owned),
+    ...fresh.map((row) => row.key),
+  ])
+  if (replace) targets()
   const keys = fresh.map((row) => row.key).filter((key) => s.owned.has(key))
   const generation = prev.generation + 1
   const added =
     keys.length === 0 ? [] : [{ keys, lower: page.lower(fresh[0]), generation }]
   const pages = replace
     ? added
-    : at >= 0
-      ? [...others.slice(0, at), ...added, ...others.slice(at)]
-      : page.position === "append"
-        ? [...prev.pages, ...added]
-        : [...added, ...prev.pages]
+    : page.position === "append"
+      ? [...prev.pages, ...added]
+      : [...added, ...prev.pages]
   // Прочитане, що нічого не додало (усі рядки вже у вікні), зсуває курсор
   // напрямку на серверну позицію, інакше наступне читання повторило б запит.
   const direction = page.position === "prepend" ? "before" : "after"
@@ -977,8 +971,7 @@ export async function readWindowMore(
   readEpoch: number,
   token: GenerationToken,
   direction: "after" | "before",
-  cursor: WindowCursor | undefined,
-  instead?: number
+  cursor: WindowCursor | undefined
 ): Promise<Write> {
   const { form } = s
   const fetched = await fetchPage(
@@ -1018,7 +1011,6 @@ export async function readWindowMore(
               },
       end: fetched.end,
       readEpoch,
-      ...(instead === undefined ? {} : { instead }),
     })
 }
 
