@@ -32,8 +32,16 @@ interface Facts {
 export interface ViewTracker {
   /** Системних перечитувань вигляду, що почалися. */
   rereads(id: number): number
-  /** Початок останнього застосованого читання вигляду; `undefined` — не читався. */
+  /**
+   * Відмітка строку вигляду: початок останнього застосованого читання, без
+   * нього — мить показу картки зі сховища; `undefined` — ні того, ні того.
+   */
   refreshedAt(id: number): number | undefined
+  /**
+   * Крок моделі показав картку зі сховища: інтервал іде з миті показу
+   * (`client-data.md` «Строк вигляду»). Повторний показ відмітки не рухає.
+   */
+  shownFromStore(id: number): void
   /** Невдалі читання вигляду поспіль і початок останнього з них. */
   failures(id: number): number
   failedAt(id: number): number | undefined
@@ -108,6 +116,9 @@ export function trackViews(
   return {
     rereads: (id) => of(id).rereads,
     refreshedAt: (id) => of(id).refreshedAt,
+    shownFromStore: (id) => {
+      of(id).refreshedAt ??= now()
+    },
     failures: (id) => of(id).failures,
     failedAt: (id) => of(id).failedAt,
     loads: (id) => of(id).loads,

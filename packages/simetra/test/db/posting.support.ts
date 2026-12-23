@@ -1,6 +1,7 @@
 import pg from "pg"
 import { randomUUID } from "node:crypto"
 import { expect } from "vitest"
+import type { CompiledModel } from "simetra/compiler"
 import {
   COMMAND_CORE_ERRORS,
   COMMAND_SETTING,
@@ -122,6 +123,7 @@ export function postingSession(
   async function setup(seed?: Seeder): Promise<{
     tx: pg.Client
     other: pg.Client
+    model: CompiledModel
   }> {
     const handler: HandlerFixture = postedEditHandler()
     const block: HandlerFixture = reportNoteBlock()
@@ -186,7 +188,7 @@ export function postingSession(
     tx = await db.connect()
     await tx.query("BEGIN")
     other = await db.connect()
-    return { tx, other }
+    return { tx, other, model: result.model! }
   }
 
   async function teardown(): Promise<void> {

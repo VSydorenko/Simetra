@@ -48,9 +48,31 @@ export function formatDiagnostics(
     lines.push(`${placeOf(d, dir)} ${d.severity} ${d.code} ${d.message}`)
     if (d.hint !== undefined) lines.push(`  hint: ${d.hint}`)
   }
+  lines.push(...closedCallSummary(items))
   const errors = items.filter((d) => d.severity === "error").length
   lines.push(`${errors} error(s), ${items.length - errors} warning(s)`)
   return lines.join("\n")
+}
+
+/**
+ * Зведення «функція → скільки викликів» для `sql.closed-function-call`:
+ * діагностика — на кожного викликача, а виправляють функцію, тож за сотнею
+ * рядків не видно, що функцій кілька.
+ */
+function closedCallSummary(items: readonly Diagnostic[]): string[] {
+  const calls = new Map<string, number>()
+  for (const d of items) {
+    if (d.code !== "sql.closed-function-call") continue
+    const name = String(d.params?.function)
+    calls.set(name, (calls.get(name) ?? 0) + 1)
+  }
+  if (![...calls.values()].some((n) => n > 1)) return []
+  return [
+    "sql.closed-function-call by function:",
+    ...[...calls]
+      .sort(([a, n], [b, m]) => m - n || (a < b ? -1 : 1))
+      .map(([name, count]) => `  ${name}: ${count} call(s)`),
+  ]
 }
 
 /**

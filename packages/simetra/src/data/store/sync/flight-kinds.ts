@@ -49,7 +49,8 @@ export type DiscardedAnswer =
   | "pause-then-retry" // пауза відкинутих, далі `retry` (завантаження, сторінка)
   | "pause-then-deadline" // системне перечитування: пауза в стані цілі, далі строк
   | "reply-discarded" // `write-confirm`: наслідок «відкинуто»
-  | "nothing" // ключі, крім `write-confirm`
+  | "composition-unconfirmed" // `signal` і K2: та сама вимога, що й на збої
+  | "nothing" // хвіст ключів (K3): вимога рядка й далі стоїть
   | "none" // службове: клітинки в таблиці немає
 
 export interface FlightKindRules {
@@ -103,7 +104,7 @@ export const FLIGHT_KIND_RULES: Readonly<Record<FlightKind, FlightKindRules>> =
       failureCounts: "by-reason",
       liftsBanners: false,
       setsBanners: false,
-      discarded: "nothing", // `write-confirm` — «відкинуто», див. `keysDiscarded`
+      discarded: "nothing", // за причиною й кодом рядка, див. `keysDiscarded`
     },
     service: {
       reasons: ["requirement", "interval"],
@@ -125,11 +126,20 @@ export const KEYS_FAILURE: Readonly<
   "write-confirm": "reply-to-requester",
 }
 
-/** Відкинута відповідь ключів: лише `write-confirm` — наслідок запитувачу. */
+/**
+ * Відкинута відповідь ключів: `write-confirm` — наслідок запитувачу; читання
+ * приймача лишає ту саму вимогу, що й на збої, бо інакше сигнал загублено;
+ * хвіст нічого не ставить.
+ */
 export const keysDiscarded = (
+  site: SiteCode,
   reason: "signal" | "requirement" | "write-confirm"
-): DiscardedAnswer =>
-  reason === "write-confirm" ? "reply-discarded" : "nothing"
+): DiscardedAnswer => {
+  if (reason === "write-confirm") return "reply-discarded"
+  return keysFailureOf(site, reason) === "composition-unconfirmed"
+    ? "composition-unconfirmed"
+    : "nothing"
+}
 
 /**
  * Перевизначення правил за кодом рядка Додатка Б, де `main`

@@ -118,6 +118,7 @@ import { MIN_VERSION_RETRIES } from "./sync/retry-budget"
 import {
   createRegistry,
   required,
+  inPause,
   requirementHold,
   requirementPending,
   settleTarget,
@@ -366,9 +367,9 @@ export interface CoreSession {
    * `planned` `"hydration"` — the server snapshot of `useCan`: the client
    * reads the rights after `endHydration` — or `planned` `"subscription"` —
    * the client snapshot of a mounted `useCan` while no snapshot requirement
-   * stands yet: its subscription sets one), the session is `unavailable`. A
-   * closed core is judged by the runtime. Throws `DataError`
-   * `data.unknown-object` on an object outside the catalog.
+   * stands yet: its subscription sets one). A closed core is judged
+   * by the runtime. Throws `DataError` `data.unknown-object` on an object
+   * outside the catalog.
    */
   can(
     action: string,
@@ -396,7 +397,7 @@ export interface CoreSession {
    * Calls `listener`, outside any `commit`, whenever an answer of
    * {@link CoreSession.can} may have changed: a snapshot replacement, a root
    * exception set or lifted, a `rights` flight started or its slot freed, a
-   * snapshot requirement set, the session turned `unavailable`, the close.
+   * snapshot requirement set, the close.
    * Returns the unsubscribe.
    */
   onRightsChange(listener: () => void): () => void
@@ -1225,17 +1226,10 @@ export function createCore(options: {
       }
     }
   }
-  // Перехід сесії в `unavailable` стається в кінці проходу, перед flush:
-  // відповідь класу «вирішить знімок» перестає чекати.
-  let sawUnavailable = false
-  const notifyRightsOnUnavailable = () => {
-    if (!sawUnavailable && gate.discardBound()) {
-      sawUnavailable = true
-      rightsChanged = true
-    }
+  // Зміна, позначена всередині `commit`, сповіщається тут, уже поза ним.
+  session.onFlush(() => {
     if (rightsChanged) notifyRights()
-  }
-  session.onFlush(notifyRightsOnUnavailable)
+  })
 
   const sameFacts = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((fact, i) => fact === b[i])
@@ -2455,16 +2449,15 @@ export function createCore(options: {
       "R4"
     )
 
+  // За межею відкинутих такт живе далі: відповіді рядків до нової сесії
+  // відкидаються, і їхні строки відмовляє таблиця допуску, а знімок прав
+  // читається, бо звуження мусить сховати вже показане.
   function schedulerDue(): number | undefined {
     let due: number | undefined
     const take = (at: number | undefined) => {
       if (at !== undefined && (due === undefined || at < due)) due = at
     }
     dropDeferredWhenUnavailable()
-    // Після межі відкинутих планувальник нічого не читає до нової сесії (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»):
-    // строку таймера немає (запит шлюзу для таймера).
-    if (gate.discardBound() && !defects.has("scheduler-reads-unavailable"))
-      return undefined
     for (const [name, at] of scheduled)
       if (timerReads(EPOCH_SWITCHED, keysOf(name), "R1")) take(at)
     for (const o of objects.values()) {
@@ -2657,13 +2650,6 @@ export function createCore(options: {
     closed: () => gate.closed(),
     dueAt: schedulerDue,
     tick() {
-      // Запит шлюзу для таймера: охороняє не-читальні ефекти такту —
-      // такт приймача, строк знімка прав, `lastTickAt`, `scheduled.clear()`;
-      // читання R2 судить `admit` у `reconcile`.
-      if (gate.discardBound() && !defects.has("scheduler-reads-unavailable")) {
-        scheduled.clear()
-        return
-      }
       const minAgeMs = 0.9 * limits.revalidateIntervalMs
       // Такт без цілей `lastTickAt` не рухає (шов приймача).
       let read = false
@@ -3365,7 +3351,6 @@ export function createCore(options: {
           (planned === "subscription" &&
             requirementOf(services.rights.targetState, "rights-unconfirmed") ===
               undefined),
-        unavailable: gate.discardBound(),
       }
     },
     onRightsChange(listener) {
@@ -3515,7 +3500,10 @@ export function createCore(options: {
     return earliest(
       viewDue(writerContext, s),
       byTick ? scheduled.get(object) : undefined,
-      byTick && wave?.objects.has(object) === true ? wave.at : undefined
+      // Вимога, яку поставить хвиля, чекає кінця паузи: його вже дає `viewDue`.
+      byTick && wave?.objects.has(object) === true && !inPause(s.targetState)
+        ? wave.at
+        : undefined
     )
   }
 

@@ -1257,6 +1257,35 @@ describe("core model regressions", () => {
     }
   )
 
+  // #361: ТЧ власника тримала рядок, картку показано зі сховища, ТЧ відпущено,
+  // рядок на сервері змінився без сигналу. Кроками, а не сидом: шлях сида
+  // залежить від генератора.
+  it("replays the card shown from the store whose other holder left (#361)", async () => {
+    runState.o3Checks = 0
+    await modelRun(
+      runModel(
+        [
+          { t: "hideSection", state: "held", then: "none", evict: false },
+          { t: "sub", v: 2 },
+          { t: "unsub", v: 0, release: true },
+          { t: "answer", pick: 0, how: "stale", at: 0 },
+          { t: "revalidate", org: true, visibleOnly: false },
+          { t: "purgeScope", org: false, scope: 1 },
+          { t: "slow", v: 9 },
+          { t: "unsub", v: 0, release: false },
+          { t: "disconnect", channel: 0, join: false },
+          { t: "hide", org: true, k: 0 },
+          { t: "edit", k: 0, title: 0 },
+          { t: "answer", pick: 0, how: "missing", at: 0 },
+          { t: "purgeKey", org: false, k: 1 },
+        ],
+        false,
+        "full"
+      )
+    )
+    assertO3Evaluated(runState.o3Checks, "replay of #361")
+  })
+
   // #1067: рядок сторінки `loadAfter` відкинув новіший доказ відсутності; ядро
   // перечитало ту саму сторінку й поставило її на місце попередньої
   // (`writePage`, `instead`), тож рядок ліг у межах крайньої сторінки, а не за
@@ -1388,6 +1417,40 @@ describe("core model regressions", () => {
         REVALIDATE_MS,
         false
       )
+    )
+  })
+
+  // #1182: крок `closeInFlight` без запису в дорозі доводить сесію до межі
+  // відкинутих (`exhaust`) і чекає понад інтервал. Планувальник виходив за
+  // межею для всіх цілей, тож вимога знімка прав стояла з минулим строком.
+  it("reads the rights by the deadline of their requirement past the discard bound (#1182)", async () => {
+    const steps: Step[] = [
+      { t: "refreshTokens" },
+      { t: "refreshTokens" },
+      { t: "closeInFlight" },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "ahead", pick: 0, own: false },
+      { t: "act", k: 0, act: "retry" },
+      { t: "ahead", pick: 0, own: false },
+      { t: "hide", org: false, k: 0 },
+      { t: "cancelAhead", pick: 0 },
+      { t: "rights", what: "lose", object: 0, scope: 0 },
+      { t: "run", pick: 0, how: "conflict", at: 0 },
+      {
+        t: "signal",
+        org: false,
+        k: 0,
+        op: "update",
+        ch: 0,
+        ver: 0,
+        change: false,
+      },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+    ]
+    await modelRun(
+      runModel(steps, true, "full", [], true, true, true, REVALIDATE_MS, true, {
+        beforeWrite: false,
+      })
     )
   })
 

@@ -53,6 +53,21 @@ const CREW_FILE = "documents/Crew/Crew.meta.json"
 
 const reportRecorder = [ref("Document", "TaskReport")]
 
+const REGION = refAttribute(
+  6531,
+  "region",
+  "region_id",
+  ref("Catalog", "Region")
+)
+const GRADE = {
+  id: uuid(9815),
+  name: "grade",
+  physicalName: "grade",
+  type: "Numeric",
+  precision: 12,
+  scale: 2,
+}
+
 const HOURS_MOVEMENT = {
   register: ref("AccumulationRegister", "TaskHours"),
   source: { tabularSection: "lines" },
@@ -142,17 +157,7 @@ export function postingK3Layer(): Layer {
     // далі масштабу, мають дати один ключ
     [TASK_HOURS_FILE]: {
       recorderTypes: reportRecorder,
-      dimensions: [
-        refAttribute(6531, "region", "region_id", ref("Catalog", "Region")),
-        {
-          id: uuid(9815),
-          name: "grade",
-          physicalName: "grade",
-          type: "Numeric",
-          precision: 12,
-          scale: 2,
-        },
-      ],
+      dimensions: [REGION, GRADE],
     },
     [TURNOVER_FILE]: {
       id: uuid(9820),
@@ -463,6 +468,130 @@ ORDER BY 1
 -- @end
 `,
     },
+  }
+}
+
+export const HOLDER_RATE_TABLE = "holder_rate"
+export const HOLDER_READER_ID = uuid(98650)
+
+/**
+ * Вимір-пара `holder` у регістрі залишків `TaskHours`, оборотному `TaskTurnover`
+ * і періодичному регістрі відомостей `HolderRate`: разом — кожна віртуальна
+ * таблиця з поліморфним ключем. Порядок міток під `"C"` — `org2`,
+ * `org_member`, `orga` — інший, ніж під glibc (`orga` друга) і під ICU
+ * (`org_member` перша). Рухи документа лишають пару
+ * порожньою. Решта вимірів `TaskHours` названа псевдонімами, міткою блоку й
+ * змінними `balance_check`: його колонки — теж змінні plpgsql. Роль
+ * `HolderReader` читає всі три регістри.
+ */
+export function holderDimensionLayer(): Layer {
+  const holder = (n: number) => ({
+    id: uuid(n),
+    name: "holder",
+    physicalName: "holder",
+    type: "Ref",
+    allowedTypes: objects(
+      ["Catalog", "OrgMember"],
+      ["Catalog", "Org2"],
+      ["Catalog", "Orga"]
+    ),
+  })
+  const internals = ["s", "b", "shell", "p_id", "v_codes", "v_old"].map(
+    (physicalName, i) => ({
+      id: uuid(98660 + i),
+      name: `internal${i}`,
+      physicalName,
+      type: "Integer",
+    })
+  )
+  return {
+    "catalogs/Org2/Org2.meta.json": catalog(uuid(98651), "Org2", "org2"),
+    "catalogs/Orga/Orga.meta.json": catalog(uuid(98657), "Orga", "orga"),
+    [TASK_HOURS_FILE]: {
+      dimensions: [holder(98652), REGION, GRADE, ...internals],
+    },
+    [TURNOVER_FILE]: { dimensions: [holder(98653)] },
+    "information-registers/HolderRate/HolderRate.meta.json": {
+      id: uuid(98654),
+      kind: "InformationRegister",
+      name: "HolderRate",
+      physicalName: HOLDER_RATE_TABLE,
+      kindLabel: HOLDER_RATE_TABLE,
+      scope: "org",
+      periodicity: "Day",
+      dimensions: [holder(98655)],
+      resources: [
+        { ...GRADE, id: uuid(98656), name: "rate", physicalName: "rate" },
+      ],
+    },
+    [ROLE_FILE("HolderReader")]: role(
+      HOLDER_READER_ID,
+      "HolderReader",
+      { scopeKind: "org" },
+      {
+        grants: [
+          grant(
+            objects(
+              ["AccumulationRegister", "TaskHours"],
+              ["AccumulationRegister", "TaskTurnover"],
+              ["InformationRegister", "HolderRate"]
+            ),
+            ["read"],
+            "any"
+          ),
+        ],
+      }
+    ),
+  }
+}
+
+/**
+ * Поля `TaskHours` з довільними фізичними іменами: імена дає застосунок, тож
+ * вони можуть збігтися з параметром, змінною чи псевдонімом згенерованої
+ * функції. Рух задає виміру його номер у `dimensions`, починаючи з 1; реквізит
+ * лишається порожнім. Рухи `ReportNote` дає блок SQL сесії (`reportNoteBlock`).
+ */
+export function namedFields(
+  dimensions: readonly string[],
+  attributes: readonly string[]
+): HandlerFixture {
+  const field = (physicalName: string, i: number) => ({
+    id: uuid(98700 + i),
+    name: `named${i}`,
+    physicalName,
+    type: "Integer",
+  })
+  const keys = dimensions.map((name, i) => field(name, i + 1))
+  return {
+    layer: {
+      [TASK_HOURS_FILE]: {
+        dimensions: [
+          refAttribute(6531, "region", "region_id", ref("Catalog", "Region")),
+          ...keys,
+        ],
+        attributes: attributes.map((name, i) =>
+          field(name, dimensions.length + i + 1)
+        ),
+      },
+      [TASK_REPORT_FILE]: {
+        posting: {
+          movements: [
+            {
+              ...HOURS_MOVEMENT,
+              fields: {
+                hours: "row.spent",
+                region: "row.region",
+                ...Object.fromEntries(
+                  keys.map((d, i) => [d.name, String(i + 1)])
+                ),
+              },
+            },
+            TURNOVER_MOVEMENT,
+          ],
+        },
+      },
+    },
+    sql: {},
   }
 }
 

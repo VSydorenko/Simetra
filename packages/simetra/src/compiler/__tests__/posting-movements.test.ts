@@ -96,12 +96,12 @@ const mainOf = (table: string) =>
 const rightsIf = (action: string) =>
   `(${rightsCheck(rightsOf("task_report"), action, mainOf("task_report"), "v_old", "update")}) IS NOT TRUE`
 const context = (action: string) =>
-  `(SELECT simetra.command_action()) IS DISTINCT FROM '${action}' OR (SELECT simetra.command_root('task_report')) IS DISTINCT FROM p_id`
+  `(SELECT simetra.command_action()) IS DISTINCT FROM '${action}' OR (SELECT simetra.command_root('task_report')) IS DISTINCT FROM $1`
 
 // Регістри документа — за іменем таблиці рухів.
 const REGISTERS = ["report_note", "task_hours", "task_turnover"]
 const del = (table: string) =>
-  `DELETE FROM public.${table} WHERE recorder_type = 'task_report' AND recorder_id = p_id`
+  `DELETE FROM public.${table} WHERE recorder_type = 'task_report' AND recorder_id = $1`
 
 describe("функції рухів: форма одиниць", () => {
   it.each(["post_movements", "unpost_movements"])(
@@ -171,7 +171,7 @@ describe("<doc>_post_movements", () => {
     const locked = at(
       s,
       "execsql",
-      "SELECT * FROM public.task_report r WHERE r.id = p_id FOR UPDATE"
+      "SELECT * FROM public.task_report r WHERE r.id = $1 FOR UPDATE"
     )
     const slots = withNode(s, "InsertStmt").filter(
       (i) => s[i]!.target?.variable === "v_slot"
@@ -221,7 +221,7 @@ describe("<doc>_post_movements", () => {
     )
   })
 
-  it("DELETE: реєстратор — лише цей документ і p_id, регістри за іменем таблиці", () => {
+  it("DELETE: реєстратор — лише цей документ, регістри за іменем таблиці", () => {
     const s = shape()
     const deletes = withNode(s, "DeleteStmt")
     expect(deletes.map((i) => s[i]!.expressions[0]!.tree)).toEqual(
@@ -247,7 +247,7 @@ describe("<doc>_post_movements", () => {
     }
   })
 
-  it("колонки оболонки: реєстратор і носій скоупу — з шапки й p_id, не з рядка запиту; рядок збирається за іменем", () => {
+  it("колонки оболонки: реєстратор і носій скоупу — з шапки й параметра, не з рядка запиту; рядок збирається за іменем", () => {
     const sql = unitOf("post_movements").sql
     const lines = sql.split("\n")
     const at = lines.findIndex(
@@ -255,7 +255,7 @@ describe("<doc>_post_movements", () => {
     )
     const loop = lines[at]!
     expect(loop).toContain(
-      "SELECT v_old.org_id AS org_id, q.period AS period, 'task_report' AS recorder_type, p_id AS recorder_id,"
+      "SELECT v_old.org_id AS org_id, q.period AS period, 'task_report' AS recorder_type, $1 AS recorder_id,"
     )
     expect(loop).not.toContain("q.org_id")
     expect(loop).not.toContain("q.recorder")
@@ -301,7 +301,7 @@ describe("<doc>_post_movements", () => {
         {
           array: `v_m${REGISTERS.indexOf(t) + 1}`,
           recorderType: "'task_report'",
-          recorderId: "p_id",
+          recorderId: "$1",
         }
       )!
     })
@@ -319,7 +319,7 @@ describe("<doc>_post_movements", () => {
     expect(note!.turnoversMonth).toBeUndefined()
   })
 
-  it("слот: наявні рухи беруться лише цього реєстратора й p_id, нові — з масиву запиту, знак нульовий", () => {
+  it("слот: наявні рухи беруться лише цього реєстратора, нові — з масиву запиту, знак нульовий", () => {
     const sql = unitOf("post_movements").sql
     const slots = sql
       .split("\n")
@@ -335,7 +335,7 @@ describe("<doc>_post_movements", () => {
       expect(mine.length).toBeGreaterThan(0)
       for (const line of mine) {
         expect(line).toContain(
-          `FROM public.${table} o WHERE o.recorder_type = 'task_report' AND o.recorder_id = p_id UNION ALL`
+          `FROM public.${table} o WHERE o.recorder_type = 'task_report' AND o.recorder_id = $1 UNION ALL`
         )
         expect(line).toContain(`FROM unnest(${array}) n`)
         // Дельти немає: лише замки (знак внеску — нуль).
@@ -383,7 +383,7 @@ describe("<doc>_unpost_movements", () => {
       at(
         s,
         "execsql",
-        "SELECT * FROM public.task_report r WHERE r.id = p_id FOR UPDATE"
+        "SELECT * FROM public.task_report r WHERE r.id = $1 FOR UPDATE"
       ),
       ifAt(s, "v_old.posted IS DISTINCT FROM true"),
       ifAt(s, rightsIf("unpost")),

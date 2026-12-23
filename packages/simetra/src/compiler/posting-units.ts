@@ -13,6 +13,7 @@ import {
   type PhysicalSnapshot,
   TOUCHED_KEYS_SETTING,
   ZERO_UUID,
+  virtualTableSource,
 } from "simetra/model"
 import { registerChannelAccess } from "./access-units"
 import type { CatalogCommandContract } from "./catalog-command/contracts"
@@ -441,6 +442,13 @@ export interface MovementRegister {
 /** Колонка порядкового номера рядка запиту в `WITH ORDINALITY`. */
 const ORDINAL = q("simetra_line")
 
+/**
+ * Документ — параметр функції рухів, позиційний: поле регістра теж може зватися
+ * `p_id`, і гола назва в операторі над його таблицею чи рядками запиту була б
+ * неоднозначною (`42702`).
+ */
+const DOCUMENT = "$1"
+
 /** Змінна рядка запиту рухів у циклі матеріалізації. */
 const QUERY_ROW = "v_q"
 
@@ -476,8 +484,8 @@ function must<T>(value: T | undefined): T {
  * DEFINER` з порожнім `search_path` і `row_security = off`, `EXECUTE` лише
  * ролі команд. Кожна сама перевіряє контекст фази, замикає шапку, судить
  * стан і право дії; межа документа — лише в цьому SQL: `DELETE` і `INSERT`
- * мають реєстратором лише `p_id`, скоуп руху — скоуп шапки, прочитаної за
- * `p_id`, а не рядок запиту. Ядра `post`/`unpost` кличуть їх `PERFORM`-ом.
+ * мають реєстратором лише параметр, скоуп руху — скоуп шапки, прочитаної за
+ * параметром, а не рядок запиту. Ядра `post`/`unpost` кличуть їх `PERFORM`-ом.
  * Регістр із каналом, чиї рухи фаза змінила, отримує `invalidate` у тій
  * самій транзакції (`docs/architecture/registers.md` «Сигнал»).
  */
@@ -612,14 +620,14 @@ export function movementRegisters(
           assign(column, label)
         } else {
           recorderId = column.name
-          assign(column, "p_id")
+          assign(column, DOCUMENT)
         }
       } else if (name !== undefined && name === standard(lineDef)) {
         assign(column, `q.${ORDINAL}`)
       } else if (name !== undefined && name === standard(activeDef)) {
         assign(column, "true")
       } else if (column.origin.scopeKindId !== undefined) {
-        // Носій скоупу — шапка документа, прочитана за `p_id`, не рядок запиту.
+        // Носій скоупу — шапка документа, прочитана за параметром, не рядок запиту.
         assign(column, documentCarrier(contract))
       } else if (column.origin.recorderGuard === true || name === singleton) {
         // без джерела
@@ -672,15 +680,15 @@ function movementFunction(
         registerSlot(r.register, input.physical, input.attributeCase, {
           array: arrayOf(r),
           recorderType: label,
-          recorderId: "p_id",
+          recorderId: DOCUMENT,
         })
       )
     : []
   const statements = [
     // 1. Контекст фази: функцію кличе лише ядро `post`/`unpost` команди.
-    ...contextGuard(label, action, "p_id"),
+    ...contextGuard(label, action, DOCUMENT),
     // 2. Замок шапки сам (у транзакції ядра він уже є) і стан на вході.
-    `SELECT * INTO v_old FROM ${qualified(contract.table)} r WHERE r.${q(contract.key)} = p_id FOR UPDATE;`,
+    `SELECT * INTO v_old FROM ${qualified(contract.table)} r WHERE r.${q(contract.key)} = ${DOCUMENT} FOR UPDATE;`,
     ...ifThen("NOT FOUND", [noRight]),
     ...(post
       ? ifThen(`v_old.${column} IS DISTINCT FROM false`, [posted])
@@ -696,7 +704,7 @@ function movementFunction(
     ...slots.flatMap((slot) => slot ?? []),
     // 6. Видалення рухів цього реєстратора, регістри за порядком.
     ...registers.flatMap((r) => [
-      `DELETE FROM ${qualified(r.table)} WHERE ${q(r.recorderType)} = ${label} AND ${q(r.recorderId)} = p_id;`,
+      `DELETE FROM ${qualified(r.table)} WHERE ${q(r.recorderType)} = ${label} AND ${q(r.recorderId)} = ${DOCUMENT};`,
       ...(signalled.has(r)
         ? [`GET DIAGNOSTICS ${changedOf(r)} = ROW_COUNT;`]
         : []),
@@ -776,7 +784,7 @@ function materialise(registers: readonly MovementRegister[]): string[] {
   return registers.flatMap((r) => {
     const aliases = [...r.result.map(q), ORDINAL].join(", ")
     return [
-      `FOR ${QUERY_ROW} IN SELECT ${r.values.map((v) => `${v.value} AS ${q(v.column)}`).join(", ")} FROM ${qualified(r.wrapper)}(p_id) WITH ORDINALITY AS q(${aliases}) ORDER BY q.${ORDINAL} LOOP`,
+      `FOR ${QUERY_ROW} IN SELECT ${r.values.map((v) => `${v.value} AS ${q(v.column)}`).join(", ")} FROM ${qualified(r.wrapper)}(${DOCUMENT}) WITH ORDINALITY AS q(${aliases}) ORDER BY q.${ORDINAL} LOOP`,
       ...indent([
         // За іменем колонки, не за позицією: порядок колонок живої таблиці —
         // історія її `ALTER`, а не знімок. `record` дозволяє статичному
@@ -802,15 +810,21 @@ function materialise(registers: readonly MovementRegister[]): string[] {
 }
 
 /**
- * Читання для контролю залишку `<doc>_<reg>_balance_check(p_id, p_moment, p_at)`
- * (проведення «Події й читання для контролю»): `SECURITY DEFINER` з порожнім `search_path` і
+ * Читання для контролю залишку `<doc>_<reg>_balance_check(uuid, text,
+ * timestamptz)` — документ, момент, дата моменту `date` (проведення «Події й
+ * читання для контролю»): `SECURITY DEFINER` з порожнім `search_path` і
  * `row_security = off`, `EXECUTE` лише ролі команд. Функція `VOLATILE`: у
  * `READ COMMITTED` кожен оператор бере новий знімок, тож читання бачить
  * закомічене до замка; в іншій ізоляції вона відмовляє (як тіло ієрархії).
- * Сама перевіряє контекст фази (`post` чи `unpost`, корінь — `p_id`) і право
+ * Сама перевіряє контекст фази (`post` чи `unpost`, корінь — документ) і право
  * саме цієї дії. Результат — рядки віртуальної таблиці `balance` у її колонках,
  * звужені разом носієм документа й кодами зачеплених ключів цього реєстратора.
  * Регістр без `balance` чи коду ключа читання не має — `undefined`.
+ *
+ * Параметри безіменні, а змінна в запиті над балансом — з міткою блоку:
+ * колонки `RETURNS TABLE` у plpgsql — теж змінні, а їхні імена дає застосунок.
+ * Іменований параметр повторився б у сигнатурі (`42P13`), гола змінна була б
+ * неоднозначною (`42702`).
  */
 export function balanceCheckFunction(
   contract: CatalogCommandContract,
@@ -842,19 +856,21 @@ export function balanceCheckFunction(
     (c) => c.origin.scopeKindId !== undefined
   )
   const touched = sqlLiteral(`${r.register.registerId}:${contract.kindLabel}:`)
-  const codes = `ARRAY(SELECT jsonb_array_elements_text(coalesce(nullif(current_setting(${sqlLiteral(TOUCHED_KEYS_SETTING)}, true), ''), '{}')::jsonb -> (${touched} || p_id::text)))`
+  const block = "shell"
+  const [id, moment, at] = [DOCUMENT, "$2", "$3"]
+  const codes = `ARRAY(SELECT jsonb_array_elements_text(coalesce(nullif(current_setting(${sqlLiteral(TOUCHED_KEYS_SETTING)}, true), ''), '{}')::jsonb -> (${touched} || ${id}::text)))`
   const narrowing = [
     // Код ключа чужого носія під тим самим реєстратором не читається: носій
-    // документа — з шапки за `p_id`, не з параметра.
+    // документа — з шапки, не з параметра.
     // Fail closed: пропуск лише коли регістр без носія; документ без колонки
     // скоупу в скоуплений регістр — дефект компілятора, не мовчазне читання всіх.
     ...(carrier === undefined
       ? []
       : [`b.${q(carrier.name)} = ${documentCarrier(contract)}`]),
-    `${qualified(keyCode)}(${balance.key.map((k) => `b.${q(k)}`).join(", ")}) = ANY(v_codes)`,
+    `${qualified(keyCode)}(${balance.key.map((k) => `b.${q(k)}`).join(", ")}) = ANY(${block}.v_codes)`,
   ]
-  const read = (at: string, recorder: string) =>
-    `RETURN QUERY SELECT b.* FROM ${qualified(balance.function)}(${at}, ${recorder}) b WHERE ${narrowing.join(" AND ")};`
+  const read = (bound: string, recorder: string) =>
+    `RETURN QUERY SELECT b.* FROM ${virtualTableSource(`${qualified(balance.function)}(${bound}, ${recorder})`, balance.columns)} b WHERE ${narrowing.join(" AND ")};`
   const judge = (action: "post" | "unpost") =>
     ifThen(
       `(${rightsCheck(rights, action, contract.table, "v_old", "update")}) IS NOT TRUE`,
@@ -867,10 +883,10 @@ export function balanceCheckFunction(
     // 1. Лише `READ COMMITTED`: до замка й до читання шапки.
     ...readCommittedOnly(BALANCE_CHECK_ISOLATION_ERROR),
     // 2. Контекст фази: `post` чи `unpost` цього документа.
-    ...contextGuard(label, ["post", "unpost"], "p_id"),
+    ...contextGuard(label, ["post", "unpost"], id),
     `v_action := (SELECT ${relation(COMMAND_FUNCTIONS.action)}());`,
     // 3. Шапка повз RLS і право саме дії контексту.
-    `SELECT * INTO v_old FROM ${qualified(contract.table)} r WHERE r.${q(contract.key)} = p_id;`,
+    `SELECT * INTO v_old FROM ${qualified(contract.table)} r WHERE r.${q(contract.key)} = ${id};`,
     ...ifThen("NOT FOUND", [noRight]),
     "IF v_action = 'post' THEN",
     ...indent(judge("post")),
@@ -880,14 +896,14 @@ export function balanceCheckFunction(
     // 4. Звужені ключами документа: коди — з множини реєстратора цього документа.
     `v_codes := ${codes};`,
     // 5. Момент.
-    "IF p_moment = 'document' THEN",
-    ...indent([read(`v_old.${date}`, `${label}, p_id, true`)]),
-    "ELSIF p_moment = 'current' THEN",
+    `IF ${moment} = 'document' THEN`,
+    ...indent([read(`v_old.${date}`, `${label}, ${id}, true`)]),
+    `ELSIF ${moment} = 'current' THEN`,
     ...indent([read("NULL::timestamptz", none)]),
-    "ELSIF p_moment = 'date' THEN",
+    `ELSIF ${moment} = 'date' THEN`,
     ...indent([
-      ...ifThen("p_at IS NULL", [invalidArgument("p_at")]),
-      read("p_at", none),
+      ...ifThen(`${at} IS NULL`, [invalidArgument("p_at")]),
+      read(at, none),
     ]),
     "ELSE",
     ...indent([invalidArgument("p_moment")]),
@@ -895,6 +911,7 @@ export function balanceCheckFunction(
     "RETURN;",
   ]
   const body = [
+    `<<${block}>>`,
     "DECLARE",
     ...indent(["v_old record;", "v_action text;", "v_codes text[];"]),
     "BEGIN",
@@ -906,7 +923,7 @@ export function balanceCheckFunction(
   return {
     fn,
     sql:
-      `CREATE OR REPLACE FUNCTION ${qualified(fn)}(p_id uuid, p_moment text, p_at timestamptz)\n` +
+      `CREATE OR REPLACE FUNCTION ${qualified(fn)}(uuid, text, timestamptz)\n` +
       `RETURNS TABLE(${columns.join(", ")})\n` +
       `LANGUAGE plpgsql VOLATILE SECURITY DEFINER\n` +
       `SET search_path = ''\n` +

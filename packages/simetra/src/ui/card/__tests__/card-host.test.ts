@@ -262,7 +262,7 @@ const input = (c: HTMLElement, name: string) =>
   slot(c, name)?.querySelector<HTMLInputElement>(
     `input[data-field="${name}"], textarea[data-field="${name}"]`
   ) ?? null
-// Вимкнена кнопка лишається у фокусі (Р-492-11): `disabled` читається з
+// Вимкнена кнопка лишається у фокусі: `disabled` читається з
 // `aria-disabled`.
 const button = (c: HTMLElement, k: MessageKey) => {
   const found = [...c.querySelectorAll("button")].find(
@@ -1141,7 +1141,8 @@ describe("useCardDraft — запис", () => {
     click(o.c, "action.save")
     await flush()
     expect(draftState(o.c)).toBe("unknown")
-    expect(status(o.c)).toBe(text("state.unknown"))
+    // Наслідок каже смуга відмови: назва стану поруч суперечила б їй.
+    expect(status(o.c)).toBe("")
     // Запис міг відбутися: тексту «спробуйте ще раз» тут немає.
     expect(o.c.querySelector("[data-save-error]")?.textContent).toBe(
       text("outcome.fateUnknown")
@@ -1270,7 +1271,7 @@ describe("useCardDraft — одна охорона запису: save, overwrite
 })
 
 describe("useCardDraft — перечитування і відмова стану запису", () => {
-  it("перечитування після conflict упало — «Оновити картку»; після нього серверне й «Перезаписати» з новою версією", async () => {
+  it("перечитування після conflict упало, і власне читання картки теж — «Повторити»; після нього серверне й «Перезаписати» з новою версією", async () => {
     const { gate, adapter } = gated()
     const o = await opened({ adapter })
     type(o.c, "title", "mine")
@@ -1281,9 +1282,12 @@ describe("useCardDraft — перечитування і відмова стан
     await flush()
     expect(draftState(o.c)).toBe("conflict")
     expect(o.c.querySelector("[data-server]")).toBeNull()
-    expect(button(o.c, "action.refreshCard")?.disabled).toBe(false)
+    // Збій перечитування ключа лишає вимогу, і картка вже читала себе сама. Її
+    // помилка дає «Повторити»; «оновити» робила б те саме.
+    expect(button(o.c, "action.refreshCard")).toBeUndefined()
+    expect(button(o.c, "action.retry")?.disabled).toBe(false)
     gate.failing = false
-    click(o.c, "action.refreshCard")
+    click(o.c, "action.retry")
     await flush()
     expect(
       slot(o.c, "title").querySelector('[data-server="title"]')?.textContent
@@ -1619,6 +1623,11 @@ describe("useCardDraft — закриття, сховування, несумі�
     expect(o.c.querySelector('[data-app="update-required"]')?.textContent).toBe(
       text("app.updateRequired")
     )
+    // Одне речення: доступ не мінявся, а перечитати цей клієнт не може.
+    expect(status(o.c)).toBe(text("app.updateRequired"))
+    expect(button(o.c, "action.reloadPage")).toBeDefined()
+    // Правка ще в чернетці: перезавантаження браузер зупинить питанням.
+    expect(o.guards.at(-1)!.unload()).toBe(true)
     expect(input(o.c, "title")).toBeNull()
     // Клієнт не може перевірити права несумісного об'єкта: значень рядка й
     // чернетки в DOM немає (так само, як у `hidden`).
@@ -2352,7 +2361,8 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     await flush()
     expect(card(o.c).getAttribute("data-state")).toBe("failed")
     expect(draftState(o.c)).toBe("unknown")
-    expect(status(o.c)).toBe(text("state.unknown"))
+    expect(status(o.c)).toBe("")
+    expect(reason(o.c)).toBe(text("outcome.fateUnknown"))
   })
 
   it("помилка читання — текст, код лише в data-error, кнопка поза живим регіоном", async () => {
