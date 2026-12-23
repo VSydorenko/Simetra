@@ -15,14 +15,15 @@ import {
 import type { DatabaseError } from "./port"
 
 /**
- * The target of a server read: a catalog object or an accumulation register,
- * whose source the query names.
+ * The target of a server read: a catalog object or a register, whose source the query names.
  */
 export type ReadTarget = RuntimeObject | RuntimeRegister
 
-/** Whether a read target is a register: only a register entry has `movements`. */
+/** Whether a read target is a register: only a register entry has `readHash`. */
+// Ознака — поле, яке має кожен регістр, а не одне з його джерел: набір
+// джерел залежить від виду.
 export const isRegister = (target: ReadTarget): target is RuntimeRegister =>
-  "movements" in target
+  "readHash" in target
 
 /** The phase a database error came from; `undefined` — `COMMIT`. */
 export type ErrorPhase =

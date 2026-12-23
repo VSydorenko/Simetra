@@ -1,5 +1,20 @@
 import { randomUUID } from "node:crypto"
 import {
+  catalogIndex,
+  readQueryToWire,
+  type ObjectModule,
+  type Operation,
+  type ReadQueryValue,
+  type ServerReadQuery,
+  type SessionClaims,
+  type WireReadResult,
+} from "simetra/model"
+import {
+  createDataHandler,
+  fromPgPool,
+  type CommandRuntime,
+} from "simetra/server"
+import {
   acceptDebt,
   uuid,
 } from "../../../simetra/src/compiler/__tests__/helpers"
@@ -23,7 +38,7 @@ import {
 } from "../../../simetra/src/compiler/__tests__/fixtures/posting-k3"
 import { profileLayer, signUp } from "../../../simetra/test/support"
 import { seedRuntimeActor, seedUnderMaintenance } from "./support/db"
-import { heldTarget } from "./tenant-creation.support"
+import { heldTarget, runtime, type Env } from "./tenant-creation.support"
 
 /**
  * Спільне для DB-кейсів рантайму проведення: фікстура проведення
@@ -183,8 +198,13 @@ ORDER BY 1
   }
 }
 
-/** Файли моделі рантайму проведення: фікстура проведення, `Entry` і запит рухів `ReportNote`. */
-export async function postingRuntimeFiles(): Promise<Map<string, string>> {
+/**
+ * Файли моделі рантайму проведення: фікстура проведення, `Entry` і запит рухів
+ * `ReportNote`; `layers` — доповнення одного файлу тестів.
+ */
+export async function postingRuntimeFiles(
+  ...layers: Layer[]
+): Promise<Map<string, string>> {
   const note = reportNoteBlock()
   const entry = ledgerBlock()
   const files = policyDomain(
@@ -193,7 +213,8 @@ export async function postingRuntimeFiles(): Promise<Map<string, string>> {
     postingK3Layer(),
     note.layer,
     ledgerLayer(),
-    profileLayer()
+    profileLayer(),
+    ...layers
   )
   for (const handler of [note, entry])
     for (const [path, text] of Object.entries(handler.sql))
@@ -239,3 +260,61 @@ export const heldPostingTarget = () =>
     },
     ["rights.scope-kind-unread"]
   )
+
+/** Відповідь одного запиту пакета читання дроту, фізичними колонками. */
+export interface WireReadItem {
+  ok: boolean
+  value: WireReadResult
+}
+
+/** Запити одним пакетом читання дроту від імені `session`. */
+export async function wireRead(
+  env: Env,
+  rt: CommandRuntime,
+  session: SessionClaims,
+  queries: readonly ServerReadQuery[]
+): Promise<WireReadItem[]> {
+  const index = catalogIndex(env.catalog.objects, env.catalog.registers)
+  const items = queries.map((query) => {
+    const wire = readQueryToWire(index, query)
+    if (!wire.ok) throw new Error(`unmapped: ${JSON.stringify(wire)}`)
+    return { type: "query", query: wire.value }
+  })
+  const response = await createDataHandler(rt)(
+    session,
+    { subject: session.sub, request: { type: "read", items } },
+    { inProcess: true }
+  )
+  if (!response.ok) throw new Error(JSON.stringify(response.error))
+  return (response.value as { items: WireReadItem[] }).items
+}
+
+/**
+ * Запити через `ctx.read` у хуку запису звіту в тенант `org`: роль команд із
+ * claims користувача `session`, який мусить мати право створити звіт.
+ */
+export async function hookRead(
+  env: Env,
+  session: SessionClaims,
+  org: string,
+  queries: readonly ServerReadQuery[]
+): Promise<ReadQueryValue[]> {
+  const seen: ReadQueryValue[] = []
+  const modules: Record<string, ObjectModule<object>> = {
+    "Document.TaskReport": {
+      async onWrite({ ctx }) {
+        for (const query of queries) seen.push(await ctx.read(query))
+      },
+    },
+  }
+  const hooked = await runtime(env, fromPgPool(env.direct), {
+    objectModules: modules,
+  })
+  await hooked.run(session, {
+    action: "create",
+    object: { kind: "Document", name: "TaskReport" },
+    id: randomUUID(),
+    values: { org, date: "2026-04-01T10:00:00+00:00" },
+  } as Operation)
+  return seen
+}

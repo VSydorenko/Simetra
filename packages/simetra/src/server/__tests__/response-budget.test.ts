@@ -18,7 +18,12 @@ import { describe, expect, it } from "vitest"
 import { fitParts, fitRunResult } from "../response-budget"
 import { canonicalSnapshot, rightsValueOf } from "../rights-snapshot"
 import { ID, link, region, sample } from "./fixtures"
-import { REGISTER_ID, registerCatalog } from "./register-fixtures"
+import {
+  REGISTER_ID,
+  registerCatalog,
+  banner,
+  recordsCatalog,
+} from "./register-fixtures"
 
 const index = catalogIndex([sample, region, link])
 const HASH = "hash-1"
@@ -1062,6 +1067,23 @@ describe("fitParts: a register source page (регістри «Серверне 
     expect(responseSize(fitted)).toBeLessThanOrEqual(RESPONSE_BUDGET_BYTES)
   })
 
+  // Одинак без скоупу: умови за ключем немає, тож і читання за ключем — теж.
+  it("records with an empty key are always a page: cut", () => {
+    const index = catalogIndex(recordsCatalog.objects, recordsCatalog.registers)
+    const rows = [1, 2].map(() => ({ rate: "1".repeat(2.5 * MIB) }))
+    const query = {
+      register: banner.id,
+      source: "records",
+      limit: 200,
+      where: { attribute: "rate", op: "eq", value: "1" },
+    } as WireServerReadQuery
+    const budget = fitParts(index, [{ query }], HASH)
+    budget.fit(0, { rows })
+    expect(budget.finish(EPOCH, new Map())).toMatchObject({
+      items: [{ ok: true, value: { rows: rows.slice(0, 1), more: true } }],
+    })
+  })
+
   it("every key column with eq or in is a read by keys: not cut", () => {
     expect(
       fitRegister(
@@ -1074,5 +1096,42 @@ describe("fitParts: a register source page (регістри «Серверне 
         over
       )
     ).toStrictEqual(TOO_LARGE)
+  })
+
+  // Порожній вимір — звичайне значення ключа: обрізаний префікс такого читання
+  // клієнт прийняв би за відсутність решти записів.
+  const byItems = (org: object) =>
+    ({
+      register: REGISTER_ID,
+      source: { virtualTable: "balance" },
+      limit: 200,
+      where: {
+        and: [
+          { attribute: "item_id", op: "in", value: [uuid(3), uuid(4)] },
+          org,
+        ],
+      },
+    }) as WireServerReadQuery
+  const orgIsNull = { attribute: "org_id", op: "isNull" }
+  const balances: WireReadResult = {
+    rows: [3, 4].map((n) => ({
+      org_id: null,
+      item_id: uuid(n),
+      qty: "x".repeat(2.5 * MIB),
+    })),
+  }
+
+  it.each<[string, object]>([
+    ["isNull", orgIsNull],
+    ["isNull under a double not", { not: { not: orgIsNull } }],
+  ])("a key column with %s is a key condition: not cut", (_, org) => {
+    expect(fitRegister(byItems(org), balances)).toStrictEqual(TOO_LARGE)
+  })
+
+  it("a key column that is not empty is a page: cut", () => {
+    expect(fitRegister(byItems({ not: orgIsNull }), balances)).toStrictEqual({
+      rows: balances.rows.slice(0, 1),
+      more: true,
+    })
   })
 })

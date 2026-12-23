@@ -20,9 +20,11 @@ import { WireDecodeError, WireEncodeError } from "../wire"
 import type { CatalogEntry } from "../catalog"
 import {
   RECORDER_ID,
+  RECORDS_ID,
   REGISTER_ID,
   catalogEntry,
   catalogEntryAttribute,
+  catalogEntryRecords,
   catalogEntryRegister,
 } from "./entries"
 
@@ -346,6 +348,57 @@ describe("register read query: readQueryToWire / readQueryFromWire", () => {
     ],
   ])("refuses fromWire: %s", (_name, wire, unknown) => {
     expect(readQueryFromWire(index, wire)).toEqual({ ok: false, unknown })
+  })
+
+  // Джерело, якого регістр не має, — та сама відмова, що й невідома віртуальна
+  // таблиця: ім'я — сам рядок, шлях — `source`.
+  const RATES = { kind: "InformationRegister", name: "Rates" } as const
+  const both = catalogIndex([doc], [register, catalogEntryRecords()])
+  it.each([
+    ["records of an accumulation register", STOCK, REGISTER_ID, "records"],
+    ["movements of an information register", RATES, RECORDS_ID, "movements"],
+  ] as const)("refuses %s both ways", (_name, ref, id, source) => {
+    expect(readQueryToWire(both, { register: ref, source, limit: 1 })).toEqual({
+      ok: false,
+      invalid: {
+        code: "command.invalid",
+        path: "source",
+        pathKind: "structural",
+      },
+    })
+    expect(readQueryFromWire(both, { register: id, source, limit: 1 })).toEqual(
+      {
+        ok: false,
+        unknown: { object: id, name: source },
+      }
+    )
+  })
+
+  it("maps a records query and its rows by the record columns", () => {
+    const logical: ServerReadQuery = {
+      register: RATES,
+      source: "records",
+      where: { attribute: "region", op: "isNull" },
+      orderBy: [{ attribute: "rate", direction: "desc" }],
+      limit: 5,
+    }
+    const wire = {
+      register: RECORDS_ID,
+      source: "records",
+      where: { attribute: "region_id", op: "isNull" },
+      orderBy: [{ attribute: "rate_value", direction: "desc" }],
+      limit: 5,
+    }
+    expect(readQueryToWire(both, logical)).toEqual({ ok: true, value: wire })
+    expect(readQueryFromWire(both, wire as WireServerReadQuery)).toEqual({
+      ok: true,
+      value: logical,
+    })
+    expect(
+      readResultFromWire(both, logical, {
+        rows: [{ org_id: ROW_ID, region_id: null, rate_value: "1.50" }],
+      })
+    ).toEqual({ rows: [{ org: ROW_ID, region: null, rate: "1.50" }] })
   })
 
   it("does not know a register when the index was built without registers", () => {
@@ -770,6 +823,17 @@ describe("catalog target: one record of an object or a register", () => {
     })
     expect(index.targetByName.get("AccumulationRegister.Stock")).toBe(stock)
     expect(index.byId.has(REGISTER_ID)).toBe(false)
+  })
+
+  // Регістр без каналу сигналу не дає: клієнт, який вважав би інакше, чекав би
+  // зміни, якої ніхто не шле.
+  it("takes the signal of a register from its entry", () => {
+    const silent = catalogIndex(
+      [],
+      [register, catalogEntryRecords({ signal: false })]
+    )
+    expect(silent.targetById.get(REGISTER_ID)!.signal).toBe(true)
+    expect(silent.targetById.get(RECORDS_ID)!.signal).toBe(false)
   })
 
   it("keeps the index when a consumer writes into a mapped error", () => {

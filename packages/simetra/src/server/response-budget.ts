@@ -5,6 +5,7 @@ import {
   LIMIT_REASONS,
   objectColumns,
   registerSource,
+  type RegisterTableSource,
   REQUEST_ID_MAX,
   RESPONSE_BUDGET_BYTES,
   type CatalogIndex,
@@ -58,17 +59,32 @@ const emptyIncluded = (
     ? undefined
     : Object.fromEntries(Object.keys(included).map((id) => [id, []]))
 
-const hasKeyCondition = (filter: Filter, key: string): boolean => {
-  if ("not" in filter) return hasKeyCondition(filter.not, key)
-  if ("and" in filter) return filter.and.some((f) => hasKeyCondition(f, key))
-  if ("or" in filter) return filter.or.some((f) => hasKeyCondition(f, key))
-  return filter.attribute === key && (filter.op === "eq" || filter.op === "in")
+const hasKeyCondition = (
+  filter: Filter,
+  key: string,
+  negated = false
+): boolean => {
+  if ("not" in filter) return hasKeyCondition(filter.not, key, !negated)
+  if ("and" in filter) {
+    return filter.and.some((f) => hasKeyCondition(f, key, negated))
+  }
+  if ("or" in filter) {
+    return filter.or.some((f) => hasKeyCondition(f, key, negated))
+  }
+  if (filter.attribute !== key) return false
+  // Порожнє — звичайне значення ключа регістра, а «непорожній» рядків не
+  // називає: це сторінка.
+  return (
+    filter.op === "eq" ||
+    filter.op === "in" ||
+    (filter.op === "isNull" && !negated)
+  )
 }
 
 type QueryShape = Partial<{
   object: string
   register: string
-  source: "movements" | { virtualTable: string }
+  source: RegisterTableSource | { virtualTable: string }
   id: string
   owner: string
   limit: number
@@ -79,7 +95,8 @@ type QueryShape = Partial<{
 
 /**
  * Сторінка: форма списку чи сторінки ТЧ (`limit`), фільтр якої
- * ніде в дереві не має `eq` чи `in` за ключем цілі. Fail-closed: умова за
+ * ніде в дереві не має `eq`, `in` чи `isNull` за ключем цілі (`isNull` під `not` —
+ * не така умова, `hasKeyCondition`). Fail-closed: умова за
  * ключем будь-де — читання за ключами, а його обрізаний префікс клієнт
  * прийняв би за відсутність рядків. Невідомий об'єкт чи ТЧ — теж не сторінка.
  */
@@ -100,7 +117,7 @@ function isPage(index: CatalogIndex, query: QueryShape): boolean {
 
 /**
  * Сторінка джерела регістра: ключ джерела складений, тож читання за ключами —
- * лише коли кожна його колонка має `eq` чи `in` у фільтрі. Колонку мітки пари
+ * лише коли кожна його колонка має `eq`, `in` чи `isNull` у фільтрі. Колонку мітки пари
  * запит не називає: її покриває умова за колонкою пари (значення пари несе
  * мітку). Порожній ключ — завжди сторінка: умови за ключем немає. Невідомий
  * регістр чи джерело — не сторінка (fail-closed).

@@ -1276,6 +1276,7 @@ export async function runStages(
       contracts: {
         rights,
         access,
+        registers: registerUnitsInput.registers,
         roles,
         users,
         membershipSources: sources.membershipSources,

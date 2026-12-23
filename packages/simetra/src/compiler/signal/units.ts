@@ -95,9 +95,8 @@ interface SignalFacts {
   readGrants: RightsCondition[]
   /**
    * Колонка єдиного ключа UUID основної таблиці. Немає — канал регістра
-   * (`docs/architecture/registers.md` «Сигнал»): ключ рухів не одна колонка
-   * `uuid`, рядкових змін канал не несе, а `invalidate` у нього пише лише
-   * привілейований шлях.
+   * (`docs/architecture/registers.md` «Сигнал»): рядкових змін він не несе, а
+   * `invalidate` у нього пише лише привілейований шлях.
    */
   keyColumn?: string
 }
@@ -224,7 +223,7 @@ function signalFacts(input: SignalInput): SignalFacts[] {
     ]
   })
   // Регістр — окремою гілкою (регістри «Сигнал»): `isSignalObject` його не бере, бо
-  // ключ рухів — реєстратор і номер рядка, а канал несе лише `invalidate`.
+  // канал регістра несе лише `invalidate`, хоч би яким був ключ.
   const registers = contracts.registers.flatMap((register): SignalFacts[] => {
     const access = registerChannelAccess(contracts.access, register)
     const main = mainTableOf(physical, register.registerId)

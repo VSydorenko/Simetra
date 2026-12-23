@@ -2,6 +2,7 @@ import type { MetadataRef } from "../schemas/metadata-ref"
 import {
   keyColumnAttribute,
   registerSource,
+  type RegisterTableSource,
   type CatalogEntry,
   type CatalogEntryAttribute,
   type CatalogEntryRegister,
@@ -148,10 +149,7 @@ export function catalogIndex(
   for (const r of registers) {
     add(r, {
       scopeKind: r.scopeKind,
-      // Розділ `registers` містить лише регістри з каналом
-      // (`registerChannelAccess` компілятора). Коли #1051 додасть у розділ
-      // інші, ознака має прийти з каталогу.
-      signal: true,
+      signal: r.signal,
       publicRead: undefined,
       section: "registers",
       versionHash: r.readHash,
@@ -999,7 +997,7 @@ type QueryShape = Partial<{
 
 /** The `source` of a register read, as far as the mapping reads it. */
 type SourceShape =
-  | "movements"
+  | RegisterTableSource
   | { virtualTable: string; recorder?: { object: unknown; id: string } }
 
 type RegisterShape = {
@@ -1011,7 +1009,7 @@ type RegisterShape = {
   sum?: string[]
 }
 
-/** Колонки джерела регістра; `undefined` — віртуальної таблиці немає. */
+/** Колонки джерела регістра; `undefined` — такого джерела в нього немає. */
 function sourceColumns(
   register: CatalogEntryRegister,
   source: SourceShape
@@ -1057,19 +1055,17 @@ function registerQueryMap(
   way: ReadWay
 ): Row {
   const register = way.register(index, query.register)
+  const { source } = query
+  const [name, path] =
+    typeof source === "string"
+      ? [source, "source"]
+      : [source.virtualTable, "source.virtualTable"]
   const columns =
-    sourceColumns(register, query.source) ??
-    way.missing(
-      {
-        object: register.id,
-        name: (query.source as { virtualTable: string }).virtualTable,
-      },
-      "source.virtualTable"
-    )
+    sourceColumns(register, source) ??
+    way.missing({ object: register.id, name }, path)
   // Поля без імен (`limit`, `offset`, `count`, параметри моменту) — як є.
   const out: Row = { ...query, register: way.registerOut(register) }
-  const { source } = query
-  if (source !== "movements" && source.recorder !== undefined) {
+  if (typeof source !== "string" && source.recorder !== undefined) {
     // Документ-реєстратор — об'єкт каталогу: мітку виду для
     // `p_recorder_type` сервер бере з його запису.
     out.source = {

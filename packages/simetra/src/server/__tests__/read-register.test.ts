@@ -5,7 +5,9 @@ import { ID, OTHER } from "./fixtures"
 import {
   DOC,
   OTHER_DOC,
+  RATES,
   STOCK,
+  recordsCatalog,
   registerCatalog,
   stock,
 } from "./register-fixtures"
@@ -284,6 +286,53 @@ describe("prepareRead: register sources", () => {
     ).toEqual(invalid("source.virtualTable"))
   })
 
+  // Записи — той самий будівник, що й рухи: різні лише таблиця й ключ.
+  const recordsOf = (query: object) => {
+    const prepared = prepareRead(recordsCatalog, {
+      source: "records",
+      ...query,
+    })
+    return "error" in prepared ? prepared : prepared.plan.statement
+  }
+
+  it("a records page is ordered by the record key; an empty key adds no order", () => {
+    expect(
+      recordsOf({
+        register: RATES,
+        where: { attribute: "region", op: "isNull" },
+        limit: 5,
+      })
+    ).toEqual({
+      text:
+        `SELECT jsonb_build_object('org_id', t."org_id", 'region_id', t."region_id",` +
+        ` 'rate', t."rate"::text)::text AS row FROM "public"."rates" t` +
+        ` WHERE t."region_id" IS NULL ORDER BY t."org_id", t."region_id" LIMIT $1`,
+      params: ["5"],
+    })
+    expect(
+      recordsOf({ register: { ...RATES, name: "Banner" }, limit: 5 })
+    ).toEqual({
+      text:
+        `SELECT jsonb_build_object('rate', t."rate"::text)::text AS row` +
+        ` FROM "public"."banner" t LIMIT $1`,
+      params: ["5"],
+    })
+  })
+
+  it.each([
+    ["records of an accumulation register", STOCK, "records"],
+    ["movements of an information register", RATES, "movements"],
+  ])("%s are command.invalid at source", (_name, register, source) => {
+    expect(recordsOf({ register, source, limit: 5 })).toEqual({
+      error: {
+        code: "command.invalid",
+        path: "source",
+        pathKind: "structural",
+        object: register,
+      },
+    })
+  })
+
   it("an unknown register is command.invalid at register, without object", () => {
     expect(
       statementOf({
@@ -504,8 +553,8 @@ describe("groups of a register", () => {
         {
           ...stock,
           movements: {
-            ...stock.movements,
-            columns: stock.movements.columns.map((c) =>
+            ...stock.movements!,
+            columns: stock.movements!.columns.map((c) =>
               c.name === "item" ? { ...c, type: "Json" as const } : c
             ),
           },

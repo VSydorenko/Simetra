@@ -92,6 +92,47 @@ export const stock: RuntimeRegister = {
     },
   ],
   readHash: "0".repeat(64),
+  signal: true,
+}
+
+const REGION = column("region", "region_id", "UUID", "uuid")
+const RATE = column("rate", "rate", "Numeric", "numeric(18,4)")
+
+export const RATES_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5e"
+export const RATES = { kind: "InformationRegister" as const, name: "Rates" }
+
+/** Незалежний регістр відомостей: джерело `records` з ключем запису. */
+export const rates: RuntimeRegister = {
+  id: RATES_ID,
+  kind: "InformationRegister",
+  name: "Rates",
+  kindLabel: "rates",
+  fields: [
+    { ...REGION, role: "dimension" },
+    { ...RATE, role: "resource" },
+  ],
+  records: {
+    table: { schema: "public", name: "rates" },
+    columns: [ORG, REGION, RATE],
+    key: ["org_id", "region_id"],
+  },
+  virtualTables: [],
+  readHash: "2".repeat(64),
+  signal: true,
+}
+
+/** Регістр-одинак без скоупу: ключ запису порожній. */
+export const banner: RuntimeRegister = {
+  ...rates,
+  id: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5f",
+  name: "Banner",
+  kindLabel: "banner",
+  fields: [{ ...RATE, role: "resource" }],
+  records: {
+    table: { schema: "public", name: "banner" },
+    columns: [RATE],
+    key: [],
+  },
 }
 
 const postOf = (name: string, registers: readonly string[]) => ({
@@ -128,4 +169,10 @@ export const registerCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   ...catalog,
   objects: [...catalog.objects, doc, otherDoc],
   registers: [stock],
+})
+
+/** Той самий каталог із регістрами відомостей `Rates` і `Banner`. */
+export const recordsCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
+  ...registerCatalog,
+  registers: [stock, rates, banner],
 })

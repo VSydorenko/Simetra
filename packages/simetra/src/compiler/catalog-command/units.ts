@@ -158,6 +158,7 @@ export interface CatalogCommandInput {
     Contracts,
     | "rights"
     | "access"
+    | "registers"
     | "roles"
     | "users"
     | "membershipSources"

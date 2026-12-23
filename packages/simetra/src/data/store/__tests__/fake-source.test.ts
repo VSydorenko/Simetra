@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from "vitest"
 import {
   catalogEntryAttribute,
+  catalogEntryRecords,
   catalogEntryRegister,
   catalogEntrySection,
 } from "../../../model/runtime/__tests__/entries"
@@ -507,6 +508,33 @@ describe("fake server: register pages", () => {
     expect(await read(fake, page({ limit: 1 }))).toStrictEqual({ rows: [C] })
   })
 
+  it("serves the records of an information register", async () => {
+    const RATES = { kind: "InformationRegister", name: "Rates" } as const
+    const fake = createFakeSource({
+      objects: OBJECTS,
+      registers: [
+        catalogEntryRecords({
+          records: { columns: [org, qty], key: ["org_id"] },
+        }),
+      ],
+    })
+    fake.setRegisterRows(RATES, "records", [
+      { org: key(2), qty: "1" },
+      { org: key(1), qty: "2" },
+    ])
+    expect(
+      await read(fake, page({ register: RATES, source: "records" }))
+    ).toStrictEqual({
+      rows: [
+        { org: key(1), qty: "2" },
+        { org: key(2), qty: "1" },
+      ],
+    })
+    expect(() => fake.setRegisterRows(RATES, "movements", [])).toThrow(
+      "fake: unknown source InformationRegister.Rates movements"
+    )
+  })
+
   it("orders an enumeration key column by the declared order", async () => {
     const fake = registerSetup()
     fake.setRegisterRows(STOCK, "turnovers", [
@@ -577,6 +605,41 @@ describe("fake server: register pages", () => {
   ])("refuses over the budget %s", async (_name, responseRows, over) => {
     const fake = registerSetup({ responseRows })
     expect(await read(fake, page(over))).toMatchObject(tooLarge)
+  })
+
+  // Дзеркало `isSourcePage` сервера: порожнє значення — теж значення ключа.
+  it.each<[string, object, unknown]>([
+    [
+      "refuses a key column with isNull",
+      { attribute: "line", op: "isNull" },
+      tooLarge,
+    ],
+    [
+      "refuses a key column with isNull under a double not",
+      { not: { not: { attribute: "line", op: "isNull" } } },
+      tooLarge,
+    ],
+    [
+      "cuts a key column that is not empty",
+      { not: { attribute: "line", op: "isNull" } },
+      { rows: [C], more: true },
+    ],
+  ])("over the budget %s", async (_name, line, expected) => {
+    const fake = registerSetup({ responseRows: 1 })
+    fake.setRegisterRows(STOCK, "movements", [
+      { ...A, line: null },
+      { ...B, line: null },
+      A,
+      C,
+    ])
+    const recorders = {
+      attribute: "recorder",
+      op: "in",
+      value: [shipment(1), shipment(2)],
+    }
+    expect(
+      await read(fake, page({ where: { and: [recorders, line] } }))
+    ).toMatchObject(expected as object)
   })
 
   it("refuses the groups of a register", async () => {

@@ -225,6 +225,9 @@ describe("register read forms", () => {
       }),
     ],
     ["movements count", { register, source: "movements", count: true }],
+    ["records page", page("records")],
+    ["records count", { register, source: "records", count: true }],
+    ["records groups", { register, source: "records", groupBy: [] }],
     ["balance without parameters", page({ virtualTable: "balance" })],
     [
       "balance with at, recorder and inclusive",
@@ -293,20 +296,27 @@ describe("register read forms", () => {
   })
 
   it("refuses an unknown virtual table at its path", () => {
-    expect(failure(page({ virtualTable: "slice" }))?.path).toEqual([
-      "source",
-      "virtualTable",
-    ])
+    expect(failure(page({ virtualTable: "slice" }))).toMatchObject({
+      path: ["source", "virtualTable"],
+      message: expect.stringMatching(
+        /^read\.virtual-table-unknown: .*"records"/
+      ),
+    })
     expect(failure(page({ at: "2026-03-01T10:00:00Z" }))?.path).toEqual([
       "source",
       "virtualTable",
     ])
   })
 
-  it("refuses a source that is neither movements nor an object", () => {
-    expect(failure(page("totals"))?.path).toEqual(["source"])
-    expect(failure(page(null))?.path).toEqual(["source"])
-  })
+  it.each(["totals", "record", null])(
+    "refuses the source %j, which is neither a table nor an object",
+    (source) => {
+      expect(failure(page(source))).toMatchObject({
+        path: ["source"],
+        message: expect.stringMatching(/^read\.source-unknown: .*"records"/),
+      })
+    }
+  )
 
   it.each(["2026-03-01", "2026-03-01T10:00:00", "2026-02-31T10:00:00Z", "x"])(
     "refuses at %s without a zone or a real day",
