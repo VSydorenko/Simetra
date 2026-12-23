@@ -340,6 +340,103 @@ export function describeDefinerAdoption(): void {
       })
     })
 
+    // Прийом бази одразу після `apply` тієї самої теки (#1230): лише жива база
+    // показує, які гранти вертає каталог і які з них прибирає еталон теки
+    it("the folder the database was applied from keeps its declarations", async () => {
+      const existing = folder()
+      const declare = (
+        schema: string,
+        name: string,
+        sql: string,
+        callers: string[],
+        n: number
+      ) => {
+        existing.set(`sql/${schema}/${name}.sql`, `${sql}\n`)
+        existing.set(
+          `sql/${schema}/${name}.functions.json`,
+          JSON.stringify({
+            functions: [{ id: uuid(n), function: { schema, name }, callers }],
+          })
+        )
+      }
+      const fn = (
+        name: string,
+        returns: string,
+        security: string,
+        body: string
+      ) =>
+        `CREATE FUNCTION ${name}() RETURNS ${returns} LANGUAGE plpgsql VOLATILE ${security} SET search_path = '' AS $$ BEGIN ${body} END $$;`
+      const definer = "SECURITY DEFINER"
+      declare(
+        "public",
+        "k_definer",
+        fn("public.k_definer", "void", definer, "NULL;"),
+        [],
+        9401
+      )
+      declare(
+        "public",
+        "k_trigger",
+        fn("public.k_trigger", "trigger", "", "RETURN NEW;"),
+        [],
+        9402
+      )
+      declare(
+        "public",
+        "k_invoker",
+        fn("public.k_invoker", "void", "", "NULL;"),
+        ["user"],
+        9403
+      )
+      declare(
+        "closed",
+        "k_closed",
+        fn("closed.k_closed", "void", definer, "NULL;"),
+        [],
+        9404
+      )
+      await inAdoptedTarget(
+        "",
+        async (ctx) => {
+          const adopted = await adopt(ctx, ctx.existing)
+          const kept = [...adopted.files]
+            .filter(([p]) => /\/k_.*functions\.json$/.test(p))
+            .flatMap(([p]) => declarations(adopted, p))
+            .map((d) => [
+              (d.function as { name: string }).name,
+              d.id,
+              d.callers,
+            ])
+          const loose = [...adopted.files]
+            .filter(
+              ([p, t]) => p.startsWith("sql/") && /(GRANT|REVOKE)/.test(t)
+            )
+            .map(([, t]) => t.trim())
+          expect({
+            kept: kept.sort(),
+            loose,
+            diagnostics: adopted.diagnostics.map((d) => [d.code, d.params]),
+          }).toEqual({
+            kept: [
+              ["k_closed", uuid(9404), []],
+              ["k_definer", uuid(9401), []],
+              ["k_invoker", uuid(9403), ["user"]],
+              ["k_trigger", uuid(9402), []],
+            ],
+            loose: [],
+            diagnostics: [],
+          })
+          // Тека, яку вже писав `introspect`: `apply` і два прийоми поспіль
+          // не змінюють жодного байта
+          const { model: written } = await compiledFolder(adopted.files)
+          await apply(ctx.target, written!)
+          for (let run = 0; run < 2; run += 1)
+            expect((await adopt(ctx, adopted.files)).changes).toEqual([])
+        },
+        existing
+      )
+    })
+
     it("only the owner and no guard: no declaration, the REVOKE stays verbatim, the compile has nothing to guard (Р-980-3)", async () => {
       await inAdoptedTarget(`${rpc("NULL;")}\n${ONLY_OWNER}`, async (ctx) => {
         const adopted = await adopt(ctx, ctx.existing)
@@ -865,9 +962,7 @@ export function describeDefinerAdoption(): void {
             byCode(adopted, "introspect.definer-callers-drift").map(
               (d) => d.params
             )
-          ).toEqual([
-            { function: "public.kept_user", declared: "user", actual: "none" },
-          ])
+          ).toEqual([{ functions: "public.kept_user [user] / []" }])
         }
       )
     })
