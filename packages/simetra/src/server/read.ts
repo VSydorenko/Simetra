@@ -180,7 +180,7 @@ function cardProjection(object: RuntimeObject): string {
 }
 
 /**
- * Проєкція рядка картки за описами реквізитів: `to_jsonb(t)` таблиці об'єкта
+ * Проєкція рядка картки за описами реквізитів: `to_jsonb(t.*)` таблиці об'єкта
  * без нормалізованих колонок пошуку. Джерела регістра — інша проєкція
  * ({@link sourceRowProjection}): функція з однією колонкою для `to_jsonb`
  * скалярна.
@@ -193,7 +193,7 @@ function rowProjection(attributes: readonly RuntimeAttribute[]): string {
   // Нормалізовані колонки пошуку — не поля: картка знімає їх тим самим
   // правилом, що й результат ядра.
   const json = rowWithoutSearch(
-    "to_jsonb(t)",
+    "to_jsonb(t.*)",
     attributes.flatMap((a) =>
       a.search === undefined ? [] : [{ name: a.search }]
     )

@@ -70,6 +70,8 @@ export interface ExpressionCallProblem {
   call: string
   /** Функція сесії Supabase (`sql.provider-function-foreign`). */
   foreign?: true
+  /** Ім'я `f` запису `x.f`: підказка називає вихід, коли це колонка. */
+  attribute?: string
 }
 
 /**
@@ -120,6 +122,9 @@ export function expressionCallDiagnostic(
   return diagnostic("sql.expression-call-not-allowed", file, pointer, {
     unit,
     call: problem.call,
+    ...(problem.attribute === undefined
+      ? {}
+      : { attribute: problem.attribute }),
     ...at,
   })
 }

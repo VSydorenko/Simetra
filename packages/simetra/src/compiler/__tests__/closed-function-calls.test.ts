@@ -7,6 +7,7 @@ import {
 } from "simetra/model"
 import { repairKeys, type Diagnostic } from "../diagnostics"
 import { staticFormSources } from "../sql/closed-forms"
+import { callSites } from "../sql/call-sites"
 import { checkFunctionCallers } from "../sql/function-callers"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
@@ -110,11 +111,9 @@ function judge(
   })
   const diagnostics = checkFunctionCallers({
     units,
-    objects,
     project,
     policies,
-    parse,
-    plpgsql,
+    sites: callSites({ units, objects, project, parse, plpgsql }),
   })
   return { units, policies, diagnostics }
 }

@@ -2077,15 +2077,16 @@ export function holdersOf(ctx: WriterContext, object: ObjectName): Subset[] {
 }
 
 /**
- * Invalidates the first loads in flight of the views that started before
- * `before`: a pair tombstone of the narrowing pass
- * rejects their answer, and a view never loaded has no re-read — the load
- * runs again (П12). A load that started later read under the new rights.
+ * Invalidates the loads in flight of the views that started before `before`,
+ * of a shown view as well as the first one: the marks of an answer older than
+ * the narrowing (`atEnd`, `truncated`, the composition) count rows of the old
+ * rights, so the load runs again, as after a purge (П12). A load that started
+ * later read under the new rights.
  */
 export function invalidateLoads(views: Iterable<Subset>, before: number) {
   for (const s of views) {
     const state = s.targetState
-    if (!s.alive || s.purged || s.loaded || state.flight === undefined) continue
+    if (!s.alive || s.purged || state.flight === undefined) continue
     if ((state.flightEpoch ?? before) >= before) continue
     // Той самий предикат, що в `forget` (#465): політ, чия остання спроба вже
     // осіла (збійне перше завантаження), стоїть до свого `finally`, але рядків

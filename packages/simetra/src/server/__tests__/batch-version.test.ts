@@ -149,7 +149,7 @@ describe("the batch version rule over every batch of up to three operations", ()
   })
 })
 
-// Р-1061-8, спека позначки §5.4: рядок між операціями пакета змінила платформа.
+// `docs/architecture/posting.md` «Операції й пакет»: рядок між операціями пакета змінила платформа.
 describe("a platform change of the row between the operations of a batch", () => {
   const row = {
     object: { kind: "Catalog", name: "Client" },

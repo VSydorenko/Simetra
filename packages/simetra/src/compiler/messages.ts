@@ -874,6 +874,18 @@ const BARE_NAME = {
   },
 }
 
+/** Вихід для хибного збігу запису `x.f` зі згенерованою функцією. */
+const generatedAttribute = {
+  en: (name: unknown) =>
+    name === undefined
+      ? ""
+      : `Postgres reads x.${name} as a column and also as the call ${name}(x). If you mean the column, rename it, or give a caller that is a function with a text body SET search_path = ''. If you mean the call: `,
+  uk: (name: unknown) =>
+    name === undefined
+      ? ""
+      : `Postgres читає x.${name} і як колонку, і як виклик ${name}(x). Якщо йдеться про колонку, перейменуйте її або дайте викликачеві, коли він функція з рядковим тілом, SET search_path = ''. Якщо йдеться про виклик: `,
+}
+
 /**
  * Функцію множини впізнають за схемою та іменем, без аргументів: виклик її
  * перевантаження відмовлено так само, а заміна з підказки змінила б його зміст
@@ -1843,8 +1855,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.function} — функцію платформи чи згенеровану, якої SQL застосунку кликати не можна`,
     hint: {
-      en: "Application SQL calls only the platform functions that read, such as simetra.current_user_id(), and only the generated functions that read: lookups of predefined items, virtual tables of registers and membership functions. The other platform functions write the platform's tables and identities, and the other generated functions (save, post and unpost of a document, totals recalculation, movement wrappers, trigger functions) write tables of kinds: called from application SQL they would act past the commands and the rights.",
-      uk: "SQL застосунку кличе лише функції платформи, що читають, як-от simetra.current_user_id(), і лише згенеровані функції, що читають: пошук предвизначених, віртуальні таблиці регістрів і функції членства. Решта функцій платформи пишуть її таблиці й ідентичності, а решта згенерованих (save, post і unpost документа, перерахунок підсумків, обгортки рухів, тригерні функції) пишуть таблиці видів: викликані з SQL застосунку, вони діяли б повз команди й права.",
+      en: (p) =>
+        `${generatedAttribute.en(p.attribute)}Application SQL calls only the platform functions that read, such as simetra.current_user_id(), and only the generated functions that read: lookups of predefined items, virtual tables of registers and membership functions. The other platform functions write the platform's tables and identities, and the other generated functions (save, post and unpost of a document, totals recalculation, movement wrappers, trigger functions) write tables of kinds: called from application SQL they would act past the commands and the rights.`,
+      uk: (p) =>
+        `${generatedAttribute.uk(p.attribute)}SQL застосунку кличе лише функції платформи, що читають, як-от simetra.current_user_id(), і лише згенеровані функції, що читають: пошук предвизначених, віртуальні таблиці регістрів і функції членства. Решта функцій платформи пишуть її таблиці й ідентичності, а решта згенерованих (save, post і unpost документа, перерахунок підсумків, обгортки рухів, тригерні функції) пишуть таблиці видів: викликані з SQL застосунку, вони діяли б повз команди й права.`,
     },
   },
   "sql.expression-call-not-allowed": {
@@ -1853,8 +1867,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} — функцію, якої вираз кликати не може`,
     hint: {
-      en: "Postgres evaluates a view, a policy expression and the default, generated, CHECK and index expressions of an adopted table on every read or write, also by the API role, so they call only allowlisted builtins (unqualified or pg_catalog.<name>), functions of the model by schema and name, and listed provider functions (a Supabase session function, such as auth.uid(), is sql.provider-function-foreign). A column default may also call nextval('<schema>.<sequence>') of a sequence of the model. set_config, functions that execute SQL text and other functions are refused in every file, debt included. Move the logic into a function of the model and call it by its qualified name, or into a command of the object.",
-      uk: "Postgres обчислює подання, вираз політики й вирази за замовчуванням, генеровані, CHECK та індексів прийнятої таблиці на кожному читанні чи записі, зокрема ролі API, тож вони кличуть лише вбудовані з переліку (некваліфіковані чи pg_catalog.<ім'я>), функції моделі за схемою й іменем і поіменні функції провайдера (функція сесії Supabase, як-от auth.uid(), — sql.provider-function-foreign). Значення колонки за замовчуванням може ще кликати nextval('<схема>.<послідовність>') послідовності моделі. set_config, функції, що виконують текст SQL, та інші функції відмовляються в будь-якому файлі, борг включно. Перенесіть логіку у функцію моделі й кличте її кваліфікованим іменем або в команду об'єкта.",
+      en: (p) =>
+        `${generatedAttribute.en(p.attribute)}Postgres evaluates a view, a policy expression and the default, generated, CHECK and index expressions of an adopted table on every read or write, also by the API role, so they call only allowlisted builtins (unqualified or pg_catalog.<name>), functions of the model by schema and name, and listed provider functions (a Supabase session function, such as auth.uid(), is sql.provider-function-foreign). A column default may also call nextval('<schema>.<sequence>') of a sequence of the model. set_config, functions that execute SQL text and other functions are refused in every file, debt included. Move the logic into a function of the model and call it by its qualified name, or into a command of the object.`,
+      uk: (p) =>
+        `${generatedAttribute.uk(p.attribute)}Postgres обчислює подання, вираз політики й вирази за замовчуванням, генеровані, CHECK та індексів прийнятої таблиці на кожному читанні чи записі, зокрема ролі API, тож вони кличуть лише вбудовані з переліку (некваліфіковані чи pg_catalog.<ім'я>), функції моделі за схемою й іменем і поіменні функції провайдера (функція сесії Supabase, як-от auth.uid(), — sql.provider-function-foreign). Значення колонки за замовчуванням може ще кликати nextval('<схема>.<послідовність>') послідовності моделі. set_config, функції, що виконують текст SQL, та інші функції відмовляються в будь-якому файлі, борг включно. Перенесіть логіку у функцію моделі й кличте її кваліфікованим іменем або в команду об'єкта.`,
     },
   },
   "sql.provider-function-foreign": {
