@@ -803,12 +803,17 @@ export const CELLS: readonly Cell[] = [
     [[], "unowned", GIVEN_KEPT, { unowned: true }],
     ...each(KEY, "skipped marked", KEPT, { unowned: true }),
     // Без власника судиться пара відповіді, а не збережена.
-    // DP<R тут клітинки не має, також над EH<R: `main` рядок віддає, А.2 —
-    // відмовляє, але запис без власника живе лише в межах `commit`, тож цього
-    // стану справжній код не досягає. Без запису його судить рядок 24.
+    // Запис без власника живе лише в межах `commit`, тож рядків 50 і 51
+    // справжній код досі не досягає. Без запису той самий суд — рядок 24.
     [["P:T"], "skipped marked", KEPT, { ...moved, unowned: true }],
     [["HZ:T"], "skipped marked", KEPT, { ...moved, unowned: true }],
     [["DP"], "skipped denied", KEPT, { ...moved, unowned: true }],
+    [
+      ["DP<R"],
+      "skipped denied",
+      KEPT,
+      { ...moved, unowned: true, divergence: 50 },
+    ],
     [[], "unowned", GIVEN_KEPT, { ...moved, unowned: true }],
     [[], "skipped epoch", KEPT, { unowned: true, epoch: "other" }],
   ]),
@@ -817,6 +822,12 @@ export const CELLS: readonly Cell[] = [
     // Без власника запис живе в межах одного `commit`: ні EH чи RS, ні переїзд
     // не судяться, лише епоха й позначки.
     [[], "unowned", GIVEN_HIDDEN, { ...moved, unowned: true }],
+    [
+      ["DP<R"],
+      "skipped denied",
+      OLD_STILL,
+      { ...moved, unowned: true, divergence: 51 },
+    ],
   ]),
   ...of("write-back", "EH>R", [[[], "skipped slot", HIDDEN]]),
   ...of("write-back", "RS<R", [[[], "skipped slot", GONE_TAIL]]),
