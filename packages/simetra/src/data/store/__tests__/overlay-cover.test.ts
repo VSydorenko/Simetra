@@ -170,24 +170,25 @@ describe.each(RULE)("$name: leaves $leaves", ({ older, newer, leaves }) => {
 
 /*
  * Відмова `command.internal` з відкритим перечитуванням, а людина вже пише
- * нове в те саме поле. `written` — сервер встиг записати й відмовлене: тоді
- * нове йому суперечить, і рядок показує власний `conflict`, а не стару відмову.
+ * нове в те саме поле. `foreign` — таке саме значення тим часом записав інший
+ * автор: нове йому суперечить, і рядок показує власний `conflict`, а не стару
+ * відмову.
  */
 describe("a new update over failed command.internal, its re-read open: the row does not stay failed", () => {
   it.each([
-    { form: "with a base", base: { title: "b" }, written: false },
-    { form: "without a base", base: undefined, written: false },
-    { form: "with a base", base: { title: "b" }, written: true },
-    { form: "without a base", base: undefined, written: true },
+    { form: "with a base", base: { title: "b" }, foreign: false },
+    { form: "without a base", base: undefined, foreign: false },
+    { form: "with a base", base: { title: "b" }, foreign: true },
+    { form: "without a base", base: undefined, foreign: true },
   ])(
-    "$form, the refused value written: $written",
-    async ({ base, written }) => {
+    "$form, the same value written by another author: $foreign",
+    async ({ base, foreign }) => {
       const t = await open()
       const write = (title: string, over: Values | undefined) =>
         over === undefined ? t.command({ title }) : t.edit({ title }, over)
       holdReads(t.h.fake)
       const refused = write("b", base && { title: "t1" })
-      if (written) t.h.fake.edit(TASK, K, { title: "b" })
+      if (foreign) t.h.fake.edit(TASK, K, { title: "b" })
       await t.answer(INTERNAL)
       expect(t.row().state).toBe("failed")
       expect(t.h.inspect.keyBusy(TASK, K)).toBe(true)
@@ -203,7 +204,7 @@ describe("a new update over failed command.internal, its re-read open: the row d
       t.h.fake.deliverAll()
       await settle()
       await t.answer()
-      if (written) {
+      if (foreign) {
         expect(t.row().state).toBe("conflict")
         expect(await newer.settled).toMatchObject({
           ok: false,

@@ -46,7 +46,8 @@ export interface DataWriter {
    * keeps the refusal — and the newer one, made from the refused values, is
    * checked against the bases of the refused one. A newer update replaces
    * every other refusal it covers too, on a busy key as on a free one, without
-   * taking its base. An `unknown` that settles behind the newer update stays
+   * taking its base; a refused edit with `baseValues` is covered only by an
+   * edit with `baseValues`, an erased refusal by any newer mutation. An `unknown` that settles behind the newer update stays
    * with its actions until that update settles `ok`.
    *
    * With `baseValues` — the value of each field of `values` when the edit
