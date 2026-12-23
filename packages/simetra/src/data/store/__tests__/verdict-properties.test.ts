@@ -494,6 +494,75 @@ describe("an answer older than the mark, author by author", () => {
   })
 })
 
+/** The marks of the row itself: over the key or the pair S. */
+const OVER_ROW: Record<string, Place> = {
+  hideKeys: hide,
+  hideOwner: (w) => w.epochs.hide(keyId(TASK, K1)),
+  async "an evicted mark of the key"(w) {
+    await purge({ keys: [K1] })(w)
+    w.evict()
+  },
+  async "an evicted mark of the pair"(w) {
+    await purge({ scope: S })(w)
+    w.evict()
+  },
+}
+/** The first snapshot, the mark of the pair T and its author. */
+const OVER_PAIR: Record<
+  string,
+  readonly [first: RightsSnapshot, place: Place, by: MarkAuthor]
+> = {
+  "a buried pair": [BOTH, purge({ scope: T }), "purgeScope"],
+  // Ті самі права новим знімком: звуження поховало б і пару S.
+  "a denied pair": [scopes(S), (w) => w.rights(scopes(S)), "barrier"],
+}
+
+// Правило нижчої версії (рядок 29) стоїть на тому, що видиме значення живого
+// запису не старше за позначку, яка його покриває (А.3). Епоху прийнятих
+// значень читає `remove`, тож доказ відсутності — частина послідовності.
+describe("a live row under a mark of its own and a mark of the other pair", () => {
+  const cases = Object.keys(OVER_ROW).flatMap((over) =>
+    Object.keys(OVER_PAIR).flatMap((pair) =>
+      ([4, 6] as const).map((version) => [over, pair, version] as const)
+    )
+  )
+  it.each(cases)("%s, %s, an answer of version %i", async (over, pair, v) => {
+    const [first, place, by] = OVER_PAIR[pair]!
+    const w = await world(first)
+    const put = (at: number, title: string, version: number, org = S) => {
+      const row = { ...w.answer(title, { org }), version }
+      w.write((s) => void w.rows.put(s, row, at, true))
+    }
+    put(w.start(), "old", 5)
+    const at = w.start()
+    await OVER_ROW[over]!(w)
+    const before = w.journal.marks.length
+    await place(w)
+    expect(w.journal.marks.slice(before).map((m) => m.by)).toEqual([by])
+    put(w.start(), "new", 5)
+    const absence = w.start()
+    expect([w.shown(), w.fired()]).toEqual(["new", []])
+
+    // Нижча версія переїзду не доводить (`main` рядок ще ховає), вища ховає.
+    put(at, "late", v, T)
+    expect(v === 4 ? ["new", undefined] : [undefined]).toContain(w.shown())
+    expect(w.fired()).toEqual([])
+    // Схованого рядка стара відповідь зі збереженої пари не вертає.
+    if (w.shown() === undefined) put(at, "late", 5)
+    expect(w.shown()).not.toBe("late")
+    expect(w.fired()).toEqual([])
+
+    // Доказ, старший за хвіст, ховає значення; показує його лише хвіст, а не
+    // відповідь, що стартувала разом з доказом.
+    w.write((s) => w.rows.remove(s, K1, absence))
+    put(absence, "beside", 6)
+    expect([w.shown(), w.fired()]).toEqual([undefined, []])
+    put(w.start(), "tail", 7)
+    expect([w.shown(), w.fired()]).toEqual(["tail", []])
+    w.close()
+  })
+})
+
 describe("the lines of a tabular section", () => {
   /** The pair of the header; the scope of the lines before the mark, late. */
   type Lines = {
