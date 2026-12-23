@@ -28,6 +28,7 @@ import {
   judgeCovered,
   judgeFull,
   judgeNoRun,
+  judgeNoop,
   judgeReplaced,
   judgeSurface,
   judgeWire,
@@ -419,6 +420,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
           p.status()?.state === "settled"
       )
       .map(([p]) => p)
+    judgeNoop(call, verdict)
     judgeReplaced(call, replaced, verdict)
     judgeFull(call, verdict)
   }

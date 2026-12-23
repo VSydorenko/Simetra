@@ -21,6 +21,7 @@ import {
   judgeFull,
   judgeReplaced,
   judgeNoRun,
+  judgeNoop,
   judgeSurface,
   judgeWire,
   judgeWrite,
@@ -95,7 +96,6 @@ export interface StepJudgements {
 export const EXCEPTION_JUDGES: Readonly<
   Record<JournalException, readonly JudgeName[]>
 > = {
-  "ЗП-2": ["Б2"],
   "ЗП-3": ["І-поле", "І-поле: виклик"],
   "ЗП-4": ["таблиця дій", "прив'язка"],
 }
@@ -128,7 +128,8 @@ export const STEP_VERDICTS: Readonly<
   В18: ["НТП (б)", "НТП: немає run"],
   // Гілка скасованого попередника: клітинка — база, НТП (а) вимоглива.
   "В18.cancel": ["НТП (а)"],
-  В19: ["НТП (б)", "НТП: немає run"],
+  // `noop`: нічого не йде й у журнал не стає, тож судити є лише Б2.
+  В19: ["Б2"],
   В20: ["прив'язка", "НТП: дія без run"],
   В21: ["НТП (б)", "НТП: немає run"],
   В22: ["НТП (а)"],
@@ -310,7 +311,8 @@ const IN_FLIGHT: ReadonlySet<string> = new Set(["queued", "pending"])
 /**
  * The steps whose verdict names НВП (the plan's table «Кроки й вердикт»):
  * НВП is Ж3, which judges only the header property, so each of them gets a
- * judgement of Ж3 there. В21 (line deltas only) has no НВП by §5.8.
+ * judgement of Ж3 there. В21 (line deltas only) has no НВП by §5.8; В19 is a
+ * local `noop`, never in the journal Ж3 judges (Б2 judges it).
  */
 export const NVP_STEPS: readonly Stimulus[] = [
   "В1",
@@ -329,7 +331,6 @@ export const NVP_STEPS: readonly Stimulus[] = [
   "В14",
   "В15",
   "В18",
-  "В19",
   "В20",
   "В22",
   "В23",
@@ -542,6 +543,7 @@ export function journalJudges(): JournalJudges {
               facts.statusOf(p)?.state === "settled"
           )
           .map(([p]) => j(p))
+        judgeNoop(j(made), verdict)
         judgeReplaced(j(made), replaced, verdict)
         judgeFull(j(made), verdict)
         // Дія `overwrite` раннера — цей виклик.

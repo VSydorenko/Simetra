@@ -27,8 +27,12 @@ import {
 } from "./write-fate-judge"
 import {
   carriesAll,
+  changedOf,
+  discardedOf,
   expectedBases,
   handedOver,
+  isNoop,
+  settledNoop,
   type EditFacts,
 } from "./journal-base"
 import {
@@ -222,13 +226,14 @@ type JournalStateOfCall = (typeof JOURNAL_STATES)[number]
 
 /**
  * Лічильники прогонів профілю запису: оракул без своїх станів порожній
- * (поле, рівне базі; другий `run` версійного шляху; клітинка — передана
+ * (відкинуте поле; другий `run` версійного шляху; клітинка — передана
  * база, відмінна від `baseValues`; відмова `conflict` `fields` CAS
  * фейка; кожен стан Ж3; відмова межі журналу; старт, чию локальну відмову
  * судили, і не судили — рядок не підтверджено).
  */
-export const writeCounters = {
-  equalToBase: 0,
+const emptyWriteCounters = () => ({
+  /** Fields equal to their base a judged `noop` or `run` left out. */
+  discarded: 0,
   secondRuns: 0,
   /** A cell judged equal to a base a refused edit handed over, not the caller's. */
   baseHanded: 0,
@@ -267,31 +272,12 @@ export const writeCounters = {
     JournalStateOfCall,
     number
   >,
-}
+})
+export const writeCounters = emptyWriteCounters()
 
 /** Zeroes the counters before a property. */
-export function resetWriteCounters() {
-  writeCounters.equalToBase = 0
-  writeCounters.secondRuns = 0
-  writeCounters.baseHanded = 0
-  writeCounters.leftOnSettle = 0
-  writeCounters.fieldsRefusals = 0
-  writeCounters.journalFull = 0
-  writeCounters.localJudged = 0
-  writeCounters.localUnjudged = 0
-  writeCounters.versionMoved = 0
-  writeCounters.versionChained = 0
-  writeCounters.versionKept = { foreign: 0, older: 0, epoch: 0, refused: 0 }
-  writeCounters.unsureFree = 0
-  writeCounters.freeReplace = 0
-  writeCounters.rereads = emptyRereads()
-  writeCounters.removedErasures = 0
-  writeCounters.settledOk = { update: 0, markDeletion: 0, create: 0 }
-  writeCounters.placed = 0
-  writeCounters.ownLeft = 0
-  writeCounters.typeErrors = 0
-  for (const state of JOURNAL_STATES) writeCounters.states[state] = 0
-}
+export const resetWriteCounters = () =>
+  Object.assign(writeCounters, emptyWriteCounters())
 
 /** The Ж3 states no check of the property saw. */
 export const unseenJournalStates = () =>
@@ -401,6 +387,8 @@ export function createWriteModel(deps: WriteModelDeps) {
   const settled = (attempt: ModelAttempt, result: MutationResult) => {
     attempt.result = result
     attempt.settledAt = deps.now()
+    // За полями виклику, не за формою результату: решту `ok` судить Ж1 нижче.
+    if (attempt.call !== undefined && isNoop(edit(attempt.call))) return
     const at = `${attempt.key} ${attempt.id}`
     if (result.ok && attempt.mustFail)
       deps.violation(`${at}: settled ok after close`)
@@ -671,6 +659,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       attempt.key = given.key
       attempt.scope = attempt.startScope = createScope(given.values)
     }
+    given = { ...given, values: changedOf(given.values, given.baseValues) }
     const ofKey = calls.filter((c) => c.key === given.key)
     // Новий запис вільного ключа замінює відмови, чиї поля він покриває, і
     // стерті (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»); на зайнятому стає в чергу.
@@ -723,6 +712,8 @@ export function createWriteModel(deps: WriteModelDeps) {
           : deps.storedScope(given.key),
     })
     attempt.call = made
+    // `noop` у журнал не стає: ні черги, ні бази, ні суду запису він не міняє.
+    if (isNoop(edit(made))) return made
     calls.push(made)
     bases.calling(edit(made))
     return made
@@ -769,6 +760,15 @@ export function createWriteModel(deps: WriteModelDeps) {
     prior.delete(made)
     const attempt = current(made)
     const status = statusOf(attempt)
+    if (isNoop(edit(made))) {
+      // І над закритим ядром та повним журналом: допуску `noop` не має.
+      const was = `${before?.ids} ${JSON.stringify(before?.rows)}`
+      const now = `${ids()} ${JSON.stringify(deps.rowsOf(made.key))}`
+      if (!settledNoop(made.key, status) || now !== was)
+        deps.violation(`${made.key}: Ж1: no local noop: ${was} → ${now}`)
+      writeCounters.discarded += discardedOf(edit(made))
+      return
+    }
     if (made.attempts.length > 1) bases.retried()
     else
       bases.called(
@@ -1073,8 +1073,8 @@ export function createWriteModel(deps: WriteModelDeps) {
 
   /**
    * Ж1 (другий `run`) і Ж2 (`client-write.md` «`update`: база — клітинки й версія», «`ok` лише з `run`»; «Конфлікт»):
-   * `run` несе дію й ключ виклику, рівно дані поля з
-   * тими самими значеннями, навіть рівні базі; `expectedValues` — клітинки
+   * `run` несе дію й ключ виклику, рівно поля, що відрізняються від бази, з
+   * даними значеннями; `expectedValues` — клітинки
    * цих полів при `baseValues`; версія з `baseValues` — версія рядка
    * сервера, якому дорівнює кожна клітинка.
    */
@@ -1135,7 +1135,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     if (op.action !== "update") return
     if (op.tabularSections !== undefined)
       flag("Ж2: an update call sent tabular sections")
-    // Рівно поля виклику з тими самими значеннями, навіть рівні базі.
+    // Рівно поля, які виклик змінює: рівних базі модель тут уже не має.
     const values = op.values ?? {}
     const given = Object.keys(made.values)
     if (
@@ -1170,8 +1170,8 @@ export function createWriteModel(deps: WriteModelDeps) {
           )
         else if (handedOver(edit(made), bases.baseOf(edit(made), f), f))
           writeCounters.baseHanded++
-        if (same(values[f], expected[f])) writeCounters.equalToBase++
       }
+      writeCounters.discarded += discardedOf(edit(made))
       // Версія спроби з `baseValues` — версія рядка, з яким звірено кожну
       // клітинку: рядок сервера на цій версії несе саме ці значення.
       if (!rowHolds)

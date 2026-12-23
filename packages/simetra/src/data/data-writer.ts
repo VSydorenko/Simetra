@@ -50,9 +50,14 @@ export interface DataWriter {
    *
    * With `baseValues` — the value of each field of `values` when the edit
    * began — their bases go as `expectedValues` (a concurrent change of
-   * another field is kept). Every given field is sent, even one equal to
-   * its base, and the update settles `{ ok: true }` only from the server's
-   * answer to its own `run`. A base is the value the user saw in the field:
+   * another field is kept). A field equal to its base, compared in the wire
+   * form of its type, is not sent, whatever the key queue holds: an earlier
+   * edit or refusal of that field keeps its value and actions. With a field
+   * left the update settles `{ ok: true }` only from the server's answer to
+   * its own `run`. With none left it is a local `noop`: it settles
+   * `{ ok: true, rows: [undefined], writtenVersions: [undefined] }` at once,
+   * outside the journal and without the write admission or a `run`, and
+   * leaves every refusal in place. A base is the value the user saw in the field:
    * over an own edit still in flight, the value of that edit
    * (`RowView.fields`). A base is a plain value (JSON, a `bigint`, or
    * an array with `bigint` items): anything else, at any depth, settles `conflict`, even when

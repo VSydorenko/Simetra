@@ -298,10 +298,10 @@ describe("core model", () => {
         runState.idleChecks,
         "no step in an idle window (write)"
       ).toBeGreaterThan(0)
-      // Ж1–Ж2 судили свої стани: поле, рівне базі, і повтор версійного шляху.
+      // Ж1–Ж2 судили свої стани: відкинуте поле й повтор версійного шляху.
       expect(
-        writeCounters.equalToBase,
-        "no field equal to its base sent (pinned)"
+        writeCounters.discarded,
+        "no field equal to its base discarded (pinned)"
       ).toBeGreaterThan(0)
       expect(
         writeCounters.secondRuns,

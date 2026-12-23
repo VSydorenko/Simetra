@@ -14,6 +14,8 @@ import {
   carriesAll,
   coversEdit,
   isBase,
+  isNoop,
+  settledNoop,
   wroteNothing,
   type EditFacts,
   type ExpectedBase,
@@ -44,7 +46,7 @@ import type {
  */
 
 /** A row of §5.13: the old behaviour the oracle keeps as an exception and #813 removes. */
-export type JournalException = "ЗП-2" | "ЗП-3" | "ЗП-4"
+export type JournalException = "ЗП-3" | "ЗП-4"
 
 /**
  * The closed list of old-code exceptions of the journal oracle, each a row
@@ -52,11 +54,7 @@ export type JournalException = "ЗП-2" | "ЗП-3" | "ЗП-4"
  * turns its branch of the oracle on while the path condition stays. The label
  * type stands apart from the list, so the list can become empty.
  */
-export const JOURNAL_EXCEPTIONS: readonly JournalException[] = [
-  "ЗП-2",
-  "ЗП-3",
-  "ЗП-4",
-]
+export const JOURNAL_EXCEPTIONS: readonly JournalException[] = ["ЗП-3", "ЗП-4"]
 
 /** Whether an old-code exception still excuses a judgement: only a label on the list does. */
 export const excused = (
@@ -179,8 +177,8 @@ export const covers = (newer: JudgedCall, older: JudgedCall): Tri =>
  * НТП (а) (§5.8): the `run` of a header call with a base carries
  * `expectedValues` of each field equal to its expected base: the caller's or
  * the one a refused edit handed over (for `overwrite` — `server` of its
- * snapshot, its base). Б2 (§5.2): a field equal to its base is never sent;
- * old code always sends it (ЗП-2).
+ * snapshot, its base). Б2 (§5.2): the `run` carries exactly the fields that
+ * differ from the base of the caller, no more and no fewer.
  */
 export function judgeWire(
   call: JudgedCall,
@@ -202,17 +200,45 @@ export function judgeWire(
       () =>
         `call ${call.seq} ${f}: expectedValues ${show(sent)}, its base ${show(expected.values)}, the caller's ${show(base[f])}`
     )
-    verdict(
-      "Б2",
-      [call.subject],
-      "proof",
-      !same(run.values[f], base[f]),
-      () =>
-        `call ${call.seq} ${f}: sent ${show(run.values[f])}, equal to its base`,
-      // Старий код шле поле, рівне базі, завжди (ЗП-2, «Було»).
-      () => "ЗП-2"
-    )
   }
+  const sent = Object.keys(run.values)
+  const changed = Object.keys(call.values)
+  verdict(
+    "Б2",
+    [call.subject],
+    "proof",
+    sent.length === changed.length &&
+      sent.every((f) => Object.hasOwn(call.values, f)),
+    () =>
+      `call ${call.seq}: the run carries ${sent.join(",")}, the call changes ${changed.join(",")}`
+  )
+}
+
+/**
+ * Б2 at the call (§5.2, the local `noop`): an `update` with a base settles as
+ * a `noop` at once exactly when no field differs from the base, and then the
+ * other mutations of the key stay as they were. Вирок — за полями, які
+ * порахувала модель, а не за формою результату: `ok` без `run` для зміненого
+ * поля — загублена правка.
+ */
+export function judgeNoop(call: JudgedCall, verdict: Verdict) {
+  if (call.method !== "update" || call.base === undefined) return
+  const owed = isNoop(call)
+  const settled = settledNoop(call.key, call.status())
+  const moved = [...call.before]
+    .filter(
+      ([p, at]) =>
+        p.status()?.state !== at.state || p.inJournal() !== at.inJournal
+    )
+    .map(([p]) => p.seq)
+  verdict(
+    "Б2",
+    [call.subject],
+    "proof",
+    owed === settled && (!owed || moved.length === 0),
+    () =>
+      `call ${call.seq} changes ${Object.keys(call.values).join(",") || "nothing"}: ${settled ? "a local noop" : `status ${call.status()?.state}`}, moved calls ${moved.join(",") || "none"}`
+  )
 }
 
 // ── НТП (б): наслідок на фейку ──

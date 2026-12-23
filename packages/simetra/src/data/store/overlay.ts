@@ -114,9 +114,9 @@ export interface UpdateOptions {
   /**
    * The value the user saw in each field of `values` when the edit began
    * (its base cell, in the main language); a field without one is `DataError`
-   * `data.base-values-incomplete`. Every given field is sent, even one equal to its base: only the
-   * server's answer to the attempt's own `run` settles it `ok` (`client-write.md` «`update`: база — клітинки й версія»). The
-   * cells are checked
+   * `data.base-values-incomplete`. A field equal to its base is not sent, and an update with no field
+   * left settles `ok` at once, outside the journal (`client-write.md` «`update`: база — клітинки й версія»). The
+   * cells of the sent fields are checked
    * against the confirmed row — or the answer of a re-read by key — before
    * the attempt and go on the wire as `expectedValues`; without a row to
    * check them the attempt settles `failed` without a `run`; a version
@@ -1481,6 +1481,35 @@ export function createOverlay(deps: {
       if (next.state === "queued") break
     }
     tidy(object, key)
+  }
+
+  /**
+   * Whether a field given to `update` equals its base in the wire form of its
+   * type (`operationToWire`). A value or a base that has no wire form equals
+   * nothing: the field is sent, and its attempt gives the refusal.
+   */
+  function equalsBase(
+    o: ObjectState,
+    field: string,
+    value: unknown,
+    base: unknown
+  ): boolean {
+    // Поле окремо: одне значення без форми дроту не вирішує за решту. Форму
+    // порівнюють закодованою, бо `5n` і `"5"` — те саме `BigInt`, а рівні
+    // значення чужого типу — помилка викликача, а не «без змін».
+    const mapped = operationToWire(index, {
+      action: "update",
+      object: o.ref,
+      id: "",
+      expectedVersion: 1,
+      values: { [field]: value },
+      expectedValues: { [field]: base },
+    })
+    return (
+      mapped.ok &&
+      mapped.value.action === "update" &&
+      equalValue(mapped.value.values, mapped.value.expectedValues)
+    )
   }
 
   /** The cells of a mutation: the caller's `baseValues` of its fields. */
@@ -2987,10 +3016,27 @@ export function createOverlay(deps: {
           "data.base-values-incomplete",
           what`update on ${on}: baseValues do not cover every field of values; pass a plain object: field → the value the user saw in it`
         )
-      // Хост чує `ok` лише з відповіді сервера на `run` цієї спроби, і
-      // `run` несе кожне дане поле (`client-write.md` «`update`: база — клітинки й версія», «Дріт»): поле, рівне базі, теж іде —
-      // чи значення між базою й сервером підтверджене, знає лише сервер.
-      const sent = Object.freeze({ ...values })
+      // Поле, рівне базі, — не правка: воно не йде за будь-якого стану черги,
+      // а попередник чи відмова того самого поля лишається зі своїм
+      // значенням (`client-write.md` «`update`: база — клітинки й версія»).
+      const sent: Values = Object.freeze(
+        based
+          ? Object.fromEntries(
+              Object.entries(values).filter(
+                ([f, value]) => !equalsBase(o, f, value, baseValues[f])
+              )
+            )
+          : { ...values }
+      )
+      // Слати нічого: до допуску, тож ні закрите ядро, ні повний журнал не
+      // відмовляють у тому, чого людина не міняла.
+      if (based && Object.keys(sent).length === 0)
+        return settledMutation(nextMutationId(), {
+          ok: true,
+          key,
+          rows: [undefined],
+          writtenVersions: [undefined],
+        })
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту.
       return admitNew(judge(object, key, { fresh: sent }), {

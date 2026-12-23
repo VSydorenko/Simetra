@@ -5,6 +5,7 @@ import {
   type KeyHold,
   type RefusedAt,
 } from "./journal-facts"
+import { isNoop } from "./journal-base"
 import { JOURNAL_MAX } from "./journal-oracle-keys"
 import {
   type ActionSnapshot,
@@ -153,6 +154,16 @@ export function countCall(facts: JournalFacts, made: CallRecord, tag: Tag) {
   const refused = before
     .filter(([c, s]) => REFUSED.has(s) && facts.inJournal(c))
     .map(([c]) => c)
+  // `noop` не правка: крок для нього один — попередник з іншим значенням.
+  if (isNoop({ values: made.values, base: made.baseValues })) {
+    if (
+      Object.entries(made.given ?? {}).some(([f, value]) =>
+        live.some((c) => carries(c, f) && !same(c.values[f], value))
+      )
+    )
+      tag(made, "В19")
+    return
+  }
   const erased = erasedNoBase.get(facts)?.get(made.key)
   if (erased !== undefined && erased.size >= 2) tag(made, "А2")
   if (made.method === "line") {
@@ -171,7 +182,6 @@ export function countCall(facts: JournalFacts, made: CallRecord, tag: Tag) {
   if (!oneField(made)) return
   const field = fieldOf(made)
   const base = made.baseValues![field]
-  const value = made.values[field]
   const fieldRefusals = refused.filter(
     (c) => oneField(c) && fieldOf(c) === field
   )
@@ -221,8 +231,6 @@ export function countCall(facts: JournalFacts, made: CallRecord, tag: Tag) {
     tag(made, "В18")
     for (const pred of carriers) follow(pred, "В18", made)
   }
-  if (same(value, base) && carriers.some((c) => !same(c.values[field], value)))
-    tag(made, "В19")
 }
 
 /** After each step: the transitions of public statuses into a refusal. */

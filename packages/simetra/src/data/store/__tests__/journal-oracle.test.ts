@@ -314,7 +314,7 @@ describe("journal model: the judges on every step", () => {
           { t: "field", k: 0, field: "title", value: "b", base: "shown" },
           { t: "refresh" },
           { t: "drain" },
-          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "field", k: 0, field: "title", value: "c", base: "shown" },
           { t: "answer", pick: 0, how: "failed" },
           { t: "remove", k: 0 },
           line("qty", 1),

@@ -84,7 +84,7 @@ const EXPECTED: Readonly<Record<keyof typeof QUEUE_SEQUENCES, Expected>> = {
   },
   toggle: {
     outcomes: ["unavailable", "ok", "ok"],
-    bases: ["a", "a", "b"],
+    bases: ["a", "a"],
     server: { title: "a" },
     first: "settled",
     counts: ["baseHanded", "leftOnSettle"],

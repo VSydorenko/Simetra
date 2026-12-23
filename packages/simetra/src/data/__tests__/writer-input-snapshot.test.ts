@@ -7,6 +7,7 @@ import type { DataRuntime } from "../runtime/runtime"
 import { failedWrite } from "./support"
 import {
   OBJECTS,
+  bigTask,
   ROOT_OBJECTS,
   ORG,
   TASK,
@@ -852,6 +853,68 @@ describe("a value the copy cannot carry is equal to nothing", () => {
       expect(h.fake.row(TASK, key(1))!.values.title).toEqual([
         foreign ? "x" : "a",
       ])
+    }
+  )
+})
+
+// Рівність поля й бази — у формі дроту типу (спека відмови поля §5.2): друга
+// половина таблиці — значення, рівні сирими, які форми дроту не мають. Їх
+// відкидання сховало б помилку викликача за `ok`.
+describe("a field is compared with its base in the wire form of its type", () => {
+  const NOOP = { ok: true, rows: [undefined], writtenVersions: [undefined] }
+  const update = async (
+    on: CatalogEntry[],
+    values: object,
+    baseValues: object
+  ) => {
+    const h = await opened(on)
+    // Повз копію записувача: ядро саме не має вірити рівним посиланням.
+    const m = runtimeHandleOf(h.runtime).core.update(
+      TASK,
+      key(1),
+      values as never,
+      { expectedVersion: 1, baseValues: baseValues as never }
+    )
+    return { h, result: await m.settled }
+  }
+
+  it.each([
+    { name: "a bigint and its text", value: 5n, base: "5" },
+    { name: "two equal bigints", value: 5n, base: 5n },
+    { name: "two nulls", value: null, base: null },
+  ])("BigInt, $name: no edit", async ({ value, base }) => {
+    const { h, result } = await update([bigTask], { big: value }, { big: base })
+    expect(result).toMatchObject(NOOP)
+    expect(h.sent()).toBe("[]")
+  })
+
+  it("Json, the keys in another order: no edit", async () => {
+    const { h, result } = await update(
+      JSON_TITLE,
+      { title: { a: 1, b: [2] } },
+      { title: { b: [2], a: 1 } }
+    )
+    expect(result).toMatchObject(NOOP)
+    expect(h.sent()).toBe("[]")
+  })
+
+  const point = new Point()
+  const broken = throwing()
+  it.each<{ name: string; on: CatalogEntry[]; field: string; value: unknown }>([
+    { name: "a number in a String", on: OBJECTS, field: "title", value: 5 },
+    { name: "undefined", on: OBJECTS, field: "title", value: undefined },
+    { name: "a number in a BigInt", on: [bigTask], field: "big", value: 5 },
+    { name: "an instance", on: JSON_TITLE, field: "title", value: point },
+    { name: "an unreadable", on: JSON_TITLE, field: "title", value: broken },
+  ])(
+    "$name on both sides equals nothing: the attempt gives the refusal",
+    async ({ on, field, value }) => {
+      const { result } = await update(
+        on,
+        { [field]: value },
+        { [field]: value }
+      )
+      expect(result).toMatchObject({ ok: false })
     }
   )
 })

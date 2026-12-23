@@ -36,6 +36,7 @@ import {
   judgeCovered,
   judgeFull,
   judgeNoRun,
+  judgeNoop,
   judgeReplaced,
   judgeWire,
   judgeWrite,
@@ -239,12 +240,87 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
     })
   })
 
-  it("ЗП-2 excuses a field sent equal to its base", () => {
-    const c = call({ seq: 0, values: { title: "a" }, base: { title: "a" } })
-    const wire = { values: { title: "a" }, expected: { title: "a" } }
-    expect(failures((v) => judgeWire(c, wire, v))).toEqual([
-      { judge: "Б2", pass: false, label: "ЗП-2" },
-    ])
+  describe("Б2: exactly the fields that differ from the base go", () => {
+    const red = [{ judge: "Б2", pass: false, label: undefined }]
+    const base = { title: "a", notes: "x" }
+
+    it.each([
+      { name: "the changed field alone", sent: { title: "b" }, failed: [] },
+      { name: "a field equal to its base too", sent: { ...base, title: "b" } },
+      { name: "none of the changed", sent: {} },
+    ])("the run carries $name", ({ sent, failed = red }) => {
+      const c = call({ seq: 0, values: { title: "b" }, base })
+      const wire = {
+        values: sent,
+        expected: Object.fromEntries(
+          Object.keys(sent).map((f) => [f, base[f as keyof typeof base]])
+        ),
+      }
+      expect(failures((v) => judgeWire(c, wire, v))).toEqual(failed)
+    })
+
+    const noopStatus = {
+      state: "settled",
+      result: {
+        ok: true,
+        key: K,
+        rows: [undefined],
+        writtenVersions: [undefined],
+      },
+    } as const
+    const row = { ref: K, version: 2, values: {} }
+    const written = {
+      state: "settled",
+      result: { ...noopStatus.result, rows: [row], writtenVersions: [2] },
+    } as unknown as NonNullable<Made["status"]>
+    const refusal = (state: JudgedState) =>
+      call({ seq: 0, values: { title: "b" }, base, status: { state } })
+    it.each<{
+      name: string
+      values: Values
+      status: NonNullable<Made["status"]>
+      /** The state of a refusal `failed` before the call, now. */
+      now?: JudgedState
+      failed?: typeof red
+    }>([
+      { name: "nothing changed", values: {}, status: noopStatus, failed: [] },
+      {
+        name: "a change",
+        values: { title: "b" },
+        status: { state: "queued" },
+        failed: [],
+      },
+      {
+        name: "a change settled as a noop",
+        values: { title: "b" },
+        status: noopStatus,
+      },
+      {
+        name: "nothing changed, in the journal",
+        values: {},
+        status: { state: "pending" },
+      },
+      {
+        name: "nothing changed, settled with a row",
+        values: {},
+        status: written,
+      },
+      {
+        name: "a noop that took a refusal out",
+        values: {},
+        status: noopStatus,
+        now: "settled",
+      },
+    ])("at the call: $name", ({ values, status, now, failed = red }) => {
+      const c = call({
+        seq: 1,
+        values,
+        base,
+        status,
+        before: [[refusal(now ?? "failed"), "failed", true]],
+      })
+      expect(failures((v) => judgeNoop(c, v))).toEqual(failed)
+    })
   })
 
   describe("ЗП-3 over a covered refusal", () => {

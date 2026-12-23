@@ -1,6 +1,7 @@
 import { coreInternals, inspectCore } from "../core"
 import { DEFAULT_CORE_LIMITS, type Mutation } from "../types"
 import { TASK, mutationOf } from "./core-support"
+import { isNoop } from "./journal-base"
 import { queueErasures } from "./journal-facts"
 import {
   createWriteModel,
@@ -166,7 +167,7 @@ export function journalWriteModel(
             ...(c.method === "markDeletion"
               ? { action: "markDeletion", mark: c.mark }
               : { action: "update" }),
-            values: c.values,
+            values: c.given ?? c.values,
             baseValues: c.baseValues,
             expectedVersion: c.expectedVersion!,
           })
@@ -245,8 +246,12 @@ export function journalWriteModel(
         writes.bind()
         erasures.check()
         writes.judgeJournal(flag)
-        // Ж3 судив кожен записаний виклик: кредит НВП — лише коли вони є.
-        if (made.size > 0) judged?.([...made.keys()])
+        // Ж3 судив кожен виклик журналу: кредит НВП — лише коли вони є.
+        // Локальний `noop` у журнал не стає, тож Ж3 його не судить.
+        const inJournal = [...made.keys()].filter(
+          (c) => !isNoop({ values: c.values, base: c.baseValues })
+        )
+        if (inJournal.length > 0) judged?.(inJournal)
       },
       closing: () => {
         for (const c of made.values())

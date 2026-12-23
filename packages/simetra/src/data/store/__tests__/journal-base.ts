@@ -12,8 +12,9 @@ import {
 } from "./journal-facts"
 
 /*
- * Один власник трьох фактів моделі (`docs/architecture/client-write.md`
- * «`update`: база — клітинки й версія», «Передача бази»): «нічого не
+ * Один власник чотирьох фактів моделі (`docs/architecture/client-write.md`
+ * «`update`: база — клітинки й версія», «Передача бази»): поля,
+ * що відрізняються від бази виклику (таблиця відкидання), «нічого не
  * записано», покриття відмови правкою з базою й очікувана база виклику. Їх
  * читають обидві родини суддів — Ж1–Ж4 (`journal-model.ts`) і НТП з І-полем
  * (`journal-invariants.ts`); самі судження лишаються в них. Вхід — історія
@@ -31,6 +32,7 @@ export interface EditFacts {
   readonly method: "update" | "line" | "markDeletion"
   /** The line of a delta. */
   readonly line: Key | undefined
+  /** The fields the call changes: those equal to its base are out ({@link changedOf}). */
   readonly values: Values
   /** `baseValues` of the caller. */
   readonly base: Values | undefined
@@ -53,6 +55,42 @@ const REFUSAL: ReadonlySet<string> = new Set(["failed", "conflict", "unknown"])
 
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+/**
+ * «Таблиця відкидання», row 1 (field-refusal spec §5.2): the fields of an
+ * `update` that differ from the base its caller gave; without a base — all.
+ * Модель рахує сама, з даного викликачем: ні черга, ні відповідь ядра на це
+ * не впливають, тож хибне «рівне» ядра тут не повториться.
+ */
+export const changedOf = (values: Values, base: Values | undefined): Values =>
+  base === undefined
+    ? values
+    : Object.fromEntries(
+        Object.entries(values).filter(([f, v]) => !same(v, base[f]))
+      )
+
+/** How many fields the discard took out: the base covers every given field. */
+export const discardedOf = (c: Pick<EditFacts, "values" | "base">) =>
+  Object.keys(c.base ?? c.values).length - Object.keys(c.values).length
+
+/** The call changes nothing: the core owes a local `noop`. */
+export const isNoop = (c: Pick<EditFacts, "values" | "base">) =>
+  c.base !== undefined && Object.keys(c.values).length === 0
+
+/** The status right after the call is the one of a local `noop` over the key. */
+export const settledNoop = (
+  key: Key,
+  status: AnyMutationStatus | undefined
+) => {
+  const result = status?.state === "settled" ? status.result : undefined
+  return (
+    result?.ok === true &&
+    result.key === key &&
+    [result.rows, result.writtenVersions].every(
+      (of) => of.length === 1 && of[0] === undefined
+    )
+  )
+}
 
 /** The attempt ended with a refusal, still in the journal or out of it. */
 const refused = (c: EditFacts) => {
