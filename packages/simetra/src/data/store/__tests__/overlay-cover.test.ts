@@ -505,7 +505,10 @@ describe("a call that covers a refusal does not grow the journal", () => {
     const next = t.command({ title: "c" })
     await t.answer(LOST)
     expect(t.journal()).toEqual([older.id, next.id])
-    expect(await t.command({ title: "x" }, key(2)).settled).toMatchObject(FULL)
+    // Стан — до `await`: прийнята мутація чекала б відповіді й дала б тайм-аут.
+    const other = t.command({ title: "x" }, key(2))
+    expect(stateOf(other)).toBe("refused")
+    expect(await other.settled).toMatchObject(FULL)
     expect(stateOf(older)).toBe("unknown")
     const last = t.command({ title: "d" })
     expect(t.journal()).toEqual([next.id, last.id])
