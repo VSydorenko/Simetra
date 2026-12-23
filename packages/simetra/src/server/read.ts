@@ -884,7 +884,7 @@ function buildSectionPlan(
 }
 
 /**
- * The row of a register source — the movements table or a virtual table
+ * The row of a register source — its main table or a virtual table
  * function — as text of a `jsonb` object of the source columns, `numeric`
  * and `bigint` as text (ADR-0065), for the strict decoder of the source
  * columns. One builder for the server read of a register and the balance read
@@ -968,7 +968,7 @@ function sourceArguments(
 }
 
 /**
- * План читання регістра (регістри «Серверне читання»): `FROM` таблиці рухів чи
+ * План читання регістра (регістри «Серверне читання»): `FROM` основної таблиці чи
  * функції віртуальної таблиці з аргументами лише зв'язаними параметрами;
  * фільтр і порядок — над колонками джерела тим самим будівником, що й
  * у об'єкта; сторінка — з ключем джерела (`docs/architecture/registers.md`), лічильник — з межею
@@ -985,7 +985,10 @@ function buildRegisterPlan(
   const { source } = query
   const table = registerSource(register, source)
   if (table === undefined) {
-    return invalid("source.virtualTable", "structural")
+    return invalid(
+      typeof source === "string" ? "source" : "source.virtualTable",
+      "structural"
+    )
   }
   let from: string
   // Чим є `FROM`, каже запис джерела, а не його ім'я.

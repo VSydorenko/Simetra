@@ -255,6 +255,21 @@ Count such lines:
 }
 ```
 
+Read the records of an independent information register, here those with an
+empty `project`. An empty dimension is a key value of its own, so `isNull` names
+it like any other value. A register subordinate to a recorder has no `source`:
+
+```json simetra:data-read
+{
+  "query": {
+    "register": { "kind": "InformationRegister", "name": "Rates" },
+    "source": "records",
+    "where": { "attribute": "project", "op": "isNull" },
+    "limit": 50
+  }
+}
+```
+
 Read the movements of an accumulation register:
 
 ```json simetra:data-read

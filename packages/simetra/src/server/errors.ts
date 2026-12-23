@@ -15,8 +15,7 @@ import {
 import type { DatabaseError } from "./port"
 
 /**
- * The target of a server read: a catalog object or an accumulation register,
- * whose source the query names.
+ * The target of a server read: a catalog object or a register, whose source the query names.
  */
 export type ReadTarget = RuntimeObject | RuntimeRegister
 

@@ -57,6 +57,7 @@ import {
   type EntityField,
   type ValueSource,
 } from "./entity-fields"
+import { present } from "./present"
 import type { PresentationBlock } from "./presentation"
 import { hasPinReader } from "./platform/units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
@@ -237,10 +238,9 @@ const REGISTER_PARAMETERS: Readonly<
 
 /**
  * Розділ `registers` (`docs/architecture/registers.md` «Каталог рантайму»):
- * запис має регістр, чий контракт дає таблицю рухів із контрактом доступу й
- * віртуальні таблиці, кожна з ключем (`registerChannelAccess`) — той самий
- * факт, що й канал регістра; регістр зі зрізами чи без віртуальних таблиць
- * запису не має. Так само — регістр, чия віртуальна таблиця бере параметр
+ * запис має регістр, чия основна таблиця — джерело читання з контрактом
+ * доступу (`registerChannelAccess`): той самий факт, що й канал регістра;
+ * підлеглий регістр відомостей запису не має. Так само — регістр, чия віртуальна таблиця бере параметр
  * `recorder`, а жоден реєстратор не є записом каталогу (`inCatalog`):
  * параметр не мав би цілі. Логічні імена колонок результату — ті самі поля
  * сутності, що й у кодогені; колонка віртуальної таблиці збігається з колонкою регістра за
@@ -381,7 +381,7 @@ function registersOf(
         ]
       })
       return {
-        // Зрізи запису не мають (контракт каналу), тож тип звужено фактом.
+        // Каталог називає лише види, які приймає схема запиту читання.
         kind: must(
           VIRTUAL_TABLE_KINDS.find((k) => k === vt.kind),
           `${object.name}.${vt.kind} kind`
@@ -391,12 +391,16 @@ function registersOf(
           const name = REGISTER_PARAMETERS[p.name]
           return name === undefined ? [] : [name]
         }),
-        // Колонка результату — поле таблиці рухів з тим самим описом, що й
+        // Колонка результату — поле основної таблиці з тим самим описом, що й
         // реквізит каталогу; пара (тип + id) — одне поле.
         columns: measuresOf(vt.columns, columns),
         key: [...must(vt.key, `${object.name}.${vt.kind} key`)],
       }
     })
+    const main = {
+      table: { schema: table.schema, name: table.name },
+      columns: described,
+    }
     const entry = {
       id: contract.registerId,
       kind: object.kind,
@@ -415,12 +419,24 @@ function registersOf(
           ? []
           : [{ ...must(described[i], `${object.name} field`), role }]
       }),
-      movements: {
-        table: { schema: table.schema, name: table.name },
-        columns: described,
-        key: [...must(table.primaryKey, `${table.name} primary key`).columns],
-      },
+      ...(contract.source === "records"
+        ? {
+            records: {
+              ...main,
+              key: [...must(contract.recordKey, `${table.name} record key`)],
+            },
+          }
+        : {
+            movements: {
+              ...main,
+              key: [
+                ...must(table.primaryKey, `${table.name} primary key`).columns,
+              ],
+            },
+          }),
       virtualTables,
+      // Запис має лише регістр із каналом: `access` дав той самий предикат.
+      signal: true,
     }
     registers.push({ ...entry, readHash: registerReadHashOf(entry) })
   }
@@ -459,19 +475,20 @@ function readShapeOf(a: RuntimeAttribute) {
 
 /**
  * Хеш форми читання регістра (регістри «Каталог рантайму»): SHA-256 канонічної
- * форми джерел — рухів і віртуальних таблиць: фізичні колонки з типами, ключі й
- * параметри. Клієнт звіряє його з `version.registers`; перейменування регістра
+ * форми джерел — записів чи рухів і віртуальних таблиць: фізичні колонки з
+ * типами, ключі й параметри. Клієнт звіряє його з `version.registers`; перейменування регістра
  * чи ресурсу його не міняє, зміна типу ресурсу — міняє.
  */
 export function registerReadHashOf(
-  register: Pick<RuntimeRegister, "movements" | "virtualTables">
+  register: Pick<RuntimeRegister, "records" | "movements" | "virtualTables">
 ): string {
+  const shapeOf = (table: RuntimeRegister["records"]) =>
+    table && { columns: table.columns.map(readShapeOf), key: table.key }
   return sha256HexSync(
     canonicalize({
-      movements: {
-        columns: register.movements.columns.map(readShapeOf),
-        key: register.movements.key,
-      },
+      // Джерело — під власним іменем: інше джерело — інша форма читання.
+      ...present("records", shapeOf(register.records)),
+      ...present("movements", shapeOf(register.movements)),
       virtualTables: register.virtualTables.map((t) => ({
         kind: t.kind,
         parameters: t.parameters,

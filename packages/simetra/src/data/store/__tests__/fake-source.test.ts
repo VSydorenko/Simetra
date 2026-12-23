@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from "vitest"
 import {
   catalogEntryAttribute,
+  catalogEntryRecords,
   catalogEntryRegister,
   catalogEntrySection,
 } from "../../../model/runtime/__tests__/entries"
@@ -480,6 +481,33 @@ describe("fake server: register pages", () => {
       ],
     })
     expect(await read(fake, page({ limit: 1 }))).toStrictEqual({ rows: [C] })
+  })
+
+  it("serves the records of an information register", async () => {
+    const RATES = { kind: "InformationRegister", name: "Rates" } as const
+    const fake = createFakeSource({
+      objects: OBJECTS,
+      registers: [
+        catalogEntryRecords({
+          records: { columns: [org, qty], key: ["org_id"] },
+        }),
+      ],
+    })
+    fake.setRegisterRows(RATES, "records", [
+      { org: key(2), qty: "1" },
+      { org: key(1), qty: "2" },
+    ])
+    expect(
+      await read(fake, page({ register: RATES, source: "records" }))
+    ).toStrictEqual({
+      rows: [
+        { org: key(1), qty: "2" },
+        { org: key(2), qty: "1" },
+      ],
+    })
+    expect(() => fake.setRegisterRows(RATES, "movements", [])).toThrow(
+      "fake: unknown source InformationRegister.Rates movements"
+    )
   })
 
   it("orders an enumeration key column by the declared order", async () => {

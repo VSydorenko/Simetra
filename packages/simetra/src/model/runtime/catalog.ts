@@ -13,7 +13,7 @@ import {
   isStandardCommandOperation,
   type StandardCommandOperation,
 } from "./operation"
-import { VIRTUAL_TABLE_KINDS } from "./read"
+import { VIRTUAL_TABLE_KINDS, type RegisterReadQuery } from "./read"
 import { sameValue } from "./same-value"
 
 /**
@@ -281,14 +281,23 @@ export const registerParameterSchema = z.enum([
 
 const registerVirtualTableKindSchema = z.enum(VIRTUAL_TABLE_KINDS)
 
+/** Основна таблиця регістра — записи чи рухи: колонки й ключ рядка. */
+const registerTableSchema = z.strictObject({
+  columns: z.array(catalogEntryAttributeSchema),
+  key: z.array(z.string()),
+})
+
 /**
  * Запис регістра спільної частини каталогу (регістри «Каталог рантайму»): усе, що
  * треба мапінгу запиту й рядка, будівнику й декодеру, крім імен функцій SQL.
- * `fields` — реквізити регістра за роллю; `movements` — колонки таблиці рухів
- * і ключ рядка (реєстратор, номер рядка); віртуальна таблиця несе власні
- * колонки результату й ключ групування. `readHash` — хеш форми читання, за
- * яким клієнт звіряє сумісність (`docs/architecture/client-data.md` «Звірка
- * сумісності й контракт сесії»).
+ * `fields` — реквізити регістра за роллю. Основну таблицю несе рівно одне з
+ * полів: `records` — записи незалежного регістра відомостей з ключем запису
+ * (носій скоупу, виміри, період; в одинака без скоупу порожній), `movements` —
+ * рухи регістра накопичення з ключем рядка (реєстратор, номер рядка).
+ * Віртуальна таблиця несе власні колонки результату й ключ групування.
+ * `readHash` — хеш форми читання, за яким клієнт звіряє сумісність
+ * (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»);
+ * `signal` — регістр має канал змін.
  */
 export const catalogEntryRegisterSchema = z.strictObject({
   id: z.guid(),
@@ -301,10 +310,8 @@ export const catalogEntryRegisterSchema = z.strictObject({
   fields: z.array(
     catalogEntryAttributeSchema.extend({ role: registerFieldRoleSchema })
   ),
-  movements: z.strictObject({
-    columns: z.array(catalogEntryAttributeSchema),
-    key: z.array(z.string()),
-  }),
+  records: registerTableSchema.optional(),
+  movements: registerTableSchema.optional(),
   virtualTables: z.array(
     z.strictObject({
       kind: registerVirtualTableKindSchema,
@@ -314,11 +321,19 @@ export const catalogEntryRegisterSchema = z.strictObject({
     })
   ),
   readHash: kernelHashSchema,
+  signal: z.boolean(),
+})
+
+const runtimeRegisterTableSchema = registerTableSchema.extend({
+  // Таблиця — лише серверу, як `function` віртуальної таблиці: T3 будує `FROM`
+  // неї; у `readHash` не входить.
+  table: qualifiedNameSchema,
+  columns: z.array(runtimeAttributeSchema),
 })
 
 /**
  * Запис регістра серверного каталогу: спільна частина плюс те, що потрібно
- * лише T3, — таблиця рухів, функція віртуальної таблиці й описи колонок з
+ * лише T3, — основна таблиця, функція віртуальної таблиці й описи колонок з
  * типами бази.
  * Читання залишку для контролю: `balance`
  * з колонками результату тими самими описами, що й реквізити об'єктів
@@ -329,13 +344,8 @@ export const runtimeRegisterSchema = catalogEntryRegisterSchema.extend({
   fields: z.array(
     runtimeAttributeSchema.extend({ role: registerFieldRoleSchema })
   ),
-  movements: z.strictObject({
-    // Таблиця рухів — лише серверу, як `function` віртуальної таблиці: джерело
-    // `movements` читання T3 будує `FROM` неї; у `readHash` не входить.
-    table: qualifiedNameSchema,
-    columns: z.array(runtimeAttributeSchema),
-    key: z.array(z.string()),
-  }),
+  records: runtimeRegisterTableSchema.optional(),
+  movements: runtimeRegisterTableSchema.optional(),
   virtualTables: z.array(
     z.strictObject({
       kind: registerVirtualTableKindSchema,
@@ -347,29 +357,24 @@ export const runtimeRegisterSchema = catalogEntryRegisterSchema.extend({
   ),
 })
 
+/** The `source` of a register read that names its main table, not a virtual one. */
+export type RegisterTableSource = Extract<RegisterReadQuery["source"], string>
+
 /**
- * The table record a register read `source` names: the movements table, or
- * the virtual table of that kind (`undefined` when the register has none).
+ * The table record a register read `source` names: its records, its movements
+ * or the virtual table of that kind; `undefined` when the register has none.
  */
 export function registerSource<M, V extends { readonly kind: string }>(
-  register: { readonly movements: M; readonly virtualTables: readonly V[] },
-  source: "movements"
-): M
-export function registerSource<M, V extends { readonly kind: string }>(
-  register: { readonly movements: M; readonly virtualTables: readonly V[] },
-  source: { readonly virtualTable: string }
-): V | undefined
-export function registerSource<M, V extends { readonly kind: string }>(
-  register: { readonly movements: M; readonly virtualTables: readonly V[] },
-  source: "movements" | { readonly virtualTable: string }
-): M | V | undefined
-export function registerSource<M, V extends { readonly kind: string }>(
-  register: { readonly movements: M; readonly virtualTables: readonly V[] },
-  source: "movements" | { readonly virtualTable: string }
+  register: {
+    readonly records?: M | undefined
+    readonly movements?: M | undefined
+    readonly virtualTables: readonly V[]
+  },
+  source: RegisterTableSource | { readonly virtualTable: string }
 ): M | V | undefined {
-  return source === "movements"
-    ? register.movements
-    : register.virtualTables.find((t) => t.kind === source.virtualTable)
+  if (source === "records") return register.records
+  if (source === "movements") return register.movements
+  return register.virtualTables.find((t) => t.kind === source.virtualTable)
 }
 
 /**
@@ -386,8 +391,8 @@ export function keyColumnAttribute<
 }
 
 /**
- * Самоузгодженість записів регістрів каталогу: ключі називають колонки своєї
- * таблиці, а віртуальна таблиця з параметром `recorder` має в рухах поле
+ * Самоузгодженість записів регістрів каталогу: основна таблиця одна — записи чи
+ * рухи; ключі називають колонки своєї таблиці, а віртуальна таблиця з параметром `recorder` має в рухах поле
  * реєстратора (пару), чиї цілі — об'єкти цього ж каталогу: інакше клієнт
  * не мав би, чим мапити `recorder.object` у мітку виду (`p_recorder_type`).
  */
@@ -427,17 +432,25 @@ export function registerIssues(
         message: "a column belongs to more than one attribute",
       })
     }
-    columnIssue(register.movements.columns, at("movements", "columns"))
-    keyIssue(
-      register.movements.key,
-      register.movements.columns,
-      at("movements", "key")
-    )
+    if ((register.records === undefined) === (register.movements === undefined))
+      ctx.addIssue({
+        code: "custom",
+        path: at(),
+        message:
+          "catalog.register-source: the register has both records and movements, or neither. An entry carries exactly one of them: records for an independent information register, movements for an accumulation register. Rebuild both catalogs with `simetra compile --out <dir>`.",
+      })
+    for (const source of ["records", "movements"] as const) {
+      const table = register[source]
+      if (table === undefined) continue
+      columnIssue(table.columns, at(source, "columns"))
+      keyIssue(table.key, table.columns, at(source, "key"))
+    }
     register.virtualTables.forEach((table, t) => {
       columnIssue(table.columns, at("virtualTables", t, "columns"))
       keyIssue(table.key, table.columns, at("virtualTables", t, "key"))
       if (!table.parameters.includes("recorder")) return
-      const targets = register.movements.columns.flatMap(
+      // Реєстратор мають лише рухи: записи його колонки не несуть.
+      const targets = (register.movements?.columns ?? []).flatMap(
         (c) => c.pair?.targets ?? []
       )
       if (

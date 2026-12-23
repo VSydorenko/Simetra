@@ -40,6 +40,7 @@ import {
   filterCollator,
   keyColumnAttribute,
   registerSource,
+  type RegisterTableSource,
 } from "simetra/model"
 import { scopeOf } from "../object-store"
 import type { ServerFunctionAdapter } from "../../adapter"
@@ -75,7 +76,8 @@ export type FakeObject = MetadataRef | ObjectName
 
 /** A register source whose rows the fake serves. */
 export type FakeRegisterSource =
-  "movements" | Exclude<RegisterPageQuery["source"], string>["virtualTable"]
+  | RegisterTableSource
+  | Exclude<RegisterPageQuery["source"], string>["virtualTable"]
 
 /** Configuration of {@link createFakeSource}. */
 export interface FakeSourceInit {
@@ -604,7 +606,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       entry &&
       registerSource(
         entry,
-        source === "movements" ? source : { virtualTable: source }
+        source === "records" || source === "movements"
+          ? source
+          : { virtualTable: source }
       )
     if (table === undefined)
       throw new Error(`fake: unknown source ${nameOf(register)} ${source}`)
@@ -613,7 +617,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
 
   const registerPage = (query: RegisterPageQuery, at: number): ReadRows => {
     const source =
-      query.source === "movements" ? query.source : query.source.virtualTable
+      typeof query.source === "string"
+        ? query.source
+        : query.source.virtualTable
     const table = sourceOf(query.register, source)
     const history = registerRows.get(registerId(query.register, source))
     let rows = [...((history && valueAt(history, at)) ?? [])]

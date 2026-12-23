@@ -5,6 +5,7 @@ import {
   LIMIT_REASONS,
   objectColumns,
   registerSource,
+  type RegisterTableSource,
   REQUEST_ID_MAX,
   RESPONSE_BUDGET_BYTES,
   type CatalogIndex,
@@ -83,7 +84,7 @@ const hasKeyCondition = (
 type QueryShape = Partial<{
   object: string
   register: string
-  source: "movements" | { virtualTable: string }
+  source: RegisterTableSource | { virtualTable: string }
   id: string
   owner: string
   limit: number

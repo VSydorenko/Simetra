@@ -108,6 +108,12 @@ const namespaceOf = (kind: MetadataKind) =>
     .map((word) => word[0]!.toUpperCase() + word.slice(1))
     .join("")
 
+/** Основна таблиця запису регістра: записи чи рухи. */
+const mainTableOf = <T>(register: {
+  readonly records?: T | undefined
+  readonly movements?: T | undefined
+}): T => (register.records ?? register.movements)!
+
 const names = (attributes: readonly { name: string }[]) =>
   attributes.map((a) => a.name)
 
@@ -144,7 +150,7 @@ describe("the entity types and the runtime catalog name the same fields", () => 
     for (const register of catalog.registers ?? []) {
       const path = `${namespaceOf(register.kind)}.${register.name}`
       expect(types.get(path)?.fields.sort(), path).toEqual(
-        names(register.movements.columns).sort()
+        names(mainTableOf(register).columns).sort()
       )
       seen.registers += 1
     }
@@ -206,8 +212,9 @@ describe("the runtime catalog and the physical columns", () => {
         })
       }
     }
-    for (const { movements } of catalog.registers ?? []) {
-      check(movements.table, movements.columns, {})
+    for (const register of catalog.registers ?? []) {
+      const main = mainTableOf(register)
+      check(main.table, main.columns, {})
     }
     for (const kind of ["key", "version", "sectionKey", "recorderGuard"]) {
       expect(seen.get(kind), kind).toBeGreaterThan(0)
@@ -229,7 +236,7 @@ function attributesByPath(from: RuntimeCatalog | ClientCatalog) {
   }
   for (const register of from.registers ?? []) {
     add(register.name, register.fields)
-    add(`${register.name}.movements`, register.movements.columns)
+    add(`${register.name}.main`, mainTableOf(register).columns)
     for (const table of register.virtualTables) {
       add(`${register.name}.${table.kind}`, table.columns)
     }
@@ -273,8 +280,8 @@ describe("the service mark", () => {
       }
     }
     for (const register of catalog.registers ?? []) {
-      const { movements } = register
-      check(movements.table, movements.columns, register.name)
+      const main = mainTableOf(register)
+      check(main.table, main.columns, register.name)
     }
     expect(carriers).toBeGreaterThan(0)
     expect(copies).toBeGreaterThan(0)

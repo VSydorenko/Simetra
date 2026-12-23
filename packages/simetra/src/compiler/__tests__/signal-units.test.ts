@@ -13,6 +13,7 @@ import { loadPlpgsqlParser } from "../sql/plpgsql"
 import { SIGNAL_INSERT_POLICY, buildSignalUnits } from "../signal/units"
 import {
   ANNOUNCEMENT_ID,
+  MEMBER_REGION_ID,
   ORG_BANNER_ID,
   ORG_KIND_ID,
   TASK_FILE,
@@ -145,16 +146,16 @@ describe("signal authorization units", () => {
     )
   })
 
-  it("the shape rule refuses a register channel before the invalidate branch and keeps it out of the key (регістри «Сигнал»)", () => {
+  it("the shape rule refuses every register channel, an independent information register too, before the invalidate branch and keeps it out of the key (регістри «Сигнал»)", () => {
     const lines = functionSql(SIGNAL_FUNCTIONS.payloadAllowed.name).split("\n")
     const parsed = lines.findIndex((l) =>
       l.startsWith("  v_parts := regexp_match(p_payload ->> 'channel', ")
     )
     const refusal = lines.indexOf(
-      `  IF v_parts[3]::uuid IN ('${TASK_HOURS_ID}'::uuid) THEN`
+      `  IF v_parts[3]::uuid IN ('${MEMBER_REGION_ID}'::uuid, '${TASK_HOURS_ID}'::uuid) THEN`
     )
     expect(lines.slice(refusal, refusal + 3)).toEqual([
-      `  IF v_parts[3]::uuid IN ('${TASK_HOURS_ID}'::uuid) THEN`,
+      `  IF v_parts[3]::uuid IN ('${MEMBER_REGION_ID}'::uuid, '${TASK_HOURS_ID}'::uuid) THEN`,
       "    RETURN false;",
       "  END IF;",
     ])
@@ -162,15 +163,15 @@ describe("signal authorization units", () => {
     expect(refusal).toBeLessThan(
       lines.indexOf("  IF (v_data ->> 'op') = 'invalidate' THEN")
     )
-    expect(lines.find((l) => l.startsWith("  v_key := CASE"))).not.toContain(
-      TASK_HOURS_ID
-    )
+    const key = lines.find((l) => l.startsWith("  v_key := CASE"))
+    expect(key).not.toContain(TASK_HOURS_ID)
+    expect(key).not.toContain(MEMBER_REGION_ID)
   })
 
   // Ключ скоупленого одинака — одна колонка `uuid`, як у сигнального об'єкта:
   // регістр відсіює лише його контракт (`docs/architecture/registers.md`
-  // «Сигнал»).
-  it("a scoped singleton register is not a signal object, though its key is one uuid column", async () => {
+  // «Сигнал»), інакше на один UUID було б дві гілки каналу.
+  it("a scoped singleton register, whose key is one uuid column, is a register channel only", async () => {
     const { model: singleton } = await compileRights(
       policyDomain(writeRoles(), singletonRegisters())
     )
@@ -183,16 +184,25 @@ describe("signal authorization units", () => {
       )
     ).toEqual(["uuid"])
     expect(isSignalObject(singleton!, ORG_BANNER_ID)).toBe(false)
-    const payload = singleton!.sqlUnits.find(
-      (u) =>
-        u.class === "function" &&
-        u.identity.startsWith(
-          `function:simetra.${SIGNAL_FUNCTIONS.payloadAllowed.name}(`
-        )
-    )!.sql
+    const sqlOf = (name: string) =>
+      singleton!.sqlUnits.find(
+        (u) =>
+          u.class === "function" &&
+          u.identity.startsWith(`function:simetra.${name}(`)
+      )!.sql
+    // Рядки, а не `branchesIn`: мапа за UUID злила б повтор гілки.
     expect(
-      payload.split("\n").find((l) => l.startsWith("  v_key := CASE"))
-    ).not.toContain(ORG_BANNER_ID)
+      sqlOf(SIGNAL_FUNCTIONS.topicAllowed.name).split(
+        `    WHEN '${ORG_BANNER_ID}'::uuid THEN `
+      )
+    ).toHaveLength(2)
+    const payload = sqlOf(SIGNAL_FUNCTIONS.payloadAllowed.name).split("\n")
+    expect(payload.find((l) => l.startsWith("  v_key := CASE"))).not.toContain(
+      ORG_BANNER_ID
+    )
+    expect(
+      payload.find((l) => l.startsWith("  IF v_parts[3]::uuid IN ("))
+    ).toContain(`'${ORG_BANNER_ID}'::uuid`)
   })
 
   it("subscribes to a scoped object by the scope and a row-free read right, without the container (invariant 8)", () => {

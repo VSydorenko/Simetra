@@ -18,13 +18,21 @@ import {
   registerReadHashOf,
 } from "../runtime-catalog"
 import {
+  GLOBAL_BANNER_ID,
+  MEMBER_REGION_ID,
+  ORG_BANNER_ID,
   ORG_KIND_ID,
+  REGION_NOTES_ID,
   commandCoreLayer,
   compileRights,
   policyDomain,
+  singletonRegisters,
+  writableRegister,
   writeRoles,
+  type Layer,
 } from "./fixtures/rights"
-import { postingK3Layer } from "./fixtures/posting-k3"
+import { NOTE_FILE, postingK3Layer } from "./fixtures/posting-k3"
+import { readReferenceDomain } from "./fixtures/reference-domain"
 import { LEDGER_ID, registersK4WithRoles } from "./fixtures/registers-k4"
 import { uuid } from "./helpers"
 
@@ -52,11 +60,11 @@ const report = () => entry("TaskReport")
 
 describe("розділ registers", () => {
   // `docs/architecture/registers.md` «Каталог рантайму»: запис — за контрактом
-  // доступу рухів і віртуальними таблицями з ключем; регістр відомостей без
-  // зрізів (`ReportNote`) віртуальних таблиць не має, тож запису й каналу не
-  // має — той самий предикат, що в оракула каналу.
-  it("запис є за фактами контракту (доступ рухів і віртуальні таблиці), не за видом: TaskHours і TaskTurnover, без ReportNote", () => {
+  // доступу й джерелом, яке називає реєстр видів. Підлеглий регістр відомостей
+  // (`ReportNote`) джерела не має.
+  it("запис є в регістрів накопичення й незалежного регістра відомостей, підлеглий його не має", () => {
     expect(catalog.registers?.map((r) => r.name)).toEqual([
+      "MemberRegion",
       "TaskHours",
       "TaskTurnover",
     ])
@@ -99,16 +107,16 @@ describe("розділ registers", () => {
     // Рухи: колонки таблиці (реєстратор — пара з міткою виду документа) і
     // ключ рядка — реєстратор і номер рядка.
     // Таблиця рухів — серверне поле: з неї T3 читає джерело `movements`.
-    expect(hours.movements.table).toEqual({
+    expect(hours.movements!.table).toEqual({
       schema: "public",
       name: "task_hours",
     })
-    expect(hours.movements.key).toEqual([
+    expect(hours.movements!.key).toEqual([
       "recorder_type",
       "recorder_id",
       "line_number",
     ])
-    expect(hours.movements.columns.map((c) => c.column)).toEqual([
+    expect(hours.movements!.columns.map((c) => c.column)).toEqual([
       "org_id",
       "period",
       "recorder_id",
@@ -120,7 +128,7 @@ describe("розділ registers", () => {
       "hours",
     ])
     expect(
-      hours.movements.columns.find((c) => c.name === "recorder")?.pair
+      hours.movements!.columns.find((c) => c.name === "recorder")?.pair
     ).toMatchObject({
       typeColumn: "recorder_type",
       targets: [
@@ -197,7 +205,7 @@ describe("розділ registers", () => {
   })
 
   it("поля: id, вид, ім'я, функція balance, колонки результату (описи реквізитів), key", () => {
-    const [hours] = catalog.registers!
+    const hours = catalog.registers!.find((r) => r.id === HOURS)
     const balance = model.contracts.registers
       .find((r) => r.registerId === HOURS)!
       .virtualTables.find((t) => t.kind === "balance")!
@@ -240,7 +248,7 @@ describe("розділ registers", () => {
   })
 
   it("колонка-міра Integer-ресурсу має тип міри bigint: сума понад 2^53 декодується без втрат", () => {
-    const [hours] = catalog.registers!
+    const hours = catalog.registers!.find((r) => r.id === HOURS)
     const template = hours!.virtualTables[0]!.columns.find(
       (c) => c.name === "hours"
     )!
@@ -294,15 +302,21 @@ describe("розділ registers", () => {
   it("клієнтський каталог несе спільну частину регістрів без імен функцій і без операцій проведення", () => {
     const client = buildClientCatalog(catalog, model)
     expect(clientCatalogSchema.safeParse(client).success).toBe(true)
-    expect(client.registers?.map((r) => r.id)).toEqual([HOURS, TURNOVER])
+    expect(client.registers?.map((r) => r.id)).toEqual([
+      MEMBER_REGION_ID,
+      HOURS,
+      TURNOVER,
+    ])
+    const [region, hours] = client.registers!
     const json = JSON.stringify(client)
     expect(json).not.toContain("balance_check")
     expect(json).not.toContain("task_hours_balance")
-    expect(client.registers![0]!.virtualTables[0]).not.toHaveProperty(
-      "function"
+    expect(hours!.virtualTables[0]).not.toHaveProperty("function")
+    expect(hours!.movements).not.toHaveProperty("table")
+    expect(region!.records).not.toHaveProperty("table")
+    expect(client.registers!.map((r) => [r.signal, r.readHash])).toEqual(
+      catalog.registers!.map((r) => [true, r.readHash])
     )
-    expect(client.registers![0]!.movements).not.toHaveProperty("table")
-    expect(client.registers![0]!.readHash).toBe(catalog.registers![0]!.readHash)
     expect(
       client.objects.find((o) => o.name === "TaskReport")
     ).not.toHaveProperty("operations")
@@ -314,6 +328,123 @@ describe("розділ registers", () => {
       runtimeCatalogSchema.safeParse({ ...catalog, registers: undefined })
         .success
     ).toBe(false)
+  })
+})
+
+// Джерело `records` (`docs/architecture/registers.md` «Каталог рантайму»):
+// незалежний регістр відомостей має запис і канал, підлеглий — ні.
+describe("регістри відомостей у розділі registers", () => {
+  const compiledWith = async (...layers: Layer[]) => {
+    const { model: built, diagnostics } = await compileRights(
+      policyDomain(writeRoles(), ...layers)
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    return { model: built!, catalog: buildRuntimeCatalog(built!) }
+  }
+  /** UUID гілок оракула каналу — з тексту функції, а не з предиката. */
+  const channels = (built: CompiledModel) =>
+    [
+      ...built.sqlUnits
+        .find((u) =>
+          u.identity.startsWith("function:simetra.signal_topic_allowed(")
+        )!
+        .sql.matchAll(/^ {4}WHEN '([0-9a-f-]+)'::uuid THEN /gm),
+    ].map(([, id]) => id!)
+
+  describe.each(["NonPeriodic", "Day"])(
+    "підлеглий регістр, періодичність %s, з правом читання",
+    (periodicity) => {
+      let built: Awaited<ReturnType<typeof compiledWith>>
+      beforeAll(async () => {
+        built = await compiledWith(postingK3Layer(), {
+          [NOTE_FILE]: { periodicity },
+        })
+        // Спершу — право й контракт доступу: без них відмова нічого не
+        // доводила б.
+        const { rights, access } = built.model.contracts
+        expect(
+          rights.find((r) => r.objectId === NOTE)!.actions.map((a) => a.action)
+        ).toContain("read")
+        expect(access.some((a) => a.objectId === NOTE)).toBe(true)
+      })
+
+      it("не має запису каталогу", () => {
+        expect(built.catalog.registers!.map((r) => r.id)).not.toContain(NOTE)
+      })
+
+      it("не має каналу", () => {
+        expect(channels(built.model)).toContain(HOURS)
+        expect(channels(built.model)).not.toContain(NOTE)
+      })
+    }
+  )
+
+  it("кожен запис має канал; незалежні регістри мають і запис, і канал", async () => {
+    const built = await compiledWith(
+      postingK3Layer(),
+      writableRegister(),
+      singletonRegisters()
+    )
+    const branches = channels(built.model)
+    const entries = built.catalog.registers!
+    expect(entries.filter((r) => !branches.includes(r.id))).toEqual([])
+    const independent = [
+      MEMBER_REGION_ID,
+      REGION_NOTES_ID,
+      ORG_BANNER_ID,
+      GLOBAL_BANNER_ID,
+    ]
+    const ofKind = built.model.objects
+      .filter((o) => o.kind === "InformationRegister")
+      .map((o) => o.id!)
+    expect(entries.filter((r) => r.records).map((r) => r.id)).toEqual(
+      independent
+    )
+    expect(branches.filter((id) => ofKind.includes(id))).toEqual(independent)
+  })
+
+  // Ключ — носій скоупу, виміри, період; `singleton` не виходить ні в ключ, ні
+  // в колонки.
+  it.each<[string, string, string, string[], string[]]>([
+    [
+      "з вимірами",
+      REGION_NOTES_ID,
+      "region_notes",
+      ["org_id", "region_id"],
+      ["org_id", "region_id", "note"],
+    ],
+    [
+      "одинак зі скоупом",
+      ORG_BANNER_ID,
+      "org_banner",
+      ["org_id"],
+      ["org_id", "text"],
+    ],
+    ["одинак без скоупу", GLOBAL_BANNER_ID, "global_banner", [], ["text"]],
+  ])(
+    "незалежний регістр %s: таблиця, ключ запису й колонки",
+    async (_name, id, table, key, columns) => {
+      const { catalog: built } = await compiledWith(
+        writableRegister(),
+        singletonRegisters()
+      )
+      const entry = built.registers!.find((r) => r.id === id)!
+      expect(entry).not.toHaveProperty("movements")
+      expect(entry.virtualTables).toEqual([])
+      expect(entry.records!.table).toEqual({ schema: "public", name: table })
+      expect(entry.records!.key).toEqual(key)
+      expect(entry.records!.columns.map((c) => c.column)).toEqual(columns)
+      expect(entry.fields.map((f) => f.column)).not.toContain("singleton")
+      expect(runtimeCatalogSchema.safeParse(built).error).toBeUndefined()
+    }
+  )
+
+  it("регістр Rates референсного домену має запис із ключем запису", async () => {
+    const { model: reference } = await compile(readReferenceDomain())
+    const rates = buildRuntimeCatalog(reference!).registers!.find(
+      (r) => r.name === "Rates"
+    )!
+    expect(rates.records!.key).toEqual(["org_id", "performer_id", "period"])
   })
 })
 
@@ -362,7 +493,7 @@ describe("readHash запису регістра", () => {
     const moved: RuntimeRegister = {
       ...hours,
       movements: {
-        ...hours.movements,
+        ...hours.movements!,
         table: { schema: "other", name: "other_movements" },
       },
     }
@@ -392,8 +523,8 @@ describe("readHash запису регістра", () => {
   })
 
   it("різні регістри мають різні хеші", () => {
-    const [hours, turnover] = catalog.registers!
-    expect(hours!.readHash).not.toBe(turnover!.readHash)
+    const hashes = catalog.registers!.map((r) => r.readHash)
+    expect(new Set(hashes).size).toBe(hashes.length)
   })
 })
 
@@ -452,7 +583,7 @@ describe("сумісність регістра над скомпільован�
     })
     const register = (c: RuntimeCatalog) =>
       c.registers!.find((r) => r.id === TURNOVER)!
-    expect(register(applied).movements.columns.map((c) => c.column)).toContain(
+    expect(register(applied).movements!.columns.map((c) => c.column)).toContain(
       "note"
     )
     expect(judgeCatalogCompatibility(host, applied)).toEqual({

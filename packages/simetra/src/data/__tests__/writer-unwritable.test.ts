@@ -168,6 +168,7 @@ describe("a register of the catalog is not writable", () => {
       },
       virtualTables: [],
       readHash: "0".repeat(64),
+      signal: true,
     }
     const made = createTestRuntime({
       fake,
