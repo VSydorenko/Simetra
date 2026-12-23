@@ -1,6 +1,6 @@
 import { useParams } from "@tanstack/react-router"
 import { createElement, type ReactElement } from "react"
-import type { OrderBy } from "simetra/model"
+import type { Filter, OrderBy } from "simetra/model"
 import { CardHost, ListHost, cardQuery, listQuery } from "simetra/ui"
 import { entryOf, type EntityDescriptor } from "./app"
 import type { SimetraRouterContext } from "./context"
@@ -21,6 +21,14 @@ declare module "@tanstack/react-router" {
 }
 
 export interface EntityListRouteOptions {
+  /**
+   * The condition of the application, for the loader and the host alike. It
+   * narrows what is shown and protects nothing: access is held by the policies
+   * of the server. The options are read once, at module level, so the condition
+   * is constant. For one that depends on the user, write your own route with
+   * the same `where` in `listQuery` of its loader and in `ListHost`.
+   */
+  where?: Filter
   orderBy?: OrderBy
   include?: readonly string[]
 }

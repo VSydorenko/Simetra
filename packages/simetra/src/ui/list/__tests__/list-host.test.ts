@@ -36,7 +36,7 @@ import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { installStyles } from "../../__tests__/stylesheet"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
-import { ListHost, ListRow, edgeLoader } from "../list-host"
+import { ListHost, ListRow, edgeLoader, type ListHostProps } from "../list-host"
 import { SelectionPanel } from "../selection-panel"
 import { VirtualList } from "../virtual-list"
 import { serverEvents } from "../../../data/store/testing/server-events"
@@ -319,6 +319,51 @@ describe("ListHost", () => {
     })
     // Ціль `include` приходить тим самим запитом, окремого читання немає.
     expect(readsOf(harness.fake, ORG)).toHaveLength(0)
+  })
+
+  it("where застосунку: видно лише рядки вибраного скоупу; нова посилка тієї самої умови не читає вдруге", async () => {
+    const harness = makeRuntime()
+    const other = key(901)
+    harness.fake.insert(TASK, taskValues(1))
+    harness.fake.insert(TASK, taskValues(2, { org: other }))
+    harness.fake.insert(TASK, taskValues(3))
+    const holder = createRuntimeHolder(harness.runtime)
+    const list = (props: Partial<ListHostProps>) =>
+      createElement(
+        CatalogProvider,
+        { catalog: harness.catalog },
+        createElement(
+          NavigationProvider,
+          { adapter: navigation() },
+          createElement(
+            DataRuntimeProvider,
+            { holder },
+            createElement(ListHost, { object: TASK, ...props })
+          )
+        )
+      )
+    const shown = (c: HTMLElement) =>
+      [...c.querySelectorAll("[data-row-key]")].map((slot) =>
+        slot.getAttribute("data-row-key")
+      )
+    const inScope = () => ({
+      where: { attribute: "org", op: "eq" as const, value: S },
+    })
+
+    // Без умови видно рядки обох скоупів: другий сховала саме умова.
+    const all = render(list({}))
+    await flush()
+    expect(shown(all.container)).toEqual([key(1), key(2), key(3)])
+    all.unmount()
+
+    const { container, rerender } = render(list(inScope()))
+    await flush()
+    expect(shown(container)).toEqual([key(1), key(3)])
+    const read = harness.events.viewRequests(TASK).length
+    rerender(list(inScope()))
+    await flush()
+    expect(shown(container)).toEqual([key(1), key(3)])
+    expect(harness.events.viewRequests(TASK)).toHaveLength(read)
   })
 
   it("клік і Enter відкривають картку", async () => {
