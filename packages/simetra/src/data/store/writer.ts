@@ -1303,7 +1303,7 @@ function eligible(ctx: WriterContext, s: Subset, options: Eligibility) {
       isVisible(s) ||
       options.alsoViews?.has(s) === true) &&
     // Відмітка свіжості й пауза після збою: строк вигляду (`client-data.md` «Стан цілі», «Строк вигляду»); вигляд без
-    // відмітки строку не має — його читає гідратація чи вигляд-носій рядка.
+    // відмітки строку не має — його читає звірка гідратації.
     (minAgeMs === undefined ||
       ctx.defects.has("min-age-ignored") ||
       (ctx.defects.has("min-age-ignored-sections") &&

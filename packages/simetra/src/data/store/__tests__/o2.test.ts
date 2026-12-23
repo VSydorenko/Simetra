@@ -902,7 +902,7 @@ describe("O2 self-check", () => {
       expect(run(true)).toMatch(/no read by its deadline/)
     })
 
-    it("excuses a row requirement under a card shown from the store without a read: a holder without a deadline (row 19)", () => {
+    it("bounds a row requirement under a card shown from the store without a read: the card has its own deadline", () => {
       const row: SyncTarget = { kind: "row", object: OBJECT, key: key(1) }
       const card: SyncTarget = {
         kind: "view",
@@ -915,17 +915,10 @@ describe("O2 self-check", () => {
         state(card),
       ]
       const held = { states, holderVisible: () => true, revalidateMs: 100 }
-      // Картка ще не застосувала читання: тримач без строку — названий стан.
-      const never = createO2()
-      expect(never.step(input({ ...held, now: 0 }))).toBeUndefined()
-      expect(never.step(input({ ...held, now: 10_000 }))).toBeUndefined()
-      // Картка читалась: її строк є, і виняток знову обмежений інтервалом.
-      const read = createO2()
-      const withRead = { ...held, attempts: settled(8, 5, "load") }
-      expect(read.step(input({ ...withRead, now: 0 }))).toBeUndefined()
-      expect(read.step(input({ ...withRead, now: 10_000 }))).toMatch(
-        /no promise/
-      )
+      // Картка ще не застосувала читання, але строк має з миті показу.
+      const o2 = createO2()
+      expect(o2.step(input({ ...held, now: 0 }))).toBeUndefined()
+      expect(o2.step(input({ ...held, now: 10_000 }))).toMatch(/no promise/)
     })
 
     describe("«ціль відстала від шапки» і «шапка власника» (рядки 20, 22) ідуть лише з доказом свого виду", () => {
