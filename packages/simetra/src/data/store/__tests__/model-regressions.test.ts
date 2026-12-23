@@ -1737,21 +1737,6 @@ describe("core model regressions", () => {
         { t: "run", pick: 0, how: "unavailable", at: 0 },
       ],
     },
-    // Після правила покриття §5.4 ці кроки епохи вже не судять: мутація «чинна
-    // лише поточна епоха» тут зелена. Правило тримають спрямовані випадки
-    // `journal-invariants.test.ts`, а повтор — лише саму послідовність.
-    {
-      name: "an answer \u00abno row\u00bb of the first answer in a new epoch (#1169)",
-      pre: false,
-      profile: "full",
-      steps: [
-        { t: "slow", v: 0 },
-        { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
-        { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
-        { t: "race", group: 4, settle: "now" },
-        { t: "closeInFlight" },
-      ],
-    },
     {
       name: "a discarded answer «no row» of an abandoned epoch",
       pre: false,
