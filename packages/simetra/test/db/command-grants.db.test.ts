@@ -532,9 +532,14 @@ describe("command role over an independent register", () => {
     const mine = await run(
       "wideUser",
       "write",
-      `SELECT m.action, m.extent FROM simetra.rights_mine() m WHERE m.object = '${SUBJECT_PRICE_TABLE}' AND m.extent = 'any' ORDER BY m.action`
+      `SELECT m.action, m.extent FROM simetra.rights_mine() m WHERE m.object = '${SUBJECT_PRICE_TABLE}' ORDER BY m.action`
     )
-    expect(mine).toEqual({ rows: [{ action: "append", extent: "any" }] })
+    expect(mine).toEqual({
+      rows: [
+        { action: "append", extent: "any" },
+        { action: "read", extent: "dimension" },
+      ],
+    })
   })
 })
 
