@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { ObjectRight, ObjectRights, RightsObject } from "../fingerprint"
-import { widenedRights } from "../rights-widening"
+import { rightsDifference, widenedRights } from "../rights-widening"
 
 /**
  * Об'єкти за видом та ідентичністю і їхні права рядком
@@ -246,5 +246,30 @@ describe("widenedRights", () => {
         { objects: [table], rights: [right] }
       ).map((i) => i.token)
     ).toEqual(['access:app."orders.v2"'])
+  })
+})
+
+describe("rightsDifference", () => {
+  it("is empty for the same rights in another order", () => {
+    expect(
+      rightsDifference(
+        state({ [F]: ["r EXECUTE", "q EXECUTE"], [T]: [] }),
+        state({ [T]: [], [F]: ["q EXECUTE", "r EXECUTE"] })
+      )
+    ).toEqual([])
+  })
+
+  it("names a missing object without rights and a right on either side", () => {
+    expect(
+      rightsDifference(
+        state({ [F]: [], [T]: ["r SELECT*"] }),
+        state({ [T]: ["r SELECT", "public SELECT"] })
+      )
+    ).toEqual([
+      "extra grants SELECT on relation app.t to public",
+      "extra grants SELECT on relation app.t to r",
+      "missing function app.f(integer)",
+      "missing grants SELECT on relation app.t to r with grant option",
+    ])
   })
 })
