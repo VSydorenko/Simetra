@@ -50,7 +50,11 @@ export const WRITE_JOURNAL_MAX = 6
 // Епохи версій бази: `null` — репліка чи база без епохи.
 export const EA = "a".repeat(64)
 export const EB = "b".repeat(64)
-export const EPOCHS = [null, EA, EB] as const
+export const EC = "c".repeat(64)
+// Третя епоха — лише для явних послідовностей: випадкові кроки її не беруть,
+// інакше кожне закріплене насіння дало б інший прогін.
+export const EPOCHS = [null, EA, EB, EC] as const
+const RANDOM_EPOCHS = 3
 
 export const SPECS: readonly ViewSpec[] = [
   { kind: "keys", object: TASK, keys: [K1, K2] },
@@ -581,7 +585,7 @@ export const STEP_ENTRIES: fc.WeightedArbitrary<Step>[] = [
   // (`null`); послідовність A, B, A — повернення покинутої.
   {
     weight: 6,
-    arbitrary: fc.record({ t: one("epoch"), which: fc.nat(EPOCHS.length - 1) }),
+    arbitrary: fc.record({ t: one("epoch"), which: fc.nat(RANDOM_EPOCHS - 1) }),
   },
   // Запис: `update` з базою — підтвердженою версією,
   // серверною чи застарілою; ліниве поле перечитує картка.

@@ -61,6 +61,84 @@ describe("core model regressions", () => {
     )
   })
 
+  // Сиди 126 і 297914996 профілю запису: базу «відновлено» в іншій епосі, і
+  // чесна правка повторюється з тим самим номером версії в епосі
+  // перечитаного рядка. Ж2 судив лише номер і бачив повтор «не новішим».
+  it.each([
+    {
+      seed: 126,
+      preloaded: false,
+      steps: [
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "mark", k: 0, mark: true, base: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "stale", at: 0 },
+        { t: "update", k: 0, lazy: false, base: 0 },
+        { t: "follow", pick: 0 },
+        { t: "suspend" },
+        { t: "hideSection", state: "mounted", then: "none", evict: false },
+        { t: "follow", pick: 0 },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "epoch", which: 2 },
+        {
+          t: "signal",
+          org: false,
+          k: 0,
+          op: "update",
+          ch: 0,
+          ver: 0,
+          change: false,
+        },
+        { t: "onMutation", pick: 0, what: "remove" },
+        { t: "churn", v: 0, scroll: false },
+      ],
+    },
+    {
+      seed: 297914996,
+      preloaded: true,
+      steps: [
+        { t: "epoch", which: 2 },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "unsub", v: 0, release: false },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "return", minAge: 1000 },
+        { t: "edit", k: 0, title: 0 },
+        { t: "suspend" },
+        { t: "sub", v: 0 },
+        { t: "ahead", pick: 0, own: false },
+      ],
+    },
+  ] satisfies { seed: number; preloaded: boolean; steps: Step[] }[])(
+    "an honest retry with an equal number in the epoch of the re-read row (seed $seed)",
+    async ({ steps, preloaded }) => {
+      resetWriteCounters()
+      runState.pinnedRandom = true
+      try {
+        await modelRun(
+          runModel(
+            steps,
+            preloaded,
+            "full",
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            { beforeWrite: false }
+          )
+        )
+      } finally {
+        runState.pinnedRandom = false
+      }
+      expect(writeCounters.secondRuns).toBeGreaterThan(0)
+    }
+  )
+
   // Сид 487681958 випадкової властивості запису: перший `run` відмовлено за
   // версією, перечитування повтору каже «рядка немає» і тим самим `commit`
   // стирає обидві новіші правки поля. Замінити першу вже нікому.

@@ -35,6 +35,7 @@ import {
   settledNoop,
   type EditFacts,
 } from "./journal-base"
+import * as versionRetry from "./journal-retry"
 import {
   callEpochOf,
   countReread,
@@ -195,6 +196,8 @@ export interface ArrivedRun {
   /** The stored scope of its key and the read log length at the arrival. */
   readonly scope: string | null | undefined
   readonly arrivedAt: number
+  /** The epoch of the last answer by the key then (`lastEpochRead`). */
+  readonly readEpoch: string | null | undefined
   /**
    * The host status of each other call of its key at the arrival (`client-data.md` «Стани рядка й правило стабільності»,
    * «Стан мутації для хоста»): Ж4 судить порядок за ним, а не за `keyBusy`.
@@ -206,12 +209,11 @@ export interface ArrivedRun {
 }
 
 /** A `run` bound to the attempt of a call (by action and key, until `mutationId` is on the wire, #111). */
-export interface BoundRun {
+export interface BoundRun extends versionRetry.SentPair {
   readonly call: WriteCall
   readonly attempt: ModelAttempt
   /** 1 — the first `run` of the attempt, 2 — the retry of the version path. */
   readonly index: number
-  readonly version: number
   /** The answer of the model's server: `ok` or the refusal code. */
   answer?: "ok" | CommandError["code"]
   reason?: string
@@ -320,7 +322,7 @@ export interface WriteModelDeps {
    * a list of exactly that key — from a log index on, and whether each got
    * its answer or refusal.
    */
-  readonly keyReads: (key: Key, from: number) => readonly boolean[]
+  readonly keyReads: (key: Key, from: number) => readonly versionRetry.KeyRead[]
   /** The read limiter has a free slot: every read the core issued reached the fake. */
   readonly limiterFree: () => boolean
   /** The stored slot of the task key is `removed`. */
@@ -365,11 +367,11 @@ export const rereadOf = (
     return "closed"
   }
   const reads = deps.keyReads(attempt.key, r.from)
-  if (deps.limiterFree() && reads.every((answered) => answered)) {
+  if (deps.limiterFree() && reads.every((r) => r.answered)) {
     if (record) r.closed = true
     return "closed"
   }
-  return r.owned && !deps.staleClient() && !reads.some((answered) => answered)
+  return r.owned && !deps.staleClient() && !reads.some((r) => r.answered)
     ? "pending"
     : "unsure"
 }
@@ -962,6 +964,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       operation,
       scope: key === undefined ? undefined : deps.stored(key)?.scope,
       arrivedAt: deps.logLength(),
+      readEpoch: key && versionRetry.lastEpochRead(deps.keyReads(key, 0)),
       statuses,
       answered: false,
     }
@@ -1031,15 +1034,11 @@ export function createWriteModel(deps: WriteModelDeps) {
         continue
       }
       const attempt = current(made)
-      const version =
-        "expectedVersion" in op && typeof op.expectedVersion === "number"
-          ? op.expectedVersion
-          : Number.NaN
       const bound: BoundRun = {
         call: made,
         attempt,
         index: attempt.runs.length + 1,
-        version,
+        ...versionRetry.sentPair(run.request, op),
       }
       // Ж4: `run` іде лише від спроби, що стартувала й тримає ключ: жоден
       // інший виклик ключа не тримає його (`pending`), і сам виклик не чекає
@@ -1097,8 +1096,8 @@ export function createWriteModel(deps: WriteModelDeps) {
         )
         return
       }
-      if (!(version > first.version))
-        flag(`Ж2: the version path retried at ${version}, not newer`)
+      if (!versionRetry.followsReread(first, bound, run.readEpoch))
+        flag(`Ж2: the version path retried at ${version}, off its re-read`)
       writeCounters.secondRuns++
     }
     if (op.action !== made.action) {

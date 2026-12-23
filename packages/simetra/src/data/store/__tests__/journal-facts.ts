@@ -3,6 +3,7 @@ import { DataError } from "../../errors"
 import type { FakeReadLog, FakeSource } from "../testing/fake-source"
 import type { Key, MutationStatus, RowView } from "../types"
 import { keysOf } from "./core-support"
+import type { KeyRead } from "./journal-retry"
 
 /*
  * Класифікатор фактів моделі для суддів журналу (спека #810 §5.11):
@@ -598,7 +599,7 @@ export const keyReadsOf = (
   ref: { readonly kind: string; readonly name: string },
   key: Key,
   from: number
-): readonly boolean[] =>
+): readonly KeyRead[] =>
   fake.log.slice(from).flatMap((entry) => {
     const q = entry.query as
       | {
@@ -621,6 +622,13 @@ export const keyReadsOf = (
         value.length === 1 &&
         value[0] === key)
     return byKey
-      ? [entry.response !== undefined || entry.error !== undefined]
+      ? [
+          {
+            answered: entry.response !== undefined || entry.error !== undefined,
+            ...(entry.response === undefined || entry.answered === undefined
+              ? {}
+              : { answer: entry.answered }),
+          },
+        ]
       : []
   })

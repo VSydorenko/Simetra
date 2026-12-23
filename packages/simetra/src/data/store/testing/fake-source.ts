@@ -117,6 +117,8 @@ export interface FakeReadLog {
   readonly issuedAt: number
   /** The wire answer, once delivered. */
   response?: WireReadResult
+  /** The epoch of the request's answer and its place among all answers, once it left the fake. */
+  answered?: { readonly epoch: string | null; readonly order: number }
   /** The refusal, once delivered. */
   error?: unknown
 }
@@ -1040,6 +1042,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     response?: unknown
   }[] = []
   const heldRights: Array<() => void> = []
+  let answers = 0
   const adapter: ServerFunctionAdapter = {
     capabilities: { include: true },
     read(items) {
@@ -1057,6 +1060,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         const settle = () => {
           if (rejected || --left > 0) return
           inFlight--
+          const order = ++answers
+          for (const r of reads) r.answered = { epoch: fake.epoch, order }
           answered({ epoch: fake.epoch, reads })
           resolve({ epoch: fake.epoch, items: slots })
         }

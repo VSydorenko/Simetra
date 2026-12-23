@@ -2139,8 +2139,12 @@ export function createOverlay(deps: {
           base?.checked === true &&
           (base.version !== attempt.version || base.epoch !== attempt.epoch)
         ) {
-          attempt.version = base.version
-          attempt.epoch = base.epoch
+          if (!defects.has("retry-keeps-pair")) {
+            attempt.version = base.version
+            attempt.epoch = defects.has("retry-left-epoch")
+              ? session.versions.previous()
+              : base.epoch
+          }
           dispatch(
             entry,
             attempt,
@@ -2467,9 +2471,9 @@ export function createOverlay(deps: {
         diverged: built.error !== undefined,
         checked: true,
         version: subset.ownerVersion,
-        // Набір без епохи (репліка) `sectionConfirmed` рівняє з шапкою за
-        // номером, тож пара — підтвердженої шапки: її епоха поточна.
-        epoch: subset.versionEpoch ?? header!.versionEpoch,
+        // Підтверджений набір епоху має: ТЧ, якої відповідь без епохи
+        // (репліка), пишеться з епохою вже підтвердженої шапки.
+        epoch: subset.versionEpoch,
       },
       admitted,
       built.error
