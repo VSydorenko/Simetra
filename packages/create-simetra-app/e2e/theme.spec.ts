@@ -1,6 +1,6 @@
 // Тема платформи в застосунку шаблону (ADR-0196) на production-збірці: шар
-// теми застосунку, висота рядка від `--spacing-row`, «менше руху», телефон і
-// браузер без `light-dark()`. Суб'єкт A бачить усі рядки засіву; довідник
+// теми застосунку, висота рядка від `--spacing-row`, «менше руху» й телефон.
+// Суб'єкт A бачить усі рядки засіву; довідник
 // `Country` читається цілком, тож далека прокрутка не чекає дочитування.
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
@@ -503,81 +503,5 @@ test("at 390 px nothing scrolls sideways and a refused row says so", async ({
   } finally {
     await context.close()
     await restore()
-  }
-})
-
-/** Колір тексту, рамки й тла елемента та те, що видно позаду нього. */
-function paint(target: Locator) {
-  return target.evaluate((node) => {
-    // Прозорість — четвертий канал: `rgb(0, 0, 0)` — це чорний
-    const clear = (colour: string) =>
-      colour === "transparent" || /^rgba\(.*,\s*0\)$|\/\s*0\)$/.test(colour)
-    const backdrop = (from: Element | null): string => {
-      if (from === null) return "rgb(255, 255, 255)"
-      const colour = getComputedStyle(from).backgroundColor
-      return clear(colour) ? backdrop(from.parentElement) : colour
-    }
-    const style = getComputedStyle(node)
-    const behind = backdrop(node.parentElement)
-    const fill = backdrop(node)
-    return {
-      textSeen: !clear(style.color) && style.color !== fill,
-      // Межу видно рамкою або тлом
-      edgeSeen:
-        style.borderTopStyle === "solid" &&
-        Number.parseFloat(style.borderTopWidth) >= 1 &&
-        !clear(style.borderTopColor) &&
-        style.borderTopColor !== behind,
-      filled: !clear(style.backgroundColor),
-    }
-  })
-}
-
-test("without light-dark() the screen keeps its text, borders and actions", async ({
-  app,
-  browser,
-}) => {
-  // Збірка шаблону сама знижує `light-dark()`, тож браузер без нього дістає
-  // такий CSS лише від застосунку без зниження: віддаємо стилі пакета як є
-  const source = await compileCss(PLATFORM)
-  const broken = source.replaceAll("light-dark(", "unsupported-light-dark(")
-  expect(source.split("light-dark(").length).toBeGreaterThan(1)
-  for (const { css, themed } of [
-    { css: source, themed: true },
-    { css: broken, themed: false },
-  ]) {
-    const { context, page } = await session(app, browser)
-    try {
-      let served = 0
-      await page.route(/\/assets\/styles-[^/]*\.css$/, async (route) => {
-        served += 1
-        await route.fulfill({ contentType: "text/css", body: css })
-      })
-      await open(app, page, "/clients")
-      await openFirstCard(page)
-      expect(served).toBeGreaterThan(0)
-      const input = description(page)
-      const save = action(page, "Save")
-      const cancel = action(page, "Cancel")
-      const old = await input.inputValue()
-      await input.fill("edited, then cancelled")
-      for (const target of [input, save]) {
-        const seen = await paint(target)
-        expect(seen.textSeen).toBe(true)
-        expect(seen.edgeSeen || (themed && seen.filled)).toBe(true)
-      }
-      for (const target of [
-        cancel,
-        page.locator(".simetra-card__heading"),
-        page.locator(".simetra-field__label").first(),
-      ])
-        expect((await paint(target)).textSeen).toBe(true)
-      // Контроль: з дійсною темою первинна кнопка має тло, без неї — ні
-      expect((await paint(save)).filled).toBe(themed)
-      await cancel.click()
-      await expect(input).toHaveValue(old)
-    } finally {
-      await context.close()
-    }
   }
 })

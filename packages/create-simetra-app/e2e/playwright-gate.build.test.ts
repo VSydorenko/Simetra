@@ -143,7 +143,7 @@ describe("playwright-gate", () => {
       expect(ACCEPTANCE_MIN_TESTS).toBe(3)
       expect(FILES_MIN_TESTS).toBe(5)
       expect(THEME_MIN_TESTS).toBe(3)
-      expect(APP_THEME_MIN_TESTS).toBe(8)
+      expect(APP_THEME_MIN_TESTS).toBe(7)
     })
 
     it("fails when files.spec.ts lacks a scenario", () => {
@@ -151,7 +151,7 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(4),
         ...theme(3),
-        ...appTheme(8)
+        ...appTheme(7)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
         "required spec files.spec.ts has 4 passed test(s), needs 5",
@@ -164,7 +164,7 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(5),
         ...theme(3),
-        ...appTheme(8)
+        ...appTheme(7)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([])
     })
@@ -175,7 +175,7 @@ describe("playwright-gate", () => {
         spec("accept.spec.ts"),
         ...files(5),
         ...theme(3),
-        ...appTheme(8)
+        ...appTheme(7)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
         "required spec acceptance.spec.ts has 0 passed test(s), needs 3",
@@ -187,7 +187,7 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(5),
         ...theme(2),
-        ...appTheme(8)
+        ...appTheme(7)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
         "required spec theme-tailwind.spec.ts has 2 passed test(s), needs 3",
@@ -199,17 +199,17 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(5),
         ...theme(3),
-        ...appTheme(7)
+        ...appTheme(6)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
-        "required spec theme.spec.ts has 7 passed test(s), needs 8",
+        "required spec theme.spec.ts has 6 passed test(s), needs 7",
       ])
     })
 
     it("fails when a scenario is missing", () => {
       expect(
         checkReport(
-          reportOf(...acceptance(2), ...files(5), ...theme(3), ...appTheme(8)),
+          reportOf(...acceptance(2), ...files(5), ...theme(3), ...appTheme(7)),
           REQUIRED_SPECS
         )
       ).toEqual([
@@ -223,7 +223,7 @@ describe("playwright-gate", () => {
           spec("ssr.spec.ts"),
           ...acceptance(3, "skipped"),
           ...theme(3),
-          ...appTheme(8)
+          ...appTheme(7)
         ),
         REQUIRED_SPECS
       )
@@ -244,7 +244,7 @@ describe("playwright-gate", () => {
               },
             ],
           },
-          { specs: [...files(5), ...theme(3), ...appTheme(8)] },
+          { specs: [...files(5), ...theme(3), ...appTheme(7)] },
         ],
       }
       // Файл лише на верхньому наборі: вкладений `describe` його не повторює
@@ -264,7 +264,7 @@ describe("playwright-gate", () => {
         ],
       })
       const problems = checkReport(
-        reportOf(...[0, 1, 2].map(failing), ...theme(3), ...appTheme(8)),
+        reportOf(...[0, 1, 2].map(failing), ...theme(3), ...appTheme(7)),
         REQUIRED_SPECS
       )
       expect(problems).toContain("expected to failed: scenario 0")
@@ -277,7 +277,7 @@ describe("playwright-gate", () => {
       const once = spec("acceptance.spec.ts", "expected", "scenario 0")
       expect(
         checkReport(
-          reportOf(once, once, once, ...files(5), ...theme(3), ...appTheme(8)),
+          reportOf(once, once, once, ...files(5), ...theme(3), ...appTheme(7)),
           REQUIRED_SPECS
         )
       ).toEqual([
@@ -290,7 +290,7 @@ describe("playwright-gate", () => {
         ...Array.from({ length: 3 }, () => spec("my-acceptance.spec.ts")),
         ...files(5),
         ...theme(3),
-        ...appTheme(8)
+        ...appTheme(7)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toHaveLength(1)
     })
@@ -317,7 +317,7 @@ describe("playwright-gate", () => {
             ...acceptance(3),
             ...files(5),
             ...theme(3),
-            ...appTheme(8)
+            ...appTheme(7)
           )
         )
       )

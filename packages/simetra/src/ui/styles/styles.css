@@ -17,13 +17,7 @@
     height: var(--spacing-control-md);
     min-width: var(--spacing-control-md);
     padding: 0 calc(var(--spacing) * 2.75);
-    /*
-     * Колір рамки — окремим оголошенням, тут і в полях: на браузері без
-     * `light-dark()` токен недійсний, і скорочення `border` скасувало б усю
-     * рамку, а так вона лишається кольору тексту.
-     */
-    border: 1px solid;
-    border-color: var(--color-line-strong);
+    border: 1px solid var(--color-line-strong);
     border-radius: var(--radius-md);
     background: var(--color-surface);
     color: var(--color-text);
@@ -55,15 +49,13 @@
   }
 
   .simetra-button[data-variant="primary"] {
-    /* Колір тла: без теми рамка лишається, коли тла немає */
-    border-color: var(--color-accent);
+    border-color: transparent;
     background: var(--color-accent);
     color: var(--color-accent-fg);
     box-shadow: var(--shadow-accent-inset);
   }
 
   .simetra-button[data-variant="primary"]:hover:not([aria-disabled="true"]) {
-    border-color: var(--color-accent-hover);
     background: var(--color-accent-hover);
   }
 
@@ -144,8 +136,7 @@
     height: var(--spacing-control-lg);
     margin: 0;
     padding: 0 calc(var(--spacing) * 2.5);
-    border: 1px solid;
-    border-color: var(--color-line-control);
+    border: 1px solid var(--color-line-control);
     border-radius: var(--radius-md);
     background: var(--color-surface);
     color: var(--color-text);
@@ -213,8 +204,7 @@
     content: "";
     position: absolute;
     inset: calc(var(--spacing) * 0.5) 0;
-    border: 1px solid;
-    border-color: var(--color-line-control);
+    border: 1px solid var(--color-line-control);
     border-radius: var(--radius-full);
     background: var(--color-surface-muted);
     transition:
@@ -271,8 +261,7 @@
     height: var(--spacing-control-lg);
     margin: 0;
     padding: 0 calc(var(--spacing) * 2.5);
-    border: 1px solid;
-    border-color: var(--color-line-control);
+    border: 1px solid var(--color-line-control);
     border-radius: var(--radius-md);
     background: var(--color-surface);
     color: var(--color-text);
