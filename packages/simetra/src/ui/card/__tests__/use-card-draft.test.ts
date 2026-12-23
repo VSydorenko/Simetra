@@ -482,11 +482,14 @@ describe("useCardDraft — сховище чернетки", () => {
       act(() => o.draft.current.setValue("title", "mine"))
       o.fake.epoch = OTHER
       seed(o.fake, 3, 3)
-      await act(async () => {
-        await runtime!.preload({ kind: "card", object: TASK, key: key(3) })
-        await new Promise((r) => setTimeout(r, 30))
-        await settle()
-      })
+      await acted(
+        () => void runtime!.preload({ kind: "card", object: TASK, key: key(3) })
+      )
+      // Строк перечитування після перемикання — справжній таймер.
+      await vi.waitFor(async () => {
+        await acted(() => {})
+        expect(o.draft.current.shown?.versionEpoch).toBe(OTHER)
+      }, 10_000)
       expect(o.draft.current.shown).toMatchObject({
         version: before.version,
         versionEpoch: OTHER,
