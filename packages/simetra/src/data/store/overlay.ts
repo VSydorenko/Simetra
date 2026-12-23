@@ -1521,8 +1521,9 @@ export function createOverlay(deps: {
   /**
    * Inside a `commit`: erases the fields of every mutation of the queue (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»).
    * A started line delta whose section requirement stands before its `run`
-   * leaves it and settles erased at once, as on a cancel (sync kernel spec
-   * §5.2: the requirement lifts with an erased attempt). After its `run` it
+   * leaves it and settles erased in this very `commit`, as on a cancel (sync
+   * kernel spec §5.2: the requirement lifts with an erased attempt), but only
+   * after it took out the refusals it covers. After its `run` it
    * settles `ok` with the outcome of the re-read.
    */
   function eraseQueue(object: ObjectName, key: Key, queue: WriteQueue) {
@@ -1537,15 +1538,18 @@ export function createOverlay(deps: {
       else if (attempt.ran === undefined && attempt.lift !== undefined) {
         // Без полів `run` уже не піде: вимога ТЧ лише перечитувала б ТЧ до
         // бюджету (спека ядра §5.2, «стерта» поряд зі «скасована»).
-        settle(entry, attempt, { kind: "erased" })
         waiting = entry
       } else changed(entry)
     }
-    // Лише звільнення, без `advance`: стерто всю чергу, тож стартувати нікому,
-    // а стирання йде й у `commit` осідання читання, де старту запису не місце.
-    if (waiting !== undefined) free(waiting, waiting.attempt)
-    // Після циклу: стерту відмову покриває й сусід іншого поля.
+    // Після циклу: стерту відмову покриває й сусід іншого поля. До осідання
+    // тієї, що чекає ТЧ: вона стартувала, тож відмову забирає, доки в черзі.
     supersede(object, key)
+    if (waiting !== undefined) {
+      settle(waiting, waiting.attempt, { kind: "erased" })
+      // Лише звільнення, без `advance`: стерто всю чергу, тож стартувати нікому,
+      // а стирання йде й у `commit` осідання читання, де старту запису не місце.
+      free(waiting, waiting.attempt)
+    }
     // Ключ стерто (права, `removed`): суд відкладеного запису втрачає сенс —
     // і в черзі без записів, що тримає лише суд.
     setJudge(object, key, queue, undefined)

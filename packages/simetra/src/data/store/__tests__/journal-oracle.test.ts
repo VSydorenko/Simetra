@@ -416,6 +416,26 @@ describe("journal model: the judges on every step", () => {
     }
   })
 
+  // Дельта стартувала й чекає ТЧ: стирання осідає її без `run`, та відмову вона
+  // забирає (сид 1896527718, стиснуто).
+  it("an erased refusal leaves for a started delta that waits for its section", async () => {
+    for (const beforeWrite of [false, true]) {
+      const run = await runJournal(
+        [
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          { t: "holdReads", on: true },
+          { t: "line", line: 0, field: "qty", value: 1 },
+          { t: "purge", k: 0 },
+        ],
+        beforeWrite
+      )
+      const [refused, delta] = run.calls.slice(-2)
+      expect(statusSourceOf(refused!.mutation!)!.status().state).toBe("settled")
+      expect(delta!.runs).toEqual([])
+    }
+  })
+
   // Стерта відмова виходить на своєму осіданні, а новіша, що її забрала,
   // випадає тим самим кроком. Без миті осідання суддя застав би журнал уже без
   // новішої й назвав би вихід безпідставним.

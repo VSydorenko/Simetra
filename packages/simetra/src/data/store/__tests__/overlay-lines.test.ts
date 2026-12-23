@@ -1048,6 +1048,74 @@ describe("a newer delta covers a refused one of the same line (field-refusal spe
       { id: newer.id, state: "failed", erased: true },
     ])
   })
+
+  /** A refused header edit, then a started delta that waits for its section; `purge` erases the key. */
+  const behindWaiting = async (error: CommandError) => {
+    const h = await owner({ view: false })
+    h.port.refuse = error
+    const refused = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version(h), baseValues: { title: "t1" } }
+    )
+    // Перечитування підтвердження відмови доходить до кінця: ключ вільний.
+    await pump(12)
+    h.port.refuse = undefined
+    h.fake.hold = () => true
+    const seen = watch(h.core.view(SECTION))
+    await pump()
+    const delta = change(h, L1, { qty: 3 }, { qty: 1 })
+    await pump()
+    expect(stateOf(delta)).toBe("pending")
+    expect(h.port.runs).toHaveLength(1)
+    const older = stateOf(refused)
+    h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
+    const requirements = h.inspect
+      .sync()
+      .flatMap((t) => t.requirements)
+      .filter((r) => r.kind === "section-unconfirmed")
+    expect(requirements).toEqual([])
+    expect(await delta.settled).toMatchObject({
+      ok: false,
+      error: { code: "data.mutation-erased" },
+    })
+    expect(h.port.runs).toHaveLength(1)
+    return { h, refused, older, seen }
+  }
+
+  it("an erased refusal leaves for a started delta that waits for its section: the journal is empty, the key free", async () => {
+    const { h, refused, older, seen } = await behindWaiting(BUSY)
+    expect(older).toBe("failed")
+    expect(stateOf(refused)).toBe("settled")
+    expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    const next = h.core.update(
+      TASK,
+      K,
+      { title: "next" },
+      { expectedVersion: version(h) }
+    )
+    expect(stateOf(next)).toBe("pending")
+    expect(await next.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toHaveLength(2)
+    seen.unsubscribe()
+  })
+
+  it("an erased unknown stays behind the same delta: nobody has shown its fate", async () => {
+    const { h, refused, older, seen } = await behindWaiting({
+      code: "command.unavailable",
+      fate: "unknown",
+    })
+    expect(older).toBe("unknown")
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: refused.id, state: "unknown", erased: true },
+    ])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    seen.unsubscribe()
+  })
 })
 
 describe("the queue actions act on a delta like on any entry", () => {
