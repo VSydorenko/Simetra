@@ -113,8 +113,9 @@ The demo database is removed with `pnpm demo:drop`. Versions live in
 - The search runs in `.github/workflows/model-search.yml`: daily on `main` and
   by hand on a branch. It blocks nothing. A counterexample on `main` makes an
   issue with the seed, the path and the steps
-  (`scripts/model-search/report.mts`); the same message of the same property is
-  added to the open issue as a comment. On a branch, and for a red run without
+  (`scripts/model-search/report.mts`); the same message of the same property in
+  an open issue is a known finding: only a log line with the number of that
+  issue, no comment; its new seed is in `Summary` and the artifact. On a branch, and for a red run without
   a counterexample, only the run is red; its `Summary` job tells a finding from
   a search the time limit cut and from another failure. A new
   file with a property is added to the matrix of the workflow.

@@ -29,7 +29,7 @@ const { existsSync, readFileSync, writeFileSync } = require("node:fs")
 const file = process.env.FAKE_GH_STATE
 const state = existsSync(file)
   ? JSON.parse(readFileSync(file, "utf8"))
-  : { issues: [], comments: [], calls: [] }
+  : { issues: [], calls: [] }
 const args = process.argv.slice(2)
 const option = (name) => args[args.indexOf(name) + 1]
 const body = () => readFileSync(option("--body-file"), "utf8")
@@ -45,13 +45,11 @@ if (args[1] === "create") {
   state.issues.push({ number, title: option("--title"), label: option("--label"), body: body() })
   console.log("https://github.test/issues/" + number)
 }
-if (args[1] === "comment") state.comments.push({ on: args[2], body: body() })
 writeFileSync(file, JSON.stringify(state))
 `
 
 interface GhState {
   issues: { number: number; title: string; label: string; body: string }[]
-  comments: { on: string; body: string }[]
   calls: string[][]
 }
 
@@ -122,25 +120,28 @@ const state = (): GhState =>
   JSON.parse(readFileSync(join(root, "state.json"), "utf8")) as GhState
 
 describe("the issue of a search finding", () => {
-  it("two runs with one defect make one issue and one comment", () => {
+  it("a known finding makes neither a second issue nor a comment, only a log line", () => {
     expect(run(FINDING).status).toBe(0)
-    expect(run(AGAIN).status).toBe(0)
-    const { issues, comments } = state()
+    const again = run(AGAIN)
+    expect(again.status).toBe(0)
+    expect(again.stdout).toContain(`${AGAIN.property}: known, issue #1`)
+    const { issues, calls } = state()
     expect(issues).toHaveLength(1)
     expect(issues[0]).toMatchObject({ label: "bug" })
     expect(issues[0]!.body).toContain("seed: 11")
     expect(issues[0]!.body).toContain("path: 3:1")
     expect(issues[0]!.body).toContain(FINDING.counterexample)
-    expect(comments.map((c) => c.on)).toEqual(["1"])
-    expect(comments[0]!.body).toContain("seed: 12")
-    expect(comments[0]!.body).toContain(AGAIN.counterexample)
+    expect(calls.map((args) => args.slice(0, 2).join(" "))).toEqual([
+      "issue list",
+      "issue create",
+      "issue list",
+    ])
   })
 
   it("another property makes a second issue, in one run too", () => {
     const other = { ...FINDING, property: "core-model/wide" }
     expect(run(FINDING, other).status).toBe(0)
     expect(state().issues).toHaveLength(2)
-    expect(state().comments).toEqual([])
   })
 
   it("another message of the same property makes a second issue", () => {
@@ -155,10 +156,9 @@ describe("the issue of a search finding", () => {
     const finding = { ...FINDING, error: evil, counterexample: evil }
     expect(run(finding).status).toBe(0)
     expect(run(finding).status).toBe(0)
-    const { issues, comments, calls } = state()
+    const { issues, calls } = state()
     expect(existsSync(ran)).toBe(false)
     expect(issues).toHaveLength(1)
-    expect(comments).toHaveLength(1)
     // Огорожа довша за найдовший ряд лапок усередині: текст її не закриє.
     expect(issues[0]!.body).toContain(`\`\`\`\`\`text\n${evil}\n\`\`\`\`\``)
     // Контрприклад іде файлом, а не аргументом команди.

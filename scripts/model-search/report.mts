@@ -1,7 +1,9 @@
 // Знахідки модельного пошуку → issue. Кличе `.github/workflows/model-search.yml`
 // лише для прогону на `main`; читає файли, які пише `propertyRun`
 // (`packages/simetra/test/property-run.ts`). Без знахідок (таймаут, збій
-// встановлення) не робить нічого: червоним лишається сам прогін.
+// встановлення) не робить нічого: червоним лишається сам прогін. Відома знахідка
+// (її маркер уже є у відкритій issue) — лише рядок журналу: коментар щоночі слав
+// би лист, доки ваду не виправлять, а новий сид і так є в `Summary` й артефакті.
 //
 //   node scripts/model-search/report.mts <тека знахідок>
 //
@@ -217,16 +219,15 @@ function report(findings: readonly Finding[]): void {
     for (const finding of findings)
       try {
         const marker = markerOf(finding)
-        const file = join(dir, "body.md")
-        writeFileSync(file, bodyOf(finding, run, GITHUB_SHA ?? ""))
         const same = known.find((issue) => issue.body.includes(marker))
         if (same !== undefined) {
-          gh(["issue", "comment", String(same.number), "--body-file", file])
           console.log(
-            `model-search: ${finding.property}: comment on ${same.number}`
+            `model-search: ${finding.property}: known, issue #${same.number}`
           )
           continue
         }
+        const file = join(dir, "body.md")
+        writeFileSync(file, bodyOf(finding, run, GITHUB_SHA ?? ""))
         const [message = ""] = normalized(finding.error).split("\n")
         const title = `Модельний пошук: ${finding.property}: ${message}`
         const url = gh([
