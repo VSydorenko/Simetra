@@ -361,14 +361,14 @@ describe("the right to the pair comes back", () => {
   })
 
   // Картку після повернення права тримає `purged` (#1197): тут лише список.
-  it("a `removed` slot: the tick reads it", async () => {
+  it("a `removed` slot: the snapshot itself reads it", async () => {
     const w = await deniedRow("removed")
     await w.reread()
     expect(stateOf(w)).toBe("removed")
-    expect(await readsIn(w, () => w.rights(BOTH))).toBe(0)
-    expect(stateOf(w)).toBe("removed")
-    expect(await readsIn(w, passes(INTERVAL))).toBe(1)
+    // Слот звуження не ховає: читання — лише вимога складу, без хвоста.
+    expect(await readsIn(w, () => w.rights(BOTH))).toBe(1)
     expect(stateOf(w)).toBe("in T")
+    expect(await readsIn(w, passes(PAUSE))).toBe(0)
     w.close()
   })
 })
@@ -414,10 +414,10 @@ describe("the row is absent for a read older than the refusal", () => {
         shown().filter((title) => title !== "hidden" && title !== "removed")
       ).toEqual([])
       release(w)
-      expect(await readsIn(w, () => w.rights(BOTH))).toBe(0)
-      // Два вигляди — по одному читанню такту.
-      expect(await readsIn(w, passes(INTERVAL))).toBe(2)
+      // Два вигляди — по одному читанню на новий знімок.
+      expect(await readsIn(w, () => w.rights(BOTH))).toBe(2)
       expect(stateOf(w)).toBe("in T")
+      expect(await readsIn(w, passes(PAUSE))).toBe(0)
       w.close()
     }
   )

@@ -238,6 +238,7 @@ const SELF_CHECK_EXAMPLES: Partial<
 const SIGNAL_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
   "scheduler-no-pause": 3,
   "scheduler-fires-hidden": 17,
+  "scheduler-no-reschedule": 2,
 }
 
 // Насіння прогонів зі знімком прав, коли насіння 1 не знаходить дефекту.

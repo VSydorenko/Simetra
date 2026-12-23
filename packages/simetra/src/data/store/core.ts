@@ -1561,6 +1561,17 @@ export function createCore(options: {
         const scopes = allowedR(o)
         if (scopes.length > 0) narrowed.push({ o, only: lifted, scopes })
       }
+    // Рядок знову відкритої пари міг бути відкинутий без сліду: ні запису, ні
+    // хвоста, тож повернути його може лише читання самого вигляду. Така пара
+    // змінює факти прав об'єкта, тож об'єкт уже серед звужених.
+    const reopened = new Set(
+      prev === undefined
+        ? []
+        : [...objects.values()].filter(({ entry }) => {
+            const pairs = reopenedPairs(prev.snapshot, next.snapshot, entry)
+            return pairs === "all" || pairs.length > 0
+          })
+    )
     buryNarrowed(narrowed, at)
     const loads: Subset[] = []
     if (judged.length > 0 || headerless.length > 0 || narrowed.length > 0) {
@@ -1572,7 +1583,7 @@ export function createCore(options: {
               writer.purge(object, { scope: pair }, { rights: true })
             // Прохід звуження — після purge: рядки заборонених пар
             // уже прибрано, решту підтверджених рядків об'єкта ховає `hide`.
-            loads.push(...hideNarrowed(writer, narrowed, at))
+            loads.push(...hideNarrowed(writer, narrowed, at, reopened))
             for (const { o, owner } of headerless) {
               ops.clearOwner(scope, o, owner)
               // Позначка `hide` власника — той самий шлях, що й `hide` прав:
@@ -1609,11 +1620,8 @@ export function createCore(options: {
     // відкрита пара змінює факти прав об'єкта, тож прохід звуження вище вже
     // поховав усі його пари новішою епохою; пар R підлога не судить, як і
     // `buryNarrowed` (`PairBarrier.exempts`).
-    for (const o of objects.values()) {
-      const reopened = reopenedPairs(prev.snapshot, next.snapshot, o.entry)
-      if (reopened === "all" || reopened.length > 0)
-        session.epochs.buryObject(o.name, prev.appliedEpoch)
-    }
+    for (const o of reopened)
+      session.epochs.buryObject(o.name, prev.appliedEpoch)
   }
 
   // Скоупи виду об'єкта з цих знімків.
@@ -1651,11 +1659,14 @@ export function createCore(options: {
   // `hide` ключів звужених об'єктів і вимога складу тримачам з польотом,
   // старшим за `at`: надгробок пари вимоги вигляду не ставить
   // (`PutResult.since`). Старшу сторінку вікна скасовує, а тримачів із завантаженням
-  // повертає — їх перезапускає `invalidateLoads` по виході з `commit`.
+  // повертає — їх перезапускає `invalidateLoads` по виході з `commit`. Об'єкту,
+  // чию пару знімок знову відкрив (`reopened`), вимогу дістає кожен завантажений
+  // тримач; читання, яке йому вже дало сховання, її й знімає.
   function hideNarrowed(
     writer: Writer,
     narrowed: readonly Narrowed[],
-    at: number
+    at: number,
+    reopened: ReadonlySet<ObjectState> = new Set()
   ): Subset[] {
     const loads = new Set<Subset>()
     for (const { o, only } of narrowed) {
@@ -1681,7 +1692,7 @@ export function createCore(options: {
           (state.flight !== undefined && (state.flightEpoch ?? 0) < at) ||
           state.rereadEpochs.some((e) => e < at) ||
           pages.length > 0
-        if (older) requireConfirmation(s, at)
+        if (older || reopened.has(o)) requireConfirmation(s, at)
       }
     }
     return [...loads]

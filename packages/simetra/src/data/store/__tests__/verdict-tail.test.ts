@@ -189,8 +189,8 @@ describe("a row hidden in a denied pair", () => {
     w.close()
   })
 
-  // Слот знімок не ховає, тож сам його не перечитує: чекає такту.
-  it("the right returns over a `removed` slot: the tick returns the row", async () => {
+  // Слот знімок не ховає: рядок повертає вимога складу, яку він ставить вигляду.
+  it("the right returns over a `removed` slot: so does the row", async () => {
     const w = await movedIntoDenied()
     w.fake.setObjectScopes(TASK, [S])
     w.fake.take(isKeys).answer()
@@ -200,11 +200,8 @@ describe("a row hidden in a denied pair", () => {
     w.fake.setObjectScopes(TASK, undefined)
     const before = w.reads()
     await w.rights(BOTH)
-    expect(w.entry()).toMatchObject({ removed: true })
-    expect(w.reads()).toBe(before)
-    await vi.advanceTimersByTimeAsync(TICK)
-    await settle()
     expect(w.entry()).toMatchObject({ shown: "20", removed: false })
+    expect(w.reads()).toBe(before + 1)
     w.close()
   })
 
@@ -224,10 +221,8 @@ describe("a row hidden in a denied pair", () => {
     }
     const before = w.reads()
     await w.rights(BOTH)
-    expect([seenBy(), w.reads()]).toEqual([[0, false], before])
-    await vi.advanceTimersByTimeAsync(TICK)
-    await settle()
-    expect([seenBy(), w.rows.get(K1)]).toEqual([[0, true], undefined])
+    expect([seenBy(), w.reads()]).toEqual([[0, true], before + 1])
+    expect(w.rows.get(K1)).toBeUndefined()
     w.view.refresh()
     await settle()
     expect([seenBy(), w.entry().shown]).toEqual([[1, false], "10"])
