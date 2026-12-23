@@ -22,5 +22,10 @@ export {
   clipBytes,
 } from "./pg-names"
 export { isSqlReservedWord } from "./pg-keywords"
+export {
+  PAIR_LABEL_COLLATION,
+  virtualTableSource,
+  type VirtualTableSourceColumn,
+} from "./virtual-table-source"
 export { assignPhysicalName, type PhysicalNameRole } from "./assign"
 export * from "./catalog"

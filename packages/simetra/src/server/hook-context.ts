@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import {
-  BATCH_MAX,
   CommandFailure,
   WireEncodeError,
   encodeColumns,
@@ -32,6 +31,17 @@ export interface Frame {
   readonly command: { active: boolean }
   readonly tx: Pick<TransactionHandle, "refuse">
   readonly depth: number
+  /**
+   * Фаза цілі позначки, усередині якої йде виклик. Її успадковує все, що
+   * запустив хук цілі, зокрема `ctx.run`: за нею черга зводить відмову.
+   */
+  readonly target?: MarkTarget
+}
+
+/** Фаза цілі позначки в журналі: UUID об'єкта цілі й номер фази. */
+export interface MarkTarget {
+  readonly object: string
+  readonly phase: number
 }
 
 /** A phase as its hooks see it. */
@@ -64,6 +74,22 @@ const INTERNAL: CommandError = { code: "command.internal" }
 /** Runs `work` as the async context of a command attempt. */
 export function inCommand<T>(frame: Frame, work: () => Promise<T>): Promise<T> {
   return frames.run(frame, work)
+}
+
+/** Runs `work` as the phase of a deletion-mark target of the current command. */
+export function inTarget<T>(
+  target: MarkTarget,
+  work: () => Promise<T>
+): Promise<T> {
+  const frame = frames.getStore()
+  if (frame === undefined) throw new Error("internal: target outside a command")
+  return frames.run({ ...frame, target }, work)
+}
+
+/** The target phase of `tx` the caller runs in; `undefined` — outside one. */
+export function currentTarget(tx: Frame["tx"]): MarkTarget | undefined {
+  const frame = frames.getStore()
+  return frame?.tx === tx ? frame.target : undefined
 }
 
 /** Runs `work` outside any command (`afterCommit` actions). */
@@ -189,10 +215,10 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
         const depth = frame.depth + 1
         if (depth > tx.state.maxDepth) tx.abort({ code: "command.depth" })
         // Глибина не обмежує ширини: хук у циклі інакше тримав би транзакцію
-        // й замки на будь-якій кількості фаз. Лічаться лише фази `ctx.run`:
+        // й замки на будь-якій кількості фаз. Лічаться лише породжені фази:
         // межа вхідного пакета — окремий вхідний контракт (`BATCH_MAX`
         // конверта, `docs/architecture/data-read.md` «Конверт і обробник»).
-        if (++tx.nestedPhases > BATCH_MAX) {
+        if (!tx.countSpawned(1)) {
           tx.abort({ code: "command.depth", reason: "phases" })
         }
         return frames.run({ ...frame, depth }, () => phase.runNested(operation))

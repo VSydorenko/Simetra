@@ -26,7 +26,7 @@ import {
   inPacket,
   type CallJournal,
 } from "./call-scope"
-import type { Chain } from "./batch-version"
+import { Chain } from "./batch-version"
 import type { TransactionHandle } from "./db-transaction"
 import {
   actForbidden,
@@ -189,7 +189,7 @@ async function commandTransaction(
         await tx.asRole("command")
       }
       // Носій версій пакета — на спробу: повтор починає з порожнього.
-      const chain: Chain = new Map()
+      const chain = new Chain()
       const operations: RunOperationResult[] = []
       for (const op of ops) {
         const { row, previousVersion, writtenVersion } = await runPhase(

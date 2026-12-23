@@ -308,7 +308,10 @@ describe("the signal flag of the runtime catalog", () => {
             !u.identity.includes("_simetra_member_check(") &&
             !u.identity.includes("_root_creator(") &&
             // `<doc>_lock` лише замикає рядок і нічого не пише — сигналу немає.
-            !u.identity.includes("_lock(")
+            !u.identity.includes("_lock(") &&
+            // Перелік цілей позначки теж лише замикає рядки: сигнал кожної
+            // цілі шле її ядро.
+            !u.identity.includes("_mark_targets(")
         )
         if (own.length === 0) return []
         return own.map((u) => ({

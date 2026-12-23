@@ -371,8 +371,8 @@ describe("principal provision", () => {
       unknown,
     ]
     expect(JSON.parse(core.rows[0]!.r)).toMatchObject({
-      id: key("P"),
-      user_id: user,
+      row: { id: key("P"), user_id: user },
+      previousVersion: expect.stringMatching(/^\d+$/) as string,
     })
     expect(after).toEqual({
       user: [{ description: "robot", user_kind: "machine" }],
@@ -760,6 +760,7 @@ describe("principal provision: the window between the core and the lock", () => 
         ["narrow@A", "narrow", PROVISION_ADMIN_ID],
         ["race", null, VIEWER_ID],
         ["revoked", null, VIEWER_ID],
+        ["moved", null, VIEWER_ID],
         ["serial@A", "serial", PROVISION_ADMIN_ID],
         ["serialised", null, VIEWER_ID],
         ["late@A", "late", PROVISION_ADMIN_ID],
@@ -827,6 +828,43 @@ describe("principal provision: the window between the core and the lock", () => 
       await second.query("ROLLBACK").catch(() => undefined)
     }
     expect(outcome).toEqual({ code: "P0001", message: "principal.not-pending" })
+  }, 30_000)
+
+  // Р-1061-8: рядок змінено між читанням ядра й замком. Версія «до» — та, яку
+  // застав замок: з версією ядра T3 не побачив би цієї зміни в пакеті.
+  it("answers the version the lock found, not the one the core read before it", async () => {
+    await locker.query("BEGIN")
+    const { rows } = await locker.query<{ before: string; after: string }>(
+      `WITH old AS (SELECT version FROM public.${MEMBER} WHERE id = $1)
+       UPDATE public.${MEMBER} m SET org_id = m.org_id FROM old WHERE m.id = $1
+       RETURNING old.version::text AS before, m.version::text AS after`,
+      [ids.moved]
+    )
+    const { before, after } = rows[0]!
+    expect(after).not.toBe(before)
+    await begin(
+      second,
+      "root",
+      context("provisionPrincipal", MEMBER, ids.moved!)
+    )
+    const settled = provision(second, "moved").then(
+      (result) => JSON.parse((result.rows as { r: string }[])[0]!.r) as unknown,
+      (error: unknown) => refusalOf(error)
+    )
+    let outcome: unknown
+    try {
+      await waitForLock(observer, pid)
+      await locker.query("COMMIT")
+      outcome = await settled
+    } finally {
+      await locker.query("ROLLBACK").catch(() => undefined)
+      await settled.catch(() => undefined)
+      await second.query("ROLLBACK").catch(() => undefined)
+    }
+    expect(outcome).toMatchObject({
+      row: { id: ids.moved },
+      previousVersion: after,
+    })
   }, 30_000)
 
   // (б) Актор втрачає право між ядром і замком: власник знижує його
