@@ -9,11 +9,24 @@ import {
   applyChanges,
   createObject,
   createObjectInput,
+  compile,
 } from "simetra/compiler"
+import {
+  metadataRefSchema,
+  readQuerySchema,
+  registerSourceSchema,
+} from "simetra/model"
 import { mcpInputSchema } from "../mcp/tools"
 import { TOOLS, toolByName } from "../tools/catalog"
 import { addAdoptedTag, project, run, useTmpProjects } from "./helpers/catalog"
-import { expectClean } from "../../../simetra/test/support"
+import {
+  catalog,
+  customTable,
+  expectClean,
+  metaFiles,
+  project as projectMeta,
+  uuid,
+} from "../../../simetra/test/support"
 
 const pkgDir = join(dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (name: string, file = "SKILL.md") =>
@@ -62,11 +75,98 @@ describe.each([
   })
 })
 
+// Перелік форм і джерел — зі схеми, а не зі списку тут: нова гілка без прикладу
+// червонить тест сама. Форми суворі, тож приклад розбирає рівно одна.
+describe("data-read examples of the simetra-metadata skill", () => {
+  const queries = [
+    ...read("simetra-metadata", "references/agents-over-mcp.md").matchAll(
+      /```json simetra:data-read\n([\s\S]*?)```/g
+    ),
+  ].map(([, body]) => (JSON.parse(body!) as { query: object }).query)
+  const forms = readQuerySchema.out.options
+  const sources = registerSourceSchema(metadataRefSchema).out.options
+
+  it("judges the forms and the sources of the schema, not an empty list", () => {
+    expect(forms.length).toBeGreaterThan(0)
+    expect(sources.length).toBeGreaterThan(0)
+  })
+
+  it.each(forms.map((form) => [Object.keys(form.shape).join(", "), form]))(
+    "cover the form { %s }",
+    (_keys, form) => {
+      expect(queries.some((query) => form.safeParse(query).success)).toBe(true)
+    }
+  )
+
+  it.each(sources.map((source) => [source.description, source] as const))(
+    "cover the register source: %s",
+    (_description, source) => {
+      expect(
+        queries.some(
+          (query) => "source" in query && source.safeParse(query.source).success
+        )
+      ).toBe(true)
+    }
+  )
+})
+
 describe("simetra-adoption skill", () => {
   it("has examples of both database tools", () => {
     const text = read("simetra-adoption")
     expect(text).toContain("```json simetra:introspect")
     expect(text).toContain("```json simetra:diff")
+  })
+
+  it("the policy example compiles", async () => {
+    // Приклад копіюють агенти: форму функції політики й атом судить компілятор
+    const [, body] = /```sql simetra:policies\n([\s\S]*?)```/.exec(
+      read("simetra-adoption")
+    )!
+    // Коментар з назвою файлу ділить блок: [преамбула, шлях, sql, шлях, sql]
+    const parts = body!.split(/^-- (sql\/\S+\.sql)$/m).slice(1)
+    const sql: Record<string, string> = {}
+    for (let i = 0; i < parts.length; i += 2) sql[parts[i]!] = parts[i + 1]!
+    const table = (n: number, name: string, columns: readonly string[]) =>
+      customTable(name, {
+        physicalName: name.toLowerCase(),
+        rowLevelSecurity: "enabled",
+        columns: ["id", ...columns].map((column, i) => ({
+          id: uuid(n + i),
+          name: column.replace(/_(.)/g, (_, c: string) => c.toUpperCase()),
+          physicalName: column,
+          type: "UUID",
+          notNull: true,
+        })),
+        primaryKey: { name: `${name.toLowerCase()}_pkey`, columns: ["id"] },
+      })
+    expectClean(
+      await compile(
+        metaFiles({
+          "project.meta.json": projectMeta({ defaultSchema: "app" }),
+          "custom-tables/Members/Members.meta.json": table(8000, "Members", [
+            "team_id",
+            "user_id",
+            "org_id",
+          ]),
+          "custom-tables/Invoices/Invoices.meta.json": table(8010, "Invoices", [
+            "team_id",
+            "org_id",
+          ]),
+          "catalogs/Users/Users.meta.json": catalog("Users", {
+            physicalName: "users",
+            role: "users",
+            scope: "none",
+          }),
+          ...sql,
+          "sql-debt.json": {
+            units: [
+              "policy:app.invoices.invoices_insert",
+              "policy:app.invoices.invoices_read",
+            ],
+          },
+        })
+      )
+    )
   })
 })
 

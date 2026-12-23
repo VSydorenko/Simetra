@@ -14,6 +14,7 @@ import {
   role,
   type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
+import { POLICY_SHELL } from "../../src/compiler/__tests__/fixtures/policy-function"
 import { acceptDebt, uuid } from "../../src/compiler/__tests__/helpers"
 import { signUp } from "./auth"
 import { claimsFor, commandAs, queryAs, type Refusal } from "./connection"
@@ -74,6 +75,17 @@ const adopted = (
 
 const LEDGER = { kind: "CustomTable", name: "Ledger" }
 
+const BINDER = adopted(9710, "Binder", "binder", true)
+/** Прийнята таблиця, рядок якої відкриває функція політики: лише власнику. */
+const DOSSIER = {
+  ...adopted(9740, "Dossier", "dossier", true),
+  columns: [
+    column(9741, "id", "id"),
+    column(9742, "orgId", "org_id"),
+    column(9743, "ownerId", "owner_id"),
+  ],
+}
+
 const layer = (): Layer => ({
   "custom-tables/Ledger/Ledger.meta.json": adopted(
     9700,
@@ -81,12 +93,8 @@ const layer = (): Layer => ({
     "ledger",
     false
   ),
-  "custom-tables/Binder/Binder.meta.json": adopted(
-    9710,
-    "Binder",
-    "binder",
-    true
-  ),
+  "custom-tables/Binder/Binder.meta.json": BINDER,
+  "custom-tables/Dossier/Dossier.meta.json": DOSSIER,
   [ORGANIZATION_FILE]: {
     attributes: [refAttribute(9730, "ledger", "ledger_id", LEDGER)],
   },
@@ -102,6 +110,10 @@ const layer = (): Layer => ({
         name: "Binder",
       }),
       refAttribute(9724, "user", "user_id", { kind: "Catalog", name: "Users" }),
+      refAttribute(9727, "dossier", "dossier_id", {
+        kind: "CustomTable",
+        name: "Dossier",
+      }),
     ],
     tabularSections: [
       {
@@ -137,6 +149,12 @@ const POLICIES = ["ledger", "binder"]
   )
   .join("")
 
+/** Політика ролі команд над функцією політики (спека декларацій функцій §5.8). */
+const DOSSIER_POLICY =
+  `CREATE FUNCTION sets.dossiers() RETURNS SETOF uuid LANGUAGE sql ${POLICY_SHELL} AS $$ SELECT d.id FROM public.dossier d WHERE d.owner_id = (SELECT simetra.current_user_id()) $$;\n` +
+  `CREATE POLICY dossier_read ON public.dossier FOR SELECT TO simetra_command, simetra_user USING (id IN (SELECT sets.dossiers()));\n` +
+  `GRANT SELECT ON TABLE public.dossier TO simetra_command, simetra_user;\n`
+
 const INVALID = (detail: string): Refusal => ({
   code: COMMAND_CORE_ERRORS.invalid.errcode,
   message: COMMAND_CORE_ERRORS.invalid.message,
@@ -154,7 +172,7 @@ describe("scope of a single reference in the command core", () => {
 
   beforeAll(async () => {
     const files = policyDomain(adminRoles(), layer())
-    files.set("sql/public/adopted-read.sql", POLICIES)
+    files.set("sql/public/adopted-read.sql", POLICIES + DOSSIER_POLICY)
     const result = await compileRights(await acceptDebt(files))
     // Попередження лишається: запис повз ядро плоский FK не спиняє
     expect(
@@ -195,6 +213,12 @@ describe("scope of a single reference in the command core", () => {
           ...assignmentRow(member, { archetype: MEMO_WRITER_ID }),
         })
       }
+      ids[`dossier@${user}`] = randomUUID()
+      await insert(client, "dossier", {
+        id: ids[`dossier@${user}`],
+        org_id: ids.A,
+        owner_id: ids[user],
+      })
     }
   }, 120_000)
 
@@ -253,6 +277,17 @@ describe("scope of a single reference in the command core", () => {
       expect(await create("both", values())).toEqual(INVALID(detail))
     }
   )
+
+  // Обидва рядки — в одному тенанті, тож вирішує лише функція політики, яку
+  // роль команд виконує без права на її схему
+  it("references a row that a policy function shows, and not one it hides", async () => {
+    expect(await create("both", { dossier_id: id("dossier@both") })).toBe(
+      "saved"
+    )
+    expect(await create("both", { dossier_id: id("dossier@single") })).toEqual(
+      INVALID("dossier_id")
+    )
+  })
 
   it("leaves the composite foreign key to refuse on its own", async () => {
     expect(await create("both", { binder_id: id("binder@B") })).toMatchObject({

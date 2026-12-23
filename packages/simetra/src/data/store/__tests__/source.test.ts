@@ -1236,13 +1236,14 @@ describe("CoreSource: run and version", () => {
     operation: "update",
   }
 
+  // Версії 13 і 14 — не версія рядка й зміни (4): «до» й «після» лише з дроту.
   it("sends the wire operation with the kernel hash of its object and decodes the answer", async () => {
     const p = port(() =>
       Promise.resolve({
         rows: [wireRow],
         changes: [wireChange],
-        reconciliation: ["version"],
-        previousVersions: [3],
+        previousVersions: [13],
+        writtenVersions: [14],
         epoch: E,
       })
     )
@@ -1257,7 +1258,8 @@ describe("CoreSource: run and version", () => {
         },
       ],
       changes: [{ ...wireChange, object: TASK }],
-      reconciliation: "version",
+      previousVersions: [13],
+      writtenVersions: [14],
       epoch: E,
     })
     // Мітка перерахування, UUID об'єкта й хеш ядра лише цього об'єкта.
@@ -1283,8 +1285,8 @@ describe("CoreSource: run and version", () => {
       Promise.resolve({
         rows: [null],
         changes: [],
-        reconciliation: [null],
         previousVersions: [null],
+        writtenVersions: [null],
         epoch: E,
       })
     )
@@ -1299,7 +1301,8 @@ describe("CoreSource: run and version", () => {
       ok: true,
       rows: [null],
       changes: [],
-      reconciliation: null,
+      previousVersions: [null],
+      writtenVersions: [null],
       epoch: E,
     })
     expect(p.runs.map((r) => r.operation?.action)).toEqual([
@@ -1312,8 +1315,8 @@ describe("CoreSource: run and version", () => {
     const p = port(() =>
       Promise.resolve({
         changes: [wireChange],
-        reconciliation: ["fields"],
-        previousVersions: [3],
+        previousVersions: [13],
+        writtenVersions: [14],
         epoch: E,
       })
     )
@@ -1321,7 +1324,8 @@ describe("CoreSource: run and version", () => {
       ok: true,
       rows: [undefined],
       changes: [{ ...wireChange, object: TASK }],
-      reconciliation: "fields",
+      previousVersions: [13],
+      writtenVersions: [14],
       epoch: E,
     })
   })
@@ -1357,37 +1361,67 @@ describe("CoreSource: run and version", () => {
     expect(p.runs).toEqual([])
   })
 
+  // Справна відповідь на `update`: кожен кейс таблиці ламає в ній рівно одне,
+  // тож відмова — саме з названої причини.
+  const good = {
+    rows: [wireRow] as unknown[],
+    changes: [wireChange],
+    previousVersions: [13] as unknown[],
+    writtenVersions: [14] as unknown[],
+    epoch: E,
+  }
+  const without = (field: keyof typeof good) =>
+    Object.fromEntries(Object.entries(good).filter(([name]) => name !== field))
+  // Відповідь, справна для провізії, але не для `update`.
+  const versionless = {
+    ...good,
+    previousVersions: [null],
+    writtenVersions: [null],
+  }
+
+  it("takes the answer the refused cases below are built from", async () => {
+    const p = port(() => Promise.resolve(good))
+    expect(await over(p.server).run(update)).toMatchObject({
+      ok: true,
+      rows: [{ key: K, version: 4 }],
+      writtenVersions: [14],
+    })
+  })
+
   it.each<[string, unknown]>([
-    ["no epoch", { rows: [wireRow], changes: [] }],
-    ["a null epoch", { rows: [wireRow], changes: [], epoch: null }],
-    [
-      "an epoch that is not 64 hex",
-      { rows: [wireRow], changes: [], epoch: "e" },
-    ],
-    ["a field outside the form", { changes: [], epoch: E, extra: 1 }],
+    ["no epoch", without("epoch")],
+    ["a null epoch", { ...good, epoch: null }],
+    ["an epoch that is not 64 hex", { ...good, epoch: "e" }],
+    ["a field outside the form", { ...good, extra: 1 }],
     ["not an object", "ok"],
-    [
-      "two rows for one operation",
-      { rows: [wireRow, wireRow], changes: [], epoch: E },
-    ],
-    [
-      "a row of another key",
-      { rows: [{ ...wireRow, id: key(8) }], changes: [], epoch: E },
-    ],
+    ["two rows for one operation", { ...good, rows: [wireRow, wireRow] }],
+    ["a row of another key", { ...good, rows: [{ ...wireRow, id: key(8) }] }],
     [
       "a row without its version",
-      { rows: [{ id: K, title: "x" }], changes: [], epoch: E },
+      { ...good, rows: [{ ...wireRow, version: undefined }] },
     ],
     [
       "a malformed version",
-      { rows: [{ ...wireRow, version: "4.5" }], changes: [], epoch: E },
+      { ...good, rows: [{ ...wireRow, version: "4.5" }] },
     ],
     [
       "a change of an object outside the catalog",
-      { changes: [{ ...wireChange, object: key(9) }], epoch: E },
+      { ...good, changes: [{ ...wireChange, object: key(9) }] },
     ],
     // `null` — лише позиція операції без рядка (Р-ПМ1-9), не порожній рядок.
-    ["a null row of an update", { rows: [null], changes: [], epoch: E }],
+    ["a null row of an update", { ...good, rows: [null] }],
+    ["no written versions", without("writtenVersions")],
+    [
+      "a null written version of an update",
+      { ...good, writtenVersions: [null] },
+    ],
+    [
+      "two written versions for one operation",
+      { ...good, writtenVersions: [14, 15] },
+    ],
+    // Позицію судить надіслана операція, а не форма відповіді.
+    ["the answer of a global provision", { ...versionless, rows: [null] }],
+    ["the answer of a membership provision", versionless],
   ])("answers command.internal for %s", async (_, value) => {
     const p = port(() => Promise.resolve(value))
     // Сервер відповів `ok`: запис стоїть, хоч відповідь і не розібрано.
@@ -1441,7 +1475,8 @@ describe("CoreSource: run and version", () => {
           operation: "update",
         },
       ],
-      reconciliation: "version",
+      previousVersions: [version],
+      writtenVersions: [next],
       epoch: E,
     })
     expect(await source.run(op)).toStrictEqual({
@@ -1454,35 +1489,6 @@ describe("CoreSource: run and version", () => {
       },
     })
   })
-
-  // Спосіб звірки приходить з відповіді сервера: `expectedValues` на
-  // об'єкті без `beforeWrite` — поля, з `beforeWrite` — версія.
-  it.each([
-    ["without beforeWrite", [], "fields"],
-    ["with beforeWrite", [TASK], "version"],
-  ] as const)(
-    "decodes how the fake judged an update with baseValues, %s",
-    async (_name, beforeWrite, expected) => {
-      const fake = createFakeSource({
-        objects: OBJECTS,
-        epoch: E,
-        beforeWrite,
-      })
-      const version = fake.insert(TASK, {
-        ref: K,
-        org: S,
-        title: "a",
-        notes: "n",
-      })
-      const done = await over(fake.server).run({
-        ...update,
-        expectedVersion: version,
-        values: { title: "b" },
-        expectedValues: { title: "a" },
-      })
-      expect(done).toMatchObject({ ok: true, reconciliation: expected })
-    }
-  )
 
   it("sends a rights part as it is and decodes its value, with or without a snapshot", async () => {
     const fake = createFakeSource({ objects: OBJECTS })

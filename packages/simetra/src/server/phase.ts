@@ -1,4 +1,5 @@
 import {
+  ACTIONS_WITHOUT_WRITTEN_VERSION,
   COMMAND_SETTING,
   NUMBER_PREFIX_SETTING,
   LIMIT_REASONS,
@@ -18,7 +19,6 @@ import {
   type ObjectModule,
   type ObjectOperation,
   type Operation,
-  type Reconciliation,
   type RuntimeCatalog,
   type RuntimeObject,
   type RuntimeOperationTarget,
@@ -64,6 +64,7 @@ import {
   factsOf,
   ownVersion,
   type Chain,
+  type Reconciliation,
 } from "./batch-version"
 
 /** The catalog entries an operation addresses. */
@@ -851,11 +852,17 @@ async function onWrite(
   await callHook(tx, phase, (ctx) => hook({ ctx, row: structuredClone(row) }))
 }
 
-/** Підсумок фази операції: рядок за логічними іменами й версія «до». */
+/** Підсумок фази операції: рядок за логічними іменами й версії «до» і «після». */
 interface PhaseResult {
   row: Record<string, unknown> | null
   /** `CommandResult.previousVersions` на позиції операції. */
   previousVersion: number | null
+  /**
+   * `CommandResult.writtenVersions` на позиції операції: з рядка, який
+   * повернуло ядро цієї фази, а не з `tx.changes` — там уже й фази `ctx.run`
+   * хуків над тим самим рядком.
+   */
+  writtenVersion: number | null
 }
 
 /** Відповідь `save` за полями: рядок і версія під замком ядра (`write-core.md` «Зміна шапки»). */
@@ -899,7 +906,7 @@ function unwrapFieldSave(
 /**
  * One phase: `beforeWrite`, the command context and the core call as one
  * queue unit, the row decoded before `COMMIT`, then `onWrite`. Повертає
- * рядок фази за логічними іменами й версію рядка до операції.
+ * рядок фази за логічними іменами й версії рядка до операції та після неї.
  */
 export async function runPhase(
   tx: TransactionHandle,
@@ -915,10 +922,12 @@ export async function runPhase(
   const ordinal = tx.phases++
   const found = targetOf(tx.state.catalog, op)
   if ("error" in found) tx.abort(found.error)
-  // Фази без версії «до» (`ACTIONS_WITHOUT_PREVIOUS_VERSION`).
+  // Фази платформних дій: без версій «до» й «після»
+  // (`ACTIONS_WITHOUT_PREVIOUS_VERSION`, `ACTIONS_WITHOUT_WRITTEN_VERSION`).
   const versionless = (row: PhaseResult["row"]): PhaseResult => ({
     row,
     previousVersion: null,
+    writtenVersion: null,
   })
   if (op.action === "issueInvitation") {
     return versionless(await runIssuePhase(tx, found, op))
@@ -940,7 +949,7 @@ export async function runPhase(
   }
   const creation = rootCreateOf(tx.state.catalog, object, op)
   if (creation !== undefined) {
-    return versionless(await runRootPhase(tx, found, op, creation, ov, ordinal))
+    return runRootPhase(tx, found, op, creation, ov, ordinal)
   }
   if (op.action === "post" || op.action === "unpost") {
     return runPostingPhase(tx, found, op, ov!, ordinal)
@@ -983,7 +992,8 @@ export async function runPhase(
   const row = decodeCoreRow(tx, object, () =>
     saved === undefined ? (JSON.parse(text) as unknown) : saved.row
   )
-  ov?.record(row.row[object.versionName] as number)
+  const written = row.row[object.versionName] as number
+  ov?.record(written)
   if (merged) await tx.invalidate(object, row.scope, writePhase(object, op))
   recordChange(tx, object, op, row)
   await onWrite(tx, phase, module, row.row)
@@ -992,7 +1002,14 @@ export async function runPhase(
   // повторного відкриття.
   const previousVersion =
     locked ?? (saved === undefined ? version : saved.previousVersion)
-  return { row: row.row, previousVersion }
+  return {
+    row: row.row,
+    previousVersion,
+    // Ядро `delete` повертає версію видаленого рядка — для набору змін.
+    writtenVersion: ACTIONS_WITHOUT_WRITTEN_VERSION.includes(op.action)
+      ? null
+      : written,
+  }
 }
 
 /** Ядро фази над одним ключем: `(p_id, p_expected_version)`, рядок результату. */
@@ -1127,7 +1144,8 @@ async function runPostingPhase(
   const version = ov.next()
   if (version === undefined) tx.abort(withObject(invalid(), object))
   const decoded = await kernelPhase(tx, found, op, version, object.signal)
-  ov.record(decoded.row[object.versionName] as number)
+  const written = decoded.row[object.versionName] as number
+  ov.record(written)
   recordChange(tx, object, op, decoded)
   const event = OPERATION_EVENTS[op.action]
   const module = tx.state.objectModules[`${object.kind}.${object.name}`]
@@ -1144,7 +1162,11 @@ async function runPostingPhase(
       hook({ ctx, row: structuredClone(decoded.row) })
     )
   }
-  return { row: decoded.row, previousVersion: version }
+  return {
+    row: decoded.row,
+    previousVersion: version,
+    writtenVersion: written,
+  }
 }
 
 /**
@@ -1161,7 +1183,7 @@ async function runRootPhase(
   { membership }: RootCreate,
   ov: OpVersion | undefined,
   ordinal: number
-): Promise<Record<string, unknown>> {
+): Promise<PhaseResult> {
   const { object, target } = found
   if (op.action !== "create") throw new Error("internal: root phase")
   const module = moduleOf(tx, object, op)
@@ -1244,7 +1266,8 @@ async function runRootPhase(
   if (merged) {
     await tx.invalidate(object, rootRow.scope, writePhase(object, op))
   }
-  ov?.record(rootRow.row[object.versionName] as number)
+  const written = rootRow.row[object.versionName] as number
+  ov?.record(written)
   recordChange(tx, object, op, rootRow)
   let memberRow: Record<string, unknown> | undefined
   if (member !== undefined) {
@@ -1265,7 +1288,7 @@ async function runRootPhase(
   if (member !== undefined) {
     await onWrite(tx, member.phase, member.module, memberRow!)
   }
-  return rootRow.row
+  return { row: rootRow.row, previousVersion: null, writtenVersion: written }
 }
 
 /** Рядок ядра видачі: строк дії запису, як його записала база. */

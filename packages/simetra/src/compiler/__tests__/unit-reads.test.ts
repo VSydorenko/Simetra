@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
-import { unitReads } from "../sql/reads"
+import { reachableUnits, unitReads } from "../sql/reads"
 import { generatedUnit, type VerbatimUnit } from "../sql/units"
 
 let parse: SqlParser
@@ -73,5 +73,37 @@ describe("unitReads", () => {
       complete: true,
     })
     expect(reads.statements).toHaveLength(1)
+  })
+})
+
+describe("reachableUnits", () => {
+  const reached = (target: string) => {
+    const view = unitOf(
+      "CREATE VIEW public.v AS SELECT (d).g[1] AS g FROM public.docs d"
+    )
+    return reachableUnits(view, [view, unitOf(target)], parse, plpgsql).map(
+      (u) => u.identity
+    )
+  }
+
+  // Запис `(d).g[1]` — виклик `g(d)`: читач, що його не бачить, пропускає тіло.
+  it.each([
+    [
+      "a function with a DEFAULT parameter",
+      `CREATE FUNCTION public.g(d public.docs, n int DEFAULT 1) RETURNS uuid[] LANGUAGE sql ${SHELL} AS $$ SELECT NULL $$`,
+      ["function:public.g(public.docs,int4)"],
+    ],
+    [
+      "an aggregate",
+      "CREATE AGGREGATE public.g(public.docs) (SFUNC = public.s, STYPE = uuid[])",
+      ["aggregate:public.g(public.docs)"],
+    ],
+    [
+      "no function without parameters",
+      `CREATE FUNCTION public.g() RETURNS uuid[] LANGUAGE sql ${SHELL} AS $$ SELECT NULL $$`,
+      [],
+    ],
+  ])("reaches through a chain of names %s", (_, target, expected) => {
+    expect(reached(target)).toEqual(expected)
   })
 })

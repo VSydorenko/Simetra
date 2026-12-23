@@ -1055,8 +1055,8 @@ describe("createDataHandler: steps 4–6", () => {
         }),
       ],
       epoch: HARNESS_EPOCH,
-      reconciliation: [null],
       previousVersions: [null],
+      writtenVersions: [1],
     })
     expect(calls.run).toBe(1)
   })
@@ -1228,8 +1228,8 @@ describe("createDataHandler: steps 4–6", () => {
             rows: [],
             changes: [],
             epoch: HARNESS_EPOCH,
-            reconciliation: [],
             previousVersions: [],
+            writtenVersions: [],
           }),
       },
       runOf(createClient),
@@ -1421,8 +1421,8 @@ describe("createDataHandler: steps 4–6", () => {
             rows: [row],
             changes: [],
             epoch: RUN_EPOCH,
-            reconciliation: [null],
             previousVersions: [null],
+            writtenVersions: [1],
           }),
       }),
       { diagnostics: log.diagnostics }
@@ -1438,8 +1438,8 @@ describe("createDataHandler: steps 4–6", () => {
       rows: [{ id: ID, version: "1", code_col: "A" }],
       changes: [],
       epoch: RUN_EPOCH,
-      reconciliation: [null],
       previousVersions: [null],
+      writtenVersions: [1],
     })
     expect(log.causes()).toHaveLength(0)
   })
@@ -1711,7 +1711,7 @@ describe("expectedValues in wire form", () => {
       )
     )
     // Версія під замком ядра доходить до дроту, а не версія клієнта.
-    expect(value).toMatchObject({ previousVersions: [7] })
+    expect(value).toMatchObject({ previousVersions: [7], writtenVersions: [8] })
     expect(db.calls).toContainEqual({
       text: 'SELECT "public"."link_save"($1::jsonb, $2::bigint, $3::jsonb) AS r',
       params: [
@@ -1822,6 +1822,7 @@ describe("createDataHandler: a register read (регістри «Серверн�
         registerPart({
           source: {
             virtualTable: "balance",
+            at: "2026-03-01T10:00:00Z",
             recorder: { object: doc.id, id: ID },
           },
           where: { attribute: "item_id", op: "eq", value: ID },
@@ -1836,7 +1837,14 @@ describe("createDataHandler: a register read (регістри «Серверн�
     const call = db.calls.find(
       (c) => "text" in c && c.text.includes(BALANCE)
     ) as { text: string; params: unknown[] } | undefined
-    expect(call?.params).toEqual([null, "doc", ID, null, ID, "10"])
+    expect(call?.params).toEqual([
+      "2026-03-01T10:00:00Z",
+      "doc",
+      ID,
+      null,
+      ID,
+      "10",
+    ])
     expect(call?.text).toContain(
       `WHERE t."item_id" = $5::uuid ORDER BY t."qty" DESC, t."org_id", t."item_id"`
     )
@@ -1850,6 +1858,7 @@ describe("createDataHandler: a register read (регістри «Серверн�
         registerPart({
           source: {
             virtualTable: "balance",
+            at: "2026-03-01T10:00:00Z",
             recorder: { object: otherDoc.id, id: ID },
           },
         }),
@@ -1883,6 +1892,7 @@ describe("createDataHandler: a register read (регістри «Серверн�
         registerPart({
           source: {
             virtualTable: "balance",
+            at: "2026-03-01T10:00:00Z",
             recorder: { object: UNKNOWN, id: ID },
           },
         }),

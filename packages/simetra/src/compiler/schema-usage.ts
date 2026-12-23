@@ -61,9 +61,14 @@ function grantedInSchemas(unit: SqlUnit): {
  * перемагає дослівний грант того самого `USAGE` з опцією гранту (атом
  * `usage*`): він дає все, що згенерований, а два оператори на одну пару
  * каталог тримає однією одиницею з опцією.
+ *
+ * Закрита схема функцій політик (`closed`, спека декларацій функцій §5.8) —
+ * виняток: `EXECUTE` роль дістає, а `USAGE` — ні, інакше вона назвала б
+ * функцію політики в запиті.
  */
 export function buildSchemaUsageUnits(
   units: readonly SqlUnit[],
+  closed: ReadonlySet<string>,
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
@@ -75,7 +80,12 @@ export function buildSchemaUsageUnits(
     if (unit.file !== undefined || unit.class !== "grant") continue
     const { schemas, roles } = grantedInSchemas(unit)
     for (const schema of schemas) {
-      if (schema === "public" || schema === PLATFORM_SCHEMA) continue
+      if (
+        schema === "public" ||
+        schema === PLATFORM_SCHEMA ||
+        closed.has(schema)
+      )
+        continue
       const set = grantees.get(schema) ?? new Set<string>()
       for (const role of roles) set.add(role)
       grantees.set(schema, set)

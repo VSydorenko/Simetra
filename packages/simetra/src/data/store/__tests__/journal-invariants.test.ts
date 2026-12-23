@@ -1,3 +1,4 @@
+import type { WriteFate } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { DataError, what } from "../../errors"
 import type { FakeReadLog, FakeSource } from "../testing/fake-source"
@@ -21,8 +22,9 @@ import {
   type Unknown,
 } from "./journal-facts"
 import type { AnyMutationStatus } from "./core-support"
+import type { ExpectedBase } from "./journal-base"
 import {
-  carrierAt,
+  confirmedCells,
   judgeAction,
   JUDGES,
   judgeActions,
@@ -62,14 +64,15 @@ interface Made {
   step?: number
   before?: [JudgedCall, JudgedState, boolean][]
   busyAt?: boolean | KeyHold
-  recounted?: JudgedCall[]
+  /** The expected base by field; else the caller's. */
+  expected?: Readonly<Record<string, ExpectedBase>>
   accepted?: boolean
   full?: boolean
   status?: Partial<AnyMutationStatus> & { state: MutationStatus["state"] }
   inJournal?: boolean
   erasedAt?: number
   erased?: Erasure
-  refused?: boolean
+  fate?: WriteFate
   runs?: (string | undefined)[]
   retryable?: boolean
 }
@@ -89,7 +92,7 @@ const call = (m: Made): JudgedCall => ({
   ),
   busyAt:
     typeof m.busyAt === "object" ? m.busyAt : m.busyAt === true ? HELD : FREE,
-  recounted: new Set(m.recounted ?? []),
+  expected: (f) => m.expected?.[f] ?? { values: [m.base?.[f]] },
   accepted: () => m.accepted ?? true,
   full: () => m.full ?? false,
   status: () =>
@@ -102,7 +105,7 @@ const call = (m: Made): JudgedCall => ({
     (m.erasedAt === undefined
       ? { kind: "kept" }
       : { kind: "erased", step: m.erasedAt }),
-  refused: () => m.refused ?? false,
+  fate: () => m.fate ?? "not_applied",
   attemptRuns: () => m.runs ?? [],
   retryable: () => m.retryable ?? true,
 })
@@ -151,68 +154,84 @@ const row = (values: Values): RowView => ({
 const noop = () => {}
 
 describe("journal judges: the path of each exception (field-refusal spec §5.13)", () => {
-  // ЗП-1 / ЗП-5: носій — попередник у польоті, чий `cancel` не подіяв.
-  const p = call({ seq: 0, values: { title: "v" }, base: { title: "a" } })
-  const queued = (recounted: boolean) =>
-    call({
-      seq: 1,
-      values: { title: "m" },
-      base: { title: "b" },
-      before: [[p, "pending", true]],
-      recounted: recounted ? [p] : [],
+  // Очікувана база — викликача чи передана: клітинка попередника й запис
+  // поверх неї — порушення, яких жоден виняток не вибачає.
+  describe("НТП: no exception excuses a base that is not the expected one", () => {
+    const p = call({
+      seq: 0,
+      values: { title: "v" },
+      base: { title: "a" },
+      status: { state: "failed", cancel: noop },
+      erased: { kind: "unknown", cause: "Н-1", step: 0 },
+    })
+    const m = (expected?: ExpectedBase) =>
+      call({
+        seq: 1,
+        step: 3,
+        values: { title: "m" },
+        base: { title: "b" },
+        before: [[p, "pending", true]],
+        ...(expected === undefined ? {} : { expected: { title: expected } }),
+      })
+    const wire = (c: JudgedCall, sent: unknown) =>
+      judged((v) =>
+        judgeWire(c, { values: { title: "m" }, expected: { title: sent } }, v)
+      ).find((j) => j.judge === "НТП (а)")!
+    const write = (own: JudgedCall, prior: unknown) =>
+      judged((v) =>
+        judgeWrite(
+          [
+            {
+              key: K,
+              version: 5,
+              own,
+              fields: ["title"],
+              cells: [],
+              prior: () => prior,
+            },
+          ],
+          0,
+          v
+        )
+      )[0]!
+    const violation = { pass: false, label: undefined }
+
+    it("the predecessor's value on the wire and on the fake, its erasure unknown", () => {
+      expect(wire(m(), "v")).toMatchObject(violation)
+      expect(write(m(), "v")).toMatchObject(violation)
+      expect(wire(m(), "b").pass).toBe(true)
+      expect(write(m(), "b").pass).toBe(true)
     })
 
-  it("ЗП-1: a predecessor cancelled while the call waited is no carrier", () => {
-    expect(carrierAt(queued(false), "title")).toBe(p)
-    expect(carrierAt(queued(true), "title")).toBeUndefined()
-  })
+    it("a handed over base takes the place of the caller's", () => {
+      const handed = m({ values: ["a"] })
+      expect(wire(handed, "a").pass).toBe(true)
+      expect(wire(handed, "b")).toMatchObject(violation)
+      expect(write(handed, "b")).toMatchObject(violation)
+    })
 
-  it("ЗП-1 excuses НТП (а) only for the cell of a carrier not cancelled", () => {
-    const wire = { values: { title: "m" }, expected: { title: "v" } }
-    const of = (c: JudgedCall) =>
-      failed((v) => judgeWire(c, wire, v), "НТП (а)")
-    expect(of(queued(false))).toBe("ЗП-1")
-    expect(of(queued(true))).toBeUndefined()
-  })
+    // «Невідомо» — лише між двома кандидатами: третє значення засуджується.
+    it("an unknown hand-over is unknown between its two bases only", () => {
+      const either = m({ values: ["b", "a"], unknown: { unknown: "Н-1" } })
+      expect(wire(either, "a").pass).toEqual({ unknown: "Н-1" })
+      expect(wire(either, "b").pass).toEqual({ unknown: "Н-1" })
+      expect(wire(either, "v")).toMatchObject(violation)
+      expect(write(either, "v")).toMatchObject(violation)
+    })
 
-  it("ЗП-1 excuses НТП (б) only when the fake held the carrier's value", () => {
-    const m = queued(false)
-    const write = (prior: unknown, carrier: JudgedCall): JudgedWrite[] => [
-      {
-        key: K,
-        version: 5,
-        own: carrier,
-        fields: ["title"],
-        cells: [],
-        prior: () => prior,
-        expected: { title: "v" },
-      },
-    ]
-    expect(failed((v) => judgeWrite(write("v", m), 0, v))).toBe("ЗП-1")
-    expect(failed((v) => judgeWrite(write("x", m), 0, v))).toBeUndefined()
-    expect(
-      failed((v) => judgeWrite(write("v", queued(true)), 0, v))
-    ).toBeUndefined()
-  })
-
-  it("ЗП-5 excuses a write without a base only behind a carrier that settled refused", () => {
-    const pre = (refused: boolean) =>
-      call({ seq: 0, values: { title: "b" }, base: { title: "a" }, refused })
-    const m = (carrier: JudgedCall) =>
-      call({
+    it("a write without a base over a foreign one the caller did not see, behind a refused predecessor", () => {
+      const own = call({
         seq: 1,
         values: { title: "c" },
         seen: 1,
-        before: [[carrier, "pending", true]],
+        before: [[p, "pending", true]],
       })
-    const writes = (own: JudgedCall): JudgedWrite[] => [
-      { key: K, version: 2, own: undefined, fields: ["title"], cells: [] },
-      { key: K, version: 3, own, fields: ["title"], cells: [] },
-    ]
-    expect(failed((v) => judgeWrite(writes(m(pre(true))), 1, v))).toBe("ЗП-5")
-    expect(
-      failed((v) => judgeWrite(writes(m(pre(false))), 1, v))
-    ).toBeUndefined()
+      const writes: JudgedWrite[] = [
+        { key: K, version: 2, own: undefined, fields: ["title"], cells: [] },
+        { key: K, version: 3, own, fields: ["title"], cells: [] },
+      ]
+      expect(failed((v) => judgeWrite(writes, 1, v))).toBeUndefined()
+    })
   })
 
   it("ЗП-2 excuses a field sent equal to its base", () => {
@@ -224,11 +243,13 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
   })
 
   describe("ЗП-3 over a covered refusal", () => {
-    const f = (erasedAt?: number) =>
+    // Без бази: покрита правка з базою, яка нічого не записала, виходить і на
+    // осіданні, тож її ЗП-3 не вибачає (нижче).
+    const f = (erasedAt?: number, base?: Values) =>
       call({
         seq: 0,
         values: { title: "b" },
-        base: { title: "a" },
+        base,
         status: { state: "failed", cancel: noop },
         ...(erasedAt === undefined ? {} : { erasedAt }),
       })
@@ -258,6 +279,19 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
     it("stays: the refusal was erased after the call (А2)", () => {
       const older = f(5)
       expect(label(older, m(older, { step: 3 }))).toBe("ЗП-3")
+    })
+    it("not excused: an edit with a base that wrote nothing; an unknown one stays", () => {
+      const based = f(undefined, { title: "a" })
+      expect(label(based, m(based, { busyAt: true }))).toBeUndefined()
+      expect(label(based, m(based, { state: "pending" }))).toBeUndefined()
+      const lost = call({
+        seq: 0,
+        values: { title: "b" },
+        base: { title: "a" },
+        status: { state: "unknown", dismiss: noop },
+        fate: "unknown",
+      })
+      expect(label(lost, m(lost, { state: "pending" }))).toBe("ЗП-3")
     })
     it("not excused: a settled refusal on a free key, erased or not before", () => {
       const older = f()
@@ -516,13 +550,41 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
         status: { state: "conflict", cancel: noop },
         runs,
       })
-    expect(failures((v) => judgeNoRun([c([])], v))).toEqual([])
-    expect(failures((v) => judgeNoRun([c(["command.conflict"])], v))).toEqual(
-      []
-    )
+    const run = (one: JudgedCall) => (v: Verdict) =>
+      judgeNoRun([one], () => undefined, v)
+    expect(failures(run(c([])))).toEqual([])
+    expect(failures(run(c(["command.conflict"])))).toEqual([])
+    expect(failures(run(c(["command.internal"])))).toHaveLength(1)
+  })
+
+  it("НТП: a conflict without a run is owed to a base that differs from the confirmed value", () => {
+    const c = (expected: ExpectedBase, runs: string[] = []) =>
+      call({
+        seq: 0,
+        values: { title: "b" },
+        base: { title: "b" },
+        expected: { title: expected },
+        status: { state: "conflict", cancel: noop },
+        runs,
+      })
+    const over = (one: JudgedCall, shown: RowView | undefined) =>
+      judged((v) => judgeNoRun([one], (x) => confirmedCells(x, shown), v)).map(
+        (j) => j.pass
+      )
+    const a = row({ title: "a" })
+    expect(over(c({ values: ["b"] }), a)).toEqual([true, true])
+    expect(over(c({ values: ["a"] }), a)).toEqual([true, false])
     expect(
-      failures((v) => judgeNoRun([c(["command.internal"])], v))
-    ).toHaveLength(1)
+      over(c({ values: ["b", "a"], unknown: { unknown: "Н-1" } }), a)
+    ).toEqual([true, { unknown: "Н-1" }])
+    // Судиться лише відмова без `run` над підтвердженою клітинкою, раз.
+    expect(over(c({ values: ["a"] }, ["command.conflict"]), a)).toEqual([true])
+    expect(over(c({ values: ["a"] }), undefined)).toEqual([true])
+    expect(
+      over(c({ values: ["a"] }), { ...a, staleFields: ["title"] } as RowView)
+    ).toEqual([true])
+    const once = c({ values: ["b"] })
+    expect([over(once, a), over(once, a)]).toEqual([[true, true], [true]])
   })
 })
 
@@ -783,29 +845,6 @@ describe("journal judges on an unknown fact: not judged, counted, never excused"
     expect(judged(run).filter((j) => j.pass === true)).toHaveLength(3)
   })
 
-  it("the carrier is unknown when the nearest predecessor's erasure before the call is", () => {
-    const p = (erased: Erasure) =>
-      call({ seq: 0, values: { title: "v" }, base: { title: "a" }, erased })
-    const m = (erased: Erasure) =>
-      call({
-        seq: 1,
-        step: 3,
-        values: { title: "m" },
-        base: { title: "b" },
-        before: [[p(erased), "pending", true]],
-      })
-    expect(carrierAt(m(unknownErased), "title")).toEqual({ unknown: "Н-1" })
-    // Причина «невідомо» після виклику: до нього поля відомо не стерто.
-    expect(
-      carrierAt(m({ kind: "unknown", cause: "Н-1", step: 5 }), "title")
-    ).toMatchObject({ seq: 0 })
-    const wire = { values: { title: "m" }, expected: { title: "v" } }
-    const run = (v: Verdict) => judgeWire(m(unknownErased), wire, v)
-    expect(failures(run).filter((f) => f.judge === "НТП (а)")).toEqual([
-      { judge: "НТП (а)", pass: false, label: { unknown: "Н-1" } },
-    ])
-  })
-
   it("ЗП-3 excuses only a known busy key: Н-4 is counted, not excused", () => {
     const f = call({ seq: 0, values: { title: "b" }, base: { title: "a" } })
     const held: KeyHold = { kind: "unknown", cause: "Н-4" }
@@ -818,10 +857,10 @@ describe("journal judges on an unknown fact: not judged, counted, never excused"
       before: [[f, "failed", true]],
     })
     expect(unknowns((v) => judgeFull(full, v))).toEqual(["Н-4"])
+    // Без бази: покрита правка з базою виходить на будь-якому ключі.
     const older = call({
       seq: 0,
       values: { title: "b" },
-      base: { title: "a" },
       status: { state: "failed", cancel: noop },
     })
     const covering = call({

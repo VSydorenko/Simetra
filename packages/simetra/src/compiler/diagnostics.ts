@@ -53,6 +53,7 @@ export const COMPILER_RULES = [
   "sql.definer-reads-rls",
   "sql.definer-caller-unchecked",
   "sql.policy-helper-correlated",
+  "sql.closed-function-call",
   "sql.declaration-target-missing",
   "sql.declaration-overload",
   "sql.declaration-duplicate",
@@ -413,6 +414,7 @@ export const COMPILER_RULES = [
   "plan.platform-role-missing",
   "plan.platform-role-shape",
   "plan.role-missing",
+  "plan.policy-function-reachable",
   "plan.owner-not-bypassrls",
   "plan.owner-provider-login",
   "plan.identity-table-missing",
@@ -648,6 +650,7 @@ const WARNING_RULES: ReadonlySet<RuleCode> = new Set<RuleCode>([
 export const REPAIR_CLASS: ReadonlySet<RuleCode> = new Set<RuleCode>([
   "sql.definer-caller-unchecked",
   "sql.policy-helper-correlated",
+  "sql.closed-function-call",
   "sql.head-settings",
   "sql.declaration-check-missing",
   "sql.declaration-check-not-applied",

@@ -63,12 +63,12 @@ export function journalWriteModel(
     let staled = false
     const writes = createWriteModel({
       storedScope: (k) => taskRows().get(k)?.scope,
+      epoch: () => inspect.versionEpochs().current,
       logLength: () => facts.fake.log.length,
       closed: () => closed,
       serverRow: (k, at) => facts.fake.row(TASK, k, at),
       violation: (message) => violations.push(`async: ${message}`),
       write: true,
-      beforeWrite: facts.beforeWrite,
       index: facts.fake.index,
       now: () => Date.now(),
       journalMax: JOURNAL_MAX,
@@ -277,11 +277,10 @@ export function journalWriteModel(
         bound.answer = run.outcome
         bound.reason = run.reason
         bound.attempt.answer = run.outcome
-        if (run.outcome === "ok" && !bound.attempt.cancelled && !closed)
-          bound.attempt.runVersion = facts.fake.row(
-            TASK,
-            bound.attempt.key
-          )!.version
+        if (run.outcome === "ok" && !bound.attempt.cancelled && !closed) {
+          bound.attempt.runVersion = run.version
+          bound.attempt.runEpoch = facts.fake.epoch
+        }
       },
       erase: (k, how) => {
         if (how !== "purge") return

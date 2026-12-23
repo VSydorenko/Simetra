@@ -1875,7 +1875,7 @@ export async function runModelOn(
     serverRow: (key, at) => fake.row(TASK, key, at),
     violation: (message) => asyncViolations.push(message),
     write: write !== undefined,
-    beforeWrite: write?.beforeWrite === true,
+    epoch: () => inspect.versionEpochs().current,
     index: fake.index,
     now: () => clock,
     journalMax: WRITE_JOURNAL_MAX,
@@ -2146,6 +2146,7 @@ export async function runModelOn(
         // Відповідь скасованої спроби чи після `close` показати не можна.
         if (!attempt!.cancelled && closed === undefined) {
           attempt!.runVersion = fake.row(TASK, k)!.version
+          attempt!.runEpoch = raw.epoch === null ? primaryEpoch : fake.epoch
           runDelivered.add(`${id(TASK, k)}\u0000${attempt!.runVersion}`)
           runDeliveredAt.set(
             `${id(TASK, k)}\u0000${attempt!.runVersion}`,
@@ -2286,8 +2287,7 @@ export async function runModelOn(
       if (made.action === "create") watchCreate(made, mutation!)
       return
     }
-    // Модель фіксує перерахунок клітинок наступників до дії: її `commit`
-    // міг би стартувати їх.
+    // Модель знає про дію до неї: її `commit` міг би стартувати наступника.
     if (act === "cancel") writes.cancel(made)
     else writes.dismiss(made)
     ;(action as () => void)()

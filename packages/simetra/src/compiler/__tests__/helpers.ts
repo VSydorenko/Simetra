@@ -550,8 +550,7 @@ export async function acceptDebt(
   const stage1 = readFiles(files)
   const { sql, stage3, declared, calls, policies } = sqlStage(
     stage1,
-    await loadSqlParser(),
-    await loadPlpgsqlParser()
+    await loadSqlParser()
   )
   return new Map([
     ...files,

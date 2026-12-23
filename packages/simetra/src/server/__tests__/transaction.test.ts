@@ -107,8 +107,8 @@ describe("command transaction", () => {
         },
       ],
       epoch: VERSION_EPOCH,
-      reconciliation: [null],
       previousVersions: [null],
+      writtenVersions: [1],
     })
   })
 
@@ -256,75 +256,50 @@ describe("command transaction", () => {
     ])
   })
 
-  // П4 §6.9: результат несе вид звірки з `PreparedOperation.reconciliation`,
-  // за позиціями операцій; не-`update` — `null`.
-  describe("reconciliation of the result", () => {
-    const row: Override = (text, params) =>
-      text.includes("mark_deletion")
-        ? { rows: [{ r: coreRow(OTHER, 4) }] }
-        : text.endsWith("AS r")
-          ? {
-              rows: [
-                {
-                  r:
-                    params[2] === null
-                      ? coreRow(ID, 3)
-                      : fieldSave(coreRow(ID, 3), 2),
-                },
-              ],
-            }
-          : undefined
-    const withBase: Operation = {
-      action: "update",
-      object: CLIENT,
-      id: ID,
-      expectedVersion: 2,
-      values: { code: "B" },
-      expectedValues: { code: "A" },
-    }
-    const withoutBase: Operation = {
-      action: "update",
-      object: CLIENT,
-      id: ID,
-      expectedVersion: 2,
-      values: { code: "B" },
+  // «Після» — версія з відповіді ядра власної фази. Версії відповідей різні,
+  // тож зсув позицій чи версія «до» на її місці видні.
+  describe("writtenVersions of the result", () => {
+    const operation = (action: string, id: string, rest: object = {}) =>
+      ({
+        action,
+        object: CLIENT,
+        id,
+        expectedVersion: 2,
+        ...rest,
+      }) as Operation
+    const written: Record<string, number> = { [ID]: 61, [OTHER]: 72 }
+    const cores: Override = (text, params) => {
+      if (!text.endsWith("AS r")) return undefined
+      const id = text.includes('"client_save"')
+        ? (JSON.parse(params[0]!) as { id: string }).id
+        : params[0]!
+      const row = coreRow(id, written[id]!)
+      const byFields = text.includes('"client_save"') && params[2] !== null
+      return { rows: [{ r: byFields ? fieldSave(row, 41) : row }] }
     }
 
-    it("update with expectedValues and no beforeWrite is fields", async () => {
-      const { runtime } = await setup(row)
-      const result = await runtime.run(session, withBase)
-      expect(result.reconciliation).toEqual(["fields"])
-    })
-
-    it("update with expectedValues and a beforeWrite hook is version", async () => {
-      const { runtime } = await setup(row, {
-        objectModules: {
-          "Catalog.Client": { beforeWrite: ({ draft }) => draft },
-        },
-      })
-      const result = await runtime.run(session, withBase)
-      expect(result.reconciliation).toEqual(["version"])
-    })
-
-    it("update without expectedValues is version", async () => {
-      const { runtime } = await setup(row)
-      const result = await runtime.run(session, withoutBase)
-      expect(result.reconciliation).toEqual(["version"])
-    })
-
-    it("another action is null, by position", async () => {
-      const { runtime } = await setup(row)
+    it("each position has the version its own phase left", async () => {
+      const { runtime } = await setup(cores)
       const result = await runtime.run(session, [
-        withBase,
-        {
-          action: "markDeletion",
-          object: CLIENT,
-          id: OTHER,
-          expectedVersion: 3,
-          mark: true,
-        },
+        operation("update", OTHER, {
+          values: { code: "B" },
+          expectedValues: { code: "A" },
+        }),
+        operation("markDeletion", ID, { mark: true }),
       ])
-      expect(result.reconciliation).toEqual(["fields", null])
+      expect(result.writtenVersions).toEqual([72, 61])
+      expect(result.previousVersions).toEqual([41, 2])
+    })
+
+    it("a create has it, a delete has none", async () => {
+      const { runtime } = await setup(cores)
+      const result = await runtime.run(session, [
+        create,
+        operation("delete", OTHER),
+      ])
+      expect(result.writtenVersions).toEqual([61, null])
+      // Набір змін версію видаленого рядка несе далі.
+      expect(result.changes.map((c) => c.version)).toEqual([61, 72])
     })
   })
 
@@ -529,6 +504,7 @@ describe("command transaction", () => {
       })
       // Рядок відповіді — вже версія 6: «до» — звірена версія з дроту.
       expect(result.previousVersions).toEqual([5])
+      expect(result.writtenVersions).toEqual([6])
       expect(db.calls).toEqual([
         ...OPEN,
         context(action, "page", ID),
@@ -1114,6 +1090,7 @@ describe("command transaction", () => {
     ])
     // Зайва позиція відкоченої спроби дала б відмову схеми вже після `COMMIT`.
     expect(result.previousVersions).toEqual([null, null])
+    expect(result.writtenVersions).toEqual([2, 3])
   })
 
   it("destroys the connection when ROLLBACK fails", async () => {
@@ -1256,8 +1233,8 @@ describe("scope root creation", () => {
         },
       ],
       epoch: HARNESS_EPOCH,
-      reconciliation: [null],
       previousVersions: [null],
+      writtenVersions: [1],
     })
   })
 

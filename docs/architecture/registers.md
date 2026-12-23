@@ -160,7 +160,10 @@ p_to` — порожній період. Тип міри — розширени�
 recorder?, inclusive? }` чи `{ virtualTable: "balanceAndTurnovers" |
 "turnovers", from, to }`. Моменти — ISO з явним поясом; `from` і `to`
 обов'язкові, `null` — відкрита межа; `recorder` — лише документ, що пише рухи
-в цей регістр, інакше `command.invalid` (`source.recorder.object`). Будівник T3
+в цей регістр, інакше `command.invalid` (`source.recorder.object`). `recorder`
+приходить лише разом з `at`, `inclusive` — лише разом з `recorder`, інакше
+`command.invalid` на зайвому полі: функція таке поле мовчки проігнорувала б і дала
+інший залишок. Будівник T3
 (`packages/simetra/src/server/read.ts`, ним же — `ctx.read`) читає в транзакції
 серверного читання під роллю запиту.
 
