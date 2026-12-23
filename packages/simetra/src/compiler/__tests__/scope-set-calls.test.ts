@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
-import { repairKeys, type Diagnostic } from "../diagnostics"
-import { diagnostic } from "../diagnostics"
+import {
+  diagnostic,
+  repairKeys,
+  type Diagnostic,
+  type DiagnosticParams,
+  type RuleCode,
+} from "../diagnostics"
 import { pinnedSettingsClause } from "../sql/head-settings"
 import {
   CHECKLIST_TABLE,
@@ -744,13 +749,13 @@ describe("an overload of a set function shares its refusal", () => {
   })
 
   // Заміна з підказки змінила б зміст виклику з аргументами.
-  it.each([
+  it.each<{ code: RuleCode; params: DiagnosticParams }>([
     {
-      code: "sql.scope-set-direct-call" as const,
+      code: "sql.scope-set-direct-call",
       params: { kind: TEAM_KIND_ID, wrapper: WRAPPER },
     },
     {
-      code: "sql.dimension-values-direct-call" as const,
+      code: "sql.dimension-values-direct-call",
       params: { dimension: "region" },
     },
   ])(
