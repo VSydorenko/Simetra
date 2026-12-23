@@ -47,6 +47,9 @@ const ALLOWED: Record<string, string> = {
   // Вхідний рядок з відповіді джерела — ще не стан: епоху несе відповідь,
   // а правило застосовує запис у сховище.
   "source.ts serverRow epoch-shorthand": "builds the incoming row",
+  // Елемент `operations` результату `run` — відповідь, а не стан: рядок із
+  // нього в сховище пише `writeBack` за правилом епох.
+  "source.ts ran row-value": "an element of the run answer, not a state write",
   // Маркер підтверджує збережений рядок як є: сервер шле його лише в епосі,
   // рівній епосі `known`, тож епоха збереженого рядка — епоха відповіді.
   "source.ts rowFromMarker row-spread": "a marker confirms the held row",

@@ -326,7 +326,7 @@ function buildServer(
             tool: tool.name,
             inputHash: await inputHash(hashKey, input),
             durationMs: Date.now() - started,
-            ...outcome(result),
+            ...outcome(tool, result),
           })
         )
         // Тип `AgentMcpResult` уже має форму `CallToolResult`; копія потрібна
@@ -490,13 +490,18 @@ async function callCatalog(
 }
 
 function outcome(
+  tool: AgentTool,
   result: AgentToolResult
 ): Pick<CallFacts, "outcome" | "code" | "rows"> {
   if ("code" in result)
     return { outcome: AGENT_CODE_OUTCOME[result.code], code: result.code }
-  const rows = (result.data as { rows?: unknown } | undefined)?.rows
-  return Array.isArray(rows)
-    ? { outcome: "ok", rows: rows.length }
+  // Запис лічить елементи `operations`, читання — `rows`. Розрізняє
+  // інструмент, а не поле: картка `describe` має власне `operations`.
+  const data = result.data as
+    { operations?: unknown; rows?: unknown } | undefined
+  const counted = tool.annotations.readOnlyHint ? data?.rows : data?.operations
+  return Array.isArray(counted)
+    ? { outcome: "ok", rows: counted.length }
     : { outcome: "ok" }
 }
 

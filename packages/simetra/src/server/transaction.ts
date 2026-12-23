@@ -9,6 +9,7 @@ import {
   type CommandError,
   type CommandResult,
   type ObjectModule,
+  type RunOperationResult,
   type RuntimeCatalog,
   type SessionClaims,
   CommandFailure,
@@ -188,14 +189,15 @@ async function commandTransaction(
       }
       // Носій версій пакета — на спробу: повтор починає з порожнього.
       const chain: Chain = new Map()
-      const rows: (Record<string, unknown> | null)[] = []
-      const previousVersions: (number | null)[] = []
-      const writtenVersions: (number | null)[] = []
+      const operations: RunOperationResult[] = []
       for (const op of ops) {
-        const phase = await runPhase(tx, op, fullTabularArrays, chain)
-        rows.push(phase.row)
-        previousVersions.push(phase.previousVersion)
-        writtenVersions.push(phase.writtenVersion)
+        const { row, previousVersion, writtenVersion } = await runPhase(
+          tx,
+          op,
+          fullTabularArrays,
+          chain
+        )
+        operations.push({ row, previousVersion, writtenVersion })
       }
       if (attach !== undefined) {
         // Запис, який не забрав тригер вкладення, означає, що `create` не
@@ -232,11 +234,9 @@ async function commandTransaction(
       if (read === null) tx.anomaly(new Error("row version epoch is missing"))
       return {
         result: {
-          rows,
+          operations,
           changes: tx.changes,
           epoch: read,
-          previousVersions,
-          writtenVersions,
         },
         afterCommit: tx.afterCommit,
       }

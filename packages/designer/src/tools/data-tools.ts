@@ -15,6 +15,7 @@ import {
   type CommandError,
   type MetadataRef,
   type ReadCount,
+  type RunOperationResult,
   type RuntimeCatalog,
   type SessionClaims,
   type DiagnosticSink,
@@ -41,12 +42,9 @@ import {
 export type JsonRow = Record<string, unknown>
 
 export interface JsonCommandResult {
-  rows: JsonRow[]
+  /** By operation position, as in `CommandResult`. */
+  operations: RunOperationResult<JsonRow>[]
   changes: Change[]
-  /** By operation position, as in `CommandResult`. */
-  previousVersions: (number | null)[]
-  /** By operation position, as in `CommandResult`. */
-  writtenVersions: (number | null)[]
   /** Row version epoch read in the command transaction; `null` — the database has no epoch. */
   epoch: string | null
 }

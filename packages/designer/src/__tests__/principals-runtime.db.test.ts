@@ -169,13 +169,13 @@ describe("principal provision through the runtime", () => {
               const value = (
                 done as {
                   value: {
-                    rows: (Record<string, unknown> | null)[]
+                    operations: { row: Record<string, unknown> | null }[]
                     changes: { object: string; id: string; operation: string }[]
                   }
                 }
               ).value
               // Рядок учасника після заповнення і зміна `update` довідника.
-              expect(value.rows[1]).toMatchObject({
+              expect(value.operations[1]!.row).toMatchObject({
                 id: member,
                 user_id: machine,
               })
@@ -223,11 +223,11 @@ describe("principal provision through the runtime", () => {
               expect(global).toEqual({
                 ok: true,
                 value: {
-                  rows: [null],
+                  operations: [
+                    { row: null, previousVersion: null, writtenVersion: null },
+                  ],
                   changes: [],
                   epoch: expect.any(String),
-                  previousVersions: [null],
-                  writtenVersions: [null],
                 },
                 serverHash: catalog.snapshotHash,
                 requestId: expect.any(String),

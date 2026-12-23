@@ -192,7 +192,7 @@ describe("model extension under a running host", () => {
             values: { org: me.org },
             tabularSections: { lines: [{ ref: firstLine, note: "a" }] },
           })
-          firstVersion = created.rows[0]!.version as number
+          firstVersion = created.operations[0]!.row!.version as number
         })
 
         // 2. Б — справжні `plan` + `apply` над тією самою базою
@@ -213,7 +213,7 @@ describe("model extension under a running host", () => {
             id: second,
             values: { org: me.org },
           })
-          expect(created.rows).toHaveLength(1)
+          expect(created.operations).toHaveLength(1)
           const added = randomUUID()
           const updated = await r1.run(session, {
             action: "update",
@@ -228,7 +228,7 @@ describe("model extension under a running host", () => {
               ],
             },
           })
-          const row = updated.rows[0]!
+          const row = updated.operations[0]!.row!
           expect(row).toMatchObject({ reading: 3 })
           expect(await r1.read(session, { object: GAUGE, id: first })).toEqual({
             rows: [header(row)],
@@ -263,7 +263,7 @@ describe("model extension under a running host", () => {
             action: "update",
             object: GAUGE,
             id: third,
-            expectedVersion: written.rows[0]!.version as number,
+            expectedVersion: written.operations[0]!.row!.version as number,
             values: { reading: 5 },
           })
         })

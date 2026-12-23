@@ -29,7 +29,7 @@ import {
 /** A row keyed by physical columns, as it travels between server and client. */
 export type WireRow = Record<string, unknown>
 
-/** A row keyed by logical names, as in `CommandResult.rows`. */
+/** A row keyed by logical names, as in `RunOperationResult.row`. */
 export type LogicalRow = Record<string, unknown>
 
 /**

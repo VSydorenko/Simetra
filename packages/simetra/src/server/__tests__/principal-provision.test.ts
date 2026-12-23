@@ -9,6 +9,7 @@ import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import { describeObject, summarizeObject } from "../agent/describe"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { createDataHandler } from "../data-handler"
+import { fullSink } from "./diagnostics-support"
 import { handlerRecorder, viewKeeping } from "./handler-recorder"
 import type { RequestOrigin } from "../origin"
 import { failureOf } from "./fake-database"
@@ -204,7 +205,7 @@ describe("the provision phase", () => {
       objectModules: { "Catalog.OrgMember": { beforeWrite, onWrite } },
     })
     const result = await runtime.run(session, [onMember])
-    expect(result.rows).toEqual([
+    expect(result.operations.map(({ row }) => row)).toEqual([
       { ref: MEMBER, version: 2, org: COMPANY, user: USER, title: "Robot" },
     ])
     expect(result.changes).toEqual([
@@ -229,10 +230,23 @@ describe("the provision phase", () => {
     expect(onWrite).not.toHaveBeenCalled()
   })
 
+  it("the run completion counts an operation without a row, but not its row", async () => {
+    const log = fullSink()
+    const { runtime } = await setupProvision(undefined, { diagnostics: log })
+    log.mockClear()
+    await runtime.run(session, [create, onUsers])
+    const [completion] = log.mock.calls
+      .flatMap(([records]) => records.map(({ event }) => event))
+      .filter(({ name }) => name === "runtime.call")
+    expect(completion).toMatchObject({
+      counts: { operations: 2, phases: 1, rows: 1 },
+    })
+  })
+
   it("on the Users catalog: a null row, no change, the new user as the root", async () => {
     const { db, runtime } = await setupProvision()
     const result = await runtime.run(session, [create, onUsers])
-    expect(result.rows[1]).toBeNull()
+    expect(result.operations[1]!.row).toBeNull()
     expect(result.changes.map((c) => c.object)).toEqual([CLIENT])
     expect(db.calls).toEqual([
       ...OPEN,
@@ -384,7 +398,7 @@ describe("the provision input", () => {
       ...onUsers,
       description: "ї".repeat(20),
     })
-    expect(result.rows).toEqual([null])
+    expect(result.operations.map(({ row }) => row)).toEqual([null])
   })
 
   it("an object without the provision core is command.invalid: no principals", async () => {
@@ -433,13 +447,18 @@ describe("the null row through the data handler", () => {
       requestId: CONTEXT.requestId,
       ok: true,
       value: {
-        rows: [expect.objectContaining({ id: MEMBER, user_id: USER }), null],
+        operations: [
+          {
+            row: expect.objectContaining({ id: MEMBER, user_id: USER }),
+            previousVersion: null,
+            writtenVersion: null,
+          },
+          { row: null, previousVersion: null, writtenVersion: null },
+        ],
         changes: [
           expect.objectContaining({ object: member.id, operation: "update" }),
         ],
         epoch: expect.any(String),
-        previousVersions: [null, null],
-        writtenVersions: [null, null],
       },
       serverHash: expect.any(String),
     })
@@ -453,7 +472,14 @@ describe("the null row through the data handler", () => {
     const log = handlerRecorder()
     const handle = createDataHandler(
       viewKeeping(runtime, {
-        run: async (...args) => ({ ...(await runtime.run(...args)), rows }),
+        run: async (...args) => ({
+          ...(await runtime.run(...args)),
+          operations: rows.map((row) => ({
+            row,
+            previousVersion: null,
+            writtenVersion: null,
+          })),
+        }),
       }),
       { diagnostics: log.diagnostics }
     )

@@ -39,6 +39,7 @@ import {
   watch,
   isValued,
 } from "./core-support"
+import { withoutRows } from "./overlay-harness"
 import {
   T,
   USER,
@@ -2538,10 +2539,10 @@ describe("the root create exception (client-data.md «Виняток create ко
   })
 
   /**
-   * A root create whose `run` answer carries no `rows` (over the answer
+   * A root create whose `run` answer carries no `row` (over the answer
    * budget) and the `changes` `shape` makes of the one create change of the
    * root; R is the id of that change, `slot` — the local key of the journal
-   * slot. The rights read after the settle is held. `rows: false` keeps the
+   * slot. The rights read after the settle is held. `rows: true` keeps the
    * answer row.
    */
   async function rootAnswered(
@@ -2553,9 +2554,8 @@ describe("the root create exception (client-data.md «Виняток create ко
     h.port.transform = (value) => {
       const [change] = value.changes as Record<string, unknown>[]
       r = change!.id as string
-      const rest: Record<string, unknown> = { ...value }
-      if (options.rows !== true) delete rest.rows
-      return { ...rest, changes: shape(change!) }
+      const answer = options.rows === true ? value : withoutRows(value)
+      return { ...answer, changes: shape(change!) }
     }
     h.fake.holdRights = true
     h.port.hold = true
