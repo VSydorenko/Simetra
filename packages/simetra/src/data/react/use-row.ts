@@ -36,12 +36,12 @@ export interface UseRowResult {
   /** The confirmed version of the header. */
   readonly version: number | undefined
   /**
-   * The row version epoch of {@link version}; `undefined` — no header, or the
+   * The row version epoch of {@link version}; absent — no header, or the
    * row has none. Together they are the base of a write: a draft that outlives
    * the shown row must keep the pair and pass both (`expectedVersion`,
    * `versionEpoch`).
    */
-  readonly versionEpoch: string | undefined
+  readonly versionEpoch?: string
   /**
    * Why the row may not be edited now (`"ok"` or the first reason of the
    * closed list, `docs/architecture/client-data.md` «Публічний API читання»): `core.writable(object, id)`;
@@ -148,7 +148,9 @@ export function useRow(input: UseRowInput): UseRowResult {
       row,
       tabularSections,
       version: live?.version,
-      versionEpoch: live?.versionEpoch,
+      ...(live?.versionEpoch === undefined
+        ? {}
+        : { versionEpoch: live.versionEpoch }),
       writable,
       fieldWritable: (field) =>
         core === undefined ? "stale-client" : core.writable(object, id, field),
