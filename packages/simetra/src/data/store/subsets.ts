@@ -290,9 +290,10 @@ export const failurePause = (failures: number, intervalMs: number): number =>
 /**
  * The due time of a loaded view (one function for the `revalidate` filter and
  * the scheduler): after a discarded answer or failures — the end of the pause, else
- * `refreshedAt + ageMs` (the interval by default). A view never read has no
- * due time: a card shown from the store freshens with the view that holds its
- * row, a hydrated view is read by the reconciliation of the hydration.
+ * `refreshedAt + ageMs` (the interval by default). A card shown from the store
+ * counts from the moment it was shown: it never waits for another view of its
+ * row. A view neither read nor shown this way has no due time: a hydrated view
+ * is read by the reconciliation of the hydration.
  */
 export const viewDueAt = (
   state: TargetState,
@@ -350,10 +351,12 @@ export function requirementHold(
   if (s.paging.size > 0) return "page-in-flight"
   // Збій і відкинуту відповідь повторює кінець паузи (планувальник), не негайне коло.
   // Межу відкинутих і вкладку судить шлюз у мить читання (M7, R13, R18).
-  return state.failures > 0 || state.retryAt !== undefined
-    ? "paused"
-    : undefined
+  return inPause(state) ? "paused" : undefined
 }
+
+/** The view waits for the end of its pause: after failures or a discarded answer. */
+export const inPause = (state: TargetState): boolean =>
+  state.failures > 0 || state.retryAt !== undefined
 
 /**
  * Крок 7 проходу осідання (ядро даних «Осідання») — єдиний шов стану
@@ -386,6 +389,7 @@ export function settleTarget(
      * Збій читання ключів приймача (клітинка `keysFailure`): вигляд об'єкта
      * лише чекає перечитування з цієї епохи — вимога «склад не підтверджено»,
      * без збереженого банера, `status` і паузи збоїв: сам вигляд не збійнув.
+     * Так само — відповідь, відкинута за епохою чи не застосована.
      */
     readonly unconfirmedSince?: number
     /** Цілі, чию вимогу шапки це читання може зняти як чужий політ (рядок 20). */
@@ -1272,7 +1276,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
 
   /**
    * The first hold starts the subset; a card with a stored row shows it
-   * without a read. A held subset is checked on mount, and a section on
+   * without a read and takes its due time from this moment. A held subset is checked on mount, and a section on
    * `preload` too: a stale section (`sectionStale`) is re-read once observed.
    */
   function start(s: Subset, mounted: boolean) {
@@ -1292,6 +1296,13 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           s.owned = diffOwn(ops, scope, s.form.object, s.owned, [spec.key])
           s.loaded = true
           s.status = "ready"
+          // Власний строк — із миті показу: тримач рядка може піти чи не
+          // читатися (невидимий, така сама картка з іншим `include`), і тоді
+          // картку не свіжив би ніхто.
+          s.targetState = slotChanged(s.targetState, {
+            kind: "shown-from-store",
+            at: ctx.now(),
+          })
           s.targetState = derivedInputChanged(s.targetState, "registry-flag")
         },
         token,

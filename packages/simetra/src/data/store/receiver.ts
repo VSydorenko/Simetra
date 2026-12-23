@@ -421,7 +421,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // закриття (`closing`) він уже недійсний.
   const token = session.token()
   // Після межі відкинутих (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій») кожна відповідь до нової сесії відкидається,
-  // тож читання за сигналом — запит без шансу, як і такт планувальника. Одна
+  // тож читання за сигналом — запит без шансу, як і читання рядків тактом. Одна
   // перевірка для всіх шляхів читання приймача: сигнали не збираються, а
   // пачка, що чекає (зокрема дочитування мінімальної версії), відкидається.
   // Наслідок осідання за межею, до будь-якого `admit` і без коду
@@ -1149,13 +1149,17 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         // («склад не підтверджено») — клітинка збою ключів, а
         // для K2 її перевизначає код рядка. Вимогу ставить шов кроку 7, а не
         // гачок кроку 3: той самий вхід, що в усіх осідань стану цілі.
+        // Відповідь, яку відкинула брама епох чи не вдалось застосувати, сигнал
+        // так само не виконала, тож клітинку вибирає наслідок проходу.
         settleTarget: (flight, outcome, _evidence, failure) => {
-          if (
-            entry.failure === undefined ||
-            failure === undefined ||
-            rulesOf(flight).keysFailure !== "composition-unconfirmed"
-          )
-            return
+          const rules = rulesOf(flight)
+          const left =
+            outcome === "discarded-by-epoch"
+              ? rules.discardedAnswer
+              : outcome === "failed"
+                ? rules.keysFailure
+                : undefined
+          if (left !== "composition-unconfirmed") return
           for (const s of subsetsOf(writer, entry.job.o))
             settleTarget(s, flight, outcome, failure, {
               unconfirmedSince: since,

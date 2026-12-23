@@ -240,7 +240,7 @@ describe("scheduler: one timer", () => {
 })
 
 describe("scheduler: views never read", () => {
-  it("a card shown from the store has no due time: 0 reads before the tick of the list holding its row", async () => {
+  it("a card shown from the store: 0 reads on the show and before the tick of the list holding its row", async () => {
     const h = build()
     await loadedTask(h, orgKeys(1))
     await advance(30_000)
@@ -253,7 +253,7 @@ describe("scheduler: views never read", () => {
     await advance(I - 30_000 - 1)
     expect(readsAt(h), "before tick").toBe(base)
     await advance(1)
-    // Тик списку — його одне читання; картка свого читання не має.
+    // Тик списку — його одне читання; строк картки ще не настав (показ + I).
     expect(readsAt(h)).toBe(base + 1)
   })
 

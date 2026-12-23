@@ -1303,7 +1303,7 @@ function eligible(ctx: WriterContext, s: Subset, options: Eligibility) {
       isVisible(s) ||
       options.alsoViews?.has(s) === true) &&
     // Відмітка свіжості й пауза після збою: строк вигляду (`client-data.md` «Стан цілі», «Строк вигляду»); вигляд без
-    // відмітки строку не має — його читає гідратація чи вигляд-носій рядка.
+    // відмітки строку не має — його читає звірка гідратації.
     (minAgeMs === undefined ||
       ctx.defects.has("min-age-ignored") ||
       (ctx.defects.has("min-age-ignored-sections") &&
@@ -1477,8 +1477,7 @@ async function tailPass(
   const options = tailOptions.get(s) ?? { visibleOnly: false, why }
   tailOptions.delete(s)
   // Позначка вигляду `EPOCH_UNAVAILABLE` — стан відмови цілі, не межа сесії:
-  // вигляд, чий політ упав збоєм, хвіст читає й за межею, тож
-  // шлюз R15 за межею допускає (рядок 16 §5.14 спеки ядра).
+  // за межею хвіст відмовляє шлюз (R15), а стан вигляду дав політ, що осів.
   if (ctx.defects.has("revalidate-no-tail")) return
   if (unavailable(s) || !eligible(ctx, s, options)) {
     // Хвіст був обіцянкою вимоги (`promisedFrom`) і знятий без читання та
@@ -1750,6 +1749,11 @@ export async function revalidateViews(
     },
     settleTarget: (flight, outcome, _evidence, failure) => {
       const entry = entryOf.get(flight)!
+      // Збій читання за вимогою лишає вимогу: старше читання, що ще летить,
+      // зняло б паузу збоїв, а того, по що йшло це, не принесло б (сховане
+      // значення). Збій інтервалу доказу не відбирає.
+      if (outcome === "failed" && flight.reason === "requirement")
+        requireConfirmation(entry.s, required(flight.epoch, "its start epoch"))
       // Повтор R18: вимога, що лишилась, бо прохід стартував раніше за e, і яку
       // ніхто інший не прочитає; на прихованій вкладці його відкладає шлюз.
       const again = settleTarget(entry.s, flight, outcome, failure, {
