@@ -763,6 +763,22 @@ describe("a refusal inside a target phase", () => {
       { code: "command.invalid" },
     ],
     [
+      "a second refusal after a caught one: the first decides, one event",
+      [
+        {
+          hook: (ctx) => {
+            try {
+              ctx.reject("deal.first")
+            } catch {
+              ctx.reject("deal.second")
+            }
+          },
+        },
+      ],
+      { code: "command.rejected", reason: "deal.first" },
+      { code: "command.rejected", reason: "deal.first" },
+    ],
+    [
       "a refusal the hook has caught",
       [
         {
