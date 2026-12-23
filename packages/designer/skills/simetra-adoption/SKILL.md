@@ -346,6 +346,10 @@ CREATE POLICY invoices_insert ON app.invoices FOR INSERT TO simetra_user
   `INSERT … RETURNING` or `ON CONFLICT` also checks the `SELECT` policy: if that
   one asks for the new row's own key, add a permissive `FOR SELECT` policy over
   the other column.
+- **Policies that protect nothing.** Check two things yourself: every table with
+  a policy has `ENABLE ROW LEVEL SECURITY` (without it Postgres ignores the
+  policy), and no write policy is always true (`WITH CHECK (true)` accepts a row
+  of any tenant).
 - **Pinned agents.** A scope pin does not narrow a verbatim policy. Narrow the
   function yourself, with one more conjunct:
   `AND m.team_id IN (SELECT simetra.rights_scope_set('<scope kind id>'::uuid))`.
