@@ -24,7 +24,6 @@ import {
   type Operation,
   type ReadQuery,
   type ReadRows,
-  type Reconciliation,
   type RegisterReadQuery,
   type RightsValue,
   type SourceAdapter,
@@ -231,10 +230,12 @@ export type CoreRunResult =
       rows: (ServerRow | undefined | null)[]
       changes: Change[]
       /**
-       * How the server judged the `update` of the operation (`"fields"` or
-       * `"version"`); `null` for any other action.
+       * Per operation, as the server says (`CommandResult.previousVersions`,
+       * `CommandResult.writtenVersions`): the row version before the operation
+       * and the one its own phase left.
        */
-      reconciliation: Reconciliation | null
+      previousVersions: (number | null)[]
+      writtenVersions: (number | null)[]
       epoch: string
     }
   | { ok: false; error: CommandError }
@@ -745,8 +746,8 @@ export function createCoreSource(
   ): CoreRunResult => {
     const parsed = wireRunResultFor([operation]).safeParse(value)
     if (!parsed.success) return unreadRun()
-    const { rows, changes, epoch } = parsed.data
-    const reconciliation = parsed.data.reconciliation[0] ?? null
+    const { rows, changes, epoch, previousVersions, writtenVersions } =
+      parsed.data
     const mapped = changesFromWire(index, changes)
     if (!mapped.ok) return unreadRun()
     // Без `rows` — відповідь понад бюджет: рядок ядро перечитує за ключем.
@@ -755,7 +756,8 @@ export function createCoreSource(
         ok: true,
         rows: [undefined],
         changes: mapped.value,
-        reconciliation,
+        previousVersions,
+        writtenVersions,
         epoch,
       }
     }
@@ -767,7 +769,8 @@ export function createCoreSource(
         ok: true,
         rows: [null],
         changes: mapped.value,
-        reconciliation,
+        previousVersions,
+        writtenVersions,
         epoch,
       }
     }
@@ -782,7 +785,8 @@ export function createCoreSource(
         ok: true,
         rows: [row],
         changes: mapped.value,
-        reconciliation,
+        previousVersions,
+        writtenVersions,
         epoch,
       }
     } catch (error) {

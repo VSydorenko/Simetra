@@ -536,15 +536,15 @@ export function describeDefinerAdoption(): void {
     // двигуна. DB-рівень, бо предмет — живий ACL після застосування
     it("adoption compiles with an empty plan; removing the last caller policy of the command role revokes its EXECUTE", async () => {
       const command = PLATFORM_ROLES.command
-      const policyFunction = `CREATE FUNCTION public.f() RETURNS SETOF uuid LANGUAGE sql ${POLICY_SHELL} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE m.user_id = (SELECT simetra.current_user_id()) $$;`
+      const policyFunction = `CREATE FUNCTION sets.f() RETURNS SETOF uuid LANGUAGE sql ${POLICY_SHELL} AS $$ SELECT d.id FROM public.docs d JOIN public.members m ON m.team_id = d.team_id WHERE m.user_id = (SELECT simetra.current_user_id()) $$;`
       const sql = [
         DOCS_GRANT(API.user),
         DOCS_GRANT(command),
         policyFunction,
         READ_POLICY(API.user),
         READ_POLICY(command, { name: "docs_command_read" }),
-        "REVOKE EXECUTE ON FUNCTION public.f() FROM PUBLIC;",
-        `GRANT EXECUTE ON FUNCTION public.f() TO "${API.user}", "${command}";`,
+        "REVOKE EXECUTE ON FUNCTION sets.f() FROM PUBLIC;",
+        `GRANT EXECUTE ON FUNCTION sets.f() TO "${API.user}", "${command}";`,
       ].join("\n")
       // Таблиці вже оголошено в теці: «Користувачі» — вид, тож база має
       // подання міток `simetra.kind_labels`, і нова таблиця дописала б його —
@@ -564,6 +564,12 @@ export function describeDefinerAdoption(): void {
         ],
       ])
       existing.delete(POLICY_SQL)
+      // Схема функції входить у межу моделі через звичайну функцію в ній;
+      // закритою вона лишається: грантів на `helper` немає.
+      existing.set(
+        "sql/sets/helper.sql",
+        "CREATE FUNCTION sets.helper() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT 1 $$;\n"
+      )
       await inAdoptedTarget(
         sql,
         async (ctx) => {
@@ -575,7 +581,7 @@ export function describeDefinerAdoption(): void {
             empty: true,
             actions: [],
           })
-          expect(await executeAcl(ctx.target.url, "public.f()")).toEqual(
+          expect(await executeAcl(ctx.target.url, "sets.f()")).toEqual(
             [API.user, command].sort()
           )
           // З теки зникає політика ролі команд: її оператор і запис боргу
@@ -602,13 +608,13 @@ export function describeDefinerAdoption(): void {
           await apply(ctx.target, removed.model!, [
             'DROP POLICY "docs_command_read" ON "public"."docs"',
           ])
-          expect(await executeAcl(ctx.target.url, "public.f()")).toEqual([
+          expect(await executeAcl(ctx.target.url, "sets.f()")).toEqual([
             API.user,
           ])
           // Після живого ACL: інакше звірка тексту плану впала б першою
           expect([...actions].sort()).toEqual([
             'DROP POLICY "docs_command_read" ON "public"."docs"',
-            `REVOKE ALL ON FUNCTION "public"."f"() FROM "${command}"`,
+            `REVOKE ALL ON FUNCTION "sets"."f"() FROM "${command}"`,
           ])
         },
         existing

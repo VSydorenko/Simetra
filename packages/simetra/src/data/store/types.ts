@@ -105,6 +105,16 @@ export type MutationResult =
        * moment of the settle (the same rule as `RowView`).
        */
       readonly rows: readonly (ServerRow | undefined)[]
+      /**
+       * Per operation, next to `rows`: the version this own write left on its
+       * row — the base of the next save. `rows` may carry a newer row, with a
+       * foreign change the user has not seen, and is not a base. A line delta
+       * gives the version of the owner row. `undefined` — nothing was sent (a
+       * local `noop`), the action leaves no row with a version, or the server
+       * answered in another row version epoch than the session's (also while
+       * no read has given one yet).
+       */
+      readonly writtenVersions: readonly (number | undefined)[]
     }
   /**
    * A refusal: of the server or the transport (`CommandError`), or of the

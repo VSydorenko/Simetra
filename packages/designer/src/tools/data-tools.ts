@@ -43,6 +43,10 @@ export type JsonRow = Record<string, unknown>
 export interface JsonCommandResult {
   rows: JsonRow[]
   changes: Change[]
+  /** By operation position, as in `CommandResult`. */
+  previousVersions: (number | null)[]
+  /** By operation position, as in `CommandResult`. */
+  writtenVersions: (number | null)[]
   /** Row version epoch read in the command transaction; `null` — the database has no epoch. */
   epoch: string | null
 }

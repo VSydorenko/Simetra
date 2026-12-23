@@ -9,6 +9,7 @@ import {
   applyChanges,
   createObject,
   createObjectInput,
+  compile,
 } from "simetra/compiler"
 import {
   metadataRefSchema,
@@ -18,7 +19,14 @@ import {
 import { mcpInputSchema } from "../mcp/tools"
 import { TOOLS, toolByName } from "../tools/catalog"
 import { addAdoptedTag, project, run, useTmpProjects } from "./helpers/catalog"
-import { expectClean } from "../../../simetra/test/support"
+import {
+  catalog,
+  customTable,
+  expectClean,
+  metaFiles,
+  project as projectMeta,
+  uuid,
+} from "../../../simetra/test/support"
 
 const pkgDir = join(dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (name: string, file = "SKILL.md") =>
@@ -107,6 +115,58 @@ describe("simetra-adoption skill", () => {
     const text = read("simetra-adoption")
     expect(text).toContain("```json simetra:introspect")
     expect(text).toContain("```json simetra:diff")
+  })
+
+  it("the policy example compiles", async () => {
+    // Приклад копіюють агенти: форму функції політики й атом судить компілятор
+    const [, body] = /```sql simetra:policies\n([\s\S]*?)```/.exec(
+      read("simetra-adoption")
+    )!
+    // Коментар з назвою файлу ділить блок: [преамбула, шлях, sql, шлях, sql]
+    const parts = body!.split(/^-- (sql\/\S+\.sql)$/m).slice(1)
+    const sql: Record<string, string> = {}
+    for (let i = 0; i < parts.length; i += 2) sql[parts[i]!] = parts[i + 1]!
+    const table = (n: number, name: string, columns: readonly string[]) =>
+      customTable(name, {
+        physicalName: name.toLowerCase(),
+        rowLevelSecurity: "enabled",
+        columns: ["id", ...columns].map((column, i) => ({
+          id: uuid(n + i),
+          name: column.replace(/_(.)/g, (_, c: string) => c.toUpperCase()),
+          physicalName: column,
+          type: "UUID",
+          notNull: true,
+        })),
+        primaryKey: { name: `${name.toLowerCase()}_pkey`, columns: ["id"] },
+      })
+    expectClean(
+      await compile(
+        metaFiles({
+          "project.meta.json": projectMeta({ defaultSchema: "app" }),
+          "custom-tables/Members/Members.meta.json": table(8000, "Members", [
+            "team_id",
+            "user_id",
+            "org_id",
+          ]),
+          "custom-tables/Invoices/Invoices.meta.json": table(8010, "Invoices", [
+            "team_id",
+            "org_id",
+          ]),
+          "catalogs/Users/Users.meta.json": catalog("Users", {
+            physicalName: "users",
+            role: "users",
+            scope: "none",
+          }),
+          ...sql,
+          "sql-debt.json": {
+            units: [
+              "policy:app.invoices.invoices_insert",
+              "policy:app.invoices.invoices_read",
+            ],
+          },
+        })
+      )
+    )
   })
 })
 

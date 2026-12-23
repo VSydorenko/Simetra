@@ -612,6 +612,7 @@ export const applyTool = defineTool({
           await applyDatabase({ readOnly: true }),
           db.target,
           desired.sql,
+          model.policyFunctions,
           await loadSqlParser()
         )
         if (roles.refusal !== undefined) return { rolesRefused: roles.refusal }

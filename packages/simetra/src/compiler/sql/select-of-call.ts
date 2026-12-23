@@ -1,5 +1,5 @@
-// Єдина форма С9: підзапит над викликом без аргументів. Три судді (`links`,
-// `isActor`, `setAtom`) читають лише цей предикат, щоб форма не розходилася.
+// Єдина форма С9: підзапит над викликом без аргументів. Двоє суддів (`links`,
+// `setAtom`) читають лише цей предикат, щоб форма не розходилася.
 
 import { qualifiedName } from "./identity"
 
@@ -29,7 +29,7 @@ const names = (fields: Fields): (string | undefined)[] =>
  * схеми й імені. Склеєні без лапок частини злили б `public."x.f"` з
  * `"public.x".f`, і атом однієї функції зарахувався б іншій.
  */
-export function nullaryCall(value: unknown): string | undefined {
+function nullaryCall(value: unknown): string | undefined {
   const call = (value as { FuncCall?: Record<string, unknown> } | null)
     ?.FuncCall
   if (call === undefined) return undefined

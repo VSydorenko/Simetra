@@ -192,7 +192,7 @@ const BUILTIN_NAMES: ReadonlySet<string> = new Set(BUILTIN_FUNCTIONS)
 const REGCLASS_NAMES: ReadonlySet<string> = new Set(REGCLASS_BUILTINS)
 
 /** Вбудована `pg_catalog`: з дозвільного переліку чи з виключених класів. */
-function isBuiltin(name: string): boolean {
+export function isBuiltin(name: string): boolean {
   return BUILTIN_NAMES.has(name) || excludedBuiltin(name, REGCLASS_NAMES)
 }
 

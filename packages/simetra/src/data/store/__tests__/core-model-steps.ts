@@ -346,8 +346,8 @@ export type Step =
   // `conflict` `fields`, з `beforeWrite` — відмову версії без повтору.
   | { t: "ahead"; pick: number; own: boolean }
   // Запис того самого поля ключа, чий виклик у черзі чи в польоті: клітинка
-  // наступника — значення попередника, а не `baseValues` (`client-write.md`
-  // «Черга ключа запису й доказ бази»).
+  // наступника — `baseValues` викликача, а не значення попередника
+  // (`client-write.md` «`update`: база — клітинки й версія»).
   | { t: "follow"; pick: number }
   // «Перезаписати» (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): нове `update` тих самих полів ключа над відмовою
   // в журналі, база — підтверджений рядок.
@@ -1140,9 +1140,10 @@ export interface WriteRun {
  * Сценарії черги ключа (client-write.md «Черга ключа запису й доказ бази»): запис з `baseValues` (`P`), за ним запис з
  * `baseValues` (`B`) і `markDeletion` (`S`) того самого ключа, відповіді `run`.
  * Випадкові кроки доходять до цих переплетень рідше за один на тисячі
- * прогонів, тож лічильники доказу (а)–(г) закріпленого прогону без них
- * не набираються. Сценарій — частина тих самих кроків, не окремий режим:
- * жоден крок моделі не знає про нього.
+ * прогонів, тож лічильники версії (`versionMoved`, `versionChained`,
+ * `versionKept`) закріпленого прогону без них не набираються. Сценарій —
+ * частина тих самих кроків, не окремий режим: жоден крок моделі не знає про
+ * нього.
  */
 export const QUEUE_SCENARIOS: fc.Arbitrary<Step[]> = fc
   .tuple(fc.nat(4), fc.constantFrom(0, 0, 1, 2))
@@ -1160,14 +1161,14 @@ export const QUEUE_SCENARIOS: fc.Arbitrary<Step[]> = fc
     const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
     const ahead: Step = { t: "ahead", pick: 0, own: false }
     return fc.constantFrom<Step[]>(
-      // (а), (б): `S` слав версію `P`; сервер з `beforeWrite` довів її.
+      // Версію `S` зрушив `P` — шлях полів і шлях версії.
       [write(false), mark, run, run, run],
-      // (в): ланцюг `P` → `B` → `S`.
-      [write(false), write(false), mark, run, run, run, run],
-      // (г): `B` після `rebase` слав іншу версію, `S` — версію викликача.
+      // Ланцюг `P` → `B` → `S`; `B` пише інше поле, тож його база не стара.
+      [write(false), write(true), mark, run, answer, run, run, run],
+      // Чужа зміна перед `B`: «до» `B` чуже, і `S` лишає версію після `P`.
       [
         write(false),
-        write(false),
+        write(true),
         mark,
         run,
         ahead,

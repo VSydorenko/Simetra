@@ -991,7 +991,13 @@ export async function buildPlan(
   // до будь-якої тіні й до гілки промоції (спека designer
   // §3.2): тінь без ролі впала б сирою помилкою гранту, а план промоції будує свої тіні
   const parse = await loadSqlParser()
-  const roles = await checkRoles(dbs.reader, o.target, desired.sql, parse)
+  const roles = await checkRoles(
+    dbs.reader,
+    o.target,
+    desired.sql,
+    model.policyFunctions,
+    parse
+  )
   if (roles.refusal !== undefined) return refused(roles.refusal)
 
   // 2а. Власники цілі — до будь-якого витягу: об'єкт ролі, членом якої роль

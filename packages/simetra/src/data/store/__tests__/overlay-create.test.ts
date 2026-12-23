@@ -398,7 +398,12 @@ describe("create with a client id (client-write.md «create»)", () => {
     h.port.release()
     const result = await value(m)
     await settle()
-    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+    expect(result).toEqual({
+      ok: true,
+      key: id,
+      rows: [undefined],
+      writtenVersions: [3],
+    })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     const snapshot = all!.handle.getSnapshot()
     expect(keysIn(snapshot.rows)).not.toContain(id)
@@ -420,7 +425,12 @@ describe("create with a client id (client-write.md «create»)", () => {
     h.port.release()
     const result = await value(m)
     await settle()
-    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+    expect(result).toEqual({
+      ok: true,
+      key: id,
+      rows: [undefined],
+      writtenVersions: [3],
+    })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
@@ -446,7 +456,12 @@ describe("create with a client id (client-write.md «create»)", () => {
     h.port.release()
     const result = await value(m)
     await settle()
-    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+    expect(result).toEqual({
+      ok: true,
+      key: id,
+      rows: [undefined],
+      writtenVersions: [3],
+    })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
@@ -464,7 +479,12 @@ describe("create with a client id (client-write.md «create»)", () => {
     h.port.release()
     const result = await value(m)
     await settle()
-    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+    expect(result).toEqual({
+      ok: true,
+      key: id,
+      rows: [undefined],
+      writtenVersions: [3],
+    })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
@@ -487,7 +507,12 @@ describe("create with a client id (client-write.md «create»)", () => {
     h.port.release()
     const result = await value(m)
     await settle()
-    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+    expect(result).toEqual({
+      ok: true,
+      key: id,
+      rows: [undefined],
+      writtenVersions: [3],
+    })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
     // Читання після доказу: системне перечитування списку підказує новий
@@ -519,7 +544,12 @@ describe("create with a client id (client-write.md «create»)", () => {
     h.fake.epoch = "f".repeat(64)
     h.port.release()
     const result = await value(m)
-    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+    expect(result).toEqual({
+      ok: true,
+      key: id,
+      rows: [undefined],
+      writtenVersions: [undefined],
+    })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
@@ -546,7 +576,12 @@ describe("create with a client id (client-write.md «create»)", () => {
     h.port.release()
     const result = await value(m)
     await settle()
-    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+    expect(result).toEqual({
+      ok: true,
+      key: id,
+      rows: [undefined],
+      writtenVersions: [3],
+    })
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
 
@@ -560,6 +595,7 @@ describe("create with a client id (client-write.md «create»)", () => {
       ok: true,
       key: id,
       rows: [expect.objectContaining({ key: id })],
+      writtenVersions: [3],
     })
   })
 
@@ -577,7 +613,12 @@ describe("create with a client id (client-write.md «create»)", () => {
     h.port.release()
     const result = await value(m)
     expect(rowsOf(h.core).get(id)?.stale.hidden).toBeDefined()
-    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+    expect(result).toEqual({
+      ok: true,
+      key: id,
+      rows: [undefined],
+      writtenVersions: [3],
+    })
   })
 
   // Вимога знімка й виняток бар'єра — лише для кореня виду скоупу (`client-data.md` «Сховища, власність рядка й версія», «Виняток `create` кореня»;
@@ -843,6 +884,7 @@ describe("create of a scope kind root (client-write.md «create», ruling 05.12)
       ok: true,
       key: created,
       rows: [expect.objectContaining({ key: created })],
+      writtenVersions: [3],
     })
   })
 
@@ -856,6 +898,7 @@ describe("create of a scope kind root (client-write.md «create», ruling 05.12)
       ok: true,
       key: undefined,
       rows: [expect.objectContaining({ key: created })],
+      writtenVersions: [3],
     })
   })
 
@@ -872,7 +915,12 @@ describe("create of a scope kind root (client-write.md «create», ruling 05.12)
     const result = await value(m)
     const [id] = [...rowsOf(h.core, ORG).keys()]
     expect(rowsOf(h.core, ORG).get(id!)?.stale.hidden).toBeDefined()
-    expect(result).toEqual({ ok: true, key: id, rows: [undefined] })
+    expect(result).toEqual({
+      ok: true,
+      key: id,
+      rows: [undefined],
+      writtenVersions: [3],
+    })
   })
 
   it("takes creatorMember only from a root with a creator", () => {
