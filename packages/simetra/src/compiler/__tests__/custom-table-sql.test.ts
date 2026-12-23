@@ -6,10 +6,10 @@ import { customTable, uuid } from "./helpers"
 
 /*
  * Повнота збирача SQL прийнятої таблиці (#725): його споживають і дозвільний
- * перелік виразів стадії 4, і замикання досяжного агентом. Кожне рядкове
+ * перелік виразів стадії 4, і збирач викликів. Кожне рядкове
  * поле схеми `CustomTable` або повертає збирач, або назване тут як «не SQL»:
  * нове рядкове поле червоне, доки його не класифікують, тож SQL-поле без
- * ребра обходу непомітно не з'явиться.
+ * судді непомітно не з'явиться.
  */
 
 /** Рядкові поля, що не несуть SQL-виразу: імена, ідентичності, тексти. */
@@ -62,11 +62,11 @@ const NOT_SQL = new Set([
 ])
 
 /**
- * Рядкові поля з ребром замикання поза збирачем виразів: тип Raw-колонки
- * може назвати домен моделі, чий `DEFAULT` обчислюється на вставці, — ребро
- * до домену дає `Index.attached` за типами колонок фізичної таблиці.
+ * Рядкові поля, SQL за якими судиться не тут: тип Raw-колонки може назвати
+ * домен моделі, чий `DEFAULT` обчислюється на вставці, — сам домен судить
+ * `checkFunctionCallers` як одиницю.
  */
-const EDGE_ELSEWHERE = new Set(["/columns/*/pgType"])
+const JUDGED_ELSEWHERE = new Set(["/columns/*/pgType"])
 
 /** Листки без рядка всередині: обхід їх пропускає. */
 const NON_STRING_LEAVES = new Set([
@@ -157,13 +157,13 @@ const table = customTableSchema.parse(
 describe("declaredExpressions: every SQL field of CustomTable (#725)", () => {
   it("returns every string field not classified as plain text", () => {
     const paths = [...new Set(stringPaths(customTableSchema, []))]
-    for (const path of [...NOT_SQL, ...EDGE_ELSEWHERE])
+    for (const path of [...NOT_SQL, ...JUDGED_ELSEWHERE])
       expect(paths).toContain(path)
     const collected = declaredExpressions(table).map((e) =>
       e.pointer.replace(/\/\d+(?=\/|$)/g, "/*")
     )
     expect(collected.sort()).toEqual(
-      paths.filter((p) => !NOT_SQL.has(p) && !EDGE_ELSEWHERE.has(p)).sort()
+      paths.filter((p) => !NOT_SQL.has(p) && !JUDGED_ELSEWHERE.has(p)).sort()
     )
   })
 })

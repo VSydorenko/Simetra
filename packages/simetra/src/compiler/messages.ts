@@ -110,12 +110,12 @@ const EXECUTE_NARROWED_HINTS: Record<
   { en: string; uk: string }
 > = {
   anonymous: {
-    en: "A SECURITY DEFINER function without a session has no user to check, so the plan revokes this EXECUTE. Make the function SECURITY INVOKER first if anonymous access is intended.",
-    uk: "Функція SECURITY DEFINER без сесії не має користувача для перевірки, тож план відкличе цей EXECUTE. Якщо потрібен анонімний доступ, спершу зробіть функцію SECURITY INVOKER.",
+    en: "A SECURITY DEFINER function without a session has no user to check, so the plan revokes this EXECUTE. Make the function SECURITY INVOKER first if anonymous access is intended. A set function of a scope kind and a values function of an access dimension stay SECURITY DEFINER, and only their owner executes them: give anonymous access another function.",
+    uk: "Функція SECURITY DEFINER без сесії не має користувача для перевірки, тож план відкличе цей EXECUTE. Якщо потрібен анонімний доступ, спершу зробіть функцію SECURITY INVOKER. Функція множини виду скоупу й функція значень виміру доступу лишаються SECURITY DEFINER, і виконує їх лише власник: для анонімного доступу дайте іншу функцію.",
   },
   "outside-assignments": {
-    en: "The platform derives the EXECUTE of this function from its declaration or its platform form, and this role is not among them, so the plan revokes it. Name the role in the derived assignments (the callers of the declaration, or a caller policy of the policy function with the role and SELECT on its table) if it must keep the access.",
-    uk: "EXECUTE цієї функції платформа виводить з її декларації чи форми платформи, і цієї ролі серед них немає, тож план його відкличе. Якщо доступ має лишитися, назвіть роль у виведених призначеннях (викликачі декларації чи політика-викликач функції політики з цією роллю і SELECT на її таблиці).",
+    en: "The platform derives the EXECUTE of this function from its declaration or its platform form, and this role is not among them, so the plan revokes it. To keep the access of a declared function, name the role in the callers of the declaration; of a policy function, add a caller policy with the role and SELECT on its table. Do not name the role for a set function of a scope kind: only its owner executes it, so call simetra.rights_scope_set('<scope kind id>'::uuid) instead. A values function of an access dimension has no wrapper: the extent of a role grant sets the access by the dimension.",
+    uk: "EXECUTE цієї функції платформа виводить з її декларації чи форми платформи, і цієї ролі серед них немає, тож план його відкличе. Щоб зберегти доступ до задекларованої функції, назвіть роль у викликачах декларації; до функції політики — додайте політику-викликача з цією роллю і SELECT на її таблиці. Для функції множини виду скоупу роль не називайте: її виконує лише власник, тож кличте simetra.rights_scope_set('<id виду скоупу>'::uuid). Функція значень виміру доступу обгортки не має: доступ за виміром задає обсяг (extent) гранту ролі.",
   },
 }
 
@@ -800,10 +800,6 @@ const POLICY_FUNCTION_REASON: Readonly<
     en: "it does not return SETOF uuid",
     uk: "вона не повертає SETOF uuid",
   },
-  dimension: {
-    en: "it is the values function of an access dimension, which no role of the query may execute; write a separate policy function for the policy",
-    uk: "вона — функція значень виміру доступу, якої жодна роль запиту виконати не може; напишіть для політики окрему функцію політики",
-  },
   openSchema: {
     en: "its schema is not closed, so a role could reach the function past row level security; move the function to a schema that only the owner uses and that holds no function named in the metadata",
     uk: "її схема не закрита, тож роль могла б дістатися функції повз захист рядків; перенесіть функцію в схему, якою користується лише власник і в якій немає функцій, названих у метаданих",
@@ -828,10 +824,22 @@ const BARE_NAME = {
   },
   attribute: {
     en: (name: unknown) =>
-      `Postgres reads x.${name} as a column and also as the call ${name}(x). If you mean the column, rename the function of the closed schema, or give a caller that is a function with a text body SET search_path = ''. `,
+      `Postgres reads x.${name} as a column and also as the call ${name}(x). If you mean the column, rename the function, or give a caller that is a function with a text body SET search_path = ''. `,
     uk: (name: unknown) =>
-      `Postgres читає x.${name} і як колонку, і як виклик ${name}(x). Якщо йдеться про колонку, перейменуйте функцію закритої схеми або дайте викликачеві, коли він функція з рядковим тілом, SET search_path = ''. `,
+      `Postgres читає x.${name} і як колонку, і як виклик ${name}(x). Якщо йдеться про колонку, перейменуйте функцію або дайте викликачеві, коли він функція з рядковим тілом, SET search_path = ''. `,
   },
+}
+
+/**
+ * Функцію множини впізнають за схемою та іменем, без аргументів: виклик її
+ * перевантаження відмовлено так само, а заміна з підказки змінила б його зміст
+ * (спека декларацій функцій §5.8).
+ */
+const SET_FUNCTION_OVERLOAD = {
+  en: (call: unknown) =>
+    `If this call passes arguments, it means an overload of ${call}, not the function itself: give the overload another name and call it by that name. Otherwise: `,
+  uk: (call: unknown) =>
+    `Якщо цей виклик передає аргументи, він кличе перевантаження ${call}, а не саму функцію: дайте перевантаженню інше ім'я і кличте за ним. Інакше: `,
 }
 
 const ROW_RULE_GRAMMAR = {
@@ -1120,8 +1128,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: () => "A register attribute cannot set maxBytes",
     uk: () => "Реквізит регістра не може задавати maxBytes",
     hint: {
-      en: "Remove maxBytes: movements are written only by posting, not by command input, so the field would have no effect.",
-      uk: "Приберіть maxBytes: рухи пише лише проведення, а не вхід команди, тож поле нічого б не робило.",
+      en: "Remove maxBytes: no command input carries register rows, so the field would have no effect.",
+      uk: "Приберіть maxBytes: жоден вхід команди не несе рядків регістра, тож поле нічого б не робило.",
     },
   },
   "storage.incompatible": {
@@ -1819,26 +1827,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "sql.scope-set-direct-call": {
     en: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of ${p.kind === "" ? "a scope kind without an id" : `scope kind ${p.kind}`}; only the platform may call it`,
     uk: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind === "" ? "без id" : p.kind}; її кличе лише платформа`,
     hint: {
       en: (p) =>
-        `Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.en(p.call)}${p.kind === "" ? `${FIX_IDS.en} Then compile again: the replacement carries the id of the kind.` : `Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${p.wrapper}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${p.kind}", remove the record of ${p.call} from its .functions.json, if there is one, and make the replacements.`}`,
       uk: (p) =>
-        `Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.uk(p.call)}${p.kind === "" ? `${FIX_IDS.uk} Потім скомпілюйте ще раз: заміна містить id виду.` : `Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик. Зовнішня роль виконати його не може: політика з такою роллю в TO кличе функцію політики в закритій схемі, а та — ${p.wrapper}. Якщо цією помилкою відмовлено додати вид скоупу, нічого не записано: запишіть вид у project.meta.json самі з "id": "${p.kind}", приберіть запис ${p.call} з його .functions.json, якщо він є, і зробіть заміни.`}`,
     },
   },
-  "sql.debt-scope-set-call": {
+  "sql.dimension-values-direct-call": {
     en: (p) =>
-      `Debt SQL unit ${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the values function of access dimension "${p.dimension}"; only the platform may call it`,
     uk: (p) =>
-      `Одиниця боргового SQL ${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію значень виміру доступу "${p.dimension}"; її кличе лише платформа`,
     hint: {
       en: (p) =>
-        `Debt SQL (listed in sql-debt.json) may keep this call while it stays debt: code that runs inside a command or a head never reaches it, and a head that does reach it is refused (sql.scope-set-direct-call). When you convert the unit, call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.en(p.call)}Remove the call: a direct call reads the values past the actor snapshot. To limit rows by the dimension, give the grant of a role "extent": { "dimension": "${p.dimension}" }. For any other need write your own function with its own query; a policy calls it as a policy function in a closed schema.`,
       uk: (p) =>
-        `Борговий SQL (перелічений у sql-debt.json) може лишати цей виклик, поки він — борг: код посеред команди й голова його не досягають, а голову, що досягає, відмовлено (sql.scope-set-direct-call). Під час конверсії одиниці кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}${SET_FUNCTION_OVERLOAD.uk(p.call)}Приберіть виклик: прямий виклик читає значення повз знімок актора. Щоб обмежити рядки за виміром, дайте гранту ролі "extent": { "dimension": "${p.dimension}" }. Для іншої потреби напишіть власну функцію зі своїм запитом; політика кличе її як функцію політики в закритій схемі.`,
     },
   },
   "sql.namespace-conflict": {
@@ -2071,8 +2079,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Функцію ${p.function} у рядку ${p.line} кличе дослівна політика, але вона не функція політики: ${POLICY_FUNCTION_REASON[p.reason as PolicyFunctionReason]?.uk ?? p.reason}${p.detail === undefined ? "" : ` (${p.reason === "openSchema" ? "відкриває" : "ще"}: ${p.detail})`}`,
     hint: {
-      en: `A policy calls its function as the role of the query, so the platform grants that role EXECUTE, and only a closed schema keeps the role from calling the function directly. A policy function takes no parameters and is RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, in a closed schema: not public, and no role but the owner has USAGE on it or needs it. A schema is opened by a grant of USAGE on it, also through ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, by a grant to another role on a table, view, sequence, type or function in it, by a table of a kind, by a function declared with callers and by a function named in the metadata (the set function of a scope kind, the values function of a dimension, the handler of a subscription). To move the function: put its CREATE FUNCTION <schema>.f() into sql/<schema>/, call it as <column> IN (SELECT <schema>.f()) in every policy and by the new name in every other policy function, remove its verbatim GRANT and REVOKE (the platform derives EXECUTE from TO of the policies) and drop its old identity from sql-debt.json with simetra fix. Grant nobody USAGE on the new schema. When the function answers with the scopes of the actor (tenants, teams), it can instead become the set function of a scope kind.`,
-      uk: `Політика кличе свою функцію від імені ролі запиту, тож платформа дає цій ролі EXECUTE, і лише закрита схема не дає ролі викликати функцію напряму. Функція політики не має параметрів і є RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, у закритій схемі: не public, і жодна роль, крім власника, не має на неї USAGE і не потребує його. Схему відкриває грант USAGE на неї, зокрема через ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, грант іншій ролі на таблицю, подання, послідовність, тип чи функцію в ній, таблиця виду, функція, задекларована з викликачами, і функція, названа в метаданих (функція множини виду скоупу, функція значень виміру, обробник підписки). Щоб перенести функцію: покладіть її CREATE FUNCTION <схема>.f() у sql/<схема>/, кличте її як <колонка> IN (SELECT <схема>.f()) у кожній політиці й за новим ім'ям у кожній іншій функції політики, приберіть її дослівні GRANT і REVOKE (EXECUTE платформа виводить з TO політик) і вилучіть стару ідентичність із sql-debt.json через simetra fix. USAGE на нову схему не давайте нікому. Коли функція відповідає скоупами актора (тенанти, команди), вона може натомість стати функцією множини виду скоупу.`,
+      en: `A policy calls its function as the role of the query, so the platform grants that role EXECUTE, and only a closed schema keeps the role from calling the function directly. A policy function takes no parameters and is RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, in a closed schema: not public, and no role but the owner has USAGE on it or needs it. A schema is opened by a grant of USAGE on it, also through ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, by a grant to another role on a table, view, sequence, type or function in it, by a table of a kind, by a function declared with callers and by a function named in the metadata (the set function of a scope kind, the values function of a dimension, the handler of a subscription). To move the function: put its CREATE FUNCTION <schema>.f() into sql/<schema>/, call it as <column> IN (SELECT <schema>.f()) in every policy and by the new name in every other policy function, remove its verbatim GRANT and REVOKE (the platform derives EXECUTE from TO of the policies) and drop its old identity from sql-debt.json with simetra fix. Grant nobody USAGE on the new schema. When the function answers with the scopes of the actor (tenants, teams), it can instead become the set function of a scope kind. Only the platform calls a set function, so the policies then call simetra.rights_scope_set('<id>'::uuid) with the id of the kind. While they still call the function directly, adding the scope kind is refused, and the refusal prints the id and the replacements.`,
+      uk: `Політика кличе свою функцію від імені ролі запиту, тож платформа дає цій ролі EXECUTE, і лише закрита схема не дає ролі викликати функцію напряму. Функція політики не має параметрів і є RETURNS SETOF uuid, LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${PINNED_SETTINGS}, у закритій схемі: не public, і жодна роль, крім власника, не має на неї USAGE і не потребує його. Схему відкриває грант USAGE на неї, зокрема через ALTER DEFAULT PRIVILEGES ... ON SCHEMAS, грант іншій ролі на таблицю, подання, послідовність, тип чи функцію в ній, таблиця виду, функція, задекларована з викликачами, і функція, названа в метаданих (функція множини виду скоупу, функція значень виміру, обробник підписки). Щоб перенести функцію: покладіть її CREATE FUNCTION <схема>.f() у sql/<схема>/, кличте її як <колонка> IN (SELECT <схема>.f()) у кожній політиці й за новим ім'ям у кожній іншій функції політики, приберіть її дослівні GRANT і REVOKE (EXECUTE платформа виводить з TO політик) і вилучіть стару ідентичність із sql-debt.json через simetra fix. USAGE на нову схему не давайте нікому. Коли функція відповідає скоупами актора (тенанти, команди), вона може натомість стати функцією множини виду скоупу. Функцію множини кличе лише платформа, тож політики тоді кличуть simetra.rights_scope_set('<id>'::uuid) з id виду. Поки вони кличуть функцію напряму, додати вид скоупу буде відмовлено, і відмова надрукує id та заміни.`,
     },
   },
   "sql.closed-function-call": {
@@ -2131,22 +2139,22 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.function} — форма платформи (${p.form}): її EXECUTE задають метадані, а не декларація`,
     hint: {
-      en: "Set functions of scope kinds, subscription handlers and values functions of access dimensions get their grants from the platform. Remove the declaration of this function.",
-      uk: "Функції множини видів скоупу, обробники підписок і функції значень вимірів доступу отримують гранти від платформи. Видаліть декларацію цієї функції.",
+      en: "Only the owner has EXECUTE on the set function of a scope kind and on the values function of an access dimension: the platform alone calls them. Subscription handlers and policy functions get their grants from the platform. Remove the declaration of this function.",
+      uk: "EXECUTE на функцію множини виду скоупу й на функцію значень виміру доступу має лише власник: їх кличе тільки платформа. Обробники підписок і функції політик отримують гранти від платформи. Видаліть декларацію цієї функції.",
     },
   },
   "sql.declaration-platform-form-widens": {
     en: (p) =>
       p.declined === undefined
         ? `${p.function} became a platform form (${p.form}): its declaration is removed, and the form also grants EXECUTE to ${p.roles}`
-        : `${p.function} became a platform form (${p.form}), but its declaration is not removed: the form would also grant EXECUTE to ${p.roles}; widen the declaration with declare-function or keep the function out of the platform form`,
+        : `${p.function} became a platform form (${p.form}), but its declaration is not removed: the form would also grant EXECUTE to ${p.roles}; if these roles may call it, remove its record from the .functions.json by hand, otherwise stop calling it from those policies`,
     uk: (p) =>
       p.declined === undefined
         ? `${p.function} стала формою платформи (${p.form}): її декларацію видалено, і форма відкриває EXECUTE ще й ${p.roles}`
-        : `${p.function} стала формою платформи (${p.form}), але її декларацію не видалено: форма відкрила б EXECUTE ще й ${p.roles}; розширте декларацію через declare-function або не робіть функцію формою платформи`,
+        : `${p.function} стала формою платформи (${p.form}), але її декларацію не видалено: форма відкрила б EXECUTE ще й ${p.roles}; якщо цим ролям можна її кликати, приберіть її запис із .functions.json вручну, інакше не кличте її з цих політик`,
     hint: {
-      en: "The platform derives the grants of a platform form from the metadata, and they are wider than the callers the declaration named. Check that these roles may call the function, or keep it out of the platform form.",
-      uk: "Гранти форми платформи виводить платформа з метаданих, і вони ширші за викликачів, яких називала декларація. Перевірте, що цим ролям можна кликати функцію, або не робіть її формою платформи.",
+      en: "The platform derives EXECUTE of a policy function from TO of the policies that call it, and these roles are wider than the callers the declaration named. Check that these roles may call the function, or keep it out of those policies.",
+      uk: "EXECUTE функції політики платформа виводить з TO політик, що її кличуть, і ці ролі ширші за викликачів, яких називала декларація. Перевірте, що цим ролям можна кликати функцію, або не кличте її з цих політик.",
     },
   },
   "sql.declaration-execute-widened": {
@@ -4518,6 +4526,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "An accumulation register accumulates its resources: without one it has nothing to sum, and its totals and turnovers have no values. Add a resource of type Integer or Numeric.",
       uk: "Регістр накопичення накопичує ресурси: без жодного йому нічого підсумовувати, а підсумки й обороти не мають значень. Додайте ресурс типу Integer чи Numeric.",
+    },
+  },
+  "register.no-fields": {
+    en: (p) => `Register "${p.name}" has no fields`,
+    uk: (p) => `Регістр "${p.name}" не має жодного поля`,
+    hint: {
+      en: "A register record needs at least one data column: a period, a dimension, a resource or an attribute. The recorder columns do not count, and the scope counts only for an independent register, because a movement returns neither the recorder nor the scope. Add a dimension, a resource or an attribute.",
+      uk: "Запис регістра має хоча б одну колонку даних: період, вимір, ресурс чи реквізит. Колонки реєстратора не рахуються, а скоуп рахується лише в незалежного регістра, бо рух не повертає ні реєстратора, ні скоупу. Додайте вимір, ресурс чи реквізит.",
     },
   },
   "register.measure-name-clash": {
@@ -7203,8 +7219,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.function} без аргументів і повертає SETOF uuid: це може бути форма платформи`,
     hint: {
-      en: "Declare a scope kind with setFunction (or an access dimension with a values function) that names this function with the create or add mutation; the declaration is then removed and the platform derives EXECUTE. Otherwise keep it as a SECURITY DEFINER RPC with a check.",
-      uk: "Оголосіть вид скоупу з setFunction (чи вимір доступу з функцією значень), що називає цю функцію, мутацією create або add: декларацію буде видалено, а EXECUTE виведе платформа. Інакше лишіть її RPC SECURITY DEFINER з check.",
+      en: "Declare a scope kind with setFunction (or an access dimension with a values function) that names this function with the create or add mutation; the declaration is then removed and only the owner keeps EXECUTE, because the platform alone calls the function. Otherwise keep it as a SECURITY DEFINER RPC with a check.",
+      uk: "Оголосіть вид скоупу з setFunction (чи вимір доступу з функцією значень), що називає цю функцію, мутацією create або add: декларацію буде видалено, а EXECUTE лишиться тільки у власника, бо функцію кличе лише платформа. Інакше лишіть її RPC SECURITY DEFINER з check.",
     },
   },
   "introspect.definer-foreign-grant": {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { Diagnostic } from "simetra/compiler"
+import { compile, type Diagnostic } from "simetra/compiler"
 import {
   MEMBER_FILE,
   compileRights,
@@ -278,16 +278,32 @@ describe("access dimension value function", () => {
   })
 
   it("does not loop on recursive calls", async () => {
-    // Цикл викликів уже відхиляє порядок створення (`sql.dependency-cycle`);
-    // обхід мусить на ньому завершитися, не додавши власних діагностик.
+    // Цикл викликів відхиляє порядок створення (`sql.dependency-cycle`); обхід
+    // мусить на ньому завершитися, не додавши власних діагностик. Цикл — між
+    // ланками: виклик самої функції значень відмовив би ще до обходу.
     expect(
-      rightsErrors(
+      (
         await errors(
           fn("region_ids", CLOSED, "SELECT public.helper_ids()") +
-            fn("helper_ids", LINK, "SELECT public.region_ids()")
+            fn("helper_ids", LINK, "SELECT public.other_ids()") +
+            fn("other_ids", LINK, "SELECT public.helper_ids()")
         )
-      )
-    ).toEqual([])
+      ).map((d) => d.code)
+    ).toEqual(["sql.dependency-cycle"])
+  })
+
+  // Виклик самої себе відмовляє збирач, а в режимі ремонту до функції доходить
+  // і обхід голів: він мусить завершитися.
+  it("does not loop on a function that calls itself in repair mode", async () => {
+    const { diagnostics } = await compile(
+      await acceptDebt(
+        files(fn("region_ids", CLOSED, "SELECT public.region_ids()"))
+      ),
+      { repair: true }
+    )
+    expect(
+      diagnostics.filter((d) => d.severity === "error").map((d) => d.code)
+    ).toEqual(["sql.dimension-values-direct-call"])
   })
 
   it("does not trust functions of a broken membership", async () => {

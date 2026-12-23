@@ -2360,7 +2360,7 @@ describe("reverseGenerate", () => {
   it("over a kept folder a foreign grant on what the platform grants is refused, not dropped", async () => {
     // Перший introspect бази, вже керованої Simetra: гранти, які
     // рендерить тека, — платформні за вмістом і не пишуться. Чужий грант на
-    // функцію множини чи таблицю виду з контрактом доступу (ADP схеми,
+    // таблицю виду з контрактом доступу (ADP схеми,
     // ручний GRANT) з еталоном не збігається: він іде в теку, і компілятор
     // називає його `sql.generated-grant`, а не губить мовчки.
     const kept = metaFiles({
@@ -2391,8 +2391,10 @@ describe("reverseGenerate", () => {
     )
     // Грант на функцію поза платформою — прийнятий стан бази: його пишемо.
     const OWN_GRANT = "GRANT EXECUTE ON FUNCTION app.other() TO simetra_anon;"
+    // Функцію множини кличе лише платформа: грант ролі профілю названо
+    // попередженням, у теку він не йде, а план його відкличе
+    const SET_GRANT = "GRANT EXECUTE ON FUNCTION app.my_orgs() TO simetra_anon;"
     const foreign = [
-      "GRANT EXECUTE ON FUNCTION app.my_orgs() TO simetra_anon;",
       "REVOKE INSERT ON TABLE app.organization FROM simetra_user;",
       "GRANT SELECT ON TABLE app.organization TO some_role;",
     ]
@@ -2407,7 +2409,7 @@ describe("reverseGenerate", () => {
             name: u.name,
             sql: u.sql,
           })),
-          ...units([...foreign, OWN_GRANT].join("\n")),
+          ...units([SET_GRANT, ...foreign, OWN_GRANT].join("\n")),
         ],
       }),
       options(kept, {
@@ -2416,7 +2418,6 @@ describe("reverseGenerate", () => {
       })
     )
     const files = [
-      "sql/app/grant__function__app_my_orgs__simetra_anon__execute.sql",
       "sql/app/grant__revoke__table__app_organization__simetra_user__insert.sql",
       "sql/app/grant__table__app_organization__some_role__select.sql",
     ]
@@ -2426,6 +2427,13 @@ describe("reverseGenerate", () => {
     expect(files.map((file) => result.files.get(file))).toEqual(
       foreign.map((statement) => `${statement}\n`)
     )
+    expect(
+      result.diagnostics
+        .filter((d) => d.code === "introspect.execute-narrowed")
+        .map((d) => d.params)
+    ).toEqual([
+      { function: "app.my_orgs", role: "simetra_anon", reason: "anonymous" },
+    ])
     // Грант на функцію поза платформою — прийнятий стан бази
     expect(
       [...result.files.values()].some((t) => t.includes(OWN_GRANT.slice(0, -1)))

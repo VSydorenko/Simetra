@@ -4,26 +4,18 @@ import {
   PLATFORM_SCHEMA,
   PROVIDER_FUNCTIONS,
   isObjectOrigin,
-  type CustomTable,
   type PhysicalSnapshot,
   type PhysicalTable,
   HEAD_READABLE_SETTINGS,
   PINNED_SESSION_SETTINGS,
   type Project,
-  type SqlUnitClass,
 } from "simetra/model"
 import { derivedFunctions } from "../contracts"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import { movementWrapperName } from "../movement-functions"
 import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import type { ParsedObject } from "../stages/files"
-import { isDeclaredTable } from "../stages/model"
 import type { ResolvedReference } from "../stages/identity"
-import {
-  CASCADING_FK_ACTIONS,
-  declaredExpressions,
-  type DeclaredExpression,
-} from "./custom-table-sql"
 import type { PolicyFunctions } from "./policy-functions"
 import { HEAD_BUILTINS } from "./head-builtins"
 import {
@@ -32,21 +24,11 @@ import {
   pinnedSettingProblem,
   routineLanguage,
 } from "./closed-forms"
-import {
-  unitCalls,
-  unitRelations,
-  unitTypes,
-  type ReferencedName,
-} from "./dependencies"
+import { unitCalls, unitRelations } from "./dependencies"
 import { routineBody } from "./function-body"
 import { FOREIGN_SESSION_FUNCTIONS } from "./provider-foreign"
 import { relationNameText, type SqlParser } from "./parse"
-import {
-  directScopeSetCall,
-  scopeSetCallDiagnostic,
-  verbatimScopeSetFunctions,
-  type ScopeSetFunctions,
-} from "./scope-set-calls"
+import { platformSetFunctions, type PlatformSet } from "./scope-set-calls"
 import type {
   PlpgsqlExpression,
   PlpgsqlParser,
@@ -110,21 +92,12 @@ export function headDiagnostic(
       })
 }
 
-/** Прямий виклик дослівної функції множини виду (`sql.scope-set-direct-call`). */
-export interface HeadScopeSetCall {
-  chain: readonly string[]
-  call: string
-  kind: string
-}
-
 /**
- * Судження голови: знахідки, прямі виклики дослівних функцій множини й кожне
- * кваліфіковане відношення, яке прочитали голова й її ланки
- * (`rights.dimension-function-reads-rights`).
+ * Судження голови: знахідки й кожне кваліфіковане відношення, яке прочитали
+ * голова й її ланки (`rights.dimension-function-reads-rights`).
  */
 export interface HeadJudgement {
   findings: HeadFinding[]
-  scopeSets: HeadScopeSetCall[]
   relations: { chain: readonly string[]; relation: string }[]
 }
 
@@ -135,20 +108,18 @@ export interface HeadJudgement {
  * пошуку предвизначеного й віртуальних таблиць і поіменні функції провайдера
  * (`docs/architecture/application-sql.md` «Голови»); `builtins` — дозвільний
  * перелік вбудованих; `wrappers` — `схема.ім'я` обгортки блоку рухів за
- * `blockHeadKey`; `scopeSets` — дослівні функції множини видів, яких голова
- * напряму не кличе; `expressions` — вирази метаданих прийнятої таблиці
- * (`declaredExpressions`) за `схема.ім'я`.
+ * `blockHeadKey`; `sets` — функції множини й значень виміру, у тіло яких
+ * обхід не заходить.
  */
 export interface HeadScope {
   units: readonly VerbatimUnit[]
   readable: ReadonlyMap<string, PhysicalTable>
-  expressions: ReadonlyMap<string, readonly DeclaredExpression[]>
   trusted: ReadonlySet<string>
   /** Функції сесії Supabase (`FOREIGN_SESSION_FUNCTIONS`). */
   foreign: ReadonlySet<string>
-  scopeSets: ScopeSetFunctions
   builtins: ReadonlySet<string>
   wrappers: ReadonlyMap<string, string>
+  sets: ReadonlyMap<string, PlatformSet>
   parse: SqlParser
   plpgsql: PlpgsqlParser
 }
@@ -197,27 +168,12 @@ export function headScope(
       `${document.schema}.${movementWrapperName(document, register)}`
     )
   }
-  const declared = new Map(
-    objects
-      .filter((o) => isDeclaredTable(o))
-      .map((o) => [o.id ?? "", o.data as CustomTable])
-  )
   return {
     units,
     readable: new Map(
       physical.tables
         .filter((t) => t.schema !== PLATFORM_SCHEMA)
         .map((t) => [`${t.schema}.${t.name}`, t])
-    ),
-    expressions: new Map(
-      physical.tables.flatMap((t) => {
-        const table = isObjectOrigin(t.origin)
-          ? declared.get(t.origin.objectId)
-          : undefined
-        return table === undefined
-          ? []
-          : [[`${t.schema}.${t.name}`, declaredExpressions(table)] as const]
-      })
     ),
     trusted: new Set([
       ...PLATFORM_READ_FUNCTIONS.map((f) => `${f.schema}.${f.name}`),
@@ -228,11 +184,11 @@ export function headScope(
       ...PROVIDER_FUNCTIONS,
     ]),
     foreign: FOREIGN_SESSION_FUNCTIONS,
-    scopeSets: verbatimScopeSetFunctions(project),
     // Позитивний перелік, а не «загальний мінус виключення»: нова
     // вбудована загального переліку не стає дозволеною в голові сама.
     builtins: new Set(HEAD_BUILTINS),
     wrappers,
+    sets: platformSetFunctions(project),
     parse,
     plpgsql,
   }
@@ -749,53 +705,6 @@ const ROUTINES: ReadonlySet<string> = new Set([
 const VIEWS: ReadonlySet<string> = new Set(["view", "materializedView"])
 
 /**
- * Як одиниця кожного класу прикріплюється до таблиці (#725, `Index.attached`
- * — єдиний, хто зводить одиниці SQL з таблицею): `policy` і `trigger` —
- * оператор називає таблицю ціллю (`ON <таблиця>`; політика — лише з RLS),
- * `columnType` — тип колонки таблиці називає одиницю; інакше — чому не
- * прикріплюється. Повний `Record`:
- * новий клас одиниці без рішення тут не проходить перевірки типів.
- */
-const ATTACHMENT: Record<
-  SqlUnitClass,
-  "policy" | "trigger" | "columnType" | { none: string }
-> = {
-  policy: "policy",
-  trigger: "trigger",
-  domain: "columnType",
-  function: { none: "виконується лише викликом — ребро `Walk.call`" },
-  procedure: { none: "виконується лише `CALL` — ребро `Walk.call`" },
-  aggregate: { none: "виконується лише викликом — ребро `Walk.call`" },
-  view: { none: "читається за іменем — ребро подань `Walk.relation`" },
-  materializedView: {
-    none: "читається за іменем; запис у таблицю його не перераховує",
-  },
-  grant: { none: "привілей, а не SQL, що виконується" },
-  defaultPrivileges: { none: "привілей, а не SQL, що виконується" },
-  comment: { none: "текст опису, не виконується" },
-  extension: {
-    none: "створюється під час застосування; його функції — ребро виклику",
-  },
-  sequence: { none: "`nextval` — виклик із виразу, ребро виразів" },
-  sequenceOwnedBy: { none: "зв'язок власності, SQL не виконує" },
-  publication: { none: "логічна реплікація поза транзакцією агента" },
-  replicaIdentity: { none: "властивість реплікації, SQL не виконує" },
-  functionSettings: { none: "опції функції — частина її оболонки" },
-  movementQuery: { none: "блок запиту рухів — голова, судить суддя голів" },
-}
-
-/** Записи з ціллю `table`; некваліфікована ціль — будь-де. */
-function on<T extends { schema: string; table: string }>(
-  entries: readonly T[],
-  table: PhysicalTable
-): T[] {
-  return entries.filter(
-    (e) =>
-      e.table === table.name && (e.schema === "" || e.schema === table.schema)
-  )
-}
-
-/**
  * Одиниці області за іменами й розбір кожної раз: спільну функцію досягають
  * кілька голів, а тіла розбираються недешево.
  */
@@ -806,23 +715,8 @@ class Index {
     unit: VerbatimUnit
     schema: string
     table: string
-    reading: boolean
-  }[] = []
-  private readonly triggers: {
-    unit: VerbatimUnit
-    schema: string
-    table: string
   }[] = []
   private readonly analyses = new Map<VerbatimUnit, Analysis>()
-  private readonly reaches = new Map<VerbatimUnit, Reference[]>()
-  private readonly domains: VerbatimUnit[] = []
-  private readonly attachments = new Map<
-    string,
-    {
-      domains: VerbatimUnit[]
-      expressions: { label: string; refs: Reference[] }[]
-    }
-  >()
   /** Судження функції-запиту за `identity` і ланцюжком: голову судять двічі. */
   readonly judgements = new Map<string, HeadJudgement>()
 
@@ -836,23 +730,13 @@ class Index {
       if (into !== undefined) {
         into.set(unit.name, [...(into.get(unit.name) ?? []), unit])
       }
-      const attachment = ATTACHMENT[unit.class]
-      if (attachment === "columnType") this.domains.push(unit)
-      if (attachment === "policy" || attachment === "trigger") {
-        for (const target of statementTargets(unit.tree as Node, "")) {
-          const on = {
-            unit,
-            schema: target.schema,
-            table: target.object ?? "",
-          }
-          if (attachment === "trigger") this.triggers.push(on)
-          else
-            this.policies.push({
-              ...on,
-              reading: readingPolicy(unit) !== undefined,
-            })
-        }
-      }
+      if (unit.class !== "policy" || readingPolicy(unit) === undefined) continue
+      for (const target of statementTargets(unit.tree as Node, ""))
+        this.policies.push({
+          unit,
+          schema: target.schema,
+          table: target.object ?? "",
+        })
     }
   }
 
@@ -866,162 +750,15 @@ class Index {
     return (this.views.get(name) ?? []).filter((u) => u.schema === schema)
   }
 
-  /**
-   * Дослівні політики таблиці: лише читання (`reading`) чи всі; некваліфікована
-   * ціль — будь-де.
-   */
-  policiesOn(table: PhysicalTable, reading: boolean): VerbatimUnit[] {
-    return on(this.policies, table)
-      .filter((p) => !reading || p.reading)
+  /** Дослівні політики читання таблиці; некваліфікована ціль — будь-де. */
+  policiesOn(table: PhysicalTable): VerbatimUnit[] {
+    return this.policies
+      .filter(
+        (p) =>
+          p.table === table.name &&
+          (p.schema === "" || p.schema === table.schema)
+      )
       .map((p) => p.unit)
-  }
-
-  /**
-   * Увесь SQL, прикріплений до таблиці (#725, ребро `Walk.relation` кроку
-   * досяжності): дослівні політики (з RLS), тригери, домени моделі, які
-   * називають типи її колонок (`DEFAULT` домену обчислюється на вставці без
-   * колонки й на `SET DEFAULT` без `DEFAULT` колонки), і вирази метаданих
-   * (`declaredExpressions` — той самий перелік, що судить
-   * `checkDeclaredExpressions`) з посиланнями кожного. Вираз чи тип, що не
-   * розбирається, пропускається, як і там: його судить Postgres.
-   * Некваліфікований тип — домен цього імені будь-якої схеми (fail-closed).
-   */
-  attached(table: PhysicalTable): {
-    units: VerbatimUnit[]
-    expressions: { label: string; refs: Reference[] }[]
-  } {
-    const key = `${table.schema}.${table.name}`
-    let found = this.attachments.get(key)
-    if (found === undefined) {
-      const { parse } = this.scope
-      const statements = (text: string) => {
-        const parsed = parse(text)
-        return parsed.ok ? parsed.statements.map((s) => s.stmt) : []
-      }
-      const types = table.columns.flatMap((c) =>
-        statements(`SELECT NULL::${c.type}`).flatMap((tree) =>
-          unitTypes({ tree }, parse)
-        )
-      )
-      found = {
-        domains: this.domainsNamed(types),
-        expressions: (this.scope.expressions.get(key) ?? []).map((e) => ({
-          label: `${key}${e.pointer}`,
-          refs: statements(`SELECT (${e.text})`).flatMap((tree) =>
-            treeReferences(tree, parse, true)
-          ),
-        })),
-      }
-      this.attachments.set(key, found)
-    }
-    return {
-      units: [
-        ...(table.rowLevelSecurity === "off"
-          ? []
-          : this.policiesOn(table, false)),
-        ...on(this.triggers, table).map((t) => t.unit),
-        ...found.domains,
-      ],
-      expressions: found.expressions,
-    }
-  }
-
-  /** Домени моделі за іменами типів; некваліфікований тип — будь-якої схеми. */
-  private domainsNamed(types: readonly ReferencedName[]): VerbatimUnit[] {
-    return this.domains.filter((d) =>
-      types.some(
-        (t) =>
-          t.name === d.name && (t.schema === undefined || t.schema === d.schema)
-      )
-    )
-  }
-
-  /**
-   * Усе, що одиниця виконує, без судження форми (#725, крок досяжності
-   * `Walk`): тіло функції чи процедури будь-якою мовою, яку читає порт,
-   * обидва вирази політики, подання, тригер з його функцією, агрегат — його
-   * складові, домен — його `DEFAULT` і `DEFAULT` доменів його базового типу
-   * транзитивно (колонка похідного домену без власного `DEFAULT` бере
-   * базовий; CHECK домену судить правило голів `checkDomainChecks`).
-   */
-  reach(unit: VerbatimUnit): Reference[] {
-    let found = this.reaches.get(unit)
-    if (found === undefined) {
-      found = this.reachOf(unit)
-      this.reaches.set(unit, found)
-    }
-    return found
-  }
-
-  /**
-   * Домен і домени моделі його базового типу транзитивно. Множина `seen` —
-   * локальна для одного обчислення: некваліфікований базовий тип збігається й
-   * з самим доменом, а кешована часткова відповідь залежала б від порядку
-   * обходу (fail-open).
-   */
-  private baseDomains(
-    unit: VerbatimUnit,
-    seen = new Set<VerbatimUnit>()
-  ): VerbatimUnit[] {
-    if (seen.has(unit)) return []
-    seen.add(unit)
-    const names = (
-      (unit.tree as { CreateDomainStmt?: DomainTree }).CreateDomainStmt
-        ?.typeName?.names ?? []
-    ).map((n) => n.String?.sval ?? "")
-    const name = names.at(-1)
-    const schema = names.at(-2)
-    return [
-      unit,
-      ...(name === undefined
-        ? []
-        : this.domainsNamed([
-            schema === undefined ? { name } : { schema, name },
-          ]).flatMap((d) => this.baseDomains(d, seen))),
-    ]
-  }
-
-  private reachOf(unit: VerbatimUnit): Reference[] {
-    const { parse, plpgsql } = this.scope
-    if (unit.class === "domain") {
-      return this.baseDomains(unit).flatMap((d) => {
-        const tree = (d.tree as { CreateDomainStmt?: DomainTree })
-          .CreateDomainStmt
-        return (tree?.constraints ?? []).flatMap((c) =>
-          c.Constraint?.contype === "CONSTR_DEFAULT" &&
-          c.Constraint.raw_expr !== undefined
-            ? treeReferences(c.Constraint.raw_expr, parse, true)
-            : []
-        )
-      })
-    }
-    if (unit.class === "policy") {
-      const policy = (
-        unit.tree as {
-          CreatePolicyStmt?: { qual?: unknown; with_check?: unknown }
-        }
-      ).CreatePolicyStmt
-      return [policy?.qual, policy?.with_check].flatMap((e) =>
-        e === undefined ? [] : treeReferences(e, parse, true)
-      )
-    }
-    if (unit.class !== "function" && unit.class !== "procedure")
-      return treeReferences(unit.tree, parse, true)
-    const body = routineBody(unit.tree as Node, unit.sql, parse, plpgsql)
-    return [
-      ...body.statements.flatMap(({ stmt }) =>
-        treeReferences(stmt, parse, false)
-      ),
-      ...body.values.flatMap(({ text }) => {
-        const parsed = parse(text)
-        return parsed.ok
-          ? parsed.statements.flatMap((s) =>
-              treeReferences(s.stmt, parse, false)
-            )
-          : []
-      }),
-      ...treeReferences(creationTree(unit), parse, true),
-    ]
   }
 
   analysis(unit: VerbatimUnit): Analysis {
@@ -1079,17 +816,11 @@ class Index {
   }
 }
 
-/**
- * Крок обходу: ланцюжок і контекст налаштувань (`Walk.visited`). `reach` —
- * крок досяжності (#725): одиниця виконується в транзакції агента, але не
- * як ланка голови, тож судиться лише прямий виклик дослівної функції
- * множини, без форми голови й без винятку боргу.
- */
+/** Крок обходу: ланцюжок і контекст налаштувань (`Walk.visited`). */
 interface Step {
   chain: readonly string[]
   session: boolean
   quiet: boolean
-  reach: boolean
 }
 
 const indexes = new WeakMap<HeadScope, Index>()
@@ -1114,16 +845,9 @@ function labelOf(unit: VerbatimUnit): string {
  * Обхід у ширину від голови з множиною відвіданих (`identity` одиниці,
  * `table:<схема.ім'я>` таблиці): спільна ланка й цикл судяться раз, а
  * ланцюжок знахідки — найкоротший шлях від голови.
- *
- * Замикання обходу — досяжне агентом (#725, клас «досяжне агентом» таблиці
- * ключів закріплення): від голів і від таблиць, які пише чи читає ядро
- * команди (`checkAgentReach`), до політик, тригерів і таблиць, яких досягає
- * каскад FK. Усе в замиканні судить правило прямого виклику дослівної
- * функції множини без винятку боргу; поза ним борг лишається попередженням.
  */
 class Walk {
   private readonly found = new Map<string, HeadFinding>()
-  private readonly scopeSets = new Map<string, HeadScopeSetCall>()
   private readonly relations: HeadJudgement["relations"] = []
   /**
    * Відвідані одиниці й контекст, у якому їх уже судили: `pinned` — у
@@ -1132,7 +856,7 @@ class Walk {
    * одиниця, вже суджена `pinned`, у контексті `session` проходить ще раз лише
    * заради часової зони (`quiet`).
    */
-  private readonly visited = new Map<string, "reach" | "pinned" | "session">()
+  private readonly visited = new Map<string, "pinned" | "session">()
   private readonly queue: (Step & { unit: VerbatimUnit })[] = []
   private readonly index: Index
   /** Контекст кроку, який обхід зараз судить. */
@@ -1140,7 +864,6 @@ class Walk {
     chain: [],
     session: false,
     quiet: false,
-    reach: false,
   }
   /** Корінь, у якого зафіксовані налаштування судить `sql.head-settings`. */
   private pinnedRoot: VerbatimUnit | undefined
@@ -1150,7 +873,6 @@ class Walk {
   }
 
   report(chain: readonly string[], construct: HeadConstruct, detail?: string) {
-    if (this.step.reach) return
     if (this.step.quiet && !(construct === "setting" && detail === TIME_ZONE))
       return
     const key = `${chain.join(ARROW)}\0${construct}\0${detail ?? ""}`
@@ -1174,47 +896,15 @@ class Walk {
    */
   start(unit: VerbatimUnit, chain: readonly string[], pinned: boolean) {
     this.visited.set(unit.identity, "pinned")
-    this.queue.push({ unit, chain, session: false, quiet: false, reach: false })
+    this.queue.push({ unit, chain, session: false, quiet: false })
     if (pinned) this.pinnedRoot = unit
-  }
-
-  /**
-   * Корені досяжності (#725): таблиці, які ядро команди пише чи читає в
-   * перевірці посилання, кожна з ланцюжком із самої себе.
-   */
-  tables(tables: readonly PhysicalTable[]) {
-    this.step = { chain: [], session: false, quiet: false, reach: true }
-    for (const table of tables)
-      this.relation(
-        { space: "rel", schema: table.schema, name: table.name, bound: false },
-        [`${table.schema}.${table.name}`]
-      )
   }
 
   /**
    * Ланка в контексті поточного кроку. Політика обчислюється в налаштуваннях
    * клієнта завжди; функція, що сама фіксує налаштування голови, — у своїх.
-   * Крок досяжності (`reach`) веде одиницю, ще не відвідану, лише до
-   * судження прямого виклику множини; одиницю, досягнуту так, ланка голови
-   * потім судить повністю.
    */
-  private enqueue(
-    unit: VerbatimUnit,
-    chain: readonly string[],
-    reach = this.step.reach
-  ) {
-    if (reach) {
-      if (this.visited.has(unit.identity)) return
-      this.visited.set(unit.identity, "reach")
-      this.queue.push({
-        unit,
-        chain: [...chain, labelOf(unit)],
-        session: false,
-        quiet: false,
-        reach: true,
-      })
-      return
-    }
+  private enqueue(unit: VerbatimUnit, chain: readonly string[]) {
     const session =
       unit.class === "policy" ||
       (this.step.session &&
@@ -1230,13 +920,12 @@ class Walk {
       chain: [...chain, labelOf(unit)],
       session,
       quiet: seen === "pinned",
-      reach: false,
     })
   }
 
   /** Розібрані оператори чи вирази в контексті одиниці ланцюжка `chain`. */
   trees(trees: readonly unknown[], chain: readonly string[], bound: boolean) {
-    this.step = { chain, session: false, quiet: false, reach: false }
+    this.step = { chain, session: false, quiet: false }
     for (const tree of trees) {
       if (sideEffectOf(tree) !== undefined) this.report(chain, "query")
       this.references(treeReferences(tree, this.scope.parse, bound), chain)
@@ -1250,10 +939,6 @@ class Walk {
       step = this.queue.shift()
     ) {
       this.step = step
-      if (step.reach) {
-        this.references(this.index.reach(step.unit), step.chain)
-        continue
-      }
       const analysis = this.index.analysis(step.unit)
       for (const p of analysis.problems) {
         if (step.unit === this.pinnedRoot && pinnedSettingFinding(p)) continue
@@ -1264,7 +949,6 @@ class Walk {
     }
     return {
       findings: [...this.found.values()],
-      scopeSets: [...this.scopeSets.values()],
       relations: this.relations,
     }
   }
@@ -1294,8 +978,6 @@ class Walk {
   private call(ref: Reference, chain: readonly string[]) {
     const { schema, name } = ref
     if (schema === undefined) {
-      // Некваліфікований виклик моделі в тілі й у DDL уже відмовлено
-      // (`dynamicText`, fail-closed DDL), тож досяжності тут нікуди вести.
       if (ref.bound) this.report(chain, "unqualified", name)
       else if (!this.scope.builtins.has(name)) this.report(chain, "call", name)
       return
@@ -1305,20 +987,11 @@ class Walk {
       if (!this.scope.builtins.has(name)) this.report(chain, "call", qualified)
       return
     }
-    // Дослівна функція множини — не ціль виклику голови (Р-F1-10): її тіло
-    // судиться як корінь виду, а виклик іде лише через обгортку.
-    const kind = directScopeSetCall(ref, this.scope.scopeSets)
-    if (kind !== undefined) {
-      const key = `${chain.join(ARROW)}\0${qualified}`
-      if (!this.step.quiet && !this.scopeSets.has(key))
-        this.scopeSets.set(key, { chain, call: qualified, kind })
-      return
-    }
+    // Межа двох суддів: виклик функції множини відмовляє `checkFunctionCallers`
+    // за тим самим набором `platformSetFunctions`, а тіло судиться як власний
+    // корінь (`queryHeads`).
+    if (this.scope.sets.has(qualified)) return
     const routines = this.index.routinesNamed(name, schema)
-    if (this.step.reach) {
-      this.routines(routines, chain)
-      return
-    }
     if (routines.length > 0) {
       if (routines.some((u) => u.class !== "function")) {
         this.report(chain, "call", qualified)
@@ -1332,23 +1005,16 @@ class Walk {
   }
 
   /**
-   * Кожна підпрограма моделі, яку веде крок досяжності: функція, процедура й
-   * агрегат — його складові (`SFUNC`, `FINALFUNC`…) виконуються в транзакції
-   * агента, тож крок іде до них (`Index.reach` агрегату).
+   * Запис `x.f` — виклик кожної функції моделі `f`, що має параметр. У тіло
+   * перевантаження функції множини чи значень виміру обхід не заходить з тієї
+   * самої причини, що й у `call`: місце виклику відмовляє збирач, а вада
+   * чужого тіла лишила б голову без моделі в режимі ремонту.
    */
-  private routines(units: readonly VerbatimUnit[], chain: readonly string[]) {
-    for (const unit of units) this.enqueue(unit, chain)
-  }
-
-  /** Запис `x.f` — виклик кожної функції моделі `f`, що має параметр. */
   private attribute(name: string, chain: readonly string[]) {
     const routines = this.index
       .routinesNamed(name)
       .filter((u) => u.class !== "function" || callableAsAttribute(u))
-    if (this.step.reach) {
-      this.routines(routines, chain)
-      return
-    }
+      .filter((u) => !this.scope.sets.has(`${u.schema}.${u.name}`))
     if (routines.some((u) => u.class !== "function")) {
       this.report(chain, "call", name)
       return
@@ -1361,13 +1027,7 @@ class Walk {
    * таблиця виду чи `CustomTable` поза схемою платформи або подання моделі під
    * тим самим правилом. Таблиця з RLS обчислює посеред команди дослівні
    * політики читання, тож вони судяться як вирази з політикою в ланцюжку; з RLS
-   * `off` політик Postgres не обчислює. Крім того, кожна досягнута таблиця веде
-   * кроком досяжності (#725) до всього прикріпленого до неї SQL
-   * (`Index.attached`): усіх її політик (пише й той, хто читає), тригерів,
-   * доменів типів її колонок (їхній `DEFAULT` і базових доменів) і виразів
-   * метаданих (`declaredExpressions`: `DEFAULT`, генеровані колонки, CHECK,
-   * вирази й предикати індексів), — і до таблиць, FK яких з каскадною дією
-   * (`CASCADING_FK_ACTIONS`) посилається на неї, — до нерухомої точки.
+   * `off` політик Postgres не обчислює.
    */
   private relation(ref: Reference, chain: readonly string[]) {
     const { schema, name } = ref
@@ -1383,57 +1043,16 @@ class Walk {
       if (views.length === 0) this.report(chain, "relation", qualified)
       return
     }
-    const { reach } = this.step
-    if (!this.step.quiet && !reach)
-      this.relations.push({ chain, relation: qualified })
+    if (!this.step.quiet) this.relations.push({ chain, relation: qualified })
     // Ключ обходу ділить множину з ідентичностями одиниць, тож складається
     // тим самим правилом `identity.ts`. Політики читання судяться завжди в
-    // контексті `session`, тож таблиця — раз; крок досяжності — теж раз,
-    // під своїм ключем: прочитана головою таблиця досяжна так само.
+    // контексті `session`, тож таблиця — раз.
     const key = unitIdentity("table", schema, name)
-    const rls = table.rowLevelSecurity !== "off"
-    if (!reach && !this.visited.has(key)) {
-      this.visited.set(key, "session")
-      if (rls)
-        for (const policy of this.index.policiesOn(table, true))
-          this.enqueue(policy, chain)
-    }
-    const reachKey = `reach:${key}`
-    if (this.visited.has(reachKey)) return
-    this.visited.set(reachKey, "reach")
-    const attached = this.index.attached(table)
-    for (const unit of attached.units) this.enqueue(unit, chain, true)
-    for (const { label, refs } of attached.expressions)
-      this.reached(refs, [...chain, label])
-    for (const child of this.scope.readable.values()) {
-      if (
-        child.foreignKeys.some(
-          (fk) =>
-            fk.references.schema === schema &&
-            fk.references.table === name &&
-            (CASCADING_FK_ACTIONS.has(fk.onDelete) ||
-              CASCADING_FK_ACTIONS.has(fk.onUpdate))
-        )
-      )
-        this.cascade(child, chain)
-    }
-  }
-
-  /** Таблиця, яку змінює каскад FK: крок досяжності з нею в ланцюжку. */
-  private cascade(table: PhysicalTable, chain: readonly string[]) {
-    const label = `${table.schema}.${table.name}`
-    this.reached(
-      [{ space: "rel", schema: table.schema, name: table.name, bound: false }],
-      [...chain, label]
-    )
-  }
-
-  /** Посилання кроком досяжності з ланцюжком `chain`. */
-  private reached(refs: readonly Reference[], chain: readonly string[]) {
-    const step = this.step
-    this.step = { ...step, chain, reach: true }
-    this.references(refs, chain)
-    this.step = step
+    if (this.visited.has(key)) return
+    this.visited.set(key, "session")
+    if (table.rowLevelSecurity !== "off")
+      for (const policy of this.index.policiesOn(table))
+        this.enqueue(policy, chain)
   }
 }
 
@@ -1461,88 +1080,6 @@ export function judgeQueryFunction(
 }
 
 /**
- * `sql.scope-set-direct-call` на кожен прямий виклик дослівної функції
- * множини, який знайшов суддя голів: один для кожного місця, що звітує
- * судження (голови, CHECK доменів, функції політик).
- */
-export function scopeSetDiagnostics(
-  judgement: HeadJudgement,
-  file: string,
-  line: number
-): Diagnostic[] {
-  return judgement.scopeSets.map((s) =>
-    scopeSetCallDiagnostic(file, "", {
-      unit: s.chain.join(ARROW),
-      call: s.call,
-      kind: s.kind,
-      line,
-    })
-  )
-}
-
-/** Ролі посилань реквізитів і констант: ціль читає перевірка посилання ядра. */
-const COMMAND_REFERENCE_ROLES: ReadonlySet<ResolvedReference["role"]> = new Set(
-  [
-    "attribute.ref",
-    "attribute.allowedType",
-    "catalog.owner",
-    "constant.ref",
-    "constant.allowedType",
-  ]
-)
-
-/**
- * `sql.scope-set-direct-call` на прямому виклику дослівної функції множини в
- * замиканні обходу від ядер команд (#725, клас «досяжне агентом»): ядро —
- * `SECURITY INVOKER` під роллю команд, пише таблиці виду (каскад FK з них
- * досягає прийнятих таблиць і їхніх тригерів) і читає цілі `Ref` у перевірці
- * посилання (`EXISTS` під RLS цілі обчислює її дослівні політики). Тож
- * функцію проєкту там прочитав би агент без закріплення — помилка без
- * винятку боргу. Голови досягає власний суддя тим самим обходом. Діагностика
- * — у файлі об'єкта кореневої таблиці.
- */
-export function checkAgentReach(
-  objects: readonly ParsedObject[],
-  references: readonly ResolvedReference[],
-  physical: PhysicalSnapshot,
-  scope: HeadScope
-): Diagnostic[] {
-  if (scope.scopeSets.size === 0) return []
-  const kindObjects = new Set(
-    objects.filter((o) => !isDeclaredTable(o)).map((o) => o.id ?? "")
-  )
-  const targets = new Set(
-    references
-      .filter(
-        (r) =>
-          COMMAND_REFERENCE_ROLES.has(r.role) &&
-          kindObjects.has(r.from.objectId)
-      )
-      .map((r) => r.to.id)
-  )
-  const files = new Map(objects.map((o) => [o.id ?? "", o.file]))
-  const fileOf = new Map<string, string>()
-  const roots = physical.tables.filter((t) => {
-    if (!isObjectOrigin(t.origin)) return false
-    const id = t.origin.objectId
-    const file = files.get(id)
-    if (file === undefined || !(kindObjects.has(id) || targets.has(id)))
-      return false
-    fileOf.set(`${t.schema}.${t.name}`, file)
-    return true
-  })
-  const walk = new Walk(scope)
-  walk.tables(roots)
-  return walk.run().scopeSets.map((s) =>
-    scopeSetCallDiagnostic(fileOf.get(s.chain[0] ?? "") ?? "", "", {
-      unit: s.chain.join(ARROW),
-      call: s.call,
-      kind: s.kind,
-    })
-  )
-}
-
-/**
  * Розібрані оператори чи вирази за правилами відношень і викликів
  * Правила 3. `bound` — імена зв'язано під час створення (подання, вираз
  * політики, CHECK домену): тоді й виклик вбудованої мусить бути
@@ -1560,7 +1097,6 @@ export function judgeQuery(
 }
 
 interface DomainTree {
-  typeName?: { names?: { String?: { sval?: string } }[] }
   constraints?: {
     Constraint?: { contype?: string; raw_expr?: Node }
   }[]
@@ -1591,7 +1127,6 @@ export function checkDomainChecks(
     if (checks.length === 0) continue
     const label = `${unit.schema}.${unit.name}`
     const judgement = judgeQuery(checks, scope, [label], true)
-    found.push(...scopeSetDiagnostics(judgement, unit.file, unit.line))
     for (const finding of judgement.findings) {
       found.push(
         diagnostic("sql.domain-check-not-allowed", unit.file, "", {
@@ -1745,8 +1280,8 @@ function handlersOf(
 
 /**
  * Функції множини й функції значень виміру — функції-запити: корені голів.
- * Ціллю виклику голови дослівна функція множини не буває (`Walk.call`,
- * Р-F1-10) — її тіло судиться лише як корінь свого виду.
+ * Обхід іншої голови в їхнє тіло не заходить (`Walk.call`, Р-F1-10): воно
+ * судиться лише як власний корінь.
  */
 export function queryHeads(project: Project): Set<string> {
   return new Set([
@@ -1843,7 +1378,6 @@ export function checkHeads(
     line: number,
     judgement: HeadJudgement
   ) => {
-    found.push(...scopeSetDiagnostics(judgement, file, line))
     for (const finding of judgement.findings) {
       found.push(headDiagnostic(file, head, line, finding, scope.foreign))
     }
@@ -1953,7 +1487,8 @@ export function headLinks(
         for (const unit of named(ROUTINES, ref.name, ref.schema)) enqueue(unit)
       } else if (ref.space === "attribute") {
         if (ref.bound) {
-          for (const unit of named(ROUTINES, ref.name)) enqueue(unit)
+          for (const unit of named(ROUTINES, ref.name))
+            if (callableAsAttribute(unit)) enqueue(unit)
         }
       } else if (ref.space === "rel") {
         for (const view of named(VIEWS, ref.name, ref.schema)) enqueue(view)

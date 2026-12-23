@@ -1,4 +1,11 @@
 import { describe, expect, it } from "vitest"
+import {
+  DOCS_GRANT,
+  POLICY_DEBT,
+  POLICY_FUNCTION,
+  READ_POLICY,
+  policyFiles,
+} from "./fixtures/policy-function"
 import { compile, explainFunction, explainObject } from "simetra/compiler"
 import { declaredFunctionStates } from "../sql/guard-of"
 import { readReferenceDomain } from "./fixtures/reference-domain"
@@ -291,7 +298,7 @@ describe("explainFunction", () => {
     expect(e).toBeUndefined()
   })
 
-  it("an undeclared platform form: roles equal the generated GRANT EXECUTE units, state names the form", async () => {
+  it("a set function: no role has EXECUTE, state names the form", async () => {
     const all = policyDomain(teamScopeKind())
     all.set(
       SCOPE_FUNCTIONS_FILE,
@@ -301,12 +308,27 @@ describe("explainFunction", () => {
     const e = explainFunction(result, { schema: "public", name: "team_ids" })
     expect(e?.state).toBe("platform-form (setFunction)")
     expect(e).not.toHaveProperty("callers")
+    expect(e?.roles).toEqual([])
+  })
+
+  it("an undeclared platform form: roles equal the generated GRANT EXECUTE units, state names the form", async () => {
+    const result = await compile(
+      policyFiles(
+        POLICY_FUNCTION() +
+          READ_POLICY("simetra_user, simetra_command") +
+          DOCS_GRANT(),
+        POLICY_DEBT()
+      )
+    )
+    const e = explainFunction(result, { schema: "sets", name: "f" })
+    expect(e?.state).toBe("platform-form (policyFunction)")
+    expect(e).not.toHaveProperty("callers")
     const granted = result
       .model!.sqlUnits.filter(
         (u) =>
           u.generator === "functionExecute" &&
           u.sql.startsWith("GRANT EXECUTE") &&
-          u.sql.includes("public.team_ids")
+          u.sql.includes("sets.f")
       )
       .map((u) => /TO "?([\w]+)"?;/.exec(u.sql)![1])
       .sort()

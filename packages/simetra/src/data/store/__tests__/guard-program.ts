@@ -55,7 +55,8 @@ export function inlineProgram(sources: Record<string, string>) {
     files.get(file) ?? original(file, ...rest)
   host.fileExists = (file) => files.has(file)
   host.readFile = (file) => sources[file]
-  host.directoryExists = (dir) => ["/", "/v", "/v/sync"].includes(dir)
+  host.directoryExists = (dir) =>
+    [...files.keys()].some((file) => file.startsWith(join(dir, "/")))
   host.realpath = (path) => path
   return ts.createProgram([...files.keys()], options, host)
 }

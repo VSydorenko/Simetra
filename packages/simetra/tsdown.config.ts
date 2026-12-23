@@ -30,6 +30,9 @@ export default defineConfig({
   // імпорти без розширень, і споживач із `nodenext` типів не резолвить
   dts: true,
   outDir: "dist",
+  // Стилі T5 їдуть як є (ADR-0196). Обидва файли в одній теці, щоб
+  // `@import "./theme.css"` резолвився і в `src`, і в `dist`
+  copy: [{ from: "src/ui/styles/*.css", to: "dist/ui" }],
   outputOptions: {
     codeSplitting: {
       // Спільний чанк двох входів `simetra/data` і `simetra/data/react` — лише

@@ -13,6 +13,7 @@ import {
   commandAs,
   commandSteps,
   queryAs,
+  queryAsOwner,
   setLocalSetting,
   testRoleFor,
   testRoleName,
@@ -161,8 +162,7 @@ const FOREIGN_KINDS = [
 
 /**
  * Власні виходи джерел межі (И-F1-2) і межа як єдина умова RLS: рядки
- * коренів (лише з роллю). `project_set` — сама функція проєкту, з якою межу
- * без claim звіряє И-F1-10.
+ * коренів (лише з роллю).
  */
 function boundaryRead(rows: boolean): string {
   return [
@@ -170,13 +170,18 @@ function boundaryRead(rows: boolean): string {
     `  public.org_member_my_member($1)::text AS my_member_a,`,
     `  public.org_member_my_member($2)::text AS my_member_b,`,
     `  ${setOf(`SELECT simetra.rights_scope_set('${TEAM_KIND}'::uuid)`)} AS team_set,`,
-    `  ${setOf("SELECT public.team_ids()")} AS project_set,`,
     `  ${FOREIGN_KINDS.join(", ")}`,
     ...(rows
       ? [`, ${setOf("SELECT id FROM public.organization")} AS org_rows`]
       : []),
   ].join("\n")
 }
+
+/**
+ * Сама функція проєкту, з якою межу без claim звіряє И-F1-10. Кличе її власник
+ * з тими самими claims: `EXECUTE` на неї роль запиту не має.
+ */
+const PROJECT_SET = `SELECT ${setOf("SELECT public.team_ids()")} AS project_set`
 
 type BoundaryOutcome = Record<string, string[] | string | null>
 
@@ -228,10 +233,19 @@ async function boundaryOutcomes(
       sql,
       params
     )
-    actual.push([label, "user", "rows" in user ? user.rows[0] : user])
+    const projectSet = async (claims: Record<string, unknown>) =>
+      (await queryAsOwner<BoundaryOutcome>(client, claims, PROJECT_SET))[0]
+    actual.push([
+      label,
+      "user",
+      "rows" in user
+        ? { ...user.rows[0], ...(await projectSet(claims)) }
+        : user,
+    ])
+    const commandClaims = withPin({ sub: seed.user }, pin)
     const command = await commandAs<BoundaryOutcome>(
       client,
-      withPin({ sub: seed.user }, pin),
+      commandClaims,
       undefined,
       sql,
       { params }
@@ -239,7 +253,9 @@ async function boundaryOutcomes(
     actual.push([
       label,
       "command",
-      "rows" in command ? command.rows[0] : command,
+      "rows" in command
+        ? { ...command.rows[0], ...(await projectSet(commandClaims)) }
+        : command,
     ])
   }
   return actual
@@ -378,6 +394,47 @@ describe("the scope pin in the tenant boundary", () => {
         both([]),
         both([]),
       ])
+    })
+  })
+})
+
+describe("the verbatim set function itself", () => {
+  // DB-рівень: `EXECUTE` тримають ACL функції й типовий грант `PUBLIC`, які
+  // знає лише Postgres. З `EXECUTE` роль читала б множину повз закріплення.
+  it("no role of the session, nor PUBLIC, has EXECUTE: a direct call is 42501, the wrapper still answers", async () => {
+    await withRollback(async (client) => {
+      const seed = await deployPinDomain(client, "none")
+      const roles = [
+        testRoleFor("user"),
+        testRoleFor("anonymous"),
+        PLATFORM_ROLES.command,
+      ]
+      const { rows } = await client.query<{ role: string; execute: boolean }>(
+        `SELECT r AS role, has_function_privilege(r, 'public.team_ids()', 'EXECUTE') AS execute FROM unnest($1::text[]) WITH ORDINALITY AS t(r, n)
+         UNION ALL
+         SELECT 'PUBLIC', EXISTS (SELECT 1 FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE p.oid = 'public.team_ids()'::regprocedure AND a.grantee = 0)`,
+        [roles]
+      )
+      expect(rows).toEqual(
+        [...roles, "PUBLIC"].map((role) => ({ role, execute: false }))
+      )
+      const direct = "SELECT public.team_ids()"
+      const command = await commandAs(
+        client,
+        { sub: seed.user },
+        undefined,
+        direct
+      )
+      expect([
+        await queryAs(client, "user", claimsFor("user", seed.user), direct),
+        await queryAs(client, "anonymous", claimsFor("anonymous"), direct),
+        "code" in command ? { code: command.code } : command,
+      ]).toEqual([{ code: "42501" }, { code: "42501" }, { code: "42501" }])
+      // Відмова — саме прямого виклику: обгортка тій самій ролі відповідає.
+      const wrapper = `SELECT ${setOf(`SELECT simetra.rights_scope_set('${TEAM_KIND}'::uuid)`)} AS teams`
+      expect(
+        await queryAs(client, "user", claimsFor("user", seed.user), wrapper)
+      ).toEqual({ rows: [{ teams: [seed.teamA, seed.teamB].sort() }] })
     })
   })
 })

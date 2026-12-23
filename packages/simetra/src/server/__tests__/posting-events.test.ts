@@ -118,6 +118,7 @@ const virtual = (name: string) => ({
     key: ["org_id"],
   },
   readHash: "0".repeat(64),
+  signal: true,
   virtualTables: [
     {
       kind: "balance" as const,

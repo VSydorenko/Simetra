@@ -139,13 +139,10 @@ export interface PostingContract {
  */
 export function balanceReadOf(
   register: RegisterContract
-):
-  | { table: VirtualTableContract; key: string[]; keyCode: QualifiedName }
-  | undefined {
+): { table: VirtualTableContract; keyCode: QualifiedName } | undefined {
   const table = register.virtualTables.find((t) => t.kind === "balance")
-  if (table?.key === undefined || register.keyCode === undefined)
-    return undefined
-  return { table, key: table.key, keyCode: register.keyCode }
+  if (table === undefined || register.keyCode === undefined) return undefined
+  return { table, keyCode: register.keyCode }
 }
 
 export interface VirtualTableContract {
@@ -161,6 +158,9 @@ export interface VirtualTableContract {
    * recorder_type, recorder_id) < (p_at, p_recorder_type, p_recorder_id)`
    * (хвіст: `>=`), а з `p_inclusive` — включно з самим кортежем (хвіст: `>`).
    * Без реєстратора `p_inclusive` не діє. `p_at` NULL — поточні `totals`.
+   *
+   * `sliceLast` — запис кожного ключа з найбільшим `period <= p_at`; `p_at`
+   * NULL — без межі.
    *
    * Параметр `p_recorder_type` лишається `text`: Postgres не приймає COLLATE
    * в оголошенні аргумента функції. Колонка `recorder_type` має неявну
@@ -181,10 +181,11 @@ export interface VirtualTableContract {
   }[]
   /**
    * Колонки ключа результату (носій скоупу, виміри) у порядку аргументів
-   * функції коду ключа (регістри «Віртуальні таблиці»); є в кожній віртуальній таблиці регістра
-   * накопичення. Читач пише над результатом `<keyCode>(<key>) = ANY(<коди>)`.
+   * функції коду ключа (регістри «Віртуальні таблиці»); у регістра без скоупу
+   * й вимірів порожній. Там, де регістр має код ключа, читач пише над
+   * результатом `<keyCode>(<key>) = ANY(<коди>)`.
    */
-  key?: string[]
+  key: string[]
   /** Є рівно тоді, коли серед параметрів є `p_recorder_type`. */
   momentCollation?: "C"
   columns: VirtualTableColumn[]
@@ -200,9 +201,10 @@ export interface VirtualTableColumn {
   /**
    * Заповнене в обчислюваних колонок ресурсу: `balance` — `closing`,
    * `balanceAndTurnovers` — `opening`/`receipt`/`expense`/`closing`,
-   * `turnovers` — `net`. Колонки носія скоупу, вимірів і зрізів
-   * `sliceLast`/`sliceFirst` джерела не мають: вони збігаються з власними
-   * колонками регістра, а `origin.elementId` відображає їх однозначно. П3
+   * `turnovers` — `net`. Колонки носія скоупу й вимірів і кожна колонка
+   * `sliceLast` (вона віддає записи, а не міри) джерела не мають:
+   * вони збігаються з власними колонками регістра, а `origin.elementId`
+   * відображає їх однозначно. П3
    * читає відповідність звідси, а не за суфіксом імені.
    */
   source?: { resourceId: string; measure: ResourceMeasure }
@@ -211,6 +213,16 @@ export interface VirtualTableColumn {
 export interface RegisterContract {
   registerId: string
   movements: QualifiedName
+  /** Факт виду (`RegisterKeySpec.source`): чим є `movements` для читання. */
+  source?: RegisterKeySpec["source"]
+  /**
+   * Колонки ключа запису в порядку обмеження бази (носій скоупу, виміри,
+   * період); одинак дає порожній ключ чи лише носій. Є там, де вид тримає
+   * цей ключ унікальним (`recordKeyUnique`): у регістра накопичення рухи за
+   * вимірами й періодом повторюються, тож такий «ключ» нікого не ідентифікував
+   * би.
+   */
+  recordKey?: string[]
   /**
    * Окремої відповідності ресурсів тут немає: на ресурс одна колонка, її
    * `origin.elementId` однозначний, тож П3 не шукає тут `resources`.
@@ -892,17 +904,7 @@ const VIRTUAL_TABLES: Record<
     label: "slice_last",
     parameters: [{ name: "p_at", type: TIMESTAMP }],
   },
-  sliceFirst: {
-    label: "slice_first",
-    parameters: [{ name: "p_at", type: TIMESTAMP }],
-  },
 }
-
-const ACCUMULATION_KINDS: ReadonlySet<VirtualTableKind> = new Set([
-  "balance",
-  "balanceAndTurnovers",
-  "turnovers",
-])
 
 /**
  * Тип міри віртуальної таблиці (регістри «Віртуальні таблиці») — розширений тип
@@ -2072,8 +2074,7 @@ function registerContract(
   }
   // Носій скоупу — перша колонка кожної віртуальної таблиці й частина ключа
   // групування `(носій, виміри…)` (спека §7): RLS ріже рядки за скоупом, а
-  // групувати без носія не можна. Параметром він не є, окремого поля ключа
-  // контракт не має — порядок колонок несе ключ.
+  // групувати без носія не можна. Параметром він не є.
   const carrier = table.columns.filter(
     (c) => c.origin.scopeKindId !== undefined
   )
@@ -2088,14 +2089,10 @@ function registerContract(
       periodDef !== undefined &&
       c.origin.standard === standardLogicalName(periodDef, style)
   )
+  // Ключ групування віртуальних таблиць і префікс ключа запису — ті самі
+  // колонки, тож будуються один раз.
+  const groupKey = [...carrier, ...dimensions].map((c) => c.name)
 
-  const slice = [
-    ...carrier,
-    ...period,
-    ...dimensions,
-    ...resources,
-    ...columnsOf(data.attributes),
-  ].map(column)
   // Колонка ресурсу з джерелом: id елемента беремо з origin, а не з імені.
   const measured = (
     r: PhysicalColumn,
@@ -2106,8 +2103,8 @@ function registerContract(
     type: measureType(r.type),
     source: { resourceId: must(r.origin.elementId), measure },
   })
-  // Колонки будуються лише для видів регістра: міри є лише в регістра
-  // накопичення, а ресурс регістра відомостей — будь-якого типу.
+  // Колонки будуються лише для таблиць, які регістр має: міри є тільки в
+  // регістра накопичення, а ресурс регістра відомостей — будь-якого типу.
   const columnsFor: Record<VirtualTableKind, () => VirtualTableColumn[]> = {
     balance: () => [
       ...[...carrier, ...dimensions].map(column),
@@ -2125,8 +2122,16 @@ function registerContract(
       ...[...carrier, ...dimensions].map(column),
       ...resources.map((r) => measured(r, "net")),
     ],
-    sliceLast: () => slice,
-    sliceFirst: () => slice,
+    // Зріз віддає самі записи: ресурс — значення, а не міра. Ключ стоїть
+    // першим, як у решти, тож період — після вимірів.
+    sliceLast: () =>
+      [
+        ...carrier,
+        ...dimensions,
+        ...period,
+        ...resources,
+        ...columnsOf(data.attributes),
+      ].map(column),
   }
 
   const totals = derivedTableOf(physical, id, "totals")
@@ -2134,6 +2139,10 @@ function registerContract(
   return {
     registerId: id,
     movements: { schema: table.schema, name: table.name },
+    ...(keys.source === undefined ? {} : { source: keys.source }),
+    ...(keys.recordKeyUnique
+      ? { recordKey: [...groupKey, ...period.map((c) => c.name)] }
+      : {}),
     // Вид каже, що таблиця є, а стадія 3 її не збудувала, — дефект компілятора,
     // а не привід мовчки опустити поле контракту.
     ...(!keys.totals
@@ -2177,9 +2186,7 @@ function registerContract(
       )
         ? { momentCollation: "C" as const }
         : {}),
-      ...(ACCUMULATION_KINDS.has(kind)
-        ? { key: [...carrier, ...dimensions].map((c) => c.name) }
-        : {}),
+      key: groupKey,
       columns: columnsFor[kind](),
     })),
     ...(maintainsDerivedTables(keys)

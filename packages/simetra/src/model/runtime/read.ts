@@ -371,18 +371,22 @@ const momentSchema = z
     message: "moment must be an ISO date-time with an explicit zone",
   })
 
-/** Virtual tables of an accumulation register a read may name. */
+/**
+ * Virtual tables a read may name: the first three belong to an accumulation
+ * register, `sliceLast` to an independent periodic information register.
+ */
 export const VIRTUAL_TABLE_KINDS = [
   "balance",
   "balanceAndTurnovers",
   "turnovers",
+  "sliceLast",
 ] as const satisfies readonly VirtualTableKind[]
 
 const VIRTUAL_TABLE_KEY = "virtualTable"
 
 /**
- * The `source` of a register read: the movements table or a virtual table
- * with its parameters. `recorder.object` is the only part that differs
+ * The `source` of a register read: the records, the movements or a virtual
+ * table with its parameters. `recorder.object` is the only part that differs
  * between the logical and the wire form, so both are built here.
  */
 // Не суворий union: Zod 4 губить у ньому шлях відмови, тож гілку обирає
@@ -449,22 +453,31 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       "turnovers",
       "Turnovers of a turnover register from `from` to `to`, both included; `null` is an open bound."
     ),
+    sliceLast: z
+      .strictObject({
+        virtualTable: z.literal("sliceLast"),
+        at: momentSchema.optional(),
+      })
+      .meta({
+        description:
+          "The last record of each key (scope and dimensions) of an independent periodic information register: up to and including the moment `at`, or the newest one without `at`.",
+      }),
   }
   return z.preprocess(
     (value, ctx) => {
-      if (value === "movements") return value
+      if (value === "records" || value === "movements") return value
       const source = objectAt(value)
       const name = source?.[VIRTUAL_TABLE_KEY]
       if (source === undefined) {
         ctx.addIssue({
           code: "custom",
-          message: 'source is "movements" or a virtual table object',
+          message: `read.source-unknown: the source names no table of a register. A source is a table or a virtual table; pass "records" for an independent information register, "movements" for an accumulation register, or an object with virtualTable, one of ${VIRTUAL_TABLE_KINDS.join(", ")}.`,
         })
       } else if (typeof name !== "string" || !Object.hasOwn(branches, name)) {
         ctx.addIssue({
           code: "custom",
           path: [VIRTUAL_TABLE_KEY],
-          message: `unknown virtual table; expected one of ${VIRTUAL_TABLE_KINDS.join(", ")}; for the movements table source is the string "movements"`,
+          message: `read.virtual-table-unknown: the platform has no such virtual table. virtualTable is one of ${VIRTUAL_TABLE_KINDS.join(", ")}; pass one of them, or make source the string "records" or "movements" to read the table itself.`,
         })
       } else {
         const parsed = branches[name as keyof typeof branches].safeParse(value)
@@ -480,12 +493,18 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       return value
     },
     z.union([
+      z.literal("records").meta({
+        description:
+          "The records of an independent information register, one row per key.",
+      }),
       z.literal("movements").meta({
-        description: "The movements as they were written, one row each.",
+        description:
+          "The movements of an accumulation register as they were written, one row each.",
       }),
       balance,
       branches.balanceAndTurnovers,
       branches.turnovers,
+      branches.sliceLast,
     ])
   )
 }
@@ -504,7 +523,7 @@ const registerPageQuerySchema = z
     offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
     limit: z.int().min(1).max(READ_LIMIT_MAX),
   })
-  .meta({ description: "A page of an accumulation register `source`." })
+  .meta({ description: "A page of a register `source`." })
 const registerCountQuerySchema = z
   .strictObject({
     register: metadataRefSchema,
@@ -513,7 +532,7 @@ const registerCountQuerySchema = z
     count: z.literal(true),
   })
   .meta({
-    description: `A count of the rows of an accumulation register \`source\`; past ${READ_COUNT_CAP} it stops and comes \`capped\`.`,
+    description: `A count of the rows of a register \`source\`; past ${READ_COUNT_CAP} it stops and comes \`capped\`.`,
   })
 const registerGroupsQuerySchema = z
   .strictObject({
@@ -525,7 +544,7 @@ const registerGroupsQuerySchema = z
   })
   .meta({
     description:
-      "Groups of an accumulation register `source`, by the rules of the groups of an object.",
+      "Groups of a register `source`, by the rules of the groups of an object.",
   })
 
 /** The forms of a read, in the order {@link queryFormSchema} expects. */

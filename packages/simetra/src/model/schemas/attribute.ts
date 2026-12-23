@@ -268,7 +268,7 @@ export type CatalogAttribute = z.infer<typeof catalogAttributeSchema>
 /**
  * Реквізити регістра не задають `load` і `maxBytes`, бо ті нічого б не
  * робили, а споживач чекав би ефекту: рядок регістра завжди читається
- * повністю, а рухи пише лише проведення, не вхід команди.
+ * повністю, а рядків регістра не несе жоден вхід команди.
  */
 export const registerAttributesSchema = z
   .array(attributeSchema)
@@ -288,7 +288,7 @@ export const registerAttributesSchema = z
         ctx.addIssue({
           code: "custom",
           message:
-            "A register attribute cannot set maxBytes: movements are written only by posting, not by command input",
+            "A register attribute cannot set maxBytes: no command input carries register rows",
           path: [index, "maxBytes"],
           params: {
             rule: "attribute.max-bytes-not-allowed" satisfies SchemaRule,

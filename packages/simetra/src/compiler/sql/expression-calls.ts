@@ -5,11 +5,6 @@ import { BUILTIN_FUNCTIONS } from "./builtin-functions"
 import { literalText, providerCalls } from "./command-context"
 import { unitCalls, type ReferencedName } from "./dependencies"
 import type { SqlParser } from "./parse"
-import {
-  directScopeSetCall,
-  scopeSetCallDiagnostic,
-  type ScopeSetFunctions,
-} from "./scope-set-calls"
 import type { VerbatimUnit } from "./units"
 import { sequenceCallTarget } from "./write-paths"
 
@@ -48,14 +43,11 @@ export interface ExpressionScope {
    * «Виклики функцій платформи»), тож друга діагностика була б шумом.
    */
   generated: ReadonlySet<string>
-  /** Дослівні функції множини видів: вираз кличе лише їхню обгортку (Р-F1-10). */
-  scopeSets: ScopeSetFunctions
 }
 
 export function expressionScope(
   units: readonly VerbatimUnit[],
-  generated: ReadonlySet<string>,
-  scopeSets: ScopeSetFunctions
+  generated: ReadonlySet<string>
 ): ExpressionScope {
   const calls = providerCalls(units, generated)
   return {
@@ -70,26 +62,22 @@ export function expressionScope(
     providerFunctions: calls.allowed,
     foreign: calls.foreign,
     generated,
-    scopeSets,
   }
 }
 
-/**
- * Виклик виразу поза переліком: ім'я й — для прямого виклику дослівної
- * функції множини — id її виду (`sql.scope-set-direct-call`).
- */
+/** Виклик виразу поза переліком. */
 export interface ExpressionCallProblem {
   call: string
-  kind?: string
   /** Функція сесії Supabase (`sql.provider-function-foreign`). */
   foreign?: true
 }
 
 /**
  * Виклик поза переліком або `undefined`: вбудована з переліку
- * (некваліфікована чи `pg_catalog.`), функція моделі за `схема.ім'я`, крім
- * дослівної функції множини виду, поіменна функція провайдера. Схему платформи й згенеровані функції судить
- * `sql.platform-function-call` (`docs/architecture/application-sql.md`
+ * (некваліфікована чи `pg_catalog.`), функція моделі за `схема.ім'я`,
+ * поіменна функція провайдера. Схему платформи й згенеровані функції судить
+ * `sql.platform-function-call`, функції множини й закриті функції —
+ * `checkFunctionCallers` (`docs/architecture/application-sql.md`
  * «Виклики функцій платформи»). Некваліфікований виклик не вбудованої —
  * fail-closed: шлях пошуку, за яким Postgres його зв'язав, статично не відомий.
  */
@@ -105,8 +93,6 @@ export function expressionCallProblem(
     return scope.builtins.has(name) ? undefined : { call: qualified }
   if (schema === PLATFORM_SCHEMA || scope.generated.has(qualified))
     return undefined
-  const kind = directScopeSetCall(call, scope.scopeSets)
-  if (kind !== undefined) return { call: qualified, kind }
   if (scope.models.has(qualified)) return undefined
   if (scope.foreign.has(qualified)) return { call: qualified, foreign: true }
   if (scope.providerSchemas.has(schema))
@@ -116,18 +102,13 @@ export function expressionCallProblem(
   return { call: qualified }
 }
 
-/**
- * Діагностика виклику виразу поза переліком: прямий виклик дослівної функції
- * множини має свій код і підказку обгортки (в одиниці боргу `debt` —
- * попередження боргу), решта — дозвільний перелік.
- */
+/** Діагностика виклику виразу поза переліком. */
 export function expressionCallDiagnostic(
   problem: ExpressionCallProblem,
   file: string,
   pointer: string,
   unit: string,
-  line?: number,
-  debt = false
+  line?: number
 ): Diagnostic {
   const at: { line?: number } = line === undefined ? {} : { line }
   if (problem.foreign === true)
@@ -136,18 +117,11 @@ export function expressionCallDiagnostic(
       function: problem.call,
       ...at,
     })
-  return problem.kind === undefined
-    ? diagnostic("sql.expression-call-not-allowed", file, pointer, {
-        unit,
-        call: problem.call,
-        ...at,
-      })
-    : scopeSetCallDiagnostic(
-        file,
-        pointer,
-        { unit, call: problem.call, kind: problem.kind, ...at },
-        debt
-      )
+  return diagnostic("sql.expression-call-not-allowed", file, pointer, {
+    unit,
+    call: problem.call,
+    ...at,
+  })
 }
 
 /**
@@ -256,8 +230,7 @@ function tally(calls: readonly ReferencedName[]): Map<string, number> {
 export function checkExpressionCalls(
   units: readonly VerbatimUnit[],
   scope: ExpressionScope,
-  parse: SqlParser,
-  isDebt: (unit: VerbatimUnit) => boolean
+  parse: SqlParser
 ): Diagnostic[] {
   return units.flatMap((unit) => {
     if (!isExpressionUnit(unit)) return []
@@ -275,14 +248,7 @@ export function checkExpressionCalls(
       })
     )
     return [...problems.values()].map((problem) =>
-      expressionCallDiagnostic(
-        problem,
-        unit.file,
-        "",
-        unit.identity,
-        unit.line,
-        isDebt(unit)
-      )
+      expressionCallDiagnostic(problem, unit.file, "", unit.identity, unit.line)
     )
   })
 }

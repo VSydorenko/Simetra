@@ -958,6 +958,29 @@ describe("messages catalog", () => {
     }
   })
 
+  it("register.no-fields names the register, the rule and the fix in both locales", () => {
+    for (const [locale, rule, fix] of [
+      [
+        "en",
+        "needs at least one data column",
+        "Add a dimension, a resource or an attribute",
+      ],
+      [
+        "uk",
+        "має хоча б одну колонку даних",
+        "Додайте вимір, ресурс чи реквізит",
+      ],
+    ] as const) {
+      const { message, hint } = localize(
+        diagnostic("register.no-fields", "a.meta.json", "", { name: "Notes" }),
+        locale
+      )
+      expect(message).toContain('"Notes"')
+      expect(hint).toContain(rule)
+      expect(hint).toContain(fix)
+    }
+  })
+
   it("localize returns uk text", () => {
     const d = diagnostic("identity.id-missing", "a.meta.json", "/id")
     expect(d.message).toBe("id is missing")
@@ -1427,7 +1450,6 @@ describe("messages catalog", () => {
       language: 0,
       volatility: 0,
       returns: 0,
-      dimension: 0,
       openSchema: 0,
       checkOwnKey: 0,
       policyRoles: 0,
@@ -1564,13 +1586,11 @@ describe("messages catalog", () => {
     )
     expect(hint("uk", { bare: "builtin" })).toContain("напишіть pg_catalog.f")
     for (const part of [
-      "If you mean the column, rename the function of the closed schema",
+      "If you mean the column, rename the function",
       "SET search_path = ''",
     ])
       expect(hint("en", { bare: "attribute" })).toContain(part)
-    expect(hint("uk", { bare: "attribute" })).toContain(
-      "перейменуйте функцію закритої схеми"
-    )
+    expect(hint("uk", { bare: "attribute" })).toContain("перейменуйте функцію")
     expect(hint("en")).not.toContain("search_path")
   })
 
