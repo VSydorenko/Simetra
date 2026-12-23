@@ -37,6 +37,7 @@ import { signUp } from "./auth"
 import {
   commandSteps,
   queryAs,
+  queryAsOwner,
   type CommandStep,
   restoreOwnerRole,
   setLocalSetting,
@@ -963,11 +964,13 @@ describe("rights analysis of service callers on a verbatim set function", () => 
         ["sG", false],
       ] as const) {
         // Передумови: функція застосунку дає скоуп A, гейт аналізу пройдено
-        // — порожнеча нижче лише від межі рівня факту.
+        // — порожнеча нижче лише від межі рівня факту. Функцію множини кличе
+        // лише власник, тож її читає він з claims користувача.
         expect
           .soft(
-            await as(
-              user,
+            await queryAsOwner(
+              tx.client(),
+              actorClaims(key(user)),
               "SELECT $1::uuid IN (SELECT public.org_ids()) AS v",
               [A]
             ),

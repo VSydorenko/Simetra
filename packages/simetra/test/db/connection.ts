@@ -738,6 +738,31 @@ export async function queryAs<T extends pg.QueryResultRow>(
   }
 }
 
+/**
+ * Один запит від власника з claims запиту: функцію, `EXECUTE` на яку має лише
+ * власник (функція множини скоупу), тест звіряє з тим, що вона дає цьому
+ * користувачеві. Точка збереження скидає claims, як і в `queryAs`.
+ */
+export async function queryAsOwner<T extends pg.QueryResultRow>(
+  client: pg.Client,
+  claims: Record<string, unknown>,
+  sql: string,
+  params: unknown[] = []
+): Promise<T[]> {
+  await client.query("SAVEPOINT as_owner")
+  try {
+    await restoreOwnerRole(client)
+    await setLocalSetting(
+      client,
+      SESSION_CLAIMS_SETTING,
+      JSON.stringify(claims)
+    )
+    return (await client.query<T>(sql, params)).rows
+  } finally {
+    await client.query("ROLLBACK TO SAVEPOINT as_owner")
+  }
+}
+
 /** Помилка, яку повернув Postgres (з кодом SQLSTATE), а не збій клієнта. */
 function isDatabaseError(
   error: unknown
