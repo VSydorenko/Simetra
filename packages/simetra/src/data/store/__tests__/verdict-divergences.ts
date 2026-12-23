@@ -437,6 +437,22 @@ export const DIVERGENCES: readonly Divergence[] = [
     target: seen({ values: { title: 10 }, hidden: true }),
     closes: "Б1",
   },
+  {
+    n: 52,
+    forecast: "Р1",
+    read: 20,
+    main: seen({ values: { title: 20 } }),
+    target: seen({ values: { title: 10 }, tail: true }),
+    closes: "Б1",
+  },
+  {
+    n: 53,
+    forecast: "Р2",
+    read: 20,
+    main: seen({ values: { title: 20 } }),
+    target: seen({ values: { title: 10 }, tail: true }),
+    closes: "Б1",
+  },
 ]
 
 const fieldsOf = (a: Observation, b: Observation) =>
