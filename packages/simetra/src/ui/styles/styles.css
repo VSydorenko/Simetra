@@ -971,6 +971,7 @@
   }
 
   .simetra-card__table :is(th, td) {
+    box-sizing: border-box;
     padding: 0 calc(var(--spacing) * 2.5);
     text-align: start;
     white-space: nowrap;
@@ -1014,6 +1015,8 @@
    */
   .simetra-dialog {
     box-sizing: border-box;
+    /* Центр дає браузер, але скидання застосунку (Preflight) його знімає */
+    margin: auto;
     width: min(calc(var(--spacing) * 105), calc(100% - var(--spacing) * 10));
     padding: calc(var(--spacing) * 4.5);
     border: 0;

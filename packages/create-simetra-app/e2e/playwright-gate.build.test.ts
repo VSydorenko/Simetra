@@ -148,7 +148,7 @@ describe("playwright-gate", () => {
       ])
       expect(ACCEPTANCE_MIN_TESTS).toBe(3)
       expect(FILES_MIN_TESTS).toBe(5)
-      expect(THEME_MIN_TESTS).toBe(3)
+      expect(THEME_MIN_TESTS).toBe(4)
       expect(APP_THEME_MIN_TESTS).toBe(9)
       expect(LOGIN_NATIVE_MIN_TESTS).toBe(2)
     })
@@ -157,7 +157,7 @@ describe("playwright-gate", () => {
       const report = reportOf(
         ...acceptance(3),
         ...files(5),
-        ...theme(3),
+        ...theme(4),
         ...appTheme(9),
         ...loginNative(1)
       )
@@ -170,7 +170,7 @@ describe("playwright-gate", () => {
       const report = reportOf(
         ...acceptance(3),
         ...files(4),
-        ...theme(3),
+        ...theme(4),
         ...appTheme(9),
         ...loginNative(2)
       )
@@ -184,7 +184,7 @@ describe("playwright-gate", () => {
         spec("ssr.spec.ts"),
         ...acceptance(3),
         ...files(5),
-        ...theme(3),
+        ...theme(4),
         ...appTheme(9),
         ...loginNative(2)
       )
@@ -196,7 +196,7 @@ describe("playwright-gate", () => {
         spec("ssr.spec.ts"),
         spec("accept.spec.ts"),
         ...files(5),
-        ...theme(3),
+        ...theme(4),
         ...appTheme(9),
         ...loginNative(2)
       )
@@ -209,12 +209,12 @@ describe("playwright-gate", () => {
       const report = reportOf(
         ...acceptance(3),
         ...files(5),
-        ...theme(2),
+        ...theme(3),
         ...appTheme(9),
         ...loginNative(2)
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
-        "required spec theme-tailwind.spec.ts has 2 passed test(s), needs 3",
+        "required spec theme-tailwind.spec.ts has 3 passed test(s), needs 4",
       ])
     })
 
@@ -222,7 +222,7 @@ describe("playwright-gate", () => {
       const report = reportOf(
         ...acceptance(3),
         ...files(5),
-        ...theme(3),
+        ...theme(4),
         ...appTheme(8),
         ...loginNative(2)
       )
@@ -237,7 +237,7 @@ describe("playwright-gate", () => {
           reportOf(
             ...acceptance(2),
             ...files(5),
-            ...theme(3),
+            ...theme(4),
             ...appTheme(9),
             ...loginNative(2)
           ),
@@ -253,7 +253,7 @@ describe("playwright-gate", () => {
         reportOf(
           spec("ssr.spec.ts"),
           ...acceptance(3, "skipped"),
-          ...theme(3),
+          ...theme(4),
           ...appTheme(9),
           ...loginNative(2)
         ),
@@ -279,7 +279,7 @@ describe("playwright-gate", () => {
           {
             specs: [
               ...files(5),
-              ...theme(3),
+              ...theme(4),
               ...appTheme(9),
               ...loginNative(2),
             ],
@@ -305,7 +305,7 @@ describe("playwright-gate", () => {
       const problems = checkReport(
         reportOf(
           ...[0, 1, 2].map(failing),
-          ...theme(3),
+          ...theme(4),
           ...appTheme(9),
           ...loginNative(2)
         ),
@@ -326,7 +326,7 @@ describe("playwright-gate", () => {
             once,
             once,
             ...files(5),
-            ...theme(3),
+            ...theme(4),
             ...appTheme(9),
             ...loginNative(2)
           ),
@@ -341,7 +341,7 @@ describe("playwright-gate", () => {
       const report = reportOf(
         ...Array.from({ length: 3 }, () => spec("my-acceptance.spec.ts")),
         ...files(5),
-        ...theme(3),
+        ...theme(4),
         ...appTheme(9),
         ...loginNative(2)
       )
@@ -369,7 +369,7 @@ describe("playwright-gate", () => {
             spec("ssr.spec.ts"),
             ...acceptance(3),
             ...files(5),
-            ...theme(3),
+            ...theme(4),
             ...appTheme(9),
             ...loginNative(2)
           )

@@ -88,3 +88,46 @@ test("a component with shadcn names takes the base colours", async ({
   expect(await style(page, "#primary", "background-color")).toBe(TRANSPARENT)
   expect(await style(page, "#accent", "background-color")).toBe(TRANSPARENT)
 })
+
+test("Tailwind's base moves neither the exit dialog nor the table rows", async ({
+  page,
+}) => {
+  const measure = async (...entry: string[]) => {
+    await page.setContent(
+      `<!doctype html><style>${await compileCss(...entry)}</style><body>
+        <table class="simetra-card__table">
+          <thead><tr><th>Name</th></tr></thead>
+          <tbody><tr><td>One</td></tr><tr><td>Two</td></tr></tbody>
+        </table>
+        <dialog class="simetra-dialog">Leave without saving?</dialog>`
+    )
+    return page.evaluate(() => {
+      const dialog = document.querySelector("dialog")!
+      dialog.showModal()
+      // Вхід зсуває вікно: міряється місце, на якому воно стає
+      for (const motion of dialog.getAnimations()) motion.finish()
+      const box = dialog.getBoundingClientRect()
+      const { clientWidth, clientHeight } = document.documentElement
+      return {
+        // Відстань центра вікна від центра екрана
+        shift: [
+          Math.abs(box.left + box.width / 2 - clientWidth / 2),
+          Math.abs(box.top + box.height / 2 - clientHeight / 2),
+        ],
+        // Центр щось доводить, лише коли довкола вікна є місце
+        room: Math.min(clientWidth - box.width, clientHeight - box.height),
+        rows: [...document.querySelectorAll("tr")].map(
+          (row) => row.getBoundingClientRect().height
+        ),
+      }
+    })
+  }
+  const alone = await measure(PLATFORM)
+  expect(alone.rows).toHaveLength(3)
+  for (const entry of WITH_LAYERS) {
+    const { shift, room, rows } = await measure(...entry)
+    expect(room).toBeGreaterThan(100)
+    for (const distance of shift) expect(distance).toBeLessThanOrEqual(1)
+    expect(rows).toEqual(alone.rows)
+  }
+})
