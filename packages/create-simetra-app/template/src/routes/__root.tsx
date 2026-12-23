@@ -7,6 +7,7 @@ import {
 import type { ReactNode } from "react"
 import fontCss from "@fontsource-variable/geist/index.css?url"
 import platformCss from "simetra/ui/styles.css?url"
+import appCss from "../app.css?url"
 import type { AppRouterContext } from "../host-scope"
 import { RootError, RootLayout } from "../root-view"
 
@@ -52,6 +53,7 @@ export const Route = createRootRouteWithContext<AppRouterContext>()({
     links: [
       { rel: "stylesheet", href: fontCss },
       { rel: "stylesheet", href: platformCss },
+      { rel: "stylesheet", href: appCss },
     ],
   }),
   shellComponent: RootDocument,

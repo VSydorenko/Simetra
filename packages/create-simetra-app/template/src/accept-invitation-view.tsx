@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { CopyCodeButton, RefusalText } from "simetra/ui"
+import { Button, Notice, RefusalText } from "simetra/ui"
 import { errorCodeOf } from "simetra/ui/model"
 import { acceptFromFragment, type AcceptResult } from "./accept-invitation"
 import { acceptInvitationFn } from "./server/invitation-fn"
@@ -15,12 +15,11 @@ export function InvitationRefusal({
 }) {
   const { code, fate } = refusal
   return (
-    <>
+    <Notice tone="danger" code={code}>
       <p role="alert">
         <RefusalText error={{ code: errorCodeOf(code), fate }} />
       </p>
-      <CopyCodeButton code={code} />
-    </>
+    </Notice>
   )
 }
 
@@ -54,15 +53,19 @@ export function AcceptInvitationView({
   }
 
   return (
-    <main>
+    <main className="app-page">
       <h1>Invitation</h1>
       {result?.ok === true ? (
         <p data-accepted>Invitation accepted.</p>
       ) : (
         <>
-          <button type="button" disabled={busy} onClick={() => void onAccept()}>
+          <Button
+            variant="primary"
+            disabled={busy}
+            onClick={() => void onAccept()}
+          >
             Accept invitation
-          </button>
+          </Button>
           {result !== undefined && <InvitationRefusal refusal={result} />}
         </>
       )}

@@ -1,5 +1,6 @@
 import { useRouter } from "@tanstack/react-router"
 import { useState, type FormEvent } from "react"
+import { Button, Notice, TextField } from "simetra/ui"
 import { HOME_PATH } from "./demo-config"
 import type { HostScope } from "./host-scope"
 import type { LoginMethods } from "./server/login-methods"
@@ -24,9 +25,11 @@ const SIGN_IN_TEXTS = {
 /** Відмова входу: людині — текст, коду лишається місце в атрибуті. */
 export function SignInRefusal({ code }: { code: ActionCode }) {
   return (
-    <p role="alert" data-simetra-error={code}>
-      {SIGN_IN_TEXTS[code]}
-    </p>
+    <Notice tone="danger">
+      <p role="alert" data-simetra-error={code}>
+        {SIGN_IN_TEXTS[code]}
+      </p>
+    </Notice>
   )
 }
 
@@ -84,29 +87,30 @@ export function LoginView({
   }
 
   return (
-    <div data-region="login">
+    <div data-region="login" className="app-page">
       {!methods.password ? null : (
         <form
           data-method="password"
           method="post"
           onSubmit={(event) => void submitPassword(event)}
         >
-          <label>
-            Email
-            <input name="email" type="email" autoComplete="username" required />
-          </label>
-          <label>
-            Password
-            <input
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-            />
-          </label>
-          <button type="submit" disabled={busy}>
+          <TextField
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="username"
+            required
+          />
+          <TextField
+            label="Password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            required
+          />
+          <Button type="submit" variant="primary" disabled={busy}>
             Sign in
-          </button>
+          </Button>
         </form>
       )}
       {!methods.emailCode ? null : (
@@ -116,37 +120,37 @@ export function LoginView({
           onSubmit={(event) => void submitCode(event)}
         >
           {codeFor === undefined ? (
-            <label>
-              Email
-              <input name="email" type="email" autoComplete="email" required />
-            </label>
+            <TextField
+              label="Email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+            />
           ) : (
-            <label>
-              Code
-              <input
-                name="code"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                required
-              />
-            </label>
+            <TextField
+              label="Code"
+              name="code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              required
+            />
           )}
-          <button type="submit" disabled={busy}>
+          <Button type="submit" variant="primary" disabled={busy}>
             {codeFor === undefined ? "Send code" : "Sign in with code"}
-          </button>
+          </Button>
         </form>
       )}
       {methods.providers.map((provider) => (
-        <button
+        <Button
           key={provider}
-          type="button"
           data-provider={provider}
           disabled={busy}
           onClick={() => void run(() => signInWithProvider(provider))}
         >
           Sign in with {provider}
-        </button>
+        </Button>
       ))}
       {error === undefined ? null : <SignInRefusal code={error} />}
     </div>
