@@ -18,6 +18,7 @@ import {
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
+import { runtimeHandleOf } from "../../../data/runtime/handle"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import { JOURNAL_MAX } from "../../../data/store/types"
@@ -1409,6 +1410,23 @@ describe("useCardDraft — закриття, сховування, несумі�
     await flush()
     expect(input(o.c, "title")?.value).toBe("t1")
     expect(o.blocks.at(-1)).toBe(false)
+  })
+
+  it("purged втратою доступу й нове відкриття: чернетка не повертається", async () => {
+    const o = await opened({ probe: true })
+    act(() => o.draft.current.setValue("title", "mine"))
+    expect(o.draft.current.edited).toEqual(new Set(["title"]))
+    const { core } = runtimeHandleOf(o.runtime)
+    act(() => core.commit((w) => w.purge(TASK, { keys: [K] }), core.token()))
+    expect(o.draft.current.state).toBe("purged")
+    const before = o.drafts.length
+    act(() => o.read.current.refresh())
+    await flush()
+    expect(o.read.current.row?.state).toBe("synced")
+    expect(o.draft.current.values).toMatchObject({ title: "t1" })
+    const drafts = o.drafts.slice(before)
+    expect(drafts.some((d) => d.values.title === "mine")).toBe(false)
+    expect(drafts.flatMap((d) => [...d.edited])).toEqual([])
   })
 
   it("removed скидає чернетку: «Рядок недоступний», без значень", async () => {
