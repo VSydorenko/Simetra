@@ -1411,6 +1411,27 @@ describe("useCardDraft — закриття, сховування, несумі�
     expect(o.blocks.at(-1)).toBe(false)
   })
 
+  it("purged втратою доступу й нове відкриття: чернетка не повертається", async () => {
+    const o = await opened({ probe: true })
+    act(() => o.draft.current.setValue("title", "mine"))
+    expect(o.draft.current.edited).toEqual(new Set(["title"]))
+    let giveBack = async () => {}
+    await act(async () => {
+      giveBack = await o.events.accessLost()
+    })
+    expect(o.draft.current.state).toBe("purged")
+    await act(() => giveBack())
+    expect(o.draft.current.state).toBe("purged")
+    const before = o.drafts.length
+    act(() => o.read.current.refresh())
+    await flush()
+    expect(o.read.current.row?.state).toBe("synced")
+    expect(o.draft.current.values).toMatchObject({ title: "t1" })
+    const drafts = o.drafts.slice(before)
+    expect(drafts.some((d) => d.values.title === "mine")).toBe(false)
+    expect(drafts.flatMap((d) => [...d.edited])).toEqual([])
+  })
+
   it("removed скидає чернетку: «Рядок недоступний», без значень", async () => {
     const o = await opened()
     type(o.c, "title", "mine")

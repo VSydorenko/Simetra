@@ -404,6 +404,17 @@ describe("a signal whose key answer was not applied", () => {
     expect(h.view.getSnapshot().rows[0]).toMatchObject({ version })
   })
 
+  it("`stale-client` for the first read (K1) is a refusal: no requirement", async () => {
+    const h = await signalled()
+    const version = h.fake.edit(TASK, key(1), { title: "new" })
+    h.fake.mode = "manual"
+    await h.emit(version)
+    h.fake.take(isKeys).fail("command.stale-client")
+    await settle()
+    const views = h.inspect.sync().filter((s) => s.target.kind === "view")
+    expect(views.map((s) => s.requirements)).toEqual([[]])
+  })
+
   it("the first read of the signal (K1): read before the interval", async () => {
     const h = await signalled()
     const version = h.fake.edit(TASK, key(1), { title: "new" })

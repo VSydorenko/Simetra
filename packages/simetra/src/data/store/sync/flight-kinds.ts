@@ -1,4 +1,4 @@
-import type { ReadReason, SiteCode } from "./vocabulary"
+import type { ReadReason } from "./vocabulary"
 
 /*
  * Види польоту й правила осідання за видом — дані
@@ -40,8 +40,7 @@ export type FailureCounts =
 /**
  * Що робить збій ключів за причиною (ядро даних «Осідання»). */
 export type KeysFailure =
-  | "composition-unconfirmed" // `signal`: вимога «склад не підтверджено»
-  | "requirement-budget" // `requirement`: бюджет вимоги; хвіст нічого не ставить
+  | "composition-unconfirmed" // `signal`, `requirement`: вимога «склад не підтверджено»
   | "reply-to-requester" // `write-confirm`: наслідок запитувачу й `markUnconfirmed`
 
 /** Що робить відкинута за епохою відповідь. */
@@ -49,8 +48,7 @@ export type DiscardedAnswer =
   | "pause-then-retry" // пауза відкинутих, далі `retry` (завантаження, сторінка)
   | "pause-then-deadline" // системне перечитування: пауза в стані цілі, далі строк
   | "reply-discarded" // `write-confirm`: наслідок «відкинуто»
-  | "composition-unconfirmed" // `signal` і K2: та сама вимога, що й на збої
-  | "nothing" // хвіст ключів (K3): вимога рядка й далі стоїть
+  | "composition-unconfirmed" // `signal`, `requirement`: та сама вимога, що й на збої
   | "none" // службове: клітинки в таблиці немає
 
 export interface FlightKindRules {
@@ -104,7 +102,7 @@ export const FLIGHT_KIND_RULES: Readonly<Record<FlightKind, FlightKindRules>> =
       failureCounts: "by-reason",
       liftsBanners: false,
       setsBanners: false,
-      discarded: "nothing", // за причиною й кодом рядка, див. `keysDiscarded`
+      discarded: "composition-unconfirmed", // `write-confirm` — див. `KEYS_DISCARDED`
     },
     service: {
       reasons: ["requirement", "interval"],
@@ -117,52 +115,23 @@ export const FLIGHT_KIND_RULES: Readonly<Record<FlightKind, FlightKindRules>> =
     },
   }
 
-/** Збій ключів за причиною (рядок «читання ключів», колонка «Збій»). */
-export const KEYS_FAILURE: Readonly<
-  Record<"signal" | "requirement" | "write-confirm", KeysFailure>
-> = {
+/** Причини, з якими читають ключі. */
+export const KEYS_REASONS = ["signal", "requirement", "write-confirm"] as const
+type KeysReason = (typeof KEYS_REASONS)[number]
+
+/**
+ * Збій ключів за причиною (рядок «читання ключів», колонка «Збій»). Сам ключ
+ * по збою нічого не пам'ятає, тож борг лишається вимогою вигляду.
+ */
+export const KEYS_FAILURE: Readonly<Record<KeysReason, KeysFailure>> = {
   signal: "composition-unconfirmed",
-  requirement: "requirement-budget",
+  requirement: "composition-unconfirmed",
   "write-confirm": "reply-to-requester",
 }
 
-/**
- * Відкинута відповідь ключів: `write-confirm` — наслідок запитувачу; читання
- * приймача лишає ту саму вимогу, що й на збої, бо інакше сигнал загублено;
- * хвіст нічого не ставить.
- */
-export const keysDiscarded = (
-  site: SiteCode,
-  reason: "signal" | "requirement" | "write-confirm"
-): DiscardedAnswer => {
-  if (reason === "write-confirm") return "reply-discarded"
-  return keysFailureOf(site, reason) === "composition-unconfirmed"
-    ? "composition-unconfirmed"
-    : "nothing"
+/** Відкинута відповідь ключів не застосувалась так само, як після збою. */
+export const KEYS_DISCARDED: Readonly<Record<KeysReason, DiscardedAnswer>> = {
+  signal: "composition-unconfirmed",
+  requirement: "composition-unconfirmed",
+  "write-confirm": "reply-discarded",
 }
-
-/**
- * Перевизначення правил за кодом рядка Додатка Б, де `main`
- * різниться всередині виду. K2 (`requirement` «мінімальна версія» приймача)
- * на збої веде себе як K1 (вимога «склад не підтверджено»), а не як
- * хвіст K3. `scheduleRetry` K2 — гачок після області запису, тож це дані
- * збою, а не порядку.
- */
-export interface SiteOverride {
-  readonly keysFailure: KeysFailure
-  readonly schedulesRetryAfterCommit: boolean
-}
-
-export const SITE_OVERRIDES: Readonly<Partial<Record<SiteCode, SiteOverride>>> =
-  {
-    K2: {
-      keysFailure: "composition-unconfirmed",
-      schedulesRetryAfterCommit: true,
-    },
-  }
-
-/** Збій ключів польоту: перевизначення коду, інакше правило причини. */
-export const keysFailureOf = (
-  site: SiteCode,
-  reason: "signal" | "requirement" | "write-confirm"
-): KeysFailure => SITE_OVERRIDES[site]?.keysFailure ?? KEYS_FAILURE[reason]

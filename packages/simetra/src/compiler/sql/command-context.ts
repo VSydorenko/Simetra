@@ -6,6 +6,7 @@ import {
   PROVIDER_FUNCTIONS,
   PROVIDER_SCHEMAS,
 } from "simetra/model"
+import { builtinAttributes } from "./attribute-names"
 import { excludedBuiltin, executesSqlText } from "./builtin-exclusions"
 import { BUILTIN_FUNCTIONS, REGCLASS_BUILTINS } from "./builtin-functions"
 import { FOREIGN_SESSION_FUNCTIONS } from "./provider-foreign"
@@ -310,6 +311,7 @@ export function callsSqlText(
   const call = node.FuncCall as CallNode | undefined
   if (call !== undefined && sqlTextCall(call.funcname, calls, searchPathOpen))
     return true
+  if (builtinAttributes(node).some(executesSqlText)) return true
   // `CALL` несе виклик полем `funccall` без обгортки `FuncCall`.
   const callStmt = (node.CallStmt as { funccall?: CallNode } | undefined)
     ?.funccall
