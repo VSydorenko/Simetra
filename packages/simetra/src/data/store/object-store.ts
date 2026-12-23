@@ -8,7 +8,7 @@ import {
 import { NO_DEFECTS, type Defects } from "./defects"
 import { differentEpochs, effectiveEpoch, heldEpoch, keyId } from "./epoch"
 import type { Scope, Session } from "./session"
-import type { HideReason, RejectReason } from "./verdict"
+import type { HideReason, RejectReason, Verdict } from "./verdict"
 import type {
   CoreLogEntry,
   Key,
@@ -622,10 +622,11 @@ export function createObjectStore(options: {
   // Кожне сховання відповіддю читання: горизонт, переїзд у позначену пару й
   // вставка під міткою `hide`. Рахується в метриці `horizon-hidden`; сам
   // `hideKeys` її не рушить.
-  function hideByHorizon(e: RowEntry, key: Key) {
-    e.stale.hidden = { epoch: epochs.next() }
+  function hideByHorizon(e: RowEntry, key: Key, epoch = epochs.next()) {
+    e.stale.hidden = { epoch }
     hidden++
     tail.add(key)
+    return epoch
   }
 
   function insert(
@@ -633,7 +634,7 @@ export function createObjectStore(options: {
     scopeId: string | null,
     readEpoch: number,
     lazyRead: boolean,
-    hide?: HideReason
+    hide?: Extract<Verdict, { act: "hide" }>
   ): PutResult {
     const id = keyId(object, row.key)
     const memory = epochs.seen(id)
@@ -672,13 +673,16 @@ export function createObjectStore(options: {
       return lower ? { result: "stale", reason: "lower-version" } : WRITTEN
     // Позначка могла стосуватись саме цього рядка, тож значення ховаємо до
     // перечитування — навіть коли пам'ять версій ключ ще знає.
-    hideByHorizon(e, row.key)
+    // Сама мітка `hide` дає свою епоху (`since`), як у `hideKeys`: новіша
+    // відкинула б і читання, що стартувало після мітки. З горизонтом епоха
+    // нова: витісненої позначки він не називає, тож сховання бере із запасом.
+    const at = hideByHorizon(e, row.key, hide.since)
     // `hide` ключа ховає й рядки ТЧ, прочитані до нього, тож запис пам'ятає його
-    // й після витіснення мітки `Epochs`; епоха — новіша за мітку, із запасом.
+    // й після витіснення мітки `Epochs`.
     const { marks } = session.verdict
     const own = marks(object, row.key, undefined, undefined, readEpoch)
-    if (own.some(({ kind }) => kind === "hide")) e.hiddenAt = epochs.now()
-    return { result: "hidden", reason: hide }
+    if (own.some(({ kind }) => kind === "hide")) e.hiddenAt = at
+    return { result: "hidden", reason: hide.reason }
   }
 
   const listColumns = [
@@ -840,7 +844,7 @@ export function createObjectStore(options: {
           incoming,
           readEpoch,
           lazyRead,
-          verdict.act === "hide" ? verdict.reason : undefined
+          verdict.act === "hide" ? verdict : undefined
         )
       if (verdict.act === "hide") {
         // Рядок переїхав у позначену пару: значення старого скоупу вже не

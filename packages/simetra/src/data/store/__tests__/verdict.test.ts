@@ -340,6 +340,23 @@ describe("the row of a read", () => {
       expect(readRow(T, entry, 10)).toEqual(refused("buried"))
   })
 
+  // Епоху дає лише найновіша мітка `hide`, коли інших позначок немає.
+  it("a new row takes the epoch of a `hide` mark, never with a horizon", () => {
+    epochs = createEpochs({ seenMax: 9, tombstonesMax: 2, horizonBuckets: 64 })
+    verdict = createVerdict(epochs)
+    epochs.hide(KEY)
+    const at = epochs.hide(KEY)
+    expect(readRow(S, undefined, 0)).toEqual({
+      ...hides("unproven"),
+      since: at,
+    })
+    epochs.buryPair(OBJECT, S)
+    for (const other of ["u", "v"]) epochs.buryPair("Catalog.Other", other)
+    expect(readRow(S, undefined, 0)).toEqual(hides("unproven"))
+    expect(readRow(S, undefined, at)).toEqual(hides("unproven"))
+    expect(readRow(T, undefined, at)).toEqual(written)
+  })
+
   it("a lower version proves no move, whatever the pair says", () => {
     expect(readRow(T, live(), read, true)).toEqual(refused("older-version"))
     deny(T)

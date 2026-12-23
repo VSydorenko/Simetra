@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { keyId } from "../epoch"
+import { keyId, pairId } from "../epoch"
 import { coreInternals, type CoreSession } from "../core"
 import { visibleRow } from "../object-store"
 import type { RowView, ViewSpec, Writer } from "../types"
@@ -146,6 +146,65 @@ describe("ObjectStore.hideKeys", () => {
     expect(put(h, row(K3, 1), early)).toBe("hidden unproven")
     expect(visibleRow(h.store.get(K3)!)).toBeUndefined()
   })
+
+  // Відповідь, старша за мітку, могла прийти вже після читання, що стартувало
+  // за міткою: те читання рядок доводить, і нова епоха відкинула б його дарма.
+  it("a row inserted under the marks takes the epoch of the newest one: a read started after it shows the row", () => {
+    const h = harness()
+    const early = h.now()
+    hide(h, [K1])
+    const between = h.now()
+    hide(h, [K1])
+    const at = h.now()
+    h.session.epochs.next()
+    expect(put(h, row(K1, 1), early)).toBe("hidden unproven")
+    own(h, K1)
+    expect(h.store.get(K1)).toMatchObject({
+      stale: { hidden: { epoch: at } },
+      hiddenAt: at,
+    })
+    for (const older of [early, between]) {
+      expect(put(h, row(K1, 1), older)).toBe("rejected hidden-newer")
+      expect(putLines(h, K1, older)).toBe("rejected")
+    }
+    expect(put(h, row(K1, 1), at)).toBe("written")
+    expect(visibleRow(h.store.get(K1)!)).toBeDefined()
+    // Мітка запису лишається: рядки ТЧ, прочитані до неї, не повертаються.
+    expect(putLines(h, K1, between)).toBe("rejected")
+    expect(putLines(h, K1, at)).toBe("written")
+  })
+
+  // Витіснена позначка могла бути новішою за мітку, а її епохи горизонт не знає.
+  it.each([
+    ["the key", keyId(OBJECT, K1)],
+    ["the pair", pairId(OBJECT, S)],
+  ])(
+    "a row inserted under a mark and a horizon of %s takes a fresh epoch",
+    (_, id) => {
+      const h = harness({ limits: { tombstonesMax: 2 } })
+      const { epochs } = h.session
+      const early = h.now()
+      hide(h, [K1])
+      const after = h.now()
+      epochs.bury(id)
+      for (const other of ["u", "v"])
+        epochs.bury(pairId("Catalog.Other", other))
+      expect(epochs.tombstoneAt(id)).toBeUndefined()
+      expect(epochs.evictedSince(id, early)).toBe(true)
+      expect(epochs.hiddenSince(keyId(OBJECT, K1), early)).toBe(true)
+      const before = h.now()
+      expect(put(h, row(K1, 1), early)).toBe("hidden unproven")
+      const at = h.now()
+      expect(at).toBeGreaterThan(before)
+      expect(h.store.get(K1)).toMatchObject({
+        stale: { hidden: { epoch: at } },
+        hiddenAt: at,
+      })
+      for (const older of [after, before])
+        expect(put(h, row(K1, 1), older)).toBe("rejected hidden-newer")
+      expect(put(h, row(K1, 1), at)).toBe("written")
+    }
+  )
 
   it("keeps its marks within tombstonesMax; an evicted mark raises the horizon", () => {
     const h = harness({ limits: { tombstonesMax: 2 } })

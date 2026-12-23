@@ -77,7 +77,16 @@ export type Verdict =
    * `read` only. No entry — insert the row with hidden values; a live entry —
    * hide it and write nothing: the slot takes a fresh epoch, as by `renews`.
    */
-  | { readonly act: "hide"; readonly reason: HideReason }
+  | {
+      readonly act: "hide"
+      readonly reason: HideReason
+      /**
+       * No entry, and a `hide` mark is the only one: its epoch, which the
+       * hidden values and `hiddenAt` of the new row take. None — a fresh epoch:
+       * a horizon does not name the epoch of what it evicted.
+       */
+      readonly since?: number
+    }
   | {
       readonly act: "reject"
       readonly reason: RejectReason
@@ -168,7 +177,7 @@ export interface StoreVerdict {
 const NONE: readonly Mark[] = Object.freeze([])
 const WRITE: Verdict = Object.freeze({ act: "write" })
 
-const UNPROVEN: Verdict = Object.freeze({ act: "hide", reason: "unproven" })
+const UNPROVEN = Object.freeze({ act: "hide", reason: "unproven" } as const)
 const MOVED_DENIED: Verdict = Object.freeze({ act: "hide", reason: "denied" })
 const MOVED_MARKED: Verdict = Object.freeze({
   act: "hide",
@@ -299,7 +308,11 @@ export function createVerdict(
       if (mark === undefined) return WRITE
       // Горизонт і `hide` відсутності не доводять: «немає» на місці рядка, який
       // є, було б неправдою, а запис дає хвосту ключ, що його загоїть.
-      return isSure(mark) ? refusedBy(mark) : UNPROVEN
+      if (isSure(mark)) return refusedBy(mark)
+      const { kind, epoch } = mark
+      return found.length === 1 && kind === "hide" && epoch !== undefined
+        ? { ...UNPROVEN, since: epoch }
+        : UNPROVEN
     }
     // Чужу пару судимо й тоді, коли відмовила інша позначка: переїзд від цього
     // не менш доведений, а відповідь у польоті ще показала б стару пару.

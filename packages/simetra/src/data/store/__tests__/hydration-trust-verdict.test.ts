@@ -12,6 +12,7 @@ import {
   setup,
   taskValues,
   watch,
+  writeInto,
   type CoreHarness,
 } from "./core-support"
 import { coreInternals } from "../core"
@@ -370,6 +371,65 @@ it("a row the snapshot itself holds hidden: the requirement stands until its rea
   h.fake.deliverAll()
   await settle()
   expect([entry().stale, trust()]).toEqual([{}, 0])
+})
+
+// Сховання вставки несе епоху мітки, а вона буває старшою за гідратацію. Читання
+// вигляду після гідратації новіші за мітку, тож такий рядок у вигляді складаємо
+// прямо: відповідь, старша за обидві, і власність вигляду.
+it("a `hide` before the hydration, the row inserted under it after: one read lifts the requirement, no circle", async () => {
+  // Інших рядків у вигляді немає, тож вимогу дає саме цей.
+  const spec = keysView(2)
+  const from = world(grants(S))
+  from.fake.setVisibleScopes([S])
+  from.fake.edit(TASK, key(2), { org: T })
+  watch(from.core.view(spec))
+  await settle()
+  const h = world(grants(S), from.fake.rightsVersion)
+  const { objects, epochs, registry } = coreInternals(h.core)
+  const { rows } = objects.get(TASK)!
+  const early = epochs.now()
+  h.core.commit((w) => w.hide(TASK, [key(2)]), h.core.token())
+  const at = epochs.now()
+  expect(at).toBeGreaterThan(early)
+  h.core.hydrate(from.core.dehydrate())
+  watch(h.core.view(spec))
+  expect(rows.get(key(2))).toBeUndefined()
+  h.fake.hold = () => true
+  const [subset] = [...registry.subsets()]
+  writeInto(h.core)((s) => {
+    const row = { ...h.fake.row(TASK, key(2))!, versionEpoch: EPOCH }
+    expect(rows.put(s, row, early, false).result).toBe("hidden")
+    rows.own(s, key(2))
+    subset!.owned = new Set([...subset!.owned, key(2)])
+  })
+  const entry = () => rows.get(key(2))!
+  expect(entry().stale.hidden).toEqual({ epoch: at })
+  h.fake.edit(TASK, key(2), { title: "new" })
+  const trust = () =>
+    h.inspect
+      .sync()
+      .flatMap((s) => s.requirements)
+      .filter((r) => r.kind === "hydration-trust")
+  h.core.endHydration()
+  await settle()
+  expect(trust()).toHaveLength(1)
+  const [requirement] = trust()
+  expect(requirement!.epoch).toBeGreaterThan(at)
+  h.fake.hold = undefined
+  h.fake.deliverAll()
+  await settle()
+  expect([entry().stale, trust()]).toEqual([{}, []])
+  expect(entry().row?.values.title).toBe("new")
+  const total = () => h.fake.requests.length
+  // Перше число — усе, що дала сама гідратація; далі один запит на такт.
+  const counts = [total()]
+  for (let n = 0; n < 2; n++) {
+    const before = total()
+    await vi.advanceTimersByTimeAsync(INTERVAL)
+    await settle()
+    counts.push(total() - before)
+  }
+  expect(counts).toEqual([1, 1, 1])
 })
 
 // Незастосований хвіст лишає вимогу тримачам ключа (#1253): без неї рядок поза
