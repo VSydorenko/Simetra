@@ -81,7 +81,8 @@ export interface DataWriter {
    * with `retry` unless the row is hidden or removed. A version refusal gets one retry over a re-read row whose
    * bases still match. Without `baseValues` every given field is sent,
    * with `expectedVersion`; an own write of the key that settles `ok` over
-   * this very version while the update waits moves it to the version it left.
+   * this very version while the update waits moves it to the version it left,
+   * when the epoch of the update is the epoch of that answer.
    *
    * The confirmed row of the own write (its `run` answer or the
    * confirmation re-read) is judged by the filter of every live `full` and

@@ -73,5 +73,11 @@ export interface SignalTransport {
   close(): void
 }
 
-/** Carries one request to the data handler and returns its response. */
+/**
+ * Carries one request to the data handler and returns its response. Pass the
+ * request whole: a transport that rebuilds it field by field drops an optional
+ * field without a type error, and without `versionEpoch` the server judges a
+ * write by the version number alone, so after a database restore it can
+ * overwrite another user's value.
+ */
 export type DataTransport = (request: DataRequest) => Promise<DataResponse>

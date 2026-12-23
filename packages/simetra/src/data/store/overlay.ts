@@ -1317,7 +1317,8 @@ export function createOverlay(deps: {
    * Inside a `commit`: the one rule of the version in the key queue
    * (`client-write.md` «Черга ключа запису й доказ бази»). An own `ok` write
    * took the row from `before` to `after`, so a newer mutation still waiting
-   * that was made over `before` sends `after`. A foreign change leaves
+   * that was made over `before` in the epoch of the answer (`callEpoch`, also
+   * one the caller gave) sends `after`. A foreign change leaves
    * `before` unequal, and the server refuses the caller's version honestly.
    */
   function moveVersions(entry: JournalEntry, attempt: Attempt) {

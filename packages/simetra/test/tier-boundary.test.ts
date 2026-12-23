@@ -1024,7 +1024,7 @@ describe("tier zones", () => {
     })
   })
 
-  // Версій рядків T5 не порівнює: пару судить ядро (Р-475а-6, #1176).
+  // Версій рядків T5 не порівнює: пару судить ядро (Р-1176-6).
   describe("T5 row versions", () => {
     const versions = async (code: string, file: string) =>
       (await byRule("no-restricted-syntax", code, file)).filter((m) =>

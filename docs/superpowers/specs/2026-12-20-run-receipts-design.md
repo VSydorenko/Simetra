@@ -62,6 +62,7 @@ Plan: [план квитанцій](../plans/2026-12-07-m5a-receipts.md) (ріш
 
 ```text
 | { type: "run", operation | batch, kernels?: { "<UUID об'єкта>": kernelHash },
+    versionEpoch?: <епоха expectedVersion>,
     mutationId: <UUID спроби run> }
 | { type: "receipt", mutationId }
 ```

@@ -197,9 +197,10 @@ export const isVersionEpoch = (value: unknown): value is string =>
  * Whether the shown row is newer than the base of an edit. Call it when you
  * keep a draft of your own: hold `version` and `versionEpoch` of the
  * `RowView` the edit started from as one pair, and pass that pair as `base`
- * and the row shown now as `row`. `true` — a save over this base gives
- * `conflict`: warn the user, or let them accept the shown row as the new
- * base. Do not compare the numbers yourself: a number is comparable only
+ * and the row shown now as `row`. `true` — a save over this base without
+ * `baseValues` gives `conflict`; with them only when an edited field of the
+ * row differs from its base. Warn the user, or let them accept the shown row
+ * as the new base. Do not compare the numbers yourself: a number is comparable only
  * within its version epoch.
  *
  * - Another epoch: always newer, whatever the numbers, a lower one too.
