@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest"
+import type { DefectFlag } from "../defects"
 import { createEpochs, keyId, pairId, type Epochs } from "../epoch"
 import type { RowEntry } from "../object-store"
 import { createVerdict, type JudgedScope, type StoreVerdict } from "../verdict"
 import { K1, OBJECT, S, T, harness, row } from "./store-support"
 
 /*
- * Запит позначок і вид `section` окремо від сховищ: тут кожна позначка стоїть
+ * Запит позначок, види `absence` і `section` та зняття позначок окремо від сховищ: тут кожна позначка стоїть
  * сама. Таблицю А.2 на справжніх сховищах судить `verdict-oracle.test.ts`.
  */
 
@@ -190,5 +191,89 @@ describe("the lines of a tabular section", () => {
     delete entry.stale.hidden
     entry.removed = { epoch: 9, proof: 9, divergent: false, id: 1 }
     expect(judge(S, entry, 100)).toEqual(refused("slot"))
+  })
+})
+
+describe("the proof of an absent row", () => {
+  const absent = (entry: RowEntry, at = read) => {
+    const key = { object: OBJECT, key: K1, scope: undefined }
+    return verdict.judge("absence", key, at, entry)
+  }
+  const live = () => {
+    const { store, write, now } = harness()
+    write((s) => store.put(s, row(K1, 1), now(), true))
+    return store.get(K1)!
+  }
+
+  it.each<[string, () => void]>([
+    ["a tombstone of the key", () => epochs.bury(KEY)],
+    ["a burial of the stored pair", () => epochs.buryPair(OBJECT, S)],
+    ["a snapshot newer than the read", () => deny(S)],
+  ])("%s stops it for an older read only", (_, place) => {
+    place()
+    expect(absent(live())).toEqual(refused("buried"))
+    expect(absent(live(), epochs.now())).toEqual({ act: "write" })
+  })
+
+  it("a hide and a horizon do not stop it", () => {
+    open(1)
+    epochs.hide(KEY)
+    epochs.bury(PAIR)
+    evict()
+    expect(marks(undefined, live()).map(({ kind }) => kind)).toEqual([
+      "hide",
+      "horizon",
+    ])
+    expect(absent(live())).toEqual({ act: "write" })
+  })
+})
+
+describe("what a read lifts", () => {
+  const E1 = "a".repeat(64)
+  const E2 = "b".repeat(64)
+  /** An entry of version 5 with one mark placed at epoch 9. */
+  function marked(place: (e: RowEntry) => void) {
+    const { store, write, now } = harness()
+    write((s) => store.put(s, { ...row(K1, 5), versionEpoch: E1 }, now(), true))
+    const e = store.get(K1)!
+    place(e)
+    return e
+  }
+  const bound = (v: number, versionEpoch: string) =>
+    marked((e) => (e.stale.minVersion = { v, epoch: 9, versionEpoch }))
+  const hidden = () => marked((e) => (e.stale.hidden = { epoch: 9 }))
+  const removed = () =>
+    marked((e) => {
+      e.removed = { epoch: 9, proof: 9, divergent: false, id: 1 }
+    })
+  const lifted = (e: RowEntry, at: number, by = verdict) =>
+    Object.entries(by.lifts(e, at)).flatMap(([name, on]) => (on ? [name] : []))
+
+  it.each([
+    ["hidden", hidden],
+    ["removed", removed],
+    ["minVersion", () => bound(5, E1)],
+  ] as const)("`%s`: a read not older than the mark", (name, entry) => {
+    expect(lifted(entry(), 8)).toEqual([])
+    expect(lifted(entry(), 9)).toEqual([name])
+  })
+
+  it("a bound waits for its version, one of another version epoch does not", () => {
+    expect(lifted(bound(6, E1), 9)).toEqual([])
+    expect(lifted(bound(6, E2), 8)).toEqual(["minVersion"])
+  })
+
+  it("an entry without marks: the same frozen answer", () => {
+    const e = marked(() => {})
+    expect(verdict.lifts(e, 8)).toBe(verdict.lifts(e, 9))
+    expect(lifted(e, 9)).toEqual([])
+  })
+
+  it.each<[DefectFlag, number, string[]]>([
+    ["reads-keep-hidden-mark", 9, []],
+    ["hide-lifted-by-older-read", 8, ["hidden"]],
+  ])("the self-check defect %s", (flag, at, names) => {
+    const broken = createVerdict(epochs, new Set([flag]))
+    expect(lifted(hidden(), at, broken)).toEqual(names)
   })
 })

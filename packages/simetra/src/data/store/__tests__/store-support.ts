@@ -65,6 +65,7 @@ export function harness(
     subject: "u1",
     limits: { ...DEFAULT_CORE_LIMITS, ...options.limits },
     log: (e) => log.push(e),
+    defects: options.defects,
   })
   const store = createObjectStore({
     object: OBJECT,

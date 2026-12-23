@@ -424,7 +424,7 @@ export function createObjectStore(options: {
   entry: CatalogEntry
   session: Pick<
     Session,
-    "epochs" | "versions" | "onFlush" | "onClose" | "onSwitch"
+    "epochs" | "verdict" | "versions" | "onFlush" | "onClose" | "onSwitch"
   >
   log: (entry: CoreLogEntry) => void
   defects?: Defects
@@ -521,20 +521,9 @@ export function createObjectStore(options: {
   }
 
   function clearMarks(e: RowEntry, readEpoch: number) {
-    const { minVersion, hidden: mark } = e.stale
-    // Позначка іншої епохи версій не порівнюється з версією рядка.
-    if (
-      minVersion !== undefined &&
-      (differentEpochs(minVersion.versionEpoch, e.versionEpoch) ||
-        (e.version >= minVersion.v && readEpoch >= minVersion.epoch))
-    )
-      delete e.stale.minVersion
-    if (
-      mark !== undefined &&
-      !defects.has("reads-keep-hidden-mark") &&
-      (readEpoch >= mark.epoch || defects.has("hide-lifted-by-older-read"))
-    )
-      delete e.stale.hidden
+    const lifted = session.verdict.lifts(e, readEpoch)
+    if (lifted.minVersion) delete e.stale.minVersion
+    if (lifted.hidden) delete e.stale.hidden
     markChannels(e, readEpoch)
   }
 
@@ -982,7 +971,9 @@ export function createObjectStore(options: {
         if (!defects.has("absence-unrecorded")) bury(keyId(object, key))
         return
       }
-      if (buried(key, e.scope, readEpoch)) return
+      const at = { object, key, scope: undefined }
+      if (session.verdict.judge("absence", at, readEpoch, e).act === "reject")
+        return
       // Епоха старту не впорядковує серверних знімків: відсутній рядок ховає
       // значення завжди, а розбіжність вирішує одне хвостове перечитування.
       const divergent = readEpoch < e.writtenEpoch
@@ -994,7 +985,7 @@ export function createObjectStore(options: {
         // слот без хвоста (П15). Старіший повторний remove лишає ранню епоху:
         // зсув уперед відкидав би відповіді читань, що почались після першої
         // позначки й уже мають право відновити.
-        if (!divergent && readEpoch >= e.removed.epoch) {
+        if (!divergent && session.verdict.lifts(e, readEpoch).removed) {
           onRemark?.(key)
           e.removed.proof = readEpoch
           if (!defects.has("repeated-remove-keeps-epoch"))

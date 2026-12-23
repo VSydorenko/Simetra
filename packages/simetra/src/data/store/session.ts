@@ -133,7 +133,7 @@ export function createSession(options: {
   const { log } = options
   const defects = options.defects ?? NO_DEFECTS
   const epochs = createEpochs(options.limits, defects)
-  const verdict = createVerdict(epochs)
+  const verdict = createVerdict(epochs, defects)
   const sessionController = new AbortController()
   const listeners = new Set<() => void>()
   const closeHooks: Array<() => void> = []

@@ -50,7 +50,7 @@ vi.mock("../session", async (importOriginal) => {
 /** The kinds whose path does not ask the verdict yet; the list only shrinks. */
 const NOT_MOVED: ReadonlySet<Kind> = new Set<Kind>([
   ...(["read", "marker", "write-back", "write-back-new"] as const),
-  ...(["journal", "absence", "restore"] as const),
+  ...(["journal", "restore"] as const),
 ])
 
 /**
@@ -392,8 +392,10 @@ describe("the data of the table", () => {
         for (const mark of ALL) {
           const cells = CELLS.filter(
             (c) =>
-              // Клітинка без власника не доводить клітинки з власником.
+              // Клітинка без власника не доводить клітинки з власником, а
+              // запис у T — клітинки запису в S.
               !c.unowned &&
+              c.held === undefined &&
               c.kind === kind &&
               c.entry === entry &&
               String(c.marks) === mark

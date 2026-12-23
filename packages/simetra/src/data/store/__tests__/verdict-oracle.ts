@@ -1,7 +1,7 @@
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
 import { keyId, pairId, type Epochs } from "../epoch"
-import type { ObjectStore, RowEntry } from "../object-store"
+import type { ObjectStore, RestoredRow, RowEntry } from "../object-store"
 import type { OwnerScope, SectionStore } from "../section-store"
 import type { Scope } from "../session"
 import type { Key, ObjectName, ServerRow, Values } from "../types"
@@ -67,6 +67,11 @@ export interface Input {
   readonly copy?: "version" | "value" | "field" | "epoch"
   /** The section holds lines, or another section of the owner newer ones. */
   readonly lines?: "held" | "newer section"
+  /**
+   * The pair of the stored row, which only the hydration puts under a denial;
+   * default S.
+   */
+  readonly held?: "T"
   /** The live row is older than the marks and the answer; default newer. */
   readonly stored?: "early"
   /** The tail read, started after every mark, has answered too. */
@@ -323,6 +328,20 @@ export async function verdictOf(input: Input): Promise<Verdict> {
     write((s) => rows.remove(s, K1, epoch - 1))
   }
 
+  const restoreAt = (epoch: number, scope: string) => {
+    at(epoch)
+    const kept = stored(epoch)
+    const init: RestoredRow = {
+      ...{ key: K1, state: "row", scope, version: 5, versionEpoch: E },
+      row: { ...kept, values: { ...kept.values, org: scope } },
+      ...{ lazyVersions: new Map(), lazyIn: new Map(), stale: false },
+    }
+    write((s) => {
+      rows.drainTail()
+      rows.restore(s, init, epoch)
+    })
+  }
+
   if (marks.includes("DP<R") && input.pair !== "root") await snapshot!()
   if (input.memory) epochs.remember(id, 9, E)
   const early =
@@ -351,7 +370,9 @@ export async function verdictOf(input: Input): Promise<Verdict> {
   if (marks.includes("DP")) await snapshot!()
   expectMarks(stage, judgedKey, marks)
 
-  if (entry !== "none" && !early) store(LATE)
+  // Рядок забороненої пари повз суд садить лише гідратація (вид `restore`).
+  if (input.held !== undefined) restoreAt(LATE, T)
+  else if (entry !== "none" && !early) store(LATE)
   if (entry === "EH>R") hideAt(45)
   if (entry === "RS>R") removeAt(45)
   const e = rows.get(K1)
@@ -448,8 +469,17 @@ export async function verdictOf(input: Input): Promise<Verdict> {
     },
     journal() {},
     absence() {
+      const asked = watchVerdict(epochs, "absence", K1)
       judged((s) => rows.remove(s, K1, R))
-      // Без запису доказ видно лише за тим, що старша відповідь рядка не садить.
+      const judgement = asked()
+      const slot = rows.get(K1)?.removed
+      if (judgement?.act === "reject") verdict = `unchanged ${judgement.reason}`
+      else if (judgement !== undefined && slot !== undefined)
+        verdict = slot.divergent ? "removed divergent" : "removed"
+      // Без запису судити нічого: доказ — свіжий надгробок ключа.
+      else if (entry === "none" && epochs.tombstoneAt(id) === epochs.now())
+        verdict = "tombstone"
+      // Видно його лише за тим, що старша відповідь рядка не садить.
       if (entry === "none") judged((s) => rows.put(s, answer, R, true))
     },
     section() {
@@ -461,16 +491,7 @@ export async function verdictOf(input: Input): Promise<Verdict> {
       else if (judged !== undefined) verdict = SECTION_RESULTS[result]
     },
     restore() {
-      at(LATE)
-      const none = { lazyVersions: new Map(), lazyIn: new Map() }
-      const kept = { scope: S, version: 5, versionEpoch: E, stale: false }
-      const init = {
-        key: K1,
-        state: "row",
-        row: stored(LATE),
-        ...kept,
-      } as const
-      judged((s) => rows.restore(s, { ...init, ...none }, LATE))
+      restoreAt(LATE, S)
     },
   }
   // Епоху відповіді читання судить сесія до запису; епоха `run` її не змінює.
@@ -930,6 +951,8 @@ export const CELLS: readonly Cell[] = [
     [[], "removed divergent", GONE_TAIL],
     ...each(["K", "P:S"], "unchanged marked", KEPT),
     ...each(["HM", "HM*", "HZ:K", "HZ:S"], "removed divergent", GONE_TAIL),
+    // Заборона пари доказу не зупиняє: інакше вона лишила б значення видимим.
+    [["DP<R"], "removed divergent", GONE_TAIL, { held: "T" }],
   ]),
   ...of("absence", "EH<R", [[[], "removed", GONE]]),
   ...of("absence", "EH>R", [

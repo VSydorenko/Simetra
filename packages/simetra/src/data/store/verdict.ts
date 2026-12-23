@@ -1,4 +1,5 @@
-import { keyId, pairId, type Epochs } from "./epoch"
+import { NO_DEFECTS, type Defects } from "./defects"
+import { differentEpochs, keyId, pairId, type Epochs } from "./epoch"
 import type { RowEntry } from "./object-store"
 import type { Key, ObjectName } from "./types"
 
@@ -46,14 +47,27 @@ export type Verdict =
   | { readonly act: "write" }
   | { readonly act: "reject"; readonly reason: RejectReason }
 
-/** The write path that asks: `section` — lines of a tabular section. */
-export type VerdictKind = "section"
+/**
+ * What asks: `absence` — the proof "the server has no such row" over a stored
+ * entry; `section` — lines of a tabular section.
+ */
+export type VerdictKind = "absence" | "section"
 
 /** The key a write is about (of the owner for `section`) and its pair. */
 export interface JudgedKey {
   readonly object: ObjectName
   readonly key: Key
   readonly scope: JudgedScope
+}
+
+/** The marks of an entry that a read may lift. */
+export interface Lifted {
+  /** `stale.minVersion`: the entry has the version, or the bound is of another version epoch. */
+  readonly minVersion: boolean
+  /** `stale.hidden`. */
+  readonly hidden: boolean
+  /** The slot `removed`; a fresh "row absent" answer of such a read marks it anew. */
+  readonly removed: boolean
 }
 
 /** The freshness judge of the store: the only place that compares marks. */
@@ -77,12 +91,24 @@ export interface StoreVerdict {
     readEpoch: number,
     entry?: RowEntry
   ): Verdict
+  /**
+   * Which marks of `entry` a read started at `readEpoch` lifts: only a read
+   * not older than a mark does. `minVersion` is judged by the version the
+   * entry has now, so the caller asks after the merge.
+   */
+  lifts(entry: RowEntry, readEpoch: number): Lifted
 }
 
 // Сталі: `judge` кличуть на кожен рядок сторінки, і рядок без позначок не має
 // нічого створювати.
 const NONE: readonly Mark[] = Object.freeze([])
 const WRITE: Verdict = Object.freeze({ act: "write" })
+
+const LIFTS_NOTHING: Lifted = Object.freeze({
+  minVersion: false,
+  hidden: false,
+  removed: false,
+})
 
 const reject = (reason: RejectReason): Verdict => ({ act: "reject", reason })
 
@@ -94,7 +120,10 @@ function added(found: Mark[] | undefined, mark: Mark): Mark[] {
 
 // Методи `epochs` кличуться через об'єкт у мить суду: спостерігач видимості
 // підміняє їх на місці, і взяте наперед посилання обминуло б його.
-export function createVerdict(epochs: Epochs): StoreVerdict {
+export function createVerdict(
+  epochs: Epochs,
+  defects: Defects = NO_DEFECTS
+): StoreVerdict {
   function pairMarks(
     found: Mark[] | undefined,
     object: ObjectName,
@@ -154,6 +183,21 @@ export function createVerdict(epochs: Epochs): StoreVerdict {
     return all ?? NONE
   }
 
+  // Напрям безпеки обернений: відкинутий доказ лишає значення видимим. Тож
+  // зупиняє його лише певна позначка, новіша за читання, — вона сама вже
+  // прибрала рядок чи прибере. Заборона пари за новішого читання, `hide` і
+  // горизонт доказу не зупиняють.
+  function absence(
+    at: JudgedKey,
+    readEpoch: number,
+    entry: RowEntry | undefined
+  ): Verdict {
+    const found = marks(at.object, at.key, entry, undefined, readEpoch)
+    return found.some(({ kind }) => kind === "certain")
+      ? reject("buried")
+      : WRITE
+  }
+
   /** Рядки ТЧ: слота для схованих рядків немає, тож будь-яка позначка відкидає. */
   function section(
     at: JudgedKey,
@@ -185,6 +229,32 @@ export function createVerdict(epochs: Epochs): StoreVerdict {
 
   return {
     marks,
-    judge: (_kind, at, readEpoch, entry) => section(at, readEpoch, entry),
+    judge: (kind, at, readEpoch, entry) =>
+      kind === "absence"
+        ? absence(at, readEpoch, entry)
+        : section(at, readEpoch, entry),
+    lifts(entry, readEpoch) {
+      const { removed } = entry
+      const { minVersion, hidden } = entry.stale
+      if (
+        removed === undefined &&
+        minVersion === undefined &&
+        hidden === undefined
+      )
+        return LIFTS_NOTHING
+      return {
+        // Позначка іншої епохи версій не порівнюється з версією рядка.
+        minVersion:
+          minVersion !== undefined &&
+          (differentEpochs(minVersion.versionEpoch, entry.versionEpoch) ||
+            (entry.version >= minVersion.v && readEpoch >= minVersion.epoch)),
+        hidden:
+          hidden !== undefined &&
+          !defects.has("reads-keep-hidden-mark") &&
+          (readEpoch >= hidden.epoch ||
+            defects.has("hide-lifted-by-older-read")),
+        removed: removed !== undefined && readEpoch >= removed.epoch,
+      }
+    },
   }
 }
