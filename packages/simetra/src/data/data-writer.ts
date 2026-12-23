@@ -1,8 +1,4 @@
-import {
-  encodeItemValue,
-  type CatalogEntryAttribute,
-  type CatalogIndex,
-} from "simetra/model"
+import { plainCopy, type CatalogIndex } from "simetra/model"
 import { DataError, ident, knownField, what } from "./errors"
 import { runtimeHandleOf } from "./runtime/handle"
 import type { DataRuntime } from "./runtime/runtime"
@@ -43,10 +39,10 @@ export interface DataWriter {
    * does not declare, `data.base-values-incomplete` for `baseValues` that do
    * not cover every field of `values`, `data.version-required`, and before
    * them `data.value-not-copyable` for a field of `values` or `baseValues`
-   * that has no full copy: a field is a primitive (`bigint` too), an array of
-   * primitives, or plain JSON; a `Date`, a class instance, a function, a
-   * symbol, a cycle, a hole or a getter that throws has none. A value that
-   * is copied but does not fit the type of the attribute settles
+   * that has no full copy: a field is plain data — primitives, arrays and
+   * plain objects of them; at any depth a `Date`, a class instance, a
+   * function, a symbol, a cycle, a hole or a getter that throws has none. A
+   * copied value that does not fit the type of the attribute settles
    * `command.invalid` with its `path`. A refusal by the write
    * state settles failed with its `DataError`, without the transport and
    * with the journal unchanged: `data.journal-full`. An update of a key
@@ -289,39 +285,6 @@ export interface DataWriter {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v)
 
-const JSON_FIELD = { type: "Json" } as CatalogEntryAttribute
-
-/** Поле чи елемент масиву, що є примітивом: його судить тип реквізиту. */
-function primitiveCopy(value: unknown): unknown {
-  if (typeof value === "symbol") throw new Error("no copy")
-  return value
-}
-
-/** Копія чистого `Json` тим самим кодуванням, яке судить його на дроті. */
-function jsonCopy(value: unknown): unknown {
-  const encoded = encodeItemValue(JSON_FIELD, value, "", "attribute")
-  if ("error" in encoded) throw new Error("no copy")
-  return encoded.value
-}
-
-const plainCopy = (value: unknown): unknown =>
-  Object(value) === value ? jsonCopy(value) : primitiveCopy(value)
-
-/**
- * Повна копія значення поля; часткової немає — кидає. Масив іде за індексами:
- * його елементи-примітиви (`bigint`, `NaN`, `undefined`) судить тип реквізиту,
- * тож людина бачить відмову в полі, а не виняток на виклику.
- */
-function fieldCopy(field: unknown): unknown {
-  if (!Array.isArray(field)) return plainCopy(field)
-  const out: unknown[] = []
-  for (let i = 0; i < field.length; i++) {
-    if (!(i in field)) throw new Error("no copy")
-    out.push(plainCopy(field[i]))
-  }
-  return out
-}
-
 type ValueInput = "values" | "baseValues" | "creatorMember"
 type Refuse = (input: ValueInput, field?: string) => DataError
 
@@ -335,11 +298,14 @@ function valuesOf<T>(values: T, input: ValueInput, refuse: Refuse): T {
   // `fromEntries` лишає власний ключ `__proto__` даними.
   return Object.fromEntries(
     Object.keys(values).map((name) => {
+      let copy: ReturnType<typeof plainCopy>
       try {
-        return [name, fieldCopy(values[name])]
+        copy = plainCopy(values[name])
       } catch {
-        throw refuse(input, name)
+        // Геттер самого поля кинув: копії немає.
       }
+      if (copy === undefined) throw refuse(input, name)
+      return [name, copy.value]
     })
   ) as T
 }

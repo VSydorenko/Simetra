@@ -372,6 +372,46 @@ describe("a change of a nested value after the call changes nothing in the journ
       expect(h.title()).toEqual(stored)
     }
   )
+
+  // Людина виправляє відмовлене введене: базою нової правки є воно саме.
+  it.each([
+    { foreign: false, code: undefined, stored: { t: "mine" } },
+    { foreign: true, code: "command.conflict", stored: { t: "theirs" } },
+  ])(
+    "a refused value the wire does not take is corrected (foreign write: $foreign)",
+    async ({ foreign, code, stored }) => {
+      const h = await held({ t: "a" })
+      h.wire.hold = false
+      const bad = { t: "mine\0" }
+      expect(
+        await h.put({ title: bad }, { title: { t: "a" } }).settled
+      ).toMatchObject({ ok: false, error: { code: "command.invalid" } })
+      if (foreign) h.fake.edit(TASK, key(1), { title: { t: "theirs" } })
+      const answer = await h.put({ title: { t: "mine" } }, { title: bad })
+        .settled
+      expect(answer.ok ? undefined : answer.error.code).toBe(code)
+      expect(h.title()).toEqual(stored)
+    }
+  )
+
+  // Підтверджений рядок такого значення не несе: чуже не перезаписати.
+  it.each([
+    ["undefined", { t: "a", u: undefined }],
+    ["NaN", { t: NaN }],
+    ["a bigint", { t: 1n }],
+    ["a zero byte", { t: "a\0" }],
+  ])(
+    "a base of update with %s inside is a conflict without a run",
+    async (_, base) => {
+      const h = await held({ t: "a" })
+      h.wire.hold = false
+      expect(
+        await h.put({ title: { t: "mine" } }, { title: base }).settled
+      ).toMatchObject({ ok: false, error: { code: "command.conflict" } })
+      expect(h.sent()).toBe("[]")
+      expect(h.title()).toEqual({ t: "a" })
+    }
+  )
 })
 
 const cyclicArray = () => {
@@ -413,39 +453,34 @@ const PLACES: Record<string, (value: unknown) => unknown> = {
 }
 
 describe("the copy of a field is exact or a caller error", () => {
-  /*
-   * Поле й елемент масиву, що є примітивом, копіюються як є: їх судить тип
-   * реквізиту. Глибше в `Json` судить лише T0. `copied` — місця з копією.
-   */
-  const ALL = ["itself", "item", "deep"]
-  const TOP = ["itself", "item"]
-  const rows: [string, readonly string[], () => unknown][] = [
-    ["-0", ALL, () => -0],
-    ["nested arrays", ALL, () => [[1, ["b", null, true]]]],
-    ["a tree", ALL, () => ({ a: [1, { b: "c" }] })],
-    ["a bigint", TOP, () => 1n],
-    ["NaN", TOP, () => NaN],
-    ["Infinity", TOP, () => Infinity],
-    ["-Infinity", TOP, () => -Infinity],
-    ["undefined", TOP, () => undefined],
-    ["a lone surrogate", TOP, () => "\ud800"],
-    ["a symbol", [], () => Symbol("s")],
-    ["a function", [], () => () => 1],
-    ["a Date", [], () => new Date(0)],
-    ["a class instance", [], () => new Point()],
-    ["a cyclic array", [], cyclicArray],
-    ["a cyclic object", [], cyclicObject],
+  // Копія не судить: чи пасує значення типові, каже кодування.
+  const rows: [string, boolean, () => unknown][] = [
+    ["-0", true, () => -0],
+    ["nested arrays", true, () => [[1, ["b", null, true]]]],
+    ["a tree", true, () => ({ a: [1, { b: "c" }] })],
+    ["a bigint", true, () => 1n],
+    ["NaN", true, () => NaN],
+    ["Infinity", true, () => Infinity],
+    ["-Infinity", true, () => -Infinity],
+    ["undefined", true, () => undefined],
+    ["a lone surrogate", true, () => "\ud800"],
+    ["a zero byte in a key", true, () => ({ "\0": 1 })],
+    ["a symbol", false, () => Symbol("s")],
+    ["a function", false, () => () => 1],
+    ["a Date", false, () => new Date(0)],
+    ["a class instance", false, () => new Point()],
+    ["a cyclic array", false, cyclicArray],
+    ["a cyclic object", false, cyclicObject],
     // eslint-disable-next-line no-sparse-arrays
-    ["a hole", [], () => [1, , 3]],
-    ["an array of holes", [], () => new Array(2)],
-    ["a getter that throws", [], throwing],
-    ["a symbol key", [], symbolKey],
-    ["a zero byte in a key", [], () => ({ "\0": 1 })],
-    ["nesting past the stack", [], deep],
+    ["a hole", false, () => [1, , 3]],
+    ["an array of holes", false, () => new Array(2)],
+    ["a getter that throws", false, throwing],
+    ["a symbol key", false, symbolKey],
+    ["nesting past the stack", false, deep],
   ]
   it.each(
-    rows.flatMap(([name, copied, make]) =>
-      ALL.map((place) => ({ name, place, make, exact: copied.includes(place) }))
+    rows.flatMap(([name, exact, make]) =>
+      Object.keys(PLACES).map((place) => ({ name, place, make, exact }))
     )
   )("$name, $place: copied $exact", ({ place, make, exact }) => {
     const { writer, got } = stub()
@@ -656,19 +691,44 @@ describe("a value without a full copy is refused at the call", () => {
 })
 
 describe("the copy keeps the verdict on a value", () => {
-  it.each<[string, () => unknown, string]>([
-    ["NaN in an array of numbers", () => [1, NaN], "Integer"],
-    ["undefined in an array", () => [1, undefined], "Integer"],
+  const doc = (text: unknown) => ({
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+  })
+  const PAIR = {
+    type: "Ref" as const,
+    pair: {
+      typeColumn: "title_type",
+      targets: [
+        { object: { kind: "Catalog" as const, name: "Task" }, label: "task" },
+      ],
+    },
+  }
+  type Kind = Parameters<typeof withTitle>[0]
+  const NUMBERS: Kind = { type: "Integer", array: true }
+  const TEXTS: Kind = { type: "String", array: true }
+  const JSON_KIND: Kind = { type: "Json" }
+  const RICH: Kind = { type: "RichText" }
+  it.each<[string, () => unknown, Kind, unknown, string]>([
+    ["NaN in an array of numbers", () => [1, NaN], NUMBERS, [], "title.1"],
+    ["undefined in an array", () => [1, undefined], NUMBERS, [], "title.1"],
+    ["a lone surrogate in an array", () => ["\ud800"], TEXTS, [], "title.0"],
+    ["a zero byte in Json", () => ({ a: ["x\0"] }), JSON_KIND, {}, "title"],
+    ["a surrogate in Json", () => ({ a: "\ud800" }), JSON_KIND, {}, "title"],
+    ["a zero byte in RichText", () => doc("x\0"), RICH, doc("x"), "title"],
+    ["a surrogate in RichText", () => doc("\ud800"), RICH, doc("x"), "title"],
     [
-      "a lone surrogate in an array of strings",
-      () => ["a", "\ud800"],
-      "String",
+      "an unfinished pair",
+      () => ({ type: "Catalog.Task", id: undefined }),
+      PAIR,
+      { type: "Catalog.Task", id: key(5) },
+      "title",
     ],
   ])(
     "%s settles command.invalid and stays in the field",
-    async (_, make, type) => {
-      const h = await opened(withTitle({ type: type as "String", array: true }))
-      const version = h.fake.edit(TASK, key(1), { title: [] })
+    async (_, make, kind, start, path) => {
+      const h = await opened(withTitle({ ...kind, maxLength: undefined }))
+      const version = h.fake.edit(TASK, key(1), { title: start })
       const card = runtimeHandleOf(h.runtime).core.view({
         kind: "card",
         object: TASK,
@@ -686,7 +746,7 @@ describe("the copy keeps the verdict on a value", () => {
       )
       expect(await mutation.settled).toMatchObject({
         ok: false,
-        error: { code: "command.invalid", path: "title.1" },
+        error: { code: "command.invalid", path },
       })
       const row = card.getSnapshot().rows[0]
       if (row === undefined || !("fields" in row)) throw new Error("no fields")
@@ -803,6 +863,15 @@ describe("the base of an edit is a copy and a record", () => {
   it.each([
     { name: "a changed array", base: [1], foreign: [2], kept: true },
     {
+      name: "undefined inside",
+      base: [{ a: 1, b: undefined }],
+      foreign: [{ a: 1 }],
+      kept: true,
+    },
+    { name: "NaN inside", base: [NaN], foreign: [null], kept: true },
+    { name: "a zero byte inside", base: ["a\0"], foreign: ["a"], kept: true },
+    { name: "a bigint inside", base: [1n], foreign: [1], kept: true },
+    {
       name: "undefined over null",
       base: undefined,
       foreign: null,
@@ -810,7 +879,7 @@ describe("the base of an edit is a copy and a record", () => {
     },
   ])(
     "updateLine: $name in the base, the foreign value is kept: $kept",
-    async ({ base, foreign, kept }) => {
+    async ({ name, base, foreign, kept }) => {
       const h = await opened(JSON_COMMENT)
       const line = (qty: number, comment: unknown) =>
         h.fake.setLines(TASK, key(1), "lines", [
@@ -835,7 +904,7 @@ describe("the base of an edit is a copy and a record", () => {
       const first = put({ qty: 7 }, { qty: 1 })
       await vi.waitFor(() => expect(h.sent()).not.toBe("[]"))
       const second = put({ comment: "mine" }, { comment: base })
-      if (base !== undefined) base[0] = 2
+      if (name === "a changed array") (base as number[])[0] = 2
       line(5, foreign)
       h.wire.hold = false
       h.wire.release()

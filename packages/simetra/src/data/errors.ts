@@ -166,7 +166,7 @@ export const DATA_ERROR_TEXT = {
   "data.value-not-copyable": {
     channel: "caller",
     rule: "The data writer keeps a full copy of values, baseValues and creatorMember, taken at the call, so each of their fields is plain data.",
-    fix: "Pass in the field a string, number, boolean, null, bigint, an array of them, or plain JSON (a Date as its ISO string); not a class instance, a function, a symbol, a cycle, an array with holes or a getter that throws, and inside JSON no undefined, NaN or bigint.",
+    fix: "Pass in the field primitives, arrays and plain objects of them (a Date as its ISO string); at no depth a class instance, a function, a symbol, a cycle, an array with holes or a getter that throws.",
   },
   "data.creator-member-not-taken": {
     channel: "caller",
