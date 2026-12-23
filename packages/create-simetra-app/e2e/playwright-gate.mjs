@@ -33,6 +33,12 @@ export const THEME_MIN_TESTS = 3
 export const APP_THEME_MIN_TESTS = 7
 
 /**
+ * Скільки тестів має мати специфікація рідного надсилання форм входу: введене
+ * не потрапляє в адресу. Змінюється разом із `login-native.spec.ts`.
+ */
+export const LOGIN_NATIVE_MIN_TESTS = 1
+
+/**
  * Обов'язкові специфікації прогону: файл відносно `testDir` і мінімум тестів,
  * що пройшли. Перейменований, порожній чи пропущений файл — відмова гейту.
  */
@@ -41,6 +47,7 @@ export const REQUIRED_SPECS = [
   { file: "files.spec.ts", minTests: FILES_MIN_TESTS },
   { file: "theme-tailwind.spec.ts", minTests: THEME_MIN_TESTS },
   { file: "theme.spec.ts", minTests: APP_THEME_MIN_TESTS },
+  { file: "login-native.spec.ts", minTests: LOGIN_NATIVE_MIN_TESTS },
 ]
 
 /** Усі тести звіту: файл, статус, очікуваний статус і статуси спроб. */

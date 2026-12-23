@@ -10,6 +10,7 @@ import {
   ACCEPTANCE_MIN_TESTS,
   APP_THEME_MIN_TESTS,
   FILES_MIN_TESTS,
+  LOGIN_NATIVE_MIN_TESTS,
   REQUIRED_SPECS,
   THEME_MIN_TESTS,
   checkReport,
@@ -129,6 +130,9 @@ describe("playwright-gate", () => {
       Array.from({ length: n }, (_, i) =>
         spec("theme.spec.ts", "expected", `theme ${i}`)
       )
+    const loginNative = () => [
+      spec("login-native.spec.ts", "expected", "native submit"),
+    ]
     const reportOf = (...specs: Array<ReturnType<typeof spec>>) => ({
       suites: [{ specs }],
     })
@@ -139,11 +143,25 @@ describe("playwright-gate", () => {
         { file: "files.spec.ts", minTests: FILES_MIN_TESTS },
         { file: "theme-tailwind.spec.ts", minTests: THEME_MIN_TESTS },
         { file: "theme.spec.ts", minTests: APP_THEME_MIN_TESTS },
+        { file: "login-native.spec.ts", minTests: LOGIN_NATIVE_MIN_TESTS },
       ])
       expect(ACCEPTANCE_MIN_TESTS).toBe(3)
       expect(FILES_MIN_TESTS).toBe(5)
       expect(THEME_MIN_TESTS).toBe(3)
       expect(APP_THEME_MIN_TESTS).toBe(7)
+      expect(LOGIN_NATIVE_MIN_TESTS).toBe(1)
+    })
+
+    it("fails when login-native.spec.ts did not run", () => {
+      const report = reportOf(
+        ...acceptance(3),
+        ...files(5),
+        ...theme(3),
+        ...appTheme(7)
+      )
+      expect(checkReport(report, REQUIRED_SPECS)).toEqual([
+        "required spec login-native.spec.ts has 0 passed test(s), needs 1",
+      ])
     })
 
     it("fails when files.spec.ts lacks a scenario", () => {
@@ -151,7 +169,8 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(4),
         ...theme(3),
-        ...appTheme(7)
+        ...appTheme(7),
+        ...loginNative()
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
         "required spec files.spec.ts has 4 passed test(s), needs 5",
@@ -164,7 +183,8 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(5),
         ...theme(3),
-        ...appTheme(7)
+        ...appTheme(7),
+        ...loginNative()
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([])
     })
@@ -175,7 +195,8 @@ describe("playwright-gate", () => {
         spec("accept.spec.ts"),
         ...files(5),
         ...theme(3),
-        ...appTheme(7)
+        ...appTheme(7),
+        ...loginNative()
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
         "required spec acceptance.spec.ts has 0 passed test(s), needs 3",
@@ -187,7 +208,8 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(5),
         ...theme(2),
-        ...appTheme(7)
+        ...appTheme(7),
+        ...loginNative()
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
         "required spec theme-tailwind.spec.ts has 2 passed test(s), needs 3",
@@ -199,7 +221,8 @@ describe("playwright-gate", () => {
         ...acceptance(3),
         ...files(5),
         ...theme(3),
-        ...appTheme(6)
+        ...appTheme(6),
+        ...loginNative()
       )
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([
         "required spec theme.spec.ts has 6 passed test(s), needs 7",
@@ -209,7 +232,13 @@ describe("playwright-gate", () => {
     it("fails when a scenario is missing", () => {
       expect(
         checkReport(
-          reportOf(...acceptance(2), ...files(5), ...theme(3), ...appTheme(7)),
+          reportOf(
+            ...acceptance(2),
+            ...files(5),
+            ...theme(3),
+            ...appTheme(7),
+            ...loginNative()
+          ),
           REQUIRED_SPECS
         )
       ).toEqual([
@@ -223,7 +252,8 @@ describe("playwright-gate", () => {
           spec("ssr.spec.ts"),
           ...acceptance(3, "skipped"),
           ...theme(3),
-          ...appTheme(7)
+          ...appTheme(7),
+          ...loginNative()
         ),
         REQUIRED_SPECS
       )
@@ -244,7 +274,9 @@ describe("playwright-gate", () => {
               },
             ],
           },
-          { specs: [...files(5), ...theme(3), ...appTheme(7)] },
+          {
+            specs: [...files(5), ...theme(3), ...appTheme(7), ...loginNative()],
+          },
         ],
       }
       // Файл лише на верхньому наборі: вкладений `describe` його не повторює
@@ -264,7 +296,12 @@ describe("playwright-gate", () => {
         ],
       })
       const problems = checkReport(
-        reportOf(...[0, 1, 2].map(failing), ...theme(3), ...appTheme(7)),
+        reportOf(
+          ...[0, 1, 2].map(failing),
+          ...theme(3),
+          ...appTheme(7),
+          ...loginNative()
+        ),
         REQUIRED_SPECS
       )
       expect(problems).toContain("expected to failed: scenario 0")
@@ -277,7 +314,15 @@ describe("playwright-gate", () => {
       const once = spec("acceptance.spec.ts", "expected", "scenario 0")
       expect(
         checkReport(
-          reportOf(once, once, once, ...files(5), ...theme(3), ...appTheme(7)),
+          reportOf(
+            once,
+            once,
+            once,
+            ...files(5),
+            ...theme(3),
+            ...appTheme(7),
+            ...loginNative()
+          ),
           REQUIRED_SPECS
         )
       ).toEqual([
@@ -290,7 +335,8 @@ describe("playwright-gate", () => {
         ...Array.from({ length: 3 }, () => spec("my-acceptance.spec.ts")),
         ...files(5),
         ...theme(3),
-        ...appTheme(7)
+        ...appTheme(7),
+        ...loginNative()
       )
       expect(checkReport(report, REQUIRED_SPECS)).toHaveLength(1)
     })
@@ -317,7 +363,8 @@ describe("playwright-gate", () => {
             ...acceptance(3),
             ...files(5),
             ...theme(3),
-            ...appTheme(7)
+            ...appTheme(7),
+            ...loginNative()
           )
         )
       )

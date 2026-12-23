@@ -7,7 +7,9 @@
 import { test as base } from "@playwright/test"
 import { randomBytes } from "node:crypto"
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { rm } from "node:fs/promises"
 import net from "node:net"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import pg from "pg"
 import { betterAuth } from "better-auth"
@@ -490,6 +492,38 @@ async function bringUp(
     serverOutput: server.output,
     start: startServer,
     freePort,
+  }
+}
+
+/**
+ * Окремий сервер, чия сторінка `/login` має обидві форми: пароль і код з листа.
+ * Окремий, бо друга форма на основному змінила б `/login` решти специфікацій.
+ * Лист із кодом читає `mailFile`.
+ */
+export async function withEmailCodeServer(
+  app: App,
+  run: (server: { origin: string; mailFile: string }) => Promise<void>
+): Promise<void> {
+  const port = await app.freePort()
+  const origin = `http://127.0.0.1:${port}`
+  const mailFile = join(
+    tmpdir(),
+    `simetra-e2e-mail-${process.pid}-${port}.jsonl`
+  )
+  const server = app.start({
+    ...app.serverEnv,
+    PORT: String(port),
+    SIMETRA_APP_ORIGIN: origin,
+    SIMETRA_SIGN_IN_METHODS: "password,email-code",
+    SIMETRA_TEST_MAIL_FILE: mailFile,
+  })
+  try {
+    // Відмова старту несе вивід сервера в помилці
+    await waitReady(`${origin}/`, server)
+    await run({ origin, mailFile })
+  } finally {
+    await stopServer(server)
+    await rm(mailFile, { force: true })
   }
 }
 
