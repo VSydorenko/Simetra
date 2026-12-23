@@ -191,10 +191,10 @@ it("refresh() after the close: nothing is opened", async () => {
 })
 
 describe("security", () => {
-  it.each(PLACES)(
-    "%s: no value between the action and the answer",
-    async (place) => {
-      const w = await lost("the rights snapshot", place)
+  it.each(cases)(
+    "%s, %s: no value between the action and the answer",
+    async (cause, place) => {
+      const w = await lost(cause, place)
       const { seen } = frames(w.view)
       w.hold()
       w.view.refresh()
