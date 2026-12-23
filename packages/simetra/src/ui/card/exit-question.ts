@@ -16,18 +16,17 @@ import { useNavigation, type ExitBy, type ExitGuard } from "../navigation"
 interface StoppedMove {
   readonly proceed: () => void
   readonly by: ExitBy
-  /** The card has committed a frame that shows this move. */
-  seen?: true
 }
 
 /**
  * Guards the exits of a card and returns the question to render, `null`
  * while there is none. `atRisk` answers for the moment of the call and is
- * stable; `purged` — the view of the card was closed.
+ * stable; `purged` answers for the same moment whether the view of the card
+ * was closed.
  */
 export function useExitQuestion(
   atRisk: () => ExitRisk,
-  purged: boolean
+  purged: () => boolean
 ): ReactElement | null {
   // Зупинений перехід — у посиланні, бо сторож відповідає між кадрами; стан
   // лише дає кадр, у якому факт буде прочитано знову.
@@ -51,13 +50,6 @@ export function useExitQuestion(
     const move = take()
     if (move?.by === "link") move.proceed()
   }, [take])
-  // Картку закрито: повторюється лише перехід, зупинений у тому самому такті,
-  // — це перенаправлення на вхід. Уже показаний питанням чи очікуванням
-  // застарів і побіг би поруч із цим перенаправленням.
-  const close = useCallback(() => {
-    if (held.current?.seen === true) take()
-    else release()
-  }, [release, take])
 
   const guard = useMemo<ExitGuard>(
     () => ({
@@ -80,22 +72,20 @@ export function useExitQuestion(
   // Кожен кадр, без залежностей: факт міг стати `nothing` між зупинкою й
   // кадром, і порівняння з попереднім кадром цього не побачило б.
   useEffect(() => {
-    const move = held.current
-    if (move === undefined) return
-    if (exitAnswer(atRisk(), "inApp") !== "leave") {
-      // Лише перехід, який показав саме цей кадр: перенаправлення на вхід,
-      // зупинене між кадром і його ефектом, ще ніхто не бачив.
-      if (stopped === move) move.seen = true
-    } else if (purged) close()
+    if (held.current === undefined) return
+    if (exitAnswer(atRisk(), "inApp") !== "leave") return
+    // Картку закрито: зупинений перехід застарів і побіг би поруч із
+    // перенаправленням на вхід, яке сторож уже не зупиняє.
+    if (purged()) take()
     else release()
   })
   useEffect(() => {
     unmounted.current = false
     return () => {
       unmounted.current = true
-      close()
+      take()
     }
-  }, [close])
+  }, [take])
 
   return stopped !== undefined && exitAnswer(atRisk(), "inApp") === "ask"
     ? createElement(ExitDialog, {
