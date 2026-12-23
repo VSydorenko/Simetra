@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { coreInternals } from "../core"
 import type { ViewHandle, ViewSnapshot, ViewSpec } from "../types"
 import { TASK, settle, watch } from "./core-support"
 import { T, scopes } from "./rights-support"
@@ -148,6 +149,23 @@ describe("an action opens the view anew", () => {
     }
   )
 
+  it.each(PLACES)(
+    "%s: the first subscriber of a view that only a preload held",
+    async (place) => {
+      const w = await openRow(BOTH)
+      w.core.preload(SPECS[place])
+      await settle()
+      await CAUSES["the rights snapshot"].lose(w)
+      const view = w.core.view(SPECS[place])
+      expect(view.getSnapshot().status).toBe("purged")
+      await CAUSES["the rights snapshot"].giveBack(w)
+      watch(view)
+      await settle()
+      expect(view.getSnapshot().status).toBe("ready")
+      w.close()
+    }
+  )
+
   it("another subscriber of the same view goes with it, and the first one stays", async () => {
     const w = await lost("the rights snapshot", "card")
     const other = frames(w.core.view(SPECS.card))
@@ -191,6 +209,34 @@ it("refresh() after the close: nothing is opened", async () => {
 })
 
 describe("security", () => {
+  it.each(PLACES)(
+    "%s: until the answer the view is the one of a first opening",
+    async (place) => {
+      const w = await open(place)
+      // Помилка й стан власника з часу до втрати доступу — не нового вигляду.
+      w.hold()
+      w.view.refresh()
+      await settle()
+      await w.drain((read) => read.fail("command.unavailable"))
+      expect(w.view.getSnapshot().status).toBe("error")
+      const { registry } = coreInternals(w.core)
+      registry.find(SPECS[place])!.headerState = "synced"
+      await CAUSES["the rights snapshot"].lose(w)
+      w.view.refresh()
+      await settle()
+      const other = { kind: "keys", object: TASK, keys: [K2] } as const
+      const fresh = await openRow(scopes(T), other)
+      fresh.hold()
+      const first = fresh.core.view(SPECS[place])
+      watch(first)
+      await settle()
+      expect(first.getSnapshot().status).toBe("loading")
+      expect(w.view.getSnapshot()).toEqual(first.getSnapshot())
+      fresh.close()
+      w.close()
+    }
+  )
+
   it.each(cases)(
     "%s, %s: no value between the action and the answer",
     async (cause, place) => {

@@ -1404,9 +1404,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
    */
   function acquire(form: Form): Subset {
     const found = subsets.get(form.specKey)
-    // `purged` без тримача нічого не показує й не прочитає: нове утримання —
-    // нове відкриття, а не чекання `releaseDelayMs`.
-    if (found !== undefined && !(found.purged && idle(found))) return found
+    // `purged` без підписників нікому нічого не показує й сам не прочитає:
+    // нове утримання — нове відкриття, а не чекання `releaseDelayMs` чи строку
+    // `preload`.
+    if (found !== undefined && !(found.purged && found.listeners.size === 0))
+      return found
     if (found !== undefined) release(found)
     if (subsets.size >= limits.viewsMax) {
       const spare = [...subsets.values()].find((x) => x.listeners.size === 0)
