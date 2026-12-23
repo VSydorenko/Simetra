@@ -1,42 +1,32 @@
 import { readResultFromWire } from "simetra/model"
 import { DataError } from "../../errors"
 import type { FakeReadLog, FakeSource } from "../testing/fake-source"
-import { REREAD_TIMEOUT_MS } from "../writer"
-import {
-  DEFAULT_CORE_LIMITS,
-  type Key,
-  type MutationStatus,
-  type RowView,
-} from "../types"
+import type { Key, MutationStatus, RowView } from "../types"
 import { keysOf } from "./core-support"
 
 /*
  * Класифікатор фактів моделі для суддів журналу (спека #810 §5.11):
- * стирання полів виклику й перечитування, що тримає ключ, — три значення,
- * «невідомо» лише з причин Н-1…Н-5; межа «невідомо» за відмовами. Окремо від
- * суддів (`journal-invariants.ts`): обидва раннери передають сюди лише події.
+ * стирання полів виклику — три значення, «невідомо» лише з причин Н-1, Н-2,
+ * Н-3, Н-5; межа «невідомо» за відмовами. Окремо від суддів
+ * (`journal-invariants.ts`): обидва раннери передають сюди лише події.
  */
 
-// ── Неспостережні факти (§5.11, Н-1…Н-5) ──
+// ── Неспостережні факти (§5.11, Н-1, Н-2, Н-3, Н-5) ──
 
 /**
  * A cause of an unobservable fact of the model (spec #810 §5.11 «Неспостережні
  * факти оракула журналу»), a closed list: Н-1 — a repeated answer «no row» in
  * a `removed` episode; Н-2 — a list answer of several keys without the key;
- * Н-3 — a key no view shows; Н-4 — the confirming re-read waits in a full
- * read limiter; Н-5 — a purge of a pair or a rights pass erases queues by
- * the scope the store held at the start of the attempt. Such an erasure is
- * judged by Ж3 and by `rights-replace.test.ts` («reaches every holder of the
+ * Н-3 — a key no view shows; Н-5 — a purge of a pair or a rights pass erases
+ * queues by the scope the store held at the start of the attempt. Such an
+ * erasure is judged by Ж3 and by `rights-replace.test.ts` («reaches every holder of the
  * pair»): that test is the guard of a lost right here, not a duplicate.
  */
-export type ErasureCause = "Н-1" | "Н-2" | "Н-3" | "Н-5"
-export type HoldCause = "Н-4"
-export type UnknownCause = ErasureCause | HoldCause
+export type UnknownCause = "Н-1" | "Н-2" | "Н-3" | "Н-5"
 export const UNKNOWN_CAUSES: readonly UnknownCause[] = [
   "Н-1",
   "Н-2",
   "Н-3",
-  "Н-4",
   "Н-5",
 ]
 
@@ -69,16 +59,10 @@ export type Erasure =
   | { readonly kind: "kept" }
   | {
       readonly kind: "unknown"
-      readonly cause: ErasureCause
+      readonly cause: UnknownCause
       /** The step of the cause: before it the fields were known kept. */
       readonly step: number
     }
-
-/** Whether the key is held for a call (`client-write.md` «Черга ключа запису й доказ бази»): `held`, `free`, or `unknown` (Н-4). */
-export type KeyHold =
-  | { readonly kind: "held" }
-  | { readonly kind: "free" }
-  | { readonly kind: "unknown"; readonly cause: HoldCause }
 
 export const KEPT: Erasure = { kind: "kept" }
 
@@ -107,21 +91,6 @@ export const callEpochOf = (
     now.epoch()
   )
 }
-export const HELD: KeyHold = { kind: "held" }
-export const FREE: KeyHold = { kind: "free" }
-
-export const heldTri = (h: KeyHold): Tri =>
-  h.kind === "held" ? true : h.kind === "free" ? false : { unknown: h.cause }
-
-/** The key held by any of the holds: `held` wins over `unknown`, `unknown` over `free`. */
-export const anyHold = (holds: Iterable<KeyHold>): KeyHold => {
-  let out: KeyHold = FREE
-  for (const h of holds) {
-    if (h.kind === "held") return h
-    if (h.kind === "unknown") out = h
-  }
-  return out
-}
 
 /** Erased now. */
 export const erasedNow = (e: Erasure): Tri => {
@@ -135,22 +104,18 @@ export const erasedNow = (e: Erasure): Tri => {
   }
 }
 
-/** Erased at the step or after it. */
-export const erasedSince = (e: Erasure, step: number): Tri => {
-  switch (e.kind) {
-    case "erased":
-      return e.step >= step
-    case "kept":
-      return false
-    case "unknown":
-      return e.step >= step ? { unknown: e.cause } : false
-  }
-}
+/** The host status says the core erased the mutation, not that its runtime or session closed. */
+export const isErasure = (s: MutationStatus | undefined) =>
+  s?.state === "dropped" &&
+  s.error instanceof DataError &&
+  s.error.code === "data.mutation-erased"
 
 /** What a fake read answered for keys: the keys it asked (a card by `id`, a list by keys) and the keys its rows hold. */
 export interface KeyAnswer {
   readonly asked: readonly Key[]
   readonly found: readonly Key[]
+  /** The session had left the epoch of the answer when it arrived (`answeredKeys`). */
+  readonly abandoned?: boolean
 }
 
 /**
@@ -164,16 +129,20 @@ export interface KeyAnswer {
  *   (`queued` at the last moment) settled `dropped` with
  *   `data.mutation-erased` (the core settles a queued call at the erasure
  *   itself; a call in flight settles later, so its settling dates nothing;
- *   the caller's own `cancel` gives `settled`), the first transition of the
- *   key's view into `removed`;
+ *   the caller's own `cancel` gives `settled`), a transition of the
+ *   key's view into `removed` seen by two moments in a row;
  * - `unknown` only from Н-1…Н-3: an answer «no row» while the key's episode
  *   `removed` already went on (the core erases again only when the answer
  *   passed the epoch gate), a list of several keys without the key (the core
  *   may erase without the view going `removed`), an answer «no row» for a key
- *   no view shows; Н-5: a purge of a pair (or a rights pass denying it)
- *   erases the queues whose attempt started in that scope by the store, so a
- *   call whose key could have had that scope since the call (the fake's
- *   scope of it was that one, or there was no row) is unknown;
+ *   no view shows, or its row shown `removed` with no view of it the moment
+ *   before (Н-3); an absence read before a call and applied after it (Н-1
+ *   too: the view waits for its `include` read, so an absence not seen applied
+ *   stays open while the fake holds a read); Н-5: a purge of a pair
+ *   (or a rights pass denying it) erases the queues whose attempt started in
+ *   that scope by the store, so the whole queue of a key is unknown when one
+ *   call of it could have had that scope since the call (the fake's scope of
+ *   the key was that one, or there was no row);
  * - `kept` otherwise.
  *
  * A fact is sticky: an erasure stays at its step, and an unknown stays
@@ -189,8 +158,16 @@ export function erasureClassifier<R>(deps: {
   const facts = new Map<R, Erasure>()
   /** The calls `queued` at the last moment. */
   const queued = new Set<R>()
-  /** Whether the key's view showed it `removed` at the last moment. */
+  /** The calls in the journal at the last moment. */
+  let stood = new Set<R>()
+  /** Those of them out of it as refusals at this one: the erasure may have let a newer call cover them. */
+  let left = new Set<R>()
+  /** Whether the key's view showed it `removed` when a view last showed it. */
   const removedSeen = new Map<Key, boolean>()
+  /** The keys a view showed not `removed` at the last moment. */
+  let present = new Set<Key>()
+  /** The answers «no row» of a key not seen applied, while the fake holds a read. */
+  const openAbsence = new Map<Key, number>()
   /** The scopes of each key at the last moment (`undefined` — not known). */
   const scopeNow = new Map<Key, readonly (string | undefined)[]>()
   /** The scopes the key of each call had on the fake since the call. */
@@ -201,16 +178,16 @@ export function erasureClassifier<R>(deps: {
     for (const c of deps.calls())
       if (
         deps.keyOf(c) === key &&
-        (deps.inJournal(c) || also.includes(c)) &&
+        (deps.inJournal(c) || left.has(c) || also.includes(c)) &&
         facts.get(c) === undefined
       )
         facts.set(c, { kind: "erased", step: deps.step() })
   }
-  const unknown = (key: Key, cause: ErasureCause) => {
+  const unknown = (key: Key, cause: UnknownCause) => {
     for (const c of deps.calls())
       if (
         deps.keyOf(c) === key &&
-        deps.inJournal(c) &&
+        (deps.inJournal(c) || left.has(c)) &&
         facts.get(c) === undefined
       )
         facts.set(c, { kind: "unknown", cause, step: deps.step() })
@@ -220,33 +197,44 @@ export function erasureClassifier<R>(deps: {
     /** The model purged the key (a purge of the key or of its pair the model knows). */
     purge: (key: Key) => erase(key),
     /**
-     * The model purged a pair, or a rights pass denies it (Н-5): a call in
-     * the journal whose key could have had the scope since the call is
-     * unknown; the others stay kept (the self-test judges them).
+     * The model purged a pair, or a rights pass denies it (Н-5): the queue of
+     * a key one of whose calls could have had the scope since the call is
+     * unknown whole, as the core erases it; the other keys stay kept (the
+     * self-test judges them).
      */
     purgeScope: (scope: string) => {
+      const hit = new Set<Key>()
       for (const c of deps.calls()) {
         const seen = scopesOf(c)
-        if (
-          deps.inJournal(c) &&
-          facts.get(c) === undefined &&
-          (seen.has(scope) || seen.has(undefined))
-        )
-          facts.set(c, { kind: "unknown", cause: "Н-5", step: deps.step() })
+        const stands = deps.inJournal(c) || left.has(c)
+        if (stands && (seen.has(scope) || seen.has(undefined)))
+          hit.add(deps.keyOf(c))
       }
+      for (const key of hit) unknown(key, "Н-5")
     },
     /**
      * The facts of a moment: the public status of each call, the rows of the
      * keys the views show (`undefined` — none), the fake's answers by key
-     * since the last moment, and the scopes each key may have in the store
-     * (`undefined` — not known; only a runner with pair purges gives them).
+     * since the last moment, whether the fake still holds a read, and the
+     * scopes each key may have in the store (`undefined` — not known; only a
+     * runner with pair purges gives them).
      */
     observe: (moment: {
       readonly statuses: ReadonlyMap<R, MutationStatus | undefined>
       readonly rows: ReadonlyMap<Key, RowView | undefined>
       readonly answers: readonly KeyAnswer[]
+      readonly readsInFlight: boolean
       readonly scopes?: ReadonlyMap<Key, readonly (string | undefined)[]>
     }) => {
+      left = new Set(
+        [...moment.statuses]
+          .filter(
+            ([c, s]) =>
+              stood.has(c) && s?.state === "settled" && s.result?.ok === false
+          )
+          .map(([c]) => c)
+      )
+      stood = new Set(deps.calls().filter(deps.inJournal))
       // Скоуп ключа від виклику: мить перед ним і кожна мить після.
       for (const c of deps.calls()) {
         const seen = scopesOf(c)
@@ -256,24 +244,31 @@ export function erasureClassifier<R>(deps: {
       }
       for (const [key, scopes] of moment.scopes ?? []) scopeNow.set(key, scopes)
       const settled = [...moment.statuses]
-        .filter(
-          ([c, s]) =>
-            queued.has(c) &&
-            s?.state === "dropped" &&
-            s.error instanceof DataError &&
-            s.error.code === "data.mutation-erased"
-        )
+        .filter(([c, s]) => queued.has(c) && isErasure(s))
         .map(([c]) => c)
       queued.clear()
       for (const [c, s] of moment.statuses)
         if (s?.state === "queued") queued.add(c)
       for (const c of settled) erase(deps.keyOf(c), settled)
       const was = new Map(removedSeen)
+      const entered = new Set<Key>()
       for (const [key, row] of moment.rows) {
         const removed = row?.state === "removed"
-        if (removed && was.get(key) !== true) erase(key)
-        removedSeen.set(key, removed)
+        // Перехід датують лише дві сусідні миті. Рядок, показаний уже
+        // `removed`, видалено будь-коли без вигляду, хоч би й до правки.
+        if (removed && present.has(key)) {
+          erase(key)
+          entered.add(key)
+        } else if (removed && was.get(key) !== true) unknown(key, "Н-3")
+        // Ключ, якого жоден вигляд не показує, епізоду не закінчує: той самий
+        // `removed`, показаний знову, — не новий перехід.
+        if (row !== undefined) removedSeen.set(key, removed)
       }
+      present = new Set(
+        [...moment.rows]
+          .filter(([, row]) => row !== undefined && row.state !== "removed")
+          .map(([key]) => key)
+      )
       for (const a of moment.answers) {
         if (a.asked.length > 1) {
           for (const key of a.asked)
@@ -288,6 +283,19 @@ export function erasureClassifier<R>(deps: {
         if (row === undefined) unknown(key, "Н-3")
         else if (row.state === "removed" && was.get(key) === true)
           unknown(key, "Н-1")
+      }
+      // Стирання датує застосування відсутності, а не доставка. Публічно видно
+      // лише перехід у `removed` — застосування однієї з них; решта може
+      // лягти будь-коли, доки фейк тримає читання, тож виклик над `removed`
+      // за цей час — «невідомо». Після відповідей миті: їхня причина точніша.
+      for (const key of openAbsence.keys())
+        if (moment.rows.get(key)?.state === "removed") unknown(key, "Н-1")
+      for (const key of moment.answers.flatMap(absentKeys))
+        openAbsence.set(key, (openAbsence.get(key) ?? 0) + 1)
+      for (const [key, count] of openAbsence) {
+        const left = entered.has(key) ? count - 1 : count
+        if (moment.readsInFlight && left > 0) openAbsence.set(key, left)
+        else openAbsence.delete(key)
       }
     },
   }
@@ -317,6 +325,148 @@ export const keyAnswer = (
     return marked === undefined ? [] : [marked as Key]
   })
   return { asked, found }
+}
+
+/** The keys an answer says have no row. */
+const absentKeys = (a: KeyAnswer): Key[] =>
+  a.asked.filter((key) => !a.found.includes(key))
+
+/**
+ * The answers of the fake by keys since the last call, in the order they left
+ * it: a read answered out of turn does not hold back the later ones. Every
+ * reader takes its own function. `held` narrows an answer, as it leaves the
+ * fake, to the keys it holds for. The epochs of the answers alone tell the
+ * abandoned one, as the session orders them: a non-empty epoch other than the
+ * current is a switch, unless an earlier switch left it.
+ *
+ * Limit: the listener hears `null` for a `run` answered under
+ * `fake.epoch === null`, while the core gets the epoch of the primary that
+ * `core-model.ts` puts in later. An epoch the core first took from such a
+ * `run` is missed here, so the order of two epochs may come out reversed: an
+ * answer of the current one reads as abandoned, or the other way round.
+ */
+export const answeredKeys = (
+  fake: Pick<FakeSource, "index" | "onAnswer">,
+  held: (key: Key) => boolean = () => true
+): (() => KeyAnswer[]) => {
+  let out: KeyAnswer[] = []
+  let current: string | null = null
+  const left = new Set<string>()
+  fake.onAnswer(({ epoch, reads }) => {
+    const abandoned = epoch !== null && left.has(epoch)
+    if (epoch !== null && epoch !== current && !abandoned) {
+      if (current !== null) left.add(current)
+      current = epoch
+    }
+    for (const r of reads) {
+      const a = keyAnswer(fake, r)
+      if (a !== undefined)
+        out.push({ ...a, asked: a.asked.filter(held), abandoned })
+    }
+  })
+  return () => {
+    const taken = out
+    out = []
+    return taken
+  }
+}
+
+// ── Подія → ключі, чиї черги стерто ──
+
+/** The write model the erasures go to (Ж1–Ж4). */
+interface ErasedQueues {
+  readonly eraseKeys: (keys: Iterable<Key>) => void
+  readonly eraseScope: (scope: string | null) => void
+  readonly mayErase: (key: Key) => void
+  readonly removedSlot: (key: Key) => void
+}
+
+/**
+ * Which event erased the queue of which key (field-refusal spec §5.11), one
+ * derivation for Ж1–Ж4 of both runners and the classifier; the unit is the
+ * key queue. The causes: a purge of keys; a purge of a pair or a rights pass;
+ * the slot going `removed`; an answer «no row» of an epoch not abandoned that
+ * found the slot stored and took it away. Two facts stay with the core's
+ * journal (`mayErase`): a repeated answer «no row» of a `removed` slot, and a
+ * slot gone with an answer of an abandoned epoch. A slot gone without an
+ * answer erases nothing.
+ *
+ * The slots are core state, so only Ж1–Ж4 hear them: the classifier gets the
+ * purges and reads the rest from the public facts (`observe`).
+ */
+export function queueErasures(deps: {
+  readonly fake: Pick<FakeSource, "index" | "onAnswer">
+  /** The stored slots of the task keys. */
+  readonly slots: () => {
+    keys(): Iterable<Key>
+    get(key: Key): { readonly removed?: unknown } | undefined
+  }
+  readonly queues: ErasedQueues
+  readonly classifier?:
+    | {
+        readonly purge: (keys: readonly Key[]) => void
+        readonly purgeScope: (scope: string) => void
+      }
+    | undefined
+}) {
+  const { queues, classifier } = deps
+  // Відповідь на ключ, чийого слота вже немає (вигляд відпущено до неї), нічого
+  // не прибирає й не стирає: свідок — лише та, що застала слот.
+  const answered = answeredKeys(
+    deps.fake,
+    (key) => deps.slots().get(key) !== undefined
+  )
+  /** The slots of the last check, and whether each was `removed`. */
+  let before = new Map<Key, boolean>()
+  // Межа: підтвердження прав зі знятим винятком кореня (`core.ts`) запускає
+  // прохід без `onRightsReplaced`, тож цієї події раннер не бачить. Стирання
+  // там дало б червоне Ж3, а не тиху зелень. Так само відповідь «рядка немає»,
+  // яку ядро застосувало на пізнішій перевірці, разом зі зникненням слота:
+  // `check` спожив її раніше, коли слот ще стояв, тож червоне Ж3 там хибне,
+  // а вади воно не ховає.
+  return {
+    purge: (keys: readonly Key[]) => {
+      queues.eraseKeys(keys)
+      classifier?.purge(keys)
+    },
+    /** `stored` — the scopes the store held before the purge or the pass. */
+    purgePair: (
+      scope: string,
+      stored: Iterable<readonly [Key, string | null | undefined]>
+    ) => {
+      classifier?.purgeScope(scope)
+      queues.eraseScope(scope)
+      queues.eraseKeys(
+        [...stored].filter(([, at]) => at === scope).map(([key]) => key)
+      )
+    },
+    /** The slots of a check, before Ж3 judges it. */
+    check: () => {
+      const slots = deps.slots()
+      const now = new Map(
+        [...slots.keys()].map((k) => [k, slots.get(k)?.removed !== undefined])
+      )
+      const absent = new Map<Key, "erased" | "abandoned">()
+      for (const a of answered())
+        for (const key of absentKeys(a))
+          if (a.abandoned !== true) absent.set(key, "erased")
+          else if (!absent.has(key)) absent.set(key, "abandoned")
+      for (const [key, removed] of now) {
+        if (!removed) continue
+        if (before.get(key) !== true) queues.eraseKeys([key])
+        queues.mayErase(key)
+        queues.removedSlot(key)
+      }
+      // Ключ без власника слота `removed` не тримає: перехід і зникнення
+      // вкладаються в один крок, і свідок стирання — лише відповідь.
+      for (const key of before.keys()) {
+        if (now.has(key)) continue
+        if (absent.get(key) === "erased") queues.eraseKeys([key])
+        else if (absent.has(key)) queues.mayErase(key)
+      }
+      before = now
+    },
+  }
 }
 
 /**
@@ -355,64 +505,120 @@ export function unknownOverBound<J extends string>(
   return out
 }
 
-/** The moment the server refused a `run`: the fake's read log length and the model's clock (ms). */
-export interface RefusedAt {
+/**
+ * The confirming re-read after a refusal the server answered (`client-write.md`
+ * «Черга ключа запису й доказ бази», «Спроба й write-back»): the core re-reads the key by key — one key, card or
+ * list form, through the read limiter — and holds the key until that read
+ * settles or `REREAD_TIMEOUT_MS` passes; a key without an owner it does not
+ * re-read. The model answers every read itself, so it sees that read.
+ */
+export interface Reread {
+  /** The length of the fake read log at the refusal: the re-read comes after. */
   readonly from: number
-  readonly at: number
+  /** The model clock of its limit. */
+  readonly until: number
+  /** A subscribed view showed the key at the refusal: the core re-reads it. */
+  readonly owned: boolean
+  /** It settled (answered, timed out, or never sent): the key is free of it. */
+  closed: boolean
+}
+
+/** Коди, після яких ядро ставить перечитування підтвердження. */
+const REREAD_CODES: ReadonlySet<string> = new Set([
+  "command.conflict",
+  "command.unavailable",
+  "command.forbidden",
+  "command.internal",
+])
+
+/**
+ * A refusal its server answered sets the confirming re-read (`client-write.md`
+ * «Черга ключа запису й доказ бази»): `conflict`, `unavailable`, `forbidden`,
+ * `internal` — but not the first `run` of the version path, whose own re-read
+ * comes before the settle.
+ */
+export const setsReread = (
+  code: string,
+  based: boolean,
+  runs: readonly { readonly answer?: string; readonly reason?: string }[]
+) =>
+  REREAD_CODES.has(code) &&
+  runs.length > 0 &&
+  !(
+    based &&
+    runs.length === 1 &&
+    runs[0]!.answer === "command.conflict" &&
+    runs[0]!.reason === "version"
+  )
+
+/** The judgements of Ж4 over a re-read, by the reader: a call, a start, a call that waits. `unsure` is not demanding. */
+export const emptyRereads = () => {
+  const none = () => ({ closed: 0, pending: 0, unsure: 0 })
+  return { call: none(), start: none(), wait: none() }
 }
 
 /**
- * The confirming re-read of a refusal holds the key (`client-write.md` «Черга ключа запису й доказ бази»):
- * `free` once `REREAD_TIMEOUT_MS` passed since the refusal — the core
- * releases the key at that deadline, though the fake may still hold the read;
- * before it, `held` — the fake holds a read of the key it received at log
- * index `from` (the refusal) or later; `unknown` (Н-4) — the read limiter is
- * full and no read of exactly that key (a card by `id`, a list of that key
- * alone — the form of the re-read) reached the fake since: the re-read may
- * wait in the limiter, which the fake does not see; `free` otherwise. One
- * predicate for both runners: the step В7 and the path of ЗП-3 (a busy key).
+ * The answers of Ж4 over a re-read a pinned run never gave: a call and a
+ * start on a key the re-read left, a call and a waiting one on a key it holds.
+ * A start on a held key and a wait on a free one are violations.
  */
-export const keyReadHeld = (
-  fake: Pick<FakeSource, "pending" | "log" | "inFlight">,
-  key: Key,
-  { from, at }: RefusedAt,
+export const silentRereads = (r: ReturnType<typeof emptyRereads>) =>
+  Object.entries({
+    "call closed": r.call.closed,
+    "call pending": r.call.pending,
+    "start closed": r.start.closed,
+    "wait pending": r.wait.pending,
+  })
+    .filter(([, count]) => count === 0)
+    .map(([answer]) => answer)
+
+/** Counts one judgement over the attempts of a key while the limit of a re-read of it has not passed. */
+export const countReread = (
+  into: ReturnType<typeof emptyRereads>["call"],
+  own: readonly { readonly reread?: Reread }[],
+  states: readonly ("closed" | "pending" | "unsure")[],
   now: number
-): KeyHold => {
-  // Строк перечитування ядро рахує від відмови; після нього ключ вільний.
-  if (now - at >= REREAD_TIMEOUT_MS) return FREE
-  const keysIn = (query: FakeReadLog["query"]) => {
-    const q = query as { id?: unknown } | undefined
-    return q?.id !== undefined ? [q.id] : keysOf(query)
-  }
-  if (
-    fake.pending.some(
-      (r) => keysIn(r.query).includes(key) && fake.log.indexOf(r.log) >= from
-    )
-  )
-    return HELD
-  return fake.inFlight >= DEFAULT_CORE_LIMITS.readParallel &&
-    !fake.log.slice(from).some((r) => {
-      const keys = keysIn(r.query)
-      return keys.length === 1 && keys[0] === key
-    })
-    ? { kind: "unknown", cause: "Н-4" }
-    : FREE
+) => {
+  if (!own.some(({ reread }) => reread !== undefined && now < reread.until))
+    return
+  if (states.includes("pending")) into.pending++
+  else if (states.includes("unsure")) into.unsure++
+  else into.closed++
 }
 
 /**
- * The key a fake read answered «no row» for — a card by `id`, or a list of
- * exactly that key; `undefined` — another read or not answered «no row».
- * The input of Ж1–Ж4 (`journal-oracle-deps.ts`), not of the judges: they
- * take erasure from `erasureClassifier`.
+ * The reads of the fake by one key of the object — a card by `id`, or a list of
+ * exactly that key — from a log index on, and whether each got its answer or
+ * refusal.
  */
-export const noRowKey = (r: FakeReadLog): unknown => {
-  if (
-    r.response === undefined ||
-    !("rows" in r.response) ||
-    r.response.rows.length > 0
-  )
-    return undefined
-  const q = r.query as { id?: unknown } | undefined
-  const keys = keysOf(r.query)
-  return q?.id ?? (keys.length === 1 ? keys[0] : undefined)
-}
+export const keyReadsOf = (
+  fake: Pick<FakeSource, "log">,
+  ref: { readonly kind: string; readonly name: string },
+  key: Key,
+  from: number
+): readonly boolean[] =>
+  fake.log.slice(from).flatMap((entry) => {
+    const q = entry.query as
+      | {
+          object?: { kind: string; name: string }
+          id?: unknown
+          where?: { op?: unknown; value?: unknown }
+        }
+      | undefined
+    if (
+      q?.object?.kind !== ref.kind ||
+      q.object.name !== ref.name ||
+      "tabularSection" in q
+    )
+      return []
+    const value = q.where?.value
+    const byKey =
+      q.id === key ||
+      (q.where?.op === "in" &&
+        Array.isArray(value) &&
+        value.length === 1 &&
+        value[0] === key)
+    return byKey
+      ? [entry.response !== undefined || entry.error !== undefined]
+      : []
+  })

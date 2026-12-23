@@ -58,7 +58,8 @@ import {
   checkPolicyFunctionHeads,
   type PolicyFunctions,
 } from "../sql/policy-functions"
-import { unitCalls, unitRelations } from "../sql/dependencies"
+import type { ReferencedName } from "../sql/dependencies"
+import { queryReads } from "../sql/reads"
 import { type VerbatimUnit } from "../sql/units"
 import { objectKey, type ParsedObject } from "./files"
 import { registerTargetError, type ResolvedReference } from "./identity"
@@ -112,6 +113,7 @@ export function checkLinks(
       physical,
       units,
       parse,
+      plpgsql,
       skip
     ),
     ...checkSetFunctions(objects, project, units, plpgsql, skip),
@@ -429,6 +431,7 @@ function checkMovementQueries(
   physical: PhysicalSnapshot,
   units: readonly VerbatimUnit[],
   parse: SqlParser,
+  plpgsql: PlpgsqlParser,
   skip: Set<string>
 ): Diagnostic[] {
   const found: Diagnostic[] = []
@@ -477,7 +480,8 @@ function checkMovementQueries(
           parsed.ok ? parsed.statements[0]!.stmt : undefined,
           registers(),
           units,
-          parse
+          parse,
+          plpgsql
         )
         if (read !== undefined) {
           found.push(
@@ -550,72 +554,45 @@ function accumulationRegisterNames(
 
 /**
  * Перше читання регістра накопичення запитом рухів: прямо або транзитивно
- * через подання й SQL-функції моделі. Запит не читає регістрів, бо його
+ * через код моделі — спільним обходом `queryReads`. Запит не читає регістрів, бо його
  * виконують один раз до замків ключів: інакше множина ключів залежала б від
  * незамкнених залишків (`docs/architecture/posting.md` «Привілейований шлях»).
- * Функції поза моделлю й динамічний SQL не простежуються — відоме обмеження.
+ * Виклик судить кожне перевантаження імені, як і суддя голів (`heads.ts`).
+ * Він же відмовляє викликові поза моделлю в самому запиті, а в тілі функції
+ * такий виклик і непрочитаний текст відмовляє перелік операторів тіла
+ * (`sql.function-body-statement`).
  */
 function registerRead(
   tree: unknown,
   names: RegisterNames,
   units: readonly VerbatimUnit[],
-  parse: SqlParser
+  parse: SqlParser,
+  plpgsql: PlpgsqlParser
 ): { name: string; register: string } | undefined {
-  const reachable = units.filter(
-    (u) =>
-      u.class === "view" ||
-      u.class === "materializedView" ||
-      u.class === "function"
-  )
-  const visited = new Set<string>()
-  const find = (
-    set: ReadonlyMap<string, string>,
-    ref: { schema?: string; name: string }
-  ) =>
-    ref.schema !== undefined
-      ? set.has(`${ref.schema}.${ref.name}`)
-        ? {
-            name: `${ref.schema}.${ref.name}`,
-            register: set.get(`${ref.schema}.${ref.name}`)!,
-          }
-        : undefined
-      : // Некваліфіковане ім'я Postgres резолвить за `search_path`, якого
-        // компілятор не знає: fail-closed за голим іменем.
-        [...set].flatMap(([qualified, register]) =>
-          qualified.split(".").at(-1) === ref.name
-            ? [{ name: qualified, register }]
-            : []
-        )[0]
-  const walk = (
-    node: unknown
-  ): { name: string; register: string } | undefined => {
-    for (const ref of unitRelations({ tree: node }, parse)) {
-      const hit = find(names.relations, ref)
-      if (hit !== undefined) return hit
-    }
-    for (const ref of unitCalls({ tree: node }, parse)) {
-      const hit = find(names.functions, ref)
-      if (hit !== undefined) return hit
-    }
-    const next = [
-      ...unitRelations({ tree: node }, parse),
-      ...unitCalls({ tree: node }, parse),
-    ].flatMap((ref) =>
-      reachable.filter(
-        (u) =>
-          u.name === ref.name &&
-          (ref.schema === undefined || u.schema === ref.schema)
+  const find = (set: ReadonlyMap<string, string>, ref: ReferencedName) => {
+    for (const [name, register] of set) {
+      // Некваліфіковане ім'я Postgres резолвить за `search_path`, якого
+      // компілятор не знає: fail-closed за голим іменем.
+      if (
+        ref.schema === undefined
+          ? name.split(".").at(-1) === ref.name
+          : name === `${ref.schema}.${ref.name}`
       )
-    )
-    for (const unit of next) {
-      if (visited.has(unit.identity)) continue
-      visited.add(unit.identity)
-      const hit = walk(unit.tree)
-      if (hit !== undefined) return hit
+        return { name, register }
     }
     return undefined
   }
-  return tree === undefined ? undefined : walk(tree)
+  if (tree === undefined) return undefined
+  const { relations, calls } = queryReads(tree, units, parse, plpgsql)
+  for (const [set, refs] of [
+    [names.relations, relations],
+    [names.functions, calls],
+  ] as const)
+    for (const ref of refs) {
+      const hit = find(set, ref)
+      if (hit !== undefined) return hit
+    }
+  return undefined
 }
 
 /** 0-базний рядок усередині тексту за індексом UTF-16. */

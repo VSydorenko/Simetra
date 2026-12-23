@@ -1,13 +1,11 @@
 import { DataError } from "../../errors"
+import { statusSourceOf } from "../mutation-status"
 import { mutationOf } from "./core-support"
-import type { Values } from "../types"
+import type { Mutation, Values } from "../types"
 import {
-  HELD,
-  anyHold,
   emptyUnits,
   erasureClassifier,
-  keyAnswer,
-  type KeyAnswer,
+  answeredKeys,
   type UnknownCause,
 } from "./journal-facts"
 import { expectedBases, handedOver } from "./journal-base"
@@ -22,6 +20,7 @@ import {
   judgeFull,
   judgeReplaced,
   judgeNoRun,
+  judgeNoop,
   judgeSurface,
   judgeWire,
   judgeWrite,
@@ -60,7 +59,6 @@ import {
   countErase,
   countRunArrived,
   countStatuses,
-  heldReread,
   type StepTag,
   type Stimulus,
   type SubStimulus,
@@ -96,8 +94,6 @@ export interface StepJudgements {
 export const EXCEPTION_JUDGES: Readonly<
   Record<JournalException, readonly JudgeName[]>
 > = {
-  "ЗП-2": ["Б2"],
-  "ЗП-3": ["І-поле", "І-поле: виклик"],
   "ЗП-4": ["таблиця дій", "прив'язка"],
 }
 
@@ -129,7 +125,8 @@ export const STEP_VERDICTS: Readonly<
   В18: ["НТП (б)", "НТП: немає run"],
   // Гілка скасованого попередника: клітинка — база, НТП (а) вимоглива.
   "В18.cancel": ["НТП (а)"],
-  В19: ["НТП (б)", "НТП: немає run"],
+  // `noop`: нічого не йде й у журнал не стає, тож судити є лише Б2.
+  В19: ["Б2"],
   В20: ["прив'язка", "НТП: дія без run"],
   В21: ["НТП (б)", "НТП: немає run"],
   В22: ["НТП (а)"],
@@ -311,7 +308,8 @@ const IN_FLIGHT: ReadonlySet<string> = new Set(["queued", "pending"])
 /**
  * The steps whose verdict names НВП (the plan's table «Кроки й вердикт»):
  * НВП is Ж3, which judges only the header property, so each of them gets a
- * judgement of Ж3 there. В21 (line deltas only) has no НВП by §5.8.
+ * judgement of Ж3 there. В21 (line deltas only) has no НВП by §5.8; В19 is a
+ * local `noop`, never in the journal Ж3 judges (Б2 judges it).
  */
 export const NVP_STEPS: readonly Stimulus[] = [
   "В1",
@@ -330,7 +328,6 @@ export const NVP_STEPS: readonly Stimulus[] = [
   "В14",
   "В15",
   "В18",
-  "В19",
   "В20",
   "В22",
   "В23",
@@ -423,8 +420,10 @@ export function journalJudges(): JournalJudges {
     }[] = []
 
     const j = (c: CallRecord) => judged.get(c)!
-    /** A call with field cells: `markDeletion` has none (§5.4 «та сама дія»). */
-    const fields = (c: CallRecord) => c.method !== "markDeletion"
+    /** The calls whose attempt left `queued` for its start (a host's view). */
+    const started = new Set<CallRecord>()
+    /** The calls the user took out by an action that took effect. */
+    const byUser = new Set<CallRecord>()
     const fieldOf = (c: CallRecord) =>
       c.method === "line" ? undefined : Object.keys(c.values)[0]
     const adapt = (c: CallRecord): JudgedCall => {
@@ -432,12 +431,8 @@ export function journalJudges(): JournalJudges {
         JudgedCall,
         { state: JudgedState; inJournal: boolean }
       >()
-      // Поля виклику судяться лише над попередниками з полями: позначка
-      // клітинки не дає й відмови поля не покриває (як `core-model-judged.ts`).
-      if (fields(c))
-        for (const [p, state] of c.before)
-          if (fields(p))
-            before.set(j(p), { state, inJournal: facts.inJournal(p) })
+      for (const [p, state] of c.before)
+        before.set(j(p), { state, inJournal: facts.inJournal(p) })
       const runs = () =>
         c.runs
           .slice(attemptFrom.get(c) ?? 0)
@@ -454,13 +449,6 @@ export function journalJudges(): JournalJudges {
         seen: c.expectedVersion,
         step: c.step,
         before,
-        busyAt: [...c.before.values()].some((s) => IN_FLIGHT.has(s))
-          ? HELD
-          : anyHold(
-              facts.calls
-                .filter((p) => p.key === c.key)
-                .map((p) => heldReread(facts, p))
-            ),
         accepted: () => {
           const s = firstState.get(c)?.state
           return (
@@ -474,8 +462,11 @@ export function journalJudges(): JournalJudges {
         full: () => firstState.get(c)?.full === true,
         status: () => facts.statusOf(c),
         inJournal: () => facts.inJournal(c),
+        left: () => bases.leftFor(j(c)),
+        acted: () => byUser.has(c),
         erased: () => erasure.of(c),
         fate: () => fateAfter(runs()),
+        started: () => started.has(c),
         attemptRuns: () =>
           c.runs.slice(attemptFrom.get(c) ?? 0).map((r) => r.outcome),
         retryable: () => {
@@ -500,22 +491,23 @@ export function journalJudges(): JournalJudges {
      * виклику й дії та наприкінці кроку, бо стирання стосується лише
      * викликів, зроблених до нього.
      */
-    const answered = new Set<object>()
+    const answered = answeredKeys(facts.fake)
     const observe = () => {
       if (closed) return
-      const answers: KeyAnswer[] = []
-      for (const r of facts.fake.log) {
-        if (r.response === undefined || answered.has(r)) continue
-        answered.add(r)
-        const a = keyAnswer(facts.fake, r)
-        if (a !== undefined) answers.push(a)
-      }
       erasure.observe({
         statuses: new Map(facts.calls.map((c) => [c, facts.statusOf(c)])),
         rows: new Map(KEYS.map((k) => [k, facts.rowOf(k)])),
-        answers,
+        answers: answered(),
+        readsInFlight: facts.fake.pending.length > 0,
       })
     }
+
+    /** The settle of an attempt is a moment: its refusal leaves for a newer call before a later read erases that one. */
+    const settles = (mutation: Mutation) =>
+      void mutation.settled.then(() => {
+        observe()
+        bases.sync()
+      })
 
     return {
       call: (made) => {
@@ -534,14 +526,21 @@ export function journalJudges(): JournalJudges {
         firstState.set(made, { state: status?.state, full })
         if (status?.state === "failed" && status.cancel !== undefined)
           acceptedFailed.add(made)
+        if (made.mutation !== undefined) {
+          const source = statusSourceOf(made.mutation)
+          const seen = () => {
+            if (source?.status().state === "pending") started.add(made)
+          }
+          seen()
+          source?.subscribe(seen)
+          settles(made.mutation)
+        }
         bases.called(j(made).accepted())
         // Заміна в мить виклику: відмова, що була в журналі, осіла без дії
         // користувача.
         const replaced = [...made.before]
           .filter(
             ([p, state]) =>
-              fields(made) &&
-              fields(p) &&
               (state === "failed" ||
                 state === "conflict" ||
                 state === "unknown") &&
@@ -549,6 +548,7 @@ export function journalJudges(): JournalJudges {
               facts.statusOf(p)?.state === "settled"
           )
           .map(([p]) => j(p))
+        judgeNoop(j(made), verdict)
         judgeReplaced(j(made), replaced, verdict)
         judgeFull(j(made), verdict)
         // Дія `overwrite` раннера — цей виклик.
@@ -636,7 +636,10 @@ export function journalJudges(): JournalJudges {
               now?.id === snap.status.id &&
               now[what] !== undefined
         const field = fieldOf(c)
-        if ((what === "cancel" || what === "dismiss") && held) bases.acted(j(c))
+        if ((what === "cancel" || what === "dismiss") && held) {
+          bases.acted(j(c))
+          byUser.add(c)
+        }
         if (what === "retry" && held) bases.retrying(j(c))
         // Нова спроба `retry` шле свої `run` після цієї миті.
         if (what === "retry" && held) {
@@ -670,7 +673,8 @@ export function journalJudges(): JournalJudges {
           runsAt: c.runs.length,
         })
       },
-      retried: (c) => {
+      retried: (c, mutation) => {
+        settles(mutation)
         for (const a of acted)
           if (a.snap.call === c && a.what === "retry") {
             a.retried = true
@@ -720,10 +724,7 @@ export function journalJudges(): JournalJudges {
         }
         acted = []
         const calls = all()
-        judgeCovered(
-          calls.filter((c) => c.method !== "markDeletion"),
-          verdict
-        )
+        judgeCovered(calls, verdict)
         judgeActions(calls, facts.rowOf, verdict)
         judgeSurface(calls, KEYS, facts.rowOf, verdict)
         judgeNoRun(

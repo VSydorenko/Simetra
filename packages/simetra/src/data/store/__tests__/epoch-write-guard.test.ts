@@ -97,6 +97,7 @@ const ALLOWED: Record<string, string> = {
   "overlay.ts resolve row-value": "the result of a mutation, not state",
   "overlay.ts resolve epoch-property": "the epoch the run answered in",
   "perform.ts  epoch-property": "a local noop wrote nothing",
+  "overlay.ts update epoch-property": "a local noop wrote nothing",
   "mutation-status.ts build row-value": "the result of a mutation, not state",
   // `RowView` — заморожений показ рядка хосту, а не стан: епоху він бере з
   // утримуваного запису, у сховище з нього нічого не пишеться, а рядок без

@@ -6,17 +6,10 @@ import type { Key, MutationStatus, RowView, Values } from "../types"
 import { TASK } from "./core-support"
 import { KEYS } from "./core-model-steps"
 import {
-  FREE,
-  HELD,
-  anyHold,
   emptyUnits,
   erasureClassifier,
-  keyAnswer,
-  keyReadHeld,
+  answeredKeys,
   unknownOverBound,
-  type KeyAnswer,
-  type KeyHold,
-  type RefusedAt,
   type UnknownCause,
 } from "./journal-facts"
 import { expectedBases } from "./journal-base"
@@ -29,6 +22,7 @@ import {
   judgeCovered,
   judgeFull,
   judgeNoRun,
+  judgeNoop,
   judgeReplaced,
   judgeSurface,
   judgeWire,
@@ -94,15 +88,13 @@ export const CORE_JUDGES = {
 /**
  * The write actions of the core runner as the judges see them: a closed
  * table (a new action does not compile without its row). `fields: false` —
- * the call writes no field cell: `covers` of a call without values is vacuous
- * («та сама дія», спека #810 §5.4), so it stays out of the field judges (НТП, І-поле,
- * the `before` of a field call) and is judged only by the action table,
- * «одна поверхня» and «немає run».
+ * the call writes no field cell a judge of the wire or the write (НТП) could
+ * compare.
  */
 const JUDGED_ACTION = {
   update: { method: "update", fields: true },
   markDeletion: { method: "markDeletion", fields: false },
-  create: { method: "update", fields: false },
+  create: { method: "create", fields: false },
 } as const satisfies Record<
   WriteAction,
   { readonly method: JudgedCall["method"]; readonly fields: boolean }
@@ -188,16 +180,12 @@ export interface CoreJudgesDeps {
   readonly journal: () => readonly JournalInspection[]
   /** A violation seen outside the check of a step. */
   readonly violation: (message: string) => void
-  /** The core's clock (ms): the deadline of the confirming re-read. */
-  readonly now: () => number
 }
 
 /** The hooks of the judges in the core runner. */
 export interface CoreJudges {
   /** Wraps the write model: a call, its start, a `run`, an action, an erasure. */
   readonly watch: (model: WriteModel) => WriteModel
-  /** The server answered a `run` bound to a call (before the core hears it). */
-  readonly heard: (call: WriteCall | undefined, answer: string) => void
   /** The fake wrote an own `run` of the call (`ok`, or `unavailable` after the commit). */
   readonly wrote: (run: ArrivedRun | undefined) => void
   /** The model purged the keys (`purgeKey`): their queues are erased. */
@@ -266,8 +254,8 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     WriteCall,
     { state: JudgedState | undefined; full: boolean; journal: boolean }
   >()
-  /** When the server last refused a `run` of each call: the read log length and the clock. */
-  const refusedAt = new Map<WriteCall, RefusedAt>()
+  /** The calls the user cancelled or dismissed. */
+  const byUser = new Set<WriteCall>()
   /** The `run`s that reached the port, in arrival order, and whether the wire was judged. */
   const arrivals: { run: ArrivedRun; judged: boolean }[] = []
   /** Actions of the step, judged at its end. */
@@ -282,34 +270,17 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     readonly carrier: boolean
   }[] = []
 
-  /** The key at a call: another call of it in flight, or the re-read of its refusal (`keyReadHeld`). */
-  const busyKey = (key: Key, except: WriteCall | undefined): KeyHold =>
-    anyHold(
-      calls
-        .filter((p) => p !== except && p.key === key)
-        .map((p) =>
-          IN_FLIGHT.has(statusOf(p)?.state ?? "")
-            ? HELD
-            : refusedAt.has(p)
-              ? keyReadHeld(deps.fake, key, refusedAt.get(p)!, deps.now())
-              : FREE
-        )
-    )
-
   const adapt = (c: WriteCall): JudgedCall => {
     const before = new Map<
       JudgedCall,
       { state: JudgedState; inJournal: boolean }
     >()
-    // Поля виклику судяться лише над попередниками з полями: позначка й
-    // `create` клітинки не дають і відмови поля не покривають.
-    if (fields(c))
-      for (const p of calls) {
-        if (p === c || p.key !== c.key || !fields(p)) continue
-        const state = statusOf(p)?.state
-        if (state !== undefined)
-          before.set(j(p), { state, inJournal: inJournal(p) })
-      }
+    for (const p of calls) {
+      if (p === c || p.key !== c.key) continue
+      const state = statusOf(p)?.state
+      if (state !== undefined)
+        before.set(j(p), { state, inJournal: inJournal(p) })
+    }
     return {
       subject: c,
       seq: c.seq,
@@ -325,7 +296,6 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
       seen: c.expectedVersion,
       step: stepIndex,
       before,
-      busyAt: busyKey(c.key, c),
       accepted: () => {
         const first = firstState.get(c)
         const s = first?.state
@@ -340,8 +310,11 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
       full: () => firstState.get(c)?.full === true,
       status: () => statusOf(c),
       inJournal: () => inJournal(c),
+      left: () => bases.leftFor(j(c)),
+      acted: () => byUser.has(c),
       erased: () => erasure.of(c),
       fate: () => heldFate(current(c)),
+      started: () => c.started,
       attemptRuns: () => current(c).runs.map((r) => r.answer),
       retryable: () => {
         const { result } = current(c)
@@ -359,16 +332,9 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
    * виклику й дії та наприкінці кроку, бо стирання стосується лише
    * викликів, зроблених до нього.
    */
-  const answered = new Set<object>()
+  const answered = answeredKeys(deps.fake)
   const observe = () => {
     if (deps.closed()) return
-    const answers: KeyAnswer[] = []
-    for (const r of deps.fake.log) {
-      if (r.response === undefined || answered.has(r)) continue
-      answered.add(r)
-      const a = keyAnswer(deps.fake, r)
-      if (a !== undefined) answers.push(a)
-    }
     // Усі ключі з першої миті: перехід у `removed` — від показаного раніше.
     const keys = new Set([
       ...KEYS,
@@ -378,7 +344,8 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     erasure.observe({
       statuses: new Map(calls.map((c) => [c, statusOf(c)])),
       rows: new Map([...keys].map((k) => [k, rowOf(k)])),
-      answers,
+      answers: answered(),
+      readsInFlight: deps.fake.pending.length > 0,
       // Скоуп у сховищі з публічних фактів: `org` рядка на фейку й у
       // вигляді; ключа без рядка у вигляді сховище могло не тримати —
       // скоуп старту невідомий.
@@ -415,7 +382,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     })
     const call = j(made)
     bases.called(call.accepted())
-    if (deps.closed() || !fields(made)) return
+    if (deps.closed()) return
     // Заміна в мить виклику: відмова, що була в журналі, осіла без дії
     // користувача.
     const replaced = [...call.before]
@@ -426,6 +393,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
           p.status()?.state === "settled"
       )
       .map(([p]) => p)
+    judgeNoop(call, verdict)
     judgeReplaced(call, replaced, verdict)
     judgeFull(call, verdict)
   }
@@ -466,11 +434,13 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
       cancel: (made) => {
         act(made, "cancel")
         bases.acted(j(made))
+        byUser.add(made)
         wm.cancel(made)
       },
       dismiss: (made) => {
         act(made, "dismiss")
         bases.acted(j(made))
+        byUser.add(made)
         wm.dismiss(made)
       },
     }
@@ -507,12 +477,6 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
             inJournal(n)
         ),
     })
-  }
-
-  const heard = (call: WriteCall | undefined, answer: string) => {
-    // Мить відмови сервера, до перечитування підтвердження, яке вона ставить.
-    if (call !== undefined && answer !== "ok")
-      refusedAt.set(call, { from: deps.fake.log.length, at: deps.now() })
   }
 
   const wrote = (run: ArrivedRun | undefined) => {
@@ -564,6 +528,8 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
 
   const purge = (keys: readonly Key[]) => {
     if (deps.closed()) return
+    // Ядро вже стерло черги: покрита відмова вийшла, і мить це каже.
+    observe()
     for (const k of keys) erasure.purge(k)
   }
 
@@ -620,7 +586,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     }
     acted = []
     const all = calls.map(j)
-    judgeCovered(calls.filter(fields).map(j), verdict)
+    judgeCovered(all, verdict)
     // Кожен вигляд — свій показ рядка; виклики ключа, якого не показує жоден
     // вигляд, таблиця судить без рядка (порожній «вигляд» наприкінці).
     const views = deps.views()
@@ -645,5 +611,5 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
     if (first !== undefined) fail(first)
   }
 
-  return { watch, heard, wrote, purge, purgeScope, step }
+  return { watch, wrote, purge, purgeScope, step }
 }
