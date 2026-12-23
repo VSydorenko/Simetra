@@ -458,7 +458,7 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
       if (source === undefined) {
         ctx.addIssue({
           code: "custom",
-          message: `read.source-unknown: the source names no table of a register. A source is a table or a virtual table; pass "records" for an information register, "movements" for an accumulation register, or an object with virtualTable, one of ${VIRTUAL_TABLE_KINDS.join(", ")}.`,
+          message: `read.source-unknown: the source names no table of a register. A source is a table or a virtual table; pass "records" for an independent information register, "movements" for an accumulation register, or an object with virtualTable, one of ${VIRTUAL_TABLE_KINDS.join(", ")}.`,
         })
       } else if (typeof name !== "string" || !Object.hasOwn(branches, name)) {
         ctx.addIssue({
