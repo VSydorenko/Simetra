@@ -56,7 +56,7 @@ const ref = (name: string, object: string) =>
     ref: { object, constraint: `task_${name}_id_fkey` },
   })
 // Ціль — третій об'єкт: у неї свій скоуп, тож вона теж переїжджає.
-const OBJECTS: readonly CatalogEntry[] = [
+export const OBJECTS: readonly CatalogEntry[] = [
   catalogEntry({
     rights,
     attributes: [

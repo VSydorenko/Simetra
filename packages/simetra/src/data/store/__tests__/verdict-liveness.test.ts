@@ -1,0 +1,300 @@
+import fc from "fast-check"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import type { AttemptEvent } from "../attempts"
+import { coreInternals, inspectCore } from "../core"
+import { visibleRow, type RowEntry } from "../object-store"
+import type { ViewSpec } from "../types"
+import { OBJECTS } from "./apply-oracle"
+import { RIGHTS_BUDGET_MS, searchOracles } from "./core-model"
+import {
+  TASK,
+  interruptWithin,
+  isKeys,
+  key,
+  modelRun,
+  seededRandom,
+  settle,
+  settleRuns,
+  taskValues,
+  watch,
+  type FakeRead,
+} from "./core-support"
+import { stateOf } from "./mark-journal"
+import { T, scopes } from "./rights-support"
+import { S } from "./store-support"
+import { openWorld } from "./verdict-world"
+
+/*
+ * Мала модель живучості (спека вердикту §6.1): справжнє ядро, один вигляд і
+ * сервер, чиї відповіді віддає модель. Відкинута відповідь не лишає вигляду без
+ * рядка, який сервер віддає, і не змушує читати його по колу.
+ *
+ * Осі — по представнику на клас наслідку: `hide` лишає запис, доказ відсутності
+ * з іншого читання — слот чи надгробок. Поза моделлю обмеження §8: purge
+ * закриває картку (#1197), втрата права, відстала версія рядка. Епоху вимоги
+ * (рядки 42–44 звіту) судить `apply-oracle.ts`, тут — лише число читань.
+ */
+
+const K = key(5)
+const list = { object: TASK, include: ["parent"] } as const
+const PLACES = {
+  full: { kind: "full", ...list },
+  /** The same list, whose other row refers to the row. */
+  linked: { kind: "full", ...list },
+  window: { kind: "window", ...list },
+  keys: { kind: "keys", object: TASK, keys: [K] },
+  card: { kind: "card", object: TASK, key: K },
+  section: { kind: "section", object: TASK, owner: K, section: "lines" },
+} as const satisfies Record<string, ViewSpec>
+type PlaceName = keyof typeof PLACES
+
+/**
+ * `load` — the next page of a window, else the whole view by its user. The last
+ * lines — the oldest or newest request ends; which of its parts lack the row.
+ */
+const ACTS = [
+  ...["load", "reread", "hide", "absence"],
+  ...["old none", "old all", "old pages"],
+  ...["new none", "new all", "new pages"],
+]
+// Застосування доводить відсутність рядка й тут же дістає його ціллю іншого
+// рядка (Р16): випадково це рідкість.
+const OWN = ["reread", "new pages", "new all"]
+const STEP = fc.constantFrom(...ACTS).map((s) => [s])
+const GROUP = fc.oneof({ weight: 9, arbitrary: STEP }, fc.constant(OWN))
+const STEPS = fc.array(GROUP, { maxLength: 14, size: "max" })
+
+/** Випадки, без яких властивості порожні. */
+const counts = {
+  /** Answers rejected by a mark of another read, of their own apply. */
+  ...{ rejected: 0, ownRejected: 0 },
+  /** Reads a mark asked for: of the page alone, of the whole view. */
+  ...{ pageRepeats: 0, viewRereads: 0 },
+  /** A section read proved its own header absent. */
+  ownHeaders: 0,
+  /** Unseen rows the core brought back itself; a later read did; only hints. */
+  ...{ healed: 0, shown: 0, hinted: 0 },
+}
+
+/** What a demand reads again, if the attempt has one. */
+function demanded(e: AttemptEvent & { phase: "started" }) {
+  if (e.site === "P3") return "page"
+  const why = e.reason === "requirement" ? e.requirement : e.site
+  if (["composition-unconfirmed", "M7", "R18"].includes(why)) return "view"
+  return undefined
+}
+
+/** An unseen row, and the last answer with it as its `put` met the entry. */
+interface Unseen {
+  at: number
+  before: ReturnType<typeof stateOf>
+  result: string
+  /** The attempt that put it, `first` — the first load; none — the tail. */
+  kind?: string
+}
+
+/** The row of Appendix Б that `main` breaks here, by its exact predicate. */
+function classOf(place: PlaceName, left: Unseen | undefined, e?: RowEntry) {
+  const now = stateOf(e)
+  const { at, before, result, kind } = left ?? {}
+  if (result === "rejected" && before === now) {
+    // Слот, новіший за відповідь, відкинув її без хвоста.
+    if (now === "removed" && e!.removed!.epoch > at!) return 17
+    // Р15: надгробок відкинув системне перечитування картки без вимоги.
+    if (now === "none" && place === "card" && kind === "reread") return 38
+  }
+  return `unseen: ${place} ${kind} ${result} over ${before}, now ${now}`
+}
+
+async function model(place: PlaceName) {
+  const w = await openWorld(scopes(S, T), [...OBJECTS], { windowPage: 1 })
+  const { core, fake, epochs, rows, sections } = w
+  const { registry } = coreInternals(core)
+  const found: (number | string)[] = []
+  const view = core.view(PLACES[place])
+  const subset = () =>
+    [...registry.subsets()].find((s) => s.form.object.name === TASK)
+  const composed = () => subset()?.owned.has(K) === true
+  /** The view shows the row, of its composition or as a target. */
+  const shown = () => {
+    const e = rows.get(K)
+    const target = subset()?.included.get(TASK)?.has(K)
+    const whole = place !== "section" || sections.get(K, "lines") !== undefined
+    return whole && (composed() || target) && e && !!visibleRow(e)
+  }
+
+  let puts: Unseen[] = []
+  // Епохи доказів відсутності рядка: журнал видимості слота не пише.
+  const marks: number[] = []
+  const { put, remove } = rows
+  rows.put = (scope, row, at, lazy) => {
+    const before = stateOf(rows.get(row.key))
+    const result = put(scope, row, at, lazy)
+    if (row.key === K) puts.push({ at, before, result })
+    return result
+  }
+  rows.remove = (scope, k, at) => {
+    remove(scope, k, at)
+    if (k !== K) return
+    const e = rows.get(K)
+    const mark = e === undefined ? epochs.now() : e.removed?.epoch
+    if (mark !== undefined && !marks.includes(mark)) marks.push(mark)
+    // Доказ, старший за рядок, рядка не забирає: розбіжність судить хвіст.
+    const divergent = e?.removed?.divergent === true
+    if (divergent) puts.push({ at, before: "removed", result: "divergent" })
+  }
+
+  /** The last `commit`: what it `put` and the marks it placed itself. */
+  let commit = { puts, from: 0, to: 0 }
+  let unseen: Unseen | undefined
+  const { afterCommit } = registry
+  registry.afterCommit = (closing) => {
+    commit = { puts, from: commit.to, to: marks.length }
+    puts = []
+    const last = commit.puts.at(-1)
+    // Доказ відсутності, новіший за відповідь: чекати рядка нема чого.
+    const absent = commit.to > commit.from && last?.result !== "divergent"
+    unseen = shown() || absent ? undefined : (last ?? unseen)
+    return afterCommit(closing)
+  }
+
+  const started = new Map<number, { at: number; kind: string }>()
+  const demands: (keyof typeof owed)[] = []
+  /** The newest mark that rejected an answer, and that was read for. */
+  const owed = { page: 0, view: 0 }
+  const charged = { page: 0, view: 0 }
+  let lacks = false
+  inspectCore(core).watchAttempts((e) => {
+    if (e.phase === "started") {
+      const kind = subset()?.loaded ? e.kind : "first"
+      started.set(e.attempt, { at: epochs.now(), kind })
+      const asks = demanded(e)
+      if (asks) demands.push(asks)
+    }
+    if (e.phase !== "settled" || e.outcome !== "applied") return
+    // Подія осідання йде одразу за `commit` свого читання.
+    const { puts, from, to } = commit
+    const { at, kind } = started.get(e.attempt)!
+    if (puts.length === 0 && lacks) unseen = undefined
+    else if (unseen && unseen === puts.at(-1)) unseen = { ...unseen, kind }
+    if (place === "section" && to > from) counts.ownHeaders++
+    if (!puts.some((p) => p.result === "rejected")) return
+    // Позначка самого застосування повтору не просить (#897, Р16).
+    const foreign = marks.slice(0, from).filter((mark) => mark > at)
+    if (foreign.length > 0) counts.rejected++
+    else if (to > from) counts.ownRejected++
+    owed.view = Math.max(owed.view, ...foreign)
+    if (kind === "page") owed.page = Math.max(owed.page, ...foreign)
+  })
+
+  /** What the core did since: every demanded read has a mark of its own. */
+  async function settled() {
+    await settle()
+    for (const kind of demands.splice(0)) {
+      counts[kind === "page" ? "pageRepeats" : "viewRereads"]++
+      if (owed[kind] <= charged[kind]) found.push(`${kind}: read for no mark`)
+      charged[kind] = owed[kind]
+    }
+  }
+  let lacking = 0 // репліка, що рядка не бачить
+  async function answer({ log }: FakeRead, lack = "none") {
+    lacks = lack !== "none"
+    const parts = fake.pending.filter((r) => r.log.request === log.request)
+    for (const part of parts) {
+      const lost = isKeys(part) ? lack === "all" : lacks
+      fake.take((r) => r === part).answer(lost ? lacking : undefined)
+    }
+    await settled()
+    lacks = false
+  }
+  async function drain() {
+    for (let n = 0; fake.pending.length > 0; n++) {
+      if (n > 30) return void found.push("the reads do not end")
+      await answer(fake.pending[0]!)
+    }
+  }
+  async function step(s: string) {
+    const [age, lack] = s.split(" ")
+    const read = lack && fake.pending.at(age === "new" ? -1 : 0)
+    if (lack) return read ? answer(read, lack) : undefined
+    if (s === "reread") void core.revalidate(TASK, { visibleOnly: true })
+    else if (s === "hide") w.commit((c) => c.hide(TASK, [K]))
+    else if (s === "absence") w.write((at) => rows.remove(at, K, w.start()))
+    else if (place === "window" && !subset()?.atEnd) view.loadAfter()
+    else view.refresh()
+    await settled()
+  }
+
+  // Рядок поза складом — лише підказка; перше завантаження склад збирає саме.
+  const hinted = () =>
+    !composed() && unseen?.kind !== "first" && view.getSnapshot().hasNewRows
+  /** Both properties at the end: with no new event, then with one more read. */
+  async function end() {
+    const before = unseen
+    await drain()
+    const e = rows.get(K)
+    if ((unseen || stateOf(e) === "hidden") && !shown() && !hinted())
+      found.push(classOf(place, unseen, e))
+    else if (before && shown()) counts.healed++
+    // Вікно читає рядок поза складом лише своєю сторінкою.
+    const paged = place === "window" && !composed()
+    for (const s of paged ? ["load", "load"] : ["reread"])
+      await step(s).then(drain)
+    if (shown() || hinted()) counts[shown() ? "shown" : "hinted"]++
+    else found.push(`unseen after a later read: ${stateOf(rows.get(K))}`)
+  }
+
+  // Деінде ціль маскувала б рядок складу: вимогу ставлять обидва.
+  const target = place === "linked" ? K : null
+  fake.insert(TASK, taskValues(1, { org: S, parent: target }))
+  fake.insert(TASK, taskValues(5, { org: T, parent: K }))
+  watch(view)
+  await settle()
+  lacking = fake.setObjectScopes(TASK, [S])
+  fake.setObjectScopes(TASK, undefined)
+  return { step, end, found, close: w.close }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] })
+})
+afterEach(async () => {
+  await settleRuns()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+it(
+  "no read by a circle and no row unseen for good, but the rows of the report",
+  async () => {
+    if (!searchOracles)
+      vi.spyOn(Math, "random").mockImplementation(seededRandom())
+    const fired = new Set<number | string>()
+    const run = async (place: PlaceName, groups: string[][]) => {
+      const m = await model(place)
+      try {
+        for (const s of groups.flat()) await m.step(s)
+        await m.end()
+        for (const what of m.found) fired.add(what)
+        expect(m.found.filter((what) => typeof what === "string")).toEqual([])
+      } finally {
+        m.close()
+        vi.clearAllTimers()
+      }
+    }
+    // Повтор сторінки дає лише вікно, рядок 38 — лише картка: їх удвічі більше.
+    const names = ["window", "card", ...Object.keys(PLACES)] as PlaceName[]
+    const seed = searchOracles ? {} : { seed: 1 }
+    await fc.assert(
+      fc.asyncProperty(fc.constantFrom(...names), STEPS, (...args) =>
+        modelRun(run(...args))
+      ),
+      { numRuns: 2000, ...seed, ...interruptWithin(RIGHTS_BUDGET_MS) }
+    )
+    if (searchOracles) return
+    expect([...fired].sort()).toEqual([17, 38])
+    for (const [what, count] of Object.entries(counts))
+      expect(count, what).toBeGreaterThan(0)
+  },
+  RIGHTS_BUDGET_MS
+)

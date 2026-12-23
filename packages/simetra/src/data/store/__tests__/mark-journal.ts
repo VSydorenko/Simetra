@@ -80,7 +80,7 @@ export type ObservedObject = Pick<
   "name" | "entry" | "rows" | "sections"
 >
 
-function stateOf(e: RowEntry | undefined): Source["before"] {
+export function stateOf(e: RowEntry | undefined): Source["before"] {
   if (e === undefined) return "none"
   if (e.removed !== undefined) return "removed"
   return e.stale.hidden === undefined ? "live" : "hidden"
