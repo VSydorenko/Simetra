@@ -5,8 +5,13 @@
 // Суб'єкт у браузері — B (рядки за правом `own`); зміну «другого автора» робить
 // інший сеанс того самого суб'єкта через `app.runtimeB`.
 import type { Page } from "@playwright/test"
-import { contextWithCookie, freshSession, watchDataFn } from "./browser"
-import { decodeResponse, encodePayload } from "./serialization"
+import {
+  contextWithCookie,
+  freshSession,
+  refuseCountryWrite,
+  watchDataFn,
+} from "./browser"
+import { decodeResponse } from "./serialization"
 import { test, expect, type App } from "./fixtures"
 
 const OBJECT = { kind: "Catalog", name: "Client" } as const
@@ -285,28 +290,7 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
       "country"
     )
     try {
-      let rewritten = 0
-      await page.route(
-        `**/_serverFn/${app.functionId("dataFn")}`,
-        async (route) => {
-          const body = JSON.parse(route.request().postData() ?? "{}") as {
-            t: unknown
-          }
-          const { data } = decodeResponse(JSON.stringify(body.t)) as {
-            data: {
-              request: { type: string; operation?: { values?: object } }
-            }
-          }
-          if (data.request.type !== "run") return route.continue()
-          rewritten += 1
-          data.request.operation!.values = {
-            ...data.request.operation!.values,
-            // Провід несе колонки таблиці: `country` — колонка `country_id`
-            country_id: "00000000-0000-4000-8000-000000000000",
-          }
-          await route.continue({ postData: encodePayload(data) })
-        }
-      )
+      const rewritten = await refuseCountryWrite(page, app)
       await editor(page, "description").fill(EDIT)
       await expect
         .poll(async () => (await cardFrames(page)).at(-1)?.value)
@@ -326,7 +310,7 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
       // Позитивний контроль: підміна дійшла, сервер відмовив саме за `country`
       await log.flush()
       const calls = log.calls.slice(sent)
-      expect(rewritten).toBe(1)
+      expect(rewritten()).toBe(1)
       expect(calls).toHaveLength(1)
       const refusal = (
         decodeResponse(calls[0]!.text) as {

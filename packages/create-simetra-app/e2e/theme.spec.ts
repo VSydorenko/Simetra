@@ -6,7 +6,12 @@ import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import type { Browser, Locator, Page } from "@playwright/test"
-import { contextWithCookie, settle, watchDataFn } from "./browser"
+import {
+  contextWithCookie,
+  refuseCountryWrite,
+  settle,
+  watchDataFn,
+} from "./browser"
 import { test, expect, TEMPLATE, type App } from "./fixtures"
 import { decodeResponse, encodePayload } from "./serialization"
 import { compileCss, PLATFORM } from "./theme-tailwind-css"
@@ -162,7 +167,10 @@ interface HydrationFrame {
   tops: Array<[string, number]>
 }
 
-/** Записувач кадрів списку від першого кадру з рядками. */
+/**
+ * Записувач кадрів списку від першого кадру з рядками; далі пише й порожні,
+ * інакше блимання пройшло б.
+ */
 async function recordRows(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const frames: HydrationFrame[] = []
@@ -171,13 +179,14 @@ async function recordRows(page: Page): Promise<void> {
       const scroll = document.querySelector("[data-scroll=list]")
       const box = scroll?.getBoundingClientRect()
       const slots = [...(scroll?.querySelectorAll("[data-row-key]") ?? [])]
-      if (box !== undefined && slots.length > 0) {
+      if (slots.length > 0 || frames.length > 0) {
         const next = {
           hydrated: document.documentElement.hasAttribute("data-hydrated"),
-          height: getComputedStyle(slots[0]!).height,
+          height:
+            slots[0] === undefined ? "" : getComputedStyle(slots[0]).height,
           tops: slots.flatMap((slot): Array<[string, number]> => {
             const rect = slot.getBoundingClientRect()
-            return rect.bottom > box.top && rect.top < box.bottom
+            return rect.bottom > box!.top && rect.top < box!.bottom
               ? [[slot.getAttribute("data-row-key")!, rect.top]]
               : []
           }),
@@ -244,11 +253,10 @@ for (const { name, viewport, density, height } of [
       expect(frames[0]!.hydrated).toBe(false)
       expect(frames.some((frame) => frame.hydrated)).toBe(true)
       const settled = frames.at(-1)!.tops
-      const tops = new Map(settled)
+      expect(settled.length).toBeGreaterThan(0)
       for (const frame of frames) {
         expect(frame.height).toBe(`${height}px`)
-        expect(frame.tops[0]?.[0]).toBe(settled[0]?.[0])
-        for (const [key, top] of frame.tops) expect(top).toBe(tops.get(key))
+        expect(frame.tops).toEqual(settled)
       }
 
       const scroll = page.locator("[data-scroll=list]")
@@ -289,11 +297,13 @@ test("a density change outside React keeps the first visible row in place", asyn
     const scroll = page.locator("[data-scroll=list]")
     const rows = (await view(scroll)).total / 40
     expect(rows).toBeGreaterThanOrEqual(MIN_ROWS)
-    await scrollTo(scroll, 100 * 40)
+    // Не на межі рядка: тримається й частково схований перший рядок
+    await scrollTo(scroll, 100 * 40 + 13)
     await expect
       .poll(async () => (await view(scroll)).slots[0]?.index)
       .toBe(100)
     const first = (await view(scroll)).slots[0]!
+    expect(first.top).toBeCloseTo(-13, 0)
 
     await setRoot(page, "density", "compact")
     await expect.poll(async () => (await view(scroll)).total).toBe(rows * 34)
@@ -454,6 +464,8 @@ test("at 390 px nothing scrolls sideways and a refused row says so", async ({
     PHONE,
     app.users.b.cookie
   )
+  // Якби підміна не спрацювала, «Зберегти» записав би рядок B
+  let restore = async () => {}
   try {
     await open(app, page, "/clients")
     expect(await sideways(page)).toBe(0)
@@ -461,33 +473,22 @@ test("at 390 px nothing scrolls sideways and a refused row says so", async ({
     const key = await row.getAttribute("data-row-key")
     await openFirstCard(page)
     expect(await sideways(page)).toBe(0)
+    const old = await description(page).inputValue()
+    restore = async () => {
+      await app.query("UPDATE app.client SET description = $1 WHERE id = $2", [
+        old,
+        key,
+      ])
+    }
 
-    // Відмова без запису в базу: сервер отримує неіснуючу країну
-    await page.route(
-      `**/_serverFn/${app.functionId("dataFn")}`,
-      async (route) => {
-        const body = JSON.parse(route.request().postData() ?? "{}") as {
-          t: unknown
-        }
-        const { data } = decodeResponse(JSON.stringify(body.t)) as {
-          data: {
-            request: { type: string; operation?: { values?: object } }
-          }
-        }
-        if (data.request.type !== "run") return route.continue()
-        data.request.operation!.values = {
-          ...data.request.operation!.values,
-          country_id: "00000000-0000-4000-8000-000000000000",
-        }
-        await route.continue({ postData: encodePayload(data) })
-      }
-    )
+    const rewritten = await refuseCountryWrite(page, app)
     await description(page).fill("refused on the phone")
     await action(page, "Save").click()
     await expect(page.locator("[data-region=card]")).toHaveAttribute(
       "data-draft",
       "failed"
     )
+    expect(rewritten()).toBe(1)
     expect(await sideways(page)).toBe(0)
     await page.getByRole("link", { name: "Clients" }).click()
     await page.getByRole("button", { name: "Leave" }).click()
@@ -502,6 +503,7 @@ test("at 390 px nothing scrolls sideways and a refused row says so", async ({
     expect(await sideways(page)).toBe(0)
   } finally {
     await context.close()
+    await restore()
   }
 })
 
