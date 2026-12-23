@@ -417,6 +417,106 @@ CREATE FUNCTION public.leaf_fn() RETURNS int LANGUAGE sql STABLE SET search_path
     expect(found).toHaveLength(1)
   })
 
+  const READS = "'SELECT sum(qty) FROM public.stock_totals'"
+  const LEAF = `CREATE FUNCTION public.leaf_fn(i public.item) RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS ${READS};`
+  // Кожен вид посилання, яким запит рухів досягає регістра через код моделі.
+  it.each([
+    [
+      "a function called as an attribute in a view",
+      "SELECT v.total FROM public.v_items v ORDER BY 1",
+      `${LEAF}\nCREATE VIEW public.v_items AS SELECT i.leaf_fn AS total FROM public.item i;`,
+    ],
+    [
+      "a function called as an attribute of a composite in a view",
+      "SELECT v.total FROM public.v_items v ORDER BY 1",
+      `${LEAF}\nCREATE VIEW public.v_items AS SELECT (i).leaf_fn AS total FROM public.item i;`,
+    ],
+    [
+      "an aggregate over a function",
+      "SELECT public.agg_fn(i.id) FROM public.item i ORDER BY 1",
+      `CREATE FUNCTION public.step_fn(s numeric, i uuid) RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS ${READS};
+CREATE AGGREGATE public.agg_fn(uuid) (SFUNC = public.step_fn, STYPE = numeric);`,
+    ],
+    [
+      "a plpgsql body",
+      "SELECT public.body_fn() ORDER BY 1",
+      `CREATE FUNCTION public.body_fn() RETURNS numeric LANGUAGE plpgsql STABLE SET search_path = '' AS $$ BEGIN RETURN (SELECT sum(qty) FROM public.stock_totals); END $$;`,
+    ],
+    [
+      "literal dynamic text in a plpgsql body",
+      "SELECT public.body_fn() ORDER BY 1",
+      `CREATE FUNCTION public.body_fn() RETURNS numeric LANGUAGE plpgsql STABLE SET search_path = '' AS $$ DECLARE n numeric; BEGIN EXECUTE 'SELECT sum(qty) FROM public.stock_totals' INTO n; RETURN n; END $$;`,
+    ],
+    [
+      "a default argument",
+      "SELECT public.outer_fn() ORDER BY 1",
+      `CREATE FUNCTION public.inner_fn() RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS ${READS};
+CREATE FUNCTION public.outer_fn(n numeric DEFAULT public.inner_fn()) RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS 'SELECT n';`,
+    ],
+  ])("read through %s", async (_name, query, shared) => {
+    const found = await reads(query, shared)
+    expect(found.map((d) => d.params?.register)).toEqual(["Stock"])
+  })
+
+  it("every overload of a called name is judged (fail-closed)", async () => {
+    const found = await reads(
+      "SELECT public.helper() ORDER BY 1",
+      `CREATE FUNCTION public.helper() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS 'SELECT 1';
+CREATE FUNCTION public.helper(n int) RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS ${READS};`
+    )
+    expect(found).toHaveLength(1)
+  })
+
+  // Тіло, якого обхід не прочитав, не проходить мовчки: його відмовляє
+  // перелік операторів тіла, борг теж.
+  it("a body with dynamic text the walk cannot read is an error", async () => {
+    const result = await compile(
+      await acceptDebt(
+        metaFiles({
+          "project.meta.json": project(),
+          ...salesDocument({}, { posting: undefined }),
+          [SALE_SQL]: block("SELECT public.body_fn('stock_totals') ORDER BY 1"),
+          [SHARED]: `CREATE FUNCTION public.body_fn(t text) RETURNS numeric LANGUAGE plpgsql STABLE SET search_path = '' AS $$ DECLARE n numeric; BEGIN EXECUTE 'SELECT sum(qty) FROM public.' || t INTO n; RETURN n; END $$;`,
+        })
+      )
+    )
+    expect(
+      result.diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => d.code)
+    ).toEqual(["sql.function-body-statement"])
+  })
+
+  it.each([
+    [
+      "a column named like a function without parameters",
+      "SELECT v.leaf_fn FROM public.v_items v ORDER BY 1",
+      `CREATE FUNCTION public.leaf_fn() RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS ${READS};
+CREATE VIEW public.v_items AS SELECT i.leaf_fn FROM (SELECT 1 AS leaf_fn) i;`,
+    ],
+    // Обгортка блоку виконує його з порожнім `search_path`: `i.leaf_fn` там
+    // не розв'язується у функцію схеми застосунку.
+    [
+      "a column of the query itself named like a function",
+      "SELECT i.leaf_fn FROM (SELECT 1 AS leaf_fn) i ORDER BY 1",
+      LEAF,
+    ],
+    [
+      "a function named like a view that reads the register",
+      "SELECT public.same_name() ORDER BY 1",
+      `CREATE FUNCTION public.same_name() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS 'SELECT 1';
+CREATE VIEW public.same_name AS SELECT qty FROM public.stock_totals;`,
+    ],
+    [
+      "a view named like a function that reads the register",
+      "SELECT s.n FROM public.same_name s ORDER BY 1",
+      `CREATE FUNCTION public.same_name() RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS ${READS};
+CREATE VIEW public.same_name AS SELECT 1 AS n;`,
+    ],
+  ])("clean: %s", async (_name, query, shared) => {
+    expect(await reads(query, shared)).toEqual([])
+  })
+
   it("a query without register reads is clean", async () => {
     expect(
       await reads(

@@ -4681,9 +4681,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "posting.movements-reads-register": {
     en: (p) =>
-      `The movement query block at line ${p.line} reads accumulation register "${p.register}" (${p.relation}), directly or through a view or SQL function`,
+      `The movement query block at line ${p.line} reads accumulation register "${p.register}" (${p.relation}), directly or through a view or function`,
     uk: (p) =>
-      `Блок запиту рухів у рядку ${p.line} читає регістр накопичення "${p.register}" (${p.relation}) прямо або через подання чи SQL-функцію`,
+      `Блок запиту рухів у рядку ${p.line} читає регістр накопичення "${p.register}" (${p.relation}) прямо або через подання чи функцію`,
     hint: {
       en: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement.",
       uk: "Запит рухів виконується один раз до замків ключів, тож його рядки не мають залежати від залишків регістра: читайте лише документи й довідники або використайте рух конструктора.",
