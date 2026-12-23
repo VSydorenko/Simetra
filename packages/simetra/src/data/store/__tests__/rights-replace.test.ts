@@ -362,7 +362,9 @@ describe("the pass on a snapshot replacement", () => {
     expect(linesOf(core, 1)?.lines).toHaveLength(1)
   })
 
-  it("drops lines of an owner without a header when the replacement repeats a snapshot that denies its pair", async () => {
+  // Рядки без шапки, які вже в сховищі, прибирає прохід (`the known lift drops
+  // stored lines of an unknown owner scope …`); тут — вхід для них.
+  it("takes no lines of a denied pair from a lagging replica, nor after the same snapshot again", async () => {
     const { core, fake } = harness({ mode: "manual" })
     await firstSnapshot(core)
     seed(fake, 1, 1)
@@ -370,17 +372,18 @@ describe("the pass on a snapshot replacement", () => {
     grant(fake, ONLY_T())
     core.requestRights()
     await settle()
-    // Рядки ТЧ без шапки, що прослизнули після знімка (напр. репліка, що
-    // відстає в правах): у сховищі з невідомим скоупом.
+    // Репліка, що відстає в правах, і далі віддає ТЧ і шапку забороненої пари:
+    // шапку сховище відкидає, а пару рядків каже лише сама відповідь.
     const owned = core.view(section(1))
     watch(owned)
     await settle()
+    expect(fake.pending.length).toBeGreaterThan(0)
     fake.deliverAll()
     await settle()
-    // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
-    expect(linesOf(core, 1)?.scope).toBe(S)
-    // Той самий заборонний знімок ще раз: об'єкт нічого не втратив, але
-    // рядки без відомого скоупу заміна прибирає.
+    expect(fake.pending).toEqual([])
+    expect(linesOf(core, 1)).toBeUndefined()
+    expect(rowsOf(core).get(key(1))).toBeUndefined()
+    // Той самий заборонний знімок ще раз.
     grant(fake, ONLY_T())
     core.requestRights()
     await settle()
@@ -777,23 +780,25 @@ describe("the snapshot barrier", () => {
     expect(owned.getSnapshot().section?.lines).toHaveLength(1)
   })
 
-  it("writes a read of the pair that started after the snapshot was applied", async () => {
+  // Рядок 20 звіту вердикту: заборона діє за будь-якого віку читання.
+  it("refuses a read of the pair that started after the snapshot was applied", async () => {
     const { core, fake } = harness({ mode: "manual" })
     await firstSnapshot(core)
     seed(fake, 1, 1)
     grant(fake, ONLY_T())
     core.requestRights()
     await settle()
-    // Пізніше читання сервер виконав після транзакції знімка: його судила RLS.
+    // Рядок віддала репліка, що відстає в правах: сервер після транзакції знімка
+    // його вже не показав би.
     const header = core.view(card(1))
     watch(header)
     await settle()
+    expect(fake.pending).toHaveLength(1)
     fake.deliverAll()
     await settle()
-    expect(header.getSnapshot()).toMatchObject({
-      status: "ready",
-      rows: [{ key: key(1) }],
-    })
+    expect(header.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
+    expect(rowsOf(core).get(key(1))).toBeUndefined()
+    expect(fake.pending).toEqual([])
   })
 
   it("re-reads once the lines of an owner without a header that the barrier dropped from the first packet (row 22: a replica answers the header part with no row, R12 decision)", async () => {
@@ -2698,9 +2703,9 @@ describe("the root create exception (client-data.md «Виняток create ко
     return { view, held }
   }
 
-  // Чинний знімок уже забороняє T, а відстала в правах репліка принесла її
-  // рядок після нього: пара не належить кореню, та прохід зняття судить усі.
-  it("the known lift purges a row of another denied pair that a lagging replica brought after the snapshot", async () => {
+  // Чинний знімок уже забороняє T, а відстала в правах репліка віддає її рядок
+  // після нього: пара не належить кореню, тож його вікно її не відкриває.
+  it("a row of another denied pair that a lagging replica gives after the snapshot is not stored, in the window or after its known lift", async () => {
     const h = await opened()
     grant(h.fake, scopes(S))
     h.core.requestRights()
@@ -2713,15 +2718,13 @@ describe("the root create exception (client-data.md «Виняток create ко
     const view = h.core.view(card(5))
     watch(view)
     await settle()
-    expect(rowsOf(h.core).get(key(5))?.scope).toBe(T)
+    const none = { status: "ready", rows: [] }
+    expect(rowsOf(h.core).get(key(5))).toBeUndefined()
+    expect(view.getSnapshot()).toMatchObject(none)
     h.fake.releaseRights()
     await settle()
     expect(rowsOf(h.core).get(key(5))).toBeUndefined()
-    expect(view.getSnapshot()).toMatchObject({
-      status: "purged",
-      reason: "access-changed",
-      rows: [],
-    })
+    expect(view.getSnapshot()).toMatchObject(none)
   })
 
   /**

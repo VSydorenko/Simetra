@@ -448,7 +448,7 @@ describe("tail re-read", () => {
     return { ...h, handle, sub, reads, moment }
   }
 
-  it("re-reads a stale-inserted key once", async () => {
+  it("re-reads a key written stale once", async () => {
     const { fake, handle, reads, moment } = await staleInsert()
     fake.take().answer(moment)
     await settle()

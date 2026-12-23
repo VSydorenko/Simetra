@@ -239,6 +239,7 @@ reason?; since? }`. `stale` — запис живий, але чекає під�
 | `object-store.ts::clearMarks` | `minVersion.epoch`, `stale.hidden.epoch` | у вердикт (`lifts`) |
 | `object-store.ts::markerPut` | `stale.hidden.epoch` | у вердикт |
 | `object-store.ts::put`, `insert`, `writeBack` з помічниками `buried` і `lost` | предикати, `removed.epoch` | у вердикт |
+| `object-store.ts::markerRejected` | `removed.epoch`, надгробок K: `since` відмови маркера | у вердикт разом з `markerPut` |
 | `object-store.ts::remove` | `removed.epoch` (повторна позначка) | у вердикт (`lifts`) |
 | `object-store.ts::remove`, виклик `buried` | надгробок K і P_s | у вердикт (вид `absence`) |
 | `readers.ts::rejectedSince` | `removed.epoch`, `buriedSince` | зникає (`since` у `PutResult`) |
@@ -248,7 +249,7 @@ reason?; since? }`. `stale` — запис живий, але чекає під�
 | `subsets.ts::placeOwnerHeader` | `removed.epoch` проти `since` вимоги; `ownerHeaderRead` проти `removed.proof` | виняток: порядок доказів шапки, не епоха читання |
 | `core.ts::hideNarrowed` | `flightEpoch`, `rereadEpochs` проти епохи звуження | виняток: постановка звуження — кого перечитати, а не що писати |
 | `writer.ts::invalidateLoads` | `flightEpoch` проти епохи звуження | виняток: постановка звуження — яке завантаження перезапустити |
-| `core.ts`, довіра після гідратації | `writtenEpoch`, `sectionRead`, `rereadEpochs` проти `hydrationEpoch` | виняток: епоха гідратації, не позначка прав |
+| `core.ts`, довіра після гідратації | `writtenEpoch`, `stale.hidden.epoch`, `sectionRead`, `rereadEpochs` проти `hydrationEpoch` | виняток: епоха гідратації, не позначка прав; рядок, схований після гідратації, недовіреного не покаже |
 | `core.ts::noteAnswered` | `firstRights.appliedEpoch` | виняток: суд відповіді `rights` |
 | `core.ts` `ops.putSection` | `rights.appliedEpoch` | виняток: відображення на `barred` (борг §2) |
 | `core.ts` `promised` | епоха польоту проти епохи вимоги | виняток: не позначка |

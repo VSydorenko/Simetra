@@ -1824,7 +1824,8 @@ export function createCore(options: {
       ownerVersion,
       versionEpoch,
       readEpoch,
-      ownerScope
+      ownerScope,
+      headerScope
     ) {
       if (staleObjects.has(o.name)) return undefined
       const result = o.sections.put(
@@ -1836,7 +1837,8 @@ export function createCore(options: {
         versionEpoch,
         readEpoch,
         ownerScope,
-        "owner-section"
+        "owner-section",
+        headerScope
       )
       if (result === "written") {
         touchSection(o, owner)
@@ -2361,12 +2363,18 @@ export function createCore(options: {
     const stale = (o: ObjectState, keys: Iterable<Key>) => {
       for (const key of keys) {
         const e = o.rows.get(key)
-        // `removed` не лишає недовірених значень; слот `hidden` (без значень)
-        // лишається: лише читання після гідратації знімає позначку.
+        // `removed` не лишає недовірених значень; слот `hidden` самої гідратації
+        // (без значень) лишається: лише читання після неї знімає позначку.
+        // Рядок, схований уже після гідратації, недовіреного не покаже: зняти
+        // сховання може лише читання, новіше за нього, а воно пише значення.
+        // Відповідь забороненої пари значень не пише, тож без цієї умови
+        // вимога стояла б без кінця.
+        const { hidden } = e?.stale ?? {}
         if (
           e !== undefined &&
           e.removed === undefined &&
-          e.writtenEpoch < hydrationEpoch
+          e.writtenEpoch < hydrationEpoch &&
+          (hidden === undefined || hidden.epoch < hydrationEpoch)
         )
           return true
       }

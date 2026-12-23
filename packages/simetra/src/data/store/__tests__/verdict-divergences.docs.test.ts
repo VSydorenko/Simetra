@@ -32,46 +32,6 @@ interface Approved extends Pick<Divergence, "n" | "read" | "main" | "target"> {
 }
 
 const APPROVED: readonly Approved[] = [
-  // Нижча версія нічого не доводить про скоуп: видимий рядок стоїть.
-  {
-    n: 27,
-    read: 20,
-    main: seen({ values: { title: 40 }, hidden: true, tail: true }),
-    target: seen({ values: { title: 40 } }),
-    cells: [
-      "read; live; P:T; pair T; version lower",
-      "read; live; DP; pair T; version lower",
-    ],
-  },
-  // Схований запис уже дістав свій хвіст, коли його ховали.
-  {
-    n: 28,
-    read: 20,
-    main: seen({ values: { title: 10 }, hidden: true, tail: true }),
-    target: seen({ values: { title: 10 }, hidden: true }),
-    cells: [
-      "read; EH<R; P:T; pair T; version lower",
-      "read; EH<R; DP; pair T",
-      "read; EH<R; DP; pair T; version lower",
-    ],
-  },
-  // Те саме за HM чи HZ на K чи P_s; хвіст обов'язковий: його перечитує сервер.
-  {
-    n: 29,
-    read: 20,
-    main: seen({ values: { title: 40 }, hidden: true, tail: true }),
-    target: seen({ values: { title: 40 }, tail: true }),
-    cells: [
-      "read; live; HM,P:T; pair T; version lower",
-      "read; live; HM,DP; pair T; version lower",
-      "read; live; HM*,P:T; pair T; version lower",
-      "read; live; HM*,DP; pair T; version lower",
-      "read; live; HZ:K,P:T; pair T; version lower",
-      "read; live; HZ:K,DP; pair T; version lower",
-      "read; live; HZ:S,P:T; pair T; version lower",
-      "read; live; HZ:S,DP; pair T; version lower",
-    ],
-  },
   // Запис є, гоїть хвіст: лише тут `main` мав ще й вимогу.
   {
     n: 42,

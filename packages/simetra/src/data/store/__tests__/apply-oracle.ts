@@ -363,7 +363,6 @@ const PAGES = [
   ...(["readFull", "readFull over", "writePage replace"] as const),
   ...(["writePage append", "writePage prepend"] as const),
 ]
-const WITH = [...PAGES, "readCard", "writeAgain card"] as const
 const DEMANDS = [...PAGES, "readCard", ...WITHOUT, "target"] as const
 
 const own = (title: number, more: Partial<Observation> = {}) =>
@@ -436,11 +435,7 @@ export const OUTCOMES: readonly Outcome[] = [
   {
     input: { ...none, marks: ["DP<R"], pair: "T" },
     ...{ verdict: "reject denied", sees: seen({}) },
-    on: [
-      { divergence: 39, at: WITH },
-      { divergence: 40, at: [...WITHOUT, "target"] },
-      HINT,
-    ],
+    on: [HINT],
   },
   {
     ...{ input: { ...live, absent: true }, verdict: "removed divergent" },

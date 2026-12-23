@@ -185,36 +185,30 @@ describe("the version of the signal after the write", () => {
     expect(await settled(input)).toMatchObject({ waits: true, paused: 1 })
   })
 
-  divergentCell({
-    divergence: 49,
-    title: "a slot, the pair of the answer is buried in its flight",
-    expected: seen({ removed: true, tail: true }),
-    async observe() {
-      const w = await openRow(BOTH)
-      w.fake.setObjectScopes(TASK, [T])
-      await w.reread()
-      w.fake.setObjectScopes(TASK, undefined)
-      expect(w.entry()).toMatchObject({ removed: true, min: undefined })
-      const version = w.fake.edit(TASK, K1, { title: "20", org: T })
-      w.hold()
-      w.until(19)
-      await w.signal(version + 5)
-      expect([w.epochs.now(), w.keyReads()]).toEqual([20, 1])
-      w.commit((c) => c.purge(TASK, { scope: T }))
-      expectMarks(w, { object: TASK, key: K1 }, ["P:T"], 20)
-      w.fake.take(isKeys).answer()
-      await settle()
-      const { removed, min } = w.entry()
-      const tail = w.keyReads() === 1
-      const minVersion = min === version + 5
-      // Дочитування справжнє: без хвоста воно єдине читання після паузи.
-      if (minVersion && !tail) {
-        await vi.advanceTimersByTimeAsync(PAUSE)
-        expect(w.keyReads()).toBe(1)
-      }
-      w.close()
-      return { read: 20, seen: seen({ removed, tail, minVersion }) }
-    },
+  it("a slot, the pair of the answer is buried in its flight", async () => {
+    const w = await openRow(BOTH)
+    w.fake.setObjectScopes(TASK, [T])
+    await w.reread()
+    w.fake.setObjectScopes(TASK, undefined)
+    expect(w.entry()).toMatchObject({ removed: true, min: undefined })
+    const version = w.fake.edit(TASK, K1, { title: "20", org: T })
+    w.hold()
+    w.until(19)
+    await w.signal(version + 5)
+    expect([w.epochs.now(), w.keyReads()]).toEqual([20, 1])
+    w.commit((c) => c.purge(TASK, { scope: T }))
+    expectMarks(w, { object: TASK, key: K1 }, ["P:T"], 20)
+    w.fake.take(isKeys).answer()
+    await settle()
+    const { removed, min } = w.entry()
+    const tail = w.keyReads() === 1
+    // Лише хвіст: дочитування версії після паузи до нього не додається.
+    await vi.advanceTimersByTimeAsync(PAUSE)
+    expect(w.keyReads()).toBe(1)
+    w.close()
+    expect(seen({ removed, tail, minVersion: min !== undefined })).toEqual(
+      seen({ removed: true, tail: true })
+    )
   })
 })
 

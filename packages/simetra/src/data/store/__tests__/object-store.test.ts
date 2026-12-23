@@ -201,7 +201,7 @@ describe("ObjectStore.put", () => {
   it("an equal version merges partially", () => {
     const h = harness()
     put(h, row(K1, 1, { status: "Open" }))
-    expect(put(h, partial(K1, 1, { title: "x" }))).toBe("written")
+    expect(put(h, partial(K1, 1, { title: "x", org: S }))).toBe("written")
     expect(h.store.get(K1)?.row?.values).toMatchObject({
       title: "x",
       status: "Open",
@@ -209,11 +209,15 @@ describe("ObjectStore.put", () => {
     })
   })
 
-  it("the first write of a scoped key without the scope column is rejected and goes to the tail", () => {
+  // Такий рядок спиняє межа джерела (`source-scope-field.test.ts`): без пари
+  // суд не знав би, чи вона заборонена.
+  it("a row without its scope column is an unreachable state, stored or not", () => {
     const h = harness()
-    expect(put(h, partial(K1, 1))).toBe("rejected")
+    expect(() => put(h, partial(K1, 1))).toThrow("unreachable")
     expect(h.store.get(K1)).toBeUndefined()
-    expect(h.store.drainTail()).toEqual([K1])
+    put(h, row(K1, 1, { org: T }))
+    expect(() => put(h, partial(K1, 2))).toThrow("unreachable")
+    expect(h.store.get(K1)).toMatchObject({ scope: T, version: 1 })
   })
 
   it.each([
@@ -274,18 +278,10 @@ describe("ObjectStore.put", () => {
     purgeScope(h, S)
     put(h, row(K1, 1, { org: S }))
     expect(put(h, row(K1, 2, { org: T }), early)).toBe("rejected buried")
-    expect(put(h, partial(K1, 2), early)).toBe("rejected buried")
     expect(h.store.get(K1)?.version).toBe(1)
   })
 
-  it("a partial write without the scope column keeps the stored scope", () => {
-    const h = harness()
-    put(h, row(K1, 1, { org: T }))
-    put(h, partial(K1, 2))
-    expect(h.store.get(K1)?.scope).toBe(T)
-  })
-
-  it("a lower version of an evicted key is stale-inserted with minVersion", () => {
+  it("a lower version of an evicted key is written stale with minVersion", () => {
     const h = harness()
     put(h, row(K1, 5))
     own(h, K1)
@@ -295,7 +291,7 @@ describe("ObjectStore.put", () => {
     expect(h.store.drainTail()).toEqual([K1])
   })
 
-  it("stale-inserted → disown → a new read of the same lower version is stale-inserted again", () => {
+  it("written stale → disown → a new read of the same lower version is written stale again", () => {
     const h = harness()
     put(h, row(K1, 5))
     own(h, K1)
@@ -307,7 +303,7 @@ describe("ObjectStore.put", () => {
     expect(h.store.get(K1)?.stale.minVersion?.v).toBe(5)
   })
 
-  it("disown remembers the expected minVersion, not the lower stale-inserted version", () => {
+  it("disown remembers the expected minVersion, not the lower version written stale", () => {
     const h = harness({ limits: { seenMax: 1 } })
     put(h, row(K1, 5))
     own(h, K1)
@@ -323,7 +319,7 @@ describe("ObjectStore.put", () => {
     expect(h.store.get(K1)?.stale.minVersion?.v).toBe(5)
   })
 
-  it("a key without a tombstone from a read older than the horizon is stale-inserted with hidden values", () => {
+  it("a key without a tombstone from a read older than the horizon is written with hidden values", () => {
     const { h, early } = evictedK1()
     expect(put(h, row(K1, 1), early)).toBe("hidden unproven")
     expect(h.store.get(K1)?.stale.hidden).toBeDefined()
@@ -336,7 +332,7 @@ describe("ObjectStore.put", () => {
     expect(h.store.get(K1)?.stale.hidden).toBeUndefined()
   })
 
-  it("an evicted tombstone with version memory kept: the same version read before the delete is stale-inserted hidden, not synced", () => {
+  it("an evicted tombstone with version memory kept: the same version read before the delete is written hidden, not synced", () => {
     const h = harness({ limits: { tombstonesMax: 1 } })
     put(h, row(K1, 1))
     own(h, K1)
@@ -349,7 +345,7 @@ describe("ObjectStore.put", () => {
     expect(h.store.get(K1)?.stale.hidden).toBeDefined()
   })
 
-  it("an evicted pair tombstone: a row of that scope not in the store from an older read is stale-inserted hidden", () => {
+  it("an evicted pair tombstone: a row of that scope not in the store from an older read is written hidden", () => {
     const h = harness({ limits: { tombstonesMax: 1 } })
     const early = h.now()
     purgeScope(h, S)
@@ -684,26 +680,35 @@ describe("ObjectStore scope change under the horizon (I1)", () => {
     expect(h.store.get(K1)?.removed).toBeDefined()
   })
 
-  it("a removed slot restored into a scope whose pair tombstone was evicted is hidden", () => {
+  // Рядок 16 звіту: «сховано» між «видалено» й рядком людині нічого не дає.
+  it("a removed slot returned in a scope whose pair tombstone was evicted stays removed and is re-read", () => {
     const h = harness({ limits: { tombstonesMax: 1 } })
     put(h, row(K1, 1, { org: T }))
     remove(h, K1)
+    h.store.drainTail()
     const early = h.now()
     purgeScope(h, S)
     purgeScope(h, U)
-    expect(put(h, row(K1, 2, { org: S }), early)).toBe("hidden unproven")
-    expect(h.store.get(K1)?.stale.hidden).toBeDefined()
+    expect(put(h, row(K1, 2, { org: S }), early)).toBe("rejected unproven")
+    expect(h.store.get(K1)).toMatchObject({ row: undefined, stale: {} })
+    expect(h.store.get(K1)?.removed).toBeDefined()
+    expect(h.store.drainTail()).toEqual([K1])
   })
 
-  it("the same scope under a raised horizon stays written (no mass stale)", () => {
+  // Рядок 2 звіту: витіснена позначка могла стосуватись і цього рядка. Ціна
+  // хибного збігу кошика — один хвіст, а збережене значення лишається видимим.
+  it("the same scope under a raised horizon: the row stays as it is and is re-read", () => {
     const h = harness({ limits: { tombstonesMax: 1, horizonBuckets: 1 } })
     put(h, row(K1, 1, { org: T }))
     own(h, K1)
     const early = h.now()
     purgeKeys(h, [K2])
     purgeKeys(h, [K3]) // один кошик: горизонт піднято для всіх
-    expect(put(h, row(K1, 2, { org: T }), early)).toBe("written")
-    expect(h.store.get(K1)?.stale.hidden).toBeUndefined()
+    h.store.drainTail()
+    expect(put(h, row(K1, 2, { org: T }), early)).toBe("rejected unproven")
+    expect(h.store.get(K1)).toMatchObject({ version: 1, stale: {} })
+    expect(h.store.drainTail()).toEqual([K1])
+    expect(put(h, row(K1, 2, { org: T }))).toBe("written")
   })
 })
 
@@ -788,14 +793,16 @@ describe("the reason and `since` of a refusal", () => {
     expect(put(h, row(K1, 2, { org: T }), early)).toBe("hidden denied")
   })
 
-  // Слот зніме повтор читання, хоч відкинув рядок надгробок пари.
-  it("a newer slot gives its epoch whatever mark refused the row", () => {
+  // Слот, новіший за читання, сильніший за надгробок пари: повтор його зніме.
+  it("a newer slot gives its epoch over a buried pair", () => {
     const h = harness()
     const early = h.now()
     put(h, row(K1, 1, { org: S }))
     remove(h, K1)
     purgeScope(h, T)
-    expect(put(h, row(K1, 2, { org: T }), early)).toBe("rejected buried 1")
+    expect(put(h, row(K1, 2, { org: T }), early)).toBe(
+      "rejected absent-newer 1"
+    )
   })
 
   it("a tombstone the read has seen gives no `since` under a purged pair", () => {

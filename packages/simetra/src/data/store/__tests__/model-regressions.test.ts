@@ -1,7 +1,11 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { coreInternals, type CoreSession } from "../core"
 import { mutationStatus } from "../mutation-status"
+import type { ViewHandle } from "../types"
+import type { ReadCollector } from "./oracles"
 import {
+  S,
   TASK,
   interruptWithin,
   modelRun,
@@ -17,10 +21,17 @@ import { DISCARD_PAUSE_MS } from "../session"
 import {
   grewAtEdge,
   REVALIDATE_MS,
+  SPECS,
   type Profile,
   type Step,
 } from "./core-model-steps"
-import { runState, runModel, property, BUDGET_MS } from "./core-model"
+import {
+  runState,
+  runModel,
+  runModelOn,
+  property,
+  BUDGET_MS,
+} from "./core-model"
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
@@ -173,40 +184,12 @@ describe("core model regressions", () => {
     expect(writeCounters.ownLeft, "no own row left by the filter").toBe(1)
   })
 
-  // `client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»: сиди
-  // 607855367 і 1865787599 випадкової властивості запису. Наступник черги
+  // `client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»: сид
+  // 1865787599 випадкової властивості запису. Наступник черги
   // ключа (`follow`, `cancelAhead` над відмовою, яку скасовано) пише
   // заголовок, якого фільтр вигляду 6 не приймає; по спорожнінні черги
   // рядок виходить зі складу — дія користувача, а не порушення стабільності.
   it.each([
-    {
-      seed: 607855367,
-      steps: [
-        { t: "slow", v: 6 },
-        {
-          t: "signal",
-          org: false,
-          k: 0,
-          op: "update",
-          ch: 0,
-          ver: 0,
-          change: false,
-        },
-        { t: "unsub", v: 0, release: false },
-        { t: "run", pick: 0, how: "ok", at: 0 },
-        { t: "run", pick: 0, how: "unavailable", at: 0 },
-        { t: "churn", v: 0, scroll: false },
-        { t: "markStale", k: 0, plus: 0 },
-        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
-        { t: "follow", pick: 0 },
-        { t: "answer", pick: 0, how: "ok", at: 0 },
-        { t: "answer", pick: 0, how: "ok", at: 0 },
-        { t: "run", pick: 0, how: "busy", at: 0 },
-        { t: "own", scope: 0, high: false },
-        { t: "access", which: 0 },
-      ],
-      preloaded: false,
-    },
     {
       seed: 1865787599,
       steps: [
@@ -244,6 +227,98 @@ describe("core model regressions", () => {
       expect(writeCounters.ownLeft, "no own row left by the filter").toBe(1)
     }
   )
+
+  // Сид 607855367: наступник черги (`follow`) звіряє базу перечитуванням ключа,
+  // а перший знімок прав ховає пару рядка, доки воно летить. Рядка, старшого за
+  // поховання, суд журналу не віддає (спека вердикту §6.3 «Рядок журналу», §8):
+  // `run` не йде, правка чекає `retry`, тож у вигляді лишається значення сервера.
+  it("a successor whose base re-read met a buried pair settles failed and leaves the server row in view 6 (seed 607855367)", async () => {
+    const steps: Step[] = [
+      { t: "slow", v: 6 },
+      {
+        t: "signal",
+        org: false,
+        k: 0,
+        op: "update",
+        ch: 0,
+        ver: 0,
+        change: false,
+      },
+      { t: "unsub", v: 0, release: false },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "unavailable", at: 0 },
+      { t: "churn", v: 0, scroll: false },
+      { t: "markStale", k: 0, plus: 0 },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "follow", pick: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "busy", at: 0 },
+      { t: "own", scope: 0, high: false },
+      { t: "access", which: 0 },
+    ]
+    resetWriteCounters()
+    const settled: unknown[] = []
+    let left: ReturnType<ViewHandle["getSnapshot"]> | undefined
+    let scope: string | null | undefined
+    let allowed: readonly (string | null)[] | undefined
+    let close = () => {}
+    const observed = (core: CoreSession, reads: ReadCollector) => {
+      const { view, update } = core
+      let filtered: ViewHandle | undefined
+      vi.spyOn(core, "view").mockImplementation((spec) => {
+        const handle = view(spec)
+        if (spec === SPECS[6]) filtered = handle
+        return handle
+      })
+      vi.spyOn(core, "update").mockImplementation((...call) => {
+        const made = update(...call)
+        void made.settled.then((result) => settled.push(result))
+        return made
+      })
+      // Після останнього кроку й зливу, до закриття ядра.
+      close = () => {
+        left = filtered?.getSnapshot()
+        scope = coreInternals(core).objects.get(TASK)!.rows.get(K)?.scope
+        allowed = core
+          .rights()
+          ?.snapshot.rights.filter(
+            (r) => r.object === "task" && r.action === "read"
+          )
+          .map((r) => r.scope)
+        reads.stop()
+        core.close("disposed")
+      }
+    }
+    await modelRun(
+      runModelOn(
+        steps,
+        false,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        false,
+        { beforeWrite: false },
+        observed
+      ).finally(() => close())
+    )
+    expect(settled).toMatchObject([
+      { ok: false, error: { code: "command.busy" } },
+      { ok: false, error: { reason: "base-unread", fate: "not_applied" } },
+    ])
+    expect(writeCounters.ownLeft).toBe(0)
+    expect(left?.rows.find(({ key }) => key === K)).toMatchObject({
+      state: "failed",
+      values: { title: "t1" },
+      mutation: { state: "failed", retry: expect.any(Function) },
+    })
+    // Значення — з пари, яку дозволяє чинний знімок.
+    expect(scope).toBe(S)
+    expect(allowed).toContain(scope)
+  })
+
   // Чужий запис між двома командами й позначкою: «до» першої — версія
   // викликача, тож друга й позначка беруть її «після»; чужий запис лишає
   // цю версію, і сервер відмовляє обом.

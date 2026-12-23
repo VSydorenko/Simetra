@@ -207,7 +207,9 @@ describe("a value without an observed read", () => {
   it("is a violation, also under the write that follows it", () => {
     on.put()
     on.entry().row = { ...on.entry().row!, values: { title: "forged" } }
-    on.write((scope) => on.store.put(scope, partial(K1, 2), on.now(), false))
+    on.write((scope) =>
+      on.store.put(scope, partial(K1, 2, { org: S }), on.now(), false)
+    )
     expect(found(on.journal)).toEqual(["title<no read"])
   })
 

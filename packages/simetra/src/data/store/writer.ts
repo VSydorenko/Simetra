@@ -2005,9 +2005,9 @@ export async function rereadKey(
           removeKeys(ctx, scope, o, [key], startEpoch)
         // У сховище цей рядок уже записав `patchRows` за правилом епох.
         answer =
-          found === undefined
-            ? undefined
-            : { ...found, versionEpoch: heldEpoch(found.versionEpoch) }
+          found !== undefined && answerStands(ctx, o, found, startEpoch)
+            ? { ...found, versionEpoch: heldEpoch(found.versionEpoch) }
+            : undefined
       },
       applyFailed: (_entry, error) =>
         ctx.log({ kind: "listener-failed", error }),
@@ -2020,6 +2020,32 @@ export async function rereadKey(
         if (outcome === "closed") limit.abort()
       },
     }
+  )
+}
+
+/**
+ * The row a re-read by key answered may leave the store (spec write-verdict
+ * §6.3 «Рядок журналу»): no mark stands over it, and the entry, if any, is
+ * neither `removed` nor hidden after the write. Both are needed: a lower
+ * version of a buried pair leaves a live entry, and a proof of absence over an
+ * entry leaves only the slot. For a key with an owner and without one.
+ */
+function answerStands(
+  ctx: WriterContext,
+  o: ObjectState,
+  row: ServerRow,
+  readEpoch: number
+): boolean {
+  const at = {
+    object: o.name,
+    key: row.key,
+    scope: scopeOf(o.entry, row.values),
+  }
+  if (ctx.session.verdict.judge("read", at, readEpoch).act !== "write")
+    return false
+  const e = o.rows.get(row.key)
+  return (
+    e === undefined || (e.removed === undefined && e.stale.hidden === undefined)
   )
 }
 

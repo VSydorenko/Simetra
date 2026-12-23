@@ -70,7 +70,8 @@ export interface SectionStore {
   /**
    * `source: "other"` writes `complete = false` (`client-data.md` «Сховища, власність рядка й версія», «Повнота ТЧ»). `"stale"` — after a
    * switch a `null` answer met lines of the current epoch: they stay, marked
-   * `staleEpoch`, and the caller re-reads the section.
+   * `staleEpoch`, and the caller re-reads the section. `headerScope` — of the
+   * header of the same answer and version, when `ownerScope` is `"unknown"`.
    */
   put(
     scope: Scope,
@@ -81,7 +82,8 @@ export interface SectionStore {
     versionEpoch: string | null,
     readEpoch: number,
     ownerScope: OwnerScope,
-    source: "owner-section" | "other"
+    source: "owner-section" | "other",
+    headerScope?: string | null
   ): "written" | "rejected" | "stale"
   /**
    * Drops sections of owners of this scope and of owners with unknown scope
@@ -158,9 +160,15 @@ export function createSectionStore(options: {
     ownerVersion: number,
     versionEpoch: string | null,
     readEpoch: number,
-    ownerScope: OwnerScope
+    ownerScope: OwnerScope,
+    headerScope: string | null | undefined
   ): boolean {
-    const at = { object, key: owner, scope: ownerScope }
+    const at = {
+      object,
+      key: owner,
+      scope: ownerScope,
+      ...(headerScope === undefined ? {} : { header: headerScope }),
+    }
     const { act } = session.verdict.judge(
       "section",
       at,
@@ -185,10 +193,20 @@ export function createSectionStore(options: {
       versionEpoch,
       readEpoch,
       ownerScope,
-      source
+      source,
+      headerScope
     ) {
       scope.assert()
-      if (stale(owner, ownerVersion, versionEpoch, readEpoch, ownerScope))
+      if (
+        stale(
+          owner,
+          ownerVersion,
+          versionEpoch,
+          readEpoch,
+          ownerScope,
+          headerScope
+        )
+      )
         return "rejected"
       const seen = ownerVersions.get(owner)
       // `null` останньої баченої епохи не змінює: тримана — запис

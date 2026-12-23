@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, it } from "vitest"
  * порівнює лише `verdict.ts`. Межа гарантії — форма коду: значення, що пройшло
  * непрямим потоком, тримає оракул вердикту. Рядки А.7, де порівнюють епохи
  * польоту, вимоги чи прийнятих значень (`hideNarrowed`, `invalidateLoads`,
- * довіра після гідратації, `liftRoots`, `withRetry`), полів позначок не
+ * `liftRoots`, `withRetry`), полів позначок не
  * читають, тож зона їх не бачить.
  */
 
@@ -227,12 +227,9 @@ describe("the effective config", () => {
  */
 const PLACES: readonly (readonly [string, string, string, number])[] = [
   // Іде у вердикт.
-  ["object-store.ts", "buried", "buriedSince", 2],
   ["object-store.ts", "markerPut", "epoch", 1],
-  ["object-store.ts", "insert", "evictedSince", 2],
-  ["object-store.ts", "insert", "hiddenSince", 1],
-  ["object-store.ts", "put", "epoch", 1],
-  ["object-store.ts", "put", "evictedSince", 3],
+  ["object-store.ts", "markerRejected", "epoch", 1],
+  ["object-store.ts", "markerRejected", "tombstoneAt", 1],
   ["overlay.ts", "marked", "markedSince", 1],
   ["receiver.ts", "buriedSinceRead", "buriedSince", 2],
   ["receiver.ts", "evictedSinceRead", "evictedSince", 2],
@@ -247,6 +244,8 @@ const PLACES: readonly (readonly [string, string, string, number])[] = [
   ["core.ts", "putSection", "appliedEpoch", 1],
   ["core.ts", "promised", "epoch", 3],
   ["core.ts", "syncState", "epoch", 2],
+  // Довіра після гідратації: сховання проти епохи гідратації.
+  ["core.ts", "stale", "epoch", 1],
 ]
 
 const nameOf = (node: ts.Node): string | undefined => {

@@ -73,18 +73,14 @@ describe("the places of А.4", () => {
     ...{ write: "written", hide: "hidden", reject: "rejected" },
   }
 
-  async function observe({ place, role, outcome, divergence }: Cell) {
+  async function observe({ place, role, outcome }: Cell) {
     const stage = await stageOf(PLACES[place], role, outcome.input)
     const got = await stage.answer()
     stage.close()
     const { puts, journal } = stage
     // Наслідок справжній: `put` відповів саме так, поза складом його не було.
-    // Рядки 39 і 40 — ті, де `main` пише всупереч вердикту.
     const [act = "", ...why] = outcome.verdict.split(" ")
-    const written = divergence === 39 || divergence === 40
-    const answers = written
-      ? "written"
-      : PUT[act] && [PUT[act], ...why].join(" ")
+    const answers = PUT[act] && [PUT[act], ...why].join(" ")
     const outside = classOf({ place, role, outcome }) === "outside"
     expect(puts.judged[0]).toBe(outside ? undefined : answers)
     for (const read of puts.reads) expect(read).toBe(20)
@@ -595,7 +591,7 @@ describe("`rereadKey` gives its asker only an accepted row", () => {
       const [own, ...more] = st.fake.pending.filter((read) => !view.has(read))
       expect(more).toEqual([])
       mark(st)
-      // `main` віддає рядок і без позначки: незроблена лишилась би зеленою.
+      // Незроблена позначка лишила б кейс доводити інше.
       expectMarks(st, { object: TASK, key: ROW }, names, 50)
       st.fake.take((read) => read === own).answer()
       await done
@@ -614,19 +610,18 @@ describe("`rereadKey` gives its asker only an accepted row", () => {
     expect((await reread(input, () => {})()).seen).toEqual(expected)
   })
 
-  divergentCell({
-    divergence: 45,
-    title: "an owned key removed meanwhile",
-    expected: seen({ removed: true, owned: true }),
-    observe: reread(LIVE, (st) => {
+  // Запис зупиняє рядок без жодної позначки: доказ лишив лише слот.
+  it("an owned key removed meanwhile", async () => {
+    const observe = reread(LIVE, (st) => {
       st.write((s) => st.rows.remove(s, ROW, st.epochs.now()))
-    }),
+    })
+    expect((await observe()).seen).toEqual(seen({ removed: true, owned: true }))
   })
-  divergentCell({
-    divergence: 46,
-    title: "an owned key that moved into a purged pair",
-    expected: seen({ values: { title: 40 }, hidden: true, owned: true }),
-    observe: reread(LIVE, purge({ scope: T }), ["P:T"], T),
+  it("an owned key that moved into a purged pair", async () => {
+    const observe = reread(LIVE, purge({ scope: T }), ["P:T"], T)
+    expect((await observe()).seen).toEqual(
+      seen({ values: { title: 40 }, hidden: true, owned: true })
+    )
   })
   const hide = (st: Stage) => commit(st, (w) => w.hide(TASK, [ROW]))
   const marks: [string, Input["marks"], (st: Stage) => void][] = [
@@ -635,13 +630,9 @@ describe("`rereadKey` gives its asker only an accepted row", () => {
     ["`hide` of the key", ["HM"], hide],
     ["the horizon", ["HZ:K", "HZ:S", "HZ:T"], evict],
   ]
-  for (const [name, names, mark] of marks)
-    divergentCell({
-      divergence: 47,
-      title: `a key without an owner under ${name}`,
-      expected: seen({}),
-      observe: reread(NONE, mark, names),
-    })
+  it.each(marks)("a key without an owner under %s", async (_, names, mark) => {
+    expect((await reread(NONE, mark, names)()).seen).toEqual(seen({}))
+  })
 })
 
 describe("`lifts`: a partial read shows no older lazy value", () => {

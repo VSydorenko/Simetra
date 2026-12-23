@@ -181,8 +181,6 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   "rights-no-barrier": /written past the rights barrier/,
   // Рядки пари, збережені до першого знімка, прохід лишає.
   "rights-first-no-pass": /kept by the rights pass \(first snapshot\)/,
-  // Рядки пари, яку забороняв і попередній знімок, прохід заміни лишає.
-  "rights-pass-by-diff": /kept by the rights pass \(replacement\)/,
   // Прохід прибирає й дозволену пару об'єкта: склад чи `purged` картки.
   "rights-pass-purges-allowed":
     /the rights pass removed .* of an allowed pair|purged by the rights pass of an allowed pair/,
@@ -245,10 +243,10 @@ const SIGNAL_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
 const RIGHTS_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {}
 
 // Дефекти правила втрати доступу (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»): їх ловлять прогони зі знімком прав.
+// `rights-pass-by-diff` ловить мала модель вікна кореня (`rights-lift-model.test.ts`).
 const RIGHTS_DEFECTS: readonly DefectFlag[] = [
   "rights-no-barrier",
   "rights-first-no-pass",
-  "rights-pass-by-diff",
   "rights-pass-purges-allowed",
 ]
 

@@ -49,7 +49,7 @@ vi.mock("../session", async (importOriginal) => {
 
 /** The kinds whose path does not ask the verdict yet; the list only shrinks. */
 const NOT_MOVED: ReadonlySet<Kind> = new Set<Kind>([
-  ...(["read", "marker", "journal", "restore"] as const),
+  ...(["marker", "journal", "restore"] as const),
 ])
 
 /**
@@ -89,9 +89,9 @@ describe("the target table А.2", () => {
       reasons.set(kind, (reasons.get(kind) ?? 0) + 1)
       expect([got.verdict, got.since]).toEqual([expectedVerdict(cell), since])
     }
-    // Звільнена клітинка мусить справді порушувати, інакше звільнення зайве.
-    if (cell.leaks) expect(got.journal.violations).not.toEqual([])
-    else expect(got.journal.violations).toEqual([])
+    // Значення самої відповіді порушенням не буває: лише підготоване.
+    const old = new Set(got.journal.violations.map((v) => v.source?.at))
+    expect([...old]).toEqual(cell.outlives ? [10] : [])
     const { counts, marks } = got.journal
     judged.values += counts.values
     judged.lines += counts.lines
@@ -154,10 +154,6 @@ describe("the data of the table", () => {
   const ABSORBED: Record<string, string> = {
     "read; EH<R; DP; pair T; version lower":
       "a denied move of a hidden row leaves it as it is too",
-    "read; RS>R; DP; pair T":
-      "on `main` the slot alone refuses it; only the target drops the tail",
-    "read; RS>R; DP<R; pair T":
-      "on `main` the slot alone refuses it; only the target drops the tail",
     "read; live; HM; epoch null":
       "the first null answer keeps the values and queues the tail too",
     "marker; EH>R; no marks; copy version":

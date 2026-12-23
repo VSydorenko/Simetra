@@ -155,18 +155,29 @@ describe("the lines of a tabular section", () => {
     expect(judge(S)).toEqual(refused("buried"))
   })
 
-  it("a denied pair refuses the read older than the snapshot", () => {
+  it("a denied pair refuses a read of any age", () => {
     epochs.buryPair(OBJECT, S)
     deny(S)
     expect(judge(S)).toEqual(refused("denied"))
-    expect(judge(S, undefined, epochs.now())).toEqual({ act: "write" })
-    // Заборона не прикриває горизонту: він відкидає й новіше за знімок читання.
+    expect(judge(S, undefined, epochs.now())).toEqual(refused("denied"))
+    // Заборона сильніша за горизонт: він лише каже, що позначка могла бути.
     open(1)
     deny(S)
     const later = epochs.now()
     epochs.bury(PAIR)
     evict()
-    expect(judge(S, undefined, later)).toEqual(refused("unproven"))
+    expect(judge(S, undefined, later)).toEqual(refused("denied"))
+  })
+
+  it("an unknown pair asks the denial of the header of the same answer, and only that", () => {
+    const lines = (header?: string | null) => {
+      const at = { object: OBJECT, key: K1, scope: "unknown", header } as const
+      return verdict.judge("section", at, epochs.now())
+    }
+    deny(T)
+    expect(lines()).toEqual({ act: "write" })
+    expect(lines(S)).toEqual({ act: "write" })
+    expect(lines(T)).toEqual(refused("denied"))
   })
 
   it("the denial of one pair does not name the burial of the other", () => {

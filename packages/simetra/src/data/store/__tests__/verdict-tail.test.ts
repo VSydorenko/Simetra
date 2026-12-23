@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ViewSpec } from "../types"
-import { PLACES, ROW, stageOf, type Input } from "./apply-oracle"
+import { BEFORE, PLACES, ROW, stageOf, type Input } from "./apply-oracle"
 import {
   TASK,
   isKeys,
@@ -11,7 +11,7 @@ import {
 } from "./core-support"
 import { T, scopes } from "./rights-support"
 import { K1, K2, K3, S } from "./store-support"
-import { divergentCell, seen } from "./verdict-divergences"
+import { seen } from "./verdict-divergences"
 import { expectMarks, type MarkName } from "./verdict-oracle"
 import { openRow, type OpenRow } from "./verdict-world"
 
@@ -43,47 +43,43 @@ describe("the tail after a refused answer over a live row", () => {
     const { values, hidden, removed } = await stage.answer()
     const more = fake.pending.filter((read) => !before.has(read))
     stage.close()
-    // Крім хвоста цього ключа, відповідь не просить нічого.
-    for (const read of more) expect(keysOf(read.query)).toEqual([ROW])
+    // Крім хвоста, відповідь не просить нічого; поховання пари відкидає й
+    // сусідній рядок складу, і хвіст у них один.
+    const refused = input.marks.includes("P:S") ? [BEFORE, ROW] : [ROW]
+    for (const read of more)
+      expect([...keysOf(read.query)].sort()).toEqual(refused)
     expect(more.length).toBeLessThanOrEqual(1)
     const { title } = values as { title: number }
     const row = { values: { title }, hidden, removed }
-    return { read: 20, seen: seen({ ...row, tail: more.length === 1 }) }
+    return seen({ ...row, tail: more.length === 1 })
   }
 
   const kept = seen({ values: { title: 40 }, tail: true })
-  const over = (mark: MarkName) => () =>
-    answered({ entry: "live", marks: [mark] })
-  divergentCell({
-    divergence: 1,
-    title: "the core: the mark of the section owner",
-    expected: kept,
-    observe: over("HM*"),
+  it.each<[string, MarkName]>([
+    ["the mark of the section owner", "HM*"],
+    ["a horizon", "HZ:K"],
+    ["a buried pair", "P:S"],
+  ])("the core: %s", async (_, mark) => {
+    expect(await answered({ entry: "live", marks: [mark] })).toEqual(kept)
   })
-  divergentCell({
-    divergence: 2,
-    title: "the core: a horizon",
-    expected: kept,
-    observe: over("HZ:K"),
-  })
-  divergentCell({
-    divergence: 3,
-    title: "the core: a buried pair",
-    expected: kept,
-    observe: over("P:S"),
-  })
+
+  // І5. Спершу позначка, потім версія: інакше рядок лишився б без хвоста.
+  it.each(["HZ:K", "P:S"] as const)(
+    "the core: %s and a lower version of the same pair",
+    async (mark) => {
+      const input = { entry: "live", marks: [mark], version: "lower" } as const
+      expect(await answered(input)).toEqual(kept)
+    }
+  )
 
   // Знімок старший за читання: рядок пари T приніс відсталий сервер.
   const denied = { entry: "live", marks: ["DP<R"], pair: "T" } as const
-  divergentCell({
-    divergence: 22,
-    title: "the core: a visible row moves into a denied pair",
-    expected: seen({ ...kept, hidden: true }),
-    observe: () => answered(denied),
+  it("the core: a visible row moves into a denied pair", async () => {
+    expect(await answered(denied)).toEqual(seen({ ...kept, hidden: true }))
   })
   it("a lower version from a denied pair changes and asks for nothing", async () => {
     const got = await answered({ ...denied, version: "lower" })
-    expect(got.seen).toEqual(seen({ values: { title: 40 } }))
+    expect(got).toEqual(seen({ values: { title: 40 } }))
   })
 })
 
@@ -116,28 +112,25 @@ describe("a row hidden in a denied pair", () => {
     w.close()
   })
 
-  divergentCell({
-    divergence: 23,
-    title: "the core: the tail brings the same denied pair",
-    expected: seen({ values: { title: 10 }, hidden: true }),
-    async observe() {
-      const w = await movedIntoDenied()
-      expect(w.epochs.now()).toBe(20)
-      w.fake.take(isKeys).answer()
-      await settle()
-      const title = Number(w.rows.get(K1)?.row?.values.title)
-      const { hidden } = w.entry()
-      const tail = w.pending().length > 0
-      w.close()
-      return { read: 20, seen: seen({ values: { title }, hidden, tail }) }
-    },
+  it("the core: the tail brings the same denied pair", async () => {
+    const w = await movedIntoDenied()
+    expect(w.epochs.now()).toBe(20)
+    w.fake.take(isKeys).answer()
+    await settle()
+    const title = Number(w.rows.get(K1)?.row?.values.title)
+    const { hidden } = w.entry()
+    const tail = w.pending().length > 0
+    w.close()
+    expect(seen({ values: { title }, hidden, tail })).toEqual(
+      seen({ values: { title: 10 }, hidden: true })
+    )
   })
 
-  /** Hidden with no tail, as the refused repeat leaves it (row 23). */
+  /** Hidden with no tail: the tail brought the same denied pair. */
   async function hiddenByDenied() {
     const w = await movedIntoDenied()
-    // На `main` повтор рядок показав би, тож того самого стану доводить збій.
-    await w.drain(fail)
+    await w.drain()
+    expect(w.entry()).toMatchObject({ hidden: true })
     return w
   }
   /** Hidden with no tail: the lagging replica gave the tail a lower version. */
@@ -271,24 +264,15 @@ describe("a slot that appeared while the tail was in flight", () => {
     return { w, finish }
   }
 
-  divergentCell({
-    divergence: 17,
-    title: "the core: the tail brings the row",
-    expected: seen({ removed: true, tail: true }),
-    async observe() {
-      const { w, finish } = await slotUnderTail()
-      await finish((read) => read.answer())
-      await settle()
-      const { removed } = w.entry()
-      const tail = w.keyReads() === 1
-      // Поставлений хвіст і повертає рядок: нової події не було.
-      if (tail) {
-        await w.drain()
-        expect(w.entry()).toMatchObject({ shown: "10", removed: false })
-      }
-      w.close()
-      return { read: 20, seen: seen({ removed, tail }) }
-    },
+  it("the core: the tail brings the row", async () => {
+    const { w, finish } = await slotUnderTail()
+    await finish((read) => read.answer())
+    await settle()
+    expect([w.entry().removed, w.keyReads()]).toEqual([true, 1])
+    // Поставлений хвіст і повертає рядок: нової події не було.
+    await w.drain()
+    expect(w.entry()).toMatchObject({ shown: "10", removed: false })
+    w.close()
   })
 
   it("a read started after the slot returns the row", async () => {
@@ -328,10 +312,7 @@ describe("a saved value whose confirming read was refused", () => {
     [reason, "notes", 2] as const,
   ])
 
-  // На `main` відповідь під позначкою пише сам `put` (рядки 1 і 2), тож хвоста
-  // тут ще немає: точний хвіст судять клітинки вище. Б1, закривши їх, міняє
-  // межу на рівність.
-  it.each(cases)("%s, %s: %i requests at most", async (reason, field, most) => {
+  it.each(cases)("%s, %s: %i requests", async (reason, field, count) => {
     const card = { kind: "card", ...AT } as const
     const list = { kind: "full", object: TASK } as const
     // Картка тримає ліниве поле; список просить лише хвіст.
@@ -365,7 +346,7 @@ describe("a saved value whose confirming read was refused", () => {
     expect(isValued(row) && row).toMatchObject({
       ...{ values: value, staleFields: [] },
     })
-    expect(w.reads() - before).toBeLessThanOrEqual(most)
+    expect(w.reads() - before).toBe(count)
     w.close()
   })
 })

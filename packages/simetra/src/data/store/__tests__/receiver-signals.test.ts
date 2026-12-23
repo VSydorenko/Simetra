@@ -1315,7 +1315,7 @@ describe("purge of a pair", () => {
       after: [{ scope: S }, { keys: [key(5)] }],
     },
   ] as const)(
-    "a min-version answer that started before a purge of the $what (a tombstone is alive) sets no mark and sends no re-read",
+    "a min-version answer that started before a purge of the $what (a tombstone is alive) sets no mark and sends only the tail of the refusal",
     async (c) => {
       const { h, sent } = await lateMinVersionAnswer(
         "limits" in c ? c.limits : undefined,
@@ -1324,7 +1324,9 @@ describe("purge of a pair", () => {
           for (const t of "after" in c ? (c.after ?? []) : []) purge(t)
         }
       )
-      expect(h.fake.requests.length).toBe(sent)
+      // Хвіст відмови (рядок 3 звіту вердикту), а не дочитування версії.
+      expect(h.fake.requests.length).toBe(sent + 1)
+      expect(keysOf(h.fake.log.at(-1)!.query)).toEqual([key(1)])
       expect(markOf(h)).toBeUndefined()
       expect(
         h.handle.getSnapshot().rows.find((r) => r.key === key(1))?.state

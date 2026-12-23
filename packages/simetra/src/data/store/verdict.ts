@@ -115,6 +115,12 @@ export interface JudgedKey {
    * and lower, so it proves no move. The version rule is the caller's.
    */
   readonly older?: boolean
+  /**
+   * `section` with an `"unknown"` pair only: the pair of the header the same
+   * answer brought with the version of the lines. The store may have refused
+   * that header, and only its denial is asked.
+   */
+  readonly header?: string | null
 }
 
 /** The marks of an entry that a read may lift. */
@@ -154,17 +160,6 @@ export interface StoreVerdict {
    * entry has now, so the caller asks after the merge.
    */
   lifts(entry: RowEntry, readEpoch: number): Lifted
-  /**
-   * The epoch from which a read may bring a refused row: of the slot `removed`
-   * newer than the read, otherwise of the key tombstone. `undefined` — a repeat
-   * lifts nothing: the pair is buried, or no mark refused the row.
-   */
-  refusedSince(
-    object: ObjectName,
-    key: Key,
-    entry: Pick<RowEntry, "removed"> | undefined,
-    readEpoch: number
-  ): number | undefined
 }
 
 // Сталі: `judge` кличуть на кожен рядок сторінки, і рядок без позначок не має
@@ -353,20 +348,12 @@ export function createVerdict(
     readEpoch: number,
     entry: RowEntry | undefined
   ): Verdict {
-    const found = marks(at.object, at.key, entry, at.scope, readEpoch)
-    if (found.length > 0) {
-      const certain = found.find(({ kind }) => kind === "certain")
-      if (certain !== undefined)
-        return reject(
-          found.some((m) => m.kind === "denied" && m.role === certain.role)
-            ? "denied"
-            : "buried"
-        )
-      // Лише заборона, без певної позначки, означає читання, новіше за знімок:
-      // шапку такої пари сховище ще пише, і вигляд ТЧ без рядків читав би їх
-      // по колу.
-      if (found.some(({ kind }) => kind !== "denied")) return reject("unproven")
-    }
+    const mark = decisive(marks(at.object, at.key, entry, at.scope, readEpoch))
+    if (mark !== undefined) return reject(reasonOf(mark))
+    // Шапку забороненої пари сховище відкинуло, тож пара рядків невідома, і без
+    // цього питання вони пройшли б.
+    if (at.header !== undefined && epochs.denied(pairId(at.object, at.header)))
+      return reject("denied")
     // Шапку сховано після старту читання: рядки ТЧ показали б те, що ховає
     // вона. Слот `removed` відкидає за будь-якої епохи (`client-data.md`
     // «Сховища, власність рядка й версія», «Відсутній рядок»): знімає його лише
@@ -428,14 +415,6 @@ export function createVerdict(
             defects.has("hide-lifted-by-older-read")),
         removed: removed !== undefined && readEpoch >= removed.epoch,
       }
-    },
-    refusedSince(object, key, entry, readEpoch) {
-      const slot = entry?.removed?.epoch
-      if (slot !== undefined && slot > readEpoch) return slot
-      // Епоха самого надгробка, а не мить відмови: читання, що стартувало між
-      // ними, рядок уже приймає, тож просити ще одне нема чого.
-      const at = epochs.tombstoneAt(keyId(object, key))
-      return at !== undefined && at > readEpoch ? at : undefined
     },
   }
 }

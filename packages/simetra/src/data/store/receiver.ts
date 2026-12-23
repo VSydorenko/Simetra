@@ -951,10 +951,8 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const absent = plan.stored.filter(
       (key) => isHeld(key) && !returned.has(key)
     )
-    if (
-      w.apply(object, { rows, absent }, readEpoch, versionEpoch) === "discarded"
-    )
-      return
+    const written = w.apply(object, { rows, absent }, readEpoch, versionEpoch)
+    if (written === "discarded") return
     for (const key of plan.stored) {
       const row = returned.get(key)
       const signal = signals.keys.get(key)
@@ -963,13 +961,14 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       // затримка) — ключ чекає мінімальну версію й дочитується. Звичайне
       // перечитування `stale` не ставить.
       if (row.version >= signal.version) continue
-      // Ключ чи його пара, поховані з початку читання (purge каналом,
+      // Ключ чи пара рядка, поховані з початку читання (purge каналом,
       // правами, ключа): відповідь, що стартувала до purge, після нього
       // нічого не пише й не шле — ні позначки мінімальної версії рядку, який
-      // вигляди тримають уже з новішого читання, ні дочитування (як
-      // `markNewRow`).
+      // вигляди тримають уже з новішого читання, ні дочитування. Рядок гоїть
+      // хвіст самої відмови.
+      const put = written.get(row.key)
+      if (put?.result === "rejected" && put.reason === "buried") continue
       const scope = o.rows.get(key)?.scope ?? null
-      if (buriedSinceRead(object, key, scope, readEpoch)) continue
       // Лише горизонт витіснення: надгробок міг бути purge, а міг — хибним
       // збігом кошика. Реакція та сама, що в сховищах (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»):
       // сховати значення й перечитати ключ без `minVersion` — позначка, яку

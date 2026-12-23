@@ -28,7 +28,15 @@ import {
 } from "./core-support"
 import { collectCore } from "./oracles"
 import { TEST_FLIGHT, withSleep } from "../testing/fake-source"
-import { harness, K1, row, S, said, type Harness } from "./store-support"
+import {
+  harness,
+  K1,
+  OBJECT,
+  row,
+  S,
+  said,
+  type Harness,
+} from "./store-support"
 
 /*
  * Перемикання епохи версій бази (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): версії
@@ -291,6 +299,21 @@ describe("store after a switch", () => {
     // Повторна `null`-відповідь (хвіст від репліки) перечитування не крутить.
     expect(put(h, inEpoch(row(K1, 9), null))).toBe("rejected null-epoch-repeat")
     expect(h.store.drainTail()).toEqual([])
+  })
+
+  // Суд позначок іде перед правилом нуль-епохи: повтор без хвоста лишив би рядок
+  // під позначкою без читача.
+  it("a repeated null answer older than a mark is refused by the mark, with a tail", () => {
+    const h = harness()
+    accept(h, EA)
+    accept(h, EB)
+    put(h, inEpoch(row(K1, 2), EB))
+    put(h, inEpoch(row(K1, 9), null))
+    h.store.drainTail()
+    const early = h.now()
+    h.session.epochs.hide(keyId(OBJECT, K1))
+    expect(put(h, inEpoch(row(K1, 9), null), early)).toBe("rejected unproven")
+    expect(h.store.drainTail()).toEqual([K1])
   })
 
   it("the switch marks every row stale; an answer of the new epoch read after it clears the mark", () => {
@@ -984,10 +1007,12 @@ describe("core: the epoch switch", () => {
           await settle()
           expect(h.handle.getSnapshot().rows[0]!.state).toBe("hidden")
           if (!visible) {
-            // Невидимий вигляд читається лише на переході у видимість.
+            // Невидимий вигляд читається лише на переході у видимість; сам
+            // рядок читає хвіст відмови: відповідь старша за сховання.
             vi.advanceTimersByTime(DISCARD_PAUSE_MS)
             await settle()
-            expect(h.fake.pending).toHaveLength(0)
+            expect(h.fake.pending.filter(isWholeList)).toHaveLength(0)
+            expect(h.fake.pending).toHaveLength(1)
             h.core.setVisible(keysView(1, 2), true)
           }
           await deliver(h)

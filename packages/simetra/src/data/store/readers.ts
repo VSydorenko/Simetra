@@ -15,10 +15,12 @@ import {
 } from "./include"
 import { differentEpochs } from "./epoch"
 import {
+  scopeOf,
   seated,
   visibleRow,
   type PutResult,
   type RestoredRow,
+  type RowEntry,
 } from "./object-store"
 import {
   sectionConfirmed,
@@ -96,7 +98,9 @@ export interface StoreOps {
     ownerVersion: number,
     versionEpoch: string | null,
     readEpoch: number,
-    ownerScope: OwnerScope
+    ownerScope: OwnerScope,
+    /** The pair of the header of the same answer; see `SectionStore.put`. */
+    headerScope?: string | null
   ): "written" | "barred" | undefined
   clearOwner(scope: Scope, o: ObjectState, owner: Key): void
   /** Puts a row of a core snapshot (the hydration); see `ObjectStore.restore`. */
@@ -1145,6 +1149,16 @@ async function readSection(
     // відомий і без шапки: інакше «невідомий» скоуп обминав би бар'єр
     // знімка й надгробок пари `(об'єкт, null)`, які судять лише скоуплені.
     const held = o.rows.get(spec.owner)
+    const ofLines = (row: ServerRow | RowEntry | undefined) =>
+      row !== undefined &&
+      !differentEpochs(result.epoch, row.versionEpoch) &&
+      row.version === result.ownerVersion
+    const pair =
+      o.entry.scopeColumn === undefined
+        ? null
+        : held !== undefined && ofLines(held)
+          ? held.scope
+          : "unknown"
     const put = ops.putSection(
       scope,
       o,
@@ -1154,13 +1168,12 @@ async function readSection(
       result.ownerVersion,
       result.epoch,
       readEpoch,
-      o.entry.scopeColumn === undefined
-        ? null
-        : held === undefined ||
-            differentEpochs(result.epoch, held.versionEpoch) ||
-            held.version !== result.ownerVersion
-          ? "unknown"
-          : held.scope
+      pair,
+      // Шапку забороненої пари сховище відкинуло: про пару рядків каже лише
+      // сама відповідь.
+      pair === "unknown" && header !== undefined && ofLines(header)
+        ? scopeOf(o.entry, header.values)
+        : undefined
     )
     // ТЧ, відкинута бар'єром знімка, не рухає `sectionRead`: її змонтований
     // вигляд читає її ще раз, уже після знімка (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»).
