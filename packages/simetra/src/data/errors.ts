@@ -82,7 +82,7 @@ export const DATA_ERROR_TEXT = {
   "data.version-required": {
     channel: "caller",
     rule: "A write to an existing row names the version of the row it is based on.",
-    fix: "Pass expectedVersion with the version of the row (a positive integer): in the options of update and markDeletion, and in the perform target ({ key, expectedVersion }, or in each element of a selection).",
+    fix: "Pass expectedVersion with the version of the row (a positive integer): in the options of update and markDeletion, and in the perform target ({ key, expectedVersion }, or in each element of a selection). versionEpoch next to it is the epoch the same row (RowView, useRow) or write result (MutationResult) gave with that version, or absent.",
   },
   "data.tabular-incomplete": {
     channel: "caller",

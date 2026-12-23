@@ -47,6 +47,52 @@ describe("computeRowView staleFields", () => {
   })
 })
 
+/*
+ * Відновлення бази: той самий ключ, номер і значення, але інша епоха версій.
+ * Старий вигляд лишив би хосту базу, якої на сервері вже немає.
+ */
+describe("the version epoch of a row view", () => {
+  // Епоху міняє сам запис сховища, без позначки `stale`: інакше новий вигляд
+  // дала б позначка, а не епоха.
+  const entry = (versionEpoch: string | null) => {
+    const h = harness()
+    put(h, versionEpoch)
+    return h.store.get(K1)!
+  }
+
+  it("the same values and number in another epoch give a new view, sharing the values", () => {
+    const first = computeRowView(K1, entry(EA), [], undefined)
+    const next = computeRowView(K1, entry(EB), [], first)
+    expect(first).toMatchObject({ version: 1, versionEpoch: EA })
+    expect(next).toMatchObject({
+      version: 1,
+      versionEpoch: EB,
+      state: "synced",
+      stale: false,
+    })
+    expect((next as { values: unknown }).values).toBe(
+      (first as { values: unknown }).values
+    )
+    expect(computeRowView(K1, entry(EB), [], next)).toBe(next)
+  })
+
+  it("a view with refs follows the epoch of its row too", () => {
+    const refs = { owner: null }
+    const base = computeRowView(K1, entry(EA), [], undefined)
+    const first = withRefs(base, refs, undefined)
+    expect(withRefs(base, refs, first)).toBe(first)
+    const restored = computeRowView(K1, entry(EB), [], base)
+    const next = withRefs(restored, refs, first)
+    expect(next).toMatchObject({ version: 1, versionEpoch: EB, refs })
+  })
+
+  it("a row without an epoch has no field and stays shared", () => {
+    const view = computeRowView(K1, entry(null), [], undefined)
+    expect(view).not.toHaveProperty("versionEpoch")
+    expect(computeRowView(K1, entry(null), [], view)).toBe(view)
+  })
+})
+
 describe("computeRowView with an own mutation", () => {
   const pending: RowMutation = Object.freeze({ id: "m1", state: "pending" })
   const failed: RowMutation = Object.freeze({
@@ -273,6 +319,7 @@ describe("computeRowView: the variant by the priority", () => {
     "stale",
     "values",
     "version",
+    "versionEpoch",
   ]
 
   const stored = () => {

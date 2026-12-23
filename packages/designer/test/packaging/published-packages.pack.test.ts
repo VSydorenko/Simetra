@@ -585,7 +585,7 @@ describe("simetra/data", () => {
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
   })
 
-  it("the ui entry imports only its peers, the hooks entry and the T0 model", async () => {
+  it("the ui entry imports only its peers, the T4 entries and the T0 model", async () => {
     const m = await readPackedManifest(tarballs.simetra)
     // Роутер — peer лише входу `./shell`, тож у `dist/ui` йому не місце.
     const allowed = new Set([
@@ -594,6 +594,9 @@ describe("simetra/data", () => {
           p !== "@tanstack/react-router" && p !== "centrifuge" && p !== "eslint"
       ),
       "simetra/data/react",
+      // Порівняння пари «номер і епоха» належить ядру (`rowNewerThanBase`), а
+      // T5 імпортує вниз: чернетка кличе його, а не повторює.
+      "simetra/data",
       // Субшляхи peer-а названо поіменно: лише ті, що є в переліку T5
       "@base-ui/react/button",
       "@base-ui/react/select",

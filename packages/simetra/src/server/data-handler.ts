@@ -503,7 +503,12 @@ export function createDataHandler(
       result = await runtime.run(
         claims,
         request.batch === undefined ? logical[0]! : logical,
-        { fullTabularArrays: true }
+        {
+          fullTabularArrays: true,
+          ...(request.versionEpoch === undefined
+            ? {}
+            : { versionEpoch: request.versionEpoch }),
+        }
       )
     } catch (error) {
       // Відмова методу — з долею, яку поставила межа рантайму; без поля

@@ -105,7 +105,7 @@ Mechanisms touched: журнал запису й черга ключа (`data/st
 **Таблиця відкидання.** Close-block #813 переносить цю таблицю в
 `docs/architecture/client-write.md` і переводить туди посилання ADR-0169.
 
-`update(object, key, values, { expectedVersion, baseValues? })` — шле
+`update(object, key, values, { expectedVersion, versionEpoch?, baseValues? })` — шле
 атрибути `values`: ядро приймає частковий `p_item`. **Незмінене
 поле не йде**
 ([ADR-0169](../../adr/0169-save-mode-kind-fact-autosave-by-field.md)):
@@ -130,7 +130,7 @@ ADR лише посилається на неї. `update` з `baseValues` суд
 свідомий тригер серверної поведінки — команда (`perform`), а не запис тих
 самих значень. `update`, у якому не лишилось жодного поля, —
 **локальний `noop`**: мутація одразу осідає `{ ok: true, rows: [undefined],
-writtenVersions: [undefined] }` поза журналом, без допуску, передперевірки й `run`; `useMutation` дає
+writtenVersions: [undefined], versionEpoch: undefined }` поза журналом, без допуску, передперевірки й `run`; `useMutation` дає
 `settled`; відмов `noop` не чіпає.
 T5 поля з базою не порівнює: хук поля шле значення в мить запису, а
 відкидає ядро за цією таблицею. Без `baseValues` (чернетка) поле не
@@ -153,7 +153,7 @@ T5 поля з базою не порівнює: хук поля шле знач
 
 **Версія.** Власний запис ключа осів `ok` у поточній епосі версій → кожен
 `queued` запис ключа, новіший за нього, з `expectedVersion`, рівною «до», бере
-«після», якщо він став у чергу в тій самій епосі. «До» й «після» каже сервер
+«після», якщо його епоха (зокрема дана викликачем) — епоха відповіді. «До» й «після» каже сервер
 (`previousVersion`, `writtenVersion`); інше осідання нічого не рухає.
 Правило повністю — [запис даних клієнта](../../architecture/client-write.md)
 «Черга ключа запису й доказ бази».

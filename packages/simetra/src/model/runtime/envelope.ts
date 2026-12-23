@@ -314,6 +314,11 @@ export type WireReadResult = z.infer<typeof wireReadResultSchema>
 // команду, і сервер відмовляє `stale-client`, якщо вони застаріли.
 const kernelsSchema = z.record(wireObjectSchema, kernelHashSchema).optional()
 
+// Епоха, у якій клієнт дістав `expectedVersion` операцій: номер без неї
+// порівнянний лише випадково (`client-write.md` «Конфлікт»). Одна на запит —
+// сервер судить пакет цілком.
+const runEpochSchema = versionEpochSchema.optional()
+
 // Рівно один з `operation`/`batch`: дві суворі гілки, тож обидва разом чи жодне
 // відхиляє кожна гілка, а `z.infer` дає тип, де TypeScript вимагає рівно одне.
 // Причину межі з вкладених помилок гілок бере `decidingIssue`.
@@ -324,6 +329,7 @@ const runRequestSchema = z.union([
     // `never` лише для типу: без нього TypeScript пропустить обидва поля разом.
     batch: z.never().optional(),
     kernels: kernelsSchema,
+    versionEpoch: runEpochSchema,
   }),
   z.strictObject({
     type: z.literal("run"),
@@ -334,6 +340,7 @@ const runRequestSchema = z.union([
       LIMIT_REASONS.batchTooLarge
     ),
     kernels: kernelsSchema,
+    versionEpoch: runEpochSchema,
   }),
 ])
 
