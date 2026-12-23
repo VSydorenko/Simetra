@@ -389,6 +389,7 @@ export const COMPILER_RULES = [
   "apply.function-check-failed",
   "apply.function-check-blind",
   "apply.deferred-constraint-failed",
+  "apply.default-privileges",
   "apply.function-reissue-failed",
   "apply.function-reissue-skipped",
   "apply.constraint-invalid",

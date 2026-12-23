@@ -36,7 +36,6 @@ import {
   type EngineDiagnostic,
   type EngineIdentity,
   type ExecuteOutcome,
-  type GlobalDefaultPrivilege,
   type ImplicitLock,
   type PermissionItem,
   type PlanArtifact,
@@ -104,12 +103,6 @@ export interface PlanData {
    */
   implicitLocks: ImplicitLock[]
   requiredPermissions: string[]
-  /**
-   * Роль плану і її глобальні типові привілеї, з якими план доведено
-   * (спека промоції §7.2). Кроки середовища — у `steps` з походженням
-   * `environment`: вивід показує їх окремою групою з поясненням ролі.
-   */
-  environment: { role: string; defaultPrivileges: GlobalDefaultPrivilege[] }
   /**
    * Як раннер бере `plpgsql_check` (спека промоції §7.2): `transient` —
    * ставить на час перевірки й відкочує.
@@ -241,10 +234,6 @@ function planData(
     locks: artifact.locks,
     implicitLocks: artifact.implicitLocks,
     requiredPermissions: artifact.requiredPermissions,
-    environment: {
-      role: artifact.role,
-      defaultPrivileges: artifact.environment.defaultPrivileges,
-    },
     plpgsqlCheck: artifact.plpgsqlCheck,
     rightsOrphans,
     hostCompatibility: artifact.hostCompatibility,

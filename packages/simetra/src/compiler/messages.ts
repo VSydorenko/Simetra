@@ -352,6 +352,24 @@ const COPY_LEDGER_HINT = {
   uk: "База, що отримала ті самі плани окремими застосуваннями, — не копія: кожне застосування записує випадковий ідентифікатор, тож голова її ledger інша.",
 }
 
+/** Етапи `apply.default-privileges` (спека промоції §7.2). */
+const DEFAULT_PRIVILEGES_STAGE: Readonly<
+  Record<string, { en: string; uk: string }>
+> = {
+  lock: {
+    en: "Another session changed the global default privileges of the applying role while the apply was taking its lock on them",
+    uk: "Інша сесія змінила глобальні типові привілеї ролі застосування, поки застосування брало на них замок",
+  },
+  neutralize: {
+    en: "The applying role still has global default privileges after the apply set them to the built-in ones",
+    uk: "Роль застосування досі має глобальні типові привілеї після того, як застосування повернуло їх до вбудованих",
+  },
+  restore: {
+    en: "The global default privileges of the applying role after the steps are not the ones the apply read before them",
+    uk: "Глобальні типові привілеї ролі застосування після кроків не ті, які застосування прочитало до них",
+  },
+}
+
 /** Причини `apply.rehearsal-stale`: чим звіт не відповідає плану чи цілі. */
 const REHEARSAL_STALE: Readonly<Record<string, { en: string; uk: string }>> = {
   plan: {
@@ -5871,6 +5889,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         p.after === "data"
           ? "Нічого не записано. Значення, які записали кроки даних, порушують обмеження DEFERRABLE або їх відхиляє відкладений тригер: виправте вираз кроку чи дані, які він читає."
           : "Нічого не записано. Крок лишає рядки, що порушують обмеження DEFERRABLE, або їх відхиляє відкладений тригер: виправте крок або дані, з якими він працює.",
+    },
+  },
+  "apply.default-privileges": {
+    en: (p) =>
+      `${DEFAULT_PRIVILEGES_STAGE[String(p.stage)]?.en ?? `The global default privileges of the applying role failed at stage ${p.stage}`}. The transaction was rolled back`,
+    uk: (p) =>
+      `${DEFAULT_PRIVILEGES_STAGE[String(p.stage)]?.uk ?? `Збій глобальних типових привілеїв ролі застосування на етапі ${p.stage}`}. Транзакцію відкочено`,
+    hint: {
+      en: "Nothing was written. The apply sets the role's global default privileges to the built-in ones while its steps create objects and restores them before the commit, so nobody else may change them meanwhile. Let the session that runs ALTER DEFAULT PRIVILEGES for this role finish and apply again; the plan is still valid. If it repeats without such a session, report it with the rows of pg_default_acl for the role.",
+      uk: "Нічого не записано. Застосування повертає глобальні типові привілеї ролі до вбудованих, доки його кроки створюють об'єкти, і відновлює їх перед комітом, тож тим часом їх не може міняти ніхто інший. Дочекайтеся кінця сесії, що виконує ALTER DEFAULT PRIVILEGES для цієї ролі, і застосуйте знову; план і далі чинний. Якщо відмова повторюється без такої сесії, повідомте про неї з рядками pg_default_acl цієї ролі.",
     },
   },
   "apply.function-reissue-failed": {

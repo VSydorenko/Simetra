@@ -118,14 +118,6 @@ export {
   type RenameIntent,
   type TransitionVerdict,
 } from "./promotion"
-export {
-  DEFAULT_PRIVILEGE_OBJTYPES,
-  environmentMismatch,
-  environmentSteps,
-  readGlobalDefaultPrivileges,
-  renderGlobalDefaultPrivileges,
-  type GlobalDefaultPrivilege,
-} from "./environment"
 export { isRetryable, RETRYABLE_SQLSTATES } from "./retry"
 export {
   BACKFILL_SETTINGS,

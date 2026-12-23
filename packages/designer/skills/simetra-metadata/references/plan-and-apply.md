@@ -31,13 +31,15 @@ functions the check cannot see (another language, no `EXECUTE` for the role, a
 trigger function without a trigger): nothing proved their bodies, so review
 them by hand.
 
-When the role has global default privileges, a plan also ends with environment
-steps: explicit GRANT/REVOKE that cancel them on the objects the plan creates.
-The output shows them as their own group, `environment rights: the global
-default privileges of role <role>`; review them with the rest of the plan.
-If the environment changes before the apply, it is refused
-(`apply.target-changed`); plan again. A plan file from an older tool version is
-refused too: rebuild it with `plan`. After a data-only restore or a
+Global default privileges of the applying role (`ALTER DEFAULT PRIVILEGES`
+without `IN SCHEMA`) do not reach the objects of a plan: `apply` sets them to
+the built-in ones for its steps and restores them in the same transaction. A
+session that changes them meanwhile waits and fails; if the apply is refused
+with `apply.default-privileges`, let that session finish and apply the same plan
+again.
+
+A plan file from an older tool version is
+refused: rebuild it with `plan`. After a data-only restore or a
 logical-replication move, reset the row version epoch (the row-version-epoch reference).
 
 A promotion is planned only on a target that equals the state of the last apply.

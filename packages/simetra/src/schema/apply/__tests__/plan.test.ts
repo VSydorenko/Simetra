@@ -1157,8 +1157,7 @@ const EMPTY_CATALOG: CatalogModel = { tables: [], enumTypes: [], units: [] }
 /**
  * Фейкова ціль Postgres 17 з marker `model`: колонки копій таблиць
  * `notCopies` у знімку marker — звичайні колонки. Відбиток і модель
- * каталогу збігаються з marker, тож гейт дрейфу пропускає. Глобальних ADP
- * немає, тож збір середовища копії не бере. `lockTables` — таблиці сліду, на
+ * каталогу збігаються з marker, тож гейт дрейфу пропускає. `lockTables` — таблиці сліду, на
  * які план питає право `LOCK`; це читання кидає `ReachedLockRights`.
  */
 async function fakeTarget(
@@ -1301,8 +1300,8 @@ async function fakeTarget(
     // Факти `plpgsql_check`: розширення немає — план іде далі з
     // діагностикою, а не падає
     if (sql.includes('AS "checkSchemaTaken"')) return [{ installed: false }]
-    // Право `LOCK` на таблиці сліду читається вже після збору середовища:
-    // кроки копій до нього дійшли, далі план фейкам не потрібен
+    // Право `LOCK` на таблиці сліду читається вже після всіх
+    // кроків: кроки копій до нього дійшли, далі план фейкам не потрібен
     if (sql.includes("AS lockable")) {
       const tables = JSON.parse(params[0] as string) as Named[]
       lockTables.push(...tables)

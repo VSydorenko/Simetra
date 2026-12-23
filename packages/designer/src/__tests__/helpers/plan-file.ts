@@ -66,7 +66,6 @@ export async function writePlan(
     platformFunctions: [],
     desiredInvalid: [],
     promotion,
-    environment: { defaultPrivileges: [] },
     hostCompatibility: { status: "not-judged", reason: "fresh" },
     resultCatalog: { tables: [], enumTypes: [], units: [] },
   })

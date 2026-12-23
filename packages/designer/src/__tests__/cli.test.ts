@@ -611,7 +611,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         locks: [],
         implicitLocks: [],
         requiredPermissions: ["drift", "s1"],
-        environment: { role: "postgres", defaultPrivileges: [] },
         plpgsqlCheck: "transient",
         rightsOrphans: NO_ORPHANS,
         hostCompatibility: { status: "compatible" },
@@ -741,7 +740,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           "repair:app.item",
           "s2",
         ],
-        environment: { role: "postgres", defaultPrivileges: [] },
         plpgsqlCheck: "installed",
         rightsOrphans: NO_ORPHANS,
         hostCompatibility: { status: "compatible" },
@@ -826,7 +824,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         locks: [],
         implicitLocks: [],
         requiredPermissions: [],
-        environment: { role: "postgres", defaultPrivileges: [] },
         plpgsqlCheck: "installed",
         rightsOrphans: NO_ORPHANS,
         hostCompatibility: { status: "compatible" },
@@ -880,77 +877,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
       })
     })
 
-    it("the text of a plan shows the environment steps as their own group", () => {
-      // Спека промоції §7.2: пара REVOKE ALL + GRANT — вивід двигуна,
-      // обидва рядки лишаються
-      const environment = (id: string, sql: string) => ({
-        id,
-        origin: "environment" as const,
-        class: "catalogOnly" as const,
-        lockClass: "none",
-        sql,
-      })
-      const data: PlanData = {
-        file: "plans/0123456789ab-ba9876543210.plan.json",
-        planHash: hash,
-        fromHash: "0123456789ab".padEnd(64, "0"),
-        toHash: "ba9876543210".padEnd(64, "0"),
-        drift: null,
-        promotion: null,
-        steps: [
-          {
-            id: "s1",
-            origin: "engine",
-            class: "catalogOnly",
-            lockClass: "none",
-            sql: 'CREATE FUNCTION "app"."f"() RETURNS integer',
-          },
-          environment("s2", 'REVOKE ALL ON FUNCTION "app"."f"() FROM PUBLIC'),
-          environment("s3", 'GRANT EXECUTE ON FUNCTION "app"."f"() TO PUBLIC'),
-        ],
-        locks: [],
-        implicitLocks: [],
-        requiredPermissions: [],
-        environment: {
-          role: "postgres",
-          defaultPrivileges: [
-            {
-              objtype: "f",
-              grantee: "postgres",
-              privilege: "EXECUTE",
-              grantable: false,
-            },
-          ],
-        },
-        plpgsqlCheck: "unavailable",
-        rightsOrphans: NO_ORPHANS,
-        hostCompatibility: { status: "compatible" },
-      }
-      const { stdout } = renderResult(
-        tool("plan"),
-        {
-          ok: true,
-          written: true,
-          changes: [],
-          artifacts: [data.file],
-          diagnostics: [],
-          data,
-        },
-        { dir: "metadata", locale: "en", format: "text" }
-      )
-      const lines = stdout.split("\n")
-      const steps = lines.indexOf("steps (1):")
-      expect(steps).toBeGreaterThan(-1)
-      expect(lines[steps + 1]).toBe(
-        '  s1 engine catalogOnly (lock none) CREATE FUNCTION "app"."f"() RETURNS integer'
-      )
-      expect(lines.slice(steps + 2, steps + 5)).toEqual([
-        "environment rights: the global default privileges of role postgres:",
-        '  s2 environment catalogOnly (lock none) REVOKE ALL ON FUNCTION "app"."f"() FROM PUBLIC',
-        '  s3 environment catalogOnly (lock none) GRANT EXECUTE ON FUNCTION "app"."f"() TO PUBLIC',
-      ])
-    })
-
     it("renders the count, the triggers and the default of a backfill step", () => {
       // Платформна спека §6.6: крок, таблиця, колонка й кількість `NULL`;
       // default — лише біля кроку, що просить дозволу (прийнята таблиця)
@@ -982,7 +908,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         locks: [],
         implicitLocks: [],
         requiredPermissions: ["s2"],
-        environment: { role: "postgres", defaultPrivileges: [] },
         plpgsqlCheck: "installed",
         rightsOrphans: NO_ORPHANS,
         hostCompatibility: { status: "compatible" },
@@ -1076,7 +1001,6 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           locks: [],
           implicitLocks: [],
           requiredPermissions: [],
-          environment: { role: "postgres", defaultPrivileges: [] },
           plpgsqlCheck: "transient",
           rightsOrphans: NO_ORPHANS,
           hostCompatibility: report,

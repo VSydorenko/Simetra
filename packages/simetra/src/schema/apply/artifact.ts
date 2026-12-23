@@ -24,10 +24,6 @@ import {
   type EngineSetting,
 } from "../engine"
 import { applyDiagnostic } from "./diagnostic"
-import {
-  DEFAULT_PRIVILEGE_OBJTYPES,
-  type GlobalDefaultPrivilege,
-} from "./environment"
 import { DRIFT_REASONS, type DriftReport } from "./drift"
 import { FINGERPRINT_SECTIONS, type CatalogFingerprint } from "./fingerprint"
 import { PLPGSQL_CHECK_MODES, type PlpgsqlCheckMode } from "./function-checks"
@@ -44,8 +40,7 @@ import { STEP_CLASSES, type PermissionItem, type PlanStep } from "./steps"
 /**
  * Форма файлу плану; читач порівнює її з поточною, а не вгадує. Файл
  * старішого формату отримує чесну відмову «формат застарів», а не «це не
- * план»: сплануй знову. Формат несе кроки середовища й глобальні типові
- * привілеї ролі плану (спека промоції §7.2) поверх кроків із походженням і
+ * план»: сплануй знову. Формат несе кроки з походженням і
  * сторожами, блокувань із режимами й преамбули двигуна, шлях ревалідації,
  * факти сервера й голову ledger цілі (спека промоції §8), сигнатури функцій
  * платформи (`platformFunctions`) — раннер виключає їх з `plpgsql_check` і
@@ -59,7 +54,7 @@ import { STEP_CLASSES, type PermissionItem, type PlanStep } from "./steps"
  * їхніх блоків. Межа — лише схеми, переліку замків провайдера немає: файл
  * із ними — старіший формат, а не зіпсований.
  */
-export const PLAN_FORMAT = 12
+export const PLAN_FORMAT = 13
 
 /**
  * Таблиця одиниці, чиї дані план зберігає (спека промоції §7.2): імена до й
@@ -252,14 +247,6 @@ export interface PlanArtifact {
   /** Секція промоції; `null` — план без промоції. Поле є завжди, як `drift`. */
   promotion: PromotionSection | null
   /**
-   * Середовище, з яким план доведено (спека промоції §7.2): глобальні
-   * типові привілеї `role` на цілі, рядками `aclexplode`, відсортовано. Під
-   * хешем: кроки середовища правильні саме для цього переліку, тож раннер
-   * перед блокуваннями читає його на цілі знову, і інший перелік —
-   * `apply.target-changed`. Поле є завжди; порожній перелік — їх немає.
-   */
-  environment: { defaultPrivileges: GlobalDefaultPrivilege[] }
-  /**
    * Сумісність хостів попереднього застосування з цим планом. Під хешем:
    * оператор погоджує план, бачачи саме цей звіт. Лише показ — план за ним
    * нічого не відмовляє.
@@ -384,7 +371,6 @@ const stepSchema = z.strictObject({
     "carriers",
     "versions",
     "seeds",
-    "environment",
   ]),
   sql: z.string(),
   verb: z.enum(ENGINE_ACTION_VERBS),
@@ -508,16 +494,6 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
   platformFunctions: z.array(z.string()),
   desiredInvalid: z.array(z.string()),
   promotion: promotionSectionSchema.nullable(),
-  environment: z.strictObject({
-    defaultPrivileges: z.array(
-      z.strictObject({
-        objtype: z.enum(DEFAULT_PRIVILEGE_OBJTYPES),
-        grantee: z.string(),
-        privilege: z.string(),
-        grantable: z.boolean(),
-      })
-    ),
-  }),
   hostCompatibility: z.discriminatedUnion("status", [
     z.strictObject({ status: z.literal("compatible") }),
     z.strictObject({

@@ -417,42 +417,23 @@ describe.concurrent("buildPlan", () => {
       )
     })
 
-    it("collects environment steps after the intent and engine steps of a promotion", async () => {
-      // Спека промоції §7.2: копія збору проходить і кроки наміру, тож
-      // залишок двигуна — у нових іменах, а доказ засіяний тим самим переліком
+    it("plans a promotion in blocks of origins under global default privileges", async () => {
+      // Спека промоції §7.2: план типових привілеїв ролі не знає, а доказ їх
+      // знімає, тож кроки — лише власні блоки плану
       const p = await promoted()
       const outcome = await planPromotion(p, {
         drift: `alter default privileges for role ${SESSION_OWNER} grant select on tables to ${ANON}`,
       })
       const artifact = planned(outcome)
-      expect(
-        artifact.environment.defaultPrivileges.filter((d) => d.grantee === ANON)
-      ).toEqual([
-        {
-          objtype: "r",
-          grantee: ANON,
-          privilege: "SELECT",
-          grantable: false,
-        },
-      ])
       const origins = artifact.steps.map((s) => s.origin)
-      // Походження йдуть блоками: намір, двигун, копії носіїв, версії, середовище
-      const order = ["intent", "engine", "carriers", "versions", "environment"]
+      // Походження йдуть блоками: намір, двигун, копії носіїв, версії
+      const order = ["intent", "engine", "carriers", "versions"]
       expect(origins).toEqual(
         [...origins].sort((a, b) => order.indexOf(a) - order.indexOf(b))
       )
       expect(artifact.steps.map((s) => s.id)).toEqual(
         artifact.steps.map((_, i) => `s${i + 1}`)
       )
-      // Класу конверсії біля кроку середовища немає
-      const environment = new Set(
-        artifact.steps
-          .filter((s) => s.origin === "environment")
-          .map((s) => s.id)
-      )
-      expect(
-        artifact.promotion!.conversions.filter((c) => environment.has(c.step))
-      ).toEqual([])
     })
 
     it("refuses a transition when no record is passed", async () => {
@@ -623,7 +604,7 @@ describe.concurrent("buildPlan", () => {
 
     // Глобальні типові привілеї відбиток не бачить, тож дрейф їх не ловить.
     // Письменника вони не дають: на наявну таблицю назад не діють, а права
-    // об'єктів плану виправляють кроки середовища (спека промоції §7.2)
+    // об'єктів плану від них не залежать (спека промоції §7.2)
     it("a table the plan creates gets no privilege from the global default privileges", async () => {
       const model = await compiled({ [PARTY]: party() })
       await inTarget(EMPTY, async (url) => {
@@ -638,7 +619,7 @@ describe.concurrent("buildPlan", () => {
                where c.oid = '${table}'::regclass
                  and a.grantee = '${WRITERS}'::regrole) as writes`
           )
-        // Контроль: без кроків середовища роль дістає запис
+        // Контроль: об'єкт поза застосуванням роль дістає із записом
         await query(url, "CREATE TABLE public.probe (id int)")
         expect(await holds("public.probe")).toEqual([{ writes: true }])
         await query(url, "DROP TABLE public.probe")
@@ -651,11 +632,6 @@ describe.concurrent("buildPlan", () => {
           []
         )
         const artifact = planned(outcome)
-        expect(
-          artifact.steps.some(
-            (s) => s.origin === "environment" && s.sql.includes(WRITERS)
-          )
-        ).toBe(true)
         await applyArtifact(url, artifact, model)
         const [table] = model.physical.tables.filter((t) => t.name === "party")
         expect(await holds(`${table!.schema}.${table!.name}`)).toEqual([

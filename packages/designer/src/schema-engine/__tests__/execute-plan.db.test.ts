@@ -608,7 +608,7 @@ describe.concurrent("executePlan", () => {
         const steps: PlanStep[] = [
           { ...intentStep(record("intent"), []), id: "s1" },
           step("s2", record("engine"), { verb: "alter" }),
-          step("s3", record("environment"), { origin: "environment" }),
+          step("s3", record("seeds"), { origin: "seeds" }),
         ]
         const plan = await planFor(target, steps, {
           preamble,
@@ -634,7 +634,7 @@ describe.concurrent("executePlan", () => {
       expect(rows.intent!.path).not.toBe("pg_catalog")
       expect(rows.intent!.bodies).toBe("on")
       // Після кроків двигуна налаштування знову ті, що до них
-      expect(rows.environment).toEqual({ ...rows.intent, at: "environment" })
+      expect(rows.seeds).toEqual({ ...rows.intent, at: "seeds" })
       expect(rows.state).toEqual({ ...rows.intent, at: "state" })
     })
 

@@ -296,8 +296,6 @@ export async function planFor(
     platformFunctions: [],
     desiredInvalid: [],
     promotion: null,
-    // Цілі тестів глобальних ADP ролі не мають
-    environment: { defaultPrivileges: [] },
     resultCatalog: { tables: [], enumTypes: [], units: [] },
     ...(await identityOf(url)),
     ...over,
@@ -356,7 +354,6 @@ export async function establish(url: string, hash: string): Promise<void> {
       platformFunctions: [],
       desiredInvalid: [],
       promotion: null,
-      environment: { defaultPrivileges: [] },
       targetFingerprint: fingerprint,
       desiredFingerprint: fingerprint,
       resultCatalog: { tables: [], enumTypes: [], units: [] },

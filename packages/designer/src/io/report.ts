@@ -236,22 +236,10 @@ export function renderPlan(
         : []),
     ]
   }
-  // Кроки середовища — окремою групою (спека промоції §7.2): вони не
-  // з метаданих, а з глобальних типових привілеїв ролі на цілі, і без цього
-  // пояснення пара `REVOKE ALL` + `GRANT` виглядала б зайвою. Пара не
-  // скорочується: це вивід двигуна
-  const environment = d.steps.filter((s) => s.origin === "environment")
-  const steps = d.steps.filter((s) => s.origin !== "environment")
-  if (steps.length === 0) lines.push("steps: none")
+  if (d.steps.length === 0) lines.push("steps: none")
   else {
-    lines.push(`steps (${steps.length}):`)
-    lines.push(...steps.flatMap((s) => [stepLine(s), ...backfillLines(s)]))
-  }
-  if (environment.length > 0) {
-    lines.push(
-      `environment rights: the global default privileges of role ${quoteIdent(d.environment.role)}:`
-    )
-    lines.push(...environment.map(stepLine))
+    lines.push(`steps (${d.steps.length}):`)
+    lines.push(...d.steps.flatMap((s) => [stepLine(s), ...backfillLines(s)]))
   }
   // Замки наперед — одна точка очікування застосування; неявний замок —
   // таблиці немає серед них, але крок її таки блокує (спека промоції §7.2)
