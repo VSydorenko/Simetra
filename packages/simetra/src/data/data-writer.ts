@@ -209,9 +209,14 @@ export interface DataWriter {
   ): Mutation
   /**
    * Changes the given fields of one line, as {@link addLine}. `baseValues`
-   * gives the value of each field of `values` when the edit began; no
-   * earlier delta changes it. The bases are checked against the line in the confirmed
-   * section: a difference settles `conflict` (reason `fields`), a line that
+   * gives the value of each field of `values` when the edit began. The core
+   * does not replace it with the value of an earlier delta: behind an own
+   * delta of the same field that has not settled, the base is the value of
+   * that delta, not the confirmed one, so of two quick edits sent with the
+   * same base the second settles `conflict` (reason `fields`) once the first
+   * is written. The bases are checked, after the earlier mutations of the
+   * owner have settled, against the line in the confirmed section: a
+   * difference settles `conflict` (reason `fields`), a line that
    * is gone `conflict` (`line-missing`), both without the transport. A base is
    * a plain value (JSON, a `bigint`, or an array with `bigint` items): anything else, at
    * any depth, settles `conflict`, even when it looks equal to the stored value;
