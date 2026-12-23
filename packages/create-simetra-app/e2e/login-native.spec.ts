@@ -3,7 +3,9 @@
 // лишається в історії, журналах проксі й заголовку `Referer`. Контекст без
 // JavaScript дає саме цей стан без гонки з гідратацією.
 import type { Page, Request } from "@playwright/test"
+import { PAYLOAD_MAX_BYTES } from "simetra/model"
 import { test, expect, withEmailCodeServer } from "./fixtures"
+import { send } from "./http"
 
 // Вигадані значення: червоний прогін друкує їх разом з адресою. Пароль — лише
 // літери й цифри, тож жодне кодування адреси його не ховає
@@ -96,4 +98,57 @@ test("a sign-in form sent before hydration keeps what was typed out of every add
       await context.close()
     }
   })
+})
+
+// Повний режим журналу: він пише й причину для оператора, тож бачить найбільше
+test("a posted sign-in form reaches neither the journal, the server output nor the answer", async ({
+  app,
+}) => {
+  await withEmailCodeServer(
+    app,
+    async ({ origin, port, output }) => {
+      const post = (extra: Record<string, string> = {}) =>
+        send(
+          { port },
+          {
+            method: "POST",
+            path: "/login",
+            headers: {
+              "content-type": "application/x-www-form-urlencoded",
+              accept: "text/html",
+              origin,
+            },
+            body: new URLSearchParams({
+              email: EMAIL,
+              password: PASSWORD,
+              ...extra,
+            }).toString(),
+          }
+        )
+      const shown = await post()
+      expect(shown.status).toBe(200)
+      expect(shown.text).toContain('data-region="login"')
+      const refused = await post({ pad: "x".repeat(PAYLOAD_MAX_BYTES) })
+      expect(refused.status).toBe(413)
+
+      // Контроль: журнал пише події саме цієї адреси, і тест їх читає. Відмова
+      // йде останньою, тож усе, що сервер написав про перший запит, уже тут
+      const { requestId } = JSON.parse(refused.text) as { requestId: string }
+      await expect
+        .poll(
+          () =>
+            output()
+              .split("\n")
+              .filter((line) => line.includes(requestId))
+              .join("\n"),
+          { timeout: 15_000 }
+        )
+        .toContain('"host.data-refusal"')
+      for (const text of [output(), shown.text, refused.text])
+        // Тіло форми несе `@` як `%40`: шукаємо обидва написи
+        for (const typed of [PASSWORD, EMAIL, encodeURIComponent(EMAIL)])
+          expect(text).not.toContain(typed)
+    },
+    { SIMETRA_JOURNAL_FULL: "1", SIMETRA_JOURNAL_LEVEL: "debug" }
+  )
 })

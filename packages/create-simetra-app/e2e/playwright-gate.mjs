@@ -34,9 +34,9 @@ export const APP_THEME_MIN_TESTS = 7
 
 /**
  * Скільки тестів має мати специфікація рідного надсилання форм входу: введене
- * не потрапляє в адресу. Змінюється разом із `login-native.spec.ts`.
+ * не потрапляє ні в адресу, ні в журнал. Змінюється разом із `login-native.spec.ts`.
  */
-export const LOGIN_NATIVE_MIN_TESTS = 1
+export const LOGIN_NATIVE_MIN_TESTS = 2
 
 /**
  * Обов'язкові специфікації прогону: файл відносно `testDir` і мінімум тестів,

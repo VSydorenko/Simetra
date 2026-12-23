@@ -197,6 +197,25 @@ describe("host.data-refusal of the body limit", () => {
     ])
   })
 
+  // Форма входу до гідратації надсилається рідним POST (#492): введене — у тілі
+  it("carries nothing typed into the refused form", async () => {
+    const typed = "MadeUpPassword492"
+    const response = await entry().fetch(
+      new Request("https://app.test/login", {
+        method: "POST",
+        body: new URLSearchParams({ password: typed }),
+        headers: { "content-length": String(PAYLOAD_MAX_BYTES + 1) },
+      })
+    )
+    const text = await response.text()
+    const { requestId } = JSON.parse(text) as { requestId: string }
+    expect(journal.named("host.data-refusal")).toMatchObject([
+      refused(requestId),
+    ])
+    expect(JSON.stringify(journal.lines)).not.toContain(typed)
+    expect(text).not.toContain(typed)
+  })
+
   it("carries traceId and spanId of a valid traceparent", async () => {
     const request = oversized()
     request.headers.set(

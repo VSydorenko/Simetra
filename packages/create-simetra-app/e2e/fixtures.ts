@@ -502,7 +502,13 @@ async function bringUp(
  */
 export async function withEmailCodeServer(
   app: App,
-  run: (server: { origin: string; mailFile: string }) => Promise<void>
+  run: (server: {
+    origin: string
+    port: number
+    mailFile: string
+    output: () => string
+  }) => Promise<void>,
+  env: Record<string, string> = {}
 ): Promise<void> {
   const port = await app.freePort()
   const origin = `http://127.0.0.1:${port}`
@@ -516,11 +522,12 @@ export async function withEmailCodeServer(
     SIMETRA_APP_ORIGIN: origin,
     SIMETRA_SIGN_IN_METHODS: "password,email-code",
     SIMETRA_TEST_MAIL_FILE: mailFile,
+    ...env,
   })
   try {
     // Відмова старту несе вивід сервера в помилці
     await waitReady(`${origin}/`, server)
-    await run({ origin, mailFile })
+    await run({ origin, port, mailFile, output: server.output })
   } finally {
     await stopServer(server)
     await rm(mailFile, { force: true })
