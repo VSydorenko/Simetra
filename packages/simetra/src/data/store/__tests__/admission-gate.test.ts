@@ -318,7 +318,7 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   R2: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   R4: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   R5: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": P },
-  R6: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
+  R6: { closed: R, "stale-object": R, "discard-bound": P, "tab-hidden": D },
   R7: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   R9: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": D },
   // R10 судить схований об'єкт, а не ціль: несумісного тримача відмовляє

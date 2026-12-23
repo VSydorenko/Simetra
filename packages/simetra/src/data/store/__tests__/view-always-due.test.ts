@@ -628,29 +628,39 @@ describe("the rights past the discard bound (#1182)", () => {
     fresh.close("disposed")
   })
 
-  it("resume() reads the rights, but not an aged view", async () => {
-    const h = await atBound()
-    const view = h.core.view(keysView(1))
-    watch(view)
-    await settle()
-    h.cross()
-    h.core.suspend()
-    await advance(2 * INTERVAL)
-    const from = readsOf(h.fake, TASK).length
-    const rights = h.fake.rightsReads.length
-    h.core.resume()
-    await settle()
-    expect(h.fake.rightsReads).toHaveLength(rights + 1)
-    expect(readsOf(h.fake, TASK)).toHaveLength(from)
-    expect(view.getSnapshot()).toMatchObject({ status: "ready" })
-  })
-
   // Завантаження, що вже почалось, мусить дійти кінцевого стану: дає його
   // відкинута відповідь, тож один запит за межею — ціна цього.
   const UNAVAILABLE = {
     status: "error",
     error: { code: "command.unavailable" },
   }
+
+  // Завантажений вигляд за межею сам не читає, тож про потребу нової сесії
+  // людині каже повернення на вкладку.
+  it("resume() gives a loaded view the error after exactly one read; a second resume() reads nothing", async () => {
+    const h = await atBound()
+    const view = h.core.view(keysView(1))
+    watch(view)
+    await settle()
+    h.cross()
+    expect(view.getSnapshot().status).toBe("ready")
+    const from = readsOf(h.fake, TASK).length
+    const rights = h.fake.rightsReads.length
+    const back = async () => {
+      h.core.suspend()
+      await advance(2 * INTERVAL)
+      h.core.resume()
+      await settle()
+    }
+    await back()
+    expect(readsOf(h.fake, TASK)).toHaveLength(from + 1)
+    expect(view.getSnapshot()).toMatchObject(UNAVAILABLE)
+    await back()
+    expect(readsOf(h.fake, TASK)).toHaveLength(from + 1)
+    expect(view.getSnapshot()).toMatchObject(UNAVAILABLE)
+    // Друге повернення справді відбулось: права воно прочитало.
+    expect(h.fake.rightsReads).toHaveLength(rights + 2)
+  })
 
   it("a first load in its discard pause at the crossing (M8): one read, then the error", async () => {
     const h = await atBound()
