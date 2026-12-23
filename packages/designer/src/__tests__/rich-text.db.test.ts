@@ -77,7 +77,7 @@ describe("RichText on a live database", () => {
                   article: STARTER_KIT_SAMPLE,
                 },
               })
-              const version = created.rows[0]!.version as number
+              const version = created.operations[0]!.row!.version as number
 
               // `jsonb` міняє порядок ключів: порівнюємо глибоко, не текстом
               const card = await rt.read(session, { object: GAUGE, id })

@@ -573,7 +573,7 @@ assign the first role with the operator tool.
   member row id, `ctx.isNew`), `onWrite` of the root, `onWrite` of the
   membership catalog. A membership `onWrite` may assign more roles with
   `ctx.run`; `COMMIT` judges them as ordinary commands.
-- `rows[0]` of the result is the root row. In the operator model the creator
+- `operations[0].row` of the result is the root row. In the operator model the creator
   cannot read the new root, so the row has only its key and version.
   The member row goes only to the membership `onWrite`. If the
   `rootCreator` role cannot read the membership catalog, that row also has

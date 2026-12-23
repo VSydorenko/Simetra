@@ -26,6 +26,7 @@ import {
   type ReadRows,
   type RegisterReadQuery,
   type RightsValue,
+  type RunOperationResult,
   type SourceAdapter,
   type VersionValue,
   type WireOperation,
@@ -217,25 +218,20 @@ export interface ServerPort {
 }
 
 /**
- * The outcome of {@link CoreSource.run}: per operation its confirmed row,
- * `undefined` when the answer carries none (over the response budget — the
- * key is reread), or `null` when the operation has no row visible to the
- * client (`isRowlessOperation`, principals spec §5.2 — nothing to write back
- * or reread); the change set and the row version epoch of the command
- * transaction.
+ * The outcome of {@link CoreSource.run}: an element per operation, the change
+ * set and the row version epoch of the command transaction. The `row` of an
+ * element is the confirmed row, `undefined` when the answer carries none
+ * (`rowsOmitted`, over the response budget — the key is reread), or `null`
+ * when the operation has no row visible to the client (`isRowlessOperation`,
+ * principals spec §5.2 — nothing to write back or reread).
  */
 export type CoreRunResult =
   | {
       ok: true
-      rows: (ServerRow | undefined | null)[]
+      operations: (Omit<RunOperationResult, "row"> & {
+        row: ServerRow | null | undefined
+      })[]
       changes: Change[]
-      /**
-       * Per operation, as the server says (`CommandResult.previousVersions`,
-       * `CommandResult.writtenVersions`): the row version before the operation
-       * and the one its own phase left.
-       */
-      previousVersions: (number | null)[]
-      writtenVersions: (number | null)[]
       epoch: string
     }
   | { ok: false; error: CommandError }
@@ -735,8 +731,8 @@ export function createCoreSource(
   }
 
   /**
-   * Рядки результату `run` за операціями. Значення — від сервера: хибна форма
-   * рядка, зміни поза каталогом, рядків не стільки, скільки операцій, чи
+   * Результат `run` за операціями. Значення — від сервера: хибна форма
+   * рядка, зміни поза каталогом, елементів не стільки, скільки операцій, чи
    * `null` не на позиції операції без рядка — дефект сервера, а не вводу ядра.
    */
   const decodeRun = (
@@ -746,49 +742,32 @@ export function createCoreSource(
   ): CoreRunResult => {
     const parsed = wireRunResultFor([operation]).safeParse(value)
     if (!parsed.success) return unreadRun()
-    const { rows, changes, epoch, previousVersions, writtenVersions } =
-      parsed.data
-    const mapped = changesFromWire(index, changes)
+    const answer = parsed.data
+    const mapped = changesFromWire(index, answer.changes)
     if (!mapped.ok) return unreadRun()
-    // Без `rows` — відповідь понад бюджет: рядок ядро перечитує за ключем.
-    if (rows === undefined) {
-      return {
-        ok: true,
-        rows: [undefined],
-        changes: mapped.value,
-        previousVersions,
-        writtenVersions,
-        epoch,
-      }
-    }
-    if (rows.length !== 1) return unreadRun()
+    const { epoch } = answer
+    // Елемент рівно один: кількість звірив `wireRunResultFor`.
+    const { previousVersion, writtenVersion } = answer.operations[0]!
+    const ran = (row: ServerRow | null | undefined): CoreRunResult => ({
+      ok: true,
+      operations: [{ row, previousVersion, writtenVersion }],
+      changes: mapped.value,
+      epoch,
+    })
+    // Відповідь понад бюджет: рядок ядро перечитує за ключем.
+    if (answer.rowsOmitted) return ran(undefined)
+    const wire = answer.operations[0]!.row
     // Операція без рядка, видимого клієнту (спека принципалів §5.2): ні
     // write-back, ні перечитування — читати нема чого.
-    if (rows[0] === null) {
-      return {
-        ok: true,
-        rows: [null],
-        changes: mapped.value,
-        previousVersions,
-        writtenVersions,
-        epoch,
-      }
-    }
+    if (wire === null) return ran(null)
     const id = "id" in operation ? operation.id : undefined
     try {
-      const row = serverRow(entry, decodeRow(entry, rows[0]!), epoch)
+      const row = serverRow(entry, decodeRow(entry, wire), epoch)
       // Рядок чужого ключа write-back записав би не туди: це дефект сервера.
       if (id !== undefined && row.key.toLowerCase() !== id.toLowerCase()) {
         return unreadRun()
       }
-      return {
-        ok: true,
-        rows: [row],
-        changes: mapped.value,
-        previousVersions,
-        writtenVersions,
-        epoch,
-      }
+      return ran(row)
     } catch (error) {
       if (error instanceof CommandFailure) return unreadRun(error.error.detail)
       if (error instanceof WireDecodeError) return unreadRun()

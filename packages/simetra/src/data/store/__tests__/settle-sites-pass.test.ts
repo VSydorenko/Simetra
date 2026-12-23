@@ -17,6 +17,7 @@ import {
   task,
   type CoreHarness,
 } from "./core-support"
+import { withoutRows } from "./overlay-harness"
 import type { settlePass as SettlePass } from "../sync/settle-pass"
 
 /*
@@ -233,13 +234,10 @@ describe("the write-confirm point settles through the pass", () => {
       epoch: "e".repeat(64),
       server: (fake) => ({
         ...fake.server,
-        run: async (request) => {
-          const answer = {
-            ...((await fake.server.run(request)) as Record<string, unknown>),
-          }
-          delete answer.rows
-          return answer
-        },
+        run: async (request) =>
+          withoutRows(
+            (await fake.server.run(request)) as Record<string, unknown>
+          ),
       }),
     })
     await settle()

@@ -7,6 +7,7 @@ import {
   type Batch,
   type MetadataRef,
   type ReadQuery,
+  type RunOperationResult,
   type RuntimeCatalog,
   type SessionClaims,
 } from "simetra/model"
@@ -246,7 +247,7 @@ function cutPage(
 }
 
 interface CommandResultJson {
-  rows: Record<string, unknown>[]
+  operations: RunOperationResult[]
   changes: unknown[]
   epoch: string
   [key: string]: unknown
@@ -267,26 +268,34 @@ function cutCommandResult(
   )
   const slim: CommandResultJson = {
     ...data,
-    rows:
+    operations:
       entry === undefined
-        ? data.rows
-        : data.rows.map((row) => ({
-            [entry.keyName]: row[entry.keyName],
-            [entry.versionName]: row[entry.versionName],
+        ? data.operations
+        : data.operations.map((item) => ({
+            ...item,
+            row:
+              item.row === null
+                ? null
+                : {
+                    [entry.keyName]: item.row[entry.keyName],
+                    [entry.versionName]: item.row[entry.versionName],
+                  },
           })),
   }
   const build = (n: number): AgentToolSuccess => ({
     state: "done",
     data: {
       ...slim,
-      rows: slim.rows.slice(0, n),
+      operations: slim.operations.slice(0, n),
       changes: slim.changes.slice(0, n),
     },
     truncated: true,
     hint: "The change is committed; the result was cut to fit the size limit. Do not repeat the call: read the rows to see them.",
   })
-  const n = largest(0, Math.max(slim.rows.length, slim.changes.length), (k) =>
-    fits(build(k))
+  const n = largest(
+    0,
+    Math.max(slim.operations.length, slim.changes.length),
+    (k) => fits(build(k))
   )
   return build(n ?? 0)
 }

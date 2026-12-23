@@ -233,7 +233,7 @@ describe("fake server: ADR-0096", () => {
 
 // «До» — версія рядка перед записом, а не `expectedVersion` клієнта: чужу
 // зміну між читанням і записом фейк мусить показати, як і сервер.
-describe("fake server: previousVersions and writtenVersions", () => {
+describe("fake server: previousVersion and writtenVersion", () => {
   it("an update by fields after a foreign change gives the foreign version", async () => {
     const { fake, version, run } = setup()
     const foreign = fake.edit(TASK, key(1), { notes: "other" })
@@ -245,8 +245,12 @@ describe("fake server: previousVersions and writtenVersions", () => {
         expectedValues: { title: "t1" },
       })
     ).toMatchObject({
-      previousVersions: [foreign],
-      writtenVersions: [fake.row(TASK, key(1))!.version],
+      operations: [
+        {
+          previousVersion: foreign,
+          writtenVersion: fake.row(TASK, key(1))!.version,
+        },
+      ],
     })
     expect(fake.row(TASK, key(1))!.version).toBeGreaterThan(foreign)
   })
@@ -256,8 +260,12 @@ describe("fake server: previousVersions and writtenVersions", () => {
     expect(
       await run({ expectedVersion: version, values: { title: "new" } })
     ).toMatchObject({
-      previousVersions: [version],
-      writtenVersions: [fake.row(TASK, key(1))!.version],
+      operations: [
+        {
+          previousVersion: version,
+          writtenVersion: fake.row(TASK, key(1))!.version,
+        },
+      ],
     })
     const current = fake.row(TASK, key(1))!.version
     expect(
@@ -267,8 +275,12 @@ describe("fake server: previousVersions and writtenVersions", () => {
         mark: true,
       })
     ).toMatchObject({
-      previousVersions: [current],
-      writtenVersions: [fake.row(TASK, key(1))!.version],
+      operations: [
+        {
+          previousVersion: current,
+          writtenVersion: fake.row(TASK, key(1))!.version,
+        },
+      ],
     })
     expect(fake.row(TASK, key(1))!.version).toBeGreaterThan(current)
   })
@@ -286,10 +298,12 @@ describe("fake server: create (P4 spec §6.13)", () => {
     } as never)
     if (!mapped.ok) throw new Error("fixture: operation does not map")
     return fake.server.run({ operation: mapped.value, kernels }) as Promise<{
-      rows: Record<string, unknown>[]
+      operations: {
+        row: Record<string, unknown>
+        previousVersion: number | null
+        writtenVersion: number | null
+      }[]
       changes: { id: string; version: number; operation: string }[]
-      previousVersions: (number | null)[]
-      writtenVersions: (number | null)[]
     }>
   }
   const TASK_REF = { kind: "Catalog", name: "Task" }
@@ -311,10 +325,11 @@ describe("fake server: create (P4 spec §6.13)", () => {
         operation: "create",
       }),
     ])
-    expect(answer.previousVersions).toEqual([null])
-    expect(answer.writtenVersions).toEqual([row.version])
+    expect(answer.operations).toMatchObject([
+      { previousVersion: null, writtenVersion: row.version },
+    ])
     // Рядок `run` — без лінивої колонки.
-    expect(answer.rows[0]).not.toHaveProperty("notes")
+    expect(answer.operations[0]!.row).not.toHaveProperty("notes")
   })
 
   it("a root takes no client id: the server generates it, creatorMember accepted", async () => {
@@ -326,7 +341,7 @@ describe("fake server: create (P4 spec §6.13)", () => {
     })
     const id = answer.changes[0]!.id
     expect(fake.row(ORG, id)).toBeDefined()
-    expect(answer.rows[0]!.id).toBe(id)
+    expect(answer.operations[0]!.row.id).toBe(id)
   })
 
   it.each([

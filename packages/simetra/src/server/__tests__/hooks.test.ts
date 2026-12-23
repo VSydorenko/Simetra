@@ -208,7 +208,7 @@ describe("hook order", () => {
       [TICKET, OTHER],
       [CLIENT, ID],
     ])
-    expect(result.rows.map((r) => r!.ref)).toEqual([ID])
+    expect(result.operations.map(({ row: r }) => r!.ref)).toEqual([ID])
   })
 
   it("passes the draft returned by beforeWrite to the core", async () => {
@@ -335,7 +335,7 @@ describe("hook order", () => {
     expect(seen).toEqual([rowOf(ID), rowOf(OTHER)])
     expect(returned).toEqual([rowOf(OTHER)])
     // Вкладена фаза позиції в результаті не має.
-    expect(result.previousVersions).toEqual([4])
+    expect(result.operations.map((o) => o.previousVersion)).toEqual([4])
     expect(result.changes).toHaveLength(2)
   })
 
@@ -401,17 +401,17 @@ describe("hook order", () => {
       ["create", create],
       ["update", update],
     ])(
-      "writtenVersions of %s is the version before the hook",
+      "writtenVersion of %s is the version before the hook",
       async (_, operation) => {
         const { result } = await sameRow(operation)
         // Запис хука справді пішов далі: він у наборі змін.
         expect(result.changes.map((c) => c.version)).toEqual([OWN, NESTED])
-        expect(result.writtenVersions).toEqual([OWN])
+        expect(result.operations.map((o) => o.writtenVersion)).toEqual([OWN])
       }
     )
 
     // Створення кореня — окрема фаза зі своїм `onWrite`.
-    it("writtenVersions of a root create is the version before the hook", async () => {
+    it("writtenVersion of a root create is the version before the hook", async () => {
       generatedIds(ROOT, MEMBER_ROW)
       let nested = false
       const { runtime } = await setupRoots(
@@ -443,7 +443,7 @@ describe("hook order", () => {
       )
       const result = await runtime.run(session, createOrganization)
       expect(result.changes.map((c) => c.version)).toEqual([1, 5])
-      expect(result.writtenVersions).toEqual([1])
+      expect(result.operations.map((o) => o.writtenVersion)).toEqual([1])
     })
 
     // Поле — лише в результаті: ні рядок, ні зміна, ні аргумент хука, ні
@@ -454,7 +454,7 @@ describe("hook order", () => {
         diagnostics: sink,
         signalMergeThreshold: 1,
       })
-      expect(result.rows).toEqual([ownRow(OWN)])
+      expect(result.operations.map(({ row }) => row)).toEqual([ownRow(OWN)])
       expect(seen).toEqual([ownRow(OWN), ownRow(NESTED)])
       expect(Object.keys(result.changes[0]!).sort()).toEqual([
         "id",
@@ -506,7 +506,7 @@ describe("hook order", () => {
       },
     })
     const result = await runtime.run(session, create)
-    expect(result.rows[0]!.code).toBe("A")
+    expect(result.operations[0]!.row!.code).toBe("A")
   })
 })
 
@@ -2007,7 +2007,7 @@ describe("ctx lifetime", () => {
       },
     })
     const result = await runtime.run(session, create)
-    expect(result.rows).toHaveLength(1)
+    expect(result.operations).toHaveLength(1)
     // Зловживання `ctx` у дії — у пакеті `afterCommit` (Р-Ж2-13), разом з
     // відмовою самої дії.
     expect(batchesOf(log)).toEqual([
@@ -2211,7 +2211,7 @@ describe("afterCommit", () => {
       },
     })
     const result = await runtime.run(session, create)
-    expect(result.rows).toHaveLength(1)
+    expect(result.operations).toHaveLength(1)
     // Пакет `afterCommit` — коли дія завершилась.
     await new Promise((resolve) => setImmediate(resolve))
     expect(batchesOf(log)).toEqual([
@@ -2496,7 +2496,11 @@ describe("tabular section arrays", () => {
     const both: Override = (text, params) =>
       fresh(text, params) ?? core(text, params)
     const direct = await withOrder(both)
-    expect((await direct.runtime.run(session, update())).rows).toEqual([row])
+    expect(
+      (await direct.runtime.run(session, update())).operations.map(
+        ({ row }) => row
+      )
+    ).toEqual([row])
     let nested: Record<string, unknown> | null | undefined
     const { runtime } = await withOrder(both, {
       "Catalog.Client": {

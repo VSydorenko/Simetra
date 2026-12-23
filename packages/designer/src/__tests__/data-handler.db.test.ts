@@ -139,7 +139,7 @@ async function updateKeepsColumn(env: Env) {
       ],
     },
   })
-  const version = created.rows[0]!.version as number
+  const version = created.operations[0]!.row!.version as number
 
   // Запит старої вкладки: рядки ТЧ без колонки `note`.
   const index = catalogIndex(env.client.objects)

@@ -228,7 +228,11 @@ beforeEach(() => {
   fileStore.mockReset().mockImplementation(() => store)
   verifySession.mockReset().mockResolvedValue(USER)
   checkUpload.mockReset().mockResolvedValue(LIMITS)
-  attachFile.mockReset().mockResolvedValue({ rows: [null], changes: [] })
+  attachFile.mockReset().mockResolvedValue({
+    operations: [{ row: null, previousVersion: null, writtenVersion: 1 }],
+    changes: [],
+    epoch: "e",
+  })
   read.mockReset().mockImplementation(readRows)
   getRuntime.mockReset().mockResolvedValue({ withRequest: () => runtimeView })
 })
@@ -815,7 +819,11 @@ describe("upload: host limits (І13)", () => {
       arrange()
       expect((await fetch(upload())).status).toBe(status)
       store.put = memoryStore().put
-      attachFile.mockReset().mockResolvedValue({ rows: [null], changes: [] })
+      attachFile.mockReset().mockResolvedValue({
+        operations: [{ row: null, previousVersion: null, writtenVersion: 1 }],
+        changes: [],
+        epoch: "e",
+      })
       verifySession.mockReset().mockResolvedValue(USER)
       expect((await fetch(upload())).status).toBe(201)
     }

@@ -248,7 +248,7 @@ async function register(
     name: "Organization",
   })
   const created = await commands.run(sessionOf(founder), createOrganization())
-  const org = created.rows[0]![organization.keyName] as string
+  const org = created.operations[0]!.row![organization.keyName] as string
   const member = randomUUID()
   const principal = randomUUID()
   const batch: Operation[] = [
@@ -271,10 +271,12 @@ async function register(
   ]
   const response = await viaHandler(commands, sessionOf(founder), batch)
   expect(response.ok).toBe(true)
-  const rows = (response as { value: { rows: unknown[] } }).value.rows
+  const { operations } = (
+    response as { value: { operations: { row: unknown }[] } }
+  ).value
   const entry =
     kind === "machine"
-      ? keyRow(rows[3] as Record<string, unknown>)
+      ? keyRow(operations[3]!.row as Record<string, unknown>)
       : { keyId: "", key: "" }
   if (entry.key !== "") remember(entry.key)
   return { org, founder, member, principal, entry, response }
@@ -287,7 +289,7 @@ async function issued(
   principal: string
 ) {
   const result = await commands.run(session, issue(principal))
-  const row = keyRow(result.rows[0])
+  const row = keyRow(result.operations[0]!.row)
   remember(row.key)
   return row
 }
@@ -348,21 +350,38 @@ describe("principal keys through the runtime", () => {
     expect(hidden(reg.response)).toEqual({
       ok: true,
       value: {
-        rows: [
-          expect.objectContaining({ id: reg.member }),
-          expect.objectContaining({ id: reg.member, user_id: reg.principal }),
-          expect.any(Object),
+        operations: [
           {
-            keyId: expect.any(String),
-            key: label(reg.entry.key),
-            kind: "entry",
-            expiresAt: expect.any(String),
+            row: expect.objectContaining({ id: reg.member }),
+            previousVersion: null,
+            writtenVersion: expect.any(Number),
+          },
+          {
+            row: expect.objectContaining({
+              id: reg.member,
+              user_id: reg.principal,
+            }),
+            previousVersion: null,
+            writtenVersion: null,
+          },
+          {
+            row: expect.any(Object),
+            previousVersion: null,
+            writtenVersion: expect.any(Number),
+          },
+          {
+            row: {
+              keyId: expect.any(String),
+              key: label(reg.entry.key),
+              kind: "entry",
+              expiresAt: expect.any(String),
+            },
+            previousVersion: null,
+            writtenVersion: null,
           },
         ],
         changes: expect.any(Array),
         epoch: expect.any(String),
-        previousVersions: [null, null, null, null],
-        writtenVersions: [expect.any(Number), null, expect.any(Number), null],
       },
       serverHash: hidden(env.catalog.snapshotHash),
       requestId: expect.any(String),
@@ -385,15 +404,15 @@ describe("principal keys through the runtime", () => {
     // організації він не бачить.
     const task = objectOf(env, TASK)
     const own = await commands.run(claims, createTask(reg.org))
-    expect(own.rows[0]!.createdBy).toBe(reg.principal)
+    expect(own.operations[0]!.row!.createdBy).toBe(reg.principal)
     const foreign = await commands.run(
       sessionOf(env.users.otherWriter!),
       createTask(env.users.otherOrg!)
     )
     const listed = await commands.read(claims, { object: TASK, limit: 100 })
     const ids = listed.rows.map((r) => r[task.keyName])
-    expect(ids).toContain(own.rows[0]![task.keyName])
-    expect(ids).not.toContain(foreign.rows[0]![task.keyName])
+    expect(ids).toContain(own.operations[0]!.row![task.keyName])
+    expect(ids).not.toContain(foreign.operations[0]!.row![task.keyName])
     expect(
       await refusal(commands.run(claims, createTask(env.users.otherOrg!)))
     ).toMatchObject({ code: "command.forbidden" })
@@ -466,7 +485,7 @@ describe("principal keys through the runtime", () => {
     await commands.run(otherKey.claims, createTask(other.org))
 
     const done = await commands.run(claims, revoke(reg.principal, second.keyId))
-    expect(done.rows).toEqual([null])
+    expect(done.operations.map(({ row }) => row)).toEqual([null])
     expect(done.changes).toEqual([])
     // Відкликаний ключ сесії не дає — наступний `run` відмовлено.
     expect(await refusal(commands.principalSession(second.key))).toEqual(
@@ -643,7 +662,7 @@ describe("principal keys through the runtime", () => {
       ...(ANONYMOUS === null ? {} : { [ANONYMOUS]: false }),
     })
     const created = await commands.run(executor, createTask(system.org))
-    expect(created.rows[0]!.createdBy).toBe(system.principal)
+    expect(created.operations[0]!.row!.createdBy).toBe(system.principal)
     for (const id of [reg.principal, reg.founder])
       expect(
         await refusal(

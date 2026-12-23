@@ -54,7 +54,7 @@ Mechanisms touched: функція пакета й диспетчер `perform` 
 | рядки `post` (ціль — рядок чи новий) і `unpost` (рядок) у `WRITER_ACTIONS` | тип T4 | К6a-1 | `perform`, модуль команд T5 | §5.1 |
 | склад пакета `commandPackage` за таблицею §5.2 | функція T4 | К6a-1 | диспетчер `perform` | §5.2 |
 | похідні факти «операція `post`», «операція `unpost`» і «повторне відкриття» в записі об'єкта клієнтського каталогу | тип T0, файл | UI-2 (#474) | функція пакета (К6a-1) | §5.2 |
-| `CoreSource.run` бере `CommandPackage` (і проміжні `StoreSource.run`, `Batcher`); `ServerPort.run` шле `operation` чи `batch`; `previousVersions` і `writtenVersions` — по позиції операції | тип T4 | К6a-1 | журнал запису | §5.4 |
+| `CoreSource.run` бере `CommandPackage` (і проміжні `StoreSource.run`, `Batcher`); `ServerPort.run` шле `operation` чи `batch`; `operations` результату — запис з `previousVersion` і `writtenVersion` на операцію | тип T4 | К6a-1 | журнал запису | §5.4 |
 | `settled.rows` пакета — по рядку на операцію | API T4 | К6a-1 | хости, модуль команд T5 | §5.3 |
 | позначка застарілого регістра за `version.registers` | поведінка T4 | К6a-2 | вигляд результату, селектор застарілого клієнта (К6c) | §5.5 |
 | вид вигляду «результат»: форма запиту, знімок, сторінка | тип і поведінка T4 | К6a-2 | К6b-2 | §5.6 |
@@ -188,8 +188,8 @@ Mechanisms touched: функція пакета й диспетчер `perform` 
 
 - пакет з однієї операції — `operation`, з кількох — `batch`;
 - `kernels` — хеш ядра об'єкта цілі;
-- результат несе `previousVersions` і `writtenVersions` по позиції кожної
-  операції.
+- результат несе `operations` — по запису `{ row, previousVersion,
+  writtenVersion }` на позицію кожної операції.
 
 **Межа пакета.** Пакет — до `BATCH_MAX` операцій
 (`packages/simetra/src/model/runtime/operation.ts`).

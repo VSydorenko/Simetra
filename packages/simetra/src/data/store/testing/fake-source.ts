@@ -799,7 +799,15 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     )
     const scope = scopeOf(entry, values)
     return {
-      rows: [encodeRow(entry, row)],
+      // Дії фейка (`create`, `update`, `markDeletion`) рядок лишають; хуків
+      // запису він не має.
+      operations: [
+        {
+          row: encodeRow(entry, row),
+          previousVersion,
+          writtenVersion: version,
+        },
+      ],
       changes: [
         {
           object: entry.id,
@@ -812,10 +820,6 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
           operation,
         },
       ],
-      previousVersions: [previousVersion],
-      // Дії фейка (`create`, `update`, `markDeletion`) рядок лишають; хуків
-      // запису він не має.
-      writtenVersions: [version],
       epoch: fake.epoch,
     }
   }
