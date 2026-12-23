@@ -134,7 +134,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     name: "remove",
     title: "Mark or delete rows",
     description:
-      "Mark rows of ONE object for deletion, unmark them, or delete them, in one transaction. `operations` is a non-empty list of { action: 'markDeletion' | 'delete', object, id, expectedVersion, ... }; markDeletion takes `mark: true | false`. Prefer markDeletion: it can be undone, delete cannot. A row changed by another user fails with command.conflict: read it again and resend. When the result is too large the rows are cut to key and version and `truncated` is true, but the change is done. Do not repeat a remove because of `truncated`.",
+      "Mark rows of ONE object for deletion, unmark them, or delete them, in one transaction. `operations` is a non-empty list of { action: 'markDeletion' | 'delete', object, id, expectedVersion, ... }; markDeletion takes `mark: true | false` and applies to every subordinate row too (children in the hierarchy, rows it owns): `changes` lists them, and one refused row refuses the call. Reason `subordinate`: the user may not mark one of them. Reason `subordinates-too-many`: mark in parts, from the bottom up (changes made by application hooks count too). Prefer markDeletion: it can be undone, delete cannot. A row changed by another user fails with command.conflict: read it again and resend. When the result is too large the rows are cut to key and version and `truncated` is true, but the change is done. Do not repeat a remove because of `truncated`.",
     input: removeInput,
     annotations: WRITES,
   },
