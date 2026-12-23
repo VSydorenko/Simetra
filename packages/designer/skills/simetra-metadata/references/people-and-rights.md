@@ -195,7 +195,11 @@ with a trigger on the target table, see "Carrier copies").
   every name schema-qualified (also in the views it reads and the `sql`
   functions it calls; a `plpgsql` function in that chain is refused), and no
   `simetra.*` object except `simetra.current_user_id()`
-  (`rights.dimension-function-*`).
+  (`rights.dimension-function-*`). Only the platform calls it, and only its
+  owner has `EXECUTE`: a direct call from application SQL is
+  `sql.dimension-values-direct-call`. There is no wrapper: a grant with
+  `"extent": { "dimension": "<name>" }` limits rows by the dimension, and any
+  other need takes your own function with its own query.
   With system rights catalogs, every relation that this function or a
   verbatim scope set function reads must be a table of a kind, an adopted
   table (`CustomTable`) or a model view over them. Anything else fails with
@@ -333,7 +337,15 @@ key in such a table through `sourceKeys`.
 - **Verbatim set function.** A scope kind with its own `setFunction` (SQL you
   write) must apply the same `where` and `active` conditions of its
   membership source, or the tenant boundary will differ from the platform's
-  own "my scopes" function.
+  own "my scopes" function. Only the platform calls it, and only its owner has
+  `EXECUTE`: a direct call from application SQL is
+  `sql.scope-set-direct-call`. Call
+  `simetra.rights_scope_set('<scope kind id>'::uuid)` instead; a policy with
+  an external role in `TO` cannot execute that, so it calls a policy function
+  in a closed schema, and the function calls the wrapper. Adding the scope kind
+  to a project whose SQL already calls the function directly is refused and
+  writes nothing: write the kind into `project.meta.json` yourself with the
+  `id` the refusal prints, then make the replacements it names.
 - **Grants.** The application role that applies the metadata owns the rights
   functions (`SECURITY DEFINER`), so it needs `USAGE` on the schema of
   every source and role table, `SELECT` on every such table, and, when a table has row level security enabled,

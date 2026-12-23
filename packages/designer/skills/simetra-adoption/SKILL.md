@@ -369,9 +369,9 @@ move the logic they need into another function that no policy calls.
 | `sql.policy-helper-correlated`: `parameters`, `language`, `volatility`, `returns` | give the function the shape above |
 | the same, `openSchema` | move it to a closed schema; the message names what opens this one |
 | the same, `checkOwnKey` | the write check breaks "Own key" above, or calls the function in a form other than the atom |
-| the same, `dimension` | the policy calls a dimension values function: write a separate policy function |
 | the same, `policyRoles` | name in `TO` `simetra_user`, `simetra_command` or an external role, never `PUBLIC` or an anonymous role |
 | `sql.closed-function-call` | the two ways out above |
+| `sql.scope-set-direct-call`, `sql.dimension-values-direct-call` | only the platform calls (and may `EXECUTE`) these functions, debt included. Scope set: call `simetra.rights_scope_set('<scope kind id>'::uuid)`; an external role in `TO` cannot, so its policy calls a policy function that calls the wrapper. Dimension values: no wrapper, limit rows by the grant `extent` or write your own function. A refused `add` of the scope kind writes nothing: put the kind into `project.meta.json` yourself with the `id` from the refusal |
 | `sql.head-settings`, `sql.head-not-allowed` | pin the settings; the body is exactly one `SELECT`; for the rest follow the construct the message names |
 | `sql.generated-grant`, `sql.declaration-platform-form` | remove your `GRANT` or declaration: the platform derives `EXECUTE` |
 | `plan.policy-function-reachable` | a role reaches both `EXECUTE` on the function and `pg_read_all_data` or `pg_write_all_data`: run the `REVOKE` the hint prints |
