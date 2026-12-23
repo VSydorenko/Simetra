@@ -344,7 +344,7 @@ export const BATCH_MAX = 500
  * `command.invalid`, `reason: "subordinates-too-many"`. These phases also
  * count towards {@link BATCH_MAX}.
  */
-export const MARK_TARGETS_MAX = 100
+export const MARK_TARGETS_MAX = 50
 
 /**
  * A batch: a non-empty ordered list of at most `BATCH_MAX` operations run in

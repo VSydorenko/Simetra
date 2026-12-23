@@ -516,29 +516,29 @@ describe("the limit of targets and of spawned phases", () => {
     expect(db.calls.slice(-2)).toEqual([ROLLBACK, { release: false }])
   }
 
-  it("accepts 100 targets and refuses 101 before the first of them", async () => {
-    const accepted = await marking(deals(100))
+  it("accepts 50 targets and refuses 51 before the first of them", async () => {
+    const accepted = await marking(deals(50))
     const { changes } = await accepted.runtime.run(session, mark())
-    expect(changes).toHaveLength(101)
-    await refusedBeforeTargets(await marking(deals(101)), mark())
+    expect(changes).toHaveLength(51)
+    await refusedBeforeTargets(await marking(deals(51)), mark())
   })
 
   it("two roots of one batch share the limit", async () => {
     const both = (second: number) =>
-      marking((root) => (root === ROOT ? deals(60) : deals(second, 200)))
-    const accepted = await both(40)
+      marking((root) => (root === ROOT ? deals(30) : deals(second, 200)))
+    const accepted = await both(20)
     const { changes } = await accepted.runtime.run(session, [
       mark(ROOT),
       mark(ROOT_2),
     ])
-    expect(changes).toHaveLength(102)
-    expect(limits(accepted.db.calls)).toEqual(["100", "40"])
-    const refused = await both(41)
+    expect(changes).toHaveLength(52)
+    expect(limits(accepted.db.calls)).toEqual(["50", "20"])
+    const refused = await both(21)
     expect(
       await failureOf(refused.runtime.run(session, [mark(ROOT), mark(ROOT_2)]))
     ).toStrictEqual(TOO_MANY)
     // Цілі другого кореня не почато.
-    expect(cores(refused.db.calls, "deal")).toHaveLength(60)
+    expect(cores(refused.db.calls, "deal")).toHaveLength(30)
   })
 
   // Обидва переліки дістають той самий залишок, і кожен — у межі.
@@ -551,49 +551,49 @@ describe("the limit of targets and of spawned phases", () => {
           },
         },
       })
-    const accepted = await parallel(50)
+    const accepted = await parallel(25)
     const { changes } = await accepted.runtime.run(session, onClient)
-    expect(changes).toHaveLength(103)
+    expect(changes).toHaveLength(53)
 
-    const refused = await parallel(51)
+    const refused = await parallel(26)
     expect(
       await failureOf(refused.runtime.run(session, onClient))
     ).toStrictEqual(TOO_MANY)
-    expect(limits(refused.db.calls)).toEqual(["100", "100"])
+    expect(limits(refused.db.calls)).toEqual(["50", "50"])
     expect(refused.db.calls.slice(-2)).toEqual([ROLLBACK, { release: false }])
   })
 
-  // Ліки окремі: тут цілей разом 60, а фаз — понад `BATCH_MAX`.
+  // Ліки окремі: тут цілей разом 40, а фаз — понад `BATCH_MAX`.
   it("targets also count as spawned phases, and the smaller remainder is p_limit", async () => {
     const parallel = (each: number) =>
       marking((root) => deals(each, root === ROOT ? 100 : 200), {
         "Catalog.Client": {
           async onWrite({ ctx }) {
-            await spawning(ctx, BATCH_MAX - 60)
+            await spawning(ctx, BATCH_MAX - 40)
             await Promise.all([ctx.run(mark(ROOT)), ctx.run(mark(ROOT_2))])
           },
         },
       })
-    const accepted = await parallel(29)
+    const accepted = await parallel(19)
     await accepted.runtime.run(session, onClient)
-    const refused = await parallel(30)
+    const refused = await parallel(20)
     expect(
       await failureOf(refused.runtime.run(session, onClient))
     ).toStrictEqual(TOO_MANY)
-    expect(limits(refused.db.calls)).toEqual(["58", "58"])
+    expect(limits(refused.db.calls)).toEqual(["38", "38"])
   })
 
   it("after the targets ctx.run has only the rest of BATCH_MAX", async () => {
     const after = async (count: number) => {
-      const { runtime } = await marking(deals(100), {
+      const { runtime } = await marking(deals(50), {
         "Catalog.Client": {
           onWrite: ({ ctx }) => spawning(ctx, count),
         },
       })
       return runtime.run(session, [mark(), onClient])
     }
-    expect((await after(BATCH_MAX - 100)).changes).toHaveLength(BATCH_MAX + 2)
-    expect(await failureOf(after(BATCH_MAX - 99))).toStrictEqual({
+    expect((await after(BATCH_MAX - 50)).changes).toHaveLength(BATCH_MAX + 2)
+    expect(await failureOf(after(BATCH_MAX - 49))).toStrictEqual({
       code: "command.depth",
       reason: "phases",
       fate: "not_applied",

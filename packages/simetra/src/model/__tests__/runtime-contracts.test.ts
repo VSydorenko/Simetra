@@ -175,8 +175,8 @@ describe("batchSchema", () => {
 
 describe("MARK_TARGETS_MAX", () => {
   // Межа тримає час під advisory-замком ієрархії (#1249).
-  it("is 100", () => {
-    expect(MARK_TARGETS_MAX).toBe(100)
+  it("is 50", () => {
+    expect(MARK_TARGETS_MAX).toBe(50)
   })
 })
 
