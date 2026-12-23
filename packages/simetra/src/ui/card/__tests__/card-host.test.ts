@@ -777,6 +777,28 @@ describe("useCardDraft — запис", () => {
     await expectConflict(o, own)
   })
 
+  it("незакомічений кадр іншого рядка не дає правці своєї версії базою", async () => {
+    const other = key(2)
+    const o = await opened({
+      probe: true,
+      suspendOn: other,
+      before: async (runtime, fake) => {
+        seed(fake, 2, 2)
+        fake.edit(TASK, other, { title: "edited" })
+        // Незакомічений кадр не підписується, тож рядок має вже бути в сховищі.
+        await runtime.preload({ kind: "card", object: TASK, key: other })
+      },
+    })
+    const shown = versionOf(o)
+    await o.navigate(other)
+    expect(o.read.current.version).toBe(o.fake.row(TASK, other)!.version)
+    expect(o.read.current.version).not.toBe(shown)
+    act(() => void o.draft.current.setValue("title", "mine"))
+    act(() => o.draft.current.save())
+    await flush()
+    expect(runs(o)[0]!.expectedVersion).toBe(shown)
+  })
+
   it("#1150: без чужої зміни друге збереження після лінивого поля проходить", async () => {
     const { o, own } = await editedWhileSaving("notes")
     expect(o.draft.current).toMatchObject({ base: own, storeAhead: false })
@@ -2110,24 +2132,43 @@ describe("CardHost — сторож виходу", () => {
       }
     )
 
-    it.each<[ExitBy, number]>([
-      ["link", 1],
-      ["history", 0],
-    ])(
-      "перехід, зупинений у тому самому такті: %s повторено %i раз",
-      async (by, times) => {
+    // Рантайм уже закрито, правки скинуто: втрачати нічого, а зупинений
+    // перехід на вхід ніхто б не повторив.
+    it.each<ExitBy>(["link", "history"])(
+      "перехід у тому самому такті, до кадру, проходить одразу (%s)",
+      async (by) => {
         const o = await opened()
         type(o.c, "title", "mine")
         const moved = vi.fn()
         act(() => {
           close(o)
-          expect(guardOf(o).inApp(moved, by)).toBe("stay")
+          expect(guardOf(o).unload()).toBe(false)
+          expect(guardOf(o).inApp(moved, by)).toBe("leave")
         })
         expect(draftState(o.c)).toBe("purged")
         expect(o.c.querySelector("dialog")).toBeNull()
-        expect(moved).toHaveBeenCalledTimes(times)
+        expect(moved).not.toHaveBeenCalled()
       }
     )
+  })
+
+  it("запис поза чернеткою й вихід тієї самої події — чекає без питання; вихід після успіху", async () => {
+    const o = await opened()
+    o.wire.hold = true
+    const moved = vi.fn()
+    act(() => {
+      writerOf(o.runtime).update(
+        TASK,
+        K,
+        { notes: "x" },
+        { expectedVersion: versionOf(o) }
+      )
+      expect(guardOf(o).unload()).toBe(true)
+      expect(guardOf(o).inApp(moved, "link")).toBe("stay")
+    })
+    expect(question(o)).toBeNull()
+    await answered(o)
+    expect(moved).toHaveBeenCalledTimes(1)
   })
 
   it("пропущений перехід забуває зупинений, а не повторює його слідом", async () => {

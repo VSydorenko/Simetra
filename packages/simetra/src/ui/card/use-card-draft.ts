@@ -1,12 +1,14 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react"
 import {
+  mutationStatus,
   useMutation,
   useWriter,
   type Mutation,
@@ -99,11 +101,14 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     [store, snapshot, row, purged, editable, own]
   )
   const latest = useRef({ card, mutation, own })
-  latest.current = { card, mutation, own }
+  // У фазі коміту: незакомічений кадр не дає ні бази, ні дозволу правці.
+  useLayoutEffect(() => {
+    latest.current = { card, mutation, own }
+  })
 
   // Дозвіл дії — за сховищем у мить виклику, а не за останнім кадром: правка
   // чи відмова кодека тієї самої події вже там. Рядок і стан спроби — кадру,
-  // який бачить користувач; спроба, якої кадр ще не показав, щойно пішла.
+  // який бачить користувач; спробу, якої кадр ще не показав, дає журнал.
   const facts = useCallback((): DraftFacts => {
     const { card, mutation, own } = latest.current
     const m = held.current
@@ -111,17 +116,22 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
       row: card.row,
       purged: card.status === "purged",
       editable: card.editable,
-      own:
-        m === undefined || m === mutation
-          ? m && own
-          : { id: m.id, state: "pending", cancel: undefined },
+      own: m === undefined || m === mutation ? m && own : mutationStatus(m),
     }
   }, [])
   const now = useCallback(() => store.view(facts()), [store, facts])
   const riskNow = useCallback(() => {
-    const over = facts()
+    // Згоду людини судить кадр, який вона бачила (`facts`), а втрату —
+    // теперішній стан ядра: запис чи закриття цієї ж події кадру ще не має.
+    const { card } = latest.current
+    const m = held.current
+    const over: DraftFacts = {
+      ...card.now(),
+      editable: card.editable,
+      own: m && mutationStatus(m),
+    }
     return atRisk({ ...over, draft: store.view(over) })
-  }, [store, facts])
+  }, [store])
 
   const reset = useCallback(() => {
     store.reset()
