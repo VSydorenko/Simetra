@@ -7,7 +7,7 @@ import {
 import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { routerNavigation } from "simetra/shell"
-import { CopyCodeButton, NavigationProvider, RefusalText } from "simetra/ui"
+import { Button, NavigationProvider, Notice, RefusalText } from "simetra/ui"
 import { errorCodeOf } from "simetra/ui/model"
 import { app } from "./app"
 import { NAV_LINKS } from "./demo-config"
@@ -25,11 +25,10 @@ import { startClient } from "./visibility"
 export function RootError({ error }: ErrorComponentProps) {
   const code = errorCode(error)
   return (
-    <main role="alert" data-simetra-error={code}>
-      <p>
+    <main role="alert" data-simetra-error={code} className="app-page">
+      <Notice tone="danger" code={code}>
         <RefusalText error={{ code: errorCodeOf(code) }} />
-      </p>
-      <CopyCodeButton code={code} />
+      </Notice>
     </main>
   )
 }
@@ -61,8 +60,8 @@ function SignOut({ scope }: { scope: HostScope }) {
   )
   if (!signedIn) return null
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
       data-action="sign-out"
       onClick={() => {
         void signOut(scope).then((result) => {
@@ -71,7 +70,7 @@ function SignOut({ scope }: { scope: HostScope }) {
       }}
     >
       Sign out
-    </button>
+    </Button>
   )
 }
 
@@ -93,7 +92,7 @@ export function RootLayout({ scope }: { scope: HostScope }) {
       <NavigationProvider adapter={navigation}>
         <DataRuntimeProvider holder={scope.holder}>
           <StaleBanner scope={scope} />
-          <nav>
+          <nav className="app-nav">
             {NAV_LINKS.map((link) => (
               <span key={link.to}>
                 <Link to={link.to}>{link.label}</Link>{" "}

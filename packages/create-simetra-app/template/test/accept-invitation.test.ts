@@ -1,7 +1,7 @@
-import { createElement, type ReactElement } from "react"
+import { createElement } from "react"
 import { renderToString } from "react-dom/server"
 import type { WriteFate } from "simetra/model"
-import { CopyCodeButton } from "simetra/ui"
+import { Notice } from "simetra/ui"
 import { en, type MessageKey } from "simetra/ui/model"
 import { describe, expect, it, vi } from "vitest"
 
@@ -149,9 +149,8 @@ describe("InvitationRefusal", () => {
     const element = InvitationRefusal({
       refusal: { code: "invitation.made-up", fate: "not_applied" },
     })
-    const children = (element.props as { children: ReactElement[] }).children
-    expect(
-      children.find((child) => child.type === CopyCodeButton)?.props
-    ).toEqual({ code: "invitation.made-up" })
+    // Кнопку копіювання малює смуга з цього самого коду
+    expect(element.type).toBe(Notice)
+    expect(element.props).toMatchObject({ code: "invitation.made-up" })
   })
 })

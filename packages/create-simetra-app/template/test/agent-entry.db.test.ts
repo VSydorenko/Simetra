@@ -120,7 +120,7 @@ beforeAll(async () => {
       reads.push(query)
       return { rows: [{ code: DATA_SENTINEL }] }
     },
-    run: async () => ({ rows: [], changes: [], epoch: "e" }),
+    run: async () => ({ operations: [], changes: [], epoch: "e" }),
   }
   const over = (verifyAgentToken: typeof port): Fetch => {
     const entry = createMcpEntry({

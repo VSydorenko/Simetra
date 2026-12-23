@@ -262,24 +262,16 @@ describe("the record of a service target", () => {
 
   it("every settled version read moves the deadline to the start of its flight", () => {
     const s = version()
-    settleTarget(s, flightAt(100), "applied", undefined, { readFailed: false })
+    settleTarget(s, flightAt(100), "applied", undefined, {})
     expect(s.targetState.refreshedAt).toBe(100)
-    settleTarget(s, flightAt(250), "applied", undefined, { readFailed: false })
+    settleTarget(s, flightAt(250), "applied", undefined, {})
     expect(s.targetState.refreshedAt).toBe(250)
   })
 
   it("a failure counts no pause and keeps the deadline", () => {
     const s = version()
-    settleTarget(s, flightAt(100), "applied", undefined, { readFailed: false })
-    settleTarget(
-      s,
-      flightAt(250),
-      "failed",
-      { error: undefined },
-      {
-        readFailed: true,
-      }
-    )
+    settleTarget(s, flightAt(100), "applied", undefined, {})
+    settleTarget(s, flightAt(250), "failed", { error: undefined }, {})
     expect(s.targetState).toMatchObject({
       refreshedAt: 100,
       failures: 0,
@@ -293,7 +285,7 @@ describe("the record of a service target", () => {
       targetState: createTargetState(),
     }
     s.targetState = { ...s.targetState, refreshedAt: 400 }
-    settleTarget(s, flightAt(100), "applied", undefined, { readFailed: false })
+    settleTarget(s, flightAt(100), "applied", undefined, {})
     expect(s.targetState.refreshedAt).toBe(400)
   })
 })

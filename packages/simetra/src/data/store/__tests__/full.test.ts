@@ -334,10 +334,11 @@ describe("full", () => {
   )
 
   // Межа повторів — умова, не лічильник: спробу, відхилену ще новішою
-  // позначкою, вимога переносить на неї, і завантаження йде знову, доки
-  // читання не підтвердить склад.
-  it("two rejected answers in a row: the load goes on until a read confirms the composition", async () => {
-    const { core, fake } = setup()
+  // позначкою, вимога переносить на наступне читання, доки воно не підтвердить
+  // склад. Перше завантаження повторює себе; щойно список показано, далі
+  // читає системне перечитування: порядку показаного воно не міняє.
+  it("two rejected answers in a row: the first load repeats itself, then a system re-read confirms the composition of the shown list", async () => {
+    const { core, fake, inspect } = setup()
     seed(fake, 1, 2)
     const singles = [key(1), key(2)].map((k) => {
       const handle = core.view({ kind: "keys", object: TASK, keys: [k] })
@@ -358,7 +359,12 @@ describe("full", () => {
       watch(core.view({ kind: "card", object: TASK, key: k }))
     await settle()
     fake.hold = (read) => isKeys(read) || isPage(read)
+    const started: [id: number, site: string][] = []
     const handle = core.view(full)
+    inspect.watchAttempts((event) => {
+      if (event.phase === "started" && event.target.kind === "view")
+        started.push([event.target.id, event.site])
+    })
     watch(handle)
     await settle()
     // Кожна спроба завантаження стартує до своєї розбіжної позначки.
@@ -377,9 +383,26 @@ describe("full", () => {
       await settle()
     }
     await settle()
+    const listId = inspect
+      .sync()
+      .flatMap(({ target }) =>
+        target.kind === "view" && target.spec.kind === "full" ? [target.id] : []
+      )[0]
+    expect(started.filter(([id]) => id === listId).map(([, s]) => s)).toEqual([
+      "M1",
+      "M7",
+      "R13",
+    ])
+    expect(fake.log.filter(isPage)).toHaveLength(3)
+    // Рядок 1 повернувся другою відповіддю: показаний порядок лишається, а
+    // розбіжність із сервером — банер, доки людина не оновить список.
+    expect(handle.getSnapshot().staleComposition).toBeUndefined()
+    expect(keysIn(handle.getSnapshot())).toEqual([key(2), key(1)])
+    expect(handle.getSnapshot().needsRefresh).toBe(true)
+    handle.refresh()
+    await settle()
     expect(keysIn(handle.getSnapshot())).toEqual([key(1), key(2)])
     expect(handle.getSnapshot().needsRefresh).toBe(false)
-    expect(fake.log.filter(isPage)).toHaveLength(3)
   })
 
   it("stops reading pages and targets once the view is released", async () => {

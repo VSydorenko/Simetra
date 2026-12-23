@@ -1,16 +1,9 @@
 import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import {
-  catalogIndex,
-  readQueryToWire,
-  type ObjectModule,
-  type Operation,
-  type ServerReadQuery,
-} from "simetra/model"
+import type { ObjectModule, Operation, ServerReadQuery } from "simetra/model"
 import {
   createAgentCore,
-  createDataHandler,
   fromPgPool,
   type CommandRuntime,
 } from "simetra/server"
@@ -41,7 +34,9 @@ import {
 } from "./tenant-creation.support"
 import {
   REGION_READER_ID,
+  hookRead,
   postingRuntimeFiles,
+  wireRead,
 } from "./posting-runtime.support"
 
 /**
@@ -293,7 +288,7 @@ async function posted(
     action: "post",
     object: REPORT,
     id,
-    expectedVersion: created.rows[0]![versionName()] as number,
+    expectedVersion: created.operations[0]!.row![versionName()] as number,
   } as Operation)
   return id
 }
@@ -396,54 +391,33 @@ describe("register read under the user's RLS", () => {
   })
 
   it("the wire read batch: the same rows by physical columns", async () => {
-    const index = catalogIndex(env.catalog.objects, env.catalog.registers)
-    const handle = createDataHandler(rt)
-    const session = as("narrow")
-    const items = sources().map(([, source]) => {
-      const wire = readQueryToWire(index, page(source, inRegions(all)))
-      if (!wire.ok) throw new Error(`unmapped: ${JSON.stringify(wire)}`)
-      return { type: "query", query: wire.value }
-    })
-    const response = await handle(
-      session,
-      { subject: session.sub, request: { type: "read", items } },
-      { inProcess: true }
+    const items = await wireRead(
+      env,
+      rt,
+      as("narrow"),
+      sources().map(([, source]) => page(source, inRegions(all)))
     )
-    if (!response.ok) throw new Error(JSON.stringify(response.error))
-    const value = response.value as {
-      items: { ok: boolean; value: { rows: Record<string, unknown>[] } }[]
-    }
-    expect(value.items).toHaveLength(3)
-    for (const [i, item] of value.items.entries()) {
+    expect(items).toHaveLength(3)
+    for (const [i, item] of items.entries()) {
       expect(item.ok, sources()[i]![0]).toBe(true)
+      const { rows } = item.value as { rows: Record<string, unknown>[] }
       expect(
-        unique(item.value.rows.map((r) => r.region_id as string)),
+        unique(rows.map((r) => r.region_id as string)),
         sources()[i]![0]
       ).toEqual(shown)
     }
   })
 
   it("ctx.read in a hook (the command role with the user's claims): only the rows of the dimension value", async () => {
-    const seen: Record<string, unknown>[][] = []
-    const modules: Record<string, ObjectModule<object>> = {
-      "Document.TaskReport": {
-        async onWrite({ ctx }) {
-          for (const [, source] of sources())
-            seen.push((await ctx.read(page(source, inRegions(all)))).rows)
-        },
-      },
-    }
-    const hooked = await runtime(env, fromPgPool(env.direct), {
-      objectModules: modules,
-    })
-    await hooked.run(as("narrow"), {
-      action: "create",
-      object: REPORT,
-      id: randomUUID(),
-      values: { org: env.users.org, date: "2026-04-01T10:00:00+00:00" },
-    } as Operation)
+    const seen = (await hookRead(
+      env,
+      as("narrow"),
+      env.users.org!,
+      sources().map(([, source]) => page(source, inRegions(all)))
+    )) as { rows: Record<string, unknown>[] }[]
     expect(seen).toHaveLength(3)
-    for (const rows of seen) expect(unique(sortedRegions(rows))).toEqual(shown)
+    for (const { rows } of seen)
+      expect(unique(sortedRegions(rows))).toEqual(shown)
   })
 
   // `turnovers` дає лише оборотний регістр: `TaskTurnover` без виміру
@@ -632,7 +606,7 @@ describe("register read: a virtual table with an empty key and one resource", ()
       action: "post",
       object: TALLY,
       id,
-      expectedVersion: created.rows[0]![
+      expectedVersion: created.operations[0]!.row![
         objectOf(env, TALLY).versionName
       ] as number,
     } as Operation)

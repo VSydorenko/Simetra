@@ -106,7 +106,7 @@ describe("document through the command runtime", () => {
         }
       )
     )
-    const version = created.rows[0]![task().versionName] as number
+    const version = created.operations[0]!.row![task().versionName] as number
     expect(created.changes).toHaveLength(1)
 
     const updated = await commands.run(writer(), {
@@ -116,7 +116,9 @@ describe("document through the command runtime", () => {
       expectedVersion: version,
       tabularSections: { [SECTION]: [{ [key]: line, note: "second" }] },
     })
-    expect(updated.rows[0]![task().versionName]).toBeGreaterThan(version)
+    expect(updated.operations[0]!.row![task().versionName]).toBeGreaterThan(
+      version
+    )
 
     const card = await commands.read(writer(), {
       object: TASK,
@@ -189,7 +191,7 @@ describe("document through the command runtime", () => {
     const creator = await user(env)
     const organization = objectOf(env, ORGANIZATION)
     const created = await commands.run(sessionOf(creator), createOrganization())
-    const root = created.rows[0]![organization.keyName] as string
+    const root = created.operations[0]!.row![organization.keyName] as string
     const { rows } = await env.owner.query<{ root: string; member: string }>(
       `SELECT (SELECT code FROM public.organization WHERE id = $1) AS root,
               (SELECT code FROM public.org_member WHERE org_id = $1) AS member`,

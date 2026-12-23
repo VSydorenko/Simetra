@@ -34,7 +34,7 @@ export const K = key(1)
 export interface Port {
   /** Holds each `run` until {@link release}; the server writes on release. */
   hold: boolean
-  /** Rewrites the raw value of a `run` answer (drop `rows`, another epoch). */
+  /** Rewrites the raw value of a `run` answer (`withoutRows`, another epoch). */
   transform: ((value: Record<string, unknown>) => unknown) | undefined
   /** Refuses each `run` with this error instead of serving it. */
   refuse: CommandError | undefined
@@ -142,12 +142,18 @@ export async function mounted(h: Harness) {
 export const keyReads = (fake: FakeSource) =>
   readsOf(fake, TASK).filter((r) => isKeys(r) || isCard(r))
 
-// Відповідь понад бюджет приходить без `rows` (`data-read.md` «Конверт і обробник»).
-export const withoutRows = (value: Record<string, unknown>) => {
-  const rest = { ...value }
-  delete rest.rows
-  return rest
-}
+// Відповідь понад бюджет приходить з `rowsOmitted` і без `row` у кожному
+// елементі (`data-read.md` «Конверт і обробник»).
+export const withoutRows = (value: Record<string, unknown>) => ({
+  ...value,
+  rowsOmitted: true,
+  operations: (value.operations as Record<string, unknown>[]).map(
+    ({ previousVersion, writtenVersion }) => ({
+      previousVersion,
+      writtenVersion,
+    })
+  ),
+})
 
 export const holdReads = (fake: FakeSource) => {
   fake.hold = () => true

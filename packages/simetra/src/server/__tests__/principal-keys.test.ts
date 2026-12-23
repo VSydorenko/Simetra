@@ -284,10 +284,8 @@ describe("the key issue row through the data handler", () => {
       viewKeeping(runtime, {
         run: () =>
           Promise.resolve({
-            rows: [row],
+            operations: [{ row, previousVersion: null, writtenVersion: null }],
             changes: [],
-            reconciliation: [null],
-            previousVersions: [null],
             epoch: HARNESS_EPOCH,
           }),
       }),
@@ -302,11 +300,11 @@ describe("the key issue row through the data handler", () => {
       requestId: CONTEXT.requestId,
       ok: true,
       value: {
-        rows: [issued],
+        operations: [
+          { row: issued, previousVersion: null, writtenVersion: null },
+        ],
         changes: [],
         epoch: HARNESS_EPOCH,
-        reconciliation: [null],
-        previousVersions: [null],
       },
       serverHash: keysCatalog.snapshotHash,
     })
@@ -366,7 +364,7 @@ describe("the key phases", () => {
         catalog: keysCatalog,
       })
       const result = await runtime.run(session, issue)
-      const row = result.rows[0] as { key: string }
+      const row = result.operations[0]!.row as { key: string }
       expect(KEY_FORM.test(row.key)).toBe(true)
       expect(hidden(row)).toEqual(
         hidden({ keyId: KEY_ID, key: row.key, kind, expiresAt: EXPIRES })
@@ -383,8 +381,8 @@ describe("the key phases", () => {
       )
       expect(JSON.stringify(db.calls).includes(row.key)).toBe(false)
       expect(result.changes).toEqual([])
-      expect(result.reconciliation).toEqual([null])
-      expect(result.previousVersions).toEqual([null])
+      expect(result.operations.map((o) => o.previousVersion)).toEqual([null])
+      expect(result.operations.map((o) => o.writtenVersion)).toEqual([null])
       expect(log).not.toHaveBeenCalled()
     }
   )
@@ -393,7 +391,9 @@ describe("the key phases", () => {
     const { runtime } = await setup(put(), { catalog: keysCatalog })
     const first = await runtime.run(session, issue)
     const second = await runtime.run(session, issue)
-    expect(first.rows[0]!.key === second.rows[0]!.key).toBe(false)
+    expect(
+      first.operations[0]!.row!.key === second.operations[0]!.row!.key
+    ).toBe(false)
   })
 
   it("an issue answer of a wrong shape is command.internal, the key kept out of the log", async () => {
@@ -421,7 +421,7 @@ describe("the key phases", () => {
   ])("revokes %s with a null row and no change", async (_, op, key) => {
     const { db, runtime } = await setup(put(), { catalog: keysCatalog })
     const result = await runtime.run(session, op)
-    expect(result.rows).toEqual([null])
+    expect(result.operations.map(({ row }) => row)).toEqual([null])
     expect(result.changes).toEqual([])
     expect(db.calls).toContainEqual({
       text: `SELECT "simetra"."principal_key_revoke"($1::uuid, $2::uuid) AS r`,

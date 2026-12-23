@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from "vitest"
 import {
   catalogEntryAttribute,
+  catalogEntryRecords,
   catalogEntryRegister,
   catalogEntrySection,
 } from "../../../model/runtime/__tests__/entries"
@@ -232,7 +233,7 @@ describe("fake server: ADR-0096", () => {
 
 // «До» — версія рядка перед записом, а не `expectedVersion` клієнта: чужу
 // зміну між читанням і записом фейк мусить показати, як і сервер.
-describe("fake server: previousVersions", () => {
+describe("fake server: previousVersion and writtenVersion", () => {
   it("an update by fields after a foreign change gives the foreign version", async () => {
     const { fake, version, run } = setup()
     const foreign = fake.edit(TASK, key(1), { notes: "other" })
@@ -244,16 +245,28 @@ describe("fake server: previousVersions", () => {
         expectedValues: { title: "t1" },
       })
     ).toMatchObject({
-      reconciliation: ["fields"],
-      previousVersions: [foreign],
+      operations: [
+        {
+          previousVersion: foreign,
+          writtenVersion: fake.row(TASK, key(1))!.version,
+        },
+      ],
     })
+    expect(fake.row(TASK, key(1))!.version).toBeGreaterThan(foreign)
   })
 
   it("an update by version and a markDeletion give the checked version", async () => {
     const { fake, version, run } = setup()
     expect(
       await run({ expectedVersion: version, values: { title: "new" } })
-    ).toMatchObject({ previousVersions: [version] })
+    ).toMatchObject({
+      operations: [
+        {
+          previousVersion: version,
+          writtenVersion: fake.row(TASK, key(1))!.version,
+        },
+      ],
+    })
     const current = fake.row(TASK, key(1))!.version
     expect(
       await run({
@@ -261,7 +274,15 @@ describe("fake server: previousVersions", () => {
         expectedVersion: current,
         mark: true,
       })
-    ).toMatchObject({ previousVersions: [current] })
+    ).toMatchObject({
+      operations: [
+        {
+          previousVersion: current,
+          writtenVersion: fake.row(TASK, key(1))!.version,
+        },
+      ],
+    })
+    expect(fake.row(TASK, key(1))!.version).toBeGreaterThan(current)
   })
 })
 
@@ -277,9 +298,12 @@ describe("fake server: create (P4 spec §6.13)", () => {
     } as never)
     if (!mapped.ok) throw new Error("fixture: operation does not map")
     return fake.server.run({ operation: mapped.value, kernels }) as Promise<{
-      rows: Record<string, unknown>[]
+      operations: {
+        row: Record<string, unknown>
+        previousVersion: number | null
+        writtenVersion: number | null
+      }[]
       changes: { id: string; version: number; operation: string }[]
-      previousVersions: (number | null)[]
     }>
   }
   const TASK_REF = { kind: "Catalog", name: "Task" }
@@ -301,9 +325,11 @@ describe("fake server: create (P4 spec §6.13)", () => {
         operation: "create",
       }),
     ])
-    expect(answer.previousVersions).toEqual([null])
+    expect(answer.operations).toMatchObject([
+      { previousVersion: null, writtenVersion: row.version },
+    ])
     // Рядок `run` — без лінивої колонки.
-    expect(answer.rows[0]).not.toHaveProperty("notes")
+    expect(answer.operations[0]!.row).not.toHaveProperty("notes")
   })
 
   it("a root takes no client id: the server generates it, creatorMember accepted", async () => {
@@ -315,7 +341,7 @@ describe("fake server: create (P4 spec §6.13)", () => {
     })
     const id = answer.changes[0]!.id
     expect(fake.row(ORG, id)).toBeDefined()
-    expect(answer.rows[0]!.id).toBe(id)
+    expect(answer.operations[0]!.row.id).toBe(id)
   })
 
   it.each([
@@ -482,6 +508,33 @@ describe("fake server: register pages", () => {
     expect(await read(fake, page({ limit: 1 }))).toStrictEqual({ rows: [C] })
   })
 
+  it("serves the records of an information register", async () => {
+    const RATES = { kind: "InformationRegister", name: "Rates" } as const
+    const fake = createFakeSource({
+      objects: OBJECTS,
+      registers: [
+        catalogEntryRecords({
+          records: { columns: [org, qty], key: ["org_id"] },
+        }),
+      ],
+    })
+    fake.setRegisterRows(RATES, "records", [
+      { org: key(2), qty: "1" },
+      { org: key(1), qty: "2" },
+    ])
+    expect(
+      await read(fake, page({ register: RATES, source: "records" }))
+    ).toStrictEqual({
+      rows: [
+        { org: key(1), qty: "2" },
+        { org: key(2), qty: "1" },
+      ],
+    })
+    expect(() => fake.setRegisterRows(RATES, "movements", [])).toThrow(
+      "fake: unknown source InformationRegister.Rates movements"
+    )
+  })
+
   it("orders an enumeration key column by the declared order", async () => {
     const fake = registerSetup()
     fake.setRegisterRows(STOCK, "turnovers", [
@@ -552,6 +605,41 @@ describe("fake server: register pages", () => {
   ])("refuses over the budget %s", async (_name, responseRows, over) => {
     const fake = registerSetup({ responseRows })
     expect(await read(fake, page(over))).toMatchObject(tooLarge)
+  })
+
+  // Дзеркало `isSourcePage` сервера: порожнє значення — теж значення ключа.
+  it.each<[string, object, unknown]>([
+    [
+      "refuses a key column with isNull",
+      { attribute: "line", op: "isNull" },
+      tooLarge,
+    ],
+    [
+      "refuses a key column with isNull under a double not",
+      { not: { not: { attribute: "line", op: "isNull" } } },
+      tooLarge,
+    ],
+    [
+      "cuts a key column that is not empty",
+      { not: { attribute: "line", op: "isNull" } },
+      { rows: [C], more: true },
+    ],
+  ])("over the budget %s", async (_name, line, expected) => {
+    const fake = registerSetup({ responseRows: 1 })
+    fake.setRegisterRows(STOCK, "movements", [
+      { ...A, line: null },
+      { ...B, line: null },
+      A,
+      C,
+    ])
+    const recorders = {
+      attribute: "recorder",
+      op: "in",
+      value: [shipment(1), shipment(2)],
+    }
+    expect(
+      await read(fake, page({ where: { and: [recorders, line] } }))
+    ).toMatchObject(expected as object)
   })
 
   it("refuses the groups of a register", async () => {

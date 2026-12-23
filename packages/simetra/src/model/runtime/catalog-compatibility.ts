@@ -145,7 +145,8 @@ function judgeField<K extends keyof RuntimeCatalog>(
  * never puts into SQL; `contract` — the object contract (`kernelHash` and
  * the `objectColumns` lists); `columnLists` — judged only through those
  * lists; `attributes`, `tabularSections`, `constraints`, `virtualTables` —
- * matched by identity; `movements` — the movements record of a register;
+ * matched by identity; `registerTable` — the records or the movements of a
+ * register, which both sides must have;
  * `registerColumns` — register columns matched by identity as `attributes`
  * (labels not judged), with no new column allowed on either side.
  */
@@ -158,7 +159,7 @@ export type NestedFieldRule =
   | "tabularSections"
   | "constraints"
   | "virtualTables"
-  | "movements"
+  | "registerTable"
   | "registerColumns"
 
 /** The rules of the fields of a runtime catalog object. */
@@ -250,7 +251,9 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
 
 type VirtualTable = RuntimeRegister["virtualTables"][number]
 
-type Movements = RuntimeRegister["movements"]
+type RegisterTable = NonNullable<
+  RuntimeRegister["records"] | RuntimeRegister["movements"]
+>
 
 /**
  * The rules of the fields of a runtime register
@@ -266,17 +269,19 @@ export const REGISTER_COMPATIBILITY_RULES = {
   registerType: "equal",
   scopeKind: "equal",
   fields: "registerColumns",
-  movements: "movements",
+  records: "registerTable",
+  movements: "registerTable",
   virtualTables: "virtualTables",
   readHash: "equal",
+  signal: "equal",
 } as const satisfies Record<keyof RuntimeRegister, NestedFieldRule>
 
-/** The rules of the movements record of a register. */
-export const MOVEMENTS_COMPATIBILITY_RULES = {
+/** The rules of the records and of the movements of a register. */
+export const REGISTER_TABLE_COMPATIBILITY_RULES = {
   table: "equal",
   columns: "registerColumns",
   key: "equal",
-} as const satisfies Record<keyof Movements, NestedFieldRule>
+} as const satisfies Record<keyof RegisterTable, NestedFieldRule>
 
 /** The rules of the fields of a virtual table of a register. */
 export const VIRTUAL_TABLE_COMPATIBILITY_RULES = {
@@ -441,17 +446,21 @@ function recordFits<T extends object>(
           return false
         }
         break
-      case "movements":
+      case "registerTable": {
+        // Поле є лише з одного боку — джерела різні: запит хоста назвав би
+        // таблицю, якої застосований регістр не має.
+        const host = h[key] as RegisterTable | undefined
+        const applied = a[key] as RegisterTable | undefined
+        if (host === undefined && applied === undefined) break
         if (
-          !recordFits(
-            h[key] as Movements,
-            a[key] as Movements,
-            MOVEMENTS_COMPATIBILITY_RULES
-          )
+          host === undefined ||
+          applied === undefined ||
+          !recordFits(host, applied, REGISTER_TABLE_COMPATIBILITY_RULES)
         ) {
           return false
         }
         break
+      }
       case "registerColumns":
         if (
           !attributesFit(

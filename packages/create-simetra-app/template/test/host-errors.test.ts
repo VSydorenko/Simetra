@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest"
 import { renderToString } from "react-dom/server"
-import { CopyCodeButton, MessagesProvider, RefusalText } from "simetra/ui"
+import {
+  CopyCodeButton,
+  MessagesProvider,
+  Notice,
+  RefusalText,
+} from "simetra/ui"
 import { en, uk } from "simetra/ui/model"
 import { createElement, type ReactElement } from "react"
 import { codedError, errorCode, sanitizeMatchErrors } from "../src/host-errors"
@@ -127,15 +132,15 @@ describe("refusal parts of simetra/ui without a session or a data runtime", () =
   })
 })
 
-describe("CopyCodeButton", () => {
-  it("is what RootError offers, with the code of the attribute", () => {
+describe("RootError", () => {
+  it("offers to copy the code of the attribute", () => {
     const element = RootError({
       error: new Error("command.made-up"),
       reset: () => undefined,
     })
-    const children = (element.props as { children: ReactElement[] }).children
-    expect(
-      children.find((child) => child.type === CopyCodeButton)?.props
-    ).toEqual({ code: "command.made-up" })
+    const band = (element.props as { children: ReactElement }).children
+    // Кнопку копіювання малює смуга з цього самого коду
+    expect(band.type).toBe(Notice)
+    expect(band.props).toMatchObject({ code: "command.made-up" })
   })
 })

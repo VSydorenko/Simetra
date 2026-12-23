@@ -34,7 +34,7 @@ vi.mock("../src/server/runtime", () => ({
 }))
 const runtimeStub = {
   read: async () => ({ rows: [] }),
-  run: async () => ({ rows: [], changes: [], epoch: "e" }),
+  run: async () => ({ operations: [], changes: [], epoch: "e" }),
 }
 // Порт бачить прапорець, який `loadEntry` вивів із каталогу рантайму
 vi.mock("../src/server/agent-oauth/verify-token", async (importOriginal) => {

@@ -107,17 +107,11 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
     `${kind}.tabularSections.attributes.load`,
     "a tabular section attribute is always eager",
   ]),
-  // Регістр накопичення читається серверним читанням, але лишається
-  // лише читаним: рухи пише лише проведення, а не вхід команди. Регістр
-  // відомостей у каталог не входить (зрізи — поза М6), причина лишається старою.
-  ...[
-    ["AccumulationRegister", "a register row is always read whole"],
-    [
-      "InformationRegister",
-      "a register attribute cannot set load: registers are not in the runtime catalog yet",
-    ],
-  ].map(([kind, reason]) => [`${kind}.attributes.load`, reason]),
-  // `maxBytes` обмежує вхід команди, а рухи регістра з нього не пишуться.
+  ...["AccumulationRegister", "InformationRegister"].map((kind) => [
+    `${kind}.attributes.load`,
+    "a register row is always read whole",
+  ]),
+  // `maxBytes` обмежує вхід команди, а полів регістра команда не приймає.
   ...[
     [
       "AccumulationRegister",
@@ -125,7 +119,7 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
     ],
     [
       "InformationRegister",
-      "a register attribute cannot set maxBytes: registers are not in the runtime catalog yet",
+      "a register attribute cannot set maxBytes: no command input carries it",
     ],
   ].map(([kind, reason]) => [`${kind}.attributes.maxBytes`, reason]),
   // Причина зняття команди — примітка розробникові (ADR-0129): каталог несе

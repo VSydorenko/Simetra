@@ -12,14 +12,18 @@ import {
   type WireReadQuery,
   type WireReadResult,
   type WireServerReadQuery,
-  type Reconciliation,
   type WireRow,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { fitParts, fitRunResult } from "../response-budget"
 import { canonicalSnapshot, rightsValueOf } from "../rights-snapshot"
 import { ID, link, region, sample } from "./fixtures"
-import { REGISTER_ID, registerCatalog } from "./register-fixtures"
+import {
+  REGISTER_ID,
+  registerCatalog,
+  banner,
+  recordsCatalog,
+} from "./register-fixtures"
 
 const index = catalogIndex([sample, region, link])
 const HASH = "hash-1"
@@ -602,58 +606,83 @@ describe("fitRunResult", () => {
     operation: "update",
   })
 
+  /** Елемент зі справними версіями: у кожній позиції вони свої. */
+  const done = (row: WireRow | null, i = 0) => ({
+    row,
+    previousVersion: 7 + i,
+    writtenVersion: 17 + i,
+  })
+
   it("рядки — без лінивих колонок і без ТЧ", () => {
-    const rows: WireRow[] = [
-      { id: ID, version: "2", code: "a", archive_id: uuid(5) },
-      {
-        id: ID,
-        version: "3",
-        code_col: "b",
-        tabularSections: { [SECTION]: [] },
-      },
-    ]
     const result = {
-      rows,
+      operations: [
+        done({ id: ID, version: "2", code: "a", archive_id: uuid(5) }),
+        done(
+          {
+            id: ID,
+            version: "3",
+            code_col: "b",
+            tabularSections: { [SECTION]: [] },
+          },
+          1
+        ),
+      ],
       changes: [change(1), change(2)],
       epoch: EPOCH,
-      reconciliation: ["fields", "version"] as Reconciliation[],
-      previousVersions: [7, 8],
     }
     expect(
       fitRunResult(index, [update(link.id), update(sample.id)], result, HASH)
     ).toStrictEqual({
-      rows: [
-        { id: ID, version: "2", code: "a" },
-        { id: ID, version: "3", code_col: "b" },
+      operations: [
+        {
+          row: { id: ID, version: "2", code: "a" },
+          previousVersion: 7,
+          writtenVersion: 17,
+        },
+        {
+          row: { id: ID, version: "3", code_col: "b" },
+          previousVersion: 8,
+          writtenVersion: 18,
+        },
       ],
       changes: result.changes,
       epoch: EPOCH,
-      reconciliation: result.reconciliation,
-      previousVersions: [7, 8],
     })
   })
 
-  it("понад бюджет — без rows", () => {
-    const rows: WireRow[] = [{ id: ID, code: "x".repeat(5 * MIB) }]
+  // Поля `row` немає в жодному елементі, і в позиції без рядка теж: `null`
+  // тут означав би «рядка операція не має».
+  it("понад бюджет — ознака rowsOmitted, версії на своїх позиціях, без row", () => {
     const changes = [change(1)]
+    const revoke: WireOperation = {
+      action: "revokePrincipalKey",
+      object: region.id,
+      id: ID,
+    }
     expect(
       fitRunResult(
         index,
-        [update(link.id)],
+        [update(link.id), revoke, update(link.id)],
         {
-          rows,
+          operations: [
+            done({ id: ID, code: "x".repeat(5 * MIB) }),
+            { row: null, previousVersion: null, writtenVersion: null },
+            done({ id: ID, code: "y" }, 2),
+          ],
           changes,
           epoch: EPOCH,
-          reconciliation: ["fields"],
-          previousVersions: [7],
         },
         HASH
       )
     ).toStrictEqual({
+      operations: [
+        { previousVersion: 7, writtenVersion: 17 },
+        { previousVersion: null, writtenVersion: null },
+        { previousVersion: 9, writtenVersion: 19 },
+      ],
+      rowsOmitted: true,
       changes,
       epoch: EPOCH,
-      reconciliation: ["fields"],
-      previousVersions: [7],
     })
   })
 
@@ -661,53 +690,47 @@ describe("fitRunResult", () => {
     const measure = (code: string, epoch: string | null) =>
       jsonBytes({
         ok: true,
-        value: { rows: [{ id: ID, code }], changes: [], epoch },
+        value: { operations: [done({ id: ID, code })], changes: [], epoch },
         serverHash: HASH,
         requestId: REQUEST_ID,
       })
     // Рядок, з яким відповідь з епохою на байт понад бюджет, а з `null` —
     // у межах: різниця лише в довжині епохи.
     const code = "x".repeat(RESPONSE_BUDGET_BYTES - measure("", EPOCH) + 1)
-    const rows: WireRow[] = [{ id: ID, code }]
+    const operations = [done({ id: ID, code })]
     expect(measure(code, null)).toBeLessThanOrEqual(RESPONSE_BUDGET_BYTES)
     expect(
       fitRunResult(
         index,
         [update(link.id)],
         {
-          rows,
+          operations,
           changes: [],
           epoch: EPOCH,
-          reconciliation: ["version"],
-          previousVersions: [7],
         },
         HASH
       )
     ).toStrictEqual({
+      operations: [{ previousVersion: 7, writtenVersion: 17 }],
+      rowsOmitted: true,
       changes: [],
       epoch: EPOCH,
-      reconciliation: ["version"],
-      previousVersions: [7],
     })
     expect(
       fitRunResult(
         index,
         [update(link.id)],
         {
-          rows,
+          operations,
           changes: [],
           epoch: null,
-          reconciliation: ["version"],
-          previousVersions: [7],
         },
         HASH
       )
     ).toStrictEqual({
-      rows,
+      operations,
       changes: [],
       epoch: null,
-      reconciliation: ["version"],
-      previousVersions: [7],
     })
   })
 
@@ -715,7 +738,11 @@ describe("fitRunResult", () => {
     const measure = (code: string) =>
       jsonBytes({
         ok: true,
-        value: { rows: [{ id: ID, code }], changes: [], epoch: null },
+        value: {
+          operations: [done({ id: ID, code })],
+          changes: [],
+          epoch: null,
+        },
         serverHash: HASH,
         requestId: REQUEST_ID,
       })
@@ -724,7 +751,7 @@ describe("fitRunResult", () => {
     const code = "x".repeat(RESPONSE_BUDGET_BYTES - measure("") + 1)
     const withoutField = jsonBytes({
       ok: true,
-      value: { rows: [{ id: ID, code }], changes: [], epoch: null },
+      value: { operations: [done({ id: ID, code })], changes: [], epoch: null },
       serverHash: HASH,
     })
     expect(withoutField).toBeLessThanOrEqual(RESPONSE_BUDGET_BYTES)
@@ -733,11 +760,9 @@ describe("fitRunResult", () => {
       index,
       [update(link.id)],
       {
-        rows: [{ id: ID, code }],
+        operations: [done({ id: ID, code })],
         changes: [],
         epoch: null,
-        reconciliation: ["version"],
-        previousVersions: [7],
       },
       HASH
     )
@@ -772,36 +797,38 @@ describe("fitRunResult", () => {
     ],
   ])("with an %s", (_, issue, issued) => {
     it("over the budget: catalog rows cut to key and version, the issue row whole", () => {
-      const rows: WireRow[] = [
-        { id: ID, version: "2", code: "x".repeat(5 * MIB) },
-        issued,
-        { id: uuid(7), version: "4", code: "y" },
-      ]
       const changes = [change(1), change(2)]
-      const reconciliation: (Reconciliation | null)[] = [
-        "version",
-        null,
-        "fields",
-      ]
       expect(
         fitRunResult(
           index,
           [update(link.id), issue, update(link.id)],
           {
-            rows,
+            operations: [
+              done({ id: ID, version: "2", code: "x".repeat(5 * MIB) }),
+              { row: issued, previousVersion: null, writtenVersion: null },
+              done({ id: uuid(7), version: "4", code: "y" }, 2),
+            ],
             changes,
             epoch: EPOCH,
-            reconciliation,
-            previousVersions: [2, null, 4],
           },
           HASH
         )
       ).toStrictEqual({
-        rows: [{ id: ID, version: "2" }, issued, { id: uuid(7), version: "4" }],
+        operations: [
+          {
+            row: { id: ID, version: "2" },
+            previousVersion: 7,
+            writtenVersion: 17,
+          },
+          { row: issued, previousVersion: null, writtenVersion: null },
+          {
+            row: { id: uuid(7), version: "4" },
+            previousVersion: 9,
+            writtenVersion: 19,
+          },
+        ],
         changes,
         epoch: EPOCH,
-        reconciliation,
-        previousVersions: [2, null, 4],
       })
     })
 
@@ -814,71 +841,49 @@ describe("fitRunResult", () => {
           index,
           [{ ...issue, object: link.id }],
           {
-            rows: [row],
+            operations: [{ row, previousVersion: null, writtenVersion: null }],
             changes: [],
             epoch: EPOCH,
-            reconciliation: [null],
-            previousVersions: [null],
           },
           HASH
         )
       ).toStrictEqual({
-        rows: [row],
+        operations: [{ row, previousVersion: null, writtenVersion: null }],
         changes: [],
         epoch: EPOCH,
-        reconciliation: [null],
-        previousVersions: [null],
       })
     })
   })
 
   it("ліниві колонки не рахуються в бюджет", () => {
-    const rows: WireRow[] = [{ id: ID, archive_id: "x".repeat(5 * MIB) }]
     expect(
       fitRunResult(
         index,
         [update(link.id)],
         {
-          rows,
+          operations: [done({ id: ID, archive_id: "x".repeat(5 * MIB) })],
           changes: [],
           epoch: EPOCH,
-          reconciliation: ["version"],
-          previousVersions: [7],
         },
         HASH
       )
     ).toStrictEqual({
-      rows: [{ id: ID }],
+      operations: [done({ id: ID })],
       changes: [],
       epoch: EPOCH,
-      reconciliation: ["version"],
-      previousVersions: [7],
     })
   })
 
-  it.each<[string, WireOperation[], WireRow[]]>([
-    [
-      "рядків менше за операції",
-      [update(link.id), update(link.id)],
-      [{ id: ID }],
-    ],
-    ["рядків більше за операції", [update(link.id)], [{ id: ID }, { id: ID }]],
-    ["об'єкт поза каталогом", [update(uuid(4242))], [{ id: ID }]],
-  ])("%s — виняток (дефект сервера)", (_, operations, rows) => {
+  // Число елементів судить `wireRunResultFor` (тести конверта).
+  it("об'єкт поза каталогом — виняток (дефект сервера)", () => {
     expect(() =>
       fitRunResult(
         index,
-        operations,
-        {
-          rows,
-          changes: [],
-          epoch: EPOCH,
-          reconciliation: [],
-          previousVersions: [],
-        },
+        [update(uuid(4242))],
+        { operations: [done({ id: ID })], changes: [], epoch: EPOCH },
         HASH
       )
-    ).toThrow()
+    ).toThrow("outside the catalog")
   })
 
   it("найбільший набір changes уміщується в бюджет", () => {
@@ -897,22 +902,10 @@ describe("fitRunResult", () => {
     const value = fitRunResult(
       index,
       [],
-      {
-        rows: [],
-        changes,
-        epoch: EPOCH,
-        reconciliation: [],
-        previousVersions: [],
-      },
+      { operations: [], changes, epoch: EPOCH },
       HASH
     )
-    expect(value).toStrictEqual({
-      rows: [],
-      changes,
-      epoch: EPOCH,
-      reconciliation: [],
-      previousVersions: [],
-    })
+    expect(value).toStrictEqual({ operations: [], changes, epoch: EPOCH })
     expect(responseSize({ changes, epoch: EPOCH })).toBeLessThan(
       RESPONSE_BUDGET_BYTES / 10
     )
@@ -1074,6 +1067,23 @@ describe("fitParts: a register source page (регістри «Серверне 
     expect(responseSize(fitted)).toBeLessThanOrEqual(RESPONSE_BUDGET_BYTES)
   })
 
+  // Одинак без скоупу: умови за ключем немає, тож і читання за ключем — теж.
+  it("records with an empty key are always a page: cut", () => {
+    const index = catalogIndex(recordsCatalog.objects, recordsCatalog.registers)
+    const rows = [1, 2].map(() => ({ rate: "1".repeat(2.5 * MIB) }))
+    const query = {
+      register: banner.id,
+      source: "records",
+      limit: 200,
+      where: { attribute: "rate", op: "eq", value: "1" },
+    } as WireServerReadQuery
+    const budget = fitParts(index, [{ query }], HASH)
+    budget.fit(0, { rows })
+    expect(budget.finish(EPOCH, new Map())).toMatchObject({
+      items: [{ ok: true, value: { rows: rows.slice(0, 1), more: true } }],
+    })
+  })
+
   it("every key column with eq or in is a read by keys: not cut", () => {
     expect(
       fitRegister(
@@ -1086,5 +1096,42 @@ describe("fitParts: a register source page (регістри «Серверне 
         over
       )
     ).toStrictEqual(TOO_LARGE)
+  })
+
+  // Порожній вимір — звичайне значення ключа: обрізаний префікс такого читання
+  // клієнт прийняв би за відсутність решти записів.
+  const byItems = (org: object) =>
+    ({
+      register: REGISTER_ID,
+      source: { virtualTable: "balance" },
+      limit: 200,
+      where: {
+        and: [
+          { attribute: "item_id", op: "in", value: [uuid(3), uuid(4)] },
+          org,
+        ],
+      },
+    }) as WireServerReadQuery
+  const orgIsNull = { attribute: "org_id", op: "isNull" }
+  const balances: WireReadResult = {
+    rows: [3, 4].map((n) => ({
+      org_id: null,
+      item_id: uuid(n),
+      qty: "x".repeat(2.5 * MIB),
+    })),
+  }
+
+  it.each<[string, object]>([
+    ["isNull", orgIsNull],
+    ["isNull under a double not", { not: { not: orgIsNull } }],
+  ])("a key column with %s is a key condition: not cut", (_, org) => {
+    expect(fitRegister(byItems(org), balances)).toStrictEqual(TOO_LARGE)
+  })
+
+  it("a key column that is not empty is a page: cut", () => {
+    expect(fitRegister(byItems({ not: orgIsNull }), balances)).toStrictEqual({
+      rows: balances.rows.slice(0, 1),
+      more: true,
+    })
   })
 })

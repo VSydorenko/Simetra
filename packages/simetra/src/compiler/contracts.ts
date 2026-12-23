@@ -200,9 +200,9 @@ export interface VirtualTableColumn {
   /**
    * Заповнене в обчислюваних колонок ресурсу: `balance` — `closing`,
    * `balanceAndTurnovers` — `opening`/`receipt`/`expense`/`closing`,
-   * `turnovers` — `net`. Колонки носія скоупу, вимірів і зрізів
-   * `sliceLast`/`sliceFirst` джерела не мають: вони збігаються з власними
-   * колонками регістра, а `origin.elementId` відображає їх однозначно. П3
+   * `turnovers` — `net`. Колонки носія скоупу й вимірів джерела не мають:
+   * вони збігаються з власними колонками регістра, а `origin.elementId`
+   * відображає їх однозначно. П3
    * читає відповідність звідси, а не за суфіксом імені.
    */
   source?: { resourceId: string; measure: ResourceMeasure }
@@ -211,6 +211,16 @@ export interface VirtualTableColumn {
 export interface RegisterContract {
   registerId: string
   movements: QualifiedName
+  /** Факт виду (`RegisterKeySpec.source`): чим є `movements` для читання. */
+  source?: RegisterKeySpec["source"]
+  /**
+   * Колонки ключа запису в порядку обмеження бази (носій скоупу, виміри,
+   * період); одинак дає порожній ключ чи лише носій. Є там, де вид тримає
+   * цей ключ унікальним (`recordKeyUnique`): у регістра накопичення рухи за
+   * вимірами й періодом повторюються, тож такий «ключ» нікого не ідентифікував
+   * би.
+   */
+  recordKey?: string[]
   /**
    * Окремої відповідності ресурсів тут немає: на ресурс одна колонка, її
    * `origin.elementId` однозначний, тож П3 не шукає тут `resources`.
@@ -887,14 +897,6 @@ const VIRTUAL_TABLES: Record<
       { name: "p_from", type: TIMESTAMP },
       { name: "p_to", type: TIMESTAMP },
     ],
-  },
-  sliceLast: {
-    label: "slice_last",
-    parameters: [{ name: "p_at", type: TIMESTAMP }],
-  },
-  sliceFirst: {
-    label: "slice_first",
-    parameters: [{ name: "p_at", type: TIMESTAMP }],
   },
 }
 
@@ -2088,14 +2090,10 @@ function registerContract(
       periodDef !== undefined &&
       c.origin.standard === standardLogicalName(periodDef, style)
   )
+  // Ключ групування віртуальних таблиць і префікс ключа запису — ті самі
+  // колонки, тож будуються один раз.
+  const groupKey = [...carrier, ...dimensions].map((c) => c.name)
 
-  const slice = [
-    ...carrier,
-    ...period,
-    ...dimensions,
-    ...resources,
-    ...columnsOf(data.attributes),
-  ].map(column)
   // Колонка ресурсу з джерелом: id елемента беремо з origin, а не з імені.
   const measured = (
     r: PhysicalColumn,
@@ -2106,8 +2104,8 @@ function registerContract(
     type: measureType(r.type),
     source: { resourceId: must(r.origin.elementId), measure },
   })
-  // Колонки будуються лише для видів регістра: міри є лише в регістра
-  // накопичення, а ресурс регістра відомостей — будь-якого типу.
+  // Колонки будуються лише для таблиць, які регістр має: міри є тільки в
+  // регістра накопичення, а ресурс регістра відомостей — будь-якого типу.
   const columnsFor: Record<VirtualTableKind, () => VirtualTableColumn[]> = {
     balance: () => [
       ...[...carrier, ...dimensions].map(column),
@@ -2125,8 +2123,6 @@ function registerContract(
       ...[...carrier, ...dimensions].map(column),
       ...resources.map((r) => measured(r, "net")),
     ],
-    sliceLast: () => slice,
-    sliceFirst: () => slice,
   }
 
   const totals = derivedTableOf(physical, id, "totals")
@@ -2134,6 +2130,10 @@ function registerContract(
   return {
     registerId: id,
     movements: { schema: table.schema, name: table.name },
+    ...(keys.source === undefined ? {} : { source: keys.source }),
+    ...(keys.recordKeyUnique
+      ? { recordKey: [...groupKey, ...period.map((c) => c.name)] }
+      : {}),
     // Вид каже, що таблиця є, а стадія 3 її не збудувала, — дефект компілятора,
     // а не привід мовчки опустити поле контракту.
     ...(!keys.totals
@@ -2177,9 +2177,7 @@ function registerContract(
       )
         ? { momentCollation: "C" as const }
         : {}),
-      ...(ACCUMULATION_KINDS.has(kind)
-        ? { key: [...carrier, ...dimensions].map((c) => c.name) }
-        : {}),
+      ...(ACCUMULATION_KINDS.has(kind) ? { key: groupKey } : {}),
       columns: columnsFor[kind](),
     })),
     ...(maintainsDerivedTables(keys)

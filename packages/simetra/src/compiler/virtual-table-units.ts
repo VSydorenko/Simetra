@@ -470,11 +470,8 @@ function balanceTail(
   )
 }
 
-/** Гілки віртуальної таблиці виду; зрізи регістра відомостей — поза М6. */
-function armsFor(
-  table: VirtualTableContract,
-  sources: Sources
-): Arm[] | undefined {
+/** Гілки віртуальної таблиці виду. */
+function armsFor(table: VirtualTableContract, sources: Sources): Arm[] {
   const arms = armsOf(sources)
   const $ = parameters(table)
   switch (table.kind) {
@@ -489,9 +486,6 @@ function armsFor(
       ]
     case "turnovers":
       return arms.turnovers($("p_from"), $("p_to"))
-    case "sliceLast":
-    case "sliceFirst":
-      return undefined
   }
 }
 
@@ -569,7 +563,6 @@ export function buildVirtualTableUnits(input: VirtualTableInput): SqlUnit[] {
       })
     for (const table of register.virtualTables) {
       const arms = armsFor(table, sources)
-      if (arms === undefined) continue
       // Ключ результату — той самий, що в проєкції: оболонка проведення рендерить умову коду
       // за `key` контракту, а гілки проєктують ключ проєкції.
       const contractKey = table.key ?? []

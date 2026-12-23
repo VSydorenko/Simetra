@@ -327,7 +327,10 @@ describe("server read of the second form over the engine target", () => {
       values: { org: env.me.org },
       tabularSections: { lines: [{ ref: line, note: "n0" }] },
     })
-    let state = { version: created.rows[0]!.version as number, note: "n0" }
+    let state = {
+      version: created.operations[0]!.row!.version as number,
+      note: "n0",
+    }
 
     let hook: (index: number) => Promise<void> = async () => {}
     const rt = await runtime(
@@ -336,7 +339,7 @@ describe("server read of the second form over the engine target", () => {
     /** Транзакція B: нова примітка рядка ТЧ і нова версія власника. */
     const commitB = async () => {
       const note = `n${state.version + 1}`
-      const { rows } = await writer.run(env.me.session, {
+      const { operations } = await writer.run(env.me.session, {
         action: "update",
         object: GAUGE,
         id: gauge,
@@ -344,7 +347,7 @@ describe("server read of the second form over the engine target", () => {
         values: { reading: state.version },
         tabularSections: { lines: [{ ref: line, note }] },
       })
-      state = { version: rows[0]!.version as number, note }
+      state = { version: operations[0]!.row!.version as number, note }
     }
     const forms: [string, () => Promise<[unknown, unknown]>][] = [
       [
@@ -403,7 +406,7 @@ describe("server read of the second form over the engine target", () => {
     hook = async () => {}
 
     const empty = randomUUID()
-    const { rows } = await writer.run(env.me.session, {
+    const { operations } = await writer.run(env.me.session, {
       action: "create",
       object: GAUGE,
       id: empty,
@@ -415,7 +418,7 @@ describe("server read of the second form over the engine target", () => {
         tabularSection: "lines",
         owner: empty,
       })
-    ).toEqual({ rows: [], ownerVersion: rows[0]!.version })
+    ).toEqual({ rows: [], ownerVersion: operations[0]!.row!.version })
     const [foreign] = await seed(GAUGE_TABLE, [{ org_id: env.other.org }])
     expect(
       await rt.read(env.me.session, {

@@ -65,7 +65,7 @@ describe("command core with more than 50 text columns", () => {
                 id,
                 values: { org: actor.org, counter: BIG, ...valuesOf(0n) },
               })
-              const [row] = created.rows
+              const row = created.operations[0]!.row
               expect(row).toMatchObject({ counter: BIG, ...valuesOf(0n) })
 
               const updated = await rt.run(session, {
@@ -75,7 +75,9 @@ describe("command core with more than 50 text columns", () => {
                 expectedVersion: row!.version as number,
                 values: valuesOf(-2n * BIG),
               })
-              expect(updated.rows[0]).toMatchObject(valuesOf(-2n * BIG))
+              expect(updated.operations[0]!.row).toMatchObject(
+                valuesOf(-2n * BIG)
+              )
               // Значення в базі — незалежним читанням власника, повз ядро.
               const stored = await owner.query(
                 `SELECT ${WIDE.map((c) => `${c}::text`).join(", ")} FROM public.gauge WHERE id = $1`,

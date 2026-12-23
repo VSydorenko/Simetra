@@ -47,7 +47,7 @@ export const CREW_KIND_ID = uuid(9802)
 
 const TURNOVER_FILE =
   "accumulation-registers/TaskTurnover/TaskTurnover.meta.json"
-const NOTE_FILE = "information-registers/ReportNote/ReportNote.meta.json"
+export const NOTE_FILE = "information-registers/ReportNote/ReportNote.meta.json"
 const MEMO_FILE = "documents/Memo/Memo.meta.json"
 const CREW_FILE = "documents/Crew/Crew.meta.json"
 

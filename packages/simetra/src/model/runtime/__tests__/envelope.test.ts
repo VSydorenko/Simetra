@@ -32,17 +32,13 @@ import type { CommandError } from "../errors"
 import { OBJECT_OPERATIONS, type ObjectOperation } from "../operation"
 import { rightsValueSchema } from "../rights-snapshot"
 import { READ_BATCH_MAX, type KnownVersions } from "../read"
-import type { Change } from "../result"
+import type { Change, RunOperationResult } from "../result"
 import { OBJECT_ID, SECTION_ID } from "./entries"
 
 const ID = "11111111-1111-4111-8111-111111111111"
 const REF = { kind: "Catalog", name: "Task" }
 const EPOCH = "0123456789abcdef".repeat(4)
 const KNOWN = { epoch: EPOCH, keys: [ID], versions: ["3"] }
-
-// Вид звірки за позиціями операцій: `update` — `version`, решта — `null`.
-const reconciliationOf = (operations: readonly { action: string }[]) =>
-  operations.map((op) => (op.action === "update" ? "version" : null))
 
 // Р-813а-4 буквально: чи має дія версію рядка до операції. Не похідна від
 // переліку T0 — інакше зміна переліку змінила б і очікуване.
@@ -60,12 +56,50 @@ const HAS_PREVIOUS: Record<ObjectOperation, boolean> = {
   issuePrincipalKey: false,
   revokePrincipalKey: false,
 }
-const previousVersionsOf = (operations: readonly { action: string }[]) =>
-  operations.map((op) =>
-    HAS_PREVIOUS[op.action as ObjectOperation] === false ? null : 1
-  )
+// Р-813а-14 буквально: чи лишає дія рядок з версією.
+const HAS_WRITTEN: Record<ObjectOperation, boolean> = {
+  create: true,
+  update: true,
+  markDeletion: true,
+  delete: false,
+  publish: true,
+  unpublish: true,
+  issueInvitation: false,
+  post: true,
+  unpost: true,
+  provisionPrincipal: false,
+  issuePrincipalKey: false,
+  revokePrincipalKey: false,
+}
+const versionOf = (has: Record<ObjectOperation, boolean>, action: string) =>
+  has[action as ObjectOperation] === false ? null : 1
+/**
+ * Результат зі справними версіями: рядок за позицією, а без `rows` — форма
+ * понад бюджет.
+ */
+const runResult = (
+  operations: readonly { action: string }[],
+  rows?: readonly unknown[]
+) => ({
+  operations: operations.map(({ action }, i) => ({
+    ...(rows === undefined ? {} : { row: rows[i] }),
+    previousVersion: versionOf(HAS_PREVIOUS, action),
+    writtenVersion: versionOf(HAS_WRITTEN, action),
+  })),
+  ...(rows === undefined ? { rowsOmitted: true } : {}),
+  changes: [],
+  epoch: EPOCH,
+})
 
 describe("wire schemas", () => {
+  it("one run element: the row of its form or null, both versions required", () => {
+    expectTypeOf<RunOperationResult<string>>().toEqualTypeOf<{
+      row: string | null
+      previousVersion: number | null
+      writtenVersion: number | null
+    }>()
+  })
+
   // Помилка й зміна — інтерфейси, не схеми: поле, додане до логічної форми
   // без форми передачі, має зламати перевірку типів.
   it("carry the same fields as the logical error and change", () => {
@@ -430,15 +464,9 @@ describe("wire schemas", () => {
     const issued = { secret: SECRET, expiresAt: "2026-12-07T10:00:00+00:00" }
     const catalogRow = { id: ID, version_col: "1" }
     const ops = [{ action: "update" }, { action: "issueInvitation" }]
-    const result = (rows?: unknown[]) => ({
-      ...(rows === undefined ? {} : { rows }),
-      changes: [],
-      reconciliation: reconciliationOf(ops),
-      previousVersions: previousVersionsOf(ops),
-      epoch: EPOCH,
-    })
-    const ok = (rows?: unknown[], operations = ops) =>
-      wireRunResultFor(operations).safeParse(result(rows)).success
+    const result = (rows?: unknown[]) => runResult(ops, rows)
+    const ok = (rows?: unknown[]) =>
+      wireRunResultFor(ops).safeParse(result(rows)).success
 
     it("takes the issue row at the position of its operation", () => {
       const value = result([catalogRow, issued])
@@ -458,7 +486,7 @@ describe("wire schemas", () => {
       expect(ok([catalogRow, row])).toBe(false)
     })
 
-    it("refuses a result without rows for an issueInvitation", () => {
+    it("refuses omitted rows for an issueInvitation", () => {
       expect(ok(undefined)).toBe(false)
     })
 
@@ -473,14 +501,9 @@ describe("wire schemas", () => {
     })
 
     it("leaves a result without an issueInvitation as the plain schema", () => {
-      const plain = {
-        ...result([catalogRow]),
-        reconciliation: ["version"],
-        previousVersions: [1],
-      }
-      expect(
-        wireRunResultFor([{ action: "update" }]).safeParse(plain).success
-      ).toBe(true)
+      const update = [{ action: "update" }]
+      const plain = runResult(update, [catalogRow])
+      expect(wireRunResultFor(update).safeParse(plain).success).toBe(true)
       expect(wireRunResultSchema.safeParse(plain).success).toBe(true)
     })
   })
@@ -500,19 +523,13 @@ describe("wire schemas", () => {
       expiresAt: "2026-12-07T10:00:00+00:00",
     }
     const catalogRow = { id: ID, version_col: "1" }
-    const result = (operations: { action: string }[], rows?: unknown[]) => ({
-      ...(rows === undefined ? {} : { rows }),
-      changes: [],
-      epoch: EPOCH,
-      reconciliation: reconciliationOf(operations),
-      previousVersions: previousVersionsOf(operations),
-    })
     const ok = (operations: { action: string }[], rows?: unknown[]) =>
-      wireRunResultFor(operations).safeParse(result(operations, rows)).success
+      wireRunResultFor(operations).safeParse(runResult(operations, rows))
+        .success
 
     it("takes the key row at the position of its operation", () => {
       const ops = [{ action: "update" }, { action: "issuePrincipalKey" }]
-      const value = result(ops, [catalogRow, issued])
+      const value = runResult(ops, [catalogRow, issued])
       expect(wireRunResultFor(ops).parse(value)).toEqual(value)
     })
 
@@ -525,7 +542,7 @@ describe("wire schemas", () => {
       expect(ok([{ action: "issuePrincipalKey" }], [row])).toBe(false)
     })
 
-    it("refuses a result without rows for an issuePrincipalKey", () => {
+    it("refuses omitted rows for an issuePrincipalKey", () => {
       expect(ok([{ action: "issuePrincipalKey" }])).toBe(false)
     })
 
@@ -539,7 +556,7 @@ describe("wire schemas", () => {
     it("does not put the refused key into an issue", () => {
       const bad = { ...issued, key: "smk_KEY-SHOULD-NOT-LEAK" }
       const ops = [{ action: "issuePrincipalKey" }]
-      const parsed = wireRunResultFor(ops).safeParse(result(ops, [bad]))
+      const parsed = wireRunResultFor(ops).safeParse(runResult(ops, [bad]))
       expect(JSON.stringify(parsed.error?.issues)).not.toContain("LEAK")
     })
   })
@@ -555,13 +572,8 @@ describe("wire schemas", () => {
       operations: { action: string; user?: string }[],
       rows?: unknown[]
     ) =>
-      wireRunResultFor(operations).safeParse({
-        ...(rows === undefined ? {} : { rows }),
-        changes: [],
-        reconciliation: reconciliationOf(operations),
-        previousVersions: previousVersionsOf(operations),
-        epoch: EPOCH,
-      }).success
+      wireRunResultFor(operations).safeParse(runResult(operations, rows))
+        .success
 
     it("takes null at the position of a global provision", () => {
       expect(ok([{ action: "create" }, global], [catalogRow, null])).toBe(true)
@@ -603,124 +615,182 @@ describe("wire schemas", () => {
       expect(ok([member], [catalogRow])).toBe(true)
     })
 
-    it("takes a result without rows: over the budget there are no positions", () => {
+    it("takes omitted rows: over the budget no element has a row to judge", () => {
       expect(ok([global])).toBe(true)
     })
 
     it("the plain schema takes null only as a value, not by position", () => {
       expect(
         wireRunResultSchema.safeParse({
-          rows: [null],
+          operations: [
+            { row: null, previousVersion: null, writtenVersion: null },
+          ],
           changes: [],
-          reconciliation: [null],
-          previousVersions: [null],
           epoch: EPOCH,
         }).success
       ).toBe(true)
     })
   })
 
-  describe("wireRunResultFor: the reconciliation position", () => {
-    const ops = [
-      { action: "update" },
-      { action: "create" },
-      { action: "update" },
-    ]
-    const ok = (
-      reconciliation?: unknown,
-      operations: { action: string }[] = ops
-    ) =>
-      wireRunResultFor(operations).safeParse({
-        changes: [],
-        ...(reconciliation === undefined ? {} : { reconciliation }),
-        previousVersions: previousVersionsOf(operations),
-        epoch: EPOCH,
-      }).success
+  // Дві відсутності рядка не зливаються: `null` — операція рядка не має,
+  // `rowsOmitted` — понад бюджет, і тоді поля `row` немає в жодному елементі.
+  describe("wireRunResultFor: omitted rows", () => {
+    const row = { id: ID, version_col: "1" }
+    const versions = { previousVersion: 1, writtenVersion: 2 }
+    const ops = [{ action: "update" }, { action: "update" }]
+    const ok = (value: object) =>
+      wireRunResultFor(ops).safeParse({ changes: [], epoch: EPOCH, ...value })
+        .success
 
-    it("takes fields or version at an update and null elsewhere", () => {
-      expect(ok(["fields", null, "version"])).toBe(true)
-    })
-
-    it("refuses null at an update position", () => {
-      expect(ok([null, null, "version"])).toBe(false)
-    })
-
-    it("refuses a value at another action's position", () => {
-      expect(ok(["fields", "version", "version"])).toBe(false)
-    })
-
-    it.each([
-      ["a short array", ["fields", null]],
-      ["a long array", ["fields", null, "version", null]],
-    ])("refuses %s", (_, value) => {
-      expect(ok(value)).toBe(false)
-    })
-
-    it("refuses a missing field", () => {
-      expect(ok(undefined)).toBe(false)
-    })
-
-    it("refuses an unknown judgement", () => {
-      expect(ok(["fields", null, "other"])).toBe(false)
+    it.each<[string, boolean, object]>([
+      [
+        "every row",
+        true,
+        {
+          operations: [
+            { row, ...versions },
+            { row, ...versions },
+          ],
+        },
+      ],
+      [
+        "no row with the flag",
+        true,
+        { operations: [versions, versions], rowsOmitted: true },
+      ],
+      ["no row without the flag", false, { operations: [versions, versions] }],
+      [
+        "one element without a row",
+        false,
+        { operations: [{ row, ...versions }, versions] },
+      ],
+      [
+        "the flag next to every row",
+        false,
+        {
+          operations: [
+            { row, ...versions },
+            { row, ...versions },
+          ],
+          rowsOmitted: true,
+        },
+      ],
+      [
+        "the flag next to one row",
+        false,
+        { operations: [{ row, ...versions }, versions], rowsOmitted: true },
+      ],
+      [
+        "the flag next to a null row",
+        false,
+        {
+          operations: [{ row: null, ...versions }, versions],
+          rowsOmitted: true,
+        },
+      ],
+      [
+        "a false flag",
+        false,
+        { operations: [versions, versions], rowsOmitted: false },
+      ],
+    ])("%s: %s", (_, accepted, value) => {
+      expect(ok(value)).toBe(accepted)
     })
   })
 
-  describe("wireRunResultFor: the previousVersions position", () => {
-    const ok = (actions: string[], previousVersions?: unknown) => {
-      const operations = actions.map((action) => ({ action }))
-      return wireRunResultFor(operations).safeParse({
-        changes: [],
-        reconciliation: reconciliationOf(operations),
-        ...(previousVersions === undefined ? {} : { previousVersions }),
-        epoch: EPOCH,
-      }).success
-    }
-    // Дії видачі без `rows` не проходять з іншої причини — їхні рядки даємо.
-    const issued: Record<string, unknown> = {
-      issueInvitation: {
-        secret: "A".repeat(43),
-        expiresAt: "2026-12-07T10:00:00+00:00",
-      },
-      issuePrincipalKey: {
-        keyId: ID,
-        key: `smk_${"A".repeat(43)}`,
-        kind: "entry",
-        expiresAt: "2026-12-07T10:00:00+00:00",
-      },
-    }
-    const okAt = (action: string, previous: unknown) =>
-      wireRunResultFor([{ action }]).safeParse({
-        ...(issued[action] === undefined ? {} : { rows: [issued[action]] }),
-        changes: [],
-        reconciliation: reconciliationOf([{ action }]),
-        previousVersions: [previous],
-        epoch: EPOCH,
-      }).success
+  // Елементи справні в усьому, крім їхнього числа: відмовляє лише довжина.
+  // Відмова — результат розбору, а не виняток.
+  describe("wireRunResultFor: the number of elements", () => {
+    const row = { id: ID, version_col: "1" }
+    const full = { row, previousVersion: 1, writtenVersion: 2 }
+    const cut = { previousVersion: 1, writtenVersion: 2 }
+    const ops = [{ action: "update" }, { action: "update" }]
+    const base = { changes: [], epoch: EPOCH }
 
-    it.each(OBJECT_OPERATIONS)(
-      "%s: a version or null, never both",
-      (action) => {
-        expect([okAt(action, 5), okAt(action, null)]).toEqual(
-          HAS_PREVIOUS[action] ? [true, false] : [false, true]
-        )
+    it.each([1, 2, 3, 0])("%i elements for two operations", (n) => {
+      const accepted = n === 2
+      expect(
+        wireRunResultFor(ops).safeParse({
+          ...base,
+          operations: Array.from({ length: n }, () => full),
+        }).success
+      ).toBe(accepted)
+      expect(
+        wireRunResultFor(ops).safeParse({
+          ...base,
+          operations: Array.from({ length: n }, () => cut),
+          rowsOmitted: true,
+        }).success
+      ).toBe(accepted)
+    })
+  })
+
+  // `without` — дія, в елементі якої поле мусить бути `null`: переліки двох
+  // полів різні (`create` — лише «до», `delete` — лише «після»).
+  describe.each([
+    { field: "previousVersion", has: HAS_PREVIOUS, without: "create" },
+    { field: "writtenVersion", has: HAS_WRITTEN, without: "delete" },
+  ])(
+    "wireRunResultFor: the $field of an element",
+    ({ field, has, without }) => {
+      // Рядки дій видачі: інакше відмова мала б другу причину.
+      const issued: Record<string, unknown> = {
+        issueInvitation: {
+          secret: "A".repeat(43),
+          expiresAt: "2026-12-07T10:00:00+00:00",
+        },
+        issuePrincipalKey: {
+          keyId: ID,
+          key: `smk_${"A".repeat(43)}`,
+          kind: "entry",
+          expiresAt: "2026-12-07T10:00:00+00:00",
+        },
       }
-    )
+      const rowOf = (action: string) =>
+        action === "revokePrincipalKey" || action === "provisionPrincipal"
+          ? null
+          : (issued[action] ?? { id: ID, version_col: "1" })
+      /** `undefined` у `versions` — елемент без поля. */
+      const ok = (actions: string[], versions: unknown[]) => {
+        const operations = actions.map((action) => ({ action }))
+        const value = runResult(operations, actions.map(rowOf))
+        return wireRunResultFor(operations).safeParse({
+          ...value,
+          operations: value.operations.map((item, i) => {
+            const changed: Record<string, unknown> = {
+              ...item,
+              [field]: versions[i],
+            }
+            if (versions[i] === undefined) delete changed[field]
+            return changed
+          }),
+        }).success
+      }
 
-    it("judges each position by its own operation", () => {
-      expect(ok(["update", "create"], [5, null])).toBe(true)
-      expect(ok(["update", "create"], [null, 5])).toBe(false)
-    })
+      it.each(OBJECT_OPERATIONS)(
+        "%s: a version or null, never both",
+        (action) => {
+          expect([ok([action], [5]), ok([action], [null])]).toEqual(
+            has[action] ? [true, false] : [false, true]
+          )
+        }
+      )
 
-    it.each<[string, unknown]>([
-      ["a short array", [5]],
-      ["a long array", [5, null, 6]],
-      ["a missing field", undefined],
-      ["a version as text", ["5", null]],
-      ["a fractional version", [5.5, null]],
-    ])("refuses %s", (_, value) => {
-      expect(ok(["update", "create"], value)).toBe(false)
-    })
-  })
+      it("judges each element by its own operation", () => {
+        expect(ok(["update", without], [5, null])).toBe(true)
+        expect(ok(["update", without], [null, 5])).toBe(false)
+      })
+
+      it.each<[string, unknown[]]>([
+        ["a missing field where the action has none", [5, undefined]],
+        ["a missing field where the action has a version", [undefined, null]],
+        ["a version as text", ["5", null]],
+        ["a fractional version", [5.5, null]],
+      ])("refuses %s", (_, versions) => {
+        expect(ok(["update", without], versions)).toBe(false)
+      })
+    }
+  )
 
   const where = { attribute: "title_col", op: "eq", value: "a" }
 

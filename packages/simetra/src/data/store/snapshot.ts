@@ -52,9 +52,22 @@ export const purgedSnapshot = (
     needsRefresh: false,
   })
 
+/**
+ * Структурна рівність значень поля; значення, яке не читається, не дорівнює
+ * нічому. Відмовлена правка лишає в журналі значення викликача, і його геттер
+ * може кинути посеред `commit`, що осідає мутацію.
+ */
+export function equalValue(a: unknown, b: unknown): boolean {
+  try {
+    return equalTree(a, b)
+  } catch {
+    return false
+  }
+}
+
 // Значення з декодера — дерева простих об'єктів і масивів: структурна
 // рівність дає ту саму посилку після перечитування без змін.
-export function equalValue(a: unknown, b: unknown): boolean {
+function equalTree(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
   if (
     typeof a !== "object" ||
@@ -70,7 +83,7 @@ export function equalValue(a: unknown, b: unknown): boolean {
   return ka.every(
     (k) =>
       Object.hasOwn(b, k) &&
-      equalValue(
+      equalTree(
         (a as Record<string, unknown>)[k],
         (b as Record<string, unknown>)[k]
       )

@@ -456,7 +456,9 @@ describe("read groups over a register", () => {
       action: "post",
       object: SHIPMENT,
       id,
-      expectedVersion: created.rows[0]![object.versionName] as number,
+      expectedVersion: created.operations[0]!.row![
+        object.versionName
+      ] as number,
     } as Operation)
   }
 

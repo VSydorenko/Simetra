@@ -207,13 +207,12 @@ describe("buildClientCatalog", () => {
     clients.forEach((client, index) => {
       expect(client.registers).toEqual(
         runtimes[index]!.registers?.map((register) => {
-          // Таблиця рухів — лише серверу; у записі об'єкта `table` спільна,
-          // тож ключ знято за шляхом, а не переліком `SERVER_ONLY`.
-          const movements: Partial<typeof register.movements> = {
-            ...register.movements,
-          }
-          delete movements.table
-          return withoutServerOnly({ ...register, movements })
+          // Таблиця записів чи рухів — лише серверу; у записі об'єкта `table`
+          // спільна, тож ключ знято за шляхом, а не переліком `SERVER_ONLY`.
+          const source =
+            register.records === undefined ? "movements" : "records"
+          const { columns, key } = register[source]!
+          return withoutServerOnly({ ...register, [source]: { columns, key } })
         })
       )
     })

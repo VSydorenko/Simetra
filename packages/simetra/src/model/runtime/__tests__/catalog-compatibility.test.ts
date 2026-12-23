@@ -13,7 +13,7 @@ import {
 import {
   ATTRIBUTE_COMPATIBILITY_RULES,
   OBJECT_COMPATIBILITY_RULES,
-  MOVEMENTS_COMPATIBILITY_RULES,
+  REGISTER_TABLE_COMPATIBILITY_RULES,
   REGISTER_COMPATIBILITY_RULES,
   SECTION_COMPATIBILITY_RULES,
   VIRTUAL_TABLE_COMPATIBILITY_RULES,
@@ -609,8 +609,8 @@ describe("judgeCatalogCompatibility", () => {
       withRegister((r) => ({
         ...r,
         movements: {
-          ...r.movements,
-          columns: r.movements.columns.map((c) => ({
+          ...r.movements!,
+          columns: r.movements!.columns.map((c) => ({
             ...c,
             description: { en: "Spent hours" },
           })),
@@ -786,8 +786,8 @@ describe("nested rules cover every schema key", () => {
     ["register", runtimeRegisterSchema.shape, REGISTER_COMPATIBILITY_RULES],
     [
       "movements",
-      runtimeRegisterSchema.shape.movements.shape,
-      MOVEMENTS_COMPATIBILITY_RULES,
+      runtimeRegisterSchema.shape.movements.unwrap().shape,
+      REGISTER_TABLE_COMPATIBILITY_RULES,
     ],
     [
       "virtual table",
@@ -799,7 +799,7 @@ describe("nested rules cover every schema key", () => {
     expect(keys).toContain(
       rules === VIRTUAL_TABLE_COMPATIBILITY_RULES
         ? "kind"
-        : rules === MOVEMENTS_COMPATIBILITY_RULES
+        : rules === REGISTER_TABLE_COMPATIBILITY_RULES
           ? "table"
           : "name"
     )
@@ -964,11 +964,12 @@ const REGISTER_CHANGES: {
   registerType: { registerType: "Turnover" },
   scopeKind: { scopeKind: OTHER_ID },
   readHash: { readHash: "1".repeat(64) },
+  signal: { signal: false },
 }
 
 const MOVEMENTS_CHANGES: {
-  [K in EqualKeys<typeof MOVEMENTS_COMPATIBILITY_RULES>]: Partial<
-    RuntimeRegister["movements"]
+  [K in EqualKeys<typeof REGISTER_TABLE_COMPATIBILITY_RULES>]: Partial<
+    NonNullable<RuntimeRegister["movements"]>
   >
 } = {
   // Серверна таблиця рухів — частина запису: інше джерело `movements`.
@@ -1005,7 +1006,7 @@ describe("every equal rule judges its field", () => {
     ["section", SECTION_COMPATIBILITY_RULES, SECTION_CHANGES],
     ["attribute", ATTRIBUTE_COMPATIBILITY_RULES, ATTRIBUTE_CHANGES],
     ["register", REGISTER_COMPATIBILITY_RULES, REGISTER_CHANGES],
-    ["movements", MOVEMENTS_COMPATIBILITY_RULES, MOVEMENTS_CHANGES],
+    ["movements", REGISTER_TABLE_COMPATIBILITY_RULES, MOVEMENTS_CHANGES],
     ["virtual table", VIRTUAL_TABLE_COMPATIBILITY_RULES, VIRTUAL_TABLE_CHANGES],
   ])("every equal %s key has a change", (_, rules, changes) => {
     expect(Object.keys(changes)).toEqual(
@@ -1078,8 +1079,56 @@ describe("every equal rule judges its field", () => {
         base,
         withRegister((r) => ({
           ...r,
-          movements: { ...r.movements, ...MOVEMENTS_CHANGES[key] },
+          movements: { ...r.movements!, ...MOVEMENTS_CHANGES[key] },
         }))
+      )
+    ).toEqual(incompatible("registers", REGISTER_ID))
+  })
+
+  // Записи й рухи судить одне правило: решта запису тут рівна, тож різницю
+  // бачить лише воно.
+  const asRecords = ({
+    movements,
+    ...r
+  }: RuntimeRegister): RuntimeRegister => ({
+    ...r,
+    records: movements!,
+    virtualTables: [],
+  })
+  const asMovements = (r: RuntimeRegister): RuntimeRegister => ({
+    ...r,
+    virtualTables: [],
+  })
+
+  it.each<[string, typeof asRecords, typeof asRecords]>([
+    ["records against movements", asRecords, asMovements],
+    ["movements against records", asMovements, asRecords],
+  ])("register %s", (_, host, applied) => {
+    expect(
+      judgeCatalogCompatibility(withRegister(host), withRegister(applied))
+    ).toEqual(incompatible("registers", REGISTER_ID))
+  })
+
+  it("the same records are compatible", () => {
+    expect(
+      judgeCatalogCompatibility(
+        withRegister(asRecords),
+        withRegister(asRecords)
+      )
+    ).toEqual({ status: "compatible" })
+  })
+
+  it.each(keysOf(MOVEMENTS_CHANGES))("records %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        withRegister(asRecords),
+        withRegister((r) => {
+          const applied = asRecords(r)
+          return {
+            ...applied,
+            records: { ...applied.records!, ...MOVEMENTS_CHANGES[key] },
+          }
+        })
       )
     ).toEqual(incompatible("registers", REGISTER_ID))
   })
@@ -1109,8 +1158,8 @@ describe("every equal rule judges its field", () => {
         withRegister((r) => ({
           ...r,
           movements: {
-            ...r.movements,
-            columns: r.movements.columns.map((c) =>
+            ...r.movements!,
+            columns: r.movements!.columns.map((c) =>
               c.column !== "hours"
                 ? c
                 : key === "required"

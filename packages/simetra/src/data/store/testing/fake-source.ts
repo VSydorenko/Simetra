@@ -26,7 +26,6 @@ import {
   type ReadQueryValue,
   type ReadQuery,
   type ReadRows,
-  type Reconciliation,
   type RightsSnapshot,
   type ServerReadQuery,
   type WireReadParts,
@@ -40,6 +39,7 @@ import {
   filterCollator,
   keyColumnAttribute,
   registerSource,
+  type RegisterTableSource,
 } from "simetra/model"
 import { scopeOf } from "../object-store"
 import type { ServerFunctionAdapter } from "../../adapter"
@@ -75,7 +75,8 @@ export type FakeObject = MetadataRef | ObjectName
 
 /** A register source whose rows the fake serves. */
 export type FakeRegisterSource =
-  "movements" | Exclude<RegisterPageQuery["source"], string>["virtualTable"]
+  | RegisterTableSource
+  | Exclude<RegisterPageQuery["source"], string>["virtualTable"]
 
 /** Configuration of {@link createFakeSource}. */
 export interface FakeSourceInit {
@@ -429,14 +430,28 @@ function sourceComparator(
   }
 }
 
-/** Чи є в дереві умова `eq`/`in` за ключем — тоді це читання за ключами. */
-function byKeys(filter: Filter | undefined, keyName: string): boolean {
+/**
+ * Чи є в дереві умова `eq`, `in` чи `isNull` за ключем — тоді це читання за
+ * ключами; `isNull` під `not` — сторінка (`hasKeyCondition` сервера).
+ */
+function byKeys(
+  filter: Filter | undefined,
+  keyName: string,
+  negated = false
+): boolean {
   if (filter === undefined) return false
-  if ("and" in filter) return filter.and.some((f) => byKeys(f, keyName))
-  if ("or" in filter) return filter.or.some((f) => byKeys(f, keyName))
-  if ("not" in filter) return byKeys(filter.not, keyName)
+  if ("and" in filter) {
+    return filter.and.some((f) => byKeys(f, keyName, negated))
+  }
+  if ("or" in filter) {
+    return filter.or.some((f) => byKeys(f, keyName, negated))
+  }
+  if ("not" in filter) return byKeys(filter.not, keyName, !negated)
+  if (filter.attribute !== keyName) return false
   return (
-    filter.attribute === keyName && (filter.op === "eq" || filter.op === "in")
+    filter.op === "eq" ||
+    filter.op === "in" ||
+    (filter.op === "isNull" && !negated)
   )
 }
 
@@ -590,7 +605,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       entry &&
       registerSource(
         entry,
-        source === "movements" ? source : { virtualTable: source }
+        source === "records" || source === "movements"
+          ? source
+          : { virtualTable: source }
       )
     if (table === undefined)
       throw new Error(`fake: unknown source ${nameOf(register)} ${source}`)
@@ -599,7 +616,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
 
   const registerPage = (query: RegisterPageQuery, at: number): ReadRows => {
     const source =
-      query.source === "movements" ? query.source : query.source.virtualTable
+      typeof query.source === "string"
+        ? query.source
+        : query.source.virtualTable
     const table = sourceOf(query.register, source)
     const history = registerRows.get(registerId(query.register, source))
     let rows = [...((history && valueAt(history, at)) ?? [])]
@@ -612,7 +631,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     rows = rows.slice(offset, offset + query.limit)
     if (fits(rows.length)) return { rows }
     // Ключ джерела складений: читання за ключами — лише коли кожна його
-    // колонка має `eq` чи `in` (`isSourcePage` сервера).
+    // колонка має `eq`, `in` чи `isNull` (`isSourcePage` сервера).
     const addressed =
       table.key.length > 0 &&
       table.key.every((column) =>
@@ -768,7 +787,6 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     id: Key,
     version: number,
     operation: "create" | "update" | "markDeletion",
-    reconciliation: Reconciliation | null,
     previousVersion: number | null
   ) => {
     const entry = entryOf(object)
@@ -781,7 +799,15 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     )
     const scope = scopeOf(entry, values)
     return {
-      rows: [encodeRow(entry, row)],
+      // Дії фейка (`create`, `update`, `markDeletion`) рядок лишають; хуків
+      // запису він не має.
+      operations: [
+        {
+          row: encodeRow(entry, row),
+          previousVersion,
+          writtenVersion: version,
+        },
+      ],
       changes: [
         {
           object: entry.id,
@@ -794,9 +820,6 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
           operation,
         },
       ],
-      // Спосіб звірки `update` — той самий суд, що й у `runWrite` (`byFields`).
-      reconciliation: [reconciliation],
-      previousVersions: [previousVersion],
       epoch: fake.epoch,
     }
   }
@@ -820,7 +843,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     if (history !== undefined && valueAt(history, clock) !== null)
       throw new Error(`fake: row ${id} exists`)
     const version = write(op.object, id, { ...op.values })
-    return answerOf(op.object, id, version, "create", null, null)
+    return answerOf(op.object, id, version, "create", null)
   }
 
   /** Запис, як його виконав би сервер: `create` чи `update` зі звіркою версії. */
@@ -898,14 +921,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         ...current,
         deletionMark: op.mark,
       })
-      return answerOf(
-        op.object,
-        op.id,
-        marked,
-        "markDeletion",
-        null,
-        currentVersion
-      )
+      return answerOf(op.object, op.id, marked, "markDeletion", currentVersion)
     }
     const version = write(op.object, op.id, { ...current, ...op.values })
     // Масив ТЧ — повна заміна: рядок поза масивом зникає (`server-command.md` «Повні масиви ТЧ»). Наявний
@@ -931,7 +947,6 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       op.id,
       version,
       "update",
-      byFields ? "fields" : "version",
       // Версія рядка до запису, а не `expectedVersion`: за полями вона могла
       // піти вперед, і саме це сервер каже клієнту.
       currentVersion

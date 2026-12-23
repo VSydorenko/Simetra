@@ -346,6 +346,7 @@ describe("perform: dispatch", () => {
       ok: true,
       key: key(1),
       rows: [undefined],
+      writtenVersions: [undefined],
     })
     expect(t.runs).toHaveLength(0)
     t.unsubscribe()
@@ -489,7 +490,12 @@ describe("perform: selection", () => {
     )
     const results = await Promise.all(ms.map((m: Mutation) => m.settled))
     expect(results[0]).toMatchObject({ ok: true, key: key(1) })
-    expect(results[1]).toEqual({ ok: true, key: key(3), rows: [undefined] })
+    expect(results[1]).toEqual({
+      ok: true,
+      key: key(3),
+      rows: [undefined],
+      writtenVersions: [undefined],
+    })
     expect(t.runs).toHaveLength(1)
     t.unsubscribe()
   })

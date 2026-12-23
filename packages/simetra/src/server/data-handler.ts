@@ -514,7 +514,7 @@ export function createDataHandler(
     // Метод повернув значення: запис стоїть, тож будь-який виняток далі
     // (кодування рядків, бюджет, перевірка форми) — `applied`, не повтор.
     stage.fate = "applied"
-    const rows = result.rows.map((row, i) => {
+    const encoded = (row: Record<string, unknown> | null, i: number) => {
       // Позиція без рядка (спека принципалів §5.2) — лише в операції без
       // рядка; деінде `null` — дефект сервера, а не порожній рядок клієнту.
       const op = operations[i]
@@ -536,25 +536,26 @@ export function createDataHandler(
       }
       const entry = entryOf(index, operations[i]?.object)
       return encodeRow(entry, runHeader(entry, row))
-    })
+    }
+    const written = result.operations.map((item, i) => ({
+      ...item,
+      row: encoded(item.row, i),
+    }))
     const changes = mappedOrRefused(changesToWire(index, result.changes))
     if ("refused" in changes) throw new Defect(changes.refused)
     const value = fitRunResult(
       index,
       operations,
       {
-        rows,
+        operations: written,
         changes: changes.value,
         epoch: result.epoch,
-        reconciliation: result.reconciliation,
-        previousVersions: result.previousVersions,
       },
       serverHash
     )
     // Рядок видачі й позиція без рядка — на позиціях своїх операцій: клієнт
-    // розбирає результат тією самою схемою.
-    // `reconciliation` і `previousVersions` — теж за позиціями операцій, тож
-    // перевірка безумовна.
+    // розбирає результат тією самою схемою. Версії елемента — теж за своєю
+    // операцією, тож перевірка безумовна.
     if (!wireRunResultFor(operations).safeParse(value).success) {
       throw new Defect("run result does not match its operations")
     }

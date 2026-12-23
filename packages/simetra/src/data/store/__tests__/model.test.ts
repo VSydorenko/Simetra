@@ -65,6 +65,20 @@ afterEach(async () => {
 })
 
 const WRITE_JITTER_SEED = 35
+/** An own write of a wide run settles, then the hidden tab rests. */
+const IDLE_WIDE: Step[] = [
+  { t: "sub", v: WIDE_WINDOW },
+  ...Array.from({ length: 6 }, (): Step => ({
+    t: "answer",
+    pick: 0,
+    how: "ok",
+    at: 0,
+  })),
+  { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+  { t: "run", pick: 0, how: "ok", at: 0 },
+  { t: "suspend" },
+  ...Array.from({ length: 8 }, (): Step => ({ t: "time", ms: 60_000 })),
+]
 
 describe("core model", () => {
   it(
@@ -298,29 +312,36 @@ describe("core model", () => {
         "no second run of the version path (pinned)"
       ).toBeGreaterThan(0)
       expect(
-        writeCounters.inherited,
-        "no cell inherited from a predecessor judged (pinned)"
-      ).toBeGreaterThan(0)
-      expect(
         writeCounters.fieldsRefusals,
         "no conflict fields from the fake's CAS (pinned)"
       ).toBeGreaterThan(0)
-      // Доказ бази над попередником з `baseValues` (client-write.md «Черга ключа запису й доказ бази», client-data.md «Діагностика й оракули»).
+      // Версія черги (`client-write.md` «Черга ключа запису й доказ бази»): зрушена
+      // власним записом, двома й більше, і лишена — за причиною. Базу з
+      // показаного поля цей раннер не бере: «базу передано» судить модель журналу.
+      const { versionMoved, versionChained, versionKept } = writeCounters
       expect(
-        writeCounters.proofAccepted,
-        "no proof accepted over a based predecessor in a beforeWrite run (pinned)"
+        versionMoved,
+        "no run at a version an own write moved (pinned)"
       ).toBeGreaterThan(0)
       expect(
-        writeCounters.proofRefused,
-        "no proof refused over a based predecessor without beforeWrite (pinned)"
+        versionChained,
+        "no run at a version two own writes moved (pinned)"
       ).toBeGreaterThan(0)
       expect(
-        writeCounters.proofChained,
-        "no proof through the chain of a proven predecessor (pinned)"
+        versionKept.foreign,
+        "no run at the caller's version over a foreign change (pinned)"
       ).toBeGreaterThan(0)
       expect(
-        writeCounters.rebasedLinks,
-        "no rebased link whose successor sent the caller's version (pinned)"
+        versionKept.refused,
+        "no run at the caller's version behind a refusal (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        versionKept.epoch,
+        "no run at the caller's version over an epoch switch (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.leftOnSettle,
+        "no refusal judged out of the journal at its settle (pinned)"
       ).toBeGreaterThan(0)
       // Ж3 бачив кожен стан виклику, Ж4 — межу журналу, а нове правило
       // судило локальну відмову над підтвердженим рядком.
@@ -367,7 +388,6 @@ describe("core model", () => {
     async () => {
       runState.o2Checks = 0
       runState.o3Checks = 0
-      runState.idleChecks = 0
       resetWriteCounters()
       resetPlacementCounters()
       wideDemands.cond1 = {}
@@ -397,10 +417,6 @@ describe("core model", () => {
         ],
         ["4", "5", "7", "9", "13"]
       )
-      expect(
-        runState.idleChecks,
-        "no step in an idle window (wide)"
-      ).toBeGreaterThan(0)
       if (searchOracles) return
       // Нові вигляди судились: умова 1 у `full` задач за
       // `rank` і в `full` організацій за `name`, вимогливе судження у
@@ -437,6 +453,35 @@ describe("core model", () => {
     },
     RIGHTS_BUDGET_MS
   )
+
+  // Вікно спокою О4 закріплений сид ширини зачіпає лише випадково: стан дає
+  // спрямований прогін того самого профілю, окремо від його лічильників.
+  it("judges a step in an idle window of a wide run", async () => {
+    runState.idleChecks = 0
+    runState.pinnedRandom = true
+    try {
+      await modelRun(
+        runModel(
+          IDLE_WIDE,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    } finally {
+      runState.pinnedRandom = false
+    }
+    expect(
+      runState.idleChecks,
+      "no step in an idle window (wide)"
+    ).toBeGreaterThan(0)
+  })
 })
 
 // Межа часу властивості (обв'язка): прогін понад бюджет тесту червоний сам і

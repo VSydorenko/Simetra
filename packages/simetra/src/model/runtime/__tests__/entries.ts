@@ -253,6 +253,7 @@ export const runtimeObject = (
 }
 
 export const REGISTER_ID = "00000000-0000-4000-8000-000000000108"
+export const RECORDS_ID = "00000000-0000-4000-8000-000000000109"
 export const RECORDER_ID = "00000000-0000-4000-8000-000000000202"
 
 const registerColumn = (
@@ -287,7 +288,10 @@ const registerParts = () => {
 /** A register entry of the shared catalog part. */
 export const catalogEntryRegister = (
   overrides: Partial<CatalogEntryRegister> = {}
-): CatalogEntryRegister => {
+): CatalogEntryRegister => ({ ...movementsEntry(), ...overrides })
+
+// Без `records` у типі: запис серверного каталогу нижче розширює лише рухи.
+const movementsEntry = () => {
   const { movements, result } = registerParts()
   return {
     id: REGISTER_ID,
@@ -316,6 +320,36 @@ export const catalogEntryRegister = (
       },
     ],
     readHash: KERNEL_HASH,
+    signal: true,
+  } satisfies CatalogEntryRegister
+}
+
+/**
+ * The entry of an independent information register: `records` with the record
+ * key, no movements and no virtual tables.
+ */
+export const catalogEntryRecords = (
+  overrides: Partial<CatalogEntryRegister> = {}
+): CatalogEntryRegister => {
+  const columns = [
+    registerColumn("org", "org_id"),
+    registerColumn("region", "region_id"),
+    registerColumn("rate", "rate_value", { type: "Numeric" }),
+  ]
+  return {
+    id: RECORDS_ID,
+    kind: "InformationRegister",
+    name: "Rates",
+    kindLabel: "rates",
+    scopeKind: SCOPE_KIND_ID,
+    fields: [
+      { ...columns[1]!, role: "dimension" },
+      { ...columns[2]!, role: "resource" },
+    ],
+    records: { columns, key: ["org_id", "region_id"] },
+    virtualTables: [],
+    readHash: KERNEL_HASH,
+    signal: true,
     ...overrides,
   }
 }
@@ -329,7 +363,7 @@ export const runtimeRegister = (
     pgType: a.type === "Numeric" ? "numeric" : "uuid",
     castType: a.type === "Numeric" ? "numeric" : "uuid",
   })
-  const shared = catalogEntryRegister()
+  const shared = movementsEntry()
   return {
     ...shared,
     fields: shared.fields.map((f) => ({ ...runtimeColumn(f), role: f.role })),

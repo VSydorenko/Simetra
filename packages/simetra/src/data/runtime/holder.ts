@@ -22,6 +22,8 @@ export interface RuntimeHolder {
    * listeners run, so a mounted hook moves to `next` without the rows of the
    * previous runtime. `next === undefined` leaves the holder closed with
    * `reason` (default `signed-out`); with a runtime `reason` is ignored.
+   * To send the user to sign-in, close first and navigate after: a card with
+   * unsaved edits stops a navigation started before the close.
    */
   replace(next: DataRuntime | undefined, reason?: CloseReason): void
   /**

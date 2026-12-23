@@ -500,7 +500,7 @@ describe("summarizeData", () => {
     expect(
       summarizeData("data-command", {
         result: {
-          rows: [{}],
+          operations: [{ row: {}, previousVersion: null, writtenVersion: 1 }],
           epoch: null,
           changes: [
             { object: GAUGE, id: ID, version: 1, operation: "create" },
@@ -909,7 +909,10 @@ describe("data tools", TOOL_PIPELINE, () => {
     )
     expect(r.ok).toBe(true)
     expect(r.data).toMatchObject({
-      result: { rows: [{ counter: BIG }], changes: [{ version: 2 }] },
+      result: {
+        operations: [{ row: { counter: BIG } }],
+        changes: [{ version: 2 }],
+      },
     })
     const mcp = await callMcp(stubData().resource, "data-read", readGauge)
     expect(mcp.isError).toBe(false)

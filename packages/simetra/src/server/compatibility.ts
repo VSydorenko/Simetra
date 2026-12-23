@@ -251,7 +251,7 @@ function checkRead(
 
 /**
  * Звірка читання регістра (client-data «Звірка сумісності й контракт сесії») —
- * як об'єктна: невідомий UUID регістра, невідома віртуальна таблиця (як
+ * як об'єктна: невідомий UUID регістра, джерело, якого регістр не має (як
  * невідома ТЧ) чи колонка фільтра, сортування, групи або суми поза колонками
  * джерела —
  * `command.stale-client` з UUID регістра. Колонку мітки пари запит не називає:
@@ -269,7 +269,7 @@ function checkRegisterRead(
   // Документ-реєстратор — об'єкт каталогу: невідомий UUID мапінг назвав би
   // `unknown`, а після звірки це вже дефект сервера.
   if (
-    source !== "movements" &&
+    typeof source !== "string" &&
     "recorder" in source &&
     source.recorder !== undefined &&
     !index.byId.has(source.recorder.object)
