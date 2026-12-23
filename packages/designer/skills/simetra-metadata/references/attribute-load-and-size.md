@@ -22,8 +22,8 @@ writes, and what to do when the compiler or a command refuses a size.
 
 - Applies to `Text`, `Json`, `Bytes` and arrays (`"array": true`); on any
   other type the compiler reports `type.max-bytes-type`, on a register
-  attribute `attribute.max-bytes-not-allowed`: movements are written only by
-  posting, not by command input. A `String` is limited by `length` instead.
+  attribute `attribute.max-bytes-not-allowed`: no command input carries
+  register rows. A `String` is limited by `length` instead.
 - The measure is the UTF-8 bytes of the JSON value as it goes over the wire:
   an array counts as a whole, `Bytes` as its `\x…` hex text.
 - Defaults: 1 MiB for `Json` and `Bytes`, 64 KiB for `Text` and arrays.

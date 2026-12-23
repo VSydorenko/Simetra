@@ -492,6 +492,7 @@ describe("standard columns", () => {
     const keys = KIND_REGISTRY.AccumulationRegister.registerKeys!
     expect(keys(parse({}))).toEqual({
       movementsPrimaryKey: "recorder",
+      source: "movements",
       recordKeyUnique: false,
       movementIndexes: true,
       totals: true,
@@ -517,6 +518,7 @@ describe("standard columns", () => {
       )
     expect(info("Independent")).toEqual({
       movementsPrimaryKey: "none",
+      source: "records",
       recordKeyUnique: true,
       movementIndexes: false,
       totals: false,

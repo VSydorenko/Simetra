@@ -9,7 +9,12 @@ import {
 import { describe, expect, it } from "vitest"
 import { checkCompatibility } from "../compatibility"
 import { ID, link, orgMember, organization, region, sample } from "./fixtures"
-import { REGISTER_ID, registerCatalog } from "./register-fixtures"
+import {
+  REGISTER_ID,
+  registerCatalog,
+  RATES_ID,
+  recordsCatalog,
+} from "./register-fixtures"
 
 const catalog = runtimeCatalogSchema.parse({
   format: 1,
@@ -547,6 +552,17 @@ describe("checkCompatibility: a register read part (client-data «Звірка �
     expect(checkCompatibility(index, registerRead(query))).toEqual(
       staleOf(REGISTER_ID)
     )
+  })
+
+  it.each<[string, string, string, boolean]>([
+    ["records of an information register", RATES_ID, "records", true],
+    ["movements of an information register", RATES_ID, "movements", false],
+    ["records of an accumulation register", REGISTER_ID, "records", false],
+  ])("%s", (_, register, source, passes) => {
+    const index = catalogIndex(recordsCatalog.objects, recordsCatalog.registers)
+    expect(
+      checkCompatibility(index, registerRead({ register, source }))
+    ).toEqual(passes ? undefined : staleOf(register))
   })
 
   const registerGroups = (query: object) =>

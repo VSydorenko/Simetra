@@ -358,9 +358,8 @@ describe("stage 3: register keys", () => {
       columns: ["org_id", "currency_id", "period"],
       nullsNotDistinct: true,
     })
-    // Ключ запису служить і зрізу за ключем; оборотів у регістра відомостей
-    // немає, тож і індексів рухів немає (FK-індекси покриває префікс ключа
-    // запису, UNIQUE).
+    // Оборотів у регістра відомостей немає, тож і індексів рухів немає
+    // (FK-індекси покриває префікс ключа запису, UNIQUE).
     expect(indexesOf(rates)).toEqual([])
     expect(
       (await physicalOf(ratesFiles())).tables.map((t) => t.name)

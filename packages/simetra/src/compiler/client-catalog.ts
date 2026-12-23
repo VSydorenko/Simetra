@@ -85,6 +85,11 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   tabularSections: o.tabularSections.map(sectionOf),
 })
 
+const registerTableOf = (t: NonNullable<RuntimeRegister["records"]>) => ({
+  columns: t.columns.map(attributeOf),
+  key: t.key,
+})
+
 // Запис регістра: спільна частина без імен функцій SQL — у клієнта їх немає.
 const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
   id: r.id,
@@ -94,10 +99,8 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
   ...present("registerType", r.registerType),
   ...present("scopeKind", r.scopeKind),
   fields: r.fields.map((f) => ({ ...attributeOf(f), role: f.role })),
-  movements: {
-    columns: r.movements.columns.map(attributeOf),
-    key: r.movements.key,
-  },
+  ...present("records", r.records && registerTableOf(r.records)),
+  ...present("movements", r.movements && registerTableOf(r.movements)),
   virtualTables: r.virtualTables.map((t) => ({
     kind: t.kind,
     parameters: t.parameters,
@@ -105,6 +108,7 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
     key: t.key,
   })),
   readHash: r.readHash,
+  signal: r.signal,
 })
 
 /**
