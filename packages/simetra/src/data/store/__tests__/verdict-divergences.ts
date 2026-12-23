@@ -19,6 +19,8 @@ export interface Observation {
   readonly tail: boolean
   /** The epoch of the requirement of the view. */
   readonly required: number | null
+  /** The view offers rows that its composition does not show. */
+  readonly hasNewRows: boolean
 }
 
 /** What a cell saw and the start epoch of the answer it gave the store. */
@@ -34,6 +36,7 @@ export const seen = (over: Partial<Observation>): Observation => ({
   owned: false,
   tail: false,
   required: null,
+  hasNewRows: false,
   ...over,
 })
 
@@ -298,6 +301,107 @@ export const DIVERGENCES: readonly Divergence[] = [
     target: seen({ values: { title: 40 }, hidden: true, tail: true }),
     closes: "Б1",
   },
+  {
+    n: 36,
+    forecast: "Р12",
+    read: 20,
+    main: seen({ removed: true, owned: true, values: { target: 20 } }),
+    target: seen({ removed: true, owned: true }),
+    closes: "Б2",
+  },
+  {
+    n: 37,
+    forecast: "Р12",
+    read: 20,
+    main: seen({ removed: true, owned: true, values: { target: 20 } }),
+    target: seen({ removed: true, owned: true, values: { target: 10 } }),
+    closes: "Б2",
+  },
+  {
+    n: 38,
+    forecast: "Р15",
+    read: 20,
+    main: seen({}),
+    target: seen({ required: 25 }),
+    closes: "Б2",
+  },
+  {
+    n: 39,
+    forecast: "Р23",
+    read: 20,
+    main: seen({ values: { title: 20, target: 20 }, owned: true }),
+    target: seen({}),
+    closes: "Б1",
+  },
+  {
+    n: 40,
+    forecast: "Р23",
+    read: 20,
+    main: seen({ values: { title: 20 }, owned: true }),
+    target: seen({}),
+    closes: "Б1",
+  },
+  {
+    n: 41,
+    forecast: "Р17",
+    read: 20,
+    main: seen({ hasNewRows: true }),
+    target: seen({}),
+    closes: "Б1",
+  },
+  {
+    n: 42,
+    forecast: "Р15",
+    read: 20,
+    main: seen({ removed: true, owned: true, required: 45 }),
+    target: seen({ removed: true, owned: true }),
+    closes: "Б2",
+  },
+  {
+    n: 43,
+    forecast: "Р18",
+    read: 20,
+    main: seen({ required: 30 }),
+    target: seen({ required: 25 }),
+    closes: "Б1",
+  },
+  {
+    n: 44,
+    forecast: "Р18",
+    read: 27,
+    main: seen({ values: { title: 27 }, owned: true, required: 30 }),
+    target: seen({ values: { title: 27 }, owned: true }),
+    closes: "Б1",
+  },
+  {
+    n: 45,
+    forecast: "Р11",
+    read: 50,
+    main: seen({ removed: true, owned: true, answered: true }),
+    target: seen({ removed: true, owned: true }),
+    closes: "Б2",
+  },
+  {
+    n: 46,
+    forecast: "Р11",
+    read: 50,
+    main: seen({
+      values: { title: 40 },
+      hidden: true,
+      owned: true,
+      answered: true,
+    }),
+    target: seen({ values: { title: 40 }, hidden: true, owned: true }),
+    closes: "Б2",
+  },
+  {
+    n: 47,
+    forecast: "Р11",
+    read: 50,
+    main: seen({ answered: true }),
+    target: seen({}),
+    closes: "Б2",
+  },
 ]
 
 const fieldsOf = (a: Observation, b: Observation) =>
@@ -309,7 +413,10 @@ export const differing = (main: Observation, target: Observation) => [
     .filter((field) => main.values[field] !== target.values[field])
     .map((field) => `values.${field}`),
   ...(
-    ["hidden", "removed", "answered", "owned", "tail", "required"] as const
+    [
+      ...(["hidden", "removed", "answered", "owned", "tail"] as const),
+      ...(["required", "hasNewRows"] as const),
+    ] as const
   ).filter((name) => main[name] !== target[name]),
 ]
 
@@ -339,6 +446,9 @@ export function directionOf(row: Pick<Divergence, "read" | "main" | "target">) {
   else if (main.removed !== target.removed) signs.add("непорівнянно")
   if (main.answered !== target.answered)
     signs.add(main.answered ? "посилює" : "послаблює")
+  // Підказка каже, що рядок існує (А.2, «Підказки»).
+  if (main.hasNewRows !== target.hasNewRows)
+    signs.add(main.hasNewRows ? "посилює" : "послаблює")
   if (main.owned !== target.owned)
     signs.add(main.owned ? "живучість" : "непорівнянно")
 

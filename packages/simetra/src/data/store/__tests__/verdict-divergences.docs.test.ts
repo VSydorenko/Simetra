@@ -13,6 +13,7 @@ import {
   type Divergence,
   type Observation,
 } from "./verdict-divergences"
+import { CELLS as APPLIED } from "./apply-oracle"
 import { CELLS, titleOf } from "./verdict-oracle"
 
 // Перелік може бути порожнім, тож кожне правило доводить фікстура.
@@ -28,6 +29,8 @@ function reportRows(markdown: string) {
 /** A stop that the architects approved: this very row in these very cells. */
 interface Approved extends Pick<Divergence, "n" | "read" | "main" | "target"> {
   readonly cells: readonly string[]
+  /** How often the data names the row; default once per cell. */
+  readonly literals?: number
 }
 
 const APPROVED: readonly Approved[] = [
@@ -69,6 +72,46 @@ const APPROVED: readonly Approved[] = [
       "read; live; HZ:S,DP; pair T; version lower",
     ],
   },
+  // Запис є, гоїть хвіст: лише тут `main` мав ще й вимогу.
+  {
+    n: 42,
+    read: 20,
+    main: seen({ removed: true, owned: true, required: 45 }),
+    target: seen({ removed: true, owned: true }),
+    cells: [
+      "readFull; row; read; RS>R; no marks",
+      "readFull; row; marker; RS>R; no marks; copy same",
+    ],
+  },
+  // Вимогу з епохою надгробка знімає кожне читання після нього; пізніша епоха
+  // відмови просила б ще одне.
+  {
+    n: 43,
+    read: 20,
+    main: seen({ required: 30 }),
+    target: seen({ required: 25 }),
+    cells: [
+      "readFull; row; read; none; K; later",
+      "readFull; target; read; none; K; later",
+      "readFull over; row; read; none; K; later",
+      "readFull over; target; read; none; K; later",
+      "writePage replace; row; read; none; K; later",
+      "writePage replace; target; read; none; K; later",
+      "writePage append; row; read; none; K; later",
+      "writePage append; target; read; none; K; later",
+      "writePage prepend; row; read; none; K; later",
+      "writePage prepend; target; read; none; K; later",
+      "readKeysForm; row; read; none; K; later",
+      "readCard; row; read; none; K; later",
+      "readCard; target; read; none; K; later",
+      "readSection; row; read; none; K; later",
+      "readSection again; row; read; none; K; later",
+      "writeAgain card; target; read; none; K; later",
+      "readFullAgain; target; read; none; K; later",
+      "readWindowAgain; target; read; none; K; later",
+    ],
+    literals: 4,
+  },
 ]
 
 interface Exceptions {
@@ -107,7 +150,8 @@ function judgeReport(
       const cells = [...titlesOf(row.n)].sort()
       const count = used.filter((n) => n === row.n).length
       const named = [...exception.cells].sort()
-      if (!isDeepStrictEqual(cells, named) || count !== named.length)
+      const { literals = named.length } = exception
+      if (!isDeepStrictEqual(cells, named) || count !== literals)
         out.push(`${row.n}: approved for other cells`)
     } else if (direction !== "посилює" && direction !== "живучість")
       out.push(`${row.n}: ${direction} is a stop`)
@@ -155,8 +199,10 @@ describe("Appendix Б and the list of divergences", () => {
   it("agree with each other and with the cells of the block", () => {
     const report = readFileSync(join(HERE, REPORT), "utf8")
     const used = files.flatMap((file) => file.used)
-    const titlesOf = (n: number) =>
-      CELLS.filter((cell) => cell.divergence === n).map(titleOf)
+    const titlesOf = (n: number) => [
+      ...CELLS.filter((cell) => cell.divergence === n).map(titleOf),
+      ...APPLIED.filter((cell) => cell.divergence === n).map((c) => c.title),
+    ]
     const exceptions = { approved: APPROVED, titlesOf }
     expect(judgeReport(DIVERGENCES, report, used, exceptions)).toEqual([])
     const listed = DIVERGENCES.map(({ n }) => n)
@@ -205,7 +251,9 @@ describe("the rules of the report", () => {
   })
 
   it("an exception is one row in the named cells", () => {
-    const approved = [{ ...weaker, cells: ["a", "b"] }]
+    const approved: { -readonly [K in keyof Approved]: Approved[K] }[] = [
+      { ...weaker, cells: ["a", "b"] },
+    ]
     const judge = (row: Divergence, titles: string[], used = [2, 2]) =>
       judgeReport([row], report(weakLine), used, {
         approved,
@@ -216,6 +264,12 @@ describe("the rules of the report", () => {
     expect(judge(weaker, ["a", "b", "c"], [2, 2, 2])).toEqual(others)
     expect(judge(weaker, ["a", "b"], [2, 2, 2])).toEqual(others)
     expect(judge(weaker, ["a"], [2])).toEqual(others)
+    // Один запис даних може назвати кілька клітинок — рівно ці.
+    approved[0]!.literals = 1
+    expect(judge(weaker, ["a", "b"], [2])).toEqual([])
+    expect(judge(weaker, ["a", "c"], [2])).toEqual(others)
+    expect(judge(weaker, ["a", "b"])).toEqual(others)
+    delete approved[0]!.literals
     const literal = {
       ...weaker,
       main: seen({ values: { title: 8 }, tail: true }),
@@ -244,6 +298,7 @@ describe("the direction is computed from the two literals", () => {
   const other = seen({ values: { a: 5 } })
   const partly = seen({ values: { notes: 1, title: 5 } })
   const tail = (o: Observation) => ({ ...o, tail: true })
+  const hint = { ...kept, hasNewRows: true }
   const asks = (required: number) => ({ ...kept, required })
 
   it.each<[string, Observation, Observation, ReturnType<typeof directionOf>]>([
@@ -258,6 +313,8 @@ describe("the direction is computed from the two literals", () => {
     ["asks for the read that was", asks(7), asks(3), "непорівнянно"],
     ["asks for an older read", asks(9), asks(7), "непорівнянно"],
     ["gives a row in the result", kept, answered, "послаблює"],
+    ["drops the hint", hint, kept, "посилює"],
+    ["hints at a row", kept, hint, "послаблює"],
     ["takes the owner", fresh, owned, "непорівнянно"],
     ["`removed` for nothing", tail(seen({})), tail(gone), "непорівнянно"],
     ["a third source", kept, seen({ values: { title: 8 } }), "непорівнянно"],

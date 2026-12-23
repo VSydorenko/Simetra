@@ -4,7 +4,7 @@ import { keyId, pairId, type Epochs } from "../epoch"
 import type { ObjectStore, RowEntry } from "../object-store"
 import type { OwnerScope, SectionStore } from "../section-store"
 import type { Scope } from "../session"
-import type { ServerRow, Values } from "../types"
+import type { Key, ObjectName, ServerRow, Values } from "../types"
 import { ORG, TASK, settle, setup } from "./core-support"
 import { journalOf, journalOfCore, type MarkJournal } from "./mark-journal"
 import { T, grant, orgRoot, scopes, taskR } from "./rights-support"
@@ -203,12 +203,22 @@ async function open(input: Input): Promise<Stage> {
   return { epochs, rows, sections, journal, write, accept, ...more }
 }
 
+/** The judged key of a stage. */
+interface At {
+  readonly object: ObjectName
+  readonly key: Key
+}
+
 /** The names of the marks newer than R that stand over the ids of the cell. */
-function placed(journal: MarkJournal, evicted: (id: string) => boolean) {
+function placed(
+  journal: MarkJournal,
+  { object, key }: At,
+  evicted: (id: string) => boolean
+) {
   const ids = {
-    K: keyId(OBJECT, K1),
-    "P:S": pairId(OBJECT, S),
-    "P:T": pairId(OBJECT, T),
+    K: keyId(object, key),
+    "P:S": pairId(object, S),
+    "P:T": pairId(object, T),
   }
   const names = new Set<string>()
   for (const [name, id] of Object.entries(ids)) {
@@ -221,8 +231,42 @@ function placed(journal: MarkJournal, evicted: (id: string) => boolean) {
   }
   // Діє лише останній бар'єр.
   const barrier = journal.marks.filter(({ by }) => by === "barrier").at(-1)
-  if (barrier?.covers(OBJECT, T)) names.add(barrier.at > R ? "DP" : "DP<R")
+  if (barrier?.covers(object, T)) names.add(barrier.at > R ? "DP" : "DP<R")
   return [...names].sort()
+}
+
+/** Places the marks after R; a snapshot (`DP`) is the caller's to land. */
+export function placeMarks(
+  { epochs, rows, write }: Pick<Stage, "epochs" | "rows" | "write">,
+  { object, key }: At,
+  marks: readonly MarkName[]
+) {
+  const id = keyId(object, key)
+  const bury = (name: string) => {
+    if (name === "K") epochs.bury(id)
+    else epochs.buryPair(object, name === "S" ? S : T)
+  }
+  // Горизонт — першим: його витісняють два чужі надгробки, а не названі.
+  const evicted = marks.filter((m) => m.startsWith("HZ:"))
+  for (const mark of evicted) bury(mark.slice(3))
+  if (evicted.length > 0)
+    for (const other of ["u", "v"]) epochs.buryPair("Catalog.Other", other)
+  for (const mark of marks) {
+    if (mark === "HM") write((s) => rows.hideKeys(s, [key]))
+    if (mark === "HM*") epochs.hide(id)
+    if (mark === "K" || mark.startsWith("P:")) bury(mark.at(-1)!)
+  }
+}
+
+/** The preparation is proven: these very marks stand over the key. */
+export function expectMarks(
+  { epochs, journal }: Pick<Stage, "epochs" | "journal">,
+  at: At,
+  marks: readonly MarkName[]
+) {
+  const names = placed(journal, at, (i) => epochs.evictedSince(i, R))
+  if (names.join() !== [...marks].sort().join())
+    throw new Error(`marks ${names.join()} instead of ${marks.join()}`)
 }
 
 /** Builds the input, gives the stores one answer started at R and looks. */
@@ -275,24 +319,10 @@ export async function verdictOf(input: Input): Promise<Verdict> {
     })
 
   at(24)
-  const bury = (name: string) => {
-    if (name === "K") epochs.bury(id)
-    else epochs.buryPair(OBJECT, name === "S" ? S : T)
-  }
-  // Горизонт — першим: його витісняють два чужі надгробки, а не названі.
-  const evicted = marks.filter((m) => m.startsWith("HZ:"))
-  for (const mark of evicted) bury(mark.slice(3))
-  if (evicted.length > 0)
-    for (const other of ["u", "v"]) epochs.buryPair("Catalog.Other", other)
-  for (const mark of marks) {
-    if (mark === "HM") write((s) => rows.hideKeys(s, [K1]))
-    if (mark === "HM*") epochs.hide(id)
-    if (mark === "K" || mark.startsWith("P:")) bury(mark.at(-1)!)
-    if (mark === "DP") await snapshot!()
-  }
-  const names = placed(journal, (i) => epochs.evictedSince(i, R))
-  if (names.join() !== [...marks].sort().join())
-    throw new Error(`marks ${names.join()} instead of ${marks.join()}`)
+  const judgedKey = { object: OBJECT, key: K1 }
+  placeMarks(stage, judgedKey, marks)
+  if (marks.includes("DP")) await snapshot!()
+  expectMarks(stage, judgedKey, marks)
 
   if (entry !== "none" && !early) store(LATE)
   if (entry === "EH>R") hideAt(45)
@@ -437,10 +467,11 @@ export async function verdictOf(input: Input): Promise<Verdict> {
     hidden: !removed && header?.stale.hidden !== undefined,
     removed,
     answered: outcome.answered,
-    // Власності й вимоги вердикт не змінює: їх судить оракул застосування.
+    // Власності, вимоги й підказки вердикт не змінює: їх судить оракул застосування.
     owned: false,
     tail: tail.includes(K1) || outcome.tail,
     required: null,
+    hasNewRows: false,
   }
   // До закриття: воно спорожнює сховища.
   journal.check()
