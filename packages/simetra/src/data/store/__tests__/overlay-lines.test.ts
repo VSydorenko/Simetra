@@ -988,6 +988,68 @@ describe("the header of a delta's run lands in the commit that settles it (clien
   })
 })
 
+// Випадкова модель Ж1–Ж4 дельт не судить, тож покриття дельти — тут.
+describe("a newer delta covers a refused one of the same line (field-refusal spec §5.4)", () => {
+  const BUSY: CommandError = { code: "command.busy", fate: "not_applied" }
+  const change = (h: Owner, ref: string, values: Values, base: Values) =>
+    h.core.updateLine(TASK, K, "lines", ref, values, { baseValues: base })
+  const stateOf = (m: Mutation) => statusSourceOf(m)!.status().state
+
+  it.each([
+    { name: "its field", ref: L1, values: { qty: 4 }, leaves: true },
+    {
+      name: "its field and one more",
+      ref: L1,
+      values: { qty: 4, comment: "z" },
+      leaves: true,
+    },
+    {
+      name: "another field",
+      ref: L1,
+      values: { comment: "z" },
+      leaves: false,
+    },
+    {
+      name: "the field of another line",
+      ref: L2,
+      values: { qty: 4 },
+      leaves: false,
+    },
+  ])(
+    "a refusal that settles behind a delta of $name: leaves $leaves",
+    async ({ ref, values, leaves }) => {
+      const h = await owner()
+      h.port.refuse = BUSY
+      const older = change(h, L1, { qty: 3 }, { qty: 1 })
+      // База — показане в дельті, що ще летить: її дельтам не передають.
+      const shownLine = ref === L1 ? { qty: 3, comment: "a" } : { qty: 2 }
+      const newer = change(h, ref, values, shownLine)
+      expect(stateOf(newer)).toBe("queued")
+      await pump(12)
+      expect(stateOf(older)).toBe(leaves ? "settled" : "failed")
+      expect(h.inspect.mutations().map((m) => m.id)).toEqual(
+        leaves ? [newer.id] : [older.id, newer.id]
+      )
+      expect(stateOf(newer)).toBe(leaves ? "conflict" : "failed")
+      expect(h.port.runs).toHaveLength(leaves ? 1 : 2)
+    }
+  )
+
+  it("a refusal erased with its queue leaves for any newer mutation", async () => {
+    const h = await owner()
+    h.port.refuse = BUSY
+    const older = change(h, L1, { qty: 3 }, { qty: 1 })
+    const newer = change(h, L2, { qty: 4 }, { qty: 2 })
+    await pump(12)
+    expect(h.inspect.mutations().map((m) => m.id)).toEqual([older.id, newer.id])
+    h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
+    expect(stateOf(older)).toBe("settled")
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: newer.id, state: "failed", erased: true },
+    ])
+  })
+})
+
 describe("the queue actions act on a delta like on any entry", () => {
   /**
    * Власник стає `removed`, поки дельта чекає вимоги ТЧ; хост у сповіщенні

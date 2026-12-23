@@ -106,8 +106,7 @@ const MARK_CELLS: readonly ActionCell[] = ACTION_CELLS.filter((c) =>
  * What each directed scenario proves for its steps on its own: a demanding
  * judgement, or a label of §5.13 that must fire — where the step's demanding
  * judge (НВП) judges only the header property, which the scenario runner
- * does not run (`staleReplaced`: `overwrite` from an old snapshot, ЗП-4;
- * `fullOver`: a write over a refusal at the journal limit, ЗП-3).
+ * does not run (`staleReplaced`: `overwrite` from an old snapshot, ЗП-4).
  */
 const SCENARIO_EXPECT: Readonly<
   Record<string, "demanding" | JournalException>
@@ -128,7 +127,7 @@ const SCENARIO_EXPECT: Readonly<
   staleReplaced: "ЗП-4",
   overwriteInflight: "demanding",
   journalFull: "demanding",
-  fullOver: "ЗП-3",
+  fullOver: "demanding",
   fullOverwrite: "demanding",
   manyFields: "demanding",
   overUnknown: "demanding",
@@ -278,7 +277,8 @@ describe("journal model: the judges on every step", () => {
   })
 
   // В18 «заміна `unknown` попередника клітинки не змінює» потребує
-  // наступника, що ще летить: цей уже осів `ok` від своєї бази до заміни.
+  // наступника, що ще летить: цей уже осів відмовою до заміни. (Осілий `ok`
+  // сам забирає попередника.)
   it("an unknown predecessor whose successor already settled gives no В18.unknown", async () => {
     resetJournalJudgements()
     const f = (value: string): Step => ({
@@ -295,7 +295,7 @@ describe("journal model: the judges on every step", () => {
         f("b"),
         f("c"),
         { t: "answer", pick: 0, how: "unavailable" },
-        { t: "answer", pick: 0, how: "ok" },
+        { t: "answer", pick: 0, how: "failed" },
         f("a"),
       ],
       false,
@@ -305,7 +305,7 @@ describe("journal model: the judges on every step", () => {
         },
       })
     )
-    expect(states).toEqual(["unknown", "settled"])
+    expect(states).toEqual(["unknown", "failed"])
     expect(judgementsOf("В18").judged).toBeGreaterThan(0)
     expect(judgementsOf("В17").judged).toBeGreaterThan(0)
     expect(judgementsOf("В18.unknown").judged).toBe(0)
@@ -389,7 +389,7 @@ describe("journal model: the judges on every step", () => {
   })
 
   // Запис поверх відмови за повної межі: закріплений сид майже весь В14.write
-  // дає зайнятим ключем під ЗП-3, тож вимогливі судження І-поля — звідси.
+  // дає зайнятим ключем, тож І-поле над вільним — звідси.
   it("В14.write: at the journal limit a changed value takes the place of the refusal it covers", async () => {
     resetJournalJudgements()
     for (const beforeWrite of [false, true]) {
@@ -853,8 +853,7 @@ describe("journal model: a step predicate is no wider than its step", () => {
   })
 
   // Ядро звільняє ключ за строком перечитування (`REREAD_TIMEOUT_MS`), хоч
-  // фейк ще тримає саме читання: після строку ключ вільний — В6, не В7, і
-  // ЗП-3 (зайнятий ключ) не вибачає І-поле.
+  // фейк ще тримає саме читання: після строку ключ вільний — В6, не В7.
   it("В7.reread: the re-read holds the key only until its deadline", async () => {
     resetJournalJudgements()
     await runJournal(

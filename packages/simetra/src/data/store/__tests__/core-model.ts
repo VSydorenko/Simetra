@@ -104,7 +104,7 @@ import {
   type ModelEntry,
   type WriteCall,
 } from "./journal-model"
-import { queueErasures } from "./journal-facts"
+import { keyReadsOf, queueErasures } from "./journal-facts"
 import { coreJournalJudges } from "./core-model-judged"
 import {
   answeredOk,
@@ -1863,7 +1863,6 @@ export async function runModelOn(
               .map((h) => h.getSnapshot().rows),
           journal: () => inspect.mutations(),
           violation: (message) => asyncViolations.push(message),
-          now: () => clock,
         })
   const watched = createWriteModel({
     storedScope: (key) => objectOf(TASK).rows.get(key)?.scope,
@@ -1879,37 +1878,11 @@ export async function runModelOn(
     rowsOf: (key) => rowsOf(key),
     mutations: () => inspect.mutations(),
     journalSize: () => inspect.serviceSizes().journal,
-    keyReads: (key, from) => {
-      const ref = objectOf(TASK).ref
-      return fake.log.slice(from).flatMap((entry) => {
-        const q = entry.query as
-          | {
-              object?: { kind: string; name: string }
-              id?: unknown
-              where?: { op?: unknown; value?: unknown }
-            }
-          | undefined
-        if (
-          q?.object?.kind !== ref.kind ||
-          q.object.name !== ref.name ||
-          "tabularSection" in q
-        )
-          return []
-        const value = q.where?.value
-        const byKey =
-          q.id === key ||
-          (q.where?.op === "in" &&
-            Array.isArray(value) &&
-            value.length === 1 &&
-            value[0] === key)
-        return byKey
-          ? [entry.response !== undefined || entry.error !== undefined]
-          : []
-      })
-    },
+    keyReads: (key, from) => keyReadsOf(fake, objectOf(TASK).ref, key, from),
     limiterFree: () => fake.inFlight < DEFAULT_CORE_LIMITS.readParallel,
     removed: (key) => objectOf(TASK).rows.get(key)?.removed !== undefined,
     staleClient: () => staled.has(TASK),
+    dateErasures: () => erasures.check(),
   })
   const writes = judges === undefined ? watched : judges.watch(watched)
   const erasures = queueErasures({
@@ -2065,7 +2038,6 @@ export async function runModelOn(
     const heard = (answer: "ok" | CommandError["code"], reason?: string) => {
       const bound = held.arrived?.bound
       if (bound === undefined) return
-      judges?.heard(bound.call, answer)
       bound.answer = answer
       bound.reason = reason
       // CAS фейка за полями відмовив: Ж2 судив стан, де база розійшлась.
@@ -4687,8 +4659,11 @@ export async function runModelOn(
         }
         fake.setVisibleScopes(visibility)
         if (write !== undefined) {
-          if (s.cancel && rowsOf(k)[0]?.state === "removed")
+          if (s.cancel && rowsOf(k)[0]?.state === "removed") {
+            // Чергу стерто до дії: кого покрила мутація, судять із нею.
+            erasures.check()
             writeAct(k, "cancel", label)
+          }
           break
         }
         const entry = journal.get(k)

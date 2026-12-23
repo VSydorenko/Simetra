@@ -2,11 +2,12 @@ import { coreInternals, inspectCore } from "../core"
 import { DEFAULT_CORE_LIMITS, type Mutation } from "../types"
 import { TASK, mutationOf } from "./core-support"
 import { isNoop } from "./journal-base"
-import { queueErasures } from "./journal-facts"
+import { keyReadsOf, queueErasures } from "./journal-facts"
 import {
   createWriteModel,
   type ArrivedRun,
   type ModelAttempt,
+  type RereadDeps,
   type WriteCall,
 } from "./journal-model"
 import { JOURNAL_MAX } from "./journal-oracle-keys"
@@ -30,6 +31,20 @@ import { heardRun } from "./write-fate-judge"
  * Лише шапка: дельту рядка `WriteAction` не знає (ця властивість її не
  * генерує, а виклик дельти тут — порушення).
  */
+
+/** What `rereadOf` reads from a journal run: Ж4 and the step В7 share it. */
+export const rereadDeps = (facts: JournalFacts): RereadDeps => {
+  const ref = facts.fake.index.byRef.get(TASK)!
+  return {
+    // Годинник моделі — фальшиві таймери vitest (`tick` рухає й `Date`).
+    now: () => Date.now(),
+    keyReads: (k, from) => keyReadsOf(facts.fake, ref, k, from),
+    limiterFree: () => facts.fake.inFlight < DEFAULT_CORE_LIMITS.readParallel,
+    // Об'єкт позначено stale-client відмовою сервера (ядро шле її лише так).
+    staleClient: () =>
+      facts.runs.some((r) => r.outcome === "command.stale-client"),
+  }
+}
 
 /** Ж1–Ж4 over one journal run: its hooks, and the violations they saw. */
 export interface JournalWriteModel {
@@ -60,8 +75,6 @@ export function journalWriteModel(
     const taskObject = () => internals.objects.get(TASK)!
     const taskRows = () => taskObject().rows
     let closed = false
-    // Об'єкт позначено stale-client відмовою сервера (ядро шле її лише так).
-    let staled = false
     const writes = createWriteModel({
       storedScope: (k) => taskRows().get(k)?.scope,
       epoch: () => inspect.versionEpochs().current,
@@ -71,7 +84,6 @@ export function journalWriteModel(
       violation: (message) => violations.push(`async: ${message}`),
       write: true,
       index: facts.fake.index,
-      now: () => Date.now(),
       journalMax: JOURNAL_MAX,
       rowsOf: (k) => {
         const row = facts.rowOf(k)
@@ -79,39 +91,9 @@ export function journalWriteModel(
       },
       mutations: () => inspect.mutations(),
       journalSize: () => inspect.serviceSizes().journal,
-      // Як `core-model.ts`: читання задачі одним ключем — картка за `id` чи
-      // список рівно з цим ключем.
-      keyReads: (k, from) => {
-        const ref = taskObject().ref
-        return facts.fake.log.slice(from).flatMap((entry) => {
-          const q = entry.query as
-            | {
-                object?: { kind: string; name: string }
-                id?: unknown
-                where?: { op?: unknown; value?: unknown }
-              }
-            | undefined
-          if (
-            q?.object?.kind !== ref.kind ||
-            q.object.name !== ref.name ||
-            "tabularSection" in q
-          )
-            return []
-          const value = q.where?.value
-          const byKey =
-            q.id === k ||
-            (q.where?.op === "in" &&
-              Array.isArray(value) &&
-              value.length === 1 &&
-              value[0] === k)
-          return byKey
-            ? [entry.response !== undefined || entry.error !== undefined]
-            : []
-        })
-      },
-      limiterFree: () => facts.fake.inFlight < DEFAULT_CORE_LIMITS.readParallel,
+      ...rereadDeps(facts),
+      dateErasures: () => erasures.check(),
       removed: (k) => taskRows().get(k)?.removed !== undefined,
-      staleClient: () => staled,
     })
     model = writes
 
@@ -210,7 +192,6 @@ export function journalWriteModel(
         const arrived = arrivedOf.get(run)
         if (arrived === undefined) return
         arrived.answered = true
-        if (run.outcome === "command.stale-client") staled = true
         const bound = arrived.bound
         // Дві прив'язки `run` → виклик (`bind` моделі запису й `HeldRun.call`
         // раннера) мусять збігатися: судді й Ж1–Ж4 судять той самий виклик.

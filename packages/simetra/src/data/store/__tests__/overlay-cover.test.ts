@@ -1,0 +1,373 @@
+import type { CommandError } from "simetra/model"
+import { describe, expect, it } from "vitest"
+import { mutationStatus } from "../mutation-status"
+import type { CoreLimits, Mutation, Values } from "../types"
+import { TASK, key, settle, type AnyMutationStatus } from "./core-support"
+import { K, harness, holdReads, mounted, rowOf, shown } from "./overlay-harness"
+
+/*
+ * І-поле (спека відмови поля §5.4): одне правило, за яким новіша мутація
+ * знімає покриту відмову, в усіх місцях, де міняється склад черги ключа.
+ * Обидві помилки коштують правки: зайве зняття ховає відмову, якої людина ще
+ * не бачила, а пропущене лишає стару поряд з новішою. Тож кожне місце має і
+ * випадок «виходить», і випадок «лишається».
+ */
+
+const BUSY: CommandError = { code: "command.busy", fate: "not_applied" }
+/** Refused with a confirming re-read: held reads keep the key busy. */
+const INTERNAL: CommandError = { code: "command.internal", fate: "not_applied" }
+const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
+
+/** A mounted task whose `run`s wait for {@link World.answer}. */
+async function open(limits?: Partial<CoreLimits>) {
+  const h = harness(limits)
+  const { card, version } = await mounted(h)
+  h.port.hold = true
+  const row = () => shown(rowOf(card))
+  const fieldsOf = () =>
+    Object.fromEntries(
+      Object.entries(row().fields).map(([f, m]) => [f, m.value])
+    )
+  return {
+    h,
+    row,
+    fieldsOf,
+    edit: (values: Values, baseValues: Values) =>
+      h.core.update(TASK, K, values, { expectedVersion: version, baseValues }),
+    command: (values: Values, k = K) =>
+      h.core.update(TASK, k, values, { expectedVersion: version }),
+    mark: () =>
+      h.core.markDeletion(TASK, K, true, { expectedVersion: version }),
+    purge: () =>
+      h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token()),
+    /** Answers the `run` in flight: refused with `error`, else served. */
+    async answer(error?: CommandError) {
+      h.port.refuse = error
+      h.port.release()
+      await settle()
+      h.port.refuse = undefined
+    },
+    journal: () => h.inspect.mutations().map((m) => m.id),
+  }
+}
+type World = Awaited<ReturnType<typeof open>>
+
+const statusOf = (m: Mutation): AnyMutationStatus => mutationStatus(m)!
+const stateOf = (m: Mutation) => statusOf(m).state
+
+type Write = (t: World) => Mutation
+const edit =
+  (values: Values, base: Values): Write =>
+  (t) =>
+    t.edit(values, base)
+const command =
+  (values: Values): Write =>
+  (t) =>
+    t.command(values)
+const mark: Write = (t) => t.mark()
+
+/** «Що покрито»: the older refusal, the newer mutation, and whether it leaves. */
+const RULE: readonly {
+  name: string
+  older: Write
+  newer: Write
+  leaves: boolean
+}[] = [
+  {
+    name: "an edit over an edit of its field",
+    older: edit({ title: "b" }, { title: "t1" }),
+    newer: edit({ title: "c" }, { title: "b" }),
+    leaves: true,
+  },
+  {
+    name: "a wider edit over an edit",
+    older: edit({ title: "b" }, { title: "t1" }),
+    newer: edit({ title: "c", notes: "z" }, { title: "b", notes: "body 1" }),
+    leaves: true,
+  },
+  {
+    name: "an edit over a command of its field",
+    older: command({ title: "b" }),
+    newer: edit({ title: "c" }, { title: "b" }),
+    leaves: true,
+  },
+  {
+    name: "a command over a command of its field",
+    older: command({ title: "b" }),
+    newer: command({ title: "c" }),
+    leaves: true,
+  },
+  {
+    name: "a mark over a mark",
+    older: mark,
+    newer: mark,
+    leaves: true,
+  },
+  {
+    // Команда не доводить, що людина бачила відмовлене значення.
+    name: "a command without a base over an edit with one",
+    older: edit({ title: "b" }, { title: "t1" }),
+    newer: command({ title: "c" }),
+    leaves: false,
+  },
+  {
+    name: "an edit of one field over a refusal of two",
+    older: command({ title: "b", notes: "y" }),
+    newer: edit({ title: "c" }, { title: "b" }),
+    leaves: false,
+  },
+  {
+    name: "an edit of another field",
+    older: command({ title: "b" }),
+    newer: edit({ notes: "z" }, { notes: "body 1" }),
+    leaves: false,
+  },
+  {
+    name: "a mark over an update",
+    older: command({ title: "b" }),
+    newer: mark,
+    leaves: false,
+  },
+  {
+    name: "an update over a mark",
+    older: mark,
+    newer: command({ title: "b" }),
+    leaves: false,
+  },
+]
+
+const left = { state: "settled", result: { ok: false } }
+
+describe.each(RULE)("$name: leaves $leaves", ({ older, newer, leaves }) => {
+  it.each([
+    { on: "a free key", error: BUSY, busy: false },
+    { on: "a key the re-read holds", error: INTERNAL, busy: true },
+  ])("at the call on $on", async ({ error, busy }) => {
+    const t = await open()
+    if (busy) holdReads(t.h.fake)
+    const refused = older(t)
+    await t.answer(error)
+    expect(t.h.inspect.keyBusy(TASK, K)).toBe(busy)
+    expect(stateOf(refused)).toBe("failed")
+    const next = newer(t)
+    if (leaves) expect(statusOf(refused)).toMatchObject(left)
+    else expect(statusOf(refused)).toHaveProperty("cancel")
+    expect(t.journal()).toEqual(leaves ? [next.id] : [refused.id, next.id])
+  })
+
+  it("when the refusal settles behind it", async () => {
+    const t = await open()
+    const refused = older(t)
+    const next = newer(t)
+    expect(stateOf(next)).toBe("queued")
+    await t.answer(BUSY)
+    if (leaves) expect(statusOf(refused)).toMatchObject(left)
+    else expect(statusOf(refused)).toHaveProperty("cancel")
+    // Новіша могла осісти локально, але місця в журналі не втратила.
+    expect(t.journal()).toEqual(leaves ? [next.id] : [refused.id, next.id])
+  })
+})
+
+it("a refusal a command does not cover keeps its value, base and retry", async () => {
+  const t = await open()
+  const refused = t.edit({ title: "b" }, { title: "t1" })
+  await t.answer(BUSY)
+  const next = t.command({ notes: "z", title: "x" })
+  await t.answer(BUSY)
+  statusOf(next).cancel!()
+  await settle()
+  expect(t.fieldsOf()).toEqual({ title: "b" })
+  statusOf(refused).retry!()
+  await t.answer()
+  expect(t.h.fake.row(TASK, K)!.values).toMatchObject({
+    title: "b",
+    notes: "body 1",
+  })
+})
+
+describe("an erased refusal is covered by any newer mutation", () => {
+  // Правило йде після циклу: інакше старшу судили б, поки її сусіди ще не
+  // стерті, і вона лишилась би назавжди.
+  it("a newer refusal of other fields: only the newest stays", async () => {
+    const t = await open()
+    const older = t.command({ title: "b" })
+    await t.answer(BUSY)
+    const newer = t.command({ notes: "y" })
+    await t.answer(BUSY)
+    expect(t.journal()).toEqual([older.id, newer.id])
+    t.purge()
+    expect(t.h.inspect.mutations()).toMatchObject([
+      { id: newer.id, state: "failed", erased: true },
+    ])
+    expect(statusOf(older)).toMatchObject(left)
+  })
+
+  it("a newer mutation in flight: the refusal leaves, no write starts", async () => {
+    const t = await open()
+    const older = t.edit({ title: "b" }, { title: "t1" })
+    await t.answer(BUSY)
+    const newer = t.command({ notes: "y" })
+    const { runs } = t.h.port
+    t.purge()
+    expect(statusOf(older)).toMatchObject(left)
+    expect(t.h.inspect.mutations()).toMatchObject([
+      { id: newer.id, state: "pending", erased: true },
+    ])
+    expect(t.h.port.runs).toBe(runs)
+  })
+
+  // Долі `unknown` людина ще не бачила: стирання її не ховає.
+  it("an unknown one stays until the newer settles ok", async () => {
+    const t = await open()
+    const older = t.edit({ title: "b" }, { title: "t1" })
+    const newer = t.command({ title: "c" })
+    await t.answer(LOST)
+    t.purge()
+    expect(statusOf(older)).toMatchObject({
+      state: "unknown",
+      dismiss: expect.any(Function),
+    })
+    expect(stateOf(newer)).toBe("pending")
+    await t.answer()
+    expect(await newer.settled).toMatchObject({ ok: true })
+    expect(stateOf(older)).toBe("settled")
+    expect(t.journal()).toEqual([])
+  })
+})
+
+describe("a covered unknown", () => {
+  /** An `unknown` edit with a newer edit of its field in the queue. */
+  const lost = async (t: World, newer: Write) => {
+    const older = t.command({ title: "b" })
+    const next = newer(t)
+    await t.answer(LOST)
+    expect(statusOf(older)).toMatchObject({
+      state: "unknown",
+      dismiss: expect.any(Function),
+    })
+    expect(stateOf(next)).toBe("pending")
+    return { older, next }
+  }
+
+  it("stays while the newer one flies, and leaves when it settles ok", async () => {
+    const t = await open()
+    const { older, next } = await lost(t, command({ title: "c" }))
+    await t.answer()
+    expect(await next.settled).toMatchObject({ ok: true })
+    expect(statusOf(older)).toMatchObject(left)
+    expect(t.journal()).toEqual([])
+    expect(t.fieldsOf()).toEqual({})
+  })
+
+  it("stays when a newer one that does not cover it settles ok", async () => {
+    const t = await open()
+    const { older, next } = await lost(t, command({ notes: "z" }))
+    await t.answer()
+    expect(await next.settled).toMatchObject({ ok: true })
+    expect(stateOf(older)).toBe("unknown")
+  })
+
+  it("is in the field again once the newer one is refused and cancelled", async () => {
+    const t = await open()
+    const { older, next } = await lost(t, command({ title: "c" }))
+    await t.answer(BUSY)
+    expect(stateOf(older)).toBe("unknown")
+    expect(t.fieldsOf()).toEqual({ title: "c" })
+    statusOf(next).cancel!()
+    await settle()
+    expect(stateOf(older)).toBe("unknown")
+    expect(t.fieldsOf()).toEqual({ title: "b" })
+  })
+
+  it.each([
+    { on: "a free key", held: false },
+    { on: "a key its own re-read holds", held: true },
+  ])("is replaced at the call on $on: the user saw it", async ({ held }) => {
+    const t = await open()
+    if (held) holdReads(t.h.fake)
+    const older = t.command({ title: "b" })
+    await t.answer(LOST)
+    expect(t.h.inspect.keyBusy(TASK, K)).toBe(held)
+    const next = t.command({ title: "c" })
+    expect(statusOf(older)).toMatchObject(left)
+    expect(t.journal()).toEqual([next.id])
+  })
+
+  it("is replaced at the call also while an earlier covering one flies", async () => {
+    const t = await open()
+    const { older, next } = await lost(t, command({ title: "c" }))
+    const last = t.command({ title: "d" })
+    expect(stateOf(older)).toBe("settled")
+    expect(t.journal()).toEqual([next.id, last.id])
+  })
+
+  it("stays at the call of a mutation that does not cover it, under one that does", async () => {
+    const t = await open()
+    const { older, next } = await lost(t, command({ title: "c" }))
+    const last = t.command({ notes: "z" })
+    expect(stateOf(older)).toBe("unknown")
+    expect(t.journal()).toEqual([older.id, next.id, last.id])
+  })
+
+  // Базу `unknown` не передають ні на виклику, ні на осіданні `ok`: чи лягло
+  // значення, невідомо, тож `t1` людина вже не бачила.
+  it("hands its base to nobody when it leaves at the ok of the newer", async () => {
+    const t = await open()
+    t.edit({ title: "b" }, { title: "t1" })
+    t.edit({ title: "c" }, { title: "t1" })
+    const last = t.edit({ title: "d" }, { title: "b" })
+    await t.answer(LOST)
+    await t.answer()
+    expect(await last.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict" },
+    })
+    expect(t.h.port.runs).toBe(2)
+    expect(t.h.fake.row(TASK, K)!.values.title).toBe("c")
+  })
+})
+
+describe("a call that covers a refusal does not grow the journal", () => {
+  const FULL = { ok: false, error: { code: "data.journal-full" } }
+
+  it("on a key the re-read holds", async () => {
+    const t = await open({ journalMax: 2 })
+    holdReads(t.h.fake)
+    const refused = t.command({ title: "b" })
+    await t.answer(INTERNAL)
+    t.command({ title: "x" }, key(2))
+    expect(await t.command({ notes: "z" }).settled).toMatchObject(FULL)
+    expect(stateOf(refused)).toBe("failed")
+    const next = t.command({ title: "c" })
+    expect(stateOf(next)).toBe("queued")
+    expect(t.h.inspect.mutations()).toHaveLength(2)
+  })
+
+  it("a covered unknown takes the last place: another write is refused, a covering one takes it", async () => {
+    const t = await open({ journalMax: 2 })
+    const older = t.command({ title: "b" })
+    const next = t.command({ title: "c" })
+    await t.answer(LOST)
+    expect(t.journal()).toEqual([older.id, next.id])
+    expect(await t.command({ title: "x" }, key(2)).settled).toMatchObject(FULL)
+    expect(stateOf(older)).toBe("unknown")
+    const last = t.command({ title: "d" })
+    expect(t.journal()).toEqual([next.id, last.id])
+  })
+
+  // Живий попередник — не відмова: місця новій мутації він не звільняє.
+  it("a live mutation of the same field is covered by nobody", async () => {
+    const t = await open({ journalMax: 1 })
+    const live = t.command({ title: "b" })
+    expect(await t.command({ title: "c" }).settled).toMatchObject(FULL)
+    expect(stateOf(live)).toBe("pending")
+  })
+
+  it("a command over a full journal is refused above an edit it does not cover", async () => {
+    const t = await open({ journalMax: 1 })
+    const refused = t.edit({ title: "b" }, { title: "t1" })
+    await t.answer(BUSY)
+    expect(stateOf(t.command({ title: "c" }))).toBe("refused")
+    expect(stateOf(refused)).toBe("failed")
+  })
+})

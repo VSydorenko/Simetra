@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { CommandError } from "simetra/model"
 import { mutationStatus } from "../mutation-status"
 import type { CoreLimits, Mutation } from "../types"
-import { TASK, key, settle } from "./core-support"
+import { TASK, key, settle, type AnyMutationStatus } from "./core-support"
 import {
   K,
   harness,
@@ -256,6 +256,31 @@ describe("a field equal to its base is no edit (field-refusal spec §5.2, row 1)
       notes: { value: "y" },
     })
     expect(t.h.port.runs).toBe(1)
+    // Обидва відмовлені значення цілі: їх видно, щойно новішу скасовано.
+    const status: AnyMutationStatus = mutationStatus(next)!
+    status.cancel!()
+    await settle()
+    expect(shown(rowOf(t.card)).fields).toMatchObject({
+      title: { value: "b" },
+      notes: { value: "y" },
+    })
+  })
+
+  // Покриття рахують за полями, що йдуть, а не за даними: інакше межа
+  // пропустила б виклик, який місця не звільняє.
+  it("over a full journal such an edit is refused: it covers nothing", async () => {
+    const t = await open({ journalMax: 1 })
+    const refused = t.edit(
+      { title: "b", notes: "y" },
+      { title: "t1", notes: "body 1" }
+    )
+    await answer(t.h, BUSY)
+    const next = t.edit({ title: "c", notes: "y" }, { title: "b", notes: "y" })
+    expect(mutationStatus(next)).toMatchObject({
+      state: "refused",
+      error: { code: "data.journal-full" },
+    })
+    expect(mutationStatus(refused)?.state).toBe("failed")
   })
 })
 

@@ -1,42 +1,32 @@
 import { readResultFromWire } from "simetra/model"
 import { DataError } from "../../errors"
 import type { FakeReadLog, FakeSource } from "../testing/fake-source"
-import { REREAD_TIMEOUT_MS } from "../writer"
-import {
-  DEFAULT_CORE_LIMITS,
-  type Key,
-  type MutationStatus,
-  type RowView,
-} from "../types"
+import type { Key, MutationStatus, RowView } from "../types"
 import { keysOf } from "./core-support"
 
 /*
  * Класифікатор фактів моделі для суддів журналу (спека #810 §5.11):
- * стирання полів виклику й перечитування, що тримає ключ, — три значення,
- * «невідомо» лише з причин Н-1…Н-5; межа «невідомо» за відмовами. Окремо від
- * суддів (`journal-invariants.ts`): обидва раннери передають сюди лише події.
+ * стирання полів виклику — три значення, «невідомо» лише з причин Н-1, Н-2,
+ * Н-3, Н-5; межа «невідомо» за відмовами. Окремо від суддів
+ * (`journal-invariants.ts`): обидва раннери передають сюди лише події.
  */
 
-// ── Неспостережні факти (§5.11, Н-1…Н-5) ──
+// ── Неспостережні факти (§5.11, Н-1, Н-2, Н-3, Н-5) ──
 
 /**
  * A cause of an unobservable fact of the model (spec #810 §5.11 «Неспостережні
  * факти оракула журналу»), a closed list: Н-1 — a repeated answer «no row» in
  * a `removed` episode; Н-2 — a list answer of several keys without the key;
- * Н-3 — a key no view shows; Н-4 — the confirming re-read waits in a full
- * read limiter; Н-5 — a purge of a pair or a rights pass erases queues by
- * the scope the store held at the start of the attempt. Such an erasure is
- * judged by Ж3 and by `rights-replace.test.ts` («reaches every holder of the
+ * Н-3 — a key no view shows; Н-5 — a purge of a pair or a rights pass erases
+ * queues by the scope the store held at the start of the attempt. Such an
+ * erasure is judged by Ж3 and by `rights-replace.test.ts` («reaches every holder of the
  * pair»): that test is the guard of a lost right here, not a duplicate.
  */
-export type ErasureCause = "Н-1" | "Н-2" | "Н-3" | "Н-5"
-export type HoldCause = "Н-4"
-export type UnknownCause = ErasureCause | HoldCause
+export type UnknownCause = "Н-1" | "Н-2" | "Н-3" | "Н-5"
 export const UNKNOWN_CAUSES: readonly UnknownCause[] = [
   "Н-1",
   "Н-2",
   "Н-3",
-  "Н-4",
   "Н-5",
 ]
 
@@ -69,33 +59,12 @@ export type Erasure =
   | { readonly kind: "kept" }
   | {
       readonly kind: "unknown"
-      readonly cause: ErasureCause
+      readonly cause: UnknownCause
       /** The step of the cause: before it the fields were known kept. */
       readonly step: number
     }
 
-/** Whether the key is held for a call (`client-write.md` «Черга ключа запису й доказ бази»): `held`, `free`, or `unknown` (Н-4). */
-export type KeyHold =
-  | { readonly kind: "held" }
-  | { readonly kind: "free" }
-  | { readonly kind: "unknown"; readonly cause: HoldCause }
-
 export const KEPT: Erasure = { kind: "kept" }
-export const HELD: KeyHold = { kind: "held" }
-export const FREE: KeyHold = { kind: "free" }
-
-export const heldTri = (h: KeyHold): Tri =>
-  h.kind === "held" ? true : h.kind === "free" ? false : { unknown: h.cause }
-
-/** The key held by any of the holds: `held` wins over `unknown`, `unknown` over `free`. */
-export const anyHold = (holds: Iterable<KeyHold>): KeyHold => {
-  let out: KeyHold = FREE
-  for (const h of holds) {
-    if (h.kind === "held") return h
-    if (h.kind === "unknown") out = h
-  }
-  return out
-}
 
 /** Erased now. */
 export const erasedNow = (e: Erasure): Tri => {
@@ -106,18 +75,6 @@ export const erasedNow = (e: Erasure): Tri => {
       return false
     case "unknown":
       return { unknown: e.cause }
-  }
-}
-
-/** Erased at the step or after it. */
-export const erasedSince = (e: Erasure, step: number): Tri => {
-  switch (e.kind) {
-    case "erased":
-      return e.step >= step
-    case "kept":
-      return false
-    case "unknown":
-      return e.step >= step ? { unknown: e.cause } : false
   }
 }
 
@@ -169,6 +126,10 @@ export function erasureClassifier<R>(deps: {
   const facts = new Map<R, Erasure>()
   /** The calls `queued` at the last moment. */
   const queued = new Set<R>()
+  /** The calls in the journal at the last moment. */
+  let stood = new Set<R>()
+  /** Those of them out of it as refusals at this one: the erasure may have let a newer call cover them. */
+  let left = new Set<R>()
   /** Whether the key's view showed it `removed` when a view last showed it. */
   const removedSeen = new Map<Key, boolean>()
   /** The keys a view showed not `removed` at the last moment. */
@@ -185,16 +146,16 @@ export function erasureClassifier<R>(deps: {
     for (const c of deps.calls())
       if (
         deps.keyOf(c) === key &&
-        (deps.inJournal(c) || also.includes(c)) &&
+        (deps.inJournal(c) || left.has(c) || also.includes(c)) &&
         facts.get(c) === undefined
       )
         facts.set(c, { kind: "erased", step: deps.step() })
   }
-  const unknown = (key: Key, cause: ErasureCause) => {
+  const unknown = (key: Key, cause: UnknownCause) => {
     for (const c of deps.calls())
       if (
         deps.keyOf(c) === key &&
-        deps.inJournal(c) &&
+        (deps.inJournal(c) || left.has(c)) &&
         facts.get(c) === undefined
       )
         facts.set(c, { kind: "unknown", cause, step: deps.step() })
@@ -213,7 +174,8 @@ export function erasureClassifier<R>(deps: {
       const hit = new Set<Key>()
       for (const c of deps.calls()) {
         const seen = scopesOf(c)
-        if (deps.inJournal(c) && (seen.has(scope) || seen.has(undefined)))
+        const stands = deps.inJournal(c) || left.has(c)
+        if (stands && (seen.has(scope) || seen.has(undefined)))
           hit.add(deps.keyOf(c))
       }
       for (const key of hit) unknown(key, "Н-5")
@@ -232,6 +194,15 @@ export function erasureClassifier<R>(deps: {
       readonly readsInFlight: boolean
       readonly scopes?: ReadonlyMap<Key, readonly (string | undefined)[]>
     }) => {
+      left = new Set(
+        [...moment.statuses]
+          .filter(
+            ([c, s]) =>
+              stood.has(c) && s?.state === "settled" && s.result?.ok === false
+          )
+          .map(([c]) => c)
+      )
+      stood = new Set(deps.calls().filter(deps.inJournal))
       // Скоуп ключа від виклику: мить перед ним і кожна мить після.
       for (const c of deps.calls()) {
         const seen = scopesOf(c)
@@ -499,12 +470,6 @@ export function unknownOverBound<J extends string>(
   return out
 }
 
-/** The moment the server refused a `run`: the fake's read log length and the model's clock (ms). */
-export interface RefusedAt {
-  readonly from: number
-  readonly at: number
-}
-
 /**
  * The confirming re-read after a refusal the server answered (`client-write.md`
  * «Черга ключа запису й доказ бази», «Спроба й write-back»): the core re-reads the key by key — one key, card or
@@ -524,12 +489,32 @@ export interface Reread {
 }
 
 /** Коди, після яких ядро ставить перечитування підтвердження. */
-export const REREAD_CODES: ReadonlySet<string> = new Set([
+const REREAD_CODES: ReadonlySet<string> = new Set([
   "command.conflict",
   "command.unavailable",
   "command.forbidden",
   "command.internal",
 ])
+
+/**
+ * A refusal its server answered sets the confirming re-read (`client-write.md`
+ * «Черга ключа запису й доказ бази»): `conflict`, `unavailable`, `forbidden`,
+ * `internal` — but not the first `run` of the version path, whose own re-read
+ * comes before the settle.
+ */
+export const setsReread = (
+  code: string,
+  based: boolean,
+  runs: readonly { readonly answer?: string; readonly reason?: string }[]
+) =>
+  REREAD_CODES.has(code) &&
+  runs.length > 0 &&
+  !(
+    based &&
+    runs.length === 1 &&
+    runs[0]!.answer === "command.conflict" &&
+    runs[0]!.reason === "version"
+  )
 
 /** The judgements of Ж4 over a re-read, by the reader: a call, a start, a call that waits. `unsure` is not demanding. */
 export const emptyRereads = () => {
@@ -567,39 +552,38 @@ export const countReread = (
 }
 
 /**
- * The confirming re-read of a refusal holds the key (`client-write.md` «Черга ключа запису й доказ бази»):
- * `free` once `REREAD_TIMEOUT_MS` passed since the refusal — the core
- * releases the key at that deadline, though the fake may still hold the read;
- * before it, `held` — the fake holds a read of the key it received at log
- * index `from` (the refusal) or later; `unknown` (Н-4) — the read limiter is
- * full and no read of exactly that key (a card by `id`, a list of that key
- * alone — the form of the re-read) reached the fake since: the re-read may
- * wait in the limiter, which the fake does not see; `free` otherwise. One
- * predicate for both runners: the step В7 and the path of ЗП-3 (a busy key).
+ * The reads of the fake by one key of the object — a card by `id`, or a list of
+ * exactly that key — from a log index on, and whether each got its answer or
+ * refusal.
  */
-export const keyReadHeld = (
-  fake: Pick<FakeSource, "pending" | "log" | "inFlight">,
+export const keyReadsOf = (
+  fake: Pick<FakeSource, "log">,
+  ref: { readonly kind: string; readonly name: string },
   key: Key,
-  { from, at }: RefusedAt,
-  now: number
-): KeyHold => {
-  // Строк перечитування ядро рахує від відмови; після нього ключ вільний.
-  if (now - at >= REREAD_TIMEOUT_MS) return FREE
-  const keysIn = (query: FakeReadLog["query"]) => {
-    const q = query as { id?: unknown } | undefined
-    return q?.id !== undefined ? [q.id] : keysOf(query)
-  }
-  if (
-    fake.pending.some(
-      (r) => keysIn(r.query).includes(key) && fake.log.indexOf(r.log) >= from
+  from: number
+): readonly boolean[] =>
+  fake.log.slice(from).flatMap((entry) => {
+    const q = entry.query as
+      | {
+          object?: { kind: string; name: string }
+          id?: unknown
+          where?: { op?: unknown; value?: unknown }
+        }
+      | undefined
+    if (
+      q?.object?.kind !== ref.kind ||
+      q.object.name !== ref.name ||
+      "tabularSection" in q
     )
-  )
-    return HELD
-  return fake.inFlight >= DEFAULT_CORE_LIMITS.readParallel &&
-    !fake.log.slice(from).some((r) => {
-      const keys = keysIn(r.query)
-      return keys.length === 1 && keys[0] === key
-    })
-    ? { kind: "unknown", cause: "Н-4" }
-    : FREE
-}
+      return []
+    const value = q.where?.value
+    const byKey =
+      q.id === key ||
+      (q.where?.op === "in" &&
+        Array.isArray(value) &&
+        value.length === 1 &&
+        value[0] === key)
+    return byKey
+      ? [entry.response !== undefined || entry.error !== undefined]
+      : []
+  })

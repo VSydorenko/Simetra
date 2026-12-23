@@ -112,7 +112,7 @@ const EXPECTED: Readonly<Record<keyof typeof QUEUE_SEQUENCES, Expected>> = {
     outcomes: ["internal", "ok"],
     bases: ["a", "b"],
     server: { title: "c" },
-    first: "unknown",
+    first: "settled",
   },
   oneBaseOff: {
     outcomes: ["unavailable", "conflict"],

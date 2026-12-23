@@ -565,7 +565,8 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
   describe("the forms that overwrote a foreign value silently", () => {
     it("an older command retried while a newer one flies keeps its version", async () => {
       const t = await open(beforeWrite)
-      t.command({ title: "b" })
+      // Ширша за новішу: покрита вийшла б, і повторювати було б нічого.
+      t.command({ title: "b", notes: "y" })
       t.command({ title: "c" })
       await t.answer(BUSY)
       await t.retry(0)

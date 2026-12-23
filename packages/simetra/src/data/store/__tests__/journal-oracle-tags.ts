@@ -1,11 +1,9 @@
 import type { Key } from "../types"
-import {
-  FREE,
-  keyReadHeld,
-  type KeyHold,
-  type RefusedAt,
-} from "./journal-facts"
+import { REREAD_TIMEOUT_MS } from "../writer"
+import { setsReread, type Reread } from "./journal-facts"
 import { isNoop } from "./journal-base"
+import { rereadOf } from "./journal-model"
+import { rereadDeps } from "./journal-oracle-deps"
 import { JOURNAL_MAX } from "./journal-oracle-keys"
 import {
   type ActionSnapshot,
@@ -122,21 +120,17 @@ const counted = new WeakMap<CallRecord, string | undefined>()
 /** No-base refusals a purge erased, by key: А2. */
 const erasedNoBase = new WeakMap<JournalFacts, Map<Key, Set<string>>>()
 
-/** When the server last refused a `run` of each call: the read log length and the clock. */
-const refusedAt = new WeakMap<CallRecord, RefusedAt>()
+/** The confirming re-read the last server refusal of each call sets. */
+const rereads = new WeakMap<CallRecord, Reread>()
+/** The index in `runs` of each call where its last `retry` began. */
+const retriedAt = new WeakMap<CallRecord, number>()
 
 /**
  * Whether the confirming re-read of the refusal of `c` holds the key (`client-write.md`
- * «Черга ключа запису й доказ бази»; `keyReadHeld`, unknown — Н-4). One predicate for the step
- * В7 and the path of ЗП-3 (a busy key).
+ * «Черга ключа запису й доказ бази»): `rereadOf`, the rule of Ж4.
  */
-export const heldReread = (facts: JournalFacts, c: CallRecord): KeyHold => {
-  const at = refusedAt.get(c)
-  // Годинник моделі — фальшиві таймери vitest (`tick` рухає й `Date`).
-  return at === undefined
-    ? FREE
-    : keyReadHeld(facts.fake, c.key, at, Date.now())
-}
+export const heldReread = (facts: JournalFacts, c: CallRecord) =>
+  rereadOf(rereadDeps(facts), { key: c.key, reread: rereads.get(c) })
 
 /**
  * В18 «заміна `unknown` попередника»: попередник `unknown`, а наступник В18,
@@ -189,11 +183,11 @@ export function countCall(facts: JournalFacts, made: CallRecord, tag: Tag) {
     (c) => facts.statusOf(c)?.state !== "unknown"
   )
   if (settled.length > 0) {
-    // Мітить лише відоме: «невідомо» (Н-4) не дає ні В6, ні В7.reread.
-    const holds = settled.map((c) => heldReread(facts, c).kind)
-    const reread = holds.includes("held")
+    // Мітить лише відоме: `unsure` не дає ні В6, ні В7.reread.
+    const holds = settled.map((c) => heldReread(facts, c))
+    const reread = holds.includes("pending")
     if (live.length === 0 && !reread) {
-      if (!holds.includes("unknown")) tag(made, "В6")
+      if (!holds.includes("unsure")) tag(made, "В6")
     } else {
       tag(made, "В7")
       tag(made, live.length > 0 ? "В7.inflight" : "В7.reread")
@@ -236,6 +230,9 @@ export function countCall(facts: JournalFacts, made: CallRecord, tag: Tag) {
 /** After each step: the transitions of public statuses into a refusal. */
 export function countStatuses(facts: JournalFacts, tag: Tag) {
   for (const c of facts.calls) {
+    // Осіле перечитування запам'ятовують на своєму кроці: пізніше читання
+    // того самого ключа — вже чуже.
+    heldReread(facts, c)
     const state = facts.statusOf(c)?.state
     const was = counted.get(c)
     counted.set(c, state)
@@ -306,8 +303,27 @@ export function countRunArrived(facts: JournalFacts, run: HeldRun, tag: Tag) {
 
 export function countAnswer(facts: JournalFacts, run: HeldRun, tag: Tag) {
   // Мить відмови сервера, до перечитування підтвердження, яке вона ставить.
-  if (run.call !== undefined && run.outcome !== "ok")
-    refusedAt.set(run.call, { from: facts.fake.log.length, at: Date.now() })
+  const { call, outcome } = run
+  if (call !== undefined && outcome !== undefined) {
+    const { now } = rereadDeps(facts)
+    // Лише `run` нинішньої спроби: повтор версійного шляху — другий у ній.
+    if (
+      setsReread(
+        outcome,
+        call.baseValues !== undefined,
+        call.runs.slice(retriedAt.get(call) ?? 0).map((r) => ({
+          answer: r.outcome,
+          reason: r.reason,
+        }))
+      )
+    )
+      rereads.set(call, {
+        from: facts.fake.log.length,
+        until: now() + REREAD_TIMEOUT_MS,
+        owned: facts.rowOf(call.key) !== undefined,
+        closed: false,
+      })
+  }
   // Лише відмова `stale-client`, а не гілка рядка, якого вже немає.
   if (
     run.outcome === "command.stale-client" &&
@@ -326,6 +342,8 @@ export function countAct(
 ) {
   const c = snap.call
   const current = facts.statusOf(c)
+  if (what === "retry" && current?.id === snap.status.id && current.retry)
+    retriedAt.set(c, c.runs.length)
   const field = c.method === "line" ? undefined : Object.keys(c.values)[0]
   const rowNow = facts.rowOf(c.key)
   const serverOf = (row: ActionSnapshot["row"]) =>

@@ -64,7 +64,14 @@ export type Step =
   /** `row` — the field whose base is the confirmed value under its edit (`BaseMode`); the others go `shown`. */
   | { t: "fields"; k: number; values: Values; row?: Field }
   | { t: "command"; k: number; values: Values; version: "shown" | "first" }
-  | { t: "line"; line: number; field: LineField; value: unknown }
+  /** A line delta of one field, or of `comment` too. */
+  | {
+      t: "line"
+      line: number
+      field: LineField
+      value: unknown
+      comment?: unknown
+    }
   /** `markDeletion` of the key (`journal-oracle-mark.ts`): a call without field cells. */
   | { t: "mark"; k: number; mark: boolean }
   /** The last call refused `data.journal-full`, again with its value and base. */
@@ -462,10 +469,10 @@ export const SCENARIOS: Readonly<Record<string, readonly Step[]>> = {
     act("cancel", 0, "old"),
     { t: "mount", on: false },
   ],
-  // В21.
+  // В21: попередника покрито частково, тож відмовлений він лишається.
   lineBase: [
     drain,
-    { t: "line", line: 0, field: "qty", value: 3 },
+    { t: "line", line: 0, field: "qty", value: 3, comment: "z" },
     { t: "holdReads", on: true },
     { t: "line", line: 0, field: "qty", value: 2 },
     ans("failed"),
@@ -531,9 +538,10 @@ export const QUEUE_SEQUENCES = {
     ans("failed"),
     ans("ok"),
   ],
+  // Старша ширша за новішу: покрита вийшла б на осіданні, без повтору.
   retryOlder: [
     ...reset,
-    command({ title: "b" }),
+    command({ title: "b", notes: "y" }),
     command({ title: "c" }),
     ans("failed"),
     act("retry", 1),

@@ -44,7 +44,6 @@ import {
   OBJECTS,
   VALUES,
   type Field,
-  type LineField,
 } from "./journal-oracle-keys"
 import { changedOf } from "./journal-base"
 import { markCall } from "./journal-oracle-mark"
@@ -592,37 +591,27 @@ export async function createJournalRun(options: JournalRunOptions) {
     )
 
   /** `updateLine` with `baseValues` (§5.2 Б1 for the delta: the cells of the call). */
-  const lineUpdate = (line: Key, name: LineField, value: unknown) => {
-    const shown = lineOf(line)?.values[name]
-    const base = {
-      [name]:
-        shown !== undefined
-          ? shown
-          : (fake.linesOf(TASK, K1, "lines").find((l) => l.ref === line)?.[
-              name
-            ] ?? null),
-    }
+  const lineUpdate = (line: Key, values: Values) => {
+    const shown = lineOf(line)?.values
+    const stored = fake.linesOf(TASK, K1, "lines").find((l) => l.ref === line)
+    const base = Object.fromEntries(
+      Object.keys(values).map((f) => [
+        f,
+        shown?.[f] === undefined ? (stored?.[f] ?? null) : shown[f],
+      ])
+    )
     return record(
       {
         method: "line",
         key: K1,
         line,
         ownerVersion: section.getSnapshot().section?.ownerVersion,
-        values: { [name]: value },
+        values,
         baseValues: base,
         expectedVersion: undefined,
       },
       () =>
-        core.updateLine(
-          TASK,
-          K1,
-          "lines",
-          line,
-          { [name]: value },
-          {
-            baseValues: base,
-          }
-        )
+        core.updateLine(TASK, K1, "lines", line, values, { baseValues: base })
     )
   }
 
@@ -938,7 +927,10 @@ export async function createJournalRun(options: JournalRunOptions) {
         break
       }
       case "line":
-        lineUpdate(LINES[s.line % LINES.length]!, s.field, s.value)
+        lineUpdate(LINES[s.line % LINES.length]!, {
+          [s.field]: s.value,
+          ...("comment" in s ? { comment: s.comment } : {}),
+        })
         break
       case "repeat":
         if (lastFull !== undefined)

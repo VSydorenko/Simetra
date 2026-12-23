@@ -354,6 +354,10 @@ describe("core model", () => {
         writeCounters.freeReplace,
         "no refusal replaced on a key the model knows free (pinned)"
       ).toBeGreaterThan(0)
+      expect(
+        writeCounters.busyReplace,
+        "no refusal replaced on a key the model knows busy (pinned)"
+      ).toBeGreaterThan(0)
       // Ж4 про перечитування підтвердження судив вимогливо в кожного читача.
       expect(
         silentRereads(writeCounters.rereads),

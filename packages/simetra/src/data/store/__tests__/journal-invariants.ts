@@ -1,20 +1,18 @@
 import {
   and,
   erasedNow,
-  erasedSince,
-  heldTri,
   isUnknown,
   not,
   or,
-  type KeyHold,
   type Tri,
   type Unknown,
 } from "./journal-facts"
 import {
-  carriesAll,
+  covers,
   coversEdit,
   isBase,
   isNoop,
+  refused,
   settledNoop,
   wroteNothing,
   type EditFacts,
@@ -37,7 +35,7 @@ import type {
  * Очікуване судді беруть лише з історії викликача, публічних фактів
  * (`MutationStatus`, `RowView`) і журналу записів фейка; ні ядра, ні його
  * діагностики вони не читають. Факти моделі (стирання, перечитування) з
- * «невідомо» Н-1…Н-5 — класифікатор `journal-facts.ts`; очікувана база,
+ * «невідомо» — класифікатор `journal-facts.ts`; очікувана база,
  * покриття й «нічого не записано» — `journal-base.ts`, спільний з Ж1–Ж4.
  *
  * Розбіжність нинішнього коду — лише мітка із закритого переліку
@@ -46,7 +44,7 @@ import type {
  */
 
 /** A row of §5.13: the old behaviour the oracle keeps as an exception and #813 removes. */
-export type JournalException = "ЗП-3" | "ЗП-4"
+export type JournalException = "ЗП-4"
 
 /**
  * The closed list of old-code exceptions of the journal oracle, each a row
@@ -54,7 +52,7 @@ export type JournalException = "ЗП-3" | "ЗП-4"
  * turns its branch of the oracle on while the path condition stays. The label
  * type stands apart from the list, so the list can become empty.
  */
-export const JOURNAL_EXCEPTIONS: readonly JournalException[] = ["ЗП-3", "ЗП-4"]
+export const JOURNAL_EXCEPTIONS: readonly JournalException[] = ["ЗП-4"]
 
 /** Whether an old-code exception still excuses a judgement: only a label on the list does. */
 export const excused = (
@@ -123,26 +121,27 @@ export interface JudgedCall extends EditFacts {
   readonly seen: number | undefined
   /** The step of the call. */
   readonly step: number
-  /** The other calls of the key at the call: host state, and whether in the journal. */
+  /** The other calls of the key at the call. */
   readonly before: ReadonlyMap<
     JudgedCall,
     { readonly state: JudgedState; readonly inJournal: boolean }
   >
-  /** The key at the call: a call of it in flight or a read of it held; unknown — Н-4. */
-  readonly busyAt: KeyHold
   /** It joined the journal (not refused before it, not a local noop). */
   readonly accepted: () => boolean
   /** Refused `data.journal-full` before the journal. */
   readonly full: () => boolean
   /** In the journal now: in flight, or a refusal with the journal's actions. */
   readonly inJournal: () => boolean
+  /** The refusal left for a newer call that covers it (`journal-base.ts`). */
+  readonly left: () => Tri
+  /** Its user cancelled or dismissed it, and the action took effect. */
+  readonly acted: () => boolean
   /** What the server answered each `run` of its current attempt (`undefined` — not yet). */
   readonly attemptRuns: () => readonly (string | undefined)[]
   /** The fate judge: its refusal offers `retry` — nothing written, a retryable code (client-write.md «Помилки»). */
   readonly retryable: () => boolean
 }
 
-const IN_FLIGHT: ReadonlySet<string> = new Set(["queued", "pending"])
 const REFUSAL: ReadonlySet<string> = new Set(["failed", "conflict", "unknown"])
 
 const same = (a: unknown, b: unknown) =>
@@ -158,18 +157,6 @@ export const oneFieldBased = (c: JudgedCall) =>
   c.method === "update" &&
   c.base !== undefined &&
   Object.keys(c.values).length === 1
-
-/**
- * «Що покрито» (§5.4): `newer` covers the refusal `older` — newer by call
- * order, the same action and line; an erased refusal by any newer call;
- * else every field of `older` is among the values of `newer`, and a refusal
- * with a base only by an `update` with a base. Unknown when only the
- * erasure of `older` would make it cover.
- */
-export const covers = (newer: JudgedCall, older: JudgedCall): Tri =>
-  newer.seq > older.seq &&
-  newer.key === older.key &&
-  or(coversEdit(newer, older), erasedNow(older.erased()))
 
 // ── НТП (а) і Б2: дріт `run` ──
 
@@ -315,62 +302,43 @@ export function judgeWrite(
 // ── І-поле (§5.4) ──
 
 /**
- * І-поле after a step: no refusal in the journal is covered by another call
- * of the journal, live or settled. Old code (ЗП-3) replaces only at the call
- * on a free key: a covering call made while the key was busy, while the
- * refusal was still in flight (it settled after, В22), or before the refusal
- * was erased (А2), leaves it in place. Not an edit with a base that wrote
- * nothing, covered by one with a base: that one leaves at its settle too, so
- * the judgement is demanding.
+ * І-поле after a step, both ways. A refusal of the journal is covered by no
+ * other call of it: a covered one that stays shows two edits of one field. One
+ * that left without its user left for a newer call: else an edit is lost in
+ * silence. A refusal the server may have written (`unknown`) stays under the
+ * newer call until that one settles `ok`, unless the call was made over it.
  */
 export function judgeCovered(calls: readonly JudgedCall[], verdict: Verdict) {
   for (const older of calls) {
-    if (!refusalInJournal(older)) continue
-    const covering = calls
-      .filter((m) => m.accepted())
-      .map((m) => [m, covers(m, older)] as const)
-      .filter(([, c]) => c !== false)
-    const sure = covering.filter(([, c]) => c === true).map(([m]) => m)
-    const maybe = covering.find(([, c]) => isUnknown(c))?.[1]
-    const oldPath = (m: JudgedCall): Tri => {
-      const at = m.before.get(older)
-      if (
-        older.method === "update" &&
-        older.base !== undefined &&
-        coversEdit(m, older) &&
-        wroteNothing(older)
-      )
-        return erasedNow(older.erased())
-      return or(
-        heldTri(m.busyAt),
-        at === undefined || IN_FLIGHT.has(at.state),
-        erasedSince(older.erased(), m.step)
-      )
-    }
+    if (!older.accepted() || !refused(older) || older.acted()) continue
+    const by = calls
+      .filter((m) => m.accepted() && m.inJournal())
+      .map((m) => {
+        const over = m.before.get(older)?.state === "unknown"
+        return [
+          m,
+          wroteNothing(older) ? covers(m, older) : over && coversEdit(m, older),
+        ] as const
+      })
+      .filter(([, covered]) => covered !== false)
+    const stays = refusalInJournal(older)
+    const out = or(older.left(), ...by.map(([, covered]) => covered))
     verdict(
       "І-поле",
-      [older.subject, ...covering.map(([m]) => m.subject)],
+      [older.subject, ...by.map(([m]) => m.subject)],
       "proof",
-      sure.length > 0 ? false : (maybe ?? true),
+      stays ? not(out) : older.left(),
       () =>
-        `call ${older.seq} (${older.status()?.state}) stays covered by ${sure.map((m) => m.seq).join(",")}`,
-      () => {
-        // Виклик, що, можливо, покриває, теж має пройти умову шляху.
-        const path = and(
-          ...covering.map(([m, c]) =>
-            c === true ? oldPath(m) : or(oldPath(m), c)
-          )
-        )
-        return path === true ? "ЗП-3" : path === false ? undefined : path
-      }
+        stays
+          ? `call ${older.seq} (${older.status()?.state}) stays covered by ${by.map(([m]) => m.seq).join(",") || "a newer one that settled ok"}`
+          : `call ${older.seq} (${older.fate()}) left the journal, no newer call covers it`
     )
   }
 }
 
 /**
- * І-поле at a call: a refusal the call took out of the journal (old code:
- * `place` on a free key) must be one it covers. Old code replaces a refusal
- * with a base by a call without one too (ЗП-3).
+ * І-поле at a call: a refusal the call took out of the journal must be one it
+ * covers.
  */
 export function judgeReplaced(
   call: JudgedCall,
@@ -384,22 +352,13 @@ export function judgeReplaced(
       "proof",
       covers(call, older),
       () =>
-        `call ${call.seq} replaced call ${older.seq}, which it does not cover`,
-      // ЗП-3 (В6): старий код замінює й відмову з базою викликом без бази —
-      // лише ту, чиї поля той виклик несе, у тій самій клітинці.
-      () =>
-        older.base !== undefined &&
-        call.base === undefined &&
-        carriesAll(call, older)
-          ? "ЗП-3"
-          : undefined
+        `call ${call.seq} replaced call ${older.seq}, which it does not cover`
     )
 }
 
 /**
  * Межа журналу (§5.4): a call that covers a refusal in the journal does not
- * grow it, so it is never refused `data.journal-full`. Old code replaces only
- * on a free key, so a covering call on a busy key grows the journal (ЗП-3).
+ * grow it, so it is never refused `data.journal-full`, on a busy key either.
  */
 export function judgeFull(call: JudgedCall, verdict: Verdict) {
   if (!call.full()) return
@@ -418,11 +377,7 @@ export function judgeFull(call: JudgedCall, verdict: Verdict) {
     "proof",
     covered.length > 0 ? false : (maybe![1] as Unknown),
     () =>
-      `call ${call.seq}: data.journal-full while it covers ${covered.map((p) => p.seq).join(",")}`,
-    () => {
-      const busy = heldTri(call.busyAt)
-      return busy === true ? "ЗП-3" : busy === false ? undefined : busy
-    }
+      `call ${call.seq}: data.journal-full while it covers ${covered.map((p) => p.seq).join(",")}`
   )
 }
 
@@ -742,18 +697,11 @@ export function judgeAction(a: JudgedAction, verdict: Verdict) {
     expected === a.effect,
     () =>
       `${a.what} of call ${a.call.seq} from a ${a.state} snapshot: ${a.effect ? "acted" : "did nothing"}, the snapshot ${a.held ? "held" : "not held"}, server ${show(a.then?.value)} → ${show(a.now?.value)}, carrier ${a.carrier}`,
-    () => {
-      if (
-        a.effect &&
-        !expected &&
-        (a.what === "overwrite" || (a.what === "cancel" && a.held))
-      )
-        return "ЗП-4"
-      // `overwrite` покриває відмову, тож журнал не росте (§5.4); старий код
-      // замінює лише на вільному ключі й на зайнятому відмовляє межею (ЗП-3).
-      if (a.effect || a.made?.full() !== true) return undefined
-      const busy = heldTri(a.made.busyAt)
-      return busy === true ? "ЗП-3" : busy === false ? undefined : busy
-    }
+    () =>
+      a.effect &&
+      !expected &&
+      (a.what === "overwrite" || (a.what === "cancel" && a.held))
+        ? "ЗП-4"
+        : undefined
   )
 }
