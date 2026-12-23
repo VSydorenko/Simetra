@@ -142,12 +142,18 @@ export async function mounted(h: Harness) {
 export const keyReads = (fake: FakeSource) =>
   readsOf(fake, TASK).filter((r) => isKeys(r) || isCard(r))
 
-// Відповідь понад бюджет приходить без `rows` (`data-read.md` «Конверт і обробник»).
-export const withoutRows = (value: Record<string, unknown>) => {
-  const rest = { ...value }
-  delete rest.rows
-  return rest
-}
+// Відповідь понад бюджет приходить з `rowsOmitted` і без `row` у кожному
+// елементі (`data-read.md` «Конверт і обробник»).
+export const withoutRows = (value: Record<string, unknown>) => ({
+  ...value,
+  rowsOmitted: true,
+  operations: (value.operations as Record<string, unknown>[]).map(
+    ({ previousVersion, writtenVersion }) => ({
+      previousVersion,
+      writtenVersion,
+    })
+  ),
+})
 
 export const holdReads = (fake: FakeSource) => {
   fake.hold = () => true

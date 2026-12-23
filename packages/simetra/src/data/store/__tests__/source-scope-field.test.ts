@@ -157,7 +157,12 @@ describe("other rows of an answer", () => {
       const { version } = await mounted(h)
       h.port.transform = (value) => ({
         ...value,
-        rows: (value.rows as unknown[]).map((row) => broken(row, defect)),
+        operations: (value.operations as { row: unknown }[]).map(
+          (operation) => ({
+            ...operation,
+            row: broken(operation.row, defect),
+          })
+        ),
       })
       const m = h.core.update(
         TASK,
