@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from "@testing-library/react"
-import { createElement, type ReactNode } from "react"
+import { act, cleanup, render, renderHook } from "@testing-library/react"
+import {
+  createElement,
+  startTransition,
+  Suspense,
+  use,
+  type ReactNode,
+} from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ExitRisk } from "simetra/ui/model"
 import { useExitQuestion } from "../exit-question"
@@ -40,6 +46,7 @@ function opened(first: ExitRisk, closed?: () => boolean) {
   )
   const guard = [...guards][0]!
   return {
+    risk,
     question: result,
     guards,
     guard,
@@ -142,6 +149,55 @@ describe("useExitQuestion — перехід", () => {
     rerender({ risk: "unsaved" })
     expect(guards.size).toBe(1)
     expect(moved([...guards][0]!, () => {}, "link")).toBe("stay")
+  })
+
+  it("незакомічений кадр не судить виходу показаного", async () => {
+    let guard: ExitGuard | undefined
+    const adapter: NavigationAdapter = {
+      openCard: () => {},
+      openList: () => {},
+      useExitGuard: (next) => void (guard = next),
+    }
+    const rendered: ExitRisk[] = []
+    const never = new Promise<never>(() => {})
+    function Form({ risk }: { risk: ExitRisk }) {
+      useExitQuestion({ atRisk: () => risk })
+      rendered.push(risk)
+      return null
+    }
+    function Sibling({ risk }: { risk: ExitRisk }) {
+      if (risk === "nothing") use(never)
+      return null
+    }
+    const tree = (risk: ExitRisk) =>
+      createElement(
+        NavigationProvider,
+        { adapter },
+        createElement(
+          Suspense,
+          { fallback: null },
+          createElement(Form, { risk }),
+          createElement(Sibling, { risk })
+        )
+      )
+    const view = render(tree("unsaved"))
+    await act(async () =>
+      startTransition(() => void view.rerender(tree("nothing")))
+    )
+    // Кадр без ризику справді рендерився, але не закомічений.
+    expect(rendered.at(-1)).toBe("nothing")
+    expect(moved(guard!, () => {}, "link")).toBe("stay")
+  })
+
+  it("дозволений перехід забуває зупинений раніше", () => {
+    const o = opened("saving")
+    const [first, second] = [vi.fn(), vi.fn()]
+    o.move(first)
+    // Ризик зник, а кадру ще не було.
+    o.risk.current = "nothing"
+    expect(o.move(second)).toBe("leave")
+    o.rerender()
+    expect(first).not.toHaveBeenCalled()
   })
 
   it("закритий вигляд забуває перехід; closed читають у мить повтору", () => {
