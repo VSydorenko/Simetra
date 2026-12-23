@@ -1014,6 +1014,16 @@ describe("a read that lifts `hidden` keeps only what it brought", () => {
     expect(visibleRow(e)).toMatchObject({ title: "t1" })
   })
 
+  // Правило — про кожне поле, а не лише ліниве: інше значення так само старше
+  // за позначку.
+  it("a read without an ordinary column drops that value too", () => {
+    const { h, e } = hidden()
+    const values = { ref: K1, version: 1, org: S }
+    put(h, { key: K1, version: 1, versionEpoch: E, values })
+    expect(e.stale.hidden).toBeUndefined()
+    expect(visibleRow(e)).toEqual({ ref: K1, version: 1, org: S })
+  })
+
   it("a card read brings its own", () => {
     const { h, e } = hidden()
     const card = { ...row(K1, 2, { notes: "new" }), versionEpoch: E }

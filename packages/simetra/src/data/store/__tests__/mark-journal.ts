@@ -45,8 +45,6 @@ export interface Source {
   readonly scope: OwnerScope
   /** The write that first took the row out of `scope` (its `seq`). */
   left?: number
-  /** The write that lifted `hidden` of the row without carrying the field (Р20). */
-  outlived?: Source
   /** The state of the entry before the write; none for lines. */
   readonly before?: "none" | "removed" | "hidden" | "live"
   /** The pair of the entry before the write; none without an entry. */
@@ -284,13 +282,8 @@ export function journalOf(
       const sources = new Map(held && sourcesOf.get(held.values))
       for (const [name, value] of Object.entries(brought.values))
         if (Object.is(now.row.values[name], value)) sources.set(name, source)
-      const lifts = before === "hidden" && shown
-      for (const [name, kept] of sources) {
+      for (const kept of sources.values())
         if (kept.scope !== scope) kept.left ??= source.seq
-        // Принесене, але не взяте поле лишилось не через форму читання.
-        if (lifts && !Object.hasOwn(brought.values, name))
-          kept.outlived = source
-      }
       sourcesOf.set(now.row.values, sources)
       return result
     }

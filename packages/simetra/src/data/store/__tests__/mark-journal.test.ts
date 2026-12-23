@@ -152,23 +152,18 @@ describe("a visible value and the marks that cover its row", () => {
     expect(on.journal.violations[0]!.source).toMatchObject(source)
   })
 
-  it("a hidden row shows nothing; the write that lifts it is named", () => {
+  it("a hidden row shows nothing until the mark is gone", () => {
     on.put({ notes: "old" })
     const started = on.epochs.next()
     on.hide(K1, true)
     expect(found(on.journal)).toEqual([])
-    // Стара відповідь лишає рядок схованим, тож позначки вона не зняла.
+    // Стара відповідь лишає рядок схованим.
     on.put({}, started)
     delete on.entry().stale.hidden
     expect(found(on.journal)).toContain("notes<hideKeys")
-    const { source } = on.journal.violations.at(-1)!
-    expect(source!.outlived).toBeUndefined()
-    on.hide(K1, true)
-    on.put()
-    expect(source!.outlived).toMatchObject({ at: on.now() })
   })
 
-  it("a lift that carried the field, but did not bring it, is not named", () => {
+  it("a carried field the store did not take keeps its old source", () => {
     on.put({ notes: "old" })
     on.hide(K1, true)
     // Сховище взяло інше значення, ніж несла відповідь: гетер дає щоразу нове.
@@ -177,7 +172,6 @@ describe("a visible value and the marks that cover its row", () => {
     Object.defineProperty(answer.values, "notes", notes)
     on.write((s) => on.store.put(s, answer, on.now(), true))
     expect(found(on.journal)).toEqual(["notes<hideKeys"])
-    expect(on.journal.violations[0]!.source!.outlived).toBeUndefined()
   })
 })
 
