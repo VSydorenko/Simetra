@@ -264,7 +264,17 @@ describe("the marks over the owner of a tabular section", () => {
       [],
       0,
     ],
-    ["the horizon alone", (w) => mark(w, ["HZ:K"]), [1], 0],
+    [
+      "the horizon alone",
+      (w) => {
+        mark(w, ["HZ:K"])
+        // Горизонт шапки не міняє, тож перевірку вигляду дає новий слухач: без
+        // неї кейс нічого не судив би.
+        w.core.view(spec).subscribe(() => {})
+      },
+      [1],
+      0,
+    ],
   ])("a loaded section, %s", async (_, place, shown, again) => {
     const w = await section(true, scopes(S))
     await place(w)
