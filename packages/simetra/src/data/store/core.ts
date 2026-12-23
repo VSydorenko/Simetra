@@ -36,7 +36,7 @@ import { createBatcher } from "./batcher"
 import {
   deniesSomePair,
   judgeCan,
-  readAllowed,
+  rememberedReads,
   type CanOptions,
   type CoreCanAnswer,
   type PlannedRead,
@@ -1237,17 +1237,20 @@ export function createCore(options: {
     a.length === b.length && a.every((fact, i) => fact === b[i])
 
   // Пара (скоуп, об'єкт), якої знімок не дозволяє читати (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»).
-  const deniedBy =
-    (snapshot: RightsState["snapshot"]) =>
-    (object: ObjectName, scope: string | null): boolean => {
+  // Пам'ять відповідей — одного виклику: у бар'єра вона зникає разом з ним.
+  // Вікно винятку кореня поза нею: воно відкривається без нового знімка.
+  const deniedBy = (snapshot: RightsState["snapshot"]) => {
+    const allowed = rememberedReads(snapshot)
+    return (object: ObjectName, scope: string | null): boolean => {
       const entry = objects.get(object)?.entry
       return (
         !inRootWindow(scope) &&
         entry !== undefined &&
         entry.rights !== undefined &&
-        !readAllowed(snapshot, { scope }, entry)
+        !allowed(scope, entry)
       )
     }
+  }
 
   const barrierOf = (state: RightsState): PairBarrier => ({
     appliedEpoch: state.appliedEpoch,
