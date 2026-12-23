@@ -4286,9 +4286,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `"${p.action}" на ${p.object} з обсягом ${p.extent} вимагає "${p.requires}", якої роль ${p.role} не дає з тим самим обсягом чи any`,
     hint: {
       en: (p) =>
-        `Grant the required action too, or deny the action that requires it.${p.kernel === "recordSet" ? " The platform has no operation that writes records of an independent information register yet: the grant is checked, but no command can use it." : ""}`,
+        `Grant the required action too, or deny the action that requires it.${p.kernel === "recordSet" ? " A deny of read or write also removes append unless the role grants append itself in a grant that lists the objects. The platform has no operation that writes records of an independent information register yet: the grant is checked, but no command can use it." : ""}`,
       uk: (p) =>
-        `Дайте й потрібну дію або заберіть дію, яка її вимагає.${p.kernel === "recordSet" ? " Операції, яка пише записи незалежного регістра відомостей, платформа ще не має: грант перевіряється, але жодна команда ним не скористається." : ""}`,
+        `Дайте й потрібну дію або заберіть дію, яка її вимагає.${p.kernel === "recordSet" ? " Заборона read чи write знімає й append, якщо роль не дає append сама в гранті з переліком об'єктів. Операції, яка пише записи незалежного регістра відомостей, платформа ще не має: грант перевіряється, але жодна команда ним не скористається." : ""}`,
     },
   },
   "rights.custom-table-no-contract": {

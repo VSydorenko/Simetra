@@ -1003,11 +1003,21 @@ describe("messages catalog", () => {
   // Документів платформи в пакеті немає, тож тимчасову межу запису
   // регістра каже сама підказка; для решти видів вона хибна.
   it.each([
-    ["en", "has no operation that writes records", "Grant the required action"],
-    ["uk", "Операції, яка пише записи", "Дайте й потрібну дію"],
+    [
+      "en",
+      "has no operation that writes records",
+      "Grant the required action",
+      "also removes append",
+    ],
+    [
+      "uk",
+      "Операції, яка пише записи",
+      "Дайте й потрібну дію",
+      "знімає й append",
+    ],
   ] as const)(
-    "rights.requires-missing (%s) tells about the missing write operation only for a record-set kernel",
-    (locale, limit, fix) => {
+    "rights.requires-missing (%s) tells about the missing write operation and the denial of append only for a record-set kernel",
+    (locale, limit, fix, denial) => {
       const hintOf = (extra: Record<string, string>) =>
         localize(
           diagnostic("rights.requires-missing", "a.meta.json", "", {
@@ -1024,6 +1034,8 @@ describe("messages catalog", () => {
       expect(hintOf({ kernel: "recordSet" })).toContain(limit)
       expect(hintOf({})).toContain(fix)
       expect(hintOf({})).not.toContain(limit)
+      expect(hintOf({ kernel: "recordSet" })).toContain(denial)
+      expect(hintOf({})).not.toContain(denial)
     }
   )
 

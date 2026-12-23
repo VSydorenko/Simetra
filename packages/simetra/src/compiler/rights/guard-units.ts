@@ -1881,6 +1881,7 @@ export function buildRightsGuardUnits(
       unitNode(RIGHTS_FUNCTIONS.domain),
       unitNode(RIGHTS_FUNCTIONS.projection),
       unitNode(RIGHTS_FUNCTIONS.requires),
+      unitNode(RIGHTS_FUNCTIONS.denials),
       { type: "table", schema: PLATFORM_SCHEMA, name: "rights_tx_pending" },
       ...[
         SNAPSHOT_TABLES.header,
