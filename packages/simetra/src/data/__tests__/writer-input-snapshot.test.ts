@@ -170,6 +170,28 @@ describe("the input of the writer is judged and journaled as one snapshot", () =
     copied(sent.baseValues, baseValues)
   })
 
+  it.each([
+    { kind: "a function", make: () => () => 1 },
+    { kind: "an array", make: () => [] },
+  ])("options given on $kind reach the core as a plain copy", ({ make }) => {
+    const { writer, got } = stub()
+    const list = ["a"]
+    const on = (fields: object) => Object.assign(make(), fields) as never
+    const base = on({ expectedVersion: 1, baseValues: { title: list } })
+    writer.update(TASK, key(1), {}, base)
+    writer.updateLine(TASK, key(1), "lines", key(7), {}, base)
+    writer.create(ORG, {}, on({ creatorMember: { user: list } }))
+    writer.markDeletion(TASK, key(1), true, on({ expectedVersion: 1 }))
+    list[0] = "x"
+    const based = { expectedVersion: 1, baseValues: { title: ["a"] } }
+    expect(got.map((args) => args.at(-1))).toStrictEqual([
+      based,
+      based,
+      { creatorMember: { user: ["a"] } },
+      { expectedVersion: 1 },
+    ])
+  })
+
   it("the options of markDeletion are a copy", () => {
     const { writer, got } = stub()
     const options = { expectedVersion: 1 }
@@ -269,11 +291,14 @@ describe("a change of a nested value after the call changes nothing in the journ
       h.wire.calls.filter((c) => c.request.type === "run").length
     const before = runs()
     h.wire.hold = true
-    const put = (values: object, baseValues: object) =>
-      h.writer.update(TASK, key(1), values as never, {
-        expectedVersion: version,
-        baseValues: baseValues as never,
-      })
+    // `kind` — об'єкт викликача, на якому лежать опції.
+    const put = (values: object, baseValues: object, kind: object = {}) =>
+      h.writer.update(
+        TASK,
+        key(1),
+        values as never,
+        Object.assign(kind, { expectedVersion: version, baseValues }) as never
+      )
     // Правка, що летить, тримає ключ: наступна чекає в черзі незакодованою.
     const flying = async (values: object, baseValues: object) => {
       const mutation = put(values, baseValues)
@@ -285,21 +310,28 @@ describe("a change of a nested value after the call changes nothing in the journ
     return { ...h, put, flying, title: title1 }
   }
 
-  it("the base array of a queued update: a foreign value equal to the changed array is a conflict", async () => {
-    const h = await held(["a"])
-    const first = await h.flying({ notes: "n" }, { notes: "body 1" })
-    const base = ["a"]
-    const second = h.put({ title: ["c"] }, { title: base })
-    base[0] = "x"
-    h.fake.edit(TASK, key(1), { title: ["x"] })
-    h.wire.release()
-    expect(await first.settled).toMatchObject({ ok: true })
-    expect(await second.settled).toMatchObject({
-      ok: false,
-      error: { code: "command.conflict" },
-    })
-    expect(h.title()).toEqual(["x"])
-  })
+  it.each([
+    { on: "a plain object", kind: () => ({}) },
+    { on: "a function", kind: () => () => 1 },
+    { on: "an array", kind: () => [] },
+  ])(
+    "the base array of a queued update, options on $on: a foreign value equal to the changed array is a conflict",
+    async ({ kind }) => {
+      const h = await held(["a"])
+      const first = await h.flying({ notes: "n" }, { notes: "body 1" })
+      const base = ["a"]
+      const second = h.put({ title: ["c"] }, { title: base }, kind())
+      base[0] = "x"
+      h.fake.edit(TASK, key(1), { title: ["x"] })
+      h.wire.release()
+      expect(await first.settled).toMatchObject({ ok: true })
+      expect(await second.settled).toMatchObject({
+        ok: false,
+        error: { code: "command.conflict" },
+      })
+      expect(h.title()).toEqual(["x"])
+    }
+  )
 
   it("a nested object of values: the server gets the value of the call", async () => {
     const h = await held({ a: { b: 0 } })
@@ -446,17 +478,26 @@ describe("the copy of a field is exact or a caller error", () => {
     }
   })
 
-  // Те, чого `JSON.stringify` не бачить, не є даними й для копії.
+  // Те, чого `JSON.stringify` не бачить, не є даними, тож у копії його немає.
   it.each([
-    { name: "a function beside items", make: () => tagged(() => 1) },
+    {
+      name: "a function beside items",
+      make: () => tagged(() => 1),
+      own: "extra",
+      data: [1, 2],
+    },
     {
       name: "a key that is not enumerable",
       make: () => Object.defineProperty({ a: 1 }, "b", { value: () => 1 }),
+      own: "b",
+      data: { a: 1 },
     },
-  ])("$name is no part of the value", ({ make }) => {
+  ])("$name is no part of the value", ({ make, own, data }) => {
     const { writer, got } = stub()
     writer.addLine(TASK, key(1), "lines", key(7), { comment: make() } as never)
-    expect(JSON.stringify(got[0]![4])).toBe(JSON.stringify({ comment: make() }))
+    const { comment } = got[0]![4] as { comment: object }
+    expect(comment).toStrictEqual(data)
+    expect(Object.hasOwn(comment, own)).toBe(false)
   })
 })
 
@@ -815,34 +856,44 @@ describe("the base of an edit is a copy and a record", () => {
 
   // Покриття судять за іменами полів, тож такий об'єкт пройшов би перевірку й
   // лишився б посиланням викликача: чуже, рівне зміненій базі, перезаписалось би.
-  it.each([
-    { name: "an array", make: () => [] },
-    { name: "a function", make: () => () => 1 },
-  ])("baseValues that are $name with fields are refused", async ({ make }) => {
-    const h = await opened(JSON_TITLE)
-    const refusal = expect.objectContaining({
-      code: "data.base-values-incomplete",
-      message: expect.stringContaining("pass a plain object") as string,
-    }) as Error
-    expect(() =>
-      h.writer.update(TASK, key(1), { title: ["c"] } as never, {
-        expectedVersion: 1,
-        baseValues: Object.assign(make(), { title: ["a"] }) as never,
-      })
-    ).toThrow(refusal)
-    expect(() =>
-      h.writer.updateLine(
-        TASK,
-        key(1),
-        "lines",
-        key(7),
-        { comment: "mine" },
-        { baseValues: Object.assign(make(), { comment: "a" }) as never }
-      )
-    ).toThrow(refusal)
-    await settle()
-    expect(h.sent()).toBe("[]")
-  })
+  // Форму судять і за порожніх `values`, коли покривати нічого.
+  it.each(
+    [
+      { name: "an array", make: (f: object): unknown => Object.assign([], f) },
+      { name: "a function", make: (f: object) => Object.assign(() => 1, f) },
+      { name: "null", make: () => null },
+    ].flatMap((row) => [
+      { ...row, given: "a field", pick: (f: object) => f },
+      { ...row, given: "no field", pick: () => ({}) },
+    ])
+  )(
+    "baseValues that are $name are refused, values with $given",
+    async ({ make, pick }) => {
+      const h = await opened(JSON_TITLE)
+      const refusal = expect.objectContaining({
+        code: "data.base-values-incomplete",
+        message: expect.stringContaining("pass a plain object") as string,
+      }) as Error
+      expect(() =>
+        h.writer.update(TASK, key(1), pick({ title: ["c"] }) as never, {
+          expectedVersion: 1,
+          baseValues: make({ title: ["a"] }) as never,
+        })
+      ).toThrow(refusal)
+      expect(() =>
+        h.writer.updateLine(
+          TASK,
+          key(1),
+          "lines",
+          key(7),
+          pick({ comment: "mine" }) as never,
+          { baseValues: make({ comment: "a" }) as never }
+        )
+      ).toThrow(refusal)
+      await settle()
+      expect(h.sent()).toBe("[]")
+    }
+  )
 })
 
 // Рівність поля й бази — у формі дроту типу (спека відмови поля §5.2): друга

@@ -163,7 +163,9 @@ expectedVersion, versionEpoch })`, а не `perform` (`ui/card/use-card-draft.ts
 `NaN` чи `bigint` копії не мають. Масив чи функція з іменованими полями на місці
 `values` або `creatorMember` дістають той самий код, а на місці `baseValues` —
 `data.base-values-incomplete` від ядра, яке вимагає простий запис. Базу
-`undefined` дельта рядка рахує як `null`.
+`undefined` дельта рядка рахує як `null`. Символьні ключі самого запису
+(`values`, `baseValues`, `creatorMember`) не копіюються й на дріт не йдуть:
+поле має лише текстове ім'я.
 
 Значення, яке не читається, не дорівнює нічому (`equalValue`, `snapshot.ts`):
 значення знімка гідратації лягають у сховище без копії, і звірка з живим

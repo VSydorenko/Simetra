@@ -344,10 +344,14 @@ function valuesOf<T>(values: T, input: ValueInput, refuse: Refuse): T {
   ) as T
 }
 
-/** Знімок опцій, цілі чи `payload`; глибоко — лише запис значень `name`. */
-function inputOf<T>(input: T, name?: ValueInput, refuse?: Refuse): T {
-  if (!isRecord(input)) return input
-  const out: Record<string, unknown> = { ...input }
+/**
+ * Знімок власних полів об'єкта; глибоко — лише запис значень `name`. Так ідуть
+ * опції методу: ядро читає з них поля й не судить їхнього виду, тож функція чи
+ * масив з полями пронесли б живу базу. Не-об'єкт судить ядро.
+ */
+function fieldsOf<T>(input: T, name?: ValueInput, refuse?: Refuse): T {
+  if (Object(input) !== input) return input
+  const out = { ...(input as Record<string, unknown>) }
   if (name === undefined || refuse === undefined || !(name in out))
     return out as T
   // `baseValues` не записом відхиляє ядро своїм кодом (`baseCovers`).
@@ -355,6 +359,10 @@ function inputOf<T>(input: T, name?: ValueInput, refuse?: Refuse): T {
     out[name] = valuesOf(out[name], name, refuse)
   return out as T
 }
+
+/** Знімок цілі чи `payload` дії `perform`: хибний вид лишається, його відхиляє ядро. */
+const inputOf = <T>(input: T, name?: ValueInput, refuse?: Refuse): T =>
+  isRecord(input) ? fieldsOf(input, name, refuse) : input
 
 /**
  * Builds the writer of a core; `createDataRuntime` calls it once and keeps
@@ -415,7 +423,7 @@ export function createWriter(
         object,
         id,
         valuesOf(values, "values", refuse),
-        inputOf(options, "baseValues", refuse)
+        fieldsOf(options, "baseValues", refuse)
       )
     },
     create: (object, values, options) => {
@@ -423,11 +431,11 @@ export function createWriter(
       return core.create(
         object,
         valuesOf(values, "values", refuse),
-        inputOf(options, "creatorMember", refuse)
+        fieldsOf(options, "creatorMember", refuse)
       )
     },
     markDeletion: (object, id, mark, options) =>
-      core.markDeletion(object, id, mark, inputOf(options)),
+      core.markDeletion(object, id, mark, fieldsOf(options)),
     perform: ((
       object: ObjectName,
       action: string,
@@ -464,7 +472,7 @@ export function createWriter(
         section,
         line,
         valuesOf(values, "values", refuse),
-        inputOf(options, "baseValues", refuse)
+        fieldsOf(options, "baseValues", refuse)
       )
     },
     removeLine: (object, owner, section, line) =>
