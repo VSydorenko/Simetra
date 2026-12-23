@@ -872,12 +872,11 @@ describe("slice of the last records", () => {
       period: day(at),
       amount: amountOf(amount),
     })
-    // Порядок міток залежить від колляції, тож сторінку звіряємо як множину.
-    const both = await sliced("full", HOLDER_RATES)
-    expect(both).toHaveLength(2)
-    expect(both).toEqual(
-      expect.arrayContaining([row("OrgMember", 2, 20), row("Org2", 3, 3)])
-    )
+    // Порядок міток — побайтовий, як у таблиці, а не за колляцією бази.
+    expect(await sliced("full", HOLDER_RATES)).toEqual([
+      row("Org2", 3, 3),
+      row("OrgMember", 2, 20),
+    ])
     expect(
       await sliced("full", HOLDER_RATES, {
         at: 1,
