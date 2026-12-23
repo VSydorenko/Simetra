@@ -80,15 +80,13 @@ describe("the places of А.4", () => {
     const { puts, journal } = stage
     // Наслідок справжній: `put` відповів саме так, поза складом його не було.
     // Рядки 39 і 40 — ті, де `main` пише всупереч вердикту.
-    const [act = "", why] = outcome.verdict.split(" ")
+    const [act = "", ...why] = outcome.verdict.split(" ")
     const written = divergence === 39 || divergence === 40
     const answers = written
       ? "written"
-      : PUT[act] && [PUT[act], why].filter(Boolean).join(" ")
+      : PUT[act] && [PUT[act], ...why].join(" ")
     const outside = classOf({ place, role, outcome }) === "outside"
-    expect(puts.judged[0]?.replace(/ \d+$/, "")).toBe(
-      outside ? undefined : answers
-    )
+    expect(puts.judged[0]).toBe(outside ? undefined : answers)
     for (const read of puts.reads) expect(read).toBe(20)
     expect(journal.violations).toEqual([])
     judged.values += journal.counts.values
@@ -251,19 +249,47 @@ describe("the order of the answer, its repeats and other reads", () => {
     await settle()
     return st
   }
-  divergentCell({
-    divergence: 44,
-    title: "a re-read in flight, started after the tombstone, meets the demand",
-    expected: seen({ values: { title: 27 }, owned: true }),
-    async observe() {
-      const st = await settled()
-      const got = st.look()
-      // Знята вимога нового читання вигляду не просить, лише сторінка — своє.
-      await st.release()
-      expect(st.subset().rereads > 1).toBe(got.required !== null)
-      finish(st)
-      return { read: 27, seen: got }
-    },
+  it("a re-read in flight, started after the tombstone, meets the demand", async () => {
+    const st = await settled()
+    expect(st.look()).toEqual(seen({ values: { title: 27 }, owned: true }))
+    // Знята вимога нового читання вигляду не просить, лише сторінка — своє.
+    await st.release()
+    expect(st.subset().rereads).toBe(1)
+    finish(st)
+  })
+
+  // Відоме обмеження (спека вердикту §8): вимогу знімає і читання, яке
+  // відкинутої цілі не читало, бо на неї посилається лише нова сторінка.
+  it("a target the re-read did not read, and the repeat of its page failed: the next `loadAfter()` brings both", async () => {
+    const st = await buried(PLACES["writePage append"], "target")
+    st.at(27)
+    const page = new Set(st.fake.pending)
+    void st.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    const again = new Set(st.fake.pending.filter((read) => !page.has(read)))
+    expect(again.size).toBeGreaterThan(0)
+    st.at(30)
+    expect(await st.answer()).toEqual(seen({ required: 25 }))
+    // Перечитування ще летить, а повтор сторінки вже пішов і падає.
+    const repeats = st.fake.pending.filter((read) => !again.has(read))
+    expect(repeats.map((read) => isPage(read))).toEqual([true])
+    for (const read of repeats) read.fail("command.unavailable")
+    await settle()
+    for (const read of again) st.fake.take((r) => r === read).answer()
+    await settle()
+    expect(st.look()).toEqual(seen({}))
+    const shown = () => st.view.getSnapshot().rows.map(({ key }) => key)
+    expect(shown()).toEqual([BEFORE])
+    // Такт сторінки не повертає: у вікно вона не входила.
+    st.fake.hold = undefined
+    void st.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    expect([shown(), st.look()]).toEqual([[BEFORE], seen({})])
+    st.view.loadAfter()
+    await settle()
+    expect(shown()).toEqual([BEFORE, ROW])
+    expect(st.look()).toEqual(seen({ values: { title: 20 }, owned: true }))
+    finish(st)
   })
 
   it.each([

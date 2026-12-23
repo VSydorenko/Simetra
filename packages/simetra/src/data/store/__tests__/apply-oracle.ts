@@ -428,7 +428,6 @@ export const OUTCOMES: readonly Outcome[] = [
     input: { ...none, marks: ["K"], later: true },
     ...{ verdict: "reject buried 25", sees: seen({ required: 25 }) },
     only: DEMANDS,
-    on: [{ divergence: 43, at: DEMANDS }],
   },
   {
     input: { ...none, marks: ["P:T"], pair: "T" },

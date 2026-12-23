@@ -80,34 +80,6 @@ const APPROVED: readonly Approved[] = [
     target: seen({ removed: true, owned: true }),
     cells: ["readFull; row; read; RS>R; no marks"],
   },
-  // Вимогу з епохою надгробка знімає кожне читання після нього; пізніша епоха
-  // відмови просила б ще одне.
-  {
-    n: 43,
-    read: 20,
-    main: seen({ required: 30 }),
-    target: seen({ required: 25 }),
-    cells: [
-      "readFull; row; read; none; K; later",
-      "readFull; target; read; none; K; later",
-      "readFull over; row; read; none; K; later",
-      "readFull over; target; read; none; K; later",
-      "writePage replace; row; read; none; K; later",
-      "writePage replace; target; read; none; K; later",
-      "writePage append; row; read; none; K; later",
-      "writePage append; target; read; none; K; later",
-      "writePage prepend; row; read; none; K; later",
-      "writePage prepend; target; read; none; K; later",
-      "readKeysForm; row; read; none; K; later",
-      "readCard; row; read; none; K; later",
-      "readCard; target; read; none; K; later",
-      "readSection; row; read; none; K; later",
-      "readSection again; row; read; none; K; later",
-      "writeAgain card; target; read; none; K; later",
-      "readFullAgain; target; read; none; K; later",
-      "readWindowAgain; target; read; none; K; later",
-    ],
-  },
 ]
 
 interface Exceptions {

@@ -762,7 +762,7 @@ describe("ObjectStore.purge", () => {
     const early = h.now()
     put(h, row(K1, 1))
     expect(purgeKeys(h, [K1, K3])).toEqual([K1])
-    expect(put(h, row(K1, 1), early)).toBe("rejected buried 2")
+    expect(put(h, row(K1, 1), early)).toBe("rejected buried 1")
     expect(put(h, row(K3, 1), early)).toBe("rejected buried 2")
   })
 })
@@ -776,7 +776,7 @@ describe("ObjectStore.own / disown", () => {
     remove(h, K1)
     disown(h, K1)
     expect(h.store.get(K1)).toBeUndefined()
-    expect(put(h, row(K1, 1), early)).toBe("rejected buried 2")
+    expect(put(h, row(K1, 1), early)).toBe("rejected buried 1")
     expect(h.store.get(K1)).toBeUndefined()
   })
 

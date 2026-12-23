@@ -329,9 +329,10 @@ export function createVerdict(
     refusedSince(object, key, entry, readEpoch) {
       const slot = entry?.removed?.epoch
       if (slot !== undefined && slot > readEpoch) return slot
-      return epochs.buriedSince(keyId(object, key), readEpoch)
-        ? epochs.now()
-        : undefined
+      // Епоха самого надгробка, а не мить відмови: читання, що стартувало між
+      // ними, рядок уже приймає, тож просити ще одне нема чого.
+      const at = epochs.tombstoneAt(keyId(object, key))
+      return at !== undefined && at > readEpoch ? at : undefined
     },
   }
 }
