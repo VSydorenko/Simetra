@@ -13,7 +13,6 @@ import {
   watchDataFn,
 } from "./browser"
 import { test, expect, TEMPLATE, type App } from "./fixtures"
-import { decodeResponse, encodePayload } from "./serialization"
 import { compileCss, PLATFORM } from "./theme-tailwind-css"
 
 const DESKTOP = { width: 1280, height: 720 }
