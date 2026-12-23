@@ -898,7 +898,8 @@ describe("the version epoch of a queued mutation", () => {
       TASK,
       K,
       { title: "a" },
-      { expectedVersion: version }
+      // Пару нової епохи дано явно: інакше сервер відхилив би й першу.
+      { expectedVersion: version, versionEpoch: OTHER_EPOCH }
     )
     await switchEpoch()
     expect(shown(rowOf(card))).toMatchObject({ version, versionEpoch: EPOCH })

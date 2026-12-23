@@ -1,14 +1,16 @@
 import { coreInternals, inspectCore } from "../core"
-import { DEFAULT_CORE_LIMITS, type Key, type Mutation } from "../types"
+import { DEFAULT_CORE_LIMITS, type Mutation } from "../types"
 import { TASK, mutationOf } from "./core-support"
-import { noRowKey } from "./journal-facts"
+import { isNoop } from "./journal-base"
+import { keyReadsOf, queueErasures } from "./journal-facts"
 import {
   createWriteModel,
   type ArrivedRun,
   type ModelAttempt,
+  type RereadDeps,
   type WriteCall,
 } from "./journal-model"
-import { JOURNAL_MAX, KEYS } from "./journal-oracle-keys"
+import { JOURNAL_MAX } from "./journal-oracle-keys"
 import {
   factOf,
   type ActionSnapshot,
@@ -29,6 +31,20 @@ import { heardRun } from "./write-fate-judge"
  * Лише шапка: дельту рядка `WriteAction` не знає (ця властивість її не
  * генерує, а виклик дельти тут — порушення).
  */
+
+/** What `rereadOf` reads from a journal run: Ж4 and the step В7 share it. */
+export const rereadDeps = (facts: JournalFacts): RereadDeps => {
+  const ref = facts.fake.index.byRef.get(TASK)!
+  return {
+    // Годинник моделі — фальшиві таймери vitest (`tick` рухає й `Date`).
+    now: () => Date.now(),
+    keyReads: (k, from) => keyReadsOf(facts.fake, ref, k, from),
+    limiterFree: () => facts.fake.inFlight < DEFAULT_CORE_LIMITS.readParallel,
+    // Об'єкт позначено stale-client відмовою сервера (ядро шле її лише так).
+    staleClient: () =>
+      facts.runs.some((r) => r.outcome === "command.stale-client"),
+  }
+}
 
 /** Ж1–Ж4 over one journal run: its hooks, and the violations they saw. */
 export interface JournalWriteModel {
@@ -59,8 +75,6 @@ export function journalWriteModel(
     const taskObject = () => internals.objects.get(TASK)!
     const taskRows = () => taskObject().rows
     let closed = false
-    // Об'єкт позначено stale-client відмовою сервера (ядро шле її лише так).
-    let staled = false
     const writes = createWriteModel({
       stored: (k) => taskRows().get(k),
       epoch: () => inspect.versionEpochs().current,
@@ -70,7 +84,6 @@ export function journalWriteModel(
       violation: (message) => violations.push(`async: ${message}`),
       write: true,
       index: facts.fake.index,
-      now: () => Date.now(),
       journalMax: JOURNAL_MAX,
       rowsOf: (k) => {
         const row = facts.rowOf(k)
@@ -78,39 +91,9 @@ export function journalWriteModel(
       },
       mutations: () => inspect.mutations(),
       journalSize: () => inspect.serviceSizes().journal,
-      // Як `core-model.ts`: читання задачі одним ключем — картка за `id` чи
-      // список рівно з цим ключем.
-      keyReads: (k, from) => {
-        const ref = taskObject().ref
-        return facts.fake.log.slice(from).flatMap((entry) => {
-          const q = entry.query as
-            | {
-                object?: { kind: string; name: string }
-                id?: unknown
-                where?: { op?: unknown; value?: unknown }
-              }
-            | undefined
-          if (
-            q?.object?.kind !== ref.kind ||
-            q.object.name !== ref.name ||
-            "tabularSection" in q
-          )
-            return []
-          const value = q.where?.value
-          const byKey =
-            q.id === k ||
-            (q.where?.op === "in" &&
-              Array.isArray(value) &&
-              value.length === 1 &&
-              value[0] === k)
-          return byKey
-            ? [entry.response !== undefined || entry.error !== undefined]
-            : []
-        })
-      },
-      limiterFree: () => facts.fake.inFlight < DEFAULT_CORE_LIMITS.readParallel,
+      ...rereadDeps(facts),
+      dateErasures: () => erasures.check(),
       removed: (k) => taskRows().get(k)?.removed !== undefined,
-      staleClient: () => staled,
     })
     model = writes
 
@@ -119,8 +102,6 @@ export function journalWriteModel(
     const arrivedOf = new Map<HeldRun, ArrivedRun>()
     /** The attempt a `retry` of the call is about to start. */
     const retrying = new Map<CallRecord, ModelAttempt>()
-    const wasRemoved = new Set<Key>()
-    let stored = new Set<Key>()
 
     const track = (c: CallRecord, attempt: ModelAttempt, m: Mutation) => {
       writes.track(attempt, m)
@@ -146,60 +127,11 @@ export function journalWriteModel(
       return now?.id === snap.status.id && now[what] !== undefined
     }
 
-    /**
-     * The keys a read answered «no row» since the last check (`noRowKey`: a
-     * card, or a list of that one key) — an input of Ж1–Ж4, not of the
-     * judges. The cursor stops at the first read not answered yet.
-     */
-    // Лишається входом Ж1–Ж4, хоч судді стирання беруть лише з класифікатора:
-    // `core-model.ts` бачить перехід у `removed` на кожній перевірці, а раннер
-    // журналу — ні (слот без власника зникає без `removed`), тож стирання
-    // черги відповіддю «рядка немає» Ж3 дізнається лише звідси. Хибна
-    // здогадка тут дає червоне Ж3 (стерто в моделі, не в журналі ядра), а не
-    // зелене: вхід не послаблює суд.
-    let logSeen = 0
-    const noRowSince = () => {
-      const keys = new Set<Key>()
-      const log = facts.fake.log
-      let i = logSeen
-      for (; i < log.length && log[i]!.response !== undefined; i++) {
-        const k = noRowKey(log[i]!)
-        const key = KEYS.find((x) => x === k)
-        if (key !== undefined) keys.add(key)
-      }
-      logSeen = i
-      return keys
-    }
-
-    /** The bookkeeping of erasure at a check, as `core-model.ts` (`removed`, store keys). */
-    const noteErasures = () => {
-      const rows = taskRows()
-      const now = new Set<Key>()
-      for (const k of KEYS) {
-        const e = rows.get(k)
-        if (e === undefined) continue
-        now.add(k)
-        if (e.removed === undefined) {
-          wasRemoved.delete(k)
-          continue
-        }
-        if (!wasRemoved.has(k)) writes.eraseKeys([k])
-        wasRemoved.add(k)
-        writes.mayErase(k)
-        writes.removedSlot(k)
-      }
-      // Слот зник зі сховища (як `core-model.ts`: `mayErase`). Коли за цю
-      // перевірку фейк відповів на читання ключа «рядка немає», слот зник
-      // цією відповіддю, і вона стерла чергу ключа — ключ без власника слота
-      // `removed` не тримає, тож переходу модель не побачить.
-      const noRow = noRowSince()
-      for (const k of stored)
-        if (!now.has(k)) {
-          if (noRow.has(k)) writes.eraseKeys([k])
-          writes.mayErase(k)
-        }
-      stored = now
-    }
+    const erasures = queueErasures({
+      fake: facts.fake,
+      slots: taskRows,
+      queues: writes,
+    })
 
     return {
       call: (c) => {
@@ -217,7 +149,7 @@ export function journalWriteModel(
             ...(c.method === "markDeletion"
               ? { action: "markDeletion", mark: c.mark }
               : { action: "update" }),
-            values: c.values,
+            values: c.given ?? c.values,
             baseValues: c.baseValues,
             expectedVersion: c.expectedVersion!,
           })
@@ -240,6 +172,9 @@ export function journalWriteModel(
         const c = made.get(snap.call)
         if (c === undefined || what === "overwrite") return
         if (!applies(snap, what, source)) return
+        // Стирання до дії в тому самому кроці (`drain`): кого покрила мутація,
+        // судять із нею, як у `core-model.ts`.
+        if (what !== "retry") erasures.check()
         if (what === "retry") {
           retrying.set(snap.call, writes.begin(c.key))
           writes.retrying(c)
@@ -260,7 +195,6 @@ export function journalWriteModel(
         const arrived = arrivedOf.get(run)
         if (arrived === undefined) return
         arrived.answered = true
-        if (run.outcome === "command.stale-client") staled = true
         const bound = arrived.bound
         // Дві прив'язки `run` → виклик (`bind` моделі запису й `HeldRun.call`
         // раннера) мусять збігатися: судді й Ж1–Ж4 судять той самий виклик.
@@ -289,15 +223,19 @@ export function journalWriteModel(
         for (const c of made.values())
           for (const a of c.attempts)
             if (a.result === undefined && a.key === k) a.purged = true
-        writes.eraseKeys([k])
+        erasures.purge([k])
       },
       step: (_step, index) => {
         label = `step ${index}`
         writes.bind()
-        noteErasures()
+        erasures.check()
         writes.judgeJournal(flag)
-        // Ж3 судив кожен записаний виклик: кредит НВП — лише коли вони є.
-        if (made.size > 0) judged?.([...made.keys()])
+        // Ж3 судив кожен виклик журналу: кредит НВП — лише коли вони є.
+        // Локальний `noop` у журнал не стає, тож Ж3 його не судить.
+        const inJournal = [...made.keys()].filter(
+          (c) => !isNoop({ values: c.values, base: c.baseValues })
+        )
+        if (inJournal.length > 0) judged?.(inJournal)
       },
       closing: () => {
         for (const c of made.values())

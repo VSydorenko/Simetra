@@ -1,5 +1,6 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { statusSourceOf, trackedMutation } from "../mutation-status"
 import { interruptWithin, modelRun, settleRuns } from "./core-support"
 import {
   resetWriteCounters,
@@ -17,7 +18,7 @@ import {
   TAIL_SCENARIOS,
   type Step,
 } from "./journal-oracle-steps"
-import { unknownOverBound } from "./journal-facts"
+import { silentRereads, unknownOverBound } from "./journal-facts"
 import {
   ACTION_CELLS,
   JOURNAL_EXCEPTIONS,
@@ -82,6 +83,21 @@ const CANCEL_OVER_FOREIGN: readonly Step[] = [
   { t: "answer", pick: 0, how: "ok" },
 ]
 
+/**
+ * В14 over a free key: the refusal of K1 and two live calls fill the journal,
+ * and a changed value over the refusal takes its place, then is refused too.
+ */
+const FULL_OVER_FREE: readonly Step[] = [
+  { t: "drain" },
+  { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+  { t: "answer", pick: 0, how: "failed" },
+  { t: "tick" },
+  { t: "command", k: 1, values: { title: "c" }, version: "shown" },
+  { t: "command", k: 2, values: { title: "c" }, version: "shown" },
+  { t: "field", k: 0, field: "title", value: "c", base: "shown" },
+  { t: "answer", pick: 2, how: "failed" },
+]
+
 /** The cells of the row `markDeletion` (§5.12): the property with marks judges them. */
 const MARK_CELLS: readonly ActionCell[] = ACTION_CELLS.filter((c) =>
   c.startsWith("markDeletion ")
@@ -91,8 +107,7 @@ const MARK_CELLS: readonly ActionCell[] = ACTION_CELLS.filter((c) =>
  * What each directed scenario proves for its steps on its own: a demanding
  * judgement, or a label of §5.13 that must fire — where the step's demanding
  * judge (НВП) judges only the header property, which the scenario runner
- * does not run (`staleReplaced`: `overwrite` from an old snapshot, ЗП-4;
- * `fullOver`: a write over a refusal at the journal limit, ЗП-3).
+ * does not run (`staleReplaced`: `overwrite` from an old snapshot, ЗП-4).
  */
 const SCENARIO_EXPECT: Readonly<
   Record<string, "demanding" | JournalException>
@@ -113,7 +128,7 @@ const SCENARIO_EXPECT: Readonly<
   staleReplaced: "ЗП-4",
   overwriteInflight: "demanding",
   journalFull: "demanding",
-  fullOver: "ЗП-3",
+  fullOver: "demanding",
   fullOverwrite: "demanding",
   manyFields: "demanding",
   overUnknown: "demanding",
@@ -263,7 +278,8 @@ describe("journal model: the judges on every step", () => {
   })
 
   // В18 «заміна `unknown` попередника клітинки не змінює» потребує
-  // наступника, що ще летить: цей уже осів `ok` від своєї бази до заміни.
+  // наступника, що ще летить: цей уже осів відмовою до заміни. (Осілий `ok`
+  // сам забирає попередника.)
   it("an unknown predecessor whose successor already settled gives no В18.unknown", async () => {
     resetJournalJudgements()
     const f = (value: string): Step => ({
@@ -280,7 +296,7 @@ describe("journal model: the judges on every step", () => {
         f("b"),
         f("c"),
         { t: "answer", pick: 0, how: "unavailable" },
-        { t: "answer", pick: 0, how: "ok" },
+        { t: "answer", pick: 0, how: "failed" },
         f("a"),
       ],
       false,
@@ -290,7 +306,7 @@ describe("journal model: the judges on every step", () => {
         },
       })
     )
-    expect(states).toEqual(["unknown", "settled"])
+    expect(states).toEqual(["unknown", "failed"])
     expect(judgementsOf("В18").judged).toBeGreaterThan(0)
     expect(judgementsOf("В17").judged).toBeGreaterThan(0)
     expect(judgementsOf("В18.unknown").judged).toBe(0)
@@ -314,7 +330,7 @@ describe("journal model: the judges on every step", () => {
           { t: "field", k: 0, field: "title", value: "b", base: "shown" },
           { t: "refresh" },
           { t: "drain" },
-          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "field", k: 0, field: "title", value: "c", base: "shown" },
           { t: "answer", pick: 0, how: "failed" },
           { t: "remove", k: 0 },
           line("qty", 1),
@@ -371,6 +387,87 @@ describe("journal model: the judges on every step", () => {
     expect(
       journalJudgements.firedBy["ЗП-4"]["таблиця дій"] ?? 0
     ).toBeGreaterThan(0)
+  })
+
+  // К2 показує лише список, без `notes`, тож новіша стартує з перечитування
+  // бази. Його відповідь «рядка немає» стирає чергу й тим самим `commit` осідає
+  // новішу без `run`; стерту відмову вона забирає, бо вже стартувала.
+  it("an erased refusal leaves for a started edit that sends no run", async () => {
+    for (const beforeWrite of [false, true]) {
+      const run = await runJournal(
+        [
+          { t: "drain" },
+          { t: "command", k: 1, values: { title: "b" }, version: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          { t: "holdReads", on: true },
+          { t: "field", k: 1, field: "notes", value: "x", base: "shown" },
+          { t: "remove", k: 1 },
+          { t: "holdReads", on: false },
+        ],
+        beforeWrite
+      )
+      const [refused, newer] = run.calls.slice(-2)
+      expect(statusSourceOf(refused!.mutation!)!.status().state).toBe("settled")
+      expect(newer!.runs).toEqual([])
+      expect(await newer!.mutation!.settled).toMatchObject({
+        ok: false,
+        error: { code: "data.mutation-erased" },
+      })
+    }
+  })
+
+  // Дельта стартувала й чекає ТЧ: стирання осідає її без `run`, та відмову вона
+  // забирає (сид 1896527718, стиснуто).
+  it("an erased refusal leaves for a started delta that waits for its section", async () => {
+    for (const beforeWrite of [false, true]) {
+      const run = await runJournal(
+        [
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          { t: "holdReads", on: true },
+          { t: "line", line: 0, field: "qty", value: 1 },
+          { t: "purge", k: 0 },
+        ],
+        beforeWrite
+      )
+      const [refused, delta] = run.calls.slice(-2)
+      expect(statusSourceOf(refused!.mutation!)!.status().state).toBe("settled")
+      expect(delta!.runs).toEqual([])
+    }
+  })
+
+  // Стерта відмова виходить на своєму осіданні, а новіша, що її забрала,
+  // випадає тим самим кроком. Без миті осідання суддя застав би журнал уже без
+  // новішої й назвав би вихід безпідставним.
+  it("a refusal leaves at its settle, before an erasure of the same step", async () => {
+    const run = await runJournal(
+      [
+        { t: "answer", pick: 0, how: "ok" },
+        { t: "refresh" },
+        { t: "line", line: 0, field: "qty", value: 1 },
+        { t: "field", k: 0, field: "title", value: "a", base: "shown" },
+        { t: "remove", k: 0 },
+        { t: "field", k: 0, field: "title", value: "a", base: "shown" },
+        { t: "answer", pick: 0, how: "stale" },
+      ],
+      false
+    )
+    expect(run.calls).toHaveLength(3)
+  })
+
+  // Запис поверх відмови за повної межі: закріплений сид майже весь В14.write
+  // дає зайнятим ключем, тож І-поле над вільним — звідси.
+  it("В14.write: at the journal limit a changed value takes the place of the refusal it covers", async () => {
+    resetJournalJudgements()
+    for (const beforeWrite of [false, true]) {
+      const run = await runJournal(FULL_OVER_FREE, beforeWrite)
+      expect(run.calls.at(-1)!.journalAt).toBe(3)
+      expect(run.runs.at(-1)!.call).toBe(run.calls.at(-1))
+    }
+    const { demandingBy, excused } = judgementsOf("В14.write")
+    expect(demandingBy["І-поле: виклик"] ?? 0).toBeGreaterThan(0)
+    expect(demandingBy["І-поле"] ?? 0).toBeGreaterThan(0)
+    expect(excused).toEqual({})
   })
 
   // Після `cancel` P клітинка M — її база B, тож передперевірка відмовляє без
@@ -472,6 +569,7 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
           ...kept,
         }).filter(([, count]) => count === 0)
       ).toEqual([])
+      expect(silentRereads(writeCounters.rereads)).toEqual([])
       expect(unknownOverBound(journalJudgements.units)).toEqual([])
       for (const s of NVP_STEPS)
         expect(
@@ -588,6 +686,145 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
     expect(
       model.violations.some((v) => v.includes("the write model bound call"))
     ).toBe(true)
+  })
+
+  // За один `drain` команда осідає відмовою, відповідь «рядка немає» стирає
+  // чергу, стара відмова виходить під командою, і лише тоді злив скасовує саму
+  // команду (сид -841232781, стиснуто).
+  it("Ж3: an erased refusal left for a command the same step then cancels", async () => {
+    for (const beforeWrite of [false, true])
+      await runHeader(
+        [
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          { t: "command", k: 0, values: { title: "a" }, version: "shown" },
+          { t: "holdReads", on: true },
+          { t: "remove", k: 0 },
+        ],
+        beforeWrite
+      )
+  })
+
+  // Те саме, коли команда — `unknown`: злив знімає її показ, а не скасовує.
+  it("Ж3: an erased refusal left for an unknown command the same step then dismisses", async () => {
+    for (const beforeWrite of [false, true])
+      await runHeader(
+        [
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          { t: "command", k: 0, values: { title: "a" }, version: "shown" },
+          { t: "answer", pick: 0, how: "unavailable" },
+          { t: "holdReads", on: true },
+          { t: "remove", k: 0 },
+        ],
+        beforeWrite
+      )
+  })
+
+  // Долі стертої `unknown` людина ще не бачила: скасування новішої її не
+  // забирає, показ знімає лише сама людина.
+  it("І-поле: the cancel of a newer mutation leaves an older erased unknown in the journal", async () => {
+    const steps: readonly Step[] = [
+      { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+      { t: "answer", pick: 0, how: "unavailable" },
+      { t: "command", k: 0, values: { title: "a" }, version: "shown" },
+      { t: "answer", pick: 0, how: "failed" },
+      { t: "purge", k: 0 },
+      { t: "act", back: 0, act: "cancel", from: "now", source: "status" },
+    ]
+    for (const beforeWrite of [false, true]) {
+      const seen: unknown[] = []
+      await runJournal(steps, beforeWrite, (facts) => ({
+        step: () => seen.push(facts.calls.map((c) => facts.statusOf(c)?.state)),
+      }))
+      expect(seen.slice(-2)).toEqual([
+        ["unknown", "failed"],
+        ["unknown", "settled"],
+      ])
+      await runHeader(steps, beforeWrite)
+    }
+  })
+
+  // Відмовлений межею виклик у чергу не стає, тож Ж4 ключа не судить: рахунок
+  // перечитування від нього назвав би доведеним те, чого ніхто не перевірив.
+  it.each([
+    { by: "refused journal-full", others: [1, 2], full: 1, judged: 0 },
+    { by: "admitted", others: [1], full: 0, judged: 1 },
+  ])(
+    "Ж4: a call $by over an open re-read counts $judged judgements of it",
+    async ({ others, full, judged }) => {
+      resetWriteCounters()
+      await runHeader(
+        [
+          { t: "drain" },
+          { t: "holdReads", on: true },
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          ...others.map((k) => ({
+            t: "command" as const,
+            k,
+            values: { title: "c" },
+            version: "shown" as const,
+          })),
+          { t: "command", k: 0, values: { notes: "z" }, version: "shown" },
+        ],
+        false
+      )
+      expect(writeCounters.journalFull).toBe(full)
+      const { closed, pending, unsure } = writeCounters.rereads.call
+      expect(closed + pending + unsure).toBe(judged)
+    }
+  )
+
+  // Ядро, що ставить у чергу виклик вільного ключа й запускає його згодом,
+  // решти суддів не порушує: порядок і поступ черги правильні. Підмінено лише
+  // стан, який виклик бачить одразу після повернення.
+  it("Ж4: a call queued on a free key is a violation of its own", async () => {
+    const model = journalWriteModel()
+    const seen: string[] = []
+    const run = await createJournalRun({
+      beforeWrite: false,
+      hooks: [
+        (facts) => {
+          const h = model.hooks(facts)
+          return {
+            ...h,
+            called: (c) => {
+              const mutation = c.mutation!
+              const real = statusSourceOf(mutation)!
+              seen.push(real.status().state)
+              let returned = false
+              c.mutation = trackedMutation(mutation.id, mutation.settled, {
+                status: () =>
+                  returned
+                    ? real.status()
+                    : { id: mutation.id, state: "queued" },
+                subscribe: (listener) => real.subscribe(listener),
+              })
+              h.called?.(c)
+              returned = true
+              c.mutation = mutation
+            },
+          }
+        },
+      ],
+    })
+    try {
+      for (const step of [
+        { t: "drain" },
+        { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+        { t: "answer", pick: 0, how: "ok" },
+        { t: "drain" },
+      ] satisfies Step[])
+        await run.step(step)
+    } finally {
+      await run.close()
+    }
+    // Ключ справді вільний: справжнє ядро почало спробу у виклику.
+    expect(seen).toEqual(["pending"])
+    expect(model.violations).toEqual([
+      expect.stringContaining("Ж4: queued on a free key"),
+    ])
   })
 
   // Слот К3 зникає й без відповіді «рядка немає» (вигляд відпущено): це не
@@ -822,8 +1059,7 @@ describe("journal model: a step predicate is no wider than its step", () => {
   })
 
   // Ядро звільняє ключ за строком перечитування (`REREAD_TIMEOUT_MS`), хоч
-  // фейк ще тримає саме читання: після строку ключ вільний — В6, не В7, і
-  // ЗП-3 (зайнятий ключ) не вибачає І-поле.
+  // фейк ще тримає саме читання: після строку ключ вільний — В6, не В7.
   it("В7.reread: the re-read holds the key only until its deadline", async () => {
     resetJournalJudgements()
     await runJournal(

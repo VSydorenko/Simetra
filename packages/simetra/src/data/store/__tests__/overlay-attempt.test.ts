@@ -14,6 +14,7 @@ import {
   DEFAULT_CORE_LIMITS,
   type CoreSnapshot,
   type RowView,
+  type Values,
   type ViewHandle,
 } from "../types"
 import {
@@ -51,19 +52,22 @@ afterEach(() => {
 
 /*
  * Хост чує `ok` лише з відповіді сервера на `run` цієї спроби; `run` несе
- * кожне дане поле; локальна перевірка може лише відмовити (`client-write.md` «`update`: база — клітинки й версія», «`ok` лише з `run`»).
+ * кожне поле, що відрізняється від бази; локальна перевірка може лише
+ * відмовити. Виняток — локальний `noop`: слати нічого (`client-write.md` «`update`: база — клітинки й версія», «`ok` лише з `run`»).
  */
-describe("ok only from the attempt's own run, which carries every given field (client-write.md «update: база — клітинки й версія»)", () => {
+describe("ok only from the attempt's own run, which carries every changed field (client-write.md «update: база — клітинки й версія»)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
-  // Розбіжна база — відмова клієнта до порту: `run` не пішов (`docs/architecture/client-write.md` «Помилки»).
-  const conflict = {
-    code: "command.conflict",
-    reason: "fields",
-    fate: "not_applied",
+  // Повернення до бази не є твердженням про сервер (спека відмови поля §5.11):
+  // `noop` не чекає перечитування M1 і чужого чи загубленого `B` не чіпає.
+  const noop = {
+    ok: true,
+    rows: [undefined],
+    writtenVersions: [undefined],
   }
-  // Та сама відмова від CAS сервера: транзакція з відкатом.
-  const refusedByServer = {
+  // Розбіжна база: ту саму відмову дають і передперевірка до порту, і CAS
+  // сервера; розрізняє їх лічильник `run`.
+  const conflict = {
     code: "command.conflict",
     reason: "fields",
     fate: "not_applied",
@@ -81,7 +85,8 @@ describe("ok only from the attempt's own run, which carries every given field (c
   async function refusedPredecessor(
     refusal: CommandError,
     committed: boolean,
-    base = "t1"
+    base = "t1",
+    title = "a"
   ) {
     const h = harness()
     const { version } = await mounted(h)
@@ -96,7 +101,7 @@ describe("ok only from the attempt's own run, which carries every given field (c
     const s = h.core.update(
       TASK,
       K,
-      { title: "a", notes: "n" },
+      { title, notes: "n" },
       {
         expectedVersion: version,
         baseValues: { title: base, notes: "body 1" },
@@ -130,16 +135,17 @@ describe("ok only from the attempt's own run, which carries every given field (c
     })
   }
 
-  it("P refused command.internal after it committed: S runs with title and notes over the confirmed row", async () => {
+  it("P refused command.internal after it committed: S shown that title runs with notes alone", async () => {
     const { h, s } = await refusedPredecessor(
       { code: "command.internal", fate: "applied" },
       true,
       "a"
     )
     expect(await s.settled).toMatchObject({ ok: true })
-    expect(ops(h)[1]).toMatchObject({
-      values: { title: "a", notes: "n" },
-      expectedValues: { title: "a", notes: "body 1" },
+    const { values, expectedValues } = ops(h)[1]!
+    expect({ values, expectedValues }).toEqual({
+      values: { notes: "n" },
+      expectedValues: { notes: "body 1" },
     })
     expect(h.fake.row(TASK, K)!.values).toMatchObject({
       title: "a",
@@ -147,15 +153,36 @@ describe("ok only from the attempt's own run, which carries every given field (c
     })
   })
 
+  it("P refused command.internal after it committed: S changing both fields runs with both over the confirmed row", async () => {
+    const { h, s } = await refusedPredecessor(
+      { code: "command.internal", fate: "applied" },
+      true,
+      "a",
+      "c"
+    )
+    expect(await s.settled).toMatchObject({ ok: true })
+    expect(ops(h)[1]).toMatchObject({
+      values: { title: "c", notes: "n" },
+      expectedValues: { title: "a", notes: "body 1" },
+    })
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({
+      title: "c",
+      notes: "n",
+    })
+  })
+
   /**
    * M1 `{ title: "B" }` reaches the server and answers with `refusal`; its
    * confirmation re-read is held, so the key stays busy. `then` acts on M1
-   * (or not); M2 sets the title back to the caller's base `t1`.
+   * (or not); M2 sets the title back to the caller's base `t1`, or to `title`.
    */
   async function revertBehind(
     refusal: CommandError,
     then: (h: Harness, m1: RowView) => void = () => {},
-    { deliverFirst = false }: { deliverFirst?: boolean } = {}
+    {
+      deliverFirst = false,
+      title = "t1",
+    }: { deliverFirst?: boolean; title?: string } = {}
   ) {
     const h = harness()
     const { card, version } = await mounted(h)
@@ -180,55 +207,64 @@ describe("ok only from the attempt's own run, which carries every given field (c
     const m2 = h.core.update(
       TASK,
       K,
-      { title: "t1" },
+      { title },
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
     let early: unknown
     void m2.settled.then((r) => (early = r))
     await settle()
     const settledBeforeRead = early
+    const busyBeforeRead = h.inspect.keyBusy(TASK, K)
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
-    return { h, m2, settledBeforeRead }
+    return { h, card, m2, settledBeforeRead, busyBeforeRead }
   }
 
   const unknown = { code: "command.unavailable", fate: "unknown" } as const
 
-  it("M1 unknown, its re-read open: M2 back to the base is no noop — conflict against the confirmed B", async () => {
+  it("M1 unknown, its re-read open: M2 back to the base is a noop, M1 stays", async () => {
     const { h, m2, settledBeforeRead } = await revertBehind(unknown)
-    expect(settledBeforeRead).toBeUndefined()
-    expect(await m2.settled).toEqual({ ok: false, error: conflict })
+    expect(settledBeforeRead).toMatchObject(noop)
+    expect(await m2.settled).toMatchObject(noop)
     expect(h.port.runs).toBe(1)
+    expect(h.inspect.mutations()).toMatchObject([{ state: "unknown" }])
     expect(h.fake.row(TASK, K)!.values.title).toBe("B")
   })
 
-  it("M1 failed command.internal, its re-read open: M2 back to the base is no noop — conflict", async () => {
+  it("M1 failed command.internal, its re-read open: M2 back to the base is a noop, M1 stays", async () => {
     const { h, m2, settledBeforeRead } = await revertBehind(
       { code: "command.internal", fate: "not_applied" },
       // Шлях `failed`, не `unknown` сусіднього випадку.
       (_, m1) => expect(mutationOf(shown(m1))!.state).toBe("failed")
     )
-    expect(settledBeforeRead).toBeUndefined()
-    expect(await m2.settled).toEqual({ ok: false, error: conflict })
+    expect(settledBeforeRead).toMatchObject(noop)
+    expect(await m2.settled).toMatchObject(noop)
     expect(h.port.runs).toBe(1)
+    expect(h.inspect.mutations()).toMatchObject([{ state: "failed" }])
   })
 
-  it("M1 unknown and dismissed, its re-read open: the key is busy, so M2 is no noop — conflict", async () => {
-    const { h, m2, settledBeforeRead } = await revertBehind(
-      unknown,
-      (h, m1) => {
+  it("M1 unknown and dismissed, its re-read open: the key is busy, M2 is a noop all the same", async () => {
+    const { h, card, m2, settledBeforeRead, busyBeforeRead } =
+      await revertBehind(unknown, (h, m1) => {
         mutationOf(shown(m1))!.dismiss!()
         expect(h.inspect.mutations()).toEqual([])
         expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-      }
-    )
-    expect(settledBeforeRead).toBeUndefined()
-    expect(await m2.settled).toEqual({ ok: false, error: conflict })
+      })
+    expect(settledBeforeRead).toMatchObject(noop)
+    expect(await m2.settled).toMatchObject(noop)
     expect(h.port.runs).toBe(1)
+    // `noop` не каже, що `t1` на сервері: вимога перечитати стоїть далі, і
+    // саме вона показує записане `B`.
+    expect(busyBeforeRead).toBe(true)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    expect(shown(rowOf(card))).toMatchObject({
+      state: "synced",
+      values: { title: "B" },
+    })
   })
 
-  it("M1 unknown after its re-read: the key is free but the journal holds M1, so M2 is no noop — conflict", async () => {
+  it("M1 unknown after its re-read: the key is free, M2 is a noop and the journal still holds M1", async () => {
     const { h, m2 } = await revertBehind(
       unknown,
       (h) => {
@@ -237,9 +273,51 @@ describe("ok only from the attempt's own run, which carries every given field (c
       },
       { deliverFirst: true }
     )
-    expect(await m2.settled).toEqual({ ok: false, error: conflict })
+    expect(await m2.settled).toMatchObject(noop)
     expect(h.port.runs).toBe(1)
+    expect(h.inspect.mutations()).toMatchObject([{ state: "unknown" }])
   })
+
+  // Ті самі стани з правкою замість повернення: `noop` тут був би загубленою
+  // правкою, а `run` без звірки — тихим перезаписом `B`.
+  it.each<{
+    name: string
+    refusal: CommandError
+    act?: (h: Harness, m1: RowView) => void
+    deliverFirst?: boolean
+  }>([
+    { name: "unknown, its re-read open", refusal: unknown },
+    {
+      name: "failed, its re-read open",
+      refusal: { code: "command.internal", fate: "not_applied" },
+    },
+    {
+      name: "unknown and dismissed, its re-read open",
+      refusal: unknown,
+      act: (h, m1) => {
+        mutationOf(shown(m1))!.dismiss!()
+        expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+      },
+    },
+    {
+      name: "unknown after its re-read",
+      refusal: unknown,
+      act: (h) => expect(h.inspect.keyBusy(TASK, K)).toBe(false),
+      deliverFirst: true,
+    },
+  ])(
+    "M1 $name: a changed M2 waits for the row and gets conflict against the confirmed B",
+    async ({ refusal, act, deliverFirst = false }) => {
+      const { h, m2, settledBeforeRead } = await revertBehind(refusal, act, {
+        deliverFirst,
+        title: "c",
+      })
+      if (!deliverFirst) expect(settledBeforeRead).toBeUndefined()
+      expect(await m2.settled).toEqual({ ok: false, error: conflict })
+      expect(h.port.runs).toBe(1)
+      expect(h.fake.row(TASK, K)!.values.title).toBe("B")
+    }
+  )
 
   /**
    * M1 `{ title: "B" }` (base t1): the server commits B, then answers with
@@ -273,96 +351,144 @@ describe("ok only from the attempt's own run, which carries every given field (c
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
     expect(h.inspect.mutations()).toEqual([])
     const m2 = h.core.update(TASK, K, values, both(version))
+    // Спроба вже стартувала над старим рядком: `ok` запису лінивого поля
+    // чекає читання, якого відповідь `run` не несе.
+    h.fake.hold = undefined
+    h.fake.deliverAll()
     const result = await m2.settled
     vi.useRealTimers()
     return { h, result }
   }
 
-  it("PA: M1 answered internal after its commit (applied — unknown), dismissed, re-read timed out — M2 back to the base runs and the server refuses it", async () => {
+  it("PA: M1 answered internal after its commit (applied — unknown), dismissed, re-read timed out — M2 back to the base sends nothing and writes nothing over B", async () => {
     const { h, result } = await afterTimedOutReread(
       { code: "command.internal", fate: "applied" },
       (m1) => mutationOf(shown(m1))!.dismiss!(),
       { title: "t1" }
     )
-    expect(result).toMatchObject({ ok: false, error: refusedByServer })
-    expect(h.port.runs).toBe(2)
-    expect(ops(h)[1]).toMatchObject({
-      values: { title: "t1" },
-      expectedValues: { title: "t1" },
-    })
+    expect(result).toMatchObject(noop)
+    expect(h.port.runs).toBe(1)
     expect(h.fake.row(TASK, K)!.values.title).toBe("B")
   })
 
-  it("PA2: M1 unknown, dismissed, re-read timed out — M2 back to the base runs and the server refuses it", async () => {
+  it("PA2: M1 unknown, dismissed, re-read timed out — M2 back to the base sends nothing and writes nothing over B", async () => {
     const { h, result } = await afterTimedOutReread(
       unknown,
       (m1) => mutationOf(shown(m1))!.dismiss!(),
       { title: "t1" }
     )
-    expect(result).toMatchObject({ ok: false, error: refusedByServer })
-    expect(h.port.runs).toBe(2)
+    expect(result).toMatchObject(noop)
+    expect(h.port.runs).toBe(1)
     expect(h.fake.row(TASK, K)!.values.title).toBe("B")
   })
 
-  it("PA3: as PA, M2 with another changed field — the run carries title too; nothing is written", async () => {
+  it("PA3: as PA, M2 with another changed field — the run carries that field alone; B stays", async () => {
     const { h, result } = await afterTimedOutReread(
       { code: "command.internal", fate: "applied" },
       (m1) => mutationOf(shown(m1))!.dismiss!(),
       { title: "t1", notes: "n" }
     )
-    expect(result).toMatchObject({ ok: false, error: refusedByServer })
-    expect(ops(h)[1]).toMatchObject({
-      values: { title: "t1", notes: "n" },
-      expectedValues: { title: "t1", notes: "body 1" },
+    expect(result).toMatchObject({ ok: true })
+    const { values, expectedValues } = ops(h)[1]!
+    expect({ values, expectedValues }).toEqual({
+      values: { notes: "n" },
+      expectedValues: { notes: "body 1" },
     })
     expect(h.fake.row(TASK, K)!.values).toMatchObject({
       title: "B",
-      notes: "body 1",
+      notes: "n",
     })
   })
 
-  it("PB: a key without an owner — M1 committed B and answered internal (applied — unknown), dismissed; M2 back to the base gets conflict, not ok", async () => {
-    const h = harness()
-    await mounted(h)
-    seed(h.fake, 2, 2)
-    const loose = key(2)
-    const version = h.fake.row(TASK, loose)!.version
-    h.port.hold = true
-    h.port.refuse = { code: "command.internal", fate: "applied" }
-    const m1 = h.core.update(
-      TASK,
-      loose,
-      { title: "B" },
-      { expectedVersion: version, baseValues: { title: "t2" } }
-    )
-    await settle()
-    h.fake.edit(TASK, loose, { title: "B" })
-    h.port.release()
-    await m1.settled
-    h.port.refuse = undefined
-    h.port.hold = false
-    await settle()
-    expect(h.inspect.keyBusy(TASK, loose)).toBe(false)
-    const refused: AnyMutationStatus = statusSourceOf(m1)!.status()
-    refused.dismiss!()
-    const m2 = h.core.update(
-      TASK,
-      loose,
-      { title: "t2" },
-      { expectedVersion: version, baseValues: { title: "t2" } }
-    )
-    expect(await m2.settled).toEqual({ ok: false, error: conflict })
-    expect(h.fake.row(TASK, loose)!.values.title).toBe("B")
-  })
+  // Рядок сховища застарів, і передперевірка розбіжності не бачить: чуже чи
+  // загублене `B` береже лише CAS сервера за полями.
+  it.each<{ name: string; refusal: CommandError; values: Values }>([
+    {
+      name: "PA, applied",
+      refusal: { code: "command.internal", fate: "applied" },
+      values: { title: "c" },
+    },
+    { name: "PA2, unknown", refusal: unknown, values: { title: "c" } },
+    {
+      name: "PA3, applied, with another field",
+      refusal: { code: "command.internal", fate: "applied" },
+      values: { title: "c", notes: "n" },
+    },
+  ])(
+    "$name: M1 dismissed, its re-read timed out — a changed M2 runs over the stale row and the server refuses it by fields",
+    async ({ refusal, values }) => {
+      const { h, result } = await afterTimedOutReread(
+        refusal,
+        (m1) => mutationOf(shown(m1))!.dismiss!(),
+        values
+      )
+      expect(result).toMatchObject({ ok: false, error: conflict })
+      expect(h.port.runs).toBe(2)
+      expect(ops(h)[1]).toMatchObject({
+        values,
+        expectedValues: { title: "t1" },
+      })
+      expect(h.fake.row(TASK, K)!.values).toMatchObject({
+        title: "B",
+        notes: "body 1",
+      })
+    }
+  )
 
-  it("a free key with an empty journal: a revert to the base still runs with every given field", async () => {
+  it.each([
+    { title: "t2", outcome: noop, does: "back to the base sends nothing" },
+    {
+      title: "c",
+      outcome: { ok: false, error: conflict },
+      does: "with a change gets conflict, not ok",
+    },
+  ])(
+    "PB: a key without an owner — M1 committed B and answered internal (applied — unknown), dismissed; M2 $does, B stays",
+    async ({ title, outcome }) => {
+      const h = harness()
+      await mounted(h)
+      seed(h.fake, 2, 2)
+      const loose = key(2)
+      const version = h.fake.row(TASK, loose)!.version
+      h.port.hold = true
+      h.port.refuse = { code: "command.internal", fate: "applied" }
+      const m1 = h.core.update(
+        TASK,
+        loose,
+        { title: "B" },
+        { expectedVersion: version, baseValues: { title: "t2" } }
+      )
+      await settle()
+      h.fake.edit(TASK, loose, { title: "B" })
+      h.port.release()
+      await m1.settled
+      h.port.refuse = undefined
+      h.port.hold = false
+      await settle()
+      expect(h.inspect.keyBusy(TASK, loose)).toBe(false)
+      const refused: AnyMutationStatus = statusSourceOf(m1)!.status()
+      refused.dismiss!()
+      const m2 = h.core.update(
+        TASK,
+        loose,
+        { title },
+        { expectedVersion: version, baseValues: { title: "t2" } }
+      )
+      expect(await m2.settled).toMatchObject(outcome)
+      expect(h.port.runs).toBe(1)
+      expect(h.fake.row(TASK, loose)!.values.title).toBe("B")
+    }
+  )
+
+  it("a free key with an empty journal: the run carries the changed field alone", async () => {
     const h = harness()
     const { version } = await mounted(h)
     const m = h.core.update(TASK, K, { title: "t1", notes: "n" }, both(version))
     expect(await m.settled).toMatchObject({ ok: true })
-    expect(ops(h)[0]).toMatchObject({
-      values: { title: "t1", notes: "n" },
-      expectedValues: { title: "t1", notes: "body 1" },
+    const { values, expectedValues } = ops(h)[0]!
+    expect({ values, expectedValues }).toEqual({
+      values: { notes: "n" },
+      expectedValues: { notes: "body 1" },
     })
   })
 })
@@ -987,6 +1113,59 @@ describe("a confirmed row is the only stored base (client-write.md «Дельт�
     watch(client.core.view({ kind: "keys", object: TASK, keys: [K] }))
     expect(client.inspect.versionEpochs().current).toBeNull()
     await refusedOver(fake, client, version)
+  })
+
+  // Без `baseValues` перечитування старту немає: пару доводить лише дріт.
+  it("after hydration a command without a base carries the epoch of the row, not of the session: conflict, the foreign value is kept", async () => {
+    const { fake, snapshot, version } = await snapshotOf(true)
+    const client = coreOver(fake)
+    client.core.hydrate(snapshot)
+    watch(client.core.view({ kind: "keys", object: TASK, keys: [K] }))
+    expect(client.inspect.versionEpochs().current).toBeNull()
+    expect(stored(client.core)).toMatchObject({ version, versionEpoch: EPOCH })
+    expect(fake.epoch).toBe(OTHER_EPOCH)
+    const m = client.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(client.runs.n).toBe(1)
+    expect(fake.row(TASK, K)).toMatchObject({
+      version,
+      values: { title: "theirs" },
+    })
+  })
+
+  it("the first answer of another epoch after a mixed snapshot: a command without a base carries the epoch of the held row (PROBE-H2)", async () => {
+    const { fake, snapshot, version } = await snapshotOf(true)
+    const client = coreOver(fake)
+    client.core.hydrate(snapshot)
+    fake.hold = (read) => isKeys(read) && keysOf(read.query).includes(K)
+    watch(client.core.view({ kind: "keys", object: TASK, keys: [K] }))
+    const other = client.core.view({
+      kind: "keys",
+      object: TASK,
+      keys: [key(2)],
+    })
+    watch(other)
+    other.refresh()
+    await settle()
+    expect(client.inspect.versionEpochs().current).toBe(OTHER_EPOCH)
+    expect(stored(client.core)).toMatchObject({ version, versionEpoch: EPOCH })
+    const m = client.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    })
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(fake.row(TASK, K)!.version).toBe(version)
+    expect(fake.row(TASK, K)!.values.deletionMark).not.toBe(true)
   })
 
   it("the first answer of another epoch after a mixed snapshot: a row of the old epoch is no base (PROBE-H2)", async () => {

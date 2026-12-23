@@ -104,6 +104,7 @@ import {
   type ModelEntry,
   type WriteCall,
 } from "./journal-model"
+import { keyReadsOf, queueErasures } from "./journal-facts"
 import { coreJournalJudges } from "./core-model-judged"
 import {
   answeredOk,
@@ -886,10 +887,6 @@ export async function runModelOn(
   // `slot` — запис сховища: слот, що зник і з'явився знову між двома
   // перевірками, — вже інший слот, і його не порівнюємо з тим, що був.
   const wasRemoved = new Map<string, { divergent: boolean; slot: object }>()
-  // Ключі задач у сховищі на попередній перевірці: слот, що зник між
-  // перевірками, міг стати `removed` і піти (витіснення, звільнення) за один
-  // крок — перехід, що стирає чергу ключа, модель тоді не бачить.
-  let storedTasks = new Set<Key>()
   const maxVersion = new Map<string, number>()
   const storeVersion = new Map<string, number>()
   // Версії порівнюються в межах однієї епохи: до першого перемикання
@@ -1207,14 +1204,12 @@ export async function runModelOn(
     if (capturedLines !== undefined && capturedLines !== "unknown")
       pairs.add(capturedLines)
     for (const scope of pairs)
-      if (scope !== null && grantDenies(g, TASK, scope)) {
-        writes.eraseScope(scope)
-        writes.eraseKeys(
-          taskScopes.filter(([, at]) => at === scope).map(([k]) => k)
-        )
-      }
+      if (scope !== null && grantDenies(g, TASK, scope))
+        erasures.purgePair(scope, taskScopes)
+    // Чи була пара у сховищі, класифікатор не знає: «невідомо» — для кожної.
     for (const scope of SCOPES)
-      if (grantDenies(g, TASK, scope)) judges?.purgeScope(scope)
+      if (!pairs.has(scope) && grantDenies(g, TASK, scope))
+        judges?.purgeScope(scope)
     // Звужений об'єкт: значення — лише з читання, що надійшло на сервер після
     // заміни (прохід звуження й надгробок пари — `docs/architecture/client-data.md`
     // «Сховища, власність рядка й версія», «Втрата доступу»).
@@ -1574,9 +1569,7 @@ export async function runModelOn(
     if (sizes.pairBurials > 2)
       fail(label, `pair burials ${sizes.pairBurials} > 2 objects`)
 
-    const tasksNow = new Set(objectOf(TASK).rows.keys())
-    for (const k of storedTasks) if (!tasksNow.has(k)) writes.mayErase(k)
-    storedTasks = tasksNow
+    erasures.check()
     for (const name of [TASK, ORG]) {
       const o = objectOf(name)
       for (const k of o.rows.keys()) {
@@ -1618,11 +1611,6 @@ export async function runModelOn(
             const entry = name === TASK ? journal.get(k) : undefined
             if (entry !== undefined && entry.created < checks)
               entry.erased = true
-            if (name === TASK) writes.eraseKeys([k])
-          }
-          if (name === TASK) {
-            writes.mayErase(k)
-            writes.removedSlot(k)
           }
           wasRemoved.set(id(name, k), {
             divergent: e.removed.divergent,
@@ -1884,7 +1872,6 @@ export async function runModelOn(
               .map((h) => h.getSnapshot().rows),
           journal: () => inspect.mutations(),
           violation: (message) => asyncViolations.push(message),
-          now: () => clock,
         })
   const watched = createWriteModel({
     stored: (key) => objectOf(TASK).rows.get(key),
@@ -1900,39 +1887,19 @@ export async function runModelOn(
     rowsOf: (key) => rowsOf(key),
     mutations: () => inspect.mutations(),
     journalSize: () => inspect.serviceSizes().journal,
-    keyReads: (key, from) => {
-      const ref = objectOf(TASK).ref
-      return fake.log.slice(from).flatMap((entry) => {
-        const q = entry.query as
-          | {
-              object?: { kind: string; name: string }
-              id?: unknown
-              where?: { op?: unknown; value?: unknown }
-            }
-          | undefined
-        if (
-          q?.object?.kind !== ref.kind ||
-          q.object.name !== ref.name ||
-          "tabularSection" in q
-        )
-          return []
-        const value = q.where?.value
-        const byKey =
-          q.id === key ||
-          (q.where?.op === "in" &&
-            Array.isArray(value) &&
-            value.length === 1 &&
-            value[0] === key)
-        return byKey
-          ? [entry.response !== undefined || entry.error !== undefined]
-          : []
-      })
-    },
+    keyReads: (key, from) => keyReadsOf(fake, objectOf(TASK).ref, key, from),
     limiterFree: () => fake.inFlight < DEFAULT_CORE_LIMITS.readParallel,
     removed: (key) => objectOf(TASK).rows.get(key)?.removed !== undefined,
     staleClient: () => staled.has(TASK),
+    dateErasures: () => erasures.check(),
   })
   const writes = judges === undefined ? watched : judges.watch(watched)
+  const erasures = queueErasures({
+    fake,
+    slots: () => objectOf(TASK).rows,
+    queues: writes,
+    classifier: judges,
+  })
   /** Binds the `run`s that arrived to the calls of the write profile. */
   const bindRuns = () => {
     if (write === undefined) return
@@ -2080,7 +2047,6 @@ export async function runModelOn(
     const heard = (answer: "ok" | CommandError["code"], reason?: string) => {
       const bound = held.arrived?.bound
       if (bound === undefined) return
-      judges?.heard(bound.call, answer)
       bound.answer = answer
       bound.reason = reason
       // CAS фейка за полями відмовив: Ж2 судив стан, де база розійшлась.
@@ -3804,7 +3770,6 @@ export async function runModelOn(
       object === TASK && objectOf(TASK).sections.get(K1, "lines") !== undefined
     act()
     if (closed !== undefined) return undefined
-    if (object === TASK) judges?.purgeScope(scope)
     dropOwedPair(object, scope, stored)
     const purgedKeys = {
       object,
@@ -3824,10 +3789,7 @@ export async function runModelOn(
       }
       // Ядро стирає черги ключів зі спробою цього скоупу чи невідомого й
       // ключі, чиї рядки прибрано з пари (`eraseScope`, `erase`).
-      writes.eraseScope(scope)
-      writes.eraseKeys(
-        [...stored].filter(([, at]) => at === scope).map(([k]) => k)
-      )
+      erasures.purgePair(scope, stored)
     }
     for (const k of purgedKeys.keys) markPurged(id(object, k))
     // Власник без шапки в сховищі, чиї рядки ТЧ прибрано, — прибраний;
@@ -4193,8 +4155,7 @@ export async function runModelOn(
             if (a.result === undefined && a.key === target) a.purged = true
           const entry = journal.get(target)
           if (entry !== undefined) entry.erased = true
-          writes.eraseKeys([target])
-          judges?.purge([target])
+          erasures.purge([target])
         }
         purgedKeys = { object, keys: [target] }
         dropOwedKey(object, target)
@@ -4727,8 +4688,11 @@ export async function runModelOn(
         }
         fake.setVisibleScopes(visibility)
         if (write !== undefined) {
-          if (s.cancel && rowsOf(k)[0]?.state === "removed")
+          if (s.cancel && rowsOf(k)[0]?.state === "removed") {
+            // Чергу стерто до дії: кого покрила мутація, судять із нею.
+            erasures.check()
             writeAct(k, "cancel", label)
+          }
           break
         }
         const entry = journal.get(k)
@@ -6170,13 +6134,13 @@ export const RIGHTS_BUDGET_MS = 600_000
  * судять О1–О4. `CORE_MODEL_RUNS` діє в обох режимах.
  */
 // Закріплено рішенням архітекторки 25.11: зелені на повному числі прогонів.
-// Сид запису — 2, не 1: сценарії черги ключа зсунули шлях сида 1, і він
-// не набирав лічильника (г) повтору після `rebase`.
+// Сид запису — 126, не 2: поля, рівні базі, вже не йдуть, і шлях сида 2 не
+// дає ні відмови `fields` від CAS, ні стирання повторною «рядка немає».
 export const PINNED_SEEDS = {
   plain: 1,
   rights: 1,
   signals: 1,
-  write: 2,
+  write: 126,
   wide: 1,
 } as const
 export const searchOracles = process.env.CORE_MODEL_SEED === "random"

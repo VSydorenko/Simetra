@@ -972,7 +972,7 @@ export function createCore(options: {
   const pendingWrites = new Map<ObjectName, number>()
   const source: StoreSource = {
     close: () => batcher.close(),
-    run: (operation) => batcher.run(operation),
+    run: (part) => batcher.run(part),
     lease: () => {
       let held: ObjectName[] | undefined = []
       return {

@@ -1,27 +1,23 @@
-import type { WriteFate } from "simetra/model"
+import { readPartToWire, type WriteFate } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { DataError, what } from "../../errors"
-import type { FakeReadLog, FakeSource } from "../testing/fake-source"
+import { createFakeSource } from "../testing/fake-source"
 import {
-  DEFAULT_CORE_LIMITS,
   type Key,
   type MutationStatus,
   type RowView,
   type Values,
 } from "../types"
 import {
-  FREE,
-  HELD,
   emptyUnits,
   erasureClassifier,
-  keyReadHeld,
+  queueErasures,
   unknownOverBound,
   type Erasure,
-  type KeyHold,
   type Tri,
   type Unknown,
 } from "./journal-facts"
-import type { AnyMutationStatus } from "./core-support"
+import { OBJECTS, key, type AnyMutationStatus } from "./core-support"
 import type { ExpectedBase } from "./journal-base"
 import {
   confirmedCells,
@@ -31,6 +27,7 @@ import {
   judgeCovered,
   judgeFull,
   judgeNoRun,
+  judgeNoop,
   judgeReplaced,
   judgeWire,
   judgeWrite,
@@ -63,13 +60,15 @@ interface Made {
   seen?: number
   step?: number
   before?: [JudgedCall, JudgedState, boolean][]
-  busyAt?: boolean | KeyHold
   /** The expected base by field; else the caller's. */
   expected?: Readonly<Record<string, ExpectedBase>>
   accepted?: boolean
   full?: boolean
   status?: Partial<AnyMutationStatus> & { state: MutationStatus["state"] }
   inJournal?: boolean
+  /** The shared facts: it left for a newer call. */
+  left?: Tri
+  acted?: boolean
   erasedAt?: number
   erased?: Erasure
   fate?: WriteFate
@@ -90,8 +89,6 @@ const call = (m: Made): JudgedCall => ({
   before: new Map(
     (m.before ?? []).map(([p, state, inJournal]) => [p, { state, inJournal }])
   ),
-  busyAt:
-    typeof m.busyAt === "object" ? m.busyAt : m.busyAt === true ? HELD : FREE,
   expected: (f) => m.expected?.[f] ?? { values: [m.base?.[f]] },
   accepted: () => m.accepted ?? true,
   full: () => m.full ?? false,
@@ -100,6 +97,9 @@ const call = (m: Made): JudgedCall => ({
       ? undefined
       : ({ id: `m${m.seq}`, ...m.status } as MutationStatus),
   inJournal: () => m.inJournal ?? true,
+  left: () => m.left ?? false,
+  acted: () => m.acted ?? false,
+  started: () => true,
   erased: () =>
     m.erased ??
     (m.erasedAt === undefined
@@ -234,123 +234,208 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
     })
   })
 
-  it("ЗП-2 excuses a field sent equal to its base", () => {
-    const c = call({ seq: 0, values: { title: "a" }, base: { title: "a" } })
-    const wire = { values: { title: "a" }, expected: { title: "a" } }
-    expect(failures((v) => judgeWire(c, wire, v))).toEqual([
-      { judge: "Б2", pass: false, label: "ЗП-2" },
-    ])
+  describe("Б2: exactly the fields that differ from the base go", () => {
+    const red = [{ judge: "Б2", pass: false, label: undefined }]
+    const base = { title: "a", notes: "x" }
+
+    it.each([
+      { name: "the changed field alone", sent: { title: "b" }, failed: [] },
+      { name: "a field equal to its base too", sent: { ...base, title: "b" } },
+      { name: "none of the changed", sent: {} },
+    ])("the run carries $name", ({ sent, failed = red }) => {
+      const c = call({ seq: 0, values: { title: "b" }, base })
+      const wire = {
+        values: sent,
+        expected: Object.fromEntries(
+          Object.keys(sent).map((f) => [f, base[f as keyof typeof base]])
+        ),
+      }
+      expect(failures((v) => judgeWire(c, wire, v))).toEqual(failed)
+    })
+
+    const noopStatus = {
+      state: "settled",
+      result: {
+        ok: true,
+        key: K,
+        rows: [undefined],
+        writtenVersions: [undefined],
+        versionEpoch: undefined,
+      },
+    } as const
+    const row = { ref: K, version: 2, values: {} }
+    const written = {
+      state: "settled",
+      result: { ...noopStatus.result, rows: [row], writtenVersions: [2] },
+    } as unknown as NonNullable<Made["status"]>
+    const refusal = (state: JudgedState) =>
+      call({ seq: 0, values: { title: "b" }, base, status: { state } })
+    it.each<{
+      name: string
+      values: Values
+      status: NonNullable<Made["status"]>
+      /** The state of a refusal `failed` before the call, now. */
+      now?: JudgedState
+      failed?: typeof red
+    }>([
+      { name: "nothing changed", values: {}, status: noopStatus, failed: [] },
+      {
+        name: "a change",
+        values: { title: "b" },
+        status: { state: "queued" },
+        failed: [],
+      },
+      {
+        name: "a change settled as a noop",
+        values: { title: "b" },
+        status: noopStatus,
+      },
+      {
+        name: "nothing changed, in the journal",
+        values: {},
+        status: { state: "pending" },
+      },
+      {
+        name: "nothing changed, settled with a row",
+        values: {},
+        status: written,
+      },
+      {
+        name: "a noop that took a refusal out",
+        values: {},
+        status: noopStatus,
+        now: "settled",
+      },
+    ])("at the call: $name", ({ values, status, now, failed = red }) => {
+      const c = call({
+        seq: 1,
+        values,
+        base,
+        status,
+        before: [[refusal(now ?? "failed"), "failed", true]],
+      })
+      expect(failures((v) => judgeNoop(c, v))).toEqual(failed)
+    })
   })
 
-  describe("ЗП-3 over a covered refusal", () => {
-    // Без бази: покрита правка з базою, яка нічого не записала, виходить і на
-    // осіданні, тож її ЗП-3 не вибачає (нижче).
-    const f = (erasedAt?: number, base?: Values) =>
+  // І-поле судять в обидва боки: відмова лишилась під покриттям — дві правки
+  // одного поля; вийшла без нього — правку загублено мовчки.
+  describe("І-поле after a step, both ways", () => {
+    const older = (over: Partial<Made> = {}) =>
       call({
-        seq: 0,
-        values: { title: "b" },
-        base,
-        status: { state: "failed", cancel: noop },
-        ...(erasedAt === undefined ? {} : { erasedAt }),
-      })
-    const m = (
-      older: JudgedCall,
-      over: { busyAt?: boolean; state?: JudgedState; step?: number }
-    ) =>
-      call({
-        seq: 1,
-        step: over.step ?? 3,
-        values: { title: "c" },
-        base: { title: "b" },
-        busyAt: over.busyAt ?? false,
-        before: [[older, over.state ?? "failed", true]],
-      })
-    const label = (older: JudgedCall, newer: JudgedCall) =>
-      failed((v) => judgeCovered([older, newer], v))
-
-    it("stays: the key was busy at the call", () => {
-      const older = f()
-      expect(label(older, m(older, { busyAt: true }))).toBe("ЗП-3")
-    })
-    it("stays: the refusal was in flight at the call (В22)", () => {
-      const older = f()
-      expect(label(older, m(older, { state: "pending" }))).toBe("ЗП-3")
-    })
-    it("stays: the refusal was erased after the call (А2)", () => {
-      const older = f(5)
-      expect(label(older, m(older, { step: 3 }))).toBe("ЗП-3")
-    })
-    it("not excused: an edit with a base that wrote nothing; an unknown one stays", () => {
-      const based = f(undefined, { title: "a" })
-      expect(label(based, m(based, { busyAt: true }))).toBeUndefined()
-      expect(label(based, m(based, { state: "pending" }))).toBeUndefined()
-      const lost = call({
         seq: 0,
         values: { title: "b" },
         base: { title: "a" },
-        status: { state: "unknown", dismiss: noop },
-        fate: "unknown",
+        status: { state: "failed", cancel: noop },
+        ...over,
       })
-      expect(label(lost, m(lost, { state: "pending" }))).toBe("ЗП-3")
+    const gone = (over: Partial<Made> = {}) =>
+      older({
+        status: { state: "settled", result: { ok: false } as never },
+        inJournal: false,
+        ...over,
+      })
+    const lost = { state: "unknown", dismiss: noop } as const
+    const newer = (over: Partial<Made> = {}) =>
+      call({
+        seq: 1,
+        values: { title: "c" },
+        base: { title: "b" },
+        status: { state: "pending" },
+        ...over,
+      })
+    const run = (...calls: JudgedCall[]) => {
+      const verdict = (v: Verdict) => judgeCovered(calls, v)
+      return failures(verdict).length > 0 ? "red" : "green"
+    }
+
+    it("a refusal stays: red under a call of the journal that covers it", () => {
+      expect(run(older(), newer())).toBe("red")
+      expect(run(older(), newer({ values: { notes: "c" } }))).toBe("green")
+      expect(run(older(), newer({ base: undefined }))).toBe("green")
+      expect(run(older(), newer({ inJournal: false }))).toBe("green")
+      expect(run(older(), newer({ accepted: false }))).toBe("green")
+      expect(run(older({ left: true }))).toBe("red")
     })
-    it("not excused: a settled refusal on a free key, erased or not before", () => {
-      const older = f()
-      expect(label(older, m(older, {}))).toBeUndefined()
-      const erased = f(1)
-      expect(label(erased, m(erased, { step: 3 }))).toBeUndefined()
+    it("an erased one stays: red under any newer call", () => {
+      const erased = older({ erasedAt: 1 })
+      expect(run(erased, newer({ values: { notes: "c" } }))).toBe("red")
+      expect(run(erased)).toBe("green")
+    })
+    it("a refusal left: red unless a newer call took it, or its user", () => {
+      expect(run(gone(), newer())).toBe("red")
+      expect(run(gone({ left: true }), newer())).toBe("green")
+      expect(run(gone({ acted: true }))).toBe("green")
+      expect(run(gone({ accepted: false }))).toBe("green")
+    })
+    // Долі `unknown` людина ще не бачила: видима до `ok` новішої, немає після.
+    it("an unknown one stays under a call made before its settle, not under one made over it", () => {
+      const unknown = older({ status: lost, fate: "unknown" })
+      expect(
+        run(unknown, newer({ before: [[unknown, "pending", true]] }))
+      ).toBe("green")
+      expect(
+        run(unknown, newer({ before: [[unknown, "unknown", true]] }))
+      ).toBe("red")
+      expect(run(older({ status: lost, fate: "unknown", left: true }))).toBe(
+        "red"
+      )
+      expect(run(gone({ fate: "unknown" }), newer())).toBe("red")
+    })
+    it("an unknown erasure is counted, not judged", () => {
+      const maybe: Erasure = { kind: "unknown", cause: "Н-1", step: 0 }
+      const calls = [
+        older({ erased: maybe }),
+        newer({ values: { notes: "c" } }),
+      ]
+      expect(unknowns((v) => judgeCovered(calls, v))).toEqual(["Н-1"])
+      expect(run(...calls)).toBe("green")
     })
   })
 
-  describe("ЗП-3 over a replacement at the call", () => {
+  describe("a replacement at the call", () => {
     const older = call({
       seq: 0,
       values: { title: "b" },
       base: { title: "a" },
     })
-    const by = (values: Values, method: "update" | "line" = "update") =>
-      call({
-        seq: 1,
-        values,
-        method,
-        ...(method === "line" ? { line: L } : {}),
-      })
-
-    it("excuses a call without a base that carries the fields of the refusal", () => {
-      expect(failed((v) => judgeReplaced(by({ title: "c" }), [older], v))).toBe(
-        "ЗП-3"
+    const by = (over: Partial<Made>) =>
+      failures((v) =>
+        judgeReplaced(
+          call({
+            seq: 1,
+            values: { title: "c" },
+            base: { title: "b" },
+            ...over,
+          }),
+          [older],
+          v
+        )
       )
-    })
-    it("not another field, nor another cell", () => {
-      expect(
-        failed((v) => judgeReplaced(by({ notes: "c" }), [older], v))
-      ).toBeUndefined()
-      expect(
-        failed((v) => judgeReplaced(by({ title: 1 }, "line"), [older], v))
-      ).toBeUndefined()
-    })
-    it("a covering call passes", () => {
-      const covering = call({
-        seq: 1,
-        values: { title: "c" },
-        base: { title: "b" },
-      })
-      expect(failures((v) => judgeReplaced(covering, [older], v))).toEqual([])
+
+    it("passes only for a call that covers the refusal", () => {
+      expect(by({})).toEqual([])
+      expect(by({ base: undefined })).toHaveLength(1)
+      expect(by({ values: { notes: "c" } })).toHaveLength(1)
+      expect(by({ method: "line", line: L })).toHaveLength(1)
     })
   })
 
-  it("ЗП-3 excuses data.journal-full of a covering call only on a busy key", () => {
+  it("data.journal-full of a covering call is red, on a busy key too", () => {
     const f = call({ seq: 0, values: { title: "b" }, base: { title: "a" } })
-    const m = (busyAt: boolean) =>
+    const m = (state: JudgedState, base?: Values) =>
       call({
         seq: 1,
         values: { title: "c" },
-        base: { title: "b" },
+        base,
         full: true,
-        busyAt,
-        before: [[f, "failed", true]],
+        before: [[f, state, true]],
       })
-    expect(failed((v) => judgeFull(m(true), v))).toBe("ЗП-3")
-    expect(failed((v) => judgeFull(m(false), v))).toBeUndefined()
+    const full = (c: JudgedCall) => failures((v) => judgeFull(c, v))
+    expect(full(m("failed", { title: "b" }))).toHaveLength(1)
+    expect(full(m("unknown", { title: "b" }))).toHaveLength(1)
+    expect(full(m("pending", { title: "b" }))).toEqual([])
+    expect(full(m("failed"))).toEqual([])
   })
 
   describe("ЗП-4 of the action table", () => {
@@ -480,7 +565,7 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
     })
   })
 
-  describe("ЗП-4 and ЗП-3 of the binding to the snapshot", () => {
+  describe("ЗП-4 of the binding to the snapshot", () => {
     const c = call({ seq: 0, values: { title: "b" }, base: { title: "a" } })
     const act = (over: Partial<JudgedAction>): JudgedAction => ({
       subject: {},
@@ -523,20 +608,15 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
         )
       ).toEqual([])
     })
-    it("excuses an overwrite refused journal-full only on a busy key", () => {
-      const made = (busyAt: boolean) =>
-        call({
-          seq: 1,
-          values: { title: "b" },
-          base: { title: "x" },
-          full: true,
-          busyAt,
-        })
+    it("never excuses an overwrite refused journal-full", () => {
+      const made = call({
+        seq: 1,
+        values: { title: "b" },
+        base: { title: "x" },
+        full: true,
+      })
       expect(
-        label(act({ what: "overwrite", effect: false, made: made(true) }))
-      ).toBe("ЗП-3")
-      expect(
-        label(act({ what: "overwrite", effect: false, made: made(false) }))
+        label(act({ what: "overwrite", effect: false, made }))
       ).toBeUndefined()
     })
   })
@@ -616,12 +696,14 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
       over: {
         statuses?: [Rec, MutationStatus][]
         answers?: { asked: Key[]; found: Key[] }[]
+        readsInFlight?: boolean
       } = {}
     ) => {
       c.observe({
         statuses: new Map(over.statuses ?? []),
         rows: new Map([[K, r]]),
         answers: over.answers ?? [],
+        readsInFlight: over.readsInFlight ?? false,
       })
       step++
     }
@@ -726,6 +808,28 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
     expect(c.of(a)).toEqual({ kind: "unknown", cause: "Н-3", step: 0 })
   })
 
+  // Рядок видалено, доки його не показував жоден вигляд: показ переходу не
+  // датує, тож правку, зроблену після видалення, він не стирає.
+  it.each<{ by: string; before: ("synced" | undefined)[] }>([
+    { by: "shown, then hidden from the views", before: ["synced", undefined] },
+    { by: "never shown", before: [undefined] },
+  ])(
+    "unknown Н-3: a row first shown removed was not shown the moment before: $by",
+    ({ before }) => {
+      const { c, make, shown, moment } = setup()
+      for (const state of before)
+        moment(state === undefined ? undefined : shown(state))
+      const step = before.length
+      const a = make()
+      moment(shown("removed"))
+      expect(c.of(a)).toEqual({ kind: "unknown", cause: "Н-3", step })
+      // Далі епізод уже показано: новий виклик він не чіпає.
+      const b = make()
+      moment(shown("removed"))
+      expect(c.of(b)).toEqual({ kind: "kept" })
+    }
+  )
+
   it("sticky: an unknown stays unknown after an exact cause, an erasure keeps its step", () => {
     const { c, make, shown, moment, noRow } = setup()
     const a = make()
@@ -733,9 +837,10 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
     c.purge(K)
     expect(c.of(a)).toEqual({ kind: "unknown", cause: "Н-3", step: 0 })
     const b = make()
+    moment(shown("synced"))
     moment(shown("removed"))
     moment(shown("removed"), { answers: [noRow] })
-    expect(c.of(b)).toEqual({ kind: "erased", step: 1 })
+    expect(c.of(b)).toEqual({ kind: "erased", step: 2 })
   })
 
   // Н-5 вузький: пара стирає лише черги, чий ключ міг мати її скоуп від
@@ -748,6 +853,7 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
         statuses: new Map(),
         rows: new Map(),
         answers: [],
+        readsInFlight: false,
         scopes: new Map<Key, (string | undefined)[]>([
           [K, ["s1"]],
           ["k2", ["s2"]],
@@ -765,50 +871,143 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
     expect(c.of(d)).toEqual({ kind: "unknown", cause: "Н-5", step: 0 })
   })
 
-  describe("the re-read holds the key: held, free, unknown Н-4", () => {
-    const card = (key: Key) =>
-      ({ query: { object: {}, id: key } }) as unknown as FakeReadLog
-    const fake = (pending: FakeReadLog[], log: FakeReadLog[], inFlight = 0) =>
-      ({
-        pending: pending.map((l) => ({ query: l.query, log: l })),
-        log,
-        inFlight,
-      }) as unknown as Pick<FakeSource, "pending" | "log" | "inFlight">
-    const full = DEFAULT_CORE_LIMITS.readParallel
-    /** Refused at log index `from`, clock 1000; judged at `now`. */
-    const held = (
-      f: Pick<FakeSource, "pending" | "log" | "inFlight">,
-      from: number,
-      now = 1000
-    ) => keyReadHeld(f, K, { from, at: 1000 }, now)
-    it("held: the fake holds a read of the key received since the refusal", () => {
-      const read = card(K)
-      expect(held(fake([read], [read]), 0)).toEqual({ kind: "held" })
-      expect(held(fake([read], [read]), 1)).toEqual({ kind: "free" })
+  // Одиниця стирання — черга ключа, як у ядрі (`eraseScope`): переїзд рядка
+  // дає двом викликам ключа різні скоупи, а стирає їх пара одного.
+  it("unknown Н-5: a pair purge takes the whole queue of the key, by the scope of one call of it", () => {
+    const { c, make } = setup()
+    const scoped = (scope: string) =>
+      c.observe({
+        statuses: new Map(),
+        rows: new Map(),
+        answers: [],
+        readsInFlight: false,
+        scopes: new Map([
+          [K, [scope]],
+          ["k2", ["s2"]],
+        ]),
+      })
+    scoped("s1")
+    const moved = make()
+    scoped("s2")
+    const later = make()
+    const other = make("k2")
+    scoped("s2")
+    c.purgeScope("s1")
+    const unknown = { kind: "unknown", cause: "Н-5", step: 0 }
+    expect([moved, later, other].map(c.of)).toEqual([
+      unknown,
+      unknown,
+      { kind: "kept" },
+    ])
+  })
+
+  it("kept: a removed row shown again after no view showed it is the same episode", () => {
+    const { c, make, shown, moment } = setup()
+    moment(shown("removed"))
+    const a = make()
+    moment(undefined)
+    moment(shown("removed"))
+    expect(c.of(a)).toEqual({ kind: "kept" })
+  })
+
+  // Відсутність прочитано до виклику, а застосовано після: ядро стирає в мить
+  // застосування, і публічно її не видно, доки фейк тримає ще одне читання.
+  it("unknown Н-1: a call made while an absence read before it may not be applied yet", () => {
+    const { c, make, shown, moment, noRow } = setup()
+    /** The absences answered at the moment the row goes `removed`, then a call. */
+    const during = (absences: number, readsInFlight = true) => {
+      moment(shown("synced"))
+      moment(shown("removed"), {
+        answers: Array.from({ length: absences }, () => noRow),
+        readsInFlight,
+      })
+      const a = make()
+      moment(shown("removed"), { readsInFlight })
+      return c.of(a)
+    }
+    // Перехід у `removed` — застосування одної відсутності; друга ще чекає.
+    expect(during(2)).toEqual({ kind: "unknown", cause: "Н-1", step: 2 })
+    expect(during(2, false)).toEqual({ kind: "kept" })
+    expect(during(1)).toEqual({ kind: "kept" })
+  })
+
+  // Показ `removed` без видного переходу не каже, котру відсутність ядро вже
+  // застосувало: жодна не закривається, доки фейк тримає читання.
+  it("unknown Н-1: a row shown removed without a seen transition closes no open absence", () => {
+    const { c, make, shown, moment, noRow } = setup()
+    moment(undefined)
+    moment(shown("removed"), { answers: [noRow], readsInFlight: true })
+    const a = make()
+    expect(c.of(a)).toEqual({ kind: "kept" })
+    moment(shown("removed"), { readsInFlight: true })
+    expect(c.of(a)).toEqual({ kind: "unknown", cause: "Н-1", step: 2 })
+  })
+
+  describe("the queue erased with a slot that left the store (Ж1–Ж4)", () => {
+    const TASK_ID = key(1)
+    /** One card read answered «no row» in each epoch; the slot leaves with the last. */
+    const erasedBy = async (
+      epochs: string[],
+      leaves: "before" | "with" | "never" = "with"
+    ) => {
+      const fake = createFakeSource({ objects: OBJECTS, mode: "manual" })
+      const slots = new Map<Key, { removed?: unknown }>([[TASK_ID, {}]])
+      const events: string[] = []
+      const erasures = queueErasures({
+        fake,
+        slots: () => slots,
+        queues: {
+          eraseKeys: (keys) => events.push(...[...keys].map(() => "erased")),
+          eraseScope: () => events.push("scope"),
+          mayErase: () => events.push("by the core's journal"),
+          removedSlot: () => events.push("removed"),
+        },
+      })
+      const send = () => {
+        const part = readPartToWire(fake.index, {
+          type: "query",
+          query: { object: { kind: "Catalog", name: "Task" }, id: TASK_ID },
+        })
+        if (!part.ok) throw new Error("fixture: query does not map")
+        return fake.server.read([part.value])
+      }
+      // Читання без відповіді попереду журналу не ховає пізніших.
+      void send()
+      erasures.check()
+      for (const [i, epoch] of epochs.entries()) {
+        fake.epoch = epoch
+        const answer = send()
+        if (leaves === "before") slots.delete(TASK_ID)
+        fake.take(1).answer()
+        await answer
+        if (i < epochs.length - 1) erasures.check()
+      }
+      if (leaves === "with") slots.delete(TASK_ID)
+      erasures.check()
+      return events
+    }
+    it.each<{ by: string; epochs: string[]; events: string[] }>([
+      { by: "no answer", epochs: [], events: [] },
+      { by: "an answer «no row»", epochs: ["a"], events: ["erased"] },
+      {
+        by: "the first answer of a new epoch",
+        epochs: ["a", "b"],
+        events: ["erased"],
+      },
+      {
+        by: "an answer of an abandoned epoch",
+        epochs: ["a", "b", "a"],
+        events: ["by the core's journal"],
+      },
+    ])("$by: $events", async ({ epochs, events }) => {
+      expect(await erasedBy(epochs)).toEqual(events)
     })
-    it("unknown Н-4: the limiter is full and no read of exactly the key reached the fake", () => {
-      expect(held(fake([], [], full), 0)).toEqual({
-        kind: "unknown",
-        cause: "Н-4",
-      })
-      expect(held(fake([], [card(K)], full), 0)).toEqual({
-        kind: "free",
-      })
-      expect(held(fake([], [], full - 1), 0)).toEqual({
-        kind: "free",
-      })
+    // Вигляд відпущено до відповіді: слота вона вже не застала.
+    it("a slot gone before the answer «no row» is not erased by it", async () => {
+      expect(await erasedBy(["a"], "before")).toEqual([])
     })
-    // Ядро звільняє ключ за `REREAD_TIMEOUT_MS` від відмови, хоч читання ще
-    // тримає фейк чи обмежувач.
-    it("free once the re-read's deadline passed, held or Н-4 before it", () => {
-      const read = card(K)
-      // Строк — літерал: `REREAD_TIMEOUT_MS` ядра = 5 с.
-      const deadline = 1000 + 5_000
-      expect(held(fake([read], [read]), 0, deadline - 1)).toEqual({
-        kind: "held",
-      })
-      expect(held(fake([read], [read]), 0, deadline)).toEqual({ kind: "free" })
-      expect(held(fake([], [], full), 0, deadline)).toEqual({ kind: "free" })
+    it("a slot that stays is not erased by an answer of an abandoned epoch", async () => {
+      expect(await erasedBy(["a", "b", "a"], "never")).toEqual([])
     })
   })
 })
@@ -843,34 +1042,6 @@ describe("journal judges on an unknown fact: not judged, counted, never excused"
     expect(unknowns(run)).toEqual(["Н-3"])
     // `cancel`, `dismiss` і `overwrite` (останнє — «не доказ») судяться далі.
     expect(judged(run).filter((j) => j.pass === true)).toHaveLength(3)
-  })
-
-  it("ЗП-3 excuses only a known busy key: Н-4 is counted, not excused", () => {
-    const f = call({ seq: 0, values: { title: "b" }, base: { title: "a" } })
-    const held: KeyHold = { kind: "unknown", cause: "Н-4" }
-    const full = call({
-      seq: 1,
-      values: { title: "c" },
-      base: { title: "b" },
-      full: true,
-      busyAt: held,
-      before: [[f, "failed", true]],
-    })
-    expect(unknowns((v) => judgeFull(full, v))).toEqual(["Н-4"])
-    // Без бази: покрита правка з базою виходить на будь-якому ключі.
-    const older = call({
-      seq: 0,
-      values: { title: "b" },
-      status: { state: "failed", cancel: noop },
-    })
-    const covering = call({
-      seq: 1,
-      values: { title: "c" },
-      base: { title: "b" },
-      busyAt: held,
-      before: [[older, "failed", true]],
-    })
-    expect(unknowns((v) => judgeCovered([older, covering], v))).toEqual(["Н-4"])
   })
 
   it("the bound by the refusal: refusals only unknown over those judged demanding are named", () => {

@@ -95,6 +95,8 @@ interface Base {
   readonly checked: boolean
   /** The `expectedVersion` the attempt sends. */
   readonly version: number
+  /** The version epoch `version` belongs to; `null` — not known. */
+  readonly epoch: string | null
 }
 
 /*
@@ -126,14 +128,14 @@ export interface UpdateOptions {
   /**
    * The value the user saw in each field of `values` when the edit began
    * (its base cell, in the main language); a field without one is `DataError`
-   * `data.base-values-incomplete`. Every given field is sent, even one equal to its base: only the
-   * server's answer to the attempt's own `run` settles it `ok` (`client-write.md` «`update`: база — клітинки й версія»). The
-   * cells are checked
+   * `data.base-values-incomplete`. A field equal to its base is not sent, and an update with no field
+   * left settles `ok` at once, outside the journal (`client-write.md` «`update`: база — клітинки й версія»). The
+   * cells of the sent fields are checked
    * against the confirmed row — or the answer of a re-read by key — before
    * the attempt and go on the wire as `expectedValues`; without a row to
    * check them the attempt settles `failed` without a `run`; a version
    * refusal gets one retry over a re-read row whose cells still match.
-   * Without it — the explicit draft mode — every given field is sent too,
+   * Without it — the explicit draft mode — every given field is sent,
    * nothing is checked before the attempt, and it sends `expectedVersion`:
    * the caller's, or the one an earlier own write of the key queue left over
    * it (`client-write.md` «Черга ключа запису й доказ бази»).
@@ -327,6 +329,11 @@ interface Attempt {
   live: boolean
   /** The `expectedVersion` the attempt sends, chosen at its start. */
   version: number
+  /**
+   * The version epoch `version` belongs to (`client-write.md` «Версія
+   * спроби»), never set without it; `null` — not known, nothing is sent.
+   */
+  epoch: string | null
   /** The one retry of the version path was taken (`client-write.md` «Конфлікт»). */
   rebased: boolean
   token: GenerationToken
@@ -493,7 +500,8 @@ interface JournalEntry {
   /** The write mode: the row view reads the shown values through it. */
   readonly policy: WritePolicy
   /**
-   * The sent fields: every field the caller gave (`client-write.md` «`update`: база — клітинки й версія»). `undefined` —
+   * The sent fields: every given one, but an `update` with `baseValues` drops
+   * those equal to their base (`client-write.md` «`update`: база — клітинки й версія»). `undefined` —
    * erased by a purge or `removed`: no `retry`, no start.
    */
   values: Values | undefined
@@ -540,6 +548,9 @@ type EntrySpec = Pick<
       "mark" | "delta" | "creatorMember" | "based" | "cells" | "callEpoch"
     >
   >
+
+/** What a mutation needs to cover a refusal, in the journal or before it. */
+type Covering = Pick<EntrySpec, "action" | "values" | "delta" | "based">
 
 /** The actions each journal state gives, over all row variants. */
 interface StateActions {
@@ -872,26 +883,23 @@ export function createOverlay(deps: {
     if (byKey!.size === 0) journal.delete(object)
   }
   /**
-   * The settled refusals of a free key a new mutation of these fields
-   * replaces (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): those whose fields it covers; an erased
-   * refusal has no fields left, so any new mutation covers it.
+   * «Що покрито» (`client-write.md` «`update`: база — клітинки й версія»): a
+   * refusal is covered by a mutation of the same action and line that carries
+   * all its fields, one with a base only by an edit with a base; an erased one
+   * by any mutation. The caller gives a newer mutation.
    */
-  const covered = (
-    queue: WriteQueue | undefined,
-    action: JournalEntry["action"],
-    values: Values,
-    delta: LineDelta | undefined
-  ) =>
-    (queue?.entries ?? []).filter(
-      (e) =>
-        e.values === undefined ||
-        // Позначка не має полів: інакше вона порожньо «покривала» б кожен
-        // `update`, і навпаки; відмову заміняє лише така ж дія. Дельта
-        // покриває лише дельту того самого рядка: поля — його, не шапки.
-        (e.action === action &&
-          sameLine(e.delta, delta) &&
-          Object.keys(e.values).every((f) => Object.hasOwn(values, f)))
-    )
+  const covers = (newer: Covering, refused: JournalEntry) =>
+    refused.error !== undefined &&
+    (refused.values === undefined ||
+      // Позначка не має полів: без звірки дії вона порожньо «покривала» б
+      // кожен `update`, і навпаки. Дельта — лише той самий рядок: поля — його.
+      (refused.action === newer.action &&
+        sameLine(refused.delta, newer.delta) &&
+        // Мутація без бази не доводить, що людина бачила відмовлене значення.
+        (!refused.based || newer.based === true) &&
+        Object.keys(refused.values).every((f) =>
+          Object.hasOwn(newer.values ?? {}, f)
+        )))
   // Спроби, чий `settled` ще не розв'язано, — і ті, що вже поза журналом
   // (скасовані в польоті), і ті, що чекають черги: закриття розв'язує всі.
   const unsettled = new Set<Attempt>()
@@ -1007,6 +1015,7 @@ export function createOverlay(deps: {
       scope: startScope(entry),
       live: true,
       version: 0,
+      epoch: null,
       rebased: false,
       token: session.childToken(() => attempt.live),
       entry: undefined,
@@ -1171,7 +1180,8 @@ export function createOverlay(deps: {
    * is placed and begins, or — the key busy — waits in its queue, not merged
    * with the previous one.
    */
-  function admitNew(admitted: WriteAnswer, spec: EntrySpec): Mutation {
+  function admitNew(spec: EntrySpec): Mutation {
+    const admitted = judge(spec.object, spec.key, { fresh: spec })
     const refusal = refusedNew(admitted, ident(spec.action), ident(spec.object))
     if (refusal !== undefined) return refusal
     const queued = admitted.answer === "queue"
@@ -1196,16 +1206,11 @@ export function createOverlay(deps: {
     attempt.entry = entry
     commit(() => {
       const queue = queueFor(entry.object, entry.key)
-      // «Перезаписати» — дія користувача над відмовою вільного ключа.
-      // Відкладений суд тут не йде: він чекає нової мутації — її `release`,
-      // `cancel` чи `dismiss`.
-      const replaced = queued
-        ? []
-        : covered(queue, entry.action, spec.values!, entry.delta)
       queue.entries.push(entry)
       count++
-      supersede(entry.object, entry.key)
-      for (const settled of replaced) leave(settled, "replaced")
+      // Відкладений суд тут не йде: він чекає нової мутації — її `release`,
+      // `cancel` чи `dismiss`.
+      supersede(entry.object, entry.key, entry)
       if (!queued) begin(entry, attempt)
       else if (queue.entries[0] === entry) changed(entry)
       // Не-головний запис рядка не змінює, лише проєкцію (`fields`): вигляд
@@ -1333,36 +1338,38 @@ export function createOverlay(deps: {
   }
 
   /**
-   * Inside a `commit`: one unsaved cell per field (`client-write.md`
-   * «`update`: база — клітинки й версія»). A refused header edit with a base
-   * wrote nothing, so it leaves once a newer edit with a base covers its
-   * fields. The nearest newer header mutation of those fields takes the
-   * refused bases, only when it is such an edit, has not started and was made
-   * from the refused values: they never reached the server.
+   * Inside a `commit`, wherever the queue changes: the one rule by which a
+   * covered refusal leaves the journal (`client-write.md` «`update`: база —
+   * клітинки й версія»). `answered` — the mutation just called or settled `ok`:
+   * only it takes out an `unknown`, whose fate the user has not seen otherwise.
+   * A refused edit that wrote nothing hands its bases to the nearest newer
+   * header mutation of its fields, only when that one covers it, has not
+   * started and was made from the refused values: they never reached the server.
    */
-  function supersede(object: ObjectName, key: Key) {
+  function supersede(object: ObjectName, key: Key, answered?: JournalEntry) {
     // Знімок: сусідом старшої відмови є й та, що виходить у цьому ж проході.
-    const header = (queueOf(object, key)?.entries ?? []).filter(
-      (e) => e.delta === undefined
-    )
-    header.forEach((refused, at) => {
-      // Клітинки має лише нестерта правка шапки з базою.
-      const fields = [...refused.cells.keys()]
+    const entries = [...(queueOf(object, key)?.entries ?? [])]
+    entries.forEach((refused, at) => {
+      const newer = entries.slice(at + 1)
       if (
-        fields.length === 0 ||
-        refused.error === undefined ||
-        fateOf(refused.error) !== "not_applied"
+        !newer.some(
+          (e) =>
+            (refused.state !== "unknown" || e === answered) &&
+            covers(e, refused)
+        )
       )
         return
-      const covers = (e: JournalEntry) => fields.every((f) => e.cells.has(f))
-      const newer = header
-        .slice(at + 1)
-        .filter((e) => fields.some((f) => Object.hasOwn(e.values ?? {}, f)))
-      if (!newer.some(covers)) return
-      const nearest = newer[0]!
+      // Без бази чи стерта клітинок не має, а базу дельти не передають.
+      const fields = refused.based ? [...refused.cells.keys()] : []
+      const nearest = newer.find(
+        (e) =>
+          e.delta === undefined &&
+          fields.some((f) => Object.hasOwn(e.values ?? {}, f))
+      )
       if (
-        covers(nearest) &&
-        nearest.state === "queued" &&
+        nearest?.state === "queued" &&
+        fateOf(refused.error!) === "not_applied" &&
+        covers(nearest, refused) &&
         fields.every((f) =>
           equalValue(nearest.cells.get(f), refused.values![f])
         )
@@ -1387,6 +1394,8 @@ export function createOverlay(deps: {
     switch (outcome.kind) {
       case "ok":
         moveVersions(entry, attempt)
+        // До виходу: покриває `unknown` саме ця мутація, доки вона в черзі.
+        supersede(entry.object, entry.key, entry)
         leave(entry, "committed")
         attempt.resolve({
           ok: true,
@@ -1534,6 +1543,35 @@ export function createOverlay(deps: {
     tidy(object, key)
   }
 
+  /**
+   * Whether a field given to `update` equals its base in the wire form of its
+   * type (`operationToWire`). A value or a base that has no wire form equals
+   * nothing: the field is sent, and its attempt gives the refusal.
+   */
+  function equalsBase(
+    o: ObjectState,
+    field: string,
+    value: unknown,
+    base: unknown
+  ): boolean {
+    // Поле окремо: одне значення без форми дроту не вирішує за решту. Форму
+    // порівнюють закодованою, бо `5n` і `"5"` — те саме `BigInt`, а рівні
+    // значення чужого типу — помилка викликача, а не «без змін».
+    const mapped = operationToWire(index, {
+      action: "update",
+      object: o.ref,
+      id: "",
+      expectedVersion: 1,
+      values: { [field]: value },
+      expectedValues: { [field]: base },
+    })
+    return (
+      mapped.ok &&
+      mapped.value.action === "update" &&
+      equalValue(mapped.value.values, mapped.value.expectedValues)
+    )
+  }
+
   /** The cells of a mutation: the caller's `baseValues` of its fields. */
   const cellsOf = (values: Values, baseValues: Values | undefined) =>
     new Map<string, unknown>(
@@ -1543,8 +1581,9 @@ export function createOverlay(deps: {
   /**
    * Inside a `commit`: erases the fields of every mutation of the queue (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»).
    * A started line delta whose section requirement stands before its `run`
-   * leaves it and settles erased at once, as on a cancel (sync kernel spec
-   * §5.2: the requirement lifts with an erased attempt). After its `run` it
+   * leaves it and settles erased in this very `commit`, as on a cancel (sync
+   * kernel spec §5.2: the requirement lifts with an erased attempt), but only
+   * after it took out the refusals it covers. After its `run` it
    * settles `ok` with the outcome of the re-read.
    */
   function eraseQueue(object: ObjectName, key: Key, queue: WriteQueue) {
@@ -1559,13 +1598,18 @@ export function createOverlay(deps: {
       else if (attempt.ran === undefined && attempt.lift !== undefined) {
         // Без полів `run` уже не піде: вимога ТЧ лише перечитувала б ТЧ до
         // бюджету (спека ядра §5.2, «стерта» поряд зі «скасована»).
-        settle(entry, attempt, { kind: "erased" })
         waiting = entry
       } else changed(entry)
     }
-    // Лише звільнення, без `advance`: стерто всю чергу, тож стартувати нікому,
-    // а стирання йде й у `commit` осідання читання, де старту запису не місце.
-    if (waiting !== undefined) free(waiting, waiting.attempt)
+    // Після циклу: стерту відмову покриває й сусід іншого поля. До осідання
+    // тієї, що чекає ТЧ: вона стартувала, тож відмову забирає, доки в черзі.
+    supersede(object, key)
+    if (waiting !== undefined) {
+      settle(waiting, waiting.attempt, { kind: "erased" })
+      // Лише звільнення, без `advance`: стерто всю чергу, тож стартувати нікому,
+      // а стирання йде й у `commit` осідання читання, де старту запису не місце.
+      free(waiting, waiting.attempt)
+    }
     // Ключ стерто (права, `removed`): суд відкладеного запису втрачає сенс —
     // і в черзі без записів, що тримає лише суд.
     setJudge(object, key, queue, undefined)
@@ -1575,18 +1619,21 @@ export function createOverlay(deps: {
    * The cells of the entry against one row (`client-write.md` «`update`: база — клітинки й
    * версія»): `diverged` — a cell not equal to the row; `checked` — every
    * cell compared (a field the row lacks, or that `fresh` refuses, checks
-   * nothing); the version is the row's only when every cell is checked, else
-   * the mutation's own.
+   * nothing); the version and its epoch are the row's only when every cell is
+   * checked, else the mutation's own.
    */
   function against(
     entry: JournalEntry,
-    row: { values: Values; version: number } | undefined,
+    row:
+      | { values: Values; version: number; versionEpoch?: string | null }
+      | undefined,
     fresh: (field: string) => boolean
   ): Base {
     const caller = {
       diverged: false,
       checked: entry.cells.size === 0,
       version: entry.expectedVersion,
+      epoch: entry.callEpoch,
     }
     if (row === undefined || entry.cells.size === 0) return caller
     let checked = 0
@@ -1596,11 +1643,12 @@ export function createOverlay(deps: {
         return { ...caller, diverged: true }
       checked++
     }
-    const all = checked === entry.cells.size
+    if (checked !== entry.cells.size) return caller
     return {
       diverged: false,
-      checked: all,
-      version: all ? row.version : entry.expectedVersion,
+      checked: true,
+      version: row.version,
+      epoch: row.versionEpoch ?? null,
     }
   }
 
@@ -1619,7 +1667,11 @@ export function createOverlay(deps: {
       return against(entry, undefined, () => false)
     return against(
       entry,
-      { values: e.row.values, version: e.version },
+      {
+        values: e.row.values,
+        version: e.version,
+        versionEpoch: heldEpoch(e.versionEpoch),
+      },
       (field) => !o.lazyFields.includes(field) || !lazyFieldStale(e, field)
     )
   }
@@ -1643,7 +1695,7 @@ export function createOverlay(deps: {
   /**
    * Стани умов допуску запису для спроби ключа; судить їх лише
    * `admitWrite` (спека ядра §5.3 «Допуск запису»). `fresh` — новий запис
-   * ключа (`update`), а не спроба запису, що вже в журналі; `diverged` —
+   * ключа, а не спроба запису, що вже в журналі; `diverged` —
    * передперевірка бази на старті спроби; `unconfirmed` — дельта рядка,
    * чию ТЧ ще не підтверджено (`defer`), тож розбіжності вона ще не
    * судить; `holder` — спроба, що сама тримає ключ (повтор версійного
@@ -1653,9 +1705,7 @@ export function createOverlay(deps: {
     object: ObjectName,
     key: Key,
     attempt: {
-      fresh?: Values
-      action?: JournalEntry["action"]
-      delta?: LineDelta
+      fresh?: Covering
       diverged?: boolean
       unconfirmed?: boolean
       holder?: Attempt
@@ -1663,13 +1713,12 @@ export function createOverlay(deps: {
   ): WriteAnswer {
     const queue = queueOf(object, key)
     const busy = queue?.busy !== undefined && queue.busy !== attempt.holder
-    // Новий запис (`fresh` — його значення) росте журнал, коли стає в чергу
-    // чи не покриває жодної осілої відмови вільного ключа.
+    const { fresh } = attempt
+    // Новий запис займає місце відмови, яку покриває, і на зайнятому ключі:
+    // правило `supersede` зніме її тим самим `commit`.
     const grows =
-      attempt.fresh !== undefined &&
-      (busy ||
-        covered(queue, attempt.action ?? "update", attempt.fresh, attempt.delta)
-          .length === 0)
+      fresh !== undefined &&
+      !(queue?.entries.some((e) => covers(fresh, e)) ?? false)
     return admitWrite({
       ...NO_WRITE_FACTS,
       closed: !session.token().valid,
@@ -1747,7 +1796,7 @@ export function createOverlay(deps: {
     // не може сказати `not_applied` (`docs/architecture/client-write.md` «Помилки»).
     attempt.sent = true
     attempt.answered = undefined
-    source.run(operation()).then(
+    source.run({ operation: operation(), epoch: attempt.epoch }).then(
       (result) => {
         attempt.answered = result.ok ? "applied" : fateOf(result.error)
         onResult(entry, attempt, result)
@@ -2058,8 +2107,8 @@ export function createOverlay(deps: {
    * re-read by key — the card form for a lazy field — and in the `commit`
    * that settles the re-read the cells are checked against the row the
    * re-read answered (not the store, so a key without an owner too). Every
-   * cell checked and equal to a row of another version
-   * — the same attempt goes once more with that version and the same
+   * cell checked and equal to a row of another pair (version, epoch)
+   * — the same attempt goes once more with that pair and the same
    * fields; otherwise it settles `conflict` with the refusal. The
    * mutation stays `pending` meanwhile, the attempt holds the key.
    */
@@ -2083,8 +2132,14 @@ export function createOverlay(deps: {
         // звірено.
         const base =
           entry.values === undefined ? undefined : answered(entry, outcome)
-        if (base?.checked === true && base.version !== attempt.version) {
+        // Пара, а не номер: після відновлення бази рядок з рівною базою може
+        // мати той самий номер в іншій епосі, і чесна правка мусить пройти.
+        if (
+          base?.checked === true &&
+          (base.version !== attempt.version || base.epoch !== attempt.epoch)
+        ) {
           attempt.version = base.version
+          attempt.epoch = base.epoch
           dispatch(
             entry,
             attempt,
@@ -2288,7 +2343,12 @@ export function createOverlay(deps: {
       proceed(
         entry,
         attempt,
-        { diverged: false, checked: false, version: entry.expectedVersion },
+        {
+          diverged: false,
+          checked: false,
+          version: entry.expectedVersion,
+          epoch: entry.callEpoch,
+        },
         admitted
       )
       return
@@ -2406,6 +2466,9 @@ export function createOverlay(deps: {
         diverged: built.error !== undefined,
         checked: true,
         version: subset.ownerVersion,
+        // Набір без епохи (репліка) `sectionConfirmed` рівняє з шапкою за
+        // номером, тож пара — підтвердженої шапки: її епоха поточна.
+        epoch: subset.versionEpoch ?? header!.versionEpoch,
       },
       admitted,
       built.error
@@ -2556,6 +2619,7 @@ export function createOverlay(deps: {
       return
     }
     attempt.version = base.version
+    attempt.epoch = base.epoch
     entry.state = "pending"
     queueFor(entry.object, entry.key).busy = attempt
     changed(entry)
@@ -3000,7 +3064,7 @@ export function createOverlay(deps: {
       )
     const sent = Object.freeze({ ...values })
     const delta: LineDelta = Object.freeze({ section, line })
-    return admitNew(judge(object, owner, { fresh: sent, action, delta }), {
+    return admitNew({
       object,
       key: owner,
       action,
@@ -3057,13 +3121,31 @@ export function createOverlay(deps: {
           "data.base-values-incomplete",
           what`update on ${on}: baseValues do not cover every field of values; pass a plain object: field → the value the user saw in it`
         )
-      // Хост чує `ok` лише з відповіді сервера на `run` цієї спроби, і
-      // `run` несе кожне дане поле (`client-write.md` «`update`: база — клітинки й версія», «Дріт»): поле, рівне базі, теж іде —
-      // чи значення між базою й сервером підтверджене, знає лише сервер.
-      const sent = Object.freeze({ ...values })
+      // Поле, рівне базі, — не правка: воно не йде за будь-якого стану черги,
+      // а попередник чи відмова того самого поля лишається зі своїм
+      // значенням (`client-write.md` «`update`: база — клітинки й версія»).
+      const sent: Values = Object.freeze(
+        based
+          ? Object.fromEntries(
+              Object.entries(values).filter(
+                ([f, value]) => !equalsBase(o, f, value, baseValues[f])
+              )
+            )
+          : { ...values }
+      )
+      // Слати нічого: до допуску, тож ні закрите ядро, ні повний журнал не
+      // відмовляють у тому, чого людина не міняла.
+      if (based && Object.keys(sent).length === 0)
+        return settledMutation(nextMutationId(), {
+          ok: true,
+          key,
+          rows: [undefined],
+          writtenVersions: [undefined],
+          versionEpoch: undefined,
+        })
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту.
-      return admitNew(judge(object, key, { fresh: sent }), {
+      return admitNew({
         object,
         key,
         action: "update",
@@ -3129,7 +3211,7 @@ export function createOverlay(deps: {
         )
       const sent = Object.freeze({ ...values })
       // Ключ щойно згенерований, тож допуск його в чергу не ставить.
-      return admitNew(judge(object, key, { fresh: sent }), {
+      return admitNew({
         object,
         key,
         action: "create",
@@ -3172,19 +3254,16 @@ export function createOverlay(deps: {
         throw new Error("unreachable: markDeletion carries no field names")
       // Позначка не несе полів: клітинок і бази немає, лише версія.
       const sent = Object.freeze({})
-      return admitNew(
-        judge(object, key, { fresh: sent, action: "markDeletion" }),
-        {
-          object,
-          key,
-          action: "markDeletion",
-          root: false,
-          values: sent,
-          mark,
-          expectedVersion,
-          callEpoch,
-        }
-      )
+      return admitNew({
+        object,
+        key,
+        action: "markDeletion",
+        root: false,
+        values: sent,
+        mark,
+        expectedVersion,
+        callEpoch,
+      })
     },
 
     addLine: (object, owner, section, line, values) =>

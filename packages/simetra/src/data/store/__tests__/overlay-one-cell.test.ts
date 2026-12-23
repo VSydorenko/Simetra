@@ -289,7 +289,8 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
     const t = await open(beforeWrite)
     t.edit({ title: "b", notes: "y" })
     await t.answer(BUSY)
-    t.edit({ title: "b" })
+    // Те саме значення, що в старшої: базу третьої підходять обидві відмови.
+    t.edit({ title: "b" }, { title: "z" })
     await t.drain()
     expect(t.h.inspect.mutations()).toHaveLength(2)
     t.edit({ title: "c", notes: "z" })
@@ -564,7 +565,8 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
   describe("the forms that overwrote a foreign value silently", () => {
     it("an older command retried while a newer one flies keeps its version", async () => {
       const t = await open(beforeWrite)
-      t.command({ title: "b" })
+      // Ширша за новішу: покрита вийшла б, і повторювати було б нічого.
+      t.command({ title: "b", notes: "y" })
       t.command({ title: "c" })
       await t.answer(BUSY)
       await t.retry(0)
@@ -729,9 +731,15 @@ describe("the version of the key queue", () => {
     t.command({ title: "a" })
     t.command({ notes: "n" })
     await switchEpoch(t)
-    // Номер версії у відновленій базі той самий, а рядок — інший.
+    // Номер версії у відновленій базі той самий, а рядок — інший: обидві
+    // команди несуть стару епоху, і сервер відмовляє.
     await t.answer()
-    expect(t.results[0]).toMatchObject({ ok: true })
+    expect(t.results[0]).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    await t.drain()
+    expect(t.outcomes()).toEqual(["conflict", "conflict"])
     expect(t.versions()).toEqual([t.version, t.version])
   })
 
@@ -750,6 +758,6 @@ describe("the version of the key queue", () => {
     ])
     await t.drain()
     expect(t.versions()).toEqual(Array(4).fill(t.version))
-    expect(t.outcomes()).toEqual(["busy", "busy", "ok", "conflict"])
+    expect(t.outcomes()).toEqual(["busy", "busy", "conflict", "conflict"])
   })
 })
