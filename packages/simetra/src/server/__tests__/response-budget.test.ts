@@ -19,7 +19,12 @@ import { describe, expect, it } from "vitest"
 import { fitParts, fitRunResult } from "../response-budget"
 import { canonicalSnapshot, rightsValueOf } from "../rights-snapshot"
 import { ID, link, region, sample } from "./fixtures"
-import { REGISTER_ID, registerCatalog } from "./register-fixtures"
+import {
+  REGISTER_ID,
+  registerCatalog,
+  banner,
+  recordsCatalog,
+} from "./register-fixtures"
 
 const index = catalogIndex([sample, region, link])
 const HASH = "hash-1"
@@ -1072,6 +1077,23 @@ describe("fitParts: a register source page (регістри «Серверне 
       more: true,
     })
     expect(responseSize(fitted)).toBeLessThanOrEqual(RESPONSE_BUDGET_BYTES)
+  })
+
+  // Одинак без скоупу: умови за ключем немає, тож і читання за ключем — теж.
+  it("records with an empty key are always a page: cut", () => {
+    const index = catalogIndex(recordsCatalog.objects, recordsCatalog.registers)
+    const rows = [1, 2].map(() => ({ rate: "1".repeat(2.5 * MIB) }))
+    const query = {
+      register: banner.id,
+      source: "records",
+      limit: 200,
+      where: { attribute: "rate", op: "eq", value: "1" },
+    } as WireServerReadQuery
+    const budget = fitParts(index, [{ query }], HASH)
+    budget.fit(0, { rows })
+    expect(budget.finish(EPOCH, new Map())).toMatchObject({
+      items: [{ ok: true, value: { rows: rows.slice(0, 1), more: true } }],
+    })
   })
 
   it("every key column with eq or in is a read by keys: not cut", () => {

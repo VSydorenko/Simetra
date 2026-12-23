@@ -170,39 +170,54 @@ describe("signal authorization units", () => {
 
   // Ключ скоупленого одинака — одна колонка `uuid`, як у сигнального об'єкта:
   // регістр відсіює лише його контракт (`docs/architecture/registers.md`
-  // «Сигнал»), інакше на один UUID було б дві гілки каналу.
-  it("a scoped singleton register, whose key is one uuid column, is a register channel only", async () => {
-    const { model: singleton } = await compileRights(
-      policyDomain(writeRoles(), singletonRegisters())
-    )
-    const table = singleton!.physical.tables.find(
-      (t) => t.name === "org_banner"
-    )!
-    expect(
-      table.primaryKey!.columns.map(
-        (key) => table.columns.find((c) => c.name === key)!.type
+  // «Сигнал»).
+  describe("a scoped singleton register, whose key is one uuid column", () => {
+    let singleton: CompiledModel
+    const lines = (name: string) =>
+      singleton.sqlUnits
+        .find(
+          (u) =>
+            u.class === "function" &&
+            u.identity.startsWith(`function:simetra.${name}(`)
+        )!
+        .sql.split("\n")
+    beforeAll(async () => {
+      const result = await compileRights(
+        policyDomain(writeRoles(), singletonRegisters())
       )
-    ).toEqual(["uuid"])
-    expect(isSignalObject(singleton!, ORG_BANNER_ID)).toBe(false)
-    const sqlOf = (name: string) =>
-      singleton!.sqlUnits.find(
-        (u) =>
-          u.class === "function" &&
-          u.identity.startsWith(`function:simetra.${name}(`)
-      )!.sql
+      singleton = result.model!
+      const table = singleton.physical.tables.find(
+        (t) => t.name === "org_banner"
+      )!
+      expect(
+        table.primaryKey!.columns.map(
+          (key) => table.columns.find((c) => c.name === key)!.type
+        )
+      ).toEqual(["uuid"])
+    })
+
+    it("is not a signal object", () => {
+      expect(isSignalObject(singleton, ORG_BANNER_ID)).toBe(false)
+    })
+
     // Рядки, а не `branchesIn`: мапа за UUID злила б повтор гілки.
-    expect(
-      sqlOf(SIGNAL_FUNCTIONS.topicAllowed.name).split(
-        `    WHEN '${ORG_BANNER_ID}'::uuid THEN `
-      )
-    ).toHaveLength(2)
-    const payload = sqlOf(SIGNAL_FUNCTIONS.payloadAllowed.name).split("\n")
-    expect(payload.find((l) => l.startsWith("  v_key := CASE"))).not.toContain(
-      ORG_BANNER_ID
-    )
-    expect(
-      payload.find((l) => l.startsWith("  IF v_parts[3]::uuid IN ("))
-    ).toContain(`'${ORG_BANNER_ID}'::uuid`)
+    it("has one branch in the topic oracle", () => {
+      expect(
+        lines(SIGNAL_FUNCTIONS.topicAllowed.name).filter((l) =>
+          l.startsWith(`    WHEN '${ORG_BANNER_ID}'::uuid THEN `)
+        )
+      ).toHaveLength(1)
+    })
+
+    it("is refused by the shape rule and has no key column there", () => {
+      const payload = lines(SIGNAL_FUNCTIONS.payloadAllowed.name)
+      expect(
+        payload.find((l) => l.startsWith("  IF v_parts[3]::uuid IN ("))
+      ).toContain(`'${ORG_BANNER_ID}'::uuid`)
+      expect(
+        payload.find((l) => l.startsWith("  v_key := CASE"))
+      ).not.toContain(ORG_BANNER_ID)
+    })
   })
 
   it("subscribes to a scoped object by the scope and a row-free read right, without the container (invariant 8)", () => {
