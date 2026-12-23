@@ -1473,7 +1473,8 @@ export function headLinks(
         for (const unit of named(ROUTINES, ref.name, ref.schema)) enqueue(unit)
       } else if (ref.space === "attribute") {
         if (ref.bound) {
-          for (const unit of named(ROUTINES, ref.name)) enqueue(unit)
+          for (const unit of named(ROUTINES, ref.name))
+            if (callableAsAttribute(unit)) enqueue(unit)
         }
       } else if (ref.space === "rel") {
         for (const view of named(VIEWS, ref.name, ref.schema)) enqueue(view)
