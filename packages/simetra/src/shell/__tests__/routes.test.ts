@@ -55,6 +55,7 @@ describe("entityListRoute", () => {
     const { app, runtime, events, holder } = harness()
     const preload = vi.spyOn(runtime, "preload")
     const options = {
+      where: { attribute: "title", op: "ne" as const, value: "t2" },
       orderBy: [{ attribute: "title", direction: "desc" as const }],
       include: [],
     }
@@ -71,7 +72,10 @@ describe("entityListRoute", () => {
     const { container } = render(element)
     await flush()
     const preloaded = preload.mock.calls[0]![0]
-    expect(preloaded).toMatchObject({ orderBy: options.orderBy })
+    expect(preloaded).toMatchObject({
+      where: options.where,
+      orderBy: options.orderBy,
+    })
     expect(loaded).toBeGreaterThan(0)
     expect(events.viewRequests(TASK)).toHaveLength(loaded)
     // Хост справді змонтовано й він показує дані, які втримав loader (jsdom без розкладки рядків не малює).

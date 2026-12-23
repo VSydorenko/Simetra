@@ -36,7 +36,7 @@ import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { installStyles } from "../../__tests__/stylesheet"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
-import { ListHost, ListRow, edgeLoader } from "../list-host"
+import { ListHost, ListRow, edgeLoader, type ListHostProps } from "../list-host"
 import { SelectionPanel } from "../selection-panel"
 import { VirtualList } from "../virtual-list"
 import { serverEvents } from "../../../data/store/testing/server-events"
@@ -319,6 +319,105 @@ describe("ListHost", () => {
     })
     // Ціль `include` приходить тим самим запитом, окремого читання немає.
     expect(readsOf(harness.fake, ORG)).toHaveLength(0)
+  })
+
+  it("where застосунку: видно лише рядки вибраного скоупу; нова посилка тієї самої умови не читає вдруге", async () => {
+    const harness = makeRuntime()
+    const other = key(901)
+    harness.fake.insert(TASK, taskValues(1))
+    harness.fake.insert(TASK, taskValues(2, { org: other }))
+    harness.fake.insert(TASK, taskValues(3))
+    const holder = createRuntimeHolder(harness.runtime)
+    const list = (props: Partial<ListHostProps>) =>
+      createElement(
+        CatalogProvider,
+        { catalog: harness.catalog },
+        createElement(
+          NavigationProvider,
+          { adapter: navigation() },
+          createElement(
+            DataRuntimeProvider,
+            { holder },
+            createElement(ListHost, { object: TASK, ...props })
+          )
+        )
+      )
+    const shown = (c: HTMLElement) =>
+      [...c.querySelectorAll("[data-row-key]")].map((slot) =>
+        slot.getAttribute("data-row-key")
+      )
+    const inScope = () => ({
+      where: { attribute: "org", op: "eq" as const, value: S },
+    })
+
+    // Без умови видно рядки обох скоупів: другий сховала саме умова.
+    const all = render(list({}))
+    await flush()
+    expect(shown(all.container)).toEqual([key(1), key(2), key(3)])
+    all.unmount()
+
+    const { container, rerender } = render(list(inScope()))
+    await flush()
+    expect(shown(container)).toEqual([key(1), key(3)])
+    const read = harness.events.viewRequests(TASK).length
+    rerender(list(inScope()))
+    await flush()
+    expect(shown(container)).toEqual([key(1), key(3)])
+    expect(harness.events.viewRequests(TASK)).toHaveLength(read)
+  })
+
+  it("інша where над виглядом із пам'яті — місце нового списку, а не попереднього; та сама за значенням — список той самий", async () => {
+    const harness = makeRuntime()
+    const other = key(901)
+    for (let n = 1; n <= 80; n++)
+      harness.fake.insert(TASK, taskValues(n, n > 40 ? { org: other } : {}))
+    const holder = createRuntimeHolder(harness.runtime)
+    const list = (org: string, extra?: ReactNode) =>
+      createElement(
+        CatalogProvider,
+        { catalog: harness.catalog },
+        createElement(
+          NavigationProvider,
+          { adapter: navigation() },
+          createElement(
+            DataRuntimeProvider,
+            { holder },
+            createElement(ListHost, {
+              object: TASK,
+              where: { attribute: "org", op: "eq", value: org },
+            }),
+            extra
+          )
+        )
+      )
+    // Другий список тримає вигляд іншого скоупу в пам'яті.
+    const warm = createElement(ListHost, {
+      object: TASK,
+      where: { attribute: "org", op: "eq", value: other },
+    })
+    const { container, rerender } = render(list(S, warm))
+    await flush()
+    const area = () =>
+      container.querySelector<HTMLElement>('[data-scroll="list"]')!
+    const first = area()
+    act(() => {
+      first.scrollTop = 10 * ROW_HEIGHT
+      fireEvent.scroll(first)
+    })
+    rerender(list(S, warm))
+    expect(area()).toBe(first)
+    expect(area().scrollTop).toBe(10 * ROW_HEIGHT)
+
+    // Фокус стояв у списку, який зникає: на `body` він не лишається.
+    act(() => first.querySelector<HTMLElement>('[role="row"]')!.focus())
+    expect(first.contains(document.activeElement)).toBe(true)
+    rerender(list(other, warm))
+    expect(area()).not.toBe(first)
+    expect(area().scrollTop).toBe(0)
+    expect(
+      area().querySelector("[data-row-key]")!.getAttribute("data-row-key")
+    ).toBe(key(41))
+    expect(document.activeElement).not.toBe(document.body)
   })
 
   it("клік і Enter відкривають картку", async () => {
