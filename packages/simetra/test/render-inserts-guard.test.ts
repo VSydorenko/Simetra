@@ -15,9 +15,10 @@ import { beforeAll, describe, expect, it } from "vitest"
  * Чому тест, а не тип: текст у знімку — `string` T0, і тим самим рендером ідуть
  * десятки виразів і типів, які породжує сама платформа.
  *
- * Межа гарантії: рядок, який у рендер приносить функція з іншої теки, і
- * закриті переліки (об'єднання літералів) страж не бачить. Він ловить
- * випадкову регресію, а не навмисний обхід.
+ * Межа гарантії: страж не бачить рядка, який у рендер приносить функція з
+ * іншої теки, закритих переліків (об'єднання літералів), поширення об'єкта
+ * (`Object.values`, `...rest`), ключа `Map`, прочитаного обходом, і підтек
+ * рендера. Він ловить випадкову регресію, а не навмисний обхід.
  */
 
 const PACKAGE = join(dirname(fileURLToPath(import.meta.url)), "..")
@@ -185,15 +186,15 @@ function scan(): Scan {
     )
   }
 
-  /** Підпис оператора (`object`), ключ `Map` чи текст винятку — не DDL. */
+  /**
+   * Підпис оператора (властивість `object`), ключ `Map` чи текст винятку — не
+   * DDL. Змінна для підпису не звільнена: її вставили б і в текст оператора.
+   */
   const isLabel = (node: ts.Node): boolean => {
     for (let at = node; !ts.isSourceFile(at); at = at.parent) {
       const { parent } = at
       if (ts.isThrowStatement(at)) return true
-      if (
-        (ts.isPropertyAssignment(at) || ts.isVariableDeclaration(at)) &&
-        at.name.getText() === "object"
-      ) {
+      if (ts.isPropertyAssignment(at) && at.name.getText() === "object") {
         return true
       }
       if (ts.isNewExpression(at) && at.expression.getText() === "Map") {
