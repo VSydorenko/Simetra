@@ -274,7 +274,7 @@ describe("a lagging read started after the barrier (#954)", () => {
   // виняток читання після бар'єра в інваріанті моделі зникає. Разом з ним
   // зникають тест вище й лічильник `liftsOverOtherPair`: рядок забороненої
   // пари потрапляє в сховище лише через таке читання.
-  it.fails("the store does not take the row", async () => {
+  it.fails("divergence 20 (Р23): the store does not take the row", async () => {
     expect(await laggingRead()).toEqual([])
   })
 })
