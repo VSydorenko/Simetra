@@ -1,0 +1,132 @@
+name: Model search
+
+# Пошук нових контрприкладів властивостями fast-check. Блокуючий CI ганяє їх на
+# закріплених сидах, тож новий сид шукає лише цей прогін: нікого не зупиняє, а
+# знахідку на `main` записує в issue (`scripts/model-search/report.mts`).
+# Довгий прогін гілки перед здачею — ручний запуск із вибором гілки:
+#   gh workflow run model-search.yml --ref <гілка>
+#
+# Подій pull_request тут немає навмисно: код із форку не має виконуватись поруч
+# із правом писати issue.
+
+on:
+  schedule:
+    # Щодня вночі, не на рівній годині: тоді черга GitHub найдовша
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Один прогін на гілку за раз: два одночасні створили б дві issue однієї знахідки
+concurrency:
+  group: model-search-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  search:
+    name: Search (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    # Понад межу кроку Search: перевищена межа job-а дає `cancelled`, а не червоне
+    timeout-minutes: 120
+    strategy:
+      # Знахідка однієї моделі не зупиняє пошуку решти
+      fail-fast: false
+      matrix:
+        # Кожен файл з `propertyRun` (тримає `model-search-workflow.test.ts`).
+        # `runs` — прогонів кожної властивості файла
+        include:
+          - name: core model
+            file: src/data/store/__tests__/model.test.ts
+            runs: 3000
+          - name: journal model
+            file: src/data/store/__tests__/journal-oracle.test.ts
+            runs: 5000
+          - name: receiver model
+            file: src/data/store/__tests__/receiver-model.test.ts
+            runs: 10000
+          - name: verdict properties
+            file: src/data/store/__tests__/verdict-properties.test.ts
+            runs: 5000
+          - name: verdict liveness
+            file: src/data/store/__tests__/verdict-liveness.test.ts
+            runs: 40000
+          - name: rights lift
+            file: src/data/store/__tests__/rights-lift-model.test.ts
+            runs: 20000
+          - name: ui draft
+            file: src/ui/model/__tests__/draft.test.ts
+            runs: 20000
+          - name: sql units
+            file: src/compiler/__tests__/sql-units.test.ts
+            runs: 10000
+          - name: catalog compatibility
+            file: src/server/__tests__/catalog-compatibility-equivalence.test.ts
+            runs: 5000
+          - name: filter equivalence
+            file: test/db/filter-equivalence.db.test.ts
+            runs: 5000
+            stack: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Версію pnpm бере з поля packageManager у package.json
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - if: matrix.stack
+        uses: ./.github/actions/postgres-stack
+      # Без turbo: він не передає змінних пошуку в тест
+      - name: Search
+        timeout-minutes: 90
+        env:
+          CORE_MODEL_SEED: random
+          CORE_MODEL_RUNS: ${{ matrix.runs }}
+          CORE_MODEL_FINDINGS: ${{ runner.temp }}/findings
+          PROJECT: ${{ matrix.stack && 'db' || 'unit' }}
+          FILE: ${{ matrix.file }}
+        run: pnpm --filter simetra exec vitest run --project "$PROJECT" "$FILE"
+      - name: Upload findings
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: findings-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/findings
+          # Таймаут чи збій встановлення знахідки не має
+          if-no-files-found: ignore
+
+  # Право писати issue — лише тут: цей job не ставить залежностей і не запускає
+  # тестів. Гілка дає лише червоний результат
+  report:
+    name: Report findings
+    needs: search
+    if: failure() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+      - name: Download findings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: findings-*
+          path: ${{ runner.temp }}/findings
+          merge-multiple: true
+      - name: Create or update issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FINDINGS: ${{ runner.temp }}/findings
+        run: node scripts/model-search/report.mts "$FINDINGS"
