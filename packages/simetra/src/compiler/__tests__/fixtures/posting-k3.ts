@@ -467,6 +467,56 @@ ORDER BY 1
 }
 
 /**
+ * Поля `TaskHours` з довільними фізичними іменами: імена дає застосунок, тож
+ * вони можуть збігтися з параметром, змінною чи псевдонімом згенерованої
+ * функції. Рух задає виміру його номер у `dimensions`, починаючи з 1; реквізит
+ * лишається порожнім. Рухи `ReportNote` дає блок SQL сесії (`reportNoteBlock`).
+ */
+export function namedFields(
+  dimensions: readonly string[],
+  attributes: readonly string[]
+): HandlerFixture {
+  const field = (physicalName: string, i: number) => ({
+    id: uuid(98700 + i),
+    name: `named${i}`,
+    physicalName,
+    type: "Integer",
+  })
+  const keys = dimensions.map((name, i) => field(name, i + 1))
+  return {
+    layer: {
+      [TASK_HOURS_FILE]: {
+        dimensions: [
+          refAttribute(6531, "region", "region_id", ref("Catalog", "Region")),
+          ...keys,
+        ],
+        attributes: attributes.map((name, i) =>
+          field(name, dimensions.length + i + 1)
+        ),
+      },
+      [TASK_REPORT_FILE]: {
+        posting: {
+          movements: [
+            {
+              ...HOURS_MOVEMENT,
+              fields: {
+                hours: "row.spent",
+                region: "row.region",
+                ...Object.fromEntries(
+                  keys.map((d, i) => [d.name, String(i + 1)])
+                ),
+              },
+            },
+            TURNOVER_MOVEMENT,
+          ],
+        },
+      },
+    },
+    sql: {},
+  }
+}
+
+/**
  * Значення `Json` у рухах (рядок рухів збирається за іменем без
  * реінтерпретації JSON): вимір-масив `payload` з елементами-масивами різної
  * довжини, JSON `null` в обов'язковому вимірі `meta`. Запит `TaskHours` —
