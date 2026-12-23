@@ -170,6 +170,19 @@ export interface StoreVerdict {
    * entry has now, so the caller asks after the merge.
    */
   lifts(entry: RowEntry, readEpoch: number): Lifted
+  /**
+   * Whether a row outside the composition of a view may be hinted at
+   * (`hasNewRows`): no certain mark over the key or the pair of the row, and
+   * the pair is not denied, or the hint would tell that a purged or a denied
+   * row exists. `hide` and a horizon do not silence it: a false hit of a bucket
+   * would lose a really new row, which has no owner and so no tail.
+   */
+  newRowHint(
+    object: ObjectName,
+    key: Key,
+    scope: string | null,
+    readEpoch: number
+  ): boolean
 }
 
 // Сталі: `judge` кличуть на кожен рядок сторінки, і рядок без позначок не має
@@ -437,5 +450,7 @@ export function createVerdict(
         removed: removed !== undefined && readEpoch >= removed.epoch,
       }
     },
+    newRowHint: (object, key, scope, readEpoch) =>
+      !marks(object, key, undefined, scope, readEpoch).some(isSure),
   }
 }

@@ -395,17 +395,9 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   let planned = false
   const { session, limits } = writer
 
-  // Ключ чи пара, поховані з початку читання: надгробок (purge) або горизонт
-  // витіснення його кошика (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»). Окремо, бо реакція різна:
-  // надгробок — не писати й не читати; горизонт — як у сховищах.
-  const buriedSinceRead = (
-    object: ObjectName,
-    key: Key,
-    scope: string | null,
-    readEpoch: number
-  ) =>
-    session.epochs.buriedSince(keyId(object, key), readEpoch) ||
-    session.epochs.buriedSince(pairId(object, scope), readEpoch)
+  // Горизонт витіснення над ключем чи парою, новіший за початок читання
+  // (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»):
+  // реакція на нього — як у сховищах.
   const evictedSinceRead = (
     object: ObjectName,
     key: Key,
@@ -848,20 +840,8 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // `full` і вікна, чий фільтр він проходить (`realtime.md` «Обробка пачки об'єкта», п. 5).
   const markNewRow = (w: Writer, job: Job, row: ServerRow) => {
     const { object, o } = job
-    // Ключ чи пара, поховані з початку читання, не «нові»: `hasNewRows`
-    // виказав би рядок, який `purge` прибрав, чи заборонений рядок (як
-    // перевірка відомого ключа нижче).
-    // Лише надгробок: горизонт без надгробка не гасить підказку, бо збіг
-    // кошика загубив би справді новий рядок, а ключа в сховищі, який можна
-    // перечитати хвостом, тут немає.
-    if (
-      buriedSinceRead(
-        object,
-        row.key,
-        scopeOf(o.entry, row.values),
-        readEpochOf(job)
-      )
-    )
+    const scope = scopeOf(o.entry, row.values)
+    if (!session.verdict.newRowHint(object, row.key, scope, readEpochOf(job)))
       return
     for (const view of activeViews(writer, object)) {
       const { kind } = view.spec

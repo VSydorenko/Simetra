@@ -231,9 +231,7 @@ const PLACES: readonly (readonly [string, string, string, number])[] = [
   ["object-store.ts", "markerRejected", "epoch", 1],
   ["object-store.ts", "markerRejected", "tombstoneAt", 1],
   ["overlay.ts", "marked", "markedSince", 1],
-  ["receiver.ts", "buriedSinceRead", "buriedSince", 2],
   ["receiver.ts", "evictedSinceRead", "evictedSince", 2],
-  ["writer.ts", "lostSince", "buriedSince", 1],
   // Винятки: постановка, звітність, порядок доказів, епоха не позначки.
   ["object-store.ts", "disown", "epoch", 1],
   ["subsets.ts", "placeOwnerHeader", "epoch", 2],

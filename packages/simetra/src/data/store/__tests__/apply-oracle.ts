@@ -370,7 +370,6 @@ const own = (title: number, more: Partial<Observation> = {}) =>
 const GONE = seen({ removed: true, owned: true })
 const none = { entry: "none", marks: [] } as const
 const live = { entry: "live", marks: [] } as const
-const HINT = { divergence: 41, at: LISTS } as const
 
 export const OUTCOMES: readonly Outcome[] = [
   {
@@ -420,7 +419,7 @@ export const OUTCOMES: readonly Outcome[] = [
   {
     input: { ...none, marks: ["K"] },
     ...{ verdict: "reject buried 25", sees: seen({ required: 25 }) },
-    on: [{ divergence: 38, at: ["writeAgain card"] }, HINT],
+    on: [{ divergence: 38, at: ["writeAgain card"] }],
   },
   // Р18: зсув епохи між надгробком і відповіддю.
   {
@@ -435,7 +434,6 @@ export const OUTCOMES: readonly Outcome[] = [
   {
     input: { ...none, marks: ["DP<R"], pair: "T" },
     ...{ verdict: "reject denied", sees: seen({}) },
-    on: [HINT],
   },
   {
     ...{ input: { ...live, absent: true }, verdict: "removed divergent" },

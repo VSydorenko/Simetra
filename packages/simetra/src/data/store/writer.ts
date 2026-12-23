@@ -1,6 +1,6 @@
 import { failureOf, type Attempts, type SettleDetail } from "./attempts"
 import type { Defects } from "./defects"
-import { effectiveEpoch, heldEpoch, pairId } from "./epoch"
+import { effectiveEpoch, heldEpoch } from "./epoch"
 import type { ObjectState } from "./forms"
 import {
   completeIncluded,
@@ -702,17 +702,17 @@ function rebuildLayout(ctx: WriterContext, s: Subset) {
   s.layoutSet = new Set(s.layout)
 }
 
-// Рядок пари, поховану з моменту старту читання (надгробок purge чи бар'єр
-// знімка прав): його не пише ні `put`, ні він не «новий» для вигляду, бо
-// `hasNewRows` виказав би, що заборонений рядок існує.
-const lostSince = (
+// Рядок перечитування поза складом — новий для вигляду (`hasNewRows`).
+const isNew = (
   ctx: WriterContext,
   o: ObjectState,
   row: ServerRow,
   startEpoch: number
 ) =>
-  ctx.session.epochs.buriedSince(
-    pairId(o.name, scopeOf(o.entry, row.values)),
+  ctx.session.verdict.newRowHint(
+    o.name,
+    row.key,
+    scopeOf(o.entry, row.values),
     startEpoch
   )
 
@@ -745,7 +745,7 @@ function applyKeys(
         (ownsDeclaredKeys(s) && s.form.keys.includes(row.key))
       )
         ctx.ops.put(scope, o, row, startEpoch, false)
-      else if (!lostSince(ctx, o, row, startEpoch)) fresh = true
+      else if (isNew(ctx, o, row, startEpoch)) fresh = true
     }
     if (ownsDeclaredKeys(s)) {
       // Лише ключі, що їх відповідь принесла рядком; решта власності не рухається.
@@ -909,7 +909,7 @@ async function readFullAgain(
           fresh ||= form.test(values)
       } else if (
         (order.get(row.key) ?? Infinity) < cut &&
-        !lostSince(ctx, o, row, startEpoch)
+        isNew(ctx, o, row, startEpoch)
       )
         fresh ||= form.test(row.values)
     }
@@ -1058,7 +1058,7 @@ async function readWindowAgain(
     let fresh = false
     for (const row of got.values()) {
       if (s.owned.has(row.key)) ctx.ops.put(scope, o, row, startEpoch, false)
-      else if (!beyond.has(row.key) && !lostSince(ctx, o, row, startEpoch))
+      else if (!beyond.has(row.key) && isNew(ctx, o, row, startEpoch))
         fresh = true
     }
     let needsRefresh = false

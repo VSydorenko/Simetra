@@ -5,7 +5,7 @@ import { PLACES, stageOf } from "./apply-oracle"
 import { TASK, isKeys, isSection, settle, taskValues } from "./core-support"
 import { T, scopes } from "./rights-support"
 import { K1, K2, S } from "./store-support"
-import { divergentCell, seen } from "./verdict-divergences"
+import { seen } from "./verdict-divergences"
 import { expectMarks, placeMarks, type MarkName } from "./verdict-oracle"
 import { openRow, type OpenRow } from "./verdict-world"
 
@@ -70,15 +70,12 @@ describe("`hasNewRows` of a new key", () => {
     expect((await hintOf(marks)).seen).toEqual(seen({ hasNewRows }))
   })
 
-  divergentCell({
-    divergence: 48,
-    title: "a signal, the snapshot denies the pair of the row",
-    expected: seen({}),
-    observe: () => hintOf(["DP<R"], { org: T }),
+  it("a signal, the snapshot denies the pair of the row", async () => {
+    expect((await hintOf(["DP<R"], { org: T })).seen).toEqual(seen({}))
   })
 
   // Певну позначку й `hide` системного перечитування судить оракул
-  // застосування (рядок 41); горизонт для місця — той самий клас, що й `hide`,
+  // застосування; горизонт для місця — той самий клас, що й `hide`,
   // тож лише тут видно, що підказки він не гасить.
   it.each(["HZ:K", "HZ:S"] as const)("a re-read, %s: true", async (name) => {
     const none = { entry: "none", marks: [name] } as const
