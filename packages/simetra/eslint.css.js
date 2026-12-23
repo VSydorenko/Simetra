@@ -129,7 +129,7 @@ const LITERAL_BANS = [
     message: literal(
       "t5.css-duration",
       "a literal duration",
-      "use var(--duration…) or var(--delay-…)"
+      "use var(--duration…)"
     ),
   },
   {

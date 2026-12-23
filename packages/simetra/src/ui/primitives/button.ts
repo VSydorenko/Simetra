@@ -1,10 +1,5 @@
 import { Button as BaseButton } from "@base-ui/react/button"
-import {
-  createElement,
-  type ReactElement,
-  type ReactNode,
-  type Ref,
-} from "react"
+import { createElement, type ReactElement, type ReactNode } from "react"
 
 export interface ButtonProps {
   variant?: "primary" | "secondary" | "ghost"
@@ -13,7 +8,6 @@ export interface ButtonProps {
   disabled?: boolean
   type?: "button" | "submit"
   onClick?(): void
-  ref?: Ref<HTMLButtonElement>
   children?: ReactNode
   /** A marker of the application on the element. */
   [marker: `data-${string}`]: string | undefined
@@ -32,7 +26,6 @@ export function Button(props: ButtonProps): ReactElement {
     disabled = false,
     type = "button",
     onClick,
-    ref,
     children,
     ...rest
   } = props
@@ -44,7 +37,6 @@ export function Button(props: ButtonProps): ReactElement {
   return createElement(
     BaseButton,
     {
-      ref,
       type,
       // Розкладом: тип Base UI не знає атрибутів `data-*`.
       ...markers,

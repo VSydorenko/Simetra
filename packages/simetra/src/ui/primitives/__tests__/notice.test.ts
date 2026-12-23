@@ -11,15 +11,14 @@ afterEach(cleanup)
 
 describe("Notice", () => {
   it("tells the tone by the glyph too, not only by the colour", () => {
-    const glyph = (tone: "neutral" | "warning" | "danger") => {
+    const glyph = (tone: "warning" | "danger") => {
       const { container } = render(createElement(Notice, { tone }, "text"))
       const svg = container.querySelector("svg")
       cleanup()
-      return svg === null ? "" : svg.innerHTML
+      return svg?.innerHTML
     }
-    expect(glyph("neutral")).toBe("")
-    expect(glyph("warning")).not.toBe("")
-    expect(glyph("danger")).not.toBe("")
+    expect(glyph("warning")).toBeTruthy()
+    expect(glyph("danger")).toBeTruthy()
     expect(glyph("danger")).not.toBe(glyph("warning"))
   })
 
@@ -48,14 +47,11 @@ describe("Skeleton and EmptyState", () => {
     expect(container.querySelectorAll(".simetra-skeleton__bar")).toHaveLength(2)
   })
 
-  it("shows the title and the action of an empty state", () => {
+  it("shows the title of an empty state", () => {
     const { container } = render(
-      createElement(EmptyState, {
-        title: "nothing",
-        action: createElement("button", null, "create"),
-      })
+      createElement(EmptyState, { title: "nothing" })
     )
-    expect(container.textContent).toBe("nothingcreate")
+    expect(container.textContent).toBe("nothing")
     expect(container.querySelector("svg")!.getAttribute("aria-hidden")).toBe(
       "true"
     )

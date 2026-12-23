@@ -396,10 +396,6 @@
     border-radius: var(--radius-lg);
   }
 
-  .simetra-notice[data-tone="neutral"] {
-    background: var(--color-surface-muted);
-  }
-
   .simetra-notice[data-tone="warning"] {
     background: var(--color-tone-amber-soft);
   }

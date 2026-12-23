@@ -3,11 +3,10 @@ import { createElement, type ReactElement, type ReactNode } from "react"
 import type { RowView } from "simetra/data/react"
 import { CopyCodeButton } from "../refusal"
 
-export type NoticeTone = "neutral" | "warning" | "danger"
+export type NoticeTone = "warning" | "danger"
 
 // Тон видно не лише кольором: у попередження й відмови різні гліфи.
 const GLYPHS = {
-  neutral: undefined,
   warning: TriangleAlert,
   danger: CircleAlert,
 } satisfies Record<NoticeTone, unknown>
@@ -30,10 +29,9 @@ export function ToneGlyph(props: {
   tone: NoticeTone | undefined
   className: string
 }): ReactElement | null {
-  const Glyph = props.tone === undefined ? undefined : GLYPHS[props.tone]
-  return Glyph === undefined
+  return props.tone === undefined
     ? null
-    : createElement(Glyph, {
+    : createElement(GLYPHS[props.tone], {
         className: props.className,
         size: "1em",
         "aria-hidden": true,
@@ -51,7 +49,7 @@ export interface NoticeProps {
 }
 
 /**
- * A message band: a refusal, a warning or a remark that belongs to the screen.
+ * A message band: a refusal or a warning that belongs to the screen.
  * The refusal of one field goes to `error` of `TextField`. It does not close
  * itself and announces nothing. There is no `className` or `style`: the theme
  * tokens change the look.
