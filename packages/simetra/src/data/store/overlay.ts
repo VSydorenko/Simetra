@@ -474,7 +474,8 @@ interface JournalEntry {
   /** The write mode: the row view reads the shown values through it. */
   readonly policy: WritePolicy
   /**
-   * The sent fields: the given ones that differ from their base, all without one (`client-write.md` «`update`: база — клітинки й версія»). `undefined` —
+   * The sent fields: every given one, but an `update` with `baseValues` drops
+   * those equal to their base (`client-write.md` «`update`: база — клітинки й версія»). `undefined` —
    * erased by a purge or `removed`: no `retry`, no start.
    */
   values: Values | undefined
