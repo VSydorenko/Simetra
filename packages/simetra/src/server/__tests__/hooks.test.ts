@@ -97,7 +97,7 @@ const rightsRolePhase = (id = OTHER, code = "R") => [
 ]
 const readOf = (table: string, id: string) => ({
   text:
-    `SELECT to_jsonb(t)::text AS row FROM "public"."${table}" t` +
+    `SELECT to_jsonb(t.*)::text AS row FROM "public"."${table}" t` +
     ' WHERE t."id" = $1::uuid LIMIT 1',
   params: [id],
 })

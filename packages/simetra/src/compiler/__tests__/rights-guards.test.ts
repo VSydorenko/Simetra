@@ -991,7 +991,7 @@ describe("rights guard transaction check", () => {
       for (const sql of [
         `SELECT DISTINCT ON (j.row_id) j.before AS doc FROM ${journal}${"parent" in config ? "" : ` AND j.row_id = ${value}`} ORDER BY j.row_id, j.seq`,
         `SELECT 1 FROM ${journal} AND j.row_id = l.id`,
-        `SELECT to_jsonb(l) AS doc FROM public.${config.table} l WHERE l.${column} = ${value}`,
+        `SELECT to_jsonb(l.*) AS doc FROM public.${config.table} l WHERE l.${column} = ${value}`,
       ])
         expect(
           contains(checkTrees, select(sql)),

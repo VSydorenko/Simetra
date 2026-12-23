@@ -935,12 +935,14 @@ function textColumns(table: PhysicalTable, row: string): string | undefined {
 /**
  * Рядок результату ядра: `to_jsonb` без колонок, що не є полями сутності
  * (нормалізовані колонки пошуку), — те саме правило, що й у картки читання
- * (`rowWithoutSearch`), тож форма одна (Рт1).
+ * (`rowWithoutSearch`), тож форма одна (Рт1). `whole` — рядок цілком: у
+ * змінної-запису це її ім'я, у псевдоніма таблиці — `<псевдонім>.*`, бо голе
+ * ім'я спершу шукається серед колонок.
  */
-const rowJson = (table: PhysicalTable, row: string) => {
+const rowJson = (table: PhysicalTable, row: string, whole = row) => {
   const text = textColumns(table, row)
   const json = rowWithoutSearch(
-    `to_jsonb(${row})`,
+    `to_jsonb(${whole})`,
     table.columns.filter((c) => c.origin.searchOf !== undefined)
   )
   return text === undefined ? json : `${json} || ${text}`
@@ -1812,7 +1814,7 @@ function sectionLines(
     afterColumns.length === 0
       ? []
       : [
-          `v_after := (SELECT coalesce(jsonb_agg(to_jsonb(n) ORDER BY x.ord), '[]') FROM ${owned} CROSS JOIN LATERAL (SELECT ${afterColumns.map(afterValue).join(", ")}) AS n);`,
+          `v_after := (SELECT coalesce(jsonb_agg(to_jsonb(n.*) ORDER BY x.ord), '[]') FROM ${owned} CROSS JOIN LATERAL (SELECT ${afterColumns.map(afterValue).join(", ")}) AS n);`,
         ]
   const afterRows = `${owned} ${afterOf}`
   const references = section.references.flatMap((reference) =>
@@ -1944,7 +1946,7 @@ function resultLines(
           "v_tabular := '{}';",
           ...contract.tabularSections.flatMap((section) =>
             ifThen(`p_item -> 'tabular' ? ${sqlLiteral(section.table.name)}`, [
-              `v_tabular := v_tabular || jsonb_build_object(${sqlLiteral(section.table.name)}, (SELECT coalesce(jsonb_agg(${rowJson(section.table, "r")} ORDER BY r.${q(section.lineNumber)}), '[]') FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${root}));`,
+              `v_tabular := v_tabular || jsonb_build_object(${sqlLiteral(section.table.name)}, (SELECT coalesce(jsonb_agg(${rowJson(section.table, "r", "r.*")} ORDER BY r.${q(section.lineNumber)}), '[]') FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = ${root}));`,
             ])
           ),
           "v_result := v_result || jsonb_build_object('tabular', v_tabular);",
