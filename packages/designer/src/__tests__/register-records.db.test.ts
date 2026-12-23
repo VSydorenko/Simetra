@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import type pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
+  PLATFORM_ROLES,
+  PROVIDER_API_ROLES,
   catalogIndex,
   readResultFromWire,
   type Filter,
@@ -14,6 +16,7 @@ import { fromPgPool, type CommandRuntime } from "simetra/server"
 import {
   REGION_WRITER_ID,
   ROLE_FILE,
+  catalog,
   grant,
   objects,
   refAttribute,
@@ -49,9 +52,11 @@ import { guest } from "./read-anonymous.support"
  * Читання записів незалежного регістра відомостей (джерело `records`) під RLS
  * користувача: сторінка, лічильник і групи трьома дверима (`runtime.read`,
  * пакет читання дроту, `ctx.read`), порядок за ключем запису з порожнім
- * виміром, регістри-одинаки. DB, бо видимість рядків вирішують політики
- * таблиці регістра, а місце `NULL` у порядку — Postgres. Засів один на файл і
- * кейси його не змінюють: очікування — літерали з нього.
+ * виміром, регістри-одинаки. Зріз останніх (джерело `sliceLast`) періодичного
+ * регістра: межа, ключ, видимість, групи, `EXECUTE`. DB, бо видимість рядків
+ * вирішують політики таблиці регістра, а місце `NULL` у порядку й вибір
+ * останнього запису ключа — Postgres. Засів один на файл і кейси його не
+ * змінюють: очікування — літерали з нього.
  */
 
 const NOTES = { kind: "InformationRegister", name: "RegionNotes" } as const
@@ -62,9 +67,20 @@ const GLOBAL_BANNER = {
 } as const
 
 const OPEN_HOURS = { kind: "InformationRegister", name: "OpenHours" } as const
+const REGION_RATES = {
+  kind: "InformationRegister",
+  name: "RegionRates",
+} as const
+const HOLDER_RATES = {
+  kind: "InformationRegister",
+  name: "HolderRates",
+} as const
+const HOUSE_RATE = { kind: "InformationRegister", name: "HouseRate" } as const
 
 const RECORDS_READER_ID = uuid(9985)
 const GLOBAL_BANNER_READER_ID = uuid(9986)
+const RATES_READER_ID = uuid(99100)
+const RATES_REGION_READER_ID = uuid(99101)
 
 /**
  * `RegionNotes` з другим виміром і числовим ресурсом: кілька записів на
@@ -156,6 +172,92 @@ const guestLayer = (): Layer => ({
   },
 })
 
+/**
+ * Періодичні регістри зі зрізом останніх: `RegionRates` — вимір доступу
+ * `region` і другий вимір, обидва бувають порожні; `HolderRates` —
+ * вимір-пара; `HouseRate` — без скоупу й вимірів, тож ключ зрізу порожній, і
+ * відкритий гостям: на ньому видно, що `EXECUTE` гостя залежить від права
+ * читання. Два читачі `RegionRates`: з обсягом виміру й без нього.
+ */
+const slicesLayer = (): Layer => {
+  const register = (
+    n: number,
+    name: string,
+    table: string,
+    rest: Record<string, unknown>
+  ) => ({
+    [`information-registers/${name}/${name}.meta.json`]: {
+      id: uuid(n),
+      kind: "InformationRegister",
+      name,
+      physicalName: table,
+      kindLabel: table,
+      periodicity: "Day",
+      resources: [
+        {
+          id: uuid(n + 1),
+          name: "amount",
+          physicalName: "amount",
+          type: "Numeric",
+          precision: 10,
+          scale: 2,
+        },
+      ],
+      ...rest,
+    },
+  })
+  return {
+    ...register(99110, "RegionRates", "region_rates", {
+      scope: "org",
+      access: [{ attribute: "region", dimension: "region" }],
+      dimensions: [
+        refAttribute(99112, "region", "region_id", {
+          kind: "Catalog",
+          name: "Region",
+        }),
+        {
+          id: uuid(99113),
+          name: "topic",
+          physicalName: "topic",
+          type: "String",
+          length: 50,
+        },
+      ],
+    }),
+    ...register(99120, "HolderRates", "holder_rates", {
+      scope: "org",
+      dimensions: [
+        {
+          id: uuid(99122),
+          name: "holder",
+          physicalName: "holder",
+          type: "Ref",
+          allowedTypes: objects(["Catalog", "OrgMember"], ["Catalog", "Org2"]),
+        },
+      ],
+    }),
+    // Мітки `org_member` і `org2` стоять у різному порядку під `"C"` і під
+    // ICU-колляцією бази.
+    "catalogs/Org2/Org2.meta.json": catalog(uuid(99125), "Org2", "org2"),
+    ...register(99130, "HouseRate", "house_rate", {
+      scope: "none",
+      publicRead: "anon",
+    }),
+    [ROLE_FILE("RatesReader")]: role(
+      RATES_READER_ID,
+      "RatesReader",
+      { scopeKind: "org" },
+      { grants: [grant([REGION_RATES, HOLDER_RATES], ["read"], "any")] }
+    ),
+    [ROLE_FILE("RatesRegionReader")]: role(
+      RATES_REGION_READER_ID,
+      "RatesRegionReader",
+      { scopeKind: "org" },
+      { grants: [grant([REGION_RATES], ["read"], { dimension: "region" })] }
+    ),
+  }
+}
+
 // Сталі id: порядок сторінки — літерал, а не сортування в тесті.
 const SHOWN = uuid(101)
 const HIDDEN = uuid(102)
@@ -181,6 +283,45 @@ const PAGED_NOTES: Note[] = [
   [SECOND, "a", 3],
   [FIRST, null, 2],
   [FIRST, "a", 1],
+]
+
+/** Початок дня березня в тому вигляді, у якому його віддає читання. */
+const day = (n: number) => `2026-03-0${n}T00:00:00.000000Z`
+
+type Rate = [...Key, day: number, amount: number]
+
+// `HIDDEN` має новіші записи, ніж `SHOWN`, а чужий тенант — новіші за обидва,
+// і той самий порожній ключ виміру: зріз, що змішав би ключі чи тенантів,
+// віддав би іншу суму.
+const TENANT_RATES: Rate[] = [
+  [SHOWN, "a", 1, 1],
+  [SHOWN, "a", 2, 2],
+  [SHOWN, "a", 3, 3],
+  [SHOWN, "b", 1, 4],
+  [HIDDEN, "a", 1, 10],
+  [HIDDEN, "a", 4, 40],
+  [HIDDEN, "a", 5, 50],
+  [null, "a", 1, 100],
+  [null, "a", 2, 200],
+  [null, null, 2, 300],
+]
+const FOREIGN_RATES: Rate[] = [
+  [FOREIGN, "a", 2, 1000],
+  [FOREIGN, "a", 6, 2000],
+  [null, "a", 6, 4000],
+]
+/** Одне значення id під двома мітками пари — два ключі. */
+const TWIN = uuid(106)
+const HOLDER_NOTES: [type: string, day: number, amount: number][] = [
+  ["org2", 1, 1],
+  ["org2", 3, 3],
+  ["org_member", 1, 10],
+  ["org_member", 2, 20],
+]
+const HOUSE_NOTES: [day: number, amount: number][] = [
+  [1, 1],
+  [3, 3],
+  [2, 2],
 ]
 
 /**
@@ -220,6 +361,36 @@ async function seedRecords(
   await owner.query(
     "INSERT INTO public.open_hours (day, hours) VALUES ('tue', '10-18'), ('mon', '9-17')"
   )
+  await seedRates(owner, orgs)
+}
+
+/**
+ * Записи періодичних регістрів. Мутація кейсів видимості зрізу — вимкнути тут
+ * RLS на `region_rates`, гранти лишити.
+ */
+async function seedRates(
+  owner: pg.Client,
+  orgs: { org: string; other: string }
+): Promise<void> {
+  for (const [org, rates] of [
+    [orgs.org, TENANT_RATES],
+    [orgs.other, FOREIGN_RATES],
+  ] as const)
+    for (const [region, topic, at, amount] of rates)
+      await owner.query(
+        "INSERT INTO public.region_rates (org_id, region_id, topic, period, amount) VALUES ($1, $2, $3, $4, $5)",
+        [org, region, topic, day(at), amount]
+      )
+  for (const [type, at, amount] of HOLDER_NOTES)
+    await owner.query(
+      "INSERT INTO public.holder_rates (org_id, holder_type, holder_id, period, amount) VALUES ($1, $2, $3, $4, $5)",
+      [orgs.org, type, TWIN, day(at), amount]
+    )
+  for (const [at, amount] of HOUSE_NOTES)
+    await owner.query(
+      "INSERT INTO public.house_rate (period, amount) VALUES ($1, $2)",
+      [day(at), amount]
+    )
 }
 
 /**
@@ -235,20 +406,23 @@ const target = heldTarget(
       writableRegister(),
       singletonRegisters(),
       recordsLayer(),
-      guestLayer()
+      guestLayer(),
+      slicesLayer()
     ),
   async (owner) => {
     const full = await seedRuntimeActor(owner, [
       RECORDS_READER_ID,
+      RATES_READER_ID,
       REPORT_WRITER_ID,
     ])
     const narrow = await seedMember(
       owner,
       [full.org],
-      [REGION_WRITER_ID, REPORT_WRITER_ID]
+      [REGION_WRITER_ID, RATES_REGION_READER_ID, REPORT_WRITER_ID]
     )
     const foreign = await seedRuntimeActor(owner, [
       RECORDS_READER_ID,
+      RATES_READER_ID,
       REPORT_WRITER_ID,
     ])
     const pager = await seedRuntimeActor(owner, [RECORDS_READER_ID])
@@ -543,5 +717,256 @@ describe("records under the guest role", () => {
         reason: "rls",
         object: GLOBAL_BANNER,
       })
+  })
+})
+
+// --- зріз останніх -------------------------------------------------------------
+
+describe("slice of the last records", () => {
+  /** Рядки зрізу на початок дня `at`; без нього — без моменту. */
+  const sliced = async (
+    actor: Actor,
+    register: MetadataRef,
+    { at, where }: { at?: number; where?: Filter } = {}
+  ) =>
+    (
+      (await rt.read(as(actor), {
+        register,
+        source: {
+          virtualTable: "sliceLast",
+          ...(at === undefined ? {} : { at: day(at) }),
+        },
+        ...(where === undefined ? {} : { where }),
+        limit: 200,
+      })) as { rows: Record<string, unknown>[] }
+    ).rows
+  const ratesOf = (org: string, rates: readonly Rate[]) =>
+    rates.map(([region, topic, at, amount]) => ({
+      org: env.users[org],
+      region,
+      topic,
+      period: day(at),
+      amount: amountOf(amount),
+    }))
+  const inRegions = (...regions: string[]): Filter => ({
+    attribute: "region",
+    op: "in",
+    value: regions,
+  })
+
+  // Мутації: `<` замість `<=`; умова `region_id IS NOT NULL` у тілі.
+  it("a record at the moment is in the slice, a later one is not; an empty dimension is its own key", async () => {
+    expect(await seeded("region_rates")).toBe(13)
+    expect(await sliced("full", REGION_RATES, { at: 2 })).toEqual(
+      ratesOf("org", [
+        [SHOWN, "a", 2, 2],
+        [SHOWN, "b", 1, 4],
+        [HIDDEN, "a", 1, 10],
+        [null, "a", 2, 200],
+        [null, null, 2, 300],
+      ])
+    )
+  })
+
+  it("one query with in reads the records of several keys at one moment", async () => {
+    expect(await seeded("region_rates")).toBe(13)
+    expect(
+      await sliced("full", REGION_RATES, {
+        at: 4,
+        where: inRegions(SHOWN, HIDDEN),
+      })
+    ).toEqual(
+      ratesOf("org", [
+        [SHOWN, "a", 3, 3],
+        [SHOWN, "b", 1, 4],
+        [HIDDEN, "a", 4, 40],
+      ])
+    )
+  })
+
+  // Без умови за скоупом: він входить у ключ, тож умова за своїм тенантом
+  // сховала б чужі рядки й без RLS. Мутація: вимкнути RLS на `region_rates`.
+  it("without a moment: the newest record of each key of the tenant, no key of another tenant", async () => {
+    expect(await seeded("region_rates")).toBe(13)
+    expect(await sliced("full", REGION_RATES)).toEqual(
+      ratesOf("org", [
+        [SHOWN, "a", 3, 3],
+        [SHOWN, "b", 1, 4],
+        [HIDDEN, "a", 5, 50],
+        [null, "a", 2, 200],
+        [null, null, 2, 300],
+      ])
+    )
+    expect(await sliced("foreign", REGION_RATES)).toEqual(
+      ratesOf("other", [
+        [FOREIGN, "a", 6, 2000],
+        [null, "a", 6, 4000],
+      ])
+    )
+  })
+
+  // Мутація: вимкнути RLS на `region_rates`.
+  it("a reader of one dimension value gets only its key of the two it names", async () => {
+    const where = inRegions(SHOWN, HIDDEN)
+    // Повний читач того самого запиту бачить обидва: другий ключ є.
+    expect(await sliced("full", REGION_RATES, { where })).toEqual(
+      ratesOf("org", [
+        [SHOWN, "a", 3, 3],
+        [SHOWN, "b", 1, 4],
+        [HIDDEN, "a", 5, 50],
+      ])
+    )
+    expect(await sliced("narrow", REGION_RATES, { where })).toEqual(
+      ratesOf("org", [
+        [SHOWN, "a", 3, 3],
+        [SHOWN, "b", 1, 4],
+      ])
+    )
+  })
+
+  // Мутація: ключ `DISTINCT ON` без виміру `region`.
+  it("newer records of a hidden key do not displace the record of a visible one", async () => {
+    // Ключ `HIDDEN, a` новіший за `SHOWN, a` на обидва моменти.
+    expect(
+      await sliced("full", REGION_RATES, { at: 5, where: inRegions(HIDDEN) })
+    ).toEqual(ratesOf("org", [[HIDDEN, "a", 5, 50]]))
+    for (const at of [5, undefined])
+      expect(await sliced("narrow", REGION_RATES, { at }), `at ${at}`).toEqual(
+        ratesOf("org", [
+          [SHOWN, "a", 3, 3],
+          [SHOWN, "b", 1, 4],
+        ])
+      )
+    expect(await sliced("full", REGION_RATES, { at: 5 })).toEqual(
+      ratesOf("org", [
+        [SHOWN, "a", 3, 3],
+        [SHOWN, "b", 1, 4],
+        [HIDDEN, "a", 5, 50],
+        [null, "a", 2, 200],
+        [null, null, 2, 300],
+      ])
+    )
+  })
+
+  // Мутація: порожній ключ без `LIMIT 1`.
+  it("an empty key: one record, the newest or the one in force at the moment", async () => {
+    expect(await seeded("house_rate")).toBe(3)
+    const { key } = env.catalog.registers!.find((r) => r.name === "HouseRate")!
+      .virtualTables[0]!
+    expect(key).toEqual([])
+    expect(await sliced("everywhere", HOUSE_RATE)).toEqual([
+      { period: day(3), amount: "3.00" },
+    ])
+    expect(await sliced("everywhere", HOUSE_RATE, { at: 2 })).toEqual([
+      { period: day(2), amount: "2.00" },
+    ])
+  })
+
+  // Мутація: ключ без колонки мітки.
+  it("a pair dimension: one id under two labels is two keys", async () => {
+    expect(await seeded("holder_rates")).toBe(4)
+    const holder = (name: string) => ({ type: `Catalog.${name}`, id: TWIN })
+    const row = (name: string, at: number, amount: number) => ({
+      org: env.users.org,
+      holder: holder(name),
+      period: day(at),
+      amount: amountOf(amount),
+    })
+    // Порядок міток залежить від колляції, тож сторінку звіряємо як множину.
+    const both = await sliced("full", HOLDER_RATES)
+    expect(both).toHaveLength(2)
+    expect(both).toEqual(
+      expect.arrayContaining([row("OrgMember", 2, 20), row("Org2", 3, 3)])
+    )
+    expect(
+      await sliced("full", HOLDER_RATES, {
+        at: 1,
+        where: {
+          attribute: "holder",
+          op: "eq",
+          value: holder("Org2"),
+        },
+      })
+    ).toEqual([row("Org2", 1, 1)])
+  })
+
+  it("groups and a count over the slice equal its page", async () => {
+    expect(await seeded("region_rates")).toBe(13)
+    const source = { virtualTable: "sliceLast", at: day(4) } as const
+    const page = await sliced("full", REGION_RATES, { at: 4 })
+    const groups = byAmount(
+      (await rt.read(as("full"), {
+        register: REGION_RATES,
+        source,
+        groupBy: [{ attribute: "region" }],
+        sum: ["amount"],
+      })) as ReadGroups
+    )
+    expect(groups).toEqual([
+      { key: { region: SHOWN }, count: 2, sum: { amount: "7.00" } },
+      { key: { region: HIDDEN }, count: 1, sum: { amount: "40.00" } },
+      { key: { region: null }, count: 2, sum: { amount: "500.00" } },
+    ])
+    expect(
+      groups.map(({ key, count, sum }) => [key.region, count, sum!.amount])
+    ).toEqual(
+      [SHOWN, HIDDEN, null].map((region) => {
+        const rows = page.filter((r) => r.region === region)
+        const total = rows.reduce((n, r) => n + Number(r.amount), 0)
+        return [region, rows.length, amountOf(total)]
+      })
+    )
+    expect(
+      await rt.read(as("full"), { register: REGION_RATES, source, count: true })
+    ).toEqual({ count: 5 })
+  })
+
+  // Мутації: `executeGrants` без відкликання `PUBLIC`; гість серед читачів
+  // кожної функції.
+  it("readers of the register execute the function; PUBLIC and a role without read do not", async () => {
+    const functions = [
+      "public.region_rates_slice_last(timestamptz)",
+      "public.house_rate_slice_last(timestamptz)",
+    ]
+    const { rows } = await env.owner.query<{
+      role: string
+      allowed: boolean[]
+    }>(
+      `SELECT r AS role, array_agg(has_function_privilege(r, f::regprocedure, 'EXECUTE') ORDER BY n) AS allowed
+         FROM unnest($1::text[]) r, unnest($2::text[]) WITH ORDINALITY AS u(f, n)
+        GROUP BY r`,
+      [
+        [
+          PROVIDER_API_ROLES.user,
+          PLATFORM_ROLES.command,
+          PROVIDER_API_ROLES.anonymous,
+          "public",
+        ],
+        functions,
+      ]
+    )
+    expect(
+      Object.fromEntries(rows.map(({ role, allowed }) => [role, allowed]))
+    ).toEqual({
+      [PROVIDER_API_ROLES.user]: [true, true],
+      [PLATFORM_ROLES.command]: [true, true],
+      // `HouseRate` відкритий гостям (`publicRead`), `RegionRates` — ні.
+      [PROVIDER_API_ROLES.anonymous!]: [false, true],
+      public: [false, false],
+    })
+    const read = (register: MetadataRef) =>
+      rt.read(guest(true), {
+        register,
+        source: { virtualTable: "sliceLast" },
+        limit: 10,
+      })
+    expect(await read(HOUSE_RATE)).toEqual({
+      rows: [{ period: day(3), amount: "3.00" }],
+    })
+    expect(await commandRefusal(read(REGION_RATES))).toEqual({
+      code: "command.forbidden",
+      reason: "rls",
+      object: REGION_RATES,
+    })
   })
 })
