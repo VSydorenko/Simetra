@@ -22,7 +22,6 @@ import {
   TARGET,
   WINDOW,
   stageOf,
-  underVerdict,
   verdictInput,
   type Cell,
   type Input,
@@ -43,7 +42,7 @@ import {
 import { S, T } from "./store-support"
 import { expectClean, journalOfCore } from "./mark-journal"
 import { divergentCell, seen } from "./verdict-divergences"
-import { CELLS as VERDICTS, titleOf } from "./verdict-oracle"
+import { CELLS as VERDICTS, expectMarks, titleOf } from "./verdict-oracle"
 
 // Контекст запису ядро не віддає назовні, а `rereadKey` без нього не покликати.
 const writer = vi.hoisted(() => ({
@@ -68,38 +67,39 @@ afterEach(() => {
 describe("the places of А.4", () => {
   const judged = { values: 0, marks: 0 }
 
-  async function observe({ place, role, outcome }: Cell) {
-    const { input, verdictRow } = outcome
-    const stage = await stageOf(PLACES[place], role, input)
+  /** The answer of `put` by the act of the verdict; an absence has none. */
+  const PUT: Record<string, string> = {
+    ...{ write: "written", hide: "stale-inserted", reject: "rejected" },
+  }
+
+  async function observe({ place, role, outcome, divergence }: Cell) {
+    const stage = await stageOf(PLACES[place], role, outcome.input)
     const got = await stage.answer()
     stage.close()
     const { puts, journal } = stage
-    // Судить справжній `put`: першим до нього доходить саме названий вид.
-    const outside =
-      role === "row" && input.entry === "none" && LISTS.includes(place)
-    const kind = input.marker === undefined ? "row" : "marker"
-    const put = outside ? undefined : `${kind} ${outcome.put}`
-    expect(puts.judged[0]).toBe(put)
+    // Наслідок справжній: `put` відповів саме так, поза складом його не було.
+    // Рядки 39 і 40 — ті, де `main` пише всупереч вердикту.
+    const [act = ""] = outcome.verdict.split(" ")
+    const written = divergence === 39 || divergence === 40
+    const answers = written ? "written" : PUT[act]
+    const outside = classOf({ place, role, outcome }) === "outside"
+    expect(puts.judged[0]).toBe(outside ? undefined : answers)
     for (const read of puts.reads) expect(read).toBe(20)
-    // Рядки 1 і 2 — самі порушення видимості; горизонт пари дає його й сусідові.
-    const wide = input.marks.includes("HZ:S")
-    const found = journal.violations.filter((v) => !wide || v.key !== BEFORE)
-    if (verdictRow === 1 || verdictRow === 2) expect(found).not.toEqual([])
-    else expect(found).toEqual([])
+    expect(journal.violations).toEqual([])
     judged.values += journal.counts.values
     judged.marks += journal.marks.length
     return { read: 20, seen: got }
   }
 
   for (const cell of CELLS) {
-    const { title, expected, divergence, outcome } = cell
+    const { title, expected, divergence } = cell
     const once = () => observe(cell)
     if (divergence !== undefined)
       divergentCell({ divergence, title, expected, observe: once })
     else
       it(title, async () => {
         const { seen } = await observe(cell)
-        expect(seen).toEqual(underVerdict(expected, outcome.verdictRow))
+        expect(seen).toEqual(expected)
       })
   }
 
@@ -118,60 +118,86 @@ describe("the places of А.4", () => {
     )
   })
 
-  /** The rows of А.6 that the store of rows gives; of a section — not here. */
-  const REASONS = [
-    ...["buried", "denied", "absent-newer", "hidden-newer", "unproven"],
-    ...["marker-absent", "marker-mismatch", "marker-hidden", "stale-object"],
-    ...["null-epoch-repeat", "older-version", "moved-into-marked"],
+  const CLASSES = [
+    ...["written", "hidden", "refused, live", "refused, removed"],
+    ...["refused, since", "refused", "absence", "outside"],
   ]
-  const MARKER = ["marker-mismatch", "marker-hidden"]
-  const OWN = REASONS.filter((r) => !/marker-absent|stale-object/.test(r))
-  /** Named by hand, apart from the filter of the data: one line per reason. */
+  function classOf({ place, role, outcome }: Omit<Cell, "title" | "expected">) {
+    const { input, verdict, sees } = outcome
+    if (role === "row" && input.entry === "none" && LISTS.includes(place))
+      return "outside"
+    if (input.absent) return "absence"
+    if (!verdict.startsWith("reject")) return sees.hidden ? "hidden" : "written"
+    if (sees.removed) return "refused, removed"
+    if (sees.owned) return "refused, live"
+    return sees.required === null ? "refused" : "refused, since"
+  }
+  const NEW = ["refused, since", "refused"]
+  /** Named by hand, apart from the filter of the data: one line per pair. */
   const ABSENT: readonly (readonly [
     place: RegExp,
     role: RegExp,
-    reasons: readonly string[],
+    classes: readonly string[],
     why: string,
   ])[] = [
-    [/Keys|Section/, /target/, OWN, "the view has no `include`"],
-    [/moved/, /target/, OWN, "the targets are read as in `readWindowAgain`"],
-    [/^writePage/, /row/, MARKER, "`window.ts::fetchPage` sends no `known`"],
-    // Досяжне, але не поставлене: `known` другого читання вже бачить позначки.
-    [/moved/, /row/, MARKER, "the marks would have to land during its read"],
+    [/Keys|Section/, /target/, CLASSES, "the view has no `include`"],
     [
-      /^readFull$|over|^writePage|^readCard/,
+      /moved/,
       /target/,
-      MARKER,
-      "`include.ts::completeIncluded` reads targets without `known`",
+      CLASSES,
+      "the targets are read as in `readWindowAgain`",
     ],
     [
-      /./,
-      /./,
-      ["marker-absent"],
-      "`known` names only owned entries; only a purge drops one, and it drops the answer too",
+      /applyKeys|Again$/,
+      /row/,
+      NEW,
+      "a row outside the composition is not `put`",
     ],
-    [/./, /./, ["stale-object"], "judged below, «an incompatible object»"],
+    [
+      /moved/,
+      /row/,
+      [...NEW, "outside"],
+      "`writer.ts::readWindowAgain` reads by key only its composition",
+    ],
+    [/moved/, /row/, ["absence"], "the second read proves it in every re-read"],
+    [
+      /^readFull$|over|^writePage/,
+      /row/,
+      ["absence"],
+      "the page of a list proves no absence",
+    ],
+    [
+      /^read(Full|Keys|Card|Sec)(?!.*Again)|^write/,
+      /row/,
+      ["outside"],
+      "a load and a declared key take the row",
+    ],
+    [
+      /Full|^write|Card|Again$/,
+      /target/,
+      ["outside"],
+      "a target has no composition",
+    ],
   ]
 
-  it("every place gives every reason of А.6 or is named with its cause", () => {
+  it("every place gives every class of the outcome or is named with its cause", () => {
     const used = new Set<unknown>()
     const wrong: string[] = []
     for (const place of Object.keys(PLACES))
       for (const role of ["row", "target"])
-        for (const reason of REASONS) {
+        for (const name of CLASSES) {
           const cells = CELLS.filter(
-            (c) =>
-              c.place === place &&
-              c.role === role &&
-              c.outcome.verdict.split(" ")[1] === reason
+            (c) => c.place === place && c.role === role && classOf(c) === name
           )
           const why = ABSENT.filter(
-            ([p, r, reasons]) =>
-              p.test(place) && r.test(role) && reasons.includes(reason)
+            ([p, r, classes]) =>
+              p.test(place) && r.test(role) && classes.includes(name)
           )
           for (const rule of why) used.add(rule)
           if (cells.length > 0 !== (why.length === 0) || why.length > 1)
-            wrong.push(`${place} ${role} ${reason}: ${cells.length}`)
+            wrong.push(
+              `${place} ${role} ${name}: ${cells.length} ${why.length}`
+            )
         }
     expect(wrong).toEqual([])
     expect(ABSENT.filter((rule) => !used.has(rule))).toEqual([])
@@ -227,20 +253,30 @@ describe("the order of the answer, its repeats and other reads", () => {
     async observe() {
       const st = await settled()
       const got = st.look()
+      // Знята вимога нового читання вигляду не просить, лише сторінка — своє.
+      await st.release()
+      expect(st.subset().rereads > 1).toBe(got.required !== null)
       finish(st)
       return { read: 27, seen: got }
     },
   })
 
   it.each([
-    ["writes the targets of its rows", { project: TARGET }, 20],
-    ["keeps the target only the joined page has", {}, 15],
-  ])("a re-read a page joined meanwhile %s", async (_, before, title) => {
-    const place = { ...PLACES.readWindowAgain, limits: { windowPage: 1 } }
+    ["after", "writes the targets of its rows", { project: TARGET }, 20],
+    ["after", "keeps the target only the page has", {}, 15],
+    ["before", "writes the targets of its rows", { project: TARGET }, 20],
+    ["before", "keeps the target only the page has", {}, 15],
+  ] as const)("a re-read a page joined %s: %s", async (...args) => {
+    const [page, , before, title] = args
+    const limits = { windowPage: 1 }
+    const place = { ...PLACES.readWindowAgain, limits, page }
     const st = await stageOf(place, "target", NONE, before)
     const reread = new Set(st.fake.pending)
     st.fake.edit(PROJECT, TARGET, { title: "15" })
-    st.view.loadAfter()
+    const s = st.subset()
+    s.window = { ...s.window!, atStart: false }
+    if (page === "after") st.view.loadAfter()
+    else st.view.loadBefore()
     await settle()
     for (let n = 0; n < 2; n++) {
       for (const read of st.fake.pending.filter((r) => !reread.has(r)))
@@ -302,7 +338,7 @@ describe("the marks of the apply itself and the proof of absence", () => {
     const got = await st.answer((read, round) =>
       round === 0 && isKeys(read) ? undefined : st.hole
     )
-    expect(st.puts.judged).toEqual(["row rejected"])
+    expect(st.puts.judged).toEqual(["rejected"])
     expect(got).toEqual(seen({ removed: true, owned: true }))
     const { rereads } = st.subset()
     await st.release()
@@ -424,7 +460,7 @@ describe("outside a view the result of `put` asks for nothing", () => {
     commit(st, (w) =>
       w.apply(TASK, { rows: [row, alien], absent: [] }, 20, "e".repeat(64))
     )
-    expect(st.puts.judged).toEqual(["row rejected"])
+    expect(st.puts.judged).toEqual(["rejected"])
     expect(st.look()).toEqual(seen({ removed: true, owned: true }))
     expect(st.rows.get(BEFORE)).toBeUndefined()
     finish(st)
@@ -441,7 +477,7 @@ describe("outside a view the result of `put` asks for nothing", () => {
     st.write((s) => st.rows.remove(s, ROW, now))
     st.fake.take((r) => r === tail).answer()
     await settle()
-    expect(st.puts.judged).toEqual(["row rejected"])
+    expect(st.puts.judged).toEqual(["rejected"])
     expect(st.look()).toMatchObject({ removed: true, required: null })
     finish(st)
   })
@@ -494,11 +530,17 @@ describe("an incompatible object", () => {
 })
 
 describe("`rereadKey` gives its asker only an accepted row", () => {
-  /** The re-read starts at 50, `mark` lands, the answer brings the row. */
+  /** The re-read starts at 50, these very marks land, the row comes. */
   const reread =
-    (input: Input, mark: (st: Stage) => void, pair: string = S) =>
+    (
+      input: Input,
+      mark: (st: Stage) => void,
+      names: Input["marks"] = [],
+      pair: string = S
+    ) =>
     async () => {
-      const place = { ...PLACES.applyKeys, limits: NARROW }
+      const limits = mark === evict ? NARROW : {}
+      const place = { ...PLACES.applyKeys, limits }
       const st = await stageOf(place, "row", input)
       st.fake.edit(TASK, ROW, { title: "50", org: pair })
       st.at(50)
@@ -517,6 +559,8 @@ describe("`rereadKey` gives its asker only an accepted row", () => {
       const [own, ...more] = st.fake.pending.filter((read) => !view.has(read))
       expect(more).toEqual([])
       mark(st)
+      // `main` віддає рядок і без позначки: незроблена лишилась би зеленою.
+      expectMarks(st, { object: TASK, key: ROW }, names, 50)
       st.fake.take((read) => read === own).answer()
       await done
       const got = { ...st.look(), answered }
@@ -546,20 +590,21 @@ describe("`rereadKey` gives its asker only an accepted row", () => {
     divergence: 46,
     title: "an owned key that moved into a purged pair",
     expected: seen({ values: { title: 40 }, hidden: true, owned: true }),
-    observe: reread(LIVE, purge({ scope: T }), T),
+    observe: reread(LIVE, purge({ scope: T }), ["P:T"], T),
   })
-  const marks: Record<string, (st: Stage) => void> = {
-    "a purge of the key": purge({ keys: [ROW] }),
-    "a purge of the pair": purge({ scope: S }),
-    "`hide` of the key": (st) => commit(st, (w) => w.hide(TASK, [ROW])),
-    "the horizon": evict,
-  }
-  for (const [name, mark] of Object.entries(marks))
+  const hide = (st: Stage) => commit(st, (w) => w.hide(TASK, [ROW]))
+  const marks: [string, Input["marks"], (st: Stage) => void][] = [
+    ["a purge of the key", ["K"], purge({ keys: [ROW] })],
+    ["a purge of the pair", ["P:S"], purge({ scope: S })],
+    ["`hide` of the key", ["HM"], hide],
+    ["the horizon", ["HZ:K", "HZ:S", "HZ:T"], evict],
+  ]
+  for (const [name, names, mark] of marks)
     divergentCell({
       divergence: 47,
       title: `a key without an owner under ${name}`,
       expected: seen({}),
-      observe: reread(NONE, mark),
+      observe: reread(NONE, mark, names),
     })
 })
 

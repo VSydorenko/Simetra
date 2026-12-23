@@ -209,11 +209,12 @@ interface At {
   readonly key: Key
 }
 
-/** The names of the marks newer than R that stand over the ids of the cell. */
+/** The names of the marks newer than `since` that stand over the ids of the cell. */
 function placed(
   journal: MarkJournal,
   { object, key }: At,
-  evicted: (id: string) => boolean
+  evicted: (id: string) => boolean,
+  since: number
 ) {
   const ids = {
     K: keyId(object, key),
@@ -224,14 +225,14 @@ function placed(
   for (const [name, id] of Object.entries(ids)) {
     if (evicted(id)) names.add(`HZ:${name.at(-1)}`)
     for (const mark of journal.marks) {
-      if (mark.id !== id || mark.at <= R || !mark.held()) continue
+      if (mark.id !== id || mark.at <= since || !mark.held()) continue
       const hid = { hideKeys: "HM", hideOwner: "HM*" }[mark.by as string]
       names.add(hid ?? name)
     }
   }
   // Діє лише останній бар'єр.
   const barrier = journal.marks.filter(({ by }) => by === "barrier").at(-1)
-  if (barrier?.covers(object, T)) names.add(barrier.at > R ? "DP" : "DP<R")
+  if (barrier?.covers(object, T)) names.add(barrier.at > since ? "DP" : "DP<R")
   return [...names].sort()
 }
 
@@ -262,9 +263,11 @@ export function placeMarks(
 export function expectMarks(
   { epochs, journal }: Pick<Stage, "epochs" | "journal">,
   at: At,
-  marks: readonly MarkName[]
+  marks: readonly MarkName[],
+  since = R
 ) {
-  const names = placed(journal, at, (i) => epochs.evictedSince(i, R))
+  const evicted = (id: string) => epochs.evictedSince(id, since)
+  const names = placed(journal, at, evicted, since)
   if (names.join() !== [...marks].sort().join())
     throw new Error(`marks ${names.join()} instead of ${marks.join()}`)
 }

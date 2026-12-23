@@ -23,12 +23,7 @@ import {
 import { journalOfCore } from "./mark-journal"
 import { T, grant, readRow, snapshotOf } from "./rights-support"
 import { S } from "./store-support"
-import {
-  DIVERGENCES,
-  differing,
-  seen,
-  type Observation,
-} from "./verdict-divergences"
+import { seen, type Observation } from "./verdict-divergences"
 import {
   expectMarks,
   placeMarks,
@@ -49,7 +44,7 @@ import {
 const EARLY = 10
 const R = 20
 const LATE = 40
-const [E0, E] = ["d", "e"].map((c) => c.repeat(64)) as [string, string]
+const E = "e".repeat(64)
 
 export const PROJECT = "Catalog.Project"
 const PROJECT_ID = "00000000-0000-4000-8000-0000000000d7"
@@ -135,9 +130,8 @@ export interface Input {
   readonly marks: readonly MarkName[]
   readonly pair?: "T"
   readonly version?: "lower"
-  readonly epoch?: "null" | "null again"
-  /** The answer is a marker: of the stored copy or of an older one. */
-  readonly marker?: "same" | "older"
+  /** The answer is a marker of the stored copy. */
+  readonly marker?: true
   /** Epochs pass between the marks and the answer. */
   readonly later?: true
   /** The server no longer returns the key. */
@@ -156,7 +150,7 @@ export async function stageOf(
   const { page, mode, spec } = place
   const denies = marks.includes("DP<R")
   const h = setup({
-    epoch: input.epoch === undefined ? E : E0,
+    epoch: E,
     objects: OBJECTS,
     limits: { tombstonesMax: 2, ...place.limits },
     ...(denies ? { rightsSnapshot: true } : {}),
@@ -181,11 +175,6 @@ export async function stageOf(
 
   core.view({ kind: "full", object: ORG }).subscribe(() => {})
   await settle()
-  if (input.epoch !== undefined) {
-    fake.epoch = E
-    void core.revalidate(ORG, { visibleOnly: false })
-    await settle()
-  }
   if (denies) {
     const all = ["task", "project", "organization"]
     const allowed = all.map((name) => readRow(S, { object: name }))
@@ -234,7 +223,7 @@ export async function stageOf(
 
   const served = fake.row(object, judged)!.version
   if (input.absent) fake.remove(object, judged)
-  const above = input.version === "lower" || marker === "older"
+  const above = input.version === "lower"
   const stored = (epoch: number, version: number): ServerRow => ({
     ...{ key: judged, version, versionEpoch: E },
     values: { ...values(judged), title: String(epoch), version },
@@ -272,28 +261,18 @@ export async function stageOf(
   const mine = new Set(fake.pending)
 
   at(24)
-  // Один такт: новіше читання переписує ряд з позначкою раніше, ніж журнал
+  // Один такт: новіше читання переписує рядок з позначкою раніше, ніж журнал
   // судить витік, якого справжній автор позначки не лишив би.
-  const late = !early && entry !== "none" && marker !== "same"
+  const late = !early && entry !== "none" && marker === undefined
   const cell = { object, key: judged }
-  const others = marks.some((m) => m.endsWith(":S")) ? [...rows.keys()] : []
   placeMarks({ epochs, rows, write }, cell, marks)
   if (input.later) at(30)
-  if (late || others.length > 0) at(LATE)
+  if (late) at(LATE)
   if (late || marks.length > 0)
     write((s) => {
       if (role === "row") sections.clearOwner(s, ROW)
-      for (const k of others.filter((other) => other !== judged)) {
-        const kept = rows.get(k)!.row!
-        rows.put(s, { ...kept, values: { ...kept.values } }, LATE, true)
-      }
       if (late) put(s, LATE, 2)
     })
-  if (input.epoch === "null again") {
-    at(LATE + 1)
-    const again = { ...stored(LATE, served - 1), versionEpoch: null }
-    write((s) => rows.put(s, again, LATE + 1, true))
-  }
   if (entry.endsWith(">R")) {
     at(44)
     write((s) =>
@@ -302,7 +281,6 @@ export async function stageOf(
         : rows.remove(s, judged, 44)
     )
   }
-  if (input.epoch !== undefined) fake.epoch = null
   expectMarks({ epochs, journal }, cell, marks)
   await settle()
 
@@ -341,8 +319,7 @@ export async function stageOf(
       // Прийнятий маркер сховище пише ще одним `put`: місце — за викликом.
       const at = puts.judged.push("") - 1
       const result = put(scope, row, epoch, lazy)
-      const kind = row.marker === undefined ? "row" : "marker"
-      puts.judged[at] = `${kind} ${result}`
+      puts.judged[at] = result
       return result
     }
   }
@@ -388,21 +365,22 @@ export async function stageOf(
   }
 }
 
-/** An outcome of `put` and what every place does with it. */
+/**
+ * An outcome of `put` and what every place does with it. The places do not read
+ * the reason, so one input stands for a class; more only where `main` differs.
+ */
 interface Outcome {
   readonly input: Input
   /** The verdict and `since`, as the cell of А.2 names them. */
   readonly verdict: string
-  /** What the `put` of `main` answers. */
-  readonly put: "written" | "stale-inserted" | "rejected"
   /** The judged key itself: a row of a place that takes it, or a target. */
   readonly sees: Observation
-  /** The values of an accepted row give its targets; the epoch they show. */
-  readonly target?: number | { readonly load: number; readonly reread: number }
+  /** The values of an accepted row give its targets: they are of this read. */
+  readonly target?: true
   /** A row outside the composition of a re-read raises the hint. */
   readonly hint?: true
-  /** The row of Appendix Б by which `main` gives another verdict here. */
-  readonly verdictRow?: number
+  /** The only places of the input; default every one that reaches it. */
+  readonly only?: readonly (PlaceName | "target")[]
   readonly on?: readonly {
     readonly divergence: number
     readonly at: readonly (PlaceName | "target")[]
@@ -413,200 +391,89 @@ export const LISTS: readonly PlaceName[] = [
   ...(["applyKeys", "readFullAgain", "readWindowAgain"] as const),
 ]
 const WINDOWS = ["readWindowAgain", "readWindowAgain moved"] as const
+const HELD = [...LISTS, "readWindowAgain moved"] as const
 const WITHOUT = ["readKeysForm", "readSection", "readSection again"] as const
-const WITH = [
-  ...(["readFull", "readFull over", "readCard", "writeAgain card"] as const),
-  ...(["writePage replace", "writePage append"] as const),
-  "writePage prepend",
-] as const
+const PAGES = [
+  ...(["readFull", "readFull over", "writePage replace"] as const),
+  ...(["writePage append", "writePage prepend"] as const),
+]
+const WITH = [...PAGES, "readCard", "writeAgain card"] as const
+const DEMANDS = [...PAGES, "readCard", ...WITHOUT, "target"] as const
 
 const own = (title: number, more: Partial<Observation> = {}) =>
   seen({ values: { title }, owned: true, ...more })
 const GONE = seen({ removed: true, owned: true })
 const none = { entry: "none", marks: [] } as const
 const live = { entry: "live", marks: [] } as const
-const both = { load: 20, reread: 10 }
-// Цілі відкинутого рядка (Р12).
-const TARGETS_OF_REJECTED = [
-  { divergence: 36, at: ["readFullAgain"] },
-  { divergence: 37, at: WINDOWS },
-] as const
 const HINT = { divergence: 41, at: LISTS } as const
 
 export const OUTCOMES: readonly Outcome[] = [
   {
-    input: none,
-    verdict: "write",
-    put: "written",
-    sees: own(20),
-    target: 20,
-    hint: true,
+    ...{ input: none, verdict: "write" },
+    ...{ sees: own(20), target: true, hint: true },
+  },
+  {
+    ...{ input: live, verdict: "write", only: HELD },
+    ...{ sees: own(20), target: true },
+  },
+  {
+    ...{ input: { ...none, marks: ["HM"] }, verdict: "hide unproven" },
+    ...{ sees: own(20, { hidden: true }), target: true, hint: true },
+  },
+  {
+    input: { ...live, marks: ["P:T"], pair: "T" },
+    ...{ verdict: "hide moved-into-marked", only: HELD },
+    ...{ sees: own(40, { hidden: true }), target: true },
+  },
+  {
+    input: { ...live, version: "lower" },
+    verdict: "reject older-version",
+    ...{ sees: own(40), target: true },
+  },
+  // Маркер лишається одній мутації: сховище не питає новішого схову.
+  {
+    input: { entry: "EH>R", marks: [], marker: true },
+    ...{ verdict: "reject marker-hidden", only: ["readFull"] },
+    ...{ sees: own(10, { hidden: true }), target: true },
+  },
+  // Є запис — гоїть хвіст, хоч `since` і відомий (Р15); цілей немає (Р12).
+  {
+    input: { entry: "RS>R", marks: [] },
+    ...{ verdict: "reject absent-newer 45", sees: GONE },
+    on: [
+      { divergence: 42, at: ["readFull"] },
+      { divergence: 36, at: ["readFullAgain"] },
+      { divergence: 37, at: WINDOWS },
+    ],
   },
   {
     input: { ...none, marks: ["K"] },
-    verdict: "reject buried 25",
-    put: "rejected",
-    sees: seen({ required: 25 }),
+    ...{ verdict: "reject buried 25", sees: seen({ required: 25 }) },
     on: [{ divergence: 38, at: ["writeAgain card"] }, HINT],
   },
   // Р18: зсув епохи між надгробком і відповіддю.
   {
     input: { ...none, marks: ["K"], later: true },
-    verdict: "reject buried 25",
-    put: "rejected",
-    sees: seen({ required: 25 }),
-    on: [
-      { divergence: 38, at: ["writeAgain card"] },
-      { divergence: 43, at: ["readFull", "readFull over"] },
-      { divergence: 43, at: ["writePage replace", "writePage append"] },
-      { divergence: 43, at: ["writePage prepend", "readCard"] },
-      { divergence: 43, at: [...WITHOUT, "target"] },
-      HINT,
-    ],
+    ...{ verdict: "reject buried 25", sees: seen({ required: 25 }) },
+    only: DEMANDS,
+    on: [{ divergence: 43, at: DEMANDS }],
   },
   {
-    input: { ...none, marks: ["P:S"] },
-    verdict: "reject buried",
-    put: "rejected",
-    sees: seen({}),
+    input: { ...none, marks: ["P:T"], pair: "T" },
+    ...{ verdict: "reject buried", sees: seen({}) },
   },
-  ...(["HM", "HZ:K", "HZ:S"] as const).map((mark): Outcome => ({
-    ...{
-      input: { ...none, marks: [mark] },
-      verdict: "hide unproven",
-      put: "stale-inserted",
-    },
-    ...{ sees: own(20, { hidden: true }), target: 20, hint: true },
-  })),
   {
     input: { ...none, marks: ["DP<R"], pair: "T" },
-    verdict: "reject denied",
-    put: "written",
-    sees: seen({}),
+    ...{ verdict: "reject denied", sees: seen({}) },
     on: [
       { divergence: 39, at: WITH },
       { divergence: 40, at: [...WITHOUT, "target"] },
       HINT,
     ],
   },
-  { input: live, verdict: "write", put: "written", sees: own(20), target: 20 },
-  // Є запис — гоїть хвіст, хоч `since` і відомий.
   {
-    input: { ...live, marks: ["K"] },
-    verdict: "reject buried 25",
-    put: "rejected",
-    ...{ sees: own(40), target: 20 },
-  },
-  {
-    input: { ...live, marks: ["P:S"] },
-    verdict: "reject buried",
-    put: "rejected",
-    ...{ sees: own(40), target: 20 },
-  },
-  ...(["HM", "HZ:K", "HZ:S"] as const).map((mark): Outcome => ({
-    ...{
-      input: { ...live, marks: [mark] },
-      verdict: "reject unproven",
-      put: "written",
-    },
-    ...{ sees: own(40), target: 20, verdictRow: mark === "HM" ? 1 : 2 },
-  })),
-  {
-    input: { ...live, marks: ["P:T"], pair: "T" },
-    verdict: "hide moved-into-marked",
-    put: "stale-inserted",
-    ...{ sees: own(40, { hidden: true }), target: 20 },
-  },
-  {
-    input: { ...live, marks: ["HZ:T"], pair: "T" },
-    verdict: "hide moved-into-marked",
-    put: "stale-inserted",
-    ...{ sees: own(40, { hidden: true }), target: 20, verdictRow: 6 },
-  },
-  {
-    input: { ...live, marks: ["DP<R"], pair: "T" },
-    verdict: "hide denied",
-    put: "written",
-    ...{ sees: own(40, { hidden: true }), target: 20, verdictRow: 22 },
-  },
-  {
-    input: { ...live, version: "lower" },
-    verdict: "reject older-version",
-    put: "rejected",
-    ...{ sees: own(40), target: 20 },
-  },
-  // Нуль-відповідь і цілі несе без епохи: утримувана лишає своє значення.
-  {
-    input: { ...live, epoch: "null" },
-    verdict: "stale null-epoch-mark",
-    put: "stale-inserted",
-    ...{ sees: own(40), target: both },
-  },
-  {
-    input: { ...live, epoch: "null again" },
-    verdict: "reject null-epoch-repeat",
-    put: "rejected",
-    ...{ sees: own(40), target: both },
-  },
-  {
-    input: { entry: "EH>R", marks: [] },
-    verdict: "reject hidden-newer",
-    put: "written",
-    ...{ sees: own(40, { hidden: true }), target: 20, verdictRow: 5 },
-  },
-  {
-    input: { entry: "RS>R", marks: [] },
-    verdict: "reject absent-newer 45",
-    put: "rejected",
-    sees: GONE,
-    on: [{ divergence: 42, at: ["readFull"] }, ...TARGETS_OF_REJECTED],
-  },
-  {
-    input: { entry: "RS<R", marks: [] },
-    verdict: "write",
-    put: "written",
-    ...{ sees: own(20), target: 20 },
-  },
-  {
-    input: { entry: "RS<R", marks: [], version: "lower" },
-    verdict: "write lower-version",
-    put: "stale-inserted",
-    ...{ sees: own(20), target: 20 },
-  },
-  {
-    input: { entry: "RS<R", marks: ["P:S"] },
-    verdict: "reject buried",
-    put: "rejected",
-    ...{ sees: GONE, on: TARGETS_OF_REJECTED },
-  },
-  {
-    input: { ...live, marker: "same" },
-    verdict: "write",
-    put: "written",
-    ...{ sees: own(10), target: 20 },
-  },
-  {
-    input: { ...live, marker: "older" },
-    verdict: "reject marker-mismatch",
-    put: "rejected",
-    ...{ sees: own(40), target: 20 },
-  },
-  {
-    input: { entry: "EH>R", marks: [], marker: "same" },
-    verdict: "reject marker-hidden",
-    put: "rejected",
-    ...{ sees: own(10, { hidden: true }), target: 20 },
-  },
-  {
-    input: { entry: "RS>R", marks: [], marker: "same" },
-    verdict: "reject marker-mismatch",
-    put: "rejected",
-    sees: GONE,
-    on: [
-      { divergence: 42, at: ["readFull"] },
-      { divergence: 36, at: ["readFullAgain"] },
-      { divergence: 37, at: ["readWindowAgain"] },
-    ],
+    ...{ input: { ...live, absent: true }, verdict: "removed divergent" },
+    ...{ sees: GONE, on: [{ divergence: 37, at: ["readWindowAgain"] }] },
   },
 ]
 
@@ -621,98 +488,59 @@ export interface Cell {
 
 /** The input of the verdict oracle that gives this outcome. */
 export function verdictInput({ input }: Outcome): VerdictInput {
-  const { marker, entry, marks, pair, version, epoch } = input
+  const { marker, entry, marks, pair, version, absent } = input
   return {
-    ...{ kind: marker ? "marker" : "read", entry, marks },
+    ...{ kind: absent ? "absence" : marker ? "marker" : "read", entry, marks },
     ...(pair && { pair }),
     ...(version && { version }),
-    ...(epoch && { epoch }),
-    ...(marker === "older" ? { copy: "version" } : {}),
   }
 }
 
-/** Why a place never gives the store this outcome; none — it has a cell. */
-export function unreachable(
-  name: PlaceName,
-  role: Role,
-  outcome: Outcome
-): string | undefined {
-  const { input } = outcome
-  const { spec, mode, moved }: Place = PLACES[name]
-  if (role === "target" && !("include" in spec))
-    return "the view has no `include`"
-  if (role === "target" && moved)
-    return "the targets are read as in `readWindowAgain`"
-  if (moved && input.entry === "none")
-    return "`writer.ts::readWindowAgain` reads by key only its composition"
-  if (input.marker === undefined) return undefined
-  if (role === "target" && mode === "load")
-    return "`include.ts::completeIncluded` reads targets without `known`"
-  if (moved && outcome.put === "rejected")
-    return "not staged: the marks would have to land during its second request"
-  if (role === "row" && mode === "load" && spec.kind === "window")
-    return "`window.ts::fetchPage` sends no `known`"
-  return undefined
+/** The outcome reaches the store there; the test names every pair that does not. */
+function reaches(name: PlaceName, role: Role, { input, only }: Outcome) {
+  const { spec, moved }: Place = PLACES[name]
+  const at = role === "target" ? "target" : name
+  if (only !== undefined && !only.includes(at)) return false
+  if (role === "target") return "include" in spec && !moved
+  if (moved) return input.entry !== "none" && input.absent === undefined
+  return input.absent === undefined || !PAGES.some((page) => page === name)
 }
 
 function expectedOf(name: PlaceName, role: Role, outcome: Outcome) {
   const { sees, target, hint } = outcome
-  const { spec, mode, page }: Place = PLACES[name]
+  const { spec, mode }: Place = PLACES[name]
   if (role === "target") return sees
   // Склад системного перечитування сталий (А.4 «Підказка»).
   if (outcome.input.entry === "none" && LISTS.includes(name))
     return seen({ hasNewRows: hint === true })
   if (!("include" in spec)) return sees
+  // Перечитування вікна лишає попередню ціль (`keep`).
   const keeps = mode === "reread" && spec.kind === "window"
-  const shown =
-    target === undefined
-      ? keeps && page === undefined
-        ? 10
-        : undefined
-      : typeof target === "number"
-        ? target
-        : target[mode]
-  if (shown === undefined) return sees
-  return { ...sees, values: { ...sees.values, target: shown } }
+  const shown: Record<string, number> = target
+    ? { target: 20 }
+    : keeps
+      ? { target: 10 }
+      : {}
+  return { ...sees, values: { ...sees.values, ...shown } }
 }
 
 /** А.4 as data: a cell per place, role and outcome. */
 export const CELLS: readonly Cell[] = Object.keys(PLACES).flatMap((name) =>
   (["row", "target"] as const).flatMap((role) =>
-    OUTCOMES.filter(
-      (o) => unreachable(name as PlaceName, role, o) === undefined
-    ).map((outcome) => {
-      const place = name as PlaceName
-      const { marker, later } = outcome.input
-      const at = role === "target" ? "target" : place
-      const found = outcome.on?.find((row) => row.at.includes(at))
-      const input = verdictTitle(verdictInput(outcome))
-      const more = [marker && `copy ${marker}`, later && "later"]
-      return {
-        title: [place, role, input, ...more].filter(Boolean).join("; "),
-        ...{ place, role, outcome },
-        expected: expectedOf(place, role, outcome),
-        ...(found && { divergence: found.divergence }),
+    OUTCOMES.filter((o) => reaches(name as PlaceName, role, o)).map(
+      (outcome) => {
+        const place = name as PlaceName
+        const at = role === "target" ? "target" : place
+        const found = outcome.on?.find((row) => row.at.includes(at))
+        const input = verdictTitle(verdictInput(outcome))
+        const later = outcome.input.later ? ["later"] : []
+        return {
+          title: [place, role, input, ...later].join("; "),
+          ...{ place, role, outcome },
+          expected: expectedOf(place, role, outcome),
+          ...(found && { divergence: found.divergence }),
+        }
       }
-    })
+    )
   )
 )
-
-/**
- * What `main` shows while it gives another verdict here: the fields of that row
- * of the report, which is judged there. A closed row leaves the list and throws.
- */
-export function underVerdict(expected: Observation, n?: number): Observation {
-  if (n === undefined) return expected
-  const row = DIVERGENCES.find((d) => d.n === n)
-  if (row === undefined) throw new Error(`no divergence ${n}: drop verdictRow`)
-  const fields = differing(row.main, row.target)
-  const { title } = row.main.values
-  return {
-    ...expected,
-    ...(fields.includes("hidden") ? { hidden: row.main.hidden } : {}),
-    ...(fields.includes("values.title") && title !== undefined
-      ? { values: { ...expected.values, title } }
-      : {}),
-  }
-}
