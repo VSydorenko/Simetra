@@ -41,7 +41,7 @@
 
 | Поняття | Наявний механізм | Запит `orient` | Новий |
 |---|---|---|---|
-| тимчасовий стан ролі навколо кроків | `withLocalSettings` у `execute.ts` — лише для `SET LOCAL`; типові привілеї — каталог | `orient withLocalSettings` | читач `readGlobalDefaultPrivileges` і рендер `renderGlobalDefaultPrivileges` розширюються: види з порожнім переліком і повернення до вбудованих; нова дужка → задача 1 |
+| тимчасовий стан ролі навколо кроків | `withLocalSettings` у `execute.ts` — лише для `SET LOCAL`; типові привілеї — каталог | `orient withLocalSettings` | читач `readGlobalDefaultPrivileges` і рендер `renderGlobalDefaultPrivileges` замінені модулем `default-privileges.ts` (читання, нейтралізація, відновлення; види з порожнім переліком і повернення до вбудованих); нова дужка → задача 1 |
 | дієві права об'єктів | секція `acl` у `fingerprint.ts` | `orient readFingerprint` | той самий SQL, без хешу → задача 2 |
 | пункт дозволу | `PermissionItem`, `requiredPermissions` у `steps.ts` | `orient requiredPermissions` | ні |
 

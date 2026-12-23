@@ -34,9 +34,9 @@ them by hand.
 Global default privileges of the applying role (`ALTER DEFAULT PRIVILEGES`
 without `IN SCHEMA`) do not reach the objects of a plan: `apply` sets them to
 the built-in ones for its steps and restores them in the same transaction. A
-session that changes them meanwhile waits and fails; if the apply is refused
-with `apply.default-privileges`, let that session finish and apply the same plan
-again.
+session changing an existing entry meanwhile waits and fails; one creating the
+first entry of a kind commits, and the apply refuses with
+`apply.default-privileges`. Let that session finish, apply the same plan again.
 
 A plan file from an older tool version is
 refused: rebuild it with `plan`. After a data-only restore or a
