@@ -200,9 +200,9 @@ export interface VirtualTableColumn {
   /**
    * Заповнене в обчислюваних колонок ресурсу: `balance` — `closing`,
    * `balanceAndTurnovers` — `opening`/`receipt`/`expense`/`closing`,
-   * `turnovers` — `net`. Колонки носія скоупу, вимірів і зрізів
-   * `sliceLast`/`sliceFirst` джерела не мають: вони збігаються з власними
-   * колонками регістра, а `origin.elementId` відображає їх однозначно. П3
+   * `turnovers` — `net`. Колонки носія скоупу й вимірів джерела не мають:
+   * вони збігаються з власними колонками регістра, а `origin.elementId`
+   * відображає їх однозначно. П3
    * читає відповідність звідси, а не за суфіксом імені.
    */
   source?: { resourceId: string; measure: ResourceMeasure }
@@ -897,14 +897,6 @@ const VIRTUAL_TABLES: Record<
       { name: "p_from", type: TIMESTAMP },
       { name: "p_to", type: TIMESTAMP },
     ],
-  },
-  sliceLast: {
-    label: "slice_last",
-    parameters: [{ name: "p_at", type: TIMESTAMP }],
-  },
-  sliceFirst: {
-    label: "slice_first",
-    parameters: [{ name: "p_at", type: TIMESTAMP }],
   },
 }
 
@@ -2102,13 +2094,6 @@ function registerContract(
   // колонки, тож будуються один раз.
   const groupKey = [...carrier, ...dimensions].map((c) => c.name)
 
-  const slice = [
-    ...carrier,
-    ...period,
-    ...dimensions,
-    ...resources,
-    ...columnsOf(data.attributes),
-  ].map(column)
   // Колонка ресурсу з джерелом: id елемента беремо з origin, а не з імені.
   const measured = (
     r: PhysicalColumn,
@@ -2119,8 +2104,8 @@ function registerContract(
     type: measureType(r.type),
     source: { resourceId: must(r.origin.elementId), measure },
   })
-  // Колонки будуються лише для видів регістра: міри є лише в регістра
-  // накопичення, а ресурс регістра відомостей — будь-якого типу.
+  // Колонки будуються лише для таблиць, які регістр має: міри є тільки в
+  // регістра накопичення, а ресурс регістра відомостей — будь-якого типу.
   const columnsFor: Record<VirtualTableKind, () => VirtualTableColumn[]> = {
     balance: () => [
       ...[...carrier, ...dimensions].map(column),
@@ -2138,8 +2123,6 @@ function registerContract(
       ...[...carrier, ...dimensions].map(column),
       ...resources.map((r) => measured(r, "net")),
     ],
-    sliceLast: () => slice,
-    sliceFirst: () => slice,
   }
 
   const totals = derivedTableOf(physical, id, "totals")

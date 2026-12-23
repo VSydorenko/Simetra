@@ -661,21 +661,8 @@ describe("posting and register contracts", () => {
           },
         })
       ).registers[0]!
-    const periodic = await info("Month")
-    expect(periodic.virtualTables.map((t) => t.kind)).toEqual([
-      "sliceLast",
-      "sliceFirst",
-    ])
-    expect(periodic.virtualTables[0]).toEqual({
-      kind: "sliceLast",
-      function: { schema: "public", name: "price_slice_last" },
-      parameters: [at],
-      columns: [
-        { name: "period", type: "timestamp with time zone" },
-        { name: "code", type: "character varying(10)" },
-        { name: "value", type: "numeric(15,2)" },
-      ],
-    })
+    // Функцій зрізів у базі немає, тож контракт їх і не називає.
+    expect((await info("Month")).virtualTables).toEqual([])
     expect((await info("NonPeriodic")).virtualTables).toEqual([])
   })
 
@@ -1021,7 +1008,7 @@ describe("posting and register contracts", () => {
 
   it("scope carrier is the first column of every virtual table", async () => {
     // Регістр залишків дає balance і balanceAndTurnovers, оборотний —
-    // turnovers, періодичний регістр відомостей — зрізи.
+    // turnovers.
     const build = async (scoped: boolean) => {
       const entries = withStock({ dimensions: [] })
       const sale = entries[SALE_FILE] as {
@@ -1039,20 +1026,6 @@ describe("posting and register contracts", () => {
         recorderTypes: [{ kind: "Document", name: "Sale" }],
         resources: [
           attribute("amount", { type: "Numeric", precision: 15, scale: 2 }),
-        ],
-        ...scope,
-      }
-      entries["information-registers/Rates/Rates.meta.json"] = {
-        id: "00000000-0000-4000-8000-000000000982",
-        kind: "InformationRegister",
-        name: "Rates",
-        physicalName: "rates",
-        kindLabel: "rates",
-        periodicity: "Day",
-        writeMode: "RecorderSubordinate",
-        recorderTypes: [{ kind: "Document", name: "Sale" }],
-        resources: [
-          attribute("rate", { type: "Numeric", precision: 15, scale: 4 }),
         ],
         ...scope,
       }
@@ -1075,8 +1048,6 @@ describe("posting and register contracts", () => {
       balance: carrier,
       balanceAndTurnovers: carrier,
       turnovers: carrier,
-      sliceLast: carrier,
-      sliceFirst: carrier,
     })
     // Носій — колонка, а не параметр: RLS ріже рядки сам.
     for (const table of scoped) {

@@ -331,8 +331,7 @@ export interface IdentifiedElement {
   element: Record<string, unknown>
 }
 
-export type VirtualTableKind =
-  "balance" | "balanceAndTurnovers" | "turnovers" | "sliceLast" | "sliceFirst"
+export type VirtualTableKind = "balance" | "balanceAndTurnovers" | "turnovers"
 
 /**
  * Ключі таблиць регістра (спека П2 §7, «Ключі й індекси регістрів»): факт
@@ -348,7 +347,7 @@ export interface RegisterKeySpec {
   /**
    * `UNIQUE NULLS NOT DISTINCT (носій скоупу, виміри…, period)` — ключ запису:
    * необов'язковий вимір може бути `NULL`, і два порожні значення — той самий
-   * ключ. Він же служить зрізу останніх/перших за ключем.
+   * ключ.
    */
   recordKeyUnique: boolean
   /**

@@ -64,11 +64,8 @@ export const informationRegisterKind: KindDefinition = {
       movementIndexes: false,
       totals: false,
       additiveResources: false,
-      // Зрізи мають сенс лише над періодом, а неперіодичний регістр його не має.
-      virtualTables:
-        (obj as InformationRegister).periodicity === "NonPeriodic"
-          ? []
-          : ["sliceLast", "sliceFirst"],
+      // Реєстр називає лише ті віртуальні таблиці, функції яких є в базі.
+      virtualTables: [],
     }
   },
   elementReferences: (obj) => [
