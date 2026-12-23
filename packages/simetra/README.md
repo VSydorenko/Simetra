@@ -41,8 +41,9 @@ rather than with these imports.
 
 The standard screens of `simetra/ui` need the platform stylesheet, which is the
 only owner of their sizes. Import it once at the root of the document, so that
-the first server-rendered frame already has its look. `simetra/ui` also needs
-`@base-ui/react` and `lucide-react` installed beside it.
+the first server-rendered frame already has its look. `simetra/ui` and
+`simetra/shell`, which builds on it, also need `@base-ui/react` and
+`lucide-react` installed beside them.
 
 ```ts
 import "simetra/ui/styles.css" // includes simetra/ui/theme.css
