@@ -1165,6 +1165,20 @@ describe("the call event", () => {
     expect(h.events[0]!.code).toBeUndefined()
   })
 
+  // Картка об'єкта несе власне поле `operations` — перелік дозволених дій.
+  it("a describe of one object carries no counts", async () => {
+    const h = harness()
+    const { result } = await body(
+      await h.entry.fetch(call("modern", "describe", describeInput))
+    )
+    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    expect(result).toMatchObject({
+      structuredContent: { data: { operations: expect.any(Array) } },
+    })
+    expect(h.events[0]).toMatchObject({ outcome: "ok" })
+    expect(h.events[0]).not.toHaveProperty("counts")
+  })
+
   // Елемент без рядка теж рахується: лічаться операції, а не рядки.
   it("rows counts the operations of a write", async () => {
     const operations = [
