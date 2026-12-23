@@ -1722,9 +1722,12 @@ describe("reads in flight during a narrowing", () => {
     return {
       list,
       seen,
-      async hold() {
+      // Системне перечитування звуження не перезапускає: стару відповідь судить
+      // сховище, а не покоління завантаження.
+      async hold(by: "refresh" | "reread" = "refresh") {
         h.fake.hold = (read) => read.object === TASK
-        list.refresh()
+        if (by === "refresh") list.refresh()
+        else void h.core.revalidate(TASK, { visibleOnly: false })
         await settle()
         expect(h.fake.pending).toHaveLength(1)
         const held = h.fake.take(0)
@@ -1953,7 +1956,7 @@ describe("reads in flight during a narrowing", () => {
     // знімками клієнта; утримане читання бачило рядок U.
     h.fake.setVisibleScopes(undefined)
     h.fake.insert(TASK, taskValues(3, { org: U }))
-    const held = await hold()
+    const held = await hold("reread")
     h.fake.setVisibleScopes([S, T])
     grant(
       h.fake,
@@ -1968,6 +1971,7 @@ describe("reads in flight during a narrowing", () => {
     await settle()
     expect(rowsOf(h.core).get(key(3))).toBeUndefined()
     expect(shown(list, 3)).toBe(false)
+    expect(list.getSnapshot().hasNewRows).toBe(false)
     expect(shown(list, 1)).toBe(true)
   })
 
@@ -2084,9 +2088,10 @@ describe("narrowing tombstones past tombstonesMax", () => {
       h.fake.insert(TASK, taskValues(2))
     }
     frames.seen.length = 0
-    // Читання, що несе рядок 2, утримано.
+    // Читання, що несе рядок 2, утримано. Це системне перечитування: звуження
+    // його не перезапускає, тож відповідь судить горизонт надгробків.
     h.fake.hold = (read) => read.object === TASK
-    view.refresh()
+    void h.core.revalidate(TASK, { visibleOnly: false })
     await settle()
     const held = h.fake.take(0)
     h.fake.hold = undefined
