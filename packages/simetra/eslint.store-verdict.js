@@ -37,6 +37,7 @@ const OTHER_EPOCHS = `/^(?:${[
     "unconfirmed",
     "attempt",
     "base",
+    "versions",
   ],
   ...[
     "flight",
