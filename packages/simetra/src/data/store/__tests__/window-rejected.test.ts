@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { RightsSnapshot } from "simetra/model"
 import { coreInternals } from "../core"
+import { pairId } from "../epoch"
+import { DISCARD_PAUSE_MS } from "../session"
 import { derivedInputChanged } from "../sync/target-state"
 import {
   DEFAULT_CORE_LIMITS,
@@ -12,6 +14,7 @@ import {
   ORG,
   S,
   TASK,
+  isKeys,
   isPage,
   isValued,
   key,
@@ -125,7 +128,10 @@ const marksOf = (v: ViewHandle) => {
 }
 
 beforeEach(() => void vi.useFakeTimers())
-afterEach(() => void vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 describe("a narrowing of rights cancels a window page in flight", () => {
   it("the old page does not end the list: the allowed row after it is still reached", async () => {
@@ -194,6 +200,37 @@ describe("a narrowing of rights cancels a window page in flight", () => {
     await late(h)
     for (const snap of [...seen, view.getSnapshot()])
       expect(snap.rows.map((r) => r.key)).not.toContain(key(6))
+  })
+})
+
+describe("a page in the pause of a discarded answer", () => {
+  // Відповіді в польоті немає, а повтор стартує вже за новими правами.
+  it("a narrowing does not cancel it: the repeat joins without a new loadAfter", async () => {
+    const [EA, EB] = ["a", "b"].map((x) => x.repeat(8) + key(1).slice(8))
+    const h = open()
+    for (const n of [1, 2, 3, 4]) add(h, n)
+    h.fake.epoch = EA
+    const { view } = await shown(h, WINDOW)
+    vi.spyOn(Math, "random").mockReturnValue(0.99)
+    h.fake.epoch = EB
+    view.refresh()
+    await settle()
+    h.fake.epoch = EA
+    h.fake.hold = isMore
+    view.loadAfter()
+    await settle()
+    h.fake.take(isMore).answer()
+    await settle()
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    expect(h.fake.pending).toHaveLength(0)
+    h.fake.epoch = EB
+    await narrow(h, OWN_S())
+    expect(windowState(h).flights).toContainEqual({ kind: "page" })
+    vi.advanceTimersByTime(DISCARD_PAUSE_MS)
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    await late(h)
+    expect(keysShown(view)).toEqual(keys(1, 2, 3, 4))
   })
 })
 
@@ -502,6 +539,34 @@ describe("a window page with a row rejected by a newer absence does not enter th
     }
   )
 
+  it("a rejected row of the page: the targets of its other rows are not left with the view", async () => {
+    const h = open(
+      {},
+      snapshotOf(
+        [S, T].flatMap((scope) => [
+          readRow(scope),
+          readRow(scope, { object: "organization" }),
+        ])
+      )
+    )
+    h.fake.insert(ORG, { ref: S })
+    h.fake.insert(ORG, { ref: T })
+    for (const n of [1, 2, 3]) add(h, n)
+    add(h, 4, T)
+    const { view } = await shown(h, { ...WINDOW, include: ["org"] })
+    const page = await rejectedPage(h, view, 3)
+    h.fake.hold = isMore
+    page.answer(page.issuedAt)
+    await settle()
+    expect(keysShown(view)).toEqual(keys(1, 2))
+    const orgs = coreInternals(h.core).objects.get(ORG)!.rows
+    expect(orgs.get(S)).toBeDefined()
+    expect(orgs.get(T)).toBeUndefined()
+    await late(h)
+    expect(orgs.get(T)).toBeDefined()
+    expect(keysShown(view)).toEqual(keys(1, 2, 3, 4))
+  })
+
   // Ціль `include` відкидає сторінку так само: якби рядки ввійшли без неї,
   // повтор дописав би за край рядок, що тим часом з'явився всередині сторінки.
   it("an include target of the page rejected by a newer absence: the page waits for the repeat, a row added meanwhile stands in server order", async () => {
@@ -539,5 +604,143 @@ describe("a window page with a row rejected by a newer absence does not enter th
     view.loadAfter()
     await settle()
     expect(keysShown(view)).toEqual(keys(1, 2, 3, 4, 6))
+  })
+})
+
+describe("a narrowing applied by a late answer judges a page by its start", () => {
+  /** Читання `keys` старше за перший знімок прав і ще без відповіді. */
+  async function olderRead(h: H) {
+    h.fake.rightsError = { code: "command.unavailable" }
+    // Відмова `rights` осідає окремим запитом: у запиті, що тримається, частина
+    // `rights` летіла б разом із ним.
+    watch(h.core.view({ kind: "keys", object: ORG, keys: [S] }))
+    await settle()
+    h.fake.hold = isKeys
+    watch(h.core.view({ kind: "keys", object: TASK, keys: [key(9)] }))
+    await settle()
+    expect(h.core.rights()).toBeUndefined()
+    expect(h.fake.pending).toHaveLength(1)
+    h.fake.rightsError = undefined
+    return h.fake.take(0)
+  }
+
+  it.each([
+    ["the window loaded before the first snapshot", true],
+    ["the window loaded with the first snapshot: the epochs are equal", false],
+  ])("%s: a page started under the new rights joins", async (_, before) => {
+    const h = open()
+    for (const n of [1, 2, 3, 4]) add(h, n)
+    const older = await olderRead(h)
+    const view = h.core.view(WINDOW)
+    if (before) {
+      watch(view)
+      await settle()
+      expect(keysShown(view)).toEqual(keys(1, 2))
+      h.core.requestRights()
+      // Прихований прохід першого знімка перечитує вікно.
+      h.fake.hold = undefined
+    } else {
+      h.core.requestRights()
+      watch(view)
+    }
+    await settle()
+    expect(h.core.rights()).toBeDefined()
+    expect(keysShown(view)).toEqual(keys(1, 2))
+    h.fake.hold = isMore
+    view.loadAfter()
+    await settle()
+    const page = h.fake.take(isMore)
+    const sent = pagesOf(h)
+    older.answer(older.issuedAt)
+    await settle()
+    expect(windowState(h).flights).toContainEqual({ kind: "page" })
+    page.answer(page.issuedAt)
+    await late(h)
+    expect(view.getSnapshot().rows.map((r) => r.key)).toEqual(keys(1, 2, 3, 4))
+    expect(pagesOf(h)).toBe(sent)
+  })
+})
+
+describe("a rejection no newer read can lift does not hold the page", () => {
+  /**
+   * Надгробок пари, новіший за будь-яке читання: сховище відкидає рядок пари
+   * завжди, а сервер його й далі віддає. Бар'єр знімка сам судить лише читання,
+   * старші за знімок, а їхню сторінку скасовує звуження, тож постійну
+   * відмову ставимо прямо.
+   */
+  const forbid = (h: H, object: string, scope: string) =>
+    coreInternals(h.core).epochs.bury(
+      pairId(object, scope),
+      Number.MAX_SAFE_INTEGER
+    )
+
+  /** Спроби читання сторінок за дією людини й повтори (P1–P3). */
+  function pageAttempts(h: H) {
+    const attempts = new Set<number | undefined>()
+    h.inspect.watchReads((read) => {
+      if (read.target.kind === "page") attempts.add(read.attempt)
+    })
+    return () => attempts.size
+  }
+
+  it.each([
+    ["one row of the page", [3], keys(1, 2, 4, 5)],
+    ["every row of the page", [3, 4], keys(1, 2, 5)],
+  ] as [string, number[], string[]][])(
+    "%s: the page joins without it, loadAfter goes on, one read per page",
+    async (_, forbidden, expected) => {
+      const h = open()
+      for (const n of [1, 2, 3, 4, 5]) add(h, n, forbidden.includes(n) ? T : S)
+      const { view, seen } = await shown(h, WINDOW)
+      forbid(h, TASK, T)
+      const attempts = pageAttempts(h)
+      view.loadAfter()
+      await settle()
+      expect(attempts()).toBe(1)
+      expect(view.getSnapshot().atEnd).toBe(false)
+      expect(windowState(h).flights).toEqual([])
+      view.loadAfter()
+      await settle()
+      expect(attempts()).toBe(2)
+      expect(view.getSnapshot().atEnd).toBe(true)
+      expect(keysShown(view)).toEqual(expected)
+      await vi.advanceTimersByTimeAsync(120_000)
+      await settle()
+      expect(attempts()).toBe(2)
+      for (const snap of [...seen, view.getSnapshot()])
+        for (const n of forbidden)
+          expect(snap.rows.map((r) => r.key)).not.toContain(key(n))
+    }
+  )
+
+  it("a target of include: the page joins without its value, loadAfter goes on, one read per page", async () => {
+    const h = open()
+    h.fake.insert(ORG, { ref: S })
+    h.fake.insert(ORG, { ref: T })
+    for (const n of [1, 2, 4, 5]) add(h, n)
+    add(h, 3, T)
+    const { view, seen } = await shown(h, { ...WINDOW, include: ["org"] })
+    forbid(h, ORG, T)
+    const attempts = pageAttempts(h)
+    view.loadAfter()
+    await settle()
+    expect(attempts()).toBe(1)
+    expect(keysShown(view)).toEqual(keys(1, 2, 3, 4))
+    expect(view.getSnapshot().atEnd).toBe(false)
+    view.loadAfter()
+    await settle()
+    expect(attempts()).toBe(2)
+    expect(keysShown(view)).toEqual(keys(1, 2, 3, 4, 5))
+    expect(view.getSnapshot().atEnd).toBe(true)
+    await vi.advanceTimersByTimeAsync(120_000)
+    await settle()
+    expect(attempts()).toBe(2)
+    const orgOf = (snap: ReturnType<ViewHandle["getSnapshot"]>, n: number) => {
+      const row = snap.rows.find((r) => r.key === key(n))
+      return isValued(row) ? row.refs?.org : undefined
+    }
+    expect(orgOf(view.getSnapshot(), 4)).toMatchObject({ state: "synced" })
+    for (const snap of [...seen, view.getSnapshot()])
+      expect(orgOf(snap, 3) ?? {}).not.toHaveProperty("values")
   })
 })

@@ -188,10 +188,15 @@ export interface ReaderTarget extends TargetOwner {
   window: WindowState | undefined
   /**
    * Window pages being read next to an edge: one read per direction, by the
-   * generation of the read. A new chain and a purge drop them, so the
-   * answers in flight write nothing.
+   * generation of the read. A new chain, a purge and a narrowing of rights
+   * newer than the read drop them, so the answers in flight write nothing.
+   * `epoch` is the start of the attempt in flight; `undefined` in the pause of
+   * a discarded answer, whose repeat starts later.
    */
-  readonly paging: Map<"after" | "before", number>
+  readonly paging: Map<
+    "after" | "before",
+    { readonly generation: number; epoch: number | undefined }
+  >
   /**
    * Keys an own `create` put first (`client-write.md`, «`create`»): a system re-read takes them as in
    * place — no `needsRefresh` for their position — until a load composes the
@@ -834,6 +839,7 @@ function writePage(
   // само, тож цілі пишуться до рішення; новий ланцюжок бере свої рядки раніше,
   // ніж відпускає старі цілі.
   if (!replace) {
+    if (s.answerRejected) return
     targets()
     if (s.answerRejected) return
   }

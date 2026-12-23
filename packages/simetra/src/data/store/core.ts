@@ -1648,7 +1648,7 @@ export function createCore(options: {
 
   // `hide` ключів звужених об'єктів і вимога складу тримачам з польотом,
   // старшим за `at`: надгробок пари вимоги вигляду не ставить
-  // (`rejectedSince`). Сторінку вікна скасовує, а тримачів із завантаженням
+  // (`rejectedSince`). Старшу сторінку вікна скасовує, а тримачів із завантаженням
   // повертає — їх перезапускає `invalidateLoads` по виході з `commit`.
   function hideNarrowed(
     writer: Writer,
@@ -1667,14 +1667,18 @@ export function createCore(options: {
         const state = s.targetState
         // Як `purge`: завантаження, що летить, іде ще раз, а сторінка нічого не
         // пише — рядок, який тримає інший вигляд, `put` від старої відповіді
-        // не відрізнив би. Сторінка епохи не несе: у польоті вона старша за
-        // звуження, коли прохід іде в мить застосування.
+        // не відрізнив би. Лише старша за звуження: прохід іде й на запізнілу
+        // відповідь (`noteAnswered`), коли сторінка вже могла стартувати за
+        // новими правами. Рівна епоха — старт після знімка.
         if (state.flight !== undefined) loads.add(s)
+        const pages = [...s.paging].filter(
+          ([, page]) => page.epoch !== undefined && page.epoch < at
+        )
+        for (const [direction] of pages) s.paging.delete(direction)
         const older =
           (state.flight !== undefined && (state.flightEpoch ?? 0) < at) ||
           state.rereadEpochs.some((e) => e < at) ||
-          s.paging.size > 0
-        s.paging.clear()
+          pages.length > 0
         if (older) requireConfirmation(s, at)
       }
     }
