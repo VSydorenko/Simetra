@@ -1100,7 +1100,8 @@ export const fail = (label: string, message: string): never => {
 /**
  * Склад `old` виріс до `now` сторінками вікна в польоті (`paging` по `page`
  * рядків): порядок старих ключів той самий, приріст не більший за ці сторінки,
- * а нові ключі — з краю. Порожнє вікно росте так само.
+ * а нові ключі — за одним із країв: сторінка входить у вікно цілою. Порожнє
+ * вікно росте так само.
  */
 export const grewAtEdge = (
   old: readonly Key[],
@@ -1109,12 +1110,11 @@ export const grewAtEdge = (
   page: number
 ): boolean => {
   const grown = now.length - old.length
-  const added = now.flatMap((x, i) => (old.includes(x) ? [] : [i]))
   return (
     grown > 0 &&
     grown <= paging * page &&
-    now.filter((x) => old.includes(x)).join() === old.join() &&
-    (added[0]! > old.length - page || added.at(-1)! < grown + page - 1)
+    (now.slice(0, old.length).join() === old.join() ||
+      now.slice(grown).join() === old.join())
   )
 }
 
