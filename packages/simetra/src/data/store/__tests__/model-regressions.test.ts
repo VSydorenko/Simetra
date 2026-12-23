@@ -2000,7 +2000,7 @@ describe("core model regressions", () => {
     },
     {
       name: "erased with a newer one its user then cancels (seed 603)",
-      pre: false,
+      pre: true,
       profile: "full",
       steps: [
         { t: "write", k: 3, lazy: false, base: 2, based: true, same: false },
@@ -2026,23 +2026,65 @@ describe("core model regressions", () => {
         { t: "answer", pick: 0, how: "missing", at: 0 },
       ],
     },
+    {
+      name: "erased with a newer one by a repeated answer «no row» (seed 860)",
+      pre: true,
+      profile: "full",
+      steps: [
+        { t: "sub", v: 1 },
+        { t: "onMutation", pick: 2, what: "remove" },
+        { t: "gap", k: 2, remove: true },
+        { t: "write", k: 2, lazy: false, base: 0, based: true, same: false },
+        { t: "mark", k: 2, mark: true, base: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "ahead", pick: 0, own: false },
+        {
+          t: "signal",
+          org: false,
+          k: 0,
+          op: "update",
+          ch: 0,
+          ver: 0,
+          change: false,
+        },
+        { t: "slow", v: 0 },
+        { t: "version" },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "ahead", pick: 0, own: false },
+        { t: "edit", k: 0, title: 0 },
+        { t: "churn", v: 0, scroll: true },
+        { t: "revalidate", org: false, visibleOnly: false },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+      ],
+    },
   ])(
     "a refusal leaves for the newer mutation that covers it: $name",
     async ({ steps, pre, profile }) => {
-      await modelRun(
-        runModel(
-          steps,
-          pre,
-          profile,
-          [],
-          true,
-          true,
-          true,
-          REVALIDATE_MS,
-          true,
-          { beforeWrite: false }
-        )
-      )
+      // Джитер з реального `Math.random` зсунув би перечитування, і повтор
+      // проходив би повз свій дефект; сиди знайдено з цими двома.
+      try {
+        for (const jitter of [true, 35]) {
+          runState.pinnedRandom = jitter
+          await modelRun(
+            runModel(
+              steps,
+              pre,
+              profile,
+              [],
+              true,
+              true,
+              true,
+              REVALIDATE_MS,
+              true,
+              { beforeWrite: false }
+            )
+          )
+        }
+      } finally {
+        runState.pinnedRandom = false
+      }
     }
   )
 })

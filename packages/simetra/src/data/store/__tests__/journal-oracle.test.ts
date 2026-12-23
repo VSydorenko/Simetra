@@ -1,5 +1,6 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { statusSourceOf } from "../mutation-status"
 import { interruptWithin, modelRun, settleRuns } from "./core-support"
 import {
   resetWriteCounters,
@@ -386,6 +387,52 @@ describe("journal model: the judges on every step", () => {
     expect(
       journalJudgements.firedBy["ЗП-4"]["таблиця дій"] ?? 0
     ).toBeGreaterThan(0)
+  })
+
+  // К2 показує лише список, без `notes`, тож новіша стартує з перечитування
+  // бази. Його відповідь «рядка немає» стирає чергу й тим самим `commit` осідає
+  // новішу без `run`; стерту відмову вона забирає, бо вже стартувала.
+  it("an erased refusal leaves for a started edit that sends no run", async () => {
+    for (const beforeWrite of [false, true]) {
+      const run = await runJournal(
+        [
+          { t: "drain" },
+          { t: "command", k: 1, values: { title: "b" }, version: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          { t: "holdReads", on: true },
+          { t: "field", k: 1, field: "notes", value: "x", base: "shown" },
+          { t: "remove", k: 1 },
+          { t: "holdReads", on: false },
+        ],
+        beforeWrite
+      )
+      const [refused, newer] = run.calls.slice(-2)
+      expect(statusSourceOf(refused!.mutation!)!.status().state).toBe("settled")
+      expect(newer!.runs).toEqual([])
+      expect(await newer!.mutation!.settled).toMatchObject({
+        ok: false,
+        error: { code: "data.mutation-erased" },
+      })
+    }
+  })
+
+  // Стерта відмова виходить на своєму осіданні, а новіша, що її забрала,
+  // випадає тим самим кроком. Без миті осідання суддя застав би журнал уже без
+  // новішої й назвав би вихід безпідставним.
+  it("a refusal leaves at its settle, before an erasure of the same step", async () => {
+    const run = await runJournal(
+      [
+        { t: "answer", pick: 0, how: "ok" },
+        { t: "refresh" },
+        { t: "line", line: 0, field: "qty", value: 1 },
+        { t: "field", k: 0, field: "title", value: "a", base: "shown" },
+        { t: "remove", k: 0 },
+        { t: "field", k: 0, field: "title", value: "a", base: "shown" },
+        { t: "answer", pick: 0, how: "stale" },
+      ],
+      false
+    )
+    expect(run.calls).toHaveLength(3)
   })
 
   // Запис поверх відмови за повної межі: закріплений сид майже весь В14.write

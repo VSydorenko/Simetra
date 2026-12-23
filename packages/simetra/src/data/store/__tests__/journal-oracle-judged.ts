@@ -565,8 +565,6 @@ export function journalJudges(): JournalJudges {
       arrive: (run) => {
         at = `step ${facts.step()} run ${run.seq}`
         countRunArrived(facts, run, tag)
-        // Мить: попередник міг осісти щойно, у цьому ж `commit`.
-        bases.sync()
         if (run.call === undefined) return
         const op = run.operation as
           { values?: Values; expectedValues?: Values } | undefined
