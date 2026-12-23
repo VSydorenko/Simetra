@@ -374,6 +374,24 @@ describe("versions of target phases", () => {
     ])
   })
 
+  // Поза згорткою (`inChain`): ціль з ядром `delete` дає лише довідник
+  // членства, тож шлях видалення тримає порт-фейк, а публікацію — ще й база.
+  it.each([
+    ["the version before the mark moves on", BEFORE, String(AFTER)],
+    ["another version goes to the core as is", BEFORE - 1, String(BEFORE - 1)],
+  ])("a later delete of a target: %s", async (_, own, sent) => {
+    const { db, runtime } = await marking(of(deal, DEAL_1))
+    await runtime.run(session, [
+      mark(),
+      { action: "delete", object: DEAL, id: DEAL_1, expectedVersion: own },
+    ])
+    expect(
+      db.calls.flatMap((c) =>
+        "text" in c && c.text.includes('"deal_delete"') ? [c.params] : []
+      )
+    ).toEqual([[DEAL_1, sent]])
+  })
+
   it("refuses an operation without a version before the database", async () => {
     const { db, runtime } = await marking(of(deal, DEAL_1))
     const versionless = {
