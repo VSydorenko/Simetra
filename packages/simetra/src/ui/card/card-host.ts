@@ -36,7 +36,7 @@ import { Field as FieldFrame } from "../primitives/field"
 import { HostStatus } from "../primitives/host-status"
 import { Notice, stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
-import { CopyCodeButton, RefusalText } from "../refusal"
+import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
@@ -70,6 +70,20 @@ function Text(props: { messageKey: MessageKey }) {
   return useTexts().message(props.messageKey)
 }
 
+// Ліниве поле без ключа ще не прочитане: порожній редактор показав би
+// значення, якого ніхто не бачив (#1157). Прочитане `null` — значення.
+const isUnread = ({ attribute, name }: FieldColumn, draft: CardDraft) =>
+  attribute.load === "lazy" && !Object.hasOwn(draft.values, name)
+
+// Поле має редактор лише за правом атрибута й відповіддю ядра на це поле
+// (§5.2); поле, яке чернетка вже тримає, лишається редагованим. Тип, якого
+// зріз не редагує, — показ.
+const hasEditor = (column: FieldColumn, card: UseRowResult, draft: CardDraft) =>
+  column.attribute.update &&
+  (card.fieldWritable(column.name) === "ok" || draft.edited.has(column.name)) &&
+  isEditableType(column.attribute) &&
+  !isUnread(column, draft)
+
 function Field(props: {
   object: string
   column: FieldColumn
@@ -80,19 +94,12 @@ function Field(props: {
   const { object, column, shown, card, draft } = props
   const { attribute, name } = column
   const { title } = useTexts()
-  // Поле редаговане лише за правом атрибута й відповіддю ядра на це поле
-  // (§5.2); поле, яке чернетка вже тримає, лишається редагованим. Тип, якого
-  // зріз не редагує, — показ.
-  const editable =
-    attribute.update &&
-    (card.fieldWritable(name) === "ok" || draft.edited.has(name)) &&
-    isEditableType(attribute)
+  const unread = isUnread(column, draft)
+  const editable = hasEditor(column, card, draft)
   const value = draft.values[name]
-  const error = draft.fieldErrors[name]
+  // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон.
+  const error = editable ? draft.fieldErrors[name] : undefined
   const long = isLongText(attribute)
-  // Ліниве поле без ключа ще не прочитане: порожній редактор показав би
-  // значення, якого ніхто не бачив (#1157). Прочитане `null` — значення.
-  const unread = attribute.load === "lazy" && !Object.hasOwn(draft.values, name)
   // Найменша висота слота однакова для контрола, показу й скелетона: зміна
   // редагованості чи дочитування не рухає сусідів. Довге значення в показі
   // переноситься: інакше картку лише для читання не прочитати до кінця.
@@ -145,10 +152,6 @@ function Field(props: {
               )
           : box(createElement(FieldView, { attribute, value })),
     }),
-    // Код — лише відмови запису: відмова кодека вводу на сервері не була.
-    error !== undefined && error === draft.error
-      ? createElement(CopyCodeButton, { code: error.code })
-      : null,
     shown.staleFields.includes(name)
       ? createElement(
           "span",
@@ -581,9 +584,13 @@ function CardBody(props: CardHostProps): ReactElement {
   const row = card.row
   const shown = draft.shown
   const { error, fieldErrors } = draft
+  const refusedFields = fields.filter(
+    (column) =>
+      fieldErrors[column.name] !== undefined && hasEditor(column, card, draft)
+  )
   const atField =
     error !== undefined &&
-    fields.some(({ name }) => fieldErrors[name] === error)
+    refusedFields.some(({ name }) => fieldErrors[name] === error)
 
   const root = useRef<HTMLDivElement | null>(null)
   const actions = useRef<HTMLDivElement | null>(null)
@@ -593,9 +600,7 @@ function CardBody(props: CardHostProps): ReactElement {
     draft,
     root,
     actions,
-    atField
-      ? fields.find(({ name }) => fieldErrors[name] !== undefined)?.name
-      : undefined
+    atField ? refusedFields[0]?.name : undefined
   )
   return createElement(
     "div",

@@ -2064,6 +2064,67 @@ describe("CardHost — стан, дії й фокус", () => {
     ).not.toBeNull()
   })
 
+  // Без редактора відмову ні з чим зв'язати: диктор не дійшов би до неї.
+  describe("відмова поля, яке стало лише для читання", () => {
+    async function readOnlyRefusal() {
+      const o = await opened()
+      o.wire.replies.push(invalid("title"))
+      act(
+        () =>
+          void writerOf(o.runtime).update(
+            TASK,
+            K,
+            { title: "other" },
+            { expectedVersion: versionOf(o) }
+          )
+      )
+      await flush()
+      // Поки поле редаговане, відмова — його опис.
+      expect(o.c.querySelectorAll("[data-field-error]")).toHaveLength(1)
+      expect(o.c.querySelector("[data-save-error]")).toBeNull()
+      await act(() => o.events.rowStale(TASK, K))
+      await flush()
+      expect(input(o.c, "title")).toBeNull()
+      return o
+    }
+
+    it("її каже наполегливий регіон, один раз", async () => {
+      const o = await readOnlyRefusal()
+      expect(o.c.querySelector("[data-field-error]")).toBeNull()
+      expect(
+        o.c.querySelector('[data-status="security"] [data-save-error]')
+          ?.textContent
+      ).toBe(text("outcome.invalid"))
+      expect(o.c.querySelectorAll("[data-save-error]")).toHaveLength(1)
+    })
+
+    it.each<[string, (o: Opened) => Promise<void>]>([
+      ["hidden", (o) => act(() => o.events.rightsNarrowed({ hold: true }))],
+      ["removed", (o) => act(() => o.events.rowRemoved(TASK, K))],
+      [
+        "purged",
+        async (o) => act(() => o.holder.replace(undefined, "signed-out")),
+      ],
+    ])("%s — ні тексту, ні коду відмови, ні значень", async (_, event) => {
+      const o = await readOnlyRefusal()
+      const secrets = [
+        text("outcome.invalid"),
+        "data-save-error",
+        "command.invalid",
+        "t1",
+        "body 1",
+      ]
+      for (const secret of secrets) expect(o.frames.at(-1)).toContain(secret)
+      const before = o.frames.length
+      await event(o)
+      const frames = o.frames.slice(before)
+      expect(frames.length).toBeGreaterThan(0)
+      for (const frame of frames)
+        for (const secret of [...secrets, "other"])
+          expect(frame).not.toContain(secret)
+    })
+  })
+
   it("відмова запису поза карткою фокуса не рухає", async () => {
     const o = await opened()
     o.wire.replies.push(invalid("title"))
@@ -2140,8 +2201,7 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(writeText).toHaveBeenCalledExactlyOnceWith("command.forbidden")
   })
 
-  it("відмова сервера біля поля — текст і кнопка копіювання біля нього", async () => {
-    withClipboard()
+  it("відмова сервера біля поля — текст, код лише в атрибуті, без кнопки", async () => {
     const o = await refused({
       code: "command.invalid",
       path: "title",
@@ -2153,10 +2213,7 @@ describe("CardHost — тексти замість кодів (UI-3а)", () => {
     expect(alert.getAttribute("data-field-error")).toBe("command.invalid")
     expect(alert.textContent).toBe(text("outcome.invalid"))
     expectNoCode(o.c, "command.invalid")
-    await act(async () => {
-      fireEvent.click(button(field, "action.copyCode")!)
-    })
-    expect(writeText).toHaveBeenCalledExactlyOnceWith("command.invalid")
+    expect(button(o.c, "action.copyCode")).toBeUndefined()
   })
 
   it("відмова кодека вводу — текст без кнопки копіювання", async () => {
