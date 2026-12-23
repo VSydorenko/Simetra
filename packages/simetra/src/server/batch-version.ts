@@ -1,11 +1,11 @@
-import type { ObjectOperation, Operation } from "simetra/model"
+import type { ObjectOperation } from "simetra/model"
 
 /*
  * Версія в пакеті (`docs/architecture/posting.md` «Операції й пакет»,
  * ADR-0157): один носій на `run` і одна чиста згортка, яку читають і
  * `prepareInput` (рання відмова), і фази (відмова-страховка). Лише тут
  * читається власний `expectedVersion` операції; фази беруть версію через
- * `OpVersion`.
+ * `OpVersion`, а `delete`, `publish`, `unpublish` — через `Chain.own`.
  */
 
 /**
@@ -50,8 +50,8 @@ export function chainStep(
 /**
  * Операція в обсязі згортки: `delete`, `publish`, `unpublish` поза нею.
  * Видача й провізія версії не звіряють — їх судить стан рядка
- * (`*.not-pending`); провізія рівня скоупу рядок учасника змінює, тож нову
- * версію ключа, уже наявного в носії, записує сама фаза. Операції ключів
+ * (`*.not-pending`); провізія рівня скоупу рядок учасника змінює, тож
+ * передає цю зміну носію (`Chain.platformChanged`). Операції ключів
  * рядка «Користувачів» не змінюють: їх судить стан ключів принципала.
  */
 export const inChain = (action: ObjectOperation): boolean =>
@@ -84,22 +84,75 @@ export const factsOf = (op: VersionedOp): OperationFacts => ({
   writes: true,
 })
 
-/** Власна версія операції, що поза згорткою (дріт вимагає її сам). */
-export const ownVersion = (op: Operation): number | undefined =>
-  "expectedVersion" in op ? op.expectedVersion : undefined
-
 interface ChainEntry {
   version: number
   verified: boolean
 }
 
-/** Мапа запуску «ключ → {версія, verified}»; на спробу, `ctx.run` має свою. */
-export type Chain = Map<string, ChainEntry>
+/** Зміна рядка самою платформою: версія під її замком і версія після неї. */
+interface PlatformChange {
+  before: number
+  after: number
+}
+
+/** Носій версій запуску; на спробу, `ctx.run` має свій. */
+export class Chain {
+  private readonly entries = new Map<string, ChainEntry>()
+  /**
+   * Зміни платформи — окремо від `entries`: ключ, якого пакет ще не торкався,
+   * не дає операції без версії нічого успадкувати (`no-chain`).
+   */
+  private readonly changes = new Map<string, PlatformChange>()
+
+  /** Остання версія ключа в цьому запуску. */
+  get(key: string): Readonly<ChainEntry> | undefined {
+    return this.entries.get(key)
+  }
+
+  /** Результат фази операції — нова версія ключа. */
+  record(key: string, entry: ChainEntry): void {
+    this.entries.set(key, entry)
+  }
+
+  /**
+   * Рядок змінила платформа, а не операція пакета. `before` — версія під
+   * замком цієї зміни, з бази, а не з носія: лише порівняння з нею відрізняє
+   * зміну платформи від чужої (хука), яку мовчки перезаписати не можна.
+   */
+  platformChanged(
+    op: Pick<VersionedOp, "object" | "id">,
+    before: number,
+    after: number
+  ): void {
+    const key = keyOf(op)
+    const held = this.entries.get(key)
+    if (held?.version === before) {
+      this.entries.set(key, { ...held, version: after })
+    }
+    // Дві зміни поспіль — одна: клієнт знає лише версію до першої.
+    const last = this.changes.get(key)
+    this.changes.set(key, {
+      before: last?.after === before ? last.before : before,
+      after,
+    })
+  }
+
+  /**
+   * Власна версія операції: ту, що була до зміни платформи, замінює версія
+   * після неї; будь-яку іншу судить ядро.
+   */
+  own(op: Pick<VersionedOp, "object" | "id" | "expectedVersion">) {
+    const change = this.changes.get(keyOf(op))
+    return change !== undefined && op.expectedVersion === change.before
+      ? change.after
+      : op.expectedVersion
+  }
+}
 
 /**
  * Версії фаз однієї операції. Власний `expectedVersion` має пріоритет лише
- * для першої фази (замок чи ядро): її результат ставить мапу, і далі кожна
- * фаза операції бере версію з неї.
+ * для першої фази (замок чи ядро): її результат ставить носій, і далі кожна
+ * фаза операції бере версію з нього.
  */
 export class OpVersion {
   private moved = false
@@ -117,7 +170,7 @@ export class OpVersion {
     const step = chainStep(chain.get(key)?.verified, factsOf(op))
     return "refusal" in step
       ? undefined
-      : new OpVersion(chain, key, op.expectedVersion, step.verified)
+      : new OpVersion(chain, key, chain.own(op), step.verified)
   }
 
   /** Версія наступної фази; `undefined` — версії немає. */
@@ -129,7 +182,7 @@ export class OpVersion {
 
   /** Результат фази — нова версія ключа. */
   record(version: number): void {
-    this.chain.set(this.key, { version, verified: this.verified })
+    this.chain.record(this.key, { version, verified: this.verified })
     this.moved = true
   }
 }

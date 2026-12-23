@@ -8,27 +8,25 @@ import {
   type CompiledModel,
 } from "simetra/compiler"
 import {
-  COMMAND_SETTING,
-  PLATFORM_ROLES,
-  SESSION_CLAIMS_SETTING,
-} from "simetra/model"
-import {
   TICKET_CHECKLIST_TABLE,
   TICKET_TABLE,
   TICKET_TARGETS_READER_ID,
   TICKET_WRITER_ID,
-  claimsFor,
   commandCoreLayer,
   policyDomain,
   profileLayer,
-  superuserClient,
   ticketMoveToHandler,
   ticketParentHandler,
   withSql,
   writeRoles,
-  setLocalSetting,
   waitForLock,
 } from "../../../simetra/test/support"
+import {
+  failureOf,
+  openCommand,
+  session,
+  withObserver,
+} from "./command-sessions.support"
 import {
   committed,
   seedRuntimeActor,
@@ -55,12 +53,6 @@ const INVALID_PARENT = {
 const HIERARCHY = hierarchyNames({ schema: "public", name: TICKET_TABLE })
 
 type Actor = RuntimeActor
-
-async function session(url: string): Promise<pg.Client> {
-  const client = new pg.Client({ connectionString: url })
-  await client.connect()
-  return client
-}
 
 /**
  * Свіжі рядки `Ticket` для кейсу (`[ключ, ключ батька | null]`, батько —
@@ -92,29 +84,19 @@ async function versionOf(owner: pg.Client, id: string): Promise<string> {
   return rows[0]!.v
 }
 
-/**
- * Початок команди в сесії: `BEGIN` → claims → контекст → роль команд, як
- * `runCommand`. Транзакцію завершує той, хто кличе: замок має пережити крок.
- */
-async function openCommand(
+/** Команда зміни тікета `root` у сесії (`openCommand`). */
+const openUpdate = (
   client: pg.Client,
   actor: Actor,
   root: string,
-  isolation = "READ COMMITTED"
-): Promise<void> {
-  await client.query(`BEGIN ISOLATION LEVEL ${isolation}`)
-  await setLocalSetting(
+  isolation?: string
+) =>
+  openCommand(
     client,
-    SESSION_CLAIMS_SETTING,
-    JSON.stringify(claimsFor("user", actor.user))
+    actor.user,
+    { action: "update", object: TICKET_TABLE, root },
+    isolation
   )
-  await setLocalSetting(
-    client,
-    COMMAND_SETTING,
-    JSON.stringify({ action: "update", object: TICKET_TABLE, root })
-  )
-  await client.query(`SET LOCAL ROLE ${PLATFORM_ROLES.command}`)
-}
 
 const saveSql = `SELECT public.${TICKET_TABLE}_save($1::jsonb, $2::bigint, $3::jsonb) AS r`
 /** Параметри `save`; `expected` — база CAS за полями, немає — перевірка версії. */
@@ -128,17 +110,6 @@ const saveParams = (
   expected === undefined ? null : JSON.stringify(expected),
 ]
 
-/** Помилка Postgres кроку чи `undefined`: відмова — очікуваний результат. */
-async function failureOf(step: Promise<unknown>): Promise<unknown> {
-  try {
-    await step
-    return undefined
-  } catch (error) {
-    if (!(error instanceof pg.DatabaseError)) throw error
-    return error
-  }
-}
-
 /** Одна команда в сесії з відкатом наприкінці: її помилка чи `undefined`. */
 async function attempt(
   client: pg.Client,
@@ -149,28 +120,13 @@ async function attempt(
   isolation?: string
 ): Promise<unknown> {
   try {
-    await openCommand(client, actor, root, isolation)
+    await openUpdate(client, actor, root, isolation)
     // Наявний цикл у даних не має завісити обхід: тайм-аут перетворює
     // зависання на червоний кейс, а не на зависле прогоном
     await client.query("SET LOCAL statement_timeout = '5s'")
     return await failureOf(client.query(sql, params))
   } finally {
     await client.query("ROLLBACK").catch(() => undefined)
-  }
-}
-
-/**
- * Спостерігач замків — суперкористувач стека: подію очікування бекенда
- * `pg_stat_activity` показує лише ролям з правами його входу, а сесії адреси
- * тестів на `postgres` входять суперкористувачем, тож власник бачив би `NULL`
- * і замка не дочекався б.
- */
-async function withObserver<T>(fn: (observer: pg.Client) => Promise<T>) {
-  const observer = await superuserClient()
-  try {
-    return await fn(observer)
-  } finally {
-    await observer.end()
   }
 }
 
@@ -188,9 +144,9 @@ async function race(
   const one = await session(url)
   const two = await session(url)
   try {
-    await openCommand(one, actor, first.root)
+    await openUpdate(one, actor, first.root)
     await one.query(first.sql, first.params)
-    await openCommand(two, actor, second.root)
+    await openUpdate(two, actor, second.root)
     const { rows } = await two.query<{ pid: number }>(
       "SELECT pg_backend_pid() AS pid"
     )
@@ -644,14 +600,14 @@ describe("catalog command core: concurrency and hierarchy", () => {
       try {
         // Сесія 1 спершу бере замок ядра на X порожньою зміною і тримає
         // транзакцію: так сесія 2 детерміновано тягнеться до X під ним.
-        await openCommand(one, actor, t.X!)
+        await openUpdate(one, actor, t.X!)
         const first = await one.query<{ r: string }>(
           saveSql,
           saveParams({ id: t.X }, await versionOf(owner, t.X!))
         )
         const version = (JSON.parse(first.rows[0]!.r) as { version: string })
           .version
-        await openCommand(two, actor, t.P!)
+        await openUpdate(two, actor, t.P!)
         const { rows } = await two.query<{ pid: number }>(
           "SELECT pg_backend_pid() AS pid"
         )

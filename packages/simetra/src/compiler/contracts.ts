@@ -1141,6 +1141,16 @@ export function derivedFunctionLabels(
         label: CATALOG_COMMAND_LABELS.markDeletion,
         description: "command mark deletion",
       },
+      // Перелік цілей позначки — лише у виду, що має власників: інший підлеглих
+      // не має ніколи.
+      ...(KIND_REGISTRY[object.kind].ownerKinds === undefined
+        ? []
+        : [
+            {
+              label: CATALOG_COMMAND_LABELS.markTargets,
+              description: "command mark targets",
+            },
+          ]),
       // Ядро `create` кореня (`docs/architecture/write-core.md` «Функції ядра»)
       // — лише на корені виду скоупу, але корінь тут невідомий: резерв на кожен
       // об'єкт, як і решта.
