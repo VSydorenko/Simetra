@@ -21,6 +21,8 @@ export interface Observation {
   readonly required: number | null
   /** The view offers rows that its composition does not show. */
   readonly hasNewRows: boolean
+  /** The row waits for a version of a signal and is re-read after a pause. */
+  readonly minVersion: boolean
 }
 
 /** What a cell saw and the start epoch of the answer it gave the store. */
@@ -37,6 +39,7 @@ export const seen = (over: Partial<Observation>): Observation => ({
   tail: false,
   required: null,
   hasNewRows: false,
+  minVersion: false,
   ...over,
 })
 
@@ -402,6 +405,22 @@ export const DIVERGENCES: readonly Divergence[] = [
     target: seen({}),
     closes: "Б2",
   },
+  {
+    n: 48,
+    forecast: "поза прогнозом",
+    read: 20,
+    main: seen({ hasNewRows: true }),
+    target: seen({}),
+    closes: "Б1",
+  },
+  {
+    n: 49,
+    forecast: "Р10",
+    read: 20,
+    main: seen({ removed: true, minVersion: true }),
+    target: seen({ removed: true, tail: true }),
+    closes: "Б1",
+  },
 ]
 
 const fieldsOf = (a: Observation, b: Observation) =>
@@ -415,7 +434,7 @@ export const differing = (main: Observation, target: Observation) => [
   ...(
     [
       ...(["hidden", "removed", "answered", "owned", "tail"] as const),
-      ...(["required", "hasNewRows"] as const),
+      ...(["required", "hasNewRows", "minVersion"] as const),
     ] as const
   ).filter((name) => main[name] !== target[name]),
 ]
@@ -463,6 +482,13 @@ export function directionOf(row: Pick<Divergence, "read" | "main" | "target">) {
   if (lost && !refreshed) signs.add("непорівнянно")
   else if (main.tail !== target.tail || asked(main) !== asked(target))
     signs.add("живучість")
+
+  // Версію показаного рядка чекає й людина («застарілий»); без показаного
+  // дочитування з паузою заступає негайний хвіст.
+  if (main.minVersion !== target.minVersion) {
+    const replaced = main.minVersion && target.tail && shown(target) === 0
+    signs.add(replaced ? "живучість" : "непорівнянно")
+  }
 
   const order = ["непорівнянно", "послаблює", "посилює", "живучість"] as const
   const mixed = signs.has("посилює") && signs.has("послаблює")

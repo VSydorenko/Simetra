@@ -475,6 +475,7 @@ export async function verdictOf(input: Input): Promise<Verdict> {
     tail: tail.includes(K1) || outcome.tail,
     required: null,
     hasNewRows: false,
+    minVersion: false,
   }
   // До закриття: воно спорожнює сховища.
   journal.check()

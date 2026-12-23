@@ -305,6 +305,7 @@ describe("the direction is computed from the two literals", () => {
   const partly = seen({ values: { notes: 1, title: 5 } })
   const tail = (o: Observation) => ({ ...o, tail: true })
   const hint = { ...kept, hasNewRows: true }
+  const waits = (o: Observation) => ({ ...o, minVersion: true })
   const asks = (required: number) => ({ ...kept, required })
 
   it.each<[string, Observation, Observation, ReturnType<typeof directionOf>]>([
@@ -324,6 +325,9 @@ describe("the direction is computed from the two literals", () => {
     ["takes the owner", fresh, owned, "непорівнянно"],
     ["`removed` for nothing", tail(seen({})), tail(gone), "непорівнянно"],
     ["a third source", kept, seen({ values: { title: 8 } }), "непорівнянно"],
+    ["a tail for the wait of a slot", waits(gone), tail(gone), "живучість"],
+    ["no wait, no tail", waits(gone), gone, "непорівнянно"],
+    ["a tail for the wait of a row", waits(kept), tail(kept), "непорівнянно"],
     ["one field for another", fresh, other, "непорівнянно"],
   ])("%s", (_, main, target, direction) => {
     expect(directionOf({ read: 5, main, target })).toBe(direction)

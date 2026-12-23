@@ -1,12 +1,32 @@
+import { vi } from "vitest"
 import { channelTopic, type RightsSnapshot } from "simetra/model"
 import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
 import { visibleRow } from "../object-store"
+import { QUIET_MS } from "../receiver"
 import type { OwnerScope } from "../section-store"
 import type { Scope } from "../session"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import type { CoreLimits, ServerRow, Values, Writer } from "../types"
-import { ORG, TASK, settle, setup, task, watch } from "./core-support"
+import type {
+  CoreLimits,
+  Key,
+  ServerRow,
+  Values,
+  ViewSpec,
+  Writer,
+} from "../types"
+import {
+  ORG,
+  TASK,
+  isKeys,
+  readsOf,
+  settle,
+  setup,
+  task,
+  taskValues,
+  watch,
+  type FakeRead,
+} from "./core-support"
 import { journalOfCore } from "./mark-journal"
 import { grant, orgRoot, taskR } from "./rights-support"
 import { K1, S, row } from "./store-support"
@@ -36,7 +56,7 @@ export async function openWorld(
   const signals = createFakeSignalTransport()
   const limits = { tombstonesMax: MAX, ...more }
   const options = { rightsSnapshot: true, objects, epoch: E, limits, signals }
-  const { core, fake, reads } = setup(options)
+  const { core, fake, reads, inspect } = setup(options)
   const journal = journalOfCore(core)
   const { epochs, objects: states } = coreInternals(core)
   const { rows, sections } = states.get(TASK)!
@@ -62,7 +82,7 @@ export async function openWorld(
   })
   return {
     ...{ core, fake, signals, journal, epochs, rows, sections },
-    ...{ rights, commit, write, answer },
+    ...{ rights, commit, write, answer, defects: inspect.defects },
     /** A read starts: every mark so far is older than it. */
     start: () => epochs.next(),
     put: (at: number, title: string, values?: Values) =>
@@ -95,3 +115,68 @@ export async function openWorld(
     },
   }
 }
+
+const ofTask = (read: FakeRead) => read.object === TASK
+let signals = 0
+
+/** The world whose server holds the row in S and whose view has read it. */
+export async function openRow(
+  first: RightsSnapshot,
+  spec: ViewSpec = { kind: "full", object: TASK },
+  limits: Partial<CoreLimits> = {}
+) {
+  const w = await openWorld(first, undefined, limits)
+  const { core, fake, epochs, rows } = w
+  const until = (at: number) => {
+    if (epochs.now() > at) throw new Error(`epoch ${at} has passed`)
+    while (epochs.now() < at) epochs.next()
+  }
+  fake.hold = undefined
+  fake.insert(TASK, taskValues(1, { ref: K1, title: "10" }))
+  // Число в `title` — епоха читання, що його принесло.
+  until(10)
+  const view = core.view(spec)
+  watch(view)
+  await settle()
+  return {
+    ...{ ...w, view, until },
+    hold: () => void (fake.hold = ofTask),
+    pending: () => fake.pending.filter(ofTask),
+    /** The key reads that wait: the tail, a signal, a confirmation. */
+    keyReads: () => fake.pending.filter((r) => ofTask(r) && isKeys(r)).length,
+    /** Every task read the server got. */
+    reads: () => readsOf(fake, TASK).length,
+    /** A signal of the change channel of S; its batch closes. */
+    async signal(version: number, key: Key = K1) {
+      w.signals.emit(CHANNEL, {
+        ...{ id: String(++signals), object: task.id, op: "update" },
+        ...{ keys: { id: key }, row_ver: version },
+      })
+      await vi.advanceTimersByTimeAsync(QUIET_MS)
+      await settle()
+    },
+    /** A system re-read of the views on the screen. */
+    async reread() {
+      void core.revalidate(TASK, { visibleOnly: true })
+      await settle()
+    },
+    /** Every waiting read ends, and those it asks for: by default an answer. */
+    async drain(end = (read: FakeRead) => read.answer()) {
+      for (let n = 0; fake.pending.some(ofTask); n++) {
+        if (n > 20) throw new Error("the reads do not end")
+        end(fake.take(ofTask))
+        await settle()
+      }
+    },
+    entry: () => {
+      const e = rows.get(K1)
+      return {
+        shown: e && visibleRow(e)?.title,
+        hidden: e?.removed === undefined && e?.stale.hidden !== undefined,
+        removed: e?.removed !== undefined,
+        min: e?.stale.minVersion?.v,
+      }
+    },
+  }
+}
+export type OpenRow = Awaited<ReturnType<typeof openRow>>
