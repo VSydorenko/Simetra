@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -62,7 +61,7 @@ export interface CardDraft extends DraftView {
   dismiss(): void
   /**
    * What leaving the card would lose at the moment of the call, not of the
-   * last frame. The function is stable.
+   * last frame.
    */
   atRisk(): ExitRisk
 }
@@ -100,17 +99,11 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     // Знімок — не аргумент: він каже, що вигляд сховища змінився.
     [store, snapshot, row, purged, editable, own]
   )
-  const latest = useRef({ card, mutation, own })
-  // У фазі коміту: незакомічений кадр не дає ні бази, ні дозволу правці.
-  useLayoutEffect(() => {
-    latest.current = { card, mutation, own }
-  })
 
   // Дозвіл дії — за сховищем у мить виклику, а не за останнім кадром: правка
   // чи відмова кодека тієї самої події вже там. Рядок і стан спроби — кадру,
   // який бачить користувач; спробу, якої кадр ще не показав, дає журнал.
-  const facts = useCallback((): DraftFacts => {
-    const { card, mutation, own } = latest.current
+  const facts = (): DraftFacts => {
     const m = held.current
     return {
       row: card.row,
@@ -118,12 +111,11 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
       editable: card.editable,
       own: m === undefined || m === mutation ? m && own : mutationStatus(m),
     }
-  }, [])
-  const now = useCallback(() => store.view(facts()), [store, facts])
-  const riskNow = useCallback(() => {
+  }
+  const now = () => store.view(facts())
+  const riskNow = () => {
     // Згоду людини судить кадр, який вона бачила (`facts`), а втрату —
     // теперішній стан ядра: запис чи закриття цієї ж події кадру ще не має.
-    const { card } = latest.current
     const m = held.current
     const over: DraftFacts = {
       ...card.now(),
@@ -131,7 +123,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
       own: m && mutationStatus(m),
     }
     return atRisk({ ...over, draft: store.view(over) })
-  }, [store])
+  }
 
   const reset = useCallback(() => {
     store.reset()
@@ -145,56 +137,50 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     if (dropped) reset()
   }, [dropped, reset])
 
-  const track = useCallback(
-    (m: Mutation) => {
-      const attempt = store.attempt()
-      hold(m)
-      void m.settled.then((result: MutationResult) => {
-        // Відмову з її діями показує стан мутації з журналу; успіх ревізії —
-        // бухгалтерія самої чернетки, після якої посилання вже не потрібне.
-        if (!result.ok) return
-        // База — версія власного запису, а не показаного рядка: перечитаний
-        // рядок міг уже нести чужу зміну (#1150).
-        store.confirmed(attempt, result.writtenVersions[0])
-        if (held.current === m) hold(undefined)
-      })
-    },
-    [store, hold]
-  )
+  const track = (m: Mutation) => {
+    const attempt = store.attempt()
+    hold(m)
+    void m.settled.then((result: MutationResult) => {
+      // Відмову з її діями показує стан мутації з журналу; успіх ревізії —
+      // бухгалтерія самої чернетки, після якої посилання вже не потрібне.
+      if (!result.ok) return
+      // База — версія власного запису, а не показаного рядка: перечитаний
+      // рядок міг уже нести чужу зміну (#1150).
+      store.confirmed(attempt, result.writtenVersions[0])
+      if (held.current === m) hold(undefined)
+    })
+  }
 
-  const send = useCallback(() => {
+  const send = () => {
     const write = store.sent()
     if (write === undefined) return
     const { values, expectedVersion } = write
     track(writer.update(object, id, values, { expectedVersion }))
-  }, [store, writer, object, id, track])
+  }
 
-  const setValue = useCallback(
-    (field: string, value: unknown, error?: CommandError) =>
-      store.edit({
-        field,
-        value,
-        error,
-        version: latest.current.card.version,
-        writable: latest.current.card.fieldWritable(field),
-      }),
-    [store]
-  )
+  const setValue = (field: string, value: unknown, error?: CommandError) =>
+    store.edit({
+      field,
+      value,
+      error,
+      version: card.version,
+      writable: card.fieldWritable(field),
+    })
 
-  const save = useCallback(() => {
+  const save = () => {
     if (now().canSave) send()
-  }, [now, send])
+  }
 
-  const overwrite = useCallback(() => {
+  const overwrite = () => {
     const { canOverwrite, shown } = now()
     if (!canOverwrite || shown === undefined) return
     // «Перезаписати» — свідома згода з поточним серверним рядком: він і є
     // новою базою.
     store.rebase(shown.version)
     send()
-  }, [store, now, send])
+  }
 
-  const retry = useCallback(() => {
+  const retry = () => {
     const { canRetry, actions } = now()
     if (!canRetry) return
     // Без власної спроби повторюється мутація рядка з журналу. Правок цієї
@@ -204,16 +190,16 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     // Повтор несе старі значення, тож і послана ревізія лишається старою.
     const next = actions.retry?.()
     if (ownAttempt && next !== undefined) track(next)
-  }, [now, track])
+  }
 
-  const cancel = useCallback(() => {
+  const cancel = () => {
     const { canCancel, actions } = now()
     if (!canCancel) return
     reset()
     actions.cancel?.()
-  }, [now, reset])
+  }
 
-  const dismiss = useCallback(() => now().actions.dismiss?.(), [now])
+  const dismiss = () => now().actions.dismiss?.()
 
   return {
     ...view,

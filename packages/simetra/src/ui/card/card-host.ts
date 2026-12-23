@@ -29,6 +29,7 @@ import {
   type FieldColumn,
 } from "../fields"
 import { isTabularTooLarge, type MessageKey } from "simetra/ui/model"
+import { useExitQuestion } from "../exit-question"
 import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { Button, type ButtonProps } from "../primitives/button"
@@ -46,7 +47,7 @@ import {
   type CardDraftState,
   type ShownRow,
 } from "./use-card-draft"
-import { useExitQuestion } from "./exit-question"
+import { ExitDialog } from "./exit-dialog"
 
 export interface CardHostProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -588,7 +589,10 @@ function CardBody(props: CardHostProps): ReactElement {
   const fields = useMemo(() => cardFields(entry), [entry])
   const card = useRow({ object, id, ...query })
   const draft = useCardDraft({ object, id, card })
-  const exitQuestion = useExitQuestion(draft.atRisk, () => card.now().purged)
+  const question = useExitQuestion({
+    atRisk: draft.atRisk,
+    closed: () => card.now().purged,
+  })
   const { title } = useTexts()
   const headingId = useId()
   const row = card.row
@@ -709,6 +713,11 @@ function CardBody(props: CardHostProps): ReactElement {
             card,
           })
         ),
-    exitQuestion
+    question.asking
+      ? createElement(ExitDialog, {
+          onStay: question.stay,
+          onLeave: question.leave,
+        })
+      : null
   )
 }

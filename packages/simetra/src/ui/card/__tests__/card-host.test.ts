@@ -894,11 +894,14 @@ describe("useCardDraft — запис", () => {
       },
     })
     const shown = versionOf(o)
+    // Дії людини — з показаного кадру: проба бачить і незакомічений.
+    const committed = o.draft.current
     await o.navigate(other)
     expect(o.read.current.version).toBe(o.fake.row(TASK, other)!.version)
     expect(o.read.current.version).not.toBe(shown)
-    act(() => void o.draft.current.setValue("title", "mine"))
-    act(() => o.draft.current.save())
+    expect(o.draft.current).not.toBe(committed)
+    act(() => void committed.setValue("title", "mine"))
+    act(() => committed.save())
     await flush()
     expect(runs(o)[0]!.expectedVersion).toBe(shown)
   })
