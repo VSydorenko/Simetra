@@ -160,7 +160,11 @@ import { buildExternalSessionUnits } from "./external-session-units"
 import { buildSchemaUsageUnits } from "./schema-usage"
 import { loadPlpgsqlParser } from "./sql/plpgsql"
 import { checkDeclaredForms } from "./sql/declared-forms"
+import { PLATFORM_READ_FUNCTIONS } from "./platform/names"
+import { qualifiedName } from "./sql/identity"
+import { callSites } from "./sql/call-sites"
 import { checkFunctionCallers } from "./sql/function-callers"
+import { checkGeneratedAttributes } from "./sql/generated-calls"
 import { policyFunctions, type PolicyFunctions } from "./sql/policy-functions"
 import { assertPinnedSearchPath } from "./sql/pinned-search-path"
 import { embedRowRules } from "./sql/row-rule"
@@ -323,6 +327,16 @@ export async function runStages(
     calls,
     policies
   )
+  const sites =
+    stage1.project === undefined
+      ? []
+      : callSites({
+          units: sql.units,
+          objects: stage1.objects,
+          project: stage1.project,
+          parse,
+          plpgsql,
+        })
   const early = [
     ...upstream,
     ...sql.diagnostics,
@@ -413,11 +427,9 @@ export async function runStages(
       ? []
       : checkFunctionCallers({
           units: sql.units,
-          objects: stage1.objects,
           project: stage1.project,
           policies,
-          parse,
-          plpgsql,
+          sites,
         })),
     // Виклики подань і політик — дозвільний перелік виразів
     // (`docs/architecture/application-sql.md` «Виклики функцій платформи»).
@@ -1418,10 +1430,25 @@ export async function runStages(
     sqlUnits.filter((unit) => !grants.flagged.has(unit)),
     (unit) => describeGenerated[must(unit.generator)](unit)
   )
+  // Підписи згенерованих функцій відомі лише тут, тож запис `x.f`, що їх
+  // кличе, судиться після генерації; прямий виклик — у стадіях 4 і 5.
+  const attributes = checkGeneratedAttributes(
+    sites,
+    sqlUnits,
+    new Set(
+      [
+        ...PLATFORM_READ_FUNCTIONS,
+        ...(derived ?? []).filter(
+          (f) => f.reads === true || f.membership === true
+        ),
+      ].map((f) => qualifiedName(f.schema, f.name))
+    )
+  )
   if (
     triggerConflicts.length > 0 ||
     grants.diagnostics.length > 0 ||
-    collisions.length > 0
+    collisions.length > 0 ||
+    attributes.length > 0
   ) {
     return {
       ok: false,
@@ -1430,6 +1457,7 @@ export async function runStages(
         ...triggerConflicts,
         ...grants.diagnostics,
         ...collisions,
+        ...attributes,
       ]),
     }
   }

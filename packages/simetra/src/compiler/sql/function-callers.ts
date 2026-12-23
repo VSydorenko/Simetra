@@ -1,18 +1,8 @@
-import type { Node } from "libpg-query"
-import type { CustomTable, Project, SqlUnitClass } from "simetra/model"
+import type { Project, SqlUnitClass } from "simetra/model"
 import { diagnostic, type Diagnostic } from "../diagnostics"
-import type { ParsedObject } from "../stages/files"
-import { isDeclaredTable } from "../stages/model"
-import { hasEffectiveEmptySearchPath } from "./closed-forms"
-import { isBuiltin } from "./command-context"
-import { declaredExpressions } from "./custom-table-sql"
-import { unitCalls } from "./dependencies"
-import { isExpressionUnit } from "./expression-calls"
-import { routineBody } from "./function-body"
-import { attributeNames, callableAsAttribute } from "./heads"
+import type { CallSite } from "./call-sites"
+import { callableAsAttribute } from "./attribute-names"
 import { qualifiedName } from "./identity"
-import type { SqlParser } from "./parse"
-import type { PlpgsqlParser } from "./plpgsql"
 import type { PolicyFunctions } from "./policy-functions"
 import {
   platformSetFunctions,
@@ -30,116 +20,6 @@ import type { VerbatimUnit } from "./units"
  * лише платформа: прямий виклик читав би множину повз закріплення скоупу й
  * знімок актора, а definer-функцію з ним не зупинив би й відкликаний `EXECUTE`.
  */
-
-/**
- * Де судяться виклики одиниці кожного класу: `unit` — у її дереві й тілі,
- * інакше — чому за одиницею класу не судять. Повний `Record`: новий клас одиниці без
- * рішення тут не проходить перевірки типів.
- */
-export const CALLER_CLASSES: Readonly<
-  Record<SqlUnitClass, "unit" | { none: string }>
-> = {
-  function: "unit",
-  procedure: "unit",
-  aggregate: "unit",
-  trigger: "unit",
-  view: "unit",
-  materializedView: "unit",
-  domain: "unit",
-  publication: "unit",
-  movementQuery: {
-    none: "обгортка згенерована: запит автора судиться в блоці документа",
-  },
-  policy: "unit",
-  grant: { none: "називає функцію ціллю, а не кличе" },
-  defaultPrivileges: { none: "привілей, а не SQL, що виконується" },
-  comment: { none: "називає функцію ціллю, а не кличе" },
-  extension: { none: "виразів застосунку не має" },
-  sequence: { none: "опції — числа" },
-  sequenceOwnedBy: { none: "зв'язок власності, SQL не виконує" },
-  replicaIdentity: { none: "властивість реплікації, SQL не виконує" },
-  functionSettings: {
-    none: "опції функції: їхній `search_path` читає суд її тіла",
-  },
-}
-
-/**
- * Які некваліфіковані імена дерева судяться. `none` — шлях порожній, тож ім'я
- * розв'язується лише в `pg_catalog`. `builtin` — лише імена вбудованих: решту
- * вже відмовляє дозвільний перелік тіла чи виразу, і друга діагностика на той
- * самий виклик була б шумом. `any` — шлях сесії без іншого судді. Схеми шляху
- * не розбираються: збіг за ім'ям у будь-якій схемі (fail-closed).
- */
-type Unqualified = "none" | "builtin" | "any"
-
-interface Source {
-  tree: unknown
-  unqualified: Unqualified
-}
-
-interface FunctionTree {
-  options?: { DefElem?: { defname?: string } }[]
-  sql_body?: unknown
-}
-
-/**
- * Дерева функції чи процедури. Значення параметрів за замовчуванням і тіло
- * `BEGIN ATOMIC` Postgres зв'язує під час створення за шляхом сесії, тож
- * порожній `search_path` функції закриває лише рядкове тіло.
- */
-function routineSources(
-  unit: VerbatimUnit,
-  units: readonly VerbatimUnit[],
-  parse: SqlParser,
-  plpgsql: PlpgsqlParser
-): Source[] {
-  const fn = (unit.tree as { CreateFunctionStmt: FunctionTree })
-    .CreateFunctionStmt
-  const { sql_body: atomic, ...signature } = fn
-  const empty = hasEffectiveEmptySearchPath(unit, units)
-  const shell: Source = {
-    tree: {
-      CreateFunctionStmt: {
-        ...signature,
-        options: (fn.options ?? []).filter((o) => o.DefElem?.defname !== "as"),
-      },
-    },
-    unqualified: "builtin",
-  }
-  // Перелік тіла судить і `BEGIN ATOMIC` за шляхом функції: з порожнім він
-  // некваліфікованого виклику не бачить.
-  if (atomic !== undefined)
-    return [shell, { tree: atomic, unqualified: empty ? "any" : "builtin" }]
-  const body = routineBody(unit.tree as Node, unit.sql, parse, plpgsql)
-  const unqualified: Unqualified = empty ? "none" : "builtin"
-  return [
-    shell,
-    ...body.statements.map(({ stmt }) => ({ tree: stmt, unqualified })),
-    ...textSources(
-      body.values.map((v) => v.text),
-      parse,
-      unqualified
-    ),
-  ]
-}
-
-/**
- * Розібрані тексти; нерозбірний уже відмовив його власний суддя: текст тіла —
- * `checkFunctionBodies`, блок рухів — `checkLinks`, вираз прийнятої таблиці —
- * `checkDeclaredForms`.
- */
-function textSources(
-  texts: readonly string[],
-  parse: SqlParser,
-  unqualified: Unqualified
-): Source[] {
-  return texts.flatMap((text) => {
-    const parsed = parse(text)
-    return parsed.ok
-      ? parsed.statements.map(({ stmt }) => ({ tree: stmt, unqualified }))
-      : []
-  })
-}
 
 /** Класи одиниць, що ділять простір `pg_proc`. */
 const ROUTINES: ReadonlySet<SqlUnitClass> = new Set([
@@ -169,11 +49,9 @@ interface Call {
 
 export interface FunctionCallersInput {
   units: readonly VerbatimUnit[]
-  objects: readonly ParsedObject[]
   project: Project
   policies: PolicyFunctions
-  parse: SqlParser
-  plpgsql: PlpgsqlParser
+  sites: readonly CallSite[]
 }
 
 /**
@@ -191,7 +69,7 @@ export interface FunctionCallersInput {
 export function checkFunctionCallers(
   input: FunctionCallersInput
 ): Diagnostic[] {
-  const { units, objects, project, policies, parse, plpgsql } = input
+  const { units, project, policies, sites } = input
   const sets = platformSetFunctions(project)
   const candidates = new Set(policies.candidates)
   const closed = (unit: VerbatimUnit) =>
@@ -216,106 +94,49 @@ export function checkFunctionCallers(
   }
   if (byName.size === 0) return []
 
-  /** Кого дерева кличуть без дозволу; `caller` — їхня одиниця. */
-  const refused = (
-    sources: readonly Source[],
-    caller?: VerbatimUnit
-  ): Iterable<Call> => {
+  /** Кого місце кличе без дозволу. */
+  const refused = (site: CallSite): Iterable<Call> => {
     const found = new Map<string, Call>()
-    const add = (callee: Callee, match?: Call["bare"]) => {
-      if (callee.allows(caller)) return
-      const key = qualifiedName(callee.unit.schema, callee.unit.name)
-      const bare = found.get(key)?.bare ?? match
-      found.set(key, { callee, ...(bare === undefined ? {} : { bare }) })
-    }
-    for (const { tree, unqualified } of sources) {
-      for (const call of unitCalls({ tree }, parse)) {
-        const builtin = call.schema === undefined && isBuiltin(call.name)
+    for (const call of site.calls) {
+      const attribute = call.form === "attribute"
+      const match = attribute
+        ? "attribute"
+        : call.builtin
+          ? "builtin"
+          : undefined
+      for (const callee of byName.get(call.name) ?? []) {
+        const { unit } = callee
         if (
-          call.schema === undefined &&
-          (unqualified === "none" || (unqualified === "builtin" && !builtin))
+          attribute
+            ? !callableAsAttribute(unit)
+            : call.schema !== undefined && unit.schema !== call.schema
         )
           continue
-        for (const fn of byName.get(call.name) ?? [])
-          if (call.schema === undefined || fn.unit.schema === call.schema)
-            add(fn, builtin ? "builtin" : undefined)
+        if (callee.allows(site.caller)) continue
+        const key = qualifiedName(unit.schema, unit.name)
+        const bare = found.get(key)?.bare ?? match
+        found.set(key, { callee, ...(bare === undefined ? {} : { bare }) })
       }
-      if (unqualified === "none") continue
-      for (const name of attributeNames(tree))
-        for (const fn of byName.get(name) ?? [])
-          if (callableAsAttribute(fn.unit)) add(fn, "attribute")
     }
     return found.values()
   }
 
-  const report = (
-    file: string,
-    pointer: string,
-    unit: string,
-    line: number | undefined,
-    found: Iterable<Call>
-  ): Diagnostic[] =>
-    [...found].map(({ callee, bare }) => {
+  return sites.flatMap((site) =>
+    [...refused(site)].map(({ callee, bare }) => {
       const { schema, name } = callee.unit
-      const site = {
+      const at = {
         schema,
         name,
-        unit,
+        unit: site.unit,
         ...(bare === undefined ? {} : { bare }),
-        ...(line === undefined ? {} : { line }),
+        ...(site.line === undefined ? {} : { line: site.line }),
       }
       return callee.set !== undefined
-        ? setCallDiagnostic(callee.set, file, pointer, site)
-        : diagnostic("sql.closed-function-call", file, pointer, {
-            ...site,
+        ? setCallDiagnostic(callee.set, site.file, site.pointer, at)
+        : diagnostic("sql.closed-function-call", site.file, site.pointer, {
+            ...at,
             function: `${schema}.${name}`,
           })
     })
-
-  const ofUnits = units.flatMap((unit) => {
-    if (CALLER_CLASSES[unit.class] !== "unit") return []
-    const routine = unit.class === "function" || unit.class === "procedure"
-    const sources = routine
-      ? routineSources(unit, units, parse, plpgsql)
-      : [
-          {
-            tree: unit.tree,
-            unqualified: isExpressionUnit(unit)
-              ? ("builtin" as const)
-              : ("any" as const),
-          },
-        ]
-    return report(
-      unit.file,
-      "",
-      unit.identity,
-      unit.line,
-      refused(sources, unit)
-    )
-  })
-  const ofBlocks = objects.flatMap((object) =>
-    (object.movementBlocks ?? []).flatMap((block) =>
-      report(
-        block.file,
-        "",
-        `the movement query into ${block.register}`,
-        block.line,
-        refused(textSources([block.sql], parse, "none"))
-      )
-    )
   )
-  const ofTables = objects.filter(isDeclaredTable).flatMap((object) => {
-    const table = object.data as CustomTable
-    const name = `${table.schema ?? project.defaultSchema}.${table.physicalName}`
-    return declaredExpressions(table).flatMap(({ pointer, text }) =>
-      report(
-        object.file,
-        pointer,
-        name,
-        undefined,
-        refused(textSources([`SELECT (${text})`], parse, "builtin"))
-      )
-    )
-  })
-  return [...ofUnits, ...ofBlocks, ...ofTables]
 }

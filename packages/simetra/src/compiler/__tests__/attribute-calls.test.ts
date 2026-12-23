@@ -1,0 +1,209 @@
+import { describe, expect, it } from "vitest"
+import type { CompileResult } from "../index"
+import {
+  commandCoreLayer,
+  compileRights,
+  policyDomain,
+  withSql,
+  writeRoles,
+} from "./fixtures/rights"
+import { postingK3Layer, reportNoteBlock } from "./fixtures/posting-k3"
+import { acceptDebt, uuid } from "./helpers"
+
+/**
+ * Запис `x.f` судиться так само, як виклик `f(x)`, у кожній формі, яку
+ * Postgres зв'язує під час створення (`docs/architecture/application-sql.md`
+ * «Виклики функцій платформи»).
+ */
+
+const FILE = "sql/public/probe.sql"
+const TABLE_FILE = "custom-tables/Probe/Probe.meta.json"
+const DECLARATIONS = "sql/public/probe.functions.json"
+
+const base = () => {
+  const block = reportNoteBlock()
+  return withSql(
+    policyDomain(
+      writeRoles(),
+      commandCoreLayer(),
+      postingK3Layer(),
+      block.layer
+    ),
+    block
+  )
+}
+
+const table = (at: {
+  column?: object
+  table?: object
+}): Record<string, string> => ({
+  [TABLE_FILE]: JSON.stringify({
+    id: uuid(98990),
+    kind: "CustomTable",
+    name: "Probe",
+    physicalName: "probe",
+    kindLabel: "probe",
+    scope: "none",
+    columns: [
+      {
+        id: uuid(98991),
+        name: "id",
+        physicalName: "id",
+        type: "UUID",
+        notNull: true,
+      },
+      {
+        id: uuid(98992),
+        name: "flag",
+        physicalName: "flag",
+        type: "Boolean",
+        ...at.column,
+      },
+    ],
+    primaryKey: { columns: ["id"] },
+    ...at.table,
+  }),
+})
+
+const inner = (body: string): Record<string, string> => ({
+  [FILE]: `CREATE FUNCTION public.inner_fn(p uuid) RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = '' ${body};\n`,
+  [DECLARATIONS]: JSON.stringify({
+    functions: [
+      { id: uuid(98998), function: { name: "inner_fn" }, callers: [] },
+    ],
+  }),
+})
+const ID = "'00000000-0000-4000-8000-000000000001'::uuid"
+
+/** Місце → файли з виразом; `x` — значення `uuid`, видиме у виразі. */
+const PLACES: [
+  place: string,
+  x: string,
+  files: (expression: string) => Record<string, string>,
+][] = [
+  [
+    "a view",
+    "i.id",
+    (e) => ({
+      [FILE]: `CREATE VIEW public.probe_v AS SELECT ${e} AS flag FROM public.task_report i;\n`,
+    }),
+  ],
+  ["a BEGIN ATOMIC body", "p", (e) => inner(`BEGIN ATOMIC SELECT ${e}; END`)],
+  ["a RETURN body", "p", (e) => inner(`RETURN ${e}`)],
+  [
+    "an argument default",
+    ID,
+    (e) => ({
+      [FILE]: `CREATE FUNCTION public.probe_fn(p boolean DEFAULT (${e})) RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS 'SELECT p';\n`,
+    }),
+  ],
+  ["a column default", ID, (e) => table({ column: { default: `(${e})` } })],
+  [
+    "a table check",
+    "id",
+    (e) => table({ table: { checks: [{ name: "probe_c", expression: e }] } }),
+  ],
+  [
+    "an index key",
+    "id",
+    (e) =>
+      table({
+        table: {
+          indexes: [{ name: "probe_i", keys: [{ expression: `(${e})` }] }],
+        },
+      }),
+  ],
+]
+const CALLEES: [schema: string, name: string][] = [
+  ["public", "task_report_unpost_movements"],
+  ["simetra", "rights_visible_users_of"],
+]
+
+const compiled = async (
+  files: Record<string, string>
+): Promise<CompileResult> => {
+  const all = new Map(base())
+  for (const [path, content] of Object.entries(files)) all.set(path, content)
+  return compileRights(await acceptDebt(all))
+}
+const errors = ({ diagnostics }: CompileResult) =>
+  diagnostics
+    .filter((d) => d.severity === "error")
+    .map((d) => [
+      d.code,
+      d.file,
+      d.pointer,
+      d.params?.function ?? d.params?.call,
+    ])
+
+describe("x.f is judged as the call f(x)", () => {
+  it.each(
+    PLACES.flatMap(([place, x, files]) =>
+      CALLEES.map(
+        ([schema, name]) =>
+          [place, `${schema}.${name}`, x, name, files] as const
+      )
+    )
+  )("%s: %s", async (_place, qualified, x, name, files) => {
+    const direct = errors(await compiled(files(`${qualified}(${x}) IS NULL`)))
+    const attribute = errors(await compiled(files(`(${x}).${name} IS NULL`)))
+    expect(direct).toHaveLength(1)
+    expect(direct[0]![3]).toBe(qualified)
+    expect(attribute).toEqual(direct)
+  })
+
+  it.each(PLACES)(
+    "%s: a column no function is named after is clean",
+    async (_place, x, files) => {
+      expect(
+        errors(await compiled(files(`(${x}).plain_column IS NULL`)))
+      ).toEqual([])
+    }
+  )
+
+  it.each([
+    // Шість обов'язкових параметрів чи жодного: запис `x.f` нею не буває.
+    ["a function with several required parameters", "rights_require"],
+    ["a function without parameters", "current_user_id"],
+    // Функцію членства SQL застосунку кличе й прямо.
+    ["a generated function that only reads", "org_member_my_member"],
+  ])("clean: a view column named like %s", async (_, name) => {
+    const view = `CREATE VIEW public.probe_v AS SELECT i.${name} FROM (SELECT 1 AS ${name}) i;\n`
+    expect(errors(await compiled({ [FILE]: view }))).toEqual([])
+  })
+
+  it("a column with the name of such a function is refused, and the hint names the way out", async () => {
+    const { diagnostics } = await compiled({
+      [FILE]:
+        "CREATE VIEW public.probe_v AS SELECT i.rights_visible_users_of FROM (SELECT 1 AS rights_visible_users_of) i;\n",
+    })
+    const [refusal] = diagnostics.filter((d) => d.severity === "error")
+    expect(refusal!.code).toBe("sql.platform-function-call")
+    expect(refusal!.params?.attribute).toBe("rights_visible_users_of")
+    expect(refusal!.hint).toContain("rename it")
+  })
+
+  it("a function called as x.f is created before the view", async () => {
+    const { model } = await compiled({
+      [FILE]: `CREATE VIEW public.a_view AS SELECT (i.id).z_fn AS z FROM public.task_report i;
+CREATE FUNCTION public.z_fn(p uuid) RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS 'SELECT p IS NULL';
+`,
+    })
+    const at = (identity: string) =>
+      model!.creationOrder.findIndex(
+        (n) => n.type === "unit" && n.identity === identity
+      )
+    expect(at("view:public.a_view")).toBeGreaterThan(
+      at("function:public.z_fn(uuid)")
+    )
+  })
+
+  it("a column named like a function over the same view makes no cycle", async () => {
+    const result = await compiled({
+      [FILE]: `CREATE VIEW public.a_view AS SELECT i.z_fn FROM (SELECT 1 AS z_fn) i;
+CREATE FUNCTION public.z_fn(p uuid) RETURNS bigint LANGUAGE sql STABLE SET search_path = '' AS 'SELECT count(*) FROM public.a_view';
+`,
+    })
+    expect(errors(result)).toEqual([])
+  })
+})

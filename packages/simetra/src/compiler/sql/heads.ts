@@ -43,7 +43,8 @@ import {
 import { splitAssignment } from "./rewrite/plpgsql-body"
 import { statementTargets } from "./unit-target"
 import { functionIdentity, unitIdentity } from "./identity"
-import { inputArgumentTypes, type VerbatimUnit } from "./units"
+import { attributeNames, callableAsAttribute } from "./attribute-names"
+import type { VerbatimUnit } from "./units"
 
 /*
  * Голови (`docs/architecture/application-sql.md` «Голови»): SQL застосунку, що
@@ -569,46 +570,6 @@ function qualifiedOperators(value: unknown): string[] {
       : []
   })
   return [...own, ...Object.values(node).flatMap(qualifiedOperators)]
-}
-
-/**
- * Імена записів `x.f` і `(x).f`: Postgres читає їх і як колонку, і як виклик
- * `f(x)`. Кожен рядок ланцюжка, а не лише останній: у `(d).g[1]`, `(d).g.id` і
- * `(d).g.*` викликом є `g`, за яким іде ще ланка. У `ColumnRef` перший рядок —
- * псевдонім, параметр чи схема, а не виклик; середній теж беремо, бо в
- * `LANGUAGE sql` запис `p.g.*` кличе `g(p)`.
- */
-export function attributeNames(value: unknown): string[] {
-  if (Array.isArray(value)) return value.flatMap(attributeNames)
-  if (typeof value !== "object" || value === null) return []
-  const node = value as Record<string, unknown>
-  const ref = node.ColumnRef as { fields?: unknown[] } | undefined
-  const { indirection } = (node.A_Indirection ?? {}) as {
-    indirection?: unknown[]
-  }
-  const found = [
-    ...(ref?.fields?.slice(1) ?? []),
-    ...(indirection ?? []),
-  ].flatMap(
-    (link) => (link as { String?: { sval?: string } }).String?.sval ?? []
-  )
-  return [...found, ...Object.values(node).flatMap(attributeNames)]
-}
-
-/**
- * Чи кличе підпрограму й запис `x.f`: агрегат або функція, що має хоч один
- * вхідний параметр. Рівно один не потрібен: решту доповнюють `DEFAULT` і
- * `VARIADIC`. Типу першого параметра не звіряємо: у `LANGUAGE sql` запис `p.f`
- * кличе `f(p)` і для скалярного `p`.
- */
-export function callableAsAttribute(unit: VerbatimUnit): boolean {
-  if (unit.class === "aggregate") return true
-  const fn = (unit.tree as { CreateFunctionStmt?: object }).CreateFunctionStmt
-  return (
-    fn !== undefined &&
-    inputArgumentTypes(fn as Parameters<typeof inputArgumentTypes>[0]).length >
-      0
-  )
 }
 
 /**
