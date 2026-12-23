@@ -119,7 +119,7 @@ describe("createTestRuntime and addMember", () => {
           object: ORGANIZATION,
           creatorMember: {},
         })
-        const org = created.rows[0]!.ref as string
+        const org = created.operations[0]!.row!.ref as string
         expect(org).toEqual(expect.any(String))
         // До `addMember` b не бачить кореня: читання після нього доводить роль
         const before = await rt.as(b).read({ object: ORGANIZATION, id: org })
@@ -162,7 +162,7 @@ describe("createTestRuntime and addMember", () => {
           object: ORGANIZATION,
           creatorMember: {},
         })
-        const org = created.rows[0]!.ref as string
+        const org = created.operations[0]!.row!.ref as string
         const add = () =>
           addMember(db, {
             project,
@@ -197,7 +197,7 @@ describe("createTestRuntime and addMember", () => {
           object: ORGANIZATION,
           creatorMember: {},
         })
-        const org = created.rows[0]!.ref as string
+        const org = created.operations[0]!.row!.ref as string
         const add = (who: TestUser) =>
           addMember(db, {
             project,
@@ -242,7 +242,7 @@ describe("createTestRuntime and addMember", () => {
             object: ORGANIZATION,
             creatorMember: {},
           })
-          org = created.rows[0]!.ref as string
+          org = created.operations[0]!.row!.ref as string
         } finally {
           await rt.close()
         }

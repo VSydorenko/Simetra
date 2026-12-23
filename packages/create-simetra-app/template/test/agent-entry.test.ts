@@ -36,7 +36,7 @@ function entryOver(
     catalog: runtimeCatalog,
     withRequest: () => runtime,
     read: async () => ({ rows: [] }),
-    run: async () => ({ rows: [], changes: [], epoch: "e" }),
+    run: async () => ({ operations: [], changes: [], epoch: "e" }),
   }
   const real = createAgentToolCatalog({
     runtime: runtime as unknown as CommandRuntime,

@@ -67,7 +67,7 @@ export type DraftEvent =
       readonly type: "confirmed"
       readonly generation: number
       readonly sent: number
-      /** The version of the confirmed row, when the answer carried it. */
+      /** The version the own write left (`MutationResult.writtenVersions`), when known. */
       readonly version: number | undefined
     }
   /** «Overwrite»: the user accepted the shown server row as the new base. */
@@ -177,9 +177,11 @@ export interface DraftStore {
    */
   attempt(): object
   /**
-   * An attempt succeeded: drops the edits it carried. `version` is the one of
-   * the confirmed row, when the answer carried it. A mark of another store
-   * changes nothing.
+   * An attempt succeeded: drops the edits it carried. `version` is the one
+   * the write itself left: `writtenVersions` of its `MutationResult`, never
+   * the version of a row, which may already carry a change of another user.
+   * With `undefined` the base of the remaining edits does not move. A mark of
+   * another store changes nothing.
    */
   confirmed(attempt: object, version: number | undefined): void
   /** «Overwrite»: the user accepted the shown server row as the new base. */

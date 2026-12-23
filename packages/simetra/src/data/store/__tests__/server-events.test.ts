@@ -11,6 +11,9 @@ import { OBJECTS, TASK, key, seed, settle, taskValues } from "./core-support"
 /*
  * Помічник «подія сервера» (#488): кожна подія має дати в публічному знімку
  * вигляду той стан, який дає справжній шлях сигналу, а не запис у ядро.
+ * Виняток — `refreshNeeded`: помічник ставить позначку прямо. Невдале читання
+ * ключів її не лишає; список дістає її, коли перечитування знайшло рядок не на
+ * своєму місці за сортуванням.
  */
 
 const runtimes: DataRuntime[] = []
@@ -82,10 +85,13 @@ describe("serverEvents", () => {
     expect(rowState(h, 1)).not.toMatchObject({ state: "hidden" })
   })
 
-  it("refreshNeeded: a failed keys read after a signal leaves needsRefresh", async () => {
+  it("refreshNeeded: the views of the object need a refresh until the user refreshes", async () => {
     const h = await open(full)
     await h.events.refreshNeeded(TASK, key(1))
     expect(h.view.getSnapshot().needsRefresh).toBe(true)
+    h.view.refresh()
+    await settle()
+    expect(h.view.getSnapshot().needsRefresh).toBe(false)
   })
 
   it("kernelChanged: the version check marks the view stale", async () => {

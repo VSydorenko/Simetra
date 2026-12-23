@@ -293,7 +293,7 @@ async function posted(
     action: "post",
     object: REPORT,
     id,
-    expectedVersion: created.rows[0]![versionName()] as number,
+    expectedVersion: created.operations[0]!.row![versionName()] as number,
   } as Operation)
   return id
 }
@@ -632,7 +632,7 @@ describe("register read: a virtual table with an empty key and one resource", ()
       action: "post",
       object: TALLY,
       id,
-      expectedVersion: created.rows[0]![
+      expectedVersion: created.operations[0]!.row![
         objectOf(env, TALLY).versionName
       ] as number,
     } as Operation)

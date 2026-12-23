@@ -341,7 +341,6 @@ describe("TargetState: політ осів — доказ, строк, місц�
       settle({
         outcome: "failed",
         evidence: undefined,
-        applyFailed: true,
         sectionRead: 12,
       })
     )
@@ -645,21 +644,35 @@ describe("TargetState: політ осів — доказ, строк, місц�
     }
   })
 
-  it("збій застосування відповіді паузи збоїв не рахує, збій читання — рахує з часом старту", () => {
-    const base = createTargetState()
-    const failed = (over: Partial<SettleInput>) =>
-      settleFlight(
-        base,
-        settle({
-          outcome: "failed",
-          evidence: undefined,
-          startedAt: 77,
-          ...over,
-        })
-      )
-    expect(failed({ applyFailed: true }).failures).toBe(0)
-    expect(failed({ applyFailed: true, flight: "reread" }).failures).toBe(0)
-    expect(failed({})).toMatchObject({ failures: 1, failedAt: 77 })
+  it.each(["load", "reread"] as const)(
+    "збій польоту %s рахує паузу збоїв з часом старту",
+    (flight) => {
+      expect(
+        settleFlight(
+          createTargetState(),
+          settle({
+            flight,
+            outcome: "failed",
+            evidence: undefined,
+            startedAt: 77,
+          })
+        )
+      ).toMatchObject({ failures: 1, failedAt: 77 })
+    }
+  )
+
+  it("старт перечитування знімає паузу відкинутих вигляду, а паузу завантаження в польоті лишає", () => {
+    const reread = { kind: "reread", epoch: 3, cause } as const
+    const idle = slotChanged(createTargetState(), {
+      kind: "paused",
+      retryAt: 400,
+    })
+    expect(startFlight(idle, reread).retryAt).toBeUndefined()
+    const load = slotChanged(
+      startFlight(createTargetState(), { kind: "load", epoch: 1, cause }),
+      { kind: "paused", retryAt: 400 }
+    )
+    expect(startFlight(load, reread).retryAt).toBe(400)
   })
 
   it("дефект самотесту знімає вимогу без доказу; робочий шлях — ні", () => {

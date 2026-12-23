@@ -172,11 +172,9 @@ describe("agent core execute", () => {
     const { core: c, db } = await core({ rightsWrite: true })
     const result = (await c.execute(session, [
       { action: "create", object: RIGHTS, id: ID, values: { code: "R" } },
-    ])) as {
-      rows: unknown[]
-    }
+    ])) as { operations: unknown[] }
     expect(db.calls.length).toBeGreaterThan(0)
-    expect(result.rows).toHaveLength(1)
+    expect(result.operations).toHaveLength(1)
     expect(() => JSON.stringify(result)).not.toThrow()
   })
 
@@ -331,11 +329,11 @@ describe("agent core JSON values", () => {
         catalog,
         read: async () => ({ rows: [{ big: BIG, bigs: [BIG, 1n] }] }),
         run: async () => ({
-          rows: [{ big: BIG }],
+          operations: [
+            { row: { big: BIG }, previousVersion: null, writtenVersion: 1 },
+          ],
           changes: [],
           epoch: "e",
-          previousVersions: [null],
-          writtenVersions: [1],
         }),
       },
     })
@@ -348,11 +346,15 @@ describe("agent core JSON values", () => {
 
   it("execute віддає bigint точним десятковим рядком", async () => {
     expect(await stub().execute(session, [create])).toEqual({
-      rows: [{ big: "9007199254740993" }],
+      operations: [
+        {
+          row: { big: "9007199254740993" },
+          previousVersion: null,
+          writtenVersion: 1,
+        },
+      ],
       changes: [],
       epoch: "e",
-      previousVersions: [null],
-      writtenVersions: [1],
     })
   })
 
@@ -364,17 +366,19 @@ describe("agent core JSON values", () => {
         catalog,
         read: async () => ({ rows: [] }),
         run: async () => ({
-          rows: [
+          operations: [
             {
-              get big(): never {
-                throw new Error("boom secret")
+              row: {
+                get big(): never {
+                  throw new Error("boom secret")
+                },
               },
+              previousVersion: null,
+              writtenVersion: 1,
             },
           ],
           changes: [],
           epoch: "e",
-          previousVersions: [null],
-          writtenVersions: [1],
         }),
       },
     })
@@ -407,11 +411,9 @@ describe("agent core describe allow-list", () => {
         catalog: labelled,
         read: async () => ({ rows: [] }),
         run: async () => ({
-          rows: [],
+          operations: [],
           changes: [],
           epoch: "e",
-          previousVersions: [],
-          writtenVersions: [],
         }),
       },
     })

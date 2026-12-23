@@ -724,14 +724,14 @@ const INVENTORY: readonly Root[] = [
   [at("subsets.ts"), "makeHandle.refresh"], // M5
   [at("subsets.ts"), "makeHandle.showNew"], // M5
   [at("subsets.ts"), "loadMore"], // P1, P2, P3
-  [at("core.ts"), "runDue"], // R1, R3
+  [at("core.ts"), "runDue"], // R1
   [at("core.ts"), "reconcile"], // R2, R5, R6
-  [at("writer.ts"), "revalidate"], // R2, R4, R8
+  [at("writer.ts"), "revalidate"], // R2
   [at("core.ts"), "revalidate"], // R7
   [at("core.ts"), "fireWave"], // R4
   [at("core.ts"), "endHydration"], // R5
   [at("core.ts"), "resume"], // R6
-  [at("receiver.ts"), "run"], // R8, R9, K1, K2
+  [at("receiver.ts"), "run"], // R9, K1, K2
   [at("writer.ts"), "singleFlight"], // R9, R12, R13
   [at("core.ts"), "onFlush", "revalidateHolders"], // R10
   [at("writer.ts"), "revalidateHolders"], // R10
@@ -796,11 +796,10 @@ const PLACES: readonly Group[] = [
   {
     inventory: false,
     reason:
-      "Запит умови шлюзу для таймера: строк хвилі приєднання, строк R1 `freshness.requestReread` і перемикання епохи не ставиться закритій сесії й несумісному об'єкту; читання судить `admit` у такті",
+      "Запит умови шлюзу для таймера: строк хвилі приєднання й строк R1 перемикання епохи не ставиться закритій сесії й несумісному об'єкту; читання судить `admit` у такті",
     sites: [
       "core.ts::createCore.joinWave gate.closed",
       "core.ts::createCore.joinWave gate.staleObject",
-      "core.ts::createCore.core.requestReread gate.closed",
       "core.ts::createCore.onSwitch gate.staleObject",
     ],
   },
@@ -864,7 +863,7 @@ const PLACES: readonly Group[] = [
     inventory: true,
     atInventory: true,
     reason:
-      "Наслідок осідання за межею (`settledPastBound`): вибір «`EPOCH_UNAVAILABLE` чи повтор» після запису, строки R1/R3/R4 і зупинка збору сигналів приймача",
+      "Наслідок осідання за межею (`settledPastBound`): вибір «`EPOCH_UNAVAILABLE` чи повтор» після запису, строки R1/R4 і зупинка збору сигналів приймача",
     sites: [
       "core.ts::createCore.dropDeferredWhenUnavailable gate.settledPastBound",
       "receiver.ts::createReceiver.halted gate.settledPastBound via StoreSource.settledPastBound",
@@ -961,9 +960,8 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "(iv) Таймерні запити шлюзу, до яких шлях доходить, ставлячи строк (`schedule`, `scheduler.request`): строк і такт планувальника, строк знімка прав; читання такту судить `admit`",
+      "(iv) Таймерні запити шлюзу, до яких шлях доходить, ставлячи строк (`scheduler.request`): строк і такт планувальника, строк знімка прав; читання такту судить `admit`",
     sites: [
-      "core.ts::createCore.schedule gate.staleObject",
       "core.ts::createCore.scheduler.tick gate.discardBound",
       "core.ts::createCore.scheduler.tick gate.staleObject",
       "core.ts::createCore.schedulerDue gate.discardBound",

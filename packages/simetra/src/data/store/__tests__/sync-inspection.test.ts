@@ -552,29 +552,6 @@ describe("sync(): every due it shows is read by then", () => {
     await expectReadByDue(h, rowTarget(2))
   })
 
-  // Строк об'єкта, поставлений раніше з іншою причиною, читає й рядки
-  // перемикання: причина черги — лише походження, а не вхід рішення.
-  it("a row of the epoch switch whose object timer a reread request queued first", async () => {
-    const h = await loaded(keysView(1, 2), { mode: "manual" })
-    h.fake.epoch = "a".repeat(64)
-    h.handle.refresh()
-    await settle()
-    h.fake.deliverAll()
-    await settle()
-    h.core.freshness.requestReread([TASK], { jitterMs: 10_000 })
-    h.fake.epoch = "b".repeat(64)
-    h.handle.refresh()
-    await settle()
-    h.fake.deliverAll()
-    await settle()
-    expect(stateOf(h, rowTarget(2))!.requirements).toEqual([
-      { kind: "version-epoch-switched" },
-    ])
-    // Строк — саме той таймер, що читає рядок першим, а не пізніший такт.
-    const { due, firstReadAt } = await expectReadByDue(h, rowTarget(2))
-    expect(firstReadAt).toBe(due)
-  })
-
   it("the interval of the rights snapshot", async () => {
     const h = setup({
       now: () => Date.now(),

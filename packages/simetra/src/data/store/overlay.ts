@@ -1740,7 +1740,7 @@ export function createOverlay(deps: {
     result: CoreRunResult,
     local = false
   ) {
-    const row = result.ok ? result.rows[0] : undefined
+    const row = result.ok ? result.operations[0]!.row : undefined
     // unreachable: `null` дають лише операції без рядка, видимого клієнту
     // (`ROWLESS_OPERATIONS`), а журнал їх не будує.
     if (row === null)
@@ -1749,8 +1749,8 @@ export function createOverlay(deps: {
     if (entry.root && result.ok) attempt.key = rootKeyOf(entry, result)
     if (result.ok)
       attempt.written = {
-        before: result.previousVersions[0] ?? null,
-        after: result.writtenVersions[0] ?? null,
+        before: result.operations[0]!.previousVersion,
+        after: result.operations[0]!.writtenVersion,
         epoch: result.epoch,
       }
     else attempt.refusal = result.error
@@ -1791,7 +1791,7 @@ export function createOverlay(deps: {
     let form: "list" | "card" | undefined
     let separate = false
     // Перечитування ключа без власника нічого не пише (`client-write.md` «Спроба й write-back»), тож
-    // без значень з відповіді (немає `rows` чи інша епоха) він осідає з
+    // без значень з відповіді (немає `row` чи інша епоха) він осідає з
     // `rows: [undefined]` без читання.
     const unread = () => {
       settle(entry, attempt, {
@@ -1862,7 +1862,7 @@ export function createOverlay(deps: {
     // unreachable: сюди доходять лише `update` і `markDeletion`, а `null`
     // «після» дріт (`wireRunResultFor`) приймає лише для дій
     // `ACTIONS_WITHOUT_WRITTEN_VERSION`.
-    const version = row?.version ?? result.writtenVersions[0] ?? null
+    const version = row?.version ?? result.operations[0]!.writtenVersion
     if (version === null)
       throw new Error("unreachable: the run left no written version")
     reread(entry, attempt, form, { version, epoch: result.epoch }, prior)
