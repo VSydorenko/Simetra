@@ -13,12 +13,14 @@ import {
   type IncludeStep,
   type Included,
 } from "./include"
-import { differentEpochs, keyId } from "./epoch"
+import { differentEpochs } from "./epoch"
 import {
+  scopeOf,
   seated,
   visibleRow,
   type PutResult,
   type RestoredRow,
+  type RowEntry,
 } from "./object-store"
 import {
   sectionConfirmed,
@@ -96,7 +98,9 @@ export interface StoreOps {
     ownerVersion: number,
     versionEpoch: string | null,
     readEpoch: number,
-    ownerScope: OwnerScope
+    ownerScope: OwnerScope,
+    /** The pair of the header of the same answer; see `SectionStore.put`. */
+    headerScope?: string | null
   ): "written" | "barred" | undefined
   clearOwner(scope: Scope, o: ObjectState, owner: Key): void
   /** Puts a row of a core snapshot (the hydration); see `ObjectStore.restore`. */
@@ -358,11 +362,8 @@ export function applyIncluded(
       // Відкинута ціль без запису (доказ відсутності новіший за читання)
       // вигляду не дістанеться: `diffOwn` ключа без запису не бере, тож
       // вигляд чекає її, як рядок свого складу (П15).
-      if (
-        ops.put(scope, target, row, readEpoch, false) === "rejected" &&
-        target.rows.get(row.key) === undefined
-      )
-        requireSince(s, rejectedSince(ctx, target, row.key, readEpoch))
+      const put = ops.put(scope, target, row, readEpoch, false)
+      requireDropped(s, target, row.key, put)
       got.add(row.key)
     }
     // Зникла ціль — `removed` на місці; `refs` на неї — `null`.
@@ -628,33 +629,6 @@ export async function fetchFullAgain(
 }
 
 /**
- * The epoch a rejected row of a load answer waits for (П15): the `removed`
- * mark newer than the read — an older read's "row absent" landed after this
- * read started; a read from its epoch on passes it — or a key tombstone
- * newer than it (its epoch is internal to the session epochs, so the
- * current one, which is not lower). A pair
- * tombstone is not a requirement: the pair is gone for this view (purge,
- * rights). A purge of the object also re-runs the loads in flight (П12), so
- * the key tombstones of a pair purge never judge their answers.
- */
-function rejectedSince(
-  ctx: ReaderContext,
-  o: ObjectState,
-  key: Key,
-  readEpoch: number
-): number | undefined {
-  const e = o.rows.get(key)
-  if (e?.removed !== undefined)
-    return e.removed.epoch > readEpoch ? e.removed.epoch : undefined
-  if (
-    e === undefined &&
-    ctx.session.epochs.buriedSince(keyId(o.name, key), readEpoch)
-  )
-    return ctx.session.epochs.now()
-  return undefined
-}
-
-/**
  * Raises the view's requirement «composition not confirmed since `since`»
  * (`client-data.md` «Ціль і вимога»): never lowers a newer one.
  */
@@ -666,6 +640,15 @@ export function requireConfirmation(s: ReaderTarget, since: number) {
   })
 }
 
+/**
+ * The epoch a rejected row of a load answer waits for (П15): of the mark a
+ * later read passes. A pair tombstone gives none: the pair is gone for this
+ * view (purge, rights). A purge of the object also re-runs the loads in flight
+ * (П12), so the key tombstones of a pair purge never judge their answers.
+ */
+const sinceOf = (put: PutResult): number | undefined =>
+  put.result === "rejected" ? put.since : undefined
+
 /** П15: the answer being applied cut the composition. */
 function requireSince(s: ReaderTarget, since: number | undefined) {
   if (since === undefined) return
@@ -674,22 +657,20 @@ function requireSince(s: ReaderTarget, since: number | undefined) {
 }
 
 /**
- * A row of a window, `keys` or card answer the store rejected and holds no
- * slot of: the view drops it from its composition, so it waits as in `full`
- * (П15). A rejected row with a `removed` slot stays in the composition, and
- * the tail re-read of the slot restores it. A card holds no slot before its
- * first answer lands, so an absence proof applied meanwhile leaves it only
- * the key tombstone.
+ * A row or an `include` target the store rejected and holds no slot of: the
+ * view drops it from its composition, so it waits as in `full` (П15). A
+ * rejected row with a `removed` slot stays in the composition, and the tail
+ * re-read of the slot restores it. A card holds no slot before its first
+ * answer lands, so an absence proof applied meanwhile leaves it only the key
+ * tombstone.
  */
 function requireDropped(
-  ctx: ReaderContext,
   s: ReaderTarget,
-  row: ServerRow,
-  readEpoch: number
+  o: ObjectState,
+  key: Key,
+  put: PutResult
 ) {
-  const o = s.form.object
-  if (o.rows.get(row.key) === undefined)
-    requireSince(s, rejectedSince(ctx, o, row.key, readEpoch))
+  if (o.rows.get(key) === undefined) requireSince(s, sinceOf(put))
 }
 
 async function readFull(
@@ -751,9 +732,11 @@ async function readFull(
       return
     }
     for (const row of kept) {
-      if (ops.put(scope, o, row, readEpoch, false) !== "rejected") continue
-      if (form.test(row.values))
-        requireSince(s, rejectedSince(ctx, o, row.key, readEpoch))
+      const since = sinceOf(ops.put(scope, o, row, readEpoch, false))
+      const e = o.rows.get(row.key)
+      // Живий рядок під надгробком ключа стоїть у складі: гоїть його хвіст.
+      if (e !== undefined && e.removed === undefined) continue
+      if (form.test(row.values)) requireSince(s, since)
     }
     s.owned = diffOwn(ops, scope, o, s.owned, values.keys())
     // Рядок, чий `put` відхилено, лишається `removed` або без запису зовсім
@@ -813,8 +796,7 @@ function writePage(
   const prev = s.window ?? EMPTY_WINDOW
   const replace = page.position === "replace"
   for (const row of page.rows)
-    if (ops.put(scope, o, row, page.readEpoch, false) === "rejected")
-      requireDropped(ctx, s, row, page.readEpoch)
+    requireDropped(s, o, row.key, ops.put(scope, o, row, page.readEpoch, false))
   // Рядок сторінки, чий `put` відхилено, лишається `removed` або без запису
   // (надгробок ключа з доказу відсутності): його цілей не беремо.
   const alive = page.rows.filter((row) => seated(o.rows.get(row.key)))
@@ -1035,8 +1017,8 @@ async function readKeysForm(
   return (scope) => {
     const got = new Set<Key>()
     for (const row of rows) {
-      if (ops.put(scope, o, row, readEpoch, false) === "rejected")
-        requireDropped(ctx, s, row, readEpoch)
+      const put = ops.put(scope, o, row, readEpoch, false)
+      requireDropped(s, o, row.key, put)
       got.add(row.key)
     }
     // Перечитування за ключем без рядка — `removed` на місці (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»).
@@ -1089,8 +1071,7 @@ async function readCard(
   )
   return (scope) => {
     if (row === undefined) missed(ops, scope, o, key, readEpoch)
-    else if (ops.put(scope, o, row, readEpoch, true) === "rejected")
-      requireDropped(ctx, s, row, readEpoch)
+    else requireDropped(s, o, key, ops.put(scope, o, row, readEpoch, true))
     ownDeclaredKeys(ops, scope, s, [key])
     if (form.include.length === 0) return
     // Рядок, чий `put` відхилено, лишається `removed` або не посаджений зовсім
@@ -1150,11 +1131,10 @@ async function readSection(
     // після нього, їх посадить (П15). Власний доказ (`missed`) вимоги не
     // ставить: кожен повтор, що знову не бачить шапки, ставив би новий
     // надгробок, новіший за свій старт, і відкидав би свої рядки по колу.
-    else if (
-      ops.put(scope, o, header, readEpoch, true) === "rejected" &&
-      o.rows.get(spec.owner) === undefined
-    )
-      requireSince(s, rejectedSince(ctx, o, spec.owner, readEpoch))
+    else {
+      const put = ops.put(scope, o, header, readEpoch, true)
+      requireDropped(s, o, spec.owner, put)
+    }
     s.owned = diffOwn(ops, scope, o, s.owned, [spec.owner])
     // Невидимий власник — рядків ТЧ не показуємо.
     if (result.ownerVersion === undefined) {
@@ -1169,6 +1149,16 @@ async function readSection(
     // відомий і без шапки: інакше «невідомий» скоуп обминав би бар'єр
     // знімка й надгробок пари `(об'єкт, null)`, які судять лише скоуплені.
     const held = o.rows.get(spec.owner)
+    const ofLines = (row: ServerRow | RowEntry | undefined) =>
+      row !== undefined &&
+      !differentEpochs(result.epoch, row.versionEpoch) &&
+      row.version === result.ownerVersion
+    const pair =
+      o.entry.scopeColumn === undefined
+        ? null
+        : held !== undefined && ofLines(held)
+          ? held.scope
+          : "unknown"
     const put = ops.putSection(
       scope,
       o,
@@ -1178,13 +1168,12 @@ async function readSection(
       result.ownerVersion,
       result.epoch,
       readEpoch,
-      o.entry.scopeColumn === undefined
-        ? null
-        : held === undefined ||
-            differentEpochs(result.epoch, held.versionEpoch) ||
-            held.version !== result.ownerVersion
-          ? "unknown"
-          : held.scope
+      pair,
+      // Шапку забороненої пари сховище відкинуло: про пару рядків каже лише
+      // сама відповідь.
+      pair === "unknown" && header !== undefined && ofLines(header)
+        ? scopeOf(o.entry, header.values)
+        : undefined
     )
     // ТЧ, відкинута бар'єром знімка, не рухає `sectionRead`: її змонтований
     // вигляд читає її ще раз, уже після знімка (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»).

@@ -1,7 +1,11 @@
 import type { CatalogEntry } from "simetra/model"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import type { Defects } from "../defects"
-import { createObjectStore, type ObjectStore } from "../object-store"
+import {
+  createObjectStore,
+  type ObjectStore,
+  type PutResult,
+} from "../object-store"
 import { createSectionStore, type SectionStore } from "../section-store"
 import { createSession, type Scope, type Session } from "../session"
 import {
@@ -65,6 +69,7 @@ export function harness(
     subject: "u1",
     limits: { ...DEFAULT_CORE_LIMITS, ...options.limits },
     log: (e) => log.push(e),
+    defects: options.defects,
   })
   const store = createObjectStore({
     object: OBJECT,
@@ -91,4 +96,14 @@ export function harness(
     },
     now: () => session.epochs.now(),
   }
+}
+
+/** The whole answer of `put` as the cells of А.2 name it: act, reason, `since`. */
+export function said(put: PutResult): string {
+  const { result, reason, since } = {
+    reason: undefined,
+    since: undefined,
+    ...put,
+  }
+  return [result, reason, since].filter((x) => x !== undefined).join(" ")
 }

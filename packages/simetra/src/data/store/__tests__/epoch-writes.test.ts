@@ -15,7 +15,7 @@ const inEpoch = (
 ): ServerRow => ({ ...r, versionEpoch })
 
 const put = (h: Harness, r: ServerRow, lazyRead = false) =>
-  h.write((s) => h.store.put(s, r, h.now(), lazyRead))
+  h.write((s) => h.store.put(s, r, h.now(), lazyRead).result)
 
 const putLines = (
   h: Harness,

@@ -9,6 +9,7 @@ import {
   useRows,
   type UseRowResult,
 } from "simetra/data/react"
+import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
@@ -48,14 +49,15 @@ async function opened(
   before?: (runtime: DataRuntime, fake: FakeSource) => Promise<void>,
   init: Partial<Parameters<typeof createTestRuntime>[0]> & {
     epoch?: string | null
+    objects?: typeof OBJECTS
   } = {}
 ) {
-  const { epoch = EPOCH, ...rest } = init
-  const fake = createFakeSource({ objects: OBJECTS, epoch })
+  const { epoch = EPOCH, objects = OBJECTS, ...rest } = init
+  const fake = createFakeSource({ objects, epoch })
   seed(fake, 1, 1)
   const made = createTestRuntime({
     fake,
-    catalog: testCatalog(OBJECTS),
+    catalog: testCatalog(objects),
     ...rest,
   })
   runtime = made.runtime
@@ -406,6 +408,29 @@ describe("useCardDraft — сховище чернетки", () => {
     act(() => expect(o.draft.current.setValue("notes", "mine")).toBe("ok"))
     await acted(() => o.draft.current.save())
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ notes: "mine" })
+  })
+
+  // Сховання прав зняло перечитування за ключем, яке лінивого поля не несе:
+  // старе значення не вертається, і поле поводиться як ще не прочитане.
+  it("ліниве поле скинуто після сховання — правку не прийнято, доки картка не дочитає", async () => {
+    const rights = catalogRights()
+    const o = await opened(undefined, {
+      objects: OBJECTS.map((entry) => ({ ...entry, rights })),
+    })
+    const { rightsNarrowed, release } = serverEvents(runtime!)
+    act(() => o.draft.current.setValue("title", "mine"))
+    expect(o.draft.current.shown?.values).toMatchObject({ notes: "body 1" })
+    o.fake.edit(TASK, K, { notes: "saved" })
+    await act(() => rightsNarrowed({ hold: "except-keys" }))
+    expect(o.draft.current.shown?.values).toMatchObject({ title: "t1" })
+    expect(o.draft.current.shown?.values).not.toHaveProperty("notes")
+    act(() =>
+      expect(o.draft.current.setValue("notes", "blind")).toBe("stale-field")
+    )
+    expect(o.draft.current.edited).toEqual(new Set(["title"]))
+    await act(() => release())
+    expect(o.draft.current.shown?.values).toMatchObject({ notes: "saved" })
+    act(() => expect(o.draft.current.setValue("notes", "ours")).toBe("ok"))
   })
 
   // Чернетка чиста й показує мутацію рядка (картку перемонтовано): її повтор —

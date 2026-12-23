@@ -1,10 +1,4 @@
-import {
-  differentEpochs,
-  effectiveEpoch,
-  heldEpoch,
-  keyId,
-  pairId,
-} from "./epoch"
+import { differentEpochs, effectiveEpoch, heldEpoch } from "./epoch"
 import { rowConfirmed, type RowEntry } from "./object-store"
 import type { ObjectStore } from "./object-store"
 import type { Scope, Session } from "./session"
@@ -76,7 +70,8 @@ export interface SectionStore {
   /**
    * `source: "other"` writes `complete = false` (`client-data.md` «Сховища, власність рядка й версія», «Повнота ТЧ»). `"stale"` — after a
    * switch a `null` answer met lines of the current epoch: they stay, marked
-   * `staleEpoch`, and the caller re-reads the section.
+   * `staleEpoch`, and the caller re-reads the section. `headerScope` — of the
+   * header of the same answer and version, when `ownerScope` is `"unknown"`.
    */
   put(
     scope: Scope,
@@ -87,7 +82,8 @@ export interface SectionStore {
     versionEpoch: string | null,
     readEpoch: number,
     ownerScope: OwnerScope,
-    source: "owner-section" | "other"
+    source: "owner-section" | "other",
+    headerScope?: string | null
   ): "written" | "rejected" | "stale"
   /**
    * Drops sections of owners of this scope and of owners with unknown scope
@@ -115,11 +111,11 @@ export interface SectionStore {
 
 export function createSectionStore(options: {
   object: ObjectName
-  session: Pick<Session, "epochs" | "versions" | "onClose" | "onSwitch">
+  session: Pick<Session, "verdict" | "versions" | "onClose" | "onSwitch">
   rows: Pick<ObjectStore, "get">
 }): SectionStore {
   const { object, session, rows } = options
-  const { epochs, versions } = session
+  const { versions } = session
   const owners = new Map<Key, Map<string, SectionEntry>>()
   // Найбільша бачена `ownerVersion` власника; живе, доки живі його ТЧ:
   // після clearOwner і purge стару відповідь відкидають removed і надгробки.
@@ -154,9 +150,6 @@ export function createSectionStore(options: {
     }
   })
 
-  const pairBuried = (scopeId: string | null, readEpoch: number) =>
-    epochs.buriedSince(pairId(object, scopeId), readEpoch)
-
   function drop(owner: Key) {
     owners.delete(owner)
     ownerVersions.delete(owner)
@@ -167,45 +160,22 @@ export function createSectionStore(options: {
     ownerVersion: number,
     versionEpoch: string | null,
     readEpoch: number,
-    ownerScope: OwnerScope
+    ownerScope: OwnerScope,
+    headerScope: string | null | undefined
   ): boolean {
-    const id = keyId(object, owner)
-    const e = rows.get(owner)
-    // Власника без запису ядро могло забути разом з його надгробком. З
-    // записом — витіснену позначку `hide`: шапку відтоді могли вставити чи
-    // перечитати (позначку знято), а рядки ТЧ з читання, старшого за
-    // горизонт ключа, показали б те, що права сховали.
-    if (epochs.evictedSince(id, readEpoch)) return true
-    // Витіснений надгробок пари скоупу власника міг належати purge чи
-    // знову відкритій парі (`client-data.md` «Сховища, власність рядка й версія», «Правило версії», «Втрата доступу»): шапка в сховищі цього не
-    // спростовує — її могло записати новіше читання, а рядки ТЧ прийшли з
-    // читання, старшого за горизонт.
-    if (
-      ownerScope !== "unknown" &&
-      epochs.evictedSince(pairId(object, ownerScope), readEpoch)
+    const at = {
+      object,
+      key: owner,
+      scope: ownerScope,
+      ...(headerScope === undefined ? {} : { header: headerScope }),
+    }
+    const { act } = session.verdict.judge(
+      "section",
+      at,
+      readEpoch,
+      rows.get(owner)
     )
-      return true
-    // Шапку сховано горизонтом від цього чи новішого читання: рядки ТЧ з
-    // того самого читання показали б те, що шапка ховає.
-    if (e?.stale.hidden !== undefined && readEpoch < e.stale.hidden.epoch)
-      return true
-    // Позначка `hide` ключа пережила запис шапки (`disown`, `disownWeak`
-    // знімка): без запису рядки ТЧ з читання, старшого за `hide`, показали б
-    // те, що права вже сховали.
-    if (epochs.hiddenSince(id, readEpoch)) return true
-    if (epochs.buriedSince(id, readEpoch)) return true
-    const lastPair = epochs.lastPairBurial(object)
-    if (
-      ownerScope === "unknown"
-        ? lastPair > readEpoch
-        : pairBuried(ownerScope, readEpoch)
-    )
-      return true
-    if (e !== undefined && pairBuried(e.scope, readEpoch)) return true
-    // Власник `removed` показує причину без рядків (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»): рядки
-    // ТЧ не пишуться за будь-якої епохи читання, доки слот не зніме
-    // перечитування шапки (П15) — читання ТЧ шапки не відновлює.
-    if (e?.removed !== undefined) return true
+    if (act !== "write") return true
     const seen = ownerVersions.get(owner)
     if (seen === undefined) return false
     // Нова непорожня епоха заміняє запис старої незалежно від версії.
@@ -223,10 +193,20 @@ export function createSectionStore(options: {
       versionEpoch,
       readEpoch,
       ownerScope,
-      source
+      source,
+      headerScope
     ) {
       scope.assert()
-      if (stale(owner, ownerVersion, versionEpoch, readEpoch, ownerScope))
+      if (
+        stale(
+          owner,
+          ownerVersion,
+          versionEpoch,
+          readEpoch,
+          ownerScope,
+          headerScope
+        )
+      )
         return "rejected"
       const seen = ownerVersions.get(owner)
       // `null` останньої баченої епохи не змінює: тримана — запис

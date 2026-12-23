@@ -4,6 +4,7 @@ import { defineConfig, globalIgnores } from "eslint/config"
 import { standardColumnConfigs } from "./eslint.standard-columns.js"
 import { identityConfigs } from "./eslint.identity.js"
 import { cssConfigs } from "./eslint.css.js"
+import { storeVerdictConfigs } from "./eslint.store-verdict.js"
 import { tierZoneConfigs } from "./eslint.tier-zones.js"
 import { writeFateConfigs } from "./eslint.write-fate.js"
 
@@ -81,6 +82,7 @@ export default defineConfig([
   ...tierZoneConfigs,
   ...standardColumnConfigs,
   ...identityConfigs,
+  ...storeVerdictConfigs,
   ...writeFateConfigs,
   ...cssConfigs,
 ])

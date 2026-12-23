@@ -395,17 +395,9 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   let planned = false
   const { session, limits } = writer
 
-  // Ключ чи пара, поховані з початку читання: надгробок (purge) або горизонт
-  // витіснення його кошика (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»). Окремо, бо реакція різна:
-  // надгробок — не писати й не читати; горизонт — як у сховищах.
-  const buriedSinceRead = (
-    object: ObjectName,
-    key: Key,
-    scope: string | null,
-    readEpoch: number
-  ) =>
-    session.epochs.buriedSince(keyId(object, key), readEpoch) ||
-    session.epochs.buriedSince(pairId(object, scope), readEpoch)
+  // Горизонт витіснення над ключем чи парою, новіший за початок читання
+  // (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»):
+  // реакція на нього — як у сховищах.
   const evictedSinceRead = (
     object: ObjectName,
     key: Key,
@@ -848,20 +840,8 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // `full` і вікна, чий фільтр він проходить (`realtime.md` «Обробка пачки об'єкта», п. 5).
   const markNewRow = (w: Writer, job: Job, row: ServerRow) => {
     const { object, o } = job
-    // Ключ чи пара, поховані з початку читання, не «нові»: `hasNewRows`
-    // виказав би рядок, який `purge` прибрав, чи заборонений рядок (як
-    // перевірка відомого ключа нижче).
-    // Лише надгробок: горизонт без надгробка не гасить підказку, бо збіг
-    // кошика загубив би справді новий рядок, а ключа в сховищі, який можна
-    // перечитати хвостом, тут немає.
-    if (
-      buriedSinceRead(
-        object,
-        row.key,
-        scopeOf(o.entry, row.values),
-        readEpochOf(job)
-      )
-    )
+    const scope = scopeOf(o.entry, row.values)
+    if (!session.verdict.newRowHint(object, row.key, scope, readEpochOf(job)))
       return
     for (const view of activeViews(writer, object)) {
       const { kind } = view.spec
@@ -951,10 +931,8 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const absent = plan.stored.filter(
       (key) => isHeld(key) && !returned.has(key)
     )
-    if (
-      w.apply(object, { rows, absent }, readEpoch, versionEpoch) === "discarded"
-    )
-      return
+    const written = w.apply(object, { rows, absent }, readEpoch, versionEpoch)
+    if (written === "discarded") return
     for (const key of plan.stored) {
       const row = returned.get(key)
       const signal = signals.keys.get(key)
@@ -963,13 +941,23 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       // затримка) — ключ чекає мінімальну версію й дочитується. Звичайне
       // перечитування `stale` не ставить.
       if (row.version >= signal.version) continue
-      // Ключ чи його пара, поховані з початку читання (purge каналом,
+      // Ключ чи пара рядка, поховані з початку читання (purge каналом,
       // правами, ключа): відповідь, що стартувала до purge, після нього
       // нічого не пише й не шле — ні позначки мінімальної версії рядку, який
-      // вигляди тримають уже з новішого читання, ні дочитування (як
-      // `markNewRow`).
-      const scope = o.rows.get(key)?.scope ?? null
-      if (buriedSinceRead(object, key, scope, readEpoch)) continue
+      // вигляди тримають уже з новішого читання, ні дочитування. Рядок гоїть
+      // хвіст самої відмови. Причина відмови називає лише першу позначку:
+      // сховання чи слот, новіші за читання, заступають надгробок, тож ключ і
+      // збережену пару питаємо окремо. Сама заборона пари сюди не входить.
+      const put = written.get(row.key)
+      if (put?.result === "rejected" && put.reason === "buried") continue
+      const entry = o.rows.get(key)
+      if (
+        session.verdict
+          .marks(object, key, entry, undefined, readEpoch)
+          .some(({ kind }) => kind === "certain")
+      )
+        continue
+      const scope = entry?.scope ?? null
       // Лише горизонт витіснення: надгробок міг бути purge, а міг — хибним
       // збігом кошика. Реакція та сама, що в сховищах (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»):
       // сховати значення й перечитати ключ без `minVersion` — позначка, яку

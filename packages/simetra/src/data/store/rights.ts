@@ -89,6 +89,36 @@ export function readAllowed(
   )
 }
 
+/** Скільки скоупів одного об'єкта тримає `rememberedReads`. */
+export const REMEMBERED_SCOPES_MAX = 1000
+
+/**
+ * `readAllowed` одного знімка з пам'яттю: вердикт питає пару на кожен рядок
+ * відповіді, а суд щоразу перебирає всі рядки прав. Знімок сталий, тож відповідь
+ * живе, доки живе сама функція, — ширше її не тримати: інший знімок судить
+ * інакше. Те, що міняється без нового знімка (вікно винятку кореня), сюди не
+ * входить. Скоупи приносять і рядки, яких сховище не взяло, тож їх обмежує
+ * `max`: повна пам'ять об'єкта починається спочатку.
+ */
+export function rememberedReads(
+  snapshot: RightsSnapshot,
+  max: number = REMEMBERED_SCOPES_MAX
+): (scope: string | null, entry: CatalogEntry) => boolean {
+  const byObject = new Map<string, Map<string | null, boolean>>()
+  return (scope, entry) => {
+    let answers = byObject.get(entry.id)
+    if (answers === undefined)
+      byObject.set(entry.id, (answers = new Map<string | null, boolean>()))
+    let allowed = answers.get(scope)
+    if (allowed === undefined) {
+      allowed = readAllowed(snapshot, { scope }, entry)
+      if (answers.size >= max) answers.clear()
+      answers.set(scope, allowed)
+    }
+    return allowed
+  }
+}
+
 // Рівні, рядок яких не прив'язаний ні до скоупу, ні до контейнера.
 const GLOBAL_LEVELS: ReadonlySet<string> = new Set(["global", "everyUser"])
 

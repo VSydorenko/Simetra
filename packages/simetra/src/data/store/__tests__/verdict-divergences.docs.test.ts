@@ -32,46 +32,6 @@ interface Approved extends Pick<Divergence, "n" | "read" | "main" | "target"> {
 }
 
 const APPROVED: readonly Approved[] = [
-  // Нижча версія нічого не доводить про скоуп: видимий рядок стоїть.
-  {
-    n: 27,
-    read: 20,
-    main: seen({ values: { title: 40 }, hidden: true, tail: true }),
-    target: seen({ values: { title: 40 } }),
-    cells: [
-      "read; live; P:T; pair T; version lower",
-      "read; live; DP; pair T; version lower",
-    ],
-  },
-  // Схований запис уже дістав свій хвіст, коли його ховали.
-  {
-    n: 28,
-    read: 20,
-    main: seen({ values: { title: 10 }, hidden: true, tail: true }),
-    target: seen({ values: { title: 10 }, hidden: true }),
-    cells: [
-      "read; EH<R; P:T; pair T; version lower",
-      "read; EH<R; DP; pair T",
-      "read; EH<R; DP; pair T; version lower",
-    ],
-  },
-  // Те саме за HM чи HZ на K чи P_s; хвіст обов'язковий: його перечитує сервер.
-  {
-    n: 29,
-    read: 20,
-    main: seen({ values: { title: 40 }, hidden: true, tail: true }),
-    target: seen({ values: { title: 40 }, tail: true }),
-    cells: [
-      "read; live; HM,P:T; pair T; version lower",
-      "read; live; HM,DP; pair T; version lower",
-      "read; live; HM*,P:T; pair T; version lower",
-      "read; live; HM*,DP; pair T; version lower",
-      "read; live; HZ:K,P:T; pair T; version lower",
-      "read; live; HZ:K,DP; pair T; version lower",
-      "read; live; HZ:S,P:T; pair T; version lower",
-      "read; live; HZ:S,DP; pair T; version lower",
-    ],
-  },
   // Запис є, гоїть хвіст: лише тут `main` мав ще й вимогу.
   {
     n: 42,
@@ -79,34 +39,6 @@ const APPROVED: readonly Approved[] = [
     main: seen({ removed: true, owned: true, required: 45 }),
     target: seen({ removed: true, owned: true }),
     cells: ["readFull; row; read; RS>R; no marks"],
-  },
-  // Вимогу з епохою надгробка знімає кожне читання після нього; пізніша епоха
-  // відмови просила б ще одне.
-  {
-    n: 43,
-    read: 20,
-    main: seen({ required: 30 }),
-    target: seen({ required: 25 }),
-    cells: [
-      "readFull; row; read; none; K; later",
-      "readFull; target; read; none; K; later",
-      "readFull over; row; read; none; K; later",
-      "readFull over; target; read; none; K; later",
-      "writePage replace; row; read; none; K; later",
-      "writePage replace; target; read; none; K; later",
-      "writePage append; row; read; none; K; later",
-      "writePage append; target; read; none; K; later",
-      "writePage prepend; row; read; none; K; later",
-      "writePage prepend; target; read; none; K; later",
-      "readKeysForm; row; read; none; K; later",
-      "readCard; row; read; none; K; later",
-      "readCard; target; read; none; K; later",
-      "readSection; row; read; none; K; later",
-      "readSection again; row; read; none; K; later",
-      "writeAgain card; target; read; none; K; later",
-      "readFullAgain; target; read; none; K; later",
-      "readWindowAgain; target; read; none; K; later",
-    ],
   },
 ]
 

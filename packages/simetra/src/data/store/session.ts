@@ -6,6 +6,7 @@ import type {
   CoreLogEntry,
   GenerationToken,
 } from "./types"
+import { createVerdict, type StoreVerdict } from "./verdict"
 
 /** The write scope of one `commit`: store methods call `assert()`. */
 export interface Scope {
@@ -63,6 +64,8 @@ export interface Session {
   readonly signal: AbortSignal
   readonly closed: CloseReason | undefined
   readonly epochs: Epochs
+  /** The one judge of the freshness marks of `epochs` and of the entries. */
+  readonly verdict: StoreVerdict
   readonly versions: VersionEpochs
   /**
    * The single check before an answer is written to the store
@@ -130,6 +133,7 @@ export function createSession(options: {
   const { log } = options
   const defects = options.defects ?? NO_DEFECTS
   const epochs = createEpochs(options.limits, defects)
+  const verdict = createVerdict(epochs, defects)
   const sessionController = new AbortController()
   const listeners = new Set<() => void>()
   const closeHooks: Array<() => void> = []
@@ -285,6 +289,7 @@ export function createSession(options: {
       return closed
     },
     epochs,
+    verdict,
     versions,
     acceptEpoch,
     acceptEpochs(answer, startEpoch) {

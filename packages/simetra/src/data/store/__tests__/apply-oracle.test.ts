@@ -70,19 +70,17 @@ describe("the places of А.4", () => {
 
   /** The answer of `put` by the act of the verdict; an absence has none. */
   const PUT: Record<string, string> = {
-    ...{ write: "written", hide: "stale-inserted", reject: "rejected" },
+    ...{ write: "written", hide: "hidden", reject: "rejected" },
   }
 
-  async function observe({ place, role, outcome, divergence }: Cell) {
+  async function observe({ place, role, outcome }: Cell) {
     const stage = await stageOf(PLACES[place], role, outcome.input)
     const got = await stage.answer()
     stage.close()
     const { puts, journal } = stage
     // Наслідок справжній: `put` відповів саме так, поза складом його не було.
-    // Рядки 39 і 40 — ті, де `main` пише всупереч вердикту.
-    const [act = ""] = outcome.verdict.split(" ")
-    const written = divergence === 39 || divergence === 40
-    const answers = written ? "written" : PUT[act]
+    const [act = "", ...why] = outcome.verdict.split(" ")
+    const answers = PUT[act] && [PUT[act], ...why].join(" ")
     const outside = classOf({ place, role, outcome }) === "outside"
     expect(puts.judged[0]).toBe(outside ? undefined : answers)
     for (const read of puts.reads) expect(read).toBe(20)
@@ -247,19 +245,47 @@ describe("the order of the answer, its repeats and other reads", () => {
     await settle()
     return st
   }
-  divergentCell({
-    divergence: 44,
-    title: "a re-read in flight, started after the tombstone, meets the demand",
-    expected: seen({ values: { title: 27 }, owned: true }),
-    async observe() {
-      const st = await settled()
-      const got = st.look()
-      // Знята вимога нового читання вигляду не просить, лише сторінка — своє.
-      await st.release()
-      expect(st.subset().rereads > 1).toBe(got.required !== null)
-      finish(st)
-      return { read: 27, seen: got }
-    },
+  it("a re-read in flight, started after the tombstone, meets the demand", async () => {
+    const st = await settled()
+    expect(st.look()).toEqual(seen({ values: { title: 27 }, owned: true }))
+    // Знята вимога нового читання вигляду не просить, лише сторінка — своє.
+    await st.release()
+    expect(st.subset().rereads).toBe(1)
+    finish(st)
+  })
+
+  // Відоме обмеження (спека вердикту §8): вимогу знімає і читання, яке
+  // відкинутої цілі не читало, бо на неї посилається лише нова сторінка.
+  it("a target the re-read did not read, and the repeat of its page failed: the next `loadAfter()` brings both", async () => {
+    const st = await buried(PLACES["writePage append"], "target")
+    st.at(27)
+    const page = new Set(st.fake.pending)
+    void st.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    const again = new Set(st.fake.pending.filter((read) => !page.has(read)))
+    expect(again.size).toBeGreaterThan(0)
+    st.at(30)
+    expect(await st.answer()).toEqual(seen({ required: 25 }))
+    // Перечитування ще летить, а повтор сторінки вже пішов і падає.
+    const repeats = st.fake.pending.filter((read) => !again.has(read))
+    expect(repeats.map((read) => isPage(read))).toEqual([true])
+    for (const read of repeats) read.fail("command.unavailable")
+    await settle()
+    for (const read of again) st.fake.take((r) => r === read).answer()
+    await settle()
+    expect(st.look()).toEqual(seen({}))
+    const shown = () => st.view.getSnapshot().rows.map(({ key }) => key)
+    expect(shown()).toEqual([BEFORE])
+    // Такт сторінки не повертає: у вікно вона не входила.
+    st.fake.hold = undefined
+    void st.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    expect([shown(), st.look()]).toEqual([[BEFORE], seen({})])
+    st.view.loadAfter()
+    await settle()
+    expect(shown()).toEqual([BEFORE, ROW])
+    expect(st.look()).toEqual(seen({ values: { title: 20 }, owned: true }))
+    finish(st)
   })
 
   it.each([
@@ -339,7 +365,7 @@ describe("the marks of the apply itself and the proof of absence", () => {
     const got = await st.answer((read, round) =>
       round === 0 && isKeys(read) ? undefined : st.hole
     )
-    expect(st.puts.judged).toEqual(["rejected"])
+    expect(st.puts.judged).toEqual(["rejected absent-newer 42"])
     expect(got).toEqual(seen({ removed: true, owned: true }))
     const { rereads } = st.subset()
     await st.release()
@@ -458,10 +484,15 @@ describe("outside a view the result of `put` asks for nothing", () => {
       values: { ...row.values, ref: BEFORE },
     }
     st.write((s) => st.rows.disown(s, BEFORE))
-    commit(st, (w) =>
-      w.apply(TASK, { rows: [row, alien], absent: [] }, 20, "e".repeat(64))
-    )
-    expect(st.puts.judged).toEqual(["rejected"])
+    let results: ReturnType<Writer["apply"]> | undefined
+    commit(st, (w) => {
+      const patch = { rows: [row, alien], absent: [] }
+      results = w.apply(TASK, patch, 20, "e".repeat(64))
+    })
+    // Ключа без власника в результатах немає: його `put` не кликали.
+    const refused = { result: "rejected", reason: "absent-newer", since: 45 }
+    expect(results).toEqual(new Map([[ROW, refused]]))
+    expect(st.puts.judged).toEqual(["rejected absent-newer 45"])
     expect(st.look()).toEqual(seen({ removed: true, owned: true }))
     expect(st.rows.get(BEFORE)).toBeUndefined()
     finish(st)
@@ -478,7 +509,7 @@ describe("outside a view the result of `put` asks for nothing", () => {
     st.write((s) => st.rows.remove(s, ROW, now))
     st.fake.take((r) => r === tail).answer()
     await settle()
-    expect(st.puts.judged).toEqual(["rejected"])
+    expect(st.puts.judged).toEqual(["rejected absent-newer 42"])
     expect(st.look()).toMatchObject({ removed: true, required: null })
     finish(st)
   })
@@ -560,7 +591,7 @@ describe("`rereadKey` gives its asker only an accepted row", () => {
       const [own, ...more] = st.fake.pending.filter((read) => !view.has(read))
       expect(more).toEqual([])
       mark(st)
-      // `main` віддає рядок і без позначки: незроблена лишилась би зеленою.
+      // Незроблена позначка лишила б кейс доводити інше.
       expectMarks(st, { object: TASK, key: ROW }, names, 50)
       st.fake.take((read) => read === own).answer()
       await done
@@ -579,19 +610,18 @@ describe("`rereadKey` gives its asker only an accepted row", () => {
     expect((await reread(input, () => {})()).seen).toEqual(expected)
   })
 
-  divergentCell({
-    divergence: 45,
-    title: "an owned key removed meanwhile",
-    expected: seen({ removed: true, owned: true }),
-    observe: reread(LIVE, (st) => {
+  // Запис зупиняє рядок без жодної позначки: доказ лишив лише слот.
+  it("an owned key removed meanwhile", async () => {
+    const observe = reread(LIVE, (st) => {
       st.write((s) => st.rows.remove(s, ROW, st.epochs.now()))
-    }),
+    })
+    expect((await observe()).seen).toEqual(seen({ removed: true, owned: true }))
   })
-  divergentCell({
-    divergence: 46,
-    title: "an owned key that moved into a purged pair",
-    expected: seen({ values: { title: 40 }, hidden: true, owned: true }),
-    observe: reread(LIVE, purge({ scope: T }), ["P:T"], T),
+  it("an owned key that moved into a purged pair", async () => {
+    const observe = reread(LIVE, purge({ scope: T }), ["P:T"], T)
+    expect((await observe()).seen).toEqual(
+      seen({ values: { title: 40 }, hidden: true, owned: true })
+    )
   })
   const hide = (st: Stage) => commit(st, (w) => w.hide(TASK, [ROW]))
   const marks: [string, Input["marks"], (st: Stage) => void][] = [
@@ -600,18 +630,17 @@ describe("`rereadKey` gives its asker only an accepted row", () => {
     ["`hide` of the key", ["HM"], hide],
     ["the horizon", ["HZ:K", "HZ:S", "HZ:T"], evict],
   ]
-  for (const [name, names, mark] of marks)
-    divergentCell({
-      divergence: 47,
-      title: `a key without an owner under ${name}`,
-      expected: seen({}),
-      observe: reread(NONE, mark, names),
-    })
+  it.each(marks)("a key without an owner under %s", async (_, names, mark) => {
+    expect((await reread(NONE, mark, names)()).seen).toEqual(seen({}))
+  })
 })
 
 describe("`lifts`: a partial read shows no older lazy value", () => {
-  /** The card is read at 10; the tail, a list read, starts at 20. */
-  const partial = (mark: (st: Lazy) => void, loaded: boolean) => async () => {
+  /**
+   * The card is read at 10; the tail, a list read, starts at 20. `at` — the
+   * epoch of the hidden entry before the tail answers.
+   */
+  const partial = (mark: Act, loaded: boolean, at: number) => async () => {
     const limits = { tombstonesMax: 2, horizonBuckets: 1 }
     const { core, fake, reads } = setup({ limits, epoch: "e".repeat(64) })
     const st = { core }
@@ -638,7 +667,7 @@ describe("`lifts`: a partial read shows no older lazy value", () => {
     const { rows } = objects.get(TASK)!
     const hidden = rows.get(ROW)!
     expect([hidden.stale.hidden?.epoch, hidden.row?.values.notes]).toEqual([
-      ...[20, "10"],
+      ...[at, "10"],
     ])
     fake.edit(TASK, ROW, { title: "20" })
     // Хвіст і системне перечитування картки — обидва списковою формою.
@@ -646,25 +675,27 @@ describe("`lifts`: a partial read shows no older lazy value", () => {
     await answer()
     const { title, notes } = visibleRow(rows.get(ROW)!)!
     journal.check()
-    // Рядок 18 — саме порушення, коли рядок накрила позначка, а не чужий кошик.
-    const leaks = journal.violations.map(({ field }) => field)
-    expect(leaks).toEqual(mark === evict ? [] : ["notes"])
+    expect(journal.violations).toEqual([])
     reads.stop()
     core.close("disposed")
-    const values = { title: Number(title), notes: Number(notes) }
-    return { read: 20, seen: seen({ values }) }
+    return seen({
+      values: {
+        title: Number(title),
+        ...(notes === undefined ? {} : { notes: Number(notes) }),
+      },
+    })
   }
   type Lazy = Pick<Stage, "core">
+  type Act = (st: Lazy) => void
   const hide = (st: Lazy) => commit(st, (w) => w.hide(TASK, [ROW]))
   const cells = {
-    "inserted hidden under `hide`": partial(hide, false),
-    "inserted hidden under the horizon": partial(evict, false),
-    "loaded, then hidden": partial(hide, true),
+    // Під самою міткою `hide` вставка бере її епоху (А.2); горизонт епохи
+    // витісненого не називає, тож там вона свіжа.
+    "inserted hidden under `hide`": partial(hide, false, 11),
+    "inserted hidden under the horizon": partial(evict, false, 20),
+    "loaded, then hidden": partial(hide, true, 20),
   }
-  for (const [title, observe] of Object.entries(cells))
-    divergentCell({
-      ...{ divergence: 18, title: `a card ${title}` },
-      expected: seen({ values: { title: 20 } }),
-      observe,
-    })
+  it.each(Object.entries(cells))("a card %s", async (_, observe) => {
+    expect(await observe()).toEqual(seen({ values: { title: 20 } }))
+  })
 })

@@ -24,13 +24,49 @@ import {
   type Cell,
   type Entry,
   type Input,
+  type Kind,
   type MarkName,
 } from "./verdict-oracle"
 
 /*
  * Оракул вердикту (спека вердикту §6.1): кожен рядок таблиці А.2 на справжніх
- * сховищах. Причину порівнює блок #954, коли адаптер почне її віддавати.
+ * сховищах. Причину дає `session.verdict`: її порівнює кожен вид, крім ще не
+ * перенесених на вердикт (`NOT_MOVED`).
  */
+
+vi.mock("../session", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../session")>()
+  const { register } = await import("./verdict-watch")
+  return {
+    ...real,
+    createSession: (...args: Parameters<typeof real.createSession>) => {
+      const session = real.createSession(...args)
+      register(session)
+      return session
+    },
+  }
+})
+
+/** The kinds whose path does not ask the verdict yet; the list only shrinks. */
+const NOT_MOVED: ReadonlySet<Kind> = new Set<Kind>([
+  ...(["journal", "restore"] as const),
+])
+
+/**
+ * `marked` of a cell is the reason of its marks by the order of А.2, computed
+ * from the input and not from the answer. An unknown pair is asked by the last
+ * burial of any pair, so an evicted tombstone of a pair is still a certain one.
+ */
+function expectedVerdict({ verdict, marks, pair }: Cell): string {
+  const unknown = pair === "unknown"
+  const certain = marks.some(
+    (mark) =>
+      mark === "K" ||
+      mark.startsWith("P:") ||
+      (unknown && ["HZ:S", "HZ:T", "DP"].includes(mark))
+  )
+  return verdict.replace(/ marked$/, certain ? " buried" : " unproven")
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
@@ -41,16 +77,21 @@ afterEach(() => {
 
 describe("the target table А.2", () => {
   const judged = { values: 0, lines: 0, marks: 0 }
+  const reasons = new Map<Kind, number>()
 
   async function observe(cell: Cell) {
     const got = await verdictOf(cell)
-    const { verdict, since } = cell
+    const { kind, since, divergence } = cell
     if (since !== undefined) expect(got.evidence).toBe(since)
-    if (got.verdict !== undefined)
-      expect([got.verdict, got.since]).toEqual([verdict, since])
-    // Звільнена клітинка мусить справді порушувати, інакше звільнення зайве.
-    if (cell.leaks) expect(got.journal.violations).not.toEqual([])
-    else expect(got.journal.violations).toEqual([])
+    if (NOT_MOVED.has(kind)) expect(got.verdict).toBeUndefined()
+    // Поки рядок звіту відкритий, причина цілі ще не настала.
+    else if (divergence === undefined) {
+      reasons.set(kind, (reasons.get(kind) ?? 0) + 1)
+      expect([got.verdict, got.since]).toEqual([expectedVerdict(cell), since])
+    }
+    // Значення самої відповіді порушенням не буває: лише підготоване.
+    const old = new Set(got.journal.violations.map((v) => v.source?.at))
+    expect([...old]).toEqual(cell.outlives ? [10] : [])
     const { counts, marks } = got.journal
     judged.values += counts.values
     judged.lines += counts.lines
@@ -77,6 +118,9 @@ describe("the target table А.2", () => {
   afterAll(() => {
     // Журнал, який нічого не судив, порушень не знайшов би.
     for (const count of Object.values(judged)) expect(count).toBeGreaterThan(0)
+    const moved = new Set(CELLS.map(({ kind }) => kind))
+    for (const kind of NOT_MOVED) moved.delete(kind)
+    expect(new Set(reasons.keys())).toEqual(moved)
   })
 })
 
@@ -110,10 +154,6 @@ describe("the data of the table", () => {
   const ABSORBED: Record<string, string> = {
     "read; EH<R; DP; pair T; version lower":
       "a denied move of a hidden row leaves it as it is too",
-    "read; RS>R; DP; pair T":
-      "on `main` the slot alone refuses it; only the target drops the tail",
-    "read; RS>R; DP<R; pair T":
-      "on `main` the slot alone refuses it; only the target drops the tail",
     "read; live; HM; epoch null":
       "the first null answer keeps the values and queues the tail too",
     "marker; EH>R; no marks; copy version":
@@ -263,7 +303,7 @@ describe("the data of the table", () => {
       /journal/,
       /live/,
       ["DP"],
-      "the scope of the start is known: `markedSince` asks its pair through the same `barred` as the write-back",
+      "the scope of the start is known: its denied pair is judged by the journal alone (`rights-replace.test.ts`)",
     ],
     [
       /absence/,
@@ -347,8 +387,10 @@ describe("the data of the table", () => {
         for (const mark of ALL) {
           const cells = CELLS.filter(
             (c) =>
-              // Клітинка без власника не доводить клітинки з власником.
+              // Клітинка без власника не доводить клітинки з власником, а
+              // запис у T — клітинки запису в S.
               !c.unowned &&
+              c.held === undefined &&
               c.kind === kind &&
               c.entry === entry &&
               String(c.marks) === mark
@@ -381,30 +423,62 @@ describe("beyond the observation of a cell", () => {
     ["RS<R", [], { proof: 20, epoch: 25 }],
     ["RS=R", [], { proof: 20, epoch: 25 }],
     ["RS>R", [], { proof: 44, epoch: 45 }],
+    // Доказ новіший за прийняте значення, але старший за позначку.
+    ["RS>R", [], { proof: 44, epoch: 45, divergent: false }, "early"],
     // Надгробок пари, новіший за R, доказу не приймає.
     ["RS<R", ["P:S"], { proof: 14, epoch: 15 }],
-  ] as const)("a repeated absence over %s, %s", async (entry, marks, slot) => {
-    const { after } = await verdictOf({ kind: "absence", entry, marks })
+  ] as const)("a repeated absence over %s, %s", async (...line) => {
+    const [entry, marks, slot, stored] = line
+    const input = { kind: "absence", entry, marks } as const
+    const { after } = await verdictOf(
+      stored === undefined ? input : { ...input, stored }
+    )
     expect(after!.removed).toMatchObject(slot)
   })
+
+  // Версії різних епох не порівнянні: таку відповідь судить правило версій, до
+  // позначок. Вона нічого не показує, не знімає й слота не оновлює.
+  it.each<[Input["kind"], Entry, MarkName, number | undefined]>([
+    ["write-back", "live", "HM", undefined],
+    ["write-back", "live", "DP", undefined],
+    ["write-back", "EH>R", "HM", 45],
+    ["write-back", "EH<R", "DP", 15],
+    ["write-back", "RS>R", "HM", 45],
+    ["write-back", "RS<R", "DP", 15],
+    ["write-back", "none", "HM", undefined],
+    ["write-back", "none", "DP", undefined],
+    ["write-back-new", "none", "HM", undefined],
+    ["write-back-new", "none", "DP", undefined],
+  ])(
+    "%s; %s; %s: an answer of another version epoch",
+    async (kind, entry, mark, slot) => {
+      const pair = mark === "DP" ? ({ pair: "T" } as const) : {}
+      const input = { kind, entry, marks: [mark], ...pair }
+      const got = await verdictOf({ ...input, epoch: "other" })
+      const { stale, removed, row: kept } = got.after ?? {}
+      expect(got.verdict).toBe("skipped epoch")
+      expect(got.seen.answered).toBe(false)
+      expect((stale?.hidden ?? removed)?.epoch).toBe(slot)
+      expect(kept?.values.title).toBe(
+        { live: 40, "EH>R": 40, "EH<R": 10 }[entry as string]
+      )
+    }
+  )
 })
 
-// Р21: епоха — `number`, а кошик горизонту на `main` тримає лише 32 біти.
-divergentCell({
-  divergence: 19,
-  title: "a pair tombstone evicted at an epoch over 2 ** 32",
-  expected: seen({ values: { title: 4294967297 }, hidden: true, tail: true }),
-  observe() {
-    const read = 2 ** 32 + 1
-    const { session, store, write } = harness({ limits: { tombstonesMax: 1 } })
-    session.epochs.bury(pairId(OBJECT, S), read + 8)
-    session.epochs.bury(pairId("Catalog.Other", S))
-    const tail = write((scope) => {
-      store.put(scope, row(K1, 1, { title: read }), read, true)
-      return store.drainTail().includes(K1)
-    })
-    const { row: kept, stale } = store.get(K1)!
-    const values = { title: kept!.values.title as number }
-    return { read, seen: seen({ values, hidden: !!stale.hidden, tail }) }
-  },
+// Кошик горизонту тримає всю епоху: 32 біти обрізали б її.
+it("a pair tombstone evicted at an epoch over 2 ** 32", () => {
+  const read = 2 ** 32 + 1
+  const { session, store, write } = harness({ limits: { tombstonesMax: 1 } })
+  session.epochs.bury(pairId(OBJECT, S), read + 8)
+  session.epochs.bury(pairId("Catalog.Other", S))
+  const tail = write((scope) => {
+    store.put(scope, row(K1, 1, { title: read }), read, true)
+    return store.drainTail().includes(K1)
+  })
+  const { row: kept, stale } = store.get(K1)!
+  const values = { title: kept!.values.title as number }
+  expect(seen({ values, hidden: !!stale.hidden, tail })).toEqual(
+    seen({ values: { title: 4294967297 }, hidden: true, tail: true })
+  )
 })

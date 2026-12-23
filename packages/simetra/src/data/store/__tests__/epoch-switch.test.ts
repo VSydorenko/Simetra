@@ -11,7 +11,7 @@ import {
 import { DISCARD_PAUSE_MS, DISCARDS_MAX } from "../session"
 import { invalidateLoads } from "../writer"
 import { computeRowView } from "../snapshot"
-import type { ServerRow, ViewSpec } from "../types"
+import type { ServerRow, ViewSpec, Writer } from "../types"
 import {
   ORG,
   TASK,
@@ -28,7 +28,15 @@ import {
 } from "./core-support"
 import { collectCore } from "./oracles"
 import { TEST_FLIGHT, withSleep } from "../testing/fake-source"
-import { harness, K1, row, S, type Harness } from "./store-support"
+import {
+  harness,
+  K1,
+  OBJECT,
+  row,
+  S,
+  said,
+  type Harness,
+} from "./store-support"
 
 /*
  * Перемикання епохи версій бази (`docs/architecture/client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): версії
@@ -50,7 +58,7 @@ const accept = (h: Harness, e: string | null, start = h.now()) =>
   h.write(() => h.session.acceptEpoch(e, start))
 
 const put = (h: Harness, r: ServerRow, readEpoch = h.now()) =>
-  h.write((s) => h.store.put(s, r, readEpoch, false))
+  said(h.write((s) => h.store.put(s, r, readEpoch, false)))
 
 const stateOf = (h: Harness) =>
   computeRowView(K1, h.store.get(K1)!, [], undefined)
@@ -285,12 +293,27 @@ describe("store after a switch", () => {
     accept(h, EB)
     put(h, inEpoch(row(K1, 2), EB))
     expect(stateOf(h)).toMatchObject({ version: 2, state: "synced" })
-    expect(put(h, inEpoch(row(K1, 9), null))).toBe("stale-inserted")
+    expect(put(h, inEpoch(row(K1, 9), null))).toBe("stale null-epoch-mark")
     expect(stateOf(h)).toMatchObject({ version: 2, state: "stale" })
     expect(h.store.drainTail()).toEqual([K1])
     // Повторна `null`-відповідь (хвіст від репліки) перечитування не крутить.
-    expect(put(h, inEpoch(row(K1, 9), null))).toBe("rejected")
+    expect(put(h, inEpoch(row(K1, 9), null))).toBe("rejected null-epoch-repeat")
     expect(h.store.drainTail()).toEqual([])
+  })
+
+  // Суд позначок іде перед правилом нуль-епохи: повтор без хвоста лишив би рядок
+  // під позначкою без читача.
+  it("a repeated null answer older than a mark is refused by the mark, with a tail", () => {
+    const h = harness()
+    accept(h, EA)
+    accept(h, EB)
+    put(h, inEpoch(row(K1, 2), EB))
+    put(h, inEpoch(row(K1, 9), null))
+    h.store.drainTail()
+    const early = h.now()
+    h.session.epochs.hide(keyId(OBJECT, K1))
+    expect(put(h, inEpoch(row(K1, 9), null), early)).toBe("rejected unproven")
+    expect(h.store.drainTail()).toEqual([K1])
   })
 
   it("the switch marks every row stale; an answer of the new epoch read after it clears the mark", () => {
@@ -378,7 +401,7 @@ describe("store after a switch", () => {
     const start = h.now()
     h.write((s) => h.store.purgeScope(s, S))
     expect(accept(h, EB, start)).toBe("apply")
-    expect(put(h, inEpoch(row(K1, 1), EB), start)).toBe("rejected")
+    expect(put(h, inEpoch(row(K1, 1), EB), start)).toBe("rejected buried")
     expect(h.store.get(K1)).toBeUndefined()
   })
 
@@ -389,7 +412,7 @@ describe("store after a switch", () => {
     accept(h, EB)
     const start = h.now()
     expect(h.write((s) => h.store.purgeKeys(s, [K1]))).toEqual([K1])
-    expect(put(h, inEpoch(row(K1, 6), EB), start)).toBe("rejected")
+    expect(put(h, inEpoch(row(K1, 6), EB), start)).toBe("rejected buried 2")
     expect(h.store.get(K1)).toBeUndefined()
     expect(put(h, inEpoch(row(K1, 6), EB))).toBe("written")
   })
@@ -737,7 +760,7 @@ describe("core: the epoch switch", () => {
     answer: { rows: ServerRow[]; absent: string[] },
     versionEpoch: string | null
   ) => {
-    let result: "applied" | "discarded" | undefined
+    let result: ReturnType<Writer["apply"]> | undefined
     h.core.commit((w) => {
       result = w.apply(TASK, answer, h.core.readEpoch(), versionEpoch)
     }, h.core.token())
@@ -758,7 +781,7 @@ describe("core: the epoch switch", () => {
       { state: "synced", values: { title: "t2" } },
     ])
     // Відповідь поточної епохи пишеться.
-    expect(receive(h, { rows: [], absent: [key(1)] }, EB)).toBe("applied")
+    expect(receive(h, { rows: [], absent: [key(1)] }, EB)).toEqual(new Map())
     expect(h.handle.getSnapshot().rows[0]).toEqual({
       key: key(1),
       state: "removed",
@@ -803,7 +826,8 @@ describe("core: the epoch switch", () => {
       versionEpoch: EB,
       values: { ref: key(1), version: 99, org: S, title: "new" },
     }
-    expect(receive(h, { rows: [fresh], absent: [] }, null)).toBe("applied")
+    const written = new Map([[key(1), { result: "written" }]])
+    expect(receive(h, { rows: [fresh], absent: [] }, null)).toEqual(written)
     expect(h.handle.getSnapshot().rows[0]).toMatchObject({
       state: "synced",
       values: { title: "new" },
@@ -983,10 +1007,12 @@ describe("core: the epoch switch", () => {
           await settle()
           expect(h.handle.getSnapshot().rows[0]!.state).toBe("hidden")
           if (!visible) {
-            // Невидимий вигляд читається лише на переході у видимість.
+            // Невидимий вигляд читається лише на переході у видимість; сам
+            // рядок читає хвіст відмови: відповідь старша за сховання.
             vi.advanceTimersByTime(DISCARD_PAUSE_MS)
             await settle()
-            expect(h.fake.pending).toHaveLength(0)
+            expect(h.fake.pending.filter(isWholeList)).toHaveLength(0)
+            expect(h.fake.pending).toHaveLength(1)
             h.core.setVisible(keysView(1, 2), true)
           }
           await deliver(h)

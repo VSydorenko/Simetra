@@ -1,6 +1,6 @@
 import { failureOf, type Attempts, type SettleDetail } from "./attempts"
 import type { Defects } from "./defects"
-import { effectiveEpoch, heldEpoch, pairId } from "./epoch"
+import { effectiveEpoch, heldEpoch } from "./epoch"
 import type { ObjectState } from "./forms"
 import {
   completeIncluded,
@@ -14,6 +14,7 @@ import {
   scopeOf,
   seated,
   visibleRow,
+  type PutResult,
   type RowEntry,
 } from "./object-store"
 import {
@@ -260,7 +261,10 @@ function forget(
 // Запис відповіді приймача — лише через `Writer.apply`, після шлюзу епохи;
 // поза цим модулем їх не викликає ніхто (`__tests__/writer-gate-guard.test.ts`).
 
-/** Patches keys with an owner (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»): a signal brings no new key in. */
+/**
+ * Patches keys with an owner (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»): a signal brings no new key in.
+ * Returns the result of every `put` by its key.
+ */
 function patchRows(
   ctx: WriterContext,
   scope: Scope,
@@ -269,18 +273,18 @@ function patchRows(
   readEpoch: number,
   versionEpoch: string | null,
   lazyRead = false
-) {
+): ReadonlyMap<Key, PutResult> {
+  const results = new Map<Key, PutResult>()
   for (const row of rows) {
     if ((o.rows.get(row.key)?.owners ?? 0) === 0) continue
     // Епоха рядка — епоха відповіді, яку щойно прийняла сесія.
-    ctx.ops.put(
-      scope,
-      o,
-      { ...row, versionEpoch: effectiveEpoch(versionEpoch, row.versionEpoch) },
-      readEpoch,
-      lazyRead
-    )
+    const patch = {
+      ...row,
+      versionEpoch: effectiveEpoch(versionEpoch, row.versionEpoch),
+    }
+    results.set(row.key, ctx.ops.put(scope, o, patch, readEpoch, lazyRead))
   }
+  return results
 }
 
 /** Keys the answer did not return become `removed` (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»). */
@@ -356,9 +360,10 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       for (const row of answer.rows) epochs.add(row.versionEpoch ?? null)
       if (ctx.session.acceptEpochs(epochs, readEpoch) === "discard")
         return "discarded"
-      patchRows(ctx, scope, o, answer.rows, readEpoch, versionEpoch)
-      removeKeys(ctx, scope, o, answer.absent, readEpoch)
-      return "applied"
+      const { rows, absent } = answer
+      const results = patchRows(ctx, scope, o, rows, readEpoch, versionEpoch)
+      removeKeys(ctx, scope, o, absent, readEpoch)
+      return results
     },
 
     purge(object, target, options) {
@@ -697,17 +702,17 @@ function rebuildLayout(ctx: WriterContext, s: Subset) {
   s.layoutSet = new Set(s.layout)
 }
 
-// Рядок пари, поховану з моменту старту читання (надгробок purge чи бар'єр
-// знімка прав): його не пише ні `put`, ні він не «новий» для вигляду, бо
-// `hasNewRows` виказав би, що заборонений рядок існує.
-const lostSince = (
+// Рядок перечитування поза складом — новий для вигляду (`hasNewRows`).
+const isNew = (
   ctx: WriterContext,
   o: ObjectState,
   row: ServerRow,
   startEpoch: number
 ) =>
-  ctx.session.epochs.buriedSince(
-    pairId(o.name, scopeOf(o.entry, row.values)),
+  ctx.session.verdict.newRowHint(
+    o.name,
+    row.key,
+    scopeOf(o.entry, row.values),
     startEpoch
   )
 
@@ -740,7 +745,7 @@ function applyKeys(
         (ownsDeclaredKeys(s) && s.form.keys.includes(row.key))
       )
         ctx.ops.put(scope, o, row, startEpoch, false)
-      else if (!lostSince(ctx, o, row, startEpoch)) fresh = true
+      else if (isNew(ctx, o, row, startEpoch)) fresh = true
     }
     if (ownsDeclaredKeys(s)) {
       // Лише ключі, що їх відповідь принесла рядком; решта власності не рухається.
@@ -904,7 +909,7 @@ async function readFullAgain(
           fresh ||= form.test(values)
       } else if (
         (order.get(row.key) ?? Infinity) < cut &&
-        !lostSince(ctx, o, row, startEpoch)
+        isNew(ctx, o, row, startEpoch)
       )
         fresh ||= form.test(row.values)
     }
@@ -1053,7 +1058,7 @@ async function readWindowAgain(
     let fresh = false
     for (const row of got.values()) {
       if (s.owned.has(row.key)) ctx.ops.put(scope, o, row, startEpoch, false)
-      else if (!beyond.has(row.key) && !lostSince(ctx, o, row, startEpoch))
+      else if (!beyond.has(row.key) && isNew(ctx, o, row, startEpoch))
         fresh = true
     }
     let needsRefresh = false
@@ -2000,9 +2005,9 @@ export async function rereadKey(
           removeKeys(ctx, scope, o, [key], startEpoch)
         // У сховище цей рядок уже записав `patchRows` за правилом епох.
         answer =
-          found === undefined
-            ? undefined
-            : { ...found, versionEpoch: heldEpoch(found.versionEpoch) }
+          found !== undefined && answerStands(ctx, o, found, startEpoch)
+            ? { ...found, versionEpoch: heldEpoch(found.versionEpoch) }
+            : undefined
       },
       applyFailed: (_entry, error) =>
         ctx.log({ kind: "listener-failed", error }),
@@ -2015,6 +2020,32 @@ export async function rereadKey(
         if (outcome === "closed") limit.abort()
       },
     }
+  )
+}
+
+/**
+ * The row a re-read by key answered may leave the store (spec write-verdict
+ * §6.3 «Рядок журналу»): no mark stands over it, and the entry, if any, is
+ * neither `removed` nor hidden after the write. Both are needed: a lower
+ * version of a buried pair leaves a live entry, and a proof of absence over an
+ * entry leaves only the slot. For a key with an owner and without one.
+ */
+function answerStands(
+  ctx: WriterContext,
+  o: ObjectState,
+  row: ServerRow,
+  readEpoch: number
+): boolean {
+  const at = {
+    object: o.name,
+    key: row.key,
+    scope: scopeOf(o.entry, row.values),
+  }
+  if (ctx.session.verdict.judge("read", at, readEpoch).act !== "write")
+    return false
+  const e = o.rows.get(row.key)
+  return (
+    e === undefined || (e.removed === undefined && e.stale.hidden === undefined)
   )
 }
 

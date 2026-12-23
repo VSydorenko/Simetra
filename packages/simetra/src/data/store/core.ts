@@ -36,7 +36,7 @@ import { createBatcher } from "./batcher"
 import {
   deniesSomePair,
   judgeCan,
-  readAllowed,
+  rememberedReads,
   type CanOptions,
   type CoreCanAnswer,
   type PlannedRead,
@@ -1237,17 +1237,20 @@ export function createCore(options: {
     a.length === b.length && a.every((fact, i) => fact === b[i])
 
   // Пара (скоуп, об'єкт), якої знімок не дозволяє читати (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»).
-  const deniedBy =
-    (snapshot: RightsState["snapshot"]) =>
-    (object: ObjectName, scope: string | null): boolean => {
+  // Пам'ять відповідей — одного виклику: у бар'єра вона зникає разом з ним.
+  // Вікно винятку кореня поза нею: воно відкривається без нового знімка.
+  const deniedBy = (snapshot: RightsState["snapshot"]) => {
+    const allowed = rememberedReads(snapshot)
+    return (object: ObjectName, scope: string | null): boolean => {
       const entry = objects.get(object)?.entry
       return (
         !inRootWindow(scope) &&
         entry !== undefined &&
         entry.rights !== undefined &&
-        !readAllowed(snapshot, { scope }, entry)
+        !allowed(scope, entry)
       )
     }
+  }
 
   const barrierOf = (state: RightsState): PairBarrier => ({
     appliedEpoch: state.appliedEpoch,
@@ -1561,6 +1564,17 @@ export function createCore(options: {
         const scopes = allowedR(o)
         if (scopes.length > 0) narrowed.push({ o, only: lifted, scopes })
       }
+    // Рядок знову відкритої пари міг бути відкинутий без сліду: ні запису, ні
+    // хвоста, тож повернути його може лише читання самого вигляду. Така пара
+    // змінює факти прав об'єкта, тож об'єкт уже серед звужених.
+    const reopened = new Set(
+      prev === undefined
+        ? []
+        : [...objects.values()].filter(({ entry }) => {
+            const pairs = reopenedPairs(prev.snapshot, next.snapshot, entry)
+            return pairs === "all" || pairs.length > 0
+          })
+    )
     buryNarrowed(narrowed, at)
     const loads: Subset[] = []
     if (judged.length > 0 || headerless.length > 0 || narrowed.length > 0) {
@@ -1572,7 +1586,7 @@ export function createCore(options: {
               writer.purge(object, { scope: pair }, { rights: true })
             // Прохід звуження — після purge: рядки заборонених пар
             // уже прибрано, решту підтверджених рядків об'єкта ховає `hide`.
-            loads.push(...hideNarrowed(writer, narrowed, at))
+            loads.push(...hideNarrowed(writer, narrowed, at, reopened))
             for (const { o, owner } of headerless) {
               ops.clearOwner(scope, o, owner)
               // Позначка `hide` власника — той самий шлях, що й `hide` прав:
@@ -1609,11 +1623,8 @@ export function createCore(options: {
     // відкрита пара змінює факти прав об'єкта, тож прохід звуження вище вже
     // поховав усі його пари новішою епохою; пар R підлога не судить, як і
     // `buryNarrowed` (`PairBarrier.exempts`).
-    for (const o of objects.values()) {
-      const reopened = reopenedPairs(prev.snapshot, next.snapshot, o.entry)
-      if (reopened === "all" || reopened.length > 0)
-        session.epochs.buryObject(o.name, prev.appliedEpoch)
-    }
+    for (const o of reopened)
+      session.epochs.buryObject(o.name, prev.appliedEpoch)
   }
 
   // Скоупи виду об'єкта з цих знімків.
@@ -1650,12 +1661,15 @@ export function createCore(options: {
 
   // `hide` ключів звужених об'єктів і вимога складу тримачам з польотом,
   // старшим за `at`: надгробок пари вимоги вигляду не ставить
-  // (`rejectedSince`). Старшу сторінку вікна скасовує, а тримачів із завантаженням
-  // повертає — їх перезапускає `invalidateLoads` по виході з `commit`.
+  // (`PutResult.since`). Старшу сторінку вікна скасовує, а тримачів із завантаженням
+  // повертає — їх перезапускає `invalidateLoads` по виході з `commit`. Об'єкту,
+  // чию пару знімок знову відкрив (`reopened`), вимогу дістає кожен завантажений
+  // тримач; читання, яке йому вже дало сховання, її й знімає.
   function hideNarrowed(
     writer: Writer,
     narrowed: readonly Narrowed[],
-    at: number
+    at: number,
+    reopened: ReadonlySet<ObjectState> = new Set()
   ): Subset[] {
     const loads = new Set<Subset>()
     for (const { o, only } of narrowed) {
@@ -1681,7 +1695,7 @@ export function createCore(options: {
           (state.flight !== undefined && (state.flightEpoch ?? 0) < at) ||
           state.rereadEpochs.some((e) => e < at) ||
           pages.length > 0
-        if (older) requireConfirmation(s, at)
+        if (older || reopened.has(o)) requireConfirmation(s, at)
       }
     }
     return [...loads]
@@ -1767,13 +1781,14 @@ export function createCore(options: {
       // Читання, що вже закінчилось і чекає свого `commit` (вікно після
       // `include`), не вносить значень несумісного об'єкта (ядро даних «Звірка
       // сумісності й контракт сесії»).
-      if (staleObjects.has(o.name)) return "rejected"
-      const result = o.rows.put(scope, row, readEpoch, lazyRead)
-      if (result !== "rejected") {
+      if (staleObjects.has(o.name))
+        return { result: "rejected", reason: "stale-object" }
+      const put = o.rows.put(scope, row, readEpoch, lazyRead)
+      if (put.result !== "rejected") {
         rowViews.touch(o.name, row.key)
         written.push([o, row.key])
       }
-      return result
+      return put
     },
     sweep(scope) {
       for (const [o, key] of written.splice(0)) {
@@ -1823,7 +1838,8 @@ export function createCore(options: {
       ownerVersion,
       versionEpoch,
       readEpoch,
-      ownerScope
+      ownerScope,
+      headerScope
     ) {
       if (staleObjects.has(o.name)) return undefined
       const result = o.sections.put(
@@ -1835,7 +1851,8 @@ export function createCore(options: {
         versionEpoch,
         readEpoch,
         ownerScope,
-        "owner-section"
+        "owner-section",
+        headerScope
       )
       if (result === "written") {
         touchSection(o, owner)
@@ -1923,8 +1940,9 @@ export function createCore(options: {
   // ------------------------------------------------------------ хвіст
 
   /*
-   * Хвостове перечитування ключів, що повернули `stale-inserted` (зокрема
-   * сховані горизонтом), чи розбіжний `remove`: single-flight на об'єкт через
+   * Хвостове перечитування ключів, які `put` записав як `stale` чи `hidden` або
+   * відкинув над записом (крім `denied`, `older-version`, `null-epoch-repeat`),
+   * чи розбіжний `remove`: single-flight на об'єкт через
    * `readKeys`. Результат пишеться лише для ключів, що на мить `commit` мають
    * власника (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»): звільнений вигляд рядка не повертає.
    */
@@ -2360,12 +2378,18 @@ export function createCore(options: {
     const stale = (o: ObjectState, keys: Iterable<Key>) => {
       for (const key of keys) {
         const e = o.rows.get(key)
-        // `removed` не лишає недовірених значень; слот `hidden` (без значень)
-        // лишається: лише читання після гідратації знімає позначку.
+        // `removed` не лишає недовірених значень; слот `hidden` самої гідратації
+        // (без значень) лишається: лише читання після неї знімає позначку.
+        // Рядок, схований уже після гідратації, недовіреного не покаже: зняти
+        // сховання може лише читання, новіше за нього, а воно пише значення.
+        // Відповідь забороненої пари значень не пише, тож без цієї умови
+        // вимога стояла б без кінця.
+        const { hidden } = e?.stale ?? {}
         if (
           e !== undefined &&
           e.removed === undefined &&
-          e.writtenEpoch < hydrationEpoch
+          e.writtenEpoch < hydrationEpoch &&
+          (hidden === undefined || hidden.epoch < hydrationEpoch)
         )
           return true
       }

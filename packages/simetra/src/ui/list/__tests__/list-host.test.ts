@@ -117,6 +117,20 @@ function makeRuntime(
   }
 }
 
+/** The fake grants its own scope only; rows of a pair without a right do not show. */
+function grantAlso({ fake }: ReturnType<typeof makeRuntime>, scope: string) {
+  const { scopeSets, rights } = fake.rightsSnapshot
+  const twin = <X extends object>(rows: readonly X[]) => [
+    ...rows,
+    ...rows.map((row) => ({ ...row, scope })),
+  ]
+  fake.rightsSnapshot = {
+    ...fake.rightsSnapshot,
+    scopeSets: twin(scopeSets),
+    rights: twin(rights),
+  }
+}
+
 const flush = () => act(async () => void (await settle()))
 
 function navigation() {
@@ -324,6 +338,7 @@ describe("ListHost", () => {
   it("where застосунку: видно лише рядки вибраного скоупу; нова посилка тієї самої умови не читає вдруге", async () => {
     const harness = makeRuntime()
     const other = key(901)
+    grantAlso(harness, other)
     harness.fake.insert(TASK, taskValues(1))
     harness.fake.insert(TASK, taskValues(2, { org: other }))
     harness.fake.insert(TASK, taskValues(3))
@@ -369,6 +384,7 @@ describe("ListHost", () => {
   it("інша where над виглядом із пам'яті — місце нового списку, а не попереднього; та сама за значенням — список той самий", async () => {
     const harness = makeRuntime()
     const other = key(901)
+    grantAlso(harness, other)
     for (let n = 1; n <= 80; n++)
       harness.fake.insert(TASK, taskValues(n, n > 40 ? { org: other } : {}))
     const holder = createRuntimeHolder(harness.runtime)

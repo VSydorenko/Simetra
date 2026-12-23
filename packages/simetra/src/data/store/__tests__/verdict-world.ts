@@ -6,6 +6,7 @@ import { visibleRow } from "../object-store"
 import { QUIET_MS } from "../receiver"
 import type { OwnerScope } from "../section-store"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
+import type { FakeSource } from "../testing/fake-source"
 import type {
   CoreLimits,
   Key,
@@ -116,17 +117,25 @@ export async function openWorld(
 const ofTask = (read: FakeRead) => read.object === TASK
 let signals = 0
 
-/** The world whose server holds the row in S and whose view has read it. */
+/** The one row of S most cases need. */
+const rowOfS = (fake: FakeSource): void =>
+  void fake.insert(TASK, taskValues(1, { ref: K1, title: "10" }))
+
+/**
+ * The world whose server holds the row in S, or what `fill` puts there, and
+ * whose view has read it.
+ */
 export async function openRow(
   first: RightsSnapshot,
   spec: ViewSpec = { kind: "full", object: TASK },
-  limits: Partial<CoreLimits> = {}
+  limits: Partial<CoreLimits> = {},
+  fill: (fake: FakeSource) => void = rowOfS
 ) {
   const w = await openWorld(first, undefined, limits)
   const { core, fake, epochs, rows } = w
   const until = advanceTo(epochs)
   fake.hold = undefined
-  fake.insert(TASK, taskValues(1, { ref: K1, title: "10" }))
+  fill(fake)
   // Число в `title` — епоха читання, що його принесло.
   until(10)
   const view = core.view(spec)

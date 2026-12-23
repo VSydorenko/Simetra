@@ -6,6 +6,7 @@ import type {
   RightsSnapshot,
 } from "simetra/model"
 import type { DataError, DataStateCode } from "../errors"
+import type { PutResult } from "./object-store"
 
 /** Logical object name: `"<kind>.<name>"`. */
 export type ObjectName = string
@@ -736,6 +737,10 @@ export type CoreLogEntry =
   | { kind: "late-response"; what: string }
   | { kind: "listener-failed"; error: unknown }
   | { kind: "removed-restored"; object: ObjectName; count: number }
+  /**
+   * Rows hidden by the answer of a read: an eviction horizon, a move into a
+   * marked or denied pair, a new row under a `hide` mark of its key.
+   */
   | { kind: "horizon-hidden"; object: ObjectName; count: number }
   /**
    * The `rights` part failed; the old snapshot stays
@@ -788,16 +793,18 @@ export interface Writer {
    * (`acceptEpochs`), so a row of an abandoned epoch discards the whole
    * answer; a discard counts toward the pass of its `commit`, not once per
    * answer. `rows` patch keys that have an owner (a signal brings no new key
-   * in); `absent` are keys the answer did not return (`removed`). `"discarded"` — nothing was written:
-   * the answer came from an abandoned epoch, from a read started before a
-   * switch, or the session is unavailable.
+   * in); `absent` are keys the answer did not return (`removed`). Returns what
+   * the store did with each patched row, by its key; a key without an owner is
+   * not listed. `"discarded"` — nothing was written: the answer came from an
+   * abandoned epoch, from a read started before a switch, or the session is
+   * unavailable.
    */
   apply(
     object: ObjectName,
     answer: { rows: readonly ServerRow[]; absent: readonly Key[] },
     readEpoch: number,
     versionEpoch: string | null
-  ): "applied" | "discarded"
+  ): ReadonlyMap<Key, PutResult> | "discarded"
   purge(
     object: ObjectName,
     target: { keys: readonly Key[] } | { scope: string | null },
@@ -818,12 +825,13 @@ export interface Writer {
    * «Спроба й write-back»), and
    * only the journal calls it. A row is written by the version rule only for
    * a key with an owner, whose stored row and session are in `epoch`; it
-   * never lifts `hidden`, `removed` or a tombstone. Returns the keys the
-   * caller re-reads by key: such a mark, a key or pair tombstone newer than
-   * `readEpoch` (the start of the attempt), another epoch. A key without an
-   * owner is not returned unless its `epoch` differs from the session's
-   * (nothing to write — the answer row stands), nor is a row older than the
-   * stored one (the store holds a newer confirmed version).
+   * never lifts a mark. Returns the keys whose answer the store skipped and the
+   * caller re-reads by key: `epoch` is not the one of the session or of the
+   * stored row, or the verdict refuses the row (`StoreVerdict.judge`,
+   * `write-back`; `readEpoch` — the start of the attempt). A key without an
+   * owner is judged by its epoch and the marks alone and otherwise not
+   * returned (nothing to write — the answer row stands), nor is a row older
+   * than the stored one (the store holds a newer confirmed version).
    *
    * `created` — the rows of an own `create` (`docs/architecture/client-write.md`,
    * «`create`»): a key without

@@ -287,6 +287,35 @@ describe("a narrowing of rights restarts a load of a shown view", () => {
     }
   )
 
+  // Дозволених рядків рівно межа, понад неї — лише рядок забороненої пари.
+  // Без звуження та сама відповідь список обрізає: контроль, що межу перейдено.
+  it.each([
+    ["the pair revoked", true, { atEnd: true, truncated: false }],
+    ["no narrowing", false, { atEnd: false, truncated: true }],
+  ])(
+    "full at exactly fullLimit allowed rows, %s while refresh() flies",
+    async (_, revoked, marks) => {
+      const h = open({ fullLimit: 2 })
+      for (const n of [1, 2]) add(h, n)
+      const { view, seen } = await shown(h, FULL)
+      add(h, 3, T)
+      h.fake.hold = isPage
+      view.refresh()
+      await settle()
+      expect(h.fake.pending).toHaveLength(1)
+      const from = seen.length
+      if (revoked) await narrow(h, ONLY_S(), [S])
+      await late(h)
+      expect(marksOf(view)).toEqual(marks)
+      expect(keysShown(view)).toEqual(keys(1, 2))
+      if (revoked)
+        for (const snap of seen.slice(from))
+          expect({ atEnd: snap.atEnd, truncated: snap.truncated }).toEqual(
+            marks
+          )
+    }
+  )
+
   // Звуження приходить частіше, ніж відповідь: нове завантаження чекає, доки
   // осяде старе, тож усі звуження за цей час коштують одного.
   it.each([2, 3, 5])(
@@ -663,16 +692,21 @@ describe("a narrowing applied by a late answer judges a page by its start", () =
 
 describe("a rejection no newer read can lift does not hold the page", () => {
   /**
-   * Надгробок пари, новіший за будь-яке читання: сховище відкидає рядок пари
-   * завжди, а сервер його й далі віддає. Бар'єр знімка сам судить лише читання,
-   * старші за знімок, а їхню сторінку скасовує звуження, тож постійну
-   * відмову ставимо прямо.
+   * Знімок забороняє пару T одного з об'єктів, а репліка, що відстає в правах,
+   * рядок пари й далі віддає: відмова `denied` від повтору не минає.
    */
-  const forbid = (h: H, object: string, scope: string) =>
-    coreInternals(h.core).epochs.bury(
-      pairId(object, scope),
-      Number.MAX_SAFE_INTEGER
+  const forbidding = (object: "task" | "organization") =>
+    open(
+      {},
+      snapshotOf(
+        [
+          ...[S, T].map((scope) => readRow(scope)),
+          ...[S, T].map((scope) => readRow(scope, { object: "organization" })),
+        ].filter((r) => r.object !== object || r.scope !== T)
+      )
     )
+  const denied = (h: H, object: string) =>
+    coreInternals(h.core).epochs.denied(pairId(object, T))
 
   /** Спроби читання сторінок за дією людини й повтори (P1–P3). */
   function pageAttempts(h: H) {
@@ -689,10 +723,10 @@ describe("a rejection no newer read can lift does not hold the page", () => {
   ] as [string, number[], string[]][])(
     "%s: the page joins without it, loadAfter goes on, one read per page",
     async (_, forbidden, expected) => {
-      const h = open()
+      const h = forbidding("task")
       for (const n of [1, 2, 3, 4, 5]) add(h, n, forbidden.includes(n) ? T : S)
       const { view, seen } = await shown(h, WINDOW)
-      forbid(h, TASK, T)
+      expect([denied(h, TASK), denied(h, ORG)]).toEqual([true, false])
       const attempts = pageAttempts(h)
       view.loadAfter()
       await settle()
@@ -714,13 +748,13 @@ describe("a rejection no newer read can lift does not hold the page", () => {
   )
 
   it("a target of include: the page joins without its value, loadAfter goes on, one read per page", async () => {
-    const h = open()
+    const h = forbidding("organization")
     h.fake.insert(ORG, { ref: S })
     h.fake.insert(ORG, { ref: T })
     for (const n of [1, 2, 4, 5]) add(h, n)
     add(h, 3, T)
     const { view, seen } = await shown(h, { ...WINDOW, include: ["org"] })
-    forbid(h, ORG, T)
+    expect([denied(h, TASK), denied(h, ORG)]).toEqual([false, true])
     const attempts = pageAttempts(h)
     view.loadAfter()
     await settle()

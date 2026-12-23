@@ -1,5 +1,6 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { DefectFlag } from "../defects"
 import type { ServerRow } from "../types"
 import { coreInternals } from "../core"
 import {
@@ -28,10 +29,10 @@ import {
  * (`docs/architecture/client-data.md` «Втрата доступу», «Виняток `create`
  * кореня»): справжнє ядро над фейковим сервером і чотири кроки. Після кожного
  * кроку рядок забороненої пари є в сховищі, лише коли пара належить кореню у
- * вікні або читання рядка почалось після останнього бар'єра (#954).
+ * вікні.
  *
- * Заборону й мить бар'єра модель рахує зі своїх кроків — списку виданих
- * скоупів, вікон і лічильника бар'єрів, — а не питає в ядра.
+ * Заборону модель рахує зі своїх кроків — списку виданих скоупів і вікон, — а
+ * не питає в ядра.
  */
 
 type Step =
@@ -66,8 +67,6 @@ const STEP: fc.Arbitrary<Step> = fc.oneof(
 
 /** Випадки, без яких інваріант на знятті порожній. */
 const seen = {
-  /** Зняття на `known` з рядком забороненої пари поза знятими коренями. */
-  liftsOverOtherPair: 0,
   /**
    * Читання з вікна, відповідь після зняття на `known`, рядків пари в
    * сховищі не було: надгробка пари немає, відкидає лише бар'єр.
@@ -76,7 +75,7 @@ const seen = {
 }
 
 /** Ядро, фейковий сервер і стан моделі одного прогону. */
-function model() {
+function model(defects: readonly DefectFlag[] = []) {
   const h = setup({
     rightsSnapshot: true,
     objects: [taskR, orgRoot],
@@ -86,15 +85,12 @@ function model() {
     limits: { readParallel: 100 },
   })
   const { fake, core } = h
+  for (const flag of defects) h.inspect.defects.add(flag)
   const roots: string[] = []
   const open = new Set<string>()
   let granted: readonly string[] = [T]
-  let barriers = 0
-  /** Рядки моделі: пара й скільки бар'єрів стояло на старті читання. */
-  const rows = new Map<
-    string,
-    { object: string; scope: string; since: number }
-  >()
+  /** Рядки моделі та їхні пари. */
+  const rows = new Map<string, { object: string; scope: string }>()
   const late: { scope: string; answer: () => void }[] = []
 
   // RLS сервера: видані скоупи й корені, чиє членство знімок ще не відбив.
@@ -123,7 +119,7 @@ function model() {
     const root = (result as { rows: readonly ServerRow[] }).rows[0]!.key
     roots.push(root)
     open.add(root)
-    rows.set(root, { object: ORG, scope: root, since: barriers })
+    rows.set(root, { object: ORG, scope: root })
     showGranted()
     await settle()
   }
@@ -137,7 +133,7 @@ function model() {
     fake.insert(TASK, taskValues(rows.size + 1, { org: scope }))
     const lagging = fake.clock
     showGranted()
-    rows.set(k, { object: TASK, scope, since: barriers })
+    rows.set(k, { object: TASK, scope })
     fake.hold = (r) => r.object === TASK
     watch(core.view({ kind: "card", object: TASK, key: k }))
     await settle()
@@ -153,14 +149,12 @@ function model() {
   async function answerRights(replaces: boolean) {
     const lifts = !replaces && open.size > 0
     if (lifts) {
-      if (deniedStored().length > 0) seen.liftsOverOtherPair++
       const { rows: tasks } = coreInternals(core).objects.get(TASK)!
       const held = new Set([...tasks.keys()].map((k) => rows.get(k)!.scope))
       seen.readsAcrossLift += late.filter(
         ({ scope }) => open.has(scope) && !held.has(scope)
       ).length
     }
-    if (replaces || lifts) barriers++
     open.clear()
     showGranted()
     fake.holdRights = false
@@ -186,20 +180,19 @@ function model() {
     await settle()
   }
 
-  /** Інваріант: рядок забороненої пари — лише з читання після бар'єра. */
-  const check = (at: string) =>
-    expect(
-      deniedStored().filter(([, { since }]) => since < barriers),
-      at
-    ).toEqual([])
+  /** Інваріант: рядка забороненої пари в сховищі немає, хоч би коли читали. */
+  const check = (at: string) => expect(deniedStored(), at).toEqual([])
 
   return { h, start, step, answerLate, check, deniedStored }
 }
 
 /** Прогін закриває ядро й таймери й тоді, коли впав. */
-async function run(steps: readonly Step[]) {
+async function run(
+  steps: readonly Step[],
+  defects: readonly DefectFlag[] = []
+) {
   const restore = pinRandomness(randomSeed)
-  const m = model()
+  const m = model(defects)
   try {
     await m.start()
     for (const [i, s] of steps.entries()) {
@@ -247,7 +240,7 @@ afterEach(async () => {
 describe("the denied pair with the root create exception", () => {
   // Пошук судить ту саму властивість закріпленим близнюком нижче.
   it.skipIf(searching)(
-    "holds no row of a denied pair read before the last barrier",
+    "holds no row of a denied pair",
     async () => {
       await fc.assert(property(), {
         ...liftRun("rights-lift", 2),
@@ -257,40 +250,53 @@ describe("the denied pair with the root create exception", () => {
   )
 
   it(
-    "holds it over the pinned seed, where a known lift meets a row of another denied pair and a read from the window",
+    "holds it over the pinned seed, where a known lift meets a read from the window",
     async () => {
-      seen.liftsOverOtherPair = 0
       seen.readsAcrossLift = 0
       await fc.assert(property(), {
         ...liftRun("rights-lift judged", 950),
       })
       if (searching) return
-      expect(seen.liftsOverOtherPair).toBeGreaterThan(0)
       expect(seen.readsAcrossLift).toBeGreaterThan(0)
     },
     BUDGET_MS
   )
 })
 
+// Дефект проходу заміни (`defects.ts`, `rights-pass-by-diff`): прохід прибирає
+// лише пари, які дозволяв попередній знімок. Живий рядок пари, забороненої й
+// тоді, дає тільки вікно кореня: відсталої репліки сховище вже не пише, тож
+// велика модель (`model-self-check.test.ts`) дефекту не досягає.
+it("turns red with the rights defect rights-pass-by-diff: the lifted root stays", async () => {
+  const steps: readonly Step[] = [{ t: "create" }, { t: "known" }]
+  const stored = async (defects: readonly DefectFlag[]) => {
+    const m = model(defects)
+    await m.start()
+    for (const s of steps) await m.step(s)
+    return m.deniedStored().map(([, { object }]) => object)
+  }
+  expect(await stored(["rights-pass-by-diff"])).toEqual([ORG])
+  await expect(run(steps, ["rights-pass-by-diff"])).rejects.toThrow(
+    /step 1 \{"t":"known"\}/
+  )
+  // Контроль: без дефекту та сама послідовність зелена.
+  expect(await stored([])).toEqual([])
+  await run(steps)
+})
+
 describe("a lagging read started after the barrier (#954)", () => {
-  /** Знімок забороняє T, потім відстала репліка віддає її рядок. */
-  async function laggingRead() {
+  // Знімок забороняє T, потім відстала репліка віддає її рядок.
+  it("divergence 20 (Р23): the store does not take the row", async () => {
     const m = model()
     await m.start()
     await m.step({ t: "replace", grantsT: false, grantsRoots: false })
+    const tasks = coreInternals(m.h.core).objects.get(TASK)!.rows
+    const put = vi.spyOn(tasks, "put")
     await m.step({ t: "read", root: false, lags: true, late: false })
-    return m.deniedStored()
-  }
-
-  it("the answer brings one row of the denied pair", async () => {
-    expect(await laggingRead()).toMatchObject([[key(1), { scope: T }]])
-  })
-
-  // Вхід «запис результату читання» закриває #954; тоді це звичайний тест, а
-  // виняток читання після бар'єра в інваріанті моделі зникає. Разом з ним
-  // зникають тест вище й лічильник `liftsOverOtherPair`: рядок забороненої
-  // пари потрапляє в сховище лише через таке читання.
-  it.fails("divergence 20 (Р23): the store does not take the row", async () => {
-    expect(await laggingRead()).toEqual([])
+    // Репліка рядок справді віддала: відкинуло його сховище.
+    expect(put.mock.results.map(({ value }) => value)).toEqual([
+      { result: "rejected", reason: "denied" },
+    ])
+    expect(m.deniedStored()).toEqual([])
   })
 })

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { keyId, pairId } from "../epoch"
 import type { Values } from "../types"
 import { PLACES, stageOf } from "./apply-oracle"
 import { TASK, isKeys, isSection, settle, taskValues } from "./core-support"
 import { T, scopes } from "./rights-support"
 import { K1, K2, S } from "./store-support"
-import { divergentCell, seen } from "./verdict-divergences"
+import { seen } from "./verdict-divergences"
 import { expectMarks, placeMarks, type MarkName } from "./verdict-oracle"
 import { openRow, type OpenRow } from "./verdict-world"
 
@@ -69,15 +70,12 @@ describe("`hasNewRows` of a new key", () => {
     expect((await hintOf(marks)).seen).toEqual(seen({ hasNewRows }))
   })
 
-  divergentCell({
-    divergence: 48,
-    title: "a signal, the snapshot denies the pair of the row",
-    expected: seen({}),
-    observe: () => hintOf(["DP<R"], { org: T }),
+  it("a signal, the snapshot denies the pair of the row", async () => {
+    expect((await hintOf(["DP<R"], { org: T })).seen).toEqual(seen({}))
   })
 
   // Певну позначку й `hide` системного перечитування судить оракул
-  // застосування (рядок 41); горизонт для місця — той самий клас, що й `hide`,
+  // застосування; горизонт для місця — той самий клас, що й `hide`,
   // тож лише тут видно, що підказки він не гасить.
   it.each(["HZ:K", "HZ:S"] as const)("a re-read, %s: true", async (name) => {
     const none = { entry: "none", marks: [name] } as const
@@ -177,6 +175,57 @@ describe("the version of the signal after the write", () => {
     const got = await settled({ marks: [name], above: true, newer: true })
     expect(got).toMatchObject({ hidden: false, min: undefined, paused: 0 })
   })
+  // Сховання й слот, новіші за читання, вердикт називає раніше за надгробок. На
+  // позначку версії після них не чекало б уже жодне читання (#374).
+  const covered = (["K", "P:S"] as const).flatMap((name) =>
+    (["hidden", "removed"] as const).map((state) => [name, state] as const)
+  )
+  it.each(covered)(
+    "%s, then a newer read, then %s: no wait, no re-read",
+    async (name, state) => {
+      const w = await openRow(BOTH)
+      const version = w.fake.edit(TASK, K1, { title: "20" })
+      w.hold()
+      await w.signal(version + 5)
+      const since = w.epochs.now()
+      const old = w.fake.take(isKeys)
+      const target = name === "K" ? { keys: [K1] } : { scope: S }
+      w.commit((c) => c.purge(TASK, target))
+      await settle()
+      w.view.refresh()
+      await settle()
+      await w.drain()
+      expect(w.entry()).toMatchObject({ shown: "20", hidden: false })
+      if (state === "hidden") {
+        const lagging = w.fake.clock
+        w.fake.edit(TASK, K1, { title: "30" })
+        await w.reread()
+        await w.drain()
+        w.commit((c) => c.hide(TASK, [K1]))
+        await settle()
+        await w.drain((read) => read.answer(lagging))
+      } else {
+        const at = w.start()
+        w.commit((c) => c.apply(TASK, { rows: [], absent: [K1] }, at, null))
+        await settle()
+        await w.drain((read) => read.fail("command.unavailable"))
+      }
+      const id = name === "K" ? keyId(TASK, K1) : pairId(TASK, S)
+      expect(w.epochs.buriedSince(id, since)).toBe(true)
+      expect(w.entry()).toMatchObject({ [state]: true, min: undefined })
+      old.answer()
+      await settle()
+      expect(w.entry()).toMatchObject({ [state]: true, min: undefined })
+      // Крім хвоста відмови, запитів немає й після паузи дочитування.
+      expect(w.keyReads()).toBe(1)
+      await w.drain((read) => read.fail("command.unavailable"))
+      const before = w.reads()
+      await vi.advanceTimersByTimeAsync(PAUSE)
+      expect([w.reads() - before, w.entry().min]).toEqual([0, undefined])
+      w.close()
+    }
+  )
+
   // Решта відмов іде в правило сигналу, хоч би що сталося з рядком.
   it.each<[string, Case]>([
     ["`hide`", { marks: ["HM"], above: true, newer: true }],
@@ -185,36 +234,30 @@ describe("the version of the signal after the write", () => {
     expect(await settled(input)).toMatchObject({ waits: true, paused: 1 })
   })
 
-  divergentCell({
-    divergence: 49,
-    title: "a slot, the pair of the answer is buried in its flight",
-    expected: seen({ removed: true, tail: true }),
-    async observe() {
-      const w = await openRow(BOTH)
-      w.fake.setObjectScopes(TASK, [T])
-      await w.reread()
-      w.fake.setObjectScopes(TASK, undefined)
-      expect(w.entry()).toMatchObject({ removed: true, min: undefined })
-      const version = w.fake.edit(TASK, K1, { title: "20", org: T })
-      w.hold()
-      w.until(19)
-      await w.signal(version + 5)
-      expect([w.epochs.now(), w.keyReads()]).toEqual([20, 1])
-      w.commit((c) => c.purge(TASK, { scope: T }))
-      expectMarks(w, { object: TASK, key: K1 }, ["P:T"], 20)
-      w.fake.take(isKeys).answer()
-      await settle()
-      const { removed, min } = w.entry()
-      const tail = w.keyReads() === 1
-      const minVersion = min === version + 5
-      // Дочитування справжнє: без хвоста воно єдине читання після паузи.
-      if (minVersion && !tail) {
-        await vi.advanceTimersByTimeAsync(PAUSE)
-        expect(w.keyReads()).toBe(1)
-      }
-      w.close()
-      return { read: 20, seen: seen({ removed, tail, minVersion }) }
-    },
+  it("a slot, the pair of the answer is buried in its flight", async () => {
+    const w = await openRow(BOTH)
+    w.fake.setObjectScopes(TASK, [T])
+    await w.reread()
+    w.fake.setObjectScopes(TASK, undefined)
+    expect(w.entry()).toMatchObject({ removed: true, min: undefined })
+    const version = w.fake.edit(TASK, K1, { title: "20", org: T })
+    w.hold()
+    w.until(19)
+    await w.signal(version + 5)
+    expect([w.epochs.now(), w.keyReads()]).toEqual([20, 1])
+    w.commit((c) => c.purge(TASK, { scope: T }))
+    expectMarks(w, { object: TASK, key: K1 }, ["P:T"], 20)
+    w.fake.take(isKeys).answer()
+    await settle()
+    const { removed, min } = w.entry()
+    const tail = w.keyReads() === 1
+    // Лише хвіст: дочитування версії після паузи до нього не додається.
+    await vi.advanceTimersByTimeAsync(PAUSE)
+    expect(w.keyReads()).toBe(1)
+    w.close()
+    expect(seen({ removed, tail, minVersion: min !== undefined })).toEqual(
+      seen({ removed: true, tail: true })
+    )
   })
 })
 
@@ -264,7 +307,17 @@ describe("the marks over the owner of a tabular section", () => {
       [],
       0,
     ],
-    ["the horizon alone", (w) => mark(w, ["HZ:K"]), [1], 0],
+    [
+      "the horizon alone",
+      (w) => {
+        mark(w, ["HZ:K"])
+        // Горизонт шапки не міняє, тож перевірку вигляду дає новий слухач: без
+        // неї кейс нічого не судив би.
+        w.core.view(spec).subscribe(() => {})
+      },
+      [1],
+      0,
+    ],
   ])("a loaded section, %s", async (_, place, shown, again) => {
     const w = await section(true, scopes(S))
     await place(w)

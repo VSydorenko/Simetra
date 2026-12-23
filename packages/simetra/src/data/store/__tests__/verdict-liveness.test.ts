@@ -36,7 +36,7 @@ import {
  * Осі — по представнику на клас наслідку: `hide` лишає запис, доказ відсутності
  * з іншого читання — слот чи надгробок. Поза моделлю обмеження §8: purge
  * закриває картку (#1197), втрата права, відстала версія рядка. Епоху вимоги
- * (рядки 42–44 звіту) судить `apply-oracle.ts`, тут — лише число читань.
+ * (рядок 42 звіту) судить `apply-oracle.ts`, тут — лише число читань.
  */
 
 const K = key(5)
@@ -70,7 +70,7 @@ const STEP = fc.constantFrom(...ACTS).map((s) => [s])
 const GROUP = fc.oneof({ weight: 9, arbitrary: STEP }, fc.constant(OWN))
 const STEPS = fc.array(GROUP, { maxLength: 14, size: "max" })
 
-// Рядки 17 і 38 звіту: випадково 38 трапляється раз на тисячі прогонів.
+// Рядок 38 звіту: випадково він трапляється раз на тисячі прогонів.
 const EXAMPLES: [PlaceName, string[][]][] = [
   ["card", [["new none", "load", "absence", "new none"]]],
   ["card", [["old all", "reread", "absence", "old none"]]],
@@ -109,10 +109,8 @@ interface Unseen {
 /** The row of Appendix Б that `main` breaks here, by its exact predicate. */
 function classOf(place: PlaceName, left: Unseen | undefined, e?: RowEntry) {
   const now = stateOf(e)
-  const { at, before, result, kind } = left ?? {}
+  const { before, result, kind } = left ?? {}
   if (result === "rejected" && before === now) {
-    // Слот, новіший за відповідь, відкинув її без хвоста.
-    if (now === "removed" && e!.removed!.epoch > at!) return 17
     // Р15: надгробок відкинув системне перечитування картки без вимоги.
     if (now === "none" && place === "card" && kind === "reread") return 38
   }
@@ -145,7 +143,7 @@ async function model(place: PlaceName, page = place === "window" ? 1 : 2) {
   rows.put = (scope, row, at, lazy) => {
     const before = stateOf(rows.get(row.key))
     const result = put(scope, row, at, lazy)
-    if (row.key === K) puts.push({ at, before, result })
+    if (row.key === K) puts.push({ at, before, result: result.result })
     return result
   }
   rows.remove = (scope, k, at) => {
@@ -234,8 +232,12 @@ async function model(place: PlaceName, page = place === "window" ? 1 : 2) {
     if (lack) return read ? answer(read, lack) : undefined
     if (s === "reread") void core.revalidate(TASK, { visibleOnly: true })
     else if (s === "hide") w.commit((c) => c.hide(TASK, [K]))
-    else if (s === "absence") w.write((at) => rows.remove(at, K, w.start()))
-    else if (s === "load" && subset()?.window && !subset()?.atEnd)
+    // Доказ іншого читання — шляхом ядра: сам `rows.remove` не рушив би
+    // ревізії, а за нею шапку власника перечитує вигляд ТЧ.
+    else if (s === "absence") {
+      const at = w.start()
+      w.commit((c) => c.apply(TASK, { rows: [], absent: [K] }, at, null))
+    } else if (s === "load" && subset()?.window && !subset()?.atEnd)
       view.loadAfter()
     else view.refresh()
     await settled()
@@ -319,6 +321,17 @@ it.each<[PlaceName, string[], boolean]>([
   m.close()
 })
 
+// Вимогу шапки читає сам вигляд ТЧ, а не хвіст (`core.ts::headerReadBySections`),
+// тож відмова над слотом, який інше читання щойно поновило, не сміє лишити його
+// без читача.
+it("a section whose tail met a slot renewed by another read", async () => {
+  const m = await model("section")
+  for (const s of ["hide", "new none", "new pages", "absence"]) await m.step(s)
+  await m.end()
+  expect(m.found).toEqual([])
+  m.close()
+})
+
 // Модель приймає обидва банери, тож `needsRefresh` маскував би втрату цього.
 it("a window read whole hints at a row inside it by `hasNewRows`", async () => {
   const m = await model("whole", 3)
@@ -372,7 +385,7 @@ it(
       }
     )
     if (searching) return
-    expect([...fired].sort()).toEqual([17, 38])
+    expect([...fired]).toEqual([38])
     for (const [what, count] of Object.entries(counts))
       expect(count, what).toBeGreaterThan(0)
   },

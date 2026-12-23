@@ -20,7 +20,7 @@ export type DefectFlag =
   | "no-horizon-tombstones"
   /** An evicted version memory entry raises no eviction horizon. */
   | "no-horizon-seen"
-  /** A read older than the `removed` mark lifts it when its version is larger. */
+  /** A read older than the `removed` mark lifts it unless its version is lower. */
   | "removed-by-older-read"
   /** A scope purge selects rows by their values, not by the stored scope. */
   | "purge-by-values"

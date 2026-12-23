@@ -23,7 +23,7 @@ import {
   readRow,
   snapshotOf,
 } from "./rights-support"
-import { S } from "./store-support"
+import { S, said } from "./store-support"
 import { seen, type Observation } from "./verdict-divergences"
 import {
   expectMarks,
@@ -285,7 +285,7 @@ export async function stageOf(
       // Прийнятий маркер сховище пише ще одним `put`: місце — за викликом.
       const at = puts.judged.push("") - 1
       const result = put(scope, row, epoch, lazy)
-      puts.judged[at] = result
+      puts.judged[at] = said(result)
       return result
     }
   }
@@ -363,7 +363,6 @@ const PAGES = [
   ...(["readFull", "readFull over", "writePage replace"] as const),
   ...(["writePage append", "writePage prepend"] as const),
 ]
-const WITH = [...PAGES, "readCard", "writeAgain card"] as const
 const DEMANDS = [...PAGES, "readCard", ...WITHOUT, "target"] as const
 
 const own = (title: number, more: Partial<Observation> = {}) =>
@@ -371,7 +370,6 @@ const own = (title: number, more: Partial<Observation> = {}) =>
 const GONE = seen({ removed: true, owned: true })
 const none = { entry: "none", marks: [] } as const
 const live = { entry: "live", marks: [] } as const
-const HINT = { divergence: 41, at: LISTS } as const
 
 export const OUTCOMES: readonly Outcome[] = [
   {
@@ -421,14 +419,13 @@ export const OUTCOMES: readonly Outcome[] = [
   {
     input: { ...none, marks: ["K"] },
     ...{ verdict: "reject buried 25", sees: seen({ required: 25 }) },
-    on: [{ divergence: 38, at: ["writeAgain card"] }, HINT],
+    on: [{ divergence: 38, at: ["writeAgain card"] }],
   },
   // Р18: зсув епохи між надгробком і відповіддю.
   {
     input: { ...none, marks: ["K"], later: true },
     ...{ verdict: "reject buried 25", sees: seen({ required: 25 }) },
     only: DEMANDS,
-    on: [{ divergence: 43, at: DEMANDS }],
   },
   {
     input: { ...none, marks: ["P:T"], pair: "T" },
@@ -437,11 +434,6 @@ export const OUTCOMES: readonly Outcome[] = [
   {
     input: { ...none, marks: ["DP<R"], pair: "T" },
     ...{ verdict: "reject denied", sees: seen({}) },
-    on: [
-      { divergence: 39, at: WITH },
-      { divergence: 40, at: [...WITHOUT, "target"] },
-      HINT,
-    ],
   },
   {
     ...{ input: { ...live, absent: true }, verdict: "removed divergent" },

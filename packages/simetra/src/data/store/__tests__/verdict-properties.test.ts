@@ -10,7 +10,7 @@ import {
 } from "vitest"
 import type { RightsSnapshot } from "simetra/model"
 import { coreInternals, type CoreSession } from "../core"
-import { keyId, type Epochs } from "../epoch"
+import { keyId, pairId, type Epochs } from "../epoch"
 import { visibleRow } from "../object-store"
 import type { OwnerScope } from "../section-store"
 import type { ViewSpec, Values, Writer } from "../types"
@@ -31,13 +31,7 @@ import {
   taskValues,
   watch,
 } from "./core-support"
-import {
-  PINNED_SEEDS,
-  RIGHTS_BUDGET_MS,
-  RUNS,
-  WRITE_RUNS,
-  runModelOn,
-} from "./core-model"
+import { RIGHTS_BUDGET_MS, RUNS, WRITE_RUNS, runModelOn } from "./core-model"
 import {
   QUEUE_SCENARIOS,
   RIGHTS_STEP,
@@ -50,6 +44,7 @@ import {
   expectClean,
   journalOf,
   journalOfCore,
+  stateOf,
   type MarkAuthor,
   type MarkJournal,
   type Violation,
@@ -57,14 +52,8 @@ import {
 import type { ReadCollector } from "./oracles"
 import { T, grant, orgRoot, readRow, scopes, taskR } from "./rights-support"
 import { K1, OBJECT, S, harness, row } from "./store-support"
-import { divergentCell, seen } from "./verdict-divergences"
-import {
-  CELLS,
-  titleOf,
-  verdictOf,
-  writeBackTo,
-  type Cell,
-} from "./verdict-oracle"
+import { seen } from "./verdict-divergences"
+import { writeBackTo } from "./verdict-oracle"
 import { CHANNEL, openWorld } from "./verdict-world"
 import {
   budgetFor,
@@ -75,9 +64,7 @@ import {
 
 /*
  * Властивість видимості (спека вердикту §6.1): жодне видиме значення не старше
- * за позначку прав, що його покриває. На `main` порушення є лише в класах
- * рядків звіту; клас — повний предикат на мить запису, тож інша причина того
- * самого витоку лишається новим порушенням.
+ * за позначку прав, що його покриває.
  */
 
 beforeEach(() => {
@@ -114,94 +101,21 @@ function watched(blind: Partial<Epochs> = {}) {
 }
 type Watched = ReturnType<typeof watched>
 
-/** The violated mark as the write met it; none — it was placed later. */
-const metBy = ({ source, mark }: Violation) =>
-  source?.under?.find((met) => met.mark === mark)
-const isHide = (by?: MarkAuthor) => by === "hideKeys"
+/** A violation as red text. */
+const nameOf = ({ object, field, source, mark }: Violation) =>
+  `${object} ${field}: ${source?.by} ${source?.at} over ` +
+  `${source?.before} < ${mark?.by} ${mark?.at}`
 
-/** The write itself showed its values over a row in this state. */
-const wrote = (by: "put" | "writeBack", before: string, v: Violation) =>
-  v.source?.by === by && v.source.before === before && v.source.shown === true
-
-/**
- * The mark was already evicted and covers the key or the pair the row had: over
- * the pair of the answer alone `main` does ask the horizon (`moved`).
- */
-const evicted = (v: Violation) =>
-  metBy(v)?.evicted === true &&
-  (v.mark!.id === keyId(v.object, v.key) ||
-    (v.source?.from !== undefined && v.mark!.covers(v.object, v.source.from)))
-
-/** A certain mark stood: `main` asks it over a live row too, so no class. */
-const certain = ({ source }: Violation) =>
-  source?.under?.some((met) => met.held && !isHide(met.mark.by)) === true
-
-const LAZY = task.attributes.filter((a) => a.load === "lazy").map((a) => a.name)
-
-/** The visibility classes, each closed with its row of Appendix Б. */
-const CLASSES: readonly {
-  readonly divergence: number
-  readonly is: (v: Violation) => boolean
-}[] = [
-  {
-    divergence: 1,
-    is: (v) =>
-      wrote("put", "live", v) &&
-      isHide(v.mark?.by) &&
-      metBy(v)?.held === true &&
-      !certain(v),
-  },
-  {
-    divergence: 2,
-    is: (v) => wrote("put", "live", v) && evicted(v) && !certain(v),
-  },
-  {
-    divergence: 30,
-    is: (v) => wrote("put", "hidden", v) && evicted(v) && !certain(v),
-  },
-  {
-    divergence: 7,
-    is: (v) =>
-      wrote("writeBack", "live", v) &&
-      isHide(v.mark?.by) &&
-      metBy(v)?.held === true,
-  },
-  {
-    // Р20. Показав значення не його запис, а пізніше зняття; старше за
-    // позначку зняття її не вибачає.
-    divergence: 18,
-    is: (v) =>
-      LAZY.includes(v.field) &&
-      !(v.source?.shown === true && metBy(v) !== undefined) &&
-      v.mark !== undefined &&
-      (v.source?.outlived?.at ?? -1) >= v.mark.at &&
-      !certain(v),
-  },
-]
-
-/** The only row of the report; none or several — the violation as red text. */
-function classOf(v: Violation) {
-  const [found, ...more] = CLASSES.filter(({ is }) => is(v))
-  if (found !== undefined && more.length === 0) return found.divergence
-  const { source, mark } = v
-  return (
-    `${v.object} ${v.field}: ${source?.by} ${source?.at} over ` +
-    `${source?.before} < ${mark?.by} ${mark?.at}, classes: ${found === undefined ? 0 : more.length + 1}`
-  )
-}
-const classesOf = (violations: readonly Violation[]) =>
-  [...new Set(violations.map(classOf))].sort()
-
-describe("no violation outside the rows of the report", () => {
+describe("no visible value is older than a mark that covers it", () => {
   const list = (step: fc.Arbitrary<Step[]>) =>
     fc
       .array(step, { minLength: 10, maxLength: 80, size: "max" })
       .map((groups) => groups.flat())
   const one = (step: fc.Arbitrary<Step>) => list(step.map((s) => [s]))
-  // Зміна генератора кроків зсуває засіви: клас, що перестав спрацьовувати,
+  // Зміна генератора кроків зсуває засіви: автор, що перестав траплятись,
   // повертає інший засів чи більше прогонів, а не коротший перелік нижче.
-  // Ті самі шляхи, що й у закріплених прогонів `model.test.ts`, удвічі довші:
-  // за одинарного числа профіль прав не доходить до рядка 2.
+  // Ті самі генератори кроків, що й у `model.test.ts`, але вдвічі більше прогонів:
+  // витіснена позначка над живим рядком трапляється рідко.
   const profiles = [
     ["rights", one(RIGHTS_STEP), 2 * RUNS],
     ["signals", one(SIGNAL_STEP), 2 * RUNS],
@@ -217,21 +131,28 @@ describe("no violation outside the rows of the report", () => {
     ],
   ] as const
 
+  // Засіви власні, а не спільні `PINNED_SEEDS`: ті не доходять до
+  // `counts.outlived` — старої відповіді над живим рядком, від чиєї позначки
+  // лишився самий горизонт. Це один випадок на сотні прогонів (у `signals`, де
+  // кроки прав розведено сигналами, — на тисячу), а без нього суд, що горизонту
+  // не питає, був би зеленим.
+  const SEEDS = { rights: 20, signals: 31, write: 11 } as const
+
   const PROPERTY_BUDGET_MS = budgetFor(
     RIGHTS_BUDGET_MS,
     2 * WRITE_RUNS,
     profiles.length
   )
   it.each(profiles)(
-    "%s: only the known classes, and every one of them",
+    "%s: no violation, over marks of every author",
     async (name, steps, runs) => {
       const params = propertyRun(`verdict-properties/${name}`, {
-        seed: PINNED_SEEDS[name],
+        seed: SEEDS[name],
         runs,
       })
-      const counts = { values: 0, lines: 0, met: 0, evicted: 0 }
+      const counts = { values: 0, lines: 0, met: 0, evicted: 0, outlived: 0 }
       const authors: Partial<Record<MarkAuthor, number>> = {}
-      const fired = new Set<number | string>()
+      const fired = new Set<string>()
 
       const run = async (...[list, preloaded, profile, beforeWrite]: Run) => {
         const held: { core?: CoreSession; reads?: ReadCollector } = {}
@@ -256,11 +177,12 @@ describe("no violation outside the rows of the report", () => {
             }
           )
           journal!.check()
-          for (const v of journal!.violations) fired.add(classOf(v))
-          expect([...fired].filter((c) => typeof c === "string")).toEqual([])
+          for (const v of journal!.violations) fired.add(nameOf(v))
+          expect([...fired]).toEqual([])
           counts.values += journal!.counts.values
           counts.lines += journal!.counts.lines
           counts.met += journal!.counts.met
+          counts.outlived += journal!.counts.outlived
           for (const mark of journal!.marks) {
             authors[mark.by] = (authors[mark.by] ?? 0) + 1
             if (!mark.held()) counts.evicted++
@@ -284,7 +206,6 @@ describe("no violation outside the rows of the report", () => {
         { ...params, ...interruptWithin(PROPERTY_BUDGET_MS) }
       )
       if (searching) return
-      expect([...fired].sort()).toEqual([1, 18, 2])
       for (const [what, count] of Object.entries(counts))
         expect(count, what).toBeGreaterThan(0)
       // `hideOwner` модель не ставить: його доводять кейси рядків ТЧ.
@@ -296,28 +217,11 @@ describe("no violation outside the rows of the report", () => {
     PROPERTY_BUDGET_MS
   )
 
-  // К1, К2 і К5 — клітинки `HM` і `HZ` живого запису, К3 і К4 — його `HZ:T`:
-  // їхню послідовність і значення судить оракул, тут — лише клас порушення.
-  const leaking = CELLS.filter((c) => c.leaks && c.kind !== "section")
-  // Вік збереженого значення міняє літерал рядка звіту, а не порушення.
-  const classOfRow = ({ divergence }: Cell) =>
-    divergence === 53 ? 2 : divergence
-  it.each(leaking.map((cell) => [titleOf(cell), cell] as const))(
-    "the leaking cell is of its own class: %s",
-    async (_, cell) => {
-      const { journal } = await verdictOf(cell)
-      expect(classesOf(journal.violations)).toEqual([classOfRow(cell)])
-    }
-  )
-  it("every class has a leaking cell; 18 has the case below", () => {
-    const cells = new Set([18, ...leaking.map(classOfRow)])
-    expect(cells).toEqual(new Set(CLASSES.map((c) => c.divergence)))
-  })
-
-  // Сліпі сховища: справжні тут рядка не показали б, тож класи стережуть
-  // запис, якого `main` не робить.
+  // Справжні сховища рядка не показали б, тож пару дає те саме, чого сховище
+  // не питає: інакше чистий журнал міг би бути сліпим.
   type Blind = Partial<Epochs>
   const never = () => false
+  const unmarked = () => undefined
   /** The row of S gets an old answer from T, whose mark is already evicted. */
   const moveUnder = ({ epochs, put, now, evict }: Watched) => {
     const at = now()
@@ -326,22 +230,58 @@ describe("no violation outside the rows of the report", () => {
     put(now())
     put(at, { org: T })
   }
-  it.each<[string, Blind, (h: Watched) => void, (number | string)[]]>([
-    ["a move under an evicted mark hides the row", {}, moveUnder, []],
+  const underPair = ({ epochs, put, now, evict }: Watched) => {
+    const at = now()
+    epochs.buryPair(OBJECT, S)
+    evict()
+    put(now())
+    put(at)
+  }
+  const underEvictedHide = ({ hide, put, now, evict }: Watched) => {
+    const at = now()
+    hide()
+    evict()
+    put(now())
+    put(at)
+  }
+  const underTwo = ({ hide, epochs, put, now }: Watched) => {
+    const at = now()
+    hide()
+    epochs.bury(keyId(OBJECT, K1))
+    put(now())
+    put(at)
+  }
+  it.each<[string, Blind, (h: Watched) => void, string[]]>([
+    ["a move under an evicted mark", {}, moveUnder, []],
     [
-      "a certain mark that stands excuses no other mark over the write",
-      { buriedSince: never },
-      ({ hide, epochs, put, now }) => {
-        const at = now()
-        hide()
-        epochs.bury(keyId(OBJECT, K1))
-        put(now())
-        put(at)
-      },
+      "the same, the horizon is not asked",
+      { evictedSince: never },
+      moveUnder,
+      ["title<purgeScope"],
+    ],
+    ["an evicted mark of the pair the row had", {}, underPair, []],
+    [
+      "the same, the horizon is not asked",
+      { evictedSince: never },
+      underPair,
+      ["title<purgeScope"],
+    ],
+    ["an evicted `hideKeys`", {}, underEvictedHide, []],
+    [
+      "the same, the horizon is not asked",
+      { evictedSince: never },
+      underEvictedHide,
+      ["title<hideKeys"],
+    ],
+    ["a `hideKeys` and a tombstone that stand", {}, underTwo, []],
+    [
+      "the same, neither is asked",
+      { buriedSince: never, hiddenMarkAt: unmarked },
+      underTwo,
       ["title<buryNarrowed", "title<hideKeys"],
     ],
     [
-      "a mark placed after the write is of no class",
+      "a mark placed after the write",
       {},
       ({ epochs, put, now }) => {
         put(now())
@@ -352,41 +292,7 @@ describe("no violation outside the rows of the report", () => {
       ["title<buryNarrowed"],
     ],
     [
-      "an evicted mark of the pair of the answer alone is of no class",
-      { evictedSince: never },
-      moveUnder,
-      ["title<purgeScope"],
-    ],
-    [
-      "an evicted mark of the pair the row had is of class 2",
-      {},
-      ({ epochs, put, now, evict }) => {
-        const at = now()
-        epochs.buryPair(OBJECT, S)
-        evict()
-        put(now())
-        put(at)
-      },
-      [2],
-    ],
-    [
-      "an evicted `hideKeys` is of class 2, a standing one of class 1",
-      {},
-      ({ hide, put, now, evict }) => {
-        const at = now()
-        hide()
-        evict()
-        put(now())
-        const later = now()
-        put(at)
-        hide()
-        put(now())
-        put(later)
-      },
-      [1, 2],
-    ],
-    [
-      "a lift excuses a lazy value only from the marks before it",
+      "a lift without the lazy field leaves nothing of it for a later mark",
       {},
       ({ hide, epochs, put, now }) => {
         put(now(), { notes: "old" })
@@ -394,34 +300,31 @@ describe("no violation outside the rows of the report", () => {
         put(now())
         epochs.bury(keyId(OBJECT, K1))
       },
-      [18, "notes<buryNarrowed", "title<buryNarrowed"],
+      ["title<buryNarrowed"],
     ],
-  ])("%s", (_, blind, act, classes) => {
+  ])("%s", (_, blind, act, found) => {
     const h = watched(blind)
     act(h)
     h.journal.check()
     const kinds = h.journal.violations
       .filter(({ field }) => field === "title" || field === "notes")
-      .map((v) => {
-        const found = classOf(v)
-        return typeof found === "number" ? found : `${v.field}<${v.mark!.by}`
-      })
-    expect([...new Set(kinds)].sort()).toEqual(classes)
+      .map(({ field, mark }) => `${field}<${mark!.by}`)
+    expect([...new Set(kinds)].sort()).toEqual(found)
   })
 })
 
-/** The shared world that names the class of every violation it saw. */
+/** The shared world that names every violation it saw. */
 async function world(...args: Parameters<typeof openWorld>) {
   const w = await openWorld(...args)
   let judged = 0
   return {
     ...w,
-    /** The classes of the violations since the last call. */
+    /** The violations since the last call. */
     fired() {
       w.journal.check()
       const found = w.journal.violations.slice(judged)
       judged = w.journal.violations.length
-      return classesOf(found)
+      return [...new Set(found.map(nameOf))]
     },
   }
 }
@@ -443,25 +346,22 @@ const hide: Place = (w) => w.commit((c) => c.hide(TASK, [K1]))
 const absent: Place = (w) => w.write((s) => w.rows.remove(s, K1, w.start()))
 const denyS: Place = (w) => w.rights(scopes(T))
 
-/** Every author of a mark over the header, and what `main` lets through. */
+/** Every author of a mark over the header. */
 const AUTHORS: readonly (readonly [
   by: MarkAuthor,
   note: string,
   place: readonly Place[],
-  /** The classes of an old `put` over a row a newer read brought. */
-  held: readonly number[],
-  evicted: readonly number[],
 ])[] = [
-  ["hideKeys", "", [hide], [1], [2]],
-  ["hideKeys", " without a row", [(w) => w.drop(), hide], [1], [2]],
-  ["purgeKeys", "", [purge({ keys: [K1] })], [], [2]],
-  ["purgeScope", "", [purge({ scope: S })], [], [2]],
-  ["disown", " of a `removed` slot", [absent, (w) => w.drop()], [], [2]],
-  ["remove", " without a row", [(w) => w.drop(), absent], [], [2]],
-  ["buryNarrowed", "", [(w) => w.rights(NARROWED)], [], [2]],
+  ["hideKeys", "", [hide]],
+  ["hideKeys", " without a row", [(w) => w.drop(), hide]],
+  ["purgeKeys", "", [purge({ keys: [K1] })]],
+  ["purgeScope", "", [purge({ scope: S })]],
+  ["disown", " of a `removed` slot", [absent, (w) => w.drop()]],
+  ["remove", " without a row", [(w) => w.drop(), absent]],
+  ["buryNarrowed", "", [(w) => w.rights(NARROWED)]],
   // Бар'єр і поховання об'єкта не витісняються: горизонт їх не заступає.
-  ["barrier", "", [denyS], [], []],
-  ["buryObject", "", [denyS, (w) => w.rights(BOTH)], [], []],
+  ["barrier", "", [denyS]],
+  ["buryObject", "", [denyS, (w) => w.rights(BOTH)]],
 ]
 
 /** How the old answer comes back; each path asks the marks on its own. */
@@ -482,14 +382,18 @@ const REPLAYS: Record<string, (w: World, at: number) => void> = {
 describe("an answer older than the mark, author by author", () => {
   const cases = AUTHORS.flatMap((author) =>
     [false, true].flatMap((evicted) =>
-      Object.keys(REPLAYS).map((path) => {
-        const name = author[0] + author[1]
-        return [name, evicted ? "evicted" : "held", path, author] as const
-      })
+      Object.keys(REPLAYS)
+        // Рядка забороненої пари немає, тож маркеру й запису результату немає
+        // над чим повторитись.
+        .filter((path) => author[0] !== "barrier" || path === "put")
+        .map((path) => {
+          const name = author[0] + author[1]
+          return [name, evicted ? "evicted" : "held", path, author] as const
+        })
     )
   )
   it.each(cases)("%s, %s: %s", async (_, state, path, author) => {
-    const [by, , places, overHeld, overEvicted] = author
+    const [by, , places] = author
     const w = await world(BOTH)
     w.put(w.start(), "old")
     expect(w.shown()).toBe("old")
@@ -504,15 +408,108 @@ describe("an answer older than the mark, author by author", () => {
     expect(w.fired()).toEqual([])
     w.put(at, "late")
     expect(w.fired()).toEqual([])
-    // Двійник: читання після позначки рядок показує.
+    // Двійник: читання після позначки рядок показує, крім пари, яку знімок ще
+    // забороняє (рядок 20).
     w.put(w.start(), "new")
-    expect([w.shown(), w.fired()]).toEqual(["new", []])
+    const shown = by === "barrier" ? undefined : "new"
+    expect([w.shown(), w.fired()]).toEqual([shown, []])
+    // Стара відповідь новішого рядка не заміняє, хоч позначку вже знято.
     REPLAYS[path]!(w, at)
-    // Запис результату судить і горизонт, тож лишається тільки наявна мітка.
-    const known = path === "write-back" ? [7] : [1]
-    const held = overHeld.length > 0 ? known : []
-    const evicted = path === "write-back" ? [] : overEvicted
-    expect(w.fired()).toEqual(state === "held" ? held : evicted)
+    expect([w.shown(), w.fired()]).toEqual([shown, []])
+    w.close()
+  })
+})
+
+const evict: Place = (w) => w.evict()
+/** The marks of the row itself: the author, the id, how it is placed. */
+const OVER_ROW: Record<
+  string,
+  readonly [by: MarkAuthor, id: string, place: Place, evict?: Place]
+> = {
+  hideKeys: ["hideKeys", keyId(TASK, K1), hide],
+  hideOwner: [
+    "hideOwner",
+    keyId(TASK, K1),
+    (w) => w.epochs.hide(keyId(TASK, K1)),
+  ],
+  "an evicted mark of the key": [
+    "purgeKeys",
+    keyId(TASK, K1),
+    purge({ keys: [K1] }),
+    evict,
+  ],
+  "an evicted mark of the pair": [
+    "purgeScope",
+    pairId(TASK, S),
+    purge({ scope: S }),
+    evict,
+  ],
+}
+/** The first snapshot, the mark of the pair T and its author. */
+const OVER_PAIR: Record<
+  string,
+  readonly [first: RightsSnapshot, place: Place, by: MarkAuthor]
+> = {
+  "a buried pair": [BOTH, purge({ scope: T }), "purgeScope"],
+  // Ті самі права новим знімком: звуження поховало б і пару S.
+  "a denied pair": [scopes(S), (w) => w.rights(scopes(S)), "barrier"],
+}
+
+// Правило нижчої версії (рядок 29) стоїть на тому, що видиме значення живого
+// запису не старше за позначку, яка його покриває (А.3).
+describe("a live row under a mark of its own and a mark of the other pair", () => {
+  const cases = Object.keys(OVER_ROW).flatMap((over) =>
+    Object.keys(OVER_PAIR).flatMap((pair) =>
+      ([4, 6] as const).map((version) => [over, pair, version] as const)
+    )
+  )
+  it.each(cases)("%s, %s, an answer of version %i", async (over, pair, v) => {
+    const [first, place, by] = OVER_PAIR[pair]!
+    const [rowBy, id, placeOverRow, push] = OVER_ROW[over]!
+    const w = await world(first)
+    const put = (at: number, title: string, version: number, org = S) => {
+      const row = { ...w.answer(title, { org }), version }
+      return w.write((s) => {
+        w.rows.drainTail()
+        w.rows.put(s, row, at, true)
+        return w.rows.drainTail()
+      })
+    }
+    put(w.start(), "old", 5)
+    const at = w.start()
+    const none = w.journal.marks.length
+    await placeOverRow(w)
+    const own = w.journal.marks.slice(none).filter((m) => m.id === id)
+    expect(own.map((m) => m.by)).toEqual([rowBy])
+    await push?.(w)
+    expect(own[0]!.held()).toBe(push === undefined)
+    expect(w.epochs.evictedSince(id, at)).toBe(push !== undefined)
+    const before = w.journal.marks.length
+    await place(w)
+    expect(w.journal.marks.slice(before).map((m) => m.by)).toEqual([by])
+    put(w.start(), "new", 5)
+    const absence = w.start()
+    expect([w.shown(), w.fired()]).toEqual(["new", []])
+
+    // Вища версія переїзд доводить і ховає; нижча — ні. Хвіст один у кожному
+    // разі.
+    const tail = put(at, "late", v, T)
+    expect([w.shown(), stateOf(w.rows.get(K1)), tail]).toEqual(
+      v === 6 ? [undefined, "hidden", [K1]] : ["new", "live", [K1]]
+    )
+    expect(w.fired()).toEqual([])
+    // Схованого рядка стара відповідь зі збереженої пари не вертає.
+    if (w.shown() === undefined) put(at, "late", 5)
+    expect(w.shown()).not.toBe("late")
+    expect(w.fired()).toEqual([])
+
+    // Доказ, старший за хвіст, ховає значення; показує його лише хвіст, а не
+    // відповідь, що стартувала разом з доказом.
+    w.write((s) => w.rows.remove(s, K1, absence))
+    put(absence, "beside", 6)
+    expect([w.shown(), w.fired()]).toEqual([undefined, []])
+    put(w.start(), "tail", 7)
+    expect([w.shown(), w.fired()]).toEqual(["tail", []])
     w.close()
   })
 })
@@ -595,7 +592,7 @@ describe("the stored lines of a header that moved", () => {
     ["of a known pair stay until the new pair is lost", S, true],
     ["of an unknown pair go with any pair", "unknown", false],
   ])("%s", async (_, scope, stays) => {
-    const w = await world(scopes(S))
+    const w = await world(BOTH)
     w.put(w.start(), "old")
     const at = w.start()
     w.lines(at, scope)
@@ -663,42 +660,43 @@ describe("the stored lines of a header that moved", () => {
 })
 
 // Знімає `hide` читання списку: ліниве значення лишилось від старшого.
-divergentCell({
-  divergence: 18,
-  title: "`hideKeys`, then a list read without the lazy field",
-  expected: seen({ values: { title: 20 } }),
-  observe() {
-    const { epochs, store, journal, hide, put } = watched()
-    const until = advanceTo(epochs)
-    put(until(10), { title: 10, notes: 10 })
-    hide()
-    put(until(20), { title: 20 })
-    journal.check()
-    const { title, notes } = visibleRow(store.get(K1)!)!
-    const values: Record<string, number> = { title: title as number }
-    if (notes !== undefined) values.notes = notes as number
-    if (notes !== undefined) expect(classesOf(journal.violations)).toEqual([18])
-    return { read: 20, seen: seen({ values }) }
-  },
+it("`hideKeys`, then a list read without the lazy field", () => {
+  const { epochs, store, journal, hide, put } = watched()
+  const until = advanceTo(epochs)
+  put(until(10), { title: 10, notes: 10 })
+  hide()
+  put(until(20), { title: 20 })
+  journal.check()
+  const { title, notes } = visibleRow(store.get(K1)!)!
+  const values: Record<string, number> = { title: title as number }
+  if (notes !== undefined) values.notes = notes as number
+  expect(seen({ values })).toEqual(seen({ values: { title: 20 } }))
+  expectClean(journal)
 })
 
 describe("scenarios over the core", () => {
   const CARD: ViewSpec = { kind: "card", object: TASK, key: K1 }
 
   // Втрата старої пари лінивого значення не покриває, втрата нової прибирає
-  // рядок цілком (Р-953-11). Заміна знімка ще й ховає рядок за ключем: після
-  // зняття списком старе значення видиме — рядок 18.
-  it.each<[string, MarkAuthor, boolean, number[], (w: World) => unknown]>([
-    ["the old pair", "hideKeys", true, [18], (w) => w.rights(scopes(T))],
+  // рядок цілком (Р-953-11). Заміна знімка ще й ховає рядок за ключем, а
+  // знімає позначку список, тож ліниве значення з ним не вертається.
+  it.each<
+    [
+      string,
+      MarkAuthor,
+      readonly [title?: string, notes?: string],
+      (w: World) => unknown,
+    ]
+  >([
+    ["the old pair", "hideKeys", ["moved"], (w) => w.rights(scopes(T))],
     [
       "the channel of the old pair",
       "purgeScope",
-      true,
-      [],
+      ["moved", "from S"],
       (w) => w.signals.fail({ kind: "auth", channel: CHANNEL }),
     ],
-    ["the new pair", "purgeScope", false, [], (w) => w.rights(scopes(S))],
-  ])("a moved row loses %s", async (_, by, stays, classes, lose) => {
+    ["the new pair", "purgeScope", [], (w) => w.rights(scopes(S))],
+  ])("a moved row loses %s", async (_, by, [title, lazy], lose) => {
     const w = await world(BOTH)
     w.fake.hold = undefined
     w.fake.insert(TASK, taskValues(1, { ref: K1, notes: "from S" }))
@@ -712,17 +710,20 @@ describe("scenarios over the core", () => {
     await settle()
     expect(w.rows.get(K1)!.scope).toBe(T)
     // Утримане перечитування: рядок прибирає сама втрата, а не відповідь.
-    if (!stays) w.fake.hold = (read) => read.object === TASK
+    if (title === undefined) w.fake.hold = (read) => read.object === TASK
     const before = w.journal.marks.length
     await lose(w)
     const placed = w.journal.marks.slice(before).map((mark) => mark.by)
     expect(placed).toContain(by)
     const notes = w.rows.get(K1)?.row?.values.notes
-    const kept = stays ? ["moved", "from S"] : [undefined, undefined]
-    expect([w.shown(), notes, w.fired()]).toEqual([...kept, classes])
-    if (stays) {
+    expect([w.shown(), notes, w.fired()]).toEqual([title, lazy, []])
+    if (title !== undefined) {
       const shown = w.core.view(CARD).getSnapshot().rows[0]
-      expect(isValued(shown) && shown.staleFields).toContain("notes")
+      // Старе значення показано застарілим; скинуте — не прочитане.
+      expect(isValued(shown) && shown.staleFields).toEqual(
+        lazy === undefined ? [] : ["notes"]
+      )
+      expect(w.core.writable(TASK, K1, "notes")).toBe("stale-field")
     }
     w.close()
   })
@@ -811,10 +812,10 @@ describe("scenarios over the core", () => {
 
   // Вікна кореня модель не відкриває. `known` знімає виняток: заборонену пару
   // прохід прибирає, дозволену (`publicRead`) — ховає й ховає лише її.
-  it.each<[string, "anon" | undefined, MarkAuthor, number[]]>([
-    ["denied", undefined, "purgeScope", []],
-    ["allowed", "anon", "buryNarrowed", [2]],
-  ])("the root window, its lift: %s", async (_, publicRead, by, evicted) => {
+  it.each<[string, "anon" | undefined, MarkAuthor]>([
+    ["denied", undefined, "purgeScope"],
+    ["allowed", "anon", "buryNarrowed"],
+  ])("the root window, its lift: %s", async (_, publicRead, by) => {
     // Кошик горизонту кореня обирає його ключ, а `evict` витісняє позначки кошиків.
     onTestFinished(pinRandomness(true))
     const w = await world(BOTH, [{ ...taskR, publicRead }, orgRoot])
@@ -840,12 +841,14 @@ describe("scenarios over the core", () => {
     expect([w.shown(), w.fired()]).toEqual([undefined, []])
     w.put(at, "late", child)
     expect(w.fired()).toEqual([])
+    // Після зняття заборонену пару не пише й новіше читання (рядок 20).
     w.put(w.start(), "new", child)
-    w.put(at, "late", child)
-    expect([w.shown(), w.fired()]).toEqual(["new", []])
-    w.evict()
-    w.put(at, "late", child)
-    expect(w.fired()).toEqual(evicted)
+    const shown = publicRead === undefined ? undefined : "new"
+    for (const step of [() => {}, w.evict]) {
+      step()
+      w.put(at, "late", child)
+      expect([w.shown(), w.fired()]).toEqual([shown, []])
+    }
     w.close()
   })
 })

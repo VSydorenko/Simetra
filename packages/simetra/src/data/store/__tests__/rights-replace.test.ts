@@ -19,7 +19,7 @@ import {
   createFakeSignalTransport,
   type FakeSignalTransport,
 } from "../testing/fake-signal-transport"
-import type { CoreLimits, ServerRow, ViewSpec } from "../types"
+import type { CoreLimits, ServerRow, Values, ViewSpec } from "../types"
 import {
   ORG,
   S,
@@ -38,6 +38,7 @@ import {
   taskValues,
   watch,
   isValued,
+  writeInto,
 } from "./core-support"
 import { withoutRows } from "./overlay-harness"
 import {
@@ -361,7 +362,9 @@ describe("the pass on a snapshot replacement", () => {
     expect(linesOf(core, 1)?.lines).toHaveLength(1)
   })
 
-  it("drops lines of an owner without a header when the replacement repeats a snapshot that denies its pair", async () => {
+  // Рядки без шапки, які вже в сховищі, прибирає прохід (`the known lift drops
+  // stored lines of an unknown owner scope …`); тут — вхід для них.
+  it("takes no lines of a denied pair from a lagging replica, nor after the same snapshot again", async () => {
     const { core, fake } = harness({ mode: "manual" })
     await firstSnapshot(core)
     seed(fake, 1, 1)
@@ -369,17 +372,18 @@ describe("the pass on a snapshot replacement", () => {
     grant(fake, ONLY_T())
     core.requestRights()
     await settle()
-    // Рядки ТЧ без шапки, що прослизнули після знімка (напр. репліка, що
-    // відстає в правах): у сховищі з невідомим скоупом.
+    // Репліка, що відстає в правах, і далі віддає ТЧ і шапку забороненої пари:
+    // шапку сховище відкидає, а пару рядків каже лише сама відповідь.
     const owned = core.view(section(1))
     watch(owned)
     await settle()
+    expect(fake.pending.length).toBeGreaterThan(0)
     fake.deliverAll()
     await settle()
-    // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
-    expect(linesOf(core, 1)?.scope).toBe(S)
-    // Той самий заборонний знімок ще раз: об'єкт нічого не втратив, але
-    // рядки без відомого скоупу заміна прибирає.
+    expect(fake.pending).toEqual([])
+    expect(linesOf(core, 1)).toBeUndefined()
+    expect(rowsOf(core).get(key(1))).toBeUndefined()
+    // Той самий заборонний знімок ще раз.
     grant(fake, ONLY_T())
     core.requestRights()
     await settle()
@@ -776,23 +780,25 @@ describe("the snapshot barrier", () => {
     expect(owned.getSnapshot().section?.lines).toHaveLength(1)
   })
 
-  it("writes a read of the pair that started after the snapshot was applied", async () => {
+  // Рядок 20 звіту вердикту: заборона діє за будь-якого віку читання.
+  it("refuses a read of the pair that started after the snapshot was applied", async () => {
     const { core, fake } = harness({ mode: "manual" })
     await firstSnapshot(core)
     seed(fake, 1, 1)
     grant(fake, ONLY_T())
     core.requestRights()
     await settle()
-    // Пізніше читання сервер виконав після транзакції знімка: його судила RLS.
+    // Рядок віддала репліка, що відстає в правах: сервер після транзакції знімка
+    // його вже не показав би.
     const header = core.view(card(1))
     watch(header)
     await settle()
+    expect(fake.pending).toHaveLength(1)
     fake.deliverAll()
     await settle()
-    expect(header.getSnapshot()).toMatchObject({
-      status: "ready",
-      rows: [{ key: key(1) }],
-    })
+    expect(header.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
+    expect(rowsOf(core).get(key(1))).toBeUndefined()
+    expect(fake.pending).toEqual([])
   })
 
   it("re-reads once the lines of an owner without a header that the barrier dropped from the first packet (row 22: a replica answers the header part with no row, R12 decision)", async () => {
@@ -2698,9 +2704,9 @@ describe("the root create exception (client-data.md «Виняток create ко
     return { view, held }
   }
 
-  // Чинний знімок уже забороняє T, а відстала в правах репліка принесла її
-  // рядок після нього: пара не належить кореню, та прохід зняття судить усі.
-  it("the known lift purges a row of another denied pair that a lagging replica brought after the snapshot", async () => {
+  // Чинний знімок уже забороняє T, а відстала в правах репліка віддає її рядок
+  // після нього: пара не належить кореню, тож його вікно її не відкриває.
+  it("a row of another denied pair that a lagging replica gives after the snapshot is not stored, in the window or after its known lift", async () => {
     const h = await opened()
     grant(h.fake, scopes(S))
     h.core.requestRights()
@@ -2713,15 +2719,13 @@ describe("the root create exception (client-data.md «Виняток create ко
     const view = h.core.view(card(5))
     watch(view)
     await settle()
-    expect(rowsOf(h.core).get(key(5))?.scope).toBe(T)
+    const none = { status: "ready", rows: [] }
+    expect(rowsOf(h.core).get(key(5))).toBeUndefined()
+    expect(view.getSnapshot()).toMatchObject(none)
     h.fake.releaseRights()
     await settle()
     expect(rowsOf(h.core).get(key(5))).toBeUndefined()
-    expect(view.getSnapshot()).toMatchObject({
-      status: "purged",
-      reason: "access-changed",
-      rows: [],
-    })
+    expect(view.getSnapshot()).toMatchObject(none)
   })
 
   /**
@@ -3462,4 +3466,60 @@ describe("the coarse can of the core (client-data «Кеш прав клієнт
     expect(h.answer()).toBe("allowed")
     expect(h.seen.at(-1)).toBe("allowed")
   })
+})
+
+// Ключ без власника переїхав у дозволену T: сховище судить пару відповіді, а
+// пару старту — лише журнал. Перший знімок надгробка не ставить: діє сам бар'єр.
+it("the row of an attempt from a pair the first snapshot denies is not given, wherever it moved", async () => {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const { core, fake } = setup({
+    rightsSnapshot: true,
+    objects: [taskR, orgRoot],
+    epoch: EA,
+    server: (fake) => ({
+      read: (items) => fake.server.read(items),
+      async run(request) {
+        await held
+        const value = (await fake.server.run(request)) as {
+          operations: { row: Values }[]
+        }
+        const operations = value.operations.map((o) => ({
+          ...o,
+          row: { ...o.row, org_id: T },
+        }))
+        return { ...value, operations }
+      },
+    }),
+  })
+  fake.holdRights = true
+  grant(fake, scopes(T))
+  // Перша відповідь дає ядру поточну епоху версій.
+  watch(core.view({ kind: "full", object: ORG }))
+  await settle()
+  fake.insert(TASK, taskValues(1, { org: S }))
+  const { epochs } = coreInternals(core)
+  const rows = rowsOf(core)
+  const write = writeInto(core)
+  const values = taskValues(1, { org: S })
+  const kept = { key: key(1), version: 1, versionEpoch: EA, values }
+  write((s) => rows.put(s, kept, epochs.next(), true))
+  const expectedVersion = fake.row(TASK, key(1))!.version
+  const change = { title: "new" }
+  const { settled } = core.update(TASK, key(1), change, { expectedVersion })
+  await settle()
+  write((s) => {
+    rows.own(s, key(1))
+    rows.disown(s, key(1))
+  })
+  expect(rows.get(key(1))).toBeUndefined()
+  const start = epochs.now()
+  core.requestRights()
+  fake.releaseRights()
+  await settle()
+  const pair = pairId(TASK, S)
+  expect(epochs.tombstoneAt(pair)).toBeUndefined()
+  expect(epochs.buriedSince(pair, start)).toBe(true)
+  release()
+  expect(await settled).toMatchObject({ ok: true, rows: [undefined] })
 })

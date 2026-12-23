@@ -20,7 +20,7 @@ import {
   setup,
   watch,
 } from "./core-support"
-import { K1, K3, OBJECT, S, row } from "./store-support"
+import { K1, K3, OBJECT, S, row, said } from "./store-support"
 
 /*
  * Регресії спайку 4 (звіт вікна §7, п. 1, 5, 6, 7). Кожен тест падає без свого виправлення; де виправлення має
@@ -176,8 +176,8 @@ describe("eviction from seen and tombstones", () => {
       // Надгробок ключа витісняє надгробок пари.
       run((s) => store.purgeKeys(s, [K3]))
       let result: string | undefined
-      run((s) => (result = store.put(s, row(K1, 1), early, false)))
-      expect(result).toBe(hidden ? "stale-inserted" : "written")
+      run((s) => (result = said(store.put(s, row(K1, 1), early, false))))
+      expect(result).toBe(hidden ? "hidden unproven" : "written")
       expect(visibleRow(store.get(K1)!) === undefined).toBe(hidden)
       if (hidden) expect(store.drainTail()).toEqual([K1])
     }
