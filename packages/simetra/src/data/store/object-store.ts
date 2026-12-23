@@ -382,9 +382,9 @@ export interface ObjectStore {
   purgeScope(scope: Scope, scopeId: string | null): Key[]
   markStale(scope: Scope, keys: readonly Key[], minVersion: number): void
   /**
-   * The horizon reaction of the store (`client-data.md` «Сховища, власність рядка й версія», «Правило версії») for keys that have an
-   * entry: hides the values and queues the tail re-read, counted as
-   * `horizon-hidden`. Returns the keys that have an entry.
+   * The horizon reaction the signal receiver asks for (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»), for
+   * keys that have an entry: hides the values and queues the tail re-read,
+   * counted as `horizon-hidden`. Returns the keys that have an entry.
    */
   hideByHorizon(scope: Scope, keys: readonly Key[]): Key[]
   /**
@@ -421,7 +421,8 @@ export interface ObjectStore {
    * started between the two would otherwise lift the newer one), and a
    * `Epochs.hiddenSince` mark for every key, entry or not — the entry may go
    * away (`disown`) before the old read arrives. Keys with an entry go to the
-   * tail re-read; no `horizon-hidden` is logged. Returns the keys that have an
+   * tail re-read; no `horizon-hidden` is logged for them, only for a row an
+   * older read inserts under the mark later. Returns the keys that have an
    * entry.
    */
   hideKeys(scope: Scope, keys: readonly Key[]): Key[]
@@ -618,7 +619,9 @@ export function createObjectStore(options: {
       delete e.stale.disconnect
   }
 
-  // Горизонт чи переїзд, а не `hideKeys`: рахується в метриці `horizon-hidden`.
+  // Кожне сховання відповіддю читання: горизонт, переїзд у позначену пару й
+  // вставка під міткою `hide`. Рахується в метриці `horizon-hidden`; сам
+  // `hideKeys` її не рушить.
   function hideByHorizon(e: RowEntry, key: Key) {
     e.stale.hidden = { epoch: epochs.next() }
     hidden++
@@ -817,11 +820,14 @@ export function createObjectStore(options: {
       if (verdict.act === "reject") {
         const { reason, since, renews } = verdict
         if (e !== undefined) {
-          // Інакше відповідь, що стартувала раніше за цю, зняла б слот і
-          // показала рядок у старій парі. `id` і `proof` лишаються: доказ
+          // Інакше відповідь у польоті зняла б слот чи сховання й показала
+          // рядок у старій парі. `id` і `proof` слота лишаються: доказ
           // відсутності той самий, і вимога шапки ТЧ не ставиться наново.
-          if (renews === true && e.removed !== undefined)
-            e.removed.epoch = epochs.next()
+          if (renews === true) {
+            const epoch = epochs.next()
+            if (e.removed !== undefined) e.removed.epoch = epoch
+            else e.stale.hidden = { epoch }
+          }
           if (!WITHOUT_TAIL.has(reason)) tail.add(row.key)
         }
         return since === undefined

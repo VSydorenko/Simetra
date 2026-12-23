@@ -122,6 +122,54 @@ describe("two answers in flight: the pair moved from S to a marked T", () => {
   )
 })
 
+// Відповідь старша за позначки й бачить T, а читання, що стартувало після
+// позначок, бачило ще S. Першою відмовляє позначка ключа чи пари S, та переїзд
+// у позначену T від цього не зникає.
+describe("the older answer moved the row into T, its own mark refused it first", () => {
+  it.each([
+    ["removed", "HM", 1],
+    ["removed", "HM*", 1],
+    ["removed", "HZ:K", 1],
+    ["removed", "HZ:S", 1],
+    ["a visible row", "HM", 1],
+  ] as const)("%s, %s: S is never shown", async (state, own, requests) => {
+    const w = await openRow(BOTH, undefined, { tombstonesMax: 2 })
+    const other = await second(w)
+    if (state === "removed") await STATES.removed(w)
+    w.hold()
+    other.refresh()
+    await settle()
+    const [older] = w.pending()
+    const since = w.epochs.now()
+    placeMarks(w, AT, ["HZ:T", own])
+    expectMarks(w, AT, ["HZ:T", own], since)
+    await settle()
+    const inS = w.fake.edit(TASK, K1, { title: "in S" })
+    const known = w.pending()
+    w.view.refresh()
+    await settle()
+    const [newer, ...none] = w.pending().filter((r) => !known.includes(r))
+    expect(none).toEqual([])
+    w.fake.edit(TASK, K1, { title: "in T", org: T })
+    const kept = state === "removed" ? state : "hidden"
+    if (state === "removed") expect(stateOf(w)).toBe(state)
+    const shown = shownFrom(w.view)
+    w.fake.take((r) => r === older).answer()
+    await settle()
+    expect(stateOf(w)).toBe(kept)
+    w.fake.take((r) => r === newer).answer(inS)
+    await settle()
+    expect(stateOf(w)).toBe(kept)
+    const before = w.reads()
+    await w.drain()
+    expect(await readsIn(w, passes(PAUSE))).toBe(0)
+    expect(w.reads() - before).toBe(requests)
+    expect(shown()).not.toContain("in S")
+    expect(stateOf(w)).toBe("in T")
+    w.close()
+  })
+})
+
 // Епоху слота оновлює лише суд іншої пари: інакше кожна відмова відсувала б і
 // читання, що вже має право зняти слот.
 describe("a refusal of the same pair renews no slot", () => {
@@ -182,6 +230,39 @@ describe("views over a row of a denied pair do not read by a circle", () => {
       w.fake.edit(TASK, K1, { title: "in T", org: T })
       release(w)
       w.view.refresh()
+      await passes(INTERVAL / 2)()
+      other.refresh()
+      await settle()
+      expect(stateOf(w)).toBe(state)
+      const counts: number[] = []
+      for (let n = 0; n < 4; n++)
+        counts.push(await readsIn(w, passes(INTERVAL / 2)))
+      expect(counts).toEqual([1, 1, 1, 1])
+      expect(stateOf(w)).toBe(state)
+      w.close()
+    }
+  )
+
+  it.each(
+    (["hidden", "removed"] as const).flatMap((state) =>
+      (["HM", "HZ:K"] as const).map((own) => [state, own] as const)
+    )
+  )(
+    "two views in turn over a %s entry, %s over an answer in flight: each reads once an interval",
+    async (state, own) => {
+      const w = await openRow(scopes(S), undefined, { tombstonesMax: 2 })
+      const other = await second(w)
+      await STATES[state](w)
+      w.fake.edit(TASK, K1, { title: "in T", org: T })
+      w.hold()
+      w.view.refresh()
+      await settle()
+      const since = w.epochs.now()
+      placeMarks(w, AT, [own])
+      expectMarks(w, AT, [own, "DP<R"], since)
+      await settle()
+      await w.drain()
+      release(w)
       await passes(INTERVAL / 2)()
       other.refresh()
       await settle()

@@ -720,6 +720,10 @@ export type CoreLogEntry =
   | { kind: "late-response"; what: string }
   | { kind: "listener-failed"; error: unknown }
   | { kind: "removed-restored"; object: ObjectName; count: number }
+  /**
+   * Rows hidden by the answer of a read: an eviction horizon, a move into a
+   * marked or denied pair, a new row under a `hide` mark of its key.
+   */
   | { kind: "horizon-hidden"; object: ObjectName; count: number }
   /**
    * The `rights` part failed; the old snapshot stays

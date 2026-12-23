@@ -87,9 +87,10 @@ export type Verdict =
        */
       readonly since?: number
       /**
-       * `read` only: the mark on the pair of the answer refused it. The slot
-       * `removed` takes a fresh epoch, or an answer that started before this
-       * one would lift it and show the row in its old pair.
+       * `read` only, over a hidden entry or the slot `removed`: a mark stands
+       * on the other pair the answer moved the row into, whichever mark refused
+       * it first. The entry or the slot takes a fresh epoch, or an answer in
+       * flight would lift it and show the row in its old pair.
        */
       readonly renews?: true
     }
@@ -180,7 +181,8 @@ const LIFTS_NOTHING: Lifted = Object.freeze({
   removed: false,
 })
 
-const reject = (reason: RejectReason): Verdict => ({ act: "reject", reason })
+type Refusal = Extract<Verdict, { act: "reject" }>
+const reject = (reason: RejectReason): Refusal => ({ act: "reject", reason })
 
 /** A mark that proves the row is gone for the read, not only may be. */
 const isSure = ({ kind }: Mark) => kind === "certain" || kind === "denied"
@@ -195,7 +197,7 @@ const reasonOf = ({ kind }: Mark) =>
   kind === "denied" ? "denied" : kind === "certain" ? "buried" : "unproven"
 
 /** The refusal of a read by one mark. */
-function refusedBy(mark: Mark): Verdict {
+function refusedBy(mark: Mark): Refusal {
   const { kind, role, epoch } = mark
   return {
     act: "reject",
@@ -205,7 +207,6 @@ function refusedBy(mark: Mark): Verdict {
     ...(kind === "certain" && role === "key" && epoch !== undefined
       ? { since: epoch }
       : {}),
-    ...(isIncoming(mark) ? { renews: true } : {}),
   }
 }
 
@@ -300,6 +301,11 @@ export function createVerdict(
       // є, було б неправдою, а запис дає хвосту ключ, що його загоїть.
       return isSure(mark) ? refusedBy(mark) : UNPROVEN
     }
+    // Чужу пару судимо й тоді, коли відмовила інша позначка: переїзд від цього
+    // не менш доведений, а відповідь у польоті ще показала б стару пару.
+    const moved = found.some(isIncoming)
+    const renewing = (verdict: Refusal, renews: boolean): Refusal =>
+      renews ? { ...verdict, renews: true } : verdict
     if (entry.removed !== undefined) {
       const mark = decisive(found)
       const slot = entry.removed.epoch
@@ -307,14 +313,16 @@ export function createVerdict(
         slot > readEpoch && !(defects.has("removed-by-older-read") && !at.older)
       // Заборона сильніша за слот: повтор її не зніме, тож хвіст ішов би дарма.
       if (newer && mark?.kind !== "denied")
-        return { act: "reject", reason: "absent-newer", since: slot }
-      return mark === undefined ? WRITE : refusedBy(mark)
+        return renewing({ ...reject("absent-newer"), since: slot }, moved)
+      return mark === undefined ? WRITE : renewing(refusedBy(mark), moved)
     }
     const hidden = entry.stale.hidden
+    // Нижча версія переїзду не доводить, а видимому запису оновлювати нічого.
+    const renews = moved && hidden !== undefined && at.older !== true
     if (hidden !== undefined && hidden.epoch > readEpoch && !ignoresHide)
-      return reject("hidden-newer")
+      return renewing(reject("hidden-newer"), renews)
     const sure = found.find((mark) => !isIncoming(mark) && isSure(mark))
-    if (sure !== undefined) return refusedBy(sure)
+    if (sure !== undefined) return renewing(refusedBy(sure), renews)
     const into = found.find(isIncoming)
     if (into !== undefined && at.older !== true)
       return into.kind === "denied" ? MOVED_DENIED : MOVED_MARKED

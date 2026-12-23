@@ -257,13 +257,13 @@ describe("the row of a read", () => {
         deny(T)
       },
       none,
-      renewed("denied"),
+      refused("denied"),
     ],
     [
       "a slot of any age, the key over a denied pair",
       both,
       removedAt9,
-      { ...refused("absent-newer"), since: 9 },
+      { ...renewed("absent-newer"), since: 9 },
     ],
     [
       "a slot, a denied pair over the slot",
@@ -299,14 +299,14 @@ describe("the row of a read", () => {
       "a hidden row, a denied pair",
       () => deny(T),
       hiddenAt9,
-      refused("hidden-newer"),
+      renewed("hidden-newer"),
     ],
   ])("%s names the reason", (_, place, entry, expected) => {
     place()
     expect(readRow(T, entry())).toEqual(expected)
   })
 
-  it("only the mark on the pair of the answer renews a slot", () => {
+  it("a mark on the other pair of the answer renews a slot, whichever refused", () => {
     const over = (scope: JudgedScope) => readRow(scope, removedAt9(), 9)
     epochs = createEpochs({ seenMax: 9, tombstonesMax: 9, horizonBuckets: 64 })
     verdict = createVerdict(epochs)
@@ -317,9 +317,27 @@ describe("the row of a read", () => {
     expect(over(T)).toEqual(renewed("buried"))
     expect(over(S)).toEqual(refused("unproven"))
     epochs.buryPair(OBJECT, S)
-    expect(over(T)).toEqual(refused("buried"))
+    expect(over(T)).toEqual(renewed("buried"))
     epochs.bury(KEY)
-    expect(over(T)).toEqual({ ...refused("buried"), since: epochs.now() })
+    expect(over(T)).toEqual({ ...renewed("buried"), since: epochs.now() })
+    // Нижча версія слота не стосується, а схованому рядку переїзду не доводить.
+    expect(readRow(T, removedAt9(), 9, true)).toMatchObject({ renews: true })
+    expect(readRow(T, hiddenAt9(), 9)).toMatchObject({ renews: true })
+    expect(readRow(T, hiddenAt9(), 9, true)).not.toHaveProperty("renews")
+    expect(readRow(T, live(), 9)).not.toHaveProperty("renews")
+  })
+
+  it("no mark on the pair of the answer renews nothing, whatever refused", () => {
+    epochs.hide(KEY)
+    expect(readRow(T, removedAt9())).not.toHaveProperty("renews")
+    expect(readRow(T, removedAt9(), 9)).toEqual(written)
+    epochs = createEpochs({ seenMax: 9, tombstonesMax: 9, horizonBuckets: 64 })
+    verdict = createVerdict(epochs)
+    while (epochs.now() < 10) epochs.next()
+    epochs.hide(KEY)
+    epochs.buryPair(OBJECT, S)
+    for (const entry of [removedAt9(), hiddenAt9()])
+      expect(readRow(T, entry, 10)).toEqual(refused("buried"))
   })
 
   it("a lower version proves no move, whatever the pair says", () => {
@@ -350,7 +368,7 @@ describe("the row of a read", () => {
     deny(S, S)
     epochs.buryObject(OBJECT, epochs.next())
     expect(readRow(S)).toEqual(written)
-    expect(readRow(T)).toEqual(renewed("buried"))
+    expect(readRow(T)).toEqual(refused("buried"))
   })
 
   it("no mark: the same frozen answer", () => {

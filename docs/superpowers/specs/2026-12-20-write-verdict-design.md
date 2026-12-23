@@ -218,8 +218,9 @@ defects)`; один екземпляр, `session.verdict`, стоїть пору
   (Б1); зберігання позначок не змінюється.
 - `judge(kind, at, readEpoch, entry?) → Verdict` за таблицею А.2. `Verdict =
   { act: "write" } | { act: "hide"; reason: HideReason } | { act: "reject";
-  reason: RejectReason; since?: number; renews?: true }`. `renews` — відмовила
-  позначка на парі відповіді, тож сховище дає слоту `removed` свіжу епоху (А.2);
+  reason: RejectReason; since?: number; renews?: true }`. `renews` — на парі
+  відповіді, іншій за збережену, стоїть позначка, хоч би яка відмовила першою, тож
+  сховище дає схованому запису чи слоту `removed` свіжу епоху (А.2);
   `hide` живого запису дає її завжди. У `at` — ще два входи: `older` (вид
   `read`: версія відповіді порівнянна й нижча за збережену; порівнює її сховище,
   вердикт версій не знає) і `header` (вид `section` з невідомою парою: пара шапки
