@@ -334,6 +334,19 @@ export type Operation = z.infer<typeof operationSchema>
  */
 export const BATCH_MAX = 500
 
+// До #1249. Команда тримає advisory-замки ієрархій замикання до `COMMIT`, а
+// замок один на таблицю для всіх тенантів: доки йдуть фази цілей (близько 45 мс
+// кожна), чужі створення з батьком і зміни батька чекають не довше за
+// `lockTimeoutMs`. Тому межа — на транзакцію, а не на корінь; часу під замком
+// від явних операцій пакета й фаз `ctx.run` вона не обмежує.
+/**
+ * The most subordinate rows `markDeletion` may spread to in one command
+ * transaction, all roots together; past it the command fails with
+ * `command.invalid`, `reason: "subordinates-too-many"`. These phases also
+ * count towards {@link BATCH_MAX}.
+ */
+export const MARK_TARGETS_MAX = 50
+
 /**
  * A batch: a non-empty ordered list of at most `BATCH_MAX` operations run in
  * one transaction; a longer one fails with `reason: "batch-too-large"`, and a

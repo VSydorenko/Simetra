@@ -64,8 +64,17 @@ interface Branch {
   condition: string
 }
 
-/** Псевдонім рядка головної таблиці в `EXISTS` гілки. */
-const ROW = "r"
+/** Псевдонім рядка головної таблиці, над яким `rowConditions` будує умову. */
+export const ROW = "r"
+
+/** Факти умови рядка: контракти меж і прав та знімок. */
+export interface RowConditionInput {
+  contracts: Pick<
+    Contracts,
+    "access" | "roles" | "users" | "membership" | "membershipSources"
+  >
+  physical: PhysicalSnapshot
+}
 
 /**
  * DML, який судить предикат дії. Кастомна дія змінює наявний рядок — як
@@ -107,7 +116,13 @@ function boundaries(
 }
 
 /**
- * Гілка рядка пари. Читання об'єкта з `publicRead` судить RLS: умова
+ * Умова «дія дозволена над рядком `r`» без його ключа: кон'юнкти меж і права.
+ * Одна для `rights_require` і переліку цілей позначки (`mark-targets.ts`): обидва
+ * читають рядок повз RLS, тож друга копія меж розійшлася б із політиками мовчки.
+ * Носій `NULL` дає `NULL`, а не `false`: поза `WHERE` умову беруть лише як
+ * `(…) IS NOT TRUE`.
+ *
+ * Читання об'єкта з `publicRead` судить RLS: умова
  * політики плюс решта меж читання, без предикатів; умовного `publicRead` —
  * умова політики OR межа тенанта з предикатами (`<t>_scope_read` пропускає
  * опублікований рядок, а чернетку — лише за межею). Кожен викликач входить до
@@ -115,24 +130,17 @@ function boundaries(
  * `anonymous` definer-функції відмовляє `sql.declaration-anonymous-definer`,
  * а `check` на invoker-функції — `sql.declaration-check-form`.
  */
-function rowBranch(
+export function rowConditions(
   contract: RightsContract,
   action: string,
-  input: RequireInput,
-  visibleUsers: boolean
-): string {
+  input: RowConditionInput
+): string[] {
+  const visibleUsers = hasVisibleUsers(input.contracts)
   const main = must(mainTableOf(input.physical, contract.objectId))
   const access = input.contracts.access.find(
     (a) => a.table.schema === main.schema && a.table.name === main.name
   )
-  const key = main.primaryKey?.columns
-  if (key?.length !== 1) {
-    throw new Error(
-      `internal: the row target of ${contract.kindLabel} needs a single-column key`
-    )
-  }
   const read = action === "read" && access !== undefined
-  const row = `${ROW}.${quoteIdent(key[0]!)} = p_row`
   const rights = () =>
     `(${rightsCheck(contract, action, main, ROW, dmlOf(action))})`
   const usersKey = input.contracts.users?.keyColumn
@@ -142,29 +150,45 @@ function rowBranch(
       must(access).published,
       ROW
     )
-  const where =
-    read && opensPublishedRows(access)
-      ? // Умовний `publicRead` (`docs/architecture/rights.md`
-        // «Політики читання»): RLS — `<t>_public_read` OR (межа тенанта AND
-        // право `read`), бо межа пропускає опублікований рядок. Межа
-        // «Користувачів» діє, як і для будь-якого читання.
-        [
-          row,
-          ...(readBoundaries(access, visibleUsers).includes("users")
-            ? [usersBoundary(main, must(usersKey), ROW)]
-            : []),
-          `((${publicRead()}) OR (${[
-            ...(access.scope === undefined
-              ? []
-              : [tenantBoundary(access.scope, ROW)]),
-            rights(),
-          ].join(" AND ")}))`,
-        ]
-      : [
-          row,
-          ...boundaries(action, access, visibleUsers, main, usersKey),
-          read && opensEveryRow(access) ? `(${publicRead()})` : rights(),
-        ]
+  return read && opensPublishedRows(access)
+    ? // Умовний `publicRead` (`docs/architecture/rights.md`
+      // «Політики читання»): RLS — `<t>_public_read` OR (межа тенанта AND
+      // право `read`), бо межа пропускає опублікований рядок. Межа
+      // «Користувачів» діє, як і для будь-якого читання.
+      [
+        ...(readBoundaries(access, visibleUsers).includes("users")
+          ? [usersBoundary(main, must(usersKey), ROW)]
+          : []),
+        `((${publicRead()}) OR (${[
+          ...(access.scope === undefined
+            ? []
+            : [tenantBoundary(access.scope, ROW)]),
+          rights(),
+        ].join(" AND ")}))`,
+      ]
+    : [
+        ...boundaries(action, access, visibleUsers, main, usersKey),
+        read && opensEveryRow(access) ? `(${publicRead()})` : rights(),
+      ]
+}
+
+/** Гілка рядка пари: рядок `p_row`, над яким дія дозволена. */
+function rowBranch(
+  contract: RightsContract,
+  action: string,
+  input: RowConditionInput
+): string {
+  const key = must(mainTableOf(input.physical, contract.objectId)).primaryKey
+    ?.columns
+  if (key?.length !== 1) {
+    throw new Error(
+      `internal: the row target of ${contract.kindLabel} needs a single-column key`
+    )
+  }
+  const where = [
+    `${ROW}.${quoteIdent(key[0]!)} = p_row`,
+    ...rowConditions(contract, action, input),
+  ]
   return `EXISTS (SELECT 1 FROM ${qualified(contract.table)} ${ROW} WHERE ${where.join(" AND ")})`
 }
 
@@ -208,7 +232,6 @@ function branchesOf(input: RequireInput): {
   forms: Set<Form>
   byForm: Map<Form, Branch[]>
 } {
-  const visibleUsers = hasVisibleUsers(input.contracts)
   // Без функцій прав (проєкт без ролей) `simetra.rights_any` і решту не
   // створено: гілка кликала б неіснуючу функцію (`42883` замість `42501`), тож
   // функція запобіжника лишається без гілок — лише відмова.
@@ -235,7 +258,7 @@ function branchesOf(input: RequireInput): {
     )
     const condition =
       form === "row"
-        ? rowBranch(contract, action.action, input, visibleUsers)
+        ? rowBranch(contract, action.action, input)
         : form === "scope"
           ? scopeBranch(contract, action.action, must(access))
           : // Об'єкт без носіїв: предикати — булева форма права; неявного

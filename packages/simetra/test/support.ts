@@ -12,6 +12,7 @@ export {
   STARTER_KIT_SAMPLE,
   UNKNOWN_NODE_SAMPLE,
 } from "../src/model/runtime/__tests__/rich-text-sample"
+export * from "../src/compiler/__tests__/fixtures/mark-propagation"
 export * from "../src/compiler/__tests__/fixtures/promotion"
 export {
   ATTACHMENTS_TABLE,

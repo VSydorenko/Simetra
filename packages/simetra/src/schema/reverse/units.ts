@@ -1,4 +1,5 @@
 import {
+  FUNCTION_CLASSES,
   diagnostic,
   functionKey,
   keyIdentity,
@@ -41,6 +42,8 @@ export interface UnitFiles {
    * в колізію шляхів): ідентичність → шлях. Поруч із ним лягає декларація.
    */
   functionPaths: Map<string, string>
+  /** `.sql` кожної підпрограми, sidecar таблиці включно: ідентичність → шлях. */
+  routinePaths: Map<string, string>
 }
 
 const qualified = (schema: string, name: string) => `${schema}.${name}`
@@ -357,6 +360,7 @@ export function layoutUnits(
       : 1
   const files = new Map<string, string>()
   const functionPaths = new Map<string, string>()
+  const routinePaths = new Map<string, string>()
   const diagnostics: Diagnostic[] = []
   // Файлова система без регістру злила б `F.sql` і `f.sql` в один файл.
   const folded = new Map<string, string>()
@@ -384,6 +388,8 @@ export function layoutUnits(
       continue
     }
     folded.set(path.toLowerCase(), ordered[0]!.identity)
+    for (const u of ordered)
+      if (FUNCTION_CLASSES.has(u.class)) routinePaths.set(u.identity, path)
     if (!sidecarPaths.has(path))
       for (const u of ordered)
         if (u.class === "function") functionPaths.set(u.identity, path)
@@ -392,5 +398,5 @@ export function layoutUnits(
       `${ordered.map((u) => terminate(explicitVolatility(u, ctx.parse))).join("\n\n")}\n`
     )
   }
-  return { files, diagnostics, functionPaths }
+  return { files, diagnostics, functionPaths, routinePaths }
 }

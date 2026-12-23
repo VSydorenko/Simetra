@@ -297,6 +297,13 @@ or `NEW.version`, never a column of a transition (`posted`, `posted_at`,
 `posted_by_id`, `deletion_mark`, `published`: only its action writes it) and never replaces the row (`NEW := …`, `SELECT … INTO NEW`):
 it returns `NEW`, or `NULL` to skip the write, never `OLD` or a copy of the row.
 
+## Deletion mark on subordinate rows
+
+`markDeletion` of a group or an owner also marks or unmarks its subordinate rows
+(`hierarchyType`, `owners`). Which rows, the diagnostics
+(`catalog.owner-cycle`, `catalog.subordinate-unmarkable`) and the refusals
+(`subordinate`, `subordinates-too-many`): `references/deletion-mark.md`.
+
 ## Users, membership and rights
 
 People are platform data, not tables you write yourself: a users catalog

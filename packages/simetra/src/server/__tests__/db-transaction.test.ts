@@ -804,3 +804,25 @@ describe("the shell keeps what the body, the sender and the entry rely on", () =
     }
   )
 })
+
+// Один лік на `ctx.run` (по одній фазі) і перелік цілей (уся довжина разом).
+describe("the count of the phases the server starts", () => {
+  it.each<[string, number[], boolean[]]>([
+    [
+      "single phases and a list share it",
+      [1, 498, 1, 1],
+      [true, true, true, false],
+    ],
+    ["a list of exactly the limit fits", [500], [true]],
+    ["a list over the limit does not fit", [501], [false]],
+  ])("%s", async (_, counts, fits) => {
+    const { state } = stateOf()
+    const seen = await inTransaction(
+      state,
+      "write",
+      { claims: NO_CLAIMS, role: "command" },
+      async (tx) => counts.map((n) => tx.countSpawned(n))
+    )
+    expect(valueOrThrow(seen)).toEqual(fits)
+  })
+})
