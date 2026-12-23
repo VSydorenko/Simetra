@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type pg from "pg"
 import type { CompiledModel } from "simetra/compiler"
+import { COMMAND_SETTING, SESSION_CLAIMS_SETTING } from "simetra/model"
 import {
+  DENIAL_CASES,
   EVERYONE_ID,
   GRANT_FILE,
   ORG_ADMIN_ID,
@@ -12,20 +14,28 @@ import {
   PROJECT_ID,
   PROJECT_LEAD_ID,
   REGION_DIMENSION_ID,
+  REGION_NOTES_TABLE,
+  REGION_WRITER_ID,
   ROLE_FILE,
   SUPPORT_ID,
   TASK_ID,
   compileRights,
+  denialRoleId,
+  denialRoles,
   dimensionFunction,
   globalGrantsSource,
   grant,
   grantTable,
+  objects,
+  policyDomain,
   role,
   signalTopicDomain,
   singleTenantRights,
+  writableRegister,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../../src/compiler/__tests__/helpers"
 import { mainTableOf } from "../../src/compiler/contracts"
+import { SNAPSHOT_TABLES } from "../../src/compiler/rights/actor-snapshot"
 import {
   renderCondition,
   rightsPredicates,
@@ -38,7 +48,13 @@ import {
   mineEquivalence,
   roleGrantsEquivalence,
 } from "./closure-oracle"
-import { queryAs, queryAsOwner, claimsFor } from "./connection"
+import {
+  asRole,
+  claimsFor,
+  queryAs,
+  queryAsOwner,
+  setLocalSetting,
+} from "./connection"
 import { TASK, scopeKindModel, seedScopeKind } from "./rights-functions.support"
 import {
   type Delta,
@@ -46,6 +62,7 @@ import {
   actorClaims,
   assignmentRow,
   describeTransaction,
+  globalDeltaRow,
   inMaintenance,
   insert,
   orgDeltaRow,
@@ -601,6 +618,372 @@ describe("dimension value function of a service user", () => {
       .toEqual(keys(["A", "B"]))
     expect.soft(await as("h", tasks)).toEqual(keys(["tA", "tB"]))
     expect.soft(await as("S", tasks)).toEqual(keys(["tA"]))
+  })
+})
+
+/**
+ * `read` від імені `user` у точці збереження; `snapshot` — після запису в
+ * джерело прав, коли функції фактів читають знімок транзакції, а не живі
+ * таблиці.
+ */
+async function underRights<T>(
+  client: pg.Client,
+  user: string,
+  snapshot: boolean,
+  read: () => Promise<T>
+): Promise<T> {
+  const claims = claimsFor("user", user)
+  await client.query("SAVEPOINT under_rights")
+  try {
+    if (snapshot) {
+      await setLocalSetting(
+        client,
+        SESSION_CLAIMS_SETTING,
+        JSON.stringify(claims)
+      )
+      await setLocalSetting(
+        client,
+        COMMAND_SETTING,
+        JSON.stringify({
+          action: "update",
+          object: "users",
+          root: randomUUID(),
+        })
+      )
+      // Тригер оператора бере знімок і на нулі рядків.
+      await client.query("UPDATE public.users SET id = id WHERE false")
+    }
+    const { rows: taken } = await client.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM simetra.${SNAPSHOT_TABLES.header.name} WHERE xid = txid_current() AND fact = 'rights'`
+    )
+    expect(taken[0]!.n, "the rights snapshot is taken").toBe(snapshot ? 1 : 0)
+    await asRole(client, "user", claims)
+    return await read()
+  } finally {
+    await client.query("ROLLBACK TO SAVEPOINT under_rights")
+  }
+}
+
+/**
+ * Дельта `deny write` чи `deny read` знімає `append` (ADR-0205). Віднімання в
+ * базі має дві форми — вікно тіла прав і `EXCEPT` у `rights_role_grants`, —
+ * тож кожен випадок читають усі шляхи: живе, збережене й парне. Таблиця та
+ * сама, що для ролі в коді (`rights-expand.test.ts`).
+ */
+describe("a denial delta of write or read removes append (ADR-0205)", () => {
+  const tx = describeTransaction()
+  const users: string[] = []
+  let late = ""
+  let lateRole = ""
+
+  beforeAll(async () => {
+    const result = await compileRights(
+      policyDomain(denialRoles(false), profileLayer())
+    )
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const client = await tx.open()
+    await deploy(client, result.model!)
+    const org = randomUUID()
+    await insert(client, "organization", { id: org })
+    const holder = async (archetype: string, deltas: Delta[]) => {
+      const user = await signUp(client)
+      const member = randomUUID()
+      const customRole = randomUUID()
+      await insert(client, "org_member", {
+        id: member,
+        org_id: org,
+        user_id: user,
+      })
+      await insert(client, "org_roles", {
+        id: customRole,
+        org_id: org,
+        archetype,
+      })
+      for (const [i, delta] of deltas.entries())
+        await insert(
+          client,
+          "org_roles_delta",
+          orgDeltaRow(org, customRole, i + 1, delta)
+        )
+      await insert(client, "org_role_assignments", {
+        org_id: org,
+        ...assignmentRow(member, { customRole }),
+      })
+      return { user, customRole }
+    }
+    for (const [index, { change }] of DENIAL_CASES.entries())
+      users.push((await holder(denialRoleId(index), change.map(delta))).user)
+    // Архетип без прав на регістр: заборона стоїть у ролі наперед.
+    const early = await holder(ORG_MEMBER_ROLE_ID, [
+      delta(["deny", "write", "region"]),
+    ])
+    late = early.user
+    lateRole = early.customRole
+  })
+
+  afterAll(() => tx.close())
+
+  type Change = (typeof DENIAL_CASES)[number]["change"][number]
+  function delta([effect, action, extent]: Change): Delta {
+    return extent === "any"
+      ? [effect, REGION_NOTES_TABLE, action, extent]
+      : [effect, REGION_NOTES_TABLE, action, "dimension", REGION_DIMENSION_ID]
+  }
+  const ROWS = `SELECT coalesce(json_agg(json_build_array(m.action, CASE m.extent WHEN 'dimension' THEN 'region' ELSE m.extent END) ORDER BY m.action, m.extent), '[]') AS v FROM`
+  const mineOf = (args: string) =>
+    `${ROWS} simetra.rights_mine(${args}) m WHERE m.object = '${REGION_NOTES_TABLE}'`
+  const READS = {
+    all: mineOf(""),
+    append: mineOf(`'append', '${REGION_NOTES_TABLE}'`),
+    write: mineOf(`'write', '${REGION_NOTES_TABLE}'`),
+    hasAppend: value(
+      `simetra.has_right('append', '${REGION_NOTES_TABLE}', 'dimension', '${REGION_DIMENSION_ID}'::uuid)`
+    ),
+  }
+
+  /** Відповіді `READS` від імені `user`; `snapshot` — після запису прав. */
+  const readsOf = (user: string, snapshot: boolean) =>
+    underRights(tx.client(), user, snapshot, async () => {
+      const out: Record<string, unknown> = {}
+      for (const [name, sql] of Object.entries(READS)) {
+        const { rows } = await tx.client().query<{ v: unknown }>(sql)
+        out[name] = rows[0]!.v
+      }
+      return out
+    })
+  const expectedReads = (rows: (typeof DENIAL_CASES)[number]["expected"]) => ({
+    all: rows,
+    append: rows.filter(([action]) => action === "append"),
+    write: rows,
+    // `has_right` питає рівно свій обсяг: рядок `any` за нього не відповідає.
+    hasAppend: rows.some(
+      ([action, extent]) => action === "append" && extent === "region"
+    ),
+  })
+
+  it.each(DENIAL_CASES.map((c, index) => ({ ...c, index })))(
+    "$name",
+    async ({ index, change, expected }) => {
+      const want = expectedReads(expected)
+      expect.soft(await readsOf(users[index]!, false), "live").toEqual(want)
+      expect.soft(await readsOf(users[index]!, true), "snapshot").toEqual(want)
+      const deltas = change
+        .map(delta)
+        .map(([effect, object, action, extent, dimension = null]) => ({
+          effect,
+          object,
+          action,
+          extent,
+          dimension,
+        }))
+      const { rows } = await tx
+        .client()
+        .query<{ v: unknown }>(
+          `${ROWS} simetra.rights_role_grants('scope', $1, $2, $3::jsonb) m`,
+          [ORG_KIND_ID, denialRoleId(index), JSON.stringify(deltas)]
+        )
+      expect.soft(rows[0]!.v, "rights_role_grants").toEqual(expected)
+    }
+  )
+
+  it("an earlier deny write removes append the archetype gets later", async () => {
+    expect(await readsOf(late, false)).toEqual(expectedReads([]))
+    await inMaintenance(tx.client(), () =>
+      tx
+        .client()
+        .query("UPDATE public.org_roles SET archetype = $1 WHERE id = $2", [
+          REGION_WRITER_ID,
+          lateRole,
+        ])
+    )
+    const want = expectedReads([["read", "region"]])
+    expect.soft(await readsOf(late, false), "live").toEqual(want)
+    expect.soft(await readsOf(late, true), "snapshot").toEqual(want)
+  })
+})
+
+/**
+ * Тіло прав читає дельти `deny` лише кастомних ролей актора. Повний набір прав
+ * від цього не залежить: кожна роль знімає лише своє, а чужа — нічого.
+ * Очікування — літерали, а не друга копія запиту.
+ */
+describe("a denial delta applies to its own custom role only", () => {
+  const tx = describeTransaction()
+  const NOTES_ALL_ID = uuid(6890)
+  const users: Record<string, string> = {}
+  const scopes: Record<string, string> = {}
+
+  beforeAll(async () => {
+    const result = await compileRights(
+      policyDomain(
+        writableRegister(),
+        {
+          [ROLE_FILE("NotesAll")]: role(
+            NOTES_ALL_ID,
+            "NotesAll",
+            { scopeKind: "org" },
+            {
+              grants: [
+                grant(
+                  objects(["InformationRegister", "RegionNotes"]),
+                  ["read", "append", "write"],
+                  "any"
+                ),
+              ],
+            }
+          ),
+          [ROLE_FILE("Support")]: {
+            grants: [
+              grant(
+                objects(["Document", "Announcement"]),
+                ["read", "create"],
+                "any"
+              ),
+            ],
+          },
+        },
+        profileLayer()
+      )
+    )
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const client = await tx.open()
+    await deploy(client, result.model!)
+    for (const org of ["A", "B"]) {
+      scopes[org] = randomUUID()
+      await insert(client, "organization", { id: scopes[org] })
+    }
+    const orgRole = async (org: string, deltas: Delta[]) => {
+      const id = randomUUID()
+      await insert(client, "org_roles", {
+        id,
+        org_id: scopes[org],
+        archetype: NOTES_ALL_ID,
+      })
+      for (const [i, delta] of deltas.entries())
+        await insert(
+          client,
+          "org_roles_delta",
+          orgDeltaRow(scopes[org]!, id, i + 1, delta)
+        )
+      return id
+    }
+    const globalRole = async (delta: Delta) => {
+      const id = randomUUID()
+      await insert(client, "global_roles", { id, archetype: SUPPORT_ID })
+      await insert(client, "global_roles_delta", globalDeltaRow(id, 1, delta))
+      return id
+    }
+    const member = async (
+      user: string,
+      org: string,
+      assignment: { archetype: string } | { customRole: string }
+    ) => {
+      users[user] ??= await signUp(client)
+      const id = randomUUID()
+      await insert(client, "org_member", {
+        id,
+        org_id: scopes[org],
+        user_id: users[user],
+      })
+      await insert(client, "org_role_assignments", {
+        org_id: scopes[org],
+        ...assignmentRow(id, assignment),
+      })
+    }
+    // Три кастомні ролі двох рівнів, у кожної своя заборона.
+    await member("several", "A", {
+      customRole: await orgRole("A", [
+        notes("deny", "write", "any"),
+        notes("deny", "write", "dimension"),
+      ]),
+    })
+    await member("several", "B", {
+      customRole: await orgRole("B", [notes("deny", "append", "dimension")]),
+    })
+    const held = await globalRole(["deny", "announcement", "create", "any"])
+    await insert(
+      client,
+      "global_role_assignments",
+      assignmentRow(users.several!, { customRole: held })
+    )
+    // Чужі ролі того самого архетипу: сусід у тому самому тенанті знімає все, а
+    // глобальну роль без носія не має ніхто.
+    await member("denied", "A", {
+      customRole: await orgRole("A", [
+        notes("deny", "read", "any"),
+        notes("deny", "read", "dimension"),
+        notes("deny", "write", "any"),
+        notes("deny", "write", "dimension"),
+      ]),
+    })
+    await globalRole(["deny", "announcement", "read", "any"])
+    await member("undenied", "A", { customRole: await orgRole("A", []) })
+    await member("plain", "A", { archetype: NOTES_ALL_ID })
+  })
+
+  afterAll(() => tx.close())
+
+  function notes(
+    effect: Delta[0],
+    action: string,
+    extent: "any" | "dimension"
+  ): Delta {
+    return extent === "any"
+      ? [effect, REGION_NOTES_TABLE, action, extent]
+      : [effect, REGION_NOTES_TABLE, action, extent, REGION_DIMENSION_ID]
+  }
+
+  /** Усі права на `RegionNotes` у тенанті `org`. */
+  const ALL = (org: string) =>
+    ["append", "read", "write"].flatMap((action) =>
+      ["any", "dimension"].map(
+        (extent) => `scope ${org} ${REGION_NOTES_TABLE} ${action} ${extent}`
+      )
+    )
+  /** Роль «кожного користувача» домену: кожен читає власний рядок. */
+  const SELF = "everyUser - users read own"
+  const EXPECTED: [user: string, rights: string[]][] = [
+    [
+      "several",
+      [
+        SELF,
+        "global - announcement read any",
+        "scope A region_notes read any",
+        "scope A region_notes read dimension",
+        "scope B region_notes append any",
+        "scope B region_notes read any",
+        "scope B region_notes read dimension",
+        "scope B region_notes write any",
+        "scope B region_notes write dimension",
+      ],
+    ],
+    ["denied", [SELF]],
+    ["undenied", [SELF, ...ALL("A")]],
+    ["plain", [SELF, ...ALL("A")]],
+  ]
+
+  it.each(EXPECTED)("%s: the full set of rights", async (user, expected) => {
+    for (const snapshot of [false, true]) {
+      const rights = await underRights(
+        tx.client(),
+        users[user]!,
+        snapshot,
+        async () => {
+          const { rows } = await tx.client().query<{
+            level: string
+            scope: string | null
+            right: string
+          }>(`SELECT m.level, m.scope, concat_ws(' ', m.object, m.action, m.extent) AS "right" FROM simetra.rights_mine() m`)
+          return rows
+            .map(({ level, scope, right }) => {
+              const org = Object.keys(scopes).find((k) => scopes[k] === scope)
+              return `${level} ${org ?? "-"} ${right}`
+            })
+            .sort()
+        }
+      )
+      expect.soft(rights, snapshot ? "snapshot" : "live").toEqual(expected)
+    }
   })
 })
 

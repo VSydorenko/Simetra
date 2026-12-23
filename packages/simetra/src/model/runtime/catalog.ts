@@ -263,6 +263,85 @@ export const runtimePostTargetSchema = runtimeCommandTargetSchema.extend({
 /** SHA-256 hex of the canonical form of a canonical form (an entry's operations, a register read form). */
 export const kernelHashSchema = z.string().regex(/^[0-9a-f]{64}$/)
 
+/**
+ * A rights carrier of a catalog entry (`docs/architecture/client-data.md` «Кеш прав клієнта»): a header attribute by
+ * its logical name or the key itself.
+ */
+export const catalogRightsCarrierSchema = z.union([
+  z.strictObject({ attribute: z.string() }),
+  z.strictObject({ key: z.literal(true) }),
+])
+
+/**
+ * Whose id a carrier holds: the user's, or my member's of a scope kind.
+ */
+// Не `membership`: це ім'я в каталозі — серверний факт довідника членства.
+export const catalogRightsSubjectSchema = z.union([
+  z.strictObject({ users: z.literal(true) }),
+  z.strictObject({ scopeKind: z.string() }),
+])
+
+/**
+ * An extent a grant may limit an action to (`docs/architecture/rights.md`
+ * «Обсяг: власність, контейнер, вимір»).
+ */
+export const catalogRightsExtentSchema = z.discriminatedUnion("form", [
+  z.strictObject({ form: z.literal("any") }),
+  z.strictObject({ form: z.literal("own") }),
+  z.strictObject({ form: z.literal("dimension"), dimensionId: z.guid() }),
+])
+
+/**
+ * The rights contract of a catalog object or register (`docs/architecture/client-data.md` «Кеш прав клієнта»): what the client
+ * rights evaluator needs to judge an action without the database.
+ */
+export const catalogRightsSchema = z.strictObject({
+  /** A vocabulary word or the UUID of a custom action, with its extents. */
+  actions: z.array(
+    z.strictObject({
+      action: z.string(),
+      extents: z.array(catalogRightsExtentSchema),
+    })
+  ),
+  ownership: z.array(
+    z.strictObject({
+      carrier: catalogRightsCarrierSchema,
+      owner: catalogRightsSubjectSchema,
+    })
+  ),
+  access: z.array(
+    z.strictObject({
+      dimensionId: z.guid(),
+      carrier: catalogRightsCarrierSchema,
+      /**
+       * A rights signal follows every change of the dimension values: a
+       * relation of a registry kind. A dimension function or an adopted
+       * `CustomTable` relation freshens only by interval.
+       */
+      fresh: z.boolean(),
+      /** The relation subject; a dimension function has none. */
+      subject: catalogRightsSubjectSchema.optional(),
+    })
+  ),
+  binding: z
+    .strictObject({
+      containerId: z.guid(),
+      carrier: catalogRightsCarrierSchema,
+    })
+    .optional(),
+  /** The `RESTRICTIVE` read boundaries of the main table. */
+  readBoundary: z.array(z.enum(["tenant", "users"])),
+  /** A scope kind root; `author` — the carrier `create@own` judges. */
+  root: z
+    .strictObject({ author: catalogRightsCarrierSchema.optional() })
+    .optional(),
+  /**
+   * The set function of the object's scope kind: generated from membership
+   * or verbatim SQL. Only on a scoped object.
+   */
+  scopeSet: z.enum(["membership", "verbatim"]).optional(),
+})
+
 /** Роль поля регістра: вимір, ресурс чи реквізит (`docs/architecture/registers.md` «Каталог рантайму»). */
 export const registerFieldRoleSchema = z.enum([
   "dimension",
@@ -322,6 +401,12 @@ export const catalogEntryRegisterSchema = z.strictObject({
   ),
   readHash: kernelHashSchema,
   signal: z.boolean(),
+  /**
+   * Контракт прав, як в об'єкта, — лише в незалежного регістра відомостей:
+   * решту регістрів пише проведення. Право на дію не означає, що операція запису
+   * регістра вже є.
+   */
+  rights: catalogRightsSchema.optional(),
 })
 
 const runtimeRegisterTableSchema = registerTableSchema.extend({
@@ -476,85 +561,6 @@ export function registerIssues(
  */
 export const runtimeRootCreateSchema = z.strictObject({
   membership: z.string().optional(),
-})
-
-/**
- * A rights carrier of a catalog entry (`docs/architecture/client-data.md` «Кеш прав клієнта»): a header attribute by
- * its logical name or the key itself.
- */
-export const catalogRightsCarrierSchema = z.union([
-  z.strictObject({ attribute: z.string() }),
-  z.strictObject({ key: z.literal(true) }),
-])
-
-/**
- * Whose id a carrier holds: the user's, or my member's of a scope kind.
- */
-// Не `membership`: це ім'я в каталозі — серверний факт довідника членства.
-export const catalogRightsSubjectSchema = z.union([
-  z.strictObject({ users: z.literal(true) }),
-  z.strictObject({ scopeKind: z.string() }),
-])
-
-/**
- * An extent a grant may limit an action to (`docs/architecture/rights.md`
- * «Обсяг: власність, контейнер, вимір»).
- */
-export const catalogRightsExtentSchema = z.discriminatedUnion("form", [
-  z.strictObject({ form: z.literal("any") }),
-  z.strictObject({ form: z.literal("own") }),
-  z.strictObject({ form: z.literal("dimension"), dimensionId: z.guid() }),
-])
-
-/**
- * The rights contract of a catalog object (`docs/architecture/client-data.md` «Кеш прав клієнта»): what the client
- * rights evaluator needs to judge an action without the database.
- */
-export const catalogRightsSchema = z.strictObject({
-  /** A vocabulary word or the UUID of a custom action, with its extents. */
-  actions: z.array(
-    z.strictObject({
-      action: z.string(),
-      extents: z.array(catalogRightsExtentSchema),
-    })
-  ),
-  ownership: z.array(
-    z.strictObject({
-      carrier: catalogRightsCarrierSchema,
-      owner: catalogRightsSubjectSchema,
-    })
-  ),
-  access: z.array(
-    z.strictObject({
-      dimensionId: z.guid(),
-      carrier: catalogRightsCarrierSchema,
-      /**
-       * A rights signal follows every change of the dimension values: a
-       * relation of a registry kind. A dimension function or an adopted
-       * `CustomTable` relation freshens only by interval.
-       */
-      fresh: z.boolean(),
-      /** The relation subject; a dimension function has none. */
-      subject: catalogRightsSubjectSchema.optional(),
-    })
-  ),
-  binding: z
-    .strictObject({
-      containerId: z.guid(),
-      carrier: catalogRightsCarrierSchema,
-    })
-    .optional(),
-  /** The `RESTRICTIVE` read boundaries of the main table. */
-  readBoundary: z.array(z.enum(["tenant", "users"])),
-  /** A scope kind root; `author` — the carrier `create@own` judges. */
-  root: z
-    .strictObject({ author: catalogRightsCarrierSchema.optional() })
-    .optional(),
-  /**
-   * The set function of the object's scope kind: generated from membership
-   * or verbatim SQL. Only on a scoped object.
-   */
-  scopeSet: z.enum(["membership", "verbatim"]).optional(),
 })
 
 /**

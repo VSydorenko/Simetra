@@ -9,10 +9,13 @@ import {
   MEMBER_REGION_ID,
   ORG_KIND_ID,
   TASK_FILE,
+  SUBJECT_PRICE_FILE,
+  SUBJECT_PRICE_ID,
   TASK_ID,
   compileRights,
   globalConstant,
   languagesLayer,
+  periodicRegister,
   policyDomain,
   rightsFiles,
   writableRegister,
@@ -20,8 +23,6 @@ import {
 import { uuid } from "./helpers"
 
 const STOCK_FILE = "accumulation-registers/RegionStock/RegionStock.meta.json"
-const MEMBER_REGION_FILE =
-  "information-registers/MemberRegion/MemberRegion.meta.json"
 
 function errors(result: Awaited<ReturnType<typeof compileRights>>) {
   return result.diagnostics.filter((d) => d.severity === "error")
@@ -83,7 +84,11 @@ describe("rights contract", () => {
     expect(ids).toEqual([...ids].sort())
     expect(ids).toContain(MEMBER_REGION_ID)
     const register = rights.find((c) => c.objectId === MEMBER_REGION_ID)!
-    expect(register.actions.map((a) => a.action)).toEqual(["read", "write"])
+    expect(register.actions.map((a) => [a.action, a.requires])).toEqual([
+      ["read", []],
+      ["append", []],
+      ["write", ["append", "read"]],
+    ])
     // «Користувачі» без скоупу: вид скоупу в контракті не вказано.
     const users = result.model!.objects.find((o) => o.name === "Users")!
     expect(rights.find((c) => c.objectId === users.id)!.scopeKindId).toBe(
@@ -288,13 +293,13 @@ describe("rights contract", () => {
 
   it("refuses tabular section effects on a kind without tabular sections", async () => {
     const result = await compileRights(
-      rightsFiles({
-        [MEMBER_REGION_FILE]: {
+      policyDomain(periodicRegister(), {
+        [SUBJECT_PRICE_FILE]: {
           customActions: [
             {
               id: uuid(7761),
               name: "approve",
-              effects: { header: ["region"], tabularSections: true },
+              effects: { header: ["price"], tabularSections: true },
             },
           ],
         },
@@ -314,21 +319,21 @@ describe("rights contract", () => {
 
   it("accepts header effects on an independent information register", async () => {
     const contract = await contractOf(
-      rightsFiles({
-        [MEMBER_REGION_FILE]: {
+      policyDomain(periodicRegister(), {
+        [SUBJECT_PRICE_FILE]: {
           customActions: [
             {
               id: uuid(7771),
               name: "approve",
-              effects: { header: ["region"] },
+              effects: { header: ["price"] },
             },
           ],
         },
       }),
-      MEMBER_REGION_ID
+      SUBJECT_PRICE_ID
     )
     expect(contract.actions.find((a) => a.name === "approve")?.effects).toEqual(
-      { dml: ["update"], header: ["region_id"], tabularSections: false }
+      { dml: ["update"], header: ["price"], tabularSections: false }
     )
   })
 
@@ -433,7 +438,8 @@ describe("rights contract", () => {
       ["task", "markDeletion", []],
       ["task", "post", []],
       ["task", "read", []],
-      ["region_notes", "write", ["insert", "update", "delete"]],
+      ["region_notes", "append", ["insert"]],
+      ["region_notes", "write", ["update", "delete"]],
       ["rate", "update", ["insert", "update"]],
     ])("%s: %s has natural %j", async (label, action, natural) => {
       const found = (await byLabel(label)).actions.find(
@@ -603,7 +609,7 @@ describe("rights contract", () => {
       }
     )
 
-    // Шапка кастомної дії довідника (вид з `commandWrites`) називає лише
+    // Шапка кастомної дії довідника (вид з ядром команд) називає лише
     // колонки зміни ролі команд — те саме джерело, що й грант
     // (`docs/architecture/rights.md` «Словник дій і граф вимог»). Колонка
     // переходу — у гранті зміни, тож її відмовляє лише власне правило.
@@ -688,7 +694,7 @@ describe("rights contract", () => {
       }
     )
 
-    // Документ — вид з `commandWrites`: його шапка теж називає лише колонки
+    // Документ — вид з ядром команд: його шапка теж називає лише колонки
     // зміни ролі команд, тож службові колонки відмовляє те саме
     // правило, що й для довідника; `number` і `date` — у гранті зміни.
     it.each(["ref", "createdAt", "updatedAt", "version"])(
@@ -707,6 +713,33 @@ describe("rights contract", () => {
       "a document custom action naming update column %s is not refused as immutable",
       async (name) => {
         expect(await headerErrors(TASK_FILE, name)).toEqual([])
+      }
+    )
+
+    // Ключ запису поза грантом зміни, тож шапка дії його не називає.
+    it.each([
+      ["region", "immutableColumn"],
+      ["subject", "immutableColumn"],
+      ["period", "immutableColumn"],
+      ["price", undefined],
+      ["comment", undefined],
+    ])(
+      "a custom action of an independent register naming %s follows the update grant",
+      async (name, reason) => {
+        const result = await compileRights(
+          policyDomain(periodicRegister(), {
+            [SUBJECT_PRICE_FILE]: {
+              customActions: [
+                { id: uuid(7901), name: "stamp", effects: { header: [name] } },
+              ],
+            },
+          })
+        )
+        expect(errors(result).map((d) => [d.code, d.params])).toEqual(
+          reason === undefined
+            ? []
+            : [["rights.custom-action-effects", { action: "stamp", reason }]]
+        )
       }
     )
 

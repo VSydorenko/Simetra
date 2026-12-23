@@ -1,7 +1,9 @@
 import {
   KIND_REGISTRY,
+  periodColumn,
   standardLogicalName,
   transitionWrittenColumns,
+  type Attribute,
   type AttributeCase,
   type PhysicalColumn,
   type StandardColumnDef,
@@ -64,6 +66,58 @@ export function standardColumn<C extends StandardCarrier>(
       `internal: missing standard column ${table.name}.${def.logicalName}`
     )
   return found
+}
+
+/**
+ * Фізичні колонки запису регістра за частинами; `key` — ключ запису (носій
+ * скоупу, виміри, період) у порядку обмеження бази, `fields` — ресурси й
+ * реквізити. Одне джерело для контракту регістра й грантів ролі команд. Колонки
+ * поза описом (`singleton`, реєстратор, копії) не входять у жодну частину.
+ */
+export function recordColumnsOf(
+  register: { kind: string; data: unknown },
+  table: { columns: readonly PhysicalColumn[] },
+  attributeCase: AttributeCase
+): Record<
+  | "carrier"
+  | "dimensions"
+  | "period"
+  | "resources"
+  | "attributes"
+  | "key"
+  | "fields",
+  PhysicalColumn[]
+> {
+  const data = register.data as Record<
+    "dimensions" | "resources" | "attributes",
+    readonly Pick<Attribute, "id">[]
+  >
+  const columnsOf = (elements: readonly Pick<Attribute, "id">[]) => {
+    const ids = new Set(elements.map((e) => e.id))
+    return table.columns.filter(
+      (c) =>
+        c.origin.elementId !== undefined &&
+        c.origin.copyOf === undefined &&
+        ids.has(c.origin.elementId)
+    )
+  }
+  const carrier = table.columns.filter(
+    (c) => c.origin.scopeKindId !== undefined
+  )
+  const dimensions = columnsOf(data.dimensions)
+  const periodOf = findStandardColumn(table, periodColumn(), attributeCase)
+  const period = periodOf === undefined ? [] : [periodOf]
+  const resources = columnsOf(data.resources)
+  const attributes = columnsOf(data.attributes)
+  return {
+    carrier,
+    dimensions,
+    period,
+    resources,
+    attributes,
+    key: [...carrier, ...dimensions, ...period],
+    fields: [...resources, ...attributes],
+  }
 }
 
 /** Колонка стандартна (виведена з реєстру), а не реквізит чи службова. */

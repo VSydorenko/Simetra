@@ -24,6 +24,7 @@ import { findStandardColumn } from "../standard-column"
 import {
   LANGUAGES_TABLE,
   ORGANIZATION_FILE,
+  SUBJECT_PRICE_FILE,
   TICKET_FILE,
   USERS_FILE,
   catalog,
@@ -33,6 +34,7 @@ import {
   adminRoles,
   languagesLayer,
   objects,
+  periodicRegister,
   policyDomain,
   refAttribute,
   scopeRootCarrier,
@@ -43,6 +45,7 @@ import {
   writeRoles,
   type Layer,
 } from "./fixtures/rights"
+import { postingK3Layer } from "./fixtures/posting-k3"
 import { uuid } from "./helpers"
 import { snakeCaseTwin } from "./fixtures/snake-case"
 
@@ -729,6 +732,28 @@ it.each(["ticket_save", "ticket_mark_targets"])(
     ).toEqual([{ file: TICKET_FILE, name }])
   }
 )
+
+// Ядро набору записів має одну функцію, `<регістр>_write`: імена ядра об'єкта
+// лишаються застосункові. Без форми з даних резерв дістав би й підлеглий регістр.
+it.each([
+  ["subject_price_write", [SUBJECT_PRICE_FILE]],
+  ["subject_price_save", []],
+  ["subject_price_mark_deletion", []],
+  ["subject_price_create_root", []],
+  ["report_note_write", []],
+])("the register function name %s is reserved in %j", async (name, files) => {
+  const { diagnostics } = await compiledPolicyDomain(
+    {
+      "sql/public/clash.sql": `CREATE FUNCTION public.${name}() RETURNS integer LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT 1 $$;`,
+    },
+    [periodicRegister(), postingK3Layer()]
+  )
+  expect(
+    diagnostics
+      .filter((d) => d.severity === "error")
+      .map((d) => [d.code, d.file, d.params?.name])
+  ).toEqual(files.map((file) => ["physical.function-duplicate", file, name]))
+})
 
 // Ребра тіла — ідентичності за правилом `identity.ts` (спека П2 §3): функція й
 // таблиця з ім'ям у лапках мають своє ребро, а однойменна в нижньому

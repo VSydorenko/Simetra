@@ -191,6 +191,7 @@
                               "delete",
                               "post",
                               "unpost",
+                              "append",
                               "write",
                               "publish",
                               "unpublish",

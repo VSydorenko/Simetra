@@ -62,6 +62,9 @@ export const CATALOG_COMMAND_LABELS = {
   unpublish: "unpublish",
 } as const
 
+/** Мітки імен функцій ядра набору записів (незалежний регістр відомостей). */
+export const RECORD_SET_LABELS = { write: "write" } as const
+
 /**
  * Перевірка рядка членства творця кореня (спека П4 §6.13):
  * `<членство>_simetra_member_check` у схемі таблиці членства. Ім'я обрізає
@@ -218,8 +221,8 @@ export type CommandReference =
     }
 
 /**
- * Контракти ядра (спека П4 §6.6): лише основні таблиці об'єктів виду з
- * `commandWrites`, що мають запис ролі команд (`AccessContract.command`) і хоч
+ * Контракти ядра (спека П4 §6.6): лише основні таблиці об'єктів з
+ * ядром форми `object`, що мають запис ролі команд (`AccessContract.command`) і хоч
  * одну дію з записом. Ключі `p_item` — з того самого `AccessContract.command`,
  * з якого рендеряться гранти: розсинхрон ключа й гранту неможливий побудовою.
  * Викликається на моделі без помилок.
@@ -255,7 +258,7 @@ export function catalogCommandContracts(input: {
         command === undefined ||
         object === undefined ||
         rights === undefined ||
-        KIND_REGISTRY[object.kind].commandWrites !== true ||
+        KIND_REGISTRY[object.kind].commandKernel?.(object.data) !== "object" ||
         !writesByCommandContract(rights)
       ) {
         return []

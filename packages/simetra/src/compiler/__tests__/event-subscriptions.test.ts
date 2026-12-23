@@ -15,10 +15,12 @@ import {
   COUNT_COMMENT_FILE,
   COUNT_COMMENT_SQL_FILE,
   PROJECT_FILE,
+  periodicRegister,
   policyDomain,
   tenantOperator,
   tenantSelfService,
 } from "./fixtures/rights"
+import { postingK3Layer } from "./fixtures/posting-k3"
 
 const SUBSCRIPTION = "event-subscriptions/StampContract/StampContract.meta.json"
 const HANDLER_FILE = "sql/app/stamp.sql"
@@ -926,6 +928,99 @@ describe("EventSubscription", () => {
             "onWrite"
           )
         ).toEqual([])
+      })
+    })
+
+    // Ключ запису тримає лише колонковий грант, а присвоєння тригера він не
+    // судить (доказ на базі — `command-grants.db.test.ts`).
+    describe("and the record key of an independent register", () => {
+      const PRICE = { kind: "InformationRegister", name: "SubjectPrice" }
+      const NOTE = { kind: "InformationRegister", name: "ReportNote" }
+      const TASK = { kind: "Catalog", name: "TaskComment" }
+      const keyFound = async (
+        body: string,
+        sources: unknown[] = [PRICE],
+        event = "beforeWrite"
+      ) => {
+        const files = policyDomain(periodicRegister(), postingK3Layer(), {
+          [COUNT_COMMENT_FILE]: { event, sources },
+        })
+        files.set(
+          COUNT_COMMENT_SQL_FILE,
+          `CREATE FUNCTION public.count_comment() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ ${body} $$;`
+        )
+        // Шар проведення попереджає про вид скоупу без читача — не предмет тут.
+        return (await compile(await acceptDebt(files))).diagnostics
+          .filter((d) => d.severity === "error")
+          .map((d) => [d.code, d.file, d.pointer, d.params?.problem])
+      }
+      const refused = (problem: string, code = "record-key") => [
+        [
+          `subscription.handler-assigns-${code}`,
+          COUNT_COMMENT_FILE,
+          "/handler",
+          problem,
+        ],
+      ]
+
+      it.each([
+        ["the scope", "NEW.org_id := NULL;", "new.org_id"],
+        ["a dimension", "NEW.region_id := NULL;", "new.region_id"],
+        [
+          "the type of a polymorphic dimension",
+          "NEW.subject_type := 'region';",
+          "new.subject_type",
+        ],
+        [
+          "the id of a polymorphic dimension",
+          "NEW.Subject_Id := NULL;",
+          "new.subject_id",
+        ],
+        ["the period", "NEW.period := now();", "new.period"],
+        ["the whole row", "NEW := OLD;", "new"],
+      ])("refuses to assign %s", async (_, statement, problem) => {
+        expect(await keyFound(`BEGIN ${statement} RETURN NEW; END`)).toEqual(
+          refused(problem)
+        )
+      })
+
+      it("refuses to return another row", async () => {
+        expect(await keyFound("BEGIN RETURN OLD; END")).toEqual(
+          refused("RETURN OLD")
+        )
+      })
+
+      it("leaves resources, attributes and an AFTER event alone", async () => {
+        expect(
+          await keyFound(
+            "BEGIN NEW.price := 1; NEW.comment := 'x'; RETURN NEW; END"
+          )
+        ).toEqual([])
+        expect(
+          await keyFound(
+            "BEGIN NEW.region_id := NULL; RETURN NEW; END",
+            [PRICE],
+            "onWrite"
+          )
+        ).toEqual([])
+      })
+
+      // Ознака — форма ядра з даних об'єкта, а не вид: підлеглий регістр пише
+      // проведення.
+      it("does not judge a subordinate register", async () => {
+        expect(
+          await keyFound("BEGIN NEW.org_id := NULL; RETURN NEW; END", [NOTE])
+        ).toEqual([])
+      })
+
+      it("tells the mechanics of another source from the key", async () => {
+        const both = [TASK, PRICE]
+        expect(
+          await keyFound("BEGIN NEW.version := 1; RETURN NEW; END", both)
+        ).toEqual(refused("new.version", "mechanics"))
+        expect(
+          await keyFound("BEGIN NEW.period := now(); RETURN NEW; END", both)
+        ).toEqual(refused("new.period"))
       })
     })
   })

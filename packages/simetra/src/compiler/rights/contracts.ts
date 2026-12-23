@@ -325,6 +325,7 @@ function rightsContract(
       action: a.name,
       name: a.name,
       requires: [...must(closed.get(a.name))],
+      ...(a.deniedWith ? { deniedWith: [...a.deniedWith] } : {}),
       effects: {
         dml: [...a.effects.dml],
         header: a.platform
@@ -746,6 +747,13 @@ export function rightsProjection(
     objectNames: new Map(objects.map((o) => [must(o.id), o.name])),
     dimensionNames: new Map(
       project.accessDimensions.map((d) => [must(d.id), d.name])
+    ),
+    recordSets: new Set(
+      objects
+        .filter(
+          (o) => KIND_REGISTRY[o.kind].commandKernel?.(o.data) === "recordSet"
+        )
+        .map((o) => must(o.id))
     ),
   }
   const rows: RightsProjectionRow[] = []

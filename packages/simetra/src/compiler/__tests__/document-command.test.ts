@@ -11,7 +11,7 @@ import {
   writeRoles,
 } from "./fixtures/rights"
 
-// Документ — вид з `commandWrites` (`docs/architecture/posting.md` «Ядро
+// Документ — вид з ядром команд (`docs/architecture/posting.md` «Ядро
 // документа»): ядро команд, гранти й запис каталогу рантайму той самі, що в
 // довідника, але без `<doc>_delete` (проведення «Ядро документа»).
 let model: CompiledModel

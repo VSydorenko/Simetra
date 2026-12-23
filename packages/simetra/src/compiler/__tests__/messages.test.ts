@@ -971,6 +971,25 @@ describe("messages catalog", () => {
     }
   })
 
+  it("register.field-unique names the field, the rule and the fix in both locales", () => {
+    for (const [locale, rule, fix] of [
+      ["en", "Only the record key", "Remove unique"],
+      ["uk", "лише його ключ", "Приберіть unique"],
+    ] as const) {
+      const { message, hint } = localize(
+        diagnostic("register.field-unique", "a.meta.json", "", {
+          name: "code",
+          register: "Notes",
+        }),
+        locale
+      )
+      expect(message).toContain('"code"')
+      expect(message).toContain('"Notes"')
+      expect(hint).toContain(rule)
+      expect(hint).toContain(fix)
+    }
+  })
+
   it("register.no-fields names the register, the rule and the fix in both locales", () => {
     for (const [locale, rule, fix] of [
       [
@@ -993,6 +1012,45 @@ describe("messages catalog", () => {
       expect(hint).toContain(fix)
     }
   })
+
+  // Документів платформи в пакеті немає, тож тимчасову межу запису
+  // регістра каже сама підказка; для решти видів вона хибна.
+  it.each([
+    [
+      "en",
+      "has no operation that writes records",
+      "Grant the required action",
+      "also removes append",
+    ],
+    [
+      "uk",
+      "Операції, яка пише записи",
+      "Дайте й потрібну дію",
+      "знімає й append",
+    ],
+  ] as const)(
+    "rights.requires-missing (%s) tells about the missing write operation and the denial of append only for a record-set kernel",
+    (locale, limit, fix, denial) => {
+      const hintOf = (extra: Record<string, string>) =>
+        localize(
+          diagnostic("rights.requires-missing", "a.meta.json", "", {
+            object: "Notes",
+            action: "write",
+            requires: "append",
+            extent: "any",
+            role: "Writer",
+            ...extra,
+          }),
+          locale
+        ).hint
+      expect(hintOf({ kernel: "recordSet" })).toContain(fix)
+      expect(hintOf({ kernel: "recordSet" })).toContain(limit)
+      expect(hintOf({})).toContain(fix)
+      expect(hintOf({})).not.toContain(limit)
+      expect(hintOf({ kernel: "recordSet" })).toContain(denial)
+      expect(hintOf({})).not.toContain(denial)
+    }
+  )
 
   it("localize returns uk text", () => {
     const d = diagnostic("identity.id-missing", "a.meta.json", "/id")
@@ -1035,6 +1093,25 @@ describe("messages catalog", () => {
         "Обробник app.stamp присвоює колонку, яку пише платформа, або підміняє рядок (RETURN OLD); updated_at, version, колонки авторства created_by_id, updated_by_id і колонки переходів (posted, posted_at, posted_by_id, deletion_mark, published) веде платформа",
       hint: "Змінюйте інші колонки NEW і повертайте NEW або NULL, щоб пропустити запис. Колонку переходу змінює лише її дія: post, unpost, markDeletion, publish, unpublish.",
     })
+  })
+
+  it("subscription.handler-assigns-record-key names the problem, the rule and the way out", () => {
+    const d = diagnostic(
+      "subscription.handler-assigns-record-key",
+      "a.meta.json",
+      "/handler",
+      { function: "app.stamp", problem: "new.period" }
+    )
+    for (const [locale, rule, fix] of [
+      ["en", "never change", "Change only resources and attributes"],
+      ["uk", "не змінюються", "Змінюйте лише ресурси й реквізити"],
+    ] as const) {
+      const { message, hint } = localize(d, locale)
+      expect(message).toContain("app.stamp")
+      expect(message).toContain("(new.period)")
+      expect(message).toContain(rule)
+      expect(hint).toContain(fix)
+    }
   })
 
   it("identity.name-reserved tells the key of tabular sections from a standard element", () => {

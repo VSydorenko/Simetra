@@ -965,6 +965,7 @@ const REGISTER_CHANGES: {
   scopeKind: { scopeKind: OTHER_ID },
   readHash: { readHash: "1".repeat(64) },
   signal: { signal: false },
+  rights: { rights: catalogRights() },
 }
 
 const MOVEMENTS_CHANGES: {

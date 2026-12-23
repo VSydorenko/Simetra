@@ -71,17 +71,25 @@ import {
   languagesLayer,
   membersSource,
   objects,
+  periodicRegister,
   policyDomain,
   rightsFiles,
   rootCreationDomain,
   singleTenantRights,
   without,
   withRoles,
+  singletonRegisters,
+  SUBJECT_PRICE_TABLE,
   writableRegister,
   writeRoles,
   compileRights,
   snapshotSourcesDomain,
 } from "./fixtures/rights"
+import {
+  NOTE_TABLE as REPORT_NOTE_TABLE,
+  TURNOVER_TABLE,
+  postingK3Layer,
+} from "./fixtures/posting-k3"
 import { readReferenceDomain } from "./fixtures/reference-domain"
 import {
   expectClean,
@@ -1393,7 +1401,7 @@ describe("rights write policies", () => {
 
   it("a register writes by its natural action without a root family", () => {
     const expected = expectedWrites(domain, REGION_NOTES_TABLE, undefined, {
-      insert: "write",
+      insert: "append",
       update: "write",
       delete: "write",
     })
@@ -1769,6 +1777,64 @@ describe("simetra_command table grants", () => {
     expect(commandGrants(model(), table)).toEqual([...expected].sort())
   })
 
+  // §5.4 спеки запису регістра: вставка називає весь запис, зміна — лише
+  // ресурси й реквізити. Незмінність скоупу, виміру й періоду тримає саме цей
+  // грант: тригера ефектів регістр не має. `singleton` дає `DEFAULT`.
+  describe("registers", () => {
+    let registers: CompiledModel
+    beforeAll(async () => {
+      const result = await compile(
+        policyDomain(periodicRegister(), singletonRegisters(), postingK3Layer())
+      )
+      expectClean(result, { allow: ["rights.scope-kind-unread"] })
+      registers = result.model!
+    })
+
+    it.each([
+      [
+        "a periodic one with a plain and a polymorphic dimension",
+        SUBJECT_PRICE_TABLE,
+        [
+          select(SUBJECT_PRICE_TABLE),
+          insert(
+            SUBJECT_PRICE_TABLE,
+            "org_id, period, region_id, subject_type, subject_id, price, comment"
+          ),
+          update(SUBJECT_PRICE_TABLE, "price, comment"),
+          del(SUBJECT_PRICE_TABLE),
+        ],
+      ],
+      [
+        "a scoped one without dimensions",
+        "org_banner",
+        [
+          select("org_banner"),
+          insert("org_banner", "org_id, text"),
+          update("org_banner", "text"),
+          del("org_banner"),
+        ],
+      ],
+      [
+        "a global one without dimensions",
+        "global_banner",
+        [
+          select("global_banner"),
+          insert("global_banner", "text"),
+          update("global_banner", "text"),
+          del("global_banner"),
+        ],
+      ],
+      [
+        "a recorder-subordinate one",
+        REPORT_NOTE_TABLE,
+        [select(REPORT_NOTE_TABLE)],
+      ],
+      ["an accumulation one", TURNOVER_TABLE, [select(TURNOVER_TABLE)]],
+    ])("%s", (_, table, expected) => {
+      expect(commandGrants(registers, table)).toEqual([...expected].sort())
+    })
+  })
+
   it("a generated column stays out of both insert and update", () => {
     // Метадані довідника генерованої колонки не дають (вона є лише в
     // документа, якого роль команд не пише), тож фільтр перевіряє фізична
@@ -1795,6 +1861,7 @@ describe("simetra_command table grants", () => {
       main: true,
       users: false,
       fixed: undefined,
+      recordSet: undefined,
     })
     expect(base.map((c) => c.name)).toEqual([
       "id",

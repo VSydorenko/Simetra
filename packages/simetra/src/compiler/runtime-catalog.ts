@@ -271,7 +271,8 @@ function registersOf(
     if (takesRecorder && !recorderTypes.some(inCatalog)) continue
     const table = must(
       model.physical.tables.find(
-        (t) =>
+        (t): t is ObjectTable =>
+          isObjectTable(t) &&
           t.schema === contract.movements.schema &&
           t.name === contract.movements.name
       ),
@@ -432,6 +433,12 @@ function registersOf(
       virtualTables,
       // Запис має лише регістр із каналом: `access` дав той самий предикат.
       signal: true,
+      // Права — лише там, де запис веде команда: регістр накопичення й рухи
+      // пише проведення, тож питати дію клієнтові там нема про що.
+      ...(KIND_REGISTRY[object.kind].commandKernel?.(object.data) ===
+      "recordSet"
+        ? rightsOf(object.id, described, { table }, facts)
+        : {}),
     }
     registers.push({ ...entry, readHash: registerReadHashOf(entry) })
   }
@@ -788,7 +795,8 @@ function numberingOf(
 function rightsOf(
   objectId: string,
   header: readonly RuntimeAttribute[],
-  command: CatalogCommandContract,
+  // Ключа-реквізиту запис регістра не має: його носії — лише виміри.
+  command: { table: ObjectTable; key?: string },
   facts: Facts
 ): Pick<RuntimeObject, "rights"> {
   const { model } = facts

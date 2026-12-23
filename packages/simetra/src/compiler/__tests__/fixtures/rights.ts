@@ -1016,7 +1016,7 @@ export const RATE_TABLE = "rate"
 
 /**
  * Незалежний регістр відомостей `RegionNotes` з обсягом виміру `region` і
- * власна роль `RegionWriter` (`read`, `write`). Шар самодостатній:
+ * власна роль `RegionWriter` (`read`, `append`, `write`). Шар самодостатній:
  * `withRoles` зливає файли поверхнево, тож умовного `include` між шарами
  * немає.
  */
@@ -1051,12 +1051,239 @@ export function writableRegister(): Layer {
         grants: [
           grant(
             objects(["InformationRegister", "RegionNotes"]),
-            ["read", "write"],
+            ["read", "append", "write"],
             { dimension: "region" }
           ),
         ],
       }
     ),
+  }
+}
+
+type RegisterAction = "read" | "append" | "write"
+type RegisterExtent = "any" | "region"
+type RegisterRow = [action: RegisterAction, extent: RegisterExtent]
+
+/** Архетип, зміна ролі й рядки прав на `RegionNotes`, які лишаються. */
+export interface DenialCase {
+  name: string
+  /** Рядки архетипу: `any` розгортається й у `region`. */
+  archetype: RegisterRow[]
+  /** Власні записи ролі в коді або дельта кастомної ролі в базі. */
+  change: ["allow" | "deny", ...RegisterRow][]
+  expected: RegisterRow[]
+}
+
+/**
+ * Заборона `write` чи `read` знімає `append` (ADR-0205): одне очікування для
+ * ролі в коді й для кастомної ролі в базі. `allow` — лише за виміром: у коді
+ * грант `any` дає й рядок виміру, а дельта — ні. Очікування — у порядку дії й
+ * обсягу.
+ */
+export const DENIAL_CASES: DenialCase[] = [
+  {
+    name: "without a denial append without read stays",
+    archetype: [["append", "any"]],
+    change: [],
+    expected: [
+      ["append", "any"],
+      ["append", "region"],
+    ],
+  },
+  {
+    name: "deny write removes append of its extent only",
+    archetype: [
+      ["append", "any"],
+      ["read", "any"],
+      ["write", "any"],
+    ],
+    change: [["deny", "write", "any"]],
+    expected: [
+      ["append", "region"],
+      ["read", "any"],
+      ["read", "region"],
+      ["write", "region"],
+    ],
+  },
+  {
+    name: "deny read removes append of its extent only",
+    archetype: [
+      ["append", "any"],
+      ["read", "any"],
+    ],
+    change: [["deny", "read", "any"]],
+    expected: [
+      ["append", "region"],
+      ["read", "region"],
+    ],
+  },
+  {
+    name: "deny write of the dimension removes append of the dimension",
+    archetype: [
+      ["append", "region"],
+      ["read", "region"],
+      ["write", "region"],
+    ],
+    change: [["deny", "write", "region"]],
+    expected: [["read", "region"]],
+  },
+  {
+    name: "deny read of the dimension removes append of the dimension",
+    archetype: [
+      ["append", "region"],
+      ["read", "region"],
+    ],
+    change: [["deny", "read", "region"]],
+    expected: [],
+  },
+  {
+    name: "deny write of the dimension keeps append of any",
+    archetype: [
+      ["append", "any"],
+      ["read", "region"],
+      ["write", "region"],
+    ],
+    change: [["deny", "write", "region"]],
+    expected: [
+      ["append", "any"],
+      ["read", "region"],
+    ],
+  },
+  {
+    name: "deny write removes append from a role that has only append",
+    archetype: [["append", "region"]],
+    change: [["deny", "write", "region"]],
+    expected: [],
+  },
+  {
+    name: "a direct append survives deny write",
+    archetype: [
+      ["append", "region"],
+      ["read", "region"],
+      ["write", "region"],
+    ],
+    change: [
+      ["allow", "append", "region"],
+      ["deny", "write", "region"],
+    ],
+    expected: [
+      ["append", "region"],
+      ["read", "region"],
+    ],
+  },
+  {
+    name: "a direct append of the dimension is all that is left of append of any",
+    archetype: [["append", "any"]],
+    change: [
+      ["deny", "write", "any"],
+      ["deny", "write", "region"],
+      ["allow", "append", "region"],
+    ],
+    expected: [["append", "region"]],
+  },
+  {
+    name: "deny append removes append alone",
+    archetype: [
+      ["append", "region"],
+      ["read", "region"],
+    ],
+    change: [["deny", "append", "region"]],
+    expected: [["read", "region"]],
+  },
+]
+
+/** Id архетипу випадку `index` таблиці `DENIAL_CASES`. */
+export const denialRoleId = (index: number) => uuid(6900 + 2 * index)
+
+/**
+ * `RegionNotes` і роль на кожен випадок таблиці. Права архетипу дає набір, тож
+ * зміна в коді — власні записи ролі; `withChange` додає їх, інакше зміну несе
+ * дельта кастомної ролі.
+ */
+export function denialRoles(withChange: boolean): Layer {
+  const NOTES = objects(["InformationRegister", "RegionNotes"])
+  const extentOf = (extent: RegisterExtent) =>
+    extent === "any" ? extent : { dimension: "region" }
+  const layer = writableRegister()
+  for (const [index, { archetype, change }] of DENIAL_CASES.entries()) {
+    const set = `Denial${index}Rights`
+    layer[SET_FILE(set)] = rightsSet(uuid(6901 + 2 * index), set, {
+      grants: archetype.map(([action, extent]) =>
+        grant(NOTES, [action], extentOf(extent))
+      ),
+    })
+    const name = `Denial${index}`
+    layer[ROLE_FILE(name)] = role(
+      denialRoleId(index),
+      name,
+      { scopeKind: "org" },
+      {
+        include: [ref("RightsSet", set)],
+        grants: withChange
+          ? change.map(([effect, action, extent]) =>
+              (effect === "allow" ? grant : deny)(
+                NOTES,
+                [action],
+                extentOf(extent)
+              )
+            )
+          : [],
+      }
+    )
+  }
+  return layer
+}
+
+export const SUBJECT_PRICE_ID = uuid(6750)
+export const SUBJECT_PRICE_TABLE = "subject_price"
+export const SUBJECT_PRICE_FILE =
+  "information-registers/SubjectPrice/SubjectPrice.meta.json"
+
+/**
+ * Незалежний періодичний регістр з усіма частинами запису: простий і
+ * поліморфний вимір (дві колонки), період, ресурс і реквізит. На ньому видно,
+ * які колонки запису роль команд пише, а які — лише вставляє.
+ */
+export function periodicRegister(): Layer {
+  return {
+    [SUBJECT_PRICE_FILE]: {
+      id: SUBJECT_PRICE_ID,
+      kind: "InformationRegister",
+      name: "SubjectPrice",
+      physicalName: SUBJECT_PRICE_TABLE,
+      kindLabel: SUBJECT_PRICE_TABLE,
+      scope: "org",
+      periodicity: "Day",
+      dimensions: [
+        refAttribute(6751, "region", "region_id", ref("Catalog", "Region")),
+        {
+          id: uuid(6752),
+          name: "subject",
+          physicalName: "subject",
+          type: "Ref",
+          allowedTypes: objects(["Catalog", "Project"], ["Catalog", "Region"]),
+        },
+      ],
+      resources: [
+        {
+          id: uuid(6753),
+          name: "price",
+          physicalName: "price",
+          type: "Numeric",
+          precision: 10,
+          scale: 2,
+        },
+      ],
+      attributes: [
+        {
+          id: uuid(6754),
+          name: "comment",
+          physicalName: "comment",
+          type: "String",
+          length: 100,
+        },
+      ],
+    },
   }
 }
 
