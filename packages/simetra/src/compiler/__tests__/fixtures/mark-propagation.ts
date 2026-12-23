@@ -24,6 +24,7 @@ export const PARTY_ID = uuid(8801)
 export const VENDOR_ID = uuid(8802)
 export const DEAL_ID = uuid(8803)
 export const LINE_ID = uuid(8804)
+export const NOTE_ID = uuid(8805)
 export const AREA_ID = uuid(8806)
 export const SITE_ID = uuid(8807)
 export const PLOT_ID = uuid(8808)
@@ -39,6 +40,8 @@ export const MARK_TARGETS_ONLY_ROLE_ID = uuid(8823)
 export const AREA_ROLE_ID = uuid(8824)
 /** Контейнерна роль `Site` над `Plot`: предикат без умови скоупу. */
 export const SITE_ROLE_ID = uuid(8825)
+/** Усе потрібне командам над деревом: ще й видалення, публікація й права. */
+export const MARK_KEEPER_ROLE_ID = uuid(8826)
 
 const file = (name: string) => `catalogs/${name}/${name}.meta.json`
 const ref = (name: string) => ({ kind: "Catalog", name })
@@ -114,5 +117,36 @@ export function markPropagationLayer(): Layer {
     ...roles(SITE_ROLE_ID, "SiteKeeper", { container: ref("Site") }, [
       grant(catalogs("Plot"), writes, "any"),
     ]),
+  }
+}
+
+/**
+ * Поверх `markPropagationLayer` — для команд через рантайм: `Line`
+ * публікується, а «Призначення ролей» мають підлеглий довідник `Note`.
+ */
+export function markRuntimeLayer(): Layer {
+  return {
+    [file("Line")]: { publicRead: { role: "authenticated", published: true } },
+    ...plain(NOTE_ID, "Note", "note", ownedBy("OrgRoleAssignments")),
+    [ROLE_FILE("MarkKeeper")]: role(
+      MARK_KEEPER_ROLE_ID,
+      "MarkKeeper",
+      { scopeKind: "org" },
+      {
+        grants: [
+          grant(
+            catalogs("Party", "Vendor", "Deal", "Line", "Note"),
+            ["read", "create", "update", "markDeletion", "delete"],
+            "any"
+          ),
+          grant(catalogs("Line"), ["publish", "unpublish"], "any"),
+          grant(
+            catalogs("OrgRoleAssignments"),
+            ["read", "administerRights"],
+            "any"
+          ),
+        ],
+      }
+    ),
   }
 }
