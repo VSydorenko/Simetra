@@ -1737,6 +1737,9 @@ describe("core model regressions", () => {
         { t: "run", pick: 0, how: "unavailable", at: 0 },
       ],
     },
+    // Після правила покриття §5.4 ці кроки епохи вже не судять: мутація «чинна
+    // лише поточна епоха» тут зелена. Правило тримають спрямовані випадки
+    // `journal-invariants.test.ts`, а повтор — лише саму послідовність.
     {
       name: "an answer \u00abno row\u00bb of the first answer in a new epoch (#1169)",
       pre: false,
