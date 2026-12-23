@@ -44,9 +44,10 @@ export interface DataWriter {
    * `baseValues` that was refused without being written leaves the journal
    * once a newer edit with `baseValues` covers its fields — its `settled`
    * keeps the refusal — and the newer one, made from the refused values, is
-   * checked against the bases of the refused one. While the key is busy, every
-   * other refusal stays with its actions; on a free key a newer update
-   * replaces each such refusal it covers, without taking its base.
+   * checked against the bases of the refused one. A newer update replaces
+   * every other refusal it covers too, on a busy key as on a free one, without
+   * taking its base. An `unknown` that settles behind the newer update stays
+   * with its actions until that update settles `ok`.
    *
    * With `baseValues` — the value of each field of `values` when the edit
    * began — their bases go as `expectedValues` (a concurrent change of
