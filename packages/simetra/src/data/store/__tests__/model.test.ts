@@ -13,6 +13,7 @@ import {
   assertCoreJournalJudged,
   resetCoreJournalJudgements,
 } from "./core-model-judged"
+import { silentRereads } from "./journal-facts"
 import {
   REVALIDATE_MS,
   STATUS_FULL,
@@ -80,12 +81,21 @@ const IDLE_WIDE: Step[] = [
   ...Array.from({ length: 8 }, (): Step => ({ t: "time", ms: 60_000 })),
 ]
 
+/**
+ * Покриття судить лише закріплений прогін (#1188): випадковий сид міг би не
+ * досягти стану без жодного дефекту, і червоне без шляху до причини.
+ * Без тактів із читанням інваріанти планувальника порожні.
+ */
+const assertTicksRead = (profile: string) =>
+  expect(
+    runState.tickReads,
+    `no tick with a read (${profile})`
+  ).toBeGreaterThan(0)
+
 describe("core model", () => {
   it(
     "holds the invariants over random interleavings",
     async () => {
-      runState.tickReads = 0
-      runState.idleChecks = 0
       await fc.assert(
         property([], true, false, false, REVALIDATE_MS, searchOracles),
         {
@@ -93,14 +103,6 @@ describe("core model", () => {
           ...interruptWithin(BUDGET_MS),
         }
       )
-      // Без тактів із читанням інваріанти планувальника порожні.
-      expect(runState.tickReads, "no tick with a read").toBeGreaterThan(0)
-      // О4 судять закріплений прогін або пошук; тут його кроків може не бути.
-      if (searchOracles)
-        expect(
-          runState.idleChecks,
-          "no step in an idle window"
-        ).toBeGreaterThan(0)
     },
     BUDGET_MS
   )
@@ -110,6 +112,7 @@ describe("core model", () => {
     async () => {
       runState.o2Checks = 0
       runState.o3Checks = 0
+      runState.tickReads = 0
       runState.idleChecks = 0
       resetPlacementCounters()
       runState.pinnedRandom = !searchOracles
@@ -129,6 +132,7 @@ describe("core model", () => {
         ["full-load", "window-page", "hydration", "made-visible"],
         ["4", "5", "14"]
       )
+      assertTicksRead("plain")
       expect(
         runState.idleChecks,
         "no step in an idle window (plain)"
@@ -144,7 +148,6 @@ describe("core model", () => {
   it(
     "holds the invariants with the rights snapshot",
     async () => {
-      runState.tickReads = 0
       await fc.assert(
         property([], true, true, false, REVALIDATE_MS, searchOracles),
         {
@@ -152,7 +155,6 @@ describe("core model", () => {
           ...interruptWithin(RIGHTS_BUDGET_MS),
         }
       )
-      expect(runState.tickReads, "no tick with a read").toBeGreaterThan(0)
     },
     RIGHTS_BUDGET_MS
   )
@@ -162,6 +164,7 @@ describe("core model", () => {
     async () => {
       runState.o2Checks = 0
       runState.o3Checks = 0
+      runState.tickReads = 0
       runState.idleChecks = 0
       resetPlacementCounters()
       runState.pinnedRandom = !searchOracles
@@ -181,6 +184,7 @@ describe("core model", () => {
         ["full-load", "window-page", "hydration", "made-visible"],
         []
       )
+      assertTicksRead("rights")
       expect(
         runState.idleChecks,
         "no step in an idle window (rights)"
@@ -196,7 +200,6 @@ describe("core model", () => {
   it(
     "holds the invariants with the signal receiver",
     async () => {
-      runState.tickReads = 0
       await fc.assert(
         property([], true, true, true, REVALIDATE_MS, searchOracles),
         {
@@ -204,7 +207,6 @@ describe("core model", () => {
           ...interruptWithin(RIGHTS_BUDGET_MS),
         }
       )
-      expect(runState.tickReads, "no tick with a read").toBeGreaterThan(0)
     },
     RIGHTS_BUDGET_MS
   )
@@ -214,6 +216,7 @@ describe("core model", () => {
     async () => {
       runState.o2Checks = 0
       runState.o3Checks = 0
+      runState.tickReads = 0
       runState.idleChecks = 0
       resetPlacementCounters()
       runState.pinnedRandom = !searchOracles
@@ -233,6 +236,7 @@ describe("core model", () => {
         ["full-load", "window-page", "hydration", "made-visible"],
         ["4", "5"]
       )
+      assertTicksRead("signals")
       expect(
         runState.idleChecks,
         "no step in an idle window (signals)"
@@ -247,8 +251,6 @@ describe("core model", () => {
   it(
     "holds the write invariants over random interleavings",
     async () => {
-      runState.tickReads = 0
-      resetWriteCounters()
       // Джитер профілю запису закріплено LCG із засівом 35, тож засів
       // fast-check і шлях відтворюють падіння; пошук лишає справжній random.
       runState.pinnedRandom = !searchOracles && WRITE_JITTER_SEED
@@ -260,14 +262,6 @@ describe("core model", () => {
       } finally {
         runState.pinnedRandom = false
       }
-      expect(runState.tickReads, "no tick with a read").toBeGreaterThan(0)
-      // Повтор версійного шляху рідкий (запис з базою, відмова версії й
-      // перечитування з рядком): його лічильник судить закріплений сид, тут
-      // він на новому сиді міг би бути нулем без дефекту.
-      expect(
-        writeCounters.equalToBase,
-        "no field equal to its base sent (random)"
-      ).toBeGreaterThan(0)
     },
     RIGHTS_BUDGET_MS
   )
@@ -277,6 +271,7 @@ describe("core model", () => {
     async () => {
       runState.o2Checks = 0
       runState.o3Checks = 0
+      runState.tickReads = 0
       runState.idleChecks = 0
       resetWriteCounters()
       resetPlacementCounters()
@@ -298,14 +293,15 @@ describe("core model", () => {
         ["full-load", "window-page", "own-create", "made-visible"],
         ["5", "9"]
       )
+      assertTicksRead("write")
       expect(
         runState.idleChecks,
         "no step in an idle window (write)"
       ).toBeGreaterThan(0)
-      // Ж1–Ж2 судили свої стани: поле, рівне базі, і повтор версійного шляху.
+      // Ж1–Ж2 судили свої стани: відкинуте поле й повтор версійного шляху.
       expect(
-        writeCounters.equalToBase,
-        "no field equal to its base sent (pinned)"
+        writeCounters.discarded,
+        "no field equal to its base discarded (pinned)"
       ).toBeGreaterThan(0)
       expect(
         writeCounters.secondRuns,
@@ -358,6 +354,15 @@ describe("core model", () => {
         writeCounters.freeReplace,
         "no refusal replaced on a key the model knows free (pinned)"
       ).toBeGreaterThan(0)
+      expect(
+        writeCounters.busyReplace,
+        "no refusal replaced on a key the model knows busy (pinned)"
+      ).toBeGreaterThan(0)
+      // Ж4 про перечитування підтвердження судив вимогливо в кожного читача.
+      expect(
+        silentRereads(writeCounters.rereads),
+        "Ж4 readers with no demanding judgement of a re-read (pinned)"
+      ).toEqual([])
       expect(
         writeCounters.removedErasures,
         "no queue erased by a repeated «no row» judged (pinned)"

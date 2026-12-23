@@ -27,6 +27,8 @@ export const COMMAND_CORE_ERRORS = {
     creatorMember: "creatorMember",
     // Тригер стану мови (Р-B2-4): незмінні колонки, переходи стану, видалення.
     languageState: "language-state",
+    // Перелік цілей позначки: їх більше, ніж лишилося фаз транзакції.
+    subordinatesTooMany: "subordinates-too-many",
   },
   // Провізія нової ідентичності до наявного недійсного користувача (спека
   // користувачів §5): `errcode` класу платформи, який визнає `sqlstateOf`.
@@ -57,6 +59,9 @@ export const COMMAND_CORE_ERRORS = {
     roleInUse: "role-in-use",
     lastFullAccess: "last-full-access",
     maxHolders: "max-holders",
+    // Підлеглий рядок позначки невидимий чи без права. Окремо від `no-right`:
+    // право на корінь є, а про ціль відмова каже лише, що вона існує.
+    subordinate: "subordinate",
   },
   // Видача запрошення (спека запрошень §4): рядок учасника вже не очікує —
   // користувач заповнений чи рядок позначено. Свій `MESSAGE` під `P0001`:
@@ -179,6 +184,15 @@ export const PRINCIPAL_KEYS_OF_FUNCTION_NAME = "principal_keys_of"
 export const HIERARCHY_ISOLATION_ERROR = {
   errcode: "0A000",
   message: "hierarchy.isolation",
+} as const
+
+/**
+ * Перелік цілей позначки (`<t>_mark_targets`) відмовляє поза
+ * `READ COMMITTED`: другий обхід після замка мусить бачити закомічене.
+ */
+export const MARK_TARGETS_ISOLATION_ERROR = {
+  errcode: "0A000",
+  message: "mark-targets.isolation",
 } as const
 
 /**

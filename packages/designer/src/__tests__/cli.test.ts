@@ -5,6 +5,7 @@ import { runCommand } from "citty"
 import pg from "pg"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { TOOL_PIPELINE } from "./helpers/budget"
+import { LINE, LINE_FILE, markParty, markProject } from "./helpers/mark-project"
 import { commandByName, runTool, toCliArgs, toolCommand } from "../cli/command"
 import { cliInput } from "../cli/input"
 import { renderResult } from "../cli/render"
@@ -1296,6 +1297,40 @@ describe("data tools on the command line", TOOL_PIPELINE, () => {
     expect(r.exitCode).toBe(2)
     expect(r.stderr).toContain("on this machine")
     expect(pool).not.toHaveBeenCalled()
+  })
+
+  // Підлеглий довідник з модулем: designer його хуків не виконав би.
+  it("data-command refuses markDeletion over a subordinate catalog with a module", async () => {
+    const run = async (dir: string, format: string) =>
+      runTool(
+        tool("data-command"),
+        {
+          _: [JSON.stringify({ operations: [markParty] }), dir],
+          "data-url-env": "APP_DATA",
+          as: AS,
+          format,
+        },
+        noStdin,
+        process.cwd(),
+        REMOTE
+      )
+    const dir = await markProject(LINE_FILE)
+    const json = await run(dir, "json")
+    expect(json.exitCode).toBe(1)
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      error: {
+        code: "command.invalid",
+        reason: "object-module",
+        object: LINE,
+      },
+    })
+    const text = await run(dir, "text")
+    expect(text.stdout).toContain("Catalog.Line")
+    expect(text.stdout).toContain("Run the command through the application.")
+    // Без модуля в замиканні політика пропускає: далі відмовляє адреса бази.
+    const passed = await run(await markProject(), "json")
+    expect(passed.exitCode).toBe(2)
+    expect(passed.stderr).toContain("on this machine")
   })
 
   it("data-command refuses a rights catalog without --allow-rights-write", async () => {

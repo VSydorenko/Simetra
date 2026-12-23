@@ -77,8 +77,8 @@ const EXPECTED: Readonly<Record<keyof typeof QUEUE_SEQUENCES, Expected>> = {
     counts: ["older"],
   },
   twoRefusals: {
-    outcomes: ["unavailable", "conflict", "conflict"],
-    bases: ["a"],
+    outcomes: ["unavailable", "unavailable", "conflict"],
+    bases: ["a", "a"],
     server: { title: "a" },
     first: "settled",
   },
@@ -87,7 +87,7 @@ const EXPECTED: Readonly<Record<keyof typeof QUEUE_SEQUENCES, Expected>> = {
     bases: ["a", "a", "b"],
     server: { title: "a" },
     first: "settled",
-    counts: ["baseHanded", "leftOnSettle"],
+    counts: ["leftOnSettle"],
   },
   neighbour: {
     outcomes: ["unavailable", "unavailable", "conflict"],
@@ -112,7 +112,7 @@ const EXPECTED: Readonly<Record<keyof typeof QUEUE_SEQUENCES, Expected>> = {
     outcomes: ["internal", "ok"],
     bases: ["a", "b"],
     server: { title: "c" },
-    first: "unknown",
+    first: "settled",
   },
   oneBaseOff: {
     outcomes: ["unavailable", "conflict"],

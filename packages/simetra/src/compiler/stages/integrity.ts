@@ -68,6 +68,7 @@ import {
 } from "../rights/invitations"
 import { checkRoles } from "../rights/role-checks"
 import { checkSystemCatalogs } from "../rights/system-catalogs"
+import { isHierarchical, ownerGraphOf } from "./owner-closure"
 import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import {
   expressionCallDiagnostic,
@@ -264,6 +265,7 @@ export function checkIntegrity(
     }
   }
 
+  diagnostics.push(...checkOwnerClosure(objects, project.defaultSchema))
   diagnostics.push(...checkDefaultValues(references, byId))
   diagnostics.push(...checkStandardOverrides(objects, style, numberings))
   diagnostics.push(...checkUniqueWithinPlace(objects, numberings))
@@ -296,6 +298,57 @@ export function checkIntegrity(
     }
   }
   return diagnostics
+}
+
+/**
+ * Підлеглі довідники (спека поширення позначки §5.1): `owners` без циклів, і
+ * все, на що поширюється позначка, можна позначити. Власника недопустимого
+ * виду замикання не бачить — його вже названо `catalog.owner-kind`.
+ */
+function checkOwnerClosure(
+  objects: readonly ParsedObject[],
+  defaultSchema: string
+): Diagnostic[] {
+  const graph = ownerGraphOf(objects, defaultSchema)
+  const found = graph.cycles.map(({ path, ownerIndex }) =>
+    diagnostic("catalog.owner-cycle", path[0]!.file, `/owners/${ownerIndex}`, {
+      cycle: path.map((o) => `"${o.name}"`).join(" → "),
+    })
+  )
+  for (const object of objects) {
+    const reason = unmarkableReason(object, graph.hasOwners(object))
+    if (reason === undefined) continue
+    found.push(
+      diagnostic(
+        "catalog.subordinate-unmarkable",
+        object.file,
+        graph.hasOwners(object) ? "/owners" : "/hierarchyType",
+        { name: object.name, reason }
+      )
+    )
+  }
+  return found
+}
+
+/** Чому позначка не може поширитися на довідник; `undefined` — може. */
+function unmarkableReason(
+  object: ParsedObject,
+  owned: boolean
+): "rights" | "not-marked" | "no-operation" | undefined {
+  const def = KIND_REGISTRY[object.kind]
+  // Довідник прав відкликає доступ позначкою, тож йому заборонена й власна
+  // ієрархія: зняття позначки з батька мовчки повернуло б доступ.
+  if (def.rightsSystem?.(object.data) !== undefined) {
+    return owned || isHierarchical(object) ? "rights" : undefined
+  }
+  if (!owned) return undefined
+  if (def.notMarked?.(object.data) === true) return "not-marked"
+  // Провізійованому рядку реєстр видів дію називає, але функції позначки
+  // ядро команд не будує.
+  const markable =
+    def.provisioned?.(object.data) !== true &&
+    def.actions(object.data).some((a) => a.name === "markDeletion")
+  return markable ? undefined : "no-operation"
 }
 
 /**

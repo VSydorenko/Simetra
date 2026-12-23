@@ -49,11 +49,13 @@ import {
 import { objectKey, type ParsedObject } from "../stages/files"
 import { handlerAssigns } from "../stages/links"
 import { fieldForeignKey, kindLabelOf } from "../stages/model"
+import { isHierarchical, type OwnerGraph } from "../stages/owner-closure"
 
 /** Мітки імен функцій ядра довідника: ім'я — `derived(<таблиця>, <мітка>)`. */
 export const CATALOG_COMMAND_LABELS = {
   save: "save",
   markDeletion: "mark_deletion",
+  markTargets: "mark_targets",
   delete: "delete",
   createRoot: "create_root",
   publish: "publish",
@@ -88,6 +90,12 @@ export interface CatalogCommandContract {
   functions: {
     save: QualifiedName
     markDeletion?: QualifiedName
+    /**
+     * Перелік підлеглих рядків, чию позначку змінить команда (спека поширення
+     * позначки §5.2): лише поряд з `markDeletion` і лише в довідника, що має
+     * підлеглі. Один факт для генератора функції й каталогу рантайму.
+     */
+    markTargets?: QualifiedName
     delete?: QualifiedName
     /** Ядра публікації — лише умовного об'єкта (Р-D1-11). */
     publish?: QualifiedName
@@ -115,6 +123,8 @@ export interface CatalogCommandContract {
   carrierLinks: CarrierLink[]
   predefinedColumn?: string
   versionColumn: string
+  /** Поширення позначки (спека поширення позначки §5.3): лише поряд з ядром позначки. */
+  marking?: CatalogMarking
   /**
    * Оболонка проведення документа (`docs/architecture/posting.md` «Ядра
    * проведення»): ядра `post`, `unpost`, `lock`, `reopen` і функції рухів, які
@@ -128,6 +138,27 @@ export interface CatalogCommandContract {
   }
   /** `lockAlways` — обробник `beforeWrite` може присвоїти батька (спека П4 §6.6). */
   hierarchy?: { parent: string; lockAlways: boolean }
+}
+
+/** Місце довідника в поширенні позначки. */
+export interface CatalogMarking {
+  /**
+   * Ієрархічні таблиці замикання за схемою й іменем: ядро позначки бере їхні
+   * advisory-замки завжди, до замка рядка. Без них обхід униз розійшовся б із
+   * паралельним перенесенням рядка.
+   */
+  locks: QualifiedName[]
+  /**
+   * Чи може рядок бути ціллю: довідник ієрархічний або має власників. Лише
+   * тоді ядро приймає `NULL` у версії.
+   */
+  target: boolean
+  /**
+   * Id довідників замикання, корінь перший, далі в порядку проєкту: чиї рядки
+   * може змінити позначка. За ним designer відмовляє довіднику з модулем, а
+   * власного обходу `owners` не має.
+   */
+  closure: string[]
 }
 
 /** ТЧ довідника в контракті ядра; ключ ТЧ у `p_item.tabular` — `table.name`. */
@@ -199,7 +230,8 @@ export function catalogCommandContracts(input: {
   physical: PhysicalSnapshot
   objects: readonly ParsedObject[]
   attributeCase: AttributeCase
-  usersObjectId: string | undefined
+  /** Замикання `owners` проєкту — одне для всіх контрактів. */
+  owners: OwnerGraph
   scopeRootIds: ReadonlySet<string>
   subscriptions: readonly EventSubscriptionContract[]
   /** Одиниці SQL, серед яких обробники підписок (ідентичність без аргументів). */
@@ -233,7 +265,8 @@ export function catalogCommandContracts(input: {
         return []
       }
       const found = actionsOf(rights, {
-        users: access.objectId === input.usersObjectId,
+        provisioned:
+          KIND_REGISTRY[object.kind].provisioned?.(object.data) === true,
         root: input.scopeRootIds.has(access.objectId),
         // Видалення — там, де роль команд має грант `DELETE` основної таблиці
         // (`AccessContract.command`): ядро й грант з одного факту.
@@ -274,6 +307,10 @@ export function catalogCommandContracts(input: {
         createRoot === undefined || createKeys.length === 0
           ? rest
           : { ...rest, createRoot }
+      const marking =
+        actions.markDeletion === undefined
+          ? undefined
+          : markingOf(object, input.owners, physical)
 
       return [
         {
@@ -292,6 +329,14 @@ export function catalogCommandContracts(input: {
                     CATALOG_COMMAND_LABELS.markDeletion
                   ),
                 }),
+            ...(marking?.spreads === true
+              ? {
+                  markTargets: derived(
+                    table,
+                    CATALOG_COMMAND_LABELS.markTargets
+                  ),
+                }
+              : {}),
             ...(actions.delete === undefined
               ? {}
               : { delete: derived(table, CATALOG_COMMAND_LABELS.delete) }),
@@ -352,6 +397,15 @@ export function catalogCommandContracts(input: {
           ),
           ...(predefinedColumn === undefined ? {} : { predefinedColumn }),
           versionColumn: standardColumn(table, versionColumn(), style).name,
+          ...(marking === undefined
+            ? {}
+            : {
+                marking: {
+                  locks: marking.locks,
+                  target: marking.target,
+                  closure: marking.closure,
+                },
+              }),
           ...(postsMovements(object.kind, object.data)
             ? {
                 posting: {
@@ -379,17 +433,45 @@ export function catalogCommandContracts(input: {
 }
 
 /**
+ * Місце об'єкта в поширенні позначки. Вид без власників (документ) граф не
+ * знає: підлеглих він не має й підлеглим не буває.
+ */
+function markingOf(
+  object: ParsedObject,
+  owners: OwnerGraph,
+  physical: PhysicalSnapshot
+): (CatalogMarking & { spreads: boolean }) | undefined {
+  if (KIND_REGISTRY[object.kind].ownerKinds === undefined) return undefined
+  const id = object.id ?? ""
+  const closure = owners.closureOf(id)
+  return {
+    spreads: owners.hasSubordinates(id),
+    target: isHierarchical(object) || owners.hasOwners(object),
+    closure: closure.map((member) => member.id ?? ""),
+    locks: closure
+      .filter(isHierarchical)
+      .map((member) => must(mainTableOf(physical, member.id ?? "")))
+      .map(({ schema, name }) => ({ schema, name }))
+      .sort(
+        (a, b) =>
+          compareStrings(a.schema, b.schema) || compareStrings(a.name, b.name)
+      ),
+  }
+}
+
+/**
  * Дії функцій ядра з реєстру дій об'єкта (спека П4 §6.6): стандартна дія, коли
  * вона є, інакше `administerRights` (системні довідники прав,
  * `docs/architecture/rights-administration.md` «Що дає `administerRights`»).
- * Без дії зміни ядра немає зовсім; корінь скоупу й «Користувачі» не
- * створюються через `save` (спека П4 §6.6), «Користувачі» — лише `save`.
+ * Без дії зміни ядра немає зовсім; корінь скоупу й рядок, який тримає провізія
+ * («Користувачі»), не створюються через `save` (спека П4 §6.6), а останній
+ * має лише `save`.
  * Корінь створює окреме ядро `<корінь>_create_root` (спека П4 §6.13): одна
  * функція — одна дія, а гілки створення `save` кореня не має.
  */
 function actionsOf(
   rights: RightsContract,
-  facts: { users: boolean; root: boolean; deletable: boolean }
+  facts: { provisioned: boolean; root: boolean; deletable: boolean }
 ): CatalogCommandContract["actions"] | undefined {
   const present = new Set<string>(rights.actions.map((a) => a.action))
   const admin = present.has("administerRights") ? "administerRights" : undefined
@@ -397,8 +479,8 @@ function actionsOf(
     present.has(action) ? action : admin
   const update = pick("update")
   if (update === undefined) return undefined
-  const create = facts.users || facts.root ? undefined : pick("create")
-  const markDeletion = facts.users ? undefined : pick("markDeletion")
+  const create = facts.provisioned || facts.root ? undefined : pick("create")
+  const markDeletion = facts.provisioned ? undefined : pick("markDeletion")
   const remove = facts.deletable ? pick("delete") : undefined
   // Дії публікації є лише в умовного об'єкта (Р-D1-8), без запасної
   // `administerRights`: системні довідники прав умовними не бувають.
@@ -406,7 +488,8 @@ function actionsOf(
   const unpublish = present.has("unpublish") ? "unpublish" : undefined
   // «Користувачі» бувають коренем виду скоупу, але рядок створює
   // провізія, а не команда.
-  const createRoot = facts.root && !facts.users ? pick("create") : undefined
+  const createRoot =
+    facts.root && !facts.provisioned ? pick("create") : undefined
   return {
     ...(create === undefined ? {} : { create }),
     update,
