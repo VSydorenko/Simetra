@@ -156,9 +156,9 @@ describe("principal key functions", () => {
         "v_actor := (SELECT simetra.current_user_id())"
       )
       const next = statements[actor + 1]!
-      expect(queries(next)).toBe("v_actor IS NULL")
+      expect(queries(next)).toBe("shell.v_actor IS NULL")
       expect(sqlOf(withKeys, signature)).toContain(
-        "IF v_actor IS NULL THEN\n    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'command.unauthenticated';"
+        "IF shell.v_actor IS NULL THEN\n    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'command.unauthenticated';"
       )
     }
   )
@@ -172,7 +172,7 @@ describe("principal key functions", () => {
       `NOT EXISTS (SELECT 1 FROM public.users su WHERE su.id = ${actor} AND su.user_kind = 'machine')`
     const put = sqlOf(withKeys, FUNCTIONS.put)!
     expect(put).toContain(
-      `IF NOT (${machineActor("v_actor")} AND ((v_kind IS NULL AND EXISTS (SELECT 1 FROM simetra.rights_tx_holders h WHERE h.xid = txid_current()`
+      `IF NOT (${machineActor("shell.v_actor")} AND ((shell.v_kind IS NULL AND EXISTS (SELECT 1 FROM simetra.rights_tx_holders h WHERE h.xid = txid_current()`
     )
     const enroll = sqlOf(withKeys, FUNCTIONS.enroll)!
     // Кожна рука рівня — над носіями політики.
@@ -196,7 +196,7 @@ describe("principal key functions", () => {
     [FUNCTIONS.revoke, /\n {2}ELSIF NOT (.*?) THEN\n/s],
     [
       FUNCTIONS.keysOf,
-      /IF v_actor IS DISTINCT FROM p_user AND NOT (.*?) THEN\n/s,
+      /IF shell\.v_actor IS DISTINCT FROM \$1 AND NOT (.*?) THEN\n/s,
     ],
   ])(
     "%s judges another actor by administerRights of the principal's level",
@@ -208,7 +208,7 @@ describe("principal key functions", () => {
       expect(found).toBeDefined()
       expect(tree(`SELECT ${found}`)).toEqual(
         tree(
-          `SELECT ((v_kind IS NULL AND ${arm("global_role_assignments", "g.level = 'global'")}) OR (v_kind = ${ORG} AND ${arm("org_role_assignments", `g.level = 'scope' AND g.level_id = ${ORG} AND g.scope = v_scope`)}))`
+          `SELECT ((shell.v_kind IS NULL AND ${arm("global_role_assignments", "g.level = 'global'")}) OR (shell.v_kind = ${ORG} AND ${arm("org_role_assignments", `g.level = 'scope' AND g.level_id = ${ORG} AND g.scope = shell.v_scope`)}))`
         )
       )
     }

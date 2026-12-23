@@ -50,7 +50,7 @@ describe("invitation issue", () => {
     const issue = sqlOf(model, ISSUE)!
     expect(issue).toContain("SECURITY INVOKER")
     expect(issue).toContain("FOR NO KEY UPDATE")
-    expect(issue).toContain("simetra.invitation_put(p_member, p_hash)")
+    expect(issue).toContain("simetra.invitation_put($1, $2)")
     const put = sqlOf(model, PUT)!
     expect(put).toMatch(/SECURITY DEFINER\nSET search_path = ''\n/)
     // Строк — літерал проєкту, а не параметр виклику.
