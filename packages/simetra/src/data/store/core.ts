@@ -1954,7 +1954,7 @@ export function createCore(options: {
     const read = tracked(source, flight)
     // Осідання хвоста: без повтору (`client-data.md` «Життєвий цикл») ключі перечитує вигляд. Відповідь
     // пишеться лише для ключів, що на мить `commit` мають власника (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»);
-    // збій читання області запису не має — прохід лише знімає оренду.
+    // відповідь, що не застосувалась, лишає вимогу тримачам ключів.
     const settleTail = (
       answer: { rows: readonly ServerRow[] } | { error: unknown }
     ) =>

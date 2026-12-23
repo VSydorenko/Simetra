@@ -157,12 +157,31 @@ describe("a tail that was not applied", () => {
     expect(hiddenIn(h, TASK, K)).toBe(false)
   })
 
+  it("a read of the view that started after the tail proves the row: no other read", async () => {
+    const { h } = await open(PLACES.full![0])
+    await hide(h, TASK, K)
+    const tail = h.fake.take(0)
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    const before = h.fake.log.length
+    tail.fail("command.unavailable")
+    await settle()
+    h.fake.take(0).answer()
+    await vi.advanceTimersByTimeAsync(PAUSE)
+    await settle()
+    expect(hiddenIn(h, TASK, K)).toBe(false)
+    expect(requirements(h)).toEqual([])
+    expect(h.fake.log.length - before).toBe(0)
+  })
+
   it("every read fails: one read of the view per failure pause, no more tails", async () => {
     const { h } = await open(PLACES.full![0])
     await hide(h, TASK, K)
     const at: number[] = []
     for (let ms = 0; ms < INTERVAL; ms += 1_000) {
-      while (h.fake.pending.length > 0) {
+      // Межа, щоб коло без паузи було червоним твердженням, а не зависанням.
+      while (h.fake.pending.length > 0 && at.length < 10) {
         at.push(ms)
         ENDS.failed!(h)
         await settle()
