@@ -470,6 +470,7 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
         function: `${unit.schema}.${unit.name}`,
         reason: reason!,
         ...(detail === "" ? {} : { detail }),
+        ...(rest.length === 0 ? {} : { also: rest.join(",") }),
         line: unit.line,
       })
     )
