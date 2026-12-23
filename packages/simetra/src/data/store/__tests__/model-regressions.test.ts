@@ -24,12 +24,33 @@ import { runState, runModel, property, BUDGET_MS } from "./core-model"
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  // Повтор без власного джитера не бере спільного: вада, видна лише за деяких
+  // джитерів, лишилась би за ним непомітною.
+  runState.pinnedRandom = false
+  const unnamed = () => {
+    throw new Error("the replay draws randomness and names no jitter")
+  }
+  vi.spyOn(Math, "random").mockImplementation(unnamed)
+  vi.spyOn(crypto, "randomUUID").mockImplementation(unnamed)
 })
 // Прогін, перерваний межею часу, закриває ядро й таймери ще в своєму тесті.
 afterEach(async () => {
   await settleRuns()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
+
+/** The seed of the randomness of a run; `"own"` — the test replaces it itself. */
+type Jitter = boolean | number | "own"
+/** One replay on the jitter its own data names. */
+const withJitter = async (jitter: Jitter, replay: () => Promise<unknown>) => {
+  runState.pinnedRandom = jitter === "own" ? false : jitter
+  try {
+    await replay()
+  } finally {
+    runState.pinnedRandom = false
+  }
+}
 
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
@@ -54,10 +75,23 @@ describe("core model regressions", () => {
       { t: "answer", pick: 0, how: "ok", at: 0 },
       { t: "stale", org: false },
     ]
-    await modelRun(
-      runModel(steps, true, "full", [], true, true, true, REVALIDATE_MS, true, {
-        beforeWrite: false,
-      })
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          {
+            beforeWrite: false,
+          }
+        )
+      )
     )
   })
 
@@ -66,6 +100,7 @@ describe("core model regressions", () => {
   // перечитаного рядка. Ж2 судив лише номер і бачив повтор «не новішим».
   it.each([
     {
+      jitter: 1,
       seed: 126,
       preloaded: false,
       steps: [
@@ -96,6 +131,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitter: 1,
       seed: 297914996,
       preloaded: true,
       steps: [
@@ -112,13 +148,17 @@ describe("core model regressions", () => {
         { t: "ahead", pick: 0, own: false },
       ],
     },
-  ] satisfies { seed: number; preloaded: boolean; steps: Step[] }[])(
+  ] satisfies {
+    jitter: number
+    seed: number
+    preloaded: boolean
+    steps: Step[]
+  }[])(
     "an honest retry with an equal number in the epoch of the re-read row (seed $seed)",
-    async ({ steps, preloaded }) => {
+    async ({ jitter, steps, preloaded }) => {
       resetWriteCounters()
-      runState.pinnedRandom = true
-      try {
-        await modelRun(
+      await withJitter(jitter, () =>
+        modelRun(
           runModel(
             steps,
             preloaded,
@@ -132,9 +172,7 @@ describe("core model regressions", () => {
             { beforeWrite: false }
           )
         )
-      } finally {
-        runState.pinnedRandom = false
-      }
+      )
       expect(writeCounters.secondRuns).toBeGreaterThan(0)
     }
   )
@@ -153,18 +191,20 @@ describe("core model regressions", () => {
           { t: "follow", pick: 0 },
           { t: "answer", pick: 0, how: "missing", at: 0 },
         ]
-        await modelRun(
-          runModel(
-            steps,
-            true,
-            "full",
-            [],
-            true,
-            true,
-            true,
-            REVALIDATE_MS,
-            judged,
-            { beforeWrite: false }
+        await withJitter(1, () =>
+          modelRun(
+            runModel(
+              steps,
+              true,
+              "full",
+              [],
+              true,
+              true,
+              true,
+              REVALIDATE_MS,
+              judged,
+              { beforeWrite: false }
+            )
           )
         )
       }
@@ -234,18 +274,20 @@ describe("core model regressions", () => {
       { t: "act", k: 0, act: "dismiss" },
     ]
     resetWriteCounters()
-    await modelRun(
-      runModel(
-        steps,
-        true,
-        "full",
-        [],
-        true,
-        true,
-        true,
-        REVALIDATE_MS,
-        false,
-        { beforeWrite: false }
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
       )
     )
     expect(writeCounters.ownLeft, "no own row left by the filter").toBe(1)
@@ -258,6 +300,7 @@ describe("core model regressions", () => {
   // рядок виходить зі складу — дія користувача, а не порушення стабільності.
   it.each([
     {
+      jitter: 1,
       seed: 607855367,
       steps: [
         { t: "slow", v: 6 },
@@ -286,6 +329,7 @@ describe("core model regressions", () => {
       preloaded: false,
     },
     {
+      jitter: 1,
       seed: 1865787599,
       steps: [
         { t: "join", ch: 0, recovered: false },
@@ -301,22 +345,29 @@ describe("core model regressions", () => {
       ],
       preloaded: true,
     },
-  ] satisfies { seed: number; steps: Step[]; preloaded: boolean }[])(
+  ] satisfies {
+    jitter: number
+    seed: number
+    steps: Step[]
+    preloaded: boolean
+  }[])(
     "the own write rejected by the filter leaves view 6 once its key queue is empty (seed $seed)",
-    async ({ steps, preloaded }) => {
+    async ({ jitter, steps, preloaded }) => {
       resetWriteCounters()
-      await modelRun(
-        runModel(
-          steps,
-          preloaded,
-          "full",
-          [],
-          true,
-          true,
-          true,
-          REVALIDATE_MS,
-          false,
-          { beforeWrite: false }
+      await withJitter(jitter, () =>
+        modelRun(
+          runModel(
+            steps,
+            preloaded,
+            "full",
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            false,
+            { beforeWrite: false }
+          )
         )
       )
       expect(writeCounters.ownLeft, "no own row left by the filter").toBe(1)
@@ -340,18 +391,20 @@ describe("core model regressions", () => {
       { t: "run", pick: 0, how: "ok", at: 0 },
       { t: "run", pick: 0, how: "ok", at: 0 },
     ]
-    await modelRun(
-      runModel(
-        steps,
-        false,
-        "full",
-        [],
-        true,
-        true,
-        true,
-        REVALIDATE_MS,
-        false,
-        { beforeWrite: false }
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
       )
     )
     expect(writeCounters.versionMoved, "a run at another version").toBe(2)
@@ -376,18 +429,20 @@ describe("core model regressions", () => {
       { t: "answer", pick: 0, how: "ok", at: 0 },
       { t: "onMutation", pick: 0, what: "remove" },
     ]
-    await modelRun(
-      runModel(
-        steps,
-        true,
-        "burial",
-        [],
-        true,
-        true,
-        true,
-        REVALIDATE_MS,
-        false,
-        { beforeWrite: false }
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "burial",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
       )
     )
   })
@@ -409,18 +464,20 @@ describe("core model regressions", () => {
       { t: "write", k: 0, lazy: true, base: 0, based: true, same: false },
       { t: "answer", pick: 0, how: "stale", at: 0 },
     ]
-    await modelRun(
-      runModel(
-        steps,
-        true,
-        "full",
-        [],
-        true,
-        true,
-        true,
-        REVALIDATE_MS,
-        false,
-        { beforeWrite: false }
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
       )
     )
   })
@@ -440,18 +497,20 @@ describe("core model regressions", () => {
       { t: "write", k: 0, lazy: true, base: 0, based: true, same: false },
       { t: "answer", pick: 0, how: "stale", at: 0 },
     ]
-    await modelRun(
-      runModel(
-        steps,
-        true,
-        "full",
-        [],
-        true,
-        true,
-        true,
-        REVALIDATE_MS,
-        false,
-        { beforeWrite: false }
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
       )
     )
   })
@@ -477,18 +536,20 @@ describe("core model regressions", () => {
       { t: "answer", pick: 0, how: "stale", at: 0 },
       { t: "act", k: 3, act: "dismiss" },
     ]
-    await modelRun(
-      runModel(
-        steps,
-        true,
-        "full",
-        [],
-        true,
-        true,
-        true,
-        REVALIDATE_MS,
-        false,
-        { beforeWrite: false }
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
       )
     )
   })
@@ -505,20 +566,22 @@ describe("core model regressions", () => {
       { t: "own", scope: 0, high: false },
       { t: "stale", org: false },
     ]
-    await modelRun(
-      runModel(
-        steps,
-        false,
-        "full",
-        [],
-        true,
-        true,
-        true,
-        REVALIDATE_MS,
-        false,
-        {
-          beforeWrite: false,
-        }
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          {
+            beforeWrite: false,
+          }
+        )
       )
     )
   })
@@ -545,12 +608,14 @@ describe("core model regressions", () => {
       { t: "purgeScope", org: false, scope: 0 },
       { t: "due" },
     ]
-    await modelRun(runModel(steps, true, "burial", [], true, true, false))
+    await withJitter(1, () =>
+      modelRun(runModel(steps, true, "burial", [], true, true, false))
+    )
   })
 
-  // Нестабільний за природою: джитер перемикання епохи (`Math.random`). Той самий
-  // прогін 40 разів: модель не мусить розходитися з ядром, коли пауза повтору
-  // стоїть у `sync()` поруч із строком об'єкта.
+  // Вада видна не за кожного джитера перемикання епохи (`Math.random`), тож
+  // прогін іде 40 разів, щоразу з іншим: модель не мусить розходитися з ядром,
+  // коли пауза повтору стоїть у `sync()` поруч із строком об'єкта.
   it("keeps the model and the core agreed on the retry pause beside an object timer", async () => {
     const steps: Step[] = [
       { t: "hideSection", state: "mounted", then: "none", evict: false },
@@ -571,7 +636,9 @@ describe("core model regressions", () => {
       { t: "return", minAge: 1000 },
     ]
     for (let i = 0; i < 40; i++) {
-      await modelRun(runModel(steps, false, "scroll", [], true, false, false))
+      await withJitter(i + 1, () =>
+        modelRun(runModel(steps, false, "scroll", [], true, false, false))
+      )
       await settleRuns()
     }
   }, 120_000)
@@ -592,7 +659,9 @@ describe("core model regressions", () => {
       { t: "answer", pick: 0, how: "missing", at: 0 },
       { t: "unsub", v: 0, release: true },
     ]
-    await modelRun(runModel(steps, true, "scroll", [], true, true, true))
+    await withJitter(1, () =>
+      modelRun(runModel(steps, true, "scroll", [], true, true, true))
+    )
   })
 
   // Без хвоста `{ time 5000 }, answer`: після нескінченного штучного циклу
@@ -619,7 +688,11 @@ describe("core model regressions", () => {
       answer,
       answer,
     ]
-    await modelRun(runModel(steps, false, "full", [], true, false, false))
+    // Лише пізній джитер лишає паузу сама-одна: з раннім такт читає вигляд раніше,
+    // і пауза без причини `retry` у `sync()` непомітна.
+    await withJitter(36, () =>
+      modelRun(runModel(steps, false, "full", [], true, false, false))
+    )
   })
 
   it("`return` rereads a view whose load was discarded and never retried", async () => {
@@ -631,7 +704,9 @@ describe("core model regressions", () => {
       { t: "churn", v: 0, scroll: false },
       { t: "return", minAge: 1000 },
     ]
-    await modelRun(runModel(steps, false, "full", [], true, true, true))
+    await withJitter(1, () =>
+      modelRun(runModel(steps, false, "full", [], true, true, true))
+    )
   })
 
   // #465: завантаження користувача вигляду 5 вже осіло (`applied`; рядки пари
@@ -656,7 +731,9 @@ describe("core model regressions", () => {
       { t: "rights", what: "hold", object: 0, scope: 0 },
       { t: "rights", what: "narrow", object: 0, scope: 1 },
     ]
-    await modelRun(runModel(steps, false, "burial", [], true, true, false))
+    await withJitter(1, () =>
+      modelRun(runModel(steps, false, "burial", [], true, true, false))
+    )
   })
 
   // #604: знімок, що знову відкриває пару, лишає старшим читанням підлогу
@@ -691,12 +768,15 @@ describe("core model regressions", () => {
       { t: "race", group: 0, settle: "now" },
       { t: "sub", v: 0 },
     ]
-    await modelRun(runModel(steps, true, "full", [], true, true, true))
+    await withJitter(1, () =>
+      modelRun(runModel(steps, true, "full", [], true, true, true))
+    )
   })
 
   it.each([
     // #312: явний `revalidate` над виглядом у польоті після `unavailable`/`resume`.
     {
+      jitter: 1,
       issue: 312,
       seed: -568825302,
       path: "884:11:11:14:15:17:21:21:21:24:23:23:13:13:13:13:13:13:13:13:13:13:13:13:13:13:13:13:13:13:13:13",
@@ -704,12 +784,14 @@ describe("core model regressions", () => {
     // #114: write-back результату `run`, що стартував до знову відкритої
     // пари, коли її надгробок витіснено (горизонт кошика пари).
     {
+      jitter: 1,
       issue: 114,
       rights: true,
       seed: -1706902252,
       path: "5727:5:10:14:14:18:22:27:29:29:33:42:38:21:40:44:43:44:48:47:48:49:17:47:48:42:26:35:34:34:31:31:31:31:31:31:31:31:31:31:31:31:31:32:32:32:32:32:32",
     },
     {
+      jitter: 1,
       issue: 114,
       rights: true,
       seed: -1180098105,
@@ -718,6 +800,7 @@ describe("core model regressions", () => {
     // #114: рядки ТЧ старшої версії власника за новішою шапкою, що переїхала
     // в дозволений скоуп.
     {
+      jitter: 1,
       issue: 114,
       rights: true,
       seed: 843533137,
@@ -726,6 +809,7 @@ describe("core model regressions", () => {
     // #114: рядки ТЧ читання, старшого за знову відкриту пару, коли її
     // надгробок витіснено, а шапку в сховищі записало новіше читання.
     {
+      jitter: 1,
       issue: 114,
       rights: true,
       seed: 206032993,
@@ -734,6 +818,7 @@ describe("core model regressions", () => {
     // #114: мутація, яку ядро осіло відповіддю іншого запиту того самого
     // такту до зміни користувача, — не «осідання після закриття».
     {
+      jitter: 1,
       issue: 114,
       rights: true,
       seed: 1736980771,
@@ -742,6 +827,7 @@ describe("core model regressions", () => {
     // #114: рядки ТЧ без відомого скоупу, що прослизнули з репліки, яка
     // відстає в правах, прибирає й заміна, де об'єкт нічого не втратив.
     {
+      jitter: 1,
       issue: 114,
       rights: true,
       seed: 1407422309,
@@ -750,6 +836,7 @@ describe("core model regressions", () => {
     // #114: такт і хвиля приєднання займають обмежувач читань перед
     // збіжністю, і частина `rights` збіжності не доходить до сервера.
     {
+      jitter: 1,
       issue: 114,
       signals: true,
       seed: 929198240,
@@ -759,6 +846,7 @@ describe("core model regressions", () => {
     // після нього (розбіжне «рядка немає», П15): відхилений рядок відповіді
     // завантаження не лишає складу без нього після збіжності.
     {
+      jitter: 1,
       issue: 114,
       signals: true,
       seed: 1071874945,
@@ -768,6 +856,7 @@ describe("core model regressions", () => {
     // за чужою вимогою (`client-data.md` «Ціль і вимога»: сторінка підтверджує лише себе) — інакше
     // повтор заміняє сторінку й змінює склад без дії користувача.
     {
+      jitter: 1,
       issue: 114,
       signals: true,
       seed: -518023336,
@@ -776,6 +865,7 @@ describe("core model regressions", () => {
     // #114: вимога складу, що лишилась на прихованій вкладці, сильніша за
     // вік — `resume()` читає вигляд і молодшим за `resumeMinIntervalMs`.
     {
+      jitter: 1,
       issue: 114,
       signals: true,
       seed: -1610915587,
@@ -784,6 +874,7 @@ describe("core model regressions", () => {
     // #374: сторінка вікна лягла в `settleRights` того самого кроку, що й purge
     // пари, — сума двох дозволених причин для правила стабільності.
     {
+      jitter: 1,
       issue: 374,
       rights: true,
       seed: 364721987,
@@ -792,6 +883,7 @@ describe("core model regressions", () => {
     // #374: відповідь мінімальної версії до purge, коли надгробки ключа й
     // пари витіснено: приймач мусить судити за горизонтом, як сховища.
     {
+      jitter: 1,
       issue: 374,
       signals: true,
       seed: -543971651,
@@ -800,6 +892,7 @@ describe("core model regressions", () => {
     // О2: вигляд, знищений `purge` пари, зберігає вимогу без умови (умова
     // «purged»), і збій першого завантаження — стан, а не дефект.
     {
+      jitter: 1,
       issue: "O2 purged view",
       o2: true,
       rights: true,
@@ -808,12 +901,14 @@ describe("core model regressions", () => {
       path: "997:7:3:15:5:11:17:27:16:10:20:10:18:17:21:11:63:11:16:17:36:17:45:56:33:25:30:35:61:47:55:47:46:53:69:53:52:51:53:32:31:47:30:37:21:20:20:22:21:20:20:20:20:20:20:20:20:20:20:20:20:26:20:22:20:21:20:20",
     },
     {
+      jitter: 1,
       issue: "O2 min-version row",
       o2: true,
       seed: 2025024491,
       path: "2007:4:2:11:14:18:20:20:20:26:26:10:10:10:10:10:10:10:10:10:10:10:10:10:10:10:10:10:10:10:10:10:11",
     },
     {
+      jitter: 1,
       issue: "O2 purged owner release",
       o2: true,
       rights: true,
@@ -825,6 +920,7 @@ describe("core model regressions", () => {
     // польоті, і прочитано знову: вимога зникла разом із рядком, а не без доказу.
     // Строк зник зі `sync()` на прихованій вкладці: обіцянки більше немає.
     {
+      jitter: 1,
       issue: "O2 deadline left sync()",
       o2: true,
       seed: -1703697790,
@@ -832,6 +928,7 @@ describe("core model regressions", () => {
     },
     // О3: ТЧ, чий власник `removed`, і шапку читає лише перечитування шапки.
     {
+      jitter: 1,
       issue: "O3 section over a removed owner",
       reach: "section-owner-removed" as const,
       seed: -1579167006,
@@ -840,17 +937,20 @@ describe("core model regressions", () => {
     // Вигляд, чию паузу повтору модель брала за політ, хоча повтору вже не було:
     // паузу тепер дає строк із причиною `retry` у `sync()`.
     {
+      jitter: 1,
       issue: "return rereads a view after a discarded load",
       seed: -565918531,
       path: "1556:2:3:5:15:16:14:13:13:14:14:14:18:18:12",
     },
     {
+      jitter: 1,
       issue: "return rereads a view after a discarded load (rights)",
       rights: true,
       seed: -1716810821,
       path: "4910:3:1:0:3:6:12:12:16:17:18:21:26:3:8:13:13:14:20:24:24:24:14",
     },
     {
+      jitter: 1,
       issue: "return rereads a view after a discarded load (signals)",
       signals: true,
       seed: 681021836,
@@ -859,19 +959,23 @@ describe("core model regressions", () => {
     // О4: черга M6 несе причину `mount` підписки (дія на прихованій вкладці):
     // це не читання вкладки у спокої.
     {
+      jitter: 1,
       issue: "O4 queued mount on a hidden tab",
       rights: true,
       seed: -404532396,
       path: "1072:4:0:4:10:15:10:11:36:19:42:81:11:17:48:31:39:35:16:41:52:45:72:13:19:20:20:25:32:39:37:42:41:19:66:31:35:34:63:32:32:35:37:41:35:42:34:34:42:45:45:45:45:38:38:38:38:38:38:38:38:38:38:38:38:38:38:38:38:38:38",
     },
-    // CI 45595370220: пауза retry поруч зі строком об'єкта (нестабільний за джитером).
+    // CI 45595370220: пауза retry поруч зі строком об'єкта. Вада видна лише за
+    // деяких джитерів, 36 — один із них.
     {
+      jitter: 36,
       issue: "pause beside an object timer",
       seed: -998057425,
       path: "5432:3:0:0:1:8:10:11:11:17:21:21:19:26:27:26:36:37:40:26:30:44:40:39:38:38:40:49:58:64:47:45:60:54:43:54:37:56:37:48:62:50:61:42:51",
     },
     // CI 45595370220: строк рядка зник у мить строку разом із тримачем.
     {
+      jitter: 1,
       issue: "row deadline left with its holder",
       o2: true,
       signals: true,
@@ -880,6 +984,7 @@ describe("core model regressions", () => {
     },
     // О3: вигляд у довгій паузі повтору відкинутого читання (рядок 18 стану retry).
     {
+      jitter: 1,
       issue: "O3 view in a retry pause",
       seed: 958004524,
       path: "1210:2:2:5:15:15:18:7:9:9:10:14:14:16:20:23:23:26:33:32:31:37:3:17:3:31:29:27:26:26:26:26:26:26:27:27:27:27:27:28:28:29:29:30",
@@ -887,11 +992,13 @@ describe("core model regressions", () => {
     // Пауза повтору — те саме завантаження користувача в польоті: без неї модель
     // губила його номер, і складу, що ріс після повтору, ніхто не виправдовував.
     {
+      jitter: 1,
       issue: "user load across a retry pause",
       seed: -997846743,
       path: "6453:1:1:0:8:10:11:13:15:15:17:17:17:19:19:19:20:20:20:20:20:20:20:20:20:21:21:21:21:21:21",
     },
     {
+      jitter: 1,
       issue: "O2 purged row returns",
       o2: true,
       seed: 968292387,
@@ -900,6 +1007,7 @@ describe("core model regressions", () => {
     // #400: оракул рахував довжину журналу після кроку `release rights`, тож
     // хвостове перечитування цього кроку не вважалося пізнішим читанням.
     {
+      jitter: 1,
       issue: 400,
       rights: true,
       seed: -1708729583,
@@ -908,6 +1016,7 @@ describe("core model regressions", () => {
     // #465: `purge` пари з проходу знімка прав між осіданням завантаження й
     // кінцем його польоту перезапускав уже записане завантаження.
     {
+      jitter: 1,
       issue: 465,
       rights: true,
       seed: -494771294,
@@ -916,6 +1025,7 @@ describe("core model regressions", () => {
     // #496: наступник, поставлений `purge` у паузі повтору, не є читанням,
     // що мусить початися на найближчому осіданні, — він чекає кінця паузи.
     {
+      jitter: 1,
       issue: 496,
       o2: true,
       seed: 1263082341,
@@ -923,6 +1033,7 @@ describe("core model regressions", () => {
     },
     // #604: надгробок знову відкритої пари витіснено, старше читання писало її рядок.
     {
+      jitter: 1,
       issue: 604,
       rights: true,
       signals: true,
@@ -931,6 +1042,7 @@ describe("core model regressions", () => {
     },
     // #646: відповідь частини stale-client об'єкта не є доставкою для оракула.
     {
+      jitter: 1,
       issue: 646,
       rights: true,
       seed: 1425462532,
@@ -944,18 +1056,21 @@ describe("core model regressions", () => {
       rights = false,
       signals = false,
       o2 = false,
+      jitter,
       reach,
     }) => {
       runState.o2Checks = 0
       runState.o3Checks = 0
       o3Skipped.clear()
       o3Judged.clear()
-      await fc.assert(property([], true, rights, signals), {
-        seed,
-        path,
-        endOnFailure: true,
-        ...interruptWithin(BUDGET_MS),
-      })
+      await withJitter(jitter, () =>
+        fc.assert(property([], true, rights, signals), {
+          seed,
+          path,
+          endOnFailure: true,
+          ...interruptWithin(BUDGET_MS),
+        })
+      )
       // Прогін із вимогами: без оціненого стану спокою О2 порожній.
       if (o2) assertEvaluated(runState.o2Checks, `replay of seed ${seed}`)
       // Реплей О3: фаза судила вигляди й справді дійшла до свого стану: вигляд
@@ -978,25 +1093,22 @@ describe("core model regressions", () => {
   // Сам тест бюджету часу оракула розміщення не має
   // (`judge = false`).
   it.each([
-    { row: "7", path: "111" },
-    { row: "12/17", path: "150" },
-    { row: "13", path: "297" },
+    { jitter: true, row: "7", path: "111" },
+    { jitter: true, row: "12/17", path: "150" },
+    { jitter: true, row: "13", path: "297" },
   ])(
     "the old code needs the placement exception of row $row (row-placement spec §5.6)",
-    async ({ row, path }) => {
+    async ({ jitter, row, path }) => {
       resetPlacementCounters()
-      runState.pinnedRandom = true
-      try {
-        await fc.assert(property(), {
+      await withJitter(jitter, () =>
+        fc.assert(property(), {
           seed: 20261127,
           path,
           numRuns: 1,
           endOnFailure: true,
           ...interruptWithin(BUDGET_MS),
         })
-      } finally {
-        runState.pinnedRandom = false
-      }
+      )
       expect(
         placementCounters.exceptions[row] ?? 0,
         `the exception of row ${row} never fired`
@@ -1012,12 +1124,14 @@ describe("core model regressions", () => {
   // не знав, і оракул розміщення не впізнавав доставки.
   it("judges a read of a view released by `churn` as a read of another view (row 4, seed -1329336161)", async () => {
     resetPlacementCounters()
-    await fc.assert(property(), {
-      seed: -1329336161,
-      path: "29:4:1:5:14:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5",
-      endOnFailure: true,
-      ...interruptWithin(BUDGET_MS),
-    })
+    await withJitter(1, () =>
+      fc.assert(property(), {
+        seed: -1329336161,
+        path: "29:4:1:5:14:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5",
+        endOnFailure: true,
+        ...interruptWithin(BUDGET_MS),
+      })
+    )
     expect(
       placementCounters.exceptions["4"] ?? 0,
       "the exception of row 4 never fired"
@@ -1061,7 +1175,9 @@ describe("core model regressions", () => {
       },
       { t: "run", pick: 0, how: "ok", at: 0 },
     ]
-    await runModel(steps, true, "scroll", [], true, true, true)
+    await withJitter(1, () =>
+      runModel(steps, true, "scroll", [], true, true, true)
+    )
   }, 120_000)
 
   // #114: строк такту настав рівно в мить кроку `return`: такт читає
@@ -1122,7 +1238,7 @@ describe("core model regressions", () => {
       { t: "purgeKey", org: false, k: 3 },
       { t: "run", pick: 2, how: "ok", at: 1 },
     ]
-    await runModel(steps, false, "full")
+    await withJitter(1, () => runModel(steps, false, "full"))
   }, 120_000)
 
   // #114: відповідь читання ключа за сигналом із `row_ver` попереду сервера,
@@ -1221,7 +1337,9 @@ describe("core model regressions", () => {
       { t: "hide", org: true, k: 4 },
       { t: "purgeScope", org: true, scope: 0 },
     ]
-    await runModel(steps, true, "burial", [], true, true, true)
+    await withJitter(1, () =>
+      runModel(steps, true, "burial", [], true, true, true)
+    )
   }, 120_000)
 
   // #1008: суд поля сортування у випадкових прогонах (`ownLeft`) вимагав
@@ -1231,6 +1349,7 @@ describe("core model regressions", () => {
   // запису.
   it.each([
     {
+      jitter: 35,
       why: "a write erased before its `run` answer, view 11",
       seed: 1282580125,
       steps: [
@@ -1258,6 +1377,7 @@ describe("core model regressions", () => {
       profile: "burial",
     },
     {
+      jitter: 35,
       why: "a write erased before its `run` answer, view 5",
       seed: 52053892,
       steps: [
@@ -1286,6 +1406,7 @@ describe("core model regressions", () => {
       profile: "full",
     },
     {
+      jitter: 35,
       why: "a row hidden by a stale client when its judge comes, view 5",
       seed: 101,
       steps: [
@@ -1305,6 +1426,7 @@ describe("core model regressions", () => {
       profile: "full",
     },
   ] satisfies {
+    jitter: number
     why: string
     seed: number
     steps: Step[]
@@ -1312,10 +1434,9 @@ describe("core model regressions", () => {
     profile: Profile
   }[])(
     "demands no needsRefresh the core does not owe: $why (seed $seed)",
-    async ({ steps, preloaded, profile }) => {
-      runState.pinnedRandom = 35
-      try {
-        await modelRun(
+    async ({ jitter, steps, preloaded, profile }) => {
+      await withJitter(jitter, () =>
+        modelRun(
           runModel(
             steps,
             preloaded,
@@ -1329,9 +1450,7 @@ describe("core model regressions", () => {
             { beforeWrite: false }
           )
         )
-      } finally {
-        runState.pinnedRandom = false
-      }
+      )
     }
   )
 
@@ -1340,25 +1459,27 @@ describe("core model regressions", () => {
   // залежить від генератора.
   it("replays the card shown from the store whose other holder left (#361)", async () => {
     runState.o3Checks = 0
-    await modelRun(
-      runModel(
-        [
-          { t: "hideSection", state: "held", then: "none", evict: false },
-          { t: "sub", v: 2 },
-          { t: "unsub", v: 0, release: true },
-          { t: "answer", pick: 0, how: "stale", at: 0 },
-          { t: "revalidate", org: true, visibleOnly: false },
-          { t: "purgeScope", org: false, scope: 1 },
-          { t: "slow", v: 9 },
-          { t: "unsub", v: 0, release: false },
-          { t: "disconnect", channel: 0, join: false },
-          { t: "hide", org: true, k: 0 },
-          { t: "edit", k: 0, title: 0 },
-          { t: "answer", pick: 0, how: "missing", at: 0 },
-          { t: "purgeKey", org: false, k: 1 },
-        ],
-        false,
-        "full"
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          [
+            { t: "hideSection", state: "held", then: "none", evict: false },
+            { t: "sub", v: 2 },
+            { t: "unsub", v: 0, release: true },
+            { t: "answer", pick: 0, how: "stale", at: 0 },
+            { t: "revalidate", org: true, visibleOnly: false },
+            { t: "purgeScope", org: false, scope: 1 },
+            { t: "slow", v: 9 },
+            { t: "unsub", v: 0, release: false },
+            { t: "disconnect", channel: 0, join: false },
+            { t: "hide", org: true, k: 0 },
+            { t: "edit", k: 0, title: 0 },
+            { t: "answer", pick: 0, how: "missing", at: 0 },
+            { t: "purgeKey", org: false, k: 1 },
+          ],
+          false,
+          "full"
+        )
       )
     )
     assertO3Evaluated(runState.o3Checks, "replay of #361")
@@ -1388,7 +1509,9 @@ describe("core model regressions", () => {
       { t: "sub", v: 0 },
       { t: "unsub", v: 0, release: true },
     ]
-    await modelRun(runModel(steps, false, "full", [], true))
+    await withJitter(1, () =>
+      modelRun(runModel(steps, false, "full", [], true))
+    )
   })
 
   // Межа дозволу: сторінка по два рядки, у польоті одна, і входить вона цілою.
@@ -1426,7 +1549,7 @@ describe("core model regressions", () => {
       { t: "answer", pick: 0, how: "stale", at: 0 },
       { t: "sub", v: 0 },
     ]
-    await modelRun(runModel(steps, false, "full"))
+    await withJitter(1, () => modelRun(runModel(steps, false, "full")))
   })
 
   // Виправдання вище діє лише на кроці свого підтвердження: рядок, який
@@ -1454,7 +1577,9 @@ describe("core model regressions", () => {
       modelRun(runModel(steps, false, "full", ["reread-changes-layout"], true))
     ).rejects.toThrow(/view 6 composition/)
     // Контроль: без дефекту той самий прогін зелений.
-    await modelRun(runModel(steps, false, "full", [], true))
+    await withJitter(1, () =>
+      modelRun(runModel(steps, false, "full", [], true))
+    )
   })
 
   // #1089: `purgeKey` зсуває горизонт витіснення власника ТЧ, і вигляд 4
@@ -1481,17 +1606,19 @@ describe("core model regressions", () => {
       { t: "markStale", k: 0, plus: 0 },
       { t: "answer", pick: 0, how: "ok", at: 0 },
     ]
-    await modelRun(
-      runModel(
-        steps,
-        false,
-        "scroll",
-        [],
-        true,
-        true,
-        false,
-        REVALIDATE_MS,
-        false
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "scroll",
+          [],
+          true,
+          true,
+          false,
+          REVALIDATE_MS,
+          false
+        )
       )
     )
   })
@@ -1523,10 +1650,23 @@ describe("core model regressions", () => {
       },
       { t: "answer", pick: 0, how: "stale", at: 0 },
     ]
-    await modelRun(
-      runModel(steps, true, "full", [], true, true, true, REVALIDATE_MS, true, {
-        beforeWrite: false,
-      })
+    await withJitter(1, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          {
+            beforeWrite: false,
+          }
+        )
+      )
     )
   })
 
@@ -1557,7 +1697,7 @@ describe("core model regressions", () => {
     // Розкид строку перемикання епохи не має потрапити в межі паузи.
     vi.spyOn(Math, "random").mockReturnValue(0.5)
     try {
-      await modelRun(runModel(steps, false, "full"))
+      await withJitter("own", () => modelRun(runModel(steps, false, "full")))
     } finally {
       vi.mocked(Math.random).mockRestore()
     }
@@ -1584,10 +1724,13 @@ describe("core model regressions", () => {
   // Два читання кроку `race`: після них у польоті лише сторінка.
   const pageAlone = [...pageOverRequirement, answer(), answer()]
   const aged: Step = { t: "time", ms: 600 }
-  const judgePage = async (steps: readonly Step[], judge = true) => {
-    runState.pinnedRandom = true
-    try {
-      await modelRun(
+  const judgePage = async (
+    jitter: number,
+    steps: readonly Step[],
+    judge = true
+  ) => {
+    await withJitter(jitter, () =>
+      modelRun(
         runModel(
           steps,
           false,
@@ -1601,30 +1744,31 @@ describe("core model regressions", () => {
           { beforeWrite: false, wide: {} }
         )
       )
-    } finally {
-      runState.pinnedRandom = false
-    }
+    )
   }
-  it.each<{ page: string; steps: readonly Step[] }>([
-    { page: "stands unanswered", steps: pageOverRequirement },
-    { page: "is applied", steps: [...pageAlone, answer()] },
-    { page: "failed", steps: [...pageAlone, answer("unavailable")] },
+  it.each<{ jitter: number; page: string; steps: readonly Step[] }>([
+    { jitter: 1, page: "stands unanswered", steps: pageOverRequirement },
+    { jitter: 1, page: "is applied", steps: [...pageAlone, answer()] },
+    { jitter: 1, page: "failed", steps: [...pageAlone, answer("unavailable")] },
     {
+      jitter: 1,
       page: "stands over `return` without a limit",
       steps: [...pageAlone, { t: "return", minAge: 0 }],
     },
     {
+      jitter: 1,
       page: "stands over `return` of an aged view",
       steps: [...pageAlone, aged, { t: "return", minAge: 500 }],
     },
     {
+      jitter: 1,
       page: "stands over `resume` of an aged view",
       steps: [...pageAlone, aged, { t: "suspend" }, { t: "resume" }],
     },
   ])(
     "judges a view with a requirement while its page $page (#942)",
-    async ({ steps }) => {
-      await judgePage(steps)
+    async ({ jitter, steps }) => {
+      await judgePage(jitter, steps)
     }
   )
 
@@ -1633,6 +1777,7 @@ describe("core model regressions", () => {
   // політ сторінки в паузі (#1098).
   it("judges a view with a requirement through the pause of its discarded page and its repeat (#942)", async () => {
     await judgePage(
+      1,
       [
         ...pageOverRequirement,
         { t: "epoch", which: 2 },
@@ -1658,6 +1803,7 @@ describe("core model regressions", () => {
   // (`journal-facts.ts`). Доти три копії обліку розходились, і модель
   // закидала ядру втрату чи зайве стирання, якого не було.
   it.each<{
+    jitter: number
     name: string
     steps: Step[]
     pre: boolean
@@ -1665,6 +1811,7 @@ describe("core model regressions", () => {
     wide?: { fullLimit?: number }
   }>([
     {
+      jitter: 1,
       name: "an absence read before an edit and applied after it (#1187)",
       pre: true,
       profile: "scroll",
@@ -1692,6 +1839,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitter: 1,
       name: "a pair purge of a key queue with a call in flight (#1168, seed one)",
       pre: false,
       profile: "full",
@@ -1728,6 +1876,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitter: 1,
       name: "a pair purge of a key queue with a call in flight (#1168, seed two)",
       pre: true,
       profile: "burial",
@@ -1763,6 +1912,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitter: 1,
       name: "a removed row no view shows for a while (#1177)",
       pre: false,
       profile: "scroll",
@@ -1813,22 +1963,8 @@ describe("core model regressions", () => {
         { t: "run", pick: 0, how: "unavailable", at: 0 },
       ],
     },
-    // Після правила покриття §5.4 ці кроки епохи вже не судять: мутація «чинна
-    // лише поточна епоха» тут зелена. Правило тримають спрямовані випадки
-    // `journal-invariants.test.ts`, а повтор — лише саму послідовність.
     {
-      name: "an answer \u00abno row\u00bb of the first answer in a new epoch (#1169)",
-      pre: false,
-      profile: "full",
-      steps: [
-        { t: "slow", v: 0 },
-        { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
-        { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
-        { t: "race", group: 4, settle: "now" },
-        { t: "closeInFlight" },
-      ],
-    },
-    {
+      jitter: 1,
       name: "a discarded answer «no row» of an abandoned epoch",
       pre: false,
       profile: "full",
@@ -1847,6 +1983,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitter: 1,
       name: "a row removed while no view showed it, edited, then shown by a mount (seed 504)",
       pre: false,
       profile: "burial",
@@ -1882,6 +2019,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitter: 1,
       name: "a row removed while no view showed it, edited, then shown by a churn (seed 612)",
       pre: false,
       profile: "full",
@@ -1923,22 +2061,24 @@ describe("core model regressions", () => {
     },
   ])(
     "agrees with the core which queue was erased: $name",
-    async ({ steps, pre, profile, wide }) => {
-      await modelRun(
-        runModel(
-          steps,
-          pre,
-          profile,
-          [],
-          true,
-          true,
-          true,
-          REVALIDATE_MS,
-          true,
-          {
-            beforeWrite: false,
-            ...(wide === undefined ? {} : { wide }),
-          }
+    async ({ jitter, steps, pre, profile, wide }) => {
+      await withJitter(jitter, () =>
+        modelRun(
+          runModel(
+            steps,
+            pre,
+            profile,
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            {
+              beforeWrite: false,
+              ...(wide === undefined ? {} : { wide }),
+            }
+          )
         )
       )
     }
@@ -1949,8 +2089,15 @@ describe("core model regressions", () => {
   // нікого, а та ще стояла в журналі, коли забирала відмову. Сид 624 це
   // правило не ловить: там стирання й `ok` новішої — один крок, і модель не
   // датувала його миттю осідання (`dateErasures`).
-  it.each<{ name: string; steps: Step[]; pre: boolean; profile: Profile }>([
+  it.each<{
+    jitters: readonly Jitter[]
+    name: string
+    steps: Step[]
+    pre: boolean
+    profile: Profile
+  }>([
     {
+      jitters: [true, 35],
       name: "a covered refusal stays (seed 13)",
       pre: false,
       profile: "full",
@@ -1990,6 +2137,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitters: [true, 35],
       name: "data.journal-full of a covering call (seed 148)",
       pre: true,
       profile: "scroll",
@@ -2043,6 +2191,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitters: [true, 35],
       name: "refused, then the newer erased in one step (seed 62)",
       pre: false,
       profile: "full",
@@ -2081,6 +2230,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitters: [true, 35],
       name: "refused, then the newer erased in one step (seed 9207)",
       pre: true,
       profile: "full",
@@ -2115,6 +2265,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitters: [true, 35],
       name: "refused, then the newer erased in one step (seed 9335)",
       pre: false,
       profile: "full",
@@ -2143,6 +2294,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitters: [true, 35],
       name: "erased with a newer one its user then cancels (seed 603)",
       pre: true,
       profile: "full",
@@ -2159,6 +2311,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitters: [true, 35],
       name: "erased with a newer one that settles ok in the step (seed 624)",
       pre: false,
       profile: "full",
@@ -2171,6 +2324,7 @@ describe("core model regressions", () => {
       ],
     },
     {
+      jitters: [true, 35],
       name: "erased with a newer one by a repeated answer «no row» (seed 860)",
       pre: true,
       profile: "full",
@@ -2205,13 +2359,12 @@ describe("core model regressions", () => {
     },
   ])(
     "a refusal leaves for the newer mutation that covers it: $name",
-    async ({ steps, pre, profile }) => {
+    async ({ jitters, steps, pre, profile }) => {
       // Джитер з реального `Math.random` зсунув би перечитування, і повтор
       // проходив би повз свій дефект; сиди знайдено з цими двома.
-      try {
-        for (const jitter of [true, 35]) {
-          runState.pinnedRandom = jitter
-          await modelRun(
+      for (const jitter of jitters) {
+        await withJitter(jitter, () =>
+          modelRun(
             runModel(
               steps,
               pre,
@@ -2225,9 +2378,7 @@ describe("core model regressions", () => {
               { beforeWrite: false }
             )
           )
-        }
-      } finally {
-        runState.pinnedRandom = false
+        )
       }
     }
   )

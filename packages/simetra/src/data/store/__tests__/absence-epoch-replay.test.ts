@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { modelRun, seededRandom, settleRuns } from "./core-support"
+import { modelRun, settleRuns } from "./core-support"
 import { REVALIDATE_MS, type Step } from "./core-model-steps"
 import { runModel, runState } from "./core-model"
 
@@ -40,9 +40,7 @@ const replay = async (
   seed: number,
   defects: Parameters<typeof runModel>[3]
 ) => {
-  const real = Math.random
-  runState.pinnedRandom = false
-  Math.random = seededRandom(seed)
+  runState.pinnedRandom = seed
   try {
     await modelRun(
       runModel(
@@ -61,7 +59,7 @@ const replay = async (
       )
     )
   } finally {
-    Math.random = real
+    runState.pinnedRandom = true
   }
 }
 

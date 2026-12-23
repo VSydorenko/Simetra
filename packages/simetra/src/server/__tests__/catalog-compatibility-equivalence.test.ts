@@ -19,6 +19,7 @@ import {
   runtimeObject,
 } from "../../model/runtime/__tests__/entries"
 import { checkCompatibility } from "../compatibility"
+import { budgetFor, propertyRun, searching } from "../../../test/property-run"
 
 /*
  * Еквівалентність судді каталогу (T0) і звірки запиту (T3) на контракті
@@ -315,25 +316,31 @@ const passes = (index: CatalogIndex, all: readonly Checked[]) =>
   all.every((request) => checkCompatibility(index, request) === undefined)
 
 describe("judgeCatalogCompatibility ⇔ checkCompatibility of the host's requests", () => {
-  it("the judge passes a pair exactly when every maximal request of the host passes", () => {
-    const seen = { compatible: 0, incompatible: 0 }
-    fc.assert(
-      fc.property(pairArb, ({ host, applied }) => {
-        const all = requests(host)
-        expect(all.length, "no request for the pair").toBeGreaterThan(0)
-        // Запити зібрано правильно: проти власного каталогу проходить кожен.
-        expect(passes(catalogIndex(host.objects), all)).toBe(true)
-        const verdict = judgeCatalogCompatibility(host, applied)
-        seen[verdict.status] += 1
-        expect(verdict.status === "compatible").toBe(
-          passes(catalogIndex(applied.objects), all)
-        )
-      }),
-      { numRuns: 300 }
-    )
-    expect(seen.compatible, "no compatible pair generated").toBeGreaterThan(0)
-    expect(seen.incompatible, "no incompatible pair generated").toBeGreaterThan(
-      0
-    )
-  })
+  it(
+    "the judge passes a pair exactly when every maximal request of the host passes",
+    () => {
+      const seen = { compatible: 0, incompatible: 0 }
+      fc.assert(
+        fc.property(pairArb, ({ host, applied }) => {
+          const all = requests(host)
+          expect(all.length, "no request for the pair").toBeGreaterThan(0)
+          // Запити зібрано правильно: проти власного каталогу проходить кожен.
+          expect(passes(catalogIndex(host.objects), all)).toBe(true)
+          const verdict = judgeCatalogCompatibility(host, applied)
+          seen[verdict.status] += 1
+          expect(verdict.status === "compatible").toBe(
+            passes(catalogIndex(applied.objects), all)
+          )
+        }),
+        propertyRun("catalog-compatibility", { seed: 1, runs: 300 })
+      )
+      if (searching) return
+      expect(seen.compatible, "no compatible pair generated").toBeGreaterThan(0)
+      expect(
+        seen.incompatible,
+        "no incompatible pair generated"
+      ).toBeGreaterThan(0)
+    },
+    budgetFor(20_000, 300)
+  )
 })

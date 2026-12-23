@@ -27,6 +27,7 @@ import { identityKey } from "../sql/identity"
 import { OBJTYPE_RULES } from "../sql/objtype"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { functionSignatureSql, generatedUnit, readSqlUnits } from "../sql/units"
+import { budgetFor, propertyRun } from "../../../test/property-run"
 
 const MISC = "sql/public/misc.sql"
 
@@ -580,68 +581,72 @@ describe("sql units", () => {
   // Ключ функції — валідний підпис SQL: Postgres розбирає його назад як
   // `ObjectWithArgs` з тими самими частинами імені й типів, тож грант за
   // ключем цілить рівно в цю функцію.
-  it("a function key parses back to the same name and type parts", async () => {
-    const parse = await loadSqlParser()
-    const part = fc.oneof(
-      fc.string({
-        unit: fc.constantFrom(...'aZ_9$.,:"() %[]ї'),
-        minLength: 1,
-        maxLength: 8,
-      }),
-      fc.constantFrom(
-        "int",
-        "char",
-        "numeric",
-        "Time",
-        "double",
-        "setof",
-        "array"
+  it(
+    "a function key parses back to the same name and type parts",
+    async () => {
+      const parse = await loadSqlParser()
+      const part = fc.oneof(
+        fc.string({
+          unit: fc.constantFrom(...'aZ_9$.,:"() %[]ї'),
+          minLength: 1,
+          maxLength: 8,
+        }),
+        fc.constantFrom(
+          "int",
+          "char",
+          "numeric",
+          "Time",
+          "double",
+          "setof",
+          "array"
+        )
       )
-    )
-    // Тип з двох частин поза `pg_catalog`: однокомпонентне ім'я каталогу
-    // `_x` канонізується в масив `x[]`, тож частини навмисно інші
-    const type = fc
-      .tuple(part, part)
-      .filter(([schema]) => schema !== "pg_catalog")
-    fc.assert(
-      fc.property(
-        part,
-        part,
-        fc.array(type, { maxLength: 3 }),
-        (schema, name, types) => {
-          const unit = generatedUnit(
-            `CREATE FUNCTION ${quoteIdent(schema)}.${quoteIdent(name)}(${types.map(([s, t], i) => `a${i} ${quoteIdent(s)}.${quoteIdent(t)}`).join(", ")}) ${FN}`,
-            "public",
-            parse
-          )
-          for (const signature of [
-            identityKey(unit.identity),
-            functionSignatureSql(unit),
-          ]) {
-            const parsed = parse(
-              `GRANT EXECUTE ON FUNCTION ${signature} TO simetra_anon;`
+      // Тип з двох частин поза `pg_catalog`: однокомпонентне ім'я каталогу
+      // `_x` канонізується в масив `x[]`, тож частини навмисно інші
+      const type = fc
+        .tuple(part, part)
+        .filter(([schema]) => schema !== "pg_catalog")
+      fc.assert(
+        fc.property(
+          part,
+          part,
+          fc.array(type, { maxLength: 3 }),
+          (schema, name, types) => {
+            const unit = generatedUnit(
+              `CREATE FUNCTION ${quoteIdent(schema)}.${quoteIdent(name)}(${types.map(([s, t], i) => `a${i} ${quoteIdent(s)}.${quoteIdent(t)}`).join(", ")}) ${FN}`,
+              "public",
+              parse
             )
-            const stmt = parsed.ok ? parsed.statements[0]?.stmt : undefined
-            const target =
-              stmt !== undefined && "GrantStmt" in stmt
-                ? stmt.GrantStmt.objects?.[0]
-                : undefined
-            const fn =
-              target !== undefined && "ObjectWithArgs" in target
-                ? target.ObjectWithArgs
-                : undefined
-            expect({
-              name: texts(fn?.objname),
-              types: (fn?.objargs ?? []).map((a) =>
-                "TypeName" in a ? texts(a.TypeName.names) : []
-              ),
-            }).toEqual({ name: [schema, name], types })
+            for (const signature of [
+              identityKey(unit.identity),
+              functionSignatureSql(unit),
+            ]) {
+              const parsed = parse(
+                `GRANT EXECUTE ON FUNCTION ${signature} TO simetra_anon;`
+              )
+              const stmt = parsed.ok ? parsed.statements[0]?.stmt : undefined
+              const target =
+                stmt !== undefined && "GrantStmt" in stmt
+                  ? stmt.GrantStmt.objects?.[0]
+                  : undefined
+              const fn =
+                target !== undefined && "ObjectWithArgs" in target
+                  ? target.ObjectWithArgs
+                  : undefined
+              expect({
+                name: texts(fn?.objname),
+                types: (fn?.objargs ?? []).map((a) =>
+                  "TypeName" in a ? texts(a.TypeName.names) : []
+                ),
+              }).toEqual({ name: [schema, name], types })
+            }
           }
-        }
-      ),
-      { numRuns: 300 }
-    )
-  })
+        ),
+        propertyRun("sql-units/function key", { seed: 1, runs: 300 })
+      )
+    },
+    budgetFor(20_000, 300)
+  )
 
   it("unqualified domain type takes the schema of the domain: f(item) and f(public.item) are one function", async () => {
     const result = await compileSql(
