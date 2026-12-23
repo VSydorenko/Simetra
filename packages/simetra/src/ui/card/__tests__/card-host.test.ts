@@ -754,22 +754,28 @@ describe("useCardDraft — запис", () => {
     await flush()
   }
 
+  const expectConflict = async (o: Opened, own: number) => {
+    expect(o.read.current.version).toBeGreaterThan(own)
+    expect(o.draft.current).toMatchObject({ base: own, storeAhead: true })
+    await saveAgain(o)
+    expect(runs(o)[1]!.expectedVersion).toBe(own)
+    expect(o.draft.current.state).toBe("conflict")
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "theirs" })
+  }
+
   // Ліниве поле рядок відповіді не несе, тож запис осідає перечитуванням.
-  it.each(["notes", "status"] as const)(
-    "#1150: чужа зміна між власним записом %s і його перечитуванням — conflict, чуже ціле",
-    async (first) => {
-      const { o, own } = await editedWhileSaving(first, (o) =>
-        o.fake.edit(TASK, K, { title: "theirs" })
-      )
-      if (first === "status") await foreignChange(o, { title: "theirs" })
-      expect(o.read.current.version).toBeGreaterThan(own)
-      expect(o.draft.current).toMatchObject({ base: own, storeAhead: true })
-      await saveAgain(o)
-      expect(runs(o)[1]!.expectedVersion).toBe(own)
-      expect(o.draft.current.state).toBe("conflict")
-      expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "theirs" })
-    }
-  )
+  it("#1150: чужа зміна між власним записом лінивого поля і його перечитуванням — conflict, чуже ціле", async () => {
+    const { o, own } = await editedWhileSaving("notes", (o) =>
+      o.fake.edit(TASK, K, { title: "theirs" })
+    )
+    await expectConflict(o, own)
+  })
+
+  it("контроль #1150: звичайне поле осідає рядком відповіді; чужа зміна після того — conflict", async () => {
+    const { o, own } = await editedWhileSaving("status")
+    await foreignChange(o, { title: "theirs" })
+    await expectConflict(o, own)
+  })
 
   it("#1150: без чужої зміни друге збереження після лінивого поля проходить", async () => {
     const { o, own } = await editedWhileSaving("notes")
