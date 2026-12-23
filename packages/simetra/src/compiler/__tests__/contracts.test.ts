@@ -727,6 +727,48 @@ describe("posting and register contracts", () => {
     }
   )
 
+  // Поліморфний вимір — дві колонки ключа, а порядок — оголошення, не алфавіт:
+  // за ним іде порядок сторінки, і його тримає індекс обмеження.
+  it("record key keeps both columns of a pair and the declared order of dimensions", async () => {
+    const result = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        "catalogs/Item/Item.meta.json": catalog("Item"),
+        "catalogs/Place/Place.meta.json": catalog("Place"),
+        "information-registers/Price/Price.meta.json": {
+          id: uuid(987),
+          kind: "InformationRegister",
+          name: "Price",
+          physicalName: "price",
+          kindLabel: "price",
+          dimensions: [
+            attribute("zone", { type: "String", length: 10 }),
+            attribute("owner", {
+              type: "Ref",
+              allowedTypes: [
+                { kind: "Catalog", name: "Item" },
+                { kind: "Catalog", name: "Place" },
+              ],
+            }),
+            attribute("code", { type: "String", length: 10 }),
+          ],
+          resources: [
+            attribute("value", { type: "Numeric", precision: 15, scale: 2 }),
+          ],
+        },
+      })
+    )
+    expectClean(result)
+    const [register] = result.model!.contracts.registers
+    const expected = ["zone", "owner_type", "owner_id", "code"]
+    expect(
+      result
+        .model!.physical.tables.find((t) => t.name === "price")!
+        .uniques.find((u) => u.nullsNotDistinct === true)!.columns
+    ).toEqual(expected)
+    expect(register!.recordKey).toEqual(expected)
+  })
+
   it("record key follows the snapshot constraint, source follows the write path", async () => {
     // Рухи накопичення повторюються за (виміри, період): ключа запису немає.
     const stock = (await contracts(withStock({}))).registers[0]!
