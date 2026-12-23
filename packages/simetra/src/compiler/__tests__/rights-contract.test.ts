@@ -83,7 +83,11 @@ describe("rights contract", () => {
     expect(ids).toEqual([...ids].sort())
     expect(ids).toContain(MEMBER_REGION_ID)
     const register = rights.find((c) => c.objectId === MEMBER_REGION_ID)!
-    expect(register.actions.map((a) => a.action)).toEqual(["read", "write"])
+    expect(register.actions.map((a) => [a.action, a.requires])).toEqual([
+      ["read", []],
+      ["append", []],
+      ["write", ["append", "read"]],
+    ])
     // «Користувачі» без скоупу: вид скоупу в контракті не вказано.
     const users = result.model!.objects.find((o) => o.name === "Users")!
     expect(rights.find((c) => c.objectId === users.id)!.scopeKindId).toBe(
@@ -433,7 +437,8 @@ describe("rights contract", () => {
       ["task", "markDeletion", []],
       ["task", "post", []],
       ["task", "read", []],
-      ["region_notes", "write", ["insert", "update", "delete"]],
+      ["region_notes", "append", ["insert"]],
+      ["region_notes", "write", ["update", "delete"]],
       ["rate", "update", ["insert", "update"]],
     ])("%s: %s has natural %j", async (label, action, natural) => {
       const found = (await byLabel(label)).actions.find(

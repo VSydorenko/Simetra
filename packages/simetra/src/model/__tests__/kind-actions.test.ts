@@ -29,14 +29,14 @@ const minimalConstant = constantSchema.parse({
   type: "Integer",
 })
 
-const registerNames = (overrides: Record<string, unknown>) =>
+const registerActions = (overrides: Record<string, unknown>) =>
   KIND_REGISTRY.InformationRegister.actions(
     informationRegisterSchema.parse({
       ...base("InformationRegister"),
       periodicity: "NonPeriodic",
       ...overrides,
     })
-  ).map((a) => a.name)
+  )
 
 describe("actions(obj)", () => {
   it("gives a catalog the reference vocabulary with read-only edges", () => {
@@ -81,14 +81,25 @@ describe("actions(obj)", () => {
     )
   })
 
-  it("gives an independent information register a write action and a subordinate one none", () => {
-    expect(registerNames({ writeMode: "Independent" })).toEqual([
-      "read",
-      "write",
+  // ADR-0191: `append` пише без права читання, `write` вимагає обох; кожен DML
+  // має рівно одну природну дію, тож вставку судить `append`.
+  it("gives an independent information register append without read and write over it", () => {
+    const actions = registerActions({ writeMode: "Independent" })
+    expect(actions.map((a) => [a.name, actionRequires(a)])).toEqual([
+      ["read", []],
+      ["append", []],
+      ["write", ["append", "read"]],
     ])
-    expect(registerNames({ writeMode: "RecorderSubordinate" })).toEqual([
-      "read",
+    expect(
+      actions.map((a) => [a.name, a.natural ?? false, a.effects.dml])
+    ).toEqual([
+      ["read", false, []],
+      ["append", true, ["insert"]],
+      ["write", true, ["update", "delete"]],
     ])
+    expect(
+      registerActions({ writeMode: "RecorderSubordinate" }).map((a) => a.name)
+    ).toEqual(["read"])
   })
 
   it("lets a constant insert or update its value", () => {

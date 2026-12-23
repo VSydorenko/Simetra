@@ -47,6 +47,7 @@ export const WRITER_ACTIONS = {
   delete: { refuses: "delete-pending" },
   post: { refuses: "not-performable" },
   unpost: { refuses: "not-performable" },
+  append: { refuses: "not-performable" },
   write: { refuses: "not-performable" },
   publish: { refuses: "not-performable" },
   unpublish: { refuses: "not-performable" },

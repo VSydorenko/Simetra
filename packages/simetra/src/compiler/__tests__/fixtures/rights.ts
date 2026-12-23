@@ -1016,7 +1016,7 @@ export const RATE_TABLE = "rate"
 
 /**
  * Незалежний регістр відомостей `RegionNotes` з обсягом виміру `region` і
- * власна роль `RegionWriter` (`read`, `write`). Шар самодостатній:
+ * власна роль `RegionWriter` (`read`, `append`, `write`). Шар самодостатній:
  * `withRoles` зливає файли поверхнево, тож умовного `include` між шарами
  * немає.
  */
@@ -1051,7 +1051,7 @@ export function writableRegister(): Layer {
         grants: [
           grant(
             objects(["InformationRegister", "RegionNotes"]),
-            ["read", "write"],
+            ["read", "append", "write"],
             { dimension: "region" }
           ),
         ],

@@ -18,12 +18,14 @@ import {
   grantAll,
   grantTable,
   objects,
+  policyDomain,
   refAttribute,
   regionDimension,
   rightsSet,
   statusEnumeration,
   tenantSelfService,
   withRoles,
+  writableRegister,
 } from "./fixtures/rights"
 import { uuid } from "./helpers"
 
@@ -793,6 +795,44 @@ describe("root create by level", () => {
     },
   ])("grants create of a scope root in $case", async ({ layer, expected }) => {
     expect(await errors(rootFiles(layer))).toEqual(expected)
+  })
+})
+
+describe("append and write of an independent register (ADR-0191)", () => {
+  const NOTES = objects(["InformationRegister", "RegionNotes"])
+  const region = { dimension: "region" }
+  const notes = (...grants: unknown[]) =>
+    policyDomain(writableRegister(), {
+      [ROLE_FILE("RegionWriter")]: { grants },
+    })
+  const ownRows = async (...grants: unknown[]) =>
+    rows(await compiled(notes(...grants))).filter(
+      ([role]) => role === "RegionWriter"
+    )
+
+  it("append alone compiles and gives neither read nor write", async () => {
+    expect(await ownRows(grant(NOTES, ["append"], region))).toEqual([
+      ["RegionWriter", "RegionNotes", "append", "dim:region"],
+    ])
+  })
+
+  it.each([
+    ["append", [grant(NOTES, ["read", "write"], region)]],
+    [
+      "read",
+      [
+        grant(NOTES, ["append", "write"], "any"),
+        grant(NOTES, ["read"], region),
+      ],
+    ],
+  ])("write without %s of its extent is refused", async (requires, grants) => {
+    expect(
+      (await errors(notes(...grants))).map(({ code, params }) => [
+        code,
+        (params as { action: string }).action,
+        (params as { requires: string }).requires,
+      ])
+    ).toEqual([["rights.requires-missing", "write", requires]])
   })
 })
 

@@ -1393,7 +1393,7 @@ describe("rights write policies", () => {
 
   it("a register writes by its natural action without a root family", () => {
     const expected = expectedWrites(domain, REGION_NOTES_TABLE, undefined, {
-      insert: "write",
+      insert: "append",
       update: "write",
       delete: "write",
     })

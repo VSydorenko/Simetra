@@ -805,8 +805,9 @@ command role and nobody else.
   update).
 - **Every other row** is checked against the right of the **natural action of
   its DML**, a fact of the kind (`create` for an insert, `update` for an
-  update, `delete` for a delete; `write` on an information register; `update`
-  for both on a constant); a tabular-section row is checked against `update`
+  update, `delete` for a delete; on an independent information register `append`
+  for an insert and `write` for an update or a delete; `update` for both on a
+  constant); a tabular-section row is checked against `update`
   of its owner. A DML with no natural action on that
   table is refused.
 - An action without `tabularSections` does not write tabular sections. The
