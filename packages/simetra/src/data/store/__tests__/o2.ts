@@ -81,7 +81,7 @@ export interface O2Input {
    * перечитується (рядок 17 §5.14 спеки ядра).
    */
   readonly holderPresent?: (target: SyncTarget) => boolean
-  /** Інтервал збіжності й межа паузи збоїв моделі: строк винятків 3 і 5 — їх сума. */
+  /** Інтервал збіжності й межа паузи збоїв моделі: строк винятків з межею. */
   readonly revalidateMs?: number
   /** Сховище не тримає жодного рядка (виняток рядка 6: строк знімка прав). */
   readonly storeEmpty?: boolean
