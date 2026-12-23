@@ -1227,19 +1227,29 @@ describe("repeated adoption", () => {
   it.each([
     {
       name: "a caller lost in the database",
+      before: ["simetra_user", "simetra_command"],
       granted: ["simetra_user"],
-      live: "[user]",
+      lists: "[command, user] / [user]",
     },
-    { name: "every caller lost in the database", granted: [], live: "[]" },
+    {
+      name: "every caller lost in the database",
+      before: ["simetra_user", "simetra_command"],
+      granted: [],
+      lists: "[command, user] / []",
+    },
+    {
+      // Мовчазне розширення викликачів — той самий дефект з іншого боку
+      name: "a caller the declaration does not name",
+      before: ["simetra_user"],
+      granted: ["simetra_user", "simetra_command"],
+      lists: "[user] / [command, user]",
+    },
   ])(
     "$name: the declaration is not rewritten, one refusal names both lists",
-    async ({ granted, live }) => {
+    async ({ before, granted, lists }) => {
       const first = await reverseGenerate(
         model(guarded("rpc")),
-        options(
-          FOLDER(),
-          facts(fact("rpc", { grants: ["simetra_user", "simetra_command"] }))
-        )
+        options(FOLDER(), facts(fact("rpc", { grants: before })))
       )
       const second = await reverseGenerate(
         model(guarded("rpc")),
@@ -1248,9 +1258,7 @@ describe("repeated adoption", () => {
       expect(second.files.get(RPC_FUNCTIONS)).toBe(
         first.files.get(RPC_FUNCTIONS)
       )
-      expect(drifted(second)).toEqual([
-        { functions: `public.rpc [command, user] / ${live}` },
-      ])
+      expect(drifted(second)).toEqual([{ functions: `public.rpc ${lists}` }])
       expect(second.changes).toEqual([])
     }
   )
@@ -1458,6 +1466,7 @@ describe("repeated adoption", () => {
         model([sql, ...acl].join("\n")),
         options(first.files, facts(fact("rpc", { grants: roles })))
       )
+      expect(errorsOf(second)).toEqual([])
       expect(second.changes).toEqual([])
     })
   })
@@ -1529,6 +1538,59 @@ describe("repeated adoption", () => {
       expect(codes(errorsOf(result))).not.toContain(
         "introspect.definer-callers-drift"
       )
+    })
+
+    // Декларація збереженого файлу — те саме правило: зайвий грант відкличе
+    // план, тож дослівним він не стає. Мутація: лишити його гранти в теці
+    it.each([
+      { name: "a definer", security: "SECURITY DEFINER " },
+      { name: "an invoker", security: "" },
+    ])(
+      "$name with a wider GRANT in the database: a warning, the grant is not written",
+      async ({ security }) => {
+        const sql = `CREATE FUNCTION public.item_rpc() RETURNS int LANGUAGE sql STABLE ${security}SET search_path = '' AS $$ SELECT 1 $$;`
+        const existing = kept(["command"]).set(KEPT_SQL, `${sql}\n`)
+        const result = await reverseGenerate(
+          model(
+            `${sql}\nGRANT EXECUTE ON FUNCTION public.item_rpc() TO simetra_command;\nGRANT EXECUTE ON FUNCTION public.item_rpc() TO simetra_anon;`
+          ),
+          options(
+            existing,
+            facts(
+              fact("item_rpc", { grants: ["simetra_command", "simetra_anon"] })
+            )
+          )
+        )
+        expect(codes(errorsOf(result))).not.toContain("sql.generated-grant")
+        expect(
+          warning(result, "introspect.execute-narrowed").map(
+            (d) => d.params?.role
+          )
+        ).toEqual(["simetra_anon"])
+        expect(
+          [...result.files.values()].filter((t) => t.includes("GRANT EXECUTE"))
+        ).toEqual([])
+      }
+    )
+
+    // Функція модуля без запису має `EXECUTE` лише власника (§5.1), тож живе
+    // право ролі план відкличе. Мутація: порівнювати з живими викликачами
+    it("a definer of a kind module without a declaration: the lost EXECUTE is named", async () => {
+      const existing = kept([])
+      existing.delete(KEPT_FUNCTIONS)
+      const result = await reverseGenerate(
+        model(existing.get(KEPT_SQL)!),
+        options(existing, facts(fact("item_rpc", { grants: ["simetra_user"] })))
+      )
+      expect(
+        warning(result, "introspect.execute-narrowed").map((d) => d.params)
+      ).toEqual([
+        {
+          function: "public.item_rpc",
+          role: "simetra_user",
+          reason: "outside-assignments",
+        },
+      ])
     })
 
     it("callers wider than the database: introspect.definer-callers-drift", async () => {

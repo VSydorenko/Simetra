@@ -534,7 +534,6 @@ export async function declareFunctions(
   // платформи), судить компіляція: тут він мовчки не зникає
   for (const [key, records] of authored)
     for (const { file, declaration } of records) {
-      if (!isGeneratedPath(file)) continue
       const [schema, name] = JSON.parse(key) as [string, string]
       const own = functionLike.filter(
         (u) =>
@@ -543,6 +542,13 @@ export async function declareFunctions(
           u.name === name
       )
       if (own.length === 0) continue
+      // Гранти виводить генератор, де б запис не лежав. Без факту назвати
+      // відкликане нічим, тож грант лишається, і його відмовить компіляція
+      if (facts?.functions.some((f) => f.schema === schema && f.name === name))
+        for (const { identity } of own)
+          for (const grant of derivedGrants(identity, grants, []))
+            result.dropped.add(grant)
+      if (!isGeneratedPath(file)) continue
       const homes = own.flatMap((u) => {
         const path = input.routinePaths.get(u.identity)
         return path === undefined
@@ -551,9 +557,6 @@ export async function declareFunctions(
       })
       const path = homes.includes(file) ? file : (homes[0] ?? file)
       result.written.push({ path, schema, name, declaration })
-      for (const { identity } of own)
-        for (const grant of derivedGrants(identity, grants, []))
-          result.dropped.add(grant)
     }
   /** Розбіжності викликачів з базою: одна відмова на прогін. */
   const drifts: { at: AuthoredDeclaration; text: string }[] = []
@@ -730,7 +733,13 @@ export async function declareFunctions(
         )
       // Викликачем без сесії запис definer-функції бути не може, але план
       // відкличе цей `EXECUTE`: про це теж попереджаємо
-      narrowed(fact, derived.callers)
+      // Функція модуля виду без запису: призначення дає компіляція теки
+      narrowed(
+        fact,
+        records === undefined
+          ? (elsewhere?.purposes ?? derived.callers)
+          : derived.callers
+      )
       continue
     }
     // Перевантаження, процедура, sidecar таблиці, оболонка поза закритою

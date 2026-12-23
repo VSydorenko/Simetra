@@ -430,8 +430,12 @@ export function describeDefinerAdoption(): void {
           // не змінюють жодного байта
           const { model: written } = await compiledFolder(adopted.files)
           await apply(ctx.target, written!)
-          for (let run = 0; run < 2; run += 1)
-            expect((await adopt(ctx, adopted.files)).changes).toEqual([])
+          for (let run = 0; run < 2; run += 1) {
+            const again = await adopt(ctx, adopted.files)
+            // Відмова теж дає порожні зміни: спершу доводимо, що її немає
+            expect(errors(again.diagnostics)).toEqual([])
+            expect(again.changes).toEqual([])
+          }
         },
         existing
       )
