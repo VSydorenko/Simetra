@@ -347,7 +347,11 @@ describe("the data of the table", () => {
         for (const mark of ALL) {
           const cells = CELLS.filter(
             (c) =>
-              c.kind === kind && c.entry === entry && String(c.marks) === mark
+              // Клітинка без власника не доводить клітинки з власником.
+              !c.unowned &&
+              c.kind === kind &&
+              c.entry === entry &&
+              String(c.marks) === mark
           )
           const why = ABSENT.filter(
             ([k, e, marks]) =>
