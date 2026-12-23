@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 import {
   BATCH_MAX,
+  MARK_TARGETS_MAX,
   batchSchema,
   castTypeSchema,
   ERROR_PATH_KINDS,
@@ -169,6 +170,13 @@ describe("operationSchema deleteIds", () => {
 describe("batchSchema", () => {
   it("rejects an empty batch", () => {
     expect(batchSchema.safeParse([]).success).toBe(false)
+  })
+})
+
+describe("MARK_TARGETS_MAX", () => {
+  // Межа тримає час під advisory-замком ієрархії (#1249).
+  it("is 50", () => {
+    expect(MARK_TARGETS_MAX).toBe(50)
   })
 })
 

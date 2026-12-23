@@ -713,6 +713,13 @@ export interface KindDefinition {
    * ролі, правила Р-B2-2, засів, B3 і B4 знаходять «Мови».
    */
   languagesCatalog?(obj: unknown): boolean
+  /**
+   * Рядки об'єкта не позначаються на видалення (ADR-0115): той самий факт ролі,
+   * що дає CHECK `NOT deletion_mark`.
+   */
+  notMarked?(obj: unknown): boolean
+  /** Рядки об'єкта тримає провізія, а не команди. */
+  provisioned?(obj: unknown): boolean
   /** Скоуп, який вимагає роль довідника; `undefined` — роль не вимагає. */
   requiredScope?(obj: unknown): "none" | undefined
   /** Форма коду, яку вимагає роль; `undefined` — роль її не вимагає. */

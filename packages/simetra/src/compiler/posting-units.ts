@@ -13,6 +13,7 @@ import {
   type PhysicalSnapshot,
   TOUCHED_KEYS_SETTING,
   ZERO_UUID,
+  virtualTableSource,
 } from "simetra/model"
 import { registerChannelAccess } from "./access-units"
 import type { CatalogCommandContract } from "./catalog-command/contracts"
@@ -869,7 +870,7 @@ export function balanceCheckFunction(
     `${qualified(keyCode)}(${balance.key.map((k) => `b.${q(k)}`).join(", ")}) = ANY(${block}.v_codes)`,
   ]
   const read = (bound: string, recorder: string) =>
-    `RETURN QUERY SELECT b.* FROM ${qualified(balance.function)}(${bound}, ${recorder}) b WHERE ${narrowing.join(" AND ")};`
+    `RETURN QUERY SELECT b.* FROM ${virtualTableSource(`${qualified(balance.function)}(${bound}, ${recorder})`, balance.columns)} b WHERE ${narrowing.join(" AND ")};`
   const judge = (action: "post" | "unpost") =>
     ifThen(
       `(${rightsCheck(rights, action, contract.table, "v_old", "update")}) IS NOT TRUE`,

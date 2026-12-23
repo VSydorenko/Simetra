@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { modelRun, settleRuns } from "./core-support"
 import { REVALIDATE_MS, type Profile, type Step } from "./core-model-steps"
 import { runModel } from "./core-model"
+import { resetWriteCounters, writeCounters } from "./journal-model"
 import {
   coreJournalJudgements,
   resetCoreJournalJudgements,
@@ -88,8 +89,8 @@ describe("the journal judges in the core runner read the facts of the run", () =
   })
 
   // Обмежувач читань повний, а читання списку з кількома ключами — не
-  // перечитування підтвердження (воно — одним ключем): ключ зайнятий, і
-  // межа журналу виклику, що покриває відмову, — ЗП-3.
+  // перечитування підтвердження (воно — одним ключем): ключ зайнятий, а
+  // виклик, що покриває відмову, журналу не росте й на ньому.
   it("a list read of several keys is not the confirming re-read waiting in the limiter", async () => {
     await replay(
       [
@@ -180,5 +181,44 @@ describe("the journal judges in the core runner read the facts of the run", () =
       coreJournalJudgements.unknown["таблиця дій"]["Н-1"] ?? 0
     ).toBeGreaterThan(0)
     expect(coreJournalJudgements.demanding["НТП (а)"]).toBeGreaterThan(0)
+  })
+
+  // Тонкі лічильники закріпленого `write` тримають спрямовані прогони: зсув
+  // шляху сида не має ні валити стан, ні тихо його губити.
+  const write: Step = {
+    t: "write",
+    k: 0,
+    lazy: false,
+    base: 0,
+    based: true,
+    same: false,
+  }
+  const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+
+  it("the server's CAS refuses an edit whose field changed while its run flew", async () => {
+    resetWriteCounters()
+    await replay(
+      [
+        write,
+        { t: "edit", k: 0, title: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+      ],
+      true,
+      "full",
+      false
+    )
+    expect(writeCounters.fieldsRefusals).toBe(1)
+  })
+
+  it("a repeated answer «no row» of a removed slot erases the edit made over it", async () => {
+    resetWriteCounters()
+    const refresh: Step = { t: "refresh", v: 0, showNew: false }
+    await replay(
+      [{ t: "delete", k: 0 }, refresh, answer, write, refresh, answer, answer],
+      true,
+      "full",
+      false
+    )
+    expect(writeCounters.removedErasures).toBe(1)
   })
 })

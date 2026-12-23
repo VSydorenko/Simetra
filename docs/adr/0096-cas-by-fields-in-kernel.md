@@ -1,6 +1,6 @@
 # ADR-0096: CAS за полями в ядрі команди — `p_expected_values` замість версії
 
-Status: accepted 2026-11-22
+Status: accepted 2026-11-22; пункт про хуки до замка й місце звірки замінює [ADR-0204](0204-lock-and-right-before-application-code.md)
 Decided by: architect
 Spec: [Запис клієнта](../architecture/client-write.md) «Конфлікт»; [Права](../architecture/rights.md) «Політики запису й ядро команди»; П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §7.1
 

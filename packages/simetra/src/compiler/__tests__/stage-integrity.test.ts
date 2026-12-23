@@ -7,6 +7,7 @@ import {
   customTable,
   document,
   foreignKeyTargets,
+  languagesCatalog,
   metaFiles,
   project,
   uuid,
@@ -263,6 +264,128 @@ describe("stage 4: integrity", () => {
       ["catalog.owner-kind", NOTE, "/owners/1"],
       ["catalog.owner-kind", NOTE, "/owners/2"],
       ["catalog.owner-kind", NOTE, "/owners/3"],
+    ])
+  })
+
+  function ownedBy(...owners: string[]) {
+    return { owners: owners.map((name) => ({ kind: "Catalog", name })) }
+  }
+  function named(name: string, overrides: Record<string, unknown> = {}) {
+    return {
+      [`catalogs/${name}/${name}.meta.json`]: catalog(name, overrides),
+    }
+  }
+  const ownerDiagnostics = async (entries: Record<string, unknown>) =>
+    (await compileWith(entries)).diagnostics
+      .filter(
+        (d) =>
+          d.code === "catalog.owner-cycle" ||
+          d.code === "catalog.subordinate-unmarkable"
+      )
+      .map((d) => [d.code, d.file, d.pointer, d.params])
+
+  // Проєкт без жодної функції прав: цикл відмовляє все одно.
+  it.each([
+    ["itself", { Alpha: ["Alpha"] }, '"Alpha" → "Alpha"', "/owners/0"],
+    [
+      "two catalogs",
+      { Alpha: ["Beta"], Beta: ["Alpha"] },
+      '"Alpha" → "Beta" → "Alpha"',
+      "/owners/0",
+    ],
+    [
+      "three catalogs, one report",
+      { Alpha: ["Root", "Gamma"], Beta: ["Alpha"], Gamma: ["Beta"], Root: [] },
+      '"Alpha" → "Beta" → "Gamma" → "Alpha"',
+      "/owners/1",
+    ],
+  ] as const)("owners cycle of %s", async (_, graph, cycle, pointer) => {
+    const entries = Object.entries(graph).map(([name, owners]) =>
+      named(name, ownedBy(...owners))
+    )
+    const result = await compileWith(Object.assign({}, ...entries))
+    expect(result.ok).toBe(false)
+    expect(
+      result.diagnostics.map((d) => [d.code, d.file, d.pointer, d.params])
+    ).toEqual([
+      [
+        "catalog.owner-cycle",
+        "catalogs/Alpha/Alpha.meta.json",
+        pointer,
+        { cycle },
+      ],
+    ])
+  })
+
+  const USERS = "catalogs/Users/Users.meta.json"
+  const LANGUAGES = "catalogs/Languages/Languages.meta.json"
+  const ROLES = "catalogs/Roles/Roles.meta.json"
+  const rightsCatalog = (overrides: Record<string, unknown>) => ({
+    [ROLES]: catalog("Roles", { role: "rightsRoles", ...overrides }),
+  })
+
+  it.each([
+    [
+      "the users catalog",
+      { [USERS]: catalog("Users", { role: "users", ...ownedBy("Owner") }) },
+      USERS,
+      "/owners",
+      { name: "Users", reason: "no-operation" },
+    ],
+    [
+      "the languages catalog",
+      { [LANGUAGES]: languagesCatalog(ownedBy("Owner")) },
+      LANGUAGES,
+      "/owners",
+      { name: "Languages", reason: "not-marked" },
+    ],
+    [
+      "a rights catalog with owners",
+      rightsCatalog(ownedBy("Owner")),
+      ROLES,
+      "/owners",
+      { name: "Roles", reason: "rights" },
+    ],
+    [
+      "a rights catalog with a hierarchy",
+      rightsCatalog({ hierarchyType: "ItemsOnly" }),
+      ROLES,
+      "/hierarchyType",
+      { name: "Roles", reason: "rights" },
+    ],
+  ])("%s cannot be subordinate", async (_, entries, file, pointer, params) => {
+    expect(await ownerDiagnostics({ ...named("Owner"), ...entries })).toEqual([
+      ["catalog.subordinate-unmarkable", file, pointer, params],
+    ])
+  })
+
+  it.each([
+    ["an ordinary catalog with owners", named("Note", ownedBy("Owner"))],
+    [
+      "a users catalog that only owns",
+      {
+        [USERS]: catalog("Users", { role: "users" }),
+        ...named("Note", ownedBy("Users")),
+      },
+    ],
+    ["a rights catalog without owners and hierarchy", rightsCatalog({})],
+  ])("%s is markable", async (_, entries) => {
+    expect(await ownerDiagnostics({ ...named("Owner"), ...entries })).toEqual(
+      []
+    )
+  })
+
+  it("an owner of a wrong kind gets only its reference error", async () => {
+    const result = await compileWith({
+      "documents/Invoice/Invoice.meta.json": document("Invoice"),
+      [LANGUAGES]: languagesCatalog({
+        owners: [{ kind: "Document", name: "Invoice" }],
+      }),
+    })
+    // Друга — від ролі «Мови»: фікстурний проєкт без основної мови даних.
+    expect(result.diagnostics.map((d) => d.code)).toEqual([
+      "catalog.owner-kind",
+      "languages.primary-missing",
     ])
   })
 

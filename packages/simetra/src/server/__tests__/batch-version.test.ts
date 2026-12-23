@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
+  Chain,
+  OpVersion,
   chainStep,
   type OperationFacts,
   type Reconciliation,
@@ -144,5 +146,80 @@ describe("the batch version rule over every batch of up to three operations", ()
         writes: true,
       })
     ).toEqual({ refusal: "values-without-version" })
+  })
+})
+
+// Р-1061-8, спека позначки §5.4: рядок між операціями пакета змінила платформа.
+describe("a platform change of the row between the operations of a batch", () => {
+  const row = {
+    object: { kind: "Catalog", name: "Client" },
+    id: "11111111-1111-4111-8111-11111111111a",
+  }
+  const update = (
+    expectedVersion?: number,
+    reconciliation: Reconciliation = "version"
+  ) => ({
+    ...row,
+    action: "update" as const,
+    reconciliation,
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+    ...(reconciliation === "fields" ? { expectedValues: {} } : {}),
+  })
+  /** Носій після операції, що лишила рядок у версії 5. */
+  const heldAt5 = (reconciliation?: Reconciliation) => {
+    const chain = new Chain()
+    OpVersion.begin(chain, update(4, reconciliation))!.record(5)
+    return chain
+  }
+  const versionOf = (chain: Chain, expectedVersion?: number) =>
+    OpVersion.begin(chain, update(expectedVersion))?.next()
+
+  it.each<[string, number, number]>([
+    ["moves with a change made on it", 5, 7],
+    ["stays when someone changed the row before the platform", 6, 5],
+  ])("the inherited version %s", (_, before, version) => {
+    const chain = heldAt5()
+    chain.platformChanged(row, before, 7)
+    expect(versionOf(chain)).toBe(version)
+  })
+
+  it.each<[string, number, number]>([
+    ["the version before the change becomes the one after it", 5, 7],
+    ["an older version goes to the core as it is", 3, 3],
+    ["a newer version goes to the core as it is", 6, 6],
+  ])("an own version: %s", (_, own, version) => {
+    const chain = new Chain()
+    chain.platformChanged(row, 5, 7)
+    expect(versionOf(chain, own)).toBe(version)
+    // `delete`, `publish`, `unpublish`: поза згорткою, те саме правило.
+    expect(chain.own({ ...row, expectedVersion: own })).toBe(version)
+  })
+
+  it("the id in another case is the same row", () => {
+    const chain = new Chain()
+    chain.platformChanged({ ...row, id: row.id.toUpperCase() }, 5, 7)
+    expect(versionOf(chain, 5)).toBe(7)
+  })
+
+  it.each<[string, number, number]>([
+    ["two changes in a row are one", 7, 9],
+    ["a change between them by someone else breaks the pair", 8, 5],
+  ])("%s", (_, before, version) => {
+    const chain = new Chain()
+    chain.platformChanged(row, 5, 7)
+    chain.platformChanged(row, before, 9)
+    expect(versionOf(chain, 5)).toBe(version)
+  })
+
+  it("gives an operation without a version nothing to inherit", () => {
+    const chain = new Chain()
+    chain.platformChanged(row, 5, 7)
+    expect(OpVersion.begin(chain, update())).toBeUndefined()
+  })
+
+  it("does not verify an unverified chain", () => {
+    const chain = heldAt5("fields")
+    chain.platformChanged(row, 5, 7)
+    expect(OpVersion.begin(chain, update())).toBeUndefined()
   })
 })

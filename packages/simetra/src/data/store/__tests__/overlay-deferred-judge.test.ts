@@ -172,6 +172,60 @@ describe("a refusal left after an own write keeps the judge across «Перез�
   })
 })
 
+describe("a covered refusal that leaves does not judge the own write itself (field-refusal spec §5.4)", () => {
+  // Заміна на зайнятому ключі: суд чекає кінця нової мутації, інакше рядок
+  // зник би з вигляду, поки правка людини ще в черзі.
+  it("replaced on a busy key: the judge waits for the replacement", async () => {
+    const h = harness()
+    const { card, sorted } = await behindRefusal(h, true)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    const again = h.core.markDeletion(TASK, K, false, {
+      expectedVersion: shown(rowOf(card)).version,
+    })
+    expect(h.inspect.mutations().map((m) => m.id)).toEqual([again.id])
+    expect(h.inspect.ownPending(TASK, K)).toBe(true)
+    expect(needsRefresh(sorted)).toBe(false)
+    await release(h)
+    expect((await again.settled).ok).toBe(true)
+    await settle()
+    expect(h.inspect.ownPending(TASK, K)).toBe(false)
+    expect(needsRefresh(sorted)).toBe(true)
+  })
+
+  // Без зняття `unknown` суд першого запису не настав би ніколи.
+  it("a covered unknown that leaves at the ok of the newer lets the judge go in that commit", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    const sorted = await sortedView(h)
+    h.port.hold = true
+    const write = (values: Record<string, unknown>) =>
+      h.core.update(TASK, K, values, { expectedVersion: version })
+    const answer = async () => {
+      h.port.release()
+      await settle()
+      h.port.refuse = undefined
+    }
+    const a = write({ title: "zzz" })
+    write({ notes: "lost" })
+    const c = write({ notes: "kept" })
+    await answer()
+    expect((await a.settled).ok).toBe(true)
+    h.port.refuse = { code: "command.unavailable", fate: "unknown" }
+    await answer()
+    expect(h.inspect.mutations().map((m) => m.state)).toEqual([
+      "unknown",
+      "pending",
+    ])
+    expect(needsRefresh(sorted)).toBe(false)
+    await answer()
+    expect((await c.settled).ok).toBe(true)
+    expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.ownPending(TASK, K)).toBe(false)
+    expect(needsRefresh(sorted)).toBe(true)
+    expect(h.inspect.violations()).toEqual([])
+  })
+})
+
 describe("the erase of a key and the purge of a pair lift the judge of a queue with no mutation (row-placement spec §5.2 (3), (4′))", () => {
   const purged = [
     [

@@ -46,6 +46,13 @@ const samples: Record<string, Sample> = {
   },
   "runtime.database-error": { callId: UUID, database: {} },
   "runtime.hook-error": { callId: UUID, attempt: 1, object: UUID, phase: 0 },
+  "runtime.target-refused": {
+    callId: UUID,
+    attempt: 1,
+    object: UUID,
+    phase: 1,
+    code: "command.forbidden",
+  },
   "runtime.internal-error": { callId: UUID },
   "runtime.late-action": { callId: UUID },
   "runtime.release-error": { callId: UUID },
