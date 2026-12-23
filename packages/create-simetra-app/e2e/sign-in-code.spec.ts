@@ -48,3 +48,62 @@ test("signs in with the code from the mail the e2e build wrote", async ({
     }
   })
 })
+
+// Відповіді входу кодом підмінено: слот коду пускає одну адресу раз на час, а тут
+// їх кілька поспіль. Справжній вхід перевіряє тест вище
+test("the code step opens empty with the focus in it, a refused address stays", async ({
+  app,
+  browser,
+}) => {
+  await withEmailCodeServer(app, async ({ origin }) => {
+    for (const way of ["press", "Enter"] as const) {
+      const context = await browser.newContext()
+      try {
+        const page = await context.newPage()
+        let refuse = true
+        await page.route("**/api/auth/email-otp/send-verification-otp", (r) =>
+          r.fulfill(
+            refuse
+              ? { status: 429, json: {} }
+              : { status: 200, json: { success: true } }
+          )
+        )
+        const checked: unknown[] = []
+        await page.route("**/api/auth/sign-in/email-otp", (r) => {
+          checked.push(r.request().postDataJSON())
+          return r.fulfill({ status: 401, json: {} })
+        })
+        await page.goto(`${origin}/login`)
+        await page.waitForSelector("html[data-hydrated]")
+        const form = page.locator('form[data-method="email-code"]')
+        const email = form.locator('input[name="email"]')
+        const code = form.locator('input[name="code"]')
+        const send = () =>
+          way === "Enter"
+            ? email.press("Enter")
+            : form.getByRole("button", { name: "Send code" }).click()
+
+        await email.fill("typed@e2e.test")
+        await send()
+        await expect(page.locator("[data-simetra-error]")).toHaveAttribute(
+          "data-simetra-error",
+          "command.rate-limited"
+        )
+        await expect(email).toHaveValue("typed@e2e.test")
+
+        refuse = false
+        await send()
+        await expect(code).toBeFocused()
+        await expect(code).toHaveValue("")
+
+        await code.fill("123456")
+        await form.getByRole("button", { name: "Sign in with code" }).click()
+        await expect
+          .poll(() => checked)
+          .toEqual([{ email: "typed@e2e.test", otp: "123456" }])
+      } finally {
+        await context.close()
+      }
+    }
+  })
+})

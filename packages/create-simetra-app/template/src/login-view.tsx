@@ -119,8 +119,11 @@ export function LoginView({
           method="post"
           onSubmit={(event) => void submitCode(event)}
         >
+          {/* Різні `key`: інакше React лишив би той самий елемент, і поле коду
+              відкрилося б з адресою. Новий елемент сам забирає фокус */}
           {codeFor === undefined ? (
             <TextField
+              key="email"
               label="Email"
               name="email"
               type="email"
@@ -129,6 +132,8 @@ export function LoginView({
             />
           ) : (
             <TextField
+              key="code"
+              autoFocus
               label="Code"
               name="code"
               type="text"
