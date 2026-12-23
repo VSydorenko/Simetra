@@ -1477,8 +1477,7 @@ async function tailPass(
   const options = tailOptions.get(s) ?? { visibleOnly: false, why }
   tailOptions.delete(s)
   // Позначка вигляду `EPOCH_UNAVAILABLE` — стан відмови цілі, не межа сесії:
-  // вигляд, чий політ упав збоєм, хвіст читає й за межею, тож
-  // шлюз R15 за межею допускає (рядок 16 §5.14 спеки ядра).
+  // за межею хвіст відмовляє шлюз (R15), а стан вигляду дав політ, що осів.
   if (ctx.defects.has("revalidate-no-tail")) return
   if (unavailable(s) || !eligible(ctx, s, options)) {
     // Хвіст був обіцянкою вимоги (`promisedFrom`) і знятий без читання та
