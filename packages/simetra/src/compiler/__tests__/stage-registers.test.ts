@@ -770,6 +770,53 @@ describe("derived table column collisions", () => {
   })
 })
 
+// `append` пропускає запис за будь-якою зайнятою унікальністю, тож у
+// незалежного регістра її дає лише ключ запису.
+describe("stage 2: a field of an independent register is not unique", () => {
+  const field = (unique: unknown) => [
+    attribute("code", { type: "String", length: 20, unique }),
+  ]
+  const uniqueErrors = async (entries: Record<string, unknown>) =>
+    (
+      await diagnosticsOf(metaFiles({ [PROJECT]: project(), ...entries }))
+    ).filter(([code]) => code === "register.field-unique")
+  const rates = (register: Record<string, unknown>) => ({
+    [RATES]: {
+      id: uuid(6),
+      kind: "InformationRegister",
+      name: "Rates",
+      physicalName: "rates",
+      kindLabel: "rates",
+      ...register,
+    },
+  })
+
+  it.each([
+    ["dimensions", true],
+    ["resources", true],
+    ["attributes", true],
+    ["attributes", "ignoreCase"],
+  ])("%s with unique %s is refused", async (list, unique) => {
+    expect(await uniqueErrors(rates({ [list]: field(unique) }))).toEqual([
+      ["register.field-unique", RATES, `/${list}/0/unique`],
+    ])
+  })
+
+  it("a field without uniqueness and a subordinate register are not touched", async () => {
+    expect(await uniqueErrors(rates({ attributes: field(false) }))).toEqual([])
+    expect(
+      await uniqueErrors({
+        [SALE]: document("Sale"),
+        ...rates({
+          writeMode: "RecorderSubordinate",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
+          attributes: field(true),
+        }),
+      })
+    ).toEqual([])
+  })
+})
+
 // Рядок регістра без жодної колонки даних не мав би поля в читанні: перелік
 // колонок запису каталогу порожній, і сторінка падала б разом із сусідами
 // пакета. Носій скоупу — колонка даних, `singleton` — ні. Запис підлеглого

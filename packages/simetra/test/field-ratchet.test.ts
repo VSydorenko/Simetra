@@ -84,15 +84,17 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
     "InformationRegister.access.ref",
     "register path is an error (rights.register-access-dimension)",
   ],
-  // Об'єктна форма `publicRead` спільна для видів з RLS, але вид без команд
-  // (`commandWrites`) відмовляє їй правилом `rights.public-read-published-kind`,
+  // Об'єктна форма `publicRead` спільна для видів з RLS, але вид без ядра
+  // об'єкта (`commandKernel`) відмовляє їй правилом `rights.public-read-published-kind`,
   // а вид без факту `conditionalPublicRead` (шапку тримає незмінність) —
   // `-immutable`, тож валідна модель шляху не має. Форму ратчет бачить на
   // довіднику (`Partner`); список — з реєстру, а не вручну.
   ...Object.values(KIND_REGISTRY)
     .filter(
-      ({ commandWrites, conditionalPublicRead }) =>
-        !commandWrites || conditionalPublicRead === false
+      ({ commandKernel, conditionalPublicRead }) =>
+        // Форма `object` від даних не залежить: її дають лише довідник і
+        // документ, тож порожніх даних досить.
+        commandKernel?.({}) !== "object" || conditionalPublicRead === false
     )
     .flatMap(({ kind }) =>
       ["role", "published"].map((field) => [

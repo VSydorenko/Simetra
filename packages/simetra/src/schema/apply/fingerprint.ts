@@ -5,6 +5,38 @@ import {
   providerTriggerInBoundarySql,
 } from "./provider-trigger-boundary"
 
+/** Об'єкт межі, що має ACL: вид та ідентичність — як у рядках секції `acl`. */
+export interface RightsObject {
+  kind: "schema" | "relation" | "column" | "function" | "type"
+  /** Кваліфікована ідентичність; у функції — повна сигнатура. */
+  ident: string
+  schema: string
+  /** Ім'я без схеми, у колонки — ім'я її відношення; `null` — сама схема. */
+  name: string | null
+  /** Ідентичність відношення колонки; для решти видів `null`. */
+  relation: string | null
+}
+
+/** Дієве право: `coalesce(acl, acldefault)`. */
+export interface ObjectRight {
+  kind: RightsObject["kind"]
+  ident: string
+  /** Роль, `public` чи `=owner` — власник об'єкта. */
+  grantee: string
+  privilege: string
+  grantable: boolean
+}
+
+/**
+ * Об'єкти межі й їхні дієві права. Перелік об'єктів — окремо від прав:
+ * функція з порожнім ACL чи колонка без власного ACL рядків прав не мають,
+ * але вони наявні.
+ */
+export interface ObjectRights {
+  objects: RightsObject[]
+  rights: ObjectRight[]
+}
+
 /**
  * Версія формули відбитка. Відбитки різних версій не порівнюються: зміна
  * вмісту секції інакше виглядала б дрейфом (платформна спека §6.2).
@@ -85,17 +117,58 @@ export async function readFingerprint(
   tx: ApplyTransaction,
   scope: EngineScope
 ): Promise<CatalogFingerprint> {
+  return fingerprintOf(await readScope(tx, scope, FINGERPRINT_SQL))
+}
+
+/**
+ * Відбиток і дієві права межі одним запитом. Транзакція читання — `READ
+ * COMMITTED`, тож два запити бачили б різні стани, і право, змінене між ними,
+ * план вважав би наявним, а відбиток цього не показав би.
+ */
+export async function readFingerprintWithRights(
+  tx: ApplyTransaction,
+  scope: EngineScope
+): Promise<{ fingerprint: CatalogFingerprint; rights: ObjectRights }> {
+  const row = await readScope(tx, scope, FINGERPRINT_WITH_RIGHTS_SQL)
+  return { fingerprint: fingerprintOf(row), rights: rightsOf(row) }
+}
+
+/** Лише дієві права межі — та сама вибірка без хешів секцій. */
+export async function readRights(
+  tx: ApplyTransaction,
+  scope: EngineScope
+): Promise<ObjectRights> {
+  const [row] = await inCatalogPath(tx, RIGHTS_SQL, [scope.schemas])
+  return rightsOf(row)
+}
+
+function rightsOf(row: Record<string, unknown> | undefined): ObjectRights {
+  if (typeof row?.rights !== "string")
+    throw new Error("the rights of the scope are missing")
+  return JSON.parse(row.rights) as ObjectRights
+}
+
+async function readScope(
+  tx: ApplyTransaction,
+  scope: EngineScope,
+  sql: string
+): Promise<Record<string, unknown> | undefined> {
   const surfaces = PROVIDER_SURFACES.map((s) => ({
     schema: s.schema,
     table: likePattern(s.table),
     classes: s.classes,
   }))
-  const rows = await inCatalogPath(tx, FINGERPRINT_SQL, [
+  const [row] = await inCatalogPath(tx, sql, [
     scope.schemas,
     JSON.stringify(surfaces),
     PROVIDER_ASSUMED_SCHEMAS,
   ])
-  const row = rows[0]
+  return row
+}
+
+function fingerprintOf(
+  row: Record<string, unknown> | undefined
+): CatalogFingerprint {
   const sections = {} as Record<FingerprintSection, string>
   for (const section of FINGERPRINT_SECTIONS) {
     const hash = row?.[section]
@@ -256,6 +329,53 @@ const OWNED_OBJECTS = `
       from pg_extension e join scope_ns n on n.oid = e.extnamespace`
 
 /**
+ * Об'єкти межі, що мають ACL, разом з ним. NULL-ACL — це типові привілеї
+ * (`acldefault`), а не «жодних»: інакше відкликаний і повернений грант, що
+ * лишає явний ACL, відрізнявся б від бази, де гранту не було ніколи. Колонка
+ * без власного ACL лишає NULL: прав вона не дає, але вона наявна.
+ */
+const ACL_OBJECTS = `
+      select 'schema' as kind, format('%I', n.nspname) as ident,
+        coalesce(n.nspacl, acldefault('n'::"char", n.nspowner)) as acl, n.nspowner as owner,
+        n.nspname::text as schema, null::text as name, null::text as relation
+      from scope_ns n
+      union all
+      select 'relation', c.oid::regclass::text,
+        coalesce(c.relacl, acldefault((case c.relkind when 'S' then 's' else 'r' end)::"char", c.relowner)),
+        c.relowner, c.nspname::text, c.relname::text, null
+      from scope_rel c where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+      union all
+      select 'column', format('%s.%I', c.oid::regclass, a.attname), a.attacl, c.relowner,
+        c.nspname::text, c.relname::text, c.oid::regclass::text
+      from pg_attribute a join scope_rel c on c.oid = a.attrelid
+      where a.attnum > 0 and not a.attisdropped
+        and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+      union all
+      select 'function', p.oid::regprocedure::text,
+        coalesce(p.proacl, acldefault('f'::"char", p.proowner)), p.proowner,
+        n.nspname::text, p.proname::text, null
+      from pg_proc p join scope_ns n on n.oid = p.pronamespace
+      union all
+      -- Типи масивів і рядків таблиць власного ACL не мають: грант на них
+      -- Postgres відхиляє
+      select 'type', t.oid::regtype::text,
+        coalesce(t.typacl, acldefault('T'::"char", t.typowner)), t.typowner,
+        n.nspname::text, t.typname::text, null
+      from pg_type t join scope_ns n on n.oid = t.typnamespace
+      where not exists (select from pg_type e where e.typarray = t.oid)
+        and (t.typrelid = 0 or t.typrelid in (select oid from scope_rel where relkind = 'c'))`
+
+/**
+ * Дієві права об'єктів межі, без `grantor`: ту саму вибірку хешує секція `acl`
+ * і порівнює правило розширення прав (платформна спека §6.6).
+ */
+const ACL_RIGHTS = `
+    select distinct o.kind, o.ident, ${grantee("o.owner")} as grantee,
+      x.privilege_type as privilege, x.is_grantable as grantable
+    from (${ACL_OBJECTS}
+    ) o cross join aclexplode(o.acl) x`
+
+/**
  * Рядки секцій. Жодних OID чи `attnum`: відбиток порівнюється між різними
  * базами, де ті самі об'єкти мають інші OID, а колонки — інший порядок.
  */
@@ -397,38 +517,10 @@ const SECTION_ROWS: Record<FingerprintSection, string> = {
          and d.refclassid = 'pg_class'::regclass and d.deptype = 'a'))
     from pg_sequence s where s.seqrelid in (select oid from scope_rel)`,
 
-  // Без `grantor`. NULL-ACL — це типові привілеї (`acldefault`), а не
-  // «жодних»: інакше відкликаний і повернений грант, що лишає явний ACL,
-  // відрізнявся б від бази, де гранту не було ніколи
   acl: `
     select distinct format('%s %s %s %s grantable=%s',
-      o.kind, o.ident, ${grantee("o.owner")}, x.privilege_type, x.is_grantable)
-    from (
-      select 'schema' as kind, format('%I', n.nspname) as ident,
-        coalesce(n.nspacl, acldefault('n'::"char", n.nspowner)) as acl, n.nspowner as owner
-      from scope_ns n
-      union all
-      select 'relation', c.oid::regclass::text,
-        coalesce(c.relacl, acldefault((case c.relkind when 'S' then 's' else 'r' end)::"char", c.relowner)),
-        c.relowner
-      from scope_rel c where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
-      union all
-      select 'column', format('%s.%I', c.oid::regclass, a.attname), a.attacl, c.relowner
-      from pg_attribute a join scope_rel c on c.oid = a.attrelid
-      where a.attnum > 0 and not a.attisdropped and a.attacl is not null
-      union all
-      select 'function', p.oid::regprocedure::text,
-        coalesce(p.proacl, acldefault('f'::"char", p.proowner)), p.proowner
-      from pg_proc p join scope_ns n on n.oid = p.pronamespace
-      union all
-      -- Типи масивів і рядків таблиць власного ACL не мають: грант на них
-      -- Postgres відхиляє
-      select 'type', t.oid::regtype::text,
-        coalesce(t.typacl, acldefault('T'::"char", t.typowner)), t.typowner
-      from pg_type t join scope_ns n on n.oid = t.typnamespace
-      where not exists (select from pg_type e where e.typarray = t.oid)
-        and (t.typrelid = 0 or t.typrelid in (select oid from scope_rel where relkind = 'c'))
-    ) o cross join aclexplode(o.acl) x`,
+      a.kind, a.ident, a.grantee, a.privilege, a.grantable)
+    from (${ACL_RIGHTS}) a`,
 
   // Двигун пише лише відхилення від `acldefault`, а схемний ADP додається до
   // вбудованих прав (Пр22): рядок, що вже є в `acldefault`, нічого не змінює
@@ -549,15 +641,19 @@ const SCOPE_CTES = `
     where nspname = any($1::text[])
   ),
   scope_rel as (
-    select c.oid, c.relkind, c.relowner, c.relacl from pg_class c
-    where c.relnamespace in (select oid from scope_ns)
+    select c.oid, c.relkind, c.relowner, c.relacl, c.relname, n.nspname
+    from pg_class c join scope_ns n on n.oid = c.relnamespace
   )`
+
+/** Рядки запиту `rows` масивом JSON-об'єктів. */
+const jsonRows = (rows: string): string =>
+  `coalesce((select jsonb_agg(to_jsonb(j)) from (${rows}) j), '[]'::jsonb)`
 
 /**
  * Один запит на всі секції: `$1` — схеми межі, `$2` — JSON поверхонь
  * провайдера з `table` як шаблоном `LIKE`, `$3` — власні схеми провайдера (`PROVIDER_ASSUMED_SCHEMAS`).
  */
-const FINGERPRINT_SQL = `
+const fingerprintSql = (extra = ""): string => `
 with${SCOPE_CTES},
   surface_rel as (
     select c.oid, s.value -> 'classes' as classes
@@ -567,7 +663,21 @@ with${SCOPE_CTES},
         and c.relname like s.value ->> 'table'
   )
 select
-${FINGERPRINT_SECTIONS.map((s) => `  ${digest(SECTION_ROWS[s])} as "${s}"`).join(",\n")}`
+${FINGERPRINT_SECTIONS.map((s) => `  ${digest(SECTION_ROWS[s])} as "${s}"`).join(",\n")}${extra}`
+
+const FINGERPRINT_SQL = fingerprintSql()
+
+/** `ObjectRights` текстом JSON. */
+const RIGHTS_COLUMN = `jsonb_build_object(
+    'objects', ${jsonRows(`select o.kind, o.ident, o.schema, o.name, o.relation from (${ACL_OBJECTS}) o`)},
+    'rights', ${jsonRows(ACL_RIGHTS)})::text as rights`
+
+const FINGERPRINT_WITH_RIGHTS_SQL = fingerprintSql(`,
+  ${RIGHTS_COLUMN}`)
+
+const RIGHTS_SQL = `
+with${SCOPE_CTES}
+select ${RIGHTS_COLUMN}`
 
 /** Власник одного об'єкта межі: `object` — вид і ідентичність, як у секції `owner`. */
 export interface ObjectOwner {

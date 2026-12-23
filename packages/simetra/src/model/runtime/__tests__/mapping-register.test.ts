@@ -25,6 +25,7 @@ import {
   catalogEntry,
   catalogEntryAttribute,
   catalogEntryRecords,
+  catalogRights,
   catalogEntryRegister,
 } from "./entries"
 
@@ -804,6 +805,7 @@ describe("catalog target: one record of an object or a register", () => {
       scopeKind: doc.scopeKindId,
       signal: true,
       publicRead: undefined,
+      rights: undefined,
       section: "objects",
       versionHash: doc.kernelHash,
     })
@@ -818,6 +820,7 @@ describe("catalog target: one record of an object or a register", () => {
       scopeKind: register.scopeKind,
       signal: true,
       publicRead: undefined,
+      rights: undefined,
       section: "registers",
       versionHash: register.readHash,
     })
@@ -834,6 +837,18 @@ describe("catalog target: one record of an object or a register", () => {
     )
     expect(silent.targetById.get(REGISTER_ID)!.signal).toBe(true)
     expect(silent.targetById.get(RECORDS_ID)!.signal).toBe(false)
+  })
+
+  it("takes the rights of an object and of a register from their entries", () => {
+    const own = catalogRights()
+    const notes = catalogRights({ readBoundary: [] })
+    const { targetById } = catalogIndex(
+      [{ ...doc, rights: own }],
+      [register, catalogEntryRecords({ rights: notes })]
+    )
+    expect(targetById.get(RECORDER_ID)!.rights).toBe(own)
+    expect(targetById.get(RECORDS_ID)!.rights).toBe(notes)
+    expect(targetById.get(REGISTER_ID)!.rights).toBeUndefined()
   })
 
   it("keeps the index when a consumer writes into a mapped error", () => {

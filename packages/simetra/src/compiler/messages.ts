@@ -352,6 +352,24 @@ const COPY_LEDGER_HINT = {
   uk: "База, що отримала ті самі плани окремими застосуваннями, — не копія: кожне застосування записує випадковий ідентифікатор, тож голова її ledger інша.",
 }
 
+/** Етапи `apply.default-privileges` (спека промоції §7.2). */
+const DEFAULT_PRIVILEGES_STAGE: Readonly<
+  Record<string, { en: string; uk: string }>
+> = {
+  lock: {
+    en: "Another session changed the global default privileges of the applying role while the apply was taking its lock on them",
+    uk: "Інша сесія змінила глобальні типові привілеї ролі застосування, поки застосування брало на них замок",
+  },
+  neutralize: {
+    en: "The applying role still has global default privileges after the apply set them to the built-in ones",
+    uk: "Роль застосування досі має глобальні типові привілеї після того, як застосування повернуло їх до вбудованих",
+  },
+  restore: {
+    en: "The global default privileges of the applying role after the steps are not the ones the apply read before them",
+    uk: "Глобальні типові привілеї ролі застосування після кроків не ті, які застосування прочитало до них",
+  },
+}
+
 /** Причини `apply.rehearsal-stale`: чим звіт не відповідає плану чи цілі. */
 const REHEARSAL_STALE: Readonly<Record<string, { en: string; uk: string }>> = {
   plan: {
@@ -3230,6 +3248,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Присвоюйте це в хуку команди (П4): BEFORE-тригер спрацьовує до чи після тригера носіїв залежно від імені, тож записані там копія чи крок шляху розійдуться з джерелом.",
     },
   },
+  "subscription.handler-assigns-record-key": {
+    en: (p) =>
+      `Handler ${p.function} assigns a column of the record key or replaces the row (${p.problem}); the scope, the dimensions and the period of an independent information register record never change`,
+    uk: (p) =>
+      `Обробник ${p.function} присвоює колонку ключа запису або підміняє рядок (${p.problem}); скоуп, виміри й період запису незалежного регістра відомостей не змінюються`,
+    hint: {
+      en: "Change only resources and attributes of NEW and return NEW, or NULL to skip the write. Set the key in the record that is written: the database checks column rights against the SET list, not against what a trigger assigns, so the handler would move the record to another key. If the handler also serves another object, give the register its own subscription and handler.",
+      uk: "Змінюйте лише ресурси й реквізити NEW і повертайте NEW або NULL, щоб пропустити запис. Ключ задавайте в самому записі, який пишуть: база звіряє права колонок зі списком SET, а не з присвоєнням тригера, тож обробник переніс би запис на інший ключ. Якщо обробник служить ще й іншому об'єкту, дайте регістру власну підписку й обробник.",
+    },
+  },
   "subscription.handler-reads-carrier": {
     en: (p) =>
       `A beforeWrite handler reads the rights carrier copy NEW.${p.column}: on INSERT it may still hold the value from the request, not the derived one`,
@@ -3516,7 +3544,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : p.reason === "transitionColumn"
             ? "Transition columns (posted, deletion mark) change only through their standard actions: drop the column from the header."
             : p.reason === "immutableColumn"
-              ? "On a catalog the header names only the columns the command role may update (not the key, the scope column, row mechanics, authorship, predefinedName or the platform fields of users); on other kinds the key (ref) and authorship never change: drop the column from the header."
+              ? "On a catalog or a document the header never names the key (ref), the scope column, row mechanics, authorship, predefinedName or the platform fields of users; on an independent information register it names only resources and attributes, not the scope column, a dimension or the period; on other kinds the key (ref) and authorship never change: drop the column from the header."
               : "Drop tabularSections: true or declare the action on a kind with tabular sections.",
       uk: (p) =>
         p.reason === "noWrite"
@@ -3524,7 +3552,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : p.reason === "transitionColumn"
             ? "Колонки переходів (проведення, позначка видалення) змінюють лише їхні стандартні дії: приберіть колонку з шапки."
             : p.reason === "immutableColumn"
-              ? "На довіднику шапка називає лише колонки, які може змінювати роль команд (не ключ, колонку скоупу, механіку рядка, авторство, predefinedName чи платформні реквізити «Користувачів»); на інших видах ключ (ref) і авторство не змінюються: приберіть колонку з шапки."
+              ? "На довіднику й документі шапка не називає ключа (ref), колонки скоупу, механіки рядка, авторства, predefinedName і платформних реквізитів «Користувачів»; на незалежному регістрі відомостей називає лише ресурси й реквізити, а не колонку скоупу, вимір чи період; на інших видах ключ (ref) і авторство не змінюються: приберіть колонку з шапки."
               : "Приберіть tabularSections: true або оголосіть дію на виді з табличними частинами.",
     },
   },
@@ -4279,8 +4307,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `"${p.action}" на ${p.object} з обсягом ${p.extent} вимагає "${p.requires}", якої роль ${p.role} не дає з тим самим обсягом чи any`,
     hint: {
-      en: "Grant the required action too, or deny the action that requires it.",
-      uk: "Дайте й потрібну дію або заберіть дію, яка її вимагає.",
+      en: (p) =>
+        `Grant the required action too, or deny the action that requires it. If the role itself denies the required action, a grant does not bring it back: remove that deny instead.${p.kernel === "recordSet" ? " A deny of read or write also removes append unless the role grants append itself in a grant that lists the objects. The platform has no operation that writes records of an independent information register yet: the grant is checked, but no command can use it." : ""}`,
+      uk: (p) =>
+        `Дайте й потрібну дію або заберіть дію, яка її вимагає. Якщо потрібну дію забороняє сама роль, грант її не поверне: приберіть цю заборону.${p.kernel === "recordSet" ? " Заборона read чи write знімає й append, якщо роль не дає append сама в гранті з переліком об'єктів. Операції, яка пише записи незалежного регістра відомостей, платформа ще не має: грант перевіряється, але жодна команда ним не скористається." : ""}`,
     },
   },
   "rights.custom-table-no-contract": {
@@ -4655,6 +4685,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "A register record needs at least one data column: a period, a dimension, a resource or an attribute. The recorder columns do not count, and the scope counts only for an independent register, because a movement returns neither the recorder nor the scope. Add a dimension, a resource or an attribute.",
       uk: "Запис регістра має хоча б одну колонку даних: період, вимір, ресурс чи реквізит. Колонки реєстратора не рахуються, а скоуп рахується лише в незалежного регістра, бо рух не повертає ні реєстратора, ні скоупу. Додайте вимір, ресурс чи реквізит.",
+    },
+  },
+  "register.field-unique": {
+    en: (p) =>
+      `Field "${p.name}" of independent information register "${p.register}" cannot be unique`,
+    uk: (p) =>
+      `Поле "${p.name}" незалежного регістра відомостей "${p.register}" не може бути унікальним`,
+    hint: {
+      en: "Only the record key (scope, dimensions, period) makes a record unique: adding a record under the append right is defined to skip any uniqueness conflict, so a unique field would drop records silently. Remove unique; if the value identifies the record and is not a dimension yet, declare it as a dimension.",
+      uk: "Унікальність запису дає лише його ключ (скоуп, виміри, період): за правилом права append додавання пропускає запис із будь-яким конфліктом унікальності, тож унікальне поле мовчки губило б записи. Приберіть unique; якщо значення визначає запис, а поле ще не вимір, оголосіть його виміром.",
     },
   },
   "register.measure-name-clash": {
@@ -5539,12 +5579,42 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "apply.permission-required": {
     en: (p) =>
-      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), or a promotion's access change, delete or update semantics, removal or repair of existing values`,
+      `Plan items ${p.items} need explicit permission: a step that drops data or relaxes a guarantee, drift (a change made to the database outside the platform), a right wider than the database gives now, or a promotion's access change, delete or update semantics, removal or repair of existing values${
+        p.access === undefined
+          ? ""
+          : `. The plan changes access: ${p.access}. Rule: a change that gives a role or PUBLIC a right it does not have on an existing object, and any access change of a promoted table, is applied only with its access: item allowed`
+      }`,
     uk: (p) =>
-      `Пункти плану ${p.items} потребують явного дозволу: крок, що знищує дані чи знімає гарантію, дрейф (зміна бази повз платформу) або зміна доступу, семантика видалення чи оновлення, видалення чи ремонт наявних значень промоції`,
+      `Пункти плану ${p.items} потребують явного дозволу: крок, що знищує дані чи знімає гарантію, дрейф (зміна бази повз платформу), право, ширше за те, що база дає зараз, або зміна доступу, семантика видалення чи оновлення, видалення чи ремонт наявних значень промоції${
+        p.access === undefined
+          ? ""
+          : `. План змінює доступ: ${p.access}. Правило: зміна, що дає ролі чи PUBLIC право, якого вони на наявному об'єкті не мають, і будь-яка зміна доступу промотованої таблиці застосовується лише з дозволеним пунктом access:`
+      }`,
     hint: {
-      en: "Review these items in the plan and allow each one: a step by its id, drift by the word drift, a promotion item by its access:, delete:, update:, remove: or repair: token.",
-      uk: "Перегляньте ці пункти в плані й дозвольте кожен: крок — за його id, дрейф — словом drift, пункт промоції — його токеном access:, delete:, update:, remove: чи repair:.",
+      en: (p) =>
+        `Review these items in the plan and allow each one: a step by its id, drift by the word drift, any other item by its token, as the plan prints it.${
+          p.allowList !== undefined
+            ? ` A name here has a comma, and the command line splits its allow value on commas: call the apply tool over MCP and add these items to its allow list: ${p.allowList}.`
+            : p.allow === undefined
+              ? ""
+              : ` For the access change add --allow '${p.allow}' (the allow list of the apply tool over MCP).`
+        }${
+          p.access === undefined
+            ? ""
+            : " If the access must stay as it is, narrow the grant in the metadata or sql/ and plan again."
+        }`,
+      uk: (p) =>
+        `Перегляньте ці пункти в плані й дозвольте кожен: крок — за його id, дрейф — словом drift, решту — токеном, як його друкує план.${
+          p.allowList !== undefined
+            ? ` Ім'я тут містить кому, а командний рядок ділить значення allow за комою: викличте інструмент apply через MCP і додайте ці пункти до його списку allow: ${p.allowList}.`
+            : p.allow === undefined
+              ? ""
+              : ` Для зміни доступу додайте --allow '${p.allow}' (через MCP — список allow інструмента apply).`
+        }${
+          p.access === undefined
+            ? ""
+            : " Якщо доступ має лишитися, звузьте грант у метаданих чи sql/ і сплануйте знову."
+        }`,
     },
   },
   "apply.permission-unknown": {
@@ -5553,8 +5623,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Дозволені пункти ${p.items} відсутні в плані або не потребують дозволу`,
     hint: {
-      en: "Allow only the ids of destructive and relaxation steps of this plan, drift only when the plan reports drift, and only the promotion items (access:, delete:, update:, remove:, repair:) the plan lists; a stale item means the permission was given for another plan.",
-      uk: "Дозволяйте лише id деструктивних кроків і послаблень цього плану, drift — лише коли план повідомляє дрейф, і лише ті пункти промоції (access:, delete:, update:, remove:, repair:), які план перелічує; застарілий пункт означає, що дозвіл давали іншому плану.",
+      en: "Allow only the ids of destructive and relaxation steps of this plan, drift only when the plan reports drift, and only the items the plan lists, each by its token as the plan prints it; a stale item means the permission was given for another plan.",
+      uk: "Дозволяйте лише id деструктивних кроків і послаблень цього плану, drift — лише коли план повідомляє дрейф, і лише ті пункти, які план перелічує, — кожен токеном, як його друкує план; застарілий пункт означає, що дозвіл давали іншому плану.",
     },
   },
   "apply.first-apply": {
@@ -5891,6 +5961,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         p.after === "data"
           ? "Нічого не записано. Значення, які записали кроки даних, порушують обмеження DEFERRABLE або їх відхиляє відкладений тригер: виправте вираз кроку чи дані, які він читає."
           : "Нічого не записано. Крок лишає рядки, що порушують обмеження DEFERRABLE, або їх відхиляє відкладений тригер: виправте крок або дані, з якими він працює.",
+    },
+  },
+  "apply.default-privileges": {
+    en: (p) =>
+      `${DEFAULT_PRIVILEGES_STAGE[String(p.stage)]?.en ?? `The global default privileges of the applying role failed at stage ${p.stage}`}. The transaction was rolled back`,
+    uk: (p) =>
+      `${DEFAULT_PRIVILEGES_STAGE[String(p.stage)]?.uk ?? `Збій глобальних типових привілеїв ролі застосування на етапі ${p.stage}`}. Транзакцію відкочено`,
+    hint: {
+      en: "Nothing was written. The apply sets the role's global default privileges to the built-in ones while its steps create objects and restores them before the commit, so nobody else may change them meanwhile. Let the session that runs ALTER DEFAULT PRIVILEGES for this role finish and apply again; the plan is still valid. If it repeats without such a session, report it with the rows of pg_default_acl for the role.",
+      uk: "Нічого не записано. Застосування повертає глобальні типові привілеї ролі до вбудованих, доки його кроки створюють об'єкти, і відновлює їх перед комітом, тож тим часом їх не може міняти ніхто інший. Дочекайтеся кінця сесії, що виконує ALTER DEFAULT PRIVILEGES для цієї ролі, і застосуйте знову; план і далі чинний. Якщо відмова повторюється без такої сесії, повідомте про неї з рядками pg_default_acl цієї ролі.",
     },
   },
   "apply.function-reissue-failed": {

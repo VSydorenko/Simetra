@@ -64,7 +64,7 @@ import { type VerbatimUnit } from "../sql/units"
 import { objectKey, type ParsedObject } from "./files"
 import { registerTargetError, type ResolvedReference } from "./identity"
 import { mainTableIn } from "./model"
-import { transitionWrittenOf } from "../standard-column"
+import { recordColumnsOf, transitionWrittenOf } from "../standard-column"
 
 /**
  * Стадія 5 (спека П2 §8.2): зв'язки між частинами моделі, які не видно в
@@ -748,6 +748,7 @@ function checkSubscriptionHandlers(
       } else if (unit !== undefined) {
         const mechanics = beforeWriteMechanics(spec, objects, project, physical)
         const carriers = beforeWriteCarriers(spec, objects, physical)
+        const recordKey = beforeWriteRecordKey(spec, objects, project, physical)
         // Рядок таблиці провайдера тригери платформи переносять у
         // «Користувачі» (`docs/architecture/application-sql.md` «Голови»), тож
         // `RETURN OLD` чи копія запису змінили б таблицю виду повз команду й
@@ -756,30 +757,49 @@ function checkSubscriptionHandlers(
           spec.event === "beforeWrite" &&
           spec.sources.some((source) => "providerTable" in source)
         const parsed =
-          mechanics.size === 0 && carriers.copies.size === 0 && !provider
+          mechanics.size === 0 &&
+          carriers.copies.size === 0 &&
+          recordKey.size === 0 &&
+          !provider
             ? undefined
             : plpgsql(unit.sql)
         if (parsed?.ok === true && parsed.fn !== undefined) {
-          const forbidden = new Set([...mechanics, ...carriers.assigned])
+          const forbidden = new Set([
+            ...mechanics,
+            ...carriers.assigned,
+            ...recordKey,
+          ])
           for (const { problem, column } of assignmentProblems(
             parsed.fn,
             forbidden,
             parse
           )) {
+            if (column !== undefined && carriers.assigned.has(column)) {
+              found.push(
+                diagnostic(
+                  "subscription.handler-assigns-carrier",
+                  object.file,
+                  "/handler",
+                  { column }
+                )
+              )
+              continue
+            }
+            // Підміна рядка колонки не має: без механіки в джерелах вона
+            // ламає лише ключ запису.
+            const key =
+              column === undefined
+                ? mechanics.size === 0 && recordKey.size > 0
+                : recordKey.has(column)
             found.push(
-              column !== undefined && carriers.assigned.has(column)
-                ? diagnostic(
-                    "subscription.handler-assigns-carrier",
-                    object.file,
-                    "/handler",
-                    { column }
-                  )
-                : diagnostic(
-                    "subscription.handler-assigns-mechanics",
-                    object.file,
-                    "/handler",
-                    { function: fn, problem }
-                  )
+              diagnostic(
+                key
+                  ? "subscription.handler-assigns-record-key"
+                  : "subscription.handler-assigns-mechanics",
+                object.file,
+                "/handler",
+                { function: fn, problem }
+              )
             )
           }
           for (const column of copyReads(parsed.fn, carriers.copies, parse)) {
@@ -857,6 +877,37 @@ function beforeWriteMechanics(
         names.add(def.physicalName.toLowerCase())
       }
     }
+  }
+  return names
+}
+
+/**
+ * Колонки ключа запису (скоуп, виміри, період) незалежних регістрів серед
+ * джерел підписки `beforeWrite`. Тригера ефектів регістр не має, тож ключ
+ * тримає лише колонковий грант, а Postgres звіряє його зі списком `SET`, а не з
+ * присвоєнням тригера: звичайна зміна поля перенесла б запис на інший ключ.
+ */
+function beforeWriteRecordKey(
+  spec: SubscriptionSpec,
+  objects: readonly ParsedObject[],
+  project: Project,
+  physical: PhysicalSnapshot
+): ReadonlySet<string> {
+  const names = new Set<string>()
+  if (spec.event !== "beforeWrite") return names
+  for (const source of spec.sources) {
+    if (!("ref" in source)) continue
+    const target = objects.find(
+      (o) =>
+        objectKey(o.kind, o.name) ===
+        objectKey(source.ref.kind, source.ref.name)
+    )
+    if (target === undefined) continue
+    const kernel = KIND_REGISTRY[target.kind].commandKernel?.(target.data)
+    const table = mainTableIn(physical.tables, target.id ?? "")
+    if (kernel !== "recordSet" || table === undefined) continue
+    const { key } = recordColumnsOf(target, table, project.naming.attributeCase)
+    for (const column of key) names.add(column.name.toLowerCase())
   }
   return names
 }

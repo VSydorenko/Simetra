@@ -63,6 +63,19 @@ describe("messages catalog", () => {
     }
   )
 
+  // Звіт іншого формату лагодить лише нова репетиція: відмова це й каже
+  it.each([
+    ["en", "Rehearse this plan again on a copy"],
+    ["uk", "Відрепетируйте цей план знову на копії"],
+  ] as const)(
+    "apply.rehearsal-stale for another format names the action (%s)",
+    (locale, action) => {
+      const entry = MESSAGES["apply.rehearsal-stale"]
+      const hint = entry.hint![locale]
+      expect(typeof hint === "string" ? hint : hint({})).toContain(action)
+    }
+  )
+
   it("lists the laziness rules", () => {
     expect(ALL_RULES as string[]).toEqual(
       expect.arrayContaining([
@@ -958,6 +971,25 @@ describe("messages catalog", () => {
     }
   })
 
+  it("register.field-unique names the field, the rule and the fix in both locales", () => {
+    for (const [locale, rule, fix] of [
+      ["en", "Only the record key", "Remove unique"],
+      ["uk", "лише його ключ", "Приберіть unique"],
+    ] as const) {
+      const { message, hint } = localize(
+        diagnostic("register.field-unique", "a.meta.json", "", {
+          name: "code",
+          register: "Notes",
+        }),
+        locale
+      )
+      expect(message).toContain('"code"')
+      expect(message).toContain('"Notes"')
+      expect(hint).toContain(rule)
+      expect(hint).toContain(fix)
+    }
+  })
+
   it("register.no-fields names the register, the rule and the fix in both locales", () => {
     for (const [locale, rule, fix] of [
       [
@@ -980,6 +1012,45 @@ describe("messages catalog", () => {
       expect(hint).toContain(fix)
     }
   })
+
+  // Документів платформи в пакеті немає, тож тимчасову межу запису
+  // регістра каже сама підказка; для решти видів вона хибна.
+  it.each([
+    [
+      "en",
+      "has no operation that writes records",
+      "Grant the required action",
+      "also removes append",
+    ],
+    [
+      "uk",
+      "Операції, яка пише записи",
+      "Дайте й потрібну дію",
+      "знімає й append",
+    ],
+  ] as const)(
+    "rights.requires-missing (%s) tells about the missing write operation and the denial of append only for a record-set kernel",
+    (locale, limit, fix, denial) => {
+      const hintOf = (extra: Record<string, string>) =>
+        localize(
+          diagnostic("rights.requires-missing", "a.meta.json", "", {
+            object: "Notes",
+            action: "write",
+            requires: "append",
+            extent: "any",
+            role: "Writer",
+            ...extra,
+          }),
+          locale
+        ).hint
+      expect(hintOf({ kernel: "recordSet" })).toContain(fix)
+      expect(hintOf({ kernel: "recordSet" })).toContain(limit)
+      expect(hintOf({})).toContain(fix)
+      expect(hintOf({})).not.toContain(limit)
+      expect(hintOf({ kernel: "recordSet" })).toContain(denial)
+      expect(hintOf({})).not.toContain(denial)
+    }
+  )
 
   it("localize returns uk text", () => {
     const d = diagnostic("identity.id-missing", "a.meta.json", "/id")
@@ -1022,6 +1093,25 @@ describe("messages catalog", () => {
         "Обробник app.stamp присвоює колонку, яку пише платформа, або підміняє рядок (RETURN OLD); updated_at, version, колонки авторства created_by_id, updated_by_id і колонки переходів (posted, posted_at, posted_by_id, deletion_mark, published) веде платформа",
       hint: "Змінюйте інші колонки NEW і повертайте NEW або NULL, щоб пропустити запис. Колонку переходу змінює лише її дія: post, unpost, markDeletion, publish, unpublish.",
     })
+  })
+
+  it("subscription.handler-assigns-record-key names the problem, the rule and the way out", () => {
+    const d = diagnostic(
+      "subscription.handler-assigns-record-key",
+      "a.meta.json",
+      "/handler",
+      { function: "app.stamp", problem: "new.period" }
+    )
+    for (const [locale, rule, fix] of [
+      ["en", "never change", "Change only resources and attributes"],
+      ["uk", "не змінюються", "Змінюйте лише ресурси й реквізити"],
+    ] as const) {
+      const { message, hint } = localize(d, locale)
+      expect(message).toContain("app.stamp")
+      expect(message).toContain("(new.period)")
+      expect(message).toContain(rule)
+      expect(hint).toContain(fix)
+    }
   })
 
   it("identity.name-reserved tells the key of tabular sections from a standard element", () => {
@@ -1680,6 +1770,40 @@ describe("messages catalog", () => {
 
   // Збій `ALTER TABLE` на тригері — не проблема даних, а запис (спека
   // промоції §7.2) іде під закріпленим `search_path`
+  it.each(["en", "uk"] as const)(
+    "apply.permission-required names the wider right, the rule and the exact --allow (%s)",
+    (locale) => {
+      const code = "apply.permission-required" as const
+      const access = "grants EXECUTE on function app.f(integer) to public"
+      const allow = "access:function:app.f"
+      const wide = localize(
+        { code, params: { items: `s1, ${allow}`, access, allow } },
+        locale
+      )
+      expect(wide.message).toContain(access)
+      expect(wide.message).toContain(locale === "en" ? "Rule: " : "Правило: ")
+      expect(wide.hint).toContain(`--allow '${allow}'`)
+      // `--allow` ділить за комою, тож токен із комою — лише списком MCP
+      const listed = '["access:app.\\"a,b\\""]'
+      const comma = localize(
+        {
+          code,
+          params: { items: 'access:app."a,b"', access, allowList: listed },
+        },
+        locale
+      )
+      expect(comma.hint).toContain(listed)
+      expect(comma.hint).toContain("MCP")
+      expect(comma.hint).not.toContain("--allow '")
+      const plain = localize({ code, params: { items: "s1" } }, locale)
+      expect(plain.message).not.toContain("undefined")
+      expect(plain.message).not.toContain(
+        locale === "en" ? "Rule: " : "Правило: "
+      )
+      expect(plain.hint).not.toContain("--allow")
+    }
+  )
+
   it("chooses the hint of apply.data-step-failed by the statement", () => {
     const hint = (params: Record<string, string>, locale: "en" | "uk") =>
       localize(

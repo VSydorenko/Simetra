@@ -233,7 +233,8 @@ Attribute properties (an element of `attributes`):
 - `defaultValue`: `{ "fill": "now" | "today" | "newUuid" }` on a scalar of the
   matching type, `{ "empty": true }` on an array (`"array": true`), or
   `{ "empty": "object" | "array" }` on a scalar `Json`.
-- `unique`: `true`, or `"ignoreCase"` on a scalar String or Text. `uniqueWithin`: `"owner"` or `"parent"`,
+- `unique`: `true`, or `"ignoreCase"` on a scalar String or Text; never on a field of an independent
+  information register (`register.field-unique`: its record key is the scope, the dimensions and the period). `uniqueWithin`: `"owner"` or `"parent"`,
   only on a catalog's own attributes and only when the catalog has owners or a
   hierarchy. Write no cycle check: the database rejects a `parent` cycle from any writer; a `parent` change needs `READ COMMITTED`.
 - Numbers (scalar only): `nonNegative`, `positive`, `minValue`, `maxValue`.
@@ -296,6 +297,9 @@ them in `whenChanged`. A `beforeWrite` handler never assigns `NEW.updated_at`
 or `NEW.version`, never a column of a transition (`posted`, `posted_at`,
 `posted_by_id`, `deletion_mark`, `published`: only its action writes it) and never replaces the row (`NEW := …`, `SELECT … INTO NEW`):
 it returns `NEW`, or `NULL` to skip the write, never `OLD` or a copy of the row.
+On an independent information register it assigns only resources and attributes,
+never the scope, a dimension or the period
+(`subscription.handler-assigns-record-key`).
 
 ## Deletion mark on subordinate rows
 

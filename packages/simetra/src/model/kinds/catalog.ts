@@ -654,7 +654,7 @@ export const catalogKind: KindDefinition = {
   rightsContainer: true,
   rightsBinding: true,
   accessDimensionTarget: true,
-  commandWrites: true,
+  commandKernel: () => "object",
   sqlModule: "closed",
   materializes: "table",
   rowLevelSecurity: "enabled",

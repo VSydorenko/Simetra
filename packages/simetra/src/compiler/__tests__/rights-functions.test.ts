@@ -307,6 +307,7 @@ function unitCallsOf(node: unknown): string[] {
 const DATA = [
   RIGHTS_FUNCTIONS.projection,
   RIGHTS_FUNCTIONS.requires,
+  RIGHTS_FUNCTIONS.denials,
   RIGHTS_FUNCTIONS.domain,
   RIGHTS_FUNCTIONS.roles,
   RIGHTS_FUNCTIONS.sourceKeys,
@@ -324,6 +325,7 @@ const SIGNATURES = [
   "function:simetra.rights_versions()",
   "function:simetra.rights_container(text,text,text,uuid)",
   "function:simetra.rights_container_held(text)",
+  "function:simetra.rights_denials()",
   "function:simetra.rights_dim(text,text,uuid)",
   "function:simetra.rights_dimension_values(uuid)",
   "function:simetra.rights_domain()",

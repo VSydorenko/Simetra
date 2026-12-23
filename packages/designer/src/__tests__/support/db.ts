@@ -267,6 +267,8 @@ export async function applyOn(url: string, model: CompiledModel) {
     {
       mode: "apply",
       planHash: artifact.planHash,
+      // Готує базу, а не судить гейт: зайвий пункт дозволу тут не видно. Точність
+      // правила тримають тести з дослівним `allow`
       allow: artifact.requiredPermissions,
       snapshot: canonicalSnapshot(model),
       runtimeCatalog: buildRuntimeCatalog(model),

@@ -8,6 +8,7 @@ export const STANDARD_ACTIONS = [
   "delete",
   "post",
   "unpost",
+  "append",
   "write",
   "publish",
   "unpublish",
@@ -38,9 +39,22 @@ export interface KindAction {
   /** Direct edges of the kind only, without the general `read` edge. */
   requires: readonly StandardAction[]
   effects: ActionEffects
+  // Журнал (ADR-0191): хто додає запис, той не завжди сміє його читати.
+  /**
+   * The action writes without returning the row, so it does not get the general
+   * `read` edge of {@link actionRequires}.
+   */
+  withoutRead?: true
+  // ADR-0205: заборона не лишає права, про яке автор ролі не згадав. Факт стоїть
+  // на дії, яку знімають, бо `read` у всіх видів одна.
+  /**
+   * Denying any of these actions denies this one too, on the same object,
+   * extent and dimension. A role keeps it by granting it explicitly.
+   */
+  deniedWith?: readonly StandardAction[]
   // Факт реєстру, а не гілка за видом (`docs/architecture/rights.md` «Словник
   // дій і граф вимог»): регістр не має `create`/`update`/`delete`, лише
-  // `write`, а константа вставляє через `update`.
+  // `append` і `write`, а константа вставляє через `update`.
   /**
    * The natural action of its DML: it covers `effects.dml` for the rows that
    * are not the command's root row. At most one such action per DML.
@@ -307,11 +321,27 @@ export const TWO_WAY_ACTIONS: ReadonlySet<string> = new Set<string>(
     .map((action) => action.name)
 )
 
+/**
+ * Adds records and nothing else (ADR-0191): no right to read, change or delete
+ * them follows from it. Denying `read` or `write` removes it as well
+ * (ADR-0205).
+ */
+export const appendAction: KindAction = {
+  name: "append",
+  requires: [],
+  effects: { dml: ["insert"], header: "all", tabularSections: false },
+  withoutRead: true,
+  deniedWith: ["read", "write"],
+  natural: true,
+}
+
+// Вставку судить `append`: на кожен DML природна дія одна, тож `write` її в
+// ефектах не має, а вимагає.
 export const writeAction: KindAction = {
   name: "write",
-  requires: [],
+  requires: ["append"],
   effects: {
-    dml: ["insert", "update", "delete"],
+    dml: ["update", "delete"],
     header: "all",
     tabularSections: false,
   },
@@ -345,15 +375,20 @@ export function noDeleteActions(
 
 /**
  * Direct requirements of an action plus the general edge: every action that
- * writes something requires `read`.
+ * writes something requires `read`, unless the action says `withoutRead`.
  */
 export function actionRequires(action: {
   requires: readonly string[]
   effects: ActionEffects
+  withoutRead?: true
 }): string[] {
   const edges = [...action.requires]
   // Загальне ребро: без права читати рядок писати його нема сенсу.
-  if (action.effects.dml.length > 0 && !edges.includes("read")) {
+  if (
+    action.effects.dml.length > 0 &&
+    action.withoutRead !== true &&
+    !edges.includes("read")
+  ) {
     edges.push("read")
   }
   return edges

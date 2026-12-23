@@ -456,7 +456,6 @@ describe("readAppliedPromotions", () => {
           promotion: {
             recordHash: await promotionRecordHash(RECORD),
             record: RECORD,
-            permissionItems: [],
             preservation: [],
             columns: [],
             canonicalNames: [],

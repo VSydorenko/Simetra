@@ -1,4 +1,4 @@
-import { readAction, writeAction } from "./actions"
+import { appendAction, readAction, writeAction } from "./actions"
 import {
   informationRegisterSchema,
   type InformationRegister,
@@ -37,8 +37,13 @@ export const informationRegisterKind: KindDefinition = {
   // Підлеглий регістр пишуть рухи реєстратора, тож власної дії запису він не має.
   actions: (obj) =>
     (obj as InformationRegister).writeMode === "Independent"
-      ? [readAction, writeAction]
+      ? [readAction, appendAction, writeAction]
       : [readAction],
+  // Підлеглий регістр пише проведення повз команду, тож ядра не має.
+  commandKernel: (obj) =>
+    (obj as InformationRegister).writeMode === "Independent"
+      ? "recordSet"
+      : undefined,
   rightsExtents: ["any", "dimension"],
   sqlModule: "closed",
   materializes: "table",

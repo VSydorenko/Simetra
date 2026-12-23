@@ -9,6 +9,7 @@ import {
   executePlan,
   FINGERPRINT_SECTIONS,
   FINGERPRINT_VERSION,
+  REHEARSAL_FORMAT,
   rehearsalHash,
   rehearsalReport,
   rehearsalReportSchema,
@@ -21,13 +22,13 @@ import {
   type ExecuteOutcome,
   type Extracted,
   type FingerprintSection,
-  type GlobalDefaultPrivilege,
   type LiveForeignKey,
   type PlanStep,
   type PreservedTable,
   type RehearsalProof,
   type RehearsalReport,
 } from "simetra/schema"
+import type { DefaultPrivilege } from "../default-privileges"
 import { RAISE_SYNCHRONOUS_COMMIT_SQL } from "../settings"
 import {
   localize,
@@ -113,6 +114,7 @@ const plan: ExecutablePlan = {
     }),
   ],
   requiredPermissions: [],
+  permissionItems: [],
   drift: null,
   targetFingerprint: TARGET,
   desiredFingerprint: DESIRED,
@@ -131,7 +133,6 @@ const plan: ExecutablePlan = {
   platformFunctions: [],
   desiredInvalid: [],
   promotion: null,
-  environment: { defaultPrivileges: [] },
   resultCatalog: { tables: [], enumTypes: [], units: [] },
 }
 
@@ -158,17 +159,17 @@ const RECORD: PromotionRecord = {
 
 const RECORD_HASH = await promotionRecordHash(RECORD)
 
-/** План із секцією промоції: пункт `access:` поза `requiredPermissions`. */
+/** План із промоцією: пункт `access:` поза `requiredPermissions`. */
 const promoted: ExecutablePlan = {
   ...plan,
-  // Поле лише показ: раннер рахує пункти з секції, тож порожнє не допомагає
+  // Поле лише показ: раннер рахує пункти з `permissionItems`, тож порожнє не допомагає
   requiredPermissions: [],
+  permissionItems: [
+    { token: "access:app.party", summary: ["simetra_anon: select"] },
+  ],
   promotion: {
     recordHash: RECORD_HASH,
     record: RECORD,
-    permissionItems: [
-      { token: "access:app.party", summary: ["simetra_anon: select"] },
-    ],
     preservation: [],
     columns: [],
     canonicalNames: [],
@@ -250,8 +251,11 @@ interface Script {
   held?: { oid: string; mode: string }[]
   /** Таблиці замків, що є в базі (копії доказу). */
   present?: { schema: string; name: string }[]
-  /** Рядки глобальних типових привілеїв ролі на цілі; типово немає. */
-  environment?: GlobalDefaultPrivilege[]
+  /**
+   * Глобальні типові привілеї ролі за номером читання в спробі: 0 — після
+   * замка, 1 — після нейтралізації, 2 — після відновлення; типово немає.
+   */
+  defaultPrivileges?: (call: number) => DefaultPrivilege[]
   /** FK цілі, що торкаються таблиць сліду; типово немає. */
   foreignKeys?: LiveForeignKey[]
   /**
@@ -351,6 +355,8 @@ function labelOf(sql: string): string | undefined {
   // друкують `regprocedure`
   if (sql.includes("pg_get_functiondef(p.oid) AS definition"))
     return "reissue-set"
+  // До ролі: запит теж називає `current_user`
+  if (sql.includes("FROM pg_catalog.pg_default_acl")) return "privileges"
   // Оператори кроків даних (фази 8 і 10)
   if (sql.includes("current_setting('session_replication_role')"))
     return "replication-role"
@@ -399,7 +405,6 @@ function labelOf(sql: string): string | undefined {
   if (sql.includes("c.oid::text AS oid")) return "existing"
   if (sql.includes("k.contype = 'f'")) return "foreign-keys"
   if (sql.includes("x(schema text, name text)")) return "present"
-  if (sql.includes("FROM pg_catalog.pg_default_acl")) return "environment"
   if (sql.includes("to_regclass") && sql.includes(" AS marker")) return "state"
   if (sql.startsWith("SAVEPOINT simetra_fingerprint")) return "fingerprint"
   if (sql.startsWith("INSERT INTO simetra.marker")) return "marker"
@@ -466,6 +471,7 @@ function fakeDb(script: Script = {}) {
       let stepsRan = false
       let validatorCalls = 0
       let plpgsqlCalls = 0
+      let privilegeCalls = 0
       const settings: Record<string, string> = { ...SESSION }
       log.push("BEGIN")
       const tx = {
@@ -541,10 +547,11 @@ function fakeDb(script: Script = {}) {
                         ? (script.plpgsqlGroups?.(plpgsqlCalls++) ?? [])
                         : label === "present"
                           ? (script.present ?? [])
-                          : label === "environment"
-                            ? (script.environment ?? []).map((r) => ({
-                                ...r,
-                              }))
+                          : label === "privileges"
+                            ? (
+                                script.defaultPrivileges?.(privilegeCalls++) ??
+                                []
+                              ).map((r) => ({ ...r, locked: true }))
                             : label === "existing"
                               ? (script.existing ?? [])
                               : label === "held-locks"
@@ -639,6 +646,18 @@ function clocked(
 
 const target = { url: "postgres://fake" }
 
+/** Замок глобальних типових привілеїв ролі: оператор змісту не міняє. */
+const LOCK_PRIVILEGES = [
+  "FUNCTIONS",
+  "SCHEMAS",
+  "TABLES",
+  "SEQUENCES",
+  "TYPES",
+].map(
+  (on) =>
+    `ALTER DEFAULT PRIVILEGES REVOKE GRANT OPTION FOR ALL ON ${on} FROM PUBLIC`
+)
+
 describe("executePlan", () => {
   it("runs one attempt in the order of decision 11", async () => {
     const { db, log, params } = fakeDb()
@@ -655,7 +674,6 @@ describe("executePlan", () => {
       "role",
       "timeouts",
       "state",
-      "environment",
       // 4e. Факти сервера, голова ledger
       "server",
       "ledger-head",
@@ -666,6 +684,9 @@ describe("executePlan", () => {
       "set-settings",
       "validators",
       "set-settings",
+      // 7а. Замок типових привілеїв ролі, потім читання: рядків немає
+      ...LOCK_PRIVILEGES,
+      "privileges",
       // 11. Кроки двигуна під преамбулою
       "get-settings",
       "set-settings",
@@ -673,6 +694,8 @@ describe("executePlan", () => {
       "CREATE INDEX i ON app.u (id)",
       'ALTER TABLE app."x.y" ADD COLUMN e int',
       "set-settings",
+      // 12. Звірка типових привілеїв іде й без рядків
+      "privileges",
       // 12a. Перевидання функцій межі
       "get-settings",
       "set-settings",
@@ -1072,45 +1095,80 @@ describe("executePlan", () => {
     expect(applied.diagnostics[0]!.params).toEqual({ sections: "acl, owner" })
   })
 
-  it("refuses before the locks when the global default privileges changed after the plan", async () => {
-    // План доведено без глобальних ADP ролі, а на
-    // цілі вони вже є
-    const anon: GlobalDefaultPrivilege = {
-      objtype: "S",
-      grantee: "simetra_anon",
-      privilege: "SELECT",
-      grantable: false,
-    }
-    const { db, log, params } = fakeDb({ environment: [anon] })
-    expect(await executePlan(db, target, plan, options)).toMatchObject({
-      status: "refused",
-      attempts: 1,
-      diagnostics: [
-        {
-          code: "apply.target-changed",
-          params: { sections: "environment" },
-        },
-      ],
+  describe("global default privileges of the role", () => {
+    const rows: DefaultPrivilege[] = [
+      {
+        kind: "f",
+        grantee: "simetra_owner",
+        privilege: "EXECUTE",
+        grantable: false,
+        grantor: "simetra_owner",
+      },
+    ]
+    const intent = step("s1", "ALTER TABLE app.t RENAME TO t2", {
+      origin: "intent",
     })
-    expect(params.environment).toEqual(["simetra_owner"])
-    expect(log.filter((l) => l === "BEGIN")).toHaveLength(1)
-    expect(log.some((l) => l.startsWith("LOCK TABLE"))).toBe(false)
-    // Той самий перелік, що й у плані, — застосування йде далі
-    const same = fakeDb({ environment: [anon] })
-    expect(
-      await executePlan(
-        same.db,
-        target,
-        { ...plan, environment: { defaultPrivileges: [anon] } },
-        options
-      )
-    ).toMatchObject({ status: "committed" })
-    // Копію доказу засіяно й звірено окремо: раннер її середовища не читає
-    const proof = fakeDb({ environment: [anon] })
-    expect(
-      await executePlan(proof.db, target, plan, { ...options, mode: "proof" })
-    ).toMatchObject({ status: "committed" })
-    expect(proof.log).not.toContain("environment")
+    const seed = step("s5", "INSERT INTO app.n (id) VALUES (1)", {
+      origin: "seeds",
+    })
+    const bracketed: ExecutablePlan = {
+      ...plan,
+      steps: [
+        intent,
+        ...plan.steps.map((s, i) => ({ ...s, id: `s${i + 2}` })),
+        seed,
+      ],
+    }
+
+    it.each(["apply", "rehearse", "proof"] as const)(
+      "are neutralized before the first step and restored after the last one in %s mode",
+      async (mode) => {
+        const { db, log } = fakeDb({
+          defaultPrivileges: (call) => (call === 1 ? [] : rows),
+        })
+        const outcome = await executePlan(db, target, bracketed, withMode(mode))
+        expect(outcome.status).toBe(
+          mode === "rehearse" ? "rolledBack" : "committed"
+        )
+        const first = log.indexOf(intent.sql)
+        const last = log.indexOf(seed.sql)
+        const reissue = log.indexOf("reissue-set")
+        expect(first).toBeGreaterThan(-1)
+        expect(log.slice(first - 10, first)).toEqual([
+          ...LOCK_PRIVILEGES,
+          "privileges",
+          "ALTER DEFAULT PRIVILEGES REVOKE ALL ON FUNCTIONS FROM PUBLIC, CURRENT_USER, simetra_owner",
+          "ALTER DEFAULT PRIVILEGES GRANT ALL ON FUNCTIONS TO CURRENT_USER",
+          "ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO PUBLIC",
+          "privileges",
+        ])
+        // Після останнього кроку — налаштування транзакції, потім відновлення
+        expect(log.slice(last + 1, reissue)).toEqual([
+          "set-settings",
+          "ALTER DEFAULT PRIVILEGES REVOKE ALL ON FUNCTIONS FROM PUBLIC, CURRENT_USER",
+          "ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO simetra_owner",
+          "privileges",
+          "get-settings",
+          "set-settings",
+        ])
+      }
+    )
+
+    it("refuse the apply with the stage and roll it back", async () => {
+      // Після відновлення рядка бракує
+      const { db, log } = fakeDb({
+        defaultPrivileges: (call) => (call === 0 ? rows : []),
+      })
+      expect(await executePlan(db, target, bracketed, options)).toMatchObject({
+        status: "refused",
+        attempts: 1,
+        diagnostics: [
+          { code: "apply.default-privileges", params: { stage: "restore" } },
+        ],
+      })
+      expect(log.at(-1)).toBe("ROLLBACK")
+      expect(log).not.toContain("marker")
+    })
   })
 
   it("refuses before the locks when a foreign key of the footprint appeared after the plan", async () => {
@@ -1138,10 +1196,8 @@ describe("executePlan", () => {
     expect(params["foreign-keys"]).toEqual([JSON.stringify(subjects)])
     expect(log.filter((l) => l === "BEGIN")).toHaveLength(1)
     expect(log.some((l) => l.startsWith("LOCK TABLE"))).toBe(false)
-    // Після переліку провайдера й глобальних ADP
-    expect(log.indexOf("foreign-keys")).toBeGreaterThan(
-      log.indexOf("environment")
-    )
+    // Після ланцюжка
+    expect(log.indexOf("foreign-keys")).toBeGreaterThan(log.indexOf("state"))
     // Ті самі FK, що й у плані, — застосування йде далі. Ключі FK плану — в
     // іншому порядку, ніж їх складає читач: план з артефакту розбирає Zod за
     // своєю схемою, тож звірка — канонічна, а не за порядком ключів
@@ -1345,16 +1401,13 @@ describe("executePlan", () => {
       id: `s${i + 2}`,
       guards: i === 0 ? [guard] : [],
     }))
-    const environment = step("s5", "GRANT SELECT ON app.n TO simetra_anon", {
-      origin: "environment",
-    })
     const { db, seen } = fakeDb()
     const outcome = await executePlan(
       db,
       target,
       {
         ...plan,
-        steps: [intent, ...engineSteps, environment],
+        steps: [intent, ...engineSteps],
         preamble: [
           { name: "search_path", value: "pg_catalog" },
           { name: "check_function_bodies", value: "off" },
@@ -1368,7 +1421,6 @@ describe("executePlan", () => {
     for (const s of engineSteps) expect(seen[s.sql]).toEqual([preamble])
     // Після блоку двигуна — знову налаштування транзакції
     expect(seen[intent.sql]).toEqual([SESSION])
-    expect(seen[environment.sql]).toEqual([SESSION])
     expect(seen.marker).toEqual([SESSION])
     expect(seen.ledger).toEqual([SESSION])
   })
@@ -1381,23 +1433,19 @@ describe("executePlan", () => {
       class: "validationScan",
       lockClass: "share",
     })
-    const environment = step(
-      `s${n + 1}`,
-      "GRANT SELECT ON app.n TO simetra_anon",
-      {
-        origin: "environment",
-      }
-    )
+    const seeds = step(`s${n + 1}`, "INSERT INTO app.n (id) VALUES (1)", {
+      origin: "seeds",
+    })
     const SYNC = RAISE_SYNCHRONOUS_COMMIT_SQL
 
     // Версії пишуться з вимкненими тригерами, тож `touch` синхронного
     // коміту не ставить: його ставить раннер, і лише за непорожнього блоку
-    it("runs the block after the engine and before the environment with synchronous commit on", async () => {
+    it("runs the block after the engine and before the seeds with synchronous commit on", async () => {
       const fake = clocked()
       const outcome = await executePlan(
         fake.db,
         target,
-        { ...plan, steps: [...engineSteps, seed, environment] },
+        { ...plan, steps: [...engineSteps, seed, seeds] },
         { ...withMode("rehearse"), clock: fake.clock }
       )
       if (outcome.status !== "rolledBack")
@@ -1407,7 +1455,7 @@ describe("executePlan", () => {
       const at = (sql: string) => fake.log.indexOf(sql)
       expect(at(SYNC)).toBeGreaterThan(at(engineSteps.at(-1)!.sql))
       expect(at(SYNC)).toBeLessThan(at(seed.sql))
-      expect(at(seed.sql)).toBeLessThan(at(environment.sql))
+      expect(at(seed.sql)).toBeLessThan(at(seeds.sql))
       expect(
         outcome.evidence.durations.steps.some((s) => s.id === seed.id)
       ).toBe(true)
@@ -1426,7 +1474,7 @@ describe("executePlan", () => {
         return executePlan(
           fake.db,
           target,
-          { ...plan, steps: [...engineSteps, bump, environment] },
+          { ...plan, steps: [...engineSteps, bump, seeds] },
           { ...withMode("rehearse"), clock: fake.clock }
         ).then((outcome) => ({ outcome, log: fake.log }))
       }
@@ -1442,7 +1490,7 @@ describe("executePlan", () => {
         expect(off).toBeGreaterThan(at("triggers"))
         expect(at(bump.sql)).toBeGreaterThan(off)
         expect(on).toBeGreaterThan(at(bump.sql))
-        expect(on).toBeLessThan(at(environment.sql))
+        expect(on).toBeLessThan(at(seeds.sql))
       })
 
       it("refuses a mismatch of the live triggers before disabling anything", async () => {
@@ -1465,7 +1513,7 @@ describe("executePlan", () => {
       await executePlan(
         fake.db,
         target,
-        { ...plan, steps: [...engineSteps, environment] },
+        { ...plan, steps: [...engineSteps, seeds] },
         { ...withMode("rehearse"), clock: fake.clock }
       )
       expect(fake.log).not.toContain(SYNC)
@@ -1503,15 +1551,12 @@ describe("executePlan", () => {
         lockedTables: [T],
       }
     )
-    const environment = step("s4", "GRANT SELECT ON app.t TO simetra_anon", {
-      origin: "environment",
-    })
     // Фейк бачить кроки лише модульного `plan`, тож відбиток після кроків тут
     // — відбиток цілі
     const withFill = (over: Partial<typeof facts> = {}): ExecutablePlan => ({
       ...plan,
       desiredFingerprint: TARGET,
-      steps: [setDefault, fill(over), setNotNull, environment],
+      steps: [setDefault, fill(over), setNotNull],
     })
     const AUDIT = {
       name: "audit",
@@ -1557,7 +1602,6 @@ describe("executePlan", () => {
         "set-constraints",
         "ALTER TABLE app.t ENABLE ALWAYS TRIGGER audit",
         setNotNull.sql,
-        environment.sql,
       ].map(at)
       expect(order).toEqual([...order].sort((a, b) => a - b))
       expect(seen[setDefault.sql]).toEqual([PREAMBLE])
@@ -1845,20 +1889,13 @@ describe("executePlan", () => {
       class: "dataStep",
       lockClass: "shareRowExclusive",
     })
-    const environment = step(
-      `s${n + 1}`,
-      "GRANT SELECT ON app.n TO simetra_anon",
-      {
-        origin: "environment",
-      }
-    )
     const withCarriers: ExecutablePlan = {
       ...plan,
-      steps: [intent, ...engineSteps, carriers, environment],
+      steps: [intent, ...engineSteps, carriers],
     }
 
-    // Колонку-копію створює двигун, тож крок копій — після нього й до
-    // середовища; блоки вибираються за походженням, а не за позицією.
+    // Колонку-копію створює двигун, тож крок копій — після нього;
+    // блоки вибираються за походженням, а не за позицією.
     // Налаштування — лише `row_security = off`: закріплений
     // `search_path` зламав би тіло тригера, що називає об'єкти без схеми
     it("runs carrier steps with row security off only, after the engine", async () => {
@@ -1869,7 +1906,7 @@ describe("executePlan", () => {
       })
       if (outcome.status !== "rolledBack")
         throw new Error(`not rolled back: ${outcome.status}`)
-      const order = [intent, ...engineSteps, carriers, environment].map((s) =>
+      const order = [intent, ...engineSteps, carriers].map((s) =>
         fake.log.indexOf(s.sql)
       )
       expect(order.every((i) => i >= 0)).toBe(true)
@@ -1878,7 +1915,7 @@ describe("executePlan", () => {
         { ...SESSION, row_security: "off" },
       ])
       // Після фази — знову налаштування транзакції
-      expect(fake.seen[environment.sql]).toEqual([SESSION])
+      expect(fake.seen["set-constraints"]).toEqual([SESSION])
       // Перевірка режиму реплікації й налаштування — час фази `carriers`
       expect(
         outcome.evidence.durations.steps
@@ -1907,7 +1944,6 @@ describe("executePlan", () => {
         ],
       })
       expect(log).not.toContain(carriers.sql)
-      expect(log).not.toContain(environment.sql)
     })
 
     // Тригер носіїв перевиводить ту саму копію, а `contentChangeCondition`
@@ -1983,16 +2019,9 @@ describe("executePlan", () => {
       "INSERT INTO app.languages (id) VALUES (pg_catalog.gen_random_uuid()) ON CONFLICT (predefined_name) WHERE predefined_name IS NOT NULL DO NOTHING",
       { origin: "seeds", class: "dataStep", lockClass: "shareRowExclusive" }
     )
-    const environment = step(
-      `s${n + 1}`,
-      "GRANT SELECT ON app.n TO simetra_anon",
-      {
-        origin: "environment",
-      }
-    )
     const withSeeds: ExecutablePlan = {
       ...plan,
-      steps: [...engineSteps, seed, environment],
+      steps: [...engineSteps, seed],
     }
 
     // Засів (Р-B2-7) — після DDL, з тригерами рядка й без мовчазного
@@ -2005,13 +2034,11 @@ describe("executePlan", () => {
       })
       if (outcome.status !== "rolledBack")
         throw new Error(`not rolled back: ${outcome.status}`)
-      const order = [...engineSteps, seed, environment].map((s) =>
-        fake.log.indexOf(s.sql)
-      )
+      const order = [...engineSteps, seed].map((s) => fake.log.indexOf(s.sql))
       expect(order.every((i) => i >= 0)).toBe(true)
       expect(order).toEqual([...order].sort((a, b) => a - b))
       expect(fake.seen[seed.sql]).toEqual([{ ...SESSION, row_security: "off" }])
-      expect(fake.seen[environment.sql]).toEqual([SESSION])
+      expect(fake.seen["set-constraints"]).toEqual([SESSION])
       expect(
         outcome.evidence.durations.steps
           .filter((s) => s.phase === "seeds")
@@ -2036,25 +2063,18 @@ describe("executePlan", () => {
   // кроків, та сама транзакція після кроків і до стану (unit),
   // відмова з іменем функції
   describe("function re-issue (phase 12a)", () => {
-    const environment = step("s4", "GRANT SELECT ON app.n TO simetra_user", {
-      origin: "environment",
-    })
-    const onPostgres: ExecutablePlan = {
-      ...plan,
-      steps: [...plan.steps, environment],
-    }
     const definitions = REISSUED.map((f) => f.definition)
 
     it("re-issues every function of the set after the steps, in the same transaction, before the state", async () => {
       const { db, log, params } = fakeDb()
-      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+      expect(await executePlan(db, target, plan, options)).toMatchObject({
         status: "committed",
       })
       const set = log.indexOf("reissue-set")
       expect(set).toBeGreaterThan(-1)
-      // Під власними налаштуваннями фази, одразу після кроку середовища
+      // Під власними налаштуваннями фази, одразу після звірки типових привілеїв
       expect(log.slice(set - 3, set + 5)).toEqual([
-        environment.sql,
+        "privileges",
         "get-settings",
         "set-settings",
         "reissue-set",
@@ -2062,9 +2082,8 @@ describe("executePlan", () => {
         "set-settings",
         "set-constraints",
       ])
-      expect(params["reissue-set"]).toEqual([onPostgres.scope.schemas])
-      for (const s of onPostgres.steps)
-        expect(log.indexOf(s.sql)).toBeLessThan(set)
+      expect(params["reissue-set"]).toEqual([plan.scope.schemas])
+      for (const s of plan.steps) expect(log.indexOf(s.sql)).toBeLessThan(set)
       expect(log.indexOf("marker")).toBeGreaterThan(set + 3)
       expect(log.filter((l) => l === "BEGIN")).toHaveLength(1)
       expect(log.at(-1)).toBe("COMMIT")
@@ -2072,12 +2091,12 @@ describe("executePlan", () => {
 
     it("reads and re-issues under the allowed preamble pairs, not the plan's preamble", async () => {
       const { db, seen } = fakeDb()
-      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+      expect(await executePlan(db, target, plan, options)).toMatchObject({
         status: "committed",
       })
       // Преамбула плану — лише `search_path`: без власних пар фази валідатор
       // мови перевірив би тіла
-      expect(onPostgres.preamble).toEqual([
+      expect(plan.preamble).toEqual([
         { name: "search_path", value: "pg_catalog" },
       ])
       const pinned = {
@@ -2094,7 +2113,7 @@ describe("executePlan", () => {
       const outcome = await executePlan(
         db,
         target,
-        { ...onPostgres, steps: [], desiredFingerprint: TARGET },
+        { ...plan, steps: [], desiredFingerprint: TARGET },
         options
       )
       expect(outcome).toMatchObject({ status: "committed" })
@@ -2109,7 +2128,7 @@ describe("executePlan", () => {
             ? new ApplyDbError("must be owner of function g", "42501")
             : undefined,
       })
-      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+      expect(await executePlan(db, target, plan, options)).toMatchObject({
         status: "failed",
         diagnostics: [
           {
@@ -2162,12 +2181,7 @@ describe("executePlan", () => {
       "re-issues the rest and warns with the name and reason of each function the role cannot re-issue (%s)",
       async (mode, status) => {
         const { db, log } = withSkipped()
-        const outcome = await executePlan(
-          db,
-          target,
-          onPostgres,
-          withMode(mode)
-        )
+        const outcome = await executePlan(db, target, plan, withMode(mode))
         expect(outcome).toMatchObject({ status })
         expect(skippedWarnings(outcome)).toEqual([
           expect.objectContaining({
@@ -2186,12 +2200,7 @@ describe("executePlan", () => {
 
     it("does not warn about skipped functions in a proof run", async () => {
       const { db, log } = withSkipped()
-      const outcome = await executePlan(
-        db,
-        target,
-        onPostgres,
-        withMode("proof")
-      )
+      const outcome = await executePlan(db, target, plan, withMode("proof"))
       expect(outcome).toMatchObject({ status: "committed" })
       expect(skippedWarnings(outcome)).toEqual([])
       for (const d of definitions) expect(log).toContain(d)
@@ -2200,7 +2209,7 @@ describe("executePlan", () => {
 
     it("re-issues in a proof run as well", async () => {
       const { db, log } = fakeDb()
-      await executePlan(db, target, onPostgres, withMode("proof"))
+      await executePlan(db, target, plan, withMode("proof"))
       expect(log).toContain("reissue-set")
       for (const d of definitions) expect(log).toContain(d)
     })
@@ -2215,7 +2224,7 @@ describe("executePlan", () => {
               )
             : undefined,
       })
-      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+      expect(await executePlan(db, target, plan, options)).toMatchObject({
         status: "committed",
       })
       expect(log.filter((l) => l === "BEGIN")).toHaveLength(2)
@@ -2224,7 +2233,7 @@ describe("executePlan", () => {
 
     it("records the phase in the rehearsal evidence and the report", async () => {
       const fake = clocked()
-      const outcome = await executePlan(fake.db, target, onPostgres, {
+      const outcome = await executePlan(fake.db, target, plan, {
         ...withMode("rehearse"),
         clock: fake.clock,
       })
@@ -2234,10 +2243,10 @@ describe("executePlan", () => {
       const phases = report.durations.phases.map((p) => p.phase)
       expect(
         phases.slice(
-          phases.indexOf("environment"),
-          phases.indexOf("environment") + 3
+          phases.indexOf("privilegesRestore"),
+          phases.indexOf("privilegesRestore") + 3
         )
-      ).toEqual(["environment", "reissue", "deferred"])
+      ).toEqual(["privilegesRestore", "reissue", "deferred"])
       expect(
         outcome.evidence.durations.steps
           .filter((s) => s.phase === "reissue")
@@ -3148,24 +3157,12 @@ describe("executePlan", () => {
   it.each([
     ["whose intent step follows an engine step", ["engine", "intent"] as const],
     [
-      "whose environment step precedes an engine step",
-      ["environment", "engine"] as const,
-    ],
-    [
       "whose carrier copy step precedes an engine step",
       ["carriers", "engine"] as const,
     ],
     [
-      "whose environment step precedes a carrier copy step",
-      ["environment", "carriers"] as const,
-    ],
-    [
       "whose versions step precedes a carrier copy step",
       ["versions", "carriers"] as const,
-    ],
-    [
-      "whose environment step precedes a versions step",
-      ["environment", "versions"] as const,
     ],
     [
       "whose numbering step precedes an engine step",
@@ -3179,10 +3176,6 @@ describe("executePlan", () => {
     [
       "whose seed step precedes a versions step",
       ["seeds", "versions"] as const,
-    ],
-    [
-      "whose environment step precedes a seed step",
-      ["environment", "seeds"] as const,
     ],
   ])("refuses a plan %s before BEGIN", async (_, origins) => {
     const { db, log } = fakeDb()
@@ -3198,7 +3191,7 @@ describe("executePlan", () => {
       options
     )
     await expect(run).rejects.toThrow(
-      "plan steps are out of origin order: intent, engine, numbering, carriers, versions, seeds, environment"
+      "plan steps are out of origin order: intent, engine, numbering, carriers, versions, seeds"
     )
     expect(log).toEqual([])
   })
@@ -3252,10 +3245,10 @@ describe("executePlan", () => {
     const reported: ExecutablePlan = {
       ...promoted,
       plpgsqlCheck: "transient",
+      permissionItems: [],
       promotion: {
         ...promoted.promotion!,
         ...tabled,
-        permissionItems: [],
         preservation: [
           {
             before: { schema: "app", table: "t" },
@@ -3268,7 +3261,7 @@ describe("executePlan", () => {
     }
     /** Чинний звіт репетиції цього плану на копії з одним рядком `app.t`. */
     const REPORT: RehearsalReport = {
-      format: 2,
+      format: REHEARSAL_FORMAT,
       planHash: options.planHash,
       server: SERVER,
       ledgerHead: null,
@@ -3660,11 +3653,11 @@ describe("executePlan", () => {
         target,
         {
           ...promoted,
+          permissionItems: [],
           promotion: {
             ...promoted.promotion!,
             record,
             recordHash: await promotionRecordHash(record),
-            permissionItems: [],
             preservation,
           },
         },
@@ -3684,10 +3677,10 @@ describe("executePlan", () => {
       target,
       {
         ...promoted,
+        permissionItems: [],
         promotion: {
           ...promoted.promotion!,
           ...tabled,
-          permissionItems: [],
           preservation: [
             {
               before: { schema: "app", table: "t" },
@@ -3716,12 +3709,16 @@ describe("executePlan", () => {
       "set-settings",
       "validators",
       "set-settings",
+      ...LOCK_PRIVILEGES,
+      "privileges",
       "get-settings",
       "set-settings",
       "ALTER TABLE app.t ADD COLUMN d int",
       "CREATE INDEX i ON app.u (id)",
       'ALTER TABLE app."x.y" ADD COLUMN e int',
       "set-settings",
+      // 12. Звірка типових привілеїв іде й без рядків
+      "privileges",
       // 12a. Перевидання функцій межі
       "get-settings",
       "set-settings",
@@ -3758,10 +3755,10 @@ describe("executePlan", () => {
       target,
       {
         ...promoted,
+        permissionItems: [],
         promotion: {
           ...promoted.promotion!,
           ...tabled,
-          permissionItems: [],
           preservation: [
             {
               before: { schema: "app", table: "t" },
@@ -3811,10 +3808,10 @@ describe("executePlan", () => {
       target,
       {
         ...promoted,
+        permissionItems: [],
         promotion: {
           ...promoted.promotion!,
           ...tabled,
-          permissionItems: [],
           preservation: [
             {
               before: { schema: "app", table: "t" },
@@ -3849,10 +3846,10 @@ describe("executePlan", () => {
       columns: PreservedTable["columns"] = [{ before: "c", after: "d" }]
     ): ExecutablePlan => ({
       ...promoted,
+      permissionItems: [],
       promotion: {
         ...promoted.promotion!,
         ...tabled,
-        permissionItems: [],
         preservation: [
           {
             before: { schema: "app", table: "t" },
@@ -4040,11 +4037,11 @@ describe("executePlan", () => {
       return {
         ...promoted,
         steps: [...INTENT, ...plan.steps],
+        permissionItems: [],
         promotion: {
           ...promoted.promotion!,
           record,
           recordHash: await promotionRecordHash(record),
-          permissionItems: [],
           preservation: over.preservation ?? [
             {
               before: { schema: "app", table: "t" },
@@ -4075,8 +4072,11 @@ describe("executePlan", () => {
     it("computes before the intent steps and writes before the engine steps", async () => {
       const { log, outcome } = await run({ triggers: LIVE })
       expect(outcome).toMatchObject({ status: "rolledBack", diagnostics: [] })
-      const from = log.indexOf("replication-role")
+      const from = log.indexOf(LOCK_PRIVILEGES[0]!)
       expect(log.slice(from, log.indexOf(plan.steps[0]!.sql))).toEqual([
+        // 7а. Типові привілеї ролі — до тимчасової таблиці обчислення
+        ...LOCK_PRIVILEGES,
+        "privileges",
         "replication-role",
         // 8. Обчислення — під закріпленими налаштуваннями даних
         "get-settings",
@@ -4204,11 +4204,12 @@ describe("executePlan", () => {
         "measureBefore",
         "existing",
         "baseline",
+        "privilegesNeutralize",
         "compute",
         "intent",
         "write",
         "engine",
-        "environment",
+        "privilegesRestore",
         "reissue",
         "deferred",
         "measureAfter",

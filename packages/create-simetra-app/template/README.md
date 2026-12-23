@@ -89,8 +89,9 @@ arguments, `ps` shows them):
 All hosts must be loopback: the script refuses any other server.
 
 `apply` refuses plan items that destroy or reinterpret data (drift, deletions,
-repairs) unless you name them. Name them in `SIMETRA_DB_SETUP_ALLOW`, the value
-of `simetra apply --allow` (for example `drift,delete:Client.legacy`):
+repairs), and rights wider than the database gives now (`access:` items), unless
+you name them. Name them in `SIMETRA_DB_SETUP_ALLOW`, the value of
+`simetra apply --allow` (for example `drift,access:app.client`):
 
 ```bash
 SIMETRA_DB_SETUP_ALLOW=drift pnpm db:setup

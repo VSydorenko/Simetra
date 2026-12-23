@@ -109,6 +109,7 @@ const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
   })),
   readHash: r.readHash,
   signal: r.signal,
+  ...present("rights", r.rights),
 })
 
 /**

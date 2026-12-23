@@ -27,7 +27,11 @@ import {
 import { backfillTriggers, readLiveTriggers } from "./backfill"
 import { applyDiagnostic } from "./diagnostic"
 import { differencePaths } from "./drift"
-import { environmentMismatch, readGlobalDefaultPrivileges } from "./environment"
+import {
+  DefaultPrivilegesRefused,
+  neutralizeDefaultPrivileges,
+  restoreDefaultPrivileges,
+} from "./default-privileges"
 import { checkOwnerAttributes } from "./owner-gate"
 import {
   blindWarning,
@@ -153,6 +157,7 @@ export type ExecutablePlan = Pick<
   | "engine"
   | "steps"
   | "requiredPermissions"
+  | "permissionItems"
   | "drift"
   | "targetFingerprint"
   | "desiredFingerprint"
@@ -168,7 +173,6 @@ export type ExecutablePlan = Pick<
   | "platformFunctions"
   | "desiredInvalid"
   | "promotion"
-  | "environment"
   | "resultCatalog"
 >
 
@@ -287,8 +291,7 @@ export const CLUSTER_ADVISORY_LOCK = "1397312837, 2"
 
 /**
  * Порядок блоків кроків за походженням (спека промоції §7.2):
- * кроки копій носіїв — після двигуна, що створює колонки-копії, і до
- * середовища.
+ * кроки копій носіїв — після двигуна, що створює колонки-копії.
  */
 const ORIGIN_ORDER = [
   "intent",
@@ -297,7 +300,6 @@ const ORIGIN_ORDER = [
   "carriers",
   "versions",
   "seeds",
-  "environment",
 ] as const
 
 /**
@@ -381,10 +383,14 @@ export async function executePlan(
     ...fingerprintVersions(plan),
     ...unknownPreamble(plan.preamble),
     ...lintSteps(plan.steps, parse),
-    // Пункти промоції — із секції під `planHash`, а не з поля показу
-    // `requiredPermissions` (спека промоції §8)
+    // Пункти дозволу — з поля плану під `planHash`, а не з поля показу
+    // `requiredPermissions` (платформна спека §6.6, спека промоції §8)
     ...checkPermissions(
-      { steps: plan.steps, drift: plan.drift, promotion: plan.promotion },
+      {
+        steps: plan.steps,
+        drift: plan.drift,
+        permissionItems: plan.permissionItems,
+      },
       o.allow
     ),
   ]
@@ -419,7 +425,7 @@ export async function executePlan(
     )
   // Раннер виконує блоки кроків кожен під своїми налаштуваннями: крок
   // наміру після кроку двигуна пішов би під преамбулою. Так кроки будують
-  // `analyseOnClone` і збір середовища, тож інший порядок — зламаний конвеєр
+  // `analyseOnClone` і план, тож інший порядок — зламаний конвеєр
   // (спека промоції §7.2)
   // Ранг заповнення — ранг двигуна: крок стоїть усередині блоку двигуна
   const ranks = plan.steps.map((s) => ORIGIN_ORDER.indexOf(blockOf(s)))
@@ -493,6 +499,16 @@ export async function executePlan(
           status: error.status,
           attempts: attempt,
           diagnostics: error.diagnostics,
+        }
+      if (error instanceof DefaultPrivilegesRefused)
+        return {
+          status: "refused",
+          attempts: attempt,
+          diagnostics: [
+            applyDiagnostic("apply.default-privileges", "error", {
+              stage: error.stage,
+            }),
+          ],
         }
       if (error instanceof ApplyConnectionLost)
         return afterLostConnection(
@@ -815,18 +831,6 @@ async function runAttempt(
   if (o.mode !== "proof") await checkChain(tx, plan.fromHash)
 
   phase("targetChecks")
-  // 4b. Глобальні типові привілеї ролі — ті самі, з якими план доведено
-  // (спека промоції §7.2): відбиток їх не бачить, а від них залежать
-  // права кожного об'єкта, який створюють кроки, і кроки середовища правильні
-  // лише для цього переліку. Копія доказу засіяна й звірена окремо
-  if (o.mode !== "proof") {
-    const live = await readGlobalDefaultPrivileges(tx, plan.role)
-    if (environmentMismatch(plan.environment.defaultPrivileges, live))
-      throw stop("refused", "apply.target-changed", {
-        sections: "environment",
-      })
-  }
-
   // 4c. FK таблиць сліду — ті самі, з якими план рахував замки (спека
   // промоції §7.2): відбиток бачить лише межу, а FK таблиці поза нею, що
   // з'явився після плану, займав би її посеред кроків, а не наперед. Те саме
@@ -867,7 +871,7 @@ async function runAttempt(
   // промоції §8): факти сервера й голова ledger. Відбиток не бачить ні
   // упорядкування, ні історії застосувань, а копія на іншому сервері чи з
   // окремими застосуваннями тих самих планів пройшла б ланцюжок і відбиток.
-  // До блокувань і без повтору, як 4b–4d; копія доказу — інша база. Версію
+  // До блокувань і без повтору, як 4c–4d; копія доказу — інша база. Версію
   // сервера вже звірено одразу після замка застосування. На репетиції
   // розбіжність означає не «ціль змінилася», а «це не копія цієї цілі»:
   // перепланування на цілі дасть ті самі факти й голову, тож відмова називає
@@ -970,6 +974,13 @@ async function runAttempt(
     plpgsql: await plpgsqlCheck(),
   }))
 
+  // 7а. Глобальні типові привілеї ролі — вбудовані, доки вона створює об'єкти
+  // (спека промоції §7.2 «Типові привілеї ролі»): і тимчасові таблиці
+  // обчислення, яких роль інакше могла б не прочитати, і об'єкти кроків. В
+  // усіх режимах: репетиція й доказ ідуть тим самим шляхом
+  phase("privilegesNeutralize")
+  const defaultPrivileges = await neutralizeDefaultPrivileges(tx)
+
   // 8. Обчислення кроків даних у старих іменах, до кроків наміру (спека
   // промоції §7.2), лише в режимі реплікації `origin`
   // (`requireOriginReplication`)
@@ -1065,16 +1076,14 @@ async function runAttempt(
     phase("seeds")
     await runCarrierSteps(tx, seeds, parse, (id) => phase("seeds", id))
   }
-  // 12. Кроки середовища (спека промоції §7.2) — під налаштуваннями
-  // транзакції
-  phase("environment")
-  await runSteps(tx, block("environment"), parse, (id) =>
-    phase("environment", id)
-  )
+  // 12. Відновлення типових привілеїв — після останнього кроку, що створює
+  // об'єкти, і до перевірок: перевидання й запис стану прав не дають
+  phase("privilegesRestore")
+  await restoreDefaultPrivileges(tx, defaultPrivileges)
 
   // 12a. Перевидання функцій (спека промоції §7.2, «Перевидання функцій»):
   // тепла сесія пулу інакше лишається з планом plpgsql, скомпільованим до
-  // кроків. Після середовища — щоб кожна перевірка після кроків бачила вже
+  // кроків. Після кроків — щоб кожна перевірка після них бачила вже
   // перевидане; на верхньому рівні, без SAVEPOINT — у тій самій транзакції,
   // що й зміна. Фаза — лише коли вона йде: план без кроків журнал не змінює
   if (plan.steps.length > 0) {

@@ -34,6 +34,7 @@ import {
 } from "simetra/model"
 import {
   CATALOG_COMMAND_LABELS,
+  RECORD_SET_LABELS,
   memberCheckFunctionName,
 } from "./catalog-command/contracts"
 import { compareStrings } from "./diagnostics"
@@ -62,7 +63,7 @@ import {
 } from "./stages/model"
 import { usersCatalogOf } from "./stages/standard-targets"
 import { isMovementQuery, type SqlUnit } from "./sql/units"
-import { findStyleFreeColumn } from "./standard-column"
+import { findStyleFreeColumn, recordColumnsOf } from "./standard-column"
 import { objectKey, type ParsedObject } from "./stages/files"
 import type { EffectiveNumberings } from "./numerators"
 import { type ResolvedReference } from "./stages/identity"
@@ -453,7 +454,7 @@ export interface AccessContract {
   rights?: { objectId: string }
   /**
    * Запис ролі команд (`docs/architecture/rights.md` «Політики запису й ядро
-   * команди») — лише таблиць виду з `commandWrites`: фізичні колонки вставки й
+   * команди») — лише таблиць об'єкта з ядром команд: фізичні колонки вставки й
    * зміни в порядку таблиці і чи можна видаляти рядки. Немає — роль команд лише
    * читає таблицю.
    */
@@ -488,6 +489,11 @@ export interface RightsAction {
   name: string
   /** Замикання вимог без самої дії, відсортоване. */
   requires: string[]
+  /**
+   * Дії, чия заборона знімає й цю (факт реєстру, ADR-0205). Читають розгортання
+   * ролі й `rights_denials`.
+   */
+  deniedWith?: string[]
   /**
    * `header` — фізичні колонки основної таблиці, які дія може змінити:
    * `"all"` метаданих контракт уже розгорнув (`docs/architecture/rights.md`
@@ -1131,10 +1137,17 @@ export function derivedFunctionLabels(
     )
   }
   // Функції ядра команд (`docs/architecture/write-core.md` «Функції ядра») — з
-  // надлишком, як функції ефектів: резервуються на кожен об'єкт виду з
-  // `commandWrites`, хоч би які дії й ролі він мав, — зайве резервування лише
+  // надлишком, як функції ефектів: резервуються на кожен об'єкт з
+  // ядром, хоч би які дії й ролі він мав, — зайве резервування лише
   // звужує простір імен.
-  if (KIND_REGISTRY[object.kind].commandWrites === true) {
+  const kernel = KIND_REGISTRY[object.kind].commandKernel?.(object.data)
+  if (kernel === "recordSet") {
+    labels.push({
+      label: RECORD_SET_LABELS.write,
+      description: "command write",
+    })
+  }
+  if (kernel === "object") {
     labels.push(
       { label: CATALOG_COMMAND_LABELS.save, description: "command save" },
       {
@@ -1338,7 +1351,9 @@ export function derivedFunctions(
       // (`docs/architecture/rights-administration.md` «Id кореня й
       // `creatorMember`») — на кожному довіднику членства; її кличе ядро кореня
       // й інструмент обслуговування.
-      if (KIND_REGISTRY[object.kind].commandWrites === true) {
+      if (
+        KIND_REGISTRY[object.kind].commandKernel?.(object.data) === "object"
+      ) {
         add(
           object,
           memberCheckFunctionName(table),
@@ -1375,7 +1390,10 @@ export function derivedFunctions(
     }
     // Ядро провізії глобального рівня на «Користувачах» (спека М9 §5.2) — з
     // надлишком, як ядро рівня скоупу.
-    if (isUsers(object) && KIND_REGISTRY[object.kind].commandWrites === true) {
+    if (
+      isUsers(object) &&
+      KIND_REGISTRY[object.kind].commandKernel?.(object.data) === "object"
+    ) {
       add(
         object,
         principalProvisionFunctionName(table),
@@ -2078,40 +2096,18 @@ function registerContract(
   const table = must(mainTableOf(physical, id))
   const def = KIND_REGISTRY[register.kind]
   const keys = must(def.registerKeys?.(register.data))
-  const data = register.data as {
-    dimensions: Attribute[]
-    resources: Attribute[]
-    attributes: Attribute[]
-  }
-  const columnsOf = (attributes: readonly Attribute[]): PhysicalColumn[] => {
-    const ids = new Set(attributes.map((a) => a.id))
-    return table.columns.filter(
-      (c) => c.origin.elementId !== undefined && ids.has(c.origin.elementId)
-    )
-  }
+  const data = register.data as { resources: Attribute[] }
   // Носій скоупу — перша колонка кожної віртуальної таблиці й частина ключа
   // групування `(носій, виміри…)` (спека §7): RLS ріже рядки за скоупом, а
   // групувати без носія не можна. Параметром він не є.
-  const carrier = table.columns.filter(
-    (c) => c.origin.scopeKindId !== undefined
-  )
+  const { carrier, dimensions, period, resources, attributes, key } =
+    recordColumnsOf(register, table, style)
   const column = ({ name, type, collation }: PhysicalColumn) => ({
     name,
     type,
     ...(collation === undefined ? {} : { collation }),
   })
-  const dimensions = columnsOf(data.dimensions)
-  const resources = columnsOf(data.resources)
-  const periodDef = def
-    .standardColumns(register.data, undefined)
-    .find((c) => c.logicalName === "period")
-  const period = table.columns.filter(
-    (c) =>
-      periodDef !== undefined &&
-      c.origin.standard === standardLogicalName(periodDef, style)
-  )
-  // Ключ групування віртуальних таблиць і префікс ключа запису — ті самі
-  // колонки, тож будуються один раз.
+  // Ключ групування віртуальних таблиць — префікс ключа запису.
   const groupKey = [...carrier, ...dimensions].map((c) => c.name)
 
   // Колонка ресурсу з джерелом: id елемента беремо з origin, а не з імені.
@@ -2146,13 +2142,9 @@ function registerContract(
     // Зріз віддає самі записи: ресурс — значення, а не міра. Ключ стоїть
     // першим, як у решти, тож період — після вимірів.
     sliceLast: () =>
-      [
-        ...carrier,
-        ...dimensions,
-        ...period,
-        ...resources,
-        ...columnsOf(data.attributes),
-      ].map(column),
+      [...carrier, ...dimensions, ...period, ...resources, ...attributes].map(
+        column
+      ),
   }
 
   const totals = derivedTableOf(physical, id, "totals")
@@ -2161,9 +2153,7 @@ function registerContract(
     registerId: id,
     movements: { schema: table.schema, name: table.name },
     ...(keys.source === undefined ? {} : { source: keys.source }),
-    ...(keys.recordKeyUnique
-      ? { recordKey: [...groupKey, ...period.map((c) => c.name)] }
-      : {}),
+    ...(keys.recordKeyUnique ? { recordKey: key.map((c) => c.name) } : {}),
     // Вид каже, що таблиця є, а стадія 3 її не збудувала, — дефект компілятора,
     // а не привід мовчки опустити поле контракту.
     ...(!keys.totals

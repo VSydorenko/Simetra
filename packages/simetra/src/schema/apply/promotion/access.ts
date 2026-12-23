@@ -11,7 +11,11 @@ import {
   type CatalogUnit,
 } from "simetra/model"
 import type { ApplyTransaction } from "../port"
-import { comparePermissionItems, type PermissionItem } from "../steps"
+import {
+  comparePermissionItems,
+  type PermissionItem,
+  type PermissionToken,
+} from "../steps"
 import { tableKey } from "../table-key"
 import type { DataTable } from "./data"
 import type { RenameIntent } from "./intent"
@@ -256,7 +260,8 @@ export async function readAccessDependents(
 /**
  * Пункти дозволу промоції (спека промоції §8), імена — нові й
  * кваліфіковані `quoteIdent`:
- * - `access:<таблиця>` — на кожну зміну доступу;
+ * - `access:<таблиця>` — на кожну зміну доступу таблиці одиниці й на
+ *   розширення прав будь-якого наявного об'єкта (платформна спека §6.6);
  * - `delete:<таблиця>.<обмеження>` — на кожен елемент семантики видалення,
  *   `update:<таблиця>.<обмеження>` — на зміну `ON UPDATE` вхідного FK:
  *   окремий пункт, щоб дозвіл на одну подію не покривав мовчки іншу.
@@ -285,10 +290,12 @@ export function promotionPermissionItems(
   access: readonly AccessChange[],
   deleteSemantics: PromotionFacts["deleteSemantics"],
   removals: readonly Removal[],
-  data: readonly Pick<DataTable, "after" | "columns">[]
+  data: readonly Pick<DataTable, "after" | "columns">[],
+  /** Розширення прав плану (`widenedRights`) — у той самий `access:<таблиця>`. */
+  widened: readonly PermissionItem[]
 ): PermissionItem[] {
-  const items = new Map<string, string[]>()
-  const add = (token: string, summary: readonly string[]) =>
+  const items = new Map<PermissionToken, string[]>()
+  const add = (token: PermissionToken, summary: readonly string[]) =>
     items.set(token, [...(items.get(token) ?? []), ...summary])
   for (const a of access)
     add(`access:${qualified(a.table.schema, a.table.name)}`, [
@@ -301,6 +308,7 @@ export function promotionPermissionItems(
       ...a.grants,
       ...a.dependents.map((d) => `dependent ${d}`),
     ])
+  for (const w of widened) add(w.token, w.summary)
   for (const d of deleteSemantics)
     add(
       `${d.event}:${qualified(d.schema, d.table)}.${

@@ -118,14 +118,6 @@ export {
   type RenameIntent,
   type TransitionVerdict,
 } from "./promotion"
-export {
-  DEFAULT_PRIVILEGE_OBJTYPES,
-  environmentMismatch,
-  environmentSteps,
-  readGlobalDefaultPrivileges,
-  renderGlobalDefaultPrivileges,
-  type GlobalDefaultPrivilege,
-} from "./environment"
 export { isRetryable, RETRYABLE_SQLSTATES } from "./retry"
 export {
   BACKFILL_SETTINGS,
@@ -230,12 +222,15 @@ export {
   intentStep,
   lintSteps,
   notNullColumns,
+  PERMISSION_KINDS,
   requiredPermissions,
   STEP_CLASSES,
   type BackfillAction,
   type BackfillFacts,
   type NotNullColumn,
   type PermissionItem,
+  type PermissionKind,
+  type PermissionToken,
   type PlanAction,
   type PermissionSubject,
   type PlanStep,

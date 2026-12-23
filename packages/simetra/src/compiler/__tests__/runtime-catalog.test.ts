@@ -26,6 +26,7 @@ import {
 } from "../access-units"
 import { modelHash } from "../canonical"
 import { hasRightsFunctions, hasVisibleUsers } from "../rights/functions"
+import { registerReadHashOf } from "../runtime-catalog"
 import {
   BULLETIN_FILE,
   DIMENSION_SQL,
@@ -66,10 +67,12 @@ import {
   statusEnumeration,
   ticketNoticeHandler,
   withSql,
+  writableRegister,
   writeRoles,
   type Layer,
 } from "./fixtures/rights"
 import { kitchenSink } from "./fixtures/kitchen-sink"
+import { postingK3Layer } from "./fixtures/posting-k3"
 import { loadShapeParsers } from "./fixtures/sql-shape"
 import { metaFiles, project, uuid } from "./helpers"
 
@@ -1229,7 +1232,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "954d17204d1f72e0d4b42447cd91d138fb0fe34c13b054197fb427b6b716ed3b"
+      "31e3ea81b9bdb5a6c69e876d092c45b802e3ceb8d6b4ef47f48fa021c3ba865e"
     )
   })
 })
@@ -1734,6 +1737,43 @@ describe("buildRuntimeCatalog: rights contract", () => {
       access: [],
       readBoundary: ["users"],
     })
+  })
+
+  // Рівність цілого значення: перелік колонок дії (шапка, наслідки) сюди не
+  // потрапляє, а з ним і ключ запису.
+  it("an independent register: append, write and the extents of its contract in both catalogs", async () => {
+    const { model: m, diagnostics } = await compileRights(
+      policyDomain(writableRegister(), postingK3Layer())
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const runtime = buildRuntimeCatalog(m!)
+    const rights = {
+      actions: actions(
+        ["read", "append", "write"],
+        [{ form: "any" }, dimension]
+      ),
+      ownership: [],
+      access: [
+        {
+          dimensionId: REGION_DIMENSION_ID,
+          carrier: { attribute: "region" },
+          fresh: true,
+          subject: member,
+        },
+      ],
+      readBoundary: ["tenant"],
+      scopeSet: "membership",
+    }
+    for (const { registers } of [runtime, buildClientCatalog(runtime, m!)]) {
+      const of = (name: string) => registers!.find((r) => r.name === name)!
+      expect(of("RegionNotes").rights).toEqual(rights)
+      // Рухи пише проведення, хоч контракт прав регістр накопичення має.
+      expect(of("TaskHours")).not.toHaveProperty("rights")
+      expect(of("TaskTurnover")).not.toHaveProperty("rights")
+    }
+    expect(m!.contracts.rights.map((r) => r.kindLabel)).toContain("task_hours")
+    const notes = runtime.registers!.find((r) => r.name === "RegionNotes")!
+    expect(registerReadHashOf(notes)).toBe(notes.readHash)
   })
 
   it("publicRead lifts the tenant boundary, the scope set stays", () => {

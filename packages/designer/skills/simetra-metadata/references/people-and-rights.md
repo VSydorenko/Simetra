@@ -114,11 +114,12 @@ with a trigger on the target table, see "Carrier copies").
   `tabularSections: true` only on a kind with tabular sections, and never a
   transition column (`posted`, the deletion mark) or an immutable column in
   `header` (`rights.custom-action-effects`, reasons `transitionColumn` and
-  `immutableColumn`). On a catalog an immutable column is any column the
-  command role cannot update (the `ref` key, `createdBy`, `updatedBy`,
-  `createdAt`, `updatedAt`, `version`, `predefinedName`, the platform
-  attributes of the users catalog); on other kinds it is the `ref` key,
-  `createdBy` and `updatedBy`.
+  `immutableColumn`). Immutable on a catalog or a document: the `ref` key, `createdBy`,
+  `updatedBy`, `createdAt`, `updatedAt`, `version`, `predefinedName`, the
+  platform attributes of the users catalog. On an independent information
+  register: the scope column, every dimension and `period`, so `header` names
+  only resources and attributes. On other kinds: the `ref` key, `createdBy`
+  and `updatedBy`.
 - **`ownership`** — carriers whose `Ref` names the owner of a row (a member
   or a user). `"ownership": ["<attribute>", ["<ref attribute>", "<attribute>"]]`
   The target is the users catalog, the membership catalog of the object's own
@@ -273,7 +274,12 @@ the role's key in an adopted assignment table of the same level).
   references or `{ "withAction": "<standard action>" }` (every object of the
   level that has it). A custom action is granted on exactly one listed object.
 - `deny` — only in a role: removes rows after the includes are expanded, with
-  the given extent or, without one, every extent of the actions.
+  the given extent or, without one, every extent of the actions. On an
+  independent information register, denying `read` or `write` also removes
+  `append` of the same extent. To keep `append`, name it in the role's own
+  `grant` with a list of objects (`grantAll`, `withAction` and an included set
+  do not count), or add an `allow` row for `append` to a custom role in the
+  database. In the role file, `deny` of `append` itself always wins.
 
 **Extents:** `"any"`, `"own"` (the object needs `ownership`) or
 `{ "dimension": "<dimension>" }` (the object maps it in `access`). `any`
@@ -805,8 +811,9 @@ command role and nobody else.
   update).
 - **Every other row** is checked against the right of the **natural action of
   its DML**, a fact of the kind (`create` for an insert, `update` for an
-  update, `delete` for a delete; `write` on an information register; `update`
-  for both on a constant); a tabular-section row is checked against `update`
+  update, `delete` for a delete; on an independent information register `append`
+  for an insert and `write` for an update or a delete; `update` for both on a
+  constant); a tabular-section row is checked against `update`
   of its owner. A DML with no natural action on that
   table is refused.
 - An action without `tabularSections` does not write tabular sections. The

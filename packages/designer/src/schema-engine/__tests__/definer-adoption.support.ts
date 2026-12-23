@@ -340,7 +340,7 @@ export function describeDefinerAdoption(): void {
       })
     })
 
-    // Прийом бази одразу після `apply` тієї самої теки (#1230): лише жива база
+    // Прийом бази одразу після `apply` тієї самої теки: лише жива база
     // показує, які гранти вертає каталог і які з них прибирає еталон теки
     it("the folder the database was applied from keeps its declarations", async () => {
       const existing = folder()
