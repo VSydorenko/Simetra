@@ -111,10 +111,11 @@ function sourcesOf(
   register: RegisterContract,
   physical: PhysicalSnapshot,
   attributeCase: AttributeCase
-): Sources | undefined {
+): Sources {
   const turnovers = register.turnoversMonth
   const projection = derivedParts(register, physical, attributeCase)
-  if (turnovers === undefined || projection === undefined) return undefined
+  if (turnovers === undefined || projection === undefined)
+    throw new Error(`internal: no turnovers for ${register.movements.name}`)
   const totals =
     register.totals === undefined
       ? undefined
@@ -531,7 +532,7 @@ const DEFAULTS: Partial<
 /**
  * Функція віртуальної таблиці (регістри «Віртуальні таблиці»): `LANGUAGE sql STABLE
  * SECURITY INVOKER`, без `SET` і без `STRICT` — лише таку Postgres інлайнить
- * у запит, тож три таблиці регістра читаються під RLS того, хто кличе.
+ * у запит, тож таблиці регістра читаються під RLS того, хто кличе.
  */
 function renderFunction(table: VirtualTableContract, body: string): string {
   const tag = dollarTag(body)
@@ -578,8 +579,6 @@ function bodyOf(
     }
   }
   const sources = sourcesOf(register, physical, attributeCase)
-  if (sources === undefined)
-    throw new Error(`internal: no turnovers for ${table.function.name}`)
   // Ключ результату — той самий, що в проєкції: оболонка проведення рендерить умову коду
   // за `key` контракту, а гілки проєктують ключ проєкції.
   const key = sources.projection.key.map((k) => k.column)
