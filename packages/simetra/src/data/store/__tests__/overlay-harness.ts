@@ -50,7 +50,11 @@ export interface Port {
 
 export function harness(
   limits?: Partial<CoreLimits>,
-  fakeInit: { readonly beforeWrite?: readonly string[] } = {},
+  fakeInit: {
+    readonly beforeWrite?: readonly string[]
+    /** `null` — a database without a version epoch; default {@link EPOCH}. */
+    readonly epoch?: string | null
+  } = {},
   // Відповідь `run` після декодування — лише для гілок, яких сервер не дає.
   decoded?: (result: CoreRunResult) => CoreRunResult
 ) {

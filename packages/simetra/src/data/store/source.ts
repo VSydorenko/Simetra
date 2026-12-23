@@ -34,7 +34,7 @@ import {
   type WireReadPart,
   type WireReadParts,
 } from "simetra/model"
-import { effectiveEpoch } from "./epoch"
+import { differentEpochs, effectiveEpoch } from "./epoch"
 import { scopeFieldOf } from "./object-store"
 import {
   recordOf,
@@ -196,6 +196,43 @@ export interface CoreReadResult {
   items: CoreReadItem[]
 }
 
+/** An operation with the version epoch its `expectedVersion` belongs to. */
+export interface RunPart {
+  readonly operation: Operation
+  /** `null` — not known. */
+  readonly epoch: string | null
+}
+
+/**
+ * The one `versionEpoch` of a `run` request (`docs/architecture/client-write.md`
+ * «Дріт, епоха»): the epoch of the versions its operations carry, `undefined`
+ * when none is known; an operation without `expectedVersion` (`create`) has
+ * none. Versions of different epochs have no common one: the refusal
+ * `command.conflict` `version` instead of a pick, so nothing is sent and the
+ * key is re-read.
+ */
+export function requestEpoch(
+  parts: readonly RunPart[]
+):
+  | { readonly ok: true; readonly epoch: string | undefined }
+  | { readonly ok: false; readonly error: CommandError } {
+  let epoch: string | undefined
+  for (const part of parts) {
+    if (!("expectedVersion" in part.operation) || part.epoch === null) continue
+    if (differentEpochs(epoch, part.epoch))
+      return {
+        ok: false,
+        error: notSent({
+          code: "command.conflict",
+          reason: "version",
+          object: part.operation.object,
+        }),
+      }
+    epoch = part.epoch
+  }
+  return { ok: true, epoch }
+}
+
 /**
  * What the core sends past the source adapters
  * (`docs/architecture/data-read.md` «Адаптер джерела»): a write and the catalog
@@ -207,6 +244,8 @@ export interface ServerPort {
   run(request: {
     operation: WireOperation
     kernels: Record<string, string>
+    /** The row version epoch of the `expectedVersion` of the request; absent — not known. */
+    versionEpoch?: string
   }): Promise<unknown>
   /**
    * Sends one `read` request through the Server Function: the parts of the
@@ -335,7 +374,7 @@ export interface BoundSource extends Omit<StoreSource, "read"> {
 export function bound(source: StoreSource, flight: Flight): BoundSource {
   return {
     close: () => source.close(),
-    run: (operation) => source.run(operation),
+    run: (part) => source.run(part),
     admit: source.admit,
     settledPastBound: source.settledPastBound,
     lease: () => source.lease(),
@@ -379,7 +418,7 @@ export interface CoreSource {
   ): Promise<CoreReadResult>
   /**
    * Runs one operation through the server port with the kernel hash of its
-   * object, outside the read limiter. A value the mapping cannot encode is
+   * object and the version epoch of its `expectedVersion`, outside the read limiter. A value the mapping cannot encode is
    * `command.invalid` with its logical `path` and never reaches the port; a
    * name outside the catalog throws a plain `Error`, not a `DataError`
    * (unreachable: the writer has checked the name); the local refusal carries
@@ -387,7 +426,7 @@ export interface CoreSource {
    * missing or `null` included — is `command.internal` with `fate:
    * "applied"`: the server committed; a refused request is its error.
    */
-  run(operation: Operation): Promise<CoreRunResult>
+  run(part: RunPart): Promise<CoreRunResult>
   /**
    * Closes the read limiter of the source (session close): a read still
    * queued never goes out and rejects with {@link ReadLimiterClosed}.
@@ -777,7 +816,8 @@ export function createCoreSource(
 
   return {
     close: () => limiter.close(),
-    async run(operation) {
+    async run(part) {
+      const { operation } = part
       const entry = index.byRef.get(
         `${operation.object.kind}.${operation.object.name}`
       )
@@ -790,12 +830,17 @@ export function createCoreSource(
           return { ok: false, error: notSent(mapped.invalid) }
         throw new Error("unreachable: run: name outside the catalog")
       }
+      const versions = requestEpoch([part])
+      if (!versions.ok) return versions
       // Хеш ядра лише об'єкта операції: за ним сервер звіряє контракт, з
       // яким клієнт зібрав команду (`client-data.md` «Звірка сумісності й контракт сесії»). Запис не займає слота читання.
       const answer = await answerOf(() =>
         server.run({
           operation: mapped.value,
           kernels: { [entry.id]: entry.kernelHash },
+          ...(versions.epoch === undefined
+            ? {}
+            : { versionEpoch: versions.epoch }),
         })
       )
       return answer.ok ? decodeRun(entry, operation, answer.value) : answer

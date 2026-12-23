@@ -41,6 +41,7 @@ import {
   type ReadLimiter,
   type ServerPort,
   type BoundSource,
+  requestEpoch,
 } from "../source"
 import { createSession } from "../session"
 import { DEFAULT_CORE_LIMITS } from "../types"
@@ -1245,7 +1246,9 @@ describe("CoreSource: run and version", () => {
         epoch: E,
       })
     )
-    expect(await over(p.server).run(update)).toStrictEqual({
+    expect(
+      await over(p.server).run({ operation: update, epoch: null })
+    ).toStrictEqual({
       ok: true,
       operations: [
         {
@@ -1303,7 +1306,9 @@ describe("CoreSource: run and version", () => {
       kind: "system" as const,
       description: "Robot",
     }
-    expect(await over(p.server).run(provision)).toStrictEqual({
+    expect(
+      await over(p.server).run({ operation: provision, epoch: null })
+    ).toStrictEqual({
       ok: true,
       operations: [{ row: null, previousVersion: null, writtenVersion: null }],
       changes: [],
@@ -1324,7 +1329,9 @@ describe("CoreSource: run and version", () => {
         epoch: E,
       })
     )
-    expect(await over(p.server).run(update)).toStrictEqual({
+    expect(
+      await over(p.server).run({ operation: update, epoch: null })
+    ).toStrictEqual({
       ok: true,
       operations: [{ row: undefined, previousVersion: 13, writtenVersion: 14 }],
       changes: [{ ...wireChange, object: TASK }],
@@ -1332,11 +1339,62 @@ describe("CoreSource: run and version", () => {
     })
   })
 
+  it("sends the epoch of expectedVersion; an operation without expectedVersion or with an unknown epoch has no field", async () => {
+    const p = port(() =>
+      Promise.reject(new CommandFailure({ code: "command.busy" }))
+    )
+    const source = over(p.server)
+    const create = {
+      action: "create" as const,
+      object: TASK,
+      id: K,
+      values: { title: "x" },
+    }
+    await source.run({ operation: update, epoch: E })
+    await source.run({ operation: update, epoch: null })
+    await source.run({ operation: create, epoch: E })
+    expect(p.runs).toHaveLength(3)
+    expect(p.runs[0]).toMatchObject({ versionEpoch: E })
+    expect(p.runs[1]).not.toHaveProperty("versionEpoch")
+    expect(p.runs[2]).not.toHaveProperty("versionEpoch")
+  })
+
+  // Пакет зараз — одна операція, а поле в запиті одне: сторож стоїть там, де
+  // запит будується, і не дає обрати одну з двох епох.
+  it("one request has one epoch: versions of different epochs are a local version conflict, not a pick", () => {
+    const other = "f".repeat(64)
+    expect(other).not.toBe(E)
+    const create = { action: "create" as const, object: TASK, values: {} }
+    expect(
+      requestEpoch([
+        { operation: create, epoch: other },
+        { operation: update, epoch: null },
+        { operation: update, epoch: E },
+        { operation: update, epoch: E },
+      ])
+    ).toEqual({ ok: true, epoch: E })
+    expect(
+      requestEpoch([
+        { operation: update, epoch: E },
+        { operation: update, epoch: null },
+        { operation: update, epoch: other },
+      ])
+    ).toEqual({
+      ok: false,
+      error: {
+        code: "command.conflict",
+        reason: "version",
+        object: TASK,
+        fate: "not_applied",
+      },
+    })
+  })
+
   it("refuses a value the mapping cannot encode with command.invalid and its logical path, without the port", async () => {
     const p = port(() => Promise.reject(new Error("unexpected")))
     const result = await over(p.server).run({
-      ...update,
-      values: { status: "Bogus" },
+      operation: { ...update, values: { status: "Bogus" } },
+      epoch: null,
     })
     // Шлях — логічне ім'я реквізиту, як його дає мапінг T0.
     expect(result).toStrictEqual({
@@ -1355,10 +1413,13 @@ describe("CoreSource: run and version", () => {
     const p = port(() => Promise.reject(new Error("unexpected")))
     const source = over(p.server)
     await expect(
-      source.run({ ...update, object: { kind: "Catalog", name: "Nope" } })
+      source.run({
+        operation: { ...update, object: { kind: "Catalog", name: "Nope" } },
+        epoch: null,
+      })
     ).rejects.toThrow(/^unreachable: run: object/)
     await expect(
-      source.run({ ...update, values: { nope: 1 } })
+      source.run({ operation: { ...update, values: { nope: 1 } }, epoch: null })
     ).rejects.toThrow(/^unreachable: run: name/)
     expect(p.runs).toEqual([])
   })
@@ -1379,7 +1440,9 @@ describe("CoreSource: run and version", () => {
 
   it("takes the answer the refused cases below are built from", async () => {
     const p = port(() => Promise.resolve(good))
-    expect(await over(p.server).run(update)).toMatchObject({
+    expect(
+      await over(p.server).run({ operation: update, epoch: null })
+    ).toMatchObject({
       ok: true,
       operations: [{ row: { key: K, version: 4 }, writtenVersion: 14 }],
     })
@@ -1419,7 +1482,9 @@ describe("CoreSource: run and version", () => {
   ])("answers command.internal for %s", async (_, value) => {
     const p = port(() => Promise.resolve(value))
     // Сервер відповів `ok`: запис стоїть, хоч відповідь і не розібрано.
-    expect(await over(p.server).run(update)).toStrictEqual({
+    expect(
+      await over(p.server).run({ operation: update, epoch: null })
+    ).toStrictEqual({
       ok: false,
       error: { code: "command.internal", fate: "applied" },
     })
@@ -1428,12 +1493,16 @@ describe("CoreSource: run and version", () => {
   it("passes a refused request on as its error; another failure rejects", async () => {
     const conflict = { code: "command.conflict" as const, currentVersion: 5 }
     const refused = port(() => Promise.reject(new CommandFailure(conflict)))
-    expect(await over(refused.server).run(update)).toStrictEqual({
+    expect(
+      await over(refused.server).run({ operation: update, epoch: null })
+    ).toStrictEqual({
       ok: false,
       error: conflict,
     })
     const broken = port(() => Promise.reject(new Error("boom")))
-    await expect(over(broken.server).run(update)).rejects.toThrow("boom")
+    await expect(
+      over(broken.server).run({ operation: update, epoch: null })
+    ).rejects.toThrow("boom")
   })
 
   it("writes through the fake server: a confirmed row of the fake epoch, then a conflict on the old version", async () => {
@@ -1446,7 +1515,7 @@ describe("CoreSource: run and version", () => {
     })
     const source = over(fake.server)
     const op = { ...update, expectedVersion: version, values: { title: "b" } }
-    const done = await source.run(op)
+    const done = await source.run({ operation: op, epoch: null })
     const next = fake.row(TASK, K)!.version
     expect(done).toStrictEqual({
       ok: true,
@@ -1475,7 +1544,7 @@ describe("CoreSource: run and version", () => {
       ],
       epoch: E,
     })
-    expect(await source.run(op)).toStrictEqual({
+    expect(await source.run({ operation: op, epoch: null })).toStrictEqual({
       ok: false,
       error: {
         code: "command.conflict",

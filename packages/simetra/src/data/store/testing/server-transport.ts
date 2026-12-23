@@ -1,5 +1,6 @@
 import {
   CommandFailure,
+  errorToWire,
   type DataRequest,
   type DataResponse,
   type DataTransport,
@@ -40,9 +41,11 @@ export function serverTransport(fake: FakeSource) {
       if (error instanceof CommandFailure) {
         // Долю відмови `run` ставить сервер фейка; відмова без неї —
         // не-конверт, як і в застосунку (`docs/architecture/client-write.md` «Помилки»).
+        // Об'єкт відмови на дроті — UUID, як його кодує обробник даних.
+        const wire = errorToWire(fake.index, error.error)
         return request.type === "run"
-          ? failedWrite(error.error as WireWriteError)
-          : failed(error.error as WireCommandError)
+          ? failedWrite(wire as WireWriteError)
+          : failed(wire as WireCommandError)
       }
       throw error
     }

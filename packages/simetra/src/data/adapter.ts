@@ -67,7 +67,7 @@ export function serverFunctionPort(
   adapter: ServerFunctionAdapter
 ): ServerPort {
   return {
-    run: ({ operation, kernels }) => send({ type: "run", operation, kernels }),
+    run: (request) => send({ type: "run", ...request }),
     read: adapter.read,
   }
 }

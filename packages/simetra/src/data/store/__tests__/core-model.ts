@@ -1879,7 +1879,7 @@ export async function runModelOn(
           violation: (message) => asyncViolations.push(message),
         })
   const watched = createWriteModel({
-    storedScope: (key) => objectOf(TASK).rows.get(key)?.scope,
+    stored: (key) => objectOf(TASK).rows.get(key),
     logLength: () => fake.log.length,
     closed: () => closed !== undefined,
     serverRow: (key, at) => fake.row(TASK, key, at),

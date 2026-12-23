@@ -28,6 +28,7 @@ export {
   createDraftStore,
   type CardDraftState,
   type CardWriteError,
+  type DraftBase,
   type DraftActions,
   type DraftEdit,
   type DraftFacts,

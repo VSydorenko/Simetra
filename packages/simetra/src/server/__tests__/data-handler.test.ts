@@ -1068,6 +1068,49 @@ describe("createDataHandler: steps 4–6", () => {
     expect(calls.run).toBe(1)
   })
 
+  it.each([
+    ["operation", { operation: deleteLink }],
+    ["batch", { batch: [deleteLink] }],
+  ])("passes versionEpoch of a run with %s to the runtime", async (_, body) => {
+    const { handle, runtime } = await harness()
+    const run = vi.spyOn(runtime, "run")
+    const versionEpoch = "c".repeat(64)
+    const request = { type: "run", ...body, kernels: KERNELS, versionEpoch }
+    const error = errorOf(await handle(session, envelope(request), HTTP))
+    expect(run.mock.calls[0]?.[2]).toStrictEqual({
+      fullTabularArrays: true,
+      versionEpoch,
+    })
+    expect(error).toStrictEqual({
+      code: "command.conflict",
+      reason: "version",
+      object: link.id,
+      fate: "not_applied",
+    })
+  })
+
+  it.each([
+    ["operation", { operation: deleteLink }],
+    ["batch", { batch: [deleteLink] }],
+  ])(
+    "refuses a malformed versionEpoch of a run with %s before the runtime",
+    async (_, body) => {
+      const { calls, handle } = await harness()
+      const request = {
+        type: "run",
+        ...body,
+        kernels: KERNELS,
+        versionEpoch: "not-hex",
+      }
+      const error = errorOf(await handle(session, envelope(request), HTTP))
+      expect(error).toMatchObject({
+        code: "command.invalid",
+        fate: "not_applied",
+      })
+      expect(calls.run).toBe(0)
+    }
+  )
+
   it("does not reconcile ctx.run phases: a hook writes an object outside kernels", async () => {
     const modules = {
       "Catalog.Client": {

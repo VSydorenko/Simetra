@@ -378,6 +378,33 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
           { values: { title: p.text("payload") } }
         ),
     },
+    // Не-епоха викликача: її значення в тексті теж немає.
+    {
+      site: "store/overlay.ts",
+      channels: ["rowKey", "values"],
+      delivery: "thrown",
+      run: (p) =>
+        freshCore().markDeletion(TASK, p.key("rowKey"), true, {
+          expectedVersion: 1,
+          versionEpoch: p.text("values"),
+        }),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) =>
+        freshCore().perform(
+          TASK,
+          "update",
+          {
+            key: p.key("rowKey"),
+            expectedVersion: 1,
+            versionEpoch: p.text("payload"),
+          },
+          { values: {} }
+        ),
+    },
   ],
   "data.tabular-incomplete": [
     ...(["addLine", "updateLine", "removeLine"] as const).map(

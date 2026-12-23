@@ -94,10 +94,22 @@ type Edits = "no edits" | "edits" | "edits sent" | "edits after sent"
 function draftWith(edits: Edits) {
   const store = createDraftStore()
   if (edits === "no edits") return store
-  store.edit({ field: "title", value: "mine", version: 5, writable: "ok" })
+  store.edit({
+    field: "title",
+    value: "mine",
+    version: 5,
+    versionEpoch: undefined,
+    writable: "ok",
+  })
   if (edits !== "edits") store.sent()
   if (edits === "edits after sent")
-    store.edit({ field: "title", value: "later", version: 5, writable: "ok" })
+    store.edit({
+      field: "title",
+      value: "later",
+      version: 5,
+      versionEpoch: undefined,
+      writable: "ok",
+    })
   return store
 }
 
