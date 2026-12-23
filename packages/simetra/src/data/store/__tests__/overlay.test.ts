@@ -239,6 +239,7 @@ describe("DataWriter.update — the await policy", () => {
           [h.fake.index.byRef.get(TASK)!.id]:
             h.fake.index.byRef.get(TASK)!.kernelHash,
         },
+        versionEpoch: EPOCH,
       },
     ])
   })

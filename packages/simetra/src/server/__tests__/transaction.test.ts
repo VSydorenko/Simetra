@@ -291,6 +291,18 @@ describe("command transaction", () => {
     it.each<[string, Operation | Operation[]]>([
       ["an operation", versioned],
       ["a batch where only the second has it", [create, versioned]],
+      // Звірка за полями номера не порівнює, та епоху судять однаково.
+      [
+        "an update checked by its fields",
+        {
+          action: "update",
+          object: CLIENT,
+          id: ID,
+          expectedVersion: 2,
+          values: { code: "B" },
+          expectedValues: { code: "A" },
+        },
+      ],
     ])(
       "a foreign epoch with expectedVersion rolls back after the phases: %s",
       async (_, input) => {

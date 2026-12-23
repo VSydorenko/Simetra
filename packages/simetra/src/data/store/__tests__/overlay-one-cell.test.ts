@@ -82,8 +82,12 @@ async function open(beforeWrite: boolean, limits?: Partial<CoreLimits>) {
             Object.fromEntries(Object.keys(values).map((f) => [f, shownIn(f)])),
         })
       ),
-    command: (values: Fields, expectedVersion = row().version) =>
-      track(h.core.update(TASK, K, values, { expectedVersion })),
+    command: (
+      values: Fields,
+      expectedVersion = row().version,
+      versionEpoch?: string
+    ) =>
+      track(h.core.update(TASK, K, values, { expectedVersion, versionEpoch })),
     foreign: (values: Fields) => h.fake.edit(TASK, K, values),
     /** Answers the `run` in flight: refused with `error`, else served. */
     async answer(error?: CommandError) {
@@ -728,24 +732,24 @@ describe("the version of the key queue", () => {
 
   it("the epoch changed between the queue entry and the run of the write before it: the version stays", async () => {
     const t = await open(false)
-    t.command({ title: "a" })
+    // Пара першої — вже нової епохи: інакше сервер відхилив би її, і рухати
+    // версію другої не було б чому. Номер той самий, а рядок — інший.
+    t.command({ title: "a" }, t.version, OTHER_EPOCH)
     t.command({ notes: "n" })
     await switchEpoch(t)
-    // Номер версії у відновленій базі той самий, а рядок — інший: обидві
-    // команди несуть стару епоху, і сервер відмовляє.
     await t.answer()
     expect(t.results[0]).toMatchObject({
-      ok: false,
-      error: { code: "command.conflict", reason: "version" },
+      ok: true,
+      writtenVersions: [expect.any(Number)],
     })
     await t.drain()
-    expect(t.outcomes()).toEqual(["conflict", "conflict"])
+    expect(t.outcomes()).toEqual(["ok", "conflict"])
     expect(t.versions()).toEqual([t.version, t.version])
   })
 
   it("the epoch changed before the retry: a retried command keeps the version of its call", async () => {
     const t = await open(false)
-    t.command({ title: "a" })
+    t.command({ title: "a" }, t.version, OTHER_EPOCH)
     t.command({ notes: "n" })
     await t.answer(BUSY)
     await t.answer(BUSY)
@@ -758,6 +762,6 @@ describe("the version of the key queue", () => {
     ])
     await t.drain()
     expect(t.versions()).toEqual(Array(4).fill(t.version))
-    expect(t.outcomes()).toEqual(["busy", "busy", "conflict", "conflict"])
+    expect(t.outcomes()).toEqual(["busy", "busy", "ok", "conflict"])
   })
 })
