@@ -1693,6 +1693,18 @@ describe("messages catalog", () => {
       expect(wide.message).toContain(access)
       expect(wide.message).toContain(locale === "en" ? "Rule: " : "Правило: ")
       expect(wide.hint).toContain(`--allow '${allow}'`)
+      // `--allow` ділить за комою, тож токен із комою — лише списком MCP
+      const listed = '["access:app.\\"a,b\\""]'
+      const comma = localize(
+        {
+          code,
+          params: { items: 'access:app."a,b"', access, allowList: listed },
+        },
+        locale
+      )
+      expect(comma.hint).toContain(listed)
+      expect(comma.hint).toContain("MCP")
+      expect(comma.hint).not.toContain("--allow '")
       const plain = localize({ code, params: { items: "s1" } }, locale)
       expect(plain.message).not.toContain("undefined")
       expect(plain.message).not.toContain(

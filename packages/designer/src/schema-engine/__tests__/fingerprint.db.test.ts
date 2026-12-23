@@ -150,6 +150,64 @@ describe("readFingerprint", () => {
     })
   })
 
+  // Той самий перелік об'єктів живить правило розширення прав (платформна
+  // спека §6.6): вид, що випав із нього, мовчки лишив би гейт без свого пункту.
+  // Партиціоновану й зовнішню таблицю, складений тип і діапазон план не
+  // створює, тож їх тримає лише цей випадок
+  it("sees a grant on every kind of object and column", async () => {
+    await inTarget(FIXTURE, async (url) => {
+      await query(
+        url,
+        `create table app.pt (k int) partition by range (k);
+         create view app.v as select 1 as x;
+         create materialized view app.mv as select 1 as y;
+         create sequence app.sq;
+         create type app.pair as (a int);
+         create type app.span as range (subtype = int4);
+         create domain app.pos as int;
+         create procedure app.pr() language sql as $$ select 1 $$;
+         create aggregate app.ag(int) (sfunc = int4pl, stype = int);`
+      )
+      // Обгортку даних створює лише суперкористувач; вона живе в цій базі
+      await query(
+        asSuperuser(url),
+        `create foreign data wrapper app_fdw;
+         create server app_srv foreign data wrapper app_fdw;
+         create foreign table app.ft (z int) server app_srv;
+         alter foreign table app.ft owner to ${OWNER};`
+      )
+      const grants = [
+        "usage on schema app",
+        "insert on app.t",
+        "insert on app.pt",
+        "insert on app.v",
+        "insert on app.mv",
+        "insert on app.ft",
+        "usage on sequence app.sq",
+        "select (name) on app.t",
+        "select (k) on app.pt",
+        "select (x) on app.v",
+        "select (y) on app.mv",
+        "select (z) on app.ft",
+        "select (last_value) on app.sq",
+        "execute on function app.f()",
+        "execute on procedure app.pr()",
+        "execute on function app.ag(int)",
+        "usage on type app.mood",
+        "usage on type app.pair",
+        "usage on type app.span",
+        "usage on domain app.pos",
+      ]
+      const seen: [string, string[]][] = []
+      for (const grant of grants)
+        seen.push([
+          grant,
+          await changedBy(url, () => query(url, `grant ${grant} to ${ANON}`)),
+        ])
+      expect(seen).toEqual(grants.map((grant) => [grant, ["acl"]]))
+    })
+  })
+
   describe("default privileges", () => {
     const section = defaultPrivilegesSection
 

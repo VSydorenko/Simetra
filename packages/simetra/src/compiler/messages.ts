@@ -5571,15 +5571,27 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: (p) =>
         `Review these items in the plan and allow each one: a step by its id, drift by the word drift, any other item by its access:, delete:, update:, remove: or repair: token.${
-          p.allow === undefined
+          p.allowList !== undefined
+            ? ` A name here has a comma, and the command line splits its allow value on commas: call the apply tool over MCP and add these items to its allow list: ${p.allowList}.`
+            : p.allow === undefined
+              ? ""
+              : ` For the access change add --allow '${p.allow}' (the allow list of the apply tool over MCP).`
+        }${
+          p.access === undefined
             ? ""
-            : ` For the access change add --allow '${p.allow}' (the allow list of the apply tool over MCP); if the access must stay as it is, narrow the grant in the metadata or sql/ and plan again.`
+            : " If the access must stay as it is, narrow the grant in the metadata or sql/ and plan again."
         }`,
       uk: (p) =>
         `Перегляньте ці пункти в плані й дозвольте кожен: крок — за його id, дрейф — словом drift, решту — токеном access:, delete:, update:, remove: чи repair:.${
-          p.allow === undefined
+          p.allowList !== undefined
+            ? ` Ім'я тут містить кому, а командний рядок ділить значення allow за комою: викличте інструмент apply через MCP і додайте ці пункти до його списку allow: ${p.allowList}.`
+            : p.allow === undefined
+              ? ""
+              : ` Для зміни доступу додайте --allow '${p.allow}' (через MCP — список allow інструмента apply).`
+        }${
+          p.access === undefined
             ? ""
-            : ` Для зміни доступу додайте --allow '${p.allow}' (через MCP — список allow інструмента apply); якщо доступ має лишитися, звузьте грант у метаданих чи sql/ і сплануйте знову.`
+            : " Якщо доступ має лишитися, звузьте грант у метаданих чи sql/ і сплануйте знову."
         }`,
     },
   },

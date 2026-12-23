@@ -1162,6 +1162,20 @@ describe("checkPermissions", () => {
       ])
     })
 
+    it("gives a list instead of --allow when a missing token has a comma", () => {
+      const items = [{ token: 'update:app."a,b".fk', summary: ["x"] }]
+      expect(
+        checkPermissions({ steps: [], drift: null, permissionItems: items }, [])
+      ).toMatchObject([
+        {
+          params: {
+            items: 'update:app."a,b".fk',
+            allowList: '["update:app.\\"a,b\\".fk"]',
+          },
+        },
+      ])
+    })
+
     const checkPromotion = (allow: string[]) =>
       checkPermissions(
         { steps: steps(), drift: null, permissionItems },

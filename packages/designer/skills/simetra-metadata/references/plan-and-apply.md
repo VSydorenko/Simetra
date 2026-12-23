@@ -52,10 +52,11 @@ but the applying one can write the table: it names the role, the file and the
 line. A table with inheritance children or partitions is refused too.
 
 A right or grant option that neither the role nor `PUBLIC` has now on an existing
-object needs its `access:` item in `allow` in every plan: `access:<table>` (also a
-view, a sequence, the columns), `access:function:<schema>.<name>` (every
-overload), `access:schema:<name>`, `access:type:<schema>.<name>`. New objects and columns
-need none. RLS policies and a renamed function are not covered: review them.
+object needs its `access:` item in `allow` in every plan: `access:<schema>.<relation>`
+(a table with its columns; a view or a sequence under its own name),
+`access:function:<schema>.<name>` (every overload), `access:schema:<name>`,
+`access:type:<schema>.<name>`. New objects and columns need none. RLS policies and
+a renamed function are not covered: review them.
 
 A promotion plan's `allow` also takes its listed `access:<table>`, `remove:<t>`,
 `repair:<t>`, `delete:<t>.<constraint>` and `update:<t>.<constraint>` items; a

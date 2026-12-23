@@ -83,7 +83,7 @@ MCP  simetra mcp│  src/mcp ─┼─► src/tools: каталог + invoke ─
   неявні замки), пункти дозволу з переліками — розширення прав `access:` у
   будь-якому плані, `delete:`/`update:`/`remove:`/`repair:` у промоції — і кроки з походженням та
   класом перетворення. `allow` у `apply` приймає `s<N>`, `drift`,
-  `access:<table>`, `access:function:<schema>.<name>`, `access:schema:<name>`,
+  `access:<schema>.<relation>`, `access:function:<schema>.<name>`, `access:schema:<name>`,
   `access:type:<schema>.<name>`, `delete:<table>.<constraint>`, `update:<table>.<constraint>`, `remove:<table>`, `repair:<table>`; CLI
   `--allow` ділить за комою, тож імена з комою — лише масивом через MCP.
   Промоцію застосовують із `COMMIT` лише з чинним звітом репетиції на копії

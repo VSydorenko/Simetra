@@ -168,6 +168,87 @@ describe.concurrent("widened rights", () => {
     })
   })
 
+  it("asks for a wider right on an existing object of every kind a plan can hold", async () => {
+    const objects = [
+      "CREATE VIEW app.v AS SELECT 1 AS x;",
+      "CREATE MATERIALIZED VIEW app.mv AS SELECT 1 AS y;",
+      "CREATE SEQUENCE app.sq;",
+      "CREATE DOMAIN app.dom AS text;",
+      "CREATE PROCEDURE app.pr(p integer) LANGUAGE sql SET search_path = '' AS $fn$ SELECT p $fn$;",
+      "CREATE AGGREGATE app.ag(integer) (sfunc = pg_catalog.int4pl, stype = integer);",
+      fn("app.f(p integer)"),
+    ]
+    const hue = {
+      id: uuid(9302),
+      kind: "PgEnum",
+      name: "Hue",
+      physicalName: "hue",
+      values: ["red"],
+    }
+    const of = (rights: readonly string[]) =>
+      compiled({
+        [NOTES]: notes({ type: "Text" }),
+        "pg-enums/Hue/Hue.meta.json": hue,
+        "sql/app/rights.sql": [...objects, ...rights].join("\n"),
+      })
+    const before = await of([
+      "REVOKE ALL ON DOMAIN app.dom FROM PUBLIC;",
+      "REVOKE ALL ON TYPE app.hue FROM PUBLIC;",
+      "REVOKE ALL ON PROCEDURE app.pr(integer) FROM PUBLIC;",
+      close("app.ag(integer)"),
+      close("app.f(integer)"),
+    ])
+    // Функції, процедура, агрегат, домен і енам відкриваються `PUBLIC` самі
+    const after = await of([
+      `GRANT INSERT, SELECT (note) ON app.notes TO ${USER};`,
+      `GRANT INSERT, SELECT (x) ON app.v TO ${USER};`,
+      `GRANT INSERT, SELECT (y) ON app.mv TO ${USER};`,
+      `GRANT USAGE ON SEQUENCE app.sq TO ${USER};`,
+      `GRANT USAGE ON SCHEMA app TO ${USER};`,
+    ])
+    const lines: Record<string, string[]> = {
+      "access:app.mv": [
+        `grants INSERT on relation app.mv to ${USER}`,
+        `grants SELECT on column app.mv.y to ${USER}`,
+      ],
+      "access:app.notes": [
+        `grants INSERT on relation app.notes to ${USER}`,
+        `grants SELECT on column app.notes.note to ${USER}`,
+      ],
+      "access:app.sq": [`grants USAGE on relation app.sq to ${USER}`],
+      "access:app.v": [
+        `grants INSERT on relation app.v to ${USER}`,
+        `grants SELECT on column app.v.x to ${USER}`,
+      ],
+      "access:function:app.ag": [
+        "grants EXECUTE on function app.ag(integer) to public",
+      ],
+      "access:function:app.f": [
+        "grants EXECUTE on function app.f(integer) to public",
+      ],
+      "access:function:app.pr": [
+        "grants EXECUTE on function app.pr(integer) to public",
+      ],
+      "access:schema:app": [`grants USAGE on schema app to ${USER}`],
+      "access:type:app.dom": ["grants USAGE on type app.dom to public"],
+      "access:type:app.hue": ["grants USAGE on type app.hue to public"],
+    }
+    await inTarget(EMPTY, async (url) => {
+      await establish(url, before)
+      const artifact = planned(await plan(url, after))
+      expect(
+        Object.fromEntries(
+          artifact.permissionItems.map((i) => [i.token, i.summary])
+        )
+      ).toEqual(lines)
+      const refused = await apply(url, artifact, after, [])
+      expect(refused.status).toBe("refused")
+      expect(refused.diagnostics.map((d) => d.params.items)).toEqual([
+        Object.keys(lines).join(", "),
+      ])
+    })
+  })
+
   it("asks nothing for an added attribute of an existing table", async () => {
     const before = await compiled({ [PARTY]: party() })
     const after = await compiled({

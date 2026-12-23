@@ -1211,8 +1211,14 @@ export function checkPermissions(
                     .slice(0, ACCESS_LINE_LIMIT)
                     .concat(lines.length > ACCESS_LINE_LIMIT ? ["…"] : [])
                     .join("; "),
-                  allow: access.map((i) => i.token).join(","),
                 }),
+            // `--allow` ділить за комою, тож ім'я з комою проходить лише
+            // списком MCP — тоді ним ідуть усі відсутні пункти
+            ...(missing.some((token) => token.includes(","))
+              ? { allowList: JSON.stringify(missing) }
+              : lines.length === 0
+                ? {}
+                : { allow: access.map((i) => i.token).join(",") }),
           }),
         ]
       : []),
