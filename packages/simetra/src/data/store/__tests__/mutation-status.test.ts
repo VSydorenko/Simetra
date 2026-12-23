@@ -225,7 +225,12 @@ describe("refused: the mutation never entered the journal", () => {
   )
 
   it("a local result without the journal (`noop`) is settled", () => {
-    const result: MutationResult = { ok: true, key: K, rows: [undefined] }
+    const result: MutationResult = {
+      ok: true,
+      key: K,
+      rows: [undefined],
+      writtenVersions: [undefined],
+    }
     const m = settledMutation("m-local", result)
     expect(mutationStatus(m)).toStrictEqual({
       id: "m-local",
@@ -441,7 +446,12 @@ describe("mutationStatus and onMutationStatus without React", () => {
     (_, call) => {
       const foreign: Mutation = {
         id: "m-foreign",
-        settled: Promise.resolve({ ok: true, key: undefined, rows: [] }),
+        settled: Promise.resolve({
+          ok: true,
+          key: undefined,
+          rows: [],
+          writtenVersions: [],
+        }),
       }
       let thrown: unknown
       try {

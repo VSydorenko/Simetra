@@ -334,8 +334,8 @@ describe("agent core JSON values", () => {
           rows: [{ big: BIG }],
           changes: [],
           epoch: "e",
-          reconciliation: [null],
           previousVersions: [null],
+          writtenVersions: [1],
         }),
       },
     })
@@ -351,8 +351,8 @@ describe("agent core JSON values", () => {
       rows: [{ big: "9007199254740993" }],
       changes: [],
       epoch: "e",
-      reconciliation: [null],
       previousVersions: [null],
+      writtenVersions: [1],
     })
   })
 
@@ -373,8 +373,8 @@ describe("agent core JSON values", () => {
           ],
           changes: [],
           epoch: "e",
-          reconciliation: [null],
           previousVersions: [null],
+          writtenVersions: [1],
         }),
       },
     })
@@ -410,8 +410,8 @@ describe("agent core describe allow-list", () => {
           rows: [],
           changes: [],
           epoch: "e",
-          reconciliation: [],
           previousVersions: [],
+          writtenVersions: [],
         }),
       },
     })

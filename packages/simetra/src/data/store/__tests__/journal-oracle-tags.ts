@@ -72,6 +72,7 @@ export const SUB_STIMULI = [
   "В20.none",
   "В20.now",
   "В21.cancel",
+  "В22.base",
 ] as const
 export type SubStimulus = (typeof SUB_STIMULI)[number]
 
@@ -230,10 +231,21 @@ export function countStatuses(facts: JournalFacts, tag: Tag) {
     const state = facts.statusOf(c)?.state
     const was = counted.get(c)
     counted.set(c, state)
-    if (state === was || state === undefined || !REFUSED.has(state)) continue
-    if (!facts.inJournal(c)) continue
-    // В22: новіша правка поля, зроблена, поки він летів, ще в журналі.
+    // В22: новіша правка поля, зроблена, поки він летів, ще в журналі. Покрита
+    // правка з базою виходить на самому осіданні: її статус — уже `settled`.
+    const outcome = c.runs.at(-1)?.outcome
+    const settledRefused =
+      state === "settled" &&
+      IN_FLIGHT.has(was ?? "") &&
+      outcome !== undefined &&
+      outcome !== "ok"
+    const refusedIn =
+      state !== was &&
+      state !== undefined &&
+      REFUSED.has(state) &&
+      facts.inJournal(c)
     if (
+      (settledRefused || refusedIn) &&
       followed
         .get(c)
         ?.some(
@@ -241,6 +253,8 @@ export function countStatuses(facts: JournalFacts, tag: Tag) {
         )
     )
       tag(c, "В22")
+    if (state === was || state === undefined || !REFUSED.has(state)) continue
+    if (!facts.inJournal(c)) continue
     if (!oneField(c)) continue
     // Відмова поля `failed` — відповідь сервера на `run` спроби, що дійшла
     // (`not_applied`), а не локальна відмова старту (утримане перечитування,

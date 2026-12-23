@@ -588,16 +588,6 @@ function timeZoneReads(value: unknown): string[] {
   return collect(value, (node) => (timeZoneRead(node) ? TIME_ZONE : undefined))
 }
 
-/**
- * Кожне читання стану сесії поза дозвільним у дослівному виразі політики:
- * `current_setting` поза точними назвами й часова зона сесії.
- */
-export function sessionReads(value: unknown): string[] {
-  return collect(value, (node) =>
-    timeZoneRead(node) ? TIME_ZONE : settingRead(node)
-  )
-}
-
 type NameList = { String?: { sval?: string } }[] | undefined
 
 /**
@@ -626,35 +616,42 @@ function qualifiedOperators(value: unknown): string[] {
 }
 
 /**
- * Останні імена записів `x.f` і `(x).f`: Postgres читає їх і як колонку, і
- * як виклик `f(x)` функції з одним аргументом складеного типу.
+ * Імена записів `x.f` і `(x).f`: Postgres читає їх і як колонку, і як виклик
+ * `f(x)`. Кожен рядок ланцюжка, а не лише останній: у `(d).g[1]`, `(d).g.id` і
+ * `(d).g.*` викликом є `g`, за яким іде ще ланка. У `ColumnRef` перший рядок —
+ * псевдонім, параметр чи схема, а не виклик; середній теж беремо, бо в
+ * `LANGUAGE sql` запис `p.g.*` кличе `g(p)`.
  */
 export function attributeNames(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(attributeNames)
   if (typeof value !== "object" || value === null) return []
   const node = value as Record<string, unknown>
-  const found: string[] = []
   const ref = node.ColumnRef as { fields?: unknown[] } | undefined
-  const indirection = (node.A_Indirection as { indirection?: unknown[] })
-    ?.indirection
-  for (const fields of [
-    (ref?.fields?.length ?? 0) > 1 ? ref?.fields : undefined,
-    indirection,
-  ]) {
-    const last = (fields?.at(-1) as { String?: { sval?: string } } | undefined)
-      ?.String?.sval
-    if (last !== undefined) found.push(last)
+  const { indirection } = (node.A_Indirection ?? {}) as {
+    indirection?: unknown[]
   }
+  const found = [
+    ...(ref?.fields?.slice(1) ?? []),
+    ...(indirection ?? []),
+  ].flatMap(
+    (link) => (link as { String?: { sval?: string } }).String?.sval ?? []
+  )
   return [...found, ...Object.values(node).flatMap(attributeNames)]
 }
 
-/** Функція з одним вхідним аргументом: її кличе й запис `x.f`. */
-export function singleArgument(unit: VerbatimUnit): boolean {
+/**
+ * Чи кличе підпрограму й запис `x.f`: агрегат або функція, що має хоч один
+ * вхідний параметр. Рівно один не потрібен: решту доповнюють `DEFAULT` і
+ * `VARIADIC`. Типу першого параметра не звіряємо: у `LANGUAGE sql` запис `p.f`
+ * кличе `f(p)` і для скалярного `p`.
+ */
+export function callableAsAttribute(unit: VerbatimUnit): boolean {
+  if (unit.class === "aggregate") return true
   const fn = (unit.tree as { CreateFunctionStmt?: object }).CreateFunctionStmt
   return (
     fn !== undefined &&
-    inputArgumentTypes(fn as Parameters<typeof inputArgumentTypes>[0])
-      .length === 1
+    inputArgumentTypes(fn as Parameters<typeof inputArgumentTypes>[0]).length >
+      0
   )
 }
 
@@ -1343,11 +1340,11 @@ class Walk {
     for (const unit of units) this.enqueue(unit, chain)
   }
 
-  /** Запис `x.f` — виклик кожної функції моделі `f` з одним аргументом. */
+  /** Запис `x.f` — виклик кожної функції моделі `f`, що має параметр. */
   private attribute(name: string, chain: readonly string[]) {
     const routines = this.index
       .routinesNamed(name)
-      .filter((u) => u.class !== "function" || singleArgument(u))
+      .filter((u) => u.class !== "function" || callableAsAttribute(u))
     if (this.step.reach) {
       this.routines(routines, chain)
       return

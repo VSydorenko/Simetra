@@ -123,28 +123,44 @@ export const SEED = `
          case when i % 3 = 0 then true when i % 5 = 0 then null else false end
   from generate_series(1, ${ROWS}) as i;`
 
-export async function projectWith(
-  o: { member?: unknown; files?: Record<string, string> } = {}
+/** Тека проєкту з готовими файлами метаданих `files`. */
+export async function projectOf(
+  files: ReadonlyMap<string, string>
 ): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "simetra-promotion-commit-"))
   await mkdir(join(root, "node_modules"))
   await symlink(SIMETRA, join(root, "node_modules", "simetra"), "dir")
   disposers.push(() => rm(root, { recursive: true }))
   const dir = join(root, "metadata")
-  const files = await acceptDebt(
-    metaFiles({
-      "project.meta.json": projectFile({
-        defaultSchema: "app",
-      }),
-      [MEMBER_FILE]: o.member ?? member(),
-      ...o.files,
-    })
-  )
+  await writeFiles(dir, files)
+  return dir
+}
+
+/** Пише `files` у теку метаданих; решту файлів теки лишає. */
+export async function writeFiles(
+  dir: string,
+  files: ReadonlyMap<string, string>
+): Promise<void> {
   for (const [path, content] of files) {
     await mkdir(dirname(join(dir, path)), { recursive: true })
     await writeFile(join(dir, path), content)
   }
-  return dir
+}
+
+export async function projectWith(
+  o: { member?: unknown; files?: Record<string, string> } = {}
+): Promise<string> {
+  return projectOf(
+    await acceptDebt(
+      metaFiles({
+        "project.meta.json": projectFile({
+          defaultSchema: "app",
+        }),
+        [MEMBER_FILE]: o.member ?? member(),
+        ...o.files,
+      })
+    )
+  )
 }
 
 export const options = (dir: string, url: string): InvokeOptions => ({
@@ -158,7 +174,7 @@ export const options = (dir: string, url: string): InvokeOptions => ({
 })
 
 export const call = (
-  name: "plan" | "apply" | "promote",
+  name: "plan" | "apply" | "promote" | "diff",
   input: unknown,
   o: InvokeOptions
 ): Promise<ToolResult> => invoke(toolByName(name)!, input, o)

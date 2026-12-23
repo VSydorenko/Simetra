@@ -350,7 +350,7 @@ describe("one judgement point: the key queue empties (client-data.md «Стан�
       port.hold = true
       const a = update(h, { title: "gone" }, version, { title: "t2" })
       await settle()
-      const b = update(h, { title }, version, { title: "t2" })
+      const b = update(h, { title }, version, { title: "gone" })
       await settle()
       port.release()
       await settle()
@@ -484,7 +484,7 @@ describe("one judgement point: the key queue empties (client-data.md «Стан�
       TASK,
       key(1),
       { title: "zzz" },
-      { expectedVersion: version, baseValues: { title: "t1" } }
+      { expectedVersion: version, baseValues: { title: "zzz" } }
     )
     await settle()
     port.hold = false

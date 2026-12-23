@@ -112,6 +112,18 @@ const scopedTask: CatalogEntry = {
   ],
 }
 
+/** Реквізит рядка, однойменний з полем шапки `title`. */
+const titledTask: CatalogEntry = {
+  ...scopedTask,
+  tabularSections: scopedTask.tabularSections.map((section) => ({
+    ...section,
+    attributes: [
+      ...section.attributes,
+      catalogEntryAttribute({ name: "title", column: "title" }),
+    ],
+  })),
+}
+
 /** Рядок, як його тримає сервер: зі `stamp`, якого клієнт не шле. */
 const line = (ref: string, qty: number, comment: string): Values => ({
   ref,
@@ -128,13 +140,14 @@ async function owner(
     view?: boolean
     /** The version epoch of the server; `null` — a database without one. */
     epoch?: string | null
+    entry?: CatalogEntry
   } = {}
 ) {
   const port: Port = { runs: [], refuse: undefined, before: undefined }
   const h = setup({
     ...(options.epoch === null ? {} : { epoch: options.epoch ?? EPOCH }),
     now: () => Date.now(),
-    objects: [scopedTask, org],
+    objects: [options.entry ?? scopedTask, org],
     server: (fake): ServerPort => ({
       run(request) {
         port.runs.push(request.operation as Record<string, unknown>)
@@ -199,7 +212,11 @@ describe("a line delta goes as the full array with the confirmed ownerVersion", 
     let atSettle: unknown
     void m.settled.then(() => (atSettle = shownLines(h.section)))
     await pump()
-    expect(await m.settled).toMatchObject({ ok: true })
+    expect(await m.settled).toMatchObject({
+      ok: true,
+      // Версія рядка-власника.
+      writtenVersions: [v + 1],
+    })
     expect(h.port.runs).toHaveLength(1)
     expect(h.port.runs[0]).toMatchObject({ expectedVersion: v })
     expect(h.port.runs[0]).not.toHaveProperty("expectedValues")
@@ -386,7 +403,7 @@ describe("the start pre-check of the line", () => {
     expect(linesOf(h)).toEqual([line(L2, 2, "b")])
   })
 
-  it("two quick edits of one field of a line: the successor's cell is the predecessor's value — no conflict", async () => {
+  it("two quick edits of one field of a line: a stale base behind the own ok delta settles conflict without a run", async () => {
     const h = await owner()
     const first = h.core.updateLine(
       TASK,
@@ -406,9 +423,55 @@ describe("the start pre-check of the line", () => {
     )
     await pump(12)
     expect(await first.settled).toMatchObject({ ok: true })
-    expect(await second.settled).toMatchObject({ ok: true })
-    expect(h.port.runs).toHaveLength(2)
-    expect(linesOf(h)).toEqual([line(L1, 3, "a"), line(L2, 2, "b")])
+    expect(await second.settled).toMatchObject({
+      ok: false,
+      error: {
+        code: "command.conflict",
+        reason: "fields",
+        fate: "not_applied",
+      },
+    })
+    expect(h.port.runs).toHaveLength(1)
+    expect(linesOf(h)).toEqual([line(L1, 2, "a"), line(L2, 2, "b")])
+  })
+
+  it("a delta with a field of the same name is no header edit: it neither takes the base of a refused one nor stops it (#1144)", async () => {
+    const h = await owner({
+      entry: titledTask,
+      lines: [{ ...line(L1, 1, "a"), title: "b" }],
+    })
+    const edit = (title: string, base: string) =>
+      h.core.update(
+        TASK,
+        K,
+        { title },
+        { expectedVersion: version(h), baseValues: { title: base } }
+      )
+    h.port.refuse = { code: "command.busy", fate: "not_applied" }
+    const refused = edit("b", "t1")
+    await pump()
+    const delta = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { title: "z" },
+      { baseValues: { title: "b" } }
+    )
+    await pump(8)
+    expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
+      [refused.id, "failed"],
+      [delta.id, "failed"],
+    ])
+    h.port.refuse = undefined
+    const newer = edit("c", "b")
+    await pump()
+    expect(await newer.settled).toMatchObject({ ok: true })
+    expect(h.port.runs.at(-1)).toMatchObject({
+      values: { title: "c" },
+      expectedValues: { title: "t1" },
+    })
+    expect(h.fake.row(TASK, K)!.values.title).toBe("c")
   })
 
   it("a delta and a header update of the owner go one after another through its key queue", async () => {
@@ -996,6 +1059,113 @@ describe("the queue actions act on a delta like on any entry", () => {
       state: "dropped",
       error: { code: "data.mutation-erased" },
     })
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await pump()
+  })
+
+  it("cancel of a delta before its run, its section already confirmed: erased, nothing sent, the key free", async () => {
+    // Поки вимога стоїть, `removed` осідає дельту саме (тест вище), тож до
+    // `run` «Скасувати» досягає лише цього вікна: наслідок вимоги вже
+    // прозвучав, а `commit` старту ще не настав.
+    const h = await owner({ card: true })
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    let reached = false
+    h.section.subscribe(() => {
+      const waits = h.inspect
+        .sync()
+        .some((t) =>
+          t.requirements.some((r) => r.kind === "section-unconfirmed")
+        )
+      if (reached || waits) return
+      h.core.commit(
+        (w) =>
+          w.apply(
+            TASK,
+            { rows: [], absent: [K] },
+            coreInternals(h.core).epochs.next(),
+            EPOCH
+          ),
+        h.core.token()
+      )
+      const status: AnyMutationStatus = mutationStatus(m)
+      if (status.cancel === undefined) return
+      reached = true
+      status.cancel()
+    })
+    await pump()
+    expect(reached).toBe(true)
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "data.mutation-erased" },
+    })
+    expect(mutationStatus(m).state).toBe("settled")
+    expect(h.port.runs).toHaveLength(0)
+    expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
+  it("cancel of a delta with its run in flight: the key is held until the answer, whose ok is the outcome", async () => {
+    const h = await owner({ card: true })
+    let atCancel: { busy: boolean; state: string } | undefined
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    // Запит уже в сервера, відповіді ще немає.
+    h.port.before = () => {
+      h.core.commit(
+        (w) =>
+          w.apply(
+            TASK,
+            { rows: [], absent: [K] },
+            coreInternals(h.core).epochs.next(),
+            EPOCH
+          ),
+        h.core.token()
+      )
+      const status: AnyMutationStatus = mutationStatus(m)
+      status.cancel!()
+      atCancel = {
+        busy: h.inspect.keyBusy(TASK, K),
+        state: mutationStatus(m).state,
+      }
+    }
+    await pump()
+    expect(atCancel).toEqual({ busy: true, state: "pending" })
+    expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
+    expect(linesOf(h)).toEqual([line(L2, 2, "b")])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
+  it("an older cancel of a delta whose owner came back, waiting for the re-read after its run: ok, the key free at once", async () => {
+    // Дію взято, поки власник був `removed`; нинішній стан її вже не дає.
+    // #1066 цей шлях закриє: тоді старий `cancel` не діятиме.
+    const h = await owner({ card: true })
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    let cancel: (() => void) | undefined
+    h.port.before = () => {
+      h.core.commit(
+        (w) =>
+          w.apply(
+            TASK,
+            { rows: [], absent: [K] },
+            coreInternals(h.core).epochs.next(),
+            EPOCH
+          ),
+        h.core.token()
+      )
+      cancel = (mutationStatus(m) as AnyMutationStatus).cancel
+      headerFromServer(h)
+      h.fake.hold = () => true
+    }
+    await pump()
+    // Стан: `run` відповів, вимога ТЧ стоїть, «Скасувати» вже не пропонують.
+    expect(h.port.runs).toHaveLength(1)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    const waits: AnyMutationStatus = mutationStatus(m)
+    expect([waits.state, waits.cancel]).toEqual(["pending", undefined])
+    cancel!()
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    expect(mutationStatus(m).state).toBe("settled")
+    expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
     h.fake.hold = undefined
     h.fake.deliverAll()
     await pump()

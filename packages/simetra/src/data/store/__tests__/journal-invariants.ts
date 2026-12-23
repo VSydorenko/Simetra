@@ -1,18 +1,31 @@
 import {
   and,
-  erasedBefore,
   erasedNow,
   erasedSince,
   heldTri,
   isUnknown,
+  not,
   or,
-  type Erasure,
   type KeyHold,
   type Tri,
   type Unknown,
 } from "./journal-facts"
-import { mutationOf, isValued, type AnyMutationStatus } from "./core-support"
-import type { Key, MutationStatus, RowView, Values } from "../types"
+import {
+  carriesAll,
+  coversEdit,
+  isBase,
+  wroteNothing,
+  type EditFacts,
+  type ExpectedBase,
+} from "./journal-base"
+import { mutationOf, isValued } from "./core-support"
+import type {
+  Key,
+  MutationStatus,
+  RowView,
+  SectionLine,
+  Values,
+} from "../types"
 
 /*
  * Судді оракула журналу (спека #810 §5.8): НТП (а) і (б), Б2, І-поле,
@@ -22,7 +35,8 @@ import type { Key, MutationStatus, RowView, Values } from "../types"
  * Очікуване судді беруть лише з історії викликача, публічних фактів
  * (`MutationStatus`, `RowView`) і журналу записів фейка; ні ядра, ні його
  * діагностики вони не читають. Факти моделі (стирання, перечитування) з
- * «невідомо» Н-1…Н-5 — класифікатор `journal-facts.ts`.
+ * «невідомо» Н-1…Н-5 — класифікатор `journal-facts.ts`; очікувана база,
+ * покриття й «нічого не записано» — `journal-base.ts`, спільний з Ж1–Ж4.
  *
  * Розбіжність нинішнього коду — лише мітка із закритого переліку
  * `JOURNAL_EXCEPTIONS` (рядки ЗП §5.13), і лише коли умова шляху над записами
@@ -30,7 +44,7 @@ import type { Key, MutationStatus, RowView, Values } from "../types"
  */
 
 /** A row of §5.13: the old behaviour the oracle keeps as an exception and #813 removes. */
-export type JournalException = "ЗП-1" | "ЗП-2" | "ЗП-3" | "ЗП-4" | "ЗП-5"
+export type JournalException = "ЗП-2" | "ЗП-3" | "ЗП-4"
 
 /**
  * The closed list of old-code exceptions of the journal oracle, each a row
@@ -39,11 +53,9 @@ export type JournalException = "ЗП-1" | "ЗП-2" | "ЗП-3" | "ЗП-4" | "ЗП
  * type stands apart from the list, so the list can become empty.
  */
 export const JOURNAL_EXCEPTIONS: readonly JournalException[] = [
-  "ЗП-1",
   "ЗП-2",
   "ЗП-3",
   "ЗП-4",
-  "ЗП-5",
 ]
 
 /** Whether an old-code exception still excuses a judgement: only a label on the list does. */
@@ -104,20 +116,11 @@ export type JudgedState = MutationStatus["state"]
  * adapter (the journal runner from `CallRecord`, the core runner from
  * `WriteCall`).
  */
-export interface JudgedCall {
+export interface JudgedCall extends EditFacts {
   /** The runner's record of the call: the step tags hang on it. */
   readonly subject: object
-  readonly seq: number
-  readonly key: Key
-  /**
-   * A header `update` (with or without `baseValues`), a line delta, or a
-   * `markDeletion` (no field cells: the field judges skip it).
-   */
-  readonly method: "update" | "line" | "markDeletion"
-  /** The line of a delta. */
-  readonly line: Key | undefined
-  readonly values: Values
-  readonly base: Values | undefined
+  /** The base each field of the call goes with (`journal-base.ts`). */
+  readonly expected: (field: string) => ExpectedBase
   /** The version the caller saw: `expectedVersion` (НТП (б) of a call without a base). */
   readonly seen: number | undefined
   /** The step of the call. */
@@ -129,19 +132,12 @@ export interface JudgedCall {
   >
   /** The key at the call: a call of it in flight or a read of it held; unknown — Н-4. */
   readonly busyAt: KeyHold
-  /** Predecessors whose `cancel` took effect while this call waited (`queued`). */
-  readonly recounted: ReadonlySet<JudgedCall>
   /** It joined the journal (not refused before it, not a local noop). */
   readonly accepted: () => boolean
   /** Refused `data.journal-full` before the journal. */
   readonly full: () => boolean
-  readonly status: () => AnyMutationStatus | undefined
   /** In the journal now: in flight, or a refusal with the journal's actions. */
   readonly inJournal: () => boolean
-  /** Whether its fields were erased while it was in the journal: the classifier's fact. */
-  readonly erased: () => Erasure
-  /** Its last attempt settled with a refusal (the server's or a local one). */
-  readonly refused: () => boolean
   /** What the server answered each `run` of its current attempt (`undefined` — not yet). */
   readonly attemptRuns: () => readonly (string | undefined)[]
   /** The fate judge: its refusal offers `retry` — nothing written, a retryable code (client-write.md «Помилки»). */
@@ -155,10 +151,6 @@ const same = (a: unknown, b: unknown) =>
   JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 const show = (v: unknown) => JSON.stringify(v ?? null)
 
-/** The same cell kind: the header, or the same line of a delta. */
-const sameCell = (a: JudgedCall, b: JudgedCall) =>
-  a.method === b.method && a.line === b.line
-
 /** A refusal held in the journal now (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): `failed` with `cancel`, `conflict`, `unknown`. */
 export const refusalInJournal = (c: JudgedCall) =>
   REFUSAL.has(c.status()?.state ?? "") && c.inJournal()
@@ -170,71 +162,24 @@ export const oneFieldBased = (c: JudgedCall) =>
   Object.keys(c.values).length === 1
 
 /**
- * The carrier of the cell in the queue at the call (`cellsOf` of the old
- * code, §5.13 ЗП-1, ЗП-5): the nearest predecessor in flight at the call
- * that carries the cell, whose `cancel` did not take effect while the call
- * waited, and whose fields were not erased before the call. `Unknown` — the
- * nearest one's erasure before the call is unknown, so which is the carrier
- * is too.
- */
-export const carrierAt = (
-  call: JudgedCall,
-  field: string
-): JudgedCall | Unknown | undefined => {
-  const candidates = [...call.before]
-    .filter(
-      ([p, at]) =>
-        IN_FLIGHT.has(at.state) &&
-        sameCell(p, call) &&
-        Object.hasOwn(p.values, field) &&
-        !call.recounted.has(p)
-    )
-    .map(([p]) => p)
-    .sort((a, b) => b.seq - a.seq)
-  for (const p of candidates) {
-    const gone = erasedBefore(p.erased(), call.step)
-    if (gone === false) return p
-    if (gone !== true) return gone
-  }
-  return undefined
-}
-
-/** The label of a path over the carrier: `Unknown` passes through. */
-const overCarrier = (
-  carrier: JudgedCall | Unknown | undefined,
-  matches: (carrier: JudgedCall) => boolean,
-  label: JournalException
-): JournalException | Unknown | undefined =>
-  isUnknown(carrier)
-    ? carrier
-    : carrier !== undefined && matches(carrier)
-      ? label
-      : undefined
-
-/**
  * «Що покрито» (§5.4): `newer` covers the refusal `older` — newer by call
  * order, the same action and line; an erased refusal by any newer call;
  * else every field of `older` is among the values of `newer`, and a refusal
  * with a base only by an `update` with a base. Unknown when only the
  * erasure of `older` would make it cover.
  */
-export const covers = (newer: JudgedCall, older: JudgedCall): Tri => {
-  if (newer.seq <= older.seq || newer.key !== older.key) return false
-  return or(
-    sameCell(newer, older) &&
-      Object.keys(older.values).every((f) => Object.hasOwn(newer.values, f)) &&
-      (older.base === undefined || newer.base !== undefined),
-    erasedNow(older.erased())
-  )
-}
+export const covers = (newer: JudgedCall, older: JudgedCall): Tri =>
+  newer.seq > older.seq &&
+  newer.key === older.key &&
+  or(coversEdit(newer, older), erasedNow(older.erased()))
 
 // ── НТП (а) і Б2: дріт `run` ──
 
 /**
  * НТП (а) (§5.8): the `run` of a header call with a base carries
- * `expectedValues` of each field equal to the caller's base (for `overwrite`
- * — `server` of its snapshot, its base). Old code: the cell of the carrier
- * in the queue (ЗП-1). Б2 (§5.2): a field equal to its base is never sent;
+ * `expectedValues` of each field equal to its expected base: the caller's or
+ * the one a refused edit handed over (for `overwrite` — `server` of its
+ * snapshot, its base). Б2 (§5.2): a field equal to its base is never sent;
  * old code always sends it (ЗП-2).
  */
 export function judgeWire(
@@ -245,22 +190,17 @@ export function judgeWire(
   if (call.method !== "update" || call.base === undefined) return
   const base = call.base
   for (const f of Object.keys(run.values)) {
-    const expected = run.expected?.[f]
+    const sent = run.expected?.[f]
+    const expected = call.expected(f)
     verdict(
       "НТП (а)",
       [call.subject],
       "proof",
       run.expected !== undefined &&
         Object.hasOwn(run.expected, f) &&
-        same(expected, base[f]),
+        isBase(expected, sent),
       () =>
-        `call ${call.seq} ${f}: expectedValues ${show(expected)}, the caller's base ${show(base[f])}`,
-      () =>
-        overCarrier(
-          carrierAt(call, f),
-          (carrier) => same(expected, carrier.values[f]),
-          "ЗП-1"
-        )
+        `call ${call.seq} ${f}: expectedValues ${show(sent)}, its base ${show(expected.values)}, the caller's ${show(base[f])}`
     )
     verdict(
       "Б2",
@@ -290,8 +230,6 @@ export interface JudgedWrite {
   readonly cells: readonly { readonly line: Key; readonly field: string }[]
   /** An own write: the value of its cell on the fake just before it. */
   readonly prior?: (field: string) => unknown
-  /** An own header write: `expectedValues` its `run` sent. */
-  readonly expected?: Values
 }
 
 const touches = (w: JudgedWrite, call: JudgedCall, field: string) =>
@@ -303,12 +241,10 @@ const touches = (w: JudgedWrite, call: JudgedCall, field: string) =>
  * НТП (б) (§5.8): the consequence on the fake. A call with a base
  * (`update`, `updateLine`, `overwrite`) — CAS by value (ADR-0170): its write
  * is condemned when the cell on the fake just before it differs from the
- * caller's base. Old code: the cell from a carrier in the queue whose value
- * the fake held (ЗП-1). A call without a base — by the author: the last write
+ * expected base. A call without a base — by the author: the last write
  * of the field before it was a foreign one after the caller's
  * `expectedVersion`, not equal values (in А1 the foreign write sets the very
- * value P carries). Old code: the cell from a predecessor that settled
- * refused (ЗП-5, А1).
+ * value P carries).
  */
 export function judgeWrite(
   writes: readonly JudgedWrite[],
@@ -319,25 +255,15 @@ export function judgeWrite(
   const call = own.own!
   for (const f of Object.keys(call.values)) {
     if (call.base !== undefined) {
-      const base = call.base[f]
+      const expected = call.expected(f)
       const prior = own.prior?.(f)
       verdict(
         "НТП (б)",
         [call.subject],
         "proof",
-        same(prior, base),
+        isBase(expected, prior),
         () =>
-          `call ${call.seq} ${call.line ?? ""} ${f}: an own write at ${own.version} over ${show(prior)} on the fake, the caller's base ${show(base)}`,
-        () => {
-          const cell = own.expected?.[f]
-          return overCarrier(
-            carrierAt(call, f),
-            (carrier) =>
-              same(carrier.values[f], prior) &&
-              (call.method === "line" || same(cell, carrier.values[f])),
-            "ЗП-1"
-          )
-        }
+          `call ${call.seq} ${call.line ?? ""} ${f}: an own write at ${own.version} over ${show(prior)} on the fake, its base ${show(expected.values)}`
       )
       continue
     }
@@ -355,15 +281,7 @@ export function judgeWrite(
       "proof",
       !unseen,
       () =>
-        `call ${call.seq} ${f}: an own write at ${own.version} over a foreign write at ${last?.version}, the caller saw ${call.seen}`,
-      () =>
-        call.method === "update"
-          ? overCarrier(
-              carrierAt(call, f),
-              (carrier) => carrier.refused(),
-              "ЗП-5"
-            )
-          : undefined
+        `call ${call.seq} ${f}: an own write at ${own.version} over a foreign write at ${last?.version}, the caller saw ${call.seen}`
     )
   }
 }
@@ -375,7 +293,9 @@ export function judgeWrite(
  * of the journal, live or settled. Old code (ЗП-3) replaces only at the call
  * on a free key: a covering call made while the key was busy, while the
  * refusal was still in flight (it settled after, В22), or before the refusal
- * was erased (А2), leaves it in place.
+ * was erased (А2), leaves it in place. Not an edit with a base that wrote
+ * nothing, covered by one with a base: that one leaves at its settle too, so
+ * the judgement is demanding.
  */
 export function judgeCovered(calls: readonly JudgedCall[], verdict: Verdict) {
   for (const older of calls) {
@@ -388,6 +308,13 @@ export function judgeCovered(calls: readonly JudgedCall[], verdict: Verdict) {
     const maybe = covering.find(([, c]) => isUnknown(c))?.[1]
     const oldPath = (m: JudgedCall): Tri => {
       const at = m.before.get(older)
+      if (
+        older.method === "update" &&
+        older.base !== undefined &&
+        coversEdit(m, older) &&
+        wroteNothing(older)
+      )
+        return erasedNow(older.erased())
       return or(
         heldTri(m.busyAt),
         at === undefined || IN_FLIGHT.has(at.state),
@@ -437,8 +364,7 @@ export function judgeReplaced(
       () =>
         older.base !== undefined &&
         call.base === undefined &&
-        sameCell(call, older) &&
-        Object.keys(older.values).every((f) => Object.hasOwn(call.values, f))
+        carriesAll(call, older)
           ? "ЗП-3"
           : undefined
     )
@@ -624,15 +550,25 @@ export function judgeActions(
   }
 }
 
+/** The local refusals judged against the row: once per attempt, at the step that shows it first. */
+const localSeen = new WeakMap<object, string>()
+
 /**
  * НТП (§5.8, В3): a refusal `conflict` held in the journal came from the
  * server's answer to its last `run`, or the attempt sent none — the start
  * pre-check refused it locally; a `run` the server answered otherwise never
- * turns into `conflict`.
+ * turns into `conflict`. A local refusal of an edit with a base is owed: at
+ * the step it shows, some expected base differs from the confirmed value
+ * (`confirmed`; a row or a field not confirmed is not judged).
  */
-export function judgeNoRun(calls: readonly JudgedCall[], verdict: Verdict) {
+export function judgeNoRun(
+  calls: readonly JudgedCall[],
+  confirmed: (call: JudgedCall) => ConfirmedCells | undefined,
+  verdict: Verdict
+) {
   for (const c of calls) {
-    if (c.status()?.state !== "conflict" || !c.inJournal()) continue
+    const status = c.status()
+    if (status?.state !== "conflict" || !c.inJournal()) continue
     const runs = c.attemptRuns()
     const last = runs[runs.length - 1]
     verdict(
@@ -643,6 +579,47 @@ export function judgeNoRun(calls: readonly JudgedCall[], verdict: Verdict) {
       () =>
         `call ${c.seq} conflict after runs answered ${runs.map(String).join(",")}`
     )
+    if (runs.length > 0 || c.base === undefined) continue
+    if (localSeen.get(c.subject) === status.id) continue
+    localSeen.set(c.subject, status.id)
+    const cells = confirmed(c)
+    const fields = Object.keys(c.values)
+    if (cells === undefined || !fields.every((f) => cells.holds(f))) continue
+    verdict(
+      "НТП: немає run",
+      [c.subject],
+      "proof",
+      not(and(...fields.map((f) => isBase(c.expected(f), cells.values[f])))),
+      () =>
+        `call ${c.seq} conflict without a run, every base ${show(fields.map((f) => c.expected(f).values))} equals the confirmed value`
+    )
+  }
+}
+
+/** The confirmed cells of a header or a line a view shows. */
+export interface ConfirmedCells {
+  readonly values: Values
+  /** The field is there and not stale. */
+  readonly holds: (field: string) => boolean
+}
+
+/** The confirmed cells of the header, or of the line of a delta; `undefined` — not confirmed. */
+export const confirmedCells = (
+  c: JudgedCall,
+  row: RowView | undefined,
+  line?: SectionLine
+): ConfirmedCells | undefined => {
+  if (!isValued(row) || row.stale === true) return undefined
+  if (c.method === "line")
+    return line === undefined
+      ? undefined
+      : {
+          values: line.values,
+          holds: (f) => Object.hasOwn(line.values, f),
+        }
+  return {
+    values: row.values,
+    holds: (f) => Object.hasOwn(row.values, f) && !row.staleFields.includes(f),
   }
 }
 

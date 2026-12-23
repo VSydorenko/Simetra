@@ -1,4 +1,4 @@
-import type { SqlParser } from "simetra/compiler"
+import type { CompiledPolicyFunction, SqlParser } from "simetra/compiler"
 import {
   LOGIN_ROLE_SETTINGS,
   loginRoleParentNames,
@@ -457,21 +457,117 @@ function roleMissing(missing: readonly string[]): EngineDiagnostic {
   })
 }
 
+/** Вбудовані ролі Postgres, що дають `USAGE` на кожну схему повз її ACL. */
+const USAGE_PAST_ACL = ["pg_read_all_data", "pg_write_all_data"] as const
+
+/**
+ * Гейт дієвого права на функції політик (спека декларацій функцій §5.8,
+ * ADR-0194, рішення 4): жодна роль кластера не досягає і ролі з `EXECUTE` на
+ * таку функцію, і `USAGE` на її схему повз ACL — інакше роль запиту викликала б
+ * функцію напряму. Ролі з `EXECUTE` — з бажаної моделі: на першому плані функцій
+ * у базі ще немає. `MEMBER`, а не успадкування: запит, підготовлений однією
+ * роллю, інша роль того самого сеансу виконує без нового розв'язання імені.
+ * Поіменний `USAGE` в ACL схеми відкликає план.
+ *
+ * Поза судом — роль, що має права `current_user`: сесія плану стане власником
+ * функцій. Режими різні навмисно: суд бере найширше членство, а виняток — лише
+ * справжнє право (успадкування, `SET` чи `ADMIN`, яким роль може скористатися).
+ * Членство без опцій прав власника не дає. `ADMIN` — лише на самого власника й
+ * лише за роллю, права якої `l` має: `MEMBER WITH ADMIN OPTION` іде й через
+ * посередника без опцій, від імені якого `l` грант не видасть. Суперкористувач
+ * має права кожної ролі, тож окремої умови немає.
+ *
+ * Відоме обмеження: ланцюг, що змішує режими (`SET`, далі успадкування) або йде
+ * через `ADMIN` на посередника, відмовляється — це зайва відмова, не дірка.
+ */
+async function policyFunctionGate(
+  tx: ApplyTransaction,
+  functions: readonly CompiledPolicyFunction[]
+): Promise<EngineDiagnostic[]> {
+  if (functions.length === 0) return []
+  const rows = await tx.query<{
+    role: string
+    execute: string[]
+    usage: string[]
+    memberships: { role: string; member: string; grantor: string | null }[]
+  }>(
+    [
+      "SELECT * FROM (",
+      "  SELECT l.rolname AS role,",
+      "    (SELECT jsonb_agg(e.rolname ORDER BY e.rolname) FROM pg_catalog.pg_roles e",
+      "      WHERE e.rolname = ANY($1::text[])",
+      "        AND pg_catalog.pg_has_role(l.oid, e.oid, 'MEMBER')) AS execute,",
+      "    (SELECT jsonb_agg(u.rolname ORDER BY u.rolname) FROM pg_catalog.pg_roles u",
+      "      WHERE u.rolname = ANY($2::text[])",
+      "        AND pg_catalog.pg_has_role(l.oid, u.oid, 'MEMBER')) AS usage,",
+      "    (SELECT jsonb_agg(DISTINCT jsonb_build_object('role', g.rolname, 'member', x.rolname,",
+      // Грант початкового суперкористувача (oid 10) `REVOKE` знаходить сам
+      "       'grantor', CASE WHEN m.grantor <> 10 THEN pg_catalog.pg_get_userbyid(m.grantor) END))",
+      "       FROM pg_catalog.pg_auth_members m",
+      "       JOIN pg_catalog.pg_roles g ON g.oid = m.roleid",
+      "       JOIN pg_catalog.pg_roles x ON x.oid = m.member",
+      "      WHERE g.rolname = ANY($1::text[] || $2::text[])",
+      "        AND pg_catalog.pg_has_role(l.oid, m.member, 'MEMBER')) AS memberships",
+      "    FROM pg_catalog.pg_roles l",
+      "   WHERE NOT pg_catalog.pg_has_role(l.oid, current_user, 'USAGE, SET')",
+      "     AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members a",
+      "       WHERE a.roleid = (SELECT o.oid FROM pg_catalog.pg_roles o WHERE o.rolname = current_user)",
+      "         AND a.admin_option AND pg_catalog.pg_has_role(l.oid, a.member, 'USAGE, SET'))",
+      ") r",
+      "WHERE r.execute IS NOT NULL AND r.usage IS NOT NULL",
+      "ORDER BY r.role",
+    ].join("\n"),
+    [sortedNames(functions.flatMap((f) => f.roles)), [...USAGE_PAST_ACL]]
+  )
+  return rows.map(({ role, execute, usage, memberships }) => {
+    // Розриває бік `USAGE`; сама вбудована роль його не втратить, тож для неї
+    // — бік `EXECUTE`
+    const cut = usage.includes(role) ? execute : usage
+    const edges = memberships.filter((m) => cut.includes(m.role))
+    const groups = sortedNames(
+      edges.map((m) => m.member).filter((member) => member !== role)
+    )
+    return applyDiagnostic("plan.policy-function-reachable", "error", {
+      role,
+      functions: functions
+        .filter((f) => f.roles.some((r) => execute.includes(r)))
+        .map((f) => `${f.schema}.${f.name}`)
+        .join(", "),
+      executeRoles: execute.join(", "),
+      usageRoles: usage.join(", "),
+      revoke: edges
+        .map(
+          (m) =>
+            `REVOKE ${quoteIdent(m.role)} FROM ${quoteIdent(m.member)}${m.grantor === null ? "" : ` GRANTED BY ${quoteIdent(m.grantor)}`};`
+        )
+        .join(" "),
+      ...(groups.length === 0 ? {} : { groups: groups.join(", ") }),
+    })
+  })
+}
+
 /**
  * Спільна передперевірка плану, звірки й репетиції (спека designer §3.2): усі
  * ролі, названі бажаним SQL, мають бути в кластері цілі — до будь-якої
  * тіні, бо тінь завантажує бажаний SQL з грантами цим ролям і впала б сирою
- * помилкою. Ролі платформи судить гейт форми, решту — наявність. Тінь живе в тому
- * самому кластері, тож перевірки цілі досить.
+ * помилкою. Ролі платформи судить гейт форми, решту — наявність, а досяжність
+ * функцій політик — `policyFunctionGate`. Тінь живе в тому самому кластері, тож
+ * перевірки цілі досить.
  */
 export async function checkRoles(
   dbs: ApplyDatabase,
   target: DbConnection,
   desiredSql: string,
+  policyFunctions: readonly CompiledPolicyFunction[],
   parse: SqlParser
 ): Promise<{ refusal?: EngineDiagnostic[] }> {
   const { platform, other } = requiredRoles(desiredSql, parse)
-  if (platform.length === 0 && other.length === 0) return {}
+  if (
+    platform.length === 0 &&
+    other.length === 0 &&
+    policyFunctions.length === 0
+  )
+    return {}
   const { login } = platformRoleSet()
   const refusal = await dbs.transaction(target, "rollback", async (tx) => {
     const shape =
@@ -479,7 +575,11 @@ export async function checkRoles(
         ? []
         : await platformRoleGate(tx, platform, login, "target")
     const missing = other.length === 0 ? [] : await absentRoles(tx, other)
-    return missing.length === 0 ? shape : [...shape, roleMissing(missing)]
+    return [
+      ...shape,
+      ...(missing.length === 0 ? [] : [roleMissing(missing)]),
+      ...(await policyFunctionGate(tx, policyFunctions)),
+    ]
   })
   return refusal.length > 0 ? { refusal } : {}
 }

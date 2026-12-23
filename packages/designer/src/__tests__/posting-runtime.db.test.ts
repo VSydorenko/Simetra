@@ -376,7 +376,7 @@ describe("a batch of the document carries the version (К3-20, К3-21, К3-22, �
 // «До» — версія під замком першої фази операції (`docs/architecture/posting.md`
 // «Версія «до»»): замок, повторне відкриття й `save` змінюють рядок у базі,
 // тож версії фаз розрізняє лише Postgres.
-describe("previousVersions of a document", () => {
+describe("previousVersions and writtenVersions of a document", () => {
   it("an update by fields of a draft after a foreign change of another field gives the foreign version", async () => {
     const d = await draft([line("1", null)])
     const commands = await rt()
@@ -404,6 +404,7 @@ describe("previousVersions of a document", () => {
     )
     expect(done.rows[0]).toMatchObject({ text: "new" })
     expect(done.previousVersions).toEqual([foreign])
+    expect(done.writtenVersions).toEqual([await storedVersion(d.id)])
   })
 
   it("[update, post] of a posted document: the version before the reopen, then the version the update left", async () => {
@@ -422,6 +423,7 @@ describe("previousVersions of a document", () => {
     expect(updated).not.toBe(before)
     expect(updated).not.toBe(reposted)
     expect(done.previousVersions).toEqual([before, updated])
+    expect(done.writtenVersions).toEqual([updated, await storedVersion(d.id)])
   })
 })
 

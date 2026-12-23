@@ -1,6 +1,5 @@
 import { z } from "zod"
 import type { MetadataRef } from "../schemas/metadata-ref"
-import type { Reconciliation } from "./envelope"
 import type { ObjectOperation } from "./operation"
 
 /** One row changed by a command. */
@@ -86,11 +85,6 @@ export interface CommandResult {
   /** Every phase, `ctx.run` included, in the order the core was called. */
   changes: Change[]
   /**
-   * How the server judged each operation, by position: `fields` or `version`
-   * for an `update`, `null` for any other action (P4 spec §6.4).
-   */
-  reconciliation: (Reconciliation | null)[]
-  /**
    * The version the row had before each operation, by position: the version
    * under the lock of the operation's first phase, so a foreign change between
    * the client's read and an `update` by fields shows here. In a batch it is
@@ -100,6 +94,17 @@ export interface CommandResult {
    * `changes`, signals or hook arguments.
    */
   previousVersions: (number | null)[]
+  /**
+   * The version the own phase of each operation left on the row, by position.
+   * It is taken before `onWrite` and the posting events: a hook that writes the
+   * same row does not change it. The next command that sends it gets
+   * `command.conflict` when it is judged by version; an `update` judged by
+   * fields gets it only when the hook changed those fields. The value of the
+   * hook stays either way. `null` for an action that leaves no row with a
+   * version (`ACTIONS_WITHOUT_WRITTEN_VERSION`). Like `previousVersions`, it is
+   * only in the result.
+   */
+  writtenVersions: (number | null)[]
   /**
    * The row version epoch, read in the command transaction after its writes
    * (`docs/architecture/client-write.md` «Версія рядка»): versions compare only within one epoch. A

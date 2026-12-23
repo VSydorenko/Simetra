@@ -255,7 +255,8 @@ async function outcome(k: Kind, grantee: Grantee): Promise<Result> {
   const g = GRANTEES[grantee]
   const to =
     grantee === "an external role in TO" ? `${USER}, ${EXTERNAL}` : USER
-  const target = `public.f(${k.args === "" ? "" : "uuid"})`
+  const schema = k.policy === true ? "sets" : "public"
+  const target = `${schema}.f(${k.args === "" ? "" : "uuid"})`
   const roles = [...new Set([...k.base, g.role])]
   const sql = [
     k.sql(to),
@@ -286,7 +287,7 @@ async function outcome(k: Kind, grantee: Grantee): Promise<Result> {
       parse,
       executeFacts: {
         missingRoles: [],
-        functions: [fact(roles, k.args)],
+        functions: [{ ...fact(roles, k.args), schema }],
         crossCheckFailures: [],
         catalogChanged: false,
       },
@@ -306,7 +307,7 @@ async function outcome(k: Kind, grantee: Grantee): Promise<Result> {
     (f) =>
       f.grant &&
       f.roles.has(g.role) &&
-      f.keys.some((key) => key.startsWith("function|public.f"))
+      f.keys.some((key) => key.startsWith(`function|${schema}.f`))
   )
   return {
     errors: [

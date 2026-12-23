@@ -192,7 +192,11 @@ export interface FunctionExplanation {
   function: { schema: string; name: string }
   /** Declared callers; absent when the function is not declared (verbatim grants are not guessed). */
   callers?: string[]
-  /** Database roles that get the derived EXECUTE (a platform form wins over the declared callers). */
+  /**
+   * Database roles that get the derived EXECUTE (a platform form wins over the declared callers).
+   * For a policy function these are the roles as which a verbatim policy runs it, not the roles
+   * that can call it: its closed schema gives them no USAGE, so a direct call is refused.
+   */
   roles?: { caller: string; role: string }[]
   /** The declared check in words. */
   check?: string

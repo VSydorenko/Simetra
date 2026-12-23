@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
 import { PLATFORM_ROLES } from "simetra/model"
 import { acceptDebt, catalog, metaFiles, project, uuid } from "./helpers"
+import {
+  DOCS_GRANT,
+  POLICY_DEBT,
+  POLICY_FUNCTION,
+  READ_POLICY,
+  policyFiles,
+} from "./fixtures/policy-function"
 
 /**
  * `USAGE` на схему застосунку (платформна спека §6.7): кожному отримувачу
@@ -81,6 +88,24 @@ describe("USAGE on the application schema", () => {
         `GRANT USAGE ON SCHEMA scopes TO ${COMMAND};`,
       ].sort()
     )
+  })
+
+  // Рядок ролі запиту на закриту схему відкрив би прямий виклик: `EXECUTE` на
+  // функцію політики вона має (спека декларацій функцій §5.8).
+  it("is not generated for the closed schema of a policy function", async () => {
+    const result = await compile(
+      policyFiles(
+        POLICY_FUNCTION() +
+          READ_POLICY("simetra_user, simetra_command, app_bridge") +
+          DOCS_GRANT(),
+        POLICY_DEBT()
+      )
+    )
+    expect(result.diagnostics).toEqual([])
+    expect(result.model!.sqlUnits.map((u) => u.sql)).toContain(
+      "GRANT EXECUTE ON FUNCTION sets.f() TO simetra_user;"
+    )
+    expect(schemaUsage(result.model!, "sets")).toEqual([])
   })
 
   it("leaves public and simetra to their own grants", async () => {

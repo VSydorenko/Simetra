@@ -330,7 +330,7 @@ describe("debt ratchet: policy functions", () => {
   // Функція політики — форма платформи (`ruledFunctions`): боргом не буває
   // навіть поза закритою оболонкою (її помилку дає `sql.closed-shell`), а
   // політики-викликачі й гранти прийнятої таблиці лишаються боргом.
-  const FUNCTION = "function:public.f()"
+  const FUNCTION = "function:sets.f()"
   const codes = async (sql: string, debt: readonly string[]) =>
     (await compile(policyFiles(sql, debt))).diagnostics.map((d) => [
       d.code,
@@ -376,6 +376,55 @@ describe("debt ratchet: policy functions", () => {
       ["sql.closed-shell", POLICY_SQL, "searchPath"],
     ])
   })
+
+  // Ремонт `sql.closed-function-call`: функції переїхали із закритої схеми, а
+  // в боргових викликачах змінилась лише назва схеми. Ідентичність одиниці тіла
+  // не містить, тож прийнятий борг лишається тим самим.
+  it.each<{ schema: string; expected: unknown[] }>([
+    {
+      schema: "sets",
+      expected: [
+        ["sql.closed-function-call", POLICY_SQL, "function:public.w()"],
+        ["sql.closed-function-call", POLICY_SQL, "trigger:public.docs.t"],
+      ],
+    },
+    { schema: "app", expected: [] },
+  ])(
+    "debt callers of functions in the schema $schema stay the same accepted debt",
+    async ({ schema, expected }) => {
+      const files = policyFiles(
+        POLICY_FUNCTION() +
+          CALLERS +
+          `CREATE FUNCTION ${schema}.h() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT 1 $$;\n` +
+          `CREATE FUNCTION ${schema}.touch() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$ BEGIN RETURN NEW; END $$;\n` +
+          `CREATE FUNCTION public.w() RETURNS int LANGUAGE sql AS $$ SELECT ${schema}.h() $$;\n` +
+          `CREATE TRIGGER t BEFORE INSERT ON public.docs FOR EACH ROW EXECUTE FUNCTION ${schema}.touch();\n`,
+        [
+          ...POLICY_DEBT(),
+          "function:public.w()",
+          "trigger:public.docs.t",
+        ].sort()
+      )
+      files.set(
+        POLICY_SQL.replace(/\.sql$/, ".functions.json"),
+        JSON.stringify({
+          functions: ["h", "touch"].map((name, n) => ({
+            id: uuid(7301 + n),
+            function: { schema, name },
+            callers: [],
+          })),
+        })
+      )
+      const { diagnostics } = await compile(files)
+      expect(
+        diagnostics.map((d) => [
+          d.code,
+          d.file,
+          d.params?.unit ?? d.params?.identity,
+        ])
+      ).toEqual(expected)
+    }
+  )
 })
 
 describe("a grant to an external role on an application object is a declaration, not debt (ADR-0160)", () => {
