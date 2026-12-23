@@ -2,9 +2,19 @@ import { type CommandError } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
 import { JOURNAL_MAX } from "../types"
-import { TASK, key, S, settle, watch, mutationOf } from "./core-support"
 import {
+  TASK,
+  key,
+  S,
+  settle,
+  watch,
+  mutationOf,
+  taskValues,
+} from "./core-support"
+import {
+  EPOCH,
   K,
+  OTHER_EPOCH,
   harness,
   type Harness,
   rowOf,
@@ -805,6 +815,151 @@ describe("the version of a key queue successor on the version path (client-write
       expectedVersion: version + 1,
     })
   })
+})
+
+/*
+ * Базою є пара «номер і епоха» (`client-write.md` «`update`: база — клітинки й
+ * версія»). Епоху на дроті судить `overlay-epoch.test.ts`, а тут — чи рушив
+ * версію власний запис черги: рухає лише мутацію своєї епохи. Рушена чужа мутація
+ * тихо стерла б значення, якого її автор не бачив.
+ */
+describe("the version epoch of a queued mutation", () => {
+  const versions = (h: Harness) =>
+    h.port.requests.map(
+      (r) => (r.operation as { expectedVersion?: number }).expectedVersion
+    )
+
+  /** Lets every held `run` go until the queue is empty. */
+  const drain = async (h: Harness, runs: number) => {
+    for (let i = 0; i < runs; i++) {
+      h.port.release()
+      await settle()
+    }
+  }
+
+  it("two mutations of different epochs and an equal number: only the one of the answer's epoch moves", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, versionEpoch: EPOCH }
+    )
+    const foreignMark = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+      versionEpoch: OTHER_EPOCH,
+    })
+    const foreignEdit = h.core.update(
+      TASK,
+      K,
+      { notes: "old draft" },
+      { expectedVersion: version, versionEpoch: OTHER_EPOCH }
+    )
+    const own = h.core.update(
+      TASK,
+      K,
+      { notes: "own" },
+      { expectedVersion: version, versionEpoch: EPOCH }
+    )
+    await drain(h, 4)
+    expect(await first.settled).toMatchObject({ ok: true })
+    for (const foreign of [foreignMark, foreignEdit])
+      expect(await foreign.settled).toMatchObject({
+        ok: false,
+        error: { code: "command.conflict", reason: "version" },
+      })
+    expect(await own.settled).toMatchObject({ ok: true })
+    expect(versions(h)).toEqual([version, version, version, version + 1])
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({ notes: "own" })
+  })
+
+  /** Another key switches the session: the row of `K` stays in `EPOCH`. */
+  async function switched(h: Harness) {
+    h.fake.insert(TASK, taskValues(2))
+    const other = h.core.view({ kind: "keys", object: TASK, keys: [key(2)] })
+    watch(other)
+    await settle()
+    return async () => {
+      h.fake.epoch = OTHER_EPOCH
+      other.refresh()
+      await settle()
+      expect(h.inspect.versionEpochs().current).toBe(OTHER_EPOCH)
+    }
+  }
+
+  it("no epoch of the caller: the number of the held row belongs to the row's epoch, not to the session's", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    const switchEpoch = await switched(h)
+    h.port.hold = true
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      // Пару нової епохи дано явно: інакше сервер відхилив би й першу.
+      { expectedVersion: version, versionEpoch: OTHER_EPOCH }
+    )
+    await switchEpoch()
+    expect(shown(rowOf(card))).toMatchObject({ version, versionEpoch: EPOCH })
+    const second = h.core.update(
+      TASK,
+      K,
+      { notes: "over the old row" },
+      { expectedVersion: version }
+    )
+    await drain(h, 2)
+    expect(await first.settled).toMatchObject({ ok: true })
+    expect(await second.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(versions(h)).toEqual([version, version])
+  })
+
+  it("no epoch of the caller and another number than the held row's: the session's epoch", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    const switchEpoch = await switched(h)
+    const newer = h.fake.edit(TASK, K, { title: "restored" })
+    await switchEpoch()
+    expect(shown(rowOf(card))).toMatchObject({ version, versionEpoch: EPOCH })
+    expect(newer).not.toBe(version)
+    h.port.hold = true
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: newer }
+    )
+    const second = h.core.update(
+      TASK,
+      K,
+      { notes: "b" },
+      { expectedVersion: newer }
+    )
+    await drain(h, 2)
+    expect(await first.settled).toMatchObject({ ok: true })
+    expect(await second.settled).toMatchObject({ ok: true })
+    expect(versions(h)).toEqual([newer, newer + 1])
+  })
+
+  it.each([null, "", "x", 7, "E".repeat(64)])(
+    "a versionEpoch that is not an epoch (%j) is data.version-required, before the journal and the transport",
+    async (versionEpoch) => {
+      const h = harness()
+      const { version } = await mounted(h)
+      const options = { expectedVersion: version, versionEpoch } as never
+      const refusal = expect.objectContaining({ code: "data.version-required" })
+      expect(() => h.core.update(TASK, K, { title: "x" }, options)).toThrow(
+        refusal
+      )
+      expect(() => h.core.markDeletion(TASK, K, true, options)).toThrow(refusal)
+      expect(h.port.runs).toBe(0)
+      expect(h.inspect.mutations()).toHaveLength(0)
+    }
+  )
 })
 
 /*

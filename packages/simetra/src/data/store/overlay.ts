@@ -26,7 +26,7 @@ import {
   nextMutationId,
 } from "./closed-mutation"
 import { NO_DEFECTS, type Defects } from "./defects"
-import { heldEpoch, markedSince } from "./epoch"
+import { heldEpoch, isVersionEpoch, markedSince } from "./epoch"
 import {
   outside,
   outsideStatus,
@@ -95,6 +95,8 @@ interface Base {
   readonly checked: boolean
   /** The `expectedVersion` the attempt sends. */
   readonly version: number
+  /** The version epoch `version` belongs to; `null` — not known. */
+  readonly epoch: string | null
 }
 
 /*
@@ -111,6 +113,18 @@ interface Base {
 export interface UpdateOptions {
   /** The confirmed version of the key the edit is based on. */
   readonly expectedVersion: number
+  /**
+   * The row version epoch `expectedVersion` belongs to, as the row showed it
+   * (`RowView.versionEpoch`) or the last own write left it
+   * (`MutationResult.versionEpoch`). A draft that outlives the shown row
+   * must pass the pair, taken when the edit began; a command over the row
+   * shown now may omit it. Without it the core takes the epoch of the
+   * stored row while its version equals `expectedVersion`, else the epoch of
+   * the session. That fallback is not a protection: it does not see a row
+   * already re-read in a new epoch under the same number. A value that is not
+   * an epoch is `DataError` `data.version-required`.
+   */
+  readonly versionEpoch?: string
   /**
    * The value the user saw in each field of `values` when the edit began
    * (its base cell, in the main language); a field without one is `DataError`
@@ -137,6 +151,13 @@ export interface MarkDeletionOptions {
    * version moves it to the one it left (`client-write.md` «Черга ключа запису й доказ бази»).
    */
   readonly expectedVersion: number
+  /**
+   * The row version epoch `expectedVersion` belongs to, by the rule of
+   * {@link UpdateOptions.versionEpoch}: a mark of the row shown now may omit
+   * it, a mark decided over an older view must pass the pair; the fallback is
+   * not a protection.
+   */
+  readonly versionEpoch?: string
 }
 
 /** The options of `updateLine` (`docs/architecture/client-write.md` «Дельта ТЧ»). */
@@ -308,6 +329,11 @@ interface Attempt {
   live: boolean
   /** The `expectedVersion` the attempt sends, chosen at its start. */
   version: number
+  /**
+   * The version epoch `version` belongs to (`client-write.md` «Версія
+   * спроби»), never set without it; `null` — not known, nothing is sent.
+   */
+  epoch: string | null
   /** The one retry of the version path was taken (`client-write.md` «Конфлікт»). */
   rebased: boolean
   token: GenerationToken
@@ -378,7 +404,7 @@ interface Attempt {
  * rule of `rows` are added there, once for every path.
  */
 type Settle =
-  | Omit<Extract<MutationResult, { ok: true }>, "key">
+  | Omit<Extract<MutationResult, { ok: true }>, "key" | "versionEpoch">
   | Extract<MutationResult, { ok: false }>
 
 /** The state a refusal leaves in the journal. */
@@ -485,8 +511,8 @@ interface JournalEntry {
    */
   expectedVersion: number
   /**
-   * The version epoch at the call: `expectedVersion` belongs to it, also in
-   * a later `retry`.
+   * The version epoch `expectedVersion` belongs to, also in a later `retry`:
+   * by `callEpochOf` at the call.
    */
   readonly callEpoch: string | null
   /**
@@ -517,7 +543,10 @@ type EntrySpec = Pick<
   "object" | "key" | "action" | "root" | "values" | "expectedVersion"
 > &
   Partial<
-    Pick<JournalEntry, "mark" | "delta" | "creatorMember" | "based" | "cells">
+    Pick<
+      JournalEntry,
+      "mark" | "delta" | "creatorMember" | "based" | "cells" | "callEpoch"
+    >
   >
 
 /** What a mutation needs to cover a refusal, in the journal or before it. */
@@ -986,6 +1015,7 @@ export function createOverlay(deps: {
       scope: startScope(entry),
       live: true,
       version: 0,
+      epoch: null,
       rebased: false,
       token: session.childToken(() => attempt.live),
       entry: undefined,
@@ -1012,6 +1042,11 @@ export function createOverlay(deps: {
                 key: attempt.key,
                 rows: result.rows.map((row) => shownRow(object, row)),
                 writtenVersions: result.writtenVersions,
+                // Епоха без номера — не пара: невідомі вони лише разом.
+                versionEpoch:
+                  result.writtenVersions[0] === undefined
+                    ? undefined
+                    : attempt.written?.epoch,
               }
             : result
         )
@@ -1116,6 +1151,30 @@ export function createOverlay(deps: {
   }
 
   /**
+   * The epoch the caller's `expectedVersion` belongs to (`client-write.md`
+   * «Версія спроби»): the caller's; without it the one of the stored row whose
+   * version it is; else the session's.
+   */
+  function callEpochOf(
+    action: "update" | "markDeletion",
+    o: ObjectState,
+    key: Key,
+    options: UpdateOptions | MarkDeletionOptions
+  ): string | null {
+    const { expectedVersion, versionEpoch } = options
+    // Не-епоха не дорівнює жодній епосі, тож тихо стала б «іншою».
+    if (versionEpoch !== undefined && !isVersionEpoch(versionEpoch))
+      throw new DataError(
+        "data.version-required",
+        what`${ident(action)} on ${ident(o.name)} got a versionEpoch that is not a row version epoch`
+      )
+    const e = o.rows.get(key)
+    // Рядок ще може стояти в епосі до перемикання, і номер викликача — з неї.
+    const held = e?.version === expectedVersion ? e.versionEpoch : null
+    return versionEpoch ?? held ?? session.versions.current()
+  }
+
+  /**
    * The one way a new mutation enters the journal (`client-write.md`,
    * «Допуск»): a refusal of the judgement is the result; otherwise the entry
    * is placed and begins, or — the key busy — waits in its queue, not merged
@@ -1133,8 +1192,8 @@ export function createOverlay(deps: {
       creatorMember: undefined,
       based: false,
       cells: new Map(),
-      ...spec,
       callEpoch: session.versions.current(),
+      ...spec,
       policy: "await",
       // Стан до старту: передачу бази судять раніше, ніж `begin`.
       state: "queued",
@@ -1258,7 +1317,8 @@ export function createOverlay(deps: {
    * Inside a `commit`: the one rule of the version in the key queue
    * (`client-write.md` «Черга ключа запису й доказ бази»). An own `ok` write
    * took the row from `before` to `after`, so a newer mutation still waiting
-   * that was made over `before` sends `after`. A foreign change leaves
+   * that was made over `before` in the epoch of the answer (`callEpoch`, also
+   * one the caller gave) sends `after`. A foreign change leaves
    * `before` unequal, and the server refuses the caller's version honestly.
    */
   function moveVersions(entry: JournalEntry, attempt: Attempt) {
@@ -1560,18 +1620,21 @@ export function createOverlay(deps: {
    * The cells of the entry against one row (`client-write.md` «`update`: база — клітинки й
    * версія»): `diverged` — a cell not equal to the row; `checked` — every
    * cell compared (a field the row lacks, or that `fresh` refuses, checks
-   * nothing); the version is the row's only when every cell is checked, else
-   * the mutation's own.
+   * nothing); the version and its epoch are the row's only when every cell is
+   * checked, else the mutation's own.
    */
   function against(
     entry: JournalEntry,
-    row: { values: Values; version: number } | undefined,
+    row:
+      | { values: Values; version: number; versionEpoch?: string | null }
+      | undefined,
     fresh: (field: string) => boolean
   ): Base {
     const caller = {
       diverged: false,
       checked: entry.cells.size === 0,
       version: entry.expectedVersion,
+      epoch: entry.callEpoch,
     }
     if (row === undefined || entry.cells.size === 0) return caller
     let checked = 0
@@ -1581,11 +1644,12 @@ export function createOverlay(deps: {
         return { ...caller, diverged: true }
       checked++
     }
-    const all = checked === entry.cells.size
+    if (checked !== entry.cells.size) return caller
     return {
       diverged: false,
-      checked: all,
-      version: all ? row.version : entry.expectedVersion,
+      checked: true,
+      version: row.version,
+      epoch: row.versionEpoch ?? null,
     }
   }
 
@@ -1604,7 +1668,11 @@ export function createOverlay(deps: {
       return against(entry, undefined, () => false)
     return against(
       entry,
-      { values: e.row.values, version: e.version },
+      {
+        values: e.row.values,
+        version: e.version,
+        versionEpoch: heldEpoch(e.versionEpoch),
+      },
       (field) => !o.lazyFields.includes(field) || !lazyFieldStale(e, field)
     )
   }
@@ -1729,7 +1797,7 @@ export function createOverlay(deps: {
     // не може сказати `not_applied` (`docs/architecture/client-write.md` «Помилки»).
     attempt.sent = true
     attempt.answered = undefined
-    source.run(operation()).then(
+    source.run({ operation: operation(), epoch: attempt.epoch }).then(
       (result) => {
         attempt.answered = result.ok ? "applied" : fateOf(result.error)
         onResult(entry, attempt, result)
@@ -2040,8 +2108,8 @@ export function createOverlay(deps: {
    * re-read by key — the card form for a lazy field — and in the `commit`
    * that settles the re-read the cells are checked against the row the
    * re-read answered (not the store, so a key without an owner too). Every
-   * cell checked and equal to a row of another version
-   * — the same attempt goes once more with that version and the same
+   * cell checked and equal to a row of another pair (version, epoch)
+   * — the same attempt goes once more with that pair and the same
    * fields; otherwise it settles `conflict` with the refusal. The
    * mutation stays `pending` meanwhile, the attempt holds the key.
    */
@@ -2065,8 +2133,18 @@ export function createOverlay(deps: {
         // звірено.
         const base =
           entry.values === undefined ? undefined : answered(entry, outcome)
-        if (base?.checked === true && base.version !== attempt.version) {
-          attempt.version = base.version
+        // Пара, а не номер: після відновлення бази рядок з рівною базою може
+        // мати той самий номер в іншій епосі, і чесна правка мусить пройти.
+        if (
+          base?.checked === true &&
+          (base.version !== attempt.version || base.epoch !== attempt.epoch)
+        ) {
+          if (!defects.has("retry-keeps-pair")) {
+            attempt.version = base.version
+            attempt.epoch = defects.has("retry-left-epoch")
+              ? session.versions.previous()
+              : base.epoch
+          }
           dispatch(
             entry,
             attempt,
@@ -2270,7 +2348,12 @@ export function createOverlay(deps: {
       proceed(
         entry,
         attempt,
-        { diverged: false, checked: false, version: entry.expectedVersion },
+        {
+          diverged: false,
+          checked: false,
+          version: entry.expectedVersion,
+          epoch: entry.callEpoch,
+        },
         admitted
       )
       return
@@ -2388,6 +2471,9 @@ export function createOverlay(deps: {
         diverged: built.error !== undefined,
         checked: true,
         version: subset.ownerVersion,
+        // Підтверджений набір епоху має: ТЧ, якої відповідь без епохи
+        // (репліка), пишеться з епохою вже підтвердженої шапки.
+        epoch: subset.versionEpoch,
       },
       admitted,
       built.error
@@ -2538,6 +2624,7 @@ export function createOverlay(deps: {
       return
     }
     attempt.version = base.version
+    attempt.epoch = base.epoch
     entry.state = "pending"
     queueFor(entry.object, entry.key).busy = attempt
     changed(entry)
@@ -3013,6 +3100,7 @@ export function createOverlay(deps: {
           "data.version-required",
           what`update on ${on} has no valid expectedVersion`
         )
+      const callEpoch = callEpochOf("update", o, key, options)
       // Ім'я поза каталогом — дефект викликача: синхронно, до журналу й
       // транспорту, а не відмовою `settled`. Значення, що не кодується, —
       // відмова `command.invalid` з `path` (`client-write.md` «Помилки»), її дає спроба.
@@ -3058,6 +3146,7 @@ export function createOverlay(deps: {
           key,
           rows: [undefined],
           writtenVersions: [undefined],
+          versionEpoch: undefined,
         })
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту.
@@ -3070,6 +3159,7 @@ export function createOverlay(deps: {
         based,
         cells: cellsOf(sent, baseValues),
         expectedVersion,
+        callEpoch,
       })
     },
 
@@ -3156,6 +3246,7 @@ export function createOverlay(deps: {
           "data.version-required",
           what`markDeletion on ${on} has no valid expectedVersion`
         )
+      const callEpoch = callEpochOf("markDeletion", o, key, options)
       const mapped = operationToWire(index, {
         action: "markDeletion",
         object: o.ref,
@@ -3176,6 +3267,7 @@ export function createOverlay(deps: {
         values: sent,
         mark,
         expectedVersion,
+        callEpoch,
       })
     },
 

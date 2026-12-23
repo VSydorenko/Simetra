@@ -15,11 +15,16 @@ import {
 
 const KEY = "00000000-0000-4000-8000-000000000001"
 
-const rowAt = (version: number, values = { title: "server" }): ShownRow => ({
+const rowAt = (
+  version: number,
+  values = { title: "server" },
+  versionEpoch?: string
+): ShownRow => ({
   key: KEY,
   state: "synced",
   stale: false,
   version,
+  ...(versionEpoch === undefined ? {} : { versionEpoch }),
   values,
   staleFields: [],
   fields: {},
@@ -65,12 +70,14 @@ const edit = (
   field: string,
   value: unknown,
   version: number | undefined,
-  error?: CommandError
+  error?: CommandError,
+  versionEpoch?: string
 ) =>
   store.edit({
     field,
     value,
     version,
+    versionEpoch,
     writable: "ok",
     error,
   })
@@ -79,7 +86,8 @@ const edit = (
 function send(store: DraftStore) {
   store.sent()
   const attempt = store.attempt()
-  return (version: number | undefined) => store.confirmed(attempt, version)
+  return (version: number | undefined, versionEpoch?: string) =>
+    store.confirmed(attempt, version, versionEpoch)
 }
 
 /** A draft with an edit that the codec refused, over version 5. */
@@ -111,7 +119,14 @@ describe("правка поля, яке ядро не дає писати (#1156
     field: string,
     writable: WritableAnswer,
     version = 6
-  ) => store.edit({ field, value: "mine", version, writable })
+  ) =>
+    store.edit({
+      field,
+      value: "mine",
+      version,
+      versionEpoch: undefined,
+      writable,
+    })
   const over = (store: DraftStore) => store.view(factsOver(rowAt(6)))
 
   it.each<WritableAnswer>([
@@ -131,7 +146,10 @@ describe("правка поля, яке ядро не дає писати (#1156
     expect(store.getState()).toBe(before)
     expect(calls).toBe(0)
     expect(editAs(store, "notes", "ok")).toBe("ok")
-    expect(over(store)).toMatchObject({ edited: new Set(["notes"]), base: 6 })
+    expect(over(store)).toMatchObject({
+      edited: new Set(["notes"]),
+      base: { version: 6 },
+    })
   })
 
   it.each([5, 6])(
@@ -142,7 +160,7 @@ describe("правка поля, яке ядро не дає писати (#1156
       expect(editAs(store, "notes", "stale-field")).toBe("stale-field")
       expect(over(store)).toMatchObject({
         edited: new Set(["title"]),
-        base: version,
+        base: { version: version },
       })
     }
   )
@@ -151,7 +169,10 @@ describe("правка поля, яке ядро не дає писати (#1156
     const store = createDraftStore()
     edit(store, "notes", "first", 5)
     expect(editAs(store, "notes", "stale-field")).toBe("ok")
-    expect(over(store)).toMatchObject({ values: { notes: "mine" }, base: 5 })
+    expect(over(store)).toMatchObject({
+      values: { notes: "mine" },
+      base: { version: 5 },
+    })
   })
 })
 
@@ -165,7 +186,7 @@ describe("вигляд чернетки — єдина перевірка пок
       edited: new Set(["title", "notes"]),
       shown: row,
       values: { title: "secret", notes: "secret too long" },
-      base: 5,
+      base: { version: 5 },
       fieldErrors: { title: invalid("title"), notes: invalid("notes") },
       error: invalid("title"),
     })
@@ -187,7 +208,7 @@ describe("вигляд чернетки — єдина перевірка пок
     // Рядок знову видно — правки, база й відмова кодека на місці.
     expect(store.view(factsOver(rowAt(5)))).toMatchObject({
       values: { title: "secret", notes: "secret too long" },
-      base: 5,
+      base: { version: 5 },
       fieldErrors: { notes: invalid("notes") },
     })
   })
@@ -260,7 +281,13 @@ const OWN = {
   succeeded: {
     id: "m1",
     state: "settled",
-    result: { ok: true, key: KEY, rows: [], writtenVersions: [] },
+    result: {
+      ok: true,
+      key: KEY,
+      rows: [],
+      writtenVersions: [],
+      versionEpoch: undefined,
+    },
   },
   over: {
     id: "m1",
@@ -423,7 +450,7 @@ describe("один запис чернетки", () => {
     const store = edited(5)
     expect(store.view(factsOver(rowAt(6), { own }))).toMatchObject({
       storeAhead: ahead,
-      base: 5,
+      base: { version: 5 },
     })
     expect(store.view(factsOver(rowAt(5), { own })).storeAhead).toBe(false)
   })
@@ -456,7 +483,7 @@ describe("переходи чернетки", () => {
     expect(store.view(factsOver(rowAt(6)))).toMatchObject({
       values: { title: "B" },
       edited: new Set(["title"]),
-      base: 6,
+      base: { version: 6 },
     })
   })
 
@@ -472,7 +499,7 @@ describe("переходи чернетки", () => {
     })
     // Наступна чернетка починається з версії, яку користувач бачить.
     edit(store, "title", "B", 7)
-    expect(store.view(factsOver(rowAt(7))).base).toBe(7)
+    expect(store.view(factsOver(rowAt(7))).base).toEqual({ version: 7 })
   })
 
   it.each<[string, DraftFacts]>([
@@ -500,9 +527,9 @@ describe("переходи чернетки", () => {
     const other = edited()
     other.sent()
     const before = store.getState()
-    store.confirmed(other.attempt(), 6)
+    store.confirmed(other.attempt(), 6, undefined)
     expect(store.getState()).toBe(before)
-    store.confirmed(attempt, 6)
+    store.confirmed(attempt, 6, undefined)
     expect(store.view(factsOver(rowAt(6))).edited).toEqual(new Set())
   })
 
@@ -523,6 +550,101 @@ describe("переходи чернетки", () => {
     edit(store, "title", "newer", 6)
     expect(calls).toBe(1)
   })
+})
+
+// Номер порівнянний лише в межах епохи версій (#1176): база — пара.
+describe("база чернетки — номер і епоха", () => {
+  const E = "e".repeat(64)
+  const F = "f".repeat(64)
+  const editIn = (
+    store: DraftStore,
+    field: string,
+    versionEpoch: string | undefined,
+    version = 5
+  ) => edit(store, field, "mine", version, undefined, versionEpoch)
+  /** The draft gives the writer exactly this pair. */
+  const expectSent = (
+    store: DraftStore,
+    pair: { expectedVersion: number; versionEpoch?: string }
+  ) =>
+    expect(store.sent()).toStrictEqual({
+      values: expect.anything() as unknown,
+      ...pair,
+    })
+
+  it("початок правки: пара показаного рядка; наступні правки її не рухають", () => {
+    const store = createDraftStore()
+    editIn(store, "title", E)
+    editIn(store, "notes", F, 4)
+    expect(store.view(factsOver(rowAt(5, undefined, E))).base).toEqual({
+      version: 5,
+      versionEpoch: E,
+    })
+    expectSent(store, {
+      expectedVersion: 5,
+      versionEpoch: E,
+    })
+  })
+
+  // Пара рухається цілою: ні новий номер зі старою епохою, ні навпаки.
+  it.each<
+    [
+      string,
+      [number | undefined, string | undefined],
+      { expectedVersion: number; versionEpoch?: string },
+    ]
+  >([
+    ["інша епоха", [3, F], { expectedVersion: 3, versionEpoch: F }],
+    ["версія без епохи", [6, undefined], { expectedVersion: 6 }],
+    ["без версії", [undefined, F], { expectedVersion: 5, versionEpoch: E }],
+  ])("власний успіх, %s: база пізнішої правки", (_, answer, expected) => {
+    const store = createDraftStore()
+    editIn(store, "title", E)
+    const confirm = send(store)
+    editIn(store, "title", E)
+    confirm(...answer)
+    expectSent(store, expected)
+  })
+
+  it("rebase: пара прийнятого рядка, також коли номер той самий чи епохи немає", () => {
+    const store = createDraftStore()
+    editIn(store, "title", E)
+    store.rebase({ version: 5, versionEpoch: F })
+    expectSent(store, {
+      expectedVersion: 5,
+      versionEpoch: F,
+    })
+    store.rebase({ version: 6, versionEpoch: undefined })
+    expectSent(store, { expectedVersion: 6 })
+  })
+
+  // Значення рядка в усіх випадках ті самі: судить лише пара.
+  it.each<[string, string | undefined, number, string | undefined, boolean]>([
+    ["той самий номер, інша епоха", E, 5, F, true],
+    ["менший номер, інша епоха", E, 4, F, true],
+    ["та сама пара", E, 5, E, false],
+    ["вищий номер тієї самої епохи", E, 6, E, true],
+    ["той самий номер, рядок без епохи", E, 5, undefined, false],
+    ["той самий номер, база без епохи", undefined, 5, F, false],
+  ])(
+    "%s: storeAhead, serverRead і «Перезаписати»",
+    (_, base, v, row, newer) => {
+      const store = createDraftStore()
+      editIn(store, "title", base)
+      const facts = (own?: DraftFacts["own"]) =>
+        factsOver(rowAt(v, undefined, row), { own })
+      expect(store.view(facts())).toMatchObject({
+        state: "idle",
+        storeAhead: newer,
+      })
+      expect(store.view(facts(conflict))).toMatchObject({
+        state: "conflict",
+        storeAhead: false,
+        serverRead: newer,
+        canOverwrite: newer,
+      })
+    }
+  )
 })
 
 // Оракул — журнал правок: кожна правка пам'ятає лише, чи її збережено. Ні
@@ -629,7 +751,7 @@ describe("властивості чернетки над випадковими 
             // «Повторити» журналу: нова спроба зі старими правками.
             if (last === undefined || last.of !== oracle) break
             const mark = store.attempt()
-            attempt(last.carries, (v) => store.confirmed(mark, v))
+            attempt(last.carries, (v) => store.confirmed(mark, v, undefined))
             break
           }
           case "answer": {
@@ -665,7 +787,7 @@ describe("властивості чернетки над випадковими 
           case "rebase":
             // «Перезаписати»: нова база й одразу нова спроба.
             if (!writable) break
-            store.rebase(version)
+            store.rebase({ version, versionEpoch: undefined })
             oracle.base = version
             rebased = true
             attempt([...oracle.edits], send(store))
@@ -697,7 +819,8 @@ describe("властивості чернетки над випадковими 
             .filter((e) => e.refused)
             .map((e) => e.field)
             .sort(),
-          base: oracle.base,
+          base:
+            oracle.base === undefined ? undefined : { version: oracle.base },
           canSave: expected.length > 0 && expected.every((e) => !e.refused),
           canCancel: expected.length > 0,
           storeAhead: oracle.base !== undefined && version > oracle.base,

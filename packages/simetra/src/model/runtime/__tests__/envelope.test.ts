@@ -1473,6 +1473,33 @@ describe("data envelope", () => {
     })
   })
 
+  // Обидві гілки `run` — окремі суворі схеми: поле й межу тримає кожна.
+  describe.each([
+    ["operation", { operation: op }],
+    ["batch", { batch: [op] }],
+  ])("versionEpoch of a run with %s", (_, body) => {
+    const request = (extra: object) => ({
+      subject: "s",
+      request: { type: "run", ...body, ...extra },
+    })
+    it.each<[string, boolean, object]>([
+      ["absent", true, {}],
+      ["64 hex", true, { versionEpoch: EPOCH }],
+      ["63 hex", false, { versionEpoch: EPOCH.slice(1) }],
+      ["65 hex", false, { versionEpoch: `${EPOCH}0` }],
+      ["upper case", false, { versionEpoch: EPOCH.toUpperCase() }],
+      ["not hex", false, { versionEpoch: "g".repeat(64) }],
+      ["empty", false, { versionEpoch: "" }],
+      ["null", false, { versionEpoch: null }],
+      ["a number", false, { versionEpoch: 1 }],
+    ])("%s: %s", (_name, accepted, extra) => {
+      const parsed = dataRequestSchema.safeParse(request(extra))
+      expect(parsed.success).toBe(accepted)
+      // Схема не губить поля: інакше сервер не мав би чого звіряти.
+      if (parsed.success) expect(parsed.data.request).toMatchObject(extra)
+    })
+  })
+
   it("types a run as exactly one of operation and batch", () => {
     type Run = Extract<DataRequest["request"], { type: "run" }>
     // @ts-expect-error both forms together

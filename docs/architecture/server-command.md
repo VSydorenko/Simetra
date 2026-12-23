@@ -2,7 +2,7 @@
 
 Команда сервера T3: старт рантайму, сесія, межі входу, кроки, хуки, час,
 результат і помилки. Команда — виклик `runtime.run(session, operation | batch, {
-fullTabularArrays? })` (`packages/simetra/src/server/runtime.ts`) і фаза
+fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`) і фаза
 `ctx.run`. Оболонка транзакції, рядок режиму `write`, повтор з одним дедлайном і
 доля `COMMIT` — [server-transaction.md](server-transaction.md); межа тіла
 конверта й бюджет відповіді — [data-read.md](data-read.md) «Конверт і
@@ -173,6 +173,19 @@ fullTabularArrays? })` (`packages/simetra/src/server/runtime.ts`) і фаза
 7. Епоха версій — після записів, у тій самій транзакції
    ([client-write.md](client-write.md) «Версія рядка»). Немає епохи —
    `command.internal` і відкат: результат без неї не має законної форми.
+   Тут же звіряється опція `versionEpoch` — епоха, у якій викликач дістав
+   `expectedVersion` (обробник даних передає нею поле конверта `run`,
+   [client-write.md](client-write.md) «`update`: база — клітинки й версія»).
+   Коли вона відрізняється від епохи бази, а хоч одна операція має
+   `expectedVersion`, — відкат і `command.conflict` `reason: "version"` з
+   `object` першої такої операції, без `currentVersion`: номер іншої епохи
+   викликачу не порівнянний. Звірка одна на транзакцію й стоїть після всіх фаз,
+   зокрема фаз цілей позначки, і до `COMMIT`: відкочено і рядок, і цілі,
+   `afterCommit` не виконано, сигналу немає. Без опції та для пакета без
+   `expectedVersion` епоха не судиться; версії, які T3 читає сам (ланцюг
+   пакета, цілі позначки), епохи викликача не потребують. Коли різняться й
+   номери, раніше відмовляє фаза, і її `conflict` несе `currentVersion`
+   («Помилки», `command.conflict`).
 8. `COMMIT`, звільнення з'єднання, дії `afterCommit`.
 
 **Фаза запису** (`runPhase`, `packages/simetra/src/server/phase.ts`):
@@ -505,6 +518,9 @@ SQLSTATE у відповідь на `COMMIT` — відомий відкат і 
 **`command.conflict`.** Ядро кидає `P0001`, а не `40001`: `40001` T3 повторював би.
 
 - `reason` — `version`, `fields` чи `exists`; поточна версія — з `HINT`.
+  `currentVersion` належить епосі бази в мить відмови: з номером, який тримає
+  викликач, її не порівнюють, а рядок перечитують. Відмову `version` за епохою
+  версій дає T3, а не ядро, і поточної версії вона не несе («Кроки команди»).
 - `exists` — `create` з ключем видимого рядка, зокрема щойно створеного
   паралельно. Ключ невидимого рядка — `command.forbidden` `no-right`.
 

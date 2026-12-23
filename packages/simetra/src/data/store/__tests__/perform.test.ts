@@ -297,6 +297,72 @@ describe("perform: caller errors", () => {
   })
 })
 
+/*
+ * Операцію перебудовано поле за полем, а `versionEpoch` необов'язкове: його
+ * пропуску компілятор не покаже. Мутація чужої епохи версії черги не бере.
+ */
+describe("perform: the pair of the target reaches the journal", () => {
+  it.each([
+    { action: "update", payload: { values: { title: "second" } } },
+    { action: "markDeletion", payload: { mark: true } },
+  ])("$action", async ({ action, payload }) => {
+    for (const [versionEpoch, moved] of [
+      [EPOCH, true],
+      ["f".repeat(64), false],
+    ] as const) {
+      const t = await opened()
+      const target = t.target(1)
+      t.port.hold = true
+      const first = t.h.core.perform(TASK, "update", target, {
+        values: { title: "first" },
+      })
+      const second = t.h.core.perform(
+        TASK,
+        action,
+        { ...target, versionEpoch },
+        payload
+      )
+      for (let i = 0; i < 2; i++) {
+        t.port.release()
+        await settle()
+      }
+      const written = await first.settled
+      if (!written.ok) throw new Error("the first write is refused")
+      const [after] = written.writtenVersions
+      expect(after).toBeGreaterThan(target.expectedVersion)
+      expect(await second.settled).toMatchObject({ ok: moved })
+      expect(t.runs[1]).toMatchObject({
+        operation: {
+          action,
+          expectedVersion: moved ? after : target.expectedVersion,
+        },
+      })
+      t.unsubscribe()
+    }
+  })
+
+  it("a target of a selection with a versionEpoch that is not an epoch starts nothing", async () => {
+    const t = await opened()
+    for (const [action, payload] of [
+      ["update", { values: { title: "x" } }],
+      ["markDeletion", { mark: true }],
+    ] as const)
+      expect(
+        failure(() =>
+          t.h.core.perform(
+            TASK,
+            action,
+            [t.target(1), { ...t.target(2), versionEpoch: "x" }],
+            payload
+          )
+        )
+      ).toMatchObject({ code: "data.version-required" })
+    await settle()
+    expect(t.runs).toHaveLength(0)
+    t.unsubscribe()
+  })
+})
+
 describe("perform: dispatch", () => {
   it("update goes to update with the target and the values", async () => {
     const t = await opened()
