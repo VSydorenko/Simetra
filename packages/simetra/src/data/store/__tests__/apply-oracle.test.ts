@@ -646,13 +646,15 @@ describe("`lifts`: a partial read shows no older lazy value", () => {
     await answer()
     const { title, notes } = visibleRow(rows.get(ROW)!)!
     journal.check()
-    // Рядок 18 — саме порушення, коли рядок накрила позначка, а не чужий кошик.
-    const leaks = journal.violations.map(({ field }) => field)
-    expect(leaks).toEqual(mark === evict ? [] : ["notes"])
+    expect(journal.violations).toEqual([])
     reads.stop()
     core.close("disposed")
-    const values = { title: Number(title), notes: Number(notes) }
-    return { read: 20, seen: seen({ values }) }
+    return seen({
+      values: {
+        title: Number(title),
+        ...(notes === undefined ? {} : { notes: Number(notes) }),
+      },
+    })
   }
   type Lazy = Pick<Stage, "core">
   const hide = (st: Lazy) => commit(st, (w) => w.hide(TASK, [ROW]))
@@ -661,10 +663,7 @@ describe("`lifts`: a partial read shows no older lazy value", () => {
     "inserted hidden under the horizon": partial(evict, false),
     "loaded, then hidden": partial(hide, true),
   }
-  for (const [title, observe] of Object.entries(cells))
-    divergentCell({
-      ...{ divergence: 18, title: `a card ${title}` },
-      expected: seen({ values: { title: 20 } }),
-      observe,
-    })
+  it.each(Object.entries(cells))("a card %s", async (_, observe) => {
+    expect(await observe()).toEqual(seen({ values: { title: 20 } }))
+  })
 })

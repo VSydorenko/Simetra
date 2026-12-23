@@ -374,7 +374,7 @@ describe("a saved value whose confirming read was refused", () => {
 describe("a lazy value of an older version is a stale field", () => {
   it.each([
     ["a list read", (w: OpenRow) => w.reread()],
-    // Хвіст знімає `hide`; скинуте поле (рядок 18) — теж не прочитане.
+    // Хвіст знімає `hide`; скинуте ним поле — теж не прочитане.
     [
       "the tail",
       async (w: OpenRow) => {
@@ -402,4 +402,27 @@ describe("a lazy value of an older version is a stale field", () => {
     expect(writable()).toBe("ok")
     w.close()
   })
+})
+
+// І8. Позначку зняв хвіст списковою формою: старого значення він не довів.
+it("a lazy value the tail did not bring is gone, and the card reads the new one by itself", async () => {
+  const w = await openRow(BOTH, { kind: "card", ...AT })
+  const notes = () => {
+    const shown = w.view.getSnapshot().rows[0]
+    return isValued(shown) ? shown.values.notes : shown?.state
+  }
+  expect(notes()).toBe("body 1")
+  w.hold()
+  w.commit((c) => c.hide(TASK, [K1]))
+  await settle()
+  expect(notes()).toBe("hidden")
+  w.fake.edit(TASK, K1, { notes: "new" })
+  for (const list of w.pending().filter(isKeys)) {
+    w.fake.take((other) => other === list).answer()
+    await settle()
+  }
+  expect([w.entry().hidden, notes()]).toEqual([false, undefined])
+  await w.drain()
+  expect(notes()).toBe("new")
+  w.close()
 })

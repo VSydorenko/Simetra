@@ -672,7 +672,7 @@ export const CELLS: readonly Cell[] = [
     [[], "write", WRITTEN],
     [[], "write", WRITTEN, moved],
     [[], "write", seen({ values: { title: 20, notes: 20 } }), { lazy: "read" }],
-    [[], "write", WRITTEN, { lazy: "not read", divergence: 18 }],
+    [[], "write", WRITTEN, { lazy: "not read" }],
     [[], "reject older-version", OLD_STILL, { version: "lower" }],
     [[], "reject older-version", OLD_STILL, lower],
     // Горизонт і мітка власника ТЧ, на відміну від `hideKeys`, EH не ставлять.

@@ -50,7 +50,7 @@ import {
 import type { ReadCollector } from "./oracles"
 import { T, grant, orgRoot, readRow, scopes, taskR } from "./rights-support"
 import { K1, OBJECT, S, harness, row } from "./store-support"
-import { DIVERGENCES, divergentCell, seen } from "./verdict-divergences"
+import { DIVERGENCES, seen } from "./verdict-divergences"
 import {
   CELLS,
   titleOf,
@@ -123,8 +123,6 @@ const evicted = (v: Violation) =>
 const certain = ({ source }: Violation) =>
   source?.under?.some((met) => met.held && !isHide(met.mark.by)) === true
 
-const LAZY = task.attributes.filter((a) => a.load === "lazy").map((a) => a.name)
-
 /** The visibility classes, each closed with its row of Appendix Б. */
 const CLASSES: readonly {
   readonly divergence: number
@@ -152,17 +150,6 @@ const CLASSES: readonly {
       wrote("writeBack", "live", v) &&
       isHide(v.mark?.by) &&
       metBy(v)?.held === true,
-  },
-  {
-    // Р20. Показав значення не його запис, а пізніше зняття; старше за
-    // позначку зняття її не вибачає.
-    divergence: 18,
-    is: (v) =>
-      LAZY.includes(v.field) &&
-      !(v.source?.shown === true && metBy(v) !== undefined) &&
-      v.mark !== undefined &&
-      (v.source?.outlived?.at ?? -1) >= v.mark.at &&
-      !certain(v),
   },
 ]
 
@@ -262,7 +249,7 @@ describe("no violation outside the rows of the report", () => {
         { numRuns, ...judgedRun(name), ...interruptWithin(RIGHTS_BUDGET_MS) }
       )
       if (searchOracles) return
-      expect([...fired].sort()).toEqual([1, 18, 2])
+      expect([...fired].sort()).toEqual([1, 2])
       for (const [what, count] of Object.entries(counts))
         expect(count, what).toBeGreaterThan(0)
       // `hideOwner` модель не ставить: його доводять кейси рядків ТЧ.
@@ -287,8 +274,8 @@ describe("no violation outside the rows of the report", () => {
       expect(classesOf(journal.violations)).toEqual([classOfRow(cell)])
     }
   )
-  it("every class has a leaking cell; 18 has the case below", () => {
-    const cells = new Set([18, ...leaking.map(classOfRow)])
+  it("every class has a leaking cell", () => {
+    const cells = new Set(leaking.map(classOfRow))
     expect(cells).toEqual(new Set(CLASSES.map((c) => c.divergence)))
   })
 
@@ -364,7 +351,7 @@ describe("no violation outside the rows of the report", () => {
       [1, 2],
     ],
     [
-      "a lift excuses a lazy value only from the marks before it",
+      "a lift without the lazy field leaves nothing of it for a later mark",
       {},
       ({ hide, epochs, put, now }) => {
         put(now(), { notes: "old" })
@@ -372,7 +359,7 @@ describe("no violation outside the rows of the report", () => {
         put(now())
         epochs.bury(keyId(OBJECT, K1))
       },
-      [18, "notes<buryNarrowed", "title<buryNarrowed"],
+      ["title<buryNarrowed"],
     ],
   ])("%s", (_, blind, act, classes) => {
     const h = watched(blind)
@@ -737,42 +724,43 @@ describe("the stored lines of a header that moved", () => {
 })
 
 // Знімає `hide` читання списку: ліниве значення лишилось від старшого.
-divergentCell({
-  divergence: 18,
-  title: "`hideKeys`, then a list read without the lazy field",
-  expected: seen({ values: { title: 20 } }),
-  observe() {
-    const { epochs, store, journal, hide, put } = watched()
-    const until = advanceTo(epochs)
-    put(until(10), { title: 10, notes: 10 })
-    hide()
-    put(until(20), { title: 20 })
-    journal.check()
-    const { title, notes } = visibleRow(store.get(K1)!)!
-    const values: Record<string, number> = { title: title as number }
-    if (notes !== undefined) values.notes = notes as number
-    if (notes !== undefined) expect(classesOf(journal.violations)).toEqual([18])
-    return { read: 20, seen: seen({ values }) }
-  },
+it("`hideKeys`, then a list read without the lazy field", () => {
+  const { epochs, store, journal, hide, put } = watched()
+  const until = advanceTo(epochs)
+  put(until(10), { title: 10, notes: 10 })
+  hide()
+  put(until(20), { title: 20 })
+  journal.check()
+  const { title, notes } = visibleRow(store.get(K1)!)!
+  const values: Record<string, number> = { title: title as number }
+  if (notes !== undefined) values.notes = notes as number
+  expect(seen({ values })).toEqual(seen({ values: { title: 20 } }))
+  expectClean(journal)
 })
 
 describe("scenarios over the core", () => {
   const CARD: ViewSpec = { kind: "card", object: TASK, key: K1 }
 
   // Втрата старої пари лінивого значення не покриває, втрата нової прибирає
-  // рядок цілком (Р-953-11). Заміна знімка ще й ховає рядок за ключем: після
-  // зняття списком старе значення видиме — рядок 18.
-  it.each<[string, MarkAuthor, boolean, number[], (w: World) => unknown]>([
-    ["the old pair", "hideKeys", true, [18], (w) => w.rights(scopes(T))],
+  // рядок цілком (Р-953-11). Заміна знімка ще й ховає рядок за ключем, а
+  // знімає позначку список, тож ліниве значення з ним не вертається.
+  it.each<
+    [
+      string,
+      MarkAuthor,
+      readonly [title?: string, notes?: string],
+      (w: World) => unknown,
+    ]
+  >([
+    ["the old pair", "hideKeys", ["moved"], (w) => w.rights(scopes(T))],
     [
       "the channel of the old pair",
       "purgeScope",
-      true,
-      [],
+      ["moved", "from S"],
       (w) => w.signals.fail({ kind: "auth", channel: CHANNEL }),
     ],
-    ["the new pair", "purgeScope", false, [], (w) => w.rights(scopes(S))],
-  ])("a moved row loses %s", async (_, by, stays, classes, lose) => {
+    ["the new pair", "purgeScope", [], (w) => w.rights(scopes(S))],
+  ])("a moved row loses %s", async (_, by, [title, lazy], lose) => {
     const w = await world(BOTH)
     w.fake.hold = undefined
     w.fake.insert(TASK, taskValues(1, { ref: K1, notes: "from S" }))
@@ -786,17 +774,20 @@ describe("scenarios over the core", () => {
     await settle()
     expect(w.rows.get(K1)!.scope).toBe(T)
     // Утримане перечитування: рядок прибирає сама втрата, а не відповідь.
-    if (!stays) w.fake.hold = (read) => read.object === TASK
+    if (title === undefined) w.fake.hold = (read) => read.object === TASK
     const before = w.journal.marks.length
     await lose(w)
     const placed = w.journal.marks.slice(before).map((mark) => mark.by)
     expect(placed).toContain(by)
     const notes = w.rows.get(K1)?.row?.values.notes
-    const kept = stays ? ["moved", "from S"] : [undefined, undefined]
-    expect([w.shown(), notes, w.fired()]).toEqual([...kept, classes])
-    if (stays) {
+    expect([w.shown(), notes, w.fired()]).toEqual([title, lazy, []])
+    if (title !== undefined) {
       const shown = w.core.view(CARD).getSnapshot().rows[0]
-      expect(isValued(shown) && shown.staleFields).toContain("notes")
+      // Старе значення показано застарілим; скинуте — не прочитане.
+      expect(isValued(shown) && shown.staleFields).toEqual(
+        lazy === undefined ? [] : ["notes"]
+      )
+      expect(w.core.writable(TASK, K1, "notes")).toBe("stale-field")
     }
     w.close()
   })

@@ -987,3 +987,48 @@ describe("ObjectStore close", () => {
     expect(h.store.drainTail()).toEqual([])
   })
 })
+
+describe("a read that lifts `hidden` keeps only what it brought", () => {
+  const E = "a".repeat(64)
+  const lazy = (e: RowEntry) => ({
+    notes: e.row?.values.notes,
+    version: e.lazyVersions.get("notes"),
+    epoch: e.lazyEpochs.get("notes"),
+  })
+  /** A card read of version 1, then `hide`; the start of a read before it. */
+  const hidden = () => {
+    const h = harness()
+    put(h, { ...row(K1, 1, { notes: "old" }), versionEpoch: E }, h.now(), true)
+    const before = h.now()
+    h.write((s) => h.store.hideKeys(s, [K1]))
+    return { h, before, e: h.store.get(K1)! }
+  }
+  const NONE = { notes: undefined, version: undefined, epoch: undefined }
+  const OLD = { notes: "old", version: 1, epoch: E }
+
+  it("a list read: the value, its version and its epoch are gone", () => {
+    const { h, e } = hidden()
+    put(h, { ...row(K1, 1), versionEpoch: E })
+    expect(e.stale.hidden).toBeUndefined()
+    expect(lazy(e)).toEqual(NONE)
+    expect(visibleRow(e)).toMatchObject({ title: "t1" })
+  })
+
+  it("a card read brings its own", () => {
+    const { h, e } = hidden()
+    const card = { ...row(K1, 2, { notes: "new" }), versionEpoch: E }
+    put(h, card, h.now(), true)
+    expect(lazy(e)).toEqual({ notes: "new", version: 2, epoch: E })
+  })
+
+  it("a read that does not lift, or finds no mark, keeps it", () => {
+    const { h, e, before } = hidden()
+    put(h, { ...row(K1, 1), versionEpoch: E }, before)
+    expect(e.stale.hidden).toBeDefined()
+    expect(lazy(e)).toEqual(OLD)
+    const shown = harness()
+    put(shown, { ...row(K1, 1, { notes: "old" }), versionEpoch: E }, 0, true)
+    put(shown, { ...row(K1, 1), versionEpoch: E })
+    expect(lazy(shown.store.get(K1)!)).toEqual(OLD)
+  })
+})

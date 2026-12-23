@@ -25,6 +25,7 @@ import {
   ORG,
   S,
   TASK,
+  isCard,
   isPage,
   key,
   seed,
@@ -1131,8 +1132,14 @@ describe("the rights part of SSR", () => {
     // rights з known знімка рендера й читання; другої частини `rights`
     // немає. Заміна знімка гідратації звужує задачі (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»):
     // читання того самого пакета надгробок відкидає, тримачі пари, що
-    // лишилась, перечитуються — названа ціна звуження.
-    expect(fake.requests.slice(from)).toEqual([6, 3, 1])
+    // лишилась, перечитуються — названа ціна звуження. Позначку звуження знімає
+    // читання списковою формою, тож ліниве поле скинуто, і картка дочитує його
+    // в останньому пакеті.
+    expect(fake.requests.slice(from)).toEqual([6, 3, 2])
+    const last = fake.log.filter((r) => r.request === from + 2)
+    expect(last.filter(isCard).map((r) => r.query)).toEqual([
+      expect.objectContaining({ id: key(3) }),
+    ])
     expect(fake.rightsReads).toEqual([undefined, rendered])
     expect(lost.getSnapshot()).toMatchObject({
       status: "purged",
