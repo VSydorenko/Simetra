@@ -144,6 +144,11 @@ describe("the places of А.4", () => {
 })
 
 type Stage = Awaited<ReturnType<typeof stageOf>>
+/** Every case ends by the observer: nothing older than a mark was shown. */
+function finish(st: Stage) {
+  st.close()
+  expect(st.journal.violations).toEqual([])
+}
 const NONE = { entry: "none", marks: [] } as const
 const LIVE = { entry: "live", marks: [] } as const
 const BURIED = { entry: "none", marks: ["K"] } as const
@@ -178,7 +183,7 @@ describe("the order of the answer, its repeats and other reads", () => {
     async observe() {
       const st = await settled()
       const got = st.look()
-      st.close()
+      finish(st)
       return { read: 27, seen: got }
     },
   })
@@ -202,7 +207,7 @@ describe("the order of the answer, its repeats and other reads", () => {
     expect(st.look()).toMatchObject({ values: { title: 15 }, owned: true })
     st.fake.edit(PROJECT, TARGET, { title: "20" })
     expect(await st.answer()).toMatchObject({ values: { title }, owned: true })
-    st.close()
+    finish(st)
   })
 
   it("a joined page lets go no target of the pages before it", async () => {
@@ -211,7 +216,7 @@ describe("the order of the answer, its repeats and other reads", () => {
     const st = await stageOf(append, "row", input, { project: TARGET })
     const kept = { removed: true, owned: true, values: { target: 10 } }
     expect(await st.answer()).toEqual(seen(kept))
-    st.close()
+    finish(st)
   })
 
   it("a rejected page repeats itself and the whole view, counted apart", async () => {
@@ -227,7 +232,7 @@ describe("the order of the answer, its repeats and other reads", () => {
     expect([first, st.subset().rereads - rereads]).toEqual([1, 1])
     expect(pages.length - first * 2).toBe(1)
     expect(st.look()).toMatchObject({ owned: true, required: null })
-    st.close()
+    finish(st)
   })
 })
 
@@ -241,7 +246,7 @@ describe("the marks of the apply itself and the proof of absence", () => {
       const reads = st.fake.log.length
       await st.release()
       expect([st.fake.log.length, st.look()]).toEqual([reads, seen({})])
-      st.close()
+      finish(st)
     }
   )
 
@@ -259,7 +264,7 @@ describe("the marks of the apply itself and the proof of absence", () => {
     await st.release()
     expect(st.subset().rereads).toBe(rereads)
     expect(st.look()).toMatchObject({ removed: false, required: null })
-    st.close()
+    finish(st)
   })
 
   it("applyKeys: a key the view does not own stays with its other holder", async () => {
@@ -274,7 +279,7 @@ describe("the marks of the apply itself and the proof of absence", () => {
     await st.answer()
     const { owners, removed } = st.rows.get(ROW)!
     expect([owners, removed]).toEqual([1, undefined])
-    st.close()
+    finish(st)
   })
 })
 
@@ -291,7 +296,7 @@ describe("a declared key without an entry", () => {
       await st.release()
       const back = { owned: true, removed: false, required: null }
       expect(st.look()).toMatchObject({ ...back, values: { title: 20 } })
-      st.close()
+      finish(st)
     }
   )
 
@@ -308,7 +313,7 @@ describe("a declared key without an entry", () => {
     const taken = kind === "card"
     const met = { owned: taken, hasNewRows: !taken, required: null }
     expect(st.look()).toMatchObject(met)
-    st.close()
+    finish(st)
   })
 
   it.each(places)(
@@ -326,7 +331,7 @@ describe("a declared key without an entry", () => {
       for (const read of st.puts.reads)
         expect(read).toBeGreaterThanOrEqual(purged)
       expect(st.look()).toMatchObject({ values: { title: 20 }, owned: true })
-      st.close()
+      finish(st)
     }
   )
 })
@@ -354,7 +359,7 @@ describe("a hidden target stays with the view and its tail shows it", () => {
     expect(st.look()).toEqual(seen({ ...hidden, hidden: false }))
     expect(refs()).toHaveProperty("values")
     expectClean(st.journal)
-    st.close()
+    finish(st)
   })
 })
 
@@ -378,7 +383,7 @@ describe("outside a view the result of `put` asks for nothing", () => {
     expect(st.puts.judged).toEqual(["row"])
     expect(st.look()).toEqual(seen({ removed: true, owned: true }))
     expect(st.rows.get(BEFORE)).toBeUndefined()
-    st.close()
+    finish(st)
   })
 
   it("the tail of the core: a row its older read brings", async () => {
@@ -394,7 +399,7 @@ describe("outside a view the result of `put` asks for nothing", () => {
     await settle()
     expect(st.puts.judged).toEqual(["row"])
     expect(st.look()).toMatchObject({ removed: true, required: null })
-    st.close()
+    finish(st)
   })
 })
 
@@ -416,7 +421,7 @@ describe("an incompatible object", () => {
         owned: held,
         required: null,
       })
-      st.close()
+      finish(st)
     }
   )
 
@@ -429,7 +434,7 @@ describe("an incompatible object", () => {
       return round === 0 && !isKeys(read) ? st.hole : undefined
     })
     expect(st.look()).toMatchObject({ removed: false, owned: true })
-    st.close()
+    finish(st)
   })
 
   it.each(Object.keys(PLACES) as PlaceName[])(
@@ -439,7 +444,7 @@ describe("an incompatible object", () => {
       st.core.staleClient(TASK)
       const { values, required } = await st.answer()
       expect([st.puts.judged, values.title, required]).toEqual([[], 40, null])
-      st.close()
+      finish(st)
     }
   )
 })
@@ -471,7 +476,7 @@ describe("`rereadKey` gives its asker only an accepted row", () => {
       st.fake.take((read) => read === own).answer()
       await done
       const got = { ...st.look(), answered }
-      st.close()
+      finish(st)
       return { read: 50, seen: got }
     }
   const purge = (target: Parameters<Writer["purge"]>[1]) => (st: Stage) =>
@@ -553,6 +558,9 @@ describe("`lifts`: a partial read shows no older lazy value", () => {
     await answer()
     const { title, notes } = visibleRow(rows.get(ROW)!)!
     journal.check()
+    // Рядок 18 — саме порушення, коли рядок накрила позначка, а не чужий кошик.
+    const leaks = journal.violations.map(({ field }) => field)
+    expect(leaks).toEqual(mark === evict ? [] : ["notes"])
     reads.stop()
     core.close("disposed")
     const values = { title: Number(title), notes: Number(notes) }
