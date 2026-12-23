@@ -88,6 +88,7 @@ export function LoginView({
       {!methods.password ? null : (
         <form
           data-method="password"
+          method="post"
           onSubmit={(event) => void submitPassword(event)}
         >
           <label>
@@ -111,6 +112,7 @@ export function LoginView({
       {!methods.emailCode ? null : (
         <form
           data-method="email-code"
+          method="post"
           onSubmit={(event) => void submitCode(event)}
         >
           {codeFor === undefined ? (
