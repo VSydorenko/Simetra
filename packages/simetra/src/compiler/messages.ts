@@ -3526,7 +3526,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : p.reason === "transitionColumn"
             ? "Transition columns (posted, deletion mark) change only through their standard actions: drop the column from the header."
             : p.reason === "immutableColumn"
-              ? "The header names only the columns the command role may update. On a catalog or a document these are not the key (ref), the scope column, row mechanics, authorship, predefinedName or the platform fields of users; on an independent information register these are only resources and attributes, not the scope column, a dimension or the period: drop the column from the header."
+              ? "On a catalog or a document the header never names the key (ref), the scope column, row mechanics, authorship, predefinedName or the platform fields of users; on an independent information register it names only resources and attributes, not the scope column, a dimension or the period; on other kinds the key (ref) and authorship never change: drop the column from the header."
               : "Drop tabularSections: true or declare the action on a kind with tabular sections.",
       uk: (p) =>
         p.reason === "noWrite"
@@ -3534,7 +3534,7 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : p.reason === "transitionColumn"
             ? "Колонки переходів (проведення, позначка видалення) змінюють лише їхні стандартні дії: приберіть колонку з шапки."
             : p.reason === "immutableColumn"
-              ? "Шапка називає лише колонки, які може змінювати роль команд. На довіднику й документі це не ключ (ref), не колонка скоупу, не механіка рядка, не авторство, не predefinedName і не платформні реквізити «Користувачів»; на незалежному регістрі відомостей — лише ресурси й реквізити, а не колонка скоупу, вимір чи період: приберіть колонку з шапки."
+              ? "На довіднику й документі шапка не називає ключа (ref), колонки скоупу, механіки рядка, авторства, predefinedName і платформних реквізитів «Користувачів»; на незалежному регістрі відомостей називає лише ресурси й реквізити, а не колонку скоупу, вимір чи період; на інших видах ключ (ref) і авторство не змінюються: приберіть колонку з шапки."
               : "Приберіть tabularSections: true або оголосіть дію на виді з табличними частинами.",
     },
   },
@@ -4290,9 +4290,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `"${p.action}" на ${p.object} з обсягом ${p.extent} вимагає "${p.requires}", якої роль ${p.role} не дає з тим самим обсягом чи any`,
     hint: {
       en: (p) =>
-        `Grant the required action too, or deny the action that requires it.${p.kernel === "recordSet" ? " A deny of read or write also removes append unless the role grants append itself in a grant that lists the objects. The platform has no operation that writes records of an independent information register yet: the grant is checked, but no command can use it." : ""}`,
+        `Grant the required action too, or deny the action that requires it. If the role itself denies the required action, a grant does not bring it back: remove that deny instead.${p.kernel === "recordSet" ? " A deny of read or write also removes append unless the role grants append itself in a grant that lists the objects. The platform has no operation that writes records of an independent information register yet: the grant is checked, but no command can use it." : ""}`,
       uk: (p) =>
-        `Дайте й потрібну дію або заберіть дію, яка її вимагає.${p.kernel === "recordSet" ? " Заборона read чи write знімає й append, якщо роль не дає append сама в гранті з переліком об'єктів. Операції, яка пише записи незалежного регістра відомостей, платформа ще не має: грант перевіряється, але жодна команда ним не скористається." : ""}`,
+        `Дайте й потрібну дію або заберіть дію, яка її вимагає. Якщо потрібну дію забороняє сама роль, грант її не поверне: приберіть цю заборону.${p.kernel === "recordSet" ? " Заборона read чи write знімає й append, якщо роль не дає append сама в гранті з переліком об'єктів. Операції, яка пише записи незалежного регістра відомостей, платформа ще не має: грант перевіряється, але жодна команда ним не скористається." : ""}`,
     },
   },
   "rights.custom-table-no-contract": {
