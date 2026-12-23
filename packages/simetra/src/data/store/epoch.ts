@@ -51,6 +51,19 @@ export interface Epochs {
   /** The hide mark of the id is greater than `readEpoch`. */
   hiddenSince(id: string, readEpoch: number): boolean
   /**
+   * The epoch of the recorded tombstone of the id; `undefined` — none. The
+   * rights barrier and `buryObject` write no tombstone: whether a pair is
+   * buried for a read is `buriedSince`.
+   */
+  tombstoneAt(id: string): number | undefined
+  /** The epoch of the `hide` mark of the id; `undefined` — none. */
+  hiddenMarkAt(id: string): number | undefined
+  /**
+   * The id is a pair the current rights snapshot denies, whenever the read
+   * started; outside the window of a root-create exception.
+   */
+  denied(id: string): boolean
+  /**
    * Buries the pair (scope, object) and records it as the last pair burial of
    * the object; every pair purge goes through it, not through `bury`.
    */
@@ -420,6 +433,13 @@ export function createEpochs(
       return at
     },
     hiddenSince: (id, readEpoch) => (hiddenMarks.get(id) ?? -1) > readEpoch,
+    tombstoneAt: (id) => tombstones.get(id),
+    hiddenMarkAt: (id) => hiddenMarks.get(id),
+    denied(id) {
+      if (barrier === undefined) return false
+      const pair = pairOf(id)
+      return pair !== undefined && barrier.denies(pair.object, pair.scope)
+    },
     hold(channel) {
       if (heldSet.has(channel)) return undefined
       heldSet.add(channel)
