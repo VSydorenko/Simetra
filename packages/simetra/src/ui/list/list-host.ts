@@ -91,6 +91,8 @@ export function edgeLoader(
 /** Props of one list row; exported for the host tests only. */
 export interface ListRowProps {
   row: RowView
+  /** Position in the rows of the view, not in the rendered window. */
+  index: number
   columns: readonly FieldColumn[]
   catalog: CatalogIndex
   onOpen(key: string): void
@@ -103,6 +105,8 @@ export function ListRow(props: ListRowProps): ReactElement {
   const { row } = props
   const { message } = useTexts()
   const state = row.state
+  // Перший рядок сітки — заголовок, а нумерація — з одиниці.
+  const rowIndex = props.index + 2
   // `removed` і `hidden` — той самий слот без жодного значення: `hidden` —
   // сховування правами, тож значення рядка не потрапляють навіть у DOM, а
   // комірка стану не дістає й коду відмови.
@@ -125,6 +129,7 @@ export function ListRow(props: ListRowProps): ReactElement {
       "div",
       {
         role: "row",
+        "aria-rowindex": rowIndex,
         // Поза порядком Tab, але фокус приймає: сусідній рядок може зникнути, і
         // фокус вертається сюди.
         tabIndex: -1,
@@ -133,7 +138,11 @@ export function ListRow(props: ListRowProps): ReactElement {
       row.state === "removed"
         ? createElement(
             "span",
-            { role: "gridcell", className: "simetra-list__actions" },
+            {
+              role: "gridcell",
+              "aria-colindex": 1,
+              className: "simetra-list__actions",
+            },
             action("action.remove", props.onRemove),
             // «Скасувати» на `removed` — дія мутації рядка (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»): без неї
             // невідправлена правка зникла б разом зі слотом.
@@ -142,7 +151,8 @@ export function ListRow(props: ListRowProps): ReactElement {
               : action("action.cancel", cancelRemoved)
           )
         : null,
-      createElement(StateCell, { state })
+      // Комірок між ними немає, тож колонку стану диктору каже номер.
+      createElement(StateCell, { state, colIndex: props.columns.length + 1 })
     )
   }
   const open = () => props.onOpen(row.key)
@@ -150,6 +160,7 @@ export function ListRow(props: ListRowProps): ReactElement {
     "div",
     {
       role: "row",
+      "aria-rowindex": rowIndex,
       tabIndex: 0,
       className: "simetra-list__row",
       onClick: open,
@@ -296,9 +307,10 @@ export function ListHost(props: ListHostProps): ReactElement {
             setVisibleRange: onRange,
             rowState: (row: RowView) => row.state,
             height: LIST_HEIGHT,
-            renderRow: (row: RowView) =>
+            renderRow: (row: RowView, index: number) =>
               createElement(ListRow, {
                 row,
+                index,
                 columns,
                 catalog,
                 onOpen: openCard,
@@ -329,13 +341,22 @@ export function ListHost(props: ListHostProps): ReactElement {
         ref: grid,
         role: "grid",
         "aria-labelledby": titleId,
+        // У DOM лише вікно рядків, тож число каже сітка: `-1`, доки край не
+        // досягнуто. Порожній стан увесь у DOM — рахує браузер.
+        "aria-rowcount": isEmpty
+          ? undefined
+          : view.status === "loading" ||
+              view.atStart === false ||
+              view.atEnd === false
+            ? -1
+            : rows.length + 1,
         // Остання ціль фокусу, коли рядків не лишилось.
         tabIndex: -1,
         className: "simetra-list__grid",
       },
       createElement(
         "div",
-        { role: "row", className: "simetra-list__head" },
+        { role: "row", "aria-rowindex": 1, className: "simetra-list__head" },
         ...columns.map((column) =>
           createElement(
             "span",

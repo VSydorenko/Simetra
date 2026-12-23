@@ -57,6 +57,8 @@ export function StateCell(props: {
   state: DisplayState
   errorCode?: string
   stale?: boolean
+  /** `aria-colindex` of the cell in a row that has not all the cells. */
+  colIndex?: number
 }): ReactElement {
   const key = stateMessageKey(props.state)
   const Glyph = GLYPHS[props.state]
@@ -72,6 +74,7 @@ export function StateCell(props: {
     "span",
     {
       role: "gridcell",
+      "aria-colindex": props.colIndex,
       className: "simetra-list__state",
       "data-error": props.errorCode,
     },

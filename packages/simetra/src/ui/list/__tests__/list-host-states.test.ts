@@ -330,6 +330,65 @@ describe("ввічливий регіон", () => {
   })
 })
 
+// У DOM лише вікно рядків, тож число й місце кожного диктору каже розмітка.
+describe("розмір і номери сітки", () => {
+  const count = (c: Element) =>
+    c.querySelector("[role=grid]")!.getAttribute("aria-rowcount")
+  const numbers = (c: Element) =>
+    [...c.querySelectorAll("[role=grid] [role=row]")].map((row) => [
+      row.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey ?? "head",
+      Number(row.getAttribute("aria-rowindex")),
+    ])
+
+  it("рядок має номер за місцем у даних, а не у вікні", async () => {
+    const o = await open(60)
+    const scroll = o.c.querySelector<HTMLElement>("[data-scroll]")!
+    act(() => {
+      scroll.scrollTop = 1200
+      fireEvent.scroll(scroll)
+    })
+    // Заголовок — перший, тож рядок n стоїть під номером n + 1.
+    const [head, ...rows] = numbers(o.c)
+    expect(head).toEqual(["head", 1])
+    expect(rows).toContainEqual([key(31), 32])
+    expect(rows).toEqual(
+      Array.from({ length: rows.length }, (_, i) => {
+        const n = Number(rows[0]![1]) - 1 + i
+        return [key(n), n + 1]
+      })
+    )
+    expect(o.slot(1)).toBeNull()
+  })
+
+  it("число рядків — із заголовком; -1, доки край не досягнуто", async () => {
+    const o = await open()
+    expect(count(o.c)).toBe("4")
+    for (const edge of [{ atStart: false }, { atEnd: false }]) {
+      o.show(edge)
+      expect(count(o.c)).toBe("-1")
+    }
+    o.show({ status: "loading", rows: () => [] })
+    expect(count(o.c)).toBe("-1")
+  })
+
+  it.each([
+    ["hidden", []],
+    ["removed", [1]],
+  ] as const)(
+    "комірки рядка %s мають номери колонок",
+    async (state, before) => {
+      const o = await open()
+      const columns = o.c.querySelectorAll("[role=columnheader]").length
+      o.show({ rows: withState(2, state) })
+      expect(
+        [...o.row(2).querySelectorAll("[role=gridcell]")].map((cell) =>
+          Number(cell.getAttribute("aria-colindex"))
+        )
+      ).toEqual([...before, columns])
+    }
+  )
+})
+
 describe("фокус, чий елемент зник", () => {
   it.each([
     ["середній → наступний", 3, [2], 2, 3],

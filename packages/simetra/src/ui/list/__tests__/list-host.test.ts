@@ -667,6 +667,7 @@ describe("ListRow — стани мутації", () => {
         renderRow: (r: RowView) =>
           createElement(ListRow, {
             row: r,
+            index: 0,
             columns,
             catalog,
             onOpen,
