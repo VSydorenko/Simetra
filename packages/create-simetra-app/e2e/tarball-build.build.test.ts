@@ -72,6 +72,10 @@ describe("template build from tarballs", () => {
         .map((name) => readFile(join(assets, name), "utf8"))
     )
     expect(styles.join("")).toContain(".simetra-virtual__slot{")
+    // На браузері без `light-dark()` кольори тримає лише зниження у збірці
+    // (ADR-0196). Друга перевірка — щоб CSS без теми не пройшов
+    expect(styles.join("")).not.toContain("light-dark(")
+    expect(styles.join("")).toContain("--lightningcss-light")
   })
 
   // Пілот `init` у реальному проєкті, а не лише в гейті пакування (платформна
