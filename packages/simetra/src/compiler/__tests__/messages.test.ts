@@ -1427,7 +1427,6 @@ describe("messages catalog", () => {
       language: 0,
       volatility: 0,
       returns: 0,
-      dimension: 0,
       openSchema: 0,
       checkOwnKey: 0,
       policyRoles: 0,

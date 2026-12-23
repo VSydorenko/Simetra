@@ -43,7 +43,7 @@ import { FOREIGN_SESSION_FUNCTIONS } from "./provider-foreign"
 import { relationNameText, type SqlParser } from "./parse"
 import {
   directScopeSetCall,
-  scopeSetCallDiagnostic,
+  setCallDiagnostic,
   verbatimScopeSetFunctions,
   type ScopeSetFunctions,
 } from "./scope-set-calls"
@@ -113,7 +113,8 @@ export function headDiagnostic(
 /** Прямий виклик дослівної функції множини виду (`sql.scope-set-direct-call`). */
 export interface HeadScopeSetCall {
   chain: readonly string[]
-  call: string
+  schema: string
+  name: string
   kind: string
 }
 
@@ -1311,7 +1312,7 @@ class Walk {
     if (kind !== undefined) {
       const key = `${chain.join(ARROW)}\0${qualified}`
       if (!this.step.quiet && !this.scopeSets.has(key))
-        this.scopeSets.set(key, { chain, call: qualified, kind })
+        this.scopeSets.set(key, { chain, schema, name, kind })
       return
     }
     const routines = this.index.routinesNamed(name, schema)
@@ -1471,10 +1472,10 @@ export function scopeSetDiagnostics(
   line: number
 ): Diagnostic[] {
   return judgement.scopeSets.map((s) =>
-    scopeSetCallDiagnostic(file, "", {
+    setCallDiagnostic(s, file, "", {
       unit: s.chain.join(ARROW),
-      call: s.call,
-      kind: s.kind,
+      schema: s.schema,
+      name: s.name,
       line,
     })
   )
@@ -1534,10 +1535,10 @@ export function checkAgentReach(
   const walk = new Walk(scope)
   walk.tables(roots)
   return walk.run().scopeSets.map((s) =>
-    scopeSetCallDiagnostic(fileOf.get(s.chain[0] ?? "") ?? "", "", {
+    setCallDiagnostic(s, fileOf.get(s.chain[0] ?? "") ?? "", "", {
       unit: s.chain.join(ARROW),
-      call: s.call,
-      kind: s.kind,
+      schema: s.schema,
+      name: s.name,
     })
   )
 }

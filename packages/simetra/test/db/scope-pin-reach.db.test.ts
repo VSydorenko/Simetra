@@ -35,14 +35,14 @@ describe("a command of an agent pinned to A cannot reference a B row through an 
       const result = await compile(await reachDomain(set))
       const errors = result.diagnostics.filter((d) => d.severity === "error")
       if (errors.length > 0) {
-        // Відмова — саме прямий виклик у політиці цілі, досяжній агентом, а
-        // не зламана фікстура.
+        // Відмова — саме прямий виклик у політиці цілі, а не зламана
+        // фікстура.
         expect([set, errors.map((d) => [d.code, d.params?.unit])]).toEqual([
           DIRECT,
           [
             [
               "sql.scope-set-direct-call",
-              "public.team_doc → policy:public.team_doc.team_doc_read",
+              "policy:public.team_doc.team_doc_read",
             ],
           ],
         ])

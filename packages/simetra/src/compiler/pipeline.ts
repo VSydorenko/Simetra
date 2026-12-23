@@ -140,11 +140,8 @@ import {
 import {
   checkFunctionBodies,
   checkPlatformCalls,
-  checkScopeSetCalls,
   modelViews,
 } from "./sql/function-body"
-import { headFunctionIdentities } from "./sql/heads"
-import { verbatimScopeSetFunctions } from "./sql/scope-set-calls"
 import { executeRoles } from "./sql/execute-grants"
 import { checkFunctionSettingsShell } from "./sql/function-settings-shell"
 import {
@@ -297,8 +294,7 @@ export async function runStages(
                 (f) => !reading || f.reads === true || f.membership === true
               )
               .map((f) => `${f.schema}.${f.name}`)
-          ),
-          verbatimScopeSetFunctions(stage1.project)
+          )
         )
   const unitExpressions = expressions(false)
   // Функції, `EXECUTE` яких виводить платформа: одні джерела для перевірки
@@ -401,38 +397,16 @@ export async function runStages(
       policies
     ),
     ...checkPlatformCalls(sql.units, parse, plpgsql, declared),
-    // Прямий виклик дослівної функції множини
-    // (`docs/architecture/application-sql.md` «Виклики функцій платформи»,
-    // Р-F1-10) у тілах поза головами й виразами: голови судить суддя голів
-    // стадії 5, вирази — їхній дозвільний перелік нижче. Борг — попередження:
-    // виняток діє лише поза досяжним агентом (#725), а замикання обходу голів
-    // і ядер команд стадії 5 судить борг у ньому помилкою.
-    ...(stage1.project === undefined
-      ? []
-      : checkScopeSetCalls(
-          sql.units,
-          verbatimScopeSetFunctions(stage1.project),
-          new Set([
-            ...headFunctionIdentities(
-              stage1.objects,
-              stage1.project,
-              sql.units
-            ),
-            ...policies.functions.map((f) => f.unit.identity),
-          ]),
-          isDebt,
-          parse,
-          plpgsql
-        )),
     // Функцію закритої схеми кличуть лише дослівні політики й функції тієї
-    // самої схеми (спека декларацій функцій §5.8): поруч із відмовою функції
-    // політики, щоб автор бачив обидві одразу.
+    // самої схеми, функцію множини скоупу чи значень виміру — лише платформа
+    // (спека декларацій функцій §5.8): поруч із відмовою функції політики,
+    // щоб автор бачив усі одразу.
     ...(stage1.project === undefined
       ? []
       : checkFunctionCallers({
           units: sql.units,
           objects: stage1.objects,
-          defaultSchema: stage1.project.defaultSchema,
+          project: stage1.project,
           policies,
           parse,
           plpgsql,
@@ -441,7 +415,7 @@ export async function runStages(
     // (`docs/architecture/application-sql.md` «Виклики функцій платформи»).
     ...(unitExpressions === undefined
       ? []
-      : checkExpressionCalls(sql.units, unitExpressions, parse, isDebt)),
+      : checkExpressionCalls(sql.units, unitExpressions, parse)),
     ...(embedded?.diagnostics ?? []),
   ]
   if (

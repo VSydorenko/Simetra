@@ -1,31 +1,40 @@
 import { describe, expect, it } from "vitest"
+import { compile } from "simetra/compiler"
+import { repairKeys, type Diagnostic } from "../diagnostics"
 import { pinnedSettingsClause } from "../sql/head-settings"
 import {
   CHECKLIST_TABLE,
   COMMENT_COUNTER_FILE,
   COUNT_COMMENT_SQL_FILE,
   PROJECT_CATALOG_FILE,
-  TASK_FILE,
   TEAM_KIND_ID,
   TASK_NOTE_FILE,
   catalog,
   compiledPolicyDomain,
   dimensionFunction,
+  policyDomain,
   promotableTaskNote,
   refAttribute,
   teamScopeKind,
   type Layer,
 } from "./fixtures/rights"
-import { customTable, uuid } from "./helpers"
+import { policyFiles } from "./fixtures/policy-function"
+import {
+  SCOPE_FUNCTIONS_FILE,
+  acceptDebt,
+  customTable,
+  project,
+  uuid,
+} from "./helpers"
 
 /*
  * Р-F1-10 (`docs/architecture/application-sql.md` «Виклики функцій платформи»):
  * SQL застосунку кличе дослівну функцію множини виду лише через обгортку
  * `simetra.rights_scope_set` — закріплення скоупу й знімок актора звужують лише
- * її. Кожна форма — прямий виклик дає `sql.scope-set-direct-call`, той самий
- * SQL через обгортку — без помилок. Три судді: голови (`Walk.call`),
- * одиниці-вирази (`expressionCallProblem`) і решта тіл, борг включно
- * (`checkScopeSetCalls`).
+ * її. Кожна форма, борг включно, — прямий виклик дає одну помилку
+ * `sql.scope-set-direct-call` на місці виклику (`checkFunctionCallers`), той
+ * самий SQL через обгортку — без помилок. Функції значень виміру обгортки не
+ * мають: їхній прямий виклик — `sql.dimension-values-direct-call`.
  */
 
 const SHARED = "sql/public/shared.sql"
@@ -49,11 +58,6 @@ interface Form {
   /** Файл і одиниця діагностики прямого виклику. */
   file: string
   unit: string
-  /**
-   * Одиниця боргу (`sql-debt.json`) поза досяжним агентом (#725): прямий
-   * виклик — попередження боргу `sql.debt-scope-set-call`, а не помилка.
-   */
-  debt?: true
 }
 
 const FORMS: Form[] = [
@@ -61,7 +65,7 @@ const FORMS: Form[] = [
     name: "closed module function (head)",
     sql: (set) => ({ [PROJECT_MODULE]: query("public.project_teams", set) }),
     file: PROJECT_MODULE,
-    unit: "public.project_teams",
+    unit: "function:public.project_teams()",
   },
   {
     name: "subscription handler (head)",
@@ -69,7 +73,7 @@ const FORMS: Form[] = [
       [COUNT_COMMENT_SQL_FILE]: `CREATE FUNCTION public.count_comment() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN PERFORM ${set}; RETURN NEW; END $$;`,
     }),
     file: COUNT_COMMENT_SQL_FILE,
-    unit: "public.count_comment",
+    unit: "function:public.count_comment()",
   },
   {
     name: "dimension value function body (head)",
@@ -82,7 +86,7 @@ const FORMS: Form[] = [
     }),
     layers: () => [dimensionFunction()],
     file: SHARED,
-    unit: "public.region_ids",
+    unit: "function:public.region_ids()",
   },
   {
     name: "head link",
@@ -101,7 +105,7 @@ const FORMS: Form[] = [
       [SHARED]: `CREATE DOMAIN public.team_ref AS uuid CHECK (VALUE IS DISTINCT FROM ${set});\n`,
     }),
     file: SHARED,
-    unit: "public.team_ref",
+    unit: "domain:public.team_ref",
   },
   {
     name: "view (expression unit)",
@@ -110,7 +114,6 @@ const FORMS: Form[] = [
     }),
     file: SHARED,
     unit: "view:public.my_teams",
-    debt: true,
   },
   {
     name: "CHECK of an adopted table (expression)",
@@ -138,7 +141,17 @@ const FORMS: Form[] = [
     layers: () => [RLS_ON],
     file: SHARED,
     unit: "policy:public.task_notes.team_notes",
-    debt: true,
+  },
+  {
+    name: "policy function in a closed schema",
+    sql: (set) => ({
+      [SHARED]:
+        query("sets.mine", set, `STABLE SECURITY DEFINER ${PINNED}`) +
+        `CREATE POLICY team_notes ON public.task_notes FOR SELECT TO simetra_user USING (org_id IN (SELECT sets.mine()));\n`,
+    }),
+    layers: () => [RLS_ON],
+    file: SHARED,
+    unit: "function:sets.mine()",
   },
   {
     // Явна волатильність — закрита оболонка: така функція боргом не є.
@@ -157,16 +170,19 @@ const FORMS: Form[] = [
     }),
     file: SHARED,
     unit: "function:public.debt_teams()",
-    debt: true,
   },
 ]
 
-const SCOPE_SET_CODES = new Set([
-  "sql.scope-set-direct-call",
-  "sql.debt-scope-set-call",
-])
+/** Відмова прямого виклику `public.team_ids` на місці виклику. */
+const refusal = (file: string, unit: string) => ({
+  code: "sql.scope-set-direct-call",
+  file,
+  unit,
+  call: "public.team_ids",
+  kind: TEAM_KIND_ID,
+})
 
-/** Помилки й діагностики правила (зокрема попередження боргу) компіляції. */
+/** Помилки компіляції; у відмов прямого виклику — ще й місце. */
 async function findings(sql: Record<string, string>, layers: Layer[]) {
   // Функцію множини `public.team_ids` дає фікстура (`SCOPE_FUNCTIONS_FILE`).
   const result = await compiledPolicyDomain(sql, [
@@ -175,12 +191,11 @@ async function findings(sql: Record<string, string>, layers: Layer[]) {
     ...layers,
   ])
   return result.diagnostics
-    .filter((d) => d.severity === "error" || SCOPE_SET_CODES.has(d.code))
+    .filter((d) => d.severity === "error")
     .map((d) => ({
       code: d.code,
-      severity: d.severity,
       file: d.file,
-      ...(SCOPE_SET_CODES.has(d.code)
+      ...(d.code === "sql.scope-set-direct-call"
         ? {
             unit: d.params?.unit,
             call: d.params?.call,
@@ -195,19 +210,10 @@ const errorsOf = (form: Form, set: string) =>
 
 describe("sql.scope-set-direct-call: a verbatim set function only through its wrapper (Р-F1-10)", () => {
   it.each(FORMS)(
-    "$name: a direct call is refused, in debt only flagged as debt",
+    "$name: a direct call is refused where it stands",
     async (form) => {
       expect(await errorsOf(form, DIRECT)).toEqual([
-        {
-          code: form.debt
-            ? "sql.debt-scope-set-call"
-            : "sql.scope-set-direct-call",
-          severity: form.debt ? "warning" : "error",
-          file: form.file,
-          unit: form.unit,
-          call: "public.team_ids",
-          kind: TEAM_KIND_ID,
-        },
+        refusal(form.file, form.unit),
       ])
     }
   )
@@ -222,39 +228,7 @@ describe("sql.scope-set-direct-call: a verbatim set function only through its wr
         .filter((d) => d.code === "sql.scope-set-direct-call")
         .map((d) => d.hint)
     ).toEqual([
-      `Call ${WRAPPER} instead: the scope pin and the actor snapshot narrow only that call.`,
-    ])
-  })
-
-  // Виняток боргу — лише поза досяжним агентом (#725): дослівна політика
-  // боргу на таблиці з RLS, яку читає голова, — ланка голови, і там прямий
-  // виклик — помилка без винятку боргу.
-  it("a head reading a table whose debt policy calls the set function directly is refused", async () => {
-    expect(
-      await findings(
-        {
-          [PROJECT_MODULE]: `CREATE FUNCTION public.project_notes() RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT n.id FROM public.task_notes n $$;\n`,
-          [SHARED]: `CREATE POLICY team_notes ON public.task_notes FOR SELECT USING (org_id IN (SELECT t.v FROM ${DIRECT} AS t(v)));\n`,
-        },
-        [RLS_ON]
-      )
-    ).toEqual([
-      {
-        code: "sql.scope-set-direct-call",
-        severity: "error",
-        file: PROJECT_MODULE,
-        unit: "public.project_notes → policy:public.task_notes.team_notes",
-        call: "public.team_ids",
-        kind: TEAM_KIND_ID,
-      },
-      {
-        code: "sql.debt-scope-set-call",
-        severity: "warning",
-        file: SHARED,
-        unit: "policy:public.task_notes.team_notes",
-        call: "public.team_ids",
-        kind: TEAM_KIND_ID,
-      },
+      `Call ${WRAPPER} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${WRAPPER}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${TEAM_KIND_ID}" and make the replacements.`,
     ])
   })
 
@@ -428,17 +402,12 @@ const tail = (): Layer =>
 const trigger = (table: string, name: string, set: string) =>
   triggerDoing(table, name, `PERFORM ${set}`)
 
-const MIRROR_CHAIN = `public.task → public.${CHECKLIST_TABLE} → public.checklist_mirror`
-
 interface ReachCase {
   name: string
   sql: (set: string) => Record<string, string>
   layers: Layer[]
-  /** Файл об'єкта кореневої таблиці й ланцюжок від неї. */
-  file: string
-  chain: string
-  /** Одиниця боргу з прямим викликом і її попередження. */
-  debt: { file: string; unit: string }
+  /** Одиниця боргу з прямим викликом. */
+  unit: string
 }
 
 const REACH: ReachCase[] = [
@@ -448,9 +417,7 @@ const REACH: ReachCase[] = [
       [SHARED]: `CREATE POLICY team_notes ON public.task_notes FOR SELECT USING (org_id IN (SELECT t.v FROM ${set} AS t(v)));\n`,
     }),
     layers: [RLS_ON, noteLink()],
-    file: TASK_NOTE_FILE,
-    chain: "public.task_notes → policy:public.task_notes.team_notes",
-    debt: { file: SHARED, unit: "policy:public.task_notes.team_notes" },
+    unit: "policy:public.task_notes.team_notes",
   },
   {
     name: "a trigger of a table with an external-FK cascade onto a tabular section table",
@@ -458,9 +425,7 @@ const REACH: ReachCase[] = [
       [SHARED]: trigger("checklist_mirror", "mirror_gone", set),
     }),
     layers: [mirror()],
-    file: TASK_FILE,
-    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_gone → public.mirror_gone`,
-    debt: { file: SHARED, unit: "function:public.mirror_gone()" },
+    unit: "function:public.mirror_gone()",
   },
   {
     name: "a trigger of a table with an external-FK SET NULL onto a tabular section table",
@@ -468,9 +433,7 @@ const REACH: ReachCase[] = [
       [SHARED]: trigger("checklist_mirror", "mirror_gone", set),
     }),
     layers: [mirror({ action: { onDelete: "setNull" } })],
-    file: TASK_FILE,
-    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_gone → public.mirror_gone`,
-    debt: { file: SHARED, unit: "function:public.mirror_gone()" },
+    unit: "function:public.mirror_gone()",
   },
   {
     name: "a trigger of a table with an external-FK ON UPDATE CASCADE onto a tabular section table",
@@ -478,9 +441,7 @@ const REACH: ReachCase[] = [
       [SHARED]: trigger("checklist_mirror", "mirror_gone", set),
     }),
     layers: [mirror({ action: { onUpdate: "cascade" } })],
-    file: TASK_FILE,
-    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_gone → public.mirror_gone`,
-    debt: { file: SHARED, unit: "function:public.mirror_gone()" },
+    unit: "function:public.mirror_gone()",
   },
   {
     name: "a policy of an adopted table that a kind's polymorphic Ref targets",
@@ -488,9 +449,7 @@ const REACH: ReachCase[] = [
       [SHARED]: `CREATE POLICY team_notes ON public.task_notes FOR SELECT USING (org_id IN (SELECT t.v FROM ${set} AS t(v)));\n`,
     }),
     layers: [RLS_ON, noteLinkPolymorphic()],
-    file: TASK_NOTE_FILE,
-    chain: "public.task_notes → policy:public.task_notes.team_notes",
-    debt: { file: SHARED, unit: "policy:public.task_notes.team_notes" },
+    unit: "policy:public.task_notes.team_notes",
   },
   {
     name: "an aggregate whose SFUNC reads the set, called by a reached policy",
@@ -500,10 +459,7 @@ const REACH: ReachCase[] = [
         `CREATE POLICY team_notes ON public.task_notes FOR SELECT USING ((SELECT public.team_agg(v.x) FROM (VALUES (org_id)) AS v(x)) IS NOT NULL);\n`,
     }),
     layers: [RLS_ON, noteLink()],
-    file: TASK_NOTE_FILE,
-    chain:
-      "public.task_notes → policy:public.task_notes.team_notes → public.team_agg → public.team_step",
-    debt: { file: SHARED, unit: "function:public.team_step(uuid,uuid)" },
+    unit: "function:public.team_step(uuid,uuid)",
   },
   {
     name: "an aggregate whose SFUNC reads the set, called by a trigger of a cascaded table",
@@ -517,9 +473,7 @@ const REACH: ReachCase[] = [
         ),
     }),
     layers: [mirror()],
-    file: TASK_FILE,
-    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_agg → public.mirror_agg → public.team_agg → public.team_step`,
-    debt: { file: SHARED, unit: "function:public.team_step(uuid,uuid)" },
+    unit: "function:public.team_step(uuid,uuid)",
   },
   {
     name: "a DEFAULT of a table with an external-FK SET DEFAULT onto a tabular section table",
@@ -530,9 +484,7 @@ const REACH: ReachCase[] = [
         parentDefault: "public.team_pick()",
       }),
     ],
-    file: TASK_FILE,
-    chain: `${MIRROR_CHAIN} → public.checklist_mirror/columns/1/default → public.team_pick`,
-    debt: { file: SHARED, unit: "function:public.team_pick()" },
+    unit: "function:public.team_pick()",
   },
   {
     name: "a DEFAULT of a table a reached trigger inserts into",
@@ -546,9 +498,7 @@ const REACH: ReachCase[] = [
         ),
     }),
     layers: [mirror(), mirrorLog()],
-    file: TASK_FILE,
-    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_logged → public.mirror_logged → public.mirror_log/columns/1/default → public.team_pick`,
-    debt: { file: SHARED, unit: "function:public.team_pick()" },
+    unit: "function:public.team_pick()",
   },
   {
     name: "a domain DEFAULT of a column type of a table a reached trigger inserts into",
@@ -563,9 +513,7 @@ const REACH: ReachCase[] = [
         ),
     }),
     layers: [mirror(), domainLog()],
-    file: TASK_FILE,
-    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_domain → public.mirror_domain → public.team_ref → public.team_pick`,
-    debt: { file: SHARED, unit: "function:public.team_pick()" },
+    unit: "function:public.team_pick()",
   },
   // `DEFAULT` базового домену діє на колонці типу похідного домену без
   // власного `DEFAULT`; ланцюжок називає домен колонки, базовий — його крок.
@@ -583,9 +531,7 @@ const REACH: ReachCase[] = [
         ),
     }),
     layers: [mirror(), domainLog()],
-    file: TASK_FILE,
-    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_domain → public.mirror_domain → public.team_ref → public.team_pick`,
-    debt: { file: SHARED, unit: "function:public.team_pick()" },
+    unit: "function:public.team_pick()",
   },
   // Некваліфікований базовий тип збігається з доменом будь-якої схеми — і з
   // самим собою: обхід не зациклюється й доходить до однойменного домену.
@@ -603,41 +549,22 @@ const REACH: ReachCase[] = [
         ),
     }),
     layers: [mirror(), domainLog()],
-    file: TASK_FILE,
-    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_domain → public.mirror_domain → public.team_ref → public.team_pick`,
-    debt: { file: SHARED, unit: "function:public.team_pick()" },
+    unit: "function:public.team_pick()",
   },
   {
     name: "a trigger at the far end of an adopted-to-adopted cascade chain",
     sql: (set) => ({ [SHARED]: trigger("mirror_tail", "tail_gone", set) }),
     layers: [mirror(), tail()],
-    file: TASK_FILE,
-    chain: `${MIRROR_CHAIN} → public.mirror_tail → trigger:public.mirror_tail.tail_gone → public.tail_gone`,
-    debt: { file: SHARED, unit: "function:public.tail_gone()" },
+    unit: "function:public.tail_gone()",
   },
 ]
 
 describe("sql.scope-set-direct-call: debt reachable by an agent is no exception (#725)", () => {
   it.each(REACH)(
-    "$name: a direct call is refused along the chain from the root table",
+    "$name: a direct call is refused where it stands",
     async (form) => {
       expect(await findings(form.sql(DIRECT), form.layers)).toEqual([
-        {
-          code: "sql.scope-set-direct-call",
-          severity: "error",
-          file: form.file,
-          unit: form.chain,
-          call: "public.team_ids",
-          kind: TEAM_KIND_ID,
-        },
-        {
-          code: "sql.debt-scope-set-call",
-          severity: "warning",
-          file: form.debt.file,
-          unit: form.debt.unit,
-          call: "public.team_ids",
-          kind: TEAM_KIND_ID,
-        },
+        refusal(SHARED, form.unit),
       ])
     }
   )
@@ -661,10 +588,7 @@ describe("sql.scope-set-direct-call: debt reachable by an agent is no exception 
     ).toEqual([])
   })
 
-  // Один виклик двома ланцюжками — дві помилки: ланцюжок голови у файлі
-  // голови й ланцюжок ядра команди у файлі кореневої таблиці. Кожен — окрема
-  // інформація про шлях, тож дублі лишаються; кількість закріплена тут.
-  it("one call reached by a head and by a command core yields one error per chain", async () => {
+  it("a call reached by a head and by a command core is one error where it stands", async () => {
     expect(
       await findings(
         {
@@ -673,32 +597,7 @@ describe("sql.scope-set-direct-call: debt reachable by an agent is no exception 
         },
         [RLS_ON, noteLink()]
       )
-    ).toEqual([
-      {
-        code: "sql.scope-set-direct-call",
-        severity: "error",
-        file: PROJECT_MODULE,
-        unit: "public.project_notes → policy:public.task_notes.team_notes",
-        call: "public.team_ids",
-        kind: TEAM_KIND_ID,
-      },
-      {
-        code: "sql.scope-set-direct-call",
-        severity: "error",
-        file: TASK_NOTE_FILE,
-        unit: "public.task_notes → policy:public.task_notes.team_notes",
-        call: "public.team_ids",
-        kind: TEAM_KIND_ID,
-      },
-      {
-        code: "sql.debt-scope-set-call",
-        severity: "warning",
-        file: SHARED,
-        unit: "policy:public.task_notes.team_notes",
-        call: "public.team_ids",
-        kind: TEAM_KIND_ID,
-      },
-    ])
+    ).toEqual([refusal(SHARED, "policy:public.task_notes.team_notes")])
   })
 
   it.each(REACH)(
@@ -707,4 +606,214 @@ describe("sql.scope-set-direct-call: debt reachable by an agent is no exception 
       expect(await findings(form.sql(WRAPPER), form.layers)).toEqual([])
     }
   )
+})
+
+describe("a set function has no allowed caller", () => {
+  const TEAM_IDS = (set: string) =>
+    query("public.team_ids", set, `STABLE SECURITY DEFINER ${PINNED}`)
+
+  // Сусід, що сам є функцією політики у відкритій схемі, іншу функцію політики
+  // тієї самої схеми кликати може, а функцію множини — ні.
+  it("refuses a policy function of the same schema", async () => {
+    expect(
+      await findings(
+        {
+          [SHARED]:
+            query("public.mine", DIRECT, `STABLE SECURITY DEFINER ${PINNED}`) +
+            `CREATE POLICY team_notes ON public.task_notes FOR SELECT TO simetra_user USING (org_id IN (SELECT public.mine()));\n`,
+        },
+        [RLS_ON]
+      )
+    ).toEqual([
+      { code: "sql.policy-helper-correlated", file: SHARED },
+      refusal(SHARED, "function:public.mine()"),
+    ])
+  })
+
+  it("refuses the set function itself", async () => {
+    expect(
+      await findings({ [SCOPE_FUNCTIONS_FILE]: TEAM_IDS(DIRECT) }, [])
+    ).toEqual([refusal(SCOPE_FUNCTIONS_FILE, "function:public.team_ids()")])
+  })
+
+  it("refuses another set function", async () => {
+    const org: Layer = {
+      "project.meta.json": {
+        scopeKinds: [
+          ...(teamScopeKind()["project.meta.json"] as { scopeKinds: object[] })
+            .scopeKinds,
+          {
+            id: uuid(9750),
+            name: "crew",
+            physicalName: "crew_id",
+            root: {
+              external: { schema: "public", table: "crews", column: "id" },
+            },
+            setFunction: { schema: "public", name: "crew_ids" },
+          },
+        ],
+      },
+    }
+    expect(
+      await findings(
+        {
+          [SCOPE_FUNCTIONS_FILE]:
+            TEAM_IDS("(VALUES (NULL::uuid))") +
+            query(
+              "public.crew_ids",
+              DIRECT,
+              `STABLE SECURITY DEFINER ${PINNED}`
+            ),
+        },
+        [org]
+      )
+    ).toEqual([refusal(SCOPE_FUNCTIONS_FILE, "function:public.crew_ids()")])
+  })
+})
+
+/*
+ * Проєкт лише з виміром: видів скоупу немає, функцій політик теж, тож збирач
+ * мусить судити з самих метаданих.
+ */
+describe("sql.dimension-values-direct-call: a project with a dimension only", () => {
+  const dimensionOnly = async (
+    sql: string,
+    options: { repair?: true } = {}
+  ) => {
+    const files = policyFiles(
+      query("tools.dims", "public.docs", `STABLE SECURITY DEFINER ${PINNED}`)
+        .replace("t.v", "t.id")
+        .replace("AS t(v)", "t") + sql
+    )
+    files.set(
+      "project.meta.json",
+      JSON.stringify(
+        project({
+          accessDimensions: [
+            {
+              id: uuid(7061),
+              name: "region",
+              target: { kind: "Catalog", name: "Users" },
+              values: { function: { schema: "tools", name: "dims" } },
+            },
+          ],
+        })
+      )
+    )
+    return compile(await acceptDebt(files), options)
+  }
+  const errors = (diagnostics: readonly Diagnostic[]) =>
+    diagnostics
+      .filter((d) => d.severity === "error")
+      .map((d) => [d.code, d.params?.unit, d.params?.call, d.params?.dimension])
+  const POLICY = `CREATE POLICY docs_read ON public.docs FOR SELECT TO simetra_user USING (id IN (SELECT tools.dims()));\n`
+
+  it("compiles without a direct call", async () => {
+    expect(errors((await dimensionOnly("")).diagnostics)).toEqual([])
+  })
+
+  it.each([
+    { name: "a policy", sql: POLICY, unit: "policy:public.docs.docs_read" },
+    {
+      name: "a definer function",
+      sql:
+        query("tools.w", "tools.dims()", "STABLE SECURITY DEFINER") +
+        "REVOKE EXECUTE ON FUNCTION tools.w() FROM PUBLIC, simetra_anon, simetra_user;\n",
+      unit: "function:tools.w()",
+    },
+    {
+      name: "a view",
+      sql: "CREATE VIEW public.v WITH (security_invoker = true) AS SELECT d.v FROM tools.dims() AS d(v);\n",
+      unit: "view:public.v",
+    },
+  ])("refuses $name", async ({ sql, unit }) => {
+    expect(errors((await dimensionOnly(sql)).diagnostics)).toEqual([
+      ["sql.dimension-values-direct-call", unit, "tools.dims", "region"],
+    ])
+  })
+
+  it("is a repair-class error keyed by the called function", async () => {
+    const strict = await dimensionOnly(POLICY)
+    expect(repairKeys(strict.diagnostics)).toEqual([
+      {
+        code: "sql.dimension-values-direct-call",
+        schema: "tools",
+        name: "dims",
+      },
+    ])
+    expect(strict.model).toBeUndefined()
+    const repair = await dimensionOnly(POLICY, { repair: true })
+    expect(repair.ok).toBe(false)
+    expect(repair.model).toBeDefined()
+  })
+})
+
+describe("sql.scope-set-direct-call: the repair class", () => {
+  it("is keyed by the called function, and repair returns the model", async () => {
+    const files = await acceptDebt(
+      new Map([
+        ...policyDomain(teamScopeKind(), promotableTaskNote()),
+        [SHARED, pick(DIRECT)],
+      ])
+    )
+    const strict = await compile(files)
+    expect(repairKeys(strict.diagnostics)).toEqual([
+      { code: "sql.scope-set-direct-call", schema: "public", name: "team_ids" },
+    ])
+    expect(strict.model).toBeUndefined()
+    const repair = await compile(files, { repair: true })
+    expect(repair.ok).toBe(false)
+    expect(repair.model).toBeDefined()
+  })
+
+  // Те саме в режимі ремонту: суддя голів стадії 5 ключа не губить.
+  it("keeps the key when a head makes the call", async () => {
+    const files = await acceptDebt(
+      new Map([
+        ...policyDomain(teamScopeKind(), promotableTaskNote()),
+        [PROJECT_MODULE, query("public.project_teams", DIRECT)],
+      ])
+    )
+    const { diagnostics } = await compile(files, { repair: true })
+    expect(
+      new Set(repairKeys(diagnostics).map((k) => `${k.schema}|${k.name}`))
+    ).toEqual(new Set(["public|team_ids"]))
+  })
+})
+
+// Виклик без схеми вже відмовляє суддя тіла, виразу чи голови; збирач другої
+// помилки не додає.
+describe("an unqualified call of a set function is left to its own judge", () => {
+  it.each([
+    {
+      name: "a function body",
+      sql: {
+        [SHARED]: `CREATE FUNCTION public.w() RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = public AS $$ SELECT team_ids() $$;\n`,
+      },
+      code: "sql.function-body-statement",
+    },
+    {
+      name: "a view",
+      sql: {
+        [SHARED]:
+          "CREATE VIEW public.v WITH (security_invoker = true) AS SELECT team_ids() AS id;\n",
+      },
+      code: "sql.expression-call-not-allowed",
+    },
+    {
+      name: "CHECK of a domain",
+      sql: {
+        [SHARED]:
+          "CREATE DOMAIN public.team_ref AS uuid CHECK (VALUE IS DISTINCT FROM team_ids());\n",
+      },
+      code: "sql.domain-check-not-allowed",
+    },
+    {
+      name: "a head with an empty path",
+      sql: { [PROJECT_MODULE]: query("public.project_teams", "team_ids()") },
+      code: "sql.head-not-allowed",
+    },
+  ])("$name", async ({ sql, code }) => {
+    expect((await findings(sql, [])).map((d) => d.code)).toEqual([code])
+  })
 })

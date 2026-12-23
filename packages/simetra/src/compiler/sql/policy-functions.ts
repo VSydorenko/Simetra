@@ -45,7 +45,6 @@ const REASONS = [
   "language",
   "volatility",
   "returns",
-  "dimension",
   "openSchema",
   "checkOwnKey",
   "policyRoles",
@@ -77,10 +76,7 @@ export interface PolicyFunctions {
    * вона поглинає (одна функція — одна причина ремонту, §5.8).
    */
   refused: RefusedPolicyFunction[]
-  /**
-   * Одиниці всіх функцій політик, прийнятих і відхилених. Функції значень
-   * виміру тут немає: вона — інша форма платформи, лише покликана помилково.
-   */
+  /** Одиниці всіх функцій політик, прийнятих і відхилених. */
   candidates: VerbatimUnit[]
   /** Закриті схеми функцій політик (`schemaOpeners` нічого не назвав). */
   closedSchemas: ReadonlySet<string>
@@ -409,38 +405,27 @@ const INPUT_MODES: ReadonlySet<string> = new Set([
 /**
  * Розпізнавач і суддя функцій політик (§5.8). Кандидат —
  * definer-функція, яку прямо кличе вираз дослівної політики, крім інших форм
- * платформи; функція значень виміру в політиці — завжди `dimension`: ролі
- * запиту `EXECUTE` на неї не мають. Кандидат без причин — функція політики з
+ * платформи: виклик функції множини судить `checkFunctionCallers`. Кандидат без причин — функція політики з
  * призначеннями; з причинами — одна діагностика класу ремонту.
  */
 export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
   const { units, forms, parse } = input
   const policies = units.flatMap((u) => policyOf(u) ?? [])
-  const formIdentity = (form: PlatformFormSource) =>
-    functionIdentity(form.function.schema, form.function.name, [])
   const others = new Set(
-    forms.filter((f) => f.form !== "dimension").map(formIdentity)
-  )
-  const dimensions = new Set(
-    forms.filter((f) => f.form === "dimension").map(formIdentity)
+    forms.map((f) => functionIdentity(f.function.schema, f.function.name, []))
   )
   const callers = new Map<VerbatimUnit, Policy[]>()
   for (const policy of policies) {
     for (const expr of expressions(policy)) {
       for (const fn of calledFunctions(expr, units, parse)) {
-        if (others.has(fn.identity)) continue
-        if (!dimensions.has(fn.identity) && !isSecurityDefiner(fn, units)) {
-          continue
-        }
+        if (others.has(fn.identity) || !isSecurityDefiner(fn, units)) continue
         const list = callers.get(fn) ?? []
         if (!list.includes(policy)) list.push(policy)
         callers.set(fn, list)
       }
     }
   }
-  const candidates = [...callers.keys()].filter(
-    (u) => !dimensions.has(u.identity)
-  )
+  const candidates = [...callers.keys()]
   const openersOf = schemaOpeners({
     ...input,
     policyFunctions: new Set(candidates.map((u) => u.identity)),
@@ -457,18 +442,13 @@ export function policyFunctions(input: PolicyFunctionsInput): PolicyFunctions {
     ),
   }
   for (const [unit, list] of callers) {
-    const dimension = dimensions.has(unit.identity)
-    const roles = dimension ? undefined : callerRoles(list)
-    const openers = dimension ? [] : openersOf(unit.schema)
-    const reasons = dimension
-      ? new Set<PolicyFunctionReason>(["dimension"])
-      : formReasons(unit)
+    const roles = callerRoles(list)
+    const openers = openersOf(unit.schema)
+    const reasons = formReasons(unit)
     if (openers.length > 0) reasons.add("openSchema")
-    if (!dimension) {
-      if (list.some((p) => checksOwnKey(unit, p, input)))
-        reasons.add("checkOwnKey")
-      if (roles === undefined) reasons.add("policyRoles")
-    }
+    if (list.some((p) => checksOwnKey(unit, p, input)))
+      reasons.add("checkOwnKey")
+    if (roles === undefined) reasons.add("policyRoles")
     if (reasons.size === 0 && roles !== undefined) {
       result.functions.push({
         function: { schema: unit.schema, name: unit.name },

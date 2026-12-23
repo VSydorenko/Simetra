@@ -1,8 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
-import { SQL_UNIT_CLASSES, type SqlUnitClass } from "simetra/model"
+import {
+  SQL_UNIT_CLASSES,
+  projectSchema,
+  type SqlUnitClass,
+} from "simetra/model"
 import { isRepairError, repairKeys, type Diagnostic } from "../diagnostics"
-import type { PlatformFormSource } from "../sql/closed-forms"
+import { staticFormSources } from "../sql/closed-forms"
 import { checkFunctionCallers } from "../sql/function-callers"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
@@ -20,7 +24,8 @@ import { acceptDebt, metaFiles, salesDocument, uuid } from "./helpers"
 
 /*
  * Спека декларацій функцій §5.8, ADR-0194, рішення 3: функцію закритої схеми
- * кличуть лише дослівні політики й функції тієї самої схеми.
+ * кличуть лише дослівні політики й функції тієї самої схеми, а функцію
+ * множини скоупу чи значень виміру — ніхто.
  */
 
 let parse: SqlParser
@@ -54,10 +59,39 @@ const HELPER = routine("SELECT NULL::uuid", { name: "sets.h" })
 
 interface Extra {
   objects?: ParsedObject[]
-  forms?: PlatformFormSource[]
+  /** Поля `project.meta.json`: з них — і форми платформи, і функції множини. */
+  project?: Record<string, unknown>
 }
 
-function judge(sql: string, { objects = [], forms = [] }: Extra = {}) {
+/** Проєкт, вимір якого бере значення з `sets.<name>`. */
+const dimension = (name: string) => ({
+  accessDimensions: [
+    {
+      id: uuid(7061),
+      name: "region",
+      target: { kind: "Catalog", name: "Region" },
+      values: { function: { schema: "sets", name } },
+    },
+  ],
+})
+
+/** Проєкт, вид скоупу якого бере множину з `sets.<name>`. */
+const scopeKind = (name: string) => ({
+  scopeKinds: [
+    {
+      id: uuid(7062),
+      name: "team",
+      physicalName: "team_id",
+      root: { external: { schema: "public", table: "teams", column: "id" } },
+      setFunction: { schema: "sets", name },
+    },
+  ],
+})
+
+function judge(
+  sql: string,
+  { objects = [], project: fields = {} }: Extra = {}
+) {
   const read = readSqlUnits(
     [{ file: "sql/public/x.sql", text: sql, schema: "public" }],
     parse,
@@ -65,10 +99,11 @@ function judge(sql: string, { objects = [], forms = [] }: Extra = {}) {
   )
   expect(read.diagnostics).toEqual([])
   const { units } = read
+  const project = projectSchema.parse({ name: "App", ...fields })
   const policies = policyFunctions({
     units,
     tables: [],
-    forms,
+    forms: staticFormSources([], project),
     kindTables: { bySchema: new Map() },
     declared: [],
     parse,
@@ -76,7 +111,7 @@ function judge(sql: string, { objects = [], forms = [] }: Extra = {}) {
   const diagnostics = checkFunctionCallers({
     units,
     objects,
-    defaultSchema: "public",
+    project,
     policies,
     parse,
     plpgsql,
@@ -86,7 +121,7 @@ function judge(sql: string, { objects = [], forms = [] }: Extra = {}) {
 
 /** Відмови як [хто кличе, кого кличуть]. */
 const seen = (diagnostics: readonly Diagnostic[]) =>
-  diagnostics.map((d) => [d.params?.unit, d.params?.function])
+  diagnostics.map((d) => [d.params?.unit, d.params?.function ?? d.params?.call])
 
 const calls = (sql: string, extra?: Extra) =>
   seen(judge(sql, extra).diagnostics)
@@ -188,6 +223,29 @@ describe("checkFunctionCallers: every class of SQL units", () => {
     expect(seen(diagnostics)).toEqual(
       caller === undefined ? [] : [[caller, `sets.${callee}`]]
     )
+  })
+
+  // Функцій політик тут немає, а сусід у схемі функції множини прав не дає.
+  it.each(
+    SQL_UNIT_CLASSES.flatMap((cls) =>
+      [
+        { set: dimension("f"), code: "sql.dimension-values-direct-call" },
+        { set: scopeKind("f"), code: "sql.scope-set-direct-call" },
+      ].map((row) => ({ cls, ...row }))
+    )
+  )("$cls calls a set function: $code", ({ cls, set, code }) => {
+    const { sql, objects, caller } = CASES[cls]
+    const { units, policies, diagnostics } = judge(POLICY_FUNCTION() + sql, {
+      objects,
+      project: set,
+    })
+    if (objects === undefined)
+      expect(units.slice(1).map((u) => u.class)).toContain(cls)
+    expect(policies.candidates).toEqual([])
+    const by = cls === "policy" ? "policy:public.docs.docs_write" : caller
+    expect(
+      diagnostics.map((d) => [d.code, d.params?.unit, d.params?.call])
+    ).toEqual(by === undefined ? [] : [[code, by, "sets.f"]])
   })
 })
 
@@ -595,21 +653,45 @@ describe("checkFunctionCallers: who may call", () => {
     ])
   })
 
-  // Функцію значень виміру кличе платформа, тож вона відкриває схему, а
-  // функцією політики не стає: ні закритою, ні дозволеним викликачем.
-  it("a values function of a dimension is neither closed nor a caller", () => {
-    const forms: PlatformFormSource[] = [
-      { function: { schema: "sets", name: "g" }, form: "dimension" },
-    ]
+  // Функцію значень виміру кличе лише платформа: політика й подання — ні, а
+  // дозволеним викликачем функції політики вона не стає.
+  it("a values function of a dimension has no caller and is none", () => {
     expect(
       calls(
         BASE +
           POLICY_FUNCTION({ name: "g", where: CALLS_F }) +
           G_READ +
           "CREATE VIEW public.v AS SELECT sets.g() AS id;",
-        { forms }
+        { project: dimension("g") }
       )
-    ).toEqual([["function:sets.g()", "sets.f"]])
+    ).toEqual([
+      ["function:sets.g()", "sets.f"],
+      ["policy:public.docs.g_read", "sets.g"],
+      ["view:public.v", "sets.g"],
+    ])
+  })
+
+  it.each([dimension("now"), scopeKind("now")])(
+    "names the builtin when a set function shares its name",
+    (project) => {
+      const { diagnostics } = judge(
+        POLICY_FUNCTION({ name: "now" }) +
+          "CREATE VIEW public.v AS SELECT now() AS t;",
+        { project }
+      )
+      expect(diagnostics.map((d) => d.params?.bare)).toEqual(["builtin"])
+      expect(diagnostics[0]!.hint).toContain(
+        "write pg_catalog.now if you mean the builtin"
+      )
+    }
+  )
+
+  it("does not judge a call of an ordinary function", () => {
+    expect(
+      calls(POLICY_FUNCTION() + HELPER + routine("SELECT sets.h()"), {
+        project: dimension("f"),
+      })
+    ).toEqual([])
   })
 })
 
@@ -758,6 +840,43 @@ describe("closed function calls in a compile", () => {
       errors(diagnostics).map((d) => [d.code, d.file, d.params?.line])
     ).toEqual([["sql.closed-function-call", "documents/Sale/Sale.sql", 1]])
   })
+
+  it.each([
+    { fields: dimension("s"), code: "sql.dimension-values-direct-call" },
+    { fields: scopeKind("s"), code: "sql.scope-set-direct-call" },
+  ])(
+    "$code in a movement query and an expression of an adopted table",
+    async ({ fields, code }) => {
+      const files = policyFiles(POLICY_FUNCTION({ name: "s" }))
+      const sale = metaFiles({
+        ...salesDocument({}, { posting: undefined }),
+        "documents/Sale/Sale.sql":
+          "-- @movements Stock\nSELECT now(), 'Expense', (SELECT k FROM sets.s() k), 1 ORDER BY 1\n-- @end\n",
+      })
+      for (const [file, text] of sale) files.set(file, text)
+      editDocs((table) =>
+        Object.assign(table, {
+          checks: [{ name: "c", expression: "sets.s() IS NOT NULL" }],
+        })
+      )(files)
+      files.set(
+        "project.meta.json",
+        JSON.stringify({
+          ...JSON.parse(files.get("project.meta.json")!),
+          ...fields,
+        })
+      )
+      const { diagnostics } = await compile(await acceptDebt(files))
+      expect(
+        errors(diagnostics)
+          .filter((d) => d.params?.call === "sets.s")
+          .map((d) => [d.code, d.file, d.pointer, d.params?.unit])
+      ).toEqual([
+        [code, DOCS, "/checks/0/expression", "public.docs"],
+        [code, "documents/Sale/Sale.sql", "", "the movement query into Stock"],
+      ])
+    }
+  )
 
   // Винятку для закритої схеми суддя definer-функцій не робить: `PUBLIC` на
   // сусідній definer-функції — помилка, хоч її ніхто й не кличе.

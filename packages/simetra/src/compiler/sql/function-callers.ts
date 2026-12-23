@@ -1,5 +1,5 @@
 import type { Node } from "libpg-query"
-import type { CustomTable, SqlUnitClass } from "simetra/model"
+import type { CustomTable, Project, SqlUnitClass } from "simetra/model"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
 import { isDeclaredTable } from "../stages/model"
@@ -14,14 +14,21 @@ import { qualifiedName } from "./identity"
 import type { SqlParser } from "./parse"
 import type { PlpgsqlParser } from "./plpgsql"
 import type { PolicyFunctions } from "./policy-functions"
+import {
+  platformSetFunctions,
+  setCallDiagnostic,
+  type PlatformSet,
+} from "./scope-set-calls"
 import type { VerbatimUnit } from "./units"
 
 /*
- * Виклики закритих функцій (спека декларацій функцій §5.8, ADR-0194,
- * рішення 3). Закрита схема захищає свої функції лише від запиту, який мусить
+ * Хто кличе функції, доступ до яких обмежено (спека декларацій функцій §5.8,
+ * ADR-0194). Закрита схема захищає свої функції лише від запиту, який мусить
  * назвати ім'я. Подання, тригер чи функція, що вже розв'язали ім'я, виконали б
- * їх для ролі, яка схеми не бачить, тож правило одне й питає лише місце
- * функції: її кличуть дослівні політики й функції тієї самої схеми.
+ * їх для ролі, яка схеми не бачить, тож закриту функцію кличуть лише дослівні
+ * політики й функції її схеми. Функцію множини скоупу чи значень виміру кличе
+ * лише платформа: прямий виклик читав би множину повз закріплення скоупу й
+ * знімок актора, а definer-функцію з ним не зупинив би й відкликаний `EXECUTE`.
  */
 
 /**
@@ -43,7 +50,7 @@ export const CALLER_CLASSES: Readonly<
   movementQuery: {
     none: "обгортка згенерована: запит автора судиться в блоці документа",
   },
-  policy: { none: "дозволений викликач: заради нього функція й існує" },
+  policy: "unit",
   grant: { none: "називає функцію ціллю, а не кличе" },
   defaultPrivileges: { none: "привілей, а не SQL, що виконується" },
   comment: { none: "називає функцію ціллю, а не кличе" },
@@ -137,10 +144,18 @@ const ROUTINES: ReadonlySet<SqlUnitClass> = new Set([
   "aggregate",
 ])
 
-/** Закрита функція, яку кличуть. */
+/** Функція з обмеженими викликачами: рядок таблиці «функція → хто кличе». */
 interface Callee {
-  schema: string
-  name: string
+  unit: VerbatimUnit
+  /** Чия множина; без неї функція — закрита чи функція політики. */
+  set?: PlatformSet
+  /** Блок рухів і вираз таблиці — не одиниці: їм не дозволено нічого. */
+  allows: (caller: VerbatimUnit | undefined) => boolean
+}
+
+/** Заборонений виклик, знайдений у деревах. */
+interface Call {
+  callee: Callee
   /**
    * Чим іще міг бути збіг за голим іменем: вбудованою функцією чи колонкою
    * (запис `x.f`). Підказка називає вихід для хибного збігу.
@@ -151,47 +166,63 @@ interface Callee {
 export interface FunctionCallersInput {
   units: readonly VerbatimUnit[]
   objects: readonly ParsedObject[]
-  defaultSchema: string
+  project: Project
   policies: PolicyFunctions
   parse: SqlParser
   plpgsql: PlpgsqlParser
 }
 
 /**
- * `sql.closed-function-call`: одна діагностика на пару «хто кличе — кого
- * кличуть».
+ * `sql.closed-function-call`, `sql.scope-set-direct-call` і
+ * `sql.dimension-values-direct-call`: одна діагностика на пару «хто кличе —
+ * кого кличуть».
  *
  * Закриті — кожна функція закритої схеми й кожна функція політики, також
  * відхилена й у відкритій схемі: інакше автор спершу переносив би її, а тоді
  * діставав другу хвилю помилок. Тому у відкритій схемі сусід, який сам не
  * функція політики, її не кличе: з нею він не переїде. Подання, тригер чи
  * процедура тієї самої схеми — не виняток: їх виконує роль, яка схеми не бачить.
+ * Функцію множини не кличе ніхто, також політика, сусід і вона сама.
  */
 export function checkFunctionCallers(
   input: FunctionCallersInput
 ): Diagnostic[] {
-  const { units, objects, defaultSchema, policies, parse, plpgsql } = input
-  if (policies.candidates.length === 0) return []
+  const { units, objects, project, policies, parse, plpgsql } = input
+  const sets = platformSetFunctions(project)
   const candidates = new Set(policies.candidates)
-  const byName = new Map<string, VerbatimUnit[]>()
-  for (const unit of units)
-    if (
-      candidates.has(unit) ||
-      (ROUTINES.has(unit.class) && policies.closedSchemas.has(unit.schema))
-    )
-      byName.set(unit.name, [...(byName.get(unit.name) ?? []), unit])
+  const closed = (unit: VerbatimUnit) =>
+    policies.closedSchemas.has(unit.schema) || candidates.has(unit)
+  const byName = new Map<string, Callee[]>()
+  for (const unit of units) {
+    if (!ROUTINES.has(unit.class)) continue
+    const set = sets.get(`${unit.schema}.${unit.name}`)
+    if (set === undefined && !closed(unit)) continue
+    const callee: Callee =
+      set !== undefined
+        ? { unit, set, allows: () => false }
+        : {
+            unit,
+            allows: (caller) =>
+              caller?.class === "policy" ||
+              (caller?.class === "function" &&
+                caller.schema === unit.schema &&
+                closed(caller)),
+          }
+    byName.set(unit.name, [...(byName.get(unit.name) ?? []), callee])
+  }
+  if (byName.size === 0) return []
 
-  /** Кого кличуть дерева; `own` — схема, функції якої викликачеві дозволено. */
-  const callees = (
+  /** Кого дерева кличуть без дозволу; `caller` — їхня одиниця. */
+  const refused = (
     sources: readonly Source[],
-    own?: string
-  ): Iterable<Callee> => {
-    const found = new Map<string, Callee>()
-    const add = ({ schema, name }: VerbatimUnit, match?: Callee["bare"]) => {
-      if (schema === own) return
-      const key = qualifiedName(schema, name)
+    caller?: VerbatimUnit
+  ): Iterable<Call> => {
+    const found = new Map<string, Call>()
+    const add = (callee: Callee, match?: Call["bare"]) => {
+      if (callee.allows(caller)) return
+      const key = qualifiedName(callee.unit.schema, callee.unit.name)
       const bare = found.get(key)?.bare ?? match
-      found.set(key, { schema, name, ...(bare === undefined ? {} : { bare }) })
+      found.set(key, { callee, ...(bare === undefined ? {} : { bare }) })
     }
     for (const { tree, unqualified } of sources) {
       for (const call of unitCalls({ tree }, parse)) {
@@ -202,13 +233,13 @@ export function checkFunctionCallers(
         )
           continue
         for (const fn of byName.get(call.name) ?? [])
-          if (call.schema === undefined || fn.schema === call.schema)
+          if (call.schema === undefined || fn.unit.schema === call.schema)
             add(fn, builtin ? "builtin" : undefined)
       }
       if (unqualified === "none") continue
       for (const name of attributeNames(tree))
         for (const fn of byName.get(name) ?? [])
-          if (callableAsAttribute(fn)) add(fn, "attribute")
+          if (callableAsAttribute(fn.unit)) add(fn, "attribute")
     }
     return found.values()
   }
@@ -218,18 +249,24 @@ export function checkFunctionCallers(
     pointer: string,
     unit: string,
     line: number | undefined,
-    found: Iterable<Callee>
+    found: Iterable<Call>
   ): Diagnostic[] =>
-    [...found].map(({ schema, name, bare }) =>
-      diagnostic("sql.closed-function-call", file, pointer, {
+    [...found].map(({ callee, bare }) => {
+      const { schema, name } = callee.unit
+      const site = {
         schema,
         name,
-        function: `${schema}.${name}`,
         unit,
         ...(bare === undefined ? {} : { bare }),
         ...(line === undefined ? {} : { line }),
-      })
-    )
+      }
+      return callee.set !== undefined
+        ? setCallDiagnostic(callee.set, file, pointer, site)
+        : diagnostic("sql.closed-function-call", file, pointer, {
+            ...site,
+            function: `${schema}.${name}`,
+          })
+    })
 
   const ofUnits = units.flatMap((unit) => {
     if (CALLER_CLASSES[unit.class] !== "unit") return []
@@ -244,15 +281,12 @@ export function checkFunctionCallers(
               : ("any" as const),
           },
         ]
-    const mayCallOwn =
-      unit.class === "function" &&
-      (policies.closedSchemas.has(unit.schema) || candidates.has(unit))
     return report(
       unit.file,
       "",
       unit.identity,
       unit.line,
-      callees(sources, mayCallOwn ? unit.schema : undefined)
+      refused(sources, unit)
     )
   })
   const ofBlocks = objects.flatMap((object) =>
@@ -262,20 +296,20 @@ export function checkFunctionCallers(
         "",
         `the movement query into ${block.register}`,
         block.line,
-        callees(textSources([block.sql], parse, "none"))
+        refused(textSources([block.sql], parse, "none"))
       )
     )
   )
   const ofTables = objects.filter(isDeclaredTable).flatMap((object) => {
     const table = object.data as CustomTable
-    const name = `${table.schema ?? defaultSchema}.${table.physicalName}`
+    const name = `${table.schema ?? project.defaultSchema}.${table.physicalName}`
     return declaredExpressions(table).flatMap(({ pointer, text }) =>
       report(
         object.file,
         pointer,
         name,
         undefined,
-        callees(textSources([`SELECT (${text})`], parse, "builtin"))
+        refused(textSources([`SELECT (${text})`], parse, "builtin"))
       )
     )
   })

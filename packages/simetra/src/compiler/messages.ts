@@ -800,10 +800,6 @@ const POLICY_FUNCTION_REASON: Readonly<
     en: "it does not return SETOF uuid",
     uk: "вона не повертає SETOF uuid",
   },
-  dimension: {
-    en: "it is the values function of an access dimension, which no role of the query may execute; write a separate policy function for the policy",
-    uk: "вона — функція значень виміру доступу, якої жодна роль запиту виконати не може; напишіть для політики окрему функцію політики",
-  },
   openSchema: {
     en: "its schema is not closed, so a role could reach the function past row level security; move the function to a schema that only the owner uses and that holds no function named in the metadata",
     uk: "її схема не закрита, тож роль могла б дістатися функції повз захист рядків; перенесіть функцію в схему, якою користується лише власник і в якій немає функцій, названих у метаданих",
@@ -1819,26 +1815,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "sql.scope-set-direct-call": {
     en: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}; only the platform may call it`,
     uk: (p) =>
-      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}; її кличе лише платформа`,
     hint: {
       en: (p) =>
-        `Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call. An external role cannot execute it: a policy with such a role in TO calls a policy function in a closed schema, and that function calls ${p.wrapper}. If adding the scope kind was refused with this error, nothing was written: write the kind into project.meta.json yourself with "id": "${p.kind}" and make the replacements.`,
       uk: (p) =>
-        `Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик. Зовнішня роль виконати його не може: політика з такою роллю в TO кличе функцію політики в закритій схемі, а та — ${p.wrapper}. Якщо цією помилкою відмовлено додати вид скоупу, нічого не записано: запишіть вид у project.meta.json самі з "id": "${p.kind}" і зробіть заміни.`,
     },
   },
-  "sql.debt-scope-set-call": {
+  "sql.dimension-values-direct-call": {
     en: (p) =>
-      `Debt SQL unit ${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the values function of access dimension "${p.dimension}"; only the platform may call it`,
     uk: (p) =>
-      `Одиниця боргового SQL ${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}`,
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію значень виміру доступу "${p.dimension}"; її кличе лише платформа`,
     hint: {
       en: (p) =>
-        `Debt SQL (listed in sql-debt.json) may keep this call while it stays debt: code that runs inside a command or a head never reaches it, and a head that does reach it is refused (sql.scope-set-direct-call). When you convert the unit, call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.en(p.name) ?? ""}Remove the call: a direct call reads the values past the actor snapshot. To limit rows by the dimension, give the grant of a role "extent": { "dimension": "${p.dimension}" }. For any other need write your own function with its own query; a policy calls it as a policy function in a closed schema.`,
       uk: (p) =>
-        `Борговий SQL (перелічений у sql-debt.json) може лишати цей виклик, поки він — борг: код посеред команди й голова його не досягають, а голову, що досягає, відмовлено (sql.scope-set-direct-call). Під час конверсії одиниці кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик.`,
+        `${BARE_NAME[p.bare as keyof typeof BARE_NAME]?.uk(p.name) ?? ""}Приберіть виклик: прямий виклик читає значення повз знімок актора. Щоб обмежити рядки за виміром, дайте гранту ролі "extent": { "dimension": "${p.dimension}" }. Для іншої потреби напишіть власну функцію зі своїм запитом; політика кличе її як функцію політики в закритій схемі.`,
     },
   },
   "sql.namespace-conflict": {
