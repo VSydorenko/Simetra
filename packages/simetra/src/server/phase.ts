@@ -57,13 +57,12 @@ import { encodeItem } from "./values"
 import { invitationSecretHash, newInvitationSecret } from "./invitation-secret"
 import { newPrincipalKey, principalKeyHash } from "./principal-key"
 import {
+  Chain,
   OpVersion,
   inChain,
   keyOf,
   chainStep,
   factsOf,
-  ownVersion,
-  type Chain,
   type Reconciliation,
 } from "./batch-version"
 
@@ -780,7 +779,7 @@ async function runNested(
   }
   // `ctx.run` завжди суворий: опція виклику `run` його не вимикає. Носій
   // версій — свій: ланцюг вкладеного запуску зовнішнього не живить.
-  const { row } = await runPhase(tx, op, false, new Map())
+  const { row } = await runPhase(tx, op, false, new Chain())
   // Хук отримує лише рядок: версія «до» є тільки в результаті команди.
   return row
 }
@@ -914,7 +913,7 @@ export async function runPhase(
   fullTabularArrays = false,
   // Носій версій запуску (проведення «Операції й пакет»): `attempt` дає свій на
   // спробу, `ctx.run` — свій на вкладений запуск.
-  chain: Chain = new Map()
+  chain = new Chain()
 ): Promise<PhaseResult> {
   // Номер фази в спробі — на вході фази, для кожної операції: лік на
   // черзі, тож повтор починає знову з 0, а хуки фази (і членства кореня)
@@ -942,7 +941,7 @@ export async function runPhase(
     return versionless(await runKeyRevokePhase(tx, found, op))
   }
   const { object } = found
-  // `delete`, `publish`, `unpublish` поза згорткою: версія — власна з дроту.
+  // `delete`, `publish`, `unpublish` поза згорткою: версія — власна.
   const ov = inChain(op.action) ? OpVersion.begin(chain, op) : undefined
   if (inChain(op.action) && ov === undefined) {
     tx.abort(withObject(invalid(), object))
@@ -960,7 +959,7 @@ export async function runPhase(
     lock === undefined
       ? undefined
       : await runLockPhases(tx, found, lock, op, ov!)
-  const next = ov === undefined ? ownVersion(op) : ov.next()
+  const next = ov === undefined ? chain.own(op) : ov.next()
   if (!fullTabularArrays) await checkTabularRows(tx, found, op, next)
   // `create` версії не має, навіть коли ключ уже є в носії пакета.
   const version = op.action === "create" ? null : next
@@ -1440,10 +1439,8 @@ async function runProvisionPhase(
     // версією після провізії, а не застарілою. Ознака `verified` — та сама.
     const held = chain.get(keyOf(op))
     if (held !== undefined) {
-      chain.set(keyOf(op), {
-        ...held,
-        version: row.row[object.versionName] as number,
-      })
+      const version = row.row[object.versionName] as number
+      chain.platformChanged(op, held.version, version)
     }
     recordChange(tx, object, op, row, "update")
     return row.row
