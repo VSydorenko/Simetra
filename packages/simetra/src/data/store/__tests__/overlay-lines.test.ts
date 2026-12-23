@@ -225,15 +225,18 @@ describe("a line delta goes as the full array with the confirmed ownerVersion", 
       { qty: 5 },
       { baseValues: { qty: 1 } }
     )
+    let result: MutationResult | undefined
+    void m.settled.then((r) => (result = r))
     await pump()
-    expect(await m.settled).toMatchObject({
+    // Спершу сервер: прийнятий запис стер би чужі рядки ще до осідання.
+    expect(linesOf(h)).toEqual(theirs)
+    expect(version(h)).toBe(v)
+    expect(h.port.runs).toMatchObject([{ expectedVersion: v }])
+    expect(h.port.epochs).toEqual([EPOCH])
+    expect(result).toMatchObject({
       ok: false,
       error: { code: "command.conflict", reason: "version" },
     })
-    expect(h.port.runs).toMatchObject([{ expectedVersion: v }])
-    expect(h.port.epochs).toEqual([EPOCH])
-    expect(version(h)).toBe(v)
-    expect(linesOf(h)).toEqual(theirs)
   })
 
   it("updateLine: the whole array with expectedVersion = ownerVersion; the section is re-read before it settles", async () => {
