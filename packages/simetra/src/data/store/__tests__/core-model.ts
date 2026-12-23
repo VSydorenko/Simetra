@@ -5424,14 +5424,9 @@ export async function runModelOn(
         if (s.t !== "resume" && exhaustedAtStart.has(sub))
           fail(label, "a read started by the scheduler after the discard limit")
         const was = dueAtStart.get(sub)!
-        // Пауза діє на такт і на `resume()`; строк перемикання епохи її
+        // Пауза діє на такт, хвилю й `resume()`; строк перемикання епохи її
         // не знає (`client-data.md` «Стан цілі», «Пауза збоїв»).
-        if (
-          pausedAt(was, clock) &&
-          !readsObject(sub, dueNow) &&
-          // Хвиля приєднання перечитує вигляд явно, як `revalidate`.
-          !bySignal(sub, true)
-        )
+        if (pausedAt(was, clock) && !readsObject(sub, dueNow))
           fail(label, `a view was read inside its ${pauseOf(was)}`)
       }
     }

@@ -131,6 +131,49 @@ describe("O2 self-check", () => {
     ).toMatch(/promised, but no flight/)
   })
 
+  it("a pause is a debt, not an excuse: it needs a deadline and a read by it", () => {
+    const paused = (due?: number) => [
+      state(view(1), {
+        requirements: [composition],
+        deferral: "paused",
+        ...(due === undefined ? {} : { due }),
+      }),
+    ]
+    // Пауза без строку не скінчиться читанням.
+    expect(createO2().step(input({ states: paused() }))).toMatch(
+      /paused, but no flight/
+    )
+    const o2 = createO2()
+    expect(o2.step(input({ now: 0, states: paused(1_000) }))).toBeUndefined()
+    expect(o2.step(input({ now: 999, states: paused(1_000) }))).toBeUndefined()
+    expect(o2.step(input({ now: 1_000, states: paused(1_000) }))).toMatch(
+      /no read by its deadline/
+    )
+    // Борг, узятий до паузи, вона не знімає.
+    const before = createO2()
+    before.step(
+      input({
+        now: 0,
+        states: [state(view(1), { requirements: [composition], due: 1_000 })],
+      })
+    )
+    expect(before.step(input({ now: 1_000, states: paused(1_000) }))).toMatch(
+      /no read by its deadline/
+    )
+    const read1 = createO2()
+    read1.step(input({ now: 0, states: paused(1_000) }))
+    expect(
+      read1.step(
+        input({
+          now: 1_000,
+          states: [state(view(1))],
+          events: [read(1, 0)],
+          attempts: [...loaded, ...settled(7, 1, "reread")],
+        })
+      )
+    ).toBeUndefined()
+  })
+
   it("is red for a flight with no unanswered request in a quiet state", () => {
     const o2 = createO2()
     expect(
@@ -676,22 +719,18 @@ describe("O2 self-check", () => {
       )
     })
 
-    it("excuses a composition requirement of rows 3 and 5 by the holder, with a bound", () => {
-      const states = [state(view(1), { requirements: [composition] })]
-      const base = { states, revalidateMs: 1_000 }
-      // Без видимого тримача — названий стан.
-      expect(
-        createO2().step(input({ ...base, holderVisible: () => false }))
-      ).toBeUndefined()
-      // Без знання про тримача виняток не діє.
-      expect(createO2().step(input(base))).toMatch(/no promise/)
-      // З видимим тримачем — не довше за інтервал плюс паузу збоїв.
-      const o2 = createO2()
-      const visible = { ...base, holderVisible: () => true }
-      expect(o2.step(input({ ...visible, now: 0 }))).toBeUndefined()
-      expect(o2.step(input({ ...visible, now: 2_000 }))).toBeUndefined()
-      expect(o2.step(input({ ...visible, now: 2_001 }))).toMatch(/no promise/)
-    })
+    it.each([true, false])(
+      "does not excuse a composition requirement of a read view, holder visible: %s",
+      (visible) => {
+        // Невидимого тримача називає умова `target-invisible`, а не виняток.
+        const states = [state(view(1), { requirements: [composition] })]
+        expect(
+          createO2().step(
+            input({ states, revalidateMs: 1_000, holderVisible: () => visible })
+          )
+        ).toMatch(/no promise/)
+      }
+    )
 
     it("excuses a view that never applied a read by its holder, with a bound (row 18)", () => {
       const states = [state(view(9), { requirements: [composition] })]
@@ -1191,9 +1230,7 @@ describe("O2 self-check", () => {
     it("names a row of the table for every exception", () => {
       for (const exception of O2_EXCEPTIONS)
         expect(
-          exception.rows.every((n) =>
-            [2, 3, 4, 5, 6, 12, 17, 18, 19].includes(n)
-          )
+          exception.rows.every((n) => [2, 4, 6, 12, 17, 18, 19].includes(n))
         ).toBe(true)
     })
   })
