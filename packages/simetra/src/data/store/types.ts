@@ -916,11 +916,24 @@ export type WritableReason =
 /** Whether a row or a field may be edited now: `"ok"` or the first reason. */
 export type WritableAnswer = "ok" | WritableReason
 
+/**
+ * An existing row as a target: its key and the pair of its version.
+ * `versionEpoch` — the row version epoch of `expectedVersion`
+ * (`RowView.versionEpoch`): a target that outlives the shown row must carry
+ * it, a command over the row shown now may omit it; the fallback without it
+ * is not a protection (`UpdateOptions.versionEpoch`).
+ */
+interface PerformRow {
+  readonly key: Key
+  readonly expectedVersion: number
+  readonly versionEpoch?: string
+}
+
 /** The target of `DataWriter.perform`: one row, a new row, or a selection. */
 export type PerformTarget =
-  | { readonly key: Key; readonly expectedVersion: number }
+  | PerformRow
   | { readonly new: true; readonly creatorMember?: Values }
-  | readonly { readonly key: Key; readonly expectedVersion: number }[]
+  | readonly PerformRow[]
 
 /**
  * The payload of `DataWriter.perform`; a field the action does not take is

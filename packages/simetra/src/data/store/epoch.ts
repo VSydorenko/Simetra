@@ -1,3 +1,4 @@
+import { versionEpochSchema } from "simetra/model"
 import { NO_DEFECTS, type Defects } from "./defects"
 import type { CoreLimits } from "./types"
 
@@ -188,10 +189,14 @@ export function differentEpochs(
   return a != null && b != null && a !== b
 }
 
+/** Whether a value a caller gave is a row version epoch at all. */
+export const isVersionEpoch = (value: unknown): value is string =>
+  versionEpochSchema.safeParse(value).success
+
 /** A row version with the version epoch it belongs to; no epoch — not known. */
 export interface VersionPair {
   readonly version: number
-  readonly versionEpoch?: string | null | undefined
+  readonly versionEpoch?: string | null
 }
 
 /**

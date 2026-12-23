@@ -31,7 +31,7 @@ import {
   handedOver,
   type EditFacts,
 } from "./journal-base"
-import { KEPT } from "./journal-facts"
+import { KEPT, callEpochOf, type StoredSlot } from "./journal-facts"
 
 /*
  * Модель запису ядра: власний журнал викликів моделі й спроб, які вони дали.
@@ -157,7 +157,7 @@ export interface WriteCall {
   sends: number
   /** How many own writes moved it. */
   moved: number
-  /** The version epoch at the call. */
+  /** The version epoch of `expectedVersion` at the call. */
   readonly epoch: string | null
   /** Why an own write settled beside it left its version: the last cause. */
   kept?: "foreign" | "older" | "epoch" | "refused"
@@ -308,8 +308,8 @@ export const unseenJournalStates = () =>
 
 /** What the write model reads from the run it judges. */
 export interface WriteModelDeps {
-  /** The stored scope of the task key now; `undefined` — no row. */
-  readonly storedScope: (key: Key) => string | null | undefined
+  /** The store slot of the task key now; `undefined` — no row. */
+  readonly stored: (key: Key) => StoredSlot | undefined
   /**
    * The version epoch the core knows now: its diagnostics, not the history of
    * the fake. Межа оракула: яку епоху ядро вже прийняло, публічні факти не
@@ -366,8 +366,8 @@ export function createWriteModel(deps: WriteModelDeps) {
     const attempt: ModelAttempt = {
       id: "",
       key,
-      scope: deps.storedScope(key),
-      startScope: deps.storedScope(key),
+      scope: deps.stored(key)?.scope,
+      startScope: deps.stored(key)?.scope,
       startedAt: deps.logLength(),
       sent: false,
       cancelled: false,
@@ -716,7 +716,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       ...given,
       sends: given.expectedVersion,
       moved: 0,
-      epoch: deps.epoch(),
+      epoch: callEpochOf(deps, given),
       attempts: [attempt],
       cancelled: false,
       dismissed: false,
@@ -736,7 +736,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       scope:
         given.action === "create"
           ? createScope(given.values)
-          : deps.storedScope(given.key),
+          : deps.stored(given.key)?.scope,
     })
     attempt.call = made
     calls.push(made)
@@ -769,7 +769,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       scope:
         made.action === "create"
           ? createScope(made.values)
-          : deps.storedScope(made.key),
+          : deps.stored(made.key)?.scope,
     })
   }
 
@@ -862,7 +862,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       attempt.startScope =
         made.action === "create"
           ? createScope(made.values)
-          : deps.storedScope(made.key)
+          : deps.stored(made.key)?.scope
       judgeOrder(made)
       if (now === "conflict" && !deps.closed())
         judgeLocal(made, rowsNow(made.key))
@@ -975,7 +975,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     const run: ArrivedRun = {
       request,
       operation,
-      scope: key === undefined ? undefined : deps.storedScope(key),
+      scope: key === undefined ? undefined : deps.stored(key)?.scope,
       arrivedAt: deps.logLength(),
       statuses,
       answered: false,

@@ -24,7 +24,11 @@ import type {
 export interface DataWriter {
   /**
    * Sends the changed attributes of one row with `expectedVersion`, the
-   * confirmed version the edit is based on. The shown row keeps its values
+   * confirmed version the edit is based on, and `versionEpoch`, the epoch of
+   * that version (`RowView.versionEpoch`): a number is comparable only within
+   * its epoch. A draft that outlives the shown row must pass the pair; a
+   * command over the row shown now may omit the epoch, and the fallback the
+   * core then takes is not a protection. The shown row keeps its values
    * until the answer and has the state `pending`; `settled` resolves when
    * the attempt settles and never rejects. Throws synchronously, before the
    * transport, only for a caller error, as a `DataError`: `data.unknown-object`
@@ -113,7 +117,8 @@ export interface DataWriter {
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
    * Sets or clears the deletion mark of one row by id and the confirmed
-   * version (`expectedVersion`, the version path only: no `baseValues`).
+   * version (`expectedVersion`, with its `versionEpoch` as for `update`; the
+   * version path only: no `baseValues`).
    * It always sends a `run`, even when the mark equals the current value,
    * and `settled` resolves `{ ok: true }` only from the server's answer to
    * it; the shown row keeps its values until then and has the state
@@ -136,8 +141,8 @@ export interface DataWriter {
   ): Mutation
   /**
    * Performs a standard action by name (`docs/architecture/client-write.md` «Пакет команди»):
-   * `update` and `markDeletion` take a row `{ key, expectedVersion }` or an
-   * array of rows, `create` takes `{ new: true, creatorMember? }`. The action
+   * `update` and `markDeletion` take a row `{ key, expectedVersion,
+   * versionEpoch? }` (the pair, as in the options of the method) or an array of rows, `create` takes `{ new: true, creatorMember? }`. The action
    * goes to the method of the same name with the target and the payload
    * (`values` for `update` and `create`, `mark` for `markDeletion`); a payload
    * field the action does not take is ignored. A row target gives one
@@ -160,7 +165,7 @@ export interface DataWriter {
    * object nor `undefined` (`data.perform-payload-invalid`), and `tabularSections` in
    * `update` or `create` until #806 (`data.perform-tabular-sections-pending`).
    * `DataError` `data.version-required` for an `expectedVersion` that is not
-   * a safe integer of at least 1; it is thrown before the `noop` decision.
+   * a safe integer of at least 1 or a `versionEpoch` that is not an epoch; it is thrown before the `noop` decision.
    */
   perform(
     object: ObjectName,

@@ -89,6 +89,9 @@ const ALLOWED: Record<string, string> = {
   // правилом епох (`client-write.md` «Спроба й write-back», «Правило епохи write-back»).
   "overlay.ts ranDelta row-value":
     "the run's answer row held on the attempt until its settle writeBack",
+  // Ціль `perform` — вхід викликача на шляху до журналу, а не рядок сховища.
+  "perform.ts  epoch-shorthand": "passes the caller's epoch to the journal",
+  "perform.ts build row-value": "passes the caller's target to its package",
   // `RowView` — заморожений показ рядка хосту, а не стан: епоху він бере з
   // утримуваного запису, у сховище з нього нічого не пишеться, а рядок без
   // епохи поля не має, тож `heldEpoch` з його `null` тут не підходить.

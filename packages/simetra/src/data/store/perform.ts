@@ -40,7 +40,7 @@ const need = <T>(value: T | undefined): T => {
   return value
 }
 
-type Row = { readonly key: string; readonly expectedVersion: number }
+type Row = Extract<CommandTarget, { key: string }>
 
 /**
  * The dispatcher of `DataWriter.perform`: validates the whole call, builds one
@@ -75,10 +75,14 @@ export function createPerform(context: PerformContext) {
           rows: [undefined],
           writtenVersions: [undefined],
         })
+      // Операція T0 епохи не має — вона одна на запит `run`, тож пару номера
+      // дає ціль.
+      const versionEpoch = "key" in target ? target.versionEpoch : undefined
       switch (op.action) {
         case "update":
           return context.overlay.update(name, op.id, need(op.values), {
             expectedVersion: need(op.expectedVersion),
+            versionEpoch,
           })
         case "create":
           return context.overlay.create(
@@ -91,6 +95,7 @@ export function createPerform(context: PerformContext) {
         case "markDeletion":
           return context.overlay.markDeletion(name, op.id, need(op.mark), {
             expectedVersion: need(op.expectedVersion),
+            versionEpoch,
           })
         default:
           throw new Error(`unreachable: perform got operation ${op.action}`)

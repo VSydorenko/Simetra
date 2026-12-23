@@ -195,6 +195,41 @@ describe("the input of the writer is judged and journaled as one snapshot", () =
   })
 })
 
+describe("versionEpoch of the caller is read once", () => {
+  /** `rest` whose `versionEpoch` gives another epoch on every read. */
+  const flipping = <T extends object>(rest: T) => {
+    let reads = 0
+    return Object.defineProperty({ ...rest }, "versionEpoch", {
+      enumerable: true,
+      get: () => (reads++ === 0 ? "a" : "b").repeat(64),
+    }) as T & { versionEpoch: string }
+  }
+  const FIRST = { expectedVersion: 1, versionEpoch: "a".repeat(64) }
+
+  it("in the options of update and markDeletion", () => {
+    const { writer, got } = stub()
+    writer.update(TASK, key(1), {}, flipping({ expectedVersion: 1 }))
+    writer.markDeletion(TASK, key(1), true, flipping({ expectedVersion: 1 }))
+    for (const [, , , options] of got) {
+      expect(options).toEqual(FIRST)
+      expect(options).toEqual(FIRST)
+    }
+    expect(got).toHaveLength(2)
+  })
+
+  it("in the target of perform, alone and in a selection", () => {
+    const { writer, got } = stub()
+    const target = () => flipping({ key: key(1), expectedVersion: 1 })
+    writer.perform(TASK, "markDeletion", target(), { mark: true })
+    writer.perform(TASK, "markDeletion", [target()], { mark: true })
+    const sent = [got[0]![2], (got[1]![2] as unknown[])[0]]
+    for (const one of sent) {
+      expect(one).toEqual({ key: key(1), ...FIRST })
+      expect(one).toEqual({ key: key(1), ...FIRST })
+    }
+  })
+})
+
 // Свій каталог, а не правка спільної фікстури: її бачать інші тести файла.
 const withTitle = (type: Partial<CatalogEntry["attributes"][number]>) =>
   OBJECTS.map((o) =>

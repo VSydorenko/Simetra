@@ -81,6 +81,32 @@ export type KeyHold =
   | { readonly kind: "unknown"; readonly cause: HoldCause }
 
 export const KEPT: Erasure = { kind: "kept" }
+
+/** What the write model reads from a store slot. */
+export interface StoredSlot {
+  readonly scope: string | null
+  readonly version: number
+  readonly versionEpoch: string | null
+}
+
+/**
+ * The epoch of a call without `versionEpoch` (`client-write.md` «Версія
+ * спроби»): the one of the stored row whose version the call names, else the
+ * one of the session.
+ */
+export const callEpochOf = (
+  now: {
+    readonly stored: (key: Key) => StoredSlot | undefined
+    readonly epoch: () => string | null
+  },
+  call: { readonly key: Key; readonly expectedVersion: number }
+): string | null => {
+  const slot = now.stored(call.key)
+  return (
+    (slot?.version === call.expectedVersion ? slot.versionEpoch : null) ??
+    now.epoch()
+  )
+}
 export const HELD: KeyHold = { kind: "held" }
 export const FREE: KeyHold = { kind: "free" }
 
