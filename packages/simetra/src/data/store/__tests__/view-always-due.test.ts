@@ -328,8 +328,9 @@ describe("the requirement of an unapplied read makes no loop", () => {
     const { card, version } = await mounted(h)
     h.fake.edit(TASK, K, { title: "theirs" })
     h.fake.mode = "manual"
+    // Одне коло: читання без паузи мусить дати зайвий запит, а не вічний цикл.
     const failAll = async () => {
-      while (h.fake.pending.length > 0) await failPending(h)
+      if (h.fake.pending.length > 0) await failPending(h)
     }
     const from = rowReads(h)
     const first = refused(h, version, FIELDS)
