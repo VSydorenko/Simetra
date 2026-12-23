@@ -52,6 +52,7 @@ import {
   type ValueType,
   type ObjectOrigin,
   type PhysicalOrigin,
+  PAIR_LABEL_COLLATION,
 } from "simetra/model"
 import { compareStrings, valueAt } from "../diagnostics"
 import { sha256HexSync } from "../sha256"
@@ -2697,9 +2698,7 @@ function addField(table: PendingTable, field: Field): string[] {
           {
             name: `${field.name}_type`,
             type: `text${suffix}`,
-            // Мітки порівнюються побайтово: порядок і рівність не залежать від
-            // колляції бази (момент проведення порівнює `recorder_type`).
-            collation: { name: "C" },
+            collation: PAIR_LABEL_COLLATION,
             notNull: field.notNull,
             ...pairDefault,
             origin: field.origin,

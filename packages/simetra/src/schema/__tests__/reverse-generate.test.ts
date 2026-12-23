@@ -641,6 +641,41 @@ describe("reverseGenerate", () => {
     ).toEqual([])
   })
 
+  // Декларація автора йде за функцією, коли та переїжджає до sidecar таблиці.
+  // Мутація: шлях функції sidecar не передається (`routinePaths`)
+  it("the declaration of a trigger function follows it into the sidecar of its table", async () => {
+    const declared = JSON.stringify({
+      functions: [
+        {
+          id: uuid(700_900),
+          function: { schema: "app", name: "touch" },
+          callers: [],
+        },
+      ],
+    })
+    const base = options()
+    const closed = TOUCH.replace(
+      "LANGUAGE plpgsql",
+      "LANGUAGE plpgsql VOLATILE SET search_path = ''"
+    )
+    const result = await reverseGenerate(
+      model({ tables: [table("app", "note")], units: units(closed) }),
+      {
+        ...base,
+        existing: new Map([
+          ...base.existing,
+          ["sql/app/touch.functions.json", declared],
+        ]),
+      }
+    )
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect(result.files.has("sql/app/touch.functions.json")).toBe(false)
+    expect(
+      JSON.parse(result.files.get("custom-tables/Note/Note.functions.json")!)
+        .functions
+    ).toEqual(JSON.parse(declared).functions)
+  })
+
   // Ідентичність функції з ім'ям у верхньому регістрі — у лапках: сирий
   // шаблон `function:app.Touch()` не впізнав би власну тригерну функцію
   it("trigger function with a name that needs quotes goes to the sidecar", async () => {

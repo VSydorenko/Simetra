@@ -29,6 +29,8 @@ import {
   type SubscriptionEvent,
   type VirtualTableKind,
   type ObjectTable,
+  PAIR_LABEL_COLLATION,
+  type PgQualifiedName,
 } from "simetra/model"
 import {
   CATALOG_COMMAND_LABELS,
@@ -198,6 +200,11 @@ export type ResourceMeasure =
 export interface VirtualTableColumn {
   name: string
   type: string
+  /**
+   * Колляція колонки таблиці. `RETURNS TABLE` її не несе: викликач повертає її
+   * через `virtualTableSource`.
+   */
+  collation?: PgQualifiedName
   /**
    * Заповнене в обчислюваних колонок ресурсу: `balance` — `closing`,
    * `balanceAndTurnovers` — `opening`/`receipt`/`expense`/`closing`,
@@ -2088,7 +2095,11 @@ function registerContract(
   const carrier = table.columns.filter(
     (c) => c.origin.scopeKindId !== undefined
   )
-  const column = ({ name, type }: PhysicalColumn) => ({ name, type })
+  const column = ({ name, type, collation }: PhysicalColumn) => ({
+    name,
+    type,
+    ...(collation === undefined ? {} : { collation }),
+  })
   const dimensions = columnsOf(data.dimensions)
   const resources = columnsOf(data.resources)
   const periodDef = def
@@ -2194,7 +2205,7 @@ function registerContract(
       ...(VIRTUAL_TABLES[kind].parameters.some(
         (p) => p.name === "p_recorder_type"
       )
-        ? { momentCollation: "C" as const }
+        ? { momentCollation: PAIR_LABEL_COLLATION.name }
         : {}),
       key: groupKey,
       columns: columnsFor[kind](),

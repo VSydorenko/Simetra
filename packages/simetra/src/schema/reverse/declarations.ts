@@ -102,6 +102,8 @@ export interface DeclareInput {
    * Функція в sidecar таблиці чи в колізії шляхів сюди не потрапляє.
    */
   functionPaths: ReadonlyMap<string, string>
+  /** `.sql` кожної підпрограми, sidecar таблиці включно: ідентичність → шлях. */
+  routinePaths: ReadonlyMap<string, string>
   /** Ідентичності одиниць, які описує збережений файл (`describedElsewhere`). */
   described: ReadonlySet<string>
   existing: ReadonlyMap<string, string>
@@ -158,9 +160,6 @@ const OWNER_ONLY_FORMS: ReadonlySet<string | undefined> = new Set([
   "setFunction",
   "dimension",
 ])
-
-const joined = (list: readonly string[]) =>
-  list.length === 0 ? "none" : list.join(", ")
 
 /** Файл декларацій у канонічній формі; `$schema` — як у решти службових файлів. */
 export function renderFunctionsFile(
@@ -416,36 +415,50 @@ function factKey(
   return grant?.fact.keys[0]
 }
 
-interface KeptDeclaration {
+/**
+ * Декларація наявної теки. Вона авторська, де б не лежала: з неї виводиться
+ * `EXECUTE`, тож прийом не сміє мовчки зняти її обмеження (спека §5.5).
+ */
+interface AuthoredDeclaration {
   file: string
   pointer: string
-  callers: string[]
+  declaration: SqlFunctionDeclaration
 }
 
-/** Декларації збереженого файлу (не згенерований шлях) — для звірки викликачів. */
-function keptDeclarations(
+/** Записи наявної теки за функцією; дубль лишається дублем — його назве компіляція. */
+function authoredDeclarations(
   existing: ReadonlyMap<string, string>,
   defaultSchema: string
-): Map<string, KeptDeclaration> {
-  const found = new Map<string, KeptDeclaration>()
-  for (const [path, text] of existing) {
-    if (!path.endsWith(FUNCTIONS_FILE_SUFFIX) || isGeneratedPath(path)) continue
-    const file = parseFile(text)
-    file?.functions.forEach((declaration, index) =>
-      found.set(
-        tupleKey(
-          declaration.function.schema ?? defaultSchema,
-          declaration.function.name
-        ),
-        {
-          file: path,
-          pointer: `/functions/${index}`,
-          callers: declaration.callers,
-        }
+): Map<string, AuthoredDeclaration[]> {
+  const found = new Map<string, AuthoredDeclaration[]>()
+  for (const [file, text] of existing) {
+    if (!file.endsWith(FUNCTIONS_FILE_SUFFIX)) continue
+    parseFile(text)?.functions.forEach((declaration, index) => {
+      const key = tupleKey(
+        declaration.function.schema ?? defaultSchema,
+        declaration.function.name
       )
-    )
+      found.set(key, [
+        ...(found.get(key) ?? []),
+        { file, pointer: `/functions/${index}`, declaration },
+      ])
+    })
   }
   return found
+}
+
+/**
+ * Призначення з живим `EXECUTE` (і `USAGE` на схему), роль без сесії включно:
+ * invoker-функції вона викликачем бути може.
+ */
+function livePurposes(fact: FunctionExecuteFact): ReadonlySet<string> {
+  return new Set(
+    Object.entries(fact.executeByRole).flatMap(([role, executes]) =>
+      executes && fact.schemaUsageByRole[role] === true
+        ? (callersOfRole(role) ?? [])
+        : []
+    )
+  )
 }
 
 function parseFile(text: string) {
@@ -455,28 +468,6 @@ function parseFile(text: string) {
   } catch {
     return undefined
   }
-}
-
-/** `id` наявних згенерованих записів: повторний прийом його не міняє. */
-function existingIds(
-  existing: ReadonlyMap<string, string>,
-  defaultSchema: string
-): Map<string, string> {
-  const ids = new Map<string, string>()
-  for (const [path, text] of existing) {
-    if (!path.endsWith(FUNCTIONS_FILE_SUFFIX) || !isGeneratedPath(path))
-      continue
-    for (const declaration of parseFile(text)?.functions ?? [])
-      if (declaration.id !== undefined)
-        ids.set(
-          tupleKey(
-            declaration.function.schema ?? defaultSchema,
-            declaration.function.name
-          ),
-          declaration.id
-        )
-  }
-  return ids
 }
 
 /**
@@ -525,8 +516,7 @@ export async function declareFunctions(
     input.units.filter(
       (u) => classes.has(u.class) && u.schema === schema && u.name === name
     ).length
-  const kept = keptDeclarations(input.existing, input.defaultSchema)
-  const ids = existingIds(input.existing, input.defaultSchema)
+  const authored = authoredDeclarations(input.existing, input.defaultSchema)
   const report = (
     code: Parameters<typeof diagnostic>[0],
     file: string,
@@ -538,6 +528,51 @@ export async function declareFunctions(
     declaration: SqlFunctionDeclaration
     resolve: (kinds: KindsByLabel | undefined) => void
   }[] = []
+
+  // Авторський запис згенерованого шляху йде у вихід дослівно, доки функція є
+  // в базі, і за її `.sql`. Чи сміє він бути (перевантаження, оболонка, форма
+  // платформи), судить компіляція: тут він мовчки не зникає
+  for (const [key, records] of authored)
+    for (const { file, declaration } of records) {
+      const [schema, name] = JSON.parse(key) as [string, string]
+      const own = functionLike.filter(
+        (u) =>
+          FUNCTION_CLASSES.has(u.class) &&
+          u.schema === schema &&
+          u.name === name
+      )
+      if (own.length === 0) continue
+      // Гранти виводить генератор, де б запис не лежав. Без факту назвати
+      // відкликане нічим, тож грант лишається, і його відмовить компіляція
+      if (facts?.functions.some((f) => f.schema === schema && f.name === name))
+        for (const { identity } of own)
+          for (const grant of derivedGrants(identity, grants, []))
+            result.dropped.add(grant)
+      if (!isGeneratedPath(file)) continue
+      const homes = own.flatMap((u) => {
+        const path = input.routinePaths.get(u.identity)
+        return path === undefined
+          ? []
+          : [path.replace(/\.sql$/, FUNCTIONS_FILE_SUFFIX)]
+      })
+      const path = homes.includes(file) ? file : (homes[0] ?? file)
+      result.written.push({ path, schema, name, declaration })
+    }
+  /** Розбіжності викликачів з базою: одна відмова на прогін. */
+  const drifts: { at: AuthoredDeclaration; text: string }[] = []
+  const drift = (
+    label: string,
+    records: readonly AuthoredDeclaration[],
+    actual: Iterable<string>,
+    agrees: (declared: readonly string[]) => boolean
+  ) => {
+    for (const at of records) {
+      const { callers } = at.declaration
+      if (agrees(callers)) continue
+      const list = (of: Iterable<string>) => `[${[...of].sort().join(", ")}]`
+      drifts.push({ at, text: `${label} ${list(callers)} / ${list(actual)}` })
+    }
+  }
 
   for (const catalogUnit of functionLike) {
     if (catalogUnit.class !== "function" && catalogUnit.class !== "procedure")
@@ -584,6 +619,15 @@ export async function declareFunctions(
         })
     }
     const elsewhere = input.derivedExecute.get(catalogUnit.identity)
+    const records = authored.get(tupleKey(schema, name))
+    // Ширший живий `EXECUTE` invoker-функції називає `narrowed`: план його
+    // відкличе. Оголошений викликач без `EXECUTE` — розбіжність
+    const invokerDrift = (fact: FunctionExecuteFact) => {
+      const live = livePurposes(fact)
+      drift(label, records ?? [], live, (callers) =>
+        callers.every((c) => live.has(c))
+      )
+    }
     // Функція політики збереженої теки — не форма метаданих: її призначення
     // дають поточні політики-викликачі, а похідні гранти прибирає та сама
     // гілка, що й при прийомі з нуля (нижче), тож тут її не пропускаємо
@@ -598,6 +642,7 @@ export async function declareFunctions(
       for (const fact of ownFacts) {
         foreign(fact)
         narrowed(fact, elsewhere.purposes)
+        if (elsewhere.form === undefined) invokerDrift(fact)
         // База, розгорнута до правила «лише власник», ще тримає `EXECUTE`
         // ролей профілю на функції множини чи значень виміру. Дослівним він
         // став би `sql.generated-grant` і зупинив прийом, тож у теку не йде:
@@ -609,7 +654,20 @@ export async function declareFunctions(
       }
       continue
     }
-    if (!definer) continue
+    if (!definer) {
+      // Тека без файлів поза генератором моделі не має, тож виведеного
+      // `EXECUTE` (`derivedExecute`) немає: викликачів називає сам запис
+      if (elsewhere === undefined && records !== undefined)
+        for (const fact of ownFacts) {
+          foreign(fact)
+          narrowed(
+            fact,
+            records.flatMap((r) => r.declaration.callers)
+          )
+          invokerDrift(fact)
+        }
+      continue
+    }
     // Факти є лише в функцій і процедур, не в агрегатів
     const withFacts = namedCount(schema, name, FACTED)
     // Факт кожної definer-функції обов'язковий; перевантаження — рівно стільки
@@ -641,10 +699,7 @@ export async function declareFunctions(
     // декларація. Збережену декларацію судять гілки нижче
     if (
       policy !== undefined &&
-      !(
-        policy.refused &&
-        (args !== undefined || kept.has(tupleKey(schema, name)))
-      )
+      !(policy.refused && (args !== undefined || records !== undefined))
     ) {
       if (policy.refused)
         result.pending.set(unit.identity, policy.externalRoles)
@@ -665,30 +720,26 @@ export async function declareFunctions(
     const fact = named[0]!
     const derived = derivedCallers(fact)
 
-    if (input.described.has(unit.identity)) {
-      // Збережений файл не переписується: його декларація не має повернути
-      // право, яке з бази відкликано
-      const declaration = kept.get(tupleKey(schema, name))
-      if (declaration !== undefined && count === 1) {
-        const declared = [...declaration.callers].sort()
-        const actual = [...derived.callers].sort()
-        if (declared.join() !== actual.join())
-          result.diagnostics.push(
-            diagnostic(
-              "introspect.definer-callers-drift",
-              declaration.file,
-              declaration.pointer,
-              {
-                function: label,
-                declared: joined(declared),
-                actual: joined(actual),
-              }
-            )
-          )
-      }
-      // Збережений файл викликачем без сесії не описує, але план відкличе
-      // цей `EXECUTE`: про це теж попереджаємо
-      narrowed(fact, derived.callers)
+    if (records !== undefined || input.described.has(unit.identity)) {
+      // Авторський запис не переписується: ні права, відкликаного в базі, він
+      // не повертає, ні ширшого за оголошене не бере — розбіжність вирішує автор
+      if (count === 1)
+        drift(
+          label,
+          records ?? [],
+          derived.callers,
+          (callers) =>
+            [...callers].sort().join() === [...derived.callers].sort().join()
+        )
+      // Викликачем без сесії запис definer-функції бути не може, але план
+      // відкличе цей `EXECUTE`: про це теж попереджаємо
+      // Функція модуля виду без запису: призначення дає компіляція теки
+      narrowed(
+        fact,
+        records === undefined
+          ? (elsewhere?.purposes ?? derived.callers)
+          : derived.callers
+      )
       continue
     }
     // Перевантаження, процедура, sidecar таблиці, оболонка поза закритою
@@ -738,7 +789,7 @@ export async function declareFunctions(
       return undefined
     }
     const declaration: SqlFunctionDeclaration = {
-      id: ids.get(tupleKey(schema, name)) ?? input.newId(),
+      id: input.newId(),
       function: { schema, name },
       callers: derived.callers,
     }
@@ -796,10 +847,40 @@ export async function declareFunctions(
     for (const item of pending) item.resolve(kinds)
   }
 
+  const [first] = drifts
+  if (first !== undefined)
+    result.diagnostics.push(
+      diagnostic(
+        "introspect.definer-callers-drift",
+        first.at.file,
+        first.at.pointer,
+        { functions: drifts.map((d) => d.text).join("; ") }
+      )
+    )
+
   const byPath = new Map<string, SqlFunctionDeclaration[]>()
   for (const w of result.written)
     byPath.set(w.path, [...(byPath.get(w.path) ?? []), w.declaration])
-  for (const [path, entries] of byPath)
-    result.files.set(path, renderFunctionsFile(path, entries, input.schemaPath))
+  for (const [path, entries] of byPath) {
+    const text = renderFunctionsFile(path, entries, input.schemaPath)
+    // Ті самі записи — той самий текст: форматування автора прийом не чіпає
+    const before = input.existing.get(path)
+    const same =
+      before !== undefined &&
+      renderFunctionsFile(
+        path,
+        parseFile(before)?.functions ?? [],
+        input.schemaPath
+      ) === text
+    result.files.set(path, same ? before : text)
+  }
+  // Файл, якого схема не прочитала, теж авторський: його помилку назве компіляція
+  for (const [path, text] of input.existing)
+    if (
+      path.endsWith(FUNCTIONS_FILE_SUFFIX) &&
+      isGeneratedPath(path) &&
+      parseFile(text) === undefined
+    )
+      result.files.set(path, text)
   return result
 }

@@ -839,6 +839,7 @@ export async function reverseGenerate(
     newId: o.newId,
     schemaPath: o.schemaPath,
     functionPaths: laid.functionPaths,
+    routinePaths: laid.routinePaths,
     described: elsewhere.units,
     existing: o.existing,
     derivedExecute: new Map(

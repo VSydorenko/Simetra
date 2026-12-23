@@ -7356,12 +7356,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "introspect.definer-callers-drift": {
     en: (p) =>
-      `${p.function}: callers of the saved declaration (${p.declared}) differ from EXECUTE in the database (${p.actual})`,
+      `The callers declared in the folder differ from EXECUTE in the database. Function [declared] / [database]: ${p.functions}`,
     uk: (p) =>
-      `${p.function}: викликачі збереженої декларації (${p.declared}) відрізняються від EXECUTE у базі (${p.actual})`,
+      `Викликачі, оголошені в теці, відрізняються від EXECUTE у базі. Функція [оголошено] / [база]: ${p.functions}`,
     hint: {
-      en: "The saved file is never rewritten by introspection. Change the callers in the declaration (declare-function) or the grants in the database so they agree, then introspect again.",
-      uk: "Збережений файл інтроспекція не переписує. Змініть викликачів у декларації (declare-function) або гранти в базі, щоб вони збіглися, і повторіть інтроспекцію.",
+      en: "A declaration belongs to the author, so introspection never rewrites it, and nothing was written. If the folder has changes that the database does not have yet, run plan and apply first, then introspect again. If the database is right, set callers of each named function to the database list (declare-function), then introspect again.",
+      uk: "Декларація належить авторові, тож інтроспекція її не переписує, і нічого не записано. Якщо тека має зміни, яких у базі ще немає, спершу виконайте plan і apply, а тоді повторіть інтроспекцію. Якщо правильна база, задайте callers кожної названої функції за переліком бази (declare-function) і повторіть інтроспекцію.",
     },
   },
   "introspect.definer-acl-changed": {

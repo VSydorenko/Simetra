@@ -1,6 +1,6 @@
 # ADR-0071: Хуки = події запису 1С (beforeWrite, onWrite); один контекст; без зовнішнього I/O; прапорця «пропустити хуки» немає
 
-Status: accepted 2026-10-30
+Status: accepted 2026-10-30; режим `import` і запис із `beforeWrite` скасовує [ADR-0202](0202-object-moments-and-calls-without-write.md)
 Decided by: owner
 Spec: [Команда сервера](../architecture/server-command.md) «Хуки»
 
