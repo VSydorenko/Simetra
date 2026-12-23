@@ -1818,10 +1818,10 @@ describe("reads in flight during a narrowing", () => {
       for (const snap of narrowed) {
         expect(snap.hasNewRows).toBe(false)
         expect(snap.rows.map((r) => r.key)).not.toContain(key(2))
-        const place = snap.rows.find((r) => r.key === key(1))
-        // Місце тримає кожен знімок, крім нового складу.
-        if (snap !== last) expect(place).toBeDefined()
-        if (place !== undefined) expect(place).not.toHaveProperty("values")
+        const places = snap.rows.filter((r) => r.key === key(1))
+        // Місце тримає кожен знімок, доки список не складено заново.
+        if (snap.status !== "ready") expect(places).toHaveLength(1)
+        expect(places.filter((r) => "values" in r)).toEqual([])
       }
     }
   )

@@ -128,6 +128,23 @@ beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
 
 describe("a narrowing of rights cancels a window page in flight", () => {
+  it("the old page does not end the list: the allowed row after it is still reached", async () => {
+    const h = open()
+    for (const n of [1, 2, 6]) add(h, n)
+    add(h, 5, T)
+    const { view } = await shown(h, WINDOW)
+    h.fake.hold = isMore
+    view.loadAfter()
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    await narrow(h, ONLY_S(), [S])
+    await late(h)
+    view.loadAfter()
+    await settle()
+    expect(keysShown(view)).toEqual(keys(1, 2, 6))
+    expect(view.getSnapshot().atEnd).toBe(true)
+  })
+
   it("the page waits for nothing: the direction is free, atEnd stays false, the next loadAfter sends one request and brings the allowed row", async () => {
     const h = open()
     for (const n of [1, 2, 6, 7]) add(h, n)
@@ -222,14 +239,14 @@ describe("a narrowing of rights restarts a load of a shown view", () => {
       const from = seen.length
       await narrow(h, OWN_S(), [T])
       await late(h)
-      expect(loads()).toBe(1)
-      expect(view.getSnapshot().status).toBe("ready")
-      expect(flightsOf(h)).toEqual([])
       for (const snap of [...seen.slice(from), view.getSnapshot()]) {
         expect({ atEnd: snap.atEnd, truncated: snap.truncated }).toEqual(before)
         for (const n of [2, 3, 4])
           expect(snap.rows.map((r) => r.key)).not.toContain(key(n))
       }
+      expect(loads()).toBe(1)
+      expect(view.getSnapshot().status).toBe("ready")
+      expect(flightsOf(h)).toEqual([])
     }
   )
 
@@ -403,6 +420,9 @@ describe("a window page with a row rejected by a newer absence does not enter th
     const repeat = h.fake.take(isMore)
     expect(repeat.query).toEqual(page.query)
     repeat.fail("command.unavailable")
+    await settle()
+    // Довше за будь-яку паузу збою: сам напрямок більше нічого не читає.
+    await vi.advanceTimersByTimeAsync(120_000)
     await settle()
     expect(view.getSnapshot().atEnd).toBe(false)
     expect(windowState(h).flights).not.toContainEqual({ kind: "page" })
