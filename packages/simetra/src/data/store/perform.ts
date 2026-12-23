@@ -74,6 +74,7 @@ export function createPerform(context: PerformContext) {
           key: "key" in target ? target.key : undefined,
           rows: [undefined],
           writtenVersions: [undefined],
+          versionEpoch: undefined,
         })
       // Операція T0 епохи не має — вона одна на запит `run`, тож пару номера
       // дає ціль.

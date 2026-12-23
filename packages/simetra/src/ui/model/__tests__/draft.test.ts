@@ -260,7 +260,13 @@ const OWN = {
   succeeded: {
     id: "m1",
     state: "settled",
-    result: { ok: true, key: KEY, rows: [], writtenVersions: [] },
+    result: {
+      ok: true,
+      key: KEY,
+      rows: [],
+      writtenVersions: [],
+      versionEpoch: undefined,
+    },
   },
   over: {
     id: "m1",

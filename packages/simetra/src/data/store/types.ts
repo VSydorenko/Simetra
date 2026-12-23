@@ -115,6 +115,13 @@ export type MutationResult =
        * no read has given one yet).
        */
       readonly writtenVersions: readonly (number | undefined)[]
+      /**
+       * The row version epoch of `writtenVersions`, one per result: together
+       * they are the pair the next save passes as `expectedVersion` and
+       * `versionEpoch`. `undefined` — no written version is known, by the same
+       * conditions.
+       */
+      readonly versionEpoch: string | undefined
     }
   /**
    * A refusal: of the server or the transport (`CommandError`), or of the

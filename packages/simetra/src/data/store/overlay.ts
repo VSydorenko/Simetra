@@ -397,7 +397,7 @@ interface Attempt {
  * rule of `rows` are added there, once for every path.
  */
 type Settle =
-  | Omit<Extract<MutationResult, { ok: true }>, "key">
+  | Omit<Extract<MutationResult, { ok: true }>, "key" | "versionEpoch">
   | Extract<MutationResult, { ok: false }>
 
 /** The state a refusal leaves in the journal. */
@@ -1033,6 +1033,11 @@ export function createOverlay(deps: {
                 key: attempt.key,
                 rows: result.rows.map((row) => shownRow(object, row)),
                 writtenVersions: result.writtenVersions,
+                // Епоха без номера — не пара: невідомі вони лише разом.
+                versionEpoch:
+                  result.writtenVersions[0] === undefined
+                    ? undefined
+                    : attempt.written?.epoch,
               }
             : result
         )

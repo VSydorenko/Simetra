@@ -290,6 +290,7 @@ describe("useMutation", () => {
         key: undefined,
         rows: [],
         writtenVersions: [],
+        versionEpoch: undefined,
       }),
     }
     const quiet = console.error

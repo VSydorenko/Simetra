@@ -230,6 +230,7 @@ describe("refused: the mutation never entered the journal", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [undefined],
+      versionEpoch: undefined,
     }
     const m = settledMutation("m-local", result)
     expect(mutationStatus(m)).toStrictEqual({
@@ -451,6 +452,7 @@ describe("mutationStatus and onMutationStatus without React", () => {
           key: undefined,
           rows: [],
           writtenVersions: [],
+          versionEpoch: undefined,
         }),
       }
       let thrown: unknown

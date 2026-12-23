@@ -161,6 +161,7 @@ describe("write-back without a full row", () => {
       ok: true,
       rows: [{ version: theirs }],
       writtenVersions: [version + 1],
+      versionEpoch: EPOCH,
     })
     expect(theirs).toBe(version + 2)
   })
@@ -180,6 +181,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [expect.objectContaining({ key: K })],
       writtenVersions: [2],
+      versionEpoch: EPOCH,
     })
     await settle()
     const marked = await h.core.markDeletion(TASK, K, true, {
@@ -190,6 +192,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [expect.objectContaining({ key: K })],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
   })
 
@@ -234,6 +237,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [undefined],
+      versionEpoch: undefined,
     })
     await settle()
     expect(h.fake.log.slice(reads)).toHaveLength(0)
@@ -256,6 +260,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [undefined],
+      versionEpoch: undefined,
     })
     await settle()
     expect(h.fake.log).toHaveLength(0)
@@ -282,6 +287,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [2],
+      versionEpoch: EPOCH,
     })
     expect(shown(rowOf(card))).toMatchObject({
       state: "stale",
@@ -310,6 +316,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [2],
+      versionEpoch: EPOCH,
     })
     const stored = () => coreInternals(h.core).objects.get(TASK)!.rows.get(K)!
     expect(stored().stale.minVersion).toBeDefined()
@@ -372,6 +379,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [2],
+      versionEpoch: EPOCH,
     })
     expect(shown(rowOf(card))).toMatchObject({ state: "stale" })
     // Перечитування триває: пізня відповідь пише рядок, мутації вже немає.
@@ -430,6 +438,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [undefined],
+      versionEpoch: undefined,
     })
     expect(shown(rowOf(card))).toMatchObject({
       state: "stale",
@@ -468,6 +477,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [undefined],
+      versionEpoch: undefined,
     })
     expect(shown(rowOf(card))).toMatchObject({ values: { title: "t1" } })
   })
@@ -558,6 +568,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [2],
+      versionEpoch: EPOCH,
     })
     // Ключ без власника осідає з відповіді `run` (відповідь архітекторки,
     // правило (c)): перечитувати нема для кого.
@@ -587,6 +598,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [2],
+      versionEpoch: EPOCH,
     })
   })
 
@@ -616,6 +628,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [2],
+      versionEpoch: EPOCH,
     })
     expect(keyReads(h.fake).length).toBe(reads + 1)
     expect(card.getSnapshot().status).toBe("purged")
@@ -676,6 +689,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [2],
+      versionEpoch: EPOCH,
     })
     expect(shown(rowOf(card))).toMatchObject({
       state: "synced",
@@ -704,6 +718,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [2],
+      versionEpoch: EPOCH,
     })
   })
 
@@ -736,6 +751,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [2],
+      versionEpoch: EPOCH,
     })
   })
 
@@ -757,6 +773,7 @@ describe("write-back without a full row", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [undefined],
+      versionEpoch: undefined,
     })
     await settle()
     expect(h.fake.log).toHaveLength(0)
@@ -987,6 +1004,7 @@ describe("mutation actions", () => {
       key: K,
       rows: [undefined],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
     expect(rowOf(card)).toEqual({ key: K, state: "removed" })
     expect(keyReads(h.fake).length).toBe(reads)

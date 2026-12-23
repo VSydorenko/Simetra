@@ -675,6 +675,7 @@ describe("the key queue (client-write.md «Черга ключа запису й
       key: K,
       rows: [undefined],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
     expect(h.port.runs).toBe(2)
   })

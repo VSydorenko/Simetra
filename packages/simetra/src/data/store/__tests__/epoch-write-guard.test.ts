@@ -92,6 +92,12 @@ const ALLOWED: Record<string, string> = {
   // Ціль `perform` — вхід викликача на шляху до журналу, а не рядок сховища.
   "perform.ts  epoch-shorthand": "passes the caller's epoch to the journal",
   "perform.ts build row-value": "passes the caller's target to its package",
+  // `MutationResult` — відповідь хосту: епоху версій власного запису він
+  // називає, а в сховище її пише `writeBack` за правилом епох.
+  "overlay.ts resolve row-value": "the result of a mutation, not state",
+  "overlay.ts resolve epoch-property": "the epoch the run answered in",
+  "perform.ts  epoch-property": "a local noop wrote nothing",
+  "mutation-status.ts build row-value": "the result of a mutation, not state",
   // `RowView` — заморожений показ рядка хосту, а не стан: епоху він бере з
   // утримуваного запису, у сховище з нього нічого не пишеться, а рядок без
   // епохи поля не має, тож `heldEpoch` з його `null` тут не підходить.
