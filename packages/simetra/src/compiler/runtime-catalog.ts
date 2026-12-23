@@ -389,7 +389,7 @@ function registersOf(
         // Колонка результату — поле основної таблиці з тим самим описом, що й
         // реквізит каталогу; пара (тип + id) — одне поле.
         columns: measuresOf(vt.columns, columns),
-        key: [...must(vt.key, `${object.name}.${vt.kind} key`)],
+        key: [...vt.key],
       }
     })
     const main = {

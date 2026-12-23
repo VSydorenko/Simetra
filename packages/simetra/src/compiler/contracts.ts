@@ -143,8 +143,7 @@ export function balanceReadOf(
   | { table: VirtualTableContract; key: string[]; keyCode: QualifiedName }
   | undefined {
   const table = register.virtualTables.find((t) => t.kind === "balance")
-  if (table?.key === undefined || register.keyCode === undefined)
-    return undefined
+  if (table === undefined || register.keyCode === undefined) return undefined
   return { table, key: table.key, keyCode: register.keyCode }
 }
 
@@ -181,10 +180,11 @@ export interface VirtualTableContract {
   }[]
   /**
    * Колонки ключа результату (носій скоупу, виміри) у порядку аргументів
-   * функції коду ключа (регістри «Віртуальні таблиці»); є в кожній віртуальній таблиці регістра
-   * накопичення. Читач пише над результатом `<keyCode>(<key>) = ANY(<коди>)`.
+   * функції коду ключа (регістри «Віртуальні таблиці»); у регістра без скоупу
+   * й вимірів порожній. Там, де регістр має код ключа, читач пише над
+   * результатом `<keyCode>(<key>) = ANY(<коди>)`.
    */
-  key?: string[]
+  key: string[]
   /** Є рівно тоді, коли серед параметрів є `p_recorder_type`. */
   momentCollation?: "C"
   columns: VirtualTableColumn[]
@@ -899,12 +899,6 @@ const VIRTUAL_TABLES: Record<
     ],
   },
 }
-
-const ACCUMULATION_KINDS: ReadonlySet<VirtualTableKind> = new Set([
-  "balance",
-  "balanceAndTurnovers",
-  "turnovers",
-])
 
 /**
  * Тип міри віртуальної таблиці (регістри «Віртуальні таблиці») — розширений тип
@@ -2177,7 +2171,7 @@ function registerContract(
       )
         ? { momentCollation: "C" as const }
         : {}),
-      ...(ACCUMULATION_KINDS.has(kind) ? { key: groupKey } : {}),
+      key: groupKey,
       columns: columnsFor[kind](),
     })),
     ...(maintainsDerivedTables(keys)

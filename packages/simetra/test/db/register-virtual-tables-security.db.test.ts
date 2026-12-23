@@ -674,7 +674,7 @@ describe("register virtual tables: the function path narrows by key code through
       // Умова — з контракту: функція коду над колонками ключа результату.
       const code = (alias: string, key: readonly string[]) =>
         `${quoteIdent(keyCode.schema)}.${quoteIdent(keyCode.name)}(${key.map((k) => `${alias}.${quoteIdent(k)}`).join(", ")})`
-      const totalsKey = table("balance").key!
+      const totalsKey = table("balance").key
       const codes = (
         await client.query<{ code: string }>(
           `SELECT ${code("t", totalsKey)} AS code FROM public.stock_totals t LIMIT 3`
@@ -690,7 +690,7 @@ describe("register virtual tables: the function path narrows by key code through
           await genericPlan(
             client,
             ["timestamptz", "text", "uuid", "boolean", "text[]"],
-            `SELECT * FROM public.stock_balance($1, $2, $3, $4) b WHERE ${code("b", table("balance").key!)} = ANY ($5)`,
+            `SELECT * FROM public.stock_balance($1, $2, $3, $4) b WHERE ${code("b", table("balance").key)} = ANY ($5)`,
             [
               literal(client, "2026-06-15T12:00:00Z"),
               literal(client, "sale"),
@@ -706,7 +706,7 @@ describe("register virtual tables: the function path narrows by key code through
           await genericPlan(
             client,
             ["timestamptz", "timestamptz", "text[]"],
-            `SELECT * FROM public.stock_balance_and_turnovers($1, $2) b WHERE ${code("b", table("balanceAndTurnovers").key!)} = ANY ($3)`,
+            `SELECT * FROM public.stock_balance_and_turnovers($1, $2) b WHERE ${code("b", table("balanceAndTurnovers").key)} = ANY ($3)`,
             [
               literal(client, "2026-03-15T12:00:00Z"),
               literal(client, "2026-08-15T12:00:00Z"),

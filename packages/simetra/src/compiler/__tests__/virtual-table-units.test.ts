@@ -265,8 +265,6 @@ describe("virtual tables generator: the body does not rely on search_path", () =
           const unit = functions(model()).find(
             (u) => u.name === table.function.name
           )
-          // Кожна віртуальна таблиця регістра накопичення має функцію.
-          if (table.key === undefined) continue
           expect(unit, table.function.name).toBeDefined()
           const select = body(unit!).SelectStmt as N
           const from = (
@@ -284,7 +282,7 @@ describe("virtual tables generator: the body does not rely on search_path", () =
           expect(arms.length, unit!.identity).toBeGreaterThan(1)
           for (const arm of arms) {
             const targets = (arm.targetList as { ResTarget: { val: N } }[])
-              .slice(0, table.key!.length)
+              .slice(0, table.key.length)
               .map((t) =>
                 (
                   (t.ResTarget.val.ColumnRef as N).fields as {

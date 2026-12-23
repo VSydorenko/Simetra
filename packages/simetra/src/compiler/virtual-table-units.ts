@@ -565,10 +565,9 @@ export function buildVirtualTableUnits(input: VirtualTableInput): SqlUnit[] {
       const arms = armsFor(table, sources)
       // Ключ результату — той самий, що в проєкції: оболонка проведення рендерить умову коду
       // за `key` контракту, а гілки проєктують ключ проєкції.
-      const contractKey = table.key ?? []
       if (
-        contractKey.length !== key.length ||
-        contractKey.some((c, i) => c !== key[i]) ||
+        table.key.length !== key.length ||
+        table.key.some((c, i) => c !== key[i]) ||
         table.columns.slice(0, key.length).some((c, i) => c.name !== key[i])
       )
         throw new Error(`internal: key of ${table.function.name}`)
