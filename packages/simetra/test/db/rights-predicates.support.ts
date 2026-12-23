@@ -17,8 +17,6 @@ import {
   ORG_MEMBER_ROLE_ID,
   PROJECT_LEAD_ID,
   REGION_DIMENSION_ID,
-  REGION_NOTES_ID,
-  REGION_NOTES_TABLE,
   REGION_WRITER_ID,
   ROLE_FILE,
   SIGNAL_READER_ID,
@@ -73,14 +71,68 @@ const SHARED_STOCK_REF = { kind: "AccumulationRegister", name: "SharedStock" }
 const STOCKTAKE_REF = { kind: "Document", name: "Stocktake" }
 
 /**
+ * Регістри відомостей, підлеглі реєстратору `Stocktake`: без джерела читання,
+ * тож без запису каталогу й каналу. Два — бо періодичність додає в ключ
+ * колонку, а каналу не дає. Нескоуплені, з глобальним читачем: такий самий
+ * читач `SharedStock` на той самий скоуп підписується, тож відмовляє саме
+ * відсутність джерела.
+ */
+const SUBORDINATES = [
+  { id: uuid(9733), name: "StockMark", table: "stock_mark", field: 9734 },
+  {
+    id: uuid(9736),
+    name: "StockMarkByDay",
+    table: "stock_mark_by_day",
+    field: 9737,
+    periodicity: "Day",
+  },
+] as const
+const subordinateRef = (name: string) => ({ kind: "InformationRegister", name })
+
+const subordinateLayer = (): Layer =>
+  Object.fromEntries(
+    SUBORDINATES.map(({ id, name, table, field, ...rest }) => [
+      `information-registers/${name}/${name}.meta.json`,
+      {
+        id,
+        ...subordinateRef(name),
+        physicalName: table,
+        kindLabel: table,
+        scope: "none",
+        writeMode: "RecorderSubordinate",
+        recorderTypes: [STOCKTAKE_REF],
+        dimensions: [
+          {
+            id: uuid(field),
+            name: "batch",
+            physicalName: "batch",
+            type: "Integer",
+          },
+        ],
+        resources: [
+          {
+            id: uuid(field + 1),
+            name: "mark",
+            physicalName: "mark",
+            type: "Integer",
+          },
+        ],
+        ...rest,
+      },
+    ])
+  )
+
+/**
  * Регістри каналу поверх `TaskHours` домену: нескоуплений `SharedStock` з
  * реєстратором `Stocktake` і глобальною роллю читання, роль читання
- * `TaskHours` лише з обсягом виміру та `RegionNotes` — регістр без каналу з
- * роллю читання.
+ * `TaskHours` лише з обсягом виміру та `RegionNotes` — незалежний регістр
+ * відомостей, право на який теж лише за виміром. Без каналу —
+ * `subordinateLayer`.
  */
 function registerLayer(): Layer {
   return {
     ...writableRegister(),
+    ...subordinateLayer(),
     "documents/Stocktake/Stocktake.meta.json": {
       id: STOCKTAKE_ID,
       ...STOCKTAKE_REF,
@@ -88,7 +140,10 @@ function registerLayer(): Layer {
       kindLabel: "stocktake",
       scope: "none",
       numbering: { autonumber: false },
-      registerMovements: [SHARED_STOCK_REF],
+      registerMovements: [
+        SHARED_STOCK_REF,
+        ...SUBORDINATES.map(({ name }) => subordinateRef(name)),
+      ],
       posting: {
         movements: [
           {
@@ -96,6 +151,11 @@ function registerLayer(): Layer {
             source: "document",
             fields: { qty: "1" },
           },
+          ...SUBORDINATES.map(({ name }) => ({
+            register: subordinateRef(name),
+            source: "document",
+            fields: { batch: "1", mark: "1" },
+          })),
         ],
       },
     },
@@ -122,7 +182,18 @@ function registerLayer(): Layer {
       SHARED_STOCK_READER_ID,
       "SharedStockReader",
       "global",
-      { grants: [grant([SHARED_STOCK_REF], ["read"], "any")] }
+      {
+        grants: [
+          grant(
+            [
+              SHARED_STOCK_REF,
+              ...SUBORDINATES.map(({ name }) => subordinateRef(name)),
+            ],
+            ["read"],
+            "any"
+          ),
+        ],
+      }
     ),
     [ROLE_FILE("HoursRegionReader")]: role(
       HOURS_REGION_READER_ID,
@@ -210,8 +281,8 @@ const ORGS = ["A", "B", "C"] as const
  * `ProjectLead` без грантів на P1 (A) і на PC (C, поза межею тенанта):
  * рядок проєкту відкриває лише неявне читання контейнера; `t1` — читає
  * `TaskHours` лише в A, членство ще й в B без ролей; `t2` — A, `TaskHours`
- * лише з обсягом виміру й `RegionNotes`; `s1` — глобальна роль читання
- * `SharedStock`.
+ * і `RegionNotes` лише з обсягом виміру; `s1` — глобальна роль читання
+ * `SharedStock` і підлеглих регістрів.
  */
 async function seedPredicates(client: pg.Client, ids: Seed): Promise<void> {
   const create = async (
@@ -481,6 +552,11 @@ const NAMED_REGISTER: [
   ["s1", "SharedStock", ZERO_UUID, true],
   ["s1", "SharedStock", "A", false],
   ["m1", "SharedStock", ZERO_UUID, false],
+  // Право лише за виміром відкриває канал цілого скоупу: сигнал значень
+  // виміру не несе.
+  ["t2", "RegionNotes", "A", true],
+  ["t2", "RegionNotes", "B", false],
+  ["m1", "RegionNotes", "A", false],
 ]
 
 export function defineRightsPredicateCases(): void {
@@ -628,9 +704,10 @@ export function defineRightsPredicateCases(): void {
       entries
         .filter((e) => e.signal)
         .flatMap((e) => changePairs(user, e.name, e.id, e.scopeKindId))
-    // Регістри — окремо: запис регістра поля `signal` не має.
     const registerPairs = (user: string | null): Pair[] =>
-      registers.flatMap((r) => changePairs(user, r.name, r.id, r.scopeKind))
+      registers
+        .filter((r) => r.signal)
+        .flatMap((r) => changePairs(user, r.name, r.id, r.scopeKind))
 
     // Канали прав і користувача (І5; Р11 плану B6-2, перенесено в B6-1):
     // кожен скоуп засіву, глобальний, змішані нулі, вид поза видами скоупу,
@@ -720,8 +797,14 @@ export function defineRightsPredicateCases(): void {
         const names = new Set(
           registerPairs("m1").map((pair) => pair.name.split(" ")[0])
         )
-        expect([...names].sort()).toEqual(["SharedStock", "TaskHours"])
+        expect([...names].sort()).toEqual([
+          "MemberRegion",
+          "RegionNotes",
+          "SharedStock",
+          "TaskHours",
+        ])
         expect(registerOf("TaskHours").scopeKind).toBe(ORG_KIND_ID)
+        expect(registerOf("RegionNotes").scopeKind).toBe(ORG_KIND_ID)
         expect(registerOf("SharedStock").scopeKind).toBeUndefined()
       })
 
@@ -749,13 +832,16 @@ export function defineRightsPredicateCases(): void {
         expect(scopesOf("t1").sort()).toEqual([key("A"), key("B")].sort())
       })
 
-      it("the only read row of t2 on TaskHours is limited by a dimension", () => {
-        const { kindLabel } = registerOf("TaskHours")
-        const rows = readRowsOf("t2", kindLabel)
-        expect(
-          rows.map((r) => [r.level, r.scope, r.extent, r.dimensionId])
-        ).toEqual([["scope", key("A"), "dimension", REGION_DIMENSION_ID]])
-      })
+      it.each(["TaskHours", "RegionNotes"])(
+        "the only read row of t2 on %s is limited by a dimension",
+        (name) => {
+          const { kindLabel } = registerOf(name)
+          const rows = readRowsOf("t2", kindLabel)
+          expect(
+            rows.map((r) => [r.level, r.scope, r.extent, r.dimensionId])
+          ).toEqual([["scope", key("A"), "dimension", REGION_DIMENSION_ID]])
+        }
+      )
 
       it.each([...USERS, null])(
         "canSubscribe equals signal_topic_allowed on registers for %s",
@@ -780,14 +866,30 @@ export function defineRightsPredicateCases(): void {
         }
       )
 
-      it("a register without a channel is refused by both, though its reader has the right", async () => {
-        const rows = readRowsOf("t2", REGION_NOTES_TABLE)
-        expect(rows.map((r) => r.scope)).toEqual([key("A")])
-        expect(registers.map((r) => r.id)).not.toContain(REGION_NOTES_ID)
-        const channel = channelOf([ORG_KIND_ID, "A", REGION_NOTES_ID])
-        expect(await dbSubscribes("t2", channel)).toBe(false)
-        expect(canSubscribe(snapshotOf("t2"), channel, index)).toBe(false)
-      })
+      // Підлеглий регістр каналу не має, хоч право на нього є. Дві відмови —
+      // окремі кейси: база й клієнт питають різні описи того самого факту.
+      describe.each(SUBORDINATES)(
+        "the subordinate register $name, which s1 reads",
+        ({ id, table }) => {
+          // Без рядка права відмова була б відмовою права, а не каналу.
+          beforeAll(() => {
+            expect(
+              readRowsOf("s1", table).map((r) => [r.level, r.extent])
+            ).toEqual([["global", "any"]])
+          })
+          const channel = () => channelOf([ZERO_UUID, ZERO_UUID, id])
+
+          it("the database refuses the subscription", async () => {
+            expect(await dbSubscribes("s1", channel())).toBe(false)
+          })
+
+          it("the catalog has no entry and canSubscribe refuses", () => {
+            // `soft`: відмова предиката — окремий факт, запис каталогу її не заступає.
+            expect.soft(registers.map((r) => r.id)).not.toContain(id)
+            expect(canSubscribe(snapshotOf("s1"), channel(), index)).toBe(false)
+          })
+        }
+      )
     })
 
     it.each(USERS)(
