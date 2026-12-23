@@ -1339,4 +1339,51 @@ describe("core model regressions", () => {
       vi.mocked(Math.random).mockRestore()
     }
   })
+
+  // #942 Б0: вимога «склад не підтверджено» чекає сторінки, що летить, тож
+  // вигляд доти строку не має (`client-data.md` «Ціль і вимога»). Приймач
+  // ставить вимогу, поки сторінка вікна без відповіді; щойно сторінка осіла —
+  // застосована чи збійна, — читання вигляду чи його строк обов'язкові.
+  it.each([
+    { page: "stands unanswered", settle: [] },
+    { page: "is applied", settle: ["ok"] },
+    { page: "failed", settle: ["unavailable"] },
+  ] as const)(
+    "judges the due time of a view with a requirement while its page $page (#942)",
+    async ({ settle }) => {
+      const answer = (how: "ok" | "unavailable"): Step => ({
+        t: "answer",
+        pick: 0,
+        how,
+        at: 0,
+      })
+      const steps: Step[] = [
+        { t: "ownFirst", scope: 0 },
+        { t: "rights", what: "lose", object: 0, scope: 0 },
+        { t: "page", w: 0, dir: "after" },
+        { t: "race", group: 0, settle: "now" },
+        // Спершу два читання кроку `race`: останнім у черзі лишається сторінка.
+        ...settle.flatMap((how) => [answer("ok"), answer("ok"), answer(how)]),
+      ]
+      runState.pinnedRandom = true
+      try {
+        await modelRun(
+          runModel(
+            steps,
+            false,
+            "scroll",
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            { beforeWrite: false, wide: {} }
+          )
+        )
+      } finally {
+        runState.pinnedRandom = false
+      }
+    }
+  )
 })

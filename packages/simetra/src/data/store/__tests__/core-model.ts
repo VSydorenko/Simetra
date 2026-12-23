@@ -76,6 +76,7 @@ import {
   type O3View,
 } from "./o3"
 import { judgeFailurePauses, trackDiscardPauses } from "./discard-pause"
+import { trackPageWaits } from "./page-wait"
 import { trackViews } from "./view-facts"
 import { statusSourceOf } from "../mutation-status"
 import {
@@ -213,10 +214,6 @@ export const LIMITS = {
 export const pauseAfter = (failures: number) =>
   Math.min(runInterval, 0.1 * runInterval * 2 ** (failures - 1))
 
-/**
- * Строк вигляду очима моделі: після збоїв чи відкинутої відповіді — кінець паузи, інакше мить
- * відмітки + `ageMs`; вигляд, що ще не читався, строку не має.
- */
 /** Факти вигляду для строку: збої, початок останнього збою й останнього застосованого читання, кінець паузи відкинутих. */
 export interface DueFacts {
   readonly pausedUntil: number | undefined
@@ -225,6 +222,7 @@ export interface DueFacts {
   readonly refreshedAt: number | undefined
 }
 
+/** Строк вигляду очима моделі: кінець паузи, інакше відмітка + `ageMs`; нечитаний вигляд строку не має. */
 export const modelDue = (sub: DueFacts, ageMs: number = runInterval) =>
   sub.pausedUntil ??
   (sub.failures > 0 && sub.failedAt !== undefined
@@ -563,6 +561,7 @@ export async function runModelOn(
     ownNumbers.add(event.attempt)
   })
   const tracker = trackViews(inspect, () => clock)
+  const awaitsPage = trackPageWaits(inspect, reads.events, fake)
   /**
    * Стан свіжості виглядів з `sync()`: один знімок на синхронний відрізок
    * (мікрозадача його скидає), бо `sync()` обходить сховище.
@@ -594,8 +593,6 @@ export async function runModelOn(
       .get(sub.targetId)
       ?.flights.some((f) => f.kind === "load") ??
       false) ||
-    // Пауза повтору відкинутого завантаження: `sync()` показує строк з причиною
-    // `retry`, але політ завантаження ще триває.
     inRetryPause(sub)
   /** Вимога вигляду за видом — з `sync()`. */
   const requires = (sub: Subset, kind: string) =>
@@ -3615,6 +3612,8 @@ export async function runModelOn(
     !exhausted(sub) &&
     !sessionDown() &&
     !staled.has(sub.form.object.name) &&
+    // Вимога чекає лише сторінки, на яку фейк іще не відповів; без вимоги сторінка строку не знімає.
+    !(requires(sub, "composition-unconfirmed") && awaitsPage(sub.targetId)) &&
     Number.isFinite(modelDue(dueOf(sub)))
   /** Об'єкти, чий відкладений строк (перемикання епохи) настав. */
   const dueObjects = (at: number) =>
