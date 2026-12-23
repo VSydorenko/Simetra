@@ -1285,6 +1285,12 @@ describe("judgeHandler: Rule 2 — a handler only checks", () => {
       expected: [found("call", "pg_sleep", HANDLER)],
     },
     {
+      // Псевдонім `new` у запиті: Postgres кликав би функцію над ним.
+      name: "builtin-as-new.f",
+      body: "PERFORM new.pg_sleep FROM unnest(ARRAY[1.0::float8]) new;",
+      expected: [found("call", "pg_sleep", HANDLER)],
+    },
+    {
       name: "side-effects data CTE",
       body: "PERFORM (WITH d AS (DELETE FROM public.task_notes RETURNING 1) SELECT 1);",
       expected: [found("query", undefined, HANDLER)],

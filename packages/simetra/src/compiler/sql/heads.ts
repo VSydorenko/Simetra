@@ -46,6 +46,7 @@ import { functionIdentity, qualifiedName, unitIdentity } from "./identity"
 import {
   attributeNames,
   callableAsAttribute,
+  nodeAttributes,
   treeBuiltinAttributes,
 } from "./attribute-names"
 import {
@@ -235,6 +236,8 @@ interface Reference {
   bound: boolean
   /** Лише `builtin`: відношення, які називає той самий оператор. */
   relations?: readonly ReferencedName[]
+  /** Лише `builtin`: `NEW.f` чи `OLD.f`. */
+  triggerRow?: boolean
 }
 
 /** `around` — відношення поза деревом, чиї колонки воно теж бачить. */
@@ -262,8 +265,8 @@ function treeReferences(
       space: "attribute",
       bound,
     })),
-    ...treeBuiltinAttributes(tree).map((name): Reference => ({
-      name,
+    ...treeBuiltinAttributes(tree).map((attribute): Reference => ({
+      ...attribute,
       space: "builtin",
       bound,
       relations,
@@ -321,7 +324,12 @@ function regCasts(value: unknown): string[] {
     type !== undefined && REG_TYPES.has(type) && !resolvedRegclass(type, cast!)
       ? [`::${type}`]
       : []
-  return [...own, ...Object.values(node).flatMap(regCasts)]
+  // Запис `x.regrole` — те саме приведення; `regclass` є й функцією, тож її
+  // судить `builtin`.
+  const attributes = nodeAttributes(node)
+    .filter((name) => REG_TYPES.has(name) && name !== "regclass")
+    .map((name) => `::${name}`)
+  return [...own, ...attributes, ...Object.values(node).flatMap(regCasts)]
 }
 
 /**
@@ -874,6 +882,8 @@ class Walk {
     session: false,
     quiet: false,
   }
+  /** Голова — обробник: функція тригера на plpgsql. */
+  private handler = false
   /** Корінь, у якого зафіксовані налаштування судить `sql.head-settings`. */
   private pinnedRoot: VerbatimUnit | undefined
 
@@ -901,6 +911,7 @@ class Walk {
 
   /** Одиниця, яку судить не обхід: голова-обробник. */
   mark(unit: VerbatimUnit) {
+    this.handler = true
     this.visited.set(unit.identity, "session")
   }
 
@@ -948,6 +959,8 @@ class Walk {
   }
 
   run(): HeadJudgement {
+    // Далі йдуть ланки голови: рядка тригера вони не мають.
+    this.handler = false
     for (
       let step = this.queue.shift();
       step !== undefined;
@@ -1024,7 +1037,8 @@ class Walk {
    * Запис `x.f` з іменем вбудованої, якої голова не кличе й прямо. Колонка має
    * перевагу, як у Postgres: коли таблиця того самого оператора має колонку
    * `f`, це колонка. Псевдонімів суддя не розв'язує, тож перевага діє лише для
-   * імен, які дозволяють вирази й не `VOLATILE`: решта відмовлена завжди.
+   * імен, які дозволяють вирази й не `VOLATILE`: решта відмовлена завжди. В
+   * обробнику так само колонкою є поле `NEW` і `OLD`.
    */
   private builtinAttribute(ref: Reference, chain: readonly string[]) {
     const { name } = ref
@@ -1037,13 +1051,14 @@ class Walk {
     const column =
       EXPRESSION_BUILTINS.has(name) &&
       !VOLATILE_BUILTINS.has(name) &&
-      (ref.relations ?? []).some(
-        (r) =>
-          r.schema !== undefined &&
-          this.scope.readable
-            .get(qualifiedName(r.schema, r.name))
-            ?.columns.some((c) => c.name === name)
-      )
+      ((this.handler && ref.triggerRow === true) ||
+        (ref.relations ?? []).some(
+          (r) =>
+            r.schema !== undefined &&
+            this.scope.readable
+              .get(qualifiedName(r.schema, r.name))
+              ?.columns.some((c) => c.name === name)
+        ))
     if (!column) this.report(chain, "call", name, name)
   }
 

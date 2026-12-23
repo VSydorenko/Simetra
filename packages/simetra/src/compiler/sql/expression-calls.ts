@@ -110,7 +110,8 @@ export function expressionAttributeProblems(
   tree: unknown,
   scope: ExpressionScope
 ): ExpressionCallProblem[] {
-  return [...new Set(treeBuiltinAttributes(tree))].flatMap((name) => {
+  const names = new Set(treeBuiltinAttributes(tree).map((a) => a.name))
+  return [...names].flatMap((name) => {
     const problem = expressionCallProblem({ name }, scope)
     return problem === undefined ? [] : [{ ...problem, attribute: name }]
   })

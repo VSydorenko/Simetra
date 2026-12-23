@@ -286,6 +286,25 @@ describe("x.f is judged as the call of a builtin", () => {
     expect(errors(await compiled(files(`(${TEXT}).lower IS NULL`)))).toEqual([])
   })
 
+  // `NEW` і `OLD` — рядок лише у функції тригера; деінде це звичайні назви.
+  it.each(["new", "old"])("an alias named %s", async (alias) => {
+    const from = `FROM unnest(ARRAY[1.0::float8]) ${alias}`
+    const view = errors(
+      await compiled({
+        [FILE]: `CREATE VIEW public.probe_v AS SELECT ${alias}.pg_sleep IS NULL AS flag ${from};\n`,
+      })
+    )
+    expect(view).toEqual([
+      ["sql.expression-call-not-allowed", FILE, "", "pg_sleep"],
+    ])
+    const query = errors(
+      await compiled(
+        movementQuery(`EXISTS (SELECT ${alias}.age IS NULL ${from})`)
+      )
+    )
+    expect(query.map(([code]) => code)).toEqual(["sql.head-not-allowed"])
+  })
+
   it.each(["sql", "plpgsql"])(
     "a session builtin in a text body in %s",
     async (language) => {
@@ -361,7 +380,12 @@ describe("x.f in a movement query: a column of a table of the query wins", () =>
   it.each([
     ["no table of the query has the column", [], "d.date.age IS NULL", "age"],
     // Імена, які відмовляють і вирази, і VOLATILE — колонка не рятує.
-    ["a name refused everywhere", ["ts_stat"], "d.ts_stat > 0", "ts_stat"],
+    [
+      "a name refused everywhere",
+      ["pg_relation_filepath"],
+      "d.pg_relation_filepath > 0",
+      "pg_relation_filepath",
+    ],
     [
       "a volatile builtin",
       ["pg_advisory_xact_lock"],
@@ -384,6 +408,17 @@ describe("x.f in a movement query: a column of a table of the query wins", () =>
     const [refusal] = diagnostics.filter((d) => d.severity === "error")
     expect(refusal!.params?.detail).toBe("age")
     expect(refusal!.hint).toContain("its alias")
+  })
+
+  it("a cast to a reg type as x.f is refused like the cast", async () => {
+    const direct = await withFields(
+      [],
+      movementQuery("'x'::text::regrole IS NULL")
+    )
+    expect(direct).toEqual(refused("::regrole"))
+    expect(
+      await withFields([], movementQuery("('x'::text).regrole IS NULL"))
+    ).toEqual(direct)
   })
 
   it("a setting read as x.f is refused like a hidden name", async () => {

@@ -20,7 +20,7 @@ export function attributeNames(value: unknown): string[] {
 }
 
 /** Імена записів `x.f` самого вузла. */
-function nodeAttributes(node: Record<string, unknown>): string[] {
+export function nodeAttributes(node: Record<string, unknown>): string[] {
   const ref = node.ColumnRef as { fields?: unknown[] } | undefined
   const { indirection } = (node.A_Indirection ?? {}) as {
     indirection?: unknown[]
@@ -41,20 +41,27 @@ export function builtinAttributes(node: Record<string, unknown>): string[] {
   return nodeAttributes(node).filter((name) => BUILTINS.has(name))
 }
 
-/**
- * Те саме для цілого дерева. Записи тригера `NEW.f` і `OLD.f` не рахуються:
- * plpgsql читає в них лише поле рядка, а виклику не шукає.
- */
-export function treeBuiltinAttributes(value: unknown): string[] {
+/** Запис `x.f` з іменем вбудованої. */
+export interface BuiltinAttribute {
+  name: string
+  /** `NEW.f` чи `OLD.f`: у функції тригера — поле рядка. */
+  triggerRow: boolean
+}
+
+/** Записи `builtinAttributes` цілого дерева. */
+export function treeBuiltinAttributes(value: unknown): BuiltinAttribute[] {
   if (Array.isArray(value)) return value.flatMap(treeBuiltinAttributes)
   if (typeof value !== "object" || value === null) return []
   const node = value as Record<string, unknown>
   const [first] =
     (node.ColumnRef as { fields?: { String?: { sval?: string } }[] })?.fields ??
     []
-  const record = first?.String?.sval
+  const row = first?.String?.sval
   return [
-    ...(record === "new" || record === "old" ? [] : builtinAttributes(node)),
+    ...builtinAttributes(node).map((name) => ({
+      name,
+      triggerRow: row === "new" || row === "old",
+    })),
     ...Object.values(node).flatMap(treeBuiltinAttributes),
   ]
 }
