@@ -274,7 +274,12 @@ the role's key in an adopted assignment table of the same level).
   references or `{ "withAction": "<standard action>" }` (every object of the
   level that has it). A custom action is granted on exactly one listed object.
 - `deny` — only in a role: removes rows after the includes are expanded, with
-  the given extent or, without one, every extent of the actions.
+  the given extent or, without one, every extent of the actions. On an
+  independent information register, denying `read` or `write` also removes
+  `append` of the same extent. To keep `append`, name it in the role's own
+  `grant` with a list of objects (`grantAll`, `withAction` and an included set
+  do not count), or add an `allow` row for `append` to a custom role in the
+  database. In the role file, `deny` of `append` itself always wins.
 
 **Extents:** `"any"`, `"own"` (the object needs `ownership`) or
 `{ "dimension": "<dimension>" }` (the object maps it in `access`). `any`

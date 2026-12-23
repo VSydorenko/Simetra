@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
 import {
   COMMENT_FILE,
+  DENIAL_CASES,
   GRANT_FILE,
   ORGANIZATION_FILE,
   ORG_MEMBER_ROLE_ID,
@@ -13,6 +14,7 @@ import {
   TASK_READERS_ID,
   USERS_FILE,
   compileRights,
+  denialRoles,
   deny,
   grant,
   grantAll,
@@ -847,6 +849,103 @@ describe("append and write of an independent register (ADR-0191)", () => {
       role: "RegionWriter",
       kernel: "recordSet",
     })
+  })
+})
+
+/**
+ * Заборона `write` чи `read` знімає `append` (ADR-0205). Та сама таблиця йде
+ * дельтою бази в `rights-functions.db.test.ts`.
+ */
+describe("denying write or read removes append (ADR-0205)", () => {
+  // Компіляція — раз і в самому випадку: зняття зайвого рядка дає помилку
+  // вимоги, і червоніє твердження, а не завантаження опису.
+  let model: Promise<CompiledModel> | undefined
+
+  it.each(DENIAL_CASES.map((c, index) => ({ ...c, index })))(
+    "$name",
+    async ({ index, expected }) => {
+      const role = `Denial${index}`
+      model ??= compiled(policyDomain(denialRoles(true)))
+      expect(
+        rows(await model)
+          .filter(([name, object]) => name === role && object === "RegionNotes")
+          .map(([, , action, extent]) => [action, extent])
+          .sort()
+      ).toEqual(
+        expected.map(([action, extent]) => [
+          action,
+          extent === "region" ? "dim:region" : extent,
+        ])
+      )
+    }
+  )
+
+  const NOTES = objects(["InformationRegister", "RegionNotes"])
+  const region = { dimension: "region" }
+  const NOTES_SET_ID = uuid(6899)
+  const appendsOf = async (role: Record<string, unknown>) =>
+    rows(
+      await compiled(
+        policyDomain(writableRegister(), {
+          [SET_FILE("Notes")]: rightsSet(NOTES_SET_ID, "Notes", {
+            grants: [grant(NOTES, ["append", "read"], "any")],
+          }),
+          [ROLE_FILE("RegionWriter")]: role,
+        })
+      )
+    ).flatMap(([name, object, action, extent]) =>
+      name === "RegionWriter" && object === "RegionNotes" && action === "append"
+        ? [extent]
+        : []
+    )
+  const notesSet = { include: [ref("RightsSet", "Notes")] }
+
+  it.each([
+    [
+      "a grant of the listed register keeps every row it gives",
+      { grants: [grant(NOTES, ["append"], "any"), deny(NOTES, ["write"])] },
+      ["any", "dim:region"],
+    ],
+    [
+      "the order of the entries does not matter",
+      { grants: [deny(NOTES, ["write"]), grant(NOTES, ["append"], region)] },
+      ["dim:region"],
+    ],
+    [
+      "a listed grant keeps a row the set gives too",
+      {
+        ...notesSet,
+        grants: [grant(NOTES, ["append"], region), deny(NOTES, ["write"])],
+      },
+      ["dim:region"],
+    ],
+    [
+      "a set is not a direct grant",
+      { ...notesSet, grants: [deny(NOTES, ["write"])] },
+      [],
+    ],
+    [
+      "grantAll is not a direct grant",
+      { grants: [grantAll("any"), deny(NOTES, ["write"])] },
+      [],
+    ],
+    [
+      "withAction is not a direct grant",
+      {
+        grants: [
+          grant({ withAction: "append" }, ["append"], "any"),
+          deny(NOTES, ["write"]),
+        ],
+      },
+      [],
+    ],
+    [
+      "deny append wins over a direct grant",
+      { grants: [grant(NOTES, ["append"], "any"), deny(NOTES, ["append"])] },
+      [],
+    ],
+  ])("%s", async (_, role, expected) => {
+    expect(await appendsOf(role)).toEqual(expected)
   })
 })
 

@@ -102,6 +102,26 @@ describe("actions(obj)", () => {
     ).toEqual(["read"])
   })
 
+  // ADR-0205: заборона знімає лише `append`; назва поза словником виду нічого
+  // не знімала б мовчки.
+  it("denies append together with read and write, and nothing else", () => {
+    const actions = registerActions({ writeMode: "Independent" })
+    expect(
+      actions.flatMap((a) => (a.deniedWith ? [[a.name, a.deniedWith]] : []))
+    ).toEqual([["append", ["read", "write"]]])
+    const names = actions.map((a) => a.name)
+    expect(names).toEqual(expect.arrayContaining(["read", "write"]))
+    for (const [kind, object] of [
+      ["Catalog", minimalCatalog],
+      ["Document", minimalDocument],
+      ["Constant", minimalConstant],
+    ] as const)
+      expect(
+        KIND_REGISTRY[kind].actions(object).filter((a) => a.deniedWith),
+        kind
+      ).toEqual([])
+  })
+
   it("lets a constant insert or update its value", () => {
     expect(
       KIND_REGISTRY.Constant.actions(minimalConstant).find(

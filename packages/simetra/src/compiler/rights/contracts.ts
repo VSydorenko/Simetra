@@ -325,6 +325,7 @@ function rightsContract(
       action: a.name,
       name: a.name,
       requires: [...must(closed.get(a.name))],
+      ...(a.deniedWith ? { deniedWith: [...a.deniedWith] } : {}),
       effects: {
         dml: [...a.effects.dml],
         header: a.platform

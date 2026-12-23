@@ -1232,7 +1232,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "6bcdbf0dc786b9ce4f243bd8538f6e8c7b7a2ce759a70984fbdd051ef3b2436f"
+      "1b5f36851279edb9e3bc5642f82e45a485fa349471e8495793f8603cdab5a8e7"
     )
   })
 })

@@ -60,6 +60,11 @@ interface Row {
   action: string
   extent: ProjectionExtent
   sources: Map<string, Source>
+  /**
+   * Рядок дав власний `grant` ролі з переліком об'єктів: заборона іншої дії
+   * його не знімає (ADR-0205).
+   */
+  explicit: boolean
   /** Перший запис, що дав рядок: на ньому стоїть `rights.requires-missing`. */
   origin: { file: string; pointer: string }
 }
@@ -225,7 +230,8 @@ export function expandRole(
     action: string,
     extent: ProjectionExtent,
     sources: readonly Source[],
-    origin: Row["origin"]
+    origin: Row["origin"],
+    explicit: boolean
   ) => {
     const key = keyOf(contract.objectId, action, extent)
     let row = rows.get(key)
@@ -235,10 +241,12 @@ export function expandRole(
         action,
         extent,
         sources: new Map(),
+        explicit: false,
         origin,
       }
       rows.set(key, row)
     }
+    row.explicit ||= explicit
     for (const source of sources) row.sources.set(source.id, source)
   }
   // `X@any` дає й `X@own` та `X@<вимір>`: інакше `deny X@any` зняв би все, а
@@ -249,14 +257,16 @@ export function expandRole(
     action: string,
     extent: ProjectionExtent,
     sources: readonly Source[],
-    origin: Row["origin"]
+    origin: Row["origin"],
+    explicit: boolean
   ) => {
-    add(contract, action, extent, sources, origin)
+    add(contract, action, extent, sources, origin, explicit)
     if (extent !== "any") return
-    if (supports(contract, "own")) add(contract, action, "own", sources, origin)
+    if (supports(contract, "own"))
+      add(contract, action, "own", sources, origin, explicit)
     for (const { dimensionId } of contract.access) {
       if (!actionAllowsExtent(contract, action, { dimensionId })) continue
-      add(contract, action, { dimensionId }, sources, origin)
+      add(contract, action, { dimensionId }, sources, origin, explicit)
     }
   }
 
@@ -369,26 +379,37 @@ export function expandRole(
           if (allowed === undefined || !supports(contract, extent)) continue
           for (const { action } of contract.actions) {
             if (allowed.has(action)) {
-              grantRow(contract, action, extent, sources, origin)
+              grantRow(contract, action, extent, sources, origin, false)
             }
           }
         }
         continue
       }
+      const explicit =
+        declaration === role &&
+        grant.objects !== undefined &&
+        "ids" in grant.objects
       for (const { contract, action } of resolve(grant)) {
-        grantRow(contract, action, grant.extent!, sources, origin)
+        grantRow(contract, action, grant.extent!, sources, origin, explicit)
       }
     }
   }
 
   // `deny` — лише власні записи ролі (набір його не має): перевіряється як
   // грант і віднімає після розгортання й породження
-  // (`docs/architecture/rights.md` «Складання»).
+  // (`docs/architecture/rights.md` «Складання»). Разом з дією знімаються ті, чий
+  // `deniedWith` її називає, крім рядків, які роль дала явно (ADR-0205).
   for (const grant of role.grants) {
     if (grant.form !== "deny") continue
     for (const { contract, action } of resolve(grant)) {
+      const along = new Set(
+        contract.actions
+          .filter((a) => a.deniedWith?.includes(action) === true)
+          .map((a) => a.action)
+      )
       for (const [key, row] of rows) {
-        if (row.objectId !== contract.objectId || row.action !== action) {
+        if (row.objectId !== contract.objectId) continue
+        if (row.action !== action && (row.explicit || !along.has(row.action))) {
           continue
         }
         if (grant.extent === undefined || sameExtent(row.extent, grant.extent))

@@ -91,6 +91,7 @@ export const RIGHTS_FUNCTIONS = {
   fullAccessRoles: platform("rights_full_access_roles"),
   roleGrants: platform("rights_role_grants"),
   requires: platform("rights_requires"),
+  denials: platform("rights_denials"),
   domain: platform("rights_domain"),
   roles: platform("rights_roles"),
   sourceKeys: platform("rights_source_keys"),
@@ -480,6 +481,11 @@ export function buildRightsUnits(
       F.requires,
       table(REQUIRES_COLUMNS),
       valuesBody(REQUIRES_COLUMNS, requiresRows(contracts.rights))
+    ),
+    data(
+      F.denials,
+      table(DENIALS_COLUMNS),
+      valuesBody(DENIALS_COLUMNS, denialRows(contracts.rights))
     ),
     data(
       F.domain,
@@ -920,7 +926,7 @@ function roleGrantsBody(): string {
     "  FROM (",
     `    SELECT p.object, p.action, p.extent, p.dimension_id FROM typed r JOIN ${call(F.projection)} p ON p.role_id = r.role_id`,
     "    EXCEPT",
-    "    SELECT d.object, d.action, d.extent, d.dimension_id FROM deltas d WHERE d.effect = 'deny'",
+    `    SELECT d.object, d.action, d.extent, d.dimension_id FROM ${deniedRows([])} d`,
     "  ) k",
     "  UNION ALL",
     `  SELECT ${shape}, d.object, d.action, d.extent, d.dimension_id`,
@@ -949,6 +955,11 @@ const REQUIRES_COLUMNS: readonly Column[] = [
   ["object", "text"],
   ["action", "text"],
   ["required", "text"],
+]
+const DENIALS_COLUMNS: readonly Column[] = [
+  ["object", "text"],
+  ["action", "text"],
+  ["denied", "text"],
 ]
 const DOMAIN_COLUMNS: readonly Column[] = [
   ["level", "text"],
@@ -1184,6 +1195,15 @@ function requiresRows(rights: readonly RightsContract[]): Value[][] {
   return rights.flatMap((contract) =>
     contract.actions.flatMap(({ action, requires }) =>
       requires.map((required) => [contract.kindLabel, action, required])
+    )
+  )
+}
+
+/** Що ще знімає заборона дії (`RightsAction.deniedWith`, ADR-0205). */
+function denialRows(rights: readonly RightsContract[]): Value[][] {
+  return rights.flatMap((contract) =>
+    contract.actions.flatMap(({ action, deniedWith = [] }) =>
+      deniedWith.map((denied) => [contract.kindLabel, denied, action])
     )
   )
 }
@@ -1586,10 +1606,33 @@ export interface MinePair {
  * рядки повного тіла з цією міткою й дією множини, точно: замикання з'єднує
  * вимоги лише в межах мітки, а `rights_requires` транзитивно замкнене, тож
  * кожна вимога рядка множини — теж у множині; вікно `deny` розбите за
- * міткою й дією, тож фільтр бере розбиття цілими.
+ * міткою й дією, тож фільтр бере розбиття цілими. Рядки `deny` він судить за
+ * дією, яку вони знімають (`deniedRows`), а не за дією дельти: `append` вимог
+ * не має, і заборони `write` пара `append` інакше не побачила б.
  */
 function pairFilter(alias: string, pair: MinePair): string {
   return `${alias}.object = ${pair.object} AND ${alias}.action = ANY (ARRAY[${pair.action}] || ARRAY(SELECT q.required FROM ${call(RIGHTS_FUNCTIONS.requires)} q WHERE q.object = ${pair.object} AND q.action = ${pair.action}))`
+}
+
+/**
+ * Рядки заборони з CTE `deltas` — по одному на дію, яку заборона знімає: сама
+ * дія дельти й дія, чий `deniedWith` її називає (`rights_denials`, ADR-0205).
+ * Один вираз для обох форм віднімання — `EXCEPT` і вікна `denied`. `columns` —
+ * колонки дельти понад об'єкт, дію, обсяг і вимір.
+ *
+ * Форму тримає швидкодія живого читання. Дельти проходяться раз: їх не
+ * матеріалізовано, а живі — усіх тенантів. `LEFT JOIN` лишає їх зовнішньою
+ * стороною, тож у вкладений цикл вони не потрапляють. Масив сталої довжини дає
+ * планувальнику точну оцінку, а корельований підзапит на рядок множив би її на
+ * тисячу; дельта без пари дає ще рядок з `NULL` у дії, який нічого не знімає.
+ */
+function deniedRows(columns: readonly string[]): string {
+  const own = columns.map((column) => `d.${column}, `).join("")
+  return (
+    `(SELECT ${own}d.object, unnest(ARRAY[d.action, x.denied]) AS action, d.extent, d.dimension_id FROM deltas d` +
+    ` LEFT JOIN ${call(RIGHTS_FUNCTIONS.denials)} x ON x.object = d.object AND x.action = d.action` +
+    ` WHERE d.effect = 'deny')`
+  )
 }
 
 /**
@@ -1651,8 +1694,8 @@ export function mineBody(
         ...(pair === undefined ? [] : [`    WHERE ${pairFilter("p", pair)}`]),
         `    UNION ALL`,
         `    SELECT d.storage, d.storage_id, NULL, NULL, d.custom_role, NULL, NULL, NULL, d.object, d.action, d.extent, d.dimension_id${detail ? ", NULL AS via" : ""}, true`,
-        `    FROM deltas d`,
-        `    WHERE d.effect = 'deny' AND d.storage IS NOT NULL AND d.custom_role IS NOT NULL${also("d")}`,
+        `    FROM ${deniedRows(["storage", "storage_id", "custom_role"])} d`,
+        `    WHERE d.storage IS NOT NULL AND d.custom_role IS NOT NULL AND d.action IS NOT NULL${also("d")}`,
         `  ) c`,
         `) w`,
         `WHERE NOT w.deny AND NOT w.denied`,

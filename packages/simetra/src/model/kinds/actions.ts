@@ -45,6 +45,13 @@ export interface KindAction {
    * `read` edge of {@link actionRequires}.
    */
   withoutRead?: true
+  // ADR-0205: заборона не лишає права, про яке автор ролі не згадав. Факт стоїть
+  // на дії, яку знімають, бо `read` у всіх видів одна.
+  /**
+   * Denying any of these actions denies this one too, on the same object,
+   * extent and dimension. A role keeps it by granting it explicitly.
+   */
+  deniedWith?: readonly StandardAction[]
   // Факт реєстру, а не гілка за видом (`docs/architecture/rights.md` «Словник
   // дій і граф вимог»): регістр не має `create`/`update`/`delete`, лише
   // `append` і `write`, а константа вставляє через `update`.
@@ -316,13 +323,15 @@ export const TWO_WAY_ACTIONS: ReadonlySet<string> = new Set<string>(
 
 /**
  * Adds records and nothing else (ADR-0191): no right to read, change or delete
- * them follows from it.
+ * them follows from it. Denying `read` or `write` removes it as well
+ * (ADR-0205).
  */
 export const appendAction: KindAction = {
   name: "append",
   requires: [],
   effects: { dml: ["insert"], header: "all", tabularSections: false },
   withoutRead: true,
+  deniedWith: ["read", "write"],
   natural: true,
 }
 
