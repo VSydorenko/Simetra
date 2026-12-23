@@ -682,8 +682,7 @@ describe("executePlan", () => {
       "set-settings",
       "validators",
       "set-settings",
-      // 8а. Замок типових привілеїв ролі, потім читання; рядків немає —
-      // більше нічого
+      // 7а. Замок типових привілеїв ролі, потім читання: рядків немає
       ...LOCK_PRIVILEGES,
       "privileges",
       // 11. Кроки двигуна під преамбулою
@@ -693,6 +692,8 @@ describe("executePlan", () => {
       "CREATE INDEX i ON app.u (id)",
       'ALTER TABLE app."x.y" ADD COLUMN e int',
       "set-settings",
+      // 12. Звірка типових привілеїв іде й без рядків
+      "privileges",
       // 12a. Перевидання функцій межі
       "get-settings",
       "set-settings",
@@ -2069,9 +2070,9 @@ describe("executePlan", () => {
       })
       const set = log.indexOf("reissue-set")
       expect(set).toBeGreaterThan(-1)
-      // Під власними налаштуваннями фази, одразу після блоку двигуна
+      // Під власними налаштуваннями фази, одразу після звірки типових привілеїв
       expect(log.slice(set - 3, set + 5)).toEqual([
-        "set-settings",
+        "privileges",
         "get-settings",
         "set-settings",
         "reissue-set",
@@ -3714,6 +3715,8 @@ describe("executePlan", () => {
       "CREATE INDEX i ON app.u (id)",
       'ALTER TABLE app."x.y" ADD COLUMN e int',
       "set-settings",
+      // 12. Звірка типових привілеїв іде й без рядків
+      "privileges",
       // 12a. Перевидання функцій межі
       "get-settings",
       "set-settings",
@@ -4067,8 +4070,11 @@ describe("executePlan", () => {
     it("computes before the intent steps and writes before the engine steps", async () => {
       const { log, outcome } = await run({ triggers: LIVE })
       expect(outcome).toMatchObject({ status: "rolledBack", diagnostics: [] })
-      const from = log.indexOf("replication-role")
+      const from = log.indexOf(LOCK_PRIVILEGES[0]!)
       expect(log.slice(from, log.indexOf(plan.steps[0]!.sql))).toEqual([
+        // 7а. Типові привілеї ролі — до тимчасової таблиці обчислення
+        ...LOCK_PRIVILEGES,
+        "privileges",
         "replication-role",
         // 8. Обчислення — під закріпленими налаштуваннями даних
         "get-settings",
@@ -4078,9 +4084,6 @@ describe("executePlan", () => {
         "compute simetra_fill_1",
         "count simetra_fill_1",
         "set-settings",
-        // 8а. Замок типових привілеїв ролі
-        ...LOCK_PRIVILEGES,
-        "privileges",
         // 9. Кроки наміру
         "ALTER TABLE app.t RENAME TO u",
         "ALTER TABLE app.u ADD COLUMN d text",
@@ -4199,8 +4202,8 @@ describe("executePlan", () => {
         "measureBefore",
         "existing",
         "baseline",
-        "compute",
         "privilegesNeutralize",
+        "compute",
         "intent",
         "write",
         "engine",

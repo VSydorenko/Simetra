@@ -969,6 +969,13 @@ async function runAttempt(
     plpgsql: await plpgsqlCheck(),
   }))
 
+  // 7а. Глобальні типові привілеї ролі — вбудовані, доки вона створює об'єкти
+  // (спека промоції §7.2 «Типові привілеї ролі»): і тимчасові таблиці
+  // обчислення, яких роль інакше могла б не прочитати, і об'єкти кроків. В
+  // усіх режимах: репетиція й доказ ідуть тим самим шляхом
+  phase("privilegesNeutralize")
+  const defaultPrivileges = await neutralizeDefaultPrivileges(tx)
+
   // 8. Обчислення кроків даних у старих іменах, до кроків наміру (спека
   // промоції §7.2), лише в режимі реплікації `origin`
   // (`requireOriginReplication`)
@@ -984,12 +991,6 @@ async function runAttempt(
       computeData(tx, data, (id) => phase("compute", id))
     )
   }
-
-  // 8а. Глобальні типові привілеї ролі — вбудовані, доки кроки створюють
-  // об'єкти (спека промоції §7.2 «Типові привілеї ролі»). В усіх режимах:
-  // репетиція й доказ ідуть тим самим шляхом, що й застосування
-  phase("privilegesNeutralize")
-  const defaultPrivileges = await neutralizeDefaultPrivileges(tx)
 
   // 9. Кроки наміру — під налаштуваннями транзакції
   phase("intent")

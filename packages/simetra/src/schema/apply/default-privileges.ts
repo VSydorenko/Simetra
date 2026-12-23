@@ -137,13 +137,16 @@ export const neutralizeDefaultPrivileges = (
     return rows
   })
 
-/** Повертає прочитаний стан і звіряє його з каталогом як множину. */
+/**
+ * Повертає прочитаний стан і звіряє його з каталогом як множину. Без жодного
+ * прочитаного рядка звірка теж іде: вид, який інша сесія додала після
+ * читання, міг дістатися об'єктам кроків.
+ */
 export const restoreDefaultPrivileges = (
   tx: ApplyTransaction,
   rows: readonly DefaultPrivilege[]
 ): Promise<void> =>
   guarded(async () => {
-    if (rows.length === 0) return
     for (const kind of kindsOf(rows)) {
       const on = KINDS[kind]
       await tx.query(`${ALTER} REVOKE ALL ON ${on} FROM PUBLIC, CURRENT_USER`)

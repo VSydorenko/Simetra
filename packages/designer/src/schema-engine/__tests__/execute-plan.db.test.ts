@@ -6,7 +6,11 @@ import {
   promotionRecordHash,
   type PromotionRecord,
 } from "simetra/compiler"
-import type { CatalogModel, PhysicalTable } from "simetra/model"
+import {
+  PROVIDER_API_ROLES,
+  type CatalogModel,
+  type PhysicalTable,
+} from "simetra/model"
 import {
   ApplyConnectionLost,
   ApplyDbError,
@@ -963,6 +967,56 @@ describe.concurrent("executePlan", () => {
         const outcome = await run(seen.db, url, plan)
         expect(outcome).toMatchObject({ status: done, diagnostics: [] })
         expect(seen.rows()).toEqual([{ rows: UPPER, mode: "O" }])
+      })
+    })
+
+    // Роль без прав на власні нові таблиці не прочитала б тимчасової таблиці
+    // обчислення (`42501`). Лише `REVOKE` цього не дає: порожній перелік
+    // Postgres читає як вбудовані права, тож потрібен і чужий грант
+    it("computes under default privileges that leave the role out and keeps them", async () => {
+      await inTarget(`${BASE}; ${BANG}`, async (url) => {
+        const plan: ExecutablePlan = {
+          ...(await dataStepPlan(url, {
+            columns: ["c"],
+            fills: [CONVERSION],
+            triggers: [{ name: "dt_bang", enabled: "O" }],
+          })),
+          // Без перевірки тіл промоцію не застосувати
+          plpgsqlCheck: "transient",
+        }
+        await query(
+          url,
+          `ALTER DEFAULT PRIVILEGES REVOKE ALL ON TABLES FROM CURRENT_USER;
+           ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO ${PROVIDER_API_ROLES.user};`
+        )
+        const defaults = () =>
+          query<{ kind: string; acl: string }>(
+            url,
+            `SELECT defaclobjtype::text AS kind, defaclacl::text AS acl
+               FROM pg_default_acl WHERE defaclnamespace = 0`
+          )
+        const before = await defaults()
+        expect(before).toEqual([
+          {
+            kind: "r",
+            acl: `{${PROVIDER_API_ROLES.user}=r/${PLAN_ROLE}}`,
+          },
+        ])
+        const outcome = await run(apply, url, plan)
+        expect(outcome).toMatchObject({ status: done, diagnostics: [] })
+        expect(await defaults()).toEqual(before)
+        if (outcome.status !== "rolledBack") return
+
+        // Та сама промоція на цілі, зі звітом цієї репетиції
+        const applied = await executePlan(apply, { url }, plan, {
+          ...options,
+          report: rehearsalReport(PLAN_HASH, outcome.evidence),
+        })
+        expect(applied).toMatchObject({ status: "committed", diagnostics: [] })
+        expect(
+          await query(url, "select id, label from app.du order by id")
+        ).toEqual(UPPER)
+        expect(await defaults()).toEqual(before)
       })
     })
 

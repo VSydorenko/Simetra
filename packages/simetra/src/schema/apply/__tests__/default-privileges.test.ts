@@ -82,11 +82,12 @@ describe("neutralizeDefaultPrivileges", () => {
     ])
   })
 
-  it("only locks and reads when the role has no global default privileges", async () => {
-    const { tx, log } = fakeTx([[]])
+  it("changes nothing when the role has no global default privileges", async () => {
+    const { tx, log } = fakeTx([[], []])
     const read = await neutralizeDefaultPrivileges(tx)
     await restoreDefaultPrivileges(tx, read)
-    expect(log).toEqual([...LOCKS, "read"])
+    // Друге читання — звірка відновлення
+    expect(log).toEqual([...LOCKS, "read", "read"])
   })
 
   it("refuses a row this transaction did not lock before changing anything", async () => {
@@ -133,6 +134,16 @@ describe("restoreDefaultPrivileges", () => {
   ])("refuses %s", async (_, after) => {
     const { tx } = fakeTx([after])
     await expect(restoreDefaultPrivileges(tx, STATE)).rejects.toMatchObject({
+      stage: "restore",
+    })
+  })
+})
+
+describe("a kind another session adds after the read", () => {
+  it("is refused at the restore stage when nothing was read before the steps", async () => {
+    const { tx } = fakeTx([[], [row()]])
+    const read = await neutralizeDefaultPrivileges(tx)
+    await expect(restoreDefaultPrivileges(tx, read)).rejects.toMatchObject({
       stage: "restore",
     })
   })
