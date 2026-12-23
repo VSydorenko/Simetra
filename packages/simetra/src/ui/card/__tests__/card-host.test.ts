@@ -777,6 +777,18 @@ describe("useCardDraft — запис", () => {
     await expectConflict(o, own)
   })
 
+  it("друге «Зберегти» тієї самої події не шле запису вдруге", async () => {
+    const o = await opened({ probe: true })
+    act(() => void o.draft.current.setValue("title", "mine"))
+    act(() => {
+      o.draft.current.save()
+      o.draft.current.save()
+    })
+    await flush()
+    expect(runs(o)).toHaveLength(1)
+    expect(o.draft.current.state).toBe("idle")
+  })
+
   it("незакомічений кадр іншого рядка не дає правці своєї версії базою", async () => {
     const other = key(2)
     const o = await opened({
