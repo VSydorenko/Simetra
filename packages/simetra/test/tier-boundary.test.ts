@@ -945,6 +945,32 @@ describe("tier zones", () => {
     expect(await purity(importOf("../x"), "src/ui/__fixture.ts")).toEqual([])
   })
 
+  it("a primitive does not import a host, and keeps the bans of T5", async () => {
+    const file = "src/ui/primitives/__fixture.ts"
+    for (const spec of [
+      "../list/state-cell",
+      "../card/card-host",
+      "./../list",
+      "../../ui/card/x",
+    ]) {
+      const msgs = await purity(importOf(spec), file)
+      expect(msgs, spec).toHaveLength(1)
+      expect(msgs[0], spec).toContain("t5.primitive-host")
+    }
+    for (const [spec, code] of [
+      ["zod", "t5.external-import"],
+      ["../../data/x", "t5.relative-data"],
+      ["../model/x", "t5.relative-model"],
+    ] as const)
+      expect((await purity(importOf(spec), file)).join(), spec).toContain(code)
+    for (const spec of ["../refusal", "./button", "simetra/ui/model"])
+      expect(await purity(importOf(spec), file), spec).toEqual([])
+    // Хост примітиви бере, і хост хостові не заборонено.
+    expect(
+      await purity(importOf("../list/state-cell"), "src/ui/card/__fixture.ts")
+    ).toEqual([])
+  })
+
   // Перелік тест тримає сам, як і таблицю ярусів: рядок, що випав із конфігу
   // чи тихо додався, інакше пройшов би разом із тестом.
   describe("T5 import list", () => {

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { consequenceText, en, type MessageKey } from "simetra/ui/model"
+import { StateCell } from "../../list/state-cell"
 import { HostStatus, type HostStatusView } from "../host-status"
 
 afterEach(cleanup)
@@ -62,9 +63,16 @@ const CASES: readonly Case[] = [
   {
     name: "read error of a stale client",
     view: { status: "error", error: READ_ERROR, isStale: true },
-    polite: textOf(READ_ERROR!),
+    polite: textOf(READ_ERROR!) + en["app.updateRequired"],
     assertive: "",
     actions: () => ["action.copyCode"],
+  },
+  {
+    name: "stale client",
+    view: { isStale: true },
+    polite: en["app.updateRequired"],
+    assertive: "",
+    actions: () => [],
   },
   {
     name: "data changed",
@@ -87,7 +95,7 @@ const CASES: readonly Case[] = [
     name: "read error of a stale client over changed data",
     view: { status: "error", error: READ_ERROR, isStale: true },
     changed: true,
-    polite: textOf(READ_ERROR!),
+    polite: textOf(READ_ERROR!) + en["app.updateRequired"],
     assertive: "",
     actions: (refresh) => ["action.copyCode", refresh],
   },
@@ -225,6 +233,28 @@ describe.each(HOSTS)("HostStatus of the $host", ({ refreshLabel }) => {
     rerender(view({}, { refusal: { code: "command.conflict" } }))
     expect(tone()).toBe("warning")
   })
+
+  // Один рядок, два хости: відмова на картці й комірка стану в списку.
+  it.each([
+    ["conflict", "command.conflict", "warning"],
+    ["failed", "command.forbidden", "danger"],
+  ] as const)(
+    "%s has one tone and one glyph in the band and in the state cell of a list",
+    (state, code, tone) => {
+      const seen = (node: Element) => ({
+        tone: node.getAttribute("data-tone"),
+        glyph: node.querySelector("svg")?.innerHTML,
+      })
+      const { container: card } = render(view({}, { refusal: { code } }))
+      const { container: list } = render(createElement(StateCell, { state }))
+      const band = seen(region(card, "security").closest(".simetra-notice")!)
+      expect(band.tone).toBe(tone)
+      expect(band.glyph).toBeTruthy()
+      expect(seen(list.querySelector(".simetra-list__state-name")!)).toEqual(
+        band
+      )
+    }
+  )
 
   it("the host's tone gives the note a band; its own reasons and a purge win", () => {
     const host = { note: "note", tone: "warning" } as const

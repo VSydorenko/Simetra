@@ -34,7 +34,7 @@ import { useNavigation } from "../navigation"
 import { Button, type ButtonProps } from "../primitives/button"
 import { Field as FieldFrame } from "../primitives/field"
 import { HostStatus } from "../primitives/host-status"
-import { Notice } from "../primitives/notice"
+import { Notice, stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { CopyCodeButton, RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
@@ -434,11 +434,12 @@ function Status(
   // стан (збереження, застарілість, перечитування конфлікту) стоїть рядком
   // поруч із діями: смуга на мить зсунула б форму. Про конфлікт власного запису
   // каже смуга його відмови.
-  const band =
-    draft.storeAhead ||
-    row?.state === "hidden" ||
-    row?.state === "removed" ||
-    (key === "state.conflict" && refusal === undefined)
+  const tone =
+    draft.storeAhead || row?.state === "hidden" || row?.state === "removed"
+      ? "warning"
+      : key === "state.conflict" && refusal === undefined
+        ? stateTone("conflict")
+        : undefined
   // Про завелику ТЧ каже сама таблиця, а про перечитування — текст: схований
   // рядок і непрочитаний конфлікт уже кажуть, що дані перевіряються.
   const view = {
@@ -461,7 +462,7 @@ function Status(
   return createElement(HostStatus, {
     view,
     refusal,
-    tone: band ? "warning" : undefined,
+    tone,
     // Перечитування конфлікту, що впало, від того, що йде, ядро не відрізняє.
     dataRefresh:
       card.needsRefresh || unreadKey !== undefined

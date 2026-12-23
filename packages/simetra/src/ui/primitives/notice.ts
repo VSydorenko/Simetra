@@ -1,5 +1,6 @@
 import { CircleAlert, TriangleAlert } from "lucide-react"
 import { createElement, type ReactElement, type ReactNode } from "react"
+import type { RowView } from "simetra/data/react"
 import { CopyCodeButton } from "../refusal"
 
 export type NoticeTone = "neutral" | "warning" | "danger"
@@ -10,6 +11,34 @@ const GLYPHS = {
   warning: TriangleAlert,
   danger: CircleAlert,
 } satisfies Record<NoticeTone, unknown>
+
+// Стан рядка, зміна якого не збережена, — єдине місце, де він дістає тон: і
+// список, і картка беруть його звідси.
+const STATE_TONES: Partial<Record<RowView["state"], NoticeTone>> = {
+  failed: "danger",
+  // Не збій: правки цілі, а рішення за людиною.
+  conflict: "warning",
+}
+
+/** The tone of a row state whose change is not saved; other states have none. */
+export function stateTone(state: RowView["state"]): NoticeTone | undefined {
+  return STATE_TONES[state]
+}
+
+/** The glyph of a tone, for the band and the state cell of a list alike. */
+export function ToneGlyph(props: {
+  tone: NoticeTone | undefined
+  className: string
+}): ReactElement | null {
+  const Glyph = props.tone === undefined ? undefined : GLYPHS[props.tone]
+  return Glyph === undefined
+    ? null
+    : createElement(Glyph, {
+        className: props.className,
+        size: "1em",
+        "aria-hidden": true,
+      })
+}
 
 export interface NoticeProps {
   tone: NoticeTone
@@ -38,19 +67,15 @@ export function Notice(props: NoticeProps): ReactElement {
 export function NoticeBand(
   props: Omit<NoticeProps, "tone"> & { tone: NoticeTone | undefined }
 ): ReactElement {
-  const Glyph = props.tone === undefined ? undefined : GLYPHS[props.tone]
   return createElement(
     "div",
     { className: "simetra-notice", "data-tone": props.tone },
     // Місця дітей сталі: живий регіон у тексті не перестворюється, коли
     // з'являються гліф чи дії.
-    Glyph === undefined
-      ? null
-      : createElement(Glyph, {
-          className: "simetra-notice__glyph",
-          size: "1em",
-          "aria-hidden": true,
-        }),
+    createElement(ToneGlyph, {
+      tone: props.tone,
+      className: "simetra-notice__glyph",
+    }),
     createElement("div", { className: "simetra-notice__text" }, props.children),
     props.code === undefined
       ? null

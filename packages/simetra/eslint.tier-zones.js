@@ -279,6 +279,13 @@ const T5_PATTERNS = [
   { regex: `^${MCP_RELATIVE}`, message: MCP_MESSAGE },
 ]
 
+// Хости складають примітиви, а не навпаки (ADR-0196).
+const UI_PRIMITIVE_PATTERN = {
+  regex: "^(?:\\./)?(?:\\.\\./)+(?:(?:src/)?ui/)?(?:list|card)(?:/|$)",
+  message:
+    "t5.primitive-host: a primitive imports a host. Rule: src/ui/list and src/ui/card are built from src/ui/primitives, never the reverse. Fix: pass the value through a property of the primitive, or move the shared piece into src/ui/primitives.",
+}
+
 // Вхід `simetra/ui/model` — модулі форми без React і без записувача
 // (UI-3а, Р-475а-1). Перелік дозвільний: з усього, що веде за теку моделі, він
 // пускає лише T0 і `simetra/data`, тож заборони решти T5 тут не повторено —
@@ -389,6 +396,17 @@ export const purityConfigs = [
       "@typescript-eslint/no-restricted-imports": [
         "error",
         { patterns: T5_PATTERNS },
+      ],
+    },
+  },
+  {
+    // Пізніший блок замінює опції правила, тож заборони T5 ідуть і сюди.
+    files: PURITY_FILES("ui/primitives"),
+    ignores: PURITY_IGNORES,
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        { patterns: [...T5_PATTERNS, UI_PRIMITIVE_PATTERN] },
       ],
     },
   },

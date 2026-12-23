@@ -21,6 +21,7 @@ import { useTexts } from "../messages"
 import { useNavigation } from "../navigation"
 import { Button } from "../primitives/button"
 import { EmptyState } from "../primitives/empty-state"
+import { stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { useReturnFocus } from "../return-focus"
 import { LIST_HEIGHT } from "./geometry"
@@ -202,8 +203,7 @@ export function ListRow(props: ListRowProps): ReactElement {
 
 const NO_ROWS: readonly RowView[] = []
 
-const isProblem = (row: RowView) =>
-  row.state === "failed" || row.state === "conflict"
+const isProblem = (row: RowView) => stateTone(row.state) !== undefined
 
 /**
  * The standard list of an object (P4-D spec §5.1): the title of the object, the

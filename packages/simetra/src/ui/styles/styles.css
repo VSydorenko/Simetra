@@ -630,8 +630,12 @@
     box-shadow: inset 3px 0 0 var(--color-tone-amber);
   }
 
-  .simetra-list__grid
-    [data-row-key]:is([data-state="failed"], [data-state="conflict"]) {
+  /* Тон стану, чию зміну не збережено, каже комірка (`stateTone`) */
+  .simetra-list__grid [data-row-key]:has([data-tone="warning"]) {
+    box-shadow: inset 3px 0 0 var(--color-tone-amber);
+  }
+
+  .simetra-list__grid [data-row-key]:has([data-tone="danger"]) {
     box-shadow: inset 3px 0 0 var(--color-tone-red);
   }
 
@@ -703,9 +707,11 @@
     white-space: nowrap;
   }
 
-  .simetra-list__grid
-    [data-row-key]:is([data-state="failed"], [data-state="conflict"])
-    .simetra-list__state-name {
+  .simetra-list__state-name[data-tone="warning"] {
+    color: var(--color-tone-amber);
+  }
+
+  .simetra-list__state-name[data-tone="danger"] {
     color: var(--color-tone-red);
   }
 

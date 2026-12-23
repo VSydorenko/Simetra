@@ -10,11 +10,10 @@ import {
   type consequenceText,
   type MessageKey,
 } from "simetra/ui/model"
-import { UpdateRequiredLabel } from "../list/state-cell"
 import { useTexts } from "../messages"
 import { RefusalText } from "../refusal"
 import { Button } from "./button"
-import { NoticeBand, type NoticeTone } from "./notice"
+import { NoticeBand, stateTone, type NoticeTone } from "./notice"
 
 /** What the status reads from `useRows` and `useRow` alike. */
 export type HostStatusView = Pick<
@@ -85,7 +84,17 @@ export function HostStatus(props: {
               "span",
               { "data-error": readError.code },
               createElement(RefusalText, { error: readError })
+            ),
+        // `isStale` хука — несумісний клієнт
+        // (`docs/architecture/client-data.md` «Звірка сумісності й контракт
+        // сесії»), не застарілість рядка.
+        view.isStale
+          ? createElement(
+              "span",
+              { "data-app": "update-required" },
+              message("app.updateRequired")
             )
+          : null
       ),
       actions: createElement(
         Fragment,
@@ -95,19 +104,16 @@ export function HostStatus(props: {
         // «Повторити» вже перечитує те саме: другої такої кнопки поруч немає.
         purged || offersReadRetry(view) || dataRefresh === undefined
           ? null
-          : action(dataRefresh.label, dataRefresh.onClick),
-        // `isStale` хука — несумісний клієнт
-        // (`docs/architecture/client-data.md` «Звірка сумісності й контракт
-        // сесії»), не застарілість рядка.
-        view.isStale ? createElement(UpdateRequiredLabel) : null
+          : action(dataRefresh.label, dataRefresh.onClick)
       ),
     }),
     createElement(NoticeBand, {
       tone:
-        shownRefusal?.code === "command.conflict"
-          ? // Не збій: правки цілі, а рішення за людиною.
-            "warning"
-          : purged || shownRefusal !== undefined
+        shownRefusal !== undefined
+          ? stateTone(
+              shownRefusal.code === "command.conflict" ? "conflict" : "failed"
+            )
+          : purged
             ? "danger"
             : undefined,
       code: shownRefusal?.code,
