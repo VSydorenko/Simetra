@@ -339,13 +339,13 @@ export function describeSignalDelivery(mode: "gate" | "bench" = "gate"): void {
       runtime.run(person.session, operations)
     const createTicket = async (person: Person, org: Org, values = {}) => {
       const id = randomUUID()
-      const { rows } = await run(person, {
+      const { operations } = await run(person, {
         action: "create",
         object: TICKET,
         id,
         values: { org: org.id, ...values },
       })
-      return { id, version: rows[0]!.version as number }
+      return { id, version: operations[0]!.row!.version as number }
     }
     /** Сигнал зміни рівно за схемою відправки: `data` — п'ять полів. */
     const signalOf = (
@@ -404,7 +404,7 @@ export function describeSignalDelivery(mode: "gate" | "bench" = "gate"): void {
           expectedVersion: created.version,
           values: { description: "changed" },
         })
-        const updatedVersion = updated.rows[0]!.version as number
+        const updatedVersion = updated.operations[0]!.row!.version as number
         expect(
           (
             await sub.next(
@@ -431,7 +431,7 @@ export function describeSignalDelivery(mode: "gate" | "bench" = "gate"): void {
             TICKET,
             "markDeletion",
             created.id,
-            marked.rows[0]!.version as number
+            marked.operations[0]!.row!.version as number
           )
         )
         expect(countOf(sub, created.id)).toBe(3)
@@ -458,7 +458,10 @@ export function describeSignalDelivery(mode: "gate" | "bench" = "gate"): void {
           )
         )
         await sub.next(about(id))
-        await run(rights, unassign(id, created.rows[0]!.version as number))
+        await run(
+          rights,
+          unassign(id, created.operations[0]!.row!.version as number)
+        )
         expect(
           (await sub.next((d) => about(id)(d) && d.op === "delete")).data
         ).toEqual(
@@ -466,7 +469,7 @@ export function describeSignalDelivery(mode: "gate" | "bench" = "gate"): void {
             ASSIGNMENTS,
             "delete",
             id,
-            created.rows[0]!.version as number
+            created.operations[0]!.row!.version as number
           )
         )
       } finally {
@@ -497,7 +500,7 @@ export function describeSignalDelivery(mode: "gate" | "bench" = "gate"): void {
             ORGANIZATION,
             "update",
             a.id,
-            changed.rows[0]!.version as number
+            changed.operations[0]!.row!.version as number
           )
         )
       } finally {

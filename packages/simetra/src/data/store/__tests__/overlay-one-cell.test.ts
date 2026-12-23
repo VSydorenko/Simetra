@@ -582,7 +582,7 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
         t.h.port.transform = (value) => {
           if (!first) return value
           first = false
-          // Хук пише після власної фази: `writtenVersions` його не несе.
+          // Хук пише після власної фази: `writtenVersion` його не несе.
           const version = t.foreign({ notes: "HOOK" })
           const changes = value.changes as object[]
           return { ...value, changes: [...changes, { ...changes[0], version }] }

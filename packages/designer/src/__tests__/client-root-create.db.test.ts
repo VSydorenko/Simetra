@@ -131,9 +131,12 @@ describe("root create with creatorMember through the data handler", () => {
     )
     expect(response.ok, JSON.stringify(response)).toBe(true)
     if (!response.ok) return
-    const { rows, changes } = wireRunResultSchema.parse(response.value)
-    expect(rows).toHaveLength(1)
-    const id = rows![0]![organization.key] as string
+    const value = wireRunResultSchema.parse(response.value)
+    expect(value.rowsOmitted).toBeUndefined()
+    if (value.rowsOmitted) return
+    const { operations, changes } = value
+    expect(operations).toHaveLength(1)
+    const id = operations[0]!.row![organization.key] as string
     expect(changes).toEqual([
       expect.objectContaining({
         object: organization.id,
@@ -169,8 +172,10 @@ describe("root create with creatorMember through the data handler", () => {
     )
     expect(response.ok, JSON.stringify(response)).toBe(true)
     if (!response.ok) return
-    const { rows } = wireRunResultSchema.parse(response.value)
-    const id = rows![0]![organization.key] as string
+    const value = wireRunResultSchema.parse(response.value)
+    expect(value.rowsOmitted).toBeUndefined()
+    if (value.rowsOmitted) return
+    const id = value.operations[0]!.row![organization.key] as string
     const rt = await runtime(env, fromPgPool(env.direct))
     expect(
       await rt.workspaces(sessionOf(creator), { inProcess: true })

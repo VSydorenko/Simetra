@@ -243,15 +243,23 @@ describe("lock and reopen phases of a document update", () => {
   })
 })
 
-describe("previousVersions and writtenVersions of the document phases", () => {
+describe("previousVersion and writtenVersion of the document phases", () => {
   it("an update by fields gives the locked version, not the client one", async () => {
     const w = world({ version: 10, posted: false })
     const { result } = await run(w, upd({ expectedValues: { code: "A" } }, 3))
-    const { previousVersions, writtenVersions, rows } = await result
-    expect(previousVersions).toEqual([10])
-    expect(writtenVersions).toEqual([11])
-    expect(rows).toEqual([
-      { ref: ID, version: 11, posted: false, code: "A", company: COMPANY },
+    const { operations } = await result
+    expect(operations).toEqual([
+      {
+        row: {
+          ref: ID,
+          version: 11,
+          posted: false,
+          code: "A",
+          company: COMPANY,
+        },
+        previousVersion: 10,
+        writtenVersion: 11,
+      },
     ])
   })
 
@@ -266,19 +274,19 @@ describe("previousVersions and writtenVersions of the document phases", () => {
   ])("reopening does not change it: %s", async (_, batch) => {
     const w = world({ version: 10, posted: true })
     const { result } = await run(w, batch)
-    const { previousVersions, writtenVersions } = await result
+    const { operations } = await result
     expect(w.log).toEqual(["lock", "reopen", "save", "post"])
-    expect(previousVersions).toEqual([10, 12])
+    expect(operations.map((o) => o.previousVersion)).toEqual([10, 12])
     // «Після» `update` — версія `save`, а не замка (10) чи повторного відкриття (11).
-    expect(writtenVersions).toEqual([12, 13])
+    expect(operations.map((o) => o.writtenVersion)).toEqual([12, 13])
   })
 
   it("unpost and markDeletion give the version of their phase", async () => {
     const w = world({ version: 10, posted: true })
     const { result } = await run(w, [act("unpost", 10), act("markDeletion")])
-    const { previousVersions, writtenVersions } = await result
-    expect(previousVersions).toEqual([10, 11])
-    expect(writtenVersions).toEqual([11, 12])
+    const { operations } = await result
+    expect(operations.map((o) => o.previousVersion)).toEqual([10, 11])
+    expect(operations.map((o) => o.writtenVersion)).toEqual([11, 12])
   })
 
   // Подія проведення може писати свій документ: версія вкладеної фази —
@@ -292,10 +300,10 @@ describe("previousVersions and writtenVersions of the document phases", () => {
         },
       },
     })
-    const { writtenVersions, changes } = await result
+    const { operations, changes } = await result
     expect(w.log).toEqual(["post", "mark_deletion"])
     expect(changes.map((c) => c.version)).toEqual([11, 12])
-    expect(writtenVersions).toEqual([11])
+    expect(operations.map((o) => o.writtenVersion)).toEqual([11])
   })
 })
 

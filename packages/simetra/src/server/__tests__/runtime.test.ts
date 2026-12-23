@@ -834,7 +834,7 @@ describe("runtime.call on every method (I-Ж2-5)", () => {
       counts: {
         operations: 1,
         phases: result.changes.length,
-        rows: result.rows.filter((row) => row !== null).length,
+        rows: result.operations.filter(({ row }) => row !== null).length,
       },
     })
   })

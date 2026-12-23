@@ -99,7 +99,7 @@ export type MutationResult =
       readonly key: Key | undefined
       /**
        * One row per operation: the confirmed row, or `undefined` when the
-       * answer carried none that could be shown — no `rows`, a key with a
+       * answer carried none that could be shown — over the budget, a key with a
        * tombstone or a mark newer than the attempt, a re-read that failed,
        * or a store slot of the row that is `hidden` or `removed` at the
        * moment of the settle (the same rule as `RowView`).
