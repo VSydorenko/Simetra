@@ -263,6 +263,67 @@ describe("command transaction", () => {
     ])
   })
 
+  // Епоха викликача (`docs/architecture/server-command.md` «Кроки команди»,
+  // крок 7): судить наявність `expectedVersion`, а не дія.
+  describe("versionEpoch of the caller", () => {
+    const FOREIGN = "c".repeat(64)
+    const versioned: Operation = {
+      action: "delete",
+      object: CLIENT,
+      id: OTHER,
+      expectedVersion: 2,
+    }
+    // Дія, що версію нести може, але бере її з ланцюга пакета після `create`.
+    const chained: Operation = {
+      action: "update",
+      object: CLIENT,
+      id: ID,
+      expectedVersion: undefined,
+      values: { code: "B" },
+    }
+    const refusal = {
+      code: "command.conflict",
+      reason: "version",
+      object: CLIENT,
+      fate: "not_applied",
+    }
+
+    it.each<[string, Operation | Operation[]]>([
+      ["an operation", versioned],
+      ["a batch where only the second has it", [create, versioned]],
+    ])(
+      "a foreign epoch with expectedVersion rolls back after the phases: %s",
+      async (_, input) => {
+        const { db, runtime } = await setup()
+        expect(
+          await failureOf(
+            runtime.run(session, input, { versionEpoch: FOREIGN })
+          )
+        ).toEqual(refusal)
+        expect(db.calls.slice(-3)).toEqual([
+          EPOCH,
+          ROLLBACK,
+          { release: false },
+        ])
+      }
+    )
+
+    it.each<[string, Operation | Operation[], string | undefined]>([
+      ["the epoch of the database", versioned, HARNESS_EPOCH],
+      ["no epoch", versioned, undefined],
+      ["a foreign epoch without expectedVersion", create, FOREIGN],
+      [
+        "a foreign epoch with an update that has no expectedVersion of its own",
+        [create, chained],
+        FOREIGN,
+      ],
+    ])("commits: %s", async (_, input, versionEpoch) => {
+      const { db, runtime } = await setup()
+      await runtime.run(session, input, { versionEpoch })
+      expect(db.calls).toContainEqual(COMMIT)
+    })
+  })
+
   // «Після» — версія з відповіді ядра власної фази. Версії відповідей різні,
   // тож зсув позицій чи версія «до» на її місці видні.
   describe("writtenVersion of the result", () => {
