@@ -501,6 +501,8 @@ describe("summarizeData", () => {
       summarizeData("data-command", {
         result: {
           rows: [{}],
+          previousVersions: [null],
+          writtenVersions: [1],
           epoch: null,
           changes: [
             { object: GAUGE, id: ID, version: 1, operation: "create" },

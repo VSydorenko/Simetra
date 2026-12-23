@@ -641,7 +641,12 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         const foreign = {
           id: p.text("values"),
           key: p.key("rowKey"),
-          settled: Promise.resolve({ ok: true, key: GUARD.key, rows: [] }),
+          settled: Promise.resolve({
+            ok: true,
+            key: GUARD.key,
+            rows: [],
+            writtenVersions: [],
+          }),
         } as unknown as Mutation
         return call === "mutationStatus"
           ? mutationStatus(foreign)
@@ -1441,8 +1446,8 @@ describe("every site that builds a code has a scenario", () => {
     )
     expect(sites.get("store/core.ts")?.get("data.limit-invalid")).toBe(4)
     expect(sites.get("store/overlay.ts")?.get("data.unknown-attribute")).toBe(3)
-    expect(sites.get("store/overlay.ts")?.get("data.mutation-erased")).toBe(3)
-    expect(calls.get("erasedError")).toBe(3)
+    expect(sites.get("store/overlay.ts")?.get("data.mutation-erased")).toBe(2)
+    expect(calls.get("erasedError")).toBe(2)
     expect(calls.get("bad")).toBeGreaterThan(30)
     for (const name of Object.keys(HELPERS))
       expect(calls.get(name), name).toBeGreaterThan(0)

@@ -104,8 +104,8 @@ Plan: [план квитанцій](../plans/2026-12-07-m5a-receipts.md) (ріш
 принципала зберігає `{ keyId, kind, expiresAt }` без ключа
 ([спека ключів принципалів](2026-12-11-m9-principal-keys-design.md) §5.3).
 Збережений результат має власну схему T0 `wireReceiptResultSchema` — строгий
-конверт `{ rows, changes, epoch }` за Р-КВ-7, без `reconciliation`
-результату `run` (`CommandResult`, `model/runtime/result.ts`):
+конверт `{ rows, changes, epoch }` за Р-КВ-7, без `previousVersions` і
+`writtenVersions` результату `run` (`CommandResult`, `model/runtime/result.ts`):
 
 - кожен елемент `rows` за позицією операції — `null` (операція без рядка,
   `isRowlessOperation`) чи одна з трьох строгих форм: `{ id, version }`,

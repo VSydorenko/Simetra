@@ -52,7 +52,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (cl
     expect(mutationOf(shown(rowOf(card)))).toBeUndefined()
   })
 
-  it("a second markDeletion of a busy key waits queued, starts when the first settles and sends the version the server answered for the first, with a proved base", async () => {
+  it("a second markDeletion of a busy key waits queued, starts when the first settles and sends the version the first left: it was made over the version before it", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -248,9 +248,8 @@ describe("DataWriter.markDeletion — the version path through the key queue (cl
   })
 })
 
-// Наступник шляху версії позаду живого власного попередника черги ключа
-// бере версію, яку сервер відповів на запис попередника, лише з доведеною
-// базою ланцюга власних записів (`client-write.md` «Черга ключа запису й доказ бази»).
+// Власний запис осів `ok` → новіша мутація в черзі, чия версія дорівнює
+// версії «до», бере версію «після» (`client-write.md` «Черга ключа запису й доказ бази»).
 describe("the version of a key queue successor on the version path (client-write.md «Черга ключа запису й доказ бази»)", () => {
   const sent = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
@@ -348,9 +347,8 @@ describe("the version of a key queue successor on the version path (client-write
   })
 
   // Відмова `session-changed` на самому ядрі (без хоста, що закрив би рантайм)
-  // знімає лише свій запис. Чи став він записом, успадкування не перестрибує:
-  // версія старшого попередника не доводить нічого про проміжок після нього.
-  it("a predecessor out by session-changed still stands between: the successor sends the caller's version, not the one before it", async () => {
+  // знімає лише свій запис і версії не рухає.
+  it("a predecessor out by session-changed moves nothing: the successor sends the version the first write left", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -391,11 +389,11 @@ describe("the version of a key queue successor on the version path (client-write
     expect(sent(h)).toHaveLength(3)
     expect(sent(h)[2]).toMatchObject({
       values: { notes: "c" },
-      expectedVersion: version,
+      expectedVersion: version + 1,
     })
     h.port.refuse = undefined
     h.port.release()
-    await third.settled
+    expect(await third.settled).toMatchObject({ ok: true })
   })
 
   it("a chain of own version-path writes: an update, a mark, then an update of another field — all ok", async () => {
@@ -419,7 +417,7 @@ describe("the version of a key queue successor on the version path (client-write
     ])
   })
 
-  it("a predecessor with baseValues proves no version: CAS by fields lets it pass a foreign change, so the mark gets the server's conflict", async () => {
+  it("an own write over a foreign change took the row from a version the mark did not see: the mark keeps the caller's and gets the server's conflict", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -452,10 +450,9 @@ describe("the version of a key queue successor on the version path (client-write
 
   /**
    * На об'єкті з `beforeWrite` сервер судить `update` з `baseValues`
-   * версією (`reconciliation: "version"`), тож його `ok` доводить базу так
-   * само, як шлях версії.
+   * версією; рух версії від виду звірки не залежить.
    */
-  it("a predecessor with baseValues judged by version proves the base: update(base), then markDeletion — no conflict, the mark sends the written version", async () => {
+  it("update(base) judged by version, then markDeletion — no conflict, the mark sends the version the update left", async () => {
     const h = harness(undefined, { beforeWrite: [TASK] })
     const { version } = await mounted(h)
     h.port.hold = true
@@ -494,7 +491,7 @@ describe("the version of a key queue successor on the version path (client-write
       TASK,
       K,
       { title: "b" },
-      { expectedVersion: version, baseValues: { title: "t1" } }
+      { expectedVersion: version, baseValues: { title: "a" } }
     )
     const mark = h.core.markDeletion(TASK, K, true, {
       expectedVersion: version,
@@ -514,7 +511,35 @@ describe("the version of a key queue successor on the version path (client-write
     ])
   })
 
-  it("the chain is broken when the link sent another version than the predecessor wrote: the mark gets the server's conflict over a foreign change", async () => {
+  it("a stale base behind an own ok write judged by version: conflict without a run, the written value intact", async () => {
+    const h = harness(undefined, { beforeWrite: [TASK] })
+    const { version } = await mounted(h)
+    h.port.hold = true
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    h.port.release()
+    expect((await first.settled).ok).toBe(true)
+    await settle()
+    h.port.release()
+    expect(await second.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "fields" },
+    })
+    expect(h.port.runs).toBe(1)
+    expect(h.fake.row(TASK, K)!.values.title).toBe("a")
+  })
+
+  it("a based write over a foreign change moves nothing: the mark keeps the version of the first write and gets the server's conflict", async () => {
     const h = harness(undefined, { beforeWrite: [TASK] })
     const { version } = await mounted(h)
     h.port.hold = true
@@ -525,13 +550,12 @@ describe("the version of a key queue successor on the version path (client-write
       { title: "a" },
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
-    // Каретка викликача — версія запису першої: за нею ланка здавалася б
-    // продовженням, але старт другої перечитає рядок після чужої зміни.
+    // Старт другої звіряє рядок, перечитаний після чужої зміни.
     const second = h.core.update(
       TASK,
       K,
       { title: "b" },
-      { expectedVersion: version + 1, baseValues: { title: "t1" } }
+      { expectedVersion: version + 1, baseValues: { title: "a" } }
     )
     const mark = h.core.markDeletion(TASK, K, true, {
       expectedVersion: version,
@@ -550,12 +574,12 @@ describe("the version of a key queue successor on the version path (client-write
     h.port.release()
     await settle()
     expect((await second.settled).ok).toBe(true)
-    // Друга шле версію перечитаного рядка (після чужої зміни), а не версію
-    // запису першої: ланцюг уривається, позначка шле версію викликача.
+    // Друга записала над чужою зміною: її «до» — не версія, яку лишила
+    // перша, тож позначка лишається на версії першої.
     expect(sent(h).map((op) => [op.action, op.expectedVersion])).toEqual([
       ["update", version],
       ["update", version + 2],
-      ["markDeletion", version],
+      ["markDeletion", version + 1],
     ])
     expect(await mark.settled).toMatchObject({
       ok: false,
@@ -565,10 +589,10 @@ describe("the version of a key queue successor on the version path (client-write
   })
 
   /**
-   * `rebase` змінює версію спроби з базою, тож база ланцюга
-   * рахується з остаточної `attempt.version`, а не з версії старту.
+   * `rebase` веде запис над чужою зміною: його «до» — вже не версія, яку
+   * бачив викликач позначки.
    */
-  it("a rebased update(base) proves its final version, not the one it started with: the mark sends the caller's and gets the server's conflict", async () => {
+  it("update(base) rebased over a foreign change moves no version: the row before it is not the one the mark saw, so the mark sends the caller's and gets the server's conflict", async () => {
     const h = harness(undefined, { beforeWrite: [TASK] })
     const { version } = await mounted(h)
     let runs = 0
@@ -600,7 +624,7 @@ describe("the version of a key queue successor on the version path (client-write
     expect(h.fake.row(TASK, K)!.values.deletionMark).not.toBe(true)
   })
 
-  it("the chain: a rebased link after an ok predecessor does not continue the chain — the mark sends the caller's version", async () => {
+  it("the chain: a write rebased over a foreign change moves nothing further — the mark gets the server's conflict", async () => {
     const h = harness(undefined, { beforeWrite: [TASK] })
     const { version } = await mounted(h)
     let runs = 0
@@ -618,7 +642,7 @@ describe("the version of a key queue successor on the version path (client-write
       TASK,
       K,
       { title: "b" },
-      { expectedVersion: version, baseValues: { title: "t1" } }
+      { expectedVersion: version, baseValues: { title: "a" } }
     )
     const mark = h.core.markDeletion(TASK, K, true, {
       expectedVersion: version,
@@ -633,12 +657,12 @@ describe("the version of a key queue successor on the version path (client-write
       ["update", version],
       ["update", version + 1],
       ["update", version + 2],
-      ["markDeletion", version],
+      ["markDeletion", version + 1],
     ])
     expect(h.fake.row(TASK, K)!.values.deletionMark).not.toBe(true)
   })
 
-  it("a predecessor sent from another version than the caller saw proves nothing: the caller's version", async () => {
+  it("a write over a newer version than the mark saw moves nothing: the mark sends the caller's", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.fake.edit(TASK, K, { notes: "theirs" })
@@ -688,7 +712,7 @@ describe("the version of a key queue successor on the version path (client-write
     expect(sent(h)[1]).toMatchObject({ expectedVersion: version + 1 })
   })
 
-  it("a predecessor that sent the row version of a foreign re-read, not the inherited one, proves no base: the mark sends the caller's and gets the server's conflict", async () => {
+  it("a foreign write before the confirmation re-read: every successor sends the version of the first write and gets the server's conflict", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -711,8 +735,8 @@ describe("the version of a key queue successor on the version path (client-write
     holdReads(h.fake)
     h.port.release()
     await settle()
-    // Чужий запис до перечитування підтвердження першої: друга звіряє
-    // клітинку з рядком перечитування й шле його версію, а не успадковану.
+    // Чужий запис до перечитування підтвердження першої: друга без бази шле
+    // версію першої, а не перечитаного рядка.
     h.fake.edit(TASK, K, { notes: "theirs" })
     h.fake.hold = undefined
     h.port.transform = undefined
@@ -721,13 +745,16 @@ describe("the version of a key queue successor on the version path (client-write
     expect((await first.settled).ok).toBe(true)
     h.port.release()
     await settle()
-    expect((await second.settled).ok).toBe(true)
+    expect(await second.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
     h.port.release()
     await settle()
     expect(sent(h).map((op) => [op.action, op.expectedVersion])).toEqual([
       ["update", version],
-      ["update", version + 2],
-      ["markDeletion", version],
+      ["update", version + 1],
+      ["markDeletion", version + 1],
     ])
     expect(await mark.settled).toMatchObject({
       ok: false,
