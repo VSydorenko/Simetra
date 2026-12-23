@@ -466,7 +466,7 @@ export const applyTool = defineTool({
       .optional()
       .meta({
         description:
-          "Plan items to permit: step ids (s1, s2, …), drift, access:<table>, access:function:<schema>.<name>, access:schema:<name>, access:type:<name>, delete:<table>.<constraint>, remove:<table>, repair:<table>.",
+          "Plan items to permit: step ids (s1, s2, …), drift, access:<table>, access:function:<schema>.<name>, access:schema:<name>, access:type:<schema>.<name>, delete:<table>.<constraint>, remove:<table>, repair:<table>.",
       }),
     rehearse: z.boolean().optional(),
     lockTimeoutMs: timeoutMs.optional(),

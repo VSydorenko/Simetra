@@ -837,6 +837,27 @@ describe("plan artifact", () => {
     })
   })
 
+  it("covers the permission items with the hash and requires them well-formed", async () => {
+    // Раннер рахує дозволи звідси: підмінений пункт мусить ламати хеш
+    const items = [{ token: "access:app.t", summary: ["x"] }]
+    const stamped = await stampPlan({ ...draft(), permissionItems: items })
+    expect(stamped.planHash).not.toBe((await stampPlan(draft())).planHash)
+    expect(parsePlan(serializePlan(stamped)).ok).toBe(true)
+    const without: Record<string, unknown> = { ...stamped }
+    delete without.permissionItems
+    for (const value of [
+      without,
+      {
+        ...stamped,
+        permissionItems: [{ token: "access:app.t", summary: "x" }],
+      },
+    ])
+      expect(parsePlan(JSON.stringify(value))).toMatchObject({
+        ok: false,
+        reason: "invalid",
+      })
+  })
+
   it("holds the current format in the schema itself, not only in parsePlan", async () => {
     const artifact = await stampPlan(draft())
     expect(planArtifactSchema.safeParse(artifact).success).toBe(true)
