@@ -1024,9 +1024,8 @@ describe("tier zones", () => {
     })
   })
 
-  // Версії рядків у T5 порівнює лише модуль чернетки (Р-475а-6).
+  // Версій рядків T5 не порівнює: пару судить ядро (Р-475а-6, #1176).
   describe("T5 row versions", () => {
-    const DRAFT = "src/ui/model/draft.ts"
     const versions = async (code: string, file: string) =>
       (await byRule("no-restricted-syntax", code, file)).filter((m) =>
         m.includes("t5.row-version")
@@ -1058,13 +1057,19 @@ describe("tier zones", () => {
         "src/ui/__fixture.ts",
         "src/ui/card/__fixture.tsx",
         "src/ui/model/__fixture.ts",
+        // Модуль чернетки винятку не має.
+        "src/ui/model/draft.ts",
       ]) {
         const msgs = await versions(compare(expression), file)
         expect(msgs, file).toHaveLength(1)
-        for (const part of ["Rule: ", "Fix: ", "storeAhead"])
+        for (const part of [
+          "Rule: ",
+          "Fix: ",
+          "storeAhead",
+          "rowNewerThanBase",
+        ])
           expect(msgs[0]).toContain(part)
       }
-      expect(await versions(compare(expression), DRAFT)).toEqual([])
       expect(
         await versions(compare(expression), "src/ui/__tests__/__fixture.ts")
       ).toEqual([])
@@ -1080,28 +1085,11 @@ describe("tier zones", () => {
       "a.stale === b ? a.version : 0",
       "a.version !== undefined && a.revision > b",
       "a.send({ version: 1 }) === b",
+      "rowNewerThanBase(a, b) === true",
     ])("allows %s", async (expression) => {
       expect(
         await versions(compare(expression), "src/ui/__fixture.ts")
       ).toEqual([])
-    })
-
-    // Виняток знімає лише це правило: пізніший блок замінює опції цілком.
-    it("the draft module keeps the other syntax rules", async () => {
-      const selectors = async (file: string) => {
-        const config = (await eslint.calculateConfigForFile(
-          join(PKG, file)
-        )) as {
-          rules: Record<string, [number, ...{ selector: string }[]]>
-        }
-        const [, ...options] = config.rules["no-restricted-syntax"]!
-        return options.map((o) => o.selector)
-      }
-      const rest = await selectors("src/ui/__fixture.ts")
-      const draft = await selectors(DRAFT)
-      expect(draft.length).toBeGreaterThan(0)
-      expect(rest.filter((s) => !draft.includes(s))).toHaveLength(1)
-      expect(draft.filter((s) => !rest.includes(s))).toEqual([])
     })
   })
 

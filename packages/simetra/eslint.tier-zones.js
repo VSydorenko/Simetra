@@ -100,14 +100,15 @@ const interfaceConfigs = simetraInterface({
   list: "src/ui/list/**",
 })
 
-// Версії рядків у T5 порівнює лише модуль чернетки (Р-475а-6): друге місце
-// рознесло б правило бази, і чужу зміну перезаписало б мовчки. Відмова — на
+// Версій рядків T5 не порівнює ніде, також у модулі чернетки (Р-475а-6): номер
+// порівнянний лише в межах епохи, і пару судить одна функція ядра
+// `rowNewerThanBase`. Порівняння самого номера не помітило б рядка іншої
+// епохи, і чужу зміну перезаписало б мовчки. Відмова — на
 // порівняння, у стороні якого `version` стоїть будь-де: `(a.version ?? 0) > b`,
 // `Number(a.version) > b`, `a.version - b > 0`. Перевірка на `undefined` і
 // `null` — не порівняння версій. Свідома ціна: `version` у тілі функції
 // всередині сторони теж дає відмову. Поза гарантією лишається версія під
 // іншим ім'ям (`const v = row.version`, `{ version: v }`).
-const DRAFT_MODULE = "src/ui/model/draft.ts"
 // Ключ літерала (`{ version: 1 }`) версії не читає.
 const HAS_VERSION =
   ":has(:not(Property) > Identifier[name='version'], MemberExpression[property.value='version'])"
@@ -118,7 +119,8 @@ const NO_VALUE = ["left", "right"].flatMap((side) => [
 ])
 const ROW_VERSION_SELECTOR = {
   selector: `BinaryExpression[operator=/^(?:[<>]=?|[!=]==?)$/]${NO_VALUE.join("")}${HAS_VERSION}`,
-  message: `t5.row-version: a row version is compared outside the draft module. Rule: in src/ui only ${DRAFT_MODULE} compares row versions, so one place decides when the store is ahead of an edit. Fix: read storeAhead, serverRead or canOverwrite of the draft view (DraftView of simetra/ui/model).`,
+  message:
+    "t5.row-version: a row version is compared by its number. Rule: src/ui never compares row versions itself, a number is comparable only within its version epoch and the data core judges the pair. Fix: in a screen read storeAhead, serverRead or canOverwrite of the draft view (DraftView of simetra/ui/model); in a draft call rowNewerThanBase(row, base) of simetra/data.",
 }
 
 // `src/ui` виключено з блоків стандартних колонок та ідентичності, тож їхні
@@ -131,11 +133,6 @@ const uiSyntaxConfigs = [
     rules: {
       "no-restricted-syntax": ["error", ...UI_SYNTAX, ROW_VERSION_SELECTOR],
     },
-  },
-  {
-    // Пізніший блок замінює опції цілком: решту селекторів повторено.
-    files: [DRAFT_MODULE],
-    rules: { "no-restricted-syntax": ["error", ...UI_SYNTAX] },
   },
 ]
 
