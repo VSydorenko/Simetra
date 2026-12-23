@@ -10,7 +10,7 @@ import {
 import { bindChecks, journalWriteModel } from "./journal-oracle-deps"
 import { K1 } from "./journal-oracle-keys"
 import { createJournalRun, type HeldRun } from "./journal-oracle-runner"
-import { journalRandom, runHeader, runJournal } from "./journal-oracle-runs"
+import { runHeader, runJournal } from "./journal-oracle-runs"
 import {
   JOURNAL_STEPS,
   SCENARIOS,
@@ -37,7 +37,6 @@ import { MARK_SCENARIOS, MARK_STEPS } from "./journal-oracle-mark"
 import { STIMULI, SUB_STIMULI } from "./journal-oracle-tags"
 import {
   budgetFor,
-  innerSeed,
   propertyRun,
   searching,
 } from "../../../../test/property-run"
@@ -57,19 +56,20 @@ const PROPERTY_BUDGET_MS = budgetFor(BUDGET_MS, RUNS)
 const PINNED_SEED = 1
 /** The pinned seed of its twin without counters: 1 would repeat the same run. */
 const PLAIN_SEED = 2
-/** One property of this file; the ids and the jitter of its runs follow its seed. */
-const journalModelRun = (property: string, seed: number) => {
-  const run = propertyRun(`journal-model/${property}`, { seed, runs: RUNS })
-  journalRandom.seed = innerSeed(run, true)
-  return { ...run, ...interruptWithin(PROPERTY_BUDGET_MS) }
-}
+/**
+ * One property of this file. Its runs draw no randomness of their own
+ * (`pinned-randomness.test.ts`), so the seed alone replays them.
+ */
+const journalModelRun = (property: string, seed: number) => ({
+  ...propertyRun(`journal-model/${property}`, { seed, runs: RUNS }),
+  ...interruptWithin(PROPERTY_BUDGET_MS),
+})
 
 beforeEach(() => {
   vi.useFakeTimers()
 })
 afterEach(async () => {
   await settleRuns()
-  journalRandom.seed = true
   vi.useRealTimers()
 })
 

@@ -1,9 +1,12 @@
+import fc from "fast-check"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { runModel, runState } from "./core-model"
 import { REVALIDATE_MS, type Step } from "./core-model-steps"
 import { modelRun, pinRandomness, settleRuns } from "./core-support"
-import { runHeader, runJournal } from "./journal-oracle-runs"
-import { SCENARIOS } from "./journal-oracle-steps"
+import { MARK_STEPS } from "./journal-oracle-mark"
+import { runJournal } from "./journal-oracle-runs"
+import { JOURNAL_STEPS } from "./journal-oracle-steps"
+import { fixedRun } from "../../../../test/property-run"
 
 /*
  * Випадковість усередині прогону — друге джерело після сида властивості: прогін,
@@ -64,11 +67,15 @@ it("a run of the core model draws nothing past its seed", async () => {
   expect(drawn).toEqual({ random: 0, ids: 0 })
 })
 
-it("a run of the journal model draws nothing past its seed", async () => {
+// Тому раннер журналу випадковості не закріплює: крок, що її потягне, зробить
+// цей тест червоним, і тоді прогонові потрібен `pinRandomness`.
+it("a run of the journal model draws nothing at all", async () => {
   // Цей раннер веде ядро за `Date.now()`.
   vi.useFakeTimers()
-  await runJournal(SCENARIOS.failed!, false)
-  await runHeader(SCENARIOS.failed!, false)
+  const runs = [JOURNAL_STEPS, MARK_STEPS].flatMap((steps) =>
+    fc.sample(steps, fixedRun(1, 60))
+  )
+  for (const steps of runs) await runJournal(steps, false)
   expect(drawn).toEqual({ random: 0, ids: 0 })
 })
 
