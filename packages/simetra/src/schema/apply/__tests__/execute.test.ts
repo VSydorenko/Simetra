@@ -9,6 +9,7 @@ import {
   executePlan,
   FINGERPRINT_SECTIONS,
   FINGERPRINT_VERSION,
+  REHEARSAL_FORMAT,
   rehearsalHash,
   rehearsalReport,
   rehearsalReportSchema,
@@ -3260,7 +3261,7 @@ describe("executePlan", () => {
     }
     /** Чинний звіт репетиції цього плану на копії з одним рядком `app.t`. */
     const REPORT: RehearsalReport = {
-      format: 2,
+      format: REHEARSAL_FORMAT,
       planHash: options.planHash,
       server: SERVER,
       ledgerHead: null,

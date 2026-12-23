@@ -16,6 +16,7 @@ import {
   ApplyDbError,
   dataGuardSql,
   executePlan,
+  REHEARSAL_FORMAT,
   rehearsalHash,
   rehearsalReport,
   type ApplyDatabase,
@@ -2993,7 +2994,7 @@ describe.concurrent("executePlan", () => {
         })
         // Копія з одним рядком, ціль — з трьома: ⌈3 × 30 000 × 3 / 1⌉
         const report: RehearsalReport = {
-          format: 2,
+          format: REHEARSAL_FORMAT,
           planHash: PLAN_HASH,
           server: plan.server,
           ledgerHead: plan.ledgerHead,

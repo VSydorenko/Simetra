@@ -21,7 +21,7 @@ import type { ServerFacts } from "./server"
  * Форма файлу звіту (спека промоції §8). Інший формат — «звіт
  * застарів»: репетицію повторюють, шиму немає.
  */
-export const REHEARSAL_FORMAT = 2
+export const REHEARSAL_FORMAT = 3
 
 /**
  * Фази репетиції, яким `timedTransaction` приписує оператори. Один перелік і для раннера, і для схеми звіту: фаза поза ним — не
@@ -67,7 +67,7 @@ export type RehearsalPhase = (typeof REHEARSAL_PHASES)[number]
  * table }`, скрізь у старих іменах (до кроків), як їх знає ціль.
  */
 export interface RehearsalReport {
-  format: 2
+  format: 3
   planHash: string
   server: ServerFacts
   ledgerHead: string | null

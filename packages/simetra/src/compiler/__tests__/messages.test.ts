@@ -63,6 +63,19 @@ describe("messages catalog", () => {
     }
   )
 
+  // Звіт іншого формату лагодить лише нова репетиція: відмова це й каже
+  it.each([
+    ["en", "Rehearse this plan again on a copy"],
+    ["uk", "Відрепетируйте цей план знову на копії"],
+  ] as const)(
+    "apply.rehearsal-stale for another format names the action (%s)",
+    (locale, action) => {
+      const entry = MESSAGES["apply.rehearsal-stale"]
+      const hint = entry.hint![locale]
+      expect(typeof hint === "string" ? hint : hint({})).toContain(action)
+    }
+  )
+
   it("lists the laziness rules", () => {
     expect(ALL_RULES as string[]).toEqual(
       expect.arrayContaining([
