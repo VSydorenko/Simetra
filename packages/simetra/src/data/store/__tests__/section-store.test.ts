@@ -6,7 +6,17 @@ import {
   sectionLinesStale,
   type SectionEntry,
 } from "../section-store"
-import { harness, K1, K2, K3, row, S, T, type Harness } from "./store-support"
+import {
+  harness,
+  K1,
+  K2,
+  K3,
+  row,
+  S,
+  said,
+  T,
+  type Harness,
+} from "./store-support"
 
 const U = "00000000-0000-4000-8000-0000000000b3"
 
@@ -285,10 +295,10 @@ describe("SectionStore.put", () => {
   it("(c) header then section in one commit: lines under a horizon-hidden header are rejected", () => {
     const { h, early } = movedUnderHorizon()
     const results = h.write((s) => [
-      h.store.put(s, row(K1, 2, { org: S }), early, false),
+      said(h.store.put(s, row(K1, 2, { org: S }), early, false)),
       h.sections.put(s, K1, "lines", LINES, 2, null, early, S, "owner-section"),
     ])
-    expect(results).toEqual(["stale-inserted", "rejected"])
+    expect(results).toEqual(["hidden moved-into-marked", "rejected"])
     expect(h.sections.get(K1, "lines")).toBeUndefined()
   })
 
@@ -298,8 +308,8 @@ describe("SectionStore.put", () => {
       "rejected"
     )
     expect(
-      h.write((s) => h.store.put(s, row(K1, 2, { org: S }), early, false))
-    ).toBe("stale-inserted")
+      said(h.write((s) => h.store.put(s, row(K1, 2, { org: S }), early, false)))
+    ).toBe("hidden moved-into-marked")
     expect(h.sections.get(K1, "lines")).toBeUndefined()
   })
 

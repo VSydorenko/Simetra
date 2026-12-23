@@ -234,8 +234,6 @@ const PLACES: readonly (readonly [string, string, string, number])[] = [
   ["object-store.ts", "put", "epoch", 1],
   ["object-store.ts", "put", "evictedSince", 3],
   ["overlay.ts", "marked", "markedSince", 1],
-  ["readers.ts", "rejectedSince", "epoch", 2],
-  ["readers.ts", "rejectedSince", "buriedSince", 1],
   ["receiver.ts", "buriedSinceRead", "buriedSince", 2],
   ["receiver.ts", "evictedSinceRead", "evictedSince", 2],
   ["writer.ts", "lostSince", "buriedSince", 1],

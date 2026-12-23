@@ -73,7 +73,6 @@ export const STORE_VERDICT_PENDING = [
   "src/data/store/core.ts",
   "src/data/store/object-store.ts",
   "src/data/store/overlay.ts",
-  "src/data/store/readers.ts",
   "src/data/store/receiver.ts",
   "src/data/store/writer.ts",
 ]

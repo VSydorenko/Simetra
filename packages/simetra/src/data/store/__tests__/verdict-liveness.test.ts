@@ -140,7 +140,7 @@ async function model(place: PlaceName, page = place === "window" ? 1 : 2) {
   rows.put = (scope, row, at, lazy) => {
     const before = stateOf(rows.get(row.key))
     const result = put(scope, row, at, lazy)
-    if (row.key === K) puts.push({ at, before, result })
+    if (row.key === K) puts.push({ at, before, result: result.result })
     return result
   }
   rows.remove = (scope, k, at) => {

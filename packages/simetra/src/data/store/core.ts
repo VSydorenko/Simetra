@@ -1648,7 +1648,7 @@ export function createCore(options: {
 
   // `hide` ключів звужених об'єктів і вимога складу тримачам з польотом,
   // старшим за `at`: надгробок пари вимоги вигляду не ставить
-  // (`rejectedSince`). Старшу сторінку вікна скасовує, а тримачів із завантаженням
+  // (`PutResult.since`). Старшу сторінку вікна скасовує, а тримачів із завантаженням
   // повертає — їх перезапускає `invalidateLoads` по виході з `commit`.
   function hideNarrowed(
     writer: Writer,
@@ -1765,13 +1765,14 @@ export function createCore(options: {
       // Читання, що вже закінчилось і чекає свого `commit` (вікно після
       // `include`), не вносить значень несумісного об'єкта (ядро даних «Звірка
       // сумісності й контракт сесії»).
-      if (staleObjects.has(o.name)) return "rejected"
-      const result = o.rows.put(scope, row, readEpoch, lazyRead)
-      if (result !== "rejected") {
+      if (staleObjects.has(o.name))
+        return { result: "rejected", reason: "stale-object" }
+      const put = o.rows.put(scope, row, readEpoch, lazyRead)
+      if (put.result !== "rejected") {
         rowViews.touch(o.name, row.key)
         written.push([o, row.key])
       }
-      return result
+      return put
     },
     sweep(scope) {
       for (const [o, key] of written.splice(0)) {
@@ -1921,8 +1922,8 @@ export function createCore(options: {
   // ------------------------------------------------------------ хвіст
 
   /*
-   * Хвостове перечитування ключів, що повернули `stale-inserted` (зокрема
-   * сховані горизонтом), чи розбіжний `remove`: single-flight на об'єкт через
+   * Хвостове перечитування ключів, які `put` записав як `stale` чи
+   * `hidden`, чи розбіжний `remove`: single-flight на об'єкт через
    * `readKeys`. Результат пишеться лише для ключів, що на мить `commit` мають
    * власника (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»): звільнений вигляд рядка не повертає.
    */

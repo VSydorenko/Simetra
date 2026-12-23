@@ -14,6 +14,7 @@ import {
   pairId,
 } from "./epoch"
 import type { Scope, Session } from "./session"
+import type { HideReason, RejectReason } from "./verdict"
 import type {
   CoreLogEntry,
   Key,
@@ -239,7 +240,35 @@ export function seated(e: RowEntry | undefined): e is RowEntry {
   return e !== undefined && e.removed === undefined
 }
 
-export type PutResult = "written" | "rejected" | "stale-inserted"
+/** Why a written entry waits for a confirmation. */
+export type StaleReason =
+  /** The first answer without a version epoch after a switch: no value written. */
+  | "null-epoch-mark"
+  /** The row is older than the version the store remembers of the key. */
+  | "lower-version"
+
+/** What {@link ObjectStore.put} did with a row of an answer, and why. */
+export type PutResult =
+  | { readonly result: "written" }
+  | { readonly result: "stale"; readonly reason: StaleReason }
+  /** The key has an entry with hidden values. */
+  | { readonly result: "hidden"; readonly reason: HideReason }
+  | {
+      readonly result: "rejected"
+      /**
+       * None — a first write without the scope column: the boundary of the
+       * source lets no such row through.
+       */
+      readonly reason?: RejectReason
+      /**
+       * The epoch of the mark a repeated read lifts
+       * (`StoreVerdict.refusedSince`). Whether the view waits for it is the
+       * caller's rule: a row with an entry is healed by the tail.
+       */
+      readonly since?: number
+    }
+
+const WRITTEN: PutResult = Object.freeze({ result: "written" })
 
 /** A row of a core snapshot, parsed and ready to be put into the store. */
 export interface RestoredRow {
@@ -283,8 +312,8 @@ export interface ObjectStore {
    * from) as a row of that version, by the path of `put` (`docs/architecture/client-data.md` «Швидкодія»).
    * It writes only while the store still holds that version with the same
    * values and no mark newer than the start of the read hides them;
-   * otherwise it writes nothing, returns `"rejected"` and queues the key for
-   * a re-read without `known`. `put` routes a marked row here.
+   * otherwise it writes nothing, returns `rejected` (`marker-*`) and queues the
+   * key for a re-read without `known`. `put` routes a marked row here.
    */
   applyMarker(
     scope: Scope,
@@ -411,8 +440,8 @@ export interface ObjectStore {
   /** The keys of every entry, removed slots included. */
   keys(): IterableIterator<Key>
   /**
-   * Keys that need a tail re-read, collected since the last call: a
-   * `stale-inserted` put, a first write without the scope column, a divergent
+   * Keys that need a tail re-read, collected since the last call: a `stale` or
+   * `hidden` put, a first write without the scope column, a divergent
    * remove. The caller re-reads them after the `commit`.
    */
   drainTail(): Key[]
@@ -507,6 +536,34 @@ export function createObjectStore(options: {
   const buried = (key: Key, scopeId: string | null, readEpoch: number) =>
     epochs.buriedSince(keyId(object, key), readEpoch) ||
     epochs.buriedSince(pairId(object, scopeId), readEpoch)
+
+  function rejected(
+    reason: RejectReason | undefined,
+    key: Key,
+    e: RowEntry | undefined,
+    readEpoch: number
+  ): PutResult {
+    const since = session.verdict.refusedSince(object, key, e, readEpoch)
+    return {
+      result: "rejected",
+      ...(reason === undefined ? {} : { reason }),
+      ...(since === undefined ? {} : { since }),
+    }
+  }
+
+  // Рішення вже ухвалив `buried`; тут лише назва: заборону пари новіше читання
+  // не зніме, а поховання — може.
+  function burialOf(
+    key: Key,
+    e: RowEntry | undefined,
+    incoming: string | null | undefined,
+    readEpoch: number
+  ): "buried" | "denied" {
+    const sure = session.verdict
+      .marks(object, key, e, incoming, readEpoch)
+      .find(({ kind }) => kind === "certain" || kind === "denied")
+    return sure?.kind === "denied" ? "denied" : "buried"
+  }
 
   function setLazy(e: RowEntry, row: ServerRow, lazyRead: boolean) {
     if (!lazyRead) return
@@ -633,9 +690,11 @@ export function createObjectStore(options: {
     // Епоха самої позначки `Epochs` тут невідома: новіша за неї — з запасом.
     if (rights) e.hiddenAt = epochs.now()
     rows.set(row.key, e)
-    if (!lower && !horizon && !rights) return "written"
+    if (!lower && !horizon && !rights) return WRITTEN
     tail.add(row.key)
-    return "stale-inserted"
+    return horizon || rights
+      ? { result: "hidden", reason: "unproven" }
+      : { result: "stale", reason: "lower-version" }
   }
 
   const listColumns = [
@@ -689,13 +748,15 @@ export function createObjectStore(options: {
     const e = rows.get(row.key)
     // Без запису значень немає: прибраний `purge` ключ відновлює лише
     // читання за ключем, яке почалось після нього.
-    if (e === undefined) return "rejected"
+    if (e === undefined) return rejected("marker-absent", row.key, e, readEpoch)
     const mark = e.stale.hidden
     const newer = mark !== undefined && mark.epoch > readEpoch
     const lifts = newer && defects.has("marker-lifts-newer-mark")
-    if (!holdsMarked(e, row, held) || (newer && !lifts)) {
+    const matches = holdsMarked(e, row, held)
+    if (!matches || (newer && !lifts)) {
       tail.add(row.key)
-      return "rejected"
+      const reason = matches ? "marker-hidden" : "marker-mismatch"
+      return rejected(reason, row.key, e, readEpoch)
     }
     // Дефект самотесту: маркер знімає позначку, новішу за старт читання.
     if (lifts) delete e.stale.hidden
@@ -755,24 +816,31 @@ export function createObjectStore(options: {
       if (e === undefined && !hasScope) {
         // Без колонки скоупу першого запису не перевірити надгробком пари.
         tail.add(row.key)
-        return "rejected"
+        return rejected(undefined, row.key, e, readEpoch)
       }
       const incomingScope = hasScope ? scopeOf(entry, row.values) : undefined
       // Обидва скоупи: рядок міг переїхати, а надгробок стоїть на будь-якому.
-      if (e !== undefined && buried(row.key, e.scope, readEpoch))
-        return "rejected"
+      if (e !== undefined && buried(row.key, e.scope, readEpoch)) {
+        const reason = burialOf(row.key, e, undefined, readEpoch)
+        return rejected(reason, row.key, e, readEpoch)
+      }
       if (
         incomingScope !== undefined &&
         buried(row.key, incomingScope, readEpoch)
       ) {
-        if (e === undefined || e.removed !== undefined) return "rejected"
+        const reason = burialOf(row.key, undefined, incomingScope, readEpoch)
+        if (e === undefined || e.removed !== undefined)
+          return rejected(reason, row.key, e, readEpoch)
         // Рядок у сховищі переїхав у скоуп, прибраний після старту читання:
         // його збережені значення вже не підтверджені, а цей рядок писати не
         // можна. Ховаємо значення, як горизонт (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»), і
         // перечитуємо: доступ втрачено — `removed`, інакше — нові значення.
         if (e.stale.hidden === undefined) hideByHorizon(e, row.key)
         else tail.add(row.key)
-        return "stale-inserted"
+        return {
+          result: "hidden",
+          reason: reason === "denied" ? reason : "moved-into-marked",
+        }
       }
       if (e === undefined)
         return insert(row, incomingScope ?? null, readEpoch, lazyRead)
@@ -784,10 +852,11 @@ export function createObjectStore(options: {
         versions.previous() !== null &&
         e.versionEpoch === versions.current()
       ) {
-        if (e.stale.epoch !== undefined) return "rejected"
+        if (e.stale.epoch !== undefined)
+          return rejected("null-epoch-repeat", row.key, e, readEpoch)
         e.stale.epoch = true
         tail.add(row.key)
-        return "stale-inserted"
+        return { result: "stale", reason: "null-epoch-mark" }
       }
       // `removed` знімає лише читання після позначки — будь-якої версії.
       if (
@@ -795,7 +864,7 @@ export function createObjectStore(options: {
         readEpoch < e.removed.epoch &&
         !(defects.has("removed-by-older-read") && row.version > e.version)
       )
-        return "rejected"
+        return rejected("absent-newer", row.key, e, readEpoch)
 
       // Рядок переїжджає в інший скоуп: витіснений надгробок нової пари міг
       // належати purge, який цей рядок мав би прибрати. Лише на зміні скоупу,
@@ -815,7 +884,7 @@ export function createObjectStore(options: {
             readEpoch
           ))
 
-      let result: PutResult = "written"
+      let result = WRITTEN
       if (e.removed !== undefined) {
         // Значення стерто, тож зливати нема з чим; версію рядка після позначки
         // меншою за пам'ятну все одно не показуємо підтвердженою.
@@ -829,7 +898,7 @@ export function createObjectStore(options: {
             versionEpoch: heldEpoch(e.versionEpoch),
           }
           tail.add(row.key)
-          result = "stale-inserted"
+          result = { result: "stale", reason: "lower-version" }
         }
         if (e.removed.divergent) restored++
         delete e.removed
@@ -851,7 +920,8 @@ export function createObjectStore(options: {
                 values: { ...e.row?.values, ...row.values },
               }
             : undefined)
-        if (merged === undefined) return "rejected"
+        if (merged === undefined)
+          return rejected("older-version", row.key, e, readEpoch)
         e.row = merged
       }
       e.version = e.row.version
@@ -863,7 +933,10 @@ export function createObjectStore(options: {
       markEpoch(e, row, readEpoch)
       if (!moved && !revivedPastHorizon) return result
       hideByHorizon(e, row.key)
-      return "stale-inserted"
+      return {
+        result: "hidden",
+        reason: revivedPastHorizon ? "unproven" : "moved-into-marked",
+      }
     },
 
     writeBack(scope, row, readEpoch, created = false) {

@@ -46,6 +46,27 @@ export type RejectReason =
   | "slot"
   /** `write-back*`: the answer is of another pair than the entry. */
   | "moved"
+  /** The slot `removed` is newer than the read. */
+  | "absent-newer"
+  /** A marker over no entry, over another copy, or over a newer `hide`. */
+  | "marker-absent"
+  | "marker-mismatch"
+  | "marker-hidden"
+  /** The object is marked stale-client: nothing of it is written. */
+  | "stale-object"
+  /** A second answer without a version epoch over a row already marked for it. */
+  | "null-epoch-repeat"
+  /** The entry holds a newer version. */
+  | "older-version"
+
+/** Why the values are not shown although the key has an entry. */
+export type HideReason =
+  /** A `hide` mark or a horizon that the read has not seen. */
+  | "unproven"
+  /** The row moved into a pair with a mark that the read has not seen. */
+  | "moved-into-marked"
+  /** The row moved into a pair the rights deny. */
+  | "denied"
 
 /** What a write does with an answer. */
 export type Verdict =
@@ -106,6 +127,17 @@ export interface StoreVerdict {
    * entry has now, so the caller asks after the merge.
    */
   lifts(entry: RowEntry, readEpoch: number): Lifted
+  /**
+   * The epoch from which a read may bring a refused row: of the slot `removed`
+   * newer than the read, otherwise of the key tombstone. `undefined` — a repeat
+   * lifts nothing: the pair is buried, or no mark refused the row.
+   */
+  refusedSince(
+    object: ObjectName,
+    key: Key,
+    entry: Pick<RowEntry, "removed"> | undefined,
+    readEpoch: number
+  ): number | undefined
 }
 
 // Сталі: `judge` кличуть на кожен рядок сторінки, і рядок без позначок не має
@@ -293,6 +325,13 @@ export function createVerdict(
             defects.has("hide-lifted-by-older-read")),
         removed: removed !== undefined && readEpoch >= removed.epoch,
       }
+    },
+    refusedSince(object, key, entry, readEpoch) {
+      const slot = entry?.removed?.epoch
+      if (slot !== undefined && slot > readEpoch) return slot
+      return epochs.buriedSince(keyId(object, key), readEpoch)
+        ? epochs.now()
+        : undefined
     },
   }
 }

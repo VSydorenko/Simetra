@@ -23,7 +23,7 @@ import {
   readRow,
   snapshotOf,
 } from "./rights-support"
-import { S } from "./store-support"
+import { S, said } from "./store-support"
 import { seen, type Observation } from "./verdict-divergences"
 import {
   expectMarks,
@@ -285,7 +285,7 @@ export async function stageOf(
       // Прийнятий маркер сховище пише ще одним `put`: місце — за викликом.
       const at = puts.judged.push("") - 1
       const result = put(scope, row, epoch, lazy)
-      puts.judged[at] = result
+      puts.judged[at] = said(result)
       return result
     }
   }

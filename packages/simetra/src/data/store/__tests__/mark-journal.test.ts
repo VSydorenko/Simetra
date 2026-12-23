@@ -11,7 +11,7 @@ import {
   journalOfCore,
   type MarkJournal,
 } from "./mark-journal"
-import { K1, OBJECT, S, T, harness, partial, row } from "./store-support"
+import { K1, OBJECT, S, T, harness, partial, row, said } from "./store-support"
 import { writeBackTo } from "./verdict-oracle"
 
 const U = key(77)
@@ -127,7 +127,7 @@ describe("a visible value and the marks that cover its row", () => {
     on.purge(S)
     const older = { ...row(K1, 1), version: 0, versionEpoch: V }
     const put = on.write((s) => on.store.put(s, older, on.now(), true))
-    expect(put).toBe("rejected")
+    expect(said(put)).toBe("rejected older-version")
     expect(found(on.journal)).toEqual(all("purgeScope"))
   })
 

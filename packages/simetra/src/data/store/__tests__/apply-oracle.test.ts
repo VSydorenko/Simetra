@@ -70,7 +70,7 @@ describe("the places of А.4", () => {
 
   /** The answer of `put` by the act of the verdict; an absence has none. */
   const PUT: Record<string, string> = {
-    ...{ write: "written", hide: "stale-inserted", reject: "rejected" },
+    ...{ write: "written", hide: "hidden", reject: "rejected" },
   }
 
   async function observe({ place, role, outcome, divergence }: Cell) {
@@ -80,11 +80,15 @@ describe("the places of А.4", () => {
     const { puts, journal } = stage
     // Наслідок справжній: `put` відповів саме так, поза складом його не було.
     // Рядки 39 і 40 — ті, де `main` пише всупереч вердикту.
-    const [act = ""] = outcome.verdict.split(" ")
+    const [act = "", why] = outcome.verdict.split(" ")
     const written = divergence === 39 || divergence === 40
-    const answers = written ? "written" : PUT[act]
+    const answers = written
+      ? "written"
+      : PUT[act] && [PUT[act], why].filter(Boolean).join(" ")
     const outside = classOf({ place, role, outcome }) === "outside"
-    expect(puts.judged[0]).toBe(outside ? undefined : answers)
+    expect(puts.judged[0]?.replace(/ \d+$/, "")).toBe(
+      outside ? undefined : answers
+    )
     for (const read of puts.reads) expect(read).toBe(20)
     expect(journal.violations).toEqual([])
     judged.values += journal.counts.values
@@ -339,7 +343,7 @@ describe("the marks of the apply itself and the proof of absence", () => {
     const got = await st.answer((read, round) =>
       round === 0 && isKeys(read) ? undefined : st.hole
     )
-    expect(st.puts.judged).toEqual(["rejected"])
+    expect(st.puts.judged).toEqual(["rejected absent-newer 42"])
     expect(got).toEqual(seen({ removed: true, owned: true }))
     const { rereads } = st.subset()
     await st.release()
@@ -461,7 +465,7 @@ describe("outside a view the result of `put` asks for nothing", () => {
     commit(st, (w) =>
       w.apply(TASK, { rows: [row, alien], absent: [] }, 20, "e".repeat(64))
     )
-    expect(st.puts.judged).toEqual(["rejected"])
+    expect(st.puts.judged).toEqual(["rejected absent-newer 45"])
     expect(st.look()).toEqual(seen({ removed: true, owned: true }))
     expect(st.rows.get(BEFORE)).toBeUndefined()
     finish(st)
@@ -478,7 +482,7 @@ describe("outside a view the result of `put` asks for nothing", () => {
     st.write((s) => st.rows.remove(s, ROW, now))
     st.fake.take((r) => r === tail).answer()
     await settle()
-    expect(st.puts.judged).toEqual(["rejected"])
+    expect(st.puts.judged).toEqual(["rejected absent-newer 42"])
     expect(st.look()).toMatchObject({ removed: true, required: null })
     finish(st)
   })

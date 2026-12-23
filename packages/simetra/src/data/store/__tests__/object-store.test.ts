@@ -17,6 +17,7 @@ import {
   partial,
   row,
   S,
+  said,
   T,
   type Harness,
 } from "./store-support"
@@ -26,7 +27,7 @@ const put = (
   r: ReturnType<typeof row>,
   readEpoch = h.now(),
   lazyRead = false
-) => h.write((s) => h.store.put(s, r, readEpoch, lazyRead))
+) => said(h.write((s) => h.store.put(s, r, readEpoch, lazyRead)))
 const remove = (h: Harness, key: string, readEpoch = h.now()) =>
   h.write((s) => h.store.remove(s, key, readEpoch))
 const own = (h: Harness, key: string) => h.write((s) => h.store.own(s, key))
@@ -130,7 +131,7 @@ describe("ObjectStore.put epochs", () => {
   it("rejects a lower version of a null epoch", () => {
     const h = harness()
     put(h, inEpoch(row(K1, 5), EA))
-    expect(put(h, inEpoch(row(K1, 1), null))).toBe("rejected")
+    expect(put(h, inEpoch(row(K1, 1), null))).toBe("rejected older-version")
     expect(h.store.get(K1)).toMatchObject({ version: 5, versionEpoch: EA })
   })
 
@@ -193,7 +194,7 @@ describe("ObjectStore.put", () => {
   it("a lower version is rejected", () => {
     const h = harness()
     put(h, row(K1, 2))
-    expect(put(h, row(K1, 1))).toBe("rejected")
+    expect(put(h, row(K1, 1))).toBe("rejected older-version")
     expect(h.store.get(K1)?.row?.version).toBe(2)
   })
 
@@ -225,7 +226,7 @@ describe("ObjectStore.put", () => {
       const early = h.now()
       put(h, row(K1, 1))
       remove(h, K1)
-      expect(put(h, row(K1, version), early)).toBe("rejected")
+      expect(put(h, row(K1, version), early)).toBe("rejected absent-newer 1")
       expect(h.store.get(K1)?.row).toBeUndefined()
     }
   )
@@ -243,7 +244,7 @@ describe("ObjectStore.put", () => {
     const h = harness()
     const early = h.now()
     purgeScope(h, S)
-    expect(put(h, row(K1, 1), early)).toBe("rejected")
+    expect(put(h, row(K1, 1), early)).toBe("rejected buried")
     expect(h.store.get(K1)).toBeUndefined()
   })
 
@@ -254,7 +255,9 @@ describe("ObjectStore.put", () => {
     const early = h.now()
     purgeScope(h, S)
     expect(h.store.get(K1)?.scope).toBe(T)
-    expect(put(h, row(K1, 2, { org: S }), early)).toBe("stale-inserted")
+    expect(put(h, row(K1, 2, { org: S }), early)).toBe(
+      "hidden moved-into-marked"
+    )
     const e = h.store.get(K1)!
     expect(e.scope).toBe(T)
     expect(e.version).toBe(1)
@@ -270,8 +273,8 @@ describe("ObjectStore.put", () => {
     const early = h.now()
     purgeScope(h, S)
     put(h, row(K1, 1, { org: S }))
-    expect(put(h, row(K1, 2, { org: T }), early)).toBe("rejected")
-    expect(put(h, partial(K1, 2), early)).toBe("rejected")
+    expect(put(h, row(K1, 2, { org: T }), early)).toBe("rejected buried")
+    expect(put(h, partial(K1, 2), early)).toBe("rejected buried")
     expect(h.store.get(K1)?.version).toBe(1)
   })
 
@@ -287,7 +290,7 @@ describe("ObjectStore.put", () => {
     put(h, row(K1, 5))
     own(h, K1)
     disown(h, K1)
-    expect(put(h, row(K1, 3))).toBe("stale-inserted")
+    expect(put(h, row(K1, 3))).toBe("stale lower-version")
     expect(h.store.get(K1)?.stale.minVersion?.v).toBe(5)
     expect(h.store.drainTail()).toEqual([K1])
   })
@@ -300,7 +303,7 @@ describe("ObjectStore.put", () => {
     put(h, row(K1, 3))
     own(h, K1)
     disown(h, K1)
-    expect(put(h, row(K1, 3))).toBe("stale-inserted")
+    expect(put(h, row(K1, 3))).toBe("stale lower-version")
     expect(h.store.get(K1)?.stale.minVersion?.v).toBe(5)
   })
 
@@ -316,13 +319,13 @@ describe("ObjectStore.put", () => {
     own(h, K2)
     disown(h, K2)
     disown(h, K1)
-    expect(put(h, row(K1, 3))).toBe("stale-inserted")
+    expect(put(h, row(K1, 3))).toBe("stale lower-version")
     expect(h.store.get(K1)?.stale.minVersion?.v).toBe(5)
   })
 
   it("a key without a tombstone from a read older than the horizon is stale-inserted with hidden values", () => {
     const { h, early } = evictedK1()
-    expect(put(h, row(K1, 1), early)).toBe("stale-inserted")
+    expect(put(h, row(K1, 1), early)).toBe("hidden unproven")
     expect(h.store.get(K1)?.stale.hidden).toBeDefined()
     expect(h.store.drainTail()).toEqual([K1])
   })
@@ -342,7 +345,7 @@ describe("ObjectStore.put", () => {
     purgeKeys(h, [K1])
     purgeKeys(h, [K2]) // витісняє надгробок K1
     expect(h.session.epochs.seen(keyId(OBJECT, K1))).toBeDefined()
-    expect(put(h, row(K1, 1), early)).toBe("stale-inserted")
+    expect(put(h, row(K1, 1), early)).toBe("hidden unproven")
     expect(h.store.get(K1)?.stale.hidden).toBeDefined()
   })
 
@@ -351,7 +354,7 @@ describe("ObjectStore.put", () => {
     const early = h.now()
     purgeScope(h, S)
     purgeScope(h, T) // витісняє надгробок пари S
-    expect(put(h, row(K1, 1, { org: S }), early)).toBe("stale-inserted")
+    expect(put(h, row(K1, 1, { org: S }), early)).toBe("hidden unproven")
     expect(h.store.get(K1)?.stale.hidden).toBeDefined()
   })
 
@@ -488,7 +491,9 @@ describe("ObjectStore.remove (П15)", () => {
       const between = h.session.epochs.next()
       disown(h, K1)
       expect(h.store.get(K1)).toBeUndefined()
-      expect(put(h, row(K1, 1), between)).toBe(written ? "written" : "rejected")
+      expect(put(h, row(K1, 1), between)).toBe(
+        written ? "written" : "rejected buried 4"
+      )
     }
   )
 
@@ -591,7 +596,7 @@ describe("ObjectStore.remove (П15)", () => {
     it("remove then put with the same start epoch in separate commits stays hidden", () => {
       const { h, rE } = removedSlot()
       remove(h, K1, rE)
-      expect(put(h, row(K1, 1), rE)).toBe("rejected")
+      expect(put(h, row(K1, 1), rE)).toBe("rejected absent-newer 2")
       expect(h.store.get(K1)?.removed).toBeDefined()
     })
 
@@ -614,7 +619,7 @@ describe("ObjectStore.remove (П15)", () => {
     remove(h, K1, before)
     expect(h.store.get(K1)).toBeUndefined()
     expect(h.session.epochs.buriedSince(keyId(OBJECT, K1), between)).toBe(true)
-    expect(put(h, row(K1, 1), between)).toBe("rejected")
+    expect(put(h, row(K1, 1), between)).toBe("rejected buried 2")
     expect(h.store.get(K1)).toBeUndefined()
     expect(put(h, row(K1, 1), h.now())).toBe("written")
   })
@@ -637,7 +642,9 @@ describe("ObjectStore scope change under the horizon (I1)", () => {
     purgeScope(h, S)
     purgeScope(h, U) // витісняє надгробок пари S
     h.log.length = 0
-    expect(put(h, row(K1, 2, { org: S }), early)).toBe("stale-inserted")
+    expect(put(h, row(K1, 2, { org: S }), early)).toBe(
+      "hidden moved-into-marked"
+    )
     const e = h.store.get(K1)
     expect(e?.stale.hidden).toBeDefined()
     expect(e && visibleRow(e)).toBeUndefined()
@@ -655,7 +662,9 @@ describe("ObjectStore scope change under the horizon (I1)", () => {
     const early = h.now()
     purgeScope(h, S)
     h.log.length = 0
-    expect(put(h, row(K1, 2, { org: S }), early)).toBe("stale-inserted")
+    expect(put(h, row(K1, 2, { org: S }), early)).toBe(
+      "hidden moved-into-marked"
+    )
     expect(h.store.get(K1)?.version).toBe(1)
     expect(h.store.get(K1)?.scope).toBe(T)
     expect(visibleRow(h.store.get(K1)!)).toBeUndefined()
@@ -671,7 +680,7 @@ describe("ObjectStore scope change under the horizon (I1)", () => {
     remove(h, K1)
     const early = h.now()
     purgeScope(h, S)
-    expect(put(h, row(K1, 2, { org: S }), early)).toBe("rejected")
+    expect(put(h, row(K1, 2, { org: S }), early)).toBe("rejected buried")
     expect(h.store.get(K1)?.removed).toBeDefined()
   })
 
@@ -682,7 +691,7 @@ describe("ObjectStore scope change under the horizon (I1)", () => {
     const early = h.now()
     purgeScope(h, S)
     purgeScope(h, U)
-    expect(put(h, row(K1, 2, { org: S }), early)).toBe("stale-inserted")
+    expect(put(h, row(K1, 2, { org: S }), early)).toBe("hidden unproven")
     expect(h.store.get(K1)?.stale.hidden).toBeDefined()
   })
 
@@ -745,7 +754,7 @@ describe("ObjectStore.purge", () => {
     put(h, row(K1, 1, { org: S }))
     const early = h.now()
     purgeScope(h, S)
-    expect(put(h, row(K1, 2, { org: T }), early)).toBe("rejected")
+    expect(put(h, row(K1, 2, { org: T }), early)).toBe("rejected buried 2")
   })
 
   it("purgeKeys buries the keys: a late read does not bring them back", () => {
@@ -753,8 +762,8 @@ describe("ObjectStore.purge", () => {
     const early = h.now()
     put(h, row(K1, 1))
     expect(purgeKeys(h, [K1, K3])).toEqual([K1])
-    expect(put(h, row(K1, 1), early)).toBe("rejected")
-    expect(put(h, row(K3, 1), early)).toBe("rejected")
+    expect(put(h, row(K1, 1), early)).toBe("rejected buried 2")
+    expect(put(h, row(K3, 1), early)).toBe("rejected buried 2")
   })
 })
 
@@ -767,7 +776,7 @@ describe("ObjectStore.own / disown", () => {
     remove(h, K1)
     disown(h, K1)
     expect(h.store.get(K1)).toBeUndefined()
-    expect(put(h, row(K1, 1), early)).toBe("rejected")
+    expect(put(h, row(K1, 1), early)).toBe("rejected buried 2")
     expect(h.store.get(K1)).toBeUndefined()
   })
 

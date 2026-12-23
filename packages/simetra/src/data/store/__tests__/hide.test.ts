@@ -12,6 +12,7 @@ import {
   row,
   S,
   type Harness,
+  said,
 } from "./store-support"
 import {
   ORG,
@@ -34,7 +35,7 @@ import {
  */
 
 const put = (h: Harness, r: ReturnType<typeof row>, readEpoch = h.now()) =>
-  h.write((s) => h.store.put(s, r, readEpoch, false))
+  said(h.write((s) => h.store.put(s, r, readEpoch, false)))
 const own = (h: Harness, k: string) => h.write((s) => h.store.own(s, k))
 const disown = (h: Harness, k: string) => h.write((s) => h.store.disown(s, k))
 const hide = (h: Harness, keys: string[]) =>
@@ -102,7 +103,7 @@ describe("ObjectStore.hideKeys", () => {
     own(h, K2)
     disown(h, K2)
     // K1 витіснено з пам'яті версій: читання з `early` ховається горизонтом.
-    expect(put(h, row(K1, 1), early)).toBe("stale-inserted")
+    expect(put(h, row(K1, 1), early)).toBe("hidden unproven")
     own(h, K1)
     const horizonEpoch = h.store.get(K1)!.stale.hidden!.epoch
     const between = h.now()
@@ -130,7 +131,7 @@ describe("ObjectStore.hideKeys", () => {
     hide(h, [K1])
     disown(h, K1)
     expect(h.store.get(K1)).toBeUndefined()
-    expect(put(h, row(K1, 1), early)).toBe("stale-inserted")
+    expect(put(h, row(K1, 1), early)).toBe("hidden unproven")
     expect(visibleRow(h.store.get(K1)!)).toBeUndefined()
     expect(h.store.drainTail()).toContain(K1)
     // Читання після `hide` пише рядок як завжди.
@@ -142,7 +143,7 @@ describe("ObjectStore.hideKeys", () => {
     const h = harness()
     const early = h.now()
     expect(hide(h, [K3])).toEqual([])
-    expect(put(h, row(K3, 1), early)).toBe("stale-inserted")
+    expect(put(h, row(K3, 1), early)).toBe("hidden unproven")
     expect(visibleRow(h.store.get(K3)!)).toBeUndefined()
   })
 
@@ -155,7 +156,7 @@ describe("ObjectStore.hideKeys", () => {
     expect(h.session.epochs.sizes().hidden).toBe(2)
     expect(h.session.epochs.hiddenSince(keyId(OBJECT, K1), early)).toBe(false)
     // Позначку K1 витіснено, але горизонт її кошика не пускає читання `early`.
-    expect(put(h, row(K1, 1), early)).toBe("stale-inserted")
+    expect(put(h, row(K1, 1), early)).toBe("hidden unproven")
     expect(visibleRow(h.store.get(K1)!)).toBeUndefined()
   })
 })

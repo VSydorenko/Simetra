@@ -18,7 +18,7 @@ import {
   watch,
   isValued,
 } from "./core-support"
-import { K1, K2, S, harness, type Harness } from "./store-support"
+import { K1, K2, S, harness, said, type Harness } from "./store-support"
 
 const EA = "a".repeat(64)
 const EB = "b".repeat(64)
@@ -244,7 +244,7 @@ describe("applyMarker", () => {
     const result = h.write((scope) =>
       h.store.put(scope, markerOf(snapshot.held[0]!), at, false)
     )
-    expect(result).toBe("written")
+    expect(said(result)).toBe("written")
     expect(h.store.get(K1)?.row?.values).toEqual(listRow(K1, 2).values)
     expect(h.store.get(K1)?.version).toBe(2)
     expect(h.store.drainTail()).toEqual([])
@@ -277,7 +277,7 @@ describe("applyMarker", () => {
       const result = h.write((scope) =>
         h.store.put(scope, markerOf(snapshot.held[0]!), at, false)
       )
-      expect(result).toBe("rejected")
+      expect(said(result)).toBe("rejected marker-mismatch")
       expect(h.store.get(K1)?.version).toBe(2)
       expect(h.store.get(K1)?.row?.values.title).toBe("own")
       expect(h.store.drainTail()).toEqual([K1])
@@ -293,7 +293,7 @@ describe("applyMarker", () => {
       const result = h.write((scope) =>
         h.store.put(scope, markerOf(snapshot.held[0]!), at, false)
       )
-      expect(result).toBe("rejected")
+      expect(said(result)).toBe("rejected marker-mismatch")
       expect(h.store.get(K1)?.row?.values.title).toBe("other")
       expect(h.store.drainTail()).toEqual([K1])
     })
@@ -319,7 +319,7 @@ describe("applyMarker", () => {
         const result = h.write((scope) =>
           h.store.put(scope, markerOf(snapshot.held[0]!), at, false)
         )
-        expect(result).toBe("rejected")
+        expect(said(result)).toBe("rejected marker-mismatch")
         expect(h.store.get(K1)?.version).toBe(version)
         expect(h.store.drainTail()).toEqual([K1])
       }
@@ -342,7 +342,7 @@ describe("applyMarker", () => {
       const result = h.write((scope) =>
         h.store.put(scope, markerOf(snapshot.held[0]!), at, false)
       )
-      expect(result).toBe("rejected")
+      expect(said(result)).toBe("rejected marker-mismatch")
       expect(h.store.get(K1)?.versionEpoch).toBe(EB)
       expect(h.store.drainTail()).toEqual([K1])
     })
@@ -352,7 +352,7 @@ describe("applyMarker", () => {
       const result = h.write((scope) =>
         h.store.put(scope, markerOf(listRow(K1, 1)), h.now(), false)
       )
-      expect(result).toBe("rejected")
+      expect(said(result)).toBe("rejected marker-absent")
       expect(h.store.get(K1)).toBeUndefined()
     })
   })
@@ -368,7 +368,7 @@ describe("applyMarker", () => {
       const result = h.write((scope) =>
         h.store.put(scope, markerOf(snapshot.held[0]!), at, false)
       )
-      expect(result).toBe("rejected")
+      expect(said(result)).toBe("rejected marker-hidden")
       expect(h.store.get(K1)?.stale.hidden).toBeDefined()
       expect(visibleRow(h.store.get(K1)!)).toBeUndefined()
       expect(h.store.drainTail()).toEqual([K1])
@@ -383,7 +383,7 @@ describe("applyMarker", () => {
       const result = h.write((scope) =>
         h.store.put(scope, markerOf(snapshot.held[0]!), at, false)
       )
-      expect(result).toBe("rejected")
+      expect(result).toMatchObject({ reason: "marker-mismatch" })
       expect(h.store.get(K1)?.removed).toBeDefined()
       expect(visibleRow(h.store.get(K1)!)).toBeUndefined()
     })
@@ -396,7 +396,7 @@ describe("applyMarker", () => {
       const result = h.write((scope) =>
         h.store.put(scope, markerOf(snapshot.held[0]!), at, false)
       )
-      expect(result).toBe("rejected")
+      expect(result).toMatchObject({ reason: "marker-absent" })
       expect(h.store.get(K1)).toBeUndefined()
     })
   })
