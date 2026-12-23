@@ -258,14 +258,10 @@ describe("no violation outside the rows of the report", () => {
           fc.boolean(),
           (...args) => modelRun(run(...args))
         ),
-        {
-          numRuns: numRuns / 2,
-          ...judgedRun(name),
-          ...interruptWithin(RIGHTS_BUDGET_MS),
-        }
+        { numRuns, ...judgedRun(name), ...interruptWithin(RIGHTS_BUDGET_MS) }
       )
       if (searchOracles) return
-      expect([...fired]).toEqual(expect.arrayContaining([1, 18, 2]))
+      expect([...fired].sort()).toEqual([1, 18, 2])
       for (const [what, count] of Object.entries(counts))
         expect(count, what).toBeGreaterThan(0)
       // `hideOwner` модель не ставить: його доводять кейси рядків ТЧ.
