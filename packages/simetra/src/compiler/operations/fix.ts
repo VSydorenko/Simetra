@@ -626,6 +626,39 @@ export async function narrowDebt(
   return result
 }
 
+/** Рівність змісту JSON: порядок ключів об'єкта — форма, порядок масиву — зміст. */
+function sameContent(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((v, i) => sameContent(v, b[i]))
+  if (!isRecord(a) || !isRecord(b)) return a === b
+  const keys = Object.keys(a)
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((k) => Object.hasOwn(b, k) && sameContent(a[k], b[k]))
+  )
+}
+
+/**
+ * Файл, у якому `fix` нічого не виправив, лишається байт у байт: інакше кожен
+ * прогін давав би диф самого форматування (відступи, порядок ключів).
+ * Канонічну форму дістає лише файл зі зміною змісту.
+ */
+function keepUnfixed(
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>
+): Map<string, string> {
+  const result = new Map(after)
+  for (const [path, text] of after) {
+    const original = before.get(path)
+    if (original === undefined || original === text || !path.endsWith(".json"))
+      continue
+    const data = parseJson(original)
+    if (data !== undefined && sameContent(data, parseJson(text)))
+      result.set(path, original)
+  }
+  return result
+}
+
 /**
  * `simetra fix` як чиста функція: доповнення плюс компіляція результату.
  * `fix` працює й над входом, що не компілюється: його
@@ -683,8 +716,10 @@ export async function fixFiles(
   // вставка запобіжника зсунула б рядки (вона сама перечитує одиниці).
   repaired = await cutDefaultPrivileges(repaired, flagged)
   repaired = await insertGuards(repaired, flagged)
-  const final =
+  const final = keepUnfixed(
+    files,
     repaired === prepared ? prepared : await narrowDebt(repaired, o.schemaPath)
+  )
 
   const { result } = await compileCompletion(
     files,
