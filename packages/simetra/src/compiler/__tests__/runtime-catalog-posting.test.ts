@@ -522,6 +522,60 @@ describe("readHash запису регістра", () => {
     ])
   })
 
+  // Джерело `records` незалежного регістра: хеш тримає і колонки, і ключ
+  // запису. Рядок ключа колонок не чіпає — інакше його прикривали б вони.
+  describe("незалежний регістр: джерело records", () => {
+    let notes: RuntimeRegister
+    beforeAll(async () => {
+      const { model: built, diagnostics } = await compileRights(
+        policyDomain(writeRoles(), writableRegister())
+      )
+      expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+      notes = buildRuntimeCatalog(built!).registers!.find(
+        (r) => r.id === REGION_NOTES_ID
+      )!
+    })
+
+    type Records = NonNullable<RuntimeRegister["records"]>
+    it.each<[string, (records: Records) => RuntimeRegister, boolean]>([
+      [
+        "тип ресурсу",
+        (records) => ({
+          ...notes,
+          records: {
+            ...records,
+            columns: records.columns.map((c) =>
+              c.column === "note" ? { ...c, maxLength: 100 } : c
+            ),
+          },
+        }),
+        false,
+      ],
+      [
+        "ключ запису",
+        (records) => ({
+          ...notes,
+          records: { ...records, key: records.key.slice(1) },
+        }),
+        false,
+      ],
+      [
+        "логічне перейменування",
+        () =>
+          JSON.parse(
+            JSON.stringify(notes, (key, value: unknown) =>
+              key === "name" && typeof value === "string" ? `x_${value}` : value
+            )
+          ) as RuntimeRegister,
+        true,
+      ],
+    ])("зміна «%s»", (_name, change, same) => {
+      const hash = registerReadHashOf(change(notes.records!))
+      if (same) expect(hash).toBe(notes.readHash)
+      else expect(hash).not.toBe(notes.readHash)
+    })
+  })
+
   it("різні регістри мають різні хеші", () => {
     const hashes = catalog.registers!.map((r) => r.readHash)
     expect(new Set(hashes).size).toBe(hashes.length)
