@@ -126,6 +126,11 @@ The demo database is removed with `pnpm demo:drop`. Versions live in
   the steps may pass by the defect. The
   case must be red on the code before the fix; a replay that stays green under
   the mutation of its rule is removed, because it only looks like protection.
-- A PR that changes `packages/simetra/src/data/**` has a green long run of its
-  head commit before hand-off: `gh workflow run model-search.yml --ref <branch>`,
-  with the link in the PR description. The branch must contain the workflow file.
+- A PR that changes `packages/simetra/src/data/**` has a long run of its head
+  commit before hand-off with no new finding beyond the known issues:
+  `gh workflow run model-search.yml --ref <branch>`, with the link in the PR
+  description. The branch must contain the workflow file. To compare, take the
+  marker (`<!-- model-search:… -->`) of each finding from the `Summary` job and
+  look for it in the bodies of the open `bug` issues (`gh issue list --label bug
+  --state open --limit 1000 --json number,body`). A known finding makes no
+  second issue, and the run stays red.

@@ -12,7 +12,11 @@ import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { markerOf, normalized } from "../../../scripts/model-search/report.mts"
+import {
+  markerOf,
+  normalized,
+  parseFinding,
+} from "../../../scripts/model-search/report.mts"
 import type { Finding } from "./property-run"
 
 // Скрипт лежить у корені репо, де немає vitest: його тести — тут. `gh`
@@ -30,6 +34,11 @@ const args = process.argv.slice(2)
 const option = (name) => args[args.indexOf(name) + 1]
 const body = () => readFileSync(option("--body-file"), "utf8")
 state.calls.push(args)
+const broken = process.env.FAKE_GH_FAIL
+if (broken && args.join(" ").includes(broken)) {
+  console.error("::error::gh is broken")
+  process.exit(1)
+}
 if (args[1] === "list") console.log(JSON.stringify(state.issues))
 if (args[1] === "create") {
   const number = state.issues.length + 1
@@ -78,13 +87,24 @@ afterEach(() => {
 
 /** One run of the workflow: its findings go to the script. */
 function run(...findings: (Finding | object)[]) {
+  return start(written(findings))
+}
+function written(findings: readonly object[]) {
   const dir = mkdtempSync(join(root, "findings-"))
   findings.forEach((finding, i) =>
-    writeFileSync(join(dir, `${i}.json`), JSON.stringify(finding))
+    writeFileSync(
+      join(dir, `${String(i).padStart(2, "0")}.json`),
+      JSON.stringify(finding)
+    )
   )
-  return start(dir)
+  return dir
 }
-const start = (dir: string) =>
+/** What the runner would take for a command: a line start `::` or any `##[`. */
+const commands = ({ stdout, stderr }: { stdout: string; stderr: string }) =>
+  `${stdout}\n${stderr}`
+    .split(/[\n\r]/)
+    .filter((line) => line.trimStart().startsWith("::") || line.includes("##["))
+const start = (dir: string, env: Record<string, string> = {}) =>
   spawnSync(process.execPath, [SCRIPT, dir], {
     encoding: "utf8",
     env: {
@@ -95,6 +115,7 @@ const start = (dir: string) =>
       GITHUB_REPOSITORY: "o/r",
       GITHUB_RUN_ID: "77",
       GITHUB_SHA: "abc",
+      ...env,
     },
   })
 const state = (): GhState =>
@@ -152,20 +173,101 @@ describe("the issue of a search finding", () => {
     expect(existsSync(join(root, "state.json"))).toBe(false)
   })
 
-  it("a file of another form is refused by its name", () => {
-    const { status, stderr } = run({ property: "x" })
-    expect(status).not.toBe(0)
-    expect(stderr).toContain("model-search.bad-finding: 0.json")
+  it("an unreadable file is named, the other findings still make issues", () => {
+    const dir = written([{ property: "x" }, FINDING])
+    writeFileSync(join(dir, "02.json"), "::error::{not json")
+    const result = start(dir)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("model-search.bad-finding: 00.json")
+    expect(result.stderr).toContain("02.json")
+    expect(commands(result)).toEqual([])
+    expect(state().issues).toHaveLength(1)
+  })
+
+  it("a failed call of gh is printed, the next finding still makes its issue", () => {
+    const other = { ...FINDING, property: "core-model/wide" }
+    const result = start(written([FINDING, other]), {
+      FAKE_GH_FAIL: "core-model/plain",
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("model-search.failed: core-model/plain")
+    expect(commands(result)).toEqual([])
+    expect(state().issues.map((i) => i.title)).toEqual([
+      expect.stringContaining("core-model/wide"),
+    ])
+  })
+
+  it("without the list of open issues no issue is made", () => {
+    const result = start(written([FINDING]), { FAKE_GH_FAIL: "issue list" })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("no issue is made")
     expect(existsSync(join(root, "state.json"))).toBe(false)
   })
 
-  it("a long counterexample fits the limit of an issue body", () => {
-    run({
+  it("a flood of findings stops at thirty and turns red", () => {
+    const flood = Array.from({ length: 31 }, (_, i) => ({
       ...FINDING,
-      error: "x".repeat(100_000),
-      counterexample: "y".repeat(200_000),
-    })
-    expect(state().issues[0]!.body.length).toBeLessThan(65_536)
+      property: `p${i}`,
+    }))
+    const result = start(written(flood))
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("model-search.too-many-findings")
+    expect(state().issues).toHaveLength(30)
+  })
+
+  it.each([
+    { file: "packages/../../etc/x.test.ts" },
+    { file: "packages/a.test.ts; rm -rf ~" },
+    { file: "scripts/x.test.ts" },
+    { path: "1:$(id)" },
+    { property: "a\n::error::b" },
+    { property: "x".repeat(201) },
+    { seed: "1" },
+  ])("refuses the form %j", (field) => {
+    expect(() =>
+      parseFinding("f.json", JSON.stringify({ ...FINDING, ...field }))
+    ).toThrow("model-search.bad-finding")
+  })
+
+  it("no text of a finding becomes a command of the runner or a control character", () => {
+    const evil =
+      "::error::boom\r\n::set-output name=x::1 ##[add-mask]y \u0007\u202e"
+    const result = run({ ...FINDING, error: evil, test: evil })
+    expect(result.status).toBe(0)
+    expect(commands(result)).toEqual([])
+    const [issue] = state().issues
+    expect(issue!.title).not.toMatch(/[\p{Cc}\p{Cf}]|##\[/u)
+    expect(issue!.body).toContain("test: error::boom ::set-output")
+  })
+
+  it.each([
+    ["long text", "x".repeat(100_000), "y".repeat(200_000)],
+    ["long rows of backticks", "`".repeat(100_000), "`".repeat(200_000)],
+  ])(
+    "a body of %s fits the limit of an issue and stays whole",
+    (_, error, counterexample) => {
+      const finding = { ...FINDING, error, counterexample }
+      expect(run(finding).status).toBe(0)
+      const { body } = state().issues[0]!
+      expect(body.length).toBeLessThan(65_536)
+      expect(body.startsWith(markerOf(finding))).toBe(true)
+      // Кожен блок закрито огорожею тієї самої довжини.
+      const lines = body.split("\n")
+      const opened = lines.flatMap((line, i) =>
+        /^`{3,}text$/.test(line) ? [{ fence: line.slice(0, -4), i }] : []
+      )
+      expect(opened).toHaveLength(4)
+      for (const { fence, i } of opened)
+        expect(lines.indexOf(fence, i)).toBeGreaterThan(i)
+      expect(body.trimEnd().endsWith("stacks-and-ci.md`.")).toBe(true)
+    }
+  )
+
+  it("a marker inside a counterexample does not pass for the marker of the issue", () => {
+    const other = { ...FINDING, property: "core-model/wide" }
+    run({ ...FINDING, counterexample: markerOf(other) })
+    run(other)
+    expect(state().issues).toHaveLength(2)
   })
 })
 

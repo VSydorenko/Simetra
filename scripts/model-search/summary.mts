@@ -5,7 +5,13 @@
 //   node scripts/model-search/summary.mts <тека артефактів>
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { fenced, normalized, readFindings } from "./report.mts"
+import {
+  fenced,
+  markerOf,
+  normalized,
+  oneLine,
+  readFindings,
+} from "./report.mts"
 
 const [dir] = process.argv.slice(2)
 if (dir === undefined)
@@ -15,10 +21,19 @@ if (dir === undefined)
       "Fix: node scripts/model-search/summary.mts <directory>."
   )
 const names = existsSync(dir) ? readdirSync(dir).sort() : []
+const { findings, unread } = readFindings(dir)
+const lost = [...unread]
 const texts = (suffix: string) =>
   names
     .filter((name) => name.endsWith(suffix))
-    .map((name) => readFileSync(join(dir, name), "utf8").trim())
+    .flatMap((name) => {
+      try {
+        return [readFileSync(join(dir, name), "utf8").trim().slice(0, 300)]
+      } catch (error) {
+        lost.push(`${name}: ${String(error)}`)
+        return []
+      }
+    })
 
 const outcomes = texts(".outcome").map((line) => {
   const [name = "", outcome = "", total = "0"] = line.split("\t")
@@ -27,9 +42,10 @@ const outcomes = texts(".outcome").map((line) => {
 const missing = (outcomes[0]?.total ?? 0) - outcomes.length
 
 const lines = [
-  ...readFindings(dir).map(
-    ({ property, error, seed }) =>
-      `finding: ${property}, seed ${seed}: ${normalized(error).split("\n")[0]}`
+  // Маркер той самий, що в issue: за ним прогін гілки звіряють з відомими.
+  ...findings.map(
+    (finding) =>
+      `finding: ${finding.property}, seed ${finding.seed}: ${oneLine(normalized(finding.error).split("\n")[0] ?? "").slice(0, 300)} ${markerOf(finding)}`
   ),
   ...outcomes
     .filter(({ outcome }) => outcome === "interrupted")
@@ -49,8 +65,9 @@ const lines = [
           `no outcome: ${missing} search job(s) (a failed setup or the job limit)`,
         ]
       : []),
+  ...lost.map((why) => `unreadable: ${why}`),
 ]
-const text = lines.join("\n")
+const text = lines.map(oneLine).join("\n")
 console.log(text)
 const file = process.env.GITHUB_STEP_SUMMARY
 if (file !== undefined && file !== "")

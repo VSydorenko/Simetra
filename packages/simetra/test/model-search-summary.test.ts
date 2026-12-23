@@ -12,6 +12,7 @@ import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, expect, it } from "vitest"
+import { markerOf } from "../../../scripts/model-search/report.mts"
 
 // Повний шлях червоного пошуку без GitHub: справжні `search.sh`, `summary.mts` і
 // `report.mts`, підставні `pnpm` (сам пошук) і `gh`.
@@ -107,7 +108,7 @@ it("a finding is named so and makes an issue", () => {
   expect(search(`${finds}; exit 1`).status).toBe(1)
   expect(after()).toEqual({
     summary: [
-      "finding: core-model/plain, seed 11: O2: view # has no promise",
+      `finding: core-model/plain, seed 11: O2: view # has no promise ${markerOf(FINDING)}`,
       "red: row 0, read its log",
     ],
     created: 1,
@@ -118,7 +119,7 @@ it("a finding written before the cut survives it", () => {
   search(`${finds}; exec sleep 60`, 0, 1, 1)
   expect(after()).toEqual({
     summary: [
-      "finding: core-model/plain, seed 11: O2: view # has no promise",
+      `finding: core-model/plain, seed 11: O2: view # has no promise ${markerOf(FINDING)}`,
       "interrupted by the time limit: row 0",
     ],
     created: 1,
@@ -155,4 +156,24 @@ it("a run without any outcome is no finding", () => {
     ],
     created: 0,
   })
+})
+
+it("an unreadable file is a line of the summary, the rest is still told", () => {
+  search(`${finds}; exit 1`)
+  writeFileSync(join(dir, "b.json"), "::error::{")
+  mkdirSync(join(dir, "c.interrupted"))
+  const summary = start(
+    process.execPath,
+    [join(SCRIPTS, "summary.mts"), dir],
+    {}
+  )
+  expect(summary.status).toBe(1)
+  const lines = summary.stdout.trim().split("\n")
+  expect(lines.map((line) => line.split(":")[0])).toEqual([
+    "finding",
+    "red",
+    "unreadable",
+    "unreadable",
+  ])
+  expect(summary.stdout).not.toMatch(/^\s*::/m)
 })
