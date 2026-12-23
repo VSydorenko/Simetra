@@ -70,7 +70,7 @@ export interface CardDraft extends DraftView {
  * `simetra/ui/model`: the store holds the edits, the base and the revisions,
  * the module decides what is shown and allowed, the hook writes. A success of
  * revision A drops only the fields not edited after A and moves the base to
- * the version of the result; `conflict` and `failed` keep every edit.
+ * the version that write left; `conflict` and `failed` keep every edit.
  */
 export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const { object, id, card } = input
@@ -143,7 +143,9 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
         // Відмову з її діями показує стан мутації з журналу; успіх ревізії —
         // бухгалтерія самої чернетки, після якої посилання вже не потрібне.
         if (!result.ok) return
-        store.confirmed(attempt, result.rows[0]?.version)
+        // База — версія власного запису, а не показаного рядка: перечитаний
+        // рядок міг уже нести чужу зміну (#1150).
+        store.confirmed(attempt, result.writtenVersions[0])
         if (held.current === m) hold(undefined)
       })
     },
