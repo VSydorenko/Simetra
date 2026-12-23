@@ -118,10 +118,17 @@ const reporterOf =
     if (!out.failed) return
     const finding = findingOf(property, out)
     const dir = process.env.CORE_MODEL_FINDINGS
-    if (finding !== undefined && dir !== undefined && dir !== "") {
+    if (dir !== undefined && dir !== "") {
       mkdirSync(dir, { recursive: true })
-      const name = `${property.replaceAll(/[^\w-]+/g, "-")}-${out.seed}.json`
-      writeFileSync(join(dir, name), JSON.stringify(finding, null, 2))
+      const name = `${property.replaceAll(/[^\w-]+/g, "-")}-${out.seed}`
+      if (finding !== undefined)
+        writeFileSync(
+          join(dir, `${name}.json`),
+          JSON.stringify(finding, null, 2)
+        )
+      else if (out.interrupted)
+        // Обрив — не знахідка: його називає підсумок, а issue не створює ніхто.
+        writeFileSync(join(dir, `${name}.interrupted`), property)
     }
     // Власний `reporter` забирає в fast-check і сам кидок.
     throw new Error(fc.defaultReportMessage(out), { cause: out.errorInstance })

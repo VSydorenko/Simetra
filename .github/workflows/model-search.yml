@@ -27,7 +27,7 @@ jobs:
   search:
     name: Search (${{ matrix.name }})
     runs-on: ubuntu-latest
-    # Понад межу кроку Search: перевищена межа job-а дає `cancelled`, а не червоне
+    # Запас над `LIMIT_SECONDS`: межа job-а обриває й запис підсумку
     timeout-minutes: 120
     strategy:
       # Знахідка однієї моделі не зупиняє пошуку решти
@@ -83,29 +83,59 @@ jobs:
         uses: ./.github/actions/postgres-stack
       # Без turbo: він не передає змінних пошуку в тест
       - name: Search
-        timeout-minutes: 90
         env:
+          # 90 хв: три бюджети job-а Checks. Обрив записує сам скрипт
+          LIMIT_SECONDS: 5400
           CORE_MODEL_SEED: random
           CORE_MODEL_RUNS: ${{ matrix.runs }}
           CORE_MODEL_FINDINGS: ${{ runner.temp }}/findings
           PROJECT: ${{ matrix.stack && 'db' || 'unit' }}
           FILE: ${{ matrix.file }}
-        run: pnpm --filter simetra exec vitest run --project "$PROJECT" "$FILE"
-      - name: Upload findings
-        if: failure()
+          NAME: ${{ matrix.name }}
+          INDEX: ${{ strategy.job-index }}
+          TOTAL: ${{ strategy.job-total }}
+        run: scripts/model-search/search.sh
+      - name: Upload outcome and findings
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ strategy.job-index }}
           path: ${{ runner.temp }}/findings
-          # Таймаут чи збій встановлення знахідки не має
+          # Збій встановлення не лишає файлів: його назве підсумок
           if-no-files-found: ignore
+
+  # Знахідка, обрив за часом чи інший збій. Окремий job, бо межа job-а пошуку
+  # обірвала б і його останні кроки; іде й тоді, коли той job дав `cancelled`
+  summary:
+    name: Summary
+    needs: search
+    if: ${{ !cancelled() && needs.search.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+      - name: Download outcomes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: findings-*
+          path: ${{ runner.temp }}/findings
+          merge-multiple: true
+      - name: Summarize
+        env:
+          FINDINGS: ${{ runner.temp }}/findings
+        run: node scripts/model-search/summary.mts "$FINDINGS"
 
   # Право писати issue — лише тут: цей job не ставить залежностей і не запускає
   # тестів. Гілка дає лише червоний результат
   report:
     name: Report findings
     needs: search
-    if: failure() && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.search.result != 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

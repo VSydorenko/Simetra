@@ -63,7 +63,7 @@ it("writes issues only from the report job, only for main", () => {
     /\n {4}permissions:\n {6}contents: read\n {6}issues: write\n/
   )
   expect(report).toMatch(
-    /\n {4}if: failure\(\) && github\.ref == 'refs\/heads\/main'\n/
+    /\n {4}if: \$\{\{ [^|]* && github\.ref == 'refs\/heads\/main' \}\}\n/
   )
   // Токен із правом запису не дістається коду залежностей і тестів.
   for (const code of ["pnpm", "npm ", "vitest"])
@@ -87,13 +87,23 @@ it("pins every action by its commit", () => {
   expect(uses.filter((a) => !/^\.\/|@[0-9a-f]{40}$/.test(a!))).toEqual([])
 })
 
-// Межа job-а дала б `cancelled` замість червоного.
-it("ends a long search by the limit of the step, not of the job", () => {
+// Межа GitHub обірвала б і запис про обрив, а 30 хв job-а Checks замало.
+it("ends a long search by its own limit, before the limit of the job", () => {
   const search = job("search")
-  const limit = (indent: number) =>
-    Number(
-      new RegExp(`\\n {${indent}}timeout-minutes: (\\d+)`).exec(search)?.[1]
+  const limit = Number(/LIMIT_SECONDS: (\d+)/.exec(search)?.[1]) / 60
+  const jobLimit = Number(/\n {4}timeout-minutes: (\d+)/.exec(search)?.[1])
+  expect(limit).toBeGreaterThan(30)
+  expect(limit).toBeLessThan(jobLimit)
+  expect(search).not.toMatch(/\n {8}timeout-minutes:/)
+})
+
+// Обірваний job пошуку має результат `cancelled`, а не `failure`.
+it("summarizes and reports a search that did not succeed, cut ones too", () => {
+  for (const name of ["summary", "report"])
+    expect(job(name)).toContain(
+      "if: ${{ !cancelled() && needs.search.result != 'success'"
     )
-  expect(limit(8)).toBeGreaterThan(0)
-  expect(limit(8)).toBeLessThan(limit(4))
+  expect(job("search")).toMatch(
+    /if: always\(\)\n {8}uses: actions\/upload-artifact/
+  )
 })

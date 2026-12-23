@@ -129,7 +129,7 @@ describe("the finding of a search", () => {
     expect(findingOf("p", out)!.error).toContain("step 2: the second rule")
   })
 
-  it("is absent for a run the time limit interrupted, and the test is red", async () => {
+  it("is absent for a run the time limit interrupted: only the interruption is recorded", async () => {
     const { propertyRun } = await search()
     await expect(
       fc.assert(
@@ -143,6 +143,6 @@ describe("the finding of a search", () => {
         }
       )
     ).rejects.toThrow(/interrupted/i)
-    expect(files()).toEqual([])
+    expect(files()).toEqual([expect.stringMatching(/^slow-\d+\.interrupted$/)])
   })
 })

@@ -95,7 +95,7 @@ const cut = (text: string, max: number) =>
     : `${text.slice(0, max)}\n… (обрізано, повний текст — в артефакті прогону)`
 
 /** A code block that its own content cannot close. */
-function fenced(text: string): string {
+export function fenced(text: string): string {
   const longest = Math.max(
     0,
     ...[...text.matchAll(/`+/g)].map(([run]) => run.length)
@@ -128,10 +128,22 @@ export function bodyOf(finding: Finding, run: string, commit: string): string {
     fenced(
       `CORE_MODEL_SEED=${seed} CORE_MODEL_RUNS=${runs} run-tests ${level} --filter ${file}`
     ),
-    "Закріпити знахідку — кроками контрприкладу, не лише сидом: " +
+    "Закріпити знахідку — кроками контрприкладу, не лише сидом. Джитер і ключі " +
+      `прогону йшли з того самого сида (у моделі ядра — \`runState.pinnedRandom = ${seed}\`): ` +
       "`.agents/skills/writing-tests/references/stacks-and-ci.md`.",
   ].join("\n\n")
 }
+
+/** The findings of a run; other files of the directory are for the summary. */
+export const readFindings = (dir: string): Finding[] =>
+  existsSync(dir)
+    ? readdirSync(dir)
+        .filter((name) => name.endsWith(".json"))
+        .sort()
+        .map((name) =>
+          parseFinding(name, readFileSync(join(dir, name), "utf8"))
+        )
+    : []
 
 const gh = (args: readonly string[]) =>
   execFileSync("gh", args, {
@@ -188,14 +200,7 @@ if (import.meta.main) {
         "Rule: the script reads the files propertyRun wrote. " +
         "Fix: node scripts/model-search/report.mts <directory>."
     )
-  const findings = existsSync(dir)
-    ? readdirSync(dir)
-        .filter((name) => name.endsWith(".json"))
-        .sort()
-        .map((name) =>
-          parseFinding(name, readFileSync(join(dir, name), "utf8"))
-        )
-    : []
+  const findings = readFindings(dir)
   if (findings.length === 0)
     console.log(
       "model-search: the run is red without a counterexample; no issue is made. Read the log of the red job."

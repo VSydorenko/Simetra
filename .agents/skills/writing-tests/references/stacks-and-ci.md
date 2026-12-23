@@ -115,11 +115,15 @@ The demo database is removed with `pnpm demo:drop`. Versions live in
   issue with the seed, the path and the steps
   (`scripts/model-search/report.mts`); the same message of the same property is
   added to the open issue as a comment. On a branch, and for a red run without
-  a counterexample (a timeout, a failed install), only the run is red. A new
+  a counterexample, only the run is red; its `Summary` job tells a finding from
+  a search the time limit cut and from another failure. A new
   file with a property is added to the matrix of the workflow.
 - **Pin a finding by its steps**, as a case of `model-regressions.test.ts` (or
   of the model's own file) with a literal list of steps, not only by its seed:
   the next change of a generator gives the same seed another sequence. The
+  jitter and the ids of a search run come from the seed of the finding, so a
+  case of the core model sets `runState.pinnedRandom` to that seed; without it
+  the steps may pass by the defect. The
   case must be red on the code before the fix; a replay that stays green under
   the mutation of its rule is removed, because it only looks like protection.
 - A PR that changes `packages/simetra/src/data/**` has a green long run of its
