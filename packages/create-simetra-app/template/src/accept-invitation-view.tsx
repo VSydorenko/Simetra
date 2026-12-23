@@ -59,11 +59,7 @@ export function AcceptInvitationView({
         <p data-accepted>Invitation accepted.</p>
       ) : (
         <>
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() => void onAccept()}
-          >
+          <Button variant="primary" busy={busy} onClick={() => void onAccept()}>
             Accept invitation
           </Button>
           {result !== undefined && <InvitationRefusal refusal={result} />}

@@ -47,22 +47,31 @@ export function LoginView({
 }) {
   const router = useRouter()
   const [error, setError] = useState<ActionCode | undefined>()
-  const [busy, setBusy] = useState(false)
+  // Натиснута дія: вона зайнята, а решта вимкнена
+  const [pending, setPending] = useState<string | undefined>()
   // Адреса, на яку надіслано код: `undefined` — перший крок
   const [codeFor, setCodeFor] = useState<string | undefined>()
 
-  async function run(action: () => Promise<ActionResult>): Promise<boolean> {
-    setBusy(true)
+  async function run(
+    name: string,
+    action: () => Promise<ActionResult>
+  ): Promise<boolean> {
+    setPending(name)
     const result = await action()
-    setBusy(false)
+    setPending(undefined)
     setError(result.ok ? undefined : result.code)
     return result.ok
   }
 
+  const stateOf = (name: string) => ({
+    busy: pending === name,
+    disabled: pending !== undefined,
+  })
+
   async function submitPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    const ok = await run(() =>
+    const ok = await run("password", () =>
       signIn(
         scope,
         String(form.get("email") ?? ""),
@@ -77,10 +86,11 @@ export function LoginView({
     const form = new FormData(event.currentTarget)
     if (codeFor === undefined) {
       const email = String(form.get("email") ?? "")
-      if (await run(() => requestEmailCode(email))) setCodeFor(email)
+      if (await run("email-code", () => requestEmailCode(email)))
+        setCodeFor(email)
       return
     }
-    const ok = await run(() =>
+    const ok = await run("email-code", () =>
       signInWithEmailCode(scope, codeFor, String(form.get("code") ?? ""))
     )
     if (ok) await router.navigate({ to: HOME_PATH })
@@ -108,7 +118,7 @@ export function LoginView({
             autoComplete="current-password"
             required
           />
-          <Button type="submit" variant="primary" disabled={busy}>
+          <Button type="submit" variant="primary" {...stateOf("password")}>
             Sign in
           </Button>
         </form>
@@ -142,7 +152,7 @@ export function LoginView({
               required
             />
           )}
-          <Button type="submit" variant="primary" disabled={busy}>
+          <Button type="submit" variant="primary" {...stateOf("email-code")}>
             {codeFor === undefined ? "Send code" : "Sign in with code"}
           </Button>
         </form>
@@ -151,8 +161,8 @@ export function LoginView({
         <Button
           key={provider}
           data-provider={provider}
-          disabled={busy}
-          onClick={() => void run(() => signInWithProvider(provider))}
+          {...stateOf(provider)}
+          onClick={() => void run(provider, () => signInWithProvider(provider))}
         >
           Sign in with {provider}
         </Button>
