@@ -401,7 +401,7 @@ describe("core model", () => {
       runState.pinnedRandom = !searchOracles
       try {
         await fc.assert(wideProperty(), {
-          numRuns: WRITE_RUNS,
+          numRuns: 60,
           ...judgedRun("wide"),
           ...interruptWithin(RIGHTS_BUDGET_MS),
         })
