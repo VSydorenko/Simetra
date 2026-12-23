@@ -470,9 +470,9 @@ describe("core model regressions", () => {
     await modelRun(runModel(steps, true, "burial", [], true, true, false))
   })
 
-  // Нестабільний за природою: джитер перемикання епохи (`Math.random`). Той самий
-  // прогін 40 разів: модель не мусить розходитися з ядром, коли пауза повтору
-  // стоїть у `sync()` поруч із строком об'єкта.
+  // Вада видна не за кожного джитера перемикання епохи (`Math.random`), тож
+  // прогін іде 40 разів, щоразу з іншим: модель не мусить розходитися з ядром,
+  // коли пауза повтору стоїть у `sync()` поруч із строком об'єкта.
   it("keeps the model and the core agreed on the retry pause beside an object timer", async () => {
     const steps: Step[] = [
       { t: "hideSection", state: "mounted", then: "none", evict: false },
@@ -492,9 +492,14 @@ describe("core model regressions", () => {
       { t: "page", w: 1, dir: "after" },
       { t: "return", minAge: 1000 },
     ]
-    for (let i = 0; i < 40; i++) {
-      await modelRun(runModel(steps, false, "scroll", [], true, false, false))
-      await settleRuns()
+    try {
+      for (let i = 0; i < 40; i++) {
+        runState.pinnedRandom = i + 1
+        await modelRun(runModel(steps, false, "scroll", [], true, false, false))
+        await settleRuns()
+      }
+    } finally {
+      runState.pinnedRandom = true
     }
   }, 120_000)
 
@@ -786,8 +791,10 @@ describe("core model regressions", () => {
       seed: -404532396,
       path: "1072:4:0:4:10:15:10:11:36:19:42:81:11:17:48:31:39:35:16:41:52:45:72:13:19:20:20:25:32:39:37:42:41:19:66:31:35:34:63:32:32:35:37:41:35:42:34:34:42:45:45:45:45:38:38:38:38:38:38:38:38:38:38:38:38:38:38:38:38:38:38",
     },
-    // CI 45595370220: пауза retry поруч зі строком об'єкта (нестабільний за джитером).
+    // CI 45595370220: пауза retry поруч зі строком об'єкта. Вада видна лише за
+    // деяких джитерів, 36 — один із них.
     {
+      jitter: 36,
       issue: "pause beside an object timer",
       seed: -998057425,
       path: "5432:3:0:0:1:8:10:11:11:17:21:21:19:26:27:26:36:37:40:26:30:44:40:39:38:38:40:49:58:64:47:45:60:54:43:54:37:56:37:48:62:50:61:42:51",
@@ -866,18 +873,24 @@ describe("core model regressions", () => {
       rights = false,
       signals = false,
       o2 = false,
+      jitter = true,
       reach,
     }) => {
       runState.o2Checks = 0
       runState.o3Checks = 0
       o3Skipped.clear()
       o3Judged.clear()
-      await fc.assert(property([], true, rights, signals), {
-        seed,
-        path,
-        endOnFailure: true,
-        ...interruptWithin(BUDGET_MS),
-      })
+      runState.pinnedRandom = jitter
+      try {
+        await fc.assert(property([], true, rights, signals), {
+          seed,
+          path,
+          endOnFailure: true,
+          ...interruptWithin(BUDGET_MS),
+        })
+      } finally {
+        runState.pinnedRandom = true
+      }
       // Прогін із вимогами: без оціненого стану спокою О2 порожній.
       if (o2) assertEvaluated(runState.o2Checks, `replay of seed ${seed}`)
       // Реплей О3: фаза судила вигляди й справді дійшла до свого стану: вигляд
