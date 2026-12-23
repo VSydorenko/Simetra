@@ -104,7 +104,7 @@ import {
   type ModelEntry,
   type WriteCall,
 } from "./journal-model"
-import { answeredKeys, queueErasures } from "./journal-facts"
+import { queueErasures } from "./journal-facts"
 import { coreJournalJudges } from "./core-model-judged"
 import {
   answeredOk,
@@ -1913,7 +1913,7 @@ export async function runModelOn(
   })
   const writes = judges === undefined ? watched : judges.watch(watched)
   const erasures = queueErasures({
-    answered: answeredKeys(fake),
+    fake,
     slots: () => objectOf(TASK).rows,
     queues: writes,
     classifier: judges,

@@ -16,7 +16,6 @@ import {
 import {
   FREE,
   HELD,
-  answeredKeys,
   emptyUnits,
   erasureClassifier,
   keyReadHeld,
@@ -837,12 +836,15 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
   describe("the queue erased with a slot that left the store (Ж1–Ж4)", () => {
     const TASK_ID = key(1)
     /** One card read answered «no row» in each epoch; the slot leaves with the last. */
-    const erasedBy = async (epochs: string[], slotLeaves = true) => {
+    const erasedBy = async (
+      epochs: string[],
+      leaves: "before" | "with" | "never" = "with"
+    ) => {
       const fake = createFakeSource({ objects: OBJECTS, mode: "manual" })
       const slots = new Map<Key, { removed?: unknown }>([[TASK_ID, {}]])
       const events: string[] = []
       const erasures = queueErasures({
-        answered: answeredKeys(fake),
+        fake,
         slots: () => slots,
         queues: {
           eraseKeys: (keys) => events.push(...[...keys].map(() => "erased")),
@@ -865,11 +867,12 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
       for (const [i, epoch] of epochs.entries()) {
         fake.epoch = epoch
         const answer = send()
+        if (leaves === "before") slots.delete(TASK_ID)
         fake.take(1).answer()
         await answer
         if (i < epochs.length - 1) erasures.check()
       }
-      if (slotLeaves) slots.delete(TASK_ID)
+      if (leaves === "with") slots.delete(TASK_ID)
       erasures.check()
       return events
     }
@@ -889,8 +892,12 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
     ])("$by: $events", async ({ epochs, events }) => {
       expect(await erasedBy(epochs)).toEqual(events)
     })
+    // Вигляд відпущено до відповіді: слота вона вже не застала.
+    it("a slot gone before the answer «no row» is not erased by it", async () => {
+      expect(await erasedBy(["a"], "before")).toEqual([])
+    })
     it("a slot that stays is not erased by an answer of an abandoned epoch", async () => {
-      expect(await erasedBy(["a", "b", "a"], false)).toEqual([])
+      expect(await erasedBy(["a", "b", "a"], "never")).toEqual([])
     })
   })
 

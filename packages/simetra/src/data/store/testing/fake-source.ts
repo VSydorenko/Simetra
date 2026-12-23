@@ -255,10 +255,10 @@ export interface FakeSource {
   /** Every read received, in order. */
   readonly log: readonly FakeReadLog[]
   /**
-   * The answers in the order they left the fake, each with the epoch it
-   * carries: the parts of one read request, or one `run` (`reads` is empty).
+   * Hears every answer as it leaves the fake, before the core does: the parts
+   * of one read request, or one `run` (`reads` is empty).
    */
-  readonly answers: readonly FakeAnswer[]
+  onAnswer(listener: (answer: FakeAnswer) => void): void
   /** Requests received and not yet fully delivered. */
   readonly inFlight: number
   /** The largest {@link inFlight} seen since creation or {@link resetCounters}. */
@@ -465,7 +465,10 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   const oversized = new Set<string>()
   const pending: FakeRead[] = []
   const log: FakeReadLog[] = []
-  const answers: FakeAnswer[] = []
+  const answerListeners: ((answer: FakeAnswer) => void)[] = []
+  const answered = (answer: FakeAnswer) => {
+    for (const listener of answerListeners) listener(answer)
+  }
   let clock = 0
   // Видимість — теж ревізії на годиннику: відповідь на мить `at` бачить
   // права тієї миті (застаріла репліка разом зі зміною доступу).
@@ -957,7 +960,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     }
     switch (fake.afterWrite) {
       case undefined:
-        answers.push({ epoch: value.epoch, reads: [] })
+        answered({ epoch: value.epoch, reads: [] })
         return value
       case "applied":
         throw new CommandFailure({ code: "command.internal", fate: "applied" })
@@ -995,7 +998,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         const settle = () => {
           if (rejected || --left > 0) return
           inFlight--
-          answers.push({ epoch: fake.epoch, reads })
+          answered({ epoch: fake.epoch, reads })
           resolve({ epoch: fake.epoch, items: slots })
         }
         const fail = (error: unknown) => {
@@ -1203,8 +1206,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     get log() {
       return log
     },
-    get answers() {
-      return answers
+    onAnswer(listener) {
+      answerListeners.push(listener)
     },
     get inFlight() {
       return inFlight

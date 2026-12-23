@@ -1,7 +1,7 @@
 import { coreInternals, inspectCore } from "../core"
 import { DEFAULT_CORE_LIMITS, type Mutation } from "../types"
 import { TASK, mutationOf } from "./core-support"
-import { answeredKeys, queueErasures } from "./journal-facts"
+import { queueErasures } from "./journal-facts"
 import {
   createWriteModel,
   type ArrivedRun,
@@ -145,7 +145,7 @@ export function journalWriteModel(
     }
 
     const erasures = queueErasures({
-      answered: answeredKeys(facts.fake),
+      fake: facts.fake,
       slots: taskRows,
       queues: writes,
     })

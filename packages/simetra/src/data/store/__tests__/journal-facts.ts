@@ -325,33 +325,36 @@ const absentKeys = (a: KeyAnswer): Key[] =>
   a.asked.filter((key) => !a.found.includes(key))
 
 /**
- * The answers of the fake by keys, each once, in the order they left it: a
- * read answered out of turn does not hold back the later ones. Every reader
- * takes its own function. The epochs of the answers alone tell the abandoned
- * one, as the session orders them: a non-empty epoch other than the current
- * is a switch, unless an earlier switch left it.
+ * The answers of the fake by keys since the last call, in the order they left
+ * it: a read answered out of turn does not hold back the later ones. Every
+ * reader takes its own function. `held` narrows an answer, as it leaves the
+ * fake, to the keys it holds for. The epochs of the answers alone tell the
+ * abandoned one, as the session orders them: a non-empty epoch other than the
+ * current is a switch, unless an earlier switch left it.
  */
 export const answeredKeys = (
-  fake: Pick<FakeSource, "index" | "answers">
+  fake: Pick<FakeSource, "index" | "onAnswer">,
+  held: (key: Key) => boolean = () => true
 ): (() => KeyAnswer[]) => {
-  let taken = 0
+  let out: KeyAnswer[] = []
   let current: string | null = null
   const left = new Set<string>()
-  return () => {
-    const out: KeyAnswer[] = []
-    for (; taken < fake.answers.length; taken++) {
-      const { epoch, reads } = fake.answers[taken]!
-      const abandoned = epoch !== null && left.has(epoch)
-      if (epoch !== null && epoch !== current && !abandoned) {
-        if (current !== null) left.add(current)
-        current = epoch
-      }
-      for (const r of reads) {
-        const a = keyAnswer(fake, r)
-        if (a !== undefined) out.push({ ...a, abandoned })
-      }
+  fake.onAnswer(({ epoch, reads }) => {
+    const abandoned = epoch !== null && left.has(epoch)
+    if (epoch !== null && epoch !== current && !abandoned) {
+      if (current !== null) left.add(current)
+      current = epoch
     }
-    return out
+    for (const r of reads) {
+      const a = keyAnswer(fake, r)
+      if (a !== undefined)
+        out.push({ ...a, asked: a.asked.filter(held), abandoned })
+    }
+  })
+  return () => {
+    const taken = out
+    out = []
+    return taken
   }
 }
 
@@ -370,15 +373,16 @@ interface ErasedQueues {
  * derivation for Ж1–Ж4 of both runners and the classifier; the unit is the
  * key queue. The causes: a purge of keys; a purge of a pair or a rights pass;
  * the slot going `removed`; an answer «no row» of an epoch not abandoned that
- * took the slot away. Two facts stay with the core's journal (`mayErase`): a
- * repeated answer «no row» of a `removed` slot, and a slot gone with an
- * answer of an abandoned epoch. A slot gone without an answer erases nothing.
+ * found the slot stored and took it away. Two facts stay with the core's
+ * journal (`mayErase`): a repeated answer «no row» of a `removed` slot, and a
+ * slot gone with an answer of an abandoned epoch. A slot gone without an
+ * answer erases nothing.
  *
  * The slots are core state, so only Ж1–Ж4 hear them: the classifier gets the
  * purges and reads the rest from the public facts (`observe`).
  */
 export function queueErasures(deps: {
-  readonly answered: () => readonly KeyAnswer[]
+  readonly fake: Pick<FakeSource, "index" | "onAnswer">
   /** The stored slots of the task keys. */
   readonly slots: () => {
     keys(): Iterable<Key>
@@ -393,6 +397,12 @@ export function queueErasures(deps: {
     | undefined
 }) {
   const { queues, classifier } = deps
+  // Відповідь на ключ, чийого слота вже немає (вигляд відпущено до неї), нічого
+  // не прибирає й не стирає: свідок — лише та, що застала слот.
+  const answered = answeredKeys(
+    deps.fake,
+    (key) => deps.slots().get(key) !== undefined
+  )
   /** The slots of the last check, and whether each was `removed`. */
   let before = new Map<Key, boolean>()
   // Межа: підтвердження прав зі знятим винятком кореня (`core.ts`) запускає
@@ -421,7 +431,7 @@ export function queueErasures(deps: {
         [...slots.keys()].map((k) => [k, slots.get(k)?.removed !== undefined])
       )
       const absent = new Map<Key, "erased" | "abandoned">()
-      for (const a of deps.answered())
+      for (const a of answered())
         for (const key of absentKeys(a))
           if (a.abandoned !== true) absent.set(key, "erased")
           else if (!absent.has(key)) absent.set(key, "abandoned")
