@@ -236,6 +236,6 @@ is closed by its own rule:
 - An incoming foreign key with `cascade`, `setNull` or `setDefault` from a
   table that stays a `CustomTable` is set to `restrict` by the promotion
   itself (warning `promote.cascade-to-restrict`, one per key and event). The
-  plan needs the permission `delete:<table>.<constraint>` for `ON DELETE` and
-  `update:<table>.<constraint>` for `ON UPDATE`: after it, deleting the
+  plan needs the permission `delete:<schema>.<table>.<constraint>` for
+  `ON DELETE` and `update:<schema>.<table>.<constraint>` for `ON UPDATE`: after it, deleting the
   promoted row with child rows, or changing its key, is refused.

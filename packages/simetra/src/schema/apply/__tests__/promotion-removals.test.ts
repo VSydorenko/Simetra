@@ -28,6 +28,7 @@ import {
   accessChanges,
   adoptedReplacements,
   checkPermissions,
+  type PermissionItem,
   classifyRemovals,
   classifySteps,
   platformReplacements,
@@ -1213,18 +1214,6 @@ describe("unrealizedRenames", () => {
     expect(unrealizedRenames(steps, renames, renamed)).toEqual([])
   })
 
-  it("does not see an environment step", () => {
-    // Крок середовища — лише права об'єкта, який
-    // створює сам план; втратою перейменування він не буває
-    const environment = step("s5", "DROP TABLE app.catalog_items", {
-      origin: "environment",
-      destroyed: [{ kind: "table", schema: "app", name: "catalog_items" }],
-      consumed: [{ kind: "table", schema: "app", name: "catalog_items" }],
-      dataLoss: true,
-    })
-    expect(unrealizedRenames([environment], renames, renamed)).toEqual([])
-  })
-
   it("refuses data loss on a renamed table that no dropped column explains", () => {
     const lossy = step("s4", "TRUNCATE app.catalog_items", {
       consumed: [{ kind: "table", schema: "app", name: "catalog_items" }],
@@ -1308,36 +1297,6 @@ describe("stepConversions", () => {
       ["s3", "platform"],
       ["s4", "property"],
     ])
-  })
-
-  it("does not show a class next to an environment step", () => {
-    const rec = record({
-      conversions: [
-        conversion("platform", {
-          kind: "unit",
-          class: "grant",
-          schema: "app",
-          table: "items",
-          name: "grant:simetra_user:update(old_code)",
-        }),
-      ],
-    })
-    const revoke = step(
-      "s3",
-      "REVOKE UPDATE (old_code) ON TABLE app.items FROM simetra_user"
-    )
-    // Той самий оператор кроком двигуна клас має, кроком середовища — ні
-    expect([...stepConversions([revoke], rec, intent(), parse)]).toEqual([
-      ["s3", "platform"],
-    ])
-    expect(
-      stepConversions(
-        [{ ...revoke, origin: "environment" }],
-        rec,
-        intent(),
-        parse
-      ).size
-    ).toBe(0)
   })
 
   it("never reaches a step whose object has no class: the plan refuses first", () => {
@@ -1427,7 +1386,7 @@ describe("access and permission items", () => {
         dependents: ["policy app.debts.debts_read", "view app.items_view"],
       },
     ])
-    expect(promotionPermissionItems(changes, [], [], [])).toEqual([
+    expect(promotionPermissionItems(changes, [], [], [], [])).toEqual([
       {
         token: "access:app.catalog_items",
         summary: [
@@ -1437,6 +1396,37 @@ describe("access and permission items", () => {
           "dependent view app.items_view",
         ],
       },
+    ])
+  })
+
+  it("puts widened rights into the item of the promoted table", () => {
+    const changes = [
+      {
+        table: { schema: "app", name: "items" },
+        policies: ["missing policy:app.items.items_read"],
+        grants: [],
+        dependents: [],
+      },
+    ]
+    const widened: PermissionItem[] = [
+      {
+        token: "access:app.items",
+        summary: ["grants SELECT on relation app.items to r"],
+      },
+      {
+        token: "access:schema:app",
+        summary: ["grants USAGE on schema app to r"],
+      },
+    ]
+    expect(promotionPermissionItems(changes, [], [], [], widened)).toEqual([
+      {
+        token: "access:app.items",
+        summary: [
+          "missing policy:app.items.items_read",
+          "grants SELECT on relation app.items to r",
+        ],
+      },
+      widened[1],
     ])
   })
 
@@ -1480,7 +1470,7 @@ describe("access and permission items", () => {
       },
     ])
     expect(
-      promotionPermissionItems(changes, [], [], []).map((i) => i.token)
+      promotionPermissionItems(changes, [], [], [], []).map((i) => i.token)
     ).toEqual(["access:app.items"])
     // Той самий доступ — жодної зміни й жодного пункту
     const same = model(
@@ -1729,6 +1719,7 @@ describe("access and permission items", () => {
         },
       ],
       [],
+      [],
       []
     )
     // Порядок — група (`delete:` перед `update:`), далі кодові одиниці
@@ -1753,7 +1744,7 @@ describe("access and permission items", () => {
       },
     ])
     // Дозвіл на `delete:` того самого FK не покриває зміну `ON UPDATE`
-    const subject = { steps: [], drift: null, promotion: { permissionItems } }
+    const subject = { steps: [], drift: null, permissionItems }
     const deletes = [
       'delete:app."orders.v2".orders_item_fkey',
       "delete:app.items.items_group_fkey",
@@ -1814,14 +1805,14 @@ describe("access and permission items", () => {
       parse
     )
     expect(steps.map((s) => s.class)).toEqual(["catalogOnly"])
-    const permissionItems = promotionPermissionItems([], [], removals, [])
+    const permissionItems = promotionPermissionItems([], [], removals, [], [])
     expect(permissionItems).toEqual([
       {
         token: "remove:app.items",
         summary: ["tables.app.items.indexes.items_name_idx"],
       },
     ])
-    const subject = { steps, drift: null, promotion: { permissionItems } }
+    const subject = { steps, drift: null, permissionItems }
     expect(checkPermissions(subject, [])).toEqual([
       expect.objectContaining({
         code: "apply.permission-required",
@@ -1881,7 +1872,7 @@ describe("access and permission items", () => {
       parse
     )
     expect(steps.map((s) => s.class)).toEqual(["catalogOnly"])
-    expect(promotionPermissionItems([], [], removals, [])).toEqual([
+    expect(promotionPermissionItems([], [], removals, [], [])).toEqual([
       {
         token: "remove:app.catalog_items",
         summary: ["tables.app.items.columns.org_ref.default"],
@@ -1934,11 +1925,11 @@ describe("access and permission items", () => {
         tables: [{ schema: "app", name: "items_lines" }],
       },
     ])
-    const permissionItems = promotionPermissionItems([], [], removals, [])
+    const permissionItems = promotionPermissionItems([], [], removals, [], [])
     expect(permissionItems.map((i) => i.token)).toEqual([
       "remove:app.items_lines",
     ])
-    const subject = { steps: [], drift: null, promotion: { permissionItems } }
+    const subject = { steps: [], drift: null, permissionItems }
     expect(requiredPermissions(subject)).toEqual(["remove:app.items_lines"])
     expect(checkPermissions(subject, [])).toEqual([
       expect.objectContaining({
@@ -1962,7 +1953,7 @@ describe("access and permission items", () => {
       model([table("items")])
     )
     expect(removals.map((r) => r.covered)).toEqual(["rowRule"])
-    expect(promotionPermissionItems([], [], removals, [])).toEqual([])
+    expect(promotionPermissionItems([], [], removals, [], [])).toEqual([])
   })
 })
 

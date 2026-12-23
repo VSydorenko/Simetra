@@ -1,6 +1,6 @@
 # ADR-0043: Привілеї прийому — явні `REVOKE … FROM PUBLIC`, глобальні типові привілеї поза межею, тінь з пресету провайдера
 
-Status: accepted 2026-10-07
+Status: accepted 2026-10-07; вплив глобальних типових привілеїв ролі на копію доказу й об'єкти плану замінює [ADR-0199](0199-role-default-privileges-neutralised-during-apply.md)
 Decided by: owner
 Spec: [промоція](../superpowers/specs/2026-10-06-promotion-design.md) §3 (Пр22), §9.9; [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §6.9
 

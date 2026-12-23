@@ -31,13 +31,15 @@ functions the check cannot see (another language, no `EXECUTE` for the role, a
 trigger function without a trigger): nothing proved their bodies, so review
 them by hand.
 
-When the role has global default privileges, a plan also ends with environment
-steps: explicit GRANT/REVOKE that cancel them on the objects the plan creates.
-The output shows them as their own group, `environment rights: the global
-default privileges of role <role>`; review them with the rest of the plan.
-If the environment changes before the apply, it is refused
-(`apply.target-changed`); plan again. A plan file from an older tool version is
-refused too: rebuild it with `plan`. After a data-only restore or a
+Global default privileges of the applying role (`ALTER DEFAULT PRIVILEGES`
+without `IN SCHEMA`) do not reach the objects of a plan: `apply` sets them to
+the built-in ones for its steps and restores them in the same transaction. A
+session changing an existing entry meanwhile waits and fails; one creating the
+first entry of a kind commits, and the apply refuses with
+`apply.default-privileges`. Let that session finish, apply the same plan again.
+
+A plan file from an older tool version is
+refused: rebuild it with `plan`. After a data-only restore or a
 logical-replication move, reset the row version epoch (the row-version-epoch reference).
 
 A promotion is planned only on a target that equals the state of the last apply.
@@ -49,9 +51,17 @@ declare**, so move the writer to commands before it, or declare the grant in
 but the applying one can write the table: it names the role, the file and the
 line. A table with inheritance children or partitions is refused too.
 
-A promotion plan's `allow` also takes its listed `access:<table>`, `remove:<t>`,
-`repair:<t>`, `delete:<t>.<constraint>` and `update:<t>.<constraint>` items; a
-repair rewrites existing values with the fill expression shown.
+A right or grant option that neither the role nor `PUBLIC` has now on an existing
+object needs its `access:` item in `allow` in every plan: `access:<schema>.<relation>`
+(a table with its columns; a view or a sequence under its own name),
+`access:function:<schema>.<name>` (every overload), `access:schema:<name>`,
+`access:type:<schema>.<name>`. New objects and columns need none. RLS policies and
+a renamed function are not covered: review them.
+
+A promotion plan's `allow` also takes its listed `access:<schema>.<relation>`,
+`remove:<schema>.<table>`, `repair:<schema>.<table>` (rewrites existing values
+with the fill expression shown), `delete:<schema>.<table>.<constraint>` and
+`update:<schema>.<table>.<constraint>` items.
 A promotion is applied only with a valid rehearsal report: rehearse the plan on
 a copy of the target with data first. Point the rehearsal at the copy through
 the connection variable: `simetra apply --rehearse --database-url-env <VAR>`

@@ -271,7 +271,7 @@ describe("a merged trigger keeps the class of the pair", () => {
         permissions: requiredPermissions({
           steps,
           drift: null,
-          promotion: null,
+          permissionItems: [],
         }),
       }
     }

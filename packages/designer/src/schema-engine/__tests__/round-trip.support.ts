@@ -755,7 +755,7 @@ function expectLossNeedsPermission(trip: RoundTrip, loss: Loss): void {
   expect(byText(steps.map((s) => ({ sql: s.sql, class: s.class })))).toEqual(
     lossSteps(loss)
   )
-  const subject = { steps, drift: null, promotion: null }
+  const subject = { steps, drift: null, permissionItems: [] }
   const ids = steps.filter((s) => s.class === "relaxation").map((s) => s.id)
   expect(requiredPermissions(subject)).toEqual(ids)
   expect(checkPermissions(subject, [])).toEqual([

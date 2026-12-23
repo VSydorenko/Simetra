@@ -10,6 +10,7 @@ import {
   requiredPermissions,
   type DriftReport,
   type EngineAction,
+  type PermissionItem,
   type PlanStep,
   type StepClass,
 } from "simetra/schema"
@@ -823,7 +824,7 @@ describe("requiredPermissions", () => {
       parse
     )
     expect(
-      requiredPermissions({ steps, drift: null, promotion: null })
+      requiredPermissions({ steps, drift: null, permissionItems: [] })
     ).toEqual(["s2", "s3"])
   })
 
@@ -838,7 +839,11 @@ describe("requiredPermissions", () => {
       lockClass: "shareRowExclusive",
     }
     expect(
-      requiredPermissions({ steps: [carriers], drift: null, promotion: null })
+      requiredPermissions({
+        steps: [carriers],
+        drift: null,
+        permissionItems: [],
+      })
     ).toEqual([])
   })
 
@@ -847,7 +852,7 @@ describe("requiredPermissions", () => {
       requiredPermissions({
         steps: classifySteps([dropConstraint, addCheck], UNIQUE, parse),
         drift: null,
-        promotion: null,
+        permissionItems: [],
       })
     ).toEqual([])
   })
@@ -857,26 +862,28 @@ describe("requiredPermissions", () => {
       requiredPermissions({
         steps: classifySteps([dropTrigger], UNIQUE, parse),
         drift: { reason: "drift", sections: ["owner"], paths: [] },
-        promotion: null,
+        permissionItems: [],
       })
     ).toEqual(["drift", "s1"])
   })
 
   it("orders permissions drift, access, delete, remove, then steps", () => {
     // Пункти промоції подано врозсип: порядок задає сам `requiredPermissions`
-    const items = [
-      "remove:app.b",
-      "delete:app.x.x_fkey",
-      "access:app.z",
-      "remove:app.a",
-      "access:app.a",
-      "delete:app.a.a_fkey",
-    ].map((token) => ({ token, summary: [] }))
+    const items = (
+      [
+        "remove:app.b",
+        "delete:app.x.x_fkey",
+        "access:app.z",
+        "remove:app.a",
+        "access:app.a",
+        "delete:app.a.a_fkey",
+      ] as const
+    ).map((token) => ({ token, summary: [] }))
     expect(
       requiredPermissions({
         steps: classifySteps([dropTrigger], UNIQUE, parse),
         drift: { reason: "drift", sections: ["owner"], paths: [] },
-        promotion: { permissionItems: items },
+        permissionItems: items,
       })
     ).toEqual([
       "drift",
@@ -1056,7 +1063,7 @@ describe("checkPermissions", () => {
     paths: [],
   }
   const check = (allow: string[], drift: DriftReport | null = null) =>
-    checkPermissions({ steps: steps(), drift, promotion: null }, allow).map(
+    checkPermissions({ steps: steps(), drift, permissionItems: [] }, allow).map(
       (d) => ({
         code: d.code,
         severity: d.severity,
@@ -1131,16 +1138,54 @@ describe("checkPermissions", () => {
   })
 
   describe("with promotion items", () => {
-    const promotion = {
-      permissionItems: [
-        { token: "delete:app.items.items_group_fkey", summary: [] },
-        { token: "access:app.items", summary: [] },
-      ],
-    }
+    const permissionItems: PermissionItem[] = [
+      { token: "delete:app.items.items_group_fkey", summary: [] },
+      { token: "access:app.items", summary: [] },
+    ]
+    it("names the right and the token of a missing access item, and only of it", () => {
+      const items: PermissionItem[] = [
+        {
+          token: "access:function:app.f",
+          summary: ["grants EXECUTE on function app.f(integer) to public"],
+        },
+        { token: "access:app.items", summary: ["missing policy:app.items.p"] },
+        { token: "remove:app.items", summary: ["Items#comment"] },
+      ]
+      expect(
+        checkPermissions(
+          { steps: steps(), drift: null, permissionItems: items },
+          ["access:app.items", "s1"]
+        ).map((d) => d.params)
+      ).toEqual([
+        {
+          items: "access:function:app.f, remove:app.items, s3",
+          access: "grants EXECUTE on function app.f(integer) to public",
+          allow: "access:function:app.f",
+        },
+      ])
+    })
+
+    it("gives a list instead of --allow when a missing token has a comma", () => {
+      const items: PermissionItem[] = [
+        { token: 'update:app."a,b".fk', summary: ["x"] },
+      ]
+      expect(
+        checkPermissions({ steps: [], drift: null, permissionItems: items }, [])
+      ).toMatchObject([
+        {
+          params: {
+            items: 'update:app."a,b".fk',
+            allowList: '["update:app.\\"a,b\\".fk"]',
+          },
+        },
+      ])
+    })
+
     const checkPromotion = (allow: string[]) =>
-      checkPermissions({ steps: steps(), drift: null, promotion }, allow).map(
-        (d) => ({ code: d.code, params: d.params })
-      )
+      checkPermissions(
+        { steps: steps(), drift: null, permissionItems },
+        allow
+      ).map((d) => ({ code: d.code, params: d.params }))
 
     it("requires every access and delete token", () => {
       expect(checkPromotion(["s1", "s3"])).toEqual([
@@ -1318,7 +1363,7 @@ describe("conditionalToPlain", () => {
       ["s2", "destructive"],
     ])
     expect(steps[1]!.dataLoss).toBe(true)
-    const subject = { steps, drift: null, promotion: null }
+    const subject = { steps, drift: null, permissionItems: [] }
     expect(requiredPermissions(subject)).toEqual(["s1", "s2"])
     // Дозвіл на видалення колонки не відкриває кроку політики
     expect(checkPermissions(subject, ["s2"])).toMatchObject([
@@ -1340,7 +1385,7 @@ describe("conditionalToPlain", () => {
     )
     expect(step).toMatchObject({ class: "destructive", dataLoss: true })
     expect(
-      requiredPermissions({ steps: [step!], drift: null, promotion: null })
+      requiredPermissions({ steps: [step!], drift: null, permissionItems: [] })
     ).toEqual(["s1"])
   })
 })

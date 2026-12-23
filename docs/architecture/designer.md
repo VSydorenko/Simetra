@@ -80,9 +80,13 @@ MCP  simetra mcp│  src/mcp ─┼─► src/tools: каталог + invoke ─
   `plans/<objectId>.promotion.json` (артефакти — до змін у теках). `plan` читає
   `plans/*.promotion.json` суворо (хибний файл — `plan.promotion-record-invalid`),
   показує блок «Промоція» (перейменування таблиць і колонок, канонічні імена,
-  переліки `access:`/`delete:`/`update:`/`remove:`/`repair:`, неявні замки) і кроки з походженням та
+  неявні замки), пункти дозволу з переліками — розширення прав `access:` у
+  будь-якому плані, `delete:`/`update:`/`remove:`/`repair:` у промоції — і кроки з походженням та
   класом перетворення. `allow` у `apply` приймає `s<N>`, `drift`,
-  `access:<table>`, `delete:<table>.<constraint>`, `update:<table>.<constraint>`, `remove:<table>`, `repair:<table>`; CLI
+  `access:<schema>.<relation>`, `access:function:<schema>.<name>`, `access:schema:<name>`,
+  `access:type:<schema>.<name>`, `delete:<schema>.<table>.<constraint>`,
+  `update:<schema>.<table>.<constraint>`, `remove:<schema>.<table>`,
+  `repair:<schema>.<table>`; CLI
   `--allow` ділить за комою, тож імена з комою — лише масивом через MCP.
   Промоцію застосовують із `COMMIT` лише з чинним звітом репетиції на копії
   цілі з даними: `apply` читає `plans/<from>-<to>.rehearsal.json` і без нього
@@ -124,10 +128,9 @@ MCP  simetra mcp│  src/mcp ─┼─► src/tools: каталог + invoke ─
   перевірка якого тягне таблицю, тестом не перевірено. Порядок не
   властивість бажаного стану: `diff` («проєкт ↔ ціль») його ігнорує, а копія
   доказу ↔ ціль і дрейф порівнюють точно (платформна спека
-  [§6.9](../superpowers/specs/2026-09-24-simetra-platform-design.md)). План
-  нейтралізує глобальні типові привілеї ролі кроками середовища
-  (`origin: "environment"`) наприкінці; `plan` виводить їх окремою групою
-  `environment rights`, зміна середовища до застосування — `apply.target-changed`
+  [§6.9](../superpowers/specs/2026-09-24-simetra-platform-design.md)). Глобальні
+  типові привілеї ролі план не бачить: раннер знімає їх на час кроків і
+  відновлює в тій самій транзакції, відмова — `apply.default-privileges`
   (формат артефакта плану — у
   `packages/simetra/src/schema/apply/artifact.ts`; план старого формату
   будують заново). Правила — спека промоції

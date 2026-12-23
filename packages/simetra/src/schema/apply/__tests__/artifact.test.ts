@@ -67,6 +67,7 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
     },
   ],
   requiredPermissions: ["s1"],
+  permissionItems: [],
   drift: null,
   role: "simetra_owner",
   server: SERVER,
@@ -87,7 +88,6 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
   platformFunctions: [],
   desiredInvalid: [],
   promotion: null,
-  environment: { defaultPrivileges: [] },
   hostCompatibility: { status: "not-judged", reason: "fresh" },
   resultCatalog: { tables: [], enumTypes: [], units: [] },
 })
@@ -123,9 +123,6 @@ const RECORD: PromotionRecord = {
 const PROMOTION = (): NonNullable<PlanArtifact["promotion"]> => ({
   recordHash: "d".repeat(64),
   record: RECORD,
-  permissionItems: [
-    { token: "access:app.party", summary: ["simetra_anon: select"] },
-  ],
   preservation: [
     {
       before: { schema: "app", table: "parties" },
@@ -160,6 +157,9 @@ const withPromotion = (): Omit<PlanArtifact, "planHash"> => ({
   ...draft(),
   promotion: PROMOTION(),
   requiredPermissions: ["access:app.party", "s1"],
+  permissionItems: [
+    { token: "access:app.party", summary: ["simetra_anon: select"] },
+  ],
 })
 
 const DRIFT = {
@@ -412,14 +412,12 @@ describe("plan artifact", () => {
     expect(parsed.diagnostic.message).toMatch(
       /plan format 1 is not supported.*rebuild the plan/i
     )
-    expect(PLAN_FORMAT).toBe(12)
+    expect(PLAN_FORMAT).toBe(13)
   })
 
   it("asks to rebuild a plan of the second format", async () => {
     const artifact = await stampPlan(draft())
-    // Форма другого формату: без середовища
     const old: Record<string, unknown> = { ...artifact, format: 2 }
-    delete old.environment
     expect(parsePlan(JSON.stringify(old))).toMatchObject({
       ok: false,
       reason: "format",
@@ -708,68 +706,19 @@ describe("plan artifact", () => {
     expect(parsed.artifact).toEqual(artifact)
   })
 
-  it("round-trips environment steps and the role's global default privileges", async () => {
-    const base = draft()
-    const artifact = await stampPlan({
-      ...base,
-      steps: [
-        ...base.steps,
-        {
-          ...base.steps[0]!,
-          id: "s2",
-          origin: "environment",
-          sql: 'REVOKE ALL ON FUNCTION "app"."f"() FROM PUBLIC',
-          class: "catalogOnly",
-          lockClass: "none",
-          lockedTables: [],
-          consumes: [],
-          destroys: [],
-          destroyed: [],
-          consumed: [],
-          dataLoss: false,
-        },
-      ],
-      environment: {
-        defaultPrivileges: [
-          {
-            objtype: "f",
-            grantee: "simetra_owner",
-            privilege: "EXECUTE",
-            grantable: false,
-          },
-        ],
-      },
-    })
-    const parsed = parsePlan(serializePlan(artifact))
-    if (!parsed.ok) throw new Error(parsed.message)
-    expect(parsed.artifact).toEqual(artifact)
-    expect(await verifyPlanHash(parsed.artifact)).toBe(true)
-  })
-
-  it("rejects a plan without the environment or with an unknown object type", async () => {
+  it("asks to rebuild a plan of the twelfth format, which carried environment steps", async () => {
+    // Раннер більше не виконує їхнього блоку: права об'єктів плану від
+    // типових привілеїв ролі не залежать (спека промоції §7.2)
     const artifact = await stampPlan(draft())
-    const without: Record<string, unknown> = { ...artifact }
-    delete without.environment
-    expect(parsePlan(JSON.stringify(without))).toMatchObject({
-      ok: false,
-      reason: "invalid",
-    })
-    const unknownType = {
+    const old = {
       ...artifact,
-      environment: {
-        defaultPrivileges: [
-          {
-            objtype: "L",
-            grantee: "simetra_anon",
-            privilege: "SELECT",
-            grantable: false,
-          },
-        ],
-      },
+      format: 12,
+      environment: { defaultPrivileges: [] },
     }
-    expect(parsePlan(JSON.stringify(unknownType))).toMatchObject({
+    expect(parsePlan(JSON.stringify(old))).toMatchObject({
       ok: false,
-      reason: "invalid",
+      reason: "format",
+      diagnostic: { params: { found: 12, supported: PLAN_FORMAT } },
     })
   })
 
@@ -888,6 +837,34 @@ describe("plan artifact", () => {
     })
   })
 
+  it("covers the permission items with the hash and requires them well-formed", async () => {
+    // Раннер рахує дозволи звідси: підмінений пункт мусить ламати хеш
+    const items: PlanArtifact["permissionItems"] = [
+      { token: "access:app.t", summary: ["x"] },
+    ]
+    const stamped = await stampPlan({ ...draft(), permissionItems: items })
+    expect(stamped.planHash).not.toBe((await stampPlan(draft())).planHash)
+    expect(parsePlan(serializePlan(stamped)).ok).toBe(true)
+    const without: Record<string, unknown> = { ...stamped }
+    delete without.permissionItems
+    for (const value of [
+      without,
+      {
+        ...stamped,
+        permissionItems: [{ token: "access:app.t", summary: "x" }],
+      },
+      // Вид поза спільним переліком: `apply` його не прийняв би
+      {
+        ...stamped,
+        permissionItems: [{ token: "grant:app.t", summary: ["x"] }],
+      },
+    ])
+      expect(parsePlan(JSON.stringify(value))).toMatchObject({
+        ok: false,
+        reason: "invalid",
+      })
+  })
+
   it("holds the current format in the schema itself, not only in parsePlan", async () => {
     const artifact = await stampPlan(draft())
     expect(planArtifactSchema.safeParse(artifact).success).toBe(true)
@@ -957,9 +934,10 @@ describe("plan artifact", () => {
           { kind: "index", table: "app.party", from: "a", to: "b" },
         ],
       },
+      // Пункти дозволу — поле артефакту, а не секції: у секції воно чуже
       {
         ...section,
-        permissionItems: [{ token: "access:app.party", summary: "x" }],
+        permissionItems: [{ token: "access:app.party", summary: ["x"] }],
       },
       {
         ...section,

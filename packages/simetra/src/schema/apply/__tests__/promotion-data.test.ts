@@ -1322,7 +1322,7 @@ describe("promotionPermissionItems", () => {
       covered: "removed",
       tables: [{ schema: "app", name: "catalog_items" }],
     }
-    const items = promotionPermissionItems([], [], [remove], [ITEMS])
+    const items = promotionPermissionItems([], [], [remove], [ITEMS], [])
     expect(items).toEqual([
       {
         token: "remove:app.catalog_items",

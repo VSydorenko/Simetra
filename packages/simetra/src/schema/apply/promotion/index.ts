@@ -5,7 +5,12 @@ export {
   type PromotionInput,
   type TransitionVerdict,
 } from "./transition"
-export { renameIntent, withTempNames, type RenameIntent } from "./intent"
+export {
+  addedColumns,
+  renameIntent,
+  withTempNames,
+  type RenameIntent,
+} from "./intent"
 export {
   castProbeQuery,
   preservationPlan,

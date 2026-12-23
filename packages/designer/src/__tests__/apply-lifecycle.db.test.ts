@@ -611,8 +611,8 @@ describe("apply lifecycle", () => {
 /**
  * Глобальні типові привілеї ролі застосування (спека промоції §7.2, Пр22):
  * поза межею й поза відбитком, але Postgres застосовує їх до кожного об'єкта,
- * який створює план. Кроки середовища повертають таким об'єктам права
- * бажаного стану, а раннер відмовляє, коли перелік змінився після плану.
+ * який створює роль. Раннер знімає їх на час кроків і відновлює в тій самій
+ * транзакції, тож план від них не залежить.
  */
 describe("global default privileges", () => {
   /** Права функції чи таблиці рядками `aclexplode` з урахуванням типових. */
@@ -659,21 +659,6 @@ describe("global default privileges", () => {
 
       await writeMetadata(dir, party("Party", null), { "sql/app/f.sql": F_SQL })
       const data = await planned(dir, url)
-      expect(data.environment.defaultPrivileges).toEqual([
-        {
-          objtype: "f",
-          grantee: SESSION_OWNER,
-          privilege: "EXECUTE",
-          grantable: false,
-        },
-      ])
-      // Пара двигуна не скорочується: спершу все знято, далі виконання PUBLIC
-      expect(
-        data.steps.filter((s) => s.origin === "environment").map((s) => s.sql)
-      ).toEqual([
-        'REVOKE ALL ON FUNCTION "app"."f"() FROM PUBLIC',
-        'GRANT EXECUTE ON FUNCTION "app"."f"() TO PUBLIC',
-      ])
       await committed(dir, url, data)
       expect(await functionAcl(url)).toEqual(await shadowFunctionAcl(dir))
       expect(
@@ -699,16 +684,6 @@ describe("global default privileges", () => {
       const r = await call("plan", {}, options(dir, url))
       expect(errors(r), JSON.stringify(r.diagnostics)).toEqual([])
       const data = r.data as PlanData
-      expect(
-        data.steps.filter((s) => s.origin === "environment").map((s) => s.sql)
-      ).toEqual(
-        expect.arrayContaining([
-          `REVOKE ALL ON TABLE "simetra"."marker" FROM "${ANON}"`,
-          `REVOKE ALL ON TABLE "simetra"."ledger" FROM "${ANON}"`,
-        ])
-      )
-      // Кроки середовища займають лише таблиці, які створює сам план, —
-      // звірка сліду в доказі й репетиції не бачить у них прогалини
       expect(r.diagnostics.map((d) => d.code)).not.toContain(
         "apply.lock-footprint-exceeded"
       )
@@ -731,30 +706,30 @@ describe("global default privileges", () => {
     })
   })
 
-  it("refuses when the global default privileges changed after the plan", async () => {
+  it("applies a plan built before the global default privileges changed", async () => {
     await inTarget(EMPTY, scope, async (url) => {
       const dir = await newProject()
       await writeMetadata(dir, party("Party", null))
       const data = await planned(dir, url)
-      expect(data.environment.defaultPrivileges).toEqual([])
       await query(
         url,
         `alter default privileges for role ${SESSION_OWNER} grant select on sequences to ${ANON}`
       )
-      const r = await applyCall(dir, url, data, {
-        allow: data.requiredPermissions,
-      })
-      expect(errors(r)).toEqual(["apply.target-changed"])
+      await committed(dir, url, data)
       expect(
-        r.diagnostics.find((d) => d.code === "apply.target-changed")?.params
-      ).toEqual({ sections: "environment" })
-      // Нічого не записано: стану застосування на цілі так і немає
-      expect(
-        await query<{ exists: boolean }>(
+        await query<{ reads: boolean }>(
           url,
-          "select to_regclass('simetra.marker') is not null as exists"
+          `select has_sequence_privilege('${ANON}', 'simetra.ledger_id_seq', 'SELECT') as reads`
         )
-      ).toEqual([{ exists: false }])
+      ).toEqual([{ reads: false }])
+      // Зміна адміністратора лишилася: наступна послідовність її дістає
+      await query(url, "create sequence public.probe")
+      expect(
+        await query<{ reads: boolean }>(
+          url,
+          `select has_sequence_privilege('${ANON}', 'public.probe', 'SELECT') as reads`
+        )
+      ).toEqual([{ reads: true }])
     })
   })
 })
