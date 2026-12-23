@@ -43,6 +43,20 @@ WHERE pronamespace = 'pg_catalog'::regnamespace AND oid < 16384
     OR 'regclass'::regtype = ANY (coalesce(proallargtypes, '{}')))
 GROUP BY proname`
 
+/**
+ * Вбудовані initdb, які Postgres кличе й записом `x.f`: вхідний параметр є, а
+ * обов'язкових не більше одного (`DEFAULT` і `VARIADIC` доповнюють решту) — те
+ * саме правило, що `callableAsAttribute` для функцій моделі. `volatile` — чи
+ * таке перевантаження буває `VOLATILE`. Один запит для генератора й DB-тесту.
+ */
+export const ATTRIBUTE_BUILTIN_QUERY = `SELECT proname AS name, bool_or(provolatile = 'v') AS volatile
+FROM pg_proc
+WHERE pronamespace = 'pg_catalog'::regnamespace AND oid < 16384
+  AND prokind <> 'p' AND pronargs > 0
+  AND pronargs - pronargdefaults - (provariadic <> 0)::int <= 1
+  AND NOT ('internal'::regtype = ANY (proargtypes::oid[]))
+GROUP BY proname`
+
 // Текст, який функція виконає, статично не відомий, тож її виклик —
 // зміна сесії невідомою формою (`dynamicText`,
 // `docs/architecture/application-sql.md` «`search_path` і динамічний текст»), а
