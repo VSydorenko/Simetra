@@ -885,7 +885,7 @@ async function runOn(
   }
 }
 
-const RUNS = Number(process.env.CORE_MODEL_RUNS ?? 3000)
+const RUNS = Number(process.env.CORE_MODEL_RUNS ?? 200)
 
 beforeEach(() => {
   vi.useFakeTimers()

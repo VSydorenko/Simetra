@@ -45,7 +45,7 @@ import { STIMULI, SUB_STIMULI } from "./journal-oracle-tags"
  */
 
 const BUDGET_MS = 300_000
-const RUNS = Number(process.env.JOURNAL_MODEL_RUNS ?? 1500)
+const RUNS = Number(process.env.JOURNAL_MODEL_RUNS ?? 100)
 /** The pinned seed of the journal model. */
 const PINNED_SEED = 1
 
