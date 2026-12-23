@@ -3,7 +3,7 @@
 Status: accepted 2026-12-23
 Decided by: architect; відсутність режиму завантаження — owner 2026-12-23
 Supersedes in part: [ADR-0026](0026-invariants-in-db-behavior-in-ts.md) і [ADR-0029](0029-platform-services-in-database.md) (режим `simetra.write_mode = 'import'`); [ADR-0071](0071-hooks-as-write-events.md) (той самий режим; окремий хук копіювання; запис і `ctx.afterCommit` з `beforeWrite`); [ADR-0197](0197-form-handler-runs-on-completed-edit.md) (дані з бази — запитом обробника; перерахунок на сервері у «Rejected»; «Перезаписати» без обробника)
-Spec: [життєвий цикл об'єкта](../superpowers/specs/2026-12-23-object-lifecycle-design.md) §5.1, §5.6, §5.7, §5.9
+Spec: [життєвий цикл об'єкта](../superpowers/specs/2026-12-23-object-lifecycle-server-design.md) §5.1, §5.6, §5.7, [§5.9](../superpowers/specs/2026-12-23-object-lifecycle-form-design.md)
 
 ## Context
 

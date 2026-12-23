@@ -3,7 +3,7 @@
 Status: accepted 2026-12-23
 Decided by: architect; «уся поведінка об'єкта видна в папках метаданих» — owner 2026-12-23
 Supersedes in part: [ADR-0197](0197-form-handler-runs-on-completed-edit.md) (ім'я обробника форми в реєстрі коду)
-Spec: [життєвий цикл об'єкта](../superpowers/specs/2026-12-23-object-lifecycle-design.md) §5.5
+Spec: [життєвий цикл об'єкта](../superpowers/specs/2026-12-23-object-lifecycle-server-design.md) §5.5
 
 ## Context
 
