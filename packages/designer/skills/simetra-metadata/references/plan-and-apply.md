@@ -56,7 +56,7 @@ object needs its `access:` item in `allow` in every plan: `access:<schema>.<rela
 (a table with its columns; a view or a sequence under its own name),
 `access:function:<schema>.<name>` (every overload), `access:schema:<name>`,
 `access:type:<schema>.<name>`. New objects and columns need none; a function that
-replaces dropped overloads is not new. Not covered, so review: RLS, a function rename.
+replaces dropped overloads is not new. Review by hand: RLS policies, a function rename.
 
 A promotion plan's `allow` also takes its listed `access:<schema>.<relation>`,
 `remove:<schema>.<table>`, `repair:<schema>.<table>` (rewrites existing values
