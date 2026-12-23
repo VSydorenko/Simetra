@@ -1750,6 +1750,11 @@ export async function revalidateViews(
     },
     settleTarget: (flight, outcome, _evidence, failure) => {
       const entry = entryOf.get(flight)!
+      // Збій читання за вимогою лишає вимогу: старше читання, що ще летить,
+      // зняло б паузу збоїв, а того, по що йшло це, не принесло б (сховане
+      // значення). Збій інтервалу доказу не відбирає.
+      if (outcome === "failed" && flight.reason === "requirement")
+        requireConfirmation(entry.s, required(flight.epoch, "its start epoch"))
       // Повтор R18: вимога, що лишилась, бо прохід стартував раніше за e, і яку
       // ніхто інший не прочитає; на прихованій вкладці його відкладає шлюз.
       const again = settleTarget(entry.s, flight, outcome, failure, {

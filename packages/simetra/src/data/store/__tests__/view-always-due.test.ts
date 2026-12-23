@@ -1,0 +1,378 @@
+import { channelTopic } from "simetra/model"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
+import { QUIET_MS } from "../receiver"
+import { createFakeSignalTransport } from "../testing/fake-signal-transport"
+import type { ViewHandle, ViewSpec } from "../types"
+import {
+  S,
+  TASK,
+  isCard,
+  isKeys,
+  key,
+  mutationOf,
+  org,
+  readsOf,
+  seed,
+  settle,
+  setup,
+  task,
+  watch,
+} from "./core-support"
+import {
+  EPOCH,
+  K,
+  OTHER_EPOCH,
+  harness,
+  mounted,
+  rowOf,
+  shown,
+  type Harness,
+} from "./overlay-harness"
+import { grant, readRow, snapshotOf, taskR } from "./rights-support"
+
+/*
+ * Показаний вигляд завжди має строк, вимогу або читання в польоті
+ * (`docs/architecture/client-data.md` «Ціль і вимога», «Строк і такт»): читання,
+ * якого не застосовано, лишає вимогу, а не чекає інтервалу. Значення сервера
+ * мусить з'явитись раніше за інтервал (60 с), тож вікна тут — секунди.
+ */
+
+const EA = "a".repeat(64)
+const EB = "b".repeat(64)
+const INTERVAL = 60_000
+/** Перша пауза збоїв — десята частина інтервалу; у вікно входить і вона. */
+const BEFORE_INTERVAL = 10_000
+
+const keysView = (...ns: number[]): ViewSpec => ({
+  kind: "keys",
+  object: TASK,
+  keys: ns.map((n) => key(n)),
+})
+
+const advance = async (ms: number) => {
+  await vi.advanceTimersByTimeAsync(ms)
+  await settle()
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.spyOn(Math, "random").mockReturnValue(0.5)
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+type Refusal = NonNullable<Harness["port"]["refuse"]>
+const FIELDS: Refusal = {
+  code: "command.conflict",
+  fate: "not_applied",
+  reason: "fields",
+}
+const VERSION: Refusal = { ...FIELDS, reason: "version" }
+
+/** Запис, якому сервер відмовить: чужа зміна вже лягла, вигляд її не бачив. */
+const refused = (h: Harness, version: number, refusal: Refusal) => {
+  h.port.refuse = refusal
+  return h.core.update(
+    TASK,
+    K,
+    { title: "mine" },
+    { expectedVersion: version, baseValues: { title: "t1" } }
+  )
+}
+
+const failPending = async (h: Pick<Harness, "fake">, from = 0) => {
+  expect(h.fake.pending.length).toBeGreaterThan(from)
+  while (h.fake.pending.length > from)
+    h.fake.take(from).fail("command.unavailable")
+  await settle()
+}
+
+/** Ядро бачило обидві епохи версій: відповідь із першої тепер відкидається. */
+const abandonFirstEpoch = async (h: Harness) => {
+  const { card } = await mounted(h)
+  h.fake.epoch = OTHER_EPOCH
+  card.refresh()
+  await settle()
+  // Відповідь, що перемкнула епоху, рядка нової не доводить: без другого
+  // читання запис спершу звіряв би базу й до сервера не дійшов би.
+  card.refresh()
+  await settle()
+  expect(h.inspect.versionEpochs()).toMatchObject({
+    current: OTHER_EPOCH,
+    discards: 0,
+  })
+  expect(h.inspect.sync().flatMap((s) => s.requirements)).toEqual([])
+  return { card, version: shown(rowOf(card)).version }
+}
+
+describe("a refused write whose key re-read was not applied (row 5)", () => {
+  it.each([
+    ["the conflict of fields", FIELDS],
+    ["the retry of the version path", VERSION],
+  ] as const)(
+    "%s: a failed re-read is read before the interval",
+    async (_, refusal) => {
+      const h = harness()
+      const { card, version } = await mounted(h)
+      h.fake.edit(TASK, K, { title: "theirs" })
+      h.fake.mode = "manual"
+      const m = refused(h, version, refusal)
+      await settle()
+      expect(h.fake.pending).toHaveLength(1)
+      await failPending(h)
+      expect(await m.settled).toMatchObject({ ok: false, error: refusal })
+      expect(shown(rowOf(card))).toMatchObject({ state: "conflict", version })
+      h.fake.mode = "auto"
+      h.fake.deliverAll()
+      await advance(BEFORE_INTERVAL)
+      expect(shown(rowOf(card)).version).toBeGreaterThan(version)
+    }
+  )
+
+  it.each([
+    ["the conflict of fields", FIELDS],
+    ["the retry of the version path", VERSION],
+  ] as const)(
+    "%s: a re-read discarded by the epoch is read before the interval",
+    async (_, refusal) => {
+      const h = harness()
+      const { card, version } = await abandonFirstEpoch(h)
+      h.fake.edit(TASK, K, { title: "theirs" })
+      h.fake.epoch = EPOCH
+      h.fake.mode = "manual"
+      const m = refused(h, version, refusal)
+      await settle()
+      expect(h.fake.pending).toHaveLength(1)
+      h.fake.take(0).answer()
+      await settle()
+      expect(await m.settled).toMatchObject({ ok: false, error: refusal })
+      expect(h.inspect.versionEpochs().discards).toBe(1)
+      h.fake.epoch = OTHER_EPOCH
+      h.fake.mode = "auto"
+      h.fake.deliverAll()
+      await advance(BEFORE_INTERVAL)
+      expect(shown(rowOf(card)).version).toBeGreaterThan(version)
+    }
+  )
+
+  it("an older read of the view that lands after the refusal does not stand for the re-read", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.fake.mode = "manual"
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    const older = h.fake.pending[0]!.issuedAt
+    h.fake.edit(TASK, K, { title: "theirs" })
+    const m = refused(h, version, FIELDS)
+    await settle()
+    expect(h.fake.pending).toHaveLength(2)
+    await failPending(h, 1)
+    await m.settled
+    // Стан до чужої зміни: читання стартувало до відмови й нічого про неї не каже.
+    h.fake.take(0).answer(older)
+    h.fake.mode = "auto"
+    await settle()
+    h.fake.deliverAll()
+    await advance(BEFORE_INTERVAL)
+    expect(shown(rowOf(card)).version).toBeGreaterThan(version)
+  })
+})
+
+describe("a signal whose key answer the epoch discarded", () => {
+  const signalled = async () => {
+    const transport = createFakeSignalTransport()
+    const h = setup({
+      rightsSnapshot: true,
+      signals: transport,
+      objects: [taskR, org],
+    })
+    grant(h.fake, snapshotOf([readRow(S)], [S]))
+    seed(h.fake, 1, 1)
+    h.fake.epoch = EA
+    const channel = channelTopic({
+      kind: "changes",
+      scopeKindId: SCOPE_KIND_ID,
+      scope: S,
+      object: task.id,
+    })
+    const view = h.core.view(keysView(1))
+    watch(view)
+    await settle()
+    transport.join(channel, false)
+    await advance(5_000)
+    h.fake.epoch = EB
+    view.refresh()
+    await settle()
+    expect(h.inspect.versionEpochs()).toMatchObject({ current: EB })
+    const emit = async (rowVer: number) => {
+      transport.emit(channel, {
+        id: "1",
+        object: task.id,
+        op: "update",
+        keys: { id: key(1) },
+        row_ver: rowVer,
+      })
+      await advance(QUIET_MS)
+    }
+    return { ...h, view, emit }
+  }
+
+  it("the first read of the signal (K1): read before the interval", async () => {
+    const h = await signalled()
+    const version = h.fake.edit(TASK, key(1), { title: "new" })
+    h.fake.epoch = EA
+    await h.emit(version)
+    expect(h.inspect.versionEpochs().discards).toBeGreaterThan(0)
+    h.fake.epoch = EB
+    await advance(5_000)
+    expect(h.view.getSnapshot().rows[0]).toMatchObject({ version })
+  })
+
+  it("the read of the minimal version (K2): read before the interval", async () => {
+    const h = await signalled()
+    const sites: string[] = []
+    h.inspect.watchReads((e) => sites.push(e.site))
+    const served = h.fake.edit(TASK, key(1), { title: "v" })
+    await h.emit(served + 1)
+    expect(h.view.getSnapshot().rows[0]).toMatchObject({
+      state: "stale",
+      version: served,
+    })
+    expect(sites).toEqual(["K1"])
+    const version = h.fake.edit(TASK, key(1), { title: "v2" })
+    expect(version).toBe(served + 1)
+    h.fake.epoch = EA
+    for (let ms = 0; ms < 2_000 && !sites.includes("K2"); ms += 50)
+      await advance(50)
+    expect(sites).toContain("K2")
+    expect(h.inspect.versionEpochs().discards).toBeGreaterThan(0)
+    h.fake.epoch = EB
+    await advance(5_000)
+    expect(h.view.getSnapshot().rows[0]).toMatchObject({ version })
+  })
+})
+
+describe("a re-read of a requirement that failed", () => {
+  it("R10: the re-read of a hidden value fails while an older one lands: the value is read before the interval", async () => {
+    const h = setup({ mode: "manual", now: () => performance.now() })
+    seed(h.fake, 1, 1)
+    const view = h.core.view(keysView(1))
+    watch(view)
+    await settle()
+    h.fake.deliverAll()
+    await settle()
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    h.core.commit((w) => w.hide(TASK, [key(1)]), h.core.token())
+    await settle()
+    await failPending(h, 1)
+    h.fake.take(0).answer()
+    await settle()
+    expect(view.getSnapshot().rows[0]).toMatchObject({ state: "hidden" })
+    h.fake.mode = "auto"
+    h.fake.deliverAll()
+    await advance(BEFORE_INTERVAL)
+    expect(view.getSnapshot().rows[0]).toMatchObject({ state: "synced" })
+  })
+
+  it("a failed interval read takes no proof away: no requirement, one read at the end of the pause", async () => {
+    const h = setup({ now: () => performance.now() })
+    seed(h.fake, 1, 1)
+    const view = h.core.view(keysView(1))
+    watch(view)
+    await settle()
+    h.fake.mode = "manual"
+    await advance(INTERVAL)
+    await failPending(h)
+    expect(view.getSnapshot()).toMatchObject({ status: "error" })
+    expect(view.getSnapshot().staleComposition).toBeUndefined()
+    h.fake.mode = "auto"
+    const from = readsOf(h.fake, TASK).length
+    await advance(0.1 * INTERVAL - 1)
+    expect(readsOf(h.fake, TASK)).toHaveLength(from)
+    await advance(1)
+    expect(readsOf(h.fake, TASK)).toHaveLength(from + 1)
+  })
+})
+
+describe("the requirement of an unapplied read makes no loop", () => {
+  /** Запити рядка: ключем після відмови й самого вигляду. */
+  const rowReads = (h: Harness) =>
+    readsOf(h.fake, TASK).filter((r) => isKeys(r) || isCard(r)).length
+  const cancel = (card: ViewHandle) => mutationOf(shown(rowOf(card)))!.cancel!()
+
+  /** Миті (від `from`), коли пішли запити, за `forMs` часу кроком `stepMs`. */
+  const readTimes = async (
+    h: Harness,
+    forMs: number,
+    stepMs: number,
+    answer: () => Promise<void> = async () => {}
+  ) => {
+    const times: number[] = []
+    let was = rowReads(h)
+    for (let at = stepMs; at <= forMs; at += stepMs) {
+      await advance(stepMs)
+      await answer()
+      for (; was < rowReads(h); was++) times.push(at)
+    }
+    return times
+  }
+
+  it("two refusals in a row while every read fails: one read of the view per failure pause", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.fake.edit(TASK, K, { title: "theirs" })
+    h.fake.mode = "manual"
+    const failAll = async () => {
+      while (h.fake.pending.length > 0) await failPending(h)
+    }
+    const from = rowReads(h)
+    const first = refused(h, version, FIELDS)
+    await settle()
+    await failAll()
+    await advance(0)
+    await failAll()
+    await first.settled
+    // Ключ і вигляд за вимогою; збій вигляду ставить паузу.
+    expect(rowReads(h) - from).toBe(2)
+    cancel(card)
+    const second = refused(h, version, FIELDS)
+    await settle()
+    await failAll()
+    await advance(0)
+    await second.settled
+    // Лише ключ: вимога другої відмови чекає паузи.
+    expect(rowReads(h) - from).toBe(3)
+    expect(await readTimes(h, 40_000, 1_000, failAll)).toEqual([6_000, 18_000])
+  })
+
+  it("two refusals in a row while every answer is discarded: one read of the view per discard pause, none past the bound", async () => {
+    const h = harness()
+    const { card, version } = await abandonFirstEpoch(h)
+    h.fake.edit(TASK, K, { title: "theirs" })
+    h.fake.epoch = EPOCH
+    const from = rowReads(h)
+    const first = refused(h, version, FIELDS)
+    await settle()
+    await advance(0)
+    await first.settled
+    // Ключ і вигляд за вимогою: дві відкинуті поспіль, пауза 200 мс.
+    expect(rowReads(h) - from).toBe(2)
+    cancel(card)
+    const second = refused(h, version, FIELDS)
+    await settle()
+    await advance(0)
+    await second.settled
+    expect(rowReads(h) - from).toBe(3)
+    // Пауза подвоюється з кожною відкинутою; восьма закриває сесію.
+    expect(await readTimes(h, 40_000, 100)).toEqual([
+      200, 1_000, 2_600, 5_800, 12_200,
+    ])
+    expect(h.inspect.versionEpochs().unavailable).toBe(true)
+  })
+})

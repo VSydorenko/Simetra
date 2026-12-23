@@ -1988,6 +1988,21 @@ export function createOverlay(deps: {
   }
 
   /**
+   * У `commit` осідання перечитування ключа, якому відмовлено в записі:
+   * ключ не прочитано — виглядам об'єкта лишається вимога, інакше застаріле
+   * значення стояло б до інтервалу. Епоха наступна, бо читання, що вже
+   * летить, могло стартувати до відмови.
+   */
+  function requireUnread(entry: JournalEntry, outcome: RereadOutcome) {
+    if (outcome.kind === "read") return
+    if (current === undefined)
+      throw new Error("a re-read settles outside its commit")
+    current.markViews(entry.object, {
+      unconfirmedSince: session.epochs.next(),
+    })
+  }
+
+  /**
    * The one retry of the version path (`client-write.md` «Конфлікт»): the key is
    * re-read by key — the card form for a lazy field — and in the `commit`
    * that settles the re-read the cells are checked against the row the
@@ -2005,6 +2020,8 @@ export function createOverlay(deps: {
       form: lazy ? "card" : "list",
       onCommit: atScope((outcome) => {
         queueMicrotask(sendQueued)
+        // Вимога — виглядам, а не спробі: як і в `fail`, її ставить і мертва спроба.
+        requireUnread(entry, outcome)
         // Осідання першого `run`: повтор бере нову оренду.
         unlease(attempt)
         if (!attempt.live && !afterCancel()) {
@@ -2093,7 +2110,8 @@ export function createOverlay(deps: {
       // його строку `REREAD_TIMEOUT_MS` (`client-write.md` «Черга ключа запису й доказ бази»).
       deps.reread(entry.object, entry.key, {
         form: lazy ? "card" : "list",
-        onCommit: atScope(() => {
+        onCommit: atScope((outcome) => {
+          requireUnread(entry, outcome)
           release(entry, attempt)
           queueMicrotask(sendQueued)
         }),
