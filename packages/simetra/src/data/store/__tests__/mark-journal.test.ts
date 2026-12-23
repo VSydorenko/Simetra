@@ -262,6 +262,15 @@ describe("the window of the root-create exception", () => {
     expectClean(on.journal)
   })
 
+  it("does not excuse a value accepted before it from a mark before it", () => {
+    on.barrier()
+    on.put()
+    on.buryObject()
+    on.windows.add(S)
+    on.purge(T)
+    expect(found(on.journal)).toEqual(all("buryObject"))
+  })
+
   it("does not excuse the pair from the barrier of its lift", () => {
     open()
     on.put()

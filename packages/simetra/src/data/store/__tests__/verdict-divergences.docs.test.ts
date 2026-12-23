@@ -318,6 +318,7 @@ describe("the direction is computed from the two literals", () => {
     ["no tail, partly updated", tail(partly), partly, "непорівнянно"],
     ["no tail, a field less", tail(partly), fresh, "непорівнянно"],
     ["asks for the read that was", asks(7), asks(3), "непорівнянно"],
+    ["asked for a read that was done", asks(3), kept, undefined],
     ["asks for an older read", asks(9), asks(7), "непорівнянно"],
     ["gives a row in the result", kept, answered, "послаблює"],
     ["drops the hint", hint, kept, "посилює"],
