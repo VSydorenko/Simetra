@@ -345,7 +345,8 @@ key in such a table through `sourceKeys`.
   in a closed schema, and the function calls the wrapper. Adding the scope kind
   to a project whose SQL already calls the function directly is refused and
   writes nothing: write the kind into `project.meta.json` yourself with the
-  `id` the refusal prints, then make the replacements it names.
+  `id` the refusal prints, remove the record of the function from its
+  `.functions.json`, if there is one, then make the replacements it names.
 - **Grants.** The application role that applies the metadata owns the rights
   functions (`SECURITY DEFINER`), so it needs `USAGE` on the schema of
   every source and role table, `SELECT` on every such table, and, when a table has row level security enabled,
