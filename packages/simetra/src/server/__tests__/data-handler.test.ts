@@ -1017,7 +1017,7 @@ describe("createDataHandler: steps 4–6", () => {
     ])
   })
 
-  it("a run result over the response budget has changes and no rows", async () => {
+  it("a run result over the response budget has changes and omits the rows", async () => {
     const { handle } = await harness((text) =>
       text.endsWith("AS r")
         ? {
@@ -1036,8 +1036,11 @@ describe("createDataHandler: steps 4–6", () => {
         : undefined
     )
     const value = valueOf(await handle(session, runOf(createClient), HTTP))
-    expect(value).not.toHaveProperty("rows")
-    expect(value).toHaveProperty("changes")
+    expect(value).toMatchObject({ rowsOmitted: true, changes: [{ id: ID }] })
+    const { operations } = value as { operations: object[] }
+    expect(operations).toStrictEqual([
+      { previousVersion: null, writtenVersion: 1 },
+    ])
   })
 
   it("run returns wire rows and changes; the call is fullTabularArrays", async () => {
@@ -1046,7 +1049,13 @@ describe("createDataHandler: steps 4–6", () => {
     const value = valueOf(await handle(session, runOf(createClient), HTTP))
     expect(run.mock.calls[0]?.[2]).toStrictEqual({ fullTabularArrays: true })
     expect(value).toStrictEqual({
-      rows: [{ id: ID, version: "1", code: "A", company_id: COMPANY }],
+      operations: [
+        {
+          row: { id: ID, version: "1", code: "A", company_id: COMPANY },
+          previousVersion: null,
+          writtenVersion: 1,
+        },
+      ],
       changes: [
         expect.objectContaining({
           object: client.id,
@@ -1055,8 +1064,6 @@ describe("createDataHandler: steps 4–6", () => {
         }),
       ],
       epoch: HARNESS_EPOCH,
-      previousVersions: [null],
-      writtenVersions: [1],
     })
     expect(calls.run).toBe(1)
   })
@@ -1221,15 +1228,13 @@ describe("createDataHandler: steps 4–6", () => {
       { fate: "unknown" },
     ],
     [
-      "run rows do not match the operations",
+      "run elements do not match the operations",
       {
         run: () =>
           Promise.resolve({
-            rows: [],
+            operations: [],
             changes: [],
             epoch: HARNESS_EPOCH,
-            previousVersions: [],
-            writtenVersions: [],
           }),
       },
       runOf(createClient),
@@ -1309,9 +1314,9 @@ describe("createDataHandler: steps 4–6", () => {
           const result = await runtime.run(...args)
           return {
             ...result,
-            rows: result.rows.map((row) => ({
-              ...row,
-              version: "not a number",
+            operations: result.operations.map((item) => ({
+              ...item,
+              row: { ...item.row, version: "not a number" },
             })),
           }
         },
@@ -1418,11 +1423,9 @@ describe("createDataHandler: steps 4–6", () => {
       viewKeeping(runtime, {
         run: () =>
           Promise.resolve({
-            rows: [row],
+            operations: [{ row, previousVersion: null, writtenVersion: 1 }],
             changes: [],
             epoch: RUN_EPOCH,
-            previousVersions: [null],
-            writtenVersions: [1],
           }),
       }),
       { diagnostics: log.diagnostics }
@@ -1435,11 +1438,15 @@ describe("createDataHandler: steps 4–6", () => {
       )
     )
     expect(value).toStrictEqual({
-      rows: [{ id: ID, version: "1", code_col: "A" }],
+      operations: [
+        {
+          row: { id: ID, version: "1", code_col: "A" },
+          previousVersion: null,
+          writtenVersion: 1,
+        },
+      ],
       changes: [],
       epoch: RUN_EPOCH,
-      previousVersions: [null],
-      writtenVersions: [1],
     })
     expect(log.causes()).toHaveLength(0)
   })
@@ -1711,7 +1718,9 @@ describe("expectedValues in wire form", () => {
       )
     )
     // Версія під замком ядра доходить до дроту, а не версія клієнта.
-    expect(value).toMatchObject({ previousVersions: [7], writtenVersions: [8] })
+    expect(value).toMatchObject({
+      operations: [{ previousVersion: 7, writtenVersion: 8 }],
+    })
     expect(db.calls).toContainEqual({
       text: 'SELECT "public"."link_save"($1::jsonb, $2::bigint, $3::jsonb) AS r',
       params: [

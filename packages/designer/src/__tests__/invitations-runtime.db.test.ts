@@ -170,7 +170,7 @@ describe("invitations through the runtime", () => {
                 const value = (
                   response as {
                     value: {
-                      rows: Record<string, unknown>[]
+                      operations: { row: Record<string, unknown> }[]
                       changes: { object: string; operation: string }[]
                     }
                   }
@@ -180,7 +180,7 @@ describe("invitations through the runtime", () => {
                   "create",
                   "create",
                 ])
-                const issued = value.rows[2]!
+                const issued = value.operations[2]!.row
                 expect(Object.keys(issued).sort()).toEqual([
                   "expiresAt",
                   "secret",

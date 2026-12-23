@@ -4,6 +4,7 @@ import {
   diagnosticEventSchema,
   runtimeCatalogSchema,
   type CommandError,
+  type CommandResult,
   type Operation,
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -95,7 +96,13 @@ describe("command transaction", () => {
       { release: false },
     ])
     expect(result).toEqual({
-      rows: [{ ref: ID, version: 1, code: "A", company: COMPANY }],
+      operations: [
+        {
+          row: { ref: ID, version: 1, code: "A", company: COMPANY },
+          previousVersion: null,
+          writtenVersion: 1,
+        },
+      ],
       changes: [
         {
           object: CLIENT,
@@ -107,8 +114,6 @@ describe("command transaction", () => {
         },
       ],
       epoch: VERSION_EPOCH,
-      previousVersions: [null],
-      writtenVersions: [1],
     })
   })
 
@@ -216,10 +221,12 @@ describe("command transaction", () => {
       COMMIT,
       { release: false },
     ])
-    expect(result.rows.map((r) => [r!.ref, r!.version])).toEqual([
-      [ID, 3],
-      [OTHER, 4],
-    ])
+    expect(result.operations.map(({ row: r }) => [r!.ref, r!.version])).toEqual(
+      [
+        [ID, 3],
+        [OTHER, 4],
+      ]
+    )
     expect(result.changes.map((c) => [c.id, c.operation])).toEqual([
       [ID, "update"],
       [OTHER, "markDeletion"],
@@ -258,7 +265,7 @@ describe("command transaction", () => {
 
   // «Після» — версія з відповіді ядра власної фази. Версії відповідей різні,
   // тож зсув позицій чи версія «до» на її місці видні.
-  describe("writtenVersions of the result", () => {
+  describe("writtenVersion of the result", () => {
     const operation = (action: string, id: string, rest: object = {}) =>
       ({
         action,
@@ -287,8 +294,32 @@ describe("command transaction", () => {
         }),
         operation("markDeletion", ID, { mark: true }),
       ])
-      expect(result.writtenVersions).toEqual([72, 61])
-      expect(result.previousVersions).toEqual([41, 2])
+      expect(result.operations.map((o) => o.writtenVersion)).toEqual([72, 61])
+      expect(result.operations.map((o) => o.previousVersion)).toEqual([41, 2])
+    })
+
+    // Рядок і обидві версії елемента — однієї операції: літерали різні в
+    // кожній позиції, тож зсув чи обмін сусідніх видно.
+    it("an element joins the row and both versions of its own operation", async () => {
+      const { runtime } = await setup(cores)
+      const result = await runtime.run(session, [
+        create,
+        operation("update", OTHER, {
+          values: { code: "B" },
+          expectedValues: { code: "A" },
+        }),
+        operation("delete", OTHER, { expectedVersion: 72 }),
+      ])
+      expect(
+        result.operations.map(({ row, ...versions }) => ({
+          ref: row!.ref,
+          ...versions,
+        }))
+      ).toEqual([
+        { ref: ID, previousVersion: null, writtenVersion: 61 },
+        { ref: OTHER, previousVersion: 41, writtenVersion: 72 },
+        { ref: OTHER, previousVersion: 72, writtenVersion: null },
+      ])
     })
 
     it("a create has it, a delete has none", async () => {
@@ -297,7 +328,7 @@ describe("command transaction", () => {
         create,
         operation("delete", OTHER),
       ])
-      expect(result.writtenVersions).toEqual([61, null])
+      expect(result.operations.map((o) => o.writtenVersion)).toEqual([61, null])
       // Набір змін версію видаленого рядка несе далі.
       expect(result.changes.map((c) => c.version)).toEqual([61, 72])
     })
@@ -305,7 +336,7 @@ describe("command transaction", () => {
 
   // «До» — версія рядка під замком першої фази (`docs/architecture/posting.md`
   // «Версія «до»»): за полями її знає лише ядро, на решті шляхів — T3.
-  describe("previousVersions of the result", () => {
+  describe("previousVersion of the result", () => {
     const update = (id: string, extra: object = {}): Operation => ({
       action: "update",
       object: CLIENT,
@@ -333,9 +364,9 @@ describe("command transaction", () => {
     it("a batch of two updates by fields: each position has the version of its own row", async () => {
       const { runtime } = await setup(saveOf({ [ID]: 41, [OTHER]: 52 }))
       const result = await runtime.run(session, [byFields(ID), byFields(OTHER)])
-      expect(result.previousVersions).toEqual([41, 52])
+      expect(result.operations.map((o) => o.previousVersion)).toEqual([41, 52])
       // Обгортка далі фази не йде.
-      expect(result.rows).toEqual([
+      expect(result.operations.map(({ row }) => row)).toEqual([
         { ref: ID, version: 90, code: "A", company: COMPANY },
         { ref: OTHER, version: 90, code: "A", company: COMPANY },
       ])
@@ -348,7 +379,7 @@ describe("command transaction", () => {
     it("an update by version gives the version it sent", async () => {
       const { runtime } = await setup(saveOf({}))
       const result = await runtime.run(session, update(ID))
-      expect(result.previousVersions).toEqual([2])
+      expect(result.operations.map((o) => o.previousVersion)).toEqual([2])
     })
 
     it("an inheriting update gives the version the earlier operation left", async () => {
@@ -357,13 +388,13 @@ describe("command transaction", () => {
         update(ID),
         { ...update(ID), expectedVersion: undefined } as Operation,
       ])
-      expect(result.previousVersions).toEqual([2, 90])
+      expect(result.operations.map((o) => o.previousVersion)).toEqual([2, 90])
     })
 
     it("a create after another operation of the same key is still null", async () => {
       const { runtime } = await setup(saveOf({}))
       const result = await runtime.run(session, [update(ID), create])
-      expect(result.previousVersions).toEqual([2, null])
+      expect(result.operations.map((o) => o.previousVersion)).toEqual([2, null])
     })
 
     // Старий `save` у базі (голий рядок) чи обгортка без версії: запасне
@@ -483,7 +514,7 @@ describe("command transaction", () => {
       { release: false },
     ])
     // Ядро відповіло рядком версії 1: «до» — звірена версія з дроту.
-    expect(result.previousVersions).toEqual([5])
+    expect(result.operations.map((o) => o.previousVersion)).toEqual([5])
   })
 
   // Р-D1-11: перехід публікації — окрема функція ядра з дією-іменем, а
@@ -503,8 +534,8 @@ describe("command transaction", () => {
         expectedVersion: 5,
       })
       // Рядок відповіді — вже версія 6: «до» — звірена версія з дроту.
-      expect(result.previousVersions).toEqual([5])
-      expect(result.writtenVersions).toEqual([6])
+      expect(result.operations.map((o) => o.previousVersion)).toEqual([5])
+      expect(result.operations.map((o) => o.writtenVersion)).toEqual([6])
       expect(db.calls).toEqual([
         ...OPEN,
         context(action, "page", ID),
@@ -757,8 +788,8 @@ describe("command transaction", () => {
       code: "command.unavailable",
       fate: "unknown",
     })
-    const [again] = (await Promise.all(nested)) as { rows: unknown[] }[]
-    expect(again!.rows).toEqual([
+    const [again] = (await Promise.all(nested)) as CommandResult[]
+    expect(again!.operations.map(({ row }) => row)).toEqual([
       { ref: ID, version: 1, code: "A", company: COMPANY },
     ])
     expect(
@@ -866,7 +897,7 @@ describe("command transaction", () => {
       }
     }
     const result = await runtime.run(session, create)
-    expect(result.rows).toEqual([
+    expect(result.operations.map(({ row }) => row)).toEqual([
       { ref: ID, version: 1, code: "A", company: COMPANY },
     ])
     expect(db.calls.at(-1)).toEqual({ release: false })
@@ -1080,17 +1111,22 @@ describe("command transaction", () => {
       create,
       { ...create, id: OTHER },
     ])
-    expect(result.rows.map((r) => [r!.ref, r!.version])).toEqual([
-      [ID, 2],
-      [OTHER, 3],
-    ])
+    expect(result.operations.map(({ row: r }) => [r!.ref, r!.version])).toEqual(
+      [
+        [ID, 2],
+        [OTHER, 3],
+      ]
+    )
     expect(result.changes.map((c) => [c.id, c.version])).toEqual([
       [ID, 2],
       [OTHER, 3],
     ])
     // Зайва позиція відкоченої спроби дала б відмову схеми вже після `COMMIT`.
-    expect(result.previousVersions).toEqual([null, null])
-    expect(result.writtenVersions).toEqual([2, 3])
+    expect(result.operations.map((o) => o.previousVersion)).toEqual([
+      null,
+      null,
+    ])
+    expect(result.operations.map((o) => o.writtenVersion)).toEqual([2, 3])
   })
 
   it("destroys the connection when ROLLBACK fails", async () => {
@@ -1221,7 +1257,13 @@ describe("scope root creation", () => {
       { release: false },
     ])
     expect(result).toEqual({
-      rows: [{ ref: ROOT, version: 1, code: "A" }],
+      operations: [
+        {
+          row: { ref: ROOT, version: 1, code: "A" },
+          previousVersion: null,
+          writtenVersion: 1,
+        },
+      ],
       changes: [
         {
           object: ORGANIZATION,
@@ -1233,8 +1275,6 @@ describe("scope root creation", () => {
         },
       ],
       epoch: HARNESS_EPOCH,
-      previousVersions: [null],
-      writtenVersions: [1],
     })
   })
 
@@ -1265,7 +1305,9 @@ describe("scope root creation", () => {
       ])
     )
     expect(ids).toHaveBeenCalledTimes(1)
-    expect(result.rows).toEqual([{ ref: ROOT, version: 1 }])
+    expect(result.operations.map(({ row }) => row)).toEqual([
+      { ref: ROOT, version: 1 },
+    ])
     expect(result.changes).toEqual([
       {
         object: BRANCH,
@@ -1468,7 +1510,7 @@ describe("rights self-assignment", () => {
       // `subject` — учасник самого користувача сесії.
       values: { subject: MEMBER, role: ROLE_ID },
     })
-    expect(result.rows.map((r) => r!.ref)).toEqual([ID])
+    expect(result.operations.map(({ row: r }) => r!.ref)).toEqual([ID])
     expect(db.calls).toEqual([
       ...OPEN,
       context("administerRights", "rights_assignment", ID),

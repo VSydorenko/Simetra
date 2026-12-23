@@ -73,38 +73,55 @@ export const isIssueRow = (row: unknown): boolean =>
     (schema) => schema.safeParse(row).success
   )
 
+/**
+ * The schema of one element of a run result over the schema of its row: the
+ * source of {@link RunOperationResult} and of the wire form.
+ */
+// Тип процесу й схема дроту — з однієї форми: поле, додане лише в одне з
+// місць, інакше дійшло б до клієнта неперевіреним.
+export const runOperationResultSchema = <Row extends z.ZodType>(row: Row) =>
+  z.strictObject({
+    /**
+     * A catalog row, the issue row of an issue operation
+     * (`ISSUE_ROW_SCHEMAS`, told apart by the operation's position), or `null`
+     * for an operation without a row visible to its actor
+     * (`isRowlessOperation`).
+     */
+    row: row.nullable(),
+    /**
+     * The version the row had before the operation: the version under the lock
+     * of its first phase, so a foreign change between the client's read and an
+     * `update` by fields shows here. In a batch it is the version the earlier
+     * operation of the same row left; reopening a posted document does not
+     * change it. `null` for an action without a version before it
+     * (`ACTIONS_WITHOUT_PREVIOUS_VERSION`). It is only in the result: not in
+     * `changes`, signals or hook arguments.
+     */
+    previousVersion: z.int().nullable(),
+    /**
+     * The version the own phase of the operation left on the row. It is taken
+     * before `onWrite` and the posting events: a hook that writes the same row
+     * does not change it. The next command that sends it gets
+     * `command.conflict` when it is judged by version; an `update` judged by
+     * fields gets it only when the hook changed those fields. The value of the
+     * hook stays either way. `null` for an action that leaves no row with a
+     * version (`ACTIONS_WITHOUT_WRITTEN_VERSION`). Like `previousVersion`, it
+     * is only in the result.
+     */
+    writtenVersion: z.int().nullable(),
+  })
+
+/** The result of one operation of a command: its row and both its versions. */
+export type RunOperationResult<Row = Record<string, unknown>> = z.infer<
+  ReturnType<typeof runOperationResultSchema<z.ZodType<Row>>>
+>
+
 /** The outcome of a command. */
 export interface CommandResult {
-  /**
-   * One row per input operation, in input order: a catalog row, the issue
-   * row of an issue operation (`ISSUE_ROW_SCHEMAS`, told apart by the
-   * operation's position), or `null` for an operation without a row visible
-   * to its actor (`isRowlessOperation`).
-   */
-  rows: (Record<string, unknown> | null)[]
+  /** One element per input operation, in input order. */
+  operations: RunOperationResult[]
   /** Every phase, `ctx.run` included, in the order the core was called. */
   changes: Change[]
-  /**
-   * The version the row had before each operation, by position: the version
-   * under the lock of the operation's first phase, so a foreign change between
-   * the client's read and an `update` by fields shows here. In a batch it is
-   * the version the earlier operation of the same row left; reopening a posted
-   * document does not change it. `null` for an action without a version before
-   * it (`ACTIONS_WITHOUT_PREVIOUS_VERSION`). It is only in the result: not in
-   * `changes`, signals or hook arguments.
-   */
-  previousVersions: (number | null)[]
-  /**
-   * The version the own phase of each operation left on the row, by position.
-   * It is taken before `onWrite` and the posting events: a hook that writes the
-   * same row does not change it. The next command that sends it gets
-   * `command.conflict` when it is judged by version; an `update` judged by
-   * fields gets it only when the hook changed those fields. The value of the
-   * hook stays either way. `null` for an action that leaves no row with a
-   * version (`ACTIONS_WITHOUT_WRITTEN_VERSION`). Like `previousVersions`, it is
-   * only in the result.
-   */
-  writtenVersions: (number | null)[]
   /**
    * The row version epoch, read in the command transaction after its writes
    * (`docs/architecture/client-write.md` «Версія рядка»): versions compare only within one epoch. A
