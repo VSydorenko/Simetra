@@ -480,7 +480,9 @@ export const HOLDER_READER_ID = uuid(98650)
  * таблиця з поліморфним ключем. Порядок міток під `"C"` — `org2`,
  * `org_member`, `orga` — інший, ніж під glibc (`orga` друга) і під ICU
  * (`org_member` перша). Рухи документа лишають пару
- * порожньою; роль `HolderReader` читає всі три регістри.
+ * порожньою. Решта вимірів `TaskHours` названа псевдонімами, міткою блоку й
+ * змінними `balance_check`: його колонки — теж змінні plpgsql. Роль
+ * `HolderReader` читає всі три регістри.
  */
 export function holderDimensionLayer(): Layer {
   const holder = (n: number) => ({
@@ -494,10 +496,20 @@ export function holderDimensionLayer(): Layer {
       ["Catalog", "Orga"]
     ),
   })
+  const internals = ["s", "b", "shell", "p_id", "v_codes", "v_old"].map(
+    (physicalName, i) => ({
+      id: uuid(98660 + i),
+      name: `internal${i}`,
+      physicalName,
+      type: "Integer",
+    })
+  )
   return {
     "catalogs/Org2/Org2.meta.json": catalog(uuid(98651), "Org2", "org2"),
     "catalogs/Orga/Orga.meta.json": catalog(uuid(98657), "Orga", "orga"),
-    [TASK_HOURS_FILE]: { dimensions: [holder(98652), REGION, GRADE] },
+    [TASK_HOURS_FILE]: {
+      dimensions: [holder(98652), REGION, GRADE, ...internals],
+    },
     [TURNOVER_FILE]: { dimensions: [holder(98653)] },
     "information-registers/HolderRate/HolderRate.meta.json": {
       id: uuid(98654),
