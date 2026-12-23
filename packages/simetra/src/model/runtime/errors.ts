@@ -83,8 +83,8 @@ export const LIMIT_REASONS = {
   baseUnread: "base-unread",
   /**
    * `markDeletion` of a row with more subordinate rows than the transaction
-   * may still spread the mark to: at most 50 (`MARK_TARGETS_MAX`) for all
-   * operations of a batch together, fewer when hooks have already started
+   * may still spread the mark to: `MARK_TARGETS_MAX` for all operations of a
+   * batch together, fewer when hooks have already started
    * nearly `BATCH_MAX` phases with `ctx.run`. Mark in parts, from the bottom
    * up, one command per part: first the lower groups and subordinate rows,
    * then this row. A row that already has the requested mark is not counted.
