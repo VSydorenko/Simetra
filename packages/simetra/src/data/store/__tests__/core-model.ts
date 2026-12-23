@@ -6169,13 +6169,13 @@ export const RIGHTS_BUDGET_MS = 600_000
  * судять О1–О4. `CORE_MODEL_RUNS` діє в обох режимах.
  */
 // Закріплено рішенням архітекторки 25.11: зелені на повному числі прогонів.
-// Сид запису — 107, не 2: поля, рівні базі, вже не йдуть, і шлях сида 2 не
+// Сид запису — 126, не 2: поля, рівні базі, вже не йдуть, і шлях сида 2 не
 // дає ні відмови `fields` від CAS, ні стирання повторною «рядка немає».
 export const PINNED_SEEDS = {
   plain: 1,
   rights: 1,
   signals: 1,
-  write: 107,
+  write: 126,
   wide: 1,
 } as const
 export const searchOracles = process.env.CORE_MODEL_SEED === "random"

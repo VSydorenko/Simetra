@@ -597,11 +597,11 @@ export function createWriteModel(deps: WriteModelDeps) {
    * too — or the confirming re-read of a refusal surely holds it; `unsure`
    * while the model cannot tell that re-read from another read by the key.
    */
-  const keyState = (key: Key, record = true): "busy" | "free" | "unsure" => {
+  const keyState = (key: Key, record = true, judged = false) => {
     const own = calls.filter((c) => c.key === key).flatMap((c) => c.attempts)
     if (own.some((a) => a.result === undefined)) return "busy"
     const rereads = own.map((a) => rereadOf(a, record))
-    if (record)
+    if (judged)
       countReread(writeCounters.rereads.call, own, rereads, deps.now())
     if (rereads.includes("pending")) return "busy"
     return rereads.includes("unsure") ? "unsure" : "free"
@@ -671,10 +671,10 @@ export function createWriteModel(deps: WriteModelDeps) {
           (c.action === given.action &&
             carriesAll({ ...edit(c), values: given.values }, edit(c))))
     )
-    // `noop` у журнал не стає: ні черги, ні бази, ні суду запису він не міняє,
-    // тож і перечитувань Ж4 за нього не рахує.
+    // `noop` у журнал не стає; без покритої відмови чи після закриття Ж4 ключа не судить.
     const joins = !isNoop({ values: given.values, base: given.baseValues })
-    const key = keyState(given.key, joins)
+    const judged = joins && covered.length > 0 && !deps.closed()
+    const key = keyState(given.key, joins, judged)
     // Межа журналу (`client-data.md` «Сховища, власність рядка й версія», `CoreLimits.journalMax`): рахує мутації журналу; новий запис росте
     // журнал, коли стає в чергу чи не замінює жодної відмови.
     const count = calls.filter(inJournal).length
