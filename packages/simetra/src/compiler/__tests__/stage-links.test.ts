@@ -458,6 +458,14 @@ CREATE FUNCTION public.outer_fn(n numeric DEFAULT public.inner_fn()) RETURNS num
     expect(found.map((d) => d.params?.register)).toEqual(["Stock"])
   })
 
+  it("a view column named like a function that reads the register is refused (fail-closed)", async () => {
+    const found = await reads(
+      "SELECT v.leaf_fn FROM public.v_items v ORDER BY 1",
+      `${LEAF}\nCREATE VIEW public.v_items AS SELECT i.leaf_fn FROM (SELECT 1 AS leaf_fn) i;`
+    )
+    expect(found).toHaveLength(1)
+  })
+
   it("every overload of a called name is judged (fail-closed)", async () => {
     const found = await reads(
       "SELECT public.helper() ORDER BY 1",
@@ -467,8 +475,8 @@ CREATE FUNCTION public.helper(n int) RETURNS numeric LANGUAGE sql STABLE SET sea
     expect(found).toHaveLength(1)
   })
 
-  // Чого обхід не простежує, те не проходить мовчки: відмовляє інший суддя,
-  // борг теж.
+  // Виклик поза моделлю й непрочитане тіло обхід не простежує: їх відмовляє
+  // інший суддя, борг теж.
   it.each([
     [
       "a body with dynamic text",

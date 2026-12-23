@@ -4685,8 +4685,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Блок запиту рухів у рядку ${p.line} читає регістр накопичення "${p.register}" (${p.relation}) прямо або через подання чи функцію`,
     hint: {
-      en: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement. Every overload of a called function counts: if only another overload reads the register, give the function you call its own name.",
-      uk: "Запит рухів виконується один раз до замків ключів, тож його рядки не мають залежати від залишків регістра: читайте лише документи й довідники або використайте рух конструктора. Рахується кожне перевантаження функції, яку кличе запит: якщо регістр читає лише інше перевантаження, дайте своїй функції окреме ім'я.",
+      en: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement. Every overload of a called function counts: if only another overload reads the register, give the function you call its own name. In a view `x.f` also counts as a call of function `f`: if `f` is a column, rename the column or the function.",
+      uk: "Запит рухів виконується один раз до замків ключів, тож його рядки не мають залежати від залишків регістра: читайте лише документи й довідники або використайте рух конструктора. Рахується кожне перевантаження функції, яку кличе запит: якщо регістр читає лише інше перевантаження, дайте своїй функції окреме ім'я. У поданні запис `x.f` теж рахується викликом функції `f`: якщо `f` — колонка, перейменуйте колонку або функцію.",
     },
   },
   "posting.recorder-not-allowed": {
