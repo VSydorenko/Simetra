@@ -62,12 +62,10 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
   refused with `command.invalid`, reason `object-module`, until a later
   version: the tools do not load modules, so its hooks would not run. Run
   such a command through the application.
-  `markDeletion` also writes the subordinate rows (children in the hierarchy,
-  rows of catalogs whose `owners` name it, at any depth), so it is refused the
-  same way when any of those catalogs has a module; `object` names it.
-  One transaction marks at most 50 subordinate rows; past that the call gets
-  `command.invalid`, reason `subordinates-too-many`: mark in parts, one call
-  per part, from the bottom up.
+  `markDeletion` also writes the subordinate rows, so it is refused the same
+  way when any catalog that may hold them has a module; `object` names it.
+  Which rows are subordinate, the limit and the refusals: `SKILL.md`,
+  "Deletion mark on subordinate rows".
   Creating a scope root whose creator receives a role (with or without
   `creatorMember`) also inserts the creator's membership row, so it needs both
   `--allow-data-write` and `--allow-rights-write`, and it is refused the same
