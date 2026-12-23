@@ -58,6 +58,21 @@ function list(flag: string, value: string): string[] {
   return items
 }
 
+/**
+ * `--allow` ділить за комою й лапок не читає (відоме обмеження): ім'я з комою
+ * розпалося б на шматки. Розрізане ім'я видно з непарної кількості `"` —
+ * лапка всередині імені подвоєна, тож ціле має парну.
+ */
+function allowItems(value: string): string[] {
+  const items = list("allow", value)
+  const cut = items.find((item) => item.split('"').length % 2 === 0)
+  if (cut !== undefined)
+    throw new UsageError(
+      `--allow cannot take a name with a comma: ${cut} is only a part of a quoted name. Rule: --allow splits its value on commas and does not read quotes. Fix: pass allow as a list through MCP, one element per plan item (the apply tool of \`simetra mcp\`). Nothing changed.`
+    )
+  return items
+}
+
 export function takesJsonInput(tool: Tool): boolean {
   return !ERGONOMIC.has(tool.name)
 }
@@ -164,9 +179,7 @@ export async function cliInput(
         ...(args["plan-hash"] === undefined
           ? {}
           : { planHash: args["plan-hash"] }),
-        ...(args.allow === undefined
-          ? {}
-          : { allow: list("allow", args.allow) }),
+        ...(args.allow === undefined ? {} : { allow: allowItems(args.allow) }),
         ...(args.rehearse === true ? { rehearse: true } : {}),
         ...(lockTimeout === undefined
           ? {}

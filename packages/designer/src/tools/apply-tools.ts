@@ -17,6 +17,8 @@ import { PLATFORM_VERSION } from "simetra/model"
 import {
   buildPlan,
   checkPermissions,
+  DRIFT_PERMISSION,
+  PERMISSION_KINDS,
   checkOwnerAttributes,
   checkRoles,
   desiredForApply,
@@ -38,6 +40,7 @@ import {
   type ExecuteOutcome,
   type ImplicitLock,
   type PermissionItem,
+  type PermissionKind,
   type PlanArtifact,
   type PlanStep,
   type PromotionInput,
@@ -444,10 +447,32 @@ function versionMismatches(
 
 const timeoutMs = z.number().int().positive()
 
+/**
+ * Форми пунктів `allow` для опису поля. `Record` за видом: новий вид спільного
+ * переліку без форми тут не скомпілюється.
+ */
+const ALLOW_FORMS: Readonly<Record<PermissionKind, readonly string[]>> = {
+  "access:": [
+    "access:<schema>.<relation>",
+    "access:function:<schema>.<name>",
+    "access:schema:<name>",
+    "access:type:<schema>.<name>",
+  ],
+  "delete:": ["delete:<table>.<constraint>"],
+  "update:": ["update:<table>.<constraint>"],
+  "remove:": ["remove:<table>"],
+  "repair:": ["repair:<table>"],
+}
+
+/** Id кроку, дрейф чи пункт виду зі спільного переліку плану. */
+const ALLOW_ITEM = new RegExp(
+  `^(?:s[1-9][0-9]*|${DRIFT_PERMISSION}|(?:${PERMISSION_KINDS.join("|")}).+)$`
+)
+
 export const applyTool = defineTool({
   name: "apply",
   description:
-    "Apply a reviewed plan file to the live database in one transaction, or rehearse it (rolled back; still takes the plan's locks). A rehearsal also builds the desired shadow and proves the resulting state with the engine on the same connection, holding the plan's locks a little longer; a successful rehearsal writes its report to plans/<from>-<to>.rehearsal.json next to the plan. Needs the plan's hash; destructive and relaxing steps need `allow` by id, drift needs `drift`, a right wider than the target gives now needs its access: item, and a promotion needs its access:, delete:, update:, remove: and repair: items and a valid report from a rehearsal on a copy of the target with data.",
+    "Apply a reviewed plan file to the live database in one transaction, or rehearse it (rolled back; still takes the plan's locks). A rehearsal also builds the desired shadow and proves the resulting state with the engine on the same connection, holding the plan's locks a little longer; a successful rehearsal writes its report to plans/<from>-<to>.rehearsal.json next to the plan. Needs the plan's hash; destructive and relaxing steps need `allow` by id, drift needs `drift`, a right wider than the target gives now needs its access: item, and a promotion needs every item the plan lists and a valid report from a rehearsal on a copy of the target with data.",
   input: z.strictObject({
     plan: z.string().min(1).meta({
       description:
@@ -458,15 +483,10 @@ export const applyTool = defineTool({
       .regex(/^[0-9a-f]{64}$/)
       .meta({ description: "planHash of the reviewed plan." }),
     allow: z
-      .array(
-        z
-          .string()
-          .regex(/^(?:s[1-9][0-9]*|drift|(?:access|delete|remove|repair):.+)$/)
-      )
+      .array(z.string().regex(ALLOW_ITEM))
       .optional()
       .meta({
-        description:
-          "Plan items to permit: step ids (s1, s2, …), drift, access:<table>, access:function:<schema>.<name>, access:schema:<name>, access:type:<schema>.<name>, delete:<table>.<constraint>, remove:<table>, repair:<table>.",
+        description: `Plan items to permit: step ids (s1, s2, …), ${DRIFT_PERMISSION}, ${PERMISSION_KINDS.flatMap((kind) => ALLOW_FORMS[kind]).join(", ")}.`,
       }),
     rehearse: z.boolean().optional(),
     lockTimeoutMs: timeoutMs.optional(),

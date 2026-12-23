@@ -497,6 +497,31 @@ describe("cli adapter", TOOL_PIPELINE, () => {
       ).rejects.toThrow("apply needs the plan file")
     })
 
+    it("refuses a name with a comma in --allow and points to the MCP list", async () => {
+      const run = async (allow: string) =>
+        runTool(
+          tool("apply"),
+          {
+            _: ["plans/initial-0123456789ab.plan.json", await project()],
+            "plan-hash": hash,
+            allow,
+            yes: true,
+          },
+          noStdin,
+          process.cwd(),
+          env
+        )
+      const cut = await run('s1,update:app.items."fk (a,b)"')
+      expect(cut.exitCode).toBe(2)
+      expect(cut.stderr).toContain('update:app.items."fk (a')
+      expect(cut.stderr).toContain("splits its value on commas")
+      expect(cut.stderr).toContain("allow as a list through MCP")
+      // Лапки без коми розрізу не дають: до відмови через файл плану
+      const whole = await run('update:app."odd ""name""".fk')
+      expect(whole.stderr).not.toContain("on commas")
+      expect(whole.stderr).toContain("Plan file not found")
+    })
+
     it("an allow item that is neither a step id nor drift is an input error", async () => {
       const r = await runTool(
         tool("apply"),

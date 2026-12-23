@@ -10,6 +10,7 @@ import {
   requiredPermissions,
   type DriftReport,
   type EngineAction,
+  type PermissionItem,
   type PlanStep,
   type StepClass,
 } from "simetra/schema"
@@ -868,14 +869,16 @@ describe("requiredPermissions", () => {
 
   it("orders permissions drift, access, delete, remove, then steps", () => {
     // Пункти промоції подано врозсип: порядок задає сам `requiredPermissions`
-    const items = [
-      "remove:app.b",
-      "delete:app.x.x_fkey",
-      "access:app.z",
-      "remove:app.a",
-      "access:app.a",
-      "delete:app.a.a_fkey",
-    ].map((token) => ({ token, summary: [] }))
+    const items = (
+      [
+        "remove:app.b",
+        "delete:app.x.x_fkey",
+        "access:app.z",
+        "remove:app.a",
+        "access:app.a",
+        "delete:app.a.a_fkey",
+      ] as const
+    ).map((token) => ({ token, summary: [] }))
     expect(
       requiredPermissions({
         steps: classifySteps([dropTrigger], UNIQUE, parse),
@@ -1135,12 +1138,12 @@ describe("checkPermissions", () => {
   })
 
   describe("with promotion items", () => {
-    const permissionItems = [
+    const permissionItems: PermissionItem[] = [
       { token: "delete:app.items.items_group_fkey", summary: [] },
       { token: "access:app.items", summary: [] },
     ]
     it("names the right and the token of a missing access item, and only of it", () => {
-      const items = [
+      const items: PermissionItem[] = [
         {
           token: "access:function:app.f",
           summary: ["grants EXECUTE on function app.f(integer) to public"],
@@ -1163,7 +1166,9 @@ describe("checkPermissions", () => {
     })
 
     it("gives a list instead of --allow when a missing token has a comma", () => {
-      const items = [{ token: 'update:app."a,b".fk', summary: ["x"] }]
+      const items: PermissionItem[] = [
+        { token: 'update:app."a,b".fk', summary: ["x"] },
+      ]
       expect(
         checkPermissions({ steps: [], drift: null, permissionItems: items }, [])
       ).toMatchObject([

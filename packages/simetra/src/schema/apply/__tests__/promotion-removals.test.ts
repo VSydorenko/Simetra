@@ -28,6 +28,7 @@ import {
   accessChanges,
   adoptedReplacements,
   checkPermissions,
+  type PermissionItem,
   classifyRemovals,
   classifySteps,
   platformReplacements,
@@ -1407,7 +1408,7 @@ describe("access and permission items", () => {
         dependents: [],
       },
     ]
-    const widened = [
+    const widened: PermissionItem[] = [
       {
         token: "access:app.items",
         summary: ["grants SELECT on relation app.items to r"],

@@ -11,7 +11,11 @@ import {
   type CatalogUnit,
 } from "simetra/model"
 import type { ApplyTransaction } from "../port"
-import { comparePermissionItems, type PermissionItem } from "../steps"
+import {
+  comparePermissionItems,
+  type PermissionItem,
+  type PermissionToken,
+} from "../steps"
 import { tableKey } from "../table-key"
 import type { DataTable } from "./data"
 import type { RenameIntent } from "./intent"
@@ -290,8 +294,8 @@ export function promotionPermissionItems(
   /** Розширення прав плану (`widenedRights`) — у той самий `access:<таблиця>`. */
   widened: readonly PermissionItem[]
 ): PermissionItem[] {
-  const items = new Map<string, string[]>()
-  const add = (token: string, summary: readonly string[]) =>
+  const items = new Map<PermissionToken, string[]>()
+  const add = (token: PermissionToken, summary: readonly string[]) =>
     items.set(token, [...(items.get(token) ?? []), ...summary])
   for (const a of access)
     add(`access:${qualified(a.table.schema, a.table.name)}`, [

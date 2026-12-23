@@ -1,6 +1,10 @@
 import { quoteIdent } from "simetra/model"
 import type { ObjectRight, ObjectRights, RightsObject } from "./fingerprint"
-import { comparePermissionItems, type PermissionItem } from "./steps"
+import {
+  comparePermissionItems,
+  type PermissionItem,
+  type PermissionToken,
+} from "./steps"
 
 type ObjectKey = Pick<RightsObject, "kind" | "ident">
 
@@ -11,7 +15,7 @@ const keyOf = (o: ObjectKey): string => `${o.kind} ${o.ident}`
  * доступу промоції й розширення прав тієї самої таблиці діляться одним
  * пунктом. Сигнатури в токені функції немає: `--allow` ділить за комою.
  */
-function tokenOf(o: RightsObject): string {
+function tokenOf(o: RightsObject): PermissionToken {
   const name = [o.schema, ...(o.name === null ? [] : [o.name])]
     .map(quoteIdent)
     .join(".")
@@ -95,7 +99,7 @@ export function widenedRights(
             .map(keyOf)
         : []
 
-  const items = new Map<string, Set<string>>()
+  const items = new Map<PermissionToken, Set<string>>()
   for (const right of desired.rights) {
     if (right.grantee === "=owner") continue
     const object = wanted.get(keyOf(right))

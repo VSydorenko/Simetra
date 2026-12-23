@@ -839,7 +839,9 @@ describe("plan artifact", () => {
 
   it("covers the permission items with the hash and requires them well-formed", async () => {
     // Раннер рахує дозволи звідси: підмінений пункт мусить ламати хеш
-    const items = [{ token: "access:app.t", summary: ["x"] }]
+    const items: PlanArtifact["permissionItems"] = [
+      { token: "access:app.t", summary: ["x"] },
+    ]
     const stamped = await stampPlan({ ...draft(), permissionItems: items })
     expect(stamped.planHash).not.toBe((await stampPlan(draft())).planHash)
     expect(parsePlan(serializePlan(stamped)).ok).toBe(true)
@@ -850,6 +852,11 @@ describe("plan artifact", () => {
       {
         ...stamped,
         permissionItems: [{ token: "access:app.t", summary: "x" }],
+      },
+      // Вид поза спільним переліком: `apply` його не прийняв би
+      {
+        ...stamped,
+        permissionItems: [{ token: "grant:app.t", summary: ["x"] }],
       },
     ])
       expect(parsePlan(JSON.stringify(value))).toMatchObject({

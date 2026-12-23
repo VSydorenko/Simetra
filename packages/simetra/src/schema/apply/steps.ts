@@ -1105,12 +1105,29 @@ const NEEDS_PERMISSION: ReadonlySet<StepClass> = new Set<StepClass>([
 export const DRIFT_PERMISSION = "drift"
 
 /**
+ * Види пунктів дозволу — префікси токенів — у порядку перегляду: спершу зміна
+ * доступу, потім семантика видалення й оновлення, далі видалене з дозволом і
+ * ремонт наявних значень. Єдиний перелік: з нього виведено тип токена, схему
+ * артефакту й вхід `allow` інструмента `apply`, тож план не видасть пункту,
+ * якого вхід не приймає.
+ */
+export const PERMISSION_KINDS = [
+  "access:",
+  "delete:",
+  "update:",
+  "remove:",
+  "repair:",
+] as const
+export type PermissionKind = (typeof PERMISSION_KINDS)[number]
+export type PermissionToken = `${PermissionKind}${string}`
+
+/**
  * Пункт дозволу плану: токен `access:` (розширення прав, платформна спека
  * §6.6, і зміна доступу промоції), `delete:`, `update:`, `remove:` чи
  * `repair:` (спека промоції §8) і те, що людина переглядає перед дозволом.
  */
 export interface PermissionItem {
-  token: string
+  token: PermissionToken
   summary: string[]
 }
 
@@ -1121,21 +1138,8 @@ export interface PermissionSubject {
   permissionItems: readonly PermissionItem[]
 }
 
-/**
- * Групи токенів пунктів у порядку перегляду: спершу зміна доступу, потім
- * семантика видалення й оновлення, далі видалене з дозволом і ремонт наявних
- * значень.
- */
-const PERMISSION_GROUPS = [
-  "access:",
-  "delete:",
-  "update:",
-  "remove:",
-  "repair:",
-] as const
-
 const groupOf = (token: string): number =>
-  PERMISSION_GROUPS.findIndex((prefix) => token.startsWith(prefix))
+  PERMISSION_KINDS.findIndex((prefix) => token.startsWith(prefix))
 
 /**
  * Порядок пунктів дозволу: група, усередині — за кодовими одиницями, а не

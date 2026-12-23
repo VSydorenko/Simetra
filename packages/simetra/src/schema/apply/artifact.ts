@@ -35,7 +35,12 @@ import {
 } from "./locks"
 import { DATA_TRIGGER_MODES, type DataTable } from "./promotion/data"
 import type { ServerFacts } from "./server"
-import { STEP_CLASSES, type PermissionItem, type PlanStep } from "./steps"
+import {
+  PERMISSION_KINDS,
+  STEP_CLASSES,
+  type PermissionItem,
+  type PlanStep,
+} from "./steps"
 
 /**
  * Форма файлу плану; читач порівнює її з поточною, а не вгадує. Файл
@@ -443,7 +448,10 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
   steps: z.array(stepSchema),
   requiredPermissions: z.array(z.string()),
   permissionItems: z.array(
-    z.strictObject({ token: z.string(), summary: z.array(z.string()) })
+    z.strictObject({
+      token: z.templateLiteral([z.enum(PERMISSION_KINDS), z.string()]),
+      summary: z.array(z.string()),
+    })
   ),
   drift: z
     .strictObject({
