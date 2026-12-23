@@ -199,7 +199,6 @@ export function catalogCommandContracts(input: {
   physical: PhysicalSnapshot
   objects: readonly ParsedObject[]
   attributeCase: AttributeCase
-  usersObjectId: string | undefined
   scopeRootIds: ReadonlySet<string>
   subscriptions: readonly EventSubscriptionContract[]
   /** Одиниці SQL, серед яких обробники підписок (ідентичність без аргументів). */
@@ -233,7 +232,8 @@ export function catalogCommandContracts(input: {
         return []
       }
       const found = actionsOf(rights, {
-        users: access.objectId === input.usersObjectId,
+        provisioned:
+          KIND_REGISTRY[object.kind].provisioned?.(object.data) === true,
         root: input.scopeRootIds.has(access.objectId),
         // Видалення — там, де роль команд має грант `DELETE` основної таблиці
         // (`AccessContract.command`): ядро й грант з одного факту.
@@ -382,14 +382,15 @@ export function catalogCommandContracts(input: {
  * Дії функцій ядра з реєстру дій об'єкта (спека П4 §6.6): стандартна дія, коли
  * вона є, інакше `administerRights` (системні довідники прав,
  * `docs/architecture/rights-administration.md` «Що дає `administerRights`»).
- * Без дії зміни ядра немає зовсім; корінь скоупу й «Користувачі» не
- * створюються через `save` (спека П4 §6.6), «Користувачі» — лише `save`.
+ * Без дії зміни ядра немає зовсім; корінь скоупу й рядок, який тримає провізія
+ * («Користувачі»), не створюються через `save` (спека П4 §6.6), а останній
+ * має лише `save`.
  * Корінь створює окреме ядро `<корінь>_create_root` (спека П4 §6.13): одна
  * функція — одна дія, а гілки створення `save` кореня не має.
  */
 function actionsOf(
   rights: RightsContract,
-  facts: { users: boolean; root: boolean; deletable: boolean }
+  facts: { provisioned: boolean; root: boolean; deletable: boolean }
 ): CatalogCommandContract["actions"] | undefined {
   const present = new Set<string>(rights.actions.map((a) => a.action))
   const admin = present.has("administerRights") ? "administerRights" : undefined
@@ -397,8 +398,8 @@ function actionsOf(
     present.has(action) ? action : admin
   const update = pick("update")
   if (update === undefined) return undefined
-  const create = facts.users || facts.root ? undefined : pick("create")
-  const markDeletion = facts.users ? undefined : pick("markDeletion")
+  const create = facts.provisioned || facts.root ? undefined : pick("create")
+  const markDeletion = facts.provisioned ? undefined : pick("markDeletion")
   const remove = facts.deletable ? pick("delete") : undefined
   // Дії публікації є лише в умовного об'єкта (Р-D1-8), без запасної
   // `administerRights`: системні довідники прав умовними не бувають.
@@ -406,7 +407,8 @@ function actionsOf(
   const unpublish = present.has("unpublish") ? "unpublish" : undefined
   // «Користувачі» бувають коренем виду скоупу, але рядок створює
   // провізія, а не команда.
-  const createRoot = facts.root && !facts.users ? pick("create") : undefined
+  const createRoot =
+    facts.root && !facts.provisioned ? pick("create") : undefined
   return {
     ...(create === undefined ? {} : { create }),
     update,

@@ -1122,7 +1122,6 @@ export async function runStages(
         physical,
         objects: stage1.objects,
         attributeCase: stage1.project.naming.attributeCase,
-        usersObjectId: users?.objectId,
         scopeRootIds: new Set(
           scopeKinds.flatMap((k) =>
             "objectId" in k.root ? [k.root.objectId] : []

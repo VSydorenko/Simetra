@@ -21,7 +21,6 @@ export function commandContractOf(
     physical: model.physical,
     objects: model.objects,
     attributeCase: model.project.naming.attributeCase,
-    usersObjectId: model.contracts.users?.objectId,
     scopeRootIds: new Set(
       model.scopeKinds.flatMap((k) =>
         "objectId" in k.root ? [k.root.objectId] : []

@@ -78,7 +78,6 @@ async function build(patch: (input: Input) => Input = (i) => i) {
         physical: model.physical,
         objects: model.objects,
         attributeCase,
-        usersObjectId: model.contracts.users?.objectId,
         scopeRootIds: new Set(
           model.scopeKinds.flatMap((k) =>
             "objectId" in k.root ? [k.root.objectId] : []
