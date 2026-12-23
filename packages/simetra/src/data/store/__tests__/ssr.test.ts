@@ -465,6 +465,47 @@ describe("an owner header held by a view that is not ready", () => {
 })
 
 describe("hydrate", () => {
+  // Знімок не копіюється: хост може дати живий об'єкт. Перечитування звіряє
+  // з ним нові значення всередині `commit`.
+  it("a snapshot value that cannot be read equals nothing: the re-read lands", async () => {
+    const objects = [
+      {
+        ...task,
+        attributes: task.attributes.map((a) =>
+          a.name === "title" ? { ...a, type: "Json" as const } : a
+        ),
+      },
+    ]
+    const { core, fake } = setup({ objects })
+    fake.insert(TASK, taskValues(1, { title: { a: 1 } }))
+    watch(core.view(card(1)))
+    await settle()
+    const snapshot = through(core.dehydrate())
+    let reads = 0
+    const title = Object.defineProperty({}, "a", {
+      enumerable: true,
+      get: () => {
+        reads++
+        throw new Error("getter")
+      },
+    })
+    const [values] = snapshot.objects[TASK]!.slots[0] as [
+      Record<string, unknown>,
+    ]
+    values.title = title
+    const next = coreOver(fake)
+    next.core.hydrate(snapshot)
+    const view = next.core.view(card(1))
+    watch(view)
+    view.refresh()
+    await settle()
+    expect(reads).toBeGreaterThan(0)
+    expect(view.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [{ values: { title: { a: 1 } } }],
+    })
+  })
+
   it("makes the views ready and loaded: a subscription starts no read, a re-read takes them", async () => {
     const { core, fake } = setup()
     seed(fake, 1, 5)

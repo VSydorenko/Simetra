@@ -1115,6 +1115,59 @@ describe("a confirmed row is the only stored base (client-write.md «Дельт�
     await refusedOver(fake, client, version)
   })
 
+  // Без `baseValues` перечитування старту немає: пару доводить лише дріт.
+  it("after hydration a command without a base carries the epoch of the row, not of the session: conflict, the foreign value is kept", async () => {
+    const { fake, snapshot, version } = await snapshotOf(true)
+    const client = coreOver(fake)
+    client.core.hydrate(snapshot)
+    watch(client.core.view({ kind: "keys", object: TASK, keys: [K] }))
+    expect(client.inspect.versionEpochs().current).toBeNull()
+    expect(stored(client.core)).toMatchObject({ version, versionEpoch: EPOCH })
+    expect(fake.epoch).toBe(OTHER_EPOCH)
+    const m = client.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(client.runs.n).toBe(1)
+    expect(fake.row(TASK, K)).toMatchObject({
+      version,
+      values: { title: "theirs" },
+    })
+  })
+
+  it("the first answer of another epoch after a mixed snapshot: a command without a base carries the epoch of the held row (PROBE-H2)", async () => {
+    const { fake, snapshot, version } = await snapshotOf(true)
+    const client = coreOver(fake)
+    client.core.hydrate(snapshot)
+    fake.hold = (read) => isKeys(read) && keysOf(read.query).includes(K)
+    watch(client.core.view({ kind: "keys", object: TASK, keys: [K] }))
+    const other = client.core.view({
+      kind: "keys",
+      object: TASK,
+      keys: [key(2)],
+    })
+    watch(other)
+    other.refresh()
+    await settle()
+    expect(client.inspect.versionEpochs().current).toBe(OTHER_EPOCH)
+    expect(stored(client.core)).toMatchObject({ version, versionEpoch: EPOCH })
+    const m = client.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    })
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(fake.row(TASK, K)!.version).toBe(version)
+    expect(fake.row(TASK, K)!.values.deletionMark).not.toBe(true)
+  })
+
   it("the first answer of another epoch after a mixed snapshot: a row of the old epoch is no base (PROBE-H2)", async () => {
     const { fake, snapshot, version } = await snapshotOf(true)
     const client = coreOver(fake)

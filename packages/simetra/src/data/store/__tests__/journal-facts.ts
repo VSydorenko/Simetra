@@ -3,6 +3,7 @@ import { DataError } from "../../errors"
 import type { FakeReadLog, FakeSource } from "../testing/fake-source"
 import type { Key, MutationStatus, RowView } from "../types"
 import { keysOf } from "./core-support"
+import type { KeyRead } from "./journal-retry"
 
 /*
  * Класифікатор фактів моделі для суддів журналу (спека #810 §5.11):
@@ -65,6 +66,34 @@ export type Erasure =
     }
 
 export const KEPT: Erasure = { kind: "kept" }
+
+/** What the write model reads from a store slot. */
+export interface StoredSlot {
+  readonly scope: string | null
+  readonly version: number
+  readonly versionEpoch: string | null
+}
+
+/**
+ * The epoch of a call without `versionEpoch` (`client-write.md` «Версія
+ * спроби»): the one of the stored row whose version the call names, else the
+ * one of the session. Межа оракула: це копія правила продукту, а не
+ * незалежний суд, і випадкові прогони хиби в ньому не бачать; правило тримають
+ * лише прямі тести `overlay-version-path.test.ts`.
+ */
+export const callEpochOf = (
+  now: {
+    readonly stored: (key: Key) => StoredSlot | undefined
+    readonly epoch: () => string | null
+  },
+  call: { readonly key: Key; readonly expectedVersion: number }
+): string | null => {
+  const slot = now.stored(call.key)
+  return (
+    (slot?.version === call.expectedVersion ? slot.versionEpoch : null) ??
+    now.epoch()
+  )
+}
 
 /** Erased now. */
 export const erasedNow = (e: Erasure): Tri => {
@@ -570,7 +599,7 @@ export const keyReadsOf = (
   ref: { readonly kind: string; readonly name: string },
   key: Key,
   from: number
-): readonly boolean[] =>
+): readonly KeyRead[] =>
   fake.log.slice(from).flatMap((entry) => {
     const q = entry.query as
       | {
@@ -593,6 +622,13 @@ export const keyReadsOf = (
         value.length === 1 &&
         value[0] === key)
     return byKey
-      ? [entry.response !== undefined || entry.error !== undefined]
+      ? [
+          {
+            answered: entry.response !== undefined || entry.error !== undefined,
+            ...(entry.response === undefined || entry.answered === undefined
+              ? {}
+              : { answer: entry.answered }),
+          },
+        ]
       : []
   })

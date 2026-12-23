@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { CatalogEntry } from "simetra/model"
+import { catalogIndex, type CatalogEntry } from "simetra/model"
 import { createWriter, writerOf } from "../data-writer"
 import type { CoreSession } from "../store/core"
 import { runtimeHandleOf } from "../runtime/handle"
@@ -26,7 +26,8 @@ import { createTestRuntime, testCatalog } from "../store/testing/test-runtime"
 /*
  * Знімок входу викликача (`docs/architecture/client-write.md` «Пакет команди», «Знімок входу»): `values`, `baseValues`,
  * `creatorMember`, `payload` і його `values` береться один раз на публічній
- * межі записувача. Геттер, що при другому читанні дає інше значення, не
+ * межі записувача, повністю або ніяк: значення без повної копії — помилка
+ * викликача до журналу. Геттер, що при другому читанні дає інше значення, не
  * розводить перевірку, журнал і дріт.
  */
 
@@ -80,7 +81,7 @@ const stub = () => {
     removeLine: record,
     defaults: record,
   } as unknown as CoreSession
-  return { writer: createWriter(core), got }
+  return { writer: createWriter(core, catalogIndex(ROOT_OBJECTS)), got }
 }
 
 describe("the input of the writer is judged and journaled as one snapshot", () => {
@@ -169,6 +170,28 @@ describe("the input of the writer is judged and journaled as one snapshot", () =
     copied(sent.baseValues, baseValues)
   })
 
+  it.each([
+    { kind: "a function", make: () => () => 1 },
+    { kind: "an array", make: () => [] },
+  ])("options given on $kind reach the core as a plain copy", ({ make }) => {
+    const { writer, got } = stub()
+    const list = ["a"]
+    const on = (fields: object) => Object.assign(make(), fields) as never
+    const base = on({ expectedVersion: 1, baseValues: { title: list } })
+    writer.update(TASK, key(1), {}, base)
+    writer.updateLine(TASK, key(1), "lines", key(7), {}, base)
+    writer.create(ORG, {}, on({ creatorMember: { user: list } }))
+    writer.markDeletion(TASK, key(1), true, on({ expectedVersion: 1 }))
+    list[0] = "x"
+    const based = { expectedVersion: 1, baseValues: { title: ["a"] } }
+    expect(got.map((args) => args.at(-1))).toStrictEqual([
+      based,
+      based,
+      { creatorMember: { user: ["a"] } },
+      { expectedVersion: 1 },
+    ])
+  })
+
   it("the options of markDeletion are a copy", () => {
     const { writer, got } = stub()
     const options = { expectedVersion: 1 }
@@ -197,6 +220,41 @@ describe("the input of the writer is judged and journaled as one snapshot", () =
     copied(got[0]![2], one)
     const [sentTwo] = got[1]![2] as object[]
     copied(sentTwo, two)
+  })
+})
+
+describe("versionEpoch of the caller is read once", () => {
+  /** `rest` whose `versionEpoch` gives another epoch on every read. */
+  const flipping = <T extends object>(rest: T) => {
+    let reads = 0
+    return Object.defineProperty({ ...rest }, "versionEpoch", {
+      enumerable: true,
+      get: () => (reads++ === 0 ? "a" : "b").repeat(64),
+    }) as T & { versionEpoch: string }
+  }
+  const FIRST = { expectedVersion: 1, versionEpoch: "a".repeat(64) }
+
+  it("in the options of update and markDeletion", () => {
+    const { writer, got } = stub()
+    writer.update(TASK, key(1), {}, flipping({ expectedVersion: 1 }))
+    writer.markDeletion(TASK, key(1), true, flipping({ expectedVersion: 1 }))
+    for (const [, , , options] of got) {
+      expect(options).toEqual(FIRST)
+      expect(options).toEqual(FIRST)
+    }
+    expect(got).toHaveLength(2)
+  })
+
+  it("in the target of perform, alone and in a selection", () => {
+    const { writer, got } = stub()
+    const target = () => flipping({ key: key(1), expectedVersion: 1 })
+    writer.perform(TASK, "markDeletion", target(), { mark: true })
+    writer.perform(TASK, "markDeletion", [target()], { mark: true })
+    const sent = [got[0]![2], (got[1]![2] as unknown[])[0]]
+    for (const one of sent) {
+      expect(one).toEqual({ key: key(1), ...FIRST })
+      expect(one).toEqual({ key: key(1), ...FIRST })
+    }
   })
 })
 
@@ -233,11 +291,14 @@ describe("a change of a nested value after the call changes nothing in the journ
       h.wire.calls.filter((c) => c.request.type === "run").length
     const before = runs()
     h.wire.hold = true
-    const put = (values: object, baseValues: object) =>
-      h.writer.update(TASK, key(1), values as never, {
-        expectedVersion: version,
-        baseValues: baseValues as never,
-      })
+    // `kind` — об'єкт викликача, на якому лежать опції.
+    const put = (values: object, baseValues: object, kind: object = {}) =>
+      h.writer.update(
+        TASK,
+        key(1),
+        values as never,
+        Object.assign(kind, { expectedVersion: version, baseValues }) as never
+      )
     // Правка, що летить, тримає ключ: наступна чекає в черзі незакодованою.
     const flying = async (values: object, baseValues: object) => {
       const mutation = put(values, baseValues)
@@ -249,21 +310,28 @@ describe("a change of a nested value after the call changes nothing in the journ
     return { ...h, put, flying, title: title1 }
   }
 
-  it("the base array of a queued update: a foreign value equal to the changed array is a conflict", async () => {
-    const h = await held(["a"])
-    const first = await h.flying({ notes: "n" }, { notes: "body 1" })
-    const base = ["a"]
-    const second = h.put({ title: ["c"] }, { title: base })
-    base[0] = "x"
-    h.fake.edit(TASK, key(1), { title: ["x"] })
-    h.wire.release()
-    expect(await first.settled).toMatchObject({ ok: true })
-    expect(await second.settled).toMatchObject({
-      ok: false,
-      error: { code: "command.conflict" },
-    })
-    expect(h.title()).toEqual(["x"])
-  })
+  it.each([
+    { on: "a plain object", kind: () => ({}) },
+    { on: "a function", kind: () => () => 1 },
+    { on: "an array", kind: () => [] },
+  ])(
+    "the base array of a queued update, options on $on: a foreign value equal to the changed array is a conflict",
+    async ({ kind }) => {
+      const h = await held(["a"])
+      const first = await h.flying({ notes: "n" }, { notes: "body 1" })
+      const base = ["a"]
+      const second = h.put({ title: ["c"] }, { title: base }, kind())
+      base[0] = "x"
+      h.fake.edit(TASK, key(1), { title: ["x"] })
+      h.wire.release()
+      expect(await first.settled).toMatchObject({ ok: true })
+      expect(await second.settled).toMatchObject({
+        ok: false,
+        error: { code: "command.conflict" },
+      })
+      expect(h.title()).toEqual(["x"])
+    }
+  )
 
   it("a nested object of values: the server gets the value of the call", async () => {
     const h = await held({ a: { b: 0 } })
@@ -305,30 +373,45 @@ describe("a change of a nested value after the call changes nothing in the journ
     }
   )
 
-  it("a refused value that cannot be read: a queued edit settles", async () => {
-    const h = await held(["a"])
-    const first = await h.flying({ notes: "n" }, { notes: "body 1" })
-    const refused = h.put({ title: throwing() }, { title: ["a"] })
-    const queued = h.put({ title: ["c"] }, { title: { a: 1 } })
-    h.wire.hold = false
-    h.wire.release()
-    expect(await first.settled).toMatchObject({ ok: true })
-    expect(await refused.settled).toMatchObject({
-      ok: false,
-      error: { code: "command.invalid", path: "title" },
-    })
-    let answer: unknown
-    void queued.settled.then((result) => (answer = result))
-    await vi.waitFor(() =>
-      expect(answer).toMatchObject({
-        ok: false,
-        error: { code: "command.conflict" },
-      })
-    )
-    const later = h.put({ notes: "z" }, { notes: "n" })
-    expect(await later.settled).toMatchObject({ ok: true })
-    expect(h.title()).toEqual(["a"])
-  })
+  // Людина виправляє відмовлене введене: базою нової правки є воно саме.
+  it.each([
+    { foreign: false, code: undefined, stored: { t: "mine" } },
+    { foreign: true, code: "command.conflict", stored: { t: "theirs" } },
+  ])(
+    "a refused value the wire does not take is corrected (foreign write: $foreign)",
+    async ({ foreign, code, stored }) => {
+      const h = await held({ t: "a" })
+      h.wire.hold = false
+      const bad = { t: "mine\0" }
+      expect(
+        await h.put({ title: bad }, { title: { t: "a" } }).settled
+      ).toMatchObject({ ok: false, error: { code: "command.invalid" } })
+      if (foreign) h.fake.edit(TASK, key(1), { title: { t: "theirs" } })
+      const answer = await h.put({ title: { t: "mine" } }, { title: bad })
+        .settled
+      expect(answer.ok ? undefined : answer.error.code).toBe(code)
+      expect(h.title()).toEqual(stored)
+    }
+  )
+
+  // Підтверджений рядок такого значення не несе: чуже не перезаписати.
+  it.each([
+    ["undefined", { t: "a", u: undefined }],
+    ["NaN", { t: NaN }],
+    ["a bigint", { t: 1n }],
+    ["a zero byte", { t: "a\0" }],
+  ])(
+    "a base of update with %s inside is a conflict without a run",
+    async (_, base) => {
+      const h = await held({ t: "a" })
+      h.wire.hold = false
+      expect(
+        await h.put({ title: { t: "mine" } }, { title: base }).settled
+      ).toMatchObject({ ok: false, error: { code: "command.conflict" } })
+      expect(h.sent()).toBe("[]")
+      expect(h.title()).toEqual({ t: "a" })
+    }
+  )
 })
 
 const cyclicArray = () => {
@@ -358,225 +441,319 @@ class Point {
 }
 /** An array with an own property beside its items. */
 const tagged = (extra: unknown) => Object.assign([1, 2], { extra })
+const NOT_COPYABLE = expect.objectContaining({
+  code: "data.value-not-copyable",
+}) as Error
 const symbolKey = () => ({ a: 1, [Symbol("s")]: new Date(0) })
 
-describe("the copy of a field is full or none", () => {
-  /*
-   * Копія й кодування `Json` судять кожне значення однаково. Винятки названо в
-   * рядку. Глибину між межами стека двох викликів таблиця не ловить: межа
-   * залежить від висоти стека (`client-write.md` «Знімок входу»).
-   */
-  it.each<{
-    name: string
-    make: () => unknown
-    json: boolean
-    copy?: boolean
-    why?: string
-  }>([
-    { name: "a tree", make: () => ({ a: [1, "b", null, true] }), json: true },
+const PLACES: Record<string, (value: unknown) => unknown> = {
+  itself: (value) => value,
+  item: (value) => [1, value],
+  deep: (value) => ({ a: { b: value } }),
+}
+
+describe("the copy of a field is exact or a caller error", () => {
+  // Копія не судить: чи пасує значення типові, каже кодування.
+  const rows: [string, boolean, () => unknown][] = [
+    ["-0", true, () => -0],
+    ["nested arrays", true, () => [[1, ["b", null, true]]]],
+    ["a tree", true, () => ({ a: [1, { b: "c" }] })],
+    ["a bigint", true, () => 1n],
+    ["NaN", true, () => NaN],
+    ["Infinity", true, () => Infinity],
+    ["-Infinity", true, () => -Infinity],
+    ["undefined", true, () => undefined],
+    ["a lone surrogate", true, () => "\ud800"],
+    ["a zero byte in a key", true, () => ({ "\0": 1 })],
+    ["a symbol", false, () => Symbol("s")],
+    ["a function", false, () => () => 1],
+    ["a Date", false, () => new Date(0)],
+    ["a class instance", false, () => new Point()],
+    ["a cyclic array", false, cyclicArray],
+    ["a cyclic object", false, cyclicObject],
+    // eslint-disable-next-line no-sparse-arrays
+    ["a hole", false, () => [1, , 3]],
+    ["an array of holes", false, () => new Array(2)],
+    ["a getter that throws", false, throwing],
+    ["a symbol key", false, symbolKey],
+    ["nesting past the stack", false, deep],
+  ]
+  it.each(
+    rows.flatMap(([name, exact, make]) =>
+      Object.keys(PLACES).map((place) => ({ name, place, make, exact }))
+    )
+  )("$name, $place: copied $exact", ({ place, make, exact }) => {
+    const { writer, got } = stub()
+    const value = PLACES[place]!(make())
+    const call = (values: object, baseValues: object) =>
+      writer.update(TASK, key(1), values as never, {
+        expectedVersion: 1,
+        baseValues: baseValues as never,
+      })
+    if (!exact) {
+      for (const [values, base] of [
+        [{ title: value }, { title: "t" }],
+        [{ title: "t" }, { title: value }],
+      ] as const)
+        expect(() => call(values, base)).toThrow(NOT_COPYABLE)
+      expect(got).toEqual([])
+      return
+    }
+    call({ title: value }, { title: value })
+    const [, , values, options] = got[0] as [
+      unknown,
+      unknown,
+      { title: unknown },
+      { baseValues: { title: unknown } },
+    ]
+    for (const { title } of [values, options.baseValues]) {
+      // `toStrictEqual` порівнює примітиви через `Object.is`.
+      expect(title).toStrictEqual(value)
+      if (Object(value) === value) expect(title).not.toBe(value)
+    }
+  })
+
+  // Те, чого `JSON.stringify` не бачить, не є даними, тож у копії його немає.
+  it.each([
     {
-      name: "an object without a prototype",
-      make: () => Object.assign(Object.create(null) as object, { a: 1 }),
-      json: true,
-    },
-    {
-      name: "an own __proto__ key",
-      make: () => JSON.parse('{"__proto__":{"b":[2]}}') as unknown,
-      json: true,
-    },
-    {
-      name: "a repeated object",
-      make: () => {
-        const one = { a: 1 }
-        return [one, one]
-      },
-      json: true,
+      name: "a function beside items",
+      make: () => tagged(() => 1),
+      own: "extra",
+      data: [1, 2],
     },
     {
       name: "a key that is not enumerable",
       make: () => Object.defineProperty({ a: 1 }, "b", { value: () => 1 }),
-      json: true,
+      own: "b",
+      data: { a: 1 },
     },
-    {
-      name: "a function beside the items of an array",
-      make: () => tagged(() => 1),
-      json: true,
-    },
-    {
-      name: "a Date beside the items of an inner array",
-      make: () => ({ p: tagged(new Date(0)), q: 2 }),
-      json: true,
-    },
-    { name: "a cyclic array", make: cyclicArray, json: false },
-    { name: "a cyclic object", make: cyclicObject, json: false },
-    { name: "nesting past the stack", make: deep, json: false },
-    { name: "a getter that throws", make: throwing, json: false },
-    // eslint-disable-next-line no-sparse-arrays
-    { name: "a hole", make: () => [1, , 3], json: false },
-    // eslint-disable-next-line no-sparse-arrays
-    { name: "a hole at the end", make: () => [1, ,], json: false },
-    // eslint-disable-next-line no-sparse-arrays
-    { name: "an inner hole", make: () => ({ a: [1, , 3] }), json: false },
-    { name: "a symbol key", make: symbolKey, json: false },
-    {
-      name: "an inner symbol key",
-      make: () => ({ a: symbolKey() }),
-      json: false,
-    },
-    { name: "a Date", make: () => new Date(0), json: false },
-    { name: "an inner Date", make: () => ({ a: new Date(0) }), json: false },
-    { name: "a class instance", make: () => new Point(), json: false },
-    { name: "an inner instance", make: () => [new Point()], json: false },
-    { name: "a function", make: () => () => 1, json: false },
-    { name: "an inner function", make: () => [() => 1], json: false },
-    { name: "an inner symbol", make: () => [Symbol("s")], json: false },
-    { name: "an inner undefined", make: () => ({ a: undefined }), json: false },
-    { name: "an inner NaN", make: () => [NaN], json: false },
-    { name: "a lone surrogate", make: () => ["\ud800"], json: false },
-    { name: "a zero byte in a key", make: () => ({ "\0": 1 }), json: false },
-    {
-      name: "a bigint item",
-      make: () => [1n, "2"],
-      json: false,
-      copy: true,
-      why: "an array attribute of type BigInt carries it",
-    },
-    { name: "an inner bigint", make: () => ({ a: [1n] }), json: false },
-  ])("$name: copied as Json judges it", async ({ make, json, copy, why }) => {
-    const value = make()
+  ])("$name is no part of the value", ({ make, own, data }) => {
     const { writer, got } = stub()
-    const input = { title: value } as never
-    writer.update(TASK, key(1), input, {
-      expectedVersion: 1,
-      baseValues: input,
-    })
-    const sent = (got[0]![2] as { title: unknown }).title
-    const base = (got[0]![3] as { baseValues: { title: unknown } }).baseValues
-    const full = sent !== value
-    expect(full).toBe(copy ?? json)
-    expect(typeof base.title === "symbol").toBe(!full)
-    if (why === undefined) expect(full).toBe(json)
+    writer.addLine(TASK, key(1), "lines", key(7), { comment: make() } as never)
+    const { comment } = got[0]![4] as { comment: object }
+    expect(comment).toStrictEqual(data)
+    expect(Object.hasOwn(comment, own)).toBe(false)
+  })
+})
 
-    const h = await opened(JSON_TITLE)
-    const result = await h.writer.update(TASK, key(1), input, {
-      expectedVersion: 1,
-    }).settled
-    if (json) {
-      expect(result).toMatchObject({ ok: true })
-      expect(JSON.stringify(h.fake.row(TASK, key(1))!.values.title)).toBe(
-        JSON.stringify(value)
-      )
-      return
+describe("a value without a full copy is refused at the call", () => {
+  const SECRET = "SECRET-5f1c"
+  const bad = () => ({ [SECRET]: new Date(0), text: SECRET })
+  type W = ReturnType<typeof stub>["writer"]
+  const V1 = { expectedVersion: 1 }
+  type Call = (w: W, record: never) => unknown
+  const row = { key: key(1), ...V1 }
+  const line = [TASK, key(1), "lines", key(7)] as const
+  // Вхід, де він (`on`), реквізит, який текст називає, і виклик.
+  const calls = (
+    [
+      [
+        "values",
+        `update on ${TASK}`,
+        "title",
+        (w, r) => w.update(TASK, key(1), r, V1),
+      ],
+      [
+        "baseValues",
+        `update on ${TASK}`,
+        "title",
+        (w, r) => w.update(TASK, key(1), {}, { ...V1, baseValues: r }),
+      ],
+      ["values", `create on ${TASK}`, "title", (w, r) => w.create(TASK, r)],
+      [
+        "creatorMember",
+        `create on ${ORG}`,
+        "user",
+        (w, r) => w.create(ORG, {}, { creatorMember: r }),
+      ],
+      [
+        "values",
+        `perform on ${TASK}`,
+        "title",
+        (w, r) => w.perform(TASK, "update", row, { values: r }),
+      ],
+      [
+        "creatorMember",
+        `perform on ${ORG}`,
+        "user",
+        (w, r) => w.perform(ORG, "create", { new: true, creatorMember: r }),
+      ],
+      [
+        "values",
+        `addLine on ${TASK}.lines`,
+        "comment",
+        (w, r) => w.addLine(...line, r),
+      ],
+      [
+        "values",
+        `updateLine on ${TASK}.lines`,
+        "comment",
+        (w, r) => w.updateLine(...line, r, { baseValues: {} }),
+      ],
+      [
+        "baseValues",
+        `updateLine on ${TASK}.lines`,
+        "comment",
+        (w, r) => w.updateLine(...line, {}, { baseValues: r }),
+      ],
+    ] satisfies [string, string, string, Call][]
+  ).map(([input, on, field, run]) => ({ input, on, field, run: run as Call }))
+
+  it.each(calls)(
+    "$on, $input: names the field, never the value or an unknown name",
+    ({ input, on, field, run }) => {
+      const { writer, got } = stub()
+      const message = (record: object) => {
+        try {
+          run(writer, record as never)
+        } catch (error) {
+          expect(error).toMatchObject({ code: "data.value-not-copyable" })
+          return (error as Error).message
+        }
+        throw new Error("no error")
+      }
+      const known = message({ [field]: bad() })
+      expect(known).toContain(`${on}: ${input} has no full copy of ${field}.`)
+      const unknown = message({ [SECRET]: bad() })
+      expect(unknown).toContain("of a field outside the attributes.")
+      for (const text of [known, unknown]) {
+        expect(text).not.toContain(SECRET)
+        expect(text).not.toContain("1970")
+      }
+      const getter = Object.defineProperty({}, field, {
+        enumerable: true,
+        get: () => {
+          throw new Error(SECRET)
+        },
+      })
+      expect(message(getter)).toBe(known)
+      expect(got).toEqual([])
     }
-    expect(result).toMatchObject({
-      ok: false,
-      error: { code: "command.invalid", path: "title", pathKind: "attribute" },
-    })
-    expect(h.sent()).toBe("[]")
-  })
+  )
 
-  it("a bigint array is a copy for the values and for the base", () => {
-    const { writer, got } = stub()
-    const list = [1n, 2n]
-    writer.update(TASK, key(1), { title: list } as never, {
-      expectedVersion: 1,
-      baseValues: { title: list } as never,
-    })
-    list[0] = 9n
-    expect(got[0]![2]).toEqual({ title: [1n, 2n] })
-    expect(got[0]![3]).toMatchObject({ baseValues: { title: [1n, 2n] } })
-  })
-
-  it("a primitive field stays as it is, also in the base", () => {
-    const { writer, got } = stub()
-    const mark = Symbol("caller")
-    const fields = { a: null, b: undefined, c: 1n, d: "", e: NaN, f: mark }
-    writer.update(TASK, key(1), fields as never, {
-      expectedVersion: 1,
-      baseValues: fields as never,
-    })
-    expect(got[0]![2]).toStrictEqual(fields)
-    expect(got[0]![3]).toStrictEqual({ expectedVersion: 1, baseValues: fields })
-  })
-
-  it("without a copy: values stay the caller's, each base is a symbol of its own", () => {
-    const { writer, got } = stub()
-    const point = new Point()
-    const bad = { title: point, notes: point } as never
-    const created = { new: true, creatorMember: bad } as const
-    writer.create(TASK, bad, { creatorMember: bad })
-    writer.perform(TASK, "create", created, { values: bad })
-    writer.addLine(TASK, key(1), "lines", key(7), bad)
-    for (let i = 0; i < 2; i++)
-      writer.updateLine(TASK, key(1), "lines", key(7), bad, { baseValues: bad })
-    writer.update(TASK, key(1), bad, { expectedVersion: 1, baseValues: bad })
-    const [create, perform, add, line, again, update] = got as Record<
-      string,
-      Record<string, unknown>
-    >[][]
-    for (const kept of [
-      create![1]!,
-      create![2]!.creatorMember!,
-      perform![2]!.creatorMember!,
-      perform![3]!.values!,
-      add![4]!,
-      line![4]!,
-      update![2]!,
-    ]) {
-      expect(kept.title).toBe(point)
-      expect(kept.notes).toBe(point)
+  it.each(calls.filter((c) => c.input !== "baseValues"))(
+    "$on, $input: an array or a function with fields is no record",
+    ({ input, on, field, run }) => {
+      const { writer, got } = stub()
+      for (const live of [[], () => 1])
+        expect(() =>
+          run(writer, Object.assign(live, { [field]: "x" }) as never)
+        ).toThrow(`${on}: ${input} is not a plain object of fields.`)
+      expect(got).toEqual([])
     }
-    const bases = [line![5]!, again![5]!, update![3]!].flatMap((options) =>
-      Object.values(options.baseValues!)
+  )
+
+  it("an object outside the catalog is not repeated", () => {
+    const { writer } = stub()
+    expect(() =>
+      writer.create(SECRET as never, { title: new Date(0) } as never)
+    ).toThrow(
+      "create on an object outside the catalog: values has no full copy of a field outside the attributes."
     )
-    expect(bases.map((base) => typeof base)).toEqual(Array(6).fill("symbol"))
-    expect(new Set(bases).size).toBe(6)
   })
 
-  it.each([
-    { name: "an instance", make: () => new Point() as unknown },
-    { name: "a tree with a Date", make: () => ({ a: new Date(0), b: 2 }) },
-  ])("$name: the row shows the refused value itself", async ({ make }) => {
+  it("the payload of markDeletion: ignored values are not judged", () => {
+    const { writer, got } = stub()
+    const payload = { mark: true, values: { title: new Date(0) } } as never
+    writer.perform(TASK, "markDeletion", { key: key(1), ...V1 }, payload)
+    expect(got).toHaveLength(1)
+  })
+
+  it("nothing starts and nothing shows: one row, and a selection as a whole", async () => {
     const h = await opened(JSON_TITLE)
-    const card = runtimeHandleOf(h.runtime).core.view({
-      kind: "card",
+    const list = runtimeHandleOf(h.runtime).core.view({
+      kind: "keys",
       object: TASK,
-      key: key(1),
+      keys: [key(1), key(2)],
     })
-    watch(card)
+    watch(list)
     await settle()
-    const value = make()
-    const mutation = h.writer.update(TASK, key(1), { title: value } as never, {
-      expectedVersion: 1,
-    })
-    expect(await mutation.settled).toMatchObject({
-      ok: false,
-      error: { code: "command.invalid", path: "title" },
-    })
-    const row = card.getSnapshot().rows[0]
-    if (row === undefined || !("fields" in row)) throw new Error("no fields")
-    expect(row.fields.title!.value).toBe(value)
+    const before = list.getSnapshot()
+    const rows = [row, { key: key(2), ...V1 }]
+    const values = { title: new Point() } as never
+    expect(() => h.writer.update(TASK, key(1), values, V1)).toThrow(
+      NOT_COPYABLE
+    )
+    expect(() => h.writer.perform(TASK, "update", rows, { values })).toThrow(
+      NOT_COPYABLE
+    )
+    // Лише друга ціль без копії: перша не сміє вже летіти.
+    const second = { ...rows[1], creatorMember: { user: new Date(0) } }
+    expect(() =>
+      h.writer.perform(TASK, "update", [row, second] as never, {
+        values: { title: "x" },
+      })
+    ).toThrow(NOT_COPYABLE)
+    await settle()
+    expect(h.sent()).toBe("[]")
+    expect(list.getSnapshot()).toBe(before)
   })
 })
 
 describe("the copy keeps the verdict on a value", () => {
-  it.each<[string, () => unknown, string]>([
-    ["a cyclic item", () => [1, cyclicArray()], "title.1"],
-    // eslint-disable-next-line no-sparse-arrays
-    ["a hole", () => [1, , 3], "title.1"],
-    ["a getter that throws in an item", () => [1, throwing()], "title"],
-    ["a Date before it", () => [new Date(0), throwing()], "title.0"],
-  ])("an array attribute: %s keeps its path", async (_, make, path) => {
-    const h = await opened(withTitle({ type: "Json", array: true }))
-    const mutation = h.writer.update(TASK, key(1), { title: make() } as never, {
-      expectedVersion: 1,
-    })
-    expect(await mutation.settled).toMatchObject({
-      ok: false,
-      error: { code: "command.invalid", path },
-    })
-    expect(h.sent()).toBe("[]")
+  const doc = (text: unknown) => ({
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text }] }],
   })
+  const PAIR = {
+    type: "Ref" as const,
+    pair: {
+      typeColumn: "title_type",
+      targets: [
+        { object: { kind: "Catalog" as const, name: "Task" }, label: "task" },
+      ],
+    },
+  }
+  type Kind = Parameters<typeof withTitle>[0]
+  const NUMBERS: Kind = { type: "Integer", array: true }
+  const TEXTS: Kind = { type: "String", array: true }
+  const JSON_KIND: Kind = { type: "Json" }
+  const RICH: Kind = { type: "RichText" }
+  it.each<[string, () => unknown, Kind, unknown, string]>([
+    ["NaN in an array of numbers", () => [1, NaN], NUMBERS, [], "title.1"],
+    ["undefined in an array", () => [1, undefined], NUMBERS, [], "title.1"],
+    ["a lone surrogate in an array", () => ["\ud800"], TEXTS, [], "title.0"],
+    ["a zero byte in Json", () => ({ a: ["x\0"] }), JSON_KIND, {}, "title"],
+    ["a surrogate in Json", () => ({ a: "\ud800" }), JSON_KIND, {}, "title"],
+    ["a zero byte in RichText", () => doc("x\0"), RICH, doc("x"), "title"],
+    ["a surrogate in RichText", () => doc("\ud800"), RICH, doc("x"), "title"],
+    [
+      "an unfinished pair",
+      () => ({ type: "Catalog.Task", id: undefined }),
+      PAIR,
+      { type: "Catalog.Task", id: key(5) },
+      "title",
+    ],
+  ])(
+    "%s settles command.invalid and stays in the field",
+    async (_, make, kind, start, path) => {
+      const h = await opened(withTitle({ ...kind, maxLength: undefined }))
+      const version = h.fake.edit(TASK, key(1), { title: start })
+      const card = runtimeHandleOf(h.runtime).core.view({
+        kind: "card",
+        object: TASK,
+        key: key(1),
+      })
+      watch(card)
+      await settle()
+      const mutation = h.writer.update(
+        TASK,
+        key(1),
+        { title: make() } as never,
+        {
+          expectedVersion: version,
+        }
+      )
+      expect(await mutation.settled).toMatchObject({
+        ok: false,
+        error: { code: "command.invalid", path },
+      })
+      const row = card.getSnapshot().rows[0]
+      if (row === undefined || !("fields" in row)) throw new Error("no fields")
+      expect(row.fields.title!.value).toStrictEqual(make())
+      expect(h.sent()).toBe("[]")
+    }
+  )
 
   it("an object without a prototype, a repeated object and an own __proto__ key are data", async () => {
     const h = await opened(JSON_TITLE)
@@ -592,22 +769,6 @@ describe("the copy keeps the verdict on a value", () => {
     expect(h.sent()).toContain(
       '[{"a":1},{"a":1},{"own":{"__proto__":{"b":[2]}}}]'
     )
-  })
-
-  it("creatorMember: an instance keeps its path and sends nothing", async () => {
-    const h = await opened(ROOT_OBJECTS)
-    const mutation = h.writer.create(ORG, {}, {
-      creatorMember: { user: new Point() },
-    } as never)
-    expect(await mutation.settled).toMatchObject({
-      ok: false,
-      error: {
-        code: "command.invalid",
-        path: "creatorMember.user",
-        pathKind: "creatorMember",
-      },
-    })
-    expect(h.sent()).toBe("[]")
   })
 
   it("an own __proto__ key of values is an unknown attribute", async () => {
@@ -685,7 +846,7 @@ describe("the copy keeps the verdict on a value", () => {
   })
 })
 
-describe("a value the copy cannot carry is equal to nothing", () => {
+describe("the base of an edit is a copy and a record", () => {
   const L = key(901)
   const JSON_COMMENT = OBJECTS.map((o) => ({
     ...o,
@@ -696,48 +857,29 @@ describe("a value the copy cannot carry is equal to nothing", () => {
       ),
     })),
   }))
-  const at = (x: number) => {
-    const point = new Point(x)
-    return { base: point as unknown, change: () => void (point.x = 2) }
-  }
-  const list = () => {
-    const base = [1]
-    return { base: base as unknown, change: () => void (base[0] = 2) }
-  }
-  const still = (base: unknown) => () => ({ base, change: () => {} })
 
   // База рядка ТЧ на дріт не йде, тож кодування її не судить: чуже значення
   // береже лише звірка в ядрі.
   it.each([
-    { name: "a getter that throws", make: still(throwing()), foreign: null },
-    { name: "a changed instance", make: () => at(1), foreign: { x: 2 } },
-    { name: "a changed array", make: list, foreign: [2] },
-    // Чужий прибрав `q`: часткова копія бази дорівнювала б його значенню.
+    { name: "a changed array", base: [1], foreign: [2], kept: true },
     {
-      name: "a symbol key",
-      make: still({ p: symbolKey(), q: 2 }),
-      foreign: { p: { a: 1 } },
+      name: "undefined inside",
+      base: [{ a: 1, b: undefined }],
+      foreign: [{ a: 1 }],
+      kept: true,
     },
+    { name: "NaN inside", base: [NaN], foreign: [null], kept: true },
+    { name: "a zero byte inside", base: ["a\0"], foreign: ["a"], kept: true },
+    { name: "a bigint inside", base: [1n], foreign: [1], kept: true },
     {
-      name: "a function beside the items of an array",
-      make: still({ p: tagged(() => 1), q: 2 }),
-      foreign: { p: [1, 2] },
-    },
-    // Дірка й символьний ключ не видні `Object.keys`, за якими йде звірка.
-    { name: "an array of holes", make: still(new Array(2)), foreign: [] },
-    {
-      name: "an inner array of holes",
-      make: still({ a: new Array(1) }),
-      foreign: { a: [] },
-    },
-    {
-      name: "only a symbol key",
-      make: still({ [Symbol("s")]: 1 }),
-      foreign: {},
+      name: "undefined over null",
+      base: undefined,
+      foreign: null,
+      kept: false,
     },
   ])(
-    "updateLine: $name in the base keeps the foreign value",
-    async ({ make, foreign }) => {
+    "updateLine: $name in the base, the foreign value is kept: $kept",
+    async ({ name, base, foreign, kept }) => {
       const h = await opened(JSON_COMMENT)
       const line = (qty: number, comment: unknown) =>
         h.fake.setLines(TASK, key(1), "lines", [
@@ -761,102 +903,64 @@ describe("a value the copy cannot carry is equal to nothing", () => {
         })
       const first = put({ qty: 7 }, { qty: 1 })
       await vi.waitFor(() => expect(h.sent()).not.toBe("[]"))
-      const { base, change } = make()
       const second = put({ comment: "mine" }, { comment: base })
-      change()
+      if (name === "a changed array") (base as number[])[0] = 2
       line(5, foreign)
+      h.wire.hold = false
       h.wire.release()
       expect(await first.settled).toMatchObject({ ok: false })
-      expect(await second.settled).toMatchObject({
-        ok: false,
-        error: { code: "command.conflict", reason: "fields" },
-      })
+      expect(await second.settled).toMatchObject(
+        kept
+          ? {
+              ok: false,
+              error: { code: "command.conflict", reason: "fields" },
+            }
+          : { ok: true }
+      )
       expect(h.fake.linesOf(TASK, key(1), "lines")).toMatchObject([
-        { qty: 5, comment: foreign },
+        { qty: 5, comment: kept ? foreign : "mine" },
       ])
     }
   )
 
-  // Відмовлене значення лишається викликачевим: звірка бази наступної правки
-  // читає його геттер ще раз.
-  it("a refused value that cannot be read: the next edit of the key settles", async () => {
-    const h = await opened(JSON_TITLE)
-    const version = h.fake.edit(TASK, key(1), { title: ["a"] })
-    const put = (values: object, baseValues: object) =>
-      h.writer.update(TASK, key(1), values as never, {
-        expectedVersion: version,
-        baseValues: baseValues as never,
-      })
-    expect(
-      await put({ title: throwing() }, { title: ["a"] }).settled
-    ).toMatchObject({ ok: false, error: { code: "command.invalid" } })
-    expect(
-      await put({ title: ["c"] }, { title: { a: 1 } }).settled
-    ).toMatchObject({ ok: false, error: { code: "command.conflict" } })
-    expect(
-      await put({ notes: "z" }, { notes: "body 1" }).settled
-    ).toMatchObject({ ok: true })
-    expect(h.fake.row(TASK, key(1))!.values).toMatchObject({
-      title: ["a"],
-      notes: "z",
-    })
-  })
-
   // Покриття судять за іменами полів, тож такий об'єкт пройшов би перевірку й
   // лишився б посиланням викликача: чуже, рівне зміненій базі, перезаписалось би.
-  it.each([
-    { name: "an array", make: () => [] },
-    { name: "a function", make: () => () => 1 },
-  ])("baseValues that are $name with fields are refused", async ({ make }) => {
-    const h = await opened(JSON_TITLE)
-    const refusal = expect.objectContaining({
-      code: "data.base-values-incomplete",
-      message: expect.stringContaining("pass a plain object") as string,
-    }) as Error
-    expect(() =>
-      h.writer.update(TASK, key(1), { title: ["c"] } as never, {
-        expectedVersion: 1,
-        baseValues: Object.assign(make(), { title: ["a"] }) as never,
-      })
-    ).toThrow(refusal)
-    expect(() =>
-      h.writer.updateLine(
-        TASK,
-        key(1),
-        "lines",
-        key(7),
-        { comment: "mine" },
-        { baseValues: Object.assign(make(), { comment: "a" }) as never }
-      )
-    ).toThrow(refusal)
-    await settle()
-    expect(h.sent()).toBe("[]")
-  })
-
-  // Без чужого запису передана база `["a"]` дала б `ok`.
-  it.each([{ foreign: false }, { foreign: true }])(
-    "the base of a refused value is not handed over (foreign write: $foreign)",
-    async ({ foreign }) => {
+  // Форму судять і за порожніх `values`, коли покривати нічого.
+  it.each(
+    [
+      { name: "an array", make: (f: object): unknown => Object.assign([], f) },
+      { name: "a function", make: (f: object) => Object.assign(() => 1, f) },
+      { name: "null", make: () => null },
+    ].flatMap((row) => [
+      { ...row, given: "a field", pick: (f: object) => f },
+      { ...row, given: "no field", pick: () => ({}) },
+    ])
+  )(
+    "baseValues that are $name are refused, values with $given",
+    async ({ make, pick }) => {
       const h = await opened(JSON_TITLE)
-      const version = h.fake.edit(TASK, key(1), { title: ["a"] })
-      const put = (title: unknown, base: unknown) =>
-        h.writer.update(TASK, key(1), { title } as never, {
-          expectedVersion: version,
-          baseValues: { title: base } as never,
+      const refusal = expect.objectContaining({
+        code: "data.base-values-incomplete",
+        message: expect.stringContaining("pass a plain object") as string,
+      }) as Error
+      expect(() =>
+        h.writer.update(TASK, key(1), pick({ title: ["c"] }) as never, {
+          expectedVersion: 1,
+          baseValues: make({ title: ["a"] }) as never,
         })
-      const point = new Point()
-      expect(await put(point, ["a"]).settled).toMatchObject({
-        ok: false,
-        error: { code: "command.invalid", path: "title" },
-      })
-      if (foreign) h.fake.edit(TASK, key(1), { title: ["x"] })
-      expect(await put(["c"], point).settled).toMatchObject({
-        ok: false,
-        error: { code: "command.conflict" },
-      })
-      expect(h.fake.row(TASK, key(1))!.values.title).toEqual([
-        foreign ? "x" : "a",
-      ])
+      ).toThrow(refusal)
+      expect(() =>
+        h.writer.updateLine(
+          TASK,
+          key(1),
+          "lines",
+          key(7),
+          pick({ comment: "mine" }) as never,
+          { baseValues: make({ comment: "a" }) as never }
+        )
+      ).toThrow(refusal)
+      await settle()
+      expect(h.sent()).toBe("[]")
     }
   )
 })
@@ -865,7 +969,12 @@ describe("a value the copy cannot carry is equal to nothing", () => {
 // половина таблиці — значення, рівні сирими, які форми дроту не мають. Їх
 // відкидання сховало б помилку викликача за `ok`.
 describe("a field is compared with its base in the wire form of its type", () => {
-  const NOOP = { ok: true, rows: [undefined], writtenVersions: [undefined] }
+  const NOOP = {
+    ok: true,
+    rows: [undefined],
+    writtenVersions: [undefined],
+    versionEpoch: undefined,
+  }
   const update = async (
     on: CatalogEntry[],
     values: object,

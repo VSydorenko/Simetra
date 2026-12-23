@@ -33,6 +33,7 @@ const NOOP = {
   key: K,
   rows: [undefined],
   writtenVersions: [undefined],
+  versionEpoch: undefined,
 }
 
 async function open(limits?: Partial<CoreLimits>) {

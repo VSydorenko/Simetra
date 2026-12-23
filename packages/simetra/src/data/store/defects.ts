@@ -75,6 +75,10 @@ export type DefectFlag =
   | "answer-after-cancel"
   /** The state and `retry` of a refusal ignore its fate: every refusal reads `not_applied`. */
   | "fate-ignored"
+  /** The retry of the version path goes with the pair of the refused `run`. */
+  | "retry-keeps-pair"
+  /** The retry of the version path names the epoch the session left before the re-read's. */
+  | "retry-left-epoch"
   /** A hidden slot of the SSR snapshot carries the values of its row. */
   | "hidden-values-in-snapshot"
   /** The check after hydration re-reads no visible view. */

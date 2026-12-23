@@ -26,7 +26,7 @@ import {
   inPacket,
   type CallJournal,
 } from "./call-scope"
-import { Chain } from "./batch-version"
+import { Chain, factsOf } from "./batch-version"
 import type { TransactionHandle } from "./db-transaction"
 import {
   actForbidden,
@@ -154,7 +154,8 @@ async function commandTransaction(
   act: { sub: string } | undefined,
   snapshot: readonly PreparedOperation[],
   fullTabularArrays: boolean,
-  attach?: AttachStep
+  attach?: AttachStep,
+  versionEpoch?: string
 ) {
   const actClaim = hasActClaim(claims)
   return inTransaction(
@@ -232,6 +233,22 @@ async function commandTransaction(
       // застосування — там команда не пише. Відкат до `COMMIT`: відповідь
       // клієнтові мусить збігатися з долею транзакції.
       if (read === null) tx.anomaly(new Error("row version epoch is missing"))
+      // Рівний номер іншої епохи нічого не доводить: після відновлення бази
+      // він може належати чужому запису. Судить власна версія операцій входу, а
+      // не дія: версії, які T3 читає сам (ланцюг пакета, цілі позначки),
+      // належать прочитаній епосі. Звірка — тут, після всіх фаз,
+      // бо відмова мусить відкотити вже виконані фази; `currentVersion` немає,
+      // бо номер бази викликачеві не порівнянний.
+      if (versionEpoch !== undefined && versionEpoch !== read) {
+        const versioned = snapshot.find((op) => factsOf(op).ownVersion)
+        if (versioned !== undefined) {
+          tx.abort({
+            code: "command.conflict",
+            reason: "version",
+            object: versioned.object,
+          })
+        }
+      }
       return {
         result: {
           operations,
@@ -366,7 +383,8 @@ export async function runCommand(
   state: RuntimeState,
   session: SessionClaims,
   input: unknown,
-  fullTabularArrays = false
+  fullTabularArrays = false,
+  versionEpoch?: string
 ): Promise<CommandResult> {
   rejectNested()
   const ops = prepareInput(state.catalog, input, state)
@@ -404,7 +422,15 @@ export async function runCommand(
     typeof session.act?.sub === "string" ? { sub: session.act.sub } : undefined
   // Вичерпаний повтор несе `command.retry-exhausted`.
   const attempted = valueOrThrow(
-    await commandTransaction(state, claims, act, snapshot, fullTabularArrays)
+    await commandTransaction(
+      state,
+      claims,
+      act,
+      snapshot,
+      fullTabularArrays,
+      undefined,
+      versionEpoch
+    )
   )
   return settleOutcome(state, attempted)
 }

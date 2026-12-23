@@ -2052,6 +2052,7 @@ describe("reads in flight during a narrowing", () => {
       key: key(1),
       rows: [undefined],
       writtenVersions: [version + 1],
+      versionEpoch: "e".repeat(64),
     })
     expect(rowsOf(h.core).get(key(1))).toBeUndefined()
   })

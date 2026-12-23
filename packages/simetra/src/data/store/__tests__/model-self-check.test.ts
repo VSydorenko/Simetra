@@ -12,6 +12,7 @@ import {
 import { type DefectFlag } from "../core"
 import { REJOIN_JITTER_MS } from "../receiver"
 import { interruptWithin, modelRun, settleRuns } from "./core-support"
+import { resetWriteCounters, writeCounters } from "./journal-model"
 import { assertEvaluated } from "./o2"
 import { assertEvaluated as assertO3Evaluated } from "./o3"
 import {
@@ -19,6 +20,7 @@ import {
   ModelFailure,
   type Profile,
   type Step,
+  REVALIDATE_MS,
 } from "./core-model-steps"
 import {
   runState,
@@ -559,6 +561,59 @@ describe("core model self-check", () => {
       )
     },
     RIGHTS_BUDGET_MS
+  )
+
+  // Повтор версійного шляху судить Ж2 за парою. Перший `run` — епохи A, сесія
+  // читанням іншого ключа переходить у B, а перечитування відповідає в C, з
+  // тим самим номером: випадкові кроки третьої епохи не дають, тож
+  // послідовність явна.
+  it.each<[DefectFlag, boolean]>([
+    ["retry-keeps-pair", false],
+    ["retry-keeps-pair", true],
+    ["retry-left-epoch", false],
+    ["retry-left-epoch", true],
+  ])(
+    "turns Ж2 red with the defect %s (beforeWrite: %s)",
+    async (flag, beforeWrite) => {
+      const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+      const answers = Array.from({ length: 4 }, () => answer)
+      const run: Step = { t: "run", pick: 0, how: "ok", at: 0 }
+      const steps: Step[] = [
+        { t: "epoch", which: 1 },
+        { t: "sub", v: 0 },
+        ...answers,
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "epoch", which: 2 },
+        { t: "sub", v: 3 },
+        ...answers,
+        { t: "epoch", which: 3 },
+        run,
+        ...answers,
+        run,
+      ]
+      const over = (defects: readonly DefectFlag[]) =>
+        modelRun(
+          runModel(
+            steps,
+            false,
+            "full",
+            defects,
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            { beforeWrite }
+          )
+        )
+      resetWriteCounters()
+      await over([])
+      // Контроль: повтор справді був, і без дефекту він зелений.
+      expect(writeCounters.secondRuns).toBe(1)
+      await expect(over([flag])).rejects.toThrow(
+        /Ж2: the version path retried at \d+, off its re-read/
+      )
+    }
   )
 
   // Дефекти планувальника — і в прогонах з сигналами: пропуск перечитувань

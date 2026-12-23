@@ -290,6 +290,7 @@ describe("useMutation", () => {
         key: undefined,
         rows: [],
         writtenVersions: [],
+        versionEpoch: undefined,
       }),
     }
     const quiet = console.error
@@ -698,6 +699,8 @@ describe("isStale", () => {
     await flush()
     expect(list.last().isStale).toBe(false)
     expect(card.last().isStale).toBe(false)
+    const { version } = card.last()
+    expect(card.last().versionEpoch).toBe(EA)
     // Вкладка прихована: такт (інтервал 1 мс) і строк перемикання епохи нічого
     // не шлють, тож жодне читання не обжене перевірку й не підтвердить рядки
     // само: його відповідь в іншій епосі перемкнула б епоху й підтвердила б їх.
@@ -729,6 +732,8 @@ describe("isStale", () => {
     await flush()
     expect(fake.pending.length).toBeGreaterThan(0)
     expect(card.last().row).toMatchObject({ state: "stale" })
+    // До доказу рядок лишається в епосі, у якій видано його номер.
+    expect(card.last().versionEpoch).toBe(EA)
     fake.mode = "auto"
     await act(async () => {
       fake.deliverAll()
@@ -736,6 +741,9 @@ describe("isStale", () => {
       await settle()
     })
     expect(card.last().row).toMatchObject({ state: "synced" })
+    // Номер той самий, а пара інша.
+    expect(card.last()).toMatchObject({ version, versionEpoch: EB })
+    expect(list.last().rows[0]).toMatchObject({ version, versionEpoch: EB })
     expect(list.last().isStale).toBe(false)
     expect(card.last().isStale).toBe(false)
   })

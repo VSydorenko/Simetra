@@ -26,7 +26,7 @@ import { heardRun } from "./write-fate-judge"
  * Ж1–Ж4 (`createWriteModel`) у раннері журналу
  * (спека #810 §5.8): адаптер його `deps` і моментів моделі запису до хуків раннера,
  * так само, як `core-model.ts` (`invoke`, `actOn`, `answerRun`, перевірка
- * кроку). `deps`, що читають сховище чи діагностику ядра (`storedScope`,
+ * кроку). `deps`, що читають сховище чи діагностику ядра (`stored`,
  * `removed`, `mutations`, `keyReads`), — вхід Ж1–Ж4, як у `core-model.ts`.
  * Лише шапка: дельту рядка `WriteAction` не знає (ця властивість її не
  * генерує, а виклик дельти тут — порушення).
@@ -76,7 +76,7 @@ export function journalWriteModel(
     const taskRows = () => taskObject().rows
     let closed = false
     const writes = createWriteModel({
-      storedScope: (k) => taskRows().get(k)?.scope,
+      stored: (k) => taskRows().get(k),
       epoch: () => inspect.versionEpochs().current,
       logLength: () => facts.fake.log.length,
       closed: () => closed,

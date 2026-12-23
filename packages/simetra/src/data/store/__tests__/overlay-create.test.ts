@@ -403,6 +403,7 @@ describe("create with a client id (client-write.md «create»)", () => {
       key: id,
       rows: [undefined],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     const snapshot = all!.handle.getSnapshot()
@@ -430,6 +431,7 @@ describe("create with a client id (client-write.md «create»)", () => {
       key: id,
       rows: [undefined],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
@@ -461,6 +463,7 @@ describe("create with a client id (client-write.md «create»)", () => {
       key: id,
       rows: [undefined],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
@@ -484,6 +487,7 @@ describe("create with a client id (client-write.md «create»)", () => {
       key: id,
       rows: [undefined],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
@@ -512,6 +516,7 @@ describe("create with a client id (client-write.md «create»)", () => {
       key: id,
       rows: [undefined],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
@@ -549,6 +554,7 @@ describe("create with a client id (client-write.md «create»)", () => {
       key: id,
       rows: [undefined],
       writtenVersions: [undefined],
+      versionEpoch: undefined,
     })
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
@@ -581,6 +587,7 @@ describe("create with a client id (client-write.md «create»)", () => {
       key: id,
       rows: [undefined],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
     expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
@@ -596,6 +603,7 @@ describe("create with a client id (client-write.md «create»)", () => {
       key: id,
       rows: [expect.objectContaining({ key: id })],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
   })
 
@@ -618,6 +626,7 @@ describe("create with a client id (client-write.md «create»)", () => {
       key: id,
       rows: [undefined],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
   })
 
@@ -885,6 +894,7 @@ describe("create of a scope kind root (client-write.md «create», ruling 05.12)
       key: created,
       rows: [expect.objectContaining({ key: created })],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
   })
 
@@ -899,6 +909,7 @@ describe("create of a scope kind root (client-write.md «create», ruling 05.12)
       key: undefined,
       rows: [expect.objectContaining({ key: created })],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
   })
 
@@ -920,6 +931,7 @@ describe("create of a scope kind root (client-write.md «create», ruling 05.12)
       key: id,
       rows: [undefined],
       writtenVersions: [3],
+      versionEpoch: EPOCH,
     })
   })
 
@@ -985,7 +997,7 @@ describe("defaults (client-write.md «create»)", () => {
     const h = withCatalog()
     h.core.requestRights()
     await settle()
-    const writer = createWriter(h.core)
+    const writer = createWriter(h.core, h.fake.index)
     expect(writer.defaults(TASK)).toEqual({
       title: "untitled",
       count: 3,
@@ -999,7 +1011,9 @@ describe("defaults (client-write.md «create»)", () => {
 
   it("leaves the user carrier empty without a rights snapshot", () => {
     const h = withCatalog()
-    expect(createWriter(h.core).defaults(TASK)).not.toHaveProperty("author")
+    expect(
+      createWriter(h.core, h.fake.index).defaults(TASK)
+    ).not.toHaveProperty("author")
   })
 
   it("throws data.unknown-object for a name outside the catalog", () => {

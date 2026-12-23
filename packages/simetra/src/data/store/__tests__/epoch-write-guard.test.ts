@@ -41,54 +41,107 @@ type Form =
   | "held-epoch-row"
 
 // Місце, де запис епохи поза `effectiveEpoch` правильний, — з причиною.
-// Ключ — `файл функція форма`, а для `.set` — ще й `<мапа>.set`: виняток
-// покриває один стік, а не все тіло функції.
+// Ключ — `файл функція форма стік`: виняток покриває один стік, а не все тіло
+// функції. Стік називає `sinkOf`: ліва частина присвоєння (`attempt.result`),
+// `<мапа>.set`, а для літерала — куди він іде: змінна, `return` чи виклик
+// (`cache.set()`), з шляхом властивостей (`attempt.result.versionEpoch`).
 const ALLOWED: Record<string, string> = {
   // Вхідний рядок з відповіді джерела — ще не стан: епоху несе відповідь,
   // а правило застосовує запис у сховище.
-  "source.ts serverRow epoch-shorthand": "builds the incoming row",
+  "source.ts serverRow epoch-shorthand return.versionEpoch":
+    "builds the incoming row",
   // Елемент `operations` результату `run` — відповідь, а не стан: рядок із
   // нього в сховище пише `writeBack` за правилом епох.
-  "source.ts ran row-value": "an element of the run answer, not a state write",
+  "source.ts ran row-value return.operations.row":
+    "an element of the run answer, not a state write",
+  // Запит `run` несе епоху номера на дріт, а не в сховище.
+  "source.ts  row-spread server.run()": "the epoch of the request",
+  "source.ts  epoch-property server.run().versionEpoch":
+    "the epoch of the request",
+  "testing/fake-source.ts runWrite row-spread dataRequestSchema.shape.request.safeParse()":
+    "the fake parses the request of a run",
   // Маркер підтверджує збережений рядок як є: сервер шле його лише в епосі,
   // рівній епосі `known`, тож епоха збереженого рядка — епоха відповіді.
-  "source.ts rowFromMarker row-spread": "a marker confirms the held row",
+  "source.ts rowFromMarker row-spread return": "a marker confirms the held row",
   // Рядок-маркер лише вказує на утримуваний рядок, з якого збудовано
   // `known`: у сховище він не йде, його застосовує `ObjectStore.applyMarker`.
-  "source.ts markedRow row-value": "a marked row only points at the held row",
+  "source.ts markedRow row-value return.marker":
+    "a marked row only points at the held row",
   // Копія запису з власною епохою без змін — лише `complete` скидається.
-  "section-store.ts resetCompleteness row-spread": "copies its own epoch",
+  "section-store.ts resetCompleteness row-spread sections.set()":
+    "copies its own epoch",
   "section-store.ts resetCompleteness row-value sections.set":
     "copies its own epoch",
   // Наслідок запитувачу `write-confirm`: рядок ключа вже записав `patchRows`
   // за правилом епох, а в наслідок він лягає з епохою через `heldEpoch`.
-  "sync/flight.ts rereadOutcomeOf row-value":
+  "sync/flight.ts rereadOutcomeOf row-value return.row":
     "the requester's copy of an already written row",
   // Вхід переходу `settleFlight` — доказ `session-start`, не запис стану:
   // `Evidence` несе `versionEpoch` лише варіантом `row-version`, а страж
   // ловить літерал через контекстний тип-об'єднання (рішення архітекторки
   // 27.11).
-  "subsets.ts settle row-value": "a transition input, not a state write",
+  "subsets.ts settle row-value return.evidence":
+    "a transition input, not a state write",
   // Дефект самотесту: рядок читається з власного запису сховища (`e.row`),
   // його епоха — власна епоха запису.
-  "overlay.ts proceed held-epoch-row": "reads the stored row's own epoch",
+  "overlay.ts proceed held-epoch-row e.row.versionEpoch":
+    "reads the stored row's own epoch",
   // `found` — вхідний рядок повторного читання: `heldEpoch` лише зводить
   // `undefined` до `null` для відповіді запитувачу; у сховище цей рядок не
   // йде (його вже записав `patchRows` за правилом епох).
-  "writer.ts  held-epoch-row":
+  "writer.ts  held-epoch-row answer.versionEpoch":
     "normalises the requester's reply, no store write",
   // Відновлення знімка SSR: `own` — епоха, прочитана зі знімка й перевірена
   // `isEpoch`, а не епоха відповіді сервера; тут сховище ще порожнє.
-  "ssr.ts parseSlot held-epoch-row": "restores the epoch read from a snapshot",
-  "ssr.ts parseSnapshot held-epoch-row":
+  "ssr.ts parseSlot held-epoch-row restored.row.versionEpoch":
+    "restores the epoch read from a snapshot",
+  "ssr.ts parseSlot held-epoch-row restored.versionEpoch":
+    "restores the epoch read from a snapshot",
+  "ssr.ts parseSnapshot held-epoch-row sections.push().entry.versionEpoch":
     "restores the epoch read from a snapshot",
   // Локальна мапа рядків відповіді, не стан: у сховище вони йдуть через `put`.
   "writer.ts readFullAgain row-value got.set": "a local map of answer rows",
   // Рядок шапки з відповіді `run` дельти чекає `commit` її осідання на
   // спробі, не в сховищі: туди його пише `finishDelta` через `writeBack` за
   // правилом епох (`client-write.md` «Спроба й write-back», «Правило епохи write-back»).
-  "overlay.ts ranDelta row-value":
+  "overlay.ts ranDelta row-value answer.row":
     "the run's answer row held on the attempt until its settle writeBack",
+  // Ціль `perform` — вхід викликача на шляху до журналу, а не рядок сховища.
+  "perform.ts  epoch-shorthand context.overlay.update().versionEpoch":
+    "passes the caller's epoch to the journal",
+  "perform.ts  epoch-shorthand context.overlay.markDeletion().versionEpoch":
+    "passes the caller's epoch to the journal",
+  "perform.ts build row-value commandPackage().target":
+    "passes the caller's target to its package",
+  // `MutationResult` — відповідь хосту: епоху версій власного запису він
+  // називає, а в сховище її пише `writeBack` за правилом епох.
+  "overlay.ts resolve row-value attempt.result":
+    "the result of a mutation, not state",
+  "overlay.ts resolve epoch-property attempt.result.versionEpoch":
+    "the epoch the run answered in",
+  "perform.ts  epoch-property settledMutation().versionEpoch":
+    "a local noop wrote nothing",
+  "overlay.ts update epoch-property settledMutation().versionEpoch":
+    "a local noop wrote nothing",
+  "mutation-status.ts build row-value return.result":
+    "the result of a mutation, not state",
+  // `RowView` — заморожений показ рядка хосту, а не стан: епоху він бере з
+  // утримуваного запису, у сховище з нього нічого не пишеться, а рядок без
+  // епохи поля не має, тож `heldEpoch` з його `null` тут не підходить.
+  "snapshot.ts computeRowView epoch-shorthand return.versionEpoch":
+    "shows the held epoch",
+  "snapshot.ts computeRowView row-spread return": "builds a view, not state",
+  "snapshot.ts withRefs row-spread return":
+    "a view with refs keeps its own epoch",
+  "snapshot.ts get row-value cache.set().view": "the cache of row views",
+  "include.ts refsOf row-value refs[step.attribute]":
+    "the target views of one row view",
+  "subsets.ts computeSnapshot row-value base":
+    "a self-test defect keeps a view",
+  "subsets.ts computeSnapshot row-value kept.set":
+    "a self-test defect keeps a view",
+  "subsets.ts computeSnapshot row-value refViews.set":
+    "the views with refs of a subset",
 }
 
 const BASE_OPTIONS: ts.CompilerOptions = {
@@ -171,6 +224,41 @@ function enclosingFunction(n: ts.Node): string {
     }
   }
   return ""
+}
+
+const textOf = (n: ts.Node) => n.getText().replace(/\s+/g, "")
+
+const isAssignment = (n: ts.Node): n is ts.BinaryExpression =>
+  ts.isBinaryExpression(n) &&
+  n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+  n.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+
+/**
+ * Where a write lands: the left side of an assignment, or, for a part of a
+ * literal, the place the whole literal goes to with the path of properties.
+ * `undefined` — the form is not known: the key of an exception then has no
+ * sink, and no exception with a sink covers the write.
+ */
+function sinkOf(n: ts.Node): string | undefined {
+  if (isAssignment(n)) return textOf(n.left)
+  let path = ""
+  const step = (p: ts.Node) => {
+    if (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p))
+      path = `.${textOf(p.name)}${path}`
+  }
+  step(n)
+  for (let p: ts.Node = n.parent; p !== undefined; p = p.parent) {
+    if (isAssignment(p)) return `${textOf(p.left)}${path}`
+    if (ts.isVariableDeclaration(p)) return `${textOf(p.name)}${path}`
+    if (ts.isReturnStatement(p) || ts.isArrowFunction(p)) return `return${path}`
+    if (ts.isCallExpression(p)) {
+      const callee = textOf(p.expression)
+      // Заморожений літерал іде туди ж, куди й сам літерал.
+      if (callee !== "Object.freeze") return `${callee}()${path}`
+    } else if (ts.isStatement(p) || ts.isFunctionLike(p)) return undefined
+    step(p)
+  }
+  return undefined
 }
 
 interface Scan {
@@ -267,12 +355,14 @@ function scan(
     )
   }
 
-  const flag = (n: ts.Node, form: Form, detail?: string) => {
+  const flag = (n: ts.Node, form: Form, detail = sinkOf(n)) => {
     const at = `${label} ${enclosingFunction(n)} ${form}`
     if (allowed[detail === undefined ? at : `${at} ${detail}`] !== undefined)
       return
     const line = sf.getLineAndCharacterOfPosition(n.getStart()).line + 1
-    result.violations.push(`${label}:${line} ${form}`)
+    result.violations.push(
+      `${label}:${line} ${form}${detail === undefined ? "" : ` ${detail}`}`
+    )
   }
   const sink = (n: ts.Node, value: ts.Expression, detail?: string) => {
     if (!epochCarrying(value)) return
@@ -305,11 +395,7 @@ function scan(
       if (!props.slice(props.indexOf(n) + 1).some(setsEpoch))
         flag(n, "row-spread")
     }
-    if (
-      ts.isBinaryExpression(n) &&
-      n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      n.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-    ) {
+    if (isAssignment(n)) {
       if (
         ts.isPropertyAccessExpression(n.left) &&
         n.left.name.text === "versionEpoch" &&
@@ -351,13 +437,7 @@ function scan(
         n.expression.expression.name.text === "lazyEpochs"
       )
     )
-      sink(
-        n,
-        n.arguments[1]!,
-        ts.isIdentifier(n.expression.expression)
-          ? `${n.expression.expression.text}.set`
-          : undefined
-      )
+      sink(n, n.arguments[1]!, textOf(n.expression))
     // `heldEpoch` копіює власну епоху запису сховища. Аргумент — за походженням,
     // а не за формою: лише `null` чи `<запис сховища>.versionEpoch` (тип без
     // `values`, `?.`/`!` знімаються, локальний `const` розкривається до
@@ -395,12 +475,19 @@ declare const e: Entry
 declare const row: Row
 declare const f: string
 declare const rows: Map<string, Row>
-declare const Object: { assign(a: object, b: object): object }
+declare const Object: { assign(a: object, b: object): object; freeze<T>(a: T): T }
 `
 
-function inlineScan(body: string, allowed?: Record<string, string>): Scan {
+function inlineScan(
+  body: string,
+  allowed?: Record<string, string>,
+  // Файл і функція, чиї винятки судять; `""` — безіменна стрілка.
+  { label, name: fn } = { label: "case.ts", name: "write" }
+): Scan {
   const name = "/virtual/case.ts"
-  const text = `${PRELUDE}\nexport function write() {\n${body}\n}\n`
+  const head =
+    fn === "" ? "export default () => {" : `export function ${fn}() {`
+  const text = `${PRELUDE}\n${head}\n${body}\n}\n`
   const options = { ...BASE_OPTIONS, noLib: true }
   const host = ts.createCompilerHost(options, true)
   const sf = ts.createSourceFile(name, text, ts.ScriptTarget.ES2022, true)
@@ -410,8 +497,10 @@ function inlineScan(body: string, allowed?: Record<string, string>): Scan {
   host.fileExists = (file) => file === name
   host.readFile = (file) => (file === name ? text : undefined)
   const program = ts.createProgram([name], options, host)
-  return scan(program, program.getSourceFile(name)!, "case.ts", allowed)
+  return scan(program, program.getSourceFile(name)!, label, allowed)
 }
+
+const sinks = (s: Scan) => s.violations.map((v) => v.slice(v.indexOf(" ") + 1))
 
 const forms = (s: Scan) => s.violations.map((v) => v.split(" ")[1])
 
@@ -531,6 +620,50 @@ describe("epoch write guard self-test", () => {
 
   it.each(CASES)("$form: passes `$good`", ({ good }) => {
     expect(inlineScan(good).violations).toEqual([])
+  })
+
+  // Виняток не покриває решти своєї функції: рядок чи епоха, записані в слот
+  // сховища поруч із дозволеним стоком, лишаються порушенням.
+  describe("the real exceptions leave every other sink of their function closed", () => {
+    const places = [
+      ...new Set(
+        Object.keys(ALLOWED).map((key) => key.split(" ").slice(0, 2).join(" "))
+      ),
+    ]
+    const SLOT =
+      'e.row = row; e.versionEpoch = "x"; e.row = { key: "k", version: 1, versionEpoch: "x", values: {} }'
+
+    it("every exception names its sink", () => {
+      expect(
+        Object.keys(ALLOWED).filter((key) => key.split(" ").length !== 4)
+      ).toEqual([])
+    })
+
+    it.each(places)("%s", (place) => {
+      const [label, name] = place.split(" ") as [string, string]
+      expect(sinks(inlineScan(SLOT, ALLOWED, { label, name }))).toEqual([
+        "row-value e.row",
+        "epoch-assignment e.versionEpoch",
+        "row-value e.row",
+        "epoch-property e.row.versionEpoch",
+      ])
+    })
+
+    it("a frozen literal is named by where it goes, a literal of a variable by the variable", () => {
+      const row = '{ key: "k", version: 1, versionEpoch: "x", values: {} }'
+      expect(
+        sinks(
+          inlineScan(
+            `e.row = Object.freeze(${row}); const x: Row = ${row}; e.row = x`
+          )
+        )
+      ).toEqual([
+        "row-value e.row",
+        "epoch-property e.row.versionEpoch",
+        "epoch-property x.versionEpoch",
+        "row-value e.row",
+      ])
+    })
   })
 
   describe("an allowlisted sink", () => {
