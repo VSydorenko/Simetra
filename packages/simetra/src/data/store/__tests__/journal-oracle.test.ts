@@ -705,6 +705,46 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
       )
   })
 
+  // Те саме, коли команда — `unknown`: злив знімає її показ, а не скасовує.
+  it("Ж3: an erased refusal left for an unknown command the same step then dismisses", async () => {
+    for (const beforeWrite of [false, true])
+      await runHeader(
+        [
+          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+          { t: "answer", pick: 0, how: "failed" },
+          { t: "command", k: 0, values: { title: "a" }, version: "shown" },
+          { t: "answer", pick: 0, how: "unavailable" },
+          { t: "holdReads", on: true },
+          { t: "remove", k: 0 },
+        ],
+        beforeWrite
+      )
+  })
+
+  // Долі стертої `unknown` людина ще не бачила: скасування новішої її не
+  // забирає, показ знімає лише сама людина.
+  it("І-поле: the cancel of a newer mutation leaves an older erased unknown in the journal", async () => {
+    const steps: readonly Step[] = [
+      { t: "field", k: 0, field: "title", value: "b", base: "shown" },
+      { t: "answer", pick: 0, how: "unavailable" },
+      { t: "command", k: 0, values: { title: "a" }, version: "shown" },
+      { t: "answer", pick: 0, how: "failed" },
+      { t: "purge", k: 0 },
+      { t: "act", back: 0, act: "cancel", from: "now", source: "status" },
+    ]
+    for (const beforeWrite of [false, true]) {
+      const seen: unknown[] = []
+      await runJournal(steps, beforeWrite, (facts) => ({
+        step: () => seen.push(facts.calls.map((c) => facts.statusOf(c)?.state)),
+      }))
+      expect(seen.slice(-2)).toEqual([
+        ["unknown", "failed"],
+        ["unknown", "settled"],
+      ])
+      await runHeader(steps, beforeWrite)
+    }
+  })
+
   // Відмовлений межею виклик у чергу не стає, тож Ж4 ключа не судить: рахунок
   // перечитування від нього назвав би доведеним те, чого ніхто не перевірив.
   it.each([
