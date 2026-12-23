@@ -43,8 +43,8 @@ rather than with these imports.
 The standard screens of `simetra/ui` need the platform stylesheet, which is the
 only owner of their sizes. Import it once at the root of the document, so that
 the first server-rendered frame already has its look. `simetra/ui` and
-`simetra/shell`, which builds on it, also need `@base-ui/react` and
-`lucide-react` installed beside them.
+`simetra/shell`, which builds on it, also need `@base-ui/react`,
+`@tanstack/react-virtual` and `lucide-react` installed beside them.
 
 ```ts
 import "simetra/ui/styles.css" // includes simetra/ui/theme.css
@@ -97,6 +97,27 @@ controls and utilities win over platform classes:
 The first appearance of a layer across all stylesheets fixes the order. So the
 stylesheet with this line must load before `simetra/ui/styles.css`, or import it
 itself after the line. A line in a stylesheet that loads later changes nothing.
+
+The platform tokens use the names of Tailwind's theme (`--font-sans`,
+`--text-xl`, `--radius-md`, `--color-accent`, …), and the layer `simetra` is
+above the layer `theme`. So once the platform stylesheet is connected, the
+platform value wins for every shared name: utilities of the whole application
+(`font-sans`, `text-xl`, `rounded-md`) change, and your own value in `@theme`
+has no effect. `@theme inline` changes the utilities only, and the platform
+components keep their values. Put your own values in `:root` outside any layer
+instead, a colour as a light and dark pair; a colour utility such as `bg-accent`
+still needs its name in `@theme`:
+
+```css
+:root {
+  --font-sans: "My Font", system-ui, sans-serif;
+  --radius-md: 4px;
+  --color-accent: light-dark(oklch(53% 0.188 273), oklch(71.4% 0.13 277));
+}
+```
+
+Such a value also wins over the platform themes: a single colour would stay the
+same in the dark theme, and `data-accent` no longer changes an accent you set.
 
 ### Browsers
 
