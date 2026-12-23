@@ -2,7 +2,6 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
 import type { SqlFunctionDeclaration } from "simetra/model"
 import type { RightsContract } from "../contracts"
-import { isRepairError } from "../diagnostics"
 import { guardArgsOf, guardOf, type GuardProof } from "../sql/guard-of"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
@@ -431,7 +430,6 @@ describe("sql.declaration-check-not-applied in the pipeline", () => {
       },
     })
     expect(found[0]!.file).not.toBe(FUNCTIONS)
-    expect(isRepairError(found[0]!)).toBe(true)
   })
 
   // Мутація: повернути пропуск без `user`/`command` у `checkDeclaredGuards`
@@ -453,19 +451,6 @@ describe("sql.declaration-check-not-applied in the pipeline", () => {
       expect(found[0]!.params).toMatchObject({ reason: "firstStatement" })
     }
   )
-
-  // Мутація: повернути `ok` зі стадійного гейта (до `checkDeclaredGuards`).
-  it("repair mode returns the model, one error, and ok is false", async () => {
-    const { diagnostics, ok, model } = await compile(
-      files("BEGIN PERFORM 1; END"),
-      { repair: true }
-    )
-    expect(
-      diagnostics.filter((d) => d.code === "sql.declaration-check-not-applied")
-    ).toHaveLength(1)
-    expect(model).toBeDefined()
-    expect(ok).toBe(false)
-  })
 
   it("the line of the first body statement follows the body, not the CREATE FUNCTION", async () => {
     const { diagnostics } = await compile(

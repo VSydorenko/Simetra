@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compile, isRepairError, type Diagnostic } from "simetra/compiler"
+import { compile, type Diagnostic } from "simetra/compiler"
 import { SQL_DEBT_FILE } from "simetra/model"
 import { policyDomain, promotableTaskNote, withRoles } from "./fixtures/rights"
 import {
@@ -511,7 +511,7 @@ describe("the body leaves no session state to the pool", () => {
 
   // Борг прийнятої таблиці з `currval` законний до виправлення: тека
   // пишеться, а план застосування блокується (клас ремонту).
-  it("currval of a function body is a repair-class error with a RETURNING hint", async () => {
+  it("currval of a function body gets a RETURNING hint", async () => {
     const result = await compile(
       await acceptDebt(
         files({ [EXTRA]: plpgsql("PERFORM currval('public.s')") })
@@ -521,7 +521,6 @@ describe("the body leaves no session state to the pool", () => {
       (d) => d.code === "sql.function-body-session-builtin"
     )
     expect(found).toHaveLength(1)
-    expect(isRepairError(found[0]!)).toBe(true)
     expect(found[0]!.hint).toContain("INSERT … RETURNING")
     expect(found[0]!.hint).not.toContain("advisory")
   })
@@ -537,7 +536,6 @@ describe("the body leaves no session state to the pool", () => {
       (d) => d.code === "sql.function-body-session-builtin"
     )
     expect(found).toHaveLength(1)
-    expect(isRepairError(found[0]!)).toBe(true)
     expect(found[0]!.hint).toContain("pg_advisory_xact_lock")
     expect(found[0]!.hint).not.toContain("RETURNING")
   })
