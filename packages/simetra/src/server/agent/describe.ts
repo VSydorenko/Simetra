@@ -1,29 +1,35 @@
-import type {
-  LocalizedString,
-  MetadataRef,
-  ObjectOperation,
-  RuntimeAttribute,
-  RuntimeCatalog,
-  RuntimeObject,
+import {
+  keyColumnAttribute,
+  type LocalizedString,
+  type MetadataRef,
+  type ObjectOperation,
+  type RuntimeAttribute,
+  type RuntimeCatalog,
+  type RuntimeObject,
+  type RuntimeRegister,
 } from "simetra/model"
 import { operationsOf, verbsOf, type AgentVerb } from "./verbs"
 
-/** An attribute in a description: what an agent needs to build a query and values. */
-export interface AgentAttributeDescription {
+/** A name with the form of its values: what a filter needs. */
+export interface AgentColumnDescription {
   name: string
   type: string
   array?: true
+  enumValues?: { name: string; label: string }[]
+  /** The target of a single-target `Ref`. */
+  ref?: MetadataRef
+  /** The targets of a polymorphic `Ref` (`allowedTypes`). */
+  allowedTypes?: MetadataRef[]
+}
+
+/** An attribute in a description: what an agent needs to build a query and values. */
+export interface AgentAttributeDescription extends AgentColumnDescription {
   required: boolean
   maxLength?: number
   /** May be set on create / on update. */
   insert: boolean
   update: boolean
   generated?: true
-  enumValues?: { name: string; label: string }[]
-  /** The target of a single-target `Ref`. */
-  ref?: MetadataRef
-  /** The targets of a polymorphic `Ref` (`allowedTypes`). */
-  allowedTypes?: MetadataRef[]
   title?: LocalizedString
   description?: LocalizedString
 }
@@ -55,6 +61,41 @@ export interface AgentObjectSummary {
   operations: ObjectOperation[]
 }
 
+/** A register field: a dimension, a resource or an attribute. */
+export interface AgentRegisterField extends AgentColumnDescription {
+  role: RuntimeRegister["fields"][number]["role"]
+  title?: LocalizedString
+  description?: LocalizedString
+}
+
+/** One `source` of a register read. */
+export interface AgentRegisterSource {
+  /** The value of `source` in a query; `parameters` are its other keys. */
+  source:
+    | "records"
+    | "movements"
+    | { virtualTable: RuntimeRegister["virtualTables"][number]["kind"] }
+  parameters: RuntimeRegister["virtualTables"][number]["parameters"]
+  /** The names a query over the source may use. */
+  columns: AgentColumnDescription[]
+  /** The columns that tell the rows of the source apart, by logical name. */
+  key: string[]
+}
+
+export interface AgentRegisterDescription {
+  register: MetadataRef
+  kindLabel: string
+  /** Only for an accumulation register. */
+  registerType?: RuntimeRegister["registerType"]
+  fields: AgentRegisterField[]
+  sources: AgentRegisterSource[]
+}
+
+/** A list entry: a register without its fields. */
+export interface AgentRegisterSummary {
+  register: MetadataRef
+}
+
 const refOf = (o: { kind: RuntimeObject["kind"]; name: string }) => ({
   kind: o.kind,
   name: o.name,
@@ -62,10 +103,10 @@ const refOf = (o: { kind: RuntimeObject["kind"]; name: string }) => ({
 
 // Явний перелік полів, а не відфільтрована копія: нове поле `RuntimeObject`
 // (функції ядра, контексти, обмеження, членство) не виходить назовні само.
-function attributeOf(
+function columnOf(
   catalog: RuntimeCatalog,
   a: RuntimeAttribute
-): AgentAttributeDescription {
+): AgentColumnDescription {
   const target =
     a.ref === undefined
       ? undefined
@@ -74,18 +115,31 @@ function attributeOf(
     name: a.name,
     type: a.type,
     ...(a.array === undefined ? {} : { array: a.array }),
-    required: a.required,
-    ...(a.maxLength === undefined ? {} : { maxLength: a.maxLength }),
-    insert: a.insert,
-    update: a.update,
-    ...(a.generated === undefined ? {} : { generated: a.generated }),
     ...(a.enumValues === undefined ? {} : { enumValues: a.enumValues }),
     ...(target === undefined ? {} : { ref: refOf(target) }),
     ...(a.pair === undefined
       ? {}
       : { allowedTypes: a.pair.targets.map((t) => t.object) }),
-    ...(a.title === undefined ? {} : { title: a.title }),
-    ...(a.description === undefined ? {} : { description: a.description }),
+  }
+}
+
+const labelsOf = (a: RuntimeAttribute) => ({
+  ...(a.title === undefined ? {} : { title: a.title }),
+  ...(a.description === undefined ? {} : { description: a.description }),
+})
+
+function attributeOf(
+  catalog: RuntimeCatalog,
+  a: RuntimeAttribute
+): AgentAttributeDescription {
+  return {
+    ...columnOf(catalog, a),
+    required: a.required,
+    ...(a.maxLength === undefined ? {} : { maxLength: a.maxLength }),
+    insert: a.insert,
+    update: a.update,
+    ...(a.generated === undefined ? {} : { generated: a.generated }),
+    ...labelsOf(a),
   }
 }
 
@@ -122,3 +176,54 @@ export function summarizeObject(o: RuntimeObject): AgentObjectSummary {
     operations: operationsOf(o),
   }
 }
+
+function sourceOf(
+  catalog: RuntimeCatalog,
+  source: AgentRegisterSource["source"],
+  parameters: AgentRegisterSource["parameters"],
+  table: { columns: readonly RuntimeAttribute[]; key: readonly string[] }
+): AgentRegisterSource {
+  return {
+    source,
+    parameters,
+    columns: table.columns.map((c) => columnOf(catalog, c)),
+    // Ключ каталогу — колонки бази, а запит знає лише логічні назви; пара
+    // дає дві колонки й один реквізит.
+    key: [
+      ...new Set(
+        table.key.flatMap(
+          (column) => keyColumnAttribute(table.columns, column)?.name ?? []
+        )
+      ),
+    ],
+  }
+}
+
+export function describeRegister(
+  catalog: RuntimeCatalog,
+  r: RuntimeRegister
+): AgentRegisterDescription {
+  return {
+    register: refOf(r),
+    kindLabel: r.kindLabel,
+    ...(r.registerType === undefined ? {} : { registerType: r.registerType }),
+    fields: r.fields.map((f) => ({
+      ...columnOf(catalog, f),
+      role: f.role,
+      ...labelsOf(f),
+    })),
+    sources: [
+      ...(["records", "movements"] as const).flatMap((source) => {
+        const table = r[source]
+        return table === undefined ? [] : [sourceOf(catalog, source, [], table)]
+      }),
+      ...r.virtualTables.map((table) =>
+        sourceOf(catalog, { virtualTable: table.kind }, table.parameters, table)
+      ),
+    ],
+  }
+}
+
+export const summarizeRegister = (
+  r: RuntimeRegister
+): AgentRegisterSummary => ({ register: refOf(r) })

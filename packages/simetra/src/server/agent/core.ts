@@ -10,14 +10,18 @@ import {
 } from "simetra/model"
 import {
   describeObject,
+  describeRegister,
   summarizeObject,
+  summarizeRegister,
   type AgentObjectDescription,
   type AgentObjectSummary,
+  type AgentRegisterDescription,
+  type AgentRegisterSummary,
 } from "./describe"
 import { toJson } from "./json"
 import { AgentWriteRefused, agentWriteRefusal } from "./write-refusal"
 
-/** A named object is not in the runtime catalog (`catalog.unknown-object`). */
+/** A named object or register is not in the runtime catalog (`catalog.unknown-object`). */
 export class AgentUnknownObject extends Error {
   readonly object: MetadataRef
 
@@ -56,6 +60,12 @@ export interface AgentCoreOptions {
   permissions?: AgentCorePermissions
 }
 
+/** The whole catalog in short: what `describe` answers without a name. */
+export interface AgentCatalogSummary {
+  objects: AgentObjectSummary[]
+  registers: AgentRegisterSummary[]
+}
+
 /**
  * The core of the agent tool catalog: data in JSON form, with no presentation
  * limits. It calls only the command runtime methods; there is no other path to
@@ -64,12 +74,14 @@ export interface AgentCoreOptions {
  * returned is `command.internal` with `fate: "applied"`.
  */
 export interface AgentCore {
-  /** Without a name: every catalog object; with a name: that object's description. */
-  describe(): { objects: AgentObjectSummary[] }
+  /**
+   * Without a name: every object and register of the catalog; with an object:
+   * its description; with `{ register }`, the key of a register read: the
+   * description of that register.
+   */
+  describe(): AgentCatalogSummary
   describe(object: MetadataRef): AgentObjectDescription
-  describe(
-    object?: MetadataRef
-  ): { objects: AgentObjectSummary[] } | AgentObjectDescription
+  describe(target: { register: MetadataRef }): AgentRegisterDescription
   /** Reads an object or a register source under the user's rights. */
   read(session: SessionClaims, query: ServerReadQuery): Promise<unknown>
   /** Runs a batch of one or more objects; every verb goes through this one point. */
@@ -81,18 +93,31 @@ export function createAgentCore(options: AgentCoreOptions): AgentCore {
   // Дозволи беруться тут, а не на виклик: шляху запису повз запобіжник на
   // об'єкті каталогу немає.
   const rightsWrite = options.permissions?.rightsWrite === true
-  function describe(): { objects: AgentObjectSummary[] }
+  function describe(): AgentCatalogSummary
   function describe(object: MetadataRef): AgentObjectDescription
+  function describe(target: { register: MetadataRef }): AgentRegisterDescription
   function describe(
-    object?: MetadataRef
-  ): { objects: AgentObjectSummary[] } | AgentObjectDescription {
+    target?: MetadataRef | { register: MetadataRef }
+  ): AgentCatalogSummary | AgentObjectDescription | AgentRegisterDescription {
     const { catalog } = runtime
-    if (object === undefined)
-      return { objects: catalog.objects.map(summarizeObject) }
+    const registers = catalog.registers ?? []
+    if (target === undefined)
+      return {
+        objects: catalog.objects.map(summarizeObject),
+        registers: registers.map(summarizeRegister),
+      }
+    if ("register" in target) {
+      const { register } = target
+      const found = registers.find(
+        (r) => r.kind === register.kind && r.name === register.name
+      )
+      if (found === undefined) throw new AgentUnknownObject(register)
+      return describeRegister(catalog, found)
+    }
     const found = catalog.objects.find(
-      (o) => o.kind === object.kind && o.name === object.name
+      (o) => o.kind === target.kind && o.name === target.name
     )
-    if (found === undefined) throw new AgentUnknownObject(object)
+    if (found === undefined) throw new AgentUnknownObject(target)
     return describeObject(catalog, found)
   }
   return {

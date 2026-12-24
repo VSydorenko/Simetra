@@ -389,8 +389,10 @@ Sum the turnovers of a period by one dimension:
 }
 ```
 
-Seed rows in one transaction (`update`, `markDeletion` and `delete` also
-need `expectedVersion`). A `create` without `id` gets a fresh UUID, and the
+Seed rows in one transaction. The input schema of `data-command` lists every
+operation and says when `expectedVersion` may be omitted: a new document is
+created and posted by one batch, `create` with an `id` of your own, then
+`post` of that `id`. A `create` without `id` gets a fresh UUID, and the
 CLI text output prints `created <kind> <name> <id>` for every new row. A
 `create` of a scoped object without its scope value takes the only scope of
 that kind the `--as` user is a member of; with none or several the batch is

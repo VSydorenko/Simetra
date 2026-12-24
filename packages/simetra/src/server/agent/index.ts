@@ -1,14 +1,20 @@
 export {
   AgentUnknownObject,
   createAgentCore,
+  type AgentCatalogSummary,
   type AgentCore,
   type AgentCoreOptions,
   type AgentCorePermissions,
 } from "./core"
 export {
   type AgentAttributeDescription,
+  type AgentColumnDescription,
   type AgentObjectDescription,
   type AgentObjectSummary,
+  type AgentRegisterDescription,
+  type AgentRegisterField,
+  type AgentRegisterSource,
+  type AgentRegisterSummary,
 } from "./describe"
 export {
   AGENT_ERROR_CODES,
