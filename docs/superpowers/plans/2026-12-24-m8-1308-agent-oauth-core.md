@@ -55,7 +55,8 @@ export interface AgentOauthOptions {
 }
 export interface AgentOauth {
   /**
-   * The paths of the authorization server. Holds every guard of them: the
+   * The paths of the authorization server, matched exactly; any other path is
+   * 404 before the library. Holds every guard of them: the
    * request is pinned to `origin`, client `X-Forwarded-*` and `Forwarded` are
    * dropped, `resource` on /token is checked before the library, 413 over the limit.
    */
@@ -112,7 +113,7 @@ withAgentEntry(
 | Р-1308-2 | Одна фабрика `createAgentOauth`. `Provider`, адаптер, транспорт CIMD і гачки тестів — внутрішні; тести пакета беруть їх відносним шляхом. Публічної підміни транспорту CIMD немає: вона вимикала б захист від SSRF. | П4-F §3 «Інтерфейси» |
 | Р-1308-3 | Адреса клієнта зникає з ядра: її читає лише device flow, а він вимкнений. **Клас відхилення: одне очікування тесту.** У «pins the request to the app origin» `x-forwarded-for` стає `null` замість `10.0.0.7`. Адреса в контракт не повертається: частоту за адресою тримає вхід host-а, стелю анонімних взаємодій — ядро (#454). | П4-F §5.4 «Оточення» |
 | Р-1308-4 | Перевірка `resource` на `/token` читає не більше 56 КБ (межа `lib/shared/selective_body.js`). `content-length` понад межу — 413 без читання; потік — 413, щойно межу перейдено, решту скасовано. Лічаться байти потоку. Помилка читання від межі host-а йде далі без змін. Прочитані байти передаються бібліотеці, другого читання немає. | П4-F §5.4 «Шаблон host-а» |
-| Р-1308-12 | Увесь захист шляхів сервера авторизації — у `AgentOauth.fetch`; `withAgentOauth` лише маршрутизує й ліниво вантажить. Походження одне — з `createAgentOauth`. **Клас відхилення: форма тесту.** Відмова до бібліотеки доводиться тим, що обробник бібліотеки не викликано, а не тим, що ядро не завантажено. | П4-F §5.4 «Шаблон host-а» |
+| Р-1308-12 | Увесь захист шляхів сервера авторизації — у `AgentOauth.fetch`; `withAgentOauth` лише маршрутизує й ліниво вантажить. `fetch` сам звіряє шлях тим самим `isAgentOauthPath` і на решту дає 404 до бібліотеки: її маршрутизатор не розрізняє регістру й відкидає кінцевий `/`. Походження одне — з `createAgentOauth`. **Клас відхилення: форма тесту.** Відмова до бібліотеки доводиться тим, що обробник бібліотеки не викликано, а не тим, що ядро не завантажено. | П4-F §5.4 «Шаблон host-а» |
 | Р-1308-5 | `revokeAgentGrant` кличе `checkRequestOrigin` (`simetra/server`) з `Origin` і `Sec-Fetch-Site` запиту та `expectedOrigin: origin` до читання сесії; відмова 403. Рішення `chief-architect`, окремий рядок в ADR і в тілі PR. | П4-F §5.4, §6 |
 | Р-1308-13 | Сувора перевірка типу `is_anonymous` у порту токена: далі йдуть лише `false` і `null`, решта — відмова. `isAnonymous` у відповіді порту дає те саме правило, без окремого порівняння. Рішення `chief-architect`; рядок в ADR і в тілі PR. | П4-F §5.4 |
 | Р-1308-6 | Журнал — `DiagnosticSink`: `diagnosticEventBase` + `emitDiagnostic`, причина — `causeOf`. Імена `host.agent-oauth-revoke`, `-sweep`, `-ephemeral-keys` і рівні не змінюються. | `host-template.md` «Журнал» |
@@ -142,7 +143,7 @@ withAgentEntry(
 ## Інваріанти безпеки (мутація мусить дати червоний тест)
 
 - **І-1. Клієнт не підставляє адреси й походження.** Мутації: пропустити `x-forwarded-for`; пропустити `forwarded`; повернути читання `x-simetra-client-ip`; перенести закріплення в `withAgentOauth`. Тести кличуть `fetch` напряму.
-- **І-2. `/token` не вживає код чи токен до перевірки `resource`.** Тести кличуть `fetch` напряму. Мутації: прибрати перевірку; пропустити запит понад 56 КБ далі замість 413; судити лише за `content-length`. Межі: рівно 56 КБ проходить, на байт більше — 413, потік без `content-length` — 413, менша межа host-а дає 413 host-а: випадок шаблону судить тіло відмови entry (`command.invalid`, `requestId`). Мутація: ядро ковтає помилку потоку й відповідає саме; її вбиває тест пакета з власною помилкою потоку.
+- **І-2. `/token` не вживає код чи токен до перевірки `resource`.** Тести кличуть `fetch` напряму; `/token/` і `/TOKEN` дають 404, обробник бібліотеки не викликано. Мутації: прибрати звірку шляху у `fetch`; прибрати перевірку; пропустити запит понад 56 КБ далі замість 413; судити лише за `content-length`. Межі: рівно 56 КБ проходить, на байт більше — 413, потік без `content-length` — 413, менша межа host-а дає 413 host-а: випадок шаблону судить тіло відмови entry (`command.invalid`, `requestId`). Мутація: ядро ковтає помилку потоку й відповідає саме; її вбиває тест пакета з власною помилкою потоку.
 - **І-3. Чуже походження гранту не відкликає.** Мутації: прибрати перевірку; поставити її після читання сесії. Випадки: чужий `Origin`; без `Origin` і без `Sec-Fetch-Site`. В обох — 403, грант живий, `verifySession` не викликано. Усі наявні виклики `revokeAgentGrant`, також негативні, несуть заголовки свого походження і судять статус: 404 — чужий грант, 401 — без сесії. Інакше відмова за походженням сховала б їх. Мутація: прибрати умову `user_id` із запиту.
 - **І-4. Ядро ліниве й необов'язкове.** Імпорт входу з `dist` без двох peer успішний. Мутація: повернути групу чанка без `includeDependenciesRecursively: false` — вхід статично тягне `oidc-provider`.
 - **І-5. Набір захисту не зменшився.** Тести токенів, CSRF, SSRF, ротації, відкликання, закріплення й прибирання переходять без зміни очікувань, крім Р-1308-3 і Р-1308-12. Доказ — порівняння імен тестів до і після.
@@ -161,8 +162,8 @@ withAgentEntry(
 | `config` («agentOauthKeys») | у пакет; виклик дістає `env` параметром |
 | `host-events` (три події `host.agent-oauth-*`) | у пакет, приймач — `DiagnosticSink`; у шаблоні лишається один випадок: подія ядра доходить до журналу процесу |
 | «refuses an agent access token on the signals token route» | у пакет: справжній токен агента не є сесією Better Auth, контроль — справжня сесія. У шаблоні — unit-випадок маршруту токенів сигналів: `Authorization: Bearer` без cookie дістає відмову |
-| `agent-entry-wiring`, `agent-oauth-lazy`, `server-startup`, `startup-plugin` | лишаються; міняються лише шляхи підмін |
-| `agent-oauth-helpers`, `agent-oauth-keys`, `fixtures/cimd` | стенд — `packages/simetra/test/db/agent-oauth-stand.ts` над тегованою базою (зразок `taggedModelDatabase`, `migrateBetterAuth`); фікстури — поряд із тестами |
+| `agent-entry-wiring`, `agent-oauth-lazy`, `server-startup`, `startup-plugin` | лишаються. У `agent-entry-wiring` підміна — обгортка `createAgentOauth` з `simetra/shell/agent-oauth`, що міняє лише `verifyAgentToken`; очікування ті самі. У решти — лише шляхи |
+| `agent-oauth-helpers`, `fixtures/cimd` | стенд — `packages/simetra/test/db/agent-oauth-stand.ts` над тегованою базою (зразок `taggedModelDatabase`, `migrateBetterAuth`); фікстури — поряд із тестами. `agent-oauth-keys` лишається в шаблоні для тестів старту, стенд пакета генерує ключі сам |
 
 `simetra` не залежить від `@simetrajs/designer`, тож стенд пакета не бере `createRunDatabase`.
 
@@ -182,11 +183,11 @@ withAgentEntry(
 
 ### Задача 1. Підшлях, залежності, лінт-зона
 
-`package.json` (`exports`, `publishConfig`, peer, dev), `tsdown.config.ts`, `eslint.tier-zones.js`, `tier-boundary.test.ts`. Зона: `oidc-provider`, `srvx` і теку `agent-oauth` імпортує лише `src/shell/agent-oauth`; блок `src/shell/mcp` дістає цю заборону, блок `agent-oauth` — заборону SDK MCP. Важкий чанк іде групою `shell/agent-oauth/core` з `includeDependenciesRecursively: false`: без групи він лягає в корінь `dist`, і тест «each tier is self-contained» його відмовляє; без опції бандлер кладе туди й `paths`, і легкий вхід статично тягне `oidc-provider` (перевірено пробою збірки). `@modelcontextprotocol/client` 2.4.0 — devDependency `simetra` для стенду. **Готово:** негативні тести зони червоні без правила. **Доказ:** `run-tests unit --filter tier-boundary`. Після 0.
+`package.json` (`exports`, `publishConfig`, peer, dev), `tsdown.config.ts`, `eslint.tier-zones.js`, `tier-boundary.test.ts`; у `published-packages.pack.test.ts` — перелік `exports`, файли `dist` і `schema.sql`, точні peer. Зона: `oidc-provider`, `srvx` і теку `agent-oauth` імпортує лише `src/shell/agent-oauth`; блок `src/shell/mcp` дістає цю заборону, блок `agent-oauth` — заборону SDK MCP. Важкий чанк іде групою `shell/agent-oauth/core` з `includeDependenciesRecursively: false`: без групи він лягає в корінь `dist`, і тест «each tier is self-contained» його відмовляє; без опції бандлер кладе туди й `paths`, і легкий вхід статично тягне `oidc-provider` (перевірено пробою збірки). `@modelcontextprotocol/client` 2.4.0 — devDependency `simetra` для стенду. **Готово:** негативні тести зони червоні без правила. **Доказ:** `run-tests unit --filter tier-boundary`. Після 0.
 
 ### Задача 2. Ядро в пакеті (ризикова: токени й особа)
 
-Файли теки — у пакет; параметри замість `../config`, `../journal`, `../auth-db`; фабрика; захист у `fetch` (Р-1308-12); `schema.sql`. Unit-тести переходять тут. Тека шаблону лишається робочою до задачі 5, тож сторож інваріантів є на кожному коміті. Поведінку тут не міняти. **Готово:** перенесені unit-тести зелені, публічні `.d.ts` не згадують `oidc-provider`. **Доказ:** `run-tests unit --filter shell/agent-oauth`. Після 1.
+Файли теки — у пакет; параметри замість `../config`, `../journal`, `../auth-db`; фабрика; захист у `fetch` (Р-1308-12); `schema.sql`. Unit-тести переходять тут. У `published-packages.pack.test.ts` — імпорт входу без peer і з peer та перелік дозволених імпортів. Локально цей файл іде після `pnpm build:packages`, також після кожної мутації: інакше тест читає старий `dist`. Споживач без peer доводить, що `oidc-provider` і `srvx` не встановлено. Тека шаблону лишається робочою до задачі 5, тож сторож інваріантів є на кожному коміті. Поведінку тут не міняти. **Готово:** перенесені unit-тести зелені, публічні `.d.ts` не згадують `oidc-provider`, мутація І-4 червона. **Доказ:** `run-tests unit --filter shell/agent-oauth`; пакування — той файл локально, повністю — CI. Після 1.
 
 ### Задача 3. DB-стенд і DB-тести в пакеті (ризикова: токени, відкликання)
 
@@ -198,13 +199,9 @@ withAgentEntry(
 
 ### Задача 5. Перемикання шаблону
 
-`src/server/agent-oauth.ts`, `server.ts`, `agent-entry.ts`, `config.ts`, `db-setup-steps.mjs`; видалити стару теку й перенесені тести. Відмова старту за ключами лишається при імпорті entry. **Готово:** `git grep "server/agent-oauth/"` у шаблоні порожній; тести І-6 зелені; порівняння імен тестів із задачі 0 без утрат; `db:setup` двічі поспіль проходить на базі стенду. **Доказ:** `run-tests unit --package template --filter agent`, те саме з `--filter server-startup` і `--filter startup-plugin`, `run-tests db --package e2e --filter agent-entry`. Після 4.
+`src/server/agent-oauth.ts`, `server.ts`, `agent-entry.ts`, `config.ts`, `db-setup-steps.mjs`; видалити стару теку й перенесені тести. Відмова старту за ключами лишається при імпорті entry. **Готово:** `git grep "server/agent-oauth/"` у шаблоні порожній; тести І-6 зелені; порівняння імен тестів із задачі 0 без утрат; новий DB-випадок шаблону `agent-oauth-schema.db.test.ts`: `migrateAgentOauth` двічі поспіль на базі прогону, обидві таблиці є. Повний `db:setup` на спільному стеку не запускати: `simetra roles` там відмовляє (`roles.shared-cluster`). **Доказ:** `run-tests unit --package template --filter agent`, те саме з `--filter server-startup` і `--filter startup-plugin`, `run-tests db --package e2e --filter agent-oauth-schema`. Після 4.
 
-### Задача 6. Пакування
-
-`published-packages.pack.test.ts`: `exports`, файли `dist` і `schema.sql`, peer, імпорт входу без peer і з peer, перелік дозволених імпортів. **Готово:** мутація І-4 червона. **Доказ:** CI `packaging`; локально — лише цей файл після `pnpm build:packages`, також після кожної мутації: інакше тест читає старий `dist`. Споживач без peer доводить, що `oidc-provider` і `srvx` не встановлено. Після 5.
-
-### Задача 7. Документи
+### Задача 6. Документи
 
 `host-template.md` (зв'язування, журнал, повтор `db:setup` після оновлення), `dependency-monitoring.md` (шляхи, `ctx.ip`, межа 56 КБ), `THIRD_PARTY_NOTICES`. **Готово:** `doc anchors` і `doc lint` чисті; старих шляхів у `docs/` поза ADR і дослідженнями немає. Після 5.
 
@@ -214,4 +211,4 @@ withAgentEntry(
 
 ## Підсумок аудиту
 
-Раунд 1, три лінзи: «план проти спеки й коду» (Sonnet), «безпека» (Opus), «чесність гейта» (Sonnet). Знайдено 0 blocker, 3 major, 10 minor; усі внесено, спростованих немає. Major безпеки (захист лише в обгортці, а `fetch` публічний) закрито рішенням Р-1308-12. Major тестів: негативні випадки відкликання судять статус; `agent-entry.db` переходить цілком. Порядок задач змінено: тотожність доводиться до змін поведінки. Раунд 2 і Codex — ще не проведено.
+Раунд 1, три лінзи: «план проти спеки й коду» (Sonnet), «безпека» (Opus), «чесність гейта» (Sonnet) — 0 blocker, 3 major, 10 minor, усі внесено. Раунд 2 за різницею правок (Opus) — 1 major безпеки: `fetch` мусить сам звіряти точний шлях; внесено в Р-1308-12 та І-2. Обидва major безпеки — в одній зоні, межі `fetch` і маршрутизації; після Р-1308-12 правило діє в одному місці. Codex (підтверджений major у зоні прав) — 0 blocker, 5 major, 1 minor, усі про докази й тести: 5 внесено, 1 спростовано. Спростована: «нове ядро без DB-тестів між задачами 2 і 3» — до задачі 5 його ніхто не запускає, шаблон працює на старій теці. Відкритих blocker і major немає.
