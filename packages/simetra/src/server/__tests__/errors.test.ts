@@ -164,10 +164,97 @@ describe("mapDatabaseError", () => {
     "role-in-use",
     "last-full-access",
     "max-holders",
+    "handler-reads-adopted",
   ])("command.forbidden keeps the allowed reason %s", (reason) => {
     expect(
       map({ code: "42501", message: "command.forbidden", detail: reason })
     ).toEqual({ code: "command.forbidden", reason })
+  })
+
+  // Запобіжник агента стоїть на таблиці B, а міняв агент A: названо B
+  describe("handler-reads-adopted names the object whose table carries the guard", () => {
+    const table = (name: string) => ({ schema: "public", name })
+    const source = { key: [], columns: [] }
+    const register = (name: string, tables: object) => ({
+      kind: "AccumulationRegister",
+      name,
+      ...tables,
+    })
+    // Лише поля, які читає мапінг
+    const withRegisters = {
+      ...catalog,
+      registers: [
+        register("Moves", { movements: { ...source, table: table("moves") } }),
+        register("Notes", { records: { ...source, table: table("notes") } }),
+        register("Twin", { movements: { ...source, table: table("mirror") } }),
+      ],
+    } as unknown as RuntimeCatalog
+    const refused = (
+      name: string | undefined,
+      over: RuntimeCatalog,
+      where: ErrorPhase | undefined
+    ) =>
+      mapDatabaseError(
+        db({
+          code: "42501",
+          message: "command.forbidden",
+          detail: "handler-reads-adopted",
+          ...(name === undefined ? {} : { table: name }),
+        }),
+        over,
+        where
+      )
+    const reason = {
+      code: "command.forbidden",
+      reason: "handler-reads-adopted",
+    }
+
+    it.each([
+      [
+        "another object",
+        "mirror",
+        { kind: "Catalog", name: "Mirror" },
+        catalog,
+      ],
+      // Однойменна ТЧ іншого об'єкта запобіжника не має: збігу не псує
+      ["the object of the phase", "sample", ref, catalog],
+      [
+        "a register by its movements",
+        "moves",
+        { kind: "AccumulationRegister", name: "Moves" },
+        withRegisters,
+      ],
+      [
+        "a register by its records",
+        "notes",
+        { kind: "AccumulationRegister", name: "Notes" },
+        withRegisters,
+      ],
+    ])("%s, in a phase and on COMMIT", (_, name, expected, over) => {
+      const error = { ...reason, object: expected }
+      expect(refused(name, over, phase)).toEqual(error)
+      expect(refused(name, over, undefined)).toEqual(error)
+    })
+
+    it.each([
+      ["no table", undefined],
+      ["a table outside the catalog", "secret_table"],
+      ["a section table, which carries no guard", "mirror_lines"],
+      ["a name two tables share", "mirror"],
+    ])("%s gives the reason without an object", (_, name) => {
+      expect(refused(name, withRegisters, phase)).toEqual(reason)
+    })
+
+    it("another reason names no object whatever the table", () => {
+      expect(
+        map({
+          code: "42501",
+          message: "command.forbidden",
+          detail: "no-right",
+          table: "mirror",
+        })
+      ).toEqual({ code: "command.forbidden", reason: "no-right" })
+    })
   })
 
   it("a write refused by RLS is command.forbidden rls with the phase", () => {

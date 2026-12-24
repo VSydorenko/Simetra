@@ -1,4 +1,5 @@
 import {
+  COMMAND_CORE_ERRORS,
   COMMAND_ERROR_CODES,
   RETRYABLE_CODES,
   type CommandError,
@@ -147,6 +148,20 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
     "The result is too large for one answer. Narrow the request: fewer fields, tabular sections or a smaller limit; for groups, a narrower `where` or fewer `groupBy` attributes.",
 }
 
+/**
+ * Причини `command.forbidden`, для яких підказка коду хибна: права користувача
+ * тут ні до чого, тож «попросіть дозвіл» послало б агента не туди. Лише цей
+ * код: причину `command.rejected` дає застосунок, і збіг слова нічого не каже.
+ */
+const FORBIDDEN_HINTS: ReadonlyMap<string, string> = new Map([
+  [
+    COMMAND_CORE_ERRORS.forbidden.handlerReadsAdopted,
+    "An event handler of the object named in the error reads an adopted table (CustomTable). " +
+      "An agent session does not see adopted tables, so it may not change such an object (handler-reads-adopted). " +
+      "Do not retry: ask the user to make this change in the application, or to have the developer move the adopted table to a kind.",
+  ],
+])
+
 // Підказки `verify` (спека журналу §5.3): що сталося, правило, точний крок і
 // код для оператора. `requestId` у тексті підказки не вигадуємо: його агент
 // бере з відповіді виклику.
@@ -220,7 +235,9 @@ export function agentError(
         ? appliedHint(code)
         : fate === "unknown"
           ? unknownHint(code)
-          : HINTS[code],
+          : ((code === "command.forbidden"
+              ? FORBIDDEN_HINTS.get(extra.error?.reason ?? "")
+              : undefined) ?? HINTS[code]),
     outcome: outcomeOf(code, fate),
     ...(fate === undefined ? {} : { fate }),
     ...(extra.path === undefined ? {} : { path: extra.path }),

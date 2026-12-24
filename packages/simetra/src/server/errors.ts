@@ -153,6 +153,25 @@ function tableOf(
   return all.length === 1 ? all[0] : undefined
 }
 
+/**
+ * Об'єкт чи регістр, на чиїй основній таблиці стоїть запобіжник агента: міняв
+ * агент, можливо, інший, тож таблиці фази переваги не мають. Запобіжник стоїть
+ * лише на основній таблиці. Ім'я без схеми може збігтися у двох — тоді об'єкта
+ * не названо: хибна назва гірша за жодну.
+ */
+function guardedOf(
+  catalog: RuntimeCatalog,
+  name: string | undefined
+): MetadataRef | undefined {
+  const found = [
+    ...catalog.objects.filter((o) => o.table.name === name),
+    ...(catalog.registers ?? []).filter(
+      (r) => (r.movements ?? r.records)?.table.name === name
+    ),
+  ]
+  return name !== undefined && found.length === 1 ? refOf(found[0]!) : undefined
+}
+
 /** Логічний шлях фізичної колонки таблиці; пара — за обома колонками. */
 function pathOf(table: Table, column: string): string | undefined {
   if (column === table.key) return `${table.prefix}${table.keyName}`
@@ -329,6 +348,14 @@ export function mapDatabaseError(
   switch (code) {
     case E.forbidden.errcode:
       if (message === E.forbidden.message) {
+        if (detail === E.forbidden.handlerReadsAdopted) {
+          const object = guardedOf(catalog, error.table)
+          return {
+            code: "command.forbidden",
+            reason: detail,
+            ...(object === undefined ? {} : { object }),
+          }
+        }
         return detail !== undefined && FORBIDDEN_REASONS.includes(detail)
           ? { code: "command.forbidden", reason: detail }
           : INTERNAL
