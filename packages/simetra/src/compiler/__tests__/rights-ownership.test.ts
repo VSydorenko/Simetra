@@ -176,6 +176,16 @@ describe("rights ownership", () => {
     expect(await codes(adoptedSourceUsers(users))).toEqual([])
   })
 
+  it("leaves the owners of other objects under the boundary", async () => {
+    expect(
+      await codes(
+        withRoles({
+          [TASK_FILE]: { ownership: ["assignee", "createdBy"] },
+        })
+      )
+    ).toEqual([])
+  })
+
   it.each([
     ["without roles", rightsFiles],
     ["without a membership", singleTenantRights],
