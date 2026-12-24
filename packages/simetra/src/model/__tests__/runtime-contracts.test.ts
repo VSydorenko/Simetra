@@ -616,6 +616,23 @@ describe("runtimeAttributeSchema", () => {
       { ...attribute, ref: { object: id, constraint: "t_status_fkey" } },
     ],
     [
+      "a ref marked crossScope",
+      true,
+      {
+        ...attribute,
+        ref: { object: id, constraint: "t_status_fkey", crossScope: true },
+      },
+    ],
+    // Позначка є лише як істина: `false` — друга форма того самого факту.
+    [
+      "a ref with crossScope: false",
+      false,
+      {
+        ...attribute,
+        ref: { object: id, constraint: "t_status_fkey", crossScope: false },
+      },
+    ],
+    [
       "a ref without a constraint",
       false,
       { ...attribute, ref: { object: id } },
