@@ -28,7 +28,8 @@ export type WireQueryPart = Omit<
 /**
  * Reads parts from one source (a server, a local store, a fake): one request,
  * one outcome per part in request order. A failure of the whole request
- * rejects with `CommandFailure`.
+ * rejects with `CommandFailure`. The answer belongs to the caller, which
+ * freezes its values in place, as with {@link DataTransport}.
  */
 export interface SourceAdapter {
   read(items: readonly WireQueryPart[]): Promise<WireReadParts>
@@ -79,5 +80,9 @@ export interface SignalTransport {
  * field without a type error, and without `versionEpoch` the server judges a
  * write by the version number alone, so after a database restore it can
  * overwrite another user's value.
+ *
+ * The response belongs to the runtime: it freezes the values it takes in
+ * place, without a copy. A transport that answers within its own process (a
+ * cache, a test server) gives a fresh object or a copy, not its live state.
  */
 export type DataTransport = (request: DataRequest) => Promise<DataResponse>

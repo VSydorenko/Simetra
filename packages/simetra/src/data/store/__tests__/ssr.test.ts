@@ -465,9 +465,9 @@ describe("an owner header held by a view that is not ready", () => {
 })
 
 describe("hydrate", () => {
-  // Знімок не копіюється: хост може дати живий об'єкт. Перечитування звіряє
-  // з ним нові значення всередині `commit`.
-  it("a snapshot value that cannot be read equals nothing: the re-read lands", async () => {
+  // Сховище бере копію знімка: значення, якого не прочитати, до нього не
+  // доходить, а ядро лишається порожнім і читає рядок із сервера.
+  it("a snapshot value that cannot be read: the snapshot is invalid, the core reads the row itself", async () => {
     const objects = [
       {
         ...task,
@@ -494,10 +494,11 @@ describe("hydrate", () => {
     ]
     values.title = title
     const next = coreOver(fake)
-    next.core.hydrate(snapshot)
+    expect(() => next.core.hydrate(snapshot)).toThrow(
+      expect.objectContaining({ code: "data.snapshot-invalid" })
+    )
     const view = next.core.view(card(1))
     watch(view)
-    view.refresh()
     await settle()
     expect(reads).toBeGreaterThan(0)
     expect(view.getSnapshot()).toMatchObject({
