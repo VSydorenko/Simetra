@@ -1043,8 +1043,8 @@ export async function runModelOn(
       return {
         keys: snapshot.rows.map((r) => r.key),
         needsRefresh: snapshot.needsRefresh,
-        // Профіль запису: показані значення — база суду власного запису
-        // (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»); рядок без значень (`removed`, `hidden`) її не дає.
+        // Профіль запису: чи був рядок видимий, коли судять власний запис
+        // (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»); рядок без значень (`removed`, `hidden`) сюди не входить.
         shown:
           write === undefined
             ? undefined

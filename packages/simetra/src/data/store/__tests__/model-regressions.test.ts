@@ -532,10 +532,10 @@ describe("core model regressions", () => {
   })
   // Сид 1387297005 випадкової властивості запису,
   // мінімізовано: перший власний запис черги (`markDeletion`) отримав
-  // відповідь `run` над рядком без видимих значень (крок 3 сховав його), тож бази суду
-  // поля сортування немає ні в ядра, ні в моделі. Заголовок `a7` — чужа правка, яку принесло читання за ключем
-  // (до #691).
-  it("does not judge the sort field of a queue whose first own write found the row hidden (seed 1387297005)", async () => {
+  // відповідь `run` над рядком без видимих значень (крок 3 сховав його). Показаний
+  // знову, рядок судять за значеннями розміщення, а не за власним записом.
+  // Заголовок `a7` — чужа правка, яку принесло читання за ключем.
+  it("judges a row by its place when the first own write of the queue found it hidden (seed 1387297005)", async () => {
     const steps: Step[] = [
       { t: "rights", what: "lose", object: 1, scope: 0 },
       { t: "revalidate", org: false, visibleOnly: false },
@@ -565,10 +565,9 @@ describe("core model regressions", () => {
       )
     )
   })
-  // Задача 19, рев'ю 1: база — лише з відповіді `run`, не з виклику.
   // `markDeletion` викликано над показаним рядком, але до відповіді його
-  // `run` читання сховало рядок (`missing`): ядро бази не має, модель теж.
-  it("does not judge the sort field when the row was shown at the call but hidden at the run answer", async () => {
+  // `run` читання сховало рядок (`missing`): судять його так само за місцем.
+  it("judges a row by its place when it was shown at the call but hidden at the run answer", async () => {
     const steps: Step[] = [
       { t: "rights", what: "lose", object: 1, scope: 0 },
       { t: "revalidate", org: false, visibleOnly: false },
