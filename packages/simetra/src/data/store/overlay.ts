@@ -886,7 +886,7 @@ export function createOverlay(deps: {
     const queue = byKey?.get(key)
     if (queue === undefined || queue.entries.length > 0) return
     if (queue.busy !== undefined) return
-    // Черга лише із судом лишається: інакше суд зник би разом із нею.
+    // Черга тримає свій суд, доки його не виконано чи не знято.
     if (queue.judge !== undefined) return
     byKey!.delete(key)
     if (byKey!.size === 0) journal.delete(object)
