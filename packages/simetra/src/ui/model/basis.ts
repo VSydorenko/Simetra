@@ -33,52 +33,6 @@ export function valueShow({ row, purged }: ShowFacts): ValueShow {
   return { state: "shown", row }
 }
 
-/**
- * Whether an edit of a field is taken. Only its start asks for the permission:
- * the base of an open edit is as old as its value, so its next value is always
- * taken.
- */
-export const takesEdit = (open: boolean, editable: boolean): boolean =>
-  open || editable
-
-/** The edit of one field, from its start to its finish. */
-export interface FieldEdit<Base> {
-  /** What the user saw when the edit started; it never moves while the edit is open. */
-  readonly base: Base
-  readonly value: unknown
-}
-
-/** An event of a {@link FieldEdit}. */
-export type FieldEditEvent<Base> =
-  | {
-      /** `start` — the field took the focus; `value` — the user entered a value. */
-      readonly type: "start" | "value"
-      /** For `start` the shown value, for `value` the entered one. */
-      readonly value: unknown
-      /** What the user sees before this event: the base of a new edit. */
-      readonly base: Base
-      /** The field may be edited now; an open edit does not ask. */
-      readonly editable: boolean
-    }
-  /** The edit is over: its value was handed over or dropped. */
-  | { readonly type: "finish" }
-
-/** The edit after `event`; `undefined` — there is none. */
-export function fieldEdit<Base>(
-  edit: FieldEdit<Base> | undefined,
-  event: FieldEditEvent<Base>
-): FieldEdit<Base> | undefined {
-  if (event.type === "finish") return undefined
-  if (!takesEdit(edit !== undefined, event.editable)) return undefined
-  // Повторний фокус не бере ні нової бази, ні показаного значення: інакше
-  // введене порівнювали б із самим собою, і правка мовчки зникла б.
-  if (edit !== undefined && event.type === "start") return edit
-  return {
-    base: edit === undefined ? event.base : edit.base,
-    value: event.value,
-  }
-}
-
 // Номер рантайму: WeakMap не тримає рантайму після його заміни, а лічильник
 // модуля не дає двом рантаймам одного номера.
 const runtimeNumbers = new WeakMap<object, number>()

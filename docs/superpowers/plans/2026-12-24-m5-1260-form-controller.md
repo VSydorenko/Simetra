@@ -61,7 +61,7 @@
 | `createFormController` (T5, `simetra/ui/model`) | картка, #476, UI-11, UI-14, ЖЦ-6б, ЖЦ-9 | ціль `{ key }` або `{ new: true }` зі скоупом; `getState`, `subscribe`, `change(зміни[])`, `save`, `transfer`, `takeServer`, `cancel`, `dismiss`, `atRisk`, `dispose` |
 | порт запису `FormWriter` (тип T5) | хост | `update(values, база)` і `create(key, values)`, обидва повертають `Mutation` T4; `defaults()` — початкові значення нового запису з `DataWriter.defaults` |
 | порт читання `FormReader` (тип T5) | хост, тест без рантайму | підмножина читача картки |
-| основа чернетки (`ui/model/basis.ts`) | UI-3в, контролер | внутрішні: `fieldEdit` — фаза правки поля, `valueShow` — заборона показу прихованого; публічні: `draftOwner(runtime, object, id)` — тотожність власника, тип `ShowFacts`; вхід сторожа виходу — наявний `ExitFacts`. У частині Г власника тримає контролер: експорт `draftOwner`, який тоді нікому не потрібен, прибрати |
+| основа чернетки (`ui/model/basis.ts`) | UI-3в, контролер | внутрішня `valueShow` — заборона показу прихованого; публічні: `draftOwner(runtime, object, id)` — тотожність власника, тип `ShowFacts`; вхід сторожа виходу — наявний `ExitFacts`. У частині Г власника тримає контролер: експорт `draftOwner`, який тоді нікому не потрібен, прибрати |
 
 Бере: `create` з ключем (#1246), `mutationStatus` і `onMutationStatus`, `rowNewerThanBase`, `writer.defaults`, `scopeFieldOf` (T0), вибраний скоуп (#1214).
 
@@ -138,7 +138,7 @@
 ### Задача 4. Основа чернетки й останній вигляд у фазі коміту (частина В)
 
 `ui/model/`: спільне для обох режимів — за переліком §5.9 «Основа чернетки». `ui/list/list-host.ts` пише `latest.current` у фазі коміту; порядок перевірити: ефект дитини `VirtualList` іде раніше за ефект хоста.
-Готово: наявні тести картки, списку й питання виходу зелені; таблиця фаз правки поля — тест без React. Після 1. Вага standard. `--filter ui/model/__tests__`, `--filter list-host.test`, `--filter exit-question`.
+Готово: наявні тести картки, списку й питання виходу зелені. Фаза правки поля (початок, значення, завершення) і її таблиця — в UI-3в (#475), разом із викликачем. Після 1. Вага standard. `--filter ui/model/__tests__`, `--filter list-host.test`, `--filter exit-question`.
 
 ### Задача 5. Контролер наявного рядка (частина Г)
 

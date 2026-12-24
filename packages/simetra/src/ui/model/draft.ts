@@ -8,7 +8,7 @@ import {
   type WritableAnswer,
 } from "simetra/data"
 import type { CommandError } from "simetra/model"
-import { takesEdit, valueShow, type ShowFacts, type ShownRow } from "./basis"
+import { valueShow, type ShowFacts, type ShownRow } from "./basis"
 
 /**
  * The state of a card draft (P4-D spec §5.2, `docs/architecture/page-hosts.md` «Чернетка картки»): `saving` while
@@ -258,9 +258,7 @@ export function createDraftStore(): DraftStore {
     edit({ writable, version, versionEpoch, ...edit }) {
       // Виняток — лише саме поле (#1156): інше поле чернетки могло взяти базою
       // вже нову версію, значення якої для цього поля людина не бачила.
-      if (
-        !takesEdit(Object.hasOwn(draft.fields, edit.field), writable === "ok")
-      )
+      if (writable !== "ok" && !Object.hasOwn(draft.fields, edit.field))
         return writable
       apply({ type: "edit", ...edit, base: baseOf(version, versionEpoch) })
       return "ok"
