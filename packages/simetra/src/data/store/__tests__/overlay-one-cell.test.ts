@@ -88,6 +88,14 @@ async function open(beforeWrite: boolean, limits?: Partial<CoreLimits>) {
       versionEpoch?: string
     ) =>
       track(h.core.update(TASK, K, values, { expectedVersion, versionEpoch })),
+    mark: (
+      mark = true,
+      expectedVersion = row().version,
+      versionEpoch?: string
+    ) =>
+      track(
+        h.core.markDeletion(TASK, K, mark, { expectedVersion, versionEpoch })
+      ),
     foreign: (values: Fields) => h.fake.edit(TASK, K, values),
     /** Answers the `run` in flight: refused with `error`, else served. */
     async answer(error?: CommandError) {
@@ -567,10 +575,10 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
 
   // Шість форм, які перезаписували чуже значення мовчки (#1144).
   describe("the forms that overwrote a foreign value silently", () => {
-    it("an older command retried while a newer one flies keeps its version", async () => {
+    it("an older mark retried while a newer command flies keeps its version", async () => {
       const t = await open(beforeWrite)
-      // Ширша за новішу: покрита вийшла б, і повторювати було б нічого.
-      t.command({ title: "b", notes: "y" })
+      // Позначки команда не покриває: вона лишається, і є що повторити.
+      t.mark()
       t.command({ title: "c" })
       await t.answer(BUSY)
       await t.retry(0)
@@ -578,6 +586,7 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
       expect(t.outcomes()).toEqual(["busy", "ok", "conflict"])
       expect(t.versions()).toEqual([t.version, t.version, t.version])
       expect(t.server().title).toBe("c")
+      expect(t.server().deletionMark).not.toBe(true)
     })
 
     it.each(["command", "mark"] as const)(
@@ -595,13 +604,14 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
         }
         t.edit({ title: "a" })
         if (kind === "command") t.command({ notes: "mine" })
-        else
-          t.track(
-            t.h.core.markDeletion(TASK, K, true, { expectedVersion: t.version })
-          )
+        else t.mark()
         await t.drain()
         expect(t.outcomes()).toEqual(["ok", "conflict"])
-        expect(t.versions()).toEqual([t.version, t.version + 1])
+        // Рухається лише версія позначки — до версії власної фази, без хука.
+        expect(t.versions()).toEqual([
+          t.version,
+          kind === "mark" ? t.version + 1 : t.version,
+        ])
         expect(t.server()).toMatchObject({ title: "a", notes: "HOOK" })
         expect(t.server().deletionMark).not.toBe(true)
       }
@@ -661,13 +671,13 @@ describe("the version of the key queue", () => {
     }
   )
 
-  it("only a newer mutation moves: the older one retried behind it keeps its version", async () => {
+  it("only a newer mark moves: the older one retried behind the write keeps its version", async () => {
     const t = await open(false)
-    t.command({ title: "b" })
+    t.mark()
     t.command({ notes: "n" })
     await t.answer(BUSY)
     await t.retry(0)
-    t.command({ title: "d" })
+    t.mark(false)
     await t.drain()
     expect(t.versions()).toEqual([
       t.version,
@@ -679,11 +689,11 @@ describe("the version of the key queue", () => {
   })
 
   it.each(["before", "after"] as const)(
-    "a foreign change %s the own write is not covered by the waiting command",
+    "a foreign change %s the own write is not covered by the waiting mark",
     async (when) => {
       const t = await open(false)
       t.edit({ title: "a" })
-      t.command({ notes: "mine" })
+      t.mark()
       if (when === "before") t.foreign({ notes: "theirs" })
       await t.answer()
       if (when === "after") t.foreign({ notes: "theirs" })
@@ -693,24 +703,26 @@ describe("the version of the key queue", () => {
         when === "before" ? t.version : t.version + 1
       )
       expect(t.server()).toMatchObject({ title: "a", notes: "theirs" })
+      expect(t.server().deletionMark).not.toBe(true)
     }
   )
 
   // #863: після відмови перечитування приносить чужу версію, та її не беруть.
   it.each([true, false])(
-    "a refusal moves nothing, the refused edit with a base %s: the command sends the caller's version and the foreign value survives",
+    "a refusal moves nothing, the refused edit with a base %s: the mark sends the caller's version and gets the server's conflict",
     async (based) => {
       const t = await open(false)
       t.foreign({ title: "theirs" })
       if (based) t.edit({ title: "a" })
       else t.command({ title: "a" })
-      t.command({ title: "mine" }, t.version)
+      t.mark(true, t.version)
       await t.answer()
       expect(t.row().version).toBe(t.version + 1)
       await t.drain()
       expect(t.outcomes()).toEqual(["conflict", "conflict"])
       expect(t.versions()).toEqual([t.version, t.version])
       expect(t.server().title).toBe("theirs")
+      expect(t.server().deletionMark).not.toBe(true)
     }
   )
 
@@ -729,7 +741,7 @@ describe("the version of the key queue", () => {
   it("the epoch changed between the answer and the settle: the version stays", async () => {
     const t = await open(false)
     t.command({ title: "a" })
-    t.command({ notes: "n" })
+    t.mark()
     t.h.port.transform = withoutRows
     holdReads(t.h.fake)
     await t.answer()
@@ -749,7 +761,7 @@ describe("the version of the key queue", () => {
     // Пара першої — вже нової епохи: інакше сервер відхилив би її, і рухати
     // версію другої не було б чому. Номер той самий, а рядок — інший.
     t.command({ title: "a" }, t.version, OTHER_EPOCH)
-    t.command({ notes: "n" })
+    t.mark()
     await switchEpoch(t)
     await t.answer()
     expect(t.results[0]).toMatchObject({
@@ -761,10 +773,10 @@ describe("the version of the key queue", () => {
     expect(t.versions()).toEqual([t.version, t.version])
   })
 
-  it("the epoch changed before the retry: a retried command keeps the version of its call", async () => {
+  it("the epoch changed before the retry: a retried mark keeps the version of its call", async () => {
     const t = await open(false)
     t.command({ title: "a" }, t.version, OTHER_EPOCH)
-    t.command({ notes: "n" })
+    t.mark()
     await t.answer(BUSY)
     await t.answer(BUSY)
     await switchEpoch(t)
