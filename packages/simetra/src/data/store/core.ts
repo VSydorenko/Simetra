@@ -100,6 +100,7 @@ import type {
 } from "./sync/vocabulary"
 import type { ObjectState } from "./forms"
 import {
+  cancelPages,
   requireConfirmation,
   type ServiceTarget,
   type StoreOps,
@@ -1713,7 +1714,10 @@ export function createCore(options: {
         const pages = [...s.paging].filter(
           ([, page]) => page.epoch !== undefined && page.epoch < at
         )
-        for (const [direction] of pages) s.paging.delete(direction)
+        cancelPages(
+          s,
+          pages.map(([direction]) => direction)
+        )
         const older =
           (state.flight !== undefined && (state.flightEpoch ?? 0) < at) ||
           state.rereadEpochs.some((e) => e < at) ||
@@ -3745,12 +3749,9 @@ export function createCore(options: {
     for (const o of objects.values()) {
       const queue = o.keyQueue
       const flying = new Set(queue?.flying ?? [])
-      // Рядок читає таймер вигляду-власника його об'єкта: строк рядка —
-      // найраніший строк такого вигляду (той самий вибір цілей, що й у
-      // таймерів `main`), а не причина черги.
-      const holders = [...registry.subsets()].filter(
-        (s) => s.alive && !s.purged && s.form.object === o
-      )
+      // Рядок читає таймер вигляду-тримача, свого чи з ціллю `include`: строк
+      // рядка — найраніший строк такого вигляду, а не причина черги.
+      const holders = holdersOf(writerContext, o.name)
       for (const key of o.rows.keys()) {
         const e = o.rows.get(key)!
         const retry = retries.get(`${o.name}\u0000${key.toLowerCase()}`)
@@ -3806,7 +3807,7 @@ export function createCore(options: {
                 // Вигляд-тримач у паузі повтору читає кінець паузи, а не таймери
                 // об'єкта (вони читають вигляд у польоті лише хвостом).
                 ...holders
-                  .filter((s) => s.owned.has(key))
+                  .filter((s) => holdsKeys(s, o.name, [key]))
                   .map((s) => loadRetryAt(s) ?? timerDue(s))
               ),
             }

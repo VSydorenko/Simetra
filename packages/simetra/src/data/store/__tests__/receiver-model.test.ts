@@ -7,6 +7,7 @@ import type { FakeRead } from "../testing/fake-source"
 import { coreInternals } from "../core"
 import type { AttemptEvent } from "../attempts"
 import { assertEvaluated, createO2 } from "./o2"
+import { trackStored } from "./view-holds"
 import { REJOIN_JITTER_MS, QUIET_MS } from "../receiver"
 import {
   DEFAULT_CORE_LIMITS,
@@ -317,6 +318,7 @@ async function runOn(
   const ownAttempts: AttemptEvent[] = []
   const ownNumbers = new Set<number>()
   let joinMark: number | undefined
+  const storedVersion = trackStored(h.core)
   h.inspect.watchAttempts((event) => {
     ownAttempts.push(event)
     ownNumbers.add(event.attempt)
@@ -787,6 +789,7 @@ async function runOn(
       revalidateMs: DEFAULT_CORE_LIMITS.revalidateIntervalMs,
       releaseDelayMs: DEFAULT_CORE_LIMITS.releaseDelayMs,
       lastJoin: () => joinMark,
+      storedVersion,
       // Тримач — підписка вигляду з кроків моделі, видима на видимій вкладці.
       purgedView: (target) =>
         target.kind === "view" &&

@@ -20,6 +20,7 @@ import {
 import {
   aliveIncluded,
   applyIncluded,
+  cancelPages,
   fetchFullAgain,
   ownDeclaredKeys,
   ownsDeclaredKeys,
@@ -238,7 +239,7 @@ function forget(
     // Читання сторінок вікна в польоті могло нести рядки, яких на мить
     // `purge` у сховищі не було: їхню відповідь відкинуто, наступну
     // сторінку читає дія користувача чи край списку.
-    if ((own || target) && s.window !== undefined) s.paging.clear()
+    if ((own || target) && s.window !== undefined) cancelPages(s)
     // Політ, чия остання спроба вже осіла, лишається до свого `finally`, але
     // рядків не принесе: перезапуск був би системним читанням, що змінює склад
     // (#465). Пауза повтору відкинутого — ще той самий політ.

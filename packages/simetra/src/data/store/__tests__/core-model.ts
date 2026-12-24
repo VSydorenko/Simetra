@@ -78,7 +78,9 @@ import {
 } from "./o3"
 import { judgeFailurePauses, trackDiscardPauses } from "./discard-pause"
 import { trackPageWaits } from "./page-wait"
+import { trackRightsAsks } from "./rights-asks"
 import { trackViews } from "./view-facts"
+import { trackStored, viewHolds } from "./view-holds"
 import { statusSourceOf } from "../mutation-status"
 import {
   emptyCopy,
@@ -522,25 +524,7 @@ export async function runModelOn(
   for (const flag of defects) inspect.defects.add(flag)
   opened(core, reads)
   const internals = coreInternals(core)
-  // Рядки, які вигляд цілі тримає на мить старту читання: обов'язок читання
-  // рядка закриває читання вигляду, що саме його тримає.
-  reads.setHolds((event) => {
-    if (event.target.kind !== "view") return []
-    const id = event.target.id
-    return SPECS.flatMap((spec, v) =>
-      internals.registry.find(spec)?.targetId === id
-        ? [
-            ...handles[v]!.getSnapshot().rows.map(
-              (row) => `${spec.object}\u0000${row.key}`
-            ),
-            // ТЧ — тримачка шапки власника (рядок 22): її читання читає й шапку.
-            ...(spec.kind === "section"
-              ? [`${spec.object}\u0000${spec.owner}`]
-              : []),
-          ]
-        : []
-    )
-  })
+  reads.setHolds(viewHolds(internals.registry, SPECS, (v) => handles[v]!))
   const o2 = createO2()
   // Крок `suspend` і показ вкладки очима моделі: О2 бачить відкладення прихованою вкладкою.
   let suspends = 0
@@ -604,6 +588,8 @@ export async function runModelOn(
     syncedViews()
       .get(sub.targetId)
       ?.requirements.some((r) => r.kind === kind) ?? false
+  const rightsAsked = trackRightsAsks(transport, () => clock)
+  const storedVersion = trackStored(core)
   const heldByPage = trackPageWaits(inspect, reads, fake, () => clock, requires)
   /** Сторінок вікна в польоті (кожен напрям — окремий політ). */
   const pagesFlying = (sub: Subset) =>
@@ -3636,6 +3622,18 @@ export async function runModelOn(
     )
   }
 
+  /**
+   * Вимога сильніша за вік (`client-data.md` «Ціль і вимога»): вигляд, чия
+   * вимога «склад не підтверджено» стояла на старті кроку й нікого не чекає (ні
+   * польоту, ні сторінки, ні паузи), читається й молодшим за межу.
+   */
+  const byRequirement = (sub: Subset, at: number) =>
+    requires(sub, "composition-unconfirmed") &&
+    tracker.failures(sub.targetId) === 0 &&
+    !inPause(sub, at) &&
+    !inFlight(sub) &&
+    !heldByPage(sub)
+
   /** Інваріанти планувальника після кроку. */
   const checkScheduler = (label: string) => {
     if (closed !== undefined) return
@@ -4801,7 +4799,7 @@ export async function runModelOn(
         // пауза після збою чи вигляд, що ще не читався), вигляд у польоті й
         // вигляд, що вичерпав межу відкинутих (`docs/architecture/client-data.md` «Стан цілі»).
         const youngNow = (sub: Subset) =>
-          young(sub, at, s.minAge) && !byTick(sub)
+          young(sub, at, s.minAge) && !byTick(sub) && !byRequirement(sub, at)
         for (const sub of readers) {
           if (inPause(sub, at)) pausedViews.set(sub, pauseOf(dueOf(sub)))
           if (youngNow(sub)) youngViews.set(sub, tracker.rereads(sub.targetId))
@@ -4946,8 +4944,12 @@ export async function runModelOn(
         )
         const readers = shownViews.filter((sub) => !readsObject(sub, dueNow))
         // Подвійний сигнал — одна звірка: другий виклик не читає нічого.
+        // Хвилю, що чекала, `resume()` пускає одразу: її вимога приєднання стає
+        // вимогою складу, а та чекає сторінки в дорозі (#1323).
         const byResume = (sub: Subset) =>
-          !coalesced && !young(sub, at, RESUME_MIN_MS)
+          !coalesced &&
+          !young(sub, at, RESUME_MIN_MS) &&
+          !heldByPage(sub, "channel-rejoin")
         // Вкладка стала видимою: планувальник бере прострочене одразу, і такт
         // читає всі вигляди зі строком у вікні `0,1 × I` (`client-data.md` «Стан цілі», «Такт»).
         const overdue =
@@ -4959,19 +4961,11 @@ export async function runModelOn(
           )
         const byTick = (sub: Subset) =>
           overdue && !young(sub, at, 0.9 * runInterval)
-        // Вимога сильніша за вік (`client-data.md` «Ціль і вимога»): вигляд, чия вимога «склад не
-        // підтверджено» стояла на старті кроку поза паузою збою, `resume()`
-        // читає й молодшим за межу. Лише такий: молодий вигляд без вимоги
-        // межа й далі тримає.
-        const byRequirement = (sub: Subset) =>
-          requires(sub, "composition-unconfirmed") &&
-          tracker.failures(sub.targetId) === 0 &&
-          !inPause(sub, at)
         // Вимогу «ціль відстала від шапки» читає перший `commit`, що зачепив
         // вигляд, і в паузі збою теж (спека ядра §5.2; рядки 14 і 25 §5.14).
         const byHeader = (sub: Subset) => requires(sub, "target-behind-header")
         const youngNow = (sub: Subset) =>
-          !byResume(sub) && !byTick(sub) && !byRequirement(sub)
+          !byResume(sub) && !byTick(sub) && !byRequirement(sub, at)
         for (const sub of readers) {
           if (inPause(sub, at)) pausedViews.set(sub, pauseOf(dueOf(sub)))
           if (youngNow(sub)) youngViews.set(sub, tracker.rereads(sub.targetId))
@@ -5332,6 +5326,7 @@ export async function runModelOn(
       ? reads.idleStep({
           quiet: s.t === "time" || s.t === "due",
           idle: !core.visible && runs.length === 0,
+          rightsAsked,
         })
       : undefined
     if (idleProblem !== undefined) fail(label, idleProblem)
@@ -5369,7 +5364,6 @@ export async function runModelOn(
             revalidateMs: runInterval,
             releaseDelayMs: DEFAULT_CORE_LIMITS.releaseDelayMs,
             lastJoin: () => joinMark,
-            // Тримач — слухач вигляду з кроків моделі, видимий на видимій вкладці.
             // Власник «відсутній», доки його не прочитано знову після purge.
             ownerPurged: (object, k) =>
               purgedTargets.has(id(object as ObjectName, k)) &&
@@ -5396,6 +5390,7 @@ export async function runModelOn(
             },
             storeEmpty: !heldKeys().size,
             rowAlive: (_object, k) => heldKeys().has(k),
+            storedVersion,
             suspends,
             waitingAt,
             ...(hiddenSince === undefined ? {} : { hiddenSince }),
@@ -6018,11 +6013,6 @@ export const property = (
   )
 
 /**
- * Профіль запису: кроки сигналів, прав і запису разом, з правами й
- * приймачем; половина прогонів — над фейком з `beforeWrite` задач.
- */
-
-/**
  * Профіль ширини: кроки `WIDE_STEP` над профілем запису; половина
  * прогонів — з малою `fullLimit` (`full` понад межу).
  */
@@ -6061,6 +6051,7 @@ export const wideProperty = () =>
       )
   )
 
+/** Профіль запису: сигнали, права й запис; половина прогонів — з `beforeWrite`. */
 export const writeProperty = (judge: boolean) =>
   fc.asyncProperty(
     // Сценарії черги ключа — лише в судженому прогоні: вони виводять на світло дефект
