@@ -476,6 +476,7 @@ describe("the rejoin wave", () => {
     h.core.setVisible(hidden, false)
     const from = h.fake.requests.length
     h.transport.fail({ kind: "transport", channel })
+    expect(states(h)).toEqual(["gap"])
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
     // Невидимому вигляду — лише `needsRefresh`, у пакеті його читання немає.
@@ -607,6 +608,7 @@ describe("the rejoin wave", () => {
     const h = await open(keysView(key(1)))
     h.core.suspend()
     h.transport.fail({ kind: "transport", channel })
+    expect(states(h)).toEqual(["gap"])
     h.transport.join(channel, false)
     await advance(1)
     h.core.resume()
@@ -1005,6 +1007,7 @@ describe("a newer gap is not lifted by an older wave", () => {
   it("keeps the mark of a new transport gap when the row is read later without a new join", async () => {
     const h = await withHiddenView()
     h.transport.fail({ kind: "transport", channel })
+    expect(states(h)).toEqual(["gap"])
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
     expect(states(h)).toEqual(["synced"])
@@ -1079,6 +1082,7 @@ describe("a newer gap is not lifted by an older wave", () => {
     const h = await withHiddenView()
     const other = h.core.view(hiddenSpec)
     h.transport.fail({ kind: "transport", channel })
+    expect(states(h)).toEqual(["gap"])
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
     expect(states(h)).toEqual(["synced"])
@@ -1319,6 +1323,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     await replaceRights(h, [S])
     expect(h.transport.subscribed().has(dropped)).toBe(false)
     h.transport.fail({ kind: "transport" })
+    expect(states(h)).toEqual(["gap", "gap", "gap"])
     await settle()
     expect(h.handle.getSnapshot().staleComposition).toBe(true)
     h.transport.join(channel, false)
@@ -1379,6 +1384,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
     h.transport.fail({ kind: "transport" })
+    expect(gapStates(h.core, tasks)).toEqual(["gap"])
     await settle()
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
