@@ -40,13 +40,12 @@ const made = (
   seq: number,
   values: Values,
   base: Values | undefined,
-  over: Partial<Pick<Rec, "method" | "line" | "key">> = {}
+  over: Partial<Pick<Rec, "method" | "key">> = {}
 ): Rec => {
   const c: Rec = {
     seq,
     key: "k1",
     method: "update",
-    line: undefined,
     ...over,
     values,
     base,
@@ -80,7 +79,7 @@ const world = () => {
     values: Values,
     base: Values | undefined,
     state: State = "queued",
-    over: Partial<Pick<Rec, "method" | "line" | "key">> = {}
+    over: Partial<Pick<Rec, "method" | "key">> = {}
   ) => {
     const c = made(seq++, values, base, over)
     facts.calling(c)
@@ -183,10 +182,10 @@ describe("the facts both families of journal judges share", () => {
       expect(base(c)).toEqual(["b"])
     })
 
-    it("a line delta is no neighbour, a cancelled predecessor hands nothing over", () => {
+    it("a mark is no neighbour, a cancelled predecessor hands nothing over", () => {
       const { facts, join, refuse, base } = world()
       const a = join(title("b"), title("a"), "pending")
-      join(title("z"), title("b"), "queued", { method: "line", line: "l1" })
+      join({}, undefined, "queued", { method: "markDeletion" })
       const c = join(title("c"), title("b"))
       refuse(a)
       expect(base(c)).toEqual(["a"])
@@ -387,14 +386,14 @@ describe("the facts both families of journal judges share", () => {
       values: Values,
       base: Values | undefined,
       seq = 2,
-      over: Partial<Pick<Rec, "method" | "line" | "key">> = {}
+      over: Partial<Pick<Rec, "method" | "key">> = {}
     ) => coversEdit(made(seq, values, base, over), older)
     expect(by(wide, wide)).toBe(true)
     expect(by(title("c"), undefined)).toBe(false)
     expect(by({ notes: "y" }, { notes: "x" })).toBe(false)
     expect(by(title("c"), title("b"), 0)).toBe(false)
     expect(by(title("c"), title("b"), 2, { key: "k2" })).toBe(false)
-    expect(by(title("c"), title("b"), 2, { method: "line", line: "l1" })).toBe(
+    expect(by(title("c"), title("b"), 2, { method: "markDeletion" })).toBe(
       false
     )
     const command = made(1, title("b"), undefined)

@@ -64,14 +64,6 @@ export type Step =
   /** `row` — the field whose base is the confirmed value under its edit (`BaseMode`); the others go `shown`. */
   | { t: "fields"; k: number; values: Values; row?: Field }
   | { t: "command"; k: number; values: Values; version: "shown" | "first" }
-  /** A line delta of one field, or of `comment` too. */
-  | {
-      t: "line"
-      line: number
-      field: LineField
-      value: unknown
-      comment?: unknown
-    }
   /** `markDeletion` of the key (`journal-oracle-mark.ts`): a call without field cells. */
   | { t: "mark"; k: number; mark: boolean }
   /** The last call refused `data.journal-full`, again with its value and base. */
@@ -129,12 +121,12 @@ const fieldStep: fc.Arbitrary<Step> = fc
     valueOf(field).map((value): Step => ({ t: "field", k, field, value, base }))
   )
 
-const lineStep: fc.Arbitrary<Step> = fc
+const foreignLineStep: fc.Arbitrary<Step> = fc
   .tuple(fc.nat(1), fc.constantFrom<LineField>(...LINE_FIELDS))
   .chain(([line, field]) =>
     fc
       .constantFrom(...LINE_VALUES[field])
-      .map((value): Step => ({ t: "line", line, field, value }))
+      .map((value): Step => ({ t: "foreignLine", line, field, value }))
   )
 
 /** The steps of a run before its tail: none erases a key or marks the object stale. */
@@ -178,7 +170,9 @@ export const JOURNAL_ENTRIES: fc.WeightedArbitrary<Step>[] = [
         }))
       ),
   },
-  { weight: 3, arbitrary: lineStep },
+  // Той самий крок стоїть двома записами: кількість, порядок і ваги записів
+  // тримають закріплене насіння.
+  { weight: 3, arbitrary: foreignLineStep },
   { weight: 1, arbitrary: fc.constant<Step>({ t: "repeat" }) },
   {
     weight: 12,
@@ -194,16 +188,7 @@ export const JOURNAL_ENTRIES: fc.WeightedArbitrary<Step>[] = [
         valueOf(field).map((value): Step => ({ t: "foreign", k, field, value }))
       ),
   },
-  {
-    weight: 1,
-    arbitrary: fc
-      .tuple(fc.nat(1), fc.constantFrom<LineField>(...LINE_FIELDS))
-      .chain(([line, field]) =>
-        fc
-          .constantFrom(...LINE_VALUES[field])
-          .map((value): Step => ({ t: "foreignLine", line, field, value }))
-      ),
-  },
+  { weight: 1, arbitrary: foreignLineStep },
   { weight: 2, arbitrary: anyKey.map((k): Step => ({ t: "look", k })) },
   { weight: 2, arbitrary: fc.constant<Step>({ t: "refresh" }) },
   {
@@ -469,17 +454,9 @@ export const SCENARIOS: Readonly<Record<string, readonly Step[]>> = {
     act("cancel", 0, "old"),
     { t: "mount", on: false },
   ],
-  // В21: попередника покрито частково, тож відмовлений він лишається.
-  lineBase: [
-    drain,
-    { t: "line", line: 0, field: "qty", value: 3, comment: "z" },
-    { t: "holdReads", on: true },
-    { t: "line", line: 0, field: "qty", value: 2 },
-    ans("failed"),
-    act("cancel", 1),
-    { t: "holdReads", on: false },
-    ans("ok"),
-  ],
+  // В5: відповідь після `COMMIT` не зібралась і доходить з `applied` (журнал
+  // «Сервер» §5.3) — стан `unknown`, як і обрив.
+  applied: [drain, f("title", "b"), ans("applied")],
   // В22.
   settlesAfter: [drain, f("title", "b"), f("title", "c"), ans("failed")],
   // В23.
@@ -618,10 +595,11 @@ export const QUEUE_SEQUENCES = {
     ans("ok"),
   ],
   hook: [...reset, f("title", "b"), mark(true), ans("hook"), ans("ok")],
-  sameName: [
+  // Правка іншого поля між ними — не сусід: базу передано повз неї.
+  otherField: [
     ...reset,
     f("title", "b"),
-    { t: "line", line: 0, field: "title", value: "c" },
+    f("notes", "y"),
     f("title", "c"),
     ans("failed"),
     ans("ok"),
@@ -652,11 +630,11 @@ export const QUEUE_SEQUENCES = {
     ans("ok"),
     ans("ok"),
   ],
-  // В21: дельта з базою, старою за дельтою того самого поля в польоті.
-  lineStale: [
+  // Чужа зміна рядка ТЧ піднімає версію шапки, а полів її не чіпає.
+  foreignLines: [
     ...reset,
-    { t: "line", line: 0, field: "qty", value: 3 },
-    { t: "line", line: 0, field: "qty", value: 2 },
+    f("title", "b"),
+    { t: "foreignLine", line: 0, field: "title", value: "c" },
     ans("ok"),
     ans("ok"),
   ],
@@ -753,7 +731,7 @@ export const SCENARIO_STIMULI: Readonly<
   equalBase: ["В19"],
   noServer: ["В20", "В20.none"],
   serverAppears: ["В20", "В20.now"],
-  lineBase: ["В21", "В21.cancel"],
+  applied: ["В5"],
   settlesAfter: ["В22", "В22.base"],
   noBaseNewer: ["В23"],
   ownAgainst: ["А1"],

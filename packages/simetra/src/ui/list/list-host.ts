@@ -2,6 +2,7 @@ import {
   createElement,
   useCallback,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   type KeyboardEvent,
@@ -280,7 +281,12 @@ export function ListHost(props: ListHostProps): ReactElement {
   // Колбек сталий, а вигляд читається з посилання: інакше кожен новий знімок
   // перезапускав би ефект діапазону й дочитування.
   const latest = useRef<UseRowsResult>(view)
-  latest.current = view
+  // У фазі коміту: незакомічений кадр не судить прокрутки показаного. Саме
+  // `useLayoutEffect`: діапазон `VirtualList` звітує ефектом, а ефект дитини йде
+  // раніше за ефект хоста, тож мав би вигляд попереднього кадру.
+  useLayoutEffect(() => {
+    latest.current = view
+  })
   const onRange = useMemo(() => edgeLoader(() => latest.current), [])
 
   const openCard = useCallback(

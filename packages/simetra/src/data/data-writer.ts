@@ -6,7 +6,6 @@ import type { CoreSession } from "./store/core"
 import type {
   CreateOptions,
   MarkDeletionOptions,
-  UpdateLineOptions,
   UpdateOptions,
 } from "./store/overlay"
 import type {
@@ -97,8 +96,9 @@ export interface DataWriter {
    * empties with no refusal left unresolved (while a successor waits or a
    * refusal awaits `cancel`, `dismiss` or `retry`, the row stays): a view whose filter
    * refuses it drops the row without a re-read, one that still accepts it
-   * but whose sort field changed keeps it in place and gets `needsRefresh`;
-   * a refusal alone changes no composition.
+   * keeps it in place; a refusal alone changes no composition. A changed sort
+   * field shows in `needsRefresh` of the view as soon as the row shows it, and
+   * goes when the value returns.
    */
   update(
     object: ObjectName,
@@ -209,76 +209,6 @@ export interface DataWriter {
     payload?: PerformPayload
   ): Mutation
   /**
-   * Adds one line to a tabular section of the owner row: `line` is the new
-   * line's id (the client gives it, `crypto.randomUUID`), `values` its
-   * attributes. A line delta is a mutation of the owner key: it waits in the
-   * owner's key queue like `update`, with the same write admission, states
-   * and actions. At its start the core reads the section and applies the
-   * delta to the full set of its lines whose version equals the confirmed
-   * version of the owner; the whole array goes with that version, so a
-   * concurrent change of other lines or fields is kept. `settled` resolves
-   * `{ ok: true }` (with the owner row) only from the server's answer to its
-   * own `run`, after the section is re-read. It settles `conflict` without
-   * the transport when the section is not confirmed in time (reason
-   * `section-unconfirmed`), the owner is removed or purged
-   * (`owner-removed`), or the line already exists (`line-present`); a
-   * version refusal is a `conflict` without a retry. Throws synchronously,
-   * before the transport, only for a caller error, as a `DataError`:
-   * `data.unknown-object` for a name outside the catalog,
-   * `data.unknown-section` for a section the object does not declare,
-   * `data.field-not-writable` for `values` that name the line id, owner or
-   * number, or for a field the line does not take (an attribute without
-   * `insert`: on the wire a line is its key and its insert attributes),
-   * `data.unknown-attribute` for a field the section does not declare,
-   * `data.value-not-copyable` for a field that has no full copy, as in
-   * {@link update};
-   * `data.tabular-incomplete` for an owner with neither the full
-   * lines of the section in the store nor a held `section` view. An owner
-   * that is `removed` settles `conflict` (`owner-removed`) instead.
-   */
-  addLine(
-    object: ObjectName,
-    owner: Key,
-    section: string,
-    line: Key,
-    values: Values
-  ): Mutation
-  /**
-   * Changes the given fields of one line, as {@link addLine}. `baseValues`
-   * gives the value of each field of `values` when the edit began. The core
-   * does not replace it with the value of an earlier delta: behind an own
-   * delta of the same field that has not settled, the caller passes the value
-   * of that delta, not the confirmed one. So of two quick edits sent with the
-   * same base the second settles `conflict` (reason `fields`) once the first
-   * is written. The bases are checked, after the earlier mutations of the
-   * owner have settled, against the line in the confirmed section: a
-   * difference settles `conflict` (reason `fields`), a line that
-   * is gone `conflict` (`line-missing`), both without the transport. A base
-   * of `undefined` counts as `null`; a base that has no full copy is
-   * `data.value-not-copyable`, as in `values`.
-   * `data.base-values-incomplete` also for `baseValues` that do not cover
-   * every field, and `data.field-not-writable` for a field without `update`: stricter than the server on purpose, which
-   * checks a line against the insert attributes only.
-   */
-  updateLine(
-    object: ObjectName,
-    owner: Key,
-    section: string,
-    line: Key,
-    values: Values,
-    options: UpdateLineOptions
-  ): Mutation
-  /**
-   * Removes one line, as {@link addLine}; a line that is already gone
-   * settles `conflict` (`line-missing`) without the transport.
-   */
-  removeLine(
-    object: ObjectName,
-    owner: Key,
-    section: string,
-    line: Key
-  ): Mutation
-  /**
    * The initial values of a new row of the object: the literals and `empty`
    * of its attributes' `defaultValue`, and the attributes that carry the
    * owning user, filled with the current user's id (none before the rights
@@ -359,33 +289,25 @@ export function createWriter(
   ) => Mutation | readonly Mutation[]
 
   const refusing =
-    (
-      action: "update" | "create" | "perform" | "addLine" | "updateLine",
-      object: ObjectName,
-      section?: string
-    ): Refuse =>
+    (action: "update" | "create" | "perform", object: ObjectName): Refuse =>
     (input, field) => {
       const entry = index.byRef.get(object)
-      const lines = entry?.tabularSections.find((s) => s.name === section)
       const membership = entry?.creatorMembership
       const owner =
         input === "creatorMember"
           ? membership === undefined
             ? undefined
             : index.byId.get(membership)
-          : section === undefined
-            ? entry
-            : lines
+          : entry
       const on =
         entry === undefined
           ? what`an object outside the catalog`
           : what`${ident(`${entry.kind}.${entry.name}`)}`
-      const at = lines === undefined ? on : what`${on}.${ident(lines.name)}`
       return new DataError(
         "data.value-not-copyable",
         field === undefined
-          ? what`${ident(action)} on ${at}: ${ident(input)} is not a plain object of fields`
-          : what`${ident(action)} on ${at}: ${ident(input)} has no full copy of ${knownField(owner?.attributes ?? [], field)}`
+          ? what`${ident(action)} on ${on}: ${ident(input)} is not a plain object of fields`
+          : what`${ident(action)} on ${on}: ${ident(input)} has no full copy of ${knownField(owner?.attributes ?? [], field)}`
       )
     }
 
@@ -429,27 +351,6 @@ export function createWriter(
           : inputOf(payload, "values", refuse)
       )
     }) as DataWriter["perform"],
-    addLine: (object, owner, section, line, values) =>
-      core.addLine(
-        object,
-        owner,
-        section,
-        line,
-        valuesOf(values, "values", refusing("addLine", object, section))
-      ),
-    updateLine: (object, owner, section, line, values, options) => {
-      const refuse = refusing("updateLine", object, section)
-      return core.updateLine(
-        object,
-        owner,
-        section,
-        line,
-        valuesOf(values, "values", refuse),
-        fieldsOf(options, "baseValues", refuse)
-      )
-    },
-    removeLine: (object, owner, section, line) =>
-      core.removeLine(object, owner, section, line),
     defaults: (object) => core.defaults(object),
   } satisfies DataWriter)
 }

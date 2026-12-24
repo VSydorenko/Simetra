@@ -5,6 +5,7 @@ import type { ViewHandle, ViewSpec } from "../types"
 import {
   S,
   TASK,
+  keysIn,
   settle,
   watch,
   mutationOf as rowMutationOf,
@@ -44,25 +45,38 @@ afterEach(() => {
  * Відкладений суд власного запису (§5.2 спеки розміщення рядка): суд
  * переживає «Перезаписати» й скасовану заміну, стирання ключа й `purge`
  * пари знімають його і за порожньої черги, зміна предиката `ownPending`
- * торкає ключ. Передумови сценаріїв перевіряються в самих тестах: без них
+ * торкає ключ. Слід суду — вихід рядка з вигляду, фільтр якого він уже не
+ * проходить: доки суд стоїть, рядок у складі й `ownPending` правдивий. Передумови сценаріїв перевіряються в самих тестах: без них
  * тест зелений і на базі, і з мутацією.
  */
 
 const T = "00000000-0000-4000-8000-0000000000b2"
 const forbidden = { code: "command.forbidden", fate: "not_applied" } as const
 
-const byTitle: ViewSpec = {
+// `title`, який пише `update` A, фільтр не приймає: суд власного запису
+// виводить рядок зі складу.
+const notZzz: ViewSpec = {
   kind: "full",
   object: TASK,
-  orderBy: [{ attribute: "title", direction: "asc" }],
+  where: { attribute: "title", op: "ne", value: "zzz" },
 }
-const sortedView = async (h: Harness) => {
-  const handle = h.core.view(byTitle)
+const filteredView = async (h: Harness) => {
+  const handle = h.core.view(notZzz)
   watch(handle)
   await settle()
   return handle
 }
-const needsRefresh = (handle: ViewHandle) => handle.getSnapshot().needsRefresh
+const composed = (handle: ViewHandle) => keysIn(handle.getSnapshot())
+/** Суд ще попереду: рядок у складі, предикат правдивий. */
+const expectAwaitsJudge = (h: Harness, filtered: ViewHandle) => {
+  expect(composed(filtered)).toEqual([K])
+  expect(h.inspect.ownPending(TASK, K)).toBe(true)
+}
+/** Суд відбувся: рядок вийшов зі складу, предикат хибний. */
+const expectJudged = (h: Harness, filtered: ViewHandle) => {
+  expect(composed(filtered)).toEqual([])
+  expect(h.inspect.ownPending(TASK, K)).toBe(false)
+}
 
 const revisionOf = () => created.at(-1)!.revision(TASK, K)
 const slotOf = (h: Harness) =>
@@ -81,13 +95,13 @@ const release = async (h: Harness) => {
 }
 
 /**
- * `update` A змінює поле сортування й осідає `ok` — суд A стоїть, бо наступник
+ * `update` A змінює `title` так, що фільтр його не приймає, й осідає `ok` — суд A стоїть, бо наступник
  * B (`markDeletion`) з черги відмовлено `forbidden`: відмова чекає користувача.
  * Перечитування підтвердження відмови утримане, коли `held`: ключ зайнятий.
  */
 async function behindRefusal(h: Harness, held: boolean) {
   const { card, version } = await mounted(h)
-  const sorted = await sortedView(h)
+  const filtered = await filteredView(h)
   h.port.hold = true
   const a = h.core.update(
     TASK,
@@ -109,28 +123,28 @@ async function behindRefusal(h: Harness, held: boolean) {
   h.port.refuse = undefined
   await settle()
   expect(rowMutationOf(shown(rowOf(card)))?.state).toBe("failed")
-  // Суд A стоїть: відмова B ще чекає користувача, поле сортування не судилось.
-  expect(needsRefresh(sorted)).toBe(false)
-  return { card, sorted }
+  // Суд A стоїть: відмова B ще чекає користувача.
+  expectAwaitsJudge(h, filtered)
+  return { card, filtered }
 }
 
 describe("a refusal left after an own write keeps the judge across «Перезаписати» (row-placement spec §5.2 (1), (2))", () => {
-  it("(1) «Перезаписати» by a markDeletion that settles: the sort change of the first update is judged", async () => {
+  it("(1) «Перезаписати» by a markDeletion that settles: the filter exit of the first update is judged", async () => {
     const h = harness()
-    const { card, sorted } = await behindRefusal(h, false)
+    const { card, filtered } = await behindRefusal(h, false)
     const version = shown(rowOf(card)).version
     const again = h.core.markDeletion(TASK, K, false, {
       expectedVersion: version,
     })
     expect((await again.settled).ok).toBe(true)
     await settle()
-    expect(needsRefresh(sorted)).toBe(true)
+    expectJudged(h, filtered)
     expect(h.inspect.violations()).toEqual([])
   })
 
   it("(2) the replacement refused and cancelled while its re-read is held: the judge of the first update still happens", async () => {
     const h = harness()
-    const { card, sorted } = await behindRefusal(h, false)
+    const { card, filtered } = await behindRefusal(h, false)
     const version = shown(rowOf(card)).version
     h.port.refuse = forbidden
     holdReads(h.fake)
@@ -142,18 +156,20 @@ describe("a refusal left after an own write keeps the judge across «Перез�
     await settle()
     // Передумова: заміна відмовлена, спроба тримає ключ, суд ще не відбувся.
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-    expect(needsRefresh(sorted)).toBe(false)
+    expectAwaitsJudge(h, filtered)
     mutationOf(card).cancel!()
     await settle()
     expect(h.inspect.mutations()).toEqual([])
+    // Спроба ще тримає ключ: скасування відмови саме суду не робить.
+    expectAwaitsJudge(h, filtered)
     await release(h)
-    expect(needsRefresh(sorted)).toBe(true)
+    expectJudged(h, filtered)
     expect(h.inspect.violations()).toEqual([])
   })
 
   it("the predicate stays true across the replacement and drops with the judge", async () => {
     const h = harness()
-    const { card } = await behindRefusal(h, false)
+    const { card, filtered } = await behindRefusal(h, false)
     expect(h.inspect.ownPending(TASK, K)).toBe(true)
     const version = shown(rowOf(card)).version
     h.port.hold = true
@@ -163,12 +179,12 @@ describe("a refusal left after an own write keeps the judge across «Перез�
     await settle()
     // Відмову замінено, нова спроба в польоті; суд A не загублено разом з чергою.
     expect(h.inspect.mutations()).toHaveLength(1)
-    expect(h.inspect.ownPending(TASK, K)).toBe(true)
+    expectAwaitsJudge(h, filtered)
     h.port.hold = false
     h.port.release()
     expect((await again.settled).ok).toBe(true)
     await settle()
-    expect(h.inspect.ownPending(TASK, K)).toBe(false)
+    expectJudged(h, filtered)
   })
 })
 
@@ -177,26 +193,24 @@ describe("a covered refusal that leaves does not judge the own write itself (fie
   // зник би з вигляду, поки правка людини ще в черзі.
   it("replaced on a busy key: the judge waits for the replacement", async () => {
     const h = harness()
-    const { card, sorted } = await behindRefusal(h, true)
+    const { card, filtered } = await behindRefusal(h, true)
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
     const again = h.core.markDeletion(TASK, K, false, {
       expectedVersion: shown(rowOf(card)).version,
     })
     expect(h.inspect.mutations().map((m) => m.id)).toEqual([again.id])
-    expect(h.inspect.ownPending(TASK, K)).toBe(true)
-    expect(needsRefresh(sorted)).toBe(false)
+    expectAwaitsJudge(h, filtered)
     await release(h)
     expect((await again.settled).ok).toBe(true)
     await settle()
-    expect(h.inspect.ownPending(TASK, K)).toBe(false)
-    expect(needsRefresh(sorted)).toBe(true)
+    expectJudged(h, filtered)
   })
 
   // Без зняття `unknown` суд першого запису не настав би ніколи.
   it("a covered unknown that leaves at the ok of the newer lets the judge go in that commit", async () => {
     const h = harness()
     const { version } = await mounted(h)
-    const sorted = await sortedView(h)
+    const filtered = await filteredView(h)
     h.port.hold = true
     const write = (values: Record<string, unknown>) =>
       h.core.update(TASK, K, values, { expectedVersion: version })
@@ -221,12 +235,11 @@ describe("a covered refusal that leaves does not judge the own write itself (fie
       "unknown",
       "pending",
     ])
-    expect(needsRefresh(sorted)).toBe(false)
+    expectAwaitsJudge(h, filtered)
     await answer()
     expect((await c.settled).ok).toBe(true)
     expect(h.inspect.mutations()).toEqual([])
-    expect(h.inspect.ownPending(TASK, K)).toBe(false)
-    expect(needsRefresh(sorted)).toBe(true)
+    expectJudged(h, filtered)
     expect(h.inspect.violations()).toEqual([])
   })
 })
@@ -249,26 +262,36 @@ describe("the erase of a key and the purge of a pair lift the judge of a queue w
     "(3) %s: no judge at once, while the re-read of the confirmation is still held; none after it",
     async (_, purge) => {
       const h = harness()
-      const { card, sorted } = await behindRefusal(h, true)
+      const { card, filtered } = await behindRefusal(h, true)
       mutationOf(card).cancel!()
       await settle()
       // Передумова: черга без запису, спроба тримає ключ, суд A стоїть.
       expect(h.inspect.mutations()).toEqual([])
       expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-      expect(h.inspect.ownPending(TASK, K)).toBe(true)
+      expectAwaitsJudge(h, filtered)
       purge(h)
       expect(h.inspect.ownPending(TASK, K)).toBe(false)
+      // Purge сам прибирає рядок, і суду по відсутньому рядку не видно.
+      // Тож рядок повертає читання після чужої зміни `title`, яку фільтр
+      // приймає: суд, що пережив стирання, при звільненні спроби вивів би
+      // його за значеннями A.
+      h.fake.hold = undefined
+      h.fake.edit(TASK, K, { title: "t1" })
+      filtered.refresh()
+      await settle()
+      expect(composed(filtered)).toEqual([K])
+      expect(h.inspect.keyBusy(TASK, K)).toBe(true)
       await release(h)
+      expect(composed(filtered)).toEqual([K])
       expect(h.inspect.ownPending(TASK, K)).toBe(false)
       expect(h.inspect.keyBusy(TASK, K)).toBe(false)
-      expect(needsRefresh(sorted)).toBe(false)
       expect(h.inspect.violations()).toEqual([])
     }
   )
 
   it("(4′) the purge of the old pair of a row a read moved to another scope lifts the judge and touches the key", async () => {
     const h = harness()
-    const { card } = await behindRefusal(h, true)
+    const { card, filtered } = await behindRefusal(h, true)
     mutationOf(card).cancel!()
     await settle()
     // Читання, що перенесло рядок у скоуп T (перечитування A лишається
@@ -280,7 +303,7 @@ describe("the erase of a key and the purge of a pair lift the judge of a queue w
     await settle()
     expect(slotOf(h)?.scope).toBe(T)
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-    expect(h.inspect.ownPending(TASK, K)).toBe(true)
+    expectAwaitsJudge(h, filtered)
     const before = revisionOf()
     h.core.commit((w) => w.purge(TASK, { scope: S }), h.core.token())
     // Рядка в прибраній парі немає: ключа не торкає ні `dropped`, ні `erase`.
@@ -289,24 +312,27 @@ describe("the erase of a key and the purge of a pair lift the judge of a queue w
     expect(revisionOf()).not.toBe(before)
     await release(h)
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    // Суд знято, а не відбувся: звільнення спроби рядка не виводить.
+    expect(composed(filtered)).toEqual([K])
     expect(h.inspect.violations()).toEqual([])
   })
 
   it("the purge of another pair keeps the judge of a queue with no mutation", async () => {
     const h = harness()
-    const { card } = await behindRefusal(h, true)
+    const { card, filtered } = await behindRefusal(h, true)
     mutationOf(card).cancel!()
     await settle()
     h.core.commit((w) => w.purge(TASK, { scope: T }), h.core.token())
-    expect(h.inspect.ownPending(TASK, K)).toBe(true)
+    expectAwaitsJudge(h, filtered)
     await release(h)
+    expectJudged(h, filtered)
   })
 })
 
 describe("a new mutation on a queue that holds only a judge", () => {
   it("keeps the predicate true and the judge of the earlier write", async () => {
     const h = harness()
-    const { card, sorted } = await behindRefusal(h, true)
+    const { card, filtered } = await behindRefusal(h, true)
     mutationOf(card).cancel!()
     await settle()
     expect(h.inspect.mutations()).toEqual([])
@@ -318,14 +344,14 @@ describe("a new mutation on a queue that holds only a judge", () => {
       { expectedVersion: shown(rowOf(card)).version }
     )
     await settle()
-    expect(h.inspect.ownPending(TASK, K)).toBe(true)
+    expectAwaitsJudge(h, filtered)
     expect(revisionOf()).not.toBe(before)
     await release(h)
     expect((await next.settled).ok).toBe(true)
     await settle()
-    // Суд A відбувся разом із чергою: поле сортування змінила саме A.
-    expect(h.inspect.ownPending(TASK, K)).toBe(false)
-    expect(needsRefresh(sorted)).toBe(true)
+    // Суд відбувся разом із чергою: `title`, якого не приймає фільтр,
+    // записала саме A.
+    expectJudged(h, filtered)
   })
 })
 
@@ -384,7 +410,7 @@ describe("a queue with no mutation, no attempt and no judge is forgotten", () =>
     async (how) => {
       const h = harness()
       const queues = h.inspect.serviceSizes().journalQueues
-      const { card, sorted } = await behindRefusal(h, false)
+      const { card, filtered } = await behindRefusal(h, false)
       // Передумова: черга ключа в журналі є.
       expect(h.inspect.serviceSizes().journalQueues).toBe(queues + 1)
       expect(h.inspect.keyBusy(TASK, K)).toBe(false)
@@ -396,8 +422,7 @@ describe("a queue with no mutation, no attempt and no judge is forgotten", () =>
         expect((await next.settled).ok).toBe(true)
       }
       await settle()
-      expect(needsRefresh(sorted)).toBe(true)
-      expect(h.inspect.ownPending(TASK, K)).toBe(false)
+      expectJudged(h, filtered)
       expect(h.inspect.keyBusy(TASK, K)).toBe(false)
       expect(h.inspect.mutations()).toEqual([])
       expect(h.inspect.serviceSizes().journal).toBe(0)

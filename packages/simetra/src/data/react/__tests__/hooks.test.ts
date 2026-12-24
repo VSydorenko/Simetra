@@ -355,6 +355,25 @@ describe("useRows", () => {
     expect(rowsOf(view.last())).toEqual(["t1", "t2"])
   })
 
+  it("reads a window of a full object when asked, as a view of its own", async () => {
+    const { fake, runtime } = makeRuntime({ residency: { [TASK]: "full" } })
+    seed(fake, 1, 2)
+    const asked: { residency?: "window" } = {}
+    const view = mount(createRuntimeHolder(runtime), () => ({
+      list: useRows({ object: TASK }),
+      picker: useRows({ object: TASK, ...asked }),
+    }))
+    await flush()
+    expect(view.last().picker.strategy).toBe("full")
+    asked.residency = "window"
+    view.rerender()
+    await flush()
+    expect(view.last().picker.strategy).toBe("window")
+    expect(rowsOf(view.last().picker)).toEqual(["t1", "t2"])
+    expect(view.last().list.strategy).toBe("full")
+    expect(rowsOf(view.last().list)).toEqual(["t1", "t2"])
+  })
+
   it("throws data.provider-missing for a hook without a provider", () => {
     expect(() =>
       renderToString(
@@ -768,6 +787,8 @@ describe("useRow", () => {
 
   it("reads the header and a tabular section; editable when versions match", async () => {
     const { fake, runtime } = makeRuntime()
+    // Без відомої епохи версій ядро не підтверджує жодного рядка.
+    fake.epoch = "e".repeat(64)
     seed(fake, 1, 1)
     fake.setLines(TASK, key(1), "lines", [
       { ref: key(11), qty: 1 },
@@ -789,6 +810,53 @@ describe("useRow", () => {
     card.rerender()
     expect(card.last()).toBe(stable)
   })
+
+  // Числа — літерали: інший шар між хуком і ядром не сміє додати ні утримання,
+  // ні читання.
+  it.each<[string, readonly string[], boolean, number, number, number]>([
+    ["header", [], false, 1, 1, 0],
+    ["header, StrictMode", [], true, 1, 1, 0],
+    ["header and section", ["lines"], false, 2, 2, 1],
+    ["header and section, StrictMode", ["lines"], true, 2, 2, 1],
+  ])(
+    "%s: holds and reads each view once",
+    async (_, tabularSections, strict, holds, cards, sections) => {
+      const { fake, runtime, core } = makeRuntime()
+      seed(fake, 1, 1)
+      fake.setLines(TASK, key(1), "lines", [{ ref: key(11), qty: 1 }])
+      let held = 0
+      let most = 0
+      const view = core.view.bind(core)
+      const counted = new Set<unknown>()
+      vi.spyOn(core, "view").mockImplementation((spec) => {
+        const handle = view(spec)
+        if (counted.has(handle)) return handle
+        counted.add(handle)
+        const subscribe = handle.subscribe.bind(handle)
+        handle.subscribe = (listener) => {
+          const release = subscribe(listener)
+          most = Math.max(most, ++held)
+          return () => {
+            held--
+            release()
+          }
+        }
+        return handle
+      })
+      const card = mount(
+        createRuntimeHolder(runtime),
+        () => useRow({ object: TASK, id: key(1), tabularSections }),
+        { strict }
+      )
+      await flush()
+      expect(card.last().status).toBe("ready")
+      expect([held, most]).toEqual([holds, holds])
+      expect(readsOf(fake, TASK).filter(isCard)).toHaveLength(cards)
+      expect(readsOf(fake, TASK).filter(isSection)).toHaveLength(sections)
+      card.unmount()
+      expect(held).toBe(0)
+    }
+  )
 
   it("is not editable while the header version differs from the lines version", async () => {
     // Задача без лінивого поля: повторно застосована шапка не робить жодного
@@ -1663,5 +1731,61 @@ describe("useLiveUpdatesLost", () => {
     expect(frames).toEqual(["false", "true"])
     expect(errors).toEqual([])
     act(() => root!.unmount())
+  })
+})
+
+// `client-data.md` «Публічний API читання», «Картка `useRow`»: без ключа хук
+// не тримає вигляду й не читає.
+describe("useRow without a key", () => {
+  const silent = {
+    row: undefined,
+    tabularSections: {},
+    writable: "stale-row",
+    editable: false,
+    status: "ready",
+    needsRefresh: false,
+    isStale: false,
+  }
+
+  it("null → key → null: no view and no read at null, the view is released after the key", async () => {
+    const { fake, runtime, core } = makeRuntime()
+    seed(fake, 1, 1)
+    let id: string | null = null
+    const card = mount(createRuntimeHolder(runtime), () =>
+      useRow({ object: TASK, id, tabularSections: ["lines"] })
+    )
+    await flush()
+    expect(card.last()).toMatchObject(silent)
+    expect(card.last().fieldWritable("title")).toBe("stale-row")
+    expect(card.last().now()).toEqual({ row: undefined, purged: false })
+    card.last().refresh()
+    await flush()
+    expect(core.activeViews(TASK)).toHaveLength(0)
+    expect(fake.log).toHaveLength(0)
+
+    id = key(1)
+    card.rerender()
+    await flush()
+    expect(card.last().row?.key).toBe(key(1))
+    expect(core.activeViews(TASK)).not.toHaveLength(0)
+
+    vi.useFakeTimers()
+    try {
+      id = null
+      card.rerender()
+      expect(card.last()).toMatchObject(silent)
+      vi.advanceTimersByTime(DEFAULT_CORE_LIMITS.releaseDelayMs)
+      expect(core.activeViews(TASK)).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("without a runtime a null key is ready, not loading", () => {
+    const probe = mount(createRuntimeHolder(), () =>
+      useRow({ object: TASK, id: null })
+    )
+    expect(probe.frames).toHaveLength(1)
+    expect(probe.last()).toMatchObject(silent)
   })
 })

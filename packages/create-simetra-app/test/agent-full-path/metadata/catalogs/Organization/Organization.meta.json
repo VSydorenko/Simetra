@@ -1,0 +1,14 @@
+{
+  "id": "093b6f58-dd2d-40b4-ae0c-a734b9827cf5",
+  "kind": "Catalog",
+  "name": "Organization",
+  "physicalName": "organization",
+  "kindLabel": "organization",
+  "scope": "org",
+  "title": {
+    "en": "Organizations"
+  },
+  "numbering": {
+    "autonumber": false
+  }
+}

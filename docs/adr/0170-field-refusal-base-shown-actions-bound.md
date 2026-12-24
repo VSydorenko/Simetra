@@ -1,6 +1,6 @@
 # ADR-0170: відмова поля автозбереження — база лише показана, дії поля в ядрі й прив'язані до знімка, незбережене значення поля в одному місці
 
-Status: accepted 2026-12-18
+Status: accepted 2026-12-18; `updateLine` у рішенні 5 скасував [ADR-0209](0209-tabular-lines-only-full-array.md)
 Decided by: architect (client-data-architect, розвилки Р1–Р4 #810; межу з моделлю інтерфейсу погодила VISUAL-architect)
 Spec: [спека відмови поля автозбереження](../superpowers/specs/2026-12-18-field-refusal-design.md); П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §6.5, §7.1 `update`
 

@@ -1,0 +1,12 @@
+{
+  "id": "ec956dfd-96a4-46e4-a7c1-6376a7c863c1",
+  "kind": "Catalog",
+  "name": "OrgRoleAssignments",
+  "physicalName": "org_role_assignments",
+  "kindLabel": "org_role_assignments",
+  "scope": "org",
+  "title": {
+    "en": "Organization role assignments"
+  },
+  "role": "roleAssignments"
+}

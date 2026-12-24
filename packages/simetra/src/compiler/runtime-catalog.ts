@@ -1161,7 +1161,7 @@ function attributes(
       enumValues === undefined &&
       value.array !== true &&
       field.columns.length === 1
-        ? refOf(table, column.name, facts)
+        ? refOf(table, column.name, value.crossScope, facts)
         : undefined
     return {
       ...(field.elementId === undefined ? {} : { id: field.elementId }),
@@ -1222,6 +1222,7 @@ function attributes(
 function refOf(
   table: PhysicalTable,
   column: string,
+  crossScope: true | undefined,
   facts: Facts
 ): RuntimeAttribute["ref"] {
   for (const fk of table.foreignKeys) {
@@ -1231,7 +1232,11 @@ function refOf(
     if (fk.references.columns.at(-1) !== target.primaryKey?.columns.at(-1)) {
       continue
     }
-    return { object: target.origin.objectId, constraint: fk.name }
+    return {
+      object: target.origin.objectId,
+      constraint: fk.name,
+      ...present("crossScope", crossScope),
+    }
   }
   return undefined
 }

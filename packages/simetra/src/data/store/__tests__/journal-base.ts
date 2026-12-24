@@ -31,9 +31,7 @@ export interface EditFacts {
   readonly seq: number
   readonly key: Key
   /** The action of the call: one covers only its own kind. */
-  readonly method: "update" | "create" | "line" | "markDeletion"
-  /** The line of a delta. */
-  readonly line: Key | undefined
+  readonly method: "update" | "create" | "markDeletion"
   /** The fields the call changes: those equal to its base are out ({@link changedOf}). */
   readonly values: Values
   /** `baseValues` of the caller. */
@@ -109,13 +107,12 @@ export const refused = (c: EditFacts) => {
 export const wroteNothing = (c: EditFacts) =>
   refused(c) && c.fate() === "not_applied"
 
-/** The same cell kind, and every field of `older` among the values of `newer`. */
+/** The same action, and every field of `older` among the values of `newer`. */
 export const carriesAll = (
-  newer: Pick<EditFacts, "method" | "line" | "values">,
-  older: Pick<EditFacts, "method" | "line" | "values">
+  newer: Pick<EditFacts, "method" | "values">,
+  older: Pick<EditFacts, "method" | "values">
 ) =>
   newer.method === older.method &&
-  newer.line === older.line &&
   Object.keys(older.values).every((f) => Object.hasOwn(newer.values, f))
 
 /**

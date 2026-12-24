@@ -32,9 +32,6 @@ function closedWriter(reason: CloseReason): DataWriter {
       markDeletion: () => closedMutation(reason),
       // Без каталогу перевірок немає: одна закрита мутація на ціль.
       perform: closedPerform(reason),
-      addLine: () => closedMutation(reason),
-      updateLine: () => closedMutation(reason),
-      removeLine: () => closedMutation(reason),
       defaults: () => ({}),
     } satisfies DataWriter)
     closedWriters.set(reason, writer)

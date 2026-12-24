@@ -53,7 +53,7 @@ export interface SectionLine {
   readonly key: Key
   /**
    * Read only: frozen at every level, as {@link RowView.values}. Change a copy
-   * (`structuredClone(value)`) and pass it to `DataWriter.updateLine`.
+   * (`structuredClone(value)`).
    */
   readonly values: FrozenValues
 }
@@ -115,11 +115,10 @@ export type MutationResult =
       /**
        * Per operation, next to `rows`: the version this own write left on its
        * row — the base of the next save. `rows` may carry a newer row, with a
-       * foreign change the user has not seen, and is not a base. A line delta
-       * gives the version of the owner row. `undefined` — nothing was sent (a
-       * local `noop`), the action leaves no row with a version, or the server
-       * answered in another row version epoch than the session's (also while
-       * no read has given one yet).
+       * foreign change the user has not seen, and is not a base. `undefined` —
+       * nothing was sent (a local `noop`), the action leaves no row with a
+       * version, or the server answered in another row version epoch than the
+       * session's (also while no read has given one yet).
        */
       readonly writtenVersions: readonly (number | undefined)[]
       /**
@@ -500,6 +499,11 @@ export interface ViewSnapshot {
   readonly staleComposition?: true
   readonly section?: {
     readonly ownerVersion: number | undefined
+    /**
+     * The full set of lines, read for the confirmed header version
+     * (`section-store.ts::sectionConfirmed`): `false` while {@link lines} are
+     * older than the header, though all of them were loaded.
+     */
     readonly complete: boolean
     readonly lines: readonly SectionLine[]
     /**
@@ -647,6 +651,13 @@ export interface SubsetSnapshot {
   readonly spec: ViewSpec
   readonly layout?: readonly number[]
   readonly unshown?: readonly number[]
+  /**
+   * `full` and `window` forms: the rows of `layout` that were not in their
+   * place, as runs of the same indices; absent when there are none. No value
+   * of the place goes with them, so the client shows `needsRefresh` until it
+   * loads the list again.
+   */
+  readonly misplaced?: readonly number[]
   readonly window?: WindowSnapshot
   /** `full` and `window` forms: the list reached the end of the order. */
   readonly atEnd?: boolean
@@ -657,6 +668,14 @@ export interface SubsetSnapshot {
    * that is not ready), so `ownerState` is the same on both sides.
    */
   readonly ownerState?: RowState
+  /**
+   * Section views only: the lines were confirmed against the header the store
+   * of the server held (`section-store.ts::sectionConfirmed`), so `complete`
+   * of the view is the same on both sides, also when the snapshot carries no
+   * header or rows of two version epochs. `SectionSnapshot.complete` is another fact: the store
+   * read all the lines, whatever the header.
+   */
+  readonly linesConfirmed?: true
 }
 
 /**
@@ -710,6 +729,15 @@ export interface CoreLimits {
    * raises this limit too, or the client drops reads the server still runs.
    */
   readonly readTimeoutMs: number
+  /**
+   * How long a sent write waits for its answer (default 75 s): past it the
+   * request is aborted and the mutation settles `unknown` (`command.timeout`,
+   * `fate: "unknown"`), because the server may still have run it. Keep it above
+   * the server command budget (`commandBudgetMs`, 60 s by default): a host that
+   * raises that budget raises this limit too, or the client gives up on writes
+   * the server still runs.
+   */
+  readonly runTimeoutMs: number
   readonly keysPerRequest: number
   readonly fullPageSize: number
   /**
@@ -749,6 +777,7 @@ export const DEFAULT_CORE_LIMITS: CoreLimits = Object.freeze({
   viewsMax: 200,
   readParallel: 4,
   readTimeoutMs: 30_000,
+  runTimeoutMs: 75_000,
   keysPerRequest: 200,
   fullPageSize: 200,
   windowPage: 100,
@@ -886,17 +915,10 @@ export interface Writer {
    * queue of the journal empties and no refusal is left unresolved, in the
    * `commit` where that happens: a view
    * whose filter refuses the row drops it without a re-read; one that still
-   * accepts it but whose sort field differs from `before` (the values before
-   * the first own write of the queue run) keeps it in place and gets
-   * `needsRefresh`. Foreign and system changes never come here — they go
+   * accepts it keeps it in place. Foreign and system changes never come here — they go
    * through `apply`.
    */
-  judgeOwn(
-    object: ObjectName,
-    key: Key,
-    values: Values,
-    before: Values | undefined
-  ): void
+  judgeOwn(object: ObjectName, key: Key, values: Values): void
   /**
    * Hides the values of the keys (rights, the eviction horizon): the only
    * entry point of rights narrowing. The values return only

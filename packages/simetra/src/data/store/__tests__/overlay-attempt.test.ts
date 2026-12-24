@@ -999,14 +999,14 @@ describe("past the discard bound a write still settles and frees the key", () =>
 })
 
 /*
- * «Рядок підтверджено» (`client-write.md` «Дельта ТЧ») — заборона за замовчуванням: базою запису з
+ * «Рядок підтверджено» (`client-write.md` «`update`: база — клітинки й версія») — заборона за замовчуванням: базою запису з
  * `baseValues` є лише рядок без позначок `epoch` і `minVersion`, з версією
  * відомої поточної епохи. Інакше — перечитування ключа на старті й звірка з
  * його відповіддю. Сценарії межі гідратації: серверне ядро перемкнуло епоху
  * посеред рендера, знімок змішаний; база відновлена з тим самим номером
  * версії й іншими значеннями.
  */
-describe("a confirmed row is the only stored base (client-write.md «Дельта ТЧ»)", () => {
+describe("a confirmed row is the only stored base (client-write.md «update: база — клітинки й версія»)", () => {
   const conflict: CommandError = {
     code: "command.conflict",
     reason: "fields",

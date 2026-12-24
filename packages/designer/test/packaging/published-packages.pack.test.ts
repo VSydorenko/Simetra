@@ -194,7 +194,9 @@ describe("simetra", () => {
     // (`simetra/data/react`), тож копія мусить бути одна; `errors.ts` —
     // тотожність класу `DataError` між `simetra/data` і `simetra/data/react`)
     // і `channel-grant` (`simetra/server` і `simetra/server/signals`
-    // — `WeakSet` клейма гранту каналів). Тому кожен чанк несе рівно свої
+    // — `WeakSet` клейма гранту каналів), або одне складання без стану, яке
+    // два входи одного яруса ділять навмисно (`card-reader`); кожен такий чанк
+    // названо тут із причиною. Тому кожен чанк несе рівно свої
     // модулі: журнал (`overlay`) чи інший модуль без спільного стану там —
     // код входу, що втік у спільний чанк.
     const CHUNKS: Record<string, string[]> = {
@@ -209,6 +211,9 @@ describe("simetra", () => {
         "src/data/store/closed-mutation.ts",
       ],
       "channel-grant": ["src/server/signals/grant.ts"],
+      // Без стану: знімок картки складає одне місце для `cardReader`
+      // (`simetra/data`) і `useRow` (`simetra/data/react`).
+      "card-reader": ["src/data/views.ts", "src/data/card-reader.ts"],
     }
     const chunkOf = (f: string) =>
       Object.keys(CHUNKS).find((name) =>
@@ -639,6 +644,7 @@ describe("simetra/data", () => {
       // Субшляхи peer-а названо поіменно: лише ті, що є в переліку T5
       "@base-ui/react/button",
       "@base-ui/react/select",
+      "@base-ui/react/combobox",
       // Межа ярусів дозволяє T5 імпортувати вниз; T0 залежить лише від `zod`,
       // а план вимагає кодек T0 (каталог клієнта) у хостах.
       "simetra/model",
@@ -651,6 +657,7 @@ describe("simetra/data", () => {
     expect(specifiers).toContain("@tanstack/react-virtual")
     expect(specifiers).toContain("@base-ui/react/button")
     expect(specifiers).toContain("@base-ui/react/select")
+    expect(specifiers).toContain("@base-ui/react/combobox")
     expect(specifiers).toContain("simetra/ui/model")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
   })

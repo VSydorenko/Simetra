@@ -7,6 +7,7 @@ import {
   type CoreReadResult,
   type CoreSource,
   type ReadOptions,
+  type RunOptions,
 } from "./source"
 import type { Flight } from "./sync/flight"
 
@@ -79,6 +80,8 @@ export function createBatcher(
     sleep: ReadOptions["sleep"]
     /** The deadline of one read request, passed to every `source.read`. */
     readTimeoutMs?: ReadOptions["readTimeoutMs"]
+    /** The deadline of one write request, passed to every `source.run`. */
+    runTimeoutMs?: RunOptions["runTimeoutMs"]
     onRightsSent?: ReadOptions["onRightsSent"]
     onRead?: ReadOptions["onRead"]
     ownFlight?: ReadOptions["ownFlight"]
@@ -181,7 +184,13 @@ export function createBatcher(
       queue.some((call) => call.parts.some((part) => part.type === "version")),
     hasQueuedRights: () =>
       queue.some((call) => call.parts.some((part) => part.type === "rights")),
-    run: (part) => source.run(part),
+    run: (part) =>
+      source.run(part, {
+        sleep: options.sleep,
+        ...(options.runTimeoutMs === undefined
+          ? {}
+          : { runTimeoutMs: options.runTimeoutMs }),
+      }),
     close() {
       closed = true
       const waiting = queue

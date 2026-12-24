@@ -77,8 +77,7 @@ const WRITE_JITTER_SEED = 35
 const PROPERTIES = 9
 /**
  * A run without O1–O4. The search takes it too: a finding stops its judged twin
- * early, and then only this one reaches the rest of the sequences; the old
- * verdict of the key queue (`!judge` in `core-model.ts`) runs only here.
+ * early, and then only this one reaches the rest of the sequences.
  */
 const unjudgedRun = (profile: string, runs: number) =>
   propertyRun(`core-model/${profile} without O1–O4`, {
@@ -154,11 +153,7 @@ describe("core model", () => {
       if (searching) return
       assertEvaluated(runState.o2Checks, "the plain property")
       assertO3Evaluated(runState.o3Checks, "the plain property")
-      assertPlacementJudged(
-        "plain",
-        ["full-load", "window-page", "hydration", "made-visible"],
-        ["4", "5", "14"]
-      )
+      assertPlacementJudged("plain", ["full-load", "window-page", "hydration"])
       assertTicksRead("plain")
       expect(
         runState.idleChecks,
@@ -210,11 +205,7 @@ describe("core model", () => {
       if (searching) return
       assertEvaluated(runState.o2Checks, "the rights property")
       assertO3Evaluated(runState.o3Checks, "the rights property")
-      assertPlacementJudged(
-        "rights",
-        ["full-load", "window-page", "hydration", "made-visible"],
-        []
-      )
+      assertPlacementJudged("rights", ["full-load", "window-page", "hydration"])
       assertTicksRead("rights")
       expect(
         runState.idleChecks,
@@ -266,11 +257,11 @@ describe("core model", () => {
       if (searching) return
       assertEvaluated(runState.o2Checks, "the signals property")
       assertO3Evaluated(runState.o3Checks, "the signals property")
-      assertPlacementJudged(
-        "signals",
-        ["full-load", "window-page", "hydration", "made-visible"],
-        ["4", "5"]
-      )
+      assertPlacementJudged("signals", [
+        "full-load",
+        "window-page",
+        "hydration",
+      ])
       assertTicksRead("signals")
       expect(
         runState.idleChecks,
@@ -327,11 +318,7 @@ describe("core model", () => {
       if (searching) return
       assertEvaluated(runState.o2Checks, "the write property")
       assertO3Evaluated(runState.o3Checks, "the write property")
-      assertPlacementJudged(
-        "write",
-        ["full-load", "window-page", "own-create", "made-visible"],
-        ["5", "9"]
-      )
+      assertPlacementJudged("write", ["full-load", "window-page", "own-create"])
       assertTicksRead("write")
       expect(
         runState.idleChecks,
@@ -355,6 +342,15 @@ describe("core model", () => {
       expect(
         writeCounters.fieldsRefusals,
         "no conflict fields from the fake's CAS (pinned)"
+      ).toBeGreaterThan(0)
+      // Межа часу запису: сервер виконав запис пізніше за неї або відмовив йому.
+      expect(
+        writeCounters.lateCommitted,
+        "no write committed past its deadline (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.lateRefused,
+        "no write refused past its deadline (pinned)"
       ).toBeGreaterThan(0)
       // Версія черги (`client-write.md` «Черга ключа запису й доказ бази»): зрушена
       // власним записом, двома й більше, і лишена — за причиною. Базу з
@@ -431,8 +427,8 @@ describe("core model", () => {
   )
 
   // Профіль ширини оракула розміщення (спека #792 §5.1): нові
-  // вигляди хвоста `SPECS` судяться, а умова 2, `full` понад межу, вигляд
-  // організацій і ключ сторінки вікна дають вимогливі судження.
+  // вигляди хвоста `SPECS` судяться, а невідоме місце,
+  // `full` понад межу й вигляд організацій дають вимогливі судження.
   it(
     "judges the placement oracle over the wide views (pinned seed)",
     async () => {
@@ -440,7 +436,7 @@ describe("core model", () => {
       runState.o3Checks = 0
       resetWriteCounters()
       resetPlacementCounters()
-      wideDemands.cond1 = {}
+      wideDemands.order = {}
       wideDemands.any = {}
       wideDemands.org = 0
       const run = judgedRun("wide")
@@ -458,29 +454,24 @@ describe("core model", () => {
       if (searching) return
       assertEvaluated(runState.o2Checks, "the wide property")
       assertO3Evaluated(runState.o3Checks, "the wide property")
-      assertPlacementJudged(
-        "wide",
-        [
-          "full-load",
-          "window-page",
-          "full-over",
-          "own-create",
-          "hydration",
-          "made-visible",
-        ],
-        ["4", "5", "7", "9", "13"]
-      )
-      // Нові вигляди судились: умова 1 у `full` задач за
+      assertPlacementJudged("wide", [
+        "full-load",
+        "window-page",
+        "full-over",
+        "own-create",
+        "hydration",
+      ])
+      // Нові вигляди судились: порядок у `full` задач за
       // `rank` і в `full` організацій за `name`, вимогливе судження у
-      // вікні з фільтром, умова 2, розміщення `full` понад межу, вигляд
-      // організацій і ключ, поставлений сторінкою вікна.
+      // вікні з фільтром, невідоме місце, розміщення `full`
+      // понад межу й вигляд організацій.
       expect(
-        wideDemands.cond1[STATUS_FULL] ?? 0,
-        "no demanding placement judgement of condition 1 in the full view of tasks by rank (wide)"
+        wideDemands.order[STATUS_FULL] ?? 0,
+        "no demanding placement judgement of the order in the full view of tasks by rank (wide)"
       ).toBeGreaterThan(0)
       expect(
-        wideDemands.cond1[ORG_FULL] ?? 0,
-        "no demanding placement judgement of condition 1 in the full view of organizations by name (wide)"
+        wideDemands.order[ORG_FULL] ?? 0,
+        "no demanding placement judgement of the order in the full view of organizations by name (wide)"
       ).toBeGreaterThan(0)
       expect(
         wideDemands.any[WIDE_WINDOW] ?? 0,
@@ -491,16 +482,12 @@ describe("core model", () => {
         "no placement by full over the limit (wide)"
       ).toBeGreaterThan(0)
       expect(
-        placementCounters.demanded2,
-        "no demanding placement judgement of condition 2 (wide)"
+        placementCounters.demanded.unknown,
+        "no demanding placement judgement of an unknown place (wide)"
       ).toBeGreaterThan(0)
       expect(
         wideDemands.org,
         "no demanding placement judgement in a view of organizations (wide)"
-      ).toBeGreaterThan(0)
-      expect(
-        placementCounters.demandedBy["window-page"],
-        "no demanding placement judgement of a key placed by a window page (wide)"
       ).toBeGreaterThan(0)
     },
     budgetFor(RIGHTS_BUDGET_MS, WRITE_RUNS, PROPERTIES)
