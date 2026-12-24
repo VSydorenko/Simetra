@@ -416,12 +416,15 @@ describe("the call guard in Postgres", () => {
   })
 
   // «Користувачі»: межа видимих користувачів. `u3` читає `Users` в обсязі
-  // `any` свого скоупа, але `u1` йому невидимий. Мутація: прибрати межу
+  // `any` свого скоупа, але `u1` йому невидимий. `ub` має право в B і рядове
+  // членство в A: учасник B проходить, учасник A — ні. Мутація: прибрати межу
   // «Користувачів» з гілки читання.
   it.each([
     ["u7", "u1", "ok"],
     ["u3", "u3", "ok"],
     ["u3", "u1", REFUSED],
+    ["ub", "u3", "ok"],
+    ["ub", "u1", REFUSED],
     ["u3", null, REFUSED],
   ] as const)("Users read: %s on %s", async (who, key, expected) => {
     expect(await call(who, "g_users_read", key)).toEqual(expected)
@@ -429,11 +432,14 @@ describe("the call guard in Postgres", () => {
 
   // `update` наявного рядка бере й межі читання: Postgres застосовує політики
   // `SELECT` до наявних рядків `UPDATE`. `us` має `update` «Користувачів»
-  // глобально, але чужого скоупа користувача не бачить. Мутація: гілка
-  // `update` без `readBoundaries`.
+  // глобально, але чужого скоупа користувача не бачить; `ug` з тією самою
+  // роллю й членством в A бачить учасників A, а не B. Мутація: гілка `update`
+  // без `readBoundaries`.
   it.each([
     ["us", "us", "ok"],
     ["us", "u1", REFUSED],
+    ["ug", "u1", "ok"],
+    ["ug", "u3", REFUSED],
     ["u7", "u1", REFUSED],
   ] as const)("Users update: %s on %s", async (who, key, expected) => {
     expect(await call(who, "g_users_update", key)).toEqual(expected)
@@ -496,8 +502,9 @@ describe("the call guard in Postgres", () => {
  * A і PB в B; задачі t1 (A, P1), t2 (A, P2), tB (B, PB). Учасники: u1 і u5 —
  * лише A (u1 — `ProjectLead` на P1 і на PB рядками `RoleGrant`: контейнер
  * чужого тенанта), u7 — A з `OrgMember`, uw — A з `TaskWriter`, u3 — лише B з
- * `OrgMember`; us — без членства, глобальний `Support`. Об'єкт `Bulletin` має
- * `publicRead`: b1 в A.
+ * `OrgMember`; ub — B з `OrgMember` і A без ролі; us — без членства, глобальний
+ * `Support`; ug — A без ролі з тим самим глобальним `Support`. Об'єкт
+ * `Bulletin` має `publicRead`: b1 в A.
  */
 async function seedGuardGrid(client: pg.Client): Promise<Seed> {
   const ids: Seed = {}
@@ -509,7 +516,7 @@ async function seedGuardGrid(client: pg.Client): Promise<Seed> {
     ids[key] = randomUUID()
     await insert(client, table, { id: ids[key], ...values })
   }
-  for (const user of ["u1", "u3", "u5", "u7", "uw", "us", "uf"])
+  for (const user of ["u1", "u3", "u5", "u7", "uw", "us", "uf", "ub", "ug"])
     ids[user] = await signUp(client)
   await make("A", "organization")
   await make("B", "organization")
@@ -520,6 +527,9 @@ async function seedGuardGrid(client: pg.Client): Promise<Seed> {
     ["uw", "A"],
     ["uf", "A"],
     ["u3", "B"],
+    ["ub", "A"],
+    ["ub", "B"],
+    ["ug", "A"],
   ] as const)
     await make(`${user}@${org}`, "membership", {
       org_id: ids[org],
@@ -553,11 +563,12 @@ async function seedGuardGrid(client: pg.Client): Promise<Seed> {
       role_key: ADOPTED_LEAD_KEY,
       project_id: ids[project],
     })
-  await insert(client, "global_grant", {
-    id: randomUUID(),
-    member_id: ids.us,
-    role_key: ADOPTED_SUPPORT_KEY,
-  })
+  for (const user of ["us", "ug"])
+    await insert(client, "global_grant", {
+      id: randomUUID(),
+      member_id: ids[user],
+      role_key: ADOPTED_SUPPORT_KEY,
+    })
   for (const [member, org, archetype] of [
     ["u7@A", "A", ORG_MEMBER_ROLE_ID],
     ["uw@A", "A", TASK_WRITER_ID],
@@ -565,6 +576,7 @@ async function seedGuardGrid(client: pg.Client): Promise<Seed> {
     ["uf@B", "B", ORG_MEMBER_ROLE_ID],
     ["uf@B", "B", TASK_WRITER_ID],
     ["u3@B", "B", ORG_MEMBER_ROLE_ID],
+    ["ub@B", "B", ORG_MEMBER_ROLE_ID],
   ] as const)
     await insert(client, "org_role_assignments", {
       org_id: ids[org],

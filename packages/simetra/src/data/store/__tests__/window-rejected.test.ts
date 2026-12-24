@@ -163,9 +163,14 @@ describe("a narrowing of rights cancels a window page in flight", () => {
     expect(h.fake.pending).toHaveLength(1)
     expect(windowState(h).flights).toContainEqual({ kind: "page" })
     const cancelled = h.fake.take(0)
+    const settled: string[] = []
+    h.inspect.watchAttempts((e) => {
+      if (e.kind === "page" && e.phase === "settled") settled.push(e.outcome)
+    })
     const sent = pagesOf(h)
     await narrow(h, ONLY_S(), [S])
     // Стара сторінка ще летить, а напрямок уже вільний.
+    expect(settled).toEqual(["after-purge"])
     expect(windowState(h).flights).not.toContainEqual({ kind: "page" })
     expect(view.getSnapshot().atEnd).toBe(false)
     expect(pagesOf(h)).toBe(sent)
@@ -175,6 +180,7 @@ describe("a narrowing of rights cancels a window page in flight", () => {
     // Пізня відповідь скасованої сторінки ні вікна, ні напрямку не чіпає.
     cancelled.answer(cancelled.issuedAt)
     await settle()
+    expect(settled).toEqual(["after-purge"])
     expect(keysShown(view)).toEqual(keys(1, 2))
     expect(view.getSnapshot().atEnd).toBe(false)
     expect(windowState(h).flights).toContainEqual({ kind: "page" })
@@ -184,6 +190,50 @@ describe("a narrowing of rights cancels a window page in flight", () => {
     await settle()
     expect(keysShown(view)).toEqual(keys(1, 2, 6, 7))
     expect(view.getSnapshot().atEnd).toBe(true)
+  })
+
+  // Подія скасування — лише діагностика: хто її слухає, ядра не міняє.
+  it("it settles once at the narrowing, and a listener changes no read, requirement or row", async () => {
+    const run = async (listen: boolean) => {
+      const h = open()
+      for (const n of [1, 2, 6, 7]) add(h, n)
+      add(h, 5, T)
+      const { view, seen } = await shown(h, WINDOW)
+      h.fake.hold = isMore
+      view.loadAfter()
+      await settle()
+      expect(h.fake.pending).toHaveLength(1)
+      const events: string[] = []
+      if (listen)
+        h.inspect.watchAttempts((e) => {
+          if (e.kind === "page")
+            events.push(e.phase === "settled" ? e.outcome : e.phase)
+        })
+      const states: unknown[] = []
+      const note = () => {
+        const { requirements, flights, queued } = windowState(h)
+        states.push({ requirements, flights, queued, rows: keysShown(view) })
+      }
+      await narrow(h, ONLY_S(), [S])
+      note()
+      const atNarrowing = [...events]
+      await late(h)
+      note()
+      return {
+        events,
+        atNarrowing,
+        core: {
+          states,
+          shown: seen.map(({ rows, status }) => ({ rows, status })),
+          reads: h.fake.log.map(({ query, request }) => ({ query, request })),
+        },
+      }
+    }
+    const heard = await run(true)
+    const silent = await run(false)
+    expect(heard.atNarrowing).toEqual(["after-purge"])
+    expect(heard.events).toEqual(["after-purge"])
+    expect(heard.core).toEqual(silent.core)
   })
 
   it("its row held by another view: the page gives the list no place in any snapshot", async () => {

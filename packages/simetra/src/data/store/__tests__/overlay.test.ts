@@ -373,7 +373,7 @@ describe("DataWriter.update — a refusal by the write state settles failed (cli
       TASK,
       K,
       { title: "b" },
-      { expectedVersion: version }
+      { expectedVersion: version, baseValues: { title: "a" } }
     )
     // Два записи черги одного ключа й ще JOURNAL_MAX - 2 ключі — межа.
     for (let n = 2; n <= JOURNAL_MAX - 1; n++)
@@ -436,7 +436,7 @@ describe("the key queue (client-write.md «Черга ключа запису й
       TASK,
       K,
       { title: "b" },
-      { expectedVersion: version }
+      { expectedVersion: version, baseValues: { title: "a" } }
     )
     expect(second.id).not.toBe(first.id)
     expect(h.port.runs).toBe(1)
@@ -591,7 +591,7 @@ describe("the key queue (client-write.md «Черга ключа запису й
       TASK,
       K,
       { title: "b" },
-      { expectedVersion: version }
+      { expectedVersion: version, baseValues: { title: "a" } }
     )
     await settle()
     expect(h.fake.pending.length).toBeGreaterThan(0)
@@ -739,7 +739,7 @@ describe("the key queue (client-write.md «Черга ключа запису й
       TASK,
       K,
       { title: "b" },
-      { expectedVersion: version }
+      { expectedVersion: version, baseValues: { title: "a" } }
     )
     h.port.release()
     await settle()
@@ -854,7 +854,7 @@ describe("the key queue (client-write.md «Черга ключа запису й
     expect(h.inspect.mutations()).toEqual([])
   })
 
-  it("a field without a cell behind a live predecessor sends the version its write left (client-write.md «Черга ключа запису й доказ бази»)", async () => {
+  it("an update without cells behind a live predecessor sends the caller's version: conflict (client-write.md «Черга ключа запису й доказ бази»)", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -864,7 +864,7 @@ describe("the key queue (client-write.md «Черга ключа запису й
       { title: "a" },
       { expectedVersion: version }
     )
-    h.core.update(
+    const second = h.core.update(
       TASK,
       K,
       { title: "b", status: "Closed" },
@@ -873,15 +873,15 @@ describe("the key queue (client-write.md «Черга ключа запису й
     h.port.release()
     await settle()
     expect(await first.settled).toMatchObject({ ok: true })
-    // `status` клітинки не має: версія — з відповіді сервера на запис першої
-    // (доведена база: перша слала версію викликача), а не викликача, що
-    // дала б `conflict` між своїми правками.
-    expect(ops(h).map((op) => op.expectedVersion)).toEqual([
-      version,
-      version + 1,
-    ])
+    // Клітинок немає: версія викликача — усе, що каже серверу про запис
+    // першої, якого автор другої не бачив.
+    expect(ops(h).map((op) => op.expectedVersion)).toEqual([version, version])
     h.port.release()
-    await settle()
+    expect(await second.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({ title: "a" })
   })
 
   it("a stale lazy cell is not checked: the caller's version", async () => {

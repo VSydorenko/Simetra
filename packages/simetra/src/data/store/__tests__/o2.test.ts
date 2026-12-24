@@ -82,6 +82,7 @@ const input = (over: Partial<O2Input>): O2Input => ({
   events: [],
   attempts: loaded,
   fake,
+  storedVersion: () => undefined,
   ...over,
 })
 
@@ -238,6 +239,44 @@ describe("O2 self-check", () => {
     // виконання строку рядка.
     expect(run([`${OBJECT}\u0000other`])).toMatch(/no read by its deadline/)
     expect(run(undefined)).toMatch(/no read by its deadline/)
+  })
+
+  // #1294: рядок тримає ціль `include`; строк виконує лише читання, чий запит
+  // цю ціль просив.
+  it("a row's deadline is closed by a holder through `include` only when its request asked for the target", () => {
+    const ORGS = "Catalog.Organization"
+    const row: SyncTarget = { kind: "row", object: ORGS, key: "k" }
+    const states = [
+      state(row, { requirements: [{ kind: "value-hidden" }], due: 1_000 }),
+    ]
+    const run = (part: object, heldIncluded: string[]) => {
+      const o2 = createO2()
+      const fake = createFakeSource({ objects: OBJECTS })
+      const log = [{ request: 0, query: part }] as never
+      o2.step(input({ now: 0, states }))
+      return o2.step(
+        input({
+          now: 1_000,
+          states,
+          fake: { ...fake, log, pending: [], inFlight: 0 },
+          events: [{ ...read(2, 0), held: [], heldIncluded }],
+        })
+      )
+    }
+    const tasks = { object: { kind: "Catalog", name: "Task" } }
+    const orgs = (...value: string[]) => ({
+      object: { kind: "Catalog", name: "Organization" },
+      where: { attribute: "ref", op: "in", value },
+    })
+    const held = [`${ORGS}\u0000k`]
+    const missed = /no read by its deadline/
+    expect(run({ ...tasks, include: ["org"] }, held)).toBeUndefined()
+    expect(run(orgs("k"), held)).toBeUndefined()
+    expect(run(tasks, held)).toMatch(missed)
+    expect(run(orgs("other"), held)).toMatch(missed)
+    expect(run({ ...tasks, include: ["org"] }, [`${ORGS}\u0000other`])).toMatch(
+      missed
+    )
   })
 
   it("a missed deadline passes only into an exception with a bound, counted from the deadline", () => {
@@ -1026,9 +1065,9 @@ describe("O2 self-check", () => {
         const other = keysOf(2, key(1))
         const elsewhere = keysOf(3, key(2))
         const states = [...bare, state(other), state(elsewhere)]
-        const answered = async (keys: string[]) => {
+        const answered = async (keys: string[], present: boolean) => {
           const f = createFakeSource({ objects: OBJECTS })
-          f.insert(OBJECT, taskValues(1))
+          if (present) f.insert(OBJECT, taskValues(1))
           const part = readPartToWire(f.index, {
             type: "query",
             query: {
@@ -1047,13 +1086,15 @@ describe("O2 self-check", () => {
         const by = async (
           id: number,
           keys: string[],
-          outcome: "applied" | "failed" = "applied"
+          outcome: "applied" | "failed" | "discarded-by-epoch" = "applied",
+          present = true
         ) => {
-          const fake = await answered(keys)
+          const fake = await answered(keys, present)
           return {
             fake,
             attempts: [...loaded, ...outcomeOf(8, id, "reread", outcome)],
             events: [read(id, 0, 8)],
+            storedVersion: () => 1,
           }
         }
         it("lifts it when the query covers the header key", async () => {
@@ -1064,6 +1105,93 @@ describe("O2 self-check", () => {
         it("does not lift it when the query does not cover the header", async () => {
           expect(
             run("target-behind-header", await by(3, [key(2)]), states)
+          ).toMatch(noProof)
+        })
+        it("lifts it when the query names the header, the answer lacks it and the store took the absence", async () => {
+          // Шапка ТЧ — ключ 1; сервер його вже не має.
+          const window = await by(2, [key(1)], "applied", false)
+          expect(
+            run(
+              "target-behind-header",
+              { ...window, storedVersion: () => "removed" },
+              states
+            )
+          ).toBeUndefined()
+          for (const stored of [1, undefined])
+            expect(
+              run(
+                "target-behind-header",
+                { ...window, storedVersion: () => stored },
+                states
+              )
+            ).toMatch(noProof)
+        })
+        it("does not lift it by an absence the query did not name", async () => {
+          const window = await by(2, [key(2)])
+          expect(
+            run(
+              "target-behind-header",
+              { ...window, storedVersion: () => "removed" },
+              states
+            )
+          ).toMatch(noProof)
+        })
+        it("does not lift it by an absence read before the requirement stood: `removed` came from elsewhere", async () => {
+          const window = await by(2, [key(1)], "applied", false)
+          expect(
+            run(
+              "target-behind-header",
+              {
+                ...window,
+                storedVersion: () => "removed",
+                attempts: window.attempts.filter(
+                  (a) => a.attempt !== 8 || a.phase === "settled"
+                ),
+              },
+              states
+            )
+          ).toMatch(noProof)
+        })
+        it.each(["failed", "discarded-by-epoch"] as const)(
+          "does not lift it by an absence of a read that is %s",
+          async (outcome) => {
+            const window = await by(2, [key(1)], outcome, false)
+            expect(
+              run(
+                "target-behind-header",
+                { ...window, storedVersion: () => "removed" },
+                states
+              )
+            ).toMatch(noProof)
+          }
+        )
+        // Старша відповідь чи рядок, якого сховище не взяло, шапки не довели.
+        it.each([undefined, 2])(
+          "does not lift it when the store holds the header at %s, not at the answered version",
+          async (version) => {
+            const window = await by(2, [key(1)])
+            expect(
+              run(
+                "target-behind-header",
+                { ...window, storedVersion: () => version },
+                states
+              )
+            ).toMatch(noProof)
+          }
+        )
+        it("does not lift it when the read started before the requirement stood", async () => {
+          const window = await by(2, [key(1)])
+          expect(
+            run(
+              "target-behind-header",
+              {
+                ...window,
+                attempts: window.attempts.filter(
+                  (a) => a.attempt !== 8 || a.phase === "settled"
+                ),
+              },
+              states
+            )
           ).toMatch(noProof)
         })
         it("does not lift it when the read failed", async () => {

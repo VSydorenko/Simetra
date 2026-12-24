@@ -207,7 +207,12 @@ describe("a covered refusal that leaves does not judge the own write itself (fie
     }
     const a = write({ title: "zzz" })
     write({ notes: "lost" })
-    const c = write({ notes: "kept" })
+    const c = h.core.update(
+      TASK,
+      K,
+      { notes: "kept" },
+      { expectedVersion: version, baseValues: { notes: "body 1" } }
+    )
     await answer()
     expect((await a.settled).ok).toBe(true)
     h.port.refuse = { code: "command.unavailable", fate: "unknown" }

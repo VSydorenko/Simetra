@@ -85,9 +85,11 @@ export interface DataWriter {
    * row settles `failed` (`command.unavailable`) without the transport,
    * with `retry` unless the row is hidden or removed. A version refusal gets one retry over a re-read row whose
    * bases still match. Without `baseValues` every given field is sent,
-   * with `expectedVersion`; an own write of the key that settles `ok` over
-   * this very version while the update waits moves it to the version it left,
-   * when the epoch of the update is the epoch of that answer.
+   * with `expectedVersion` as given: called while an own write of the key is
+   * in flight, the update settles `conflict` after that write settles `ok`,
+   * even over other fields. Wait for its `settled` and pass
+   * `writtenVersions[0]` with `versionEpoch` of the result, or give
+   * `baseValues`.
    *
    * The confirmed row of the own write (its `run` answer or the
    * confirmation re-read) is judged by the filter of every live `full` and
@@ -168,7 +170,9 @@ export interface DataWriter {
    * field the action does not take is ignored. A row target gives one
    * {@link Mutation}, an array gives `readonly Mutation[]` in the order of the
    * targets, each an independent mutation of its own key; an empty array gives
-   * `[]`. Every target of a selection is validated before the first mutation
+   * `[]`. `update` takes no bases, so it sends the version of the target as
+   * given: behind an own write of the key still in flight it settles
+   * `conflict`, as {@link update} without `baseValues`. Every target of a selection is validated before the first mutation
    * starts, so a synchronous error never leaves half of a selection running.
    * `markDeletion` settles `{ ok: true, key, rows: [undefined] }` (`key` of
    * the target) locally, without the transport, only when the row is
@@ -336,7 +340,7 @@ const inputOf = <T>(input: T, name?: ValueInput, refuse?: Refuse): T =>
  * `baseValues`, `creatorMember`, `payload`, the targets of `perform`) is
  * copied once here, on the public boundary, each field in full: neither a getter
  * nor a later change by the caller, also inside a `Json` value, changes a
- * queued edit or its base. A field that has no full copy is
+ * queued edit or its base. The copy is frozen, the object of the caller is not. A field that has no full copy is
  * `data.value-not-copyable`, thrown before the core sees the call. `index` is
  * the client catalog: the error names only what it declares.
  */

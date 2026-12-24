@@ -9,6 +9,7 @@ import {
   type CommandError,
   type Operation,
   type WriteFate,
+  frozenValues,
 } from "simetra/model"
 import {
   DataError,
@@ -137,9 +138,12 @@ export interface UpdateOptions {
    * check them the attempt settles `failed` without a `run`; a version
    * refusal gets one retry over a re-read row whose cells still match.
    * Without it — the explicit draft mode — every given field is sent,
-   * nothing is checked before the attempt, and it sends `expectedVersion`:
-   * the caller's, or the one an earlier own write of the key queue left over
-   * it (`client-write.md` «Черга ключа запису й доказ бази»).
+   * nothing is checked before the attempt, and it sends `expectedVersion` as
+   * given: behind an own write of the same key still in flight it settles
+   * `conflict`, even over other fields. To send it after that write, wait for
+   * its `settled` and take the pair `writtenVersions[0]` and `versionEpoch`
+   * of the result, or give `baseValues` (`client-write.md` «Черга ключа
+   * запису й доказ бази»).
    */
   readonly baseValues?: Values
 }
@@ -507,8 +511,8 @@ interface JournalEntry {
    */
   values: Values | undefined
   /**
-   * The version the attempt sends without a checked cell: the caller's, moved
-   * by the own writes it waited for ({@link moveVersions}).
+   * The version the attempt sends without a checked cell: the caller's; of a
+   * mark — moved by the own writes it waited for ({@link moveVersions}).
    */
   expectedVersion: number
   /**
@@ -1316,11 +1320,14 @@ export function createOverlay(deps: {
 
   /**
    * Inside a `commit`: the one rule of the version in the key queue
-   * (`client-write.md` «Черга ключа запису й доказ бази»). An own `ok` write
-   * took the row from `before` to `after`, so a newer mutation still waiting
-   * that was made over `before` in the epoch of the answer (`callEpoch`, also
-   * one the caller gave) sends `after`. A foreign change leaves
-   * `before` unequal, and the server refuses the caller's version honestly.
+   * (`client-write.md` «Черга ключа запису й доказ бази»): only a mark moves,
+   * it writes no field. An own `ok` write took the row from `before` to
+   * `after`, so a newer mark still waiting that was made over `before` in the
+   * epoch of the answer (`callEpoch`, also one the caller gave) sends `after`.
+   * A foreign change leaves `before` unequal, and the server refuses the
+   * caller's version honestly. An `update` never moves: with a base its
+   * checked cells choose the version, without one the caller's version is all
+   * that shows the server a value its author has not seen.
    */
   function moveVersions(entry: JournalEntry, attempt: Attempt) {
     const [after] = writtenBy(attempt)
@@ -1330,6 +1337,7 @@ export function createOverlay(deps: {
       if (
         newer &&
         next.state === "queued" &&
+        next.action === "markDeletion" &&
         next.callEpoch === session.versions.current() &&
         next.expectedVersion === attempt.written?.before
       )
@@ -2644,7 +2652,7 @@ export function createOverlay(deps: {
         e.row = {
           ...e.row,
           versionEpoch: heldEpoch(e.row.versionEpoch),
-          values: { ...e.row.values, ...entry.values },
+          values: frozenValues({ ...e.row.values, ...entry.values }),
         }
     }
     dispatch(entry, attempt, admitted)

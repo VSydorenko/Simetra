@@ -1,3 +1,4 @@
+import { frozenValues } from "simetra/model"
 import { coreInternals } from "../core"
 import type { Scope } from "../session"
 import { requirementOf } from "../sync/target-state"
@@ -192,7 +193,7 @@ export async function stageOf(
   const above = input.version === "lower"
   const stored = (epoch: number, version: number): ServerRow => ({
     ...{ key: judged, version, versionEpoch: E },
-    values: { ...values(judged), title: String(epoch), version },
+    values: frozenValues({ ...values(judged), title: String(epoch), version }),
   })
   const put = (s: Scope, epoch: number, by: number) => {
     rows.put(s, stored(epoch, served + (above ? by : by - 3)), epoch, true)

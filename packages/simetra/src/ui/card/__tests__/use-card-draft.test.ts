@@ -63,17 +63,24 @@ async function opened(
   runtime = made.runtime
   await before?.(made.runtime, fake)
   const holder = createRuntimeHolder(made.runtime)
-  const { result, rerender } = renderHook(
-    (patch: Partial<UseRowResult>) => {
-      const card = useRow({ object: TASK, id: K })
-      return useCardDraft({ object: TASK, id: K, card: { ...card, ...patch } })
-    },
-    {
-      initialProps: {},
-      wrapper: (props: { children: ReactNode }) =>
-        createElement(DataRuntimeProvider, { holder }, props.children),
-    }
-  )
+  /** Mounts one more card of the same row over the same runtime. */
+  const mount = () =>
+    renderHook(
+      (patch: Partial<UseRowResult>) => {
+        const card = useRow({ object: TASK, id: K })
+        return useCardDraft({
+          object: TASK,
+          id: K,
+          card: { ...card, ...patch },
+        })
+      },
+      {
+        initialProps: {},
+        wrapper: (props: { children: ReactNode }) =>
+          createElement(DataRuntimeProvider, { holder }, props.children),
+      }
+    )
+  const { result, rerender } = mount()
   await act(async () => void (await settle()))
   const sent = () =>
     made.wire.calls.flatMap(({ request }) =>
@@ -92,7 +99,7 @@ async function opened(
           : { expectedVersion },
       ]
     })
-  return { draft: result, rerender, sent, pairs, wire: made.wire, fake }
+  return { draft: result, rerender, mount, sent, pairs, wire: made.wire, fake }
 }
 
 describe("useCardDraft — сховище чернетки", () => {
@@ -509,6 +516,99 @@ describe("useCardDraft — сховище чернетки", () => {
   })
 
   // Номер порівнянний лише в межах епохи версій (#1176).
+  // Версію чернетки судить сервер: власний запис іншої картки чи списку для
+  // неї така сама чужа зміна (`client-write.md` «Черга ключа запису й доказ бази»).
+  describe("запис того самого рядка поруч", () => {
+    /** Two open cards of the row, each with its own unsaved title. */
+    async function twoCards() {
+      const o = await opened()
+      const second = o.mount().result
+      await acted(() => {})
+      o.wire.hold = true
+      act(() => second.current.setValue("title", "from B"))
+      const drain = async () => {
+        for (let i = 0; i < 4; i++) await acted(() => o.wire.release())
+      }
+      /** B keeps its text over the value of the other write. */
+      const refused = (title: string) => {
+        expect(o.fake.row(TASK, K)!.values.title).toBe(title)
+        expect(second.current).toMatchObject({
+          state: "conflict",
+          values: { title: "from B" },
+          edited: new Set(["title"]),
+          shown: { values: { title } },
+          canOverwrite: true,
+        })
+      }
+      return { ...o, first: o.draft, second, drain, refused }
+    }
+
+    it.each(["у тій самій події", "наступним кадром"])(
+      "дві картки, друга зберігає %s, поки перша летить: друга — conflict, введене лишилось, «Перезаписати» проходить",
+      async (when) => {
+        const o = await twoCards()
+        const { version } = o.second.current.shown!
+        act(() => o.first.current.setValue("title", "from A"))
+        if (when === "у тій самій події")
+          await acted(() => {
+            o.first.current.save()
+            o.second.current.save()
+          })
+        else {
+          await acted(() => o.first.current.save())
+          await acted(() => o.second.current.save())
+        }
+        await o.drain()
+        // Її правку збережено; стан рядка — відмова другої з журналу.
+        expect(o.first.current.edited).toEqual(new Set())
+        o.refused("from A")
+        expect(o.pairs()).toMatchObject([
+          { expectedVersion: version },
+          { expectedVersion: version },
+        ])
+        await acted(() => o.second.current.overwrite())
+        await o.drain()
+        expect(o.second.current.state).toBe("idle")
+        expect(o.fake.row(TASK, K)!.values.title).toBe("from B")
+      }
+    )
+
+    it("автозбереження списку летить, картка зберігає: картка — conflict, значення списку ціле", async () => {
+      const o = await twoCards()
+      const { version, values } = o.second.current.shown!
+      await acted(
+        () =>
+          void writerOf(runtime!).update(
+            TASK,
+            K,
+            { title: "from list" },
+            {
+              expectedVersion: version,
+              baseValues: { title: values.title },
+            }
+          )
+      )
+      await acted(() => o.second.current.save())
+      await o.drain()
+      o.refused("from list")
+    })
+
+    it("одна картка зберігає двічі, друге після осідання першого: без conflict, від версії першого", async () => {
+      const o = await opened()
+      const { version } = o.draft.current.shown!
+      for (const title of ["one", "two"]) {
+        act(() => o.draft.current.setValue("title", title))
+        await acted(() => o.draft.current.save())
+        expect(o.draft.current).toMatchObject({ state: "idle" })
+      }
+      expect(o.pairs()).toMatchObject([
+        { expectedVersion: version },
+        { expectedVersion: version + 1 },
+      ])
+      expect(o.fake.row(TASK, K)!.values.title).toBe("two")
+    })
+  })
+
   describe("база — номер і епоха", () => {
     it("рядок без епохи: на дріт іде лише номер", async () => {
       const o = await opened(undefined, { epoch: null })

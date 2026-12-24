@@ -1,4 +1,4 @@
-import type { CatalogEntry } from "simetra/model"
+import { frozenValues, type CatalogEntry } from "simetra/model"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import type { Defects } from "../defects"
 import {
@@ -38,7 +38,13 @@ export const row = (
 ): ServerRow => ({
   key,
   version,
-  values: { ref: key, version, org: S, title: `t${version}`, ...values },
+  values: frozenValues({
+    ref: key,
+    version,
+    org: S,
+    title: `t${version}`,
+    ...values,
+  }),
 })
 
 /** The same row without the scope field (a partial write). */
@@ -46,7 +52,11 @@ export const partial = (
   key: Key,
   version: number,
   values: Values = {}
-): ServerRow => ({ key, version, values: { ref: key, version, ...values } })
+): ServerRow => ({
+  key,
+  version,
+  values: frozenValues({ ref: key, version, ...values }),
+})
 
 export interface Harness {
   readonly session: Session

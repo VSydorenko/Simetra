@@ -22,6 +22,11 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+const PAGED: ViewSpec = {
+  kind: "window",
+  object: TASK,
+  orderBy: [{ attribute: "title", direction: "asc" }],
+}
 const spec: ViewSpec = { kind: "keys", object: TASK, keys: [key(1), key(2)] }
 
 function build(options: Parameters<typeof setup>[0] = {}) {
@@ -136,6 +141,56 @@ describe("watchAttempts", () => {
     for (const event of page) expect(event.target.id).toBe(idOf(h))
     expect(page[0]!.target.kind).toBe("page")
   })
+
+  // Скасування — кінець спроби: модель вважала б сторінку відкритою до
+  // відповіді, якої вже ніхто не чекає (#1233).
+  it.each([
+    {
+      name: "a purge",
+      outcome: "after-purge",
+      cancel: (h: ReturnType<typeof build>) =>
+        h.core.commit((w) => w.purge(TASK, { keys: [key(1)] }), h.core.token()),
+    },
+    {
+      name: "a new chain",
+      outcome: "after-purge",
+      cancel: async (h: ReturnType<typeof build>) => {
+        h.core.view(PAGED).refresh()
+        await settle()
+        h.fake.take((read) => read !== h.fake.pending[0]).answer()
+      },
+    },
+    {
+      name: "the close of the core",
+      outcome: "closed",
+      cancel: (h: ReturnType<typeof build>) => h.core.close("disposed"),
+    },
+  ])(
+    "a page cancelled by $name settles at once, its late answer adds no event",
+    async ({ cancel, outcome }) => {
+      const h = build({ mode: "manual", limits: { windowPage: 1 } })
+      watch(h.core.view(PAGED))
+      await settle()
+      h.fake.deliverAll()
+      await settle()
+      h.core.view(PAGED).loadAfter()
+      await settle()
+      expect(h.fake.pending).toHaveLength(1)
+      const late = h.fake.pending[0]!
+      const pages = () =>
+        h.attempts
+          .filter((e) => e.kind === "page")
+          .map((e) => (e.phase === "settled" ? e.outcome : e.phase))
+      expect(pages()).toEqual(["started"])
+      await cancel(h)
+      await settle()
+      expect(h.fake.pending).toContain(late)
+      expect(pages()).toEqual(["started", outcome])
+      h.fake.take((read) => read === late).answer()
+      await settle()
+      expect(pages()).toEqual(["started", outcome])
+    }
+  )
 
   it("every settle outcome is one of the closed list, each started attempt settles once", async () => {
     const h = build()

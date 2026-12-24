@@ -125,6 +125,15 @@ model they call, by an allowlist (`sql.head-not-allowed`):
   switch `ASSERT` off: check with `IF … THEN RAISE`). A `beforeWrite` handler on a provider
   table (`better_auth.user`) does not assign `NEW` either. A write the handler did
   belongs to a command or a TypeScript hook.
+- **A handler never names the scope.** A `beforeWrite` handler assigns neither the
+  scope column nor the key of a scope root (`subscription.handler-assigns-scope`):
+  whoever calls the command passes the scope in the values of `create`. A handler
+  may compare it and `RAISE`.
+- **A register with a recorder is no `beforeWrite` or `beforeDelete` source**
+  (`subscription.source-movements`): only the movement query of the document
+  (`-- @movements`) computes its movements. Put a rule several documents share
+  into an SQL function their queries call; check a movement in an
+  `onWrite` or `onDelete` subscription with `RAISE`.
 - **Everything else is a query function.** `LANGUAGE sql`, a string body of
   exactly one `SELECT` (no `INTO`, no `FOR UPDATE`, no data-modifying `WITH`),
   `SET search_path = ''` and no other `SET` option except the pinned session

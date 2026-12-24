@@ -60,6 +60,8 @@ const NO_COPY = Symbol("no copy")
 
 /** Що обхід приймає листям і ключем; структуру (цикл, дірка, вид) судить він сам. */
 interface CopyRule {
+  /** Кожен масив і об'єкт копії заморожено: її віддають назовні живою. */
+  readonly frozen: boolean
   readonly primitive: (value: unknown) => boolean
   readonly key: (key: string) => boolean
 }
@@ -84,7 +86,7 @@ function copyTree(
         if (element === NO_COPY) return NO_COPY
         copy.push(element)
       }
-      return copy
+      return rule.frozen ? Object.freeze(copy) : copy
     }
     if (!isPlainObject(value) || Object.getOwnPropertySymbols(value).length) {
       return NO_COPY
@@ -102,13 +104,14 @@ function copyTree(
         configurable: true,
       })
     }
-    return copy
+    return rule.frozen ? Object.freeze(copy) : copy
   } finally {
     ancestors.delete(value)
   }
 }
 
 const JSON_RULE: CopyRule = {
+  frozen: false,
   primitive: (value) =>
     value === null ||
     typeof value === "boolean" ||
@@ -128,12 +131,14 @@ function pureJson(value: unknown): unknown {
 }
 
 const PLAIN_RULE: CopyRule = {
+  frozen: true,
   primitive: (value) => typeof value !== "symbol",
   key: () => true,
 }
 
 /**
- * A full copy of plain data, or `undefined` when the value has none. Plain
+ * A full copy of plain data, frozen at every level, or `undefined` when the
+ * value has none; the value itself is not frozen. Plain
  * data is any primitive but a symbol (kept as it is, `Object.is`), an array
  * without holes and a plain object without symbol keys. A cycle, a `Date`, a
  * class instance, a function, a getter that throws and nesting past the stack
@@ -148,6 +153,36 @@ export function plainCopy(value: unknown): { value: unknown } | undefined {
   } catch {
     return undefined
   }
+}
+
+// Приватне поле класу, а не символ: копія `{ ...values }` не заморожена, і тип
+// її приватного поля не переносить, тож мітки вона не має.
+declare class Frozen {
+  private readonly frozen: true
+}
+
+/**
+ * Values frozen at every level: only {@link frozenValues} gives this type, and
+ * a spread copy of such values loses it.
+ */
+export type FrozenValues = Readonly<Record<string, unknown>> & Frozen
+
+/**
+ * Freezes the values of a row at every level, in place: the caller owns them.
+ * An object already frozen is not entered: a row built over a held one costs
+ * only its new values, and whoever froze the object froze it at every level. Platform internal: every confirmed row and line
+ * the client store takes is built through it.
+ */
+export function frozenValues(values: Record<string, unknown>): FrozenValues {
+  // Стек, а не рекурсія: глибину значення `Json` задає відповідь.
+  const open: object[] = [values]
+  for (let next = open.pop(); next !== undefined; next = open.pop()) {
+    if (Object.isFrozen(next)) continue
+    Object.freeze(next)
+    for (const item of Object.values(next))
+      if (typeof item === "object" && item !== null) open.push(item as object)
+  }
+  return values as FrozenValues
 }
 
 /** Скаляр у форму `p_item`; `undefined` — значення не цього типу. */
