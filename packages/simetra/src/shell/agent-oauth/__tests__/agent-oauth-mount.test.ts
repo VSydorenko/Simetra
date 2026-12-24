@@ -240,6 +240,34 @@ describe("withAgentOauth", () => {
       expect(s.seen).toHaveLength(0)
     })
 
+    it("refuses a chunk that is not bytes at once, without reading further", async () => {
+      const s = stub()
+      const chunks: unknown[] = ["grant_type=", new Uint8Array(1)]
+      let pulls = 0
+      const cancelled = vi.fn()
+      const body = new ReadableStream<unknown>(
+        {
+          pull(controller) {
+            pulls++
+            if (chunks.length > 0) controller.enqueue(chunks.shift())
+            else controller.close()
+          },
+          cancel: cancelled,
+        },
+        { highWaterMark: 0 }
+      )
+      const error = await s
+        .core(streamed(body as ReadableStream<Uint8Array>))
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(TypeError)
+      expect((error as Error).message).toContain(
+        "(agent-oauth.token-body-not-bytes)"
+      )
+      expect(pulls).toBe(1)
+      expect(cancelled).toHaveBeenCalledOnce()
+      expect(s.seen).toHaveLength(0)
+    })
+
     // Менша межа host-а рве потік своєю помилкою, і відповідає на неї host
     it.each([FORM, "application/json"])(
       "an error of the body stream reaches the caller as the same object (%s)",
@@ -283,7 +311,6 @@ describe("withAgentOauth", () => {
     expect(seen.headers.get("x-forwarded-proto")).toBe("https")
     // Адреси клієнта ядро не читає (Р-1308-3): її не бачить і бібліотека
     expect(seen.headers.get("x-forwarded-for")).toBeNull()
-    expect(seen.headers.get("x-simetra-client-ip")).toBeNull()
     expect(seen.headers.get("x-forwarded-host")).toBeNull()
     expect(seen.headers.get("forwarded")).toBeNull()
   })
@@ -502,6 +529,20 @@ describe("host pinning over the real library (architect ruling)", () => {
       expect(await answer(form.length)).not.toEqual(mismatch)
     }
   )
+
+  // Оголошену довжину ядро читає так само, як бібліотека: цілі цифри спереду
+  it("reads a declared length as the real library does", async () => {
+    const fetch = realMount(ORIGIN)
+    const form = "grant_type=no_such_grant&client_id=c"
+    expect(form).toHaveLength(36)
+    const answer = async (length: string) => {
+      const response = await fetch(
+        tokenRequest(form, { "content-length": length })
+      )
+      return { status: response.status, body: await response.json() }
+    }
+    expect(await answer("36e9")).toEqual(await answer("36"))
+  })
 
   it("the core over the real library refuses a path its router would accept", async () => {
     const fetch = realMount(ORIGIN)

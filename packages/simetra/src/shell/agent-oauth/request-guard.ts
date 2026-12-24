@@ -5,9 +5,6 @@ import { AGENT_MCP_PATH, isAgentOauthPath } from "./paths"
 
 type Handler = (request: Request) => Response | Promise<Response>
 
-// Внутрішній заголовок entry host-а з адресою клієнта: до бібліотеки не доходить
-const CLIENT_IP_HEADER = "x-simetra-client-ip"
-
 // Типи гранту, чий ресурс перевіряється до бібліотеки (Р-F4-7 і рішення
 // архітекторки): бібліотека вживає код (`consumeGrantSource`) і токен
 // оновлення (`refreshToken.consume()`) раніше, ніж розв'язує ресурс, тож її
@@ -53,6 +50,13 @@ async function readWithinLimit(
   for (;;) {
     const { done, value } = await reader.read()
     if (done) return Buffer.concat(chunks, received)
+    // Без `byteLength` лічильник став би `NaN`, і межа не спрацювала б
+    if (!(value instanceof Uint8Array)) {
+      reader.cancel().catch(() => undefined)
+      throw new TypeError(
+        "the /token request body stream gave a chunk that is not a Uint8Array: a request body is a stream of bytes. Encode the chunks (TextEncoder) before the request reaches AgentOauth.fetch. (agent-oauth.token-body-not-bytes)"
+      )
+    }
     received += value.byteLength
     if (received > TOKEN_BODY_LIMIT) {
       // Відмову вже вирішено: збій скасування її не змінює і не затримує
@@ -105,7 +109,6 @@ export function pinnedToOrigin(
   const headers = new Headers()
   for (const [name, value] of request.headers) {
     if (name.startsWith("x-forwarded-") || name === "forwarded") continue
-    if (name === CLIENT_IP_HEADER) continue
     headers.append(name, value)
   }
   headers.set("host", canonical.host)
@@ -138,7 +141,10 @@ export function guardedFetch(
     // Лише `POST`: на інших методах `/token` бібліотека тіла не читає
     if (pathname !== "/token" || request.method !== "POST")
       return library(pinnedToOrigin(request, origin))
-    if (Number(request.headers.get("content-length")) > TOKEN_BODY_LIMIT)
+    // Довжина читається так само, як у бібліотеки (`request.length` у koa):
+    // інакше ядро відмовляло б там, де вона розбирає тіло
+    const declared = request.headers.get("content-length") ?? ""
+    if (Number.parseInt(declared, 10) > TOKEN_BODY_LIMIT)
       return tokenBodyTooLarge()
     if (request.body === null) return library(pinnedToOrigin(request, origin))
     const body = await readWithinLimit(request.body)
