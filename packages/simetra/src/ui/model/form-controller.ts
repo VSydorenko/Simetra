@@ -1,0 +1,394 @@
+import {
+  mutationStatus,
+  onMutationStatus,
+  rowNewerThanBase,
+  type CardReader,
+  type Mutation,
+  type MutationStatus,
+  type WritableAnswer,
+} from "simetra/data"
+import type { CommandError } from "simetra/model"
+import { valueShow } from "./basis"
+import {
+  draftBase,
+  draftValues,
+  draftView,
+  freshDraft,
+  reduceDraft,
+  type Draft,
+  type DraftEvent,
+  type DraftFacts,
+  type DraftView,
+} from "./draft"
+import { atRisk, type ExitRisk } from "./exit"
+
+/** What a form reads: a `cardReader` of `simetra/data` for the same row. */
+export type FormReader = Pick<CardReader, "getSnapshot" | "subscribe" | "now">
+
+/** The base of a save: pass both on, a number is comparable only within its epoch. */
+export interface FormBase {
+  readonly expectedVersion: number
+  readonly versionEpoch?: string
+}
+
+/**
+ * How a form writes its row: one call is one attempt, and nothing else of the
+ * writer is needed. `update` passes its arguments to `update` of a data writer
+ * as they are, without `baseValues`.
+ */
+export interface FormWriter {
+  update(values: Readonly<Record<string, unknown>>, base: FormBase): Mutation
+}
+
+/** One entered value. */
+export interface FormChange {
+  readonly field: string
+  readonly value: unknown
+  /** The codec refusal of the input, if any; the value is then the raw text. */
+  readonly error?: CommandError
+}
+
+/**
+ * What a form shows and offers at one moment: immutable, the same object while
+ * nothing changed. An action belongs to the state that offers it, because it
+ * is a consent to what the user sees: `undefined` — not available now; called
+ * on an older state it answers `false` and changes nothing. Input is the one
+ * exception, see {@link change}.
+ */
+export interface FormState extends Pick<
+  DraftView,
+  | "state"
+  | "unsent"
+  | "base"
+  | "shown"
+  | "values"
+  | "edited"
+  | "fieldErrors"
+  | "error"
+  | "canSave"
+  | "storeAhead"
+  | "serverRead"
+> {
+  /**
+   * Records the changes as one transition and answers each by its place:
+   * `"ok"`, or why it was not taken (the others stay). An older state is no
+   * reason: what the user typed is never dropped silently. The base is the row
+   * version of this state, so a newer server row gives `conflict` on save, not
+   * an overwrite. A state that showed no row takes no new field: nobody saw the
+   * value the edit replaces.
+   */
+  change(changes: readonly FormChange[]): readonly WritableAnswer[]
+  /**
+   * «Cancel» and «Take server version»: drops every edit and takes the refusal
+   * out of the journal.
+   */
+  readonly cancel: (() => boolean) | undefined
+  /**
+   * «Transfer my changes»: `conflict` only. The shown server row becomes the
+   * base of the edits; nothing is written, {@link FormController.save} does
+   * it. Not available until the server value of every edited field is read in
+   * this version. Show both values of each field of `edited`: the server one
+   * is in `shown.values`, the entered one in `values`.
+   */
+  readonly transfer: (() => boolean) | undefined
+  /** Drops the shown refusal of unknown fate, or one outside the journal; the edits stay. */
+  readonly dismiss: (() => boolean) | undefined
+  /**
+   * «Retry» of a mutation of the row this form did not send. A form with edits
+   * has none: a save sends the current values.
+   */
+  readonly retry: (() => boolean) | undefined
+}
+
+/**
+ * The form of one existing row without React: it holds the edits, their base
+ * and the own attempt. The row, the rights and the state of the attempt are
+ * facts of the data core; it keeps no copy of them.
+ *
+ * It reads the row while it has a subscriber and needs no disposal: the edits
+ * outlive a gap between subscribers. Another runtime, object or key is another
+ * controller, see `draftOwner`.
+ */
+export interface FormController {
+  getState(): FormState
+  /** Calls `listener` once per transition; returns the unsubscribe function. */
+  subscribe(listener: () => void): () => void
+  /**
+   * Sends every edit made so far as one write; `false` — `canSave` is false
+   * now. An own refusal known as not applied leaves the journal first. The
+   * edits stay until the write succeeds.
+   */
+  save(): boolean
+  /** What leaving the form would lose at the moment of the call. */
+  atRisk(): ExitRisk
+}
+
+/** Why a state without a row takes no input; `"ok"` cannot be its answer. */
+const unseen = (writable: WritableAnswer): WritableAnswer =>
+  writable === "ok" ? "stale-row" : writable
+
+/** A controller with no edits over `reader`. */
+export function createFormController(ports: {
+  readonly reader: FormReader
+  readonly writer: FormWriter
+}): FormController {
+  const { reader, writer } = ports
+  let draft = freshDraft(0)
+  // Лише посилання на власну спробу: її стан і дії дає журнал ядра.
+  let own: Mutation | undefined
+  const listeners = new Set<() => void>()
+
+  const statusNow = () => own && mutationStatus(own)
+  const factsOf = (
+    snapshot: ReturnType<FormReader["getSnapshot"]>,
+    status: MutationStatus | undefined
+  ): DraftFacts => ({
+    row: snapshot.row,
+    purged: snapshot.status === "purged",
+    editable: snapshot.editable,
+    own: status,
+  })
+
+  let last:
+    | {
+        readonly draft: Draft
+        readonly snapshot: ReturnType<FormReader["getSnapshot"]>
+        readonly status: MutationStatus | undefined
+        readonly state: FormState
+      }
+    | undefined
+  function getState(): FormState {
+    const snapshot = reader.getSnapshot()
+    const status = statusNow()
+    if (
+      last === undefined ||
+      last.draft !== draft ||
+      last.snapshot !== snapshot ||
+      last.status !== status
+    )
+      last = { draft, snapshot, status, state: stateOf(snapshot, status) }
+    return last.state
+  }
+
+  // Один перехід — одне сповіщення: дія ядра всередині переходу сповіщає
+  // читача й журнал сама, і проміжного стану слухач бачити не повинен.
+  let depth = 0
+  let heard: FormState | undefined
+  function transition<T>(run: () => T): T {
+    depth++
+    try {
+      return run()
+    } finally {
+      depth--
+      emit()
+    }
+  }
+  function emit() {
+    if (depth > 0 || listeners.size === 0) return
+    const state = getState()
+    if (state === heard) return
+    heard = state
+    for (const listener of [...listeners]) listener()
+  }
+  const apply = (event: DraftEvent) => {
+    draft = reduceDraft(draft, event)
+  }
+  function drop() {
+    apply({ type: "reset" })
+    hold(undefined)
+  }
+
+  let release: (() => void) | undefined
+  let unwatch: (() => void) | undefined
+  function watch() {
+    unwatch?.()
+    unwatch =
+      own === undefined || release === undefined
+        ? undefined
+        : onMutationStatus(own, emit)
+  }
+  function hold(mutation: Mutation | undefined) {
+    own = mutation
+    watch()
+  }
+  // Значення чернетки належать рядку, якого людина вже не бачить: скидання — до
+  // сповіщення, а не після нього, бо слухач може застати вже знову живий рядок.
+  function dropPurged() {
+    const { state } = valueShow(factsOf(reader.getSnapshot(), undefined))
+    if (state !== "purged") return
+    if (own !== undefined || Object.keys(draft.fields).length > 0) drop()
+  }
+
+  function stateOf(
+    snapshot: ReturnType<FormReader["getSnapshot"]>,
+    status: MutationStatus | undefined
+  ): FormState {
+    const view = draftView(draft, factsOf(snapshot, status))
+    const { actions, shown } = view
+    const seen = draftBase(snapshot.version, snapshot.versionEpoch)
+    // Згода людини — з цим станом: новіший стан дію старого відхиляє.
+    const consent = (run: () => boolean) => () =>
+      getState() === state && transition(run)
+
+    const cancel = () => {
+      // Журнал каже, чи дія ще чинна. Ні — правки лишаються разом із відмовою.
+      if (actions.cancel !== undefined && !actions.cancel()) return false
+      drop()
+      return true
+    }
+    const transfer =
+      view.serverRead &&
+      snapshot.editable &&
+      view.edited.size > 0 &&
+      seen !== undefined &&
+      [...view.edited].every((field) => snapshot.fieldWritable(field) === "ok")
+        ? () => {
+            if (actions.cancel === undefined || !actions.cancel()) return false
+            apply({ type: "rebase", base: seen })
+            hold(undefined)
+            return true
+          }
+        : undefined
+    const { dismiss, retry } = actions
+
+    const state: FormState = Object.freeze({
+      state: view.state,
+      unsent: view.unsent,
+      base: view.base,
+      shown,
+      values: view.values,
+      edited: view.edited,
+      fieldErrors: view.fieldErrors,
+      ...(view.error === undefined ? {} : { error: view.error }),
+      canSave: view.canSave,
+      storeAhead: view.storeAhead,
+      serverRead: view.serverRead,
+      change: (changes: readonly FormChange[]) =>
+        transition(() =>
+          changes.map(({ field, value, error }) => {
+            const now = reader.getSnapshot()
+            const held = Object.hasOwn(draft.fields, field)
+            const { state: show } = valueShow(factsOf(now, undefined))
+            if (show !== "shown") return now.fieldWritable(field)
+            if (!held) {
+              const answer = now.fieldWritable(field)
+              if (answer !== "ok") return answer
+              // Стан не показував рядка: значення, яке правка замінює, людина
+              // не бачила, і бази в такої правки немає.
+              if (seen === undefined) return unseen(snapshot.writable)
+              keepSeen(seen, now)
+            }
+            apply({
+              type: "edit",
+              field,
+              value,
+              ...(error === undefined ? {} : { error }),
+              base: seen,
+            })
+            return "ok"
+          })
+        ),
+      cancel: view.canCancel ? consent(cancel) : undefined,
+      transfer: transfer && consent(transfer),
+      dismiss: dismiss && consent(dismiss),
+      retry:
+        view.canRetry && retry !== undefined
+          ? consent(() => retry() !== undefined)
+          : undefined,
+    })
+    return state
+  }
+
+  /*
+   * Нове поле, показане старішим станом, над чернеткою, чия база вже поточна:
+   * база мусить стати старою, інакше чужу зміну цього поля, якої людина не
+   * бачила, збереження мовчки затерло б. Коли база чернетки сама стара, конфлікт
+   * дасть вона.
+   */
+  function keepSeen(
+    seen: ReturnType<typeof draftBase>,
+    { row }: ReturnType<FormReader["getSnapshot"]>
+  ) {
+    if (
+      seen !== undefined &&
+      draft.base !== undefined &&
+      row !== undefined &&
+      "version" in row &&
+      rowNewerThanBase(row, seen) &&
+      !rowNewerThanBase(row, draft.base)
+    )
+      apply({ type: "rebase", base: seen })
+  }
+
+  function send() {
+    const { base } = draft
+    if (base === undefined) return
+    const refused = statusNow()
+    hold(undefined)
+    // Покриття ядра знімає лише відмову, усі поля якої несе нова спроба, тож
+    // свою контролер знімає сам. Долю іншої відмови невідомо або вирішено.
+    if (refused?.state === "failed" && refused.error.fate === "not_applied")
+      refused.cancel()
+    const { version: expectedVersion, ...epoch } = base
+    apply({ type: "sent" })
+    const { generation, sent, base: sentBase } = draft
+    const mutation = writer.update(draftValues(draft), {
+      expectedVersion,
+      ...epoch,
+    })
+    hold(mutation)
+    void mutation.settled.then((result) => {
+      // Відмову з її діями показує журнал; успіх — бухгалтерія чернетки.
+      if (!result.ok) return
+      transition(() => {
+        // База — версія й епоха власного запису, а не показаного рядка: той міг
+        // уже нести чужу зміну (#1150, #1176). Базу, яку під час запису
+        // відсунула правка зі старого стану, власний успіх не підіймає.
+        apply({
+          type: "confirmed",
+          generation,
+          sent,
+          base:
+            draft.base === sentBase
+              ? draftBase(result.writtenVersions[0], result.versionEpoch)
+              : undefined,
+        })
+        if (own === mutation) hold(undefined)
+      })
+    })
+  }
+
+  return {
+    getState,
+    subscribe(listener) {
+      const entry = () => listener()
+      if (listeners.size === 0) {
+        release = reader.subscribe(() => {
+          dropPurged()
+          emit()
+        })
+        dropPurged()
+        watch()
+        heard = getState()
+      }
+      listeners.add(entry)
+      return () => {
+        if (!listeners.delete(entry) || listeners.size > 0) return
+        release?.()
+        release = undefined
+        watch()
+      }
+    },
+    save() {
+      if (!getState().canSave) return false
+      transition(send)
+      return true
+    },
+    atRisk() {
+      const own = statusNow()
+      const now = { ...reader.now(), own }
+      const { editable } = reader.getSnapshot()
+      return atRisk({ ...now, draft: draftView(draft, { ...now, editable }) })
+    },
+  }
+}

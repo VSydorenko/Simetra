@@ -5,6 +5,16 @@ import type { CommandError } from "simetra/model"
 import { DataError, what } from "../../../data/errors"
 import type { ShownRow } from "../basis"
 import { createDraftStore, type DraftFacts, type DraftStore } from "../draft"
+import { createFormController } from "simetra/ui/model"
+import {
+  HIDDEN,
+  PURGED,
+  SERVER,
+  fakeReader,
+  fakeWriter,
+  live,
+  snapshot,
+} from "./form-ports"
 import {
   budgetFor,
   propertyRun,
@@ -179,8 +189,11 @@ describe("правка поля, яке ядро не дає писати (#1156
 describe("вигляд чернетки — єдина перевірка показу", () => {
   it("контроль: над показаним рядком вигляд дає правки, базу й обидві відмови", () => {
     const row = rowAt(5)
+    const store = refusedDraft()
+    // Відмову сервера дає лише послана спроба.
+    store.sent()
     expect(
-      refusedDraft().view(factsOver(row, { own: failedAt("title") }))
+      store.view(factsOver(row, { own: failedAt("title") }))
     ).toMatchObject({
       state: "failed",
       edited: new Set(["title", "notes"]),
@@ -650,183 +663,333 @@ describe("база чернетки — номер і епоха", () => {
   )
 })
 
-// Оракул — журнал правок: кожна правка пам'ятає лише, чи її збережено. Ні
-// ревізій, ні поколінь він не знає, тож помилки модуля в них не повторює.
+// Оракул — журнал самого тесту: правки, версії, які бачила людина, і відповіді
+// сервера. Ні ревізій, ні поколінь він не знає, а очікування не бере ні з
+// `reduceDraft`, ні з `draftView`, тож помилки модуля в них не повторює.
 interface OracleEdit {
   readonly field: string
   readonly value: number
   readonly refused: boolean
+  /** Версія, від якої людина знає значення поля чи на яку погодилась. */
+  knows: number
   saved: boolean
 }
-interface OracleDraft {
-  edits: OracleEdit[]
-  base: number | undefined
-}
-interface Attempt {
-  readonly of: OracleDraft
-  readonly carries: readonly OracleEdit[]
-  readonly answer: (version: number | undefined) => void
-}
+
+type Own = "none" | "pending" | "failed" | "conflict" | "unknown"
 
 const FIELDS = ["title", "notes", "status"]
+const field = fc.constantFrom(...FIELDS)
+const step = <T extends string, R extends object = object>(
+  weight: number,
+  t: T,
+  rest: { [K in keyof R]: fc.Arbitrary<R[K]> } = {} as never
+) => ({
+  weight,
+  arbitrary: fc.record({ t: fc.constant(t), ...rest }) as fc.Arbitrary<
+    { t: T } & R
+  >,
+})
 const STEP = fc.oneof(
-  {
-    weight: 6,
-    arbitrary: fc.record({
-      t: fc.constant("edit" as const),
-      field: fc.constantFrom(...FIELDS),
+  step<"edit", { fields: string[]; refused: boolean; stale: boolean }>(
+    8,
+    "edit",
+    {
+      fields: fc.uniqueArray(field, { minLength: 1, maxLength: 2 }),
       refused: fc.nat(7).map((n) => n === 0),
-    }),
-  },
-  { weight: 4, arbitrary: fc.record({ t: fc.constant("send" as const) }) },
-  {
-    weight: 4,
-    arbitrary: fc.record({
-      t: fc.constant("answer" as const),
-      which: fc.nat(3),
-      carriesRow: fc.nat(4).map((n) => n > 0),
-    }),
-  },
-  { weight: 2, arbitrary: fc.record({ t: fc.constant("foreign" as const) }) },
-  { weight: 2, arbitrary: fc.record({ t: fc.constant("rebase" as const) }) },
-  { weight: 1, arbitrary: fc.record({ t: fc.constant("reset" as const) }) }
+      stale: fc.nat(3).map((n) => n === 0),
+    }
+  ),
+  step(5, "save"),
+  step<"answer", { how: "ok" | "failed" | "conflict" | "unknown" }>(
+    6,
+    "answer",
+    {
+      how: fc.constantFrom("ok", "ok", "ok", "failed", "conflict", "unknown"),
+    }
+  ),
+  step(3, "foreign"),
+  step(4, "transfer"),
+  step(1, "cancel"),
+  step(2, "dismiss"),
+  step(1, "remember"),
+  step(1, "hide"),
+  step(1, "purge"),
+  step(1, "gap")
 )
 type Step = typeof STEP extends fc.Arbitrary<infer T> ? T : never
 
 describe("властивості чернетки над випадковими послідовностями", () => {
   it(
-    "правки, відмови й база збігаються з журналом правок на кожному кроці",
-    () => {
+    "правки, відмови, база й показ збігаються з журналом тесту на кожному кроці",
+    async () => {
+      // Скільки разів властивість дійшла до станів, заради яких вона є.
       const seen = {
         laterEdit: 0,
         foreignOverEdits: 0,
         oldGeneration: 0,
-        foreignAfterRebase: 0,
+        transferred: 0,
+        staleChange: 0,
+        staleNewField: 0,
+        hiddenEdits: 0,
+        purgedEdits: 0,
+        answeredInGap: 0,
+        dismissed: 0,
       }
 
-      const run = (steps: readonly Step[]) => {
-        const store = createDraftStore()
+      const run = async (steps: readonly Step[]) => {
+        const reader = fakeReader()
+        const writer = fakeWriter()
+        const form = createFormController({ reader, writer })
+        let notified = 0
+        const listen = () => form.subscribe(() => void notified++)
+        let release: (() => void) | undefined = listen()
+
         let version = 1
         let stamp = 0
-        let rebased = false
-        let oracle: OracleDraft = { edits: [], base: undefined }
-        let attempts: Attempt[] = []
+        let hidden = false
+        let edits: OracleEdit[] = []
+        let base: number | undefined
+        // Правка зі старого стану була в цій чернетці: точну базу тоді судить
+        // лише правило безпеки нижче.
+        let mixed = false
+        let own: Own = "none"
+        let flight:
+          | { carries: OracleEdit[]; base: number; draft: OracleEdit[] }
+          | undefined
+        const snap = () => ({ state: form.getState(), version, blind: hidden })
+        let old = snap()
 
-        const held = () =>
-          new Map(
-            FIELDS.flatMap((field) => {
-              const newest = oracle.edits
-                .filter((e) => e.field === field)
-                .at(-1)
-              return newest === undefined || newest.saved
-                ? []
-                : [[field, newest] as const]
-            })
-          )
-        const attempt = (
-          carries: readonly OracleEdit[],
-          answer: Attempt["answer"]
-        ) => {
-          attempts.push({ of: oracle, carries, answer })
+        const held = () => {
+          const last = new Map<string, OracleEdit>()
+          for (const e of edits) last.set(e.field, e)
+          return [...last.values()].filter((e) => !e.saved)
+        }
+        const show = () => {
+          reader.show(hidden ? snapshot(HIDDEN) : snapshot(live(version)))
+        }
+        const clear = () => {
+          edits = []
+          base = undefined
+          mixed = false
         }
 
-        for (const step of steps) {
-          const writable =
-            held().size > 0 && [...held().values()].every((e) => !e.refused)
-          switch (step.t) {
+        for (const s of steps) {
+          switch (s.t) {
             case "edit": {
-              const { field, refused } = step
-              const value = ++stamp
-              edit(
-                store,
-                field,
-                value,
-                version,
-                refused ? invalid(field) : undefined
+              const from = s.stale ? old : snap()
+              const changes = s.fields.map((name) => ({
+                field: name,
+                value: ++stamp,
+                ...(s.refused ? { error: invalid(name) } : {}),
+              }))
+              const before = notified
+              const answers = from.state.change(changes)
+              // Стан без рядка нового поля не приймає: людина нічого не бачила.
+              const takes = changes.map(
+                ({ field: name }) =>
+                  !hidden &&
+                  (!from.blind || held().some((e) => e.field === name))
               )
-              oracle.base ??= version
-              oracle.edits.push({ field, value, refused, saved: false })
+              expect(answers).toEqual(
+                takes.map((yes) => (yes ? "ok" : "hidden"))
+              )
+              if (release !== undefined)
+                expect(notified - before).toBe(takes.includes(true) ? 1 : 0)
+              if (!takes.includes(true)) break
+              if (s.stale && from.version < version) {
+                seen.staleChange++
+                mixed = true
+              }
+              for (const { field: name, value } of changes.filter(
+                (_, i) => takes[i]
+              )) {
+                const known = held().find((e) => e.field === name)
+                if (
+                  known === undefined &&
+                  from.version < version &&
+                  held().length > 0
+                )
+                  seen.staleNewField++
+                if (held().length === 0) base = from.version
+                edits.push({
+                  field: name,
+                  value,
+                  refused: s.refused,
+                  // Поле, вже змінене в чернетці, лишає те, що людина знала.
+                  knows: known?.knows ?? from.version,
+                  saved: false,
+                })
+              }
               break
             }
-            case "send":
-              if (writable) attempt([...oracle.edits], send(store))
-              break
-            case "answer": {
-              const answered = attempts[step.which]
-              if (answered === undefined) break
-              attempts = attempts.filter((a) => a !== answered)
-              version++
-              const result = step.carriesRow ? version : undefined
-              const live = held()
-              if (answered.of !== oracle) {
-                if (
-                  live.size > 0 &&
-                  oracle.edits.length <= answered.carries.length
-                )
-                  seen.oldGeneration++
-              } else {
-                for (const e of answered.carries) e.saved = true
-                rebased = false
-                if (held().size > 0) seen.laterEdit++
-                oracle.base =
-                  held().size === 0 ? undefined : (result ?? oracle.base)
+            case "save": {
+              const may =
+                !hidden &&
+                (own === "none" || own === "failed") &&
+                held().length > 0 &&
+                held().every((e) => !e.refused)
+              const before = writer.attempts.length
+              expect(form.save()).toBe(may)
+              expect(writer.attempts.length - before).toBe(may ? 1 : 0)
+              if (!may) break
+              const sent = writer.attempts.at(-1)!
+              expect(sent.values).toEqual(
+                Object.fromEntries(held().map((e) => [e.field, e.value]))
+              )
+              own = "pending"
+              flight = {
+                carries: [...edits],
+                base: sent.base.expectedVersion,
+                draft: edits,
               }
-              answered.answer(result)
+              break
+            }
+            case "answer": {
+              const attempt = writer.attempts.at(-1)
+              if (flight === undefined || attempt === undefined) break
+              const answered = flight
+              flight = undefined
+              if (release === undefined) seen.answeredInGap++
+              const mine = answered.draft === edits
+              if (!mine && held().length > 0) seen.oldGeneration++
+              // Сервер пише лише над тією версією, яку несла спроба.
+              const how =
+                s.how === "ok" && answered.base !== version ? "conflict" : s.how
+              if (how === "ok") {
+                version++
+                show()
+                await attempt.succeed(version)
+                if (!mine) break
+                own = "none"
+                for (const e of answered.carries) e.saved = true
+                for (const e of held())
+                  if (e.knows >= answered.base) e.knows = version
+                if (held().length > 0) seen.laterEdit++
+                if (held().length === 0) clear()
+                else if (!mixed) base = version
+              } else {
+                await attempt.refuse(how, {
+                  code:
+                    how === "conflict" ? "command.conflict" : "command.busy",
+                  fate: how === "unknown" ? "unknown" : "not_applied",
+                })
+                if (mine) own = how
+              }
               break
             }
             case "foreign":
               version++
-              if (held().size > 0) {
-                seen.foreignOverEdits++
-                if (rebased) seen.foreignAfterRebase++
+              if (held().length > 0) seen.foreignOverEdits++
+              show()
+              break
+            case "transfer": {
+              const act = form.getState().transfer
+              if (own !== "conflict" || hidden) expect(act).toBeUndefined()
+              if (act === undefined) break
+              expect(act()).toBe(true)
+              seen.transferred++
+              own = "none"
+              base = version
+              mixed = false
+              for (const e of held()) e.knows = version
+              break
+            }
+            case "cancel": {
+              const act = form.getState().cancel
+              if (act === undefined) {
+                expect(
+                  own === "pending" || own === "unknown" || held().length === 0
+                ).toBe(true)
+                break
               }
+              expect(act()).toBe(true)
+              own = "none"
+              clear()
               break
-            case "rebase":
-              // «Перезаписати»: нова база й одразу нова спроба.
-              if (!writable) break
-              store.rebase({ version, versionEpoch: undefined })
-              oracle.base = version
-              rebased = true
-              attempt([...oracle.edits], send(store))
+            }
+            case "dismiss": {
+              const act = form.getState().dismiss
+              expect(act !== undefined).toBe(own === "unknown")
+              if (act === undefined) break
+              expect(act()).toBe(true)
+              seen.dismissed++
+              own = "none"
               break
-            case "reset":
-              store.reset()
-              oracle = { edits: [], base: undefined }
-              rebased = false
+            }
+            case "remember":
+              old = snap()
+              break
+            case "hide":
+              hidden = !hidden
+              if (hidden && held().length > 0) seen.hiddenEdits++
+              show()
+              break
+            case "purge": {
+              if (release === undefined) break
+              if (held().length > 0) seen.purgedEdits++
+              const before = notified
+              reader.show(PURGED)
+              expect(notified - before).toBeLessThanOrEqual(1)
+              expect(form.getState()).toMatchObject({
+                state: "purged",
+                values: {},
+                edited: new Set(),
+                base: undefined,
+              })
+              own = "none"
+              clear()
+              hidden = false
+              version++
+              show()
+              old = snap()
+              break
+            }
+            case "gap":
+              if (release === undefined) release = listen()
+              else {
+                release()
+                release = undefined
+              }
           }
 
-          const expected = [...held().values()]
-          const row = rowAt(version)
-          const view = store.view(factsOver(row))
-          expect({
-            values: view.values,
-            edited: view.edited,
-            refused: Object.keys(view.fieldErrors).sort(),
-            base: view.base,
-            canSave: view.canSave,
-            canCancel: view.canCancel,
-            storeAhead: view.storeAhead,
-          }).toEqual({
-            values: {
-              ...row.values,
-              ...Object.fromEntries(expected.map((e) => [e.field, e.value])),
-            },
-            edited: new Set(expected.map((e) => e.field)),
-            refused: expected
+          const now = form.getState()
+          const mine = held()
+          expect(now.edited).toEqual(new Set(mine.map((e) => e.field)))
+          if (hidden) {
+            expect(now).toMatchObject({
+              state: "hidden",
+              values: {},
+              fieldErrors: {},
+              base: undefined,
+              canSave: false,
+            })
+            continue
+          }
+          expect(now.values).toEqual({
+            ...SERVER,
+            ...Object.fromEntries(mine.map((e) => [e.field, e.value])),
+          })
+          expect(Object.keys(now.fieldErrors).sort()).toEqual(
+            mine
               .filter((e) => e.refused)
               .map((e) => e.field)
-              .sort(),
-            base:
-              oracle.base === undefined ? undefined : { version: oracle.base },
-            canSave: expected.length > 0 && expected.every((e) => !e.refused),
-            canCancel: expected.length > 0,
-            storeAhead: oracle.base !== undefined && version > oracle.base,
-          })
+              .sort()
+          )
+          if (!mixed)
+            expect(now.base).toEqual(
+              base === undefined ? undefined : { version: base }
+            )
+          // Безпека: спроба від поточної версії — лише коли людина знає поточні
+          // значення кожного поля, яке вона змінила.
+          if (now.base !== undefined && now.base.version >= version)
+            for (const e of mine)
+              expect(e.knows).toBeGreaterThanOrEqual(version)
         }
+        release?.()
       }
 
-      fc.assert(
-        fc.property(fc.array(STEP, { minLength: 20, maxLength: 60 }), run),
+      await fc.assert(
+        fc.asyncProperty(fc.array(STEP, { minLength: 20, maxLength: 60 }), run),
         propertyRun("ui-draft", { seed: 475, runs: 1000 })
       )
       if (searching) return

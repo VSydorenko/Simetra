@@ -93,13 +93,14 @@ const pairOf = (
 })
 
 /** The pair as a whole: without a number an epoch is no base. */
-const baseOf = (
+export const draftBase = (
   version: number | undefined,
   versionEpoch: string | undefined
 ): DraftBase | undefined =>
   version === undefined ? undefined : pairOf(version, versionEpoch)
 
-const freshDraft = (generation: number): Draft => ({
+/** An empty draft of `generation`. */
+export const freshDraft = (generation: number): Draft => ({
   fields: {},
   base: undefined,
   revision: 0,
@@ -260,7 +261,7 @@ export function createDraftStore(): DraftStore {
       // вже нову версію, значення якої для цього поля людина не бачила.
       if (writable !== "ok" && !Object.hasOwn(draft.fields, edit.field))
         return writable
-      apply({ type: "edit", ...edit, base: baseOf(version, versionEpoch) })
+      apply({ type: "edit", ...edit, base: draftBase(version, versionEpoch) })
       return "ok"
     },
     sent() {
@@ -281,7 +282,7 @@ export function createDraftStore(): DraftStore {
         apply({
           type: "confirmed",
           ...carried,
-          base: baseOf(version, versionEpoch),
+          base: draftBase(version, versionEpoch),
         })
     },
     rebase: ({ version, versionEpoch }) =>
@@ -453,8 +454,11 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   for (const [name, { error }] of Object.entries(draft.fields))
     if (error !== undefined) codecErrors[name] = error
   // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
+  // Правка після спроби знімає проблему поля з показу: сервер судив не її.
   const serverErrors =
-    failure?.code === "command.invalid" && failure.pathKind === "attribute"
+    failure?.code === "command.invalid" &&
+    failure.pathKind === "attribute" &&
+    (draft.fields[failure.path]?.revision ?? 0) <= draft.sent
       ? { [failure.path]: failure }
       : {}
 
