@@ -80,6 +80,8 @@ export const en = {
     "The access key cannot be used or changed this way. Check the key and its owner.",
   "outcome.tooMuchData":
     "There is too much data to show at once. Narrow the filter.",
+  "outcome.keyBusy":
+    "The previous save is still running. Wait for it and try again.",
   "outcome.journalFull":
     "Too many changes are waiting. Finish or cancel them, then try again.",
   "outcome.erased":
@@ -165,6 +167,8 @@ export const uk: Record<MessageKey, string> = {
     "Ключ доступу не можна так використати чи змінити. Перевірте ключ і його власника.",
   "outcome.tooMuchData":
     "Даних забагато, щоб показати їх разом. Звузьте фільтр.",
+  "outcome.keyBusy":
+    "Попереднє збереження ще триває. Дочекайтеся його й повторіть.",
   "outcome.journalFull":
     "Забагато змін чекають. Завершіть або скасуйте їх і спробуйте ще раз.",
   "outcome.erased": "Зміну відкинуто до відправлення. Введіть значення знову.",

@@ -1,6 +1,8 @@
 import {
   STANDARD_ACTIONS,
   markDeletionAction,
+  postAction,
+  type CatalogEntry,
   type MetadataRef,
   type Operation,
   type StandardAction,
@@ -10,26 +12,23 @@ import { isVersionEpoch } from "./epoch"
 import type { Values } from "./types"
 
 // Приватний для модуля символ бренду: пакет команди може зробити лише
-// `commandPackage` нижче. Виконавець пакета в диспетчері бере лише
-// `CommandPackage`, тож `perform` не має власного шляху до журналу й
-// транспорту (`client-write.md` «Пакет команди», «Правило форми»).
+// `commandPackage` нижче. Джерело ядра бере лише `CommandPackage`, тож шляху до
+// транспорту повз таблицю складу немає (`client-write.md` «Пакет команди»,
+// «Правило форми»).
 declare const packageBrand: unique symbol
 
 /**
- * The operations one user command sends (`docs/architecture/client-write.md` «Пакет команди»): one
- * operation now, an empty package for a local `noop`. Only {@link commandPackage}
- * makes one.
+ * The operations one user command sends in one `run`
+ * (`docs/architecture/client-write.md` «Пакет команди»). Never empty. Only
+ * {@link commandPackage} makes one.
  */
 export type CommandPackage = readonly Operation[] & {
   readonly [packageBrand]: true
 }
 
-/** What runs a {@link CommandPackage}: the one entry to the journal for `perform`. */
-export type PackageExecutor<R> = (pkg: CommandPackage) => R
-
 /** How the table of writer actions handles one word of the vocabulary. */
 export type ActionRow =
-  | { readonly performs: "row" | "new" }
+  | { readonly performs: "row" | "new" | "row-or-new" }
   | {
       readonly refuses: "not-performable" | "delete-pending"
     }
@@ -46,8 +45,8 @@ export const WRITER_ACTIONS = {
   update: { performs: "row" },
   markDeletion: { performs: "row" },
   delete: { refuses: "delete-pending" },
-  post: { refuses: "not-performable" },
-  unpost: { refuses: "not-performable" },
+  post: { performs: "row-or-new" },
+  unpost: { performs: "row" },
   append: { refuses: "not-performable" },
   write: { refuses: "not-performable" },
   publish: { refuses: "not-performable" },
@@ -86,7 +85,7 @@ export interface CommandPayload {
 }
 
 /**
- * What the caller knows about the target row at the call; read only for
+ * What is known about the target row at the call; read only for
  * `markDeletion`, to decide the local `noop` (`client-write.md` «Пакет команди»).
  */
 export interface TargetFacts {
@@ -108,6 +107,18 @@ export const MARK_COLUMN: string = (() => {
     throw new Error("markDeletionAction has no transition column")
   return column
 })()
+
+/** The column and the value `post` leaves, read from the kind registry. */
+const POSTED = (() => {
+  const transition = postAction.transition
+  if (transition?.to === undefined)
+    throw new Error("postAction has no one-way transition")
+  return { column: transition.column, to: transition.to }
+})()
+
+/** Whether the row stands where `post` leaves it. */
+const isPosted = (values: Values): boolean =>
+  values[POSTED.column] === POSTED.to
 
 /**
  * Looks an action name up in {@link WRITER_ACTIONS}; throws a `DataError`
@@ -133,17 +144,22 @@ export function performableAction(name: string): PerformableAction {
   )
 }
 
-const isNew = (
-  target: CommandTarget
-): target is Extract<CommandTarget, { new: true }> => "new" in target
-
 const isRow = (value: unknown): boolean =>
   typeof value === "object" &&
   value !== null &&
   !("new" in value) &&
   typeof (value as { key?: unknown }).key === "string"
 
-const markOf = (payload: CommandPayload): boolean => {
+// Проведення нового рядка вимагає ключа: після втраченої відповіді повтор без
+// нього створив би другий проведений документ з другими рухами, а з тим самим
+// ключем сервер відповідає `exists`.
+const isNewRow = (value: unknown, action: PerformableAction): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  "new" in value &&
+  (action !== "post" || (value as { key?: unknown }).key !== undefined)
+
+export const markOf = (payload: CommandPayload): boolean => {
   const mark = payload.mark
   if (typeof mark !== "boolean")
     throw new DataError(
@@ -179,49 +195,31 @@ export function checkCall(
   const payload = (rawPayload ?? {}) as CommandPayload
   const wanted = WRITER_ACTIONS[action].performs
   const fits = Array.isArray(target)
-    ? wanted === "row" && target.every(isRow)
-    : wanted === "new"
-      ? typeof target === "object" && target !== null && "new" in target
-      : isRow(target)
+    ? wanted !== "new" && target.every(isRow)
+    : (wanted !== "new" && isRow(target)) ||
+      (wanted !== "row" && isNewRow(target, action))
   if (!fits)
     throw new DataError(
       "data.perform-target-mismatch",
       what`perform of ${ident(action)} does not take this target`
     )
   if (action === "markDeletion") markOf(payload)
-  else refuseTabular(action, payload)
+  // `unpost` значень не бере, тож і рядків ТЧ не відмовляє.
+  else if (action !== "unpost") refuseTabular(action, payload)
 }
 
 /**
- * Builds the package of a command, validating the action against its target
- * and payload ({@link checkCall}). Throws a `DataError` (`data.perform-<case>`)
- * for a caller error and `data.version-required` for a bad
- * `expectedVersion` or `versionEpoch`, before the `noop` decision, so the answer does not depend
- * on the row.
+ * The version pair of a row target (`data.version-required`), checked for
+ * every target of a call before the first mutation and before the `noop`
+ * decision, so the answer does not depend on the row.
  */
-export function commandPackage(input: {
-  readonly action: PerformableAction
-  readonly object: MetadataRef
-  readonly target: CommandTarget
-  readonly payload?: CommandPayload
-  readonly facts?: TargetFacts
-}): CommandPackage {
-  const { action, object, target } = input
-  const payload = input.payload ?? {}
-  checkCall(action, target, payload)
-  if (isNew(target))
-    return seal([
-      {
-        action: "create",
-        object,
-        ...(target.key === undefined ? {} : { id: target.key }),
-        values: payload.values ?? {},
-        ...(target.creatorMember === undefined
-          ? {}
-          : { creatorMember: target.creatorMember }),
-      },
-    ])
-  const { key, expectedVersion } = target
+export function checkVersion(
+  action: PerformableAction,
+  object: MetadataRef,
+  target: CommandTarget
+): void {
+  if ("new" in target) return
+  const { expectedVersion, versionEpoch } = target
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)
     throw new DataError(
       "data.version-required",
@@ -229,31 +227,112 @@ export function commandPackage(input: {
     )
   // Тут, а не лише в методі журналу: пізніша ціль вибору не сміє відмовити,
   // коли раніші вже пішли.
-  if (target.versionEpoch !== undefined && !isVersionEpoch(target.versionEpoch))
+  if (versionEpoch !== undefined && !isVersionEpoch(versionEpoch))
     throw new DataError(
       "data.version-required",
       what`${ident(action)} on ${ident(object.kind)}.${ident(object.name)} got a versionEpoch that is not a row version epoch`
     )
-  if (action === "update")
-    return seal([
-      {
-        action: "update",
-        object,
-        id: key,
-        expectedVersion,
-        values: payload.values ?? {},
-      },
-    ])
-  const mark = markOf(payload)
-  const facts = input.facts
-  // Локальний `noop`: рядок підтверджено, позначка вже дорівнює
-  // `mark`, і в ключа немає власної мутації — інакше тихо губився б намір
-  // користувача (запис черги чи спроба ключа ще можуть змінити позначку).
-  if (facts?.confirmed && facts.mark === mark && !facts.ownMutation)
-    return seal([])
-  return seal([
-    { action: "markDeletion", object, id: key, expectedVersion, mark },
-  ])
+}
+
+/**
+ * Whether a `markDeletion` has nothing to send: the row is confirmed, already
+ * has the mark, and the key has no own mutation — one in the queue or in
+ * flight may still change the mark, and the intent would be lost silently.
+ */
+export const isMarkNoop = (facts: TargetFacts, mark: boolean): boolean =>
+  facts.confirmed && facts.mark === mark && !facts.ownMutation
+
+/** The object has the core of an action that not every object has. */
+export const performsOn = (
+  entry: CatalogEntry,
+  action: PerformableAction
+): boolean =>
+  (action !== "post" && action !== "unpost") ||
+  entry.operationFacts?.[action] !== undefined
+
+/**
+ * Whether the package of the action depends on the row: a save of an object
+ * with reopening posts a posted row again.
+ */
+export const readsRow = (
+  entry: CatalogEntry,
+  action: PerformableAction
+): boolean =>
+  action === "update" && entry.operationFacts?.unpost?.reopen === true
+
+/** One command of the user, as the journal hands it over at the start of an attempt. */
+export interface WriterCommand {
+  readonly action: PerformableAction
+  readonly object: MetadataRef
+  /** The key of the row; `undefined` — the server gives it (a scope kind root). */
+  readonly id: string | undefined
+  /** The version of the target; `undefined` — the command creates the row. */
+  readonly expectedVersion: number | undefined
+  readonly values: Values
+  readonly expectedValues?: Values
+  readonly creatorMember?: Values | undefined
+  readonly mark?: boolean | undefined
+  /** The confirmed values of the target; required when {@link readsRow}. */
+  readonly row?: Values | undefined
+}
+
+/**
+ * The package of a command: the one table of its operations
+ * (`docs/architecture/client-write.md` «Пакет команди», «Склад»). Only the
+ * first operation over the key carries the version; the next ones inherit it
+ * on the verified chain of the server.
+ */
+export function commandPackage(command: WriterCommand): CommandPackage {
+  const { action, object, expectedVersion, values } = command
+  if (expectedVersion === undefined) {
+    const { id, creatorMember } = command
+    const create: Operation = {
+      action: "create",
+      object,
+      ...(id === undefined ? {} : { id }),
+      values,
+      ...(creatorMember === undefined ? {} : { creatorMember }),
+    }
+    return action === "post"
+      ? seal([create, { action: "post", object, id: need(id) }])
+      : seal([create])
+  }
+  const id = need(command.id)
+  const update: Operation = {
+    action: "update",
+    object,
+    id,
+    expectedVersion,
+    values,
+    ...(command.expectedValues === undefined
+      ? {}
+      : { expectedValues: command.expectedValues }),
+  }
+  switch (action) {
+    case "post":
+      return Object.keys(values).length === 0
+        ? seal([{ action, object, id, expectedVersion }])
+        : seal([update, { action, object, id }])
+    case "update":
+      return command.row !== undefined && isPosted(command.row)
+        ? seal([update, { action: "post", object, id }])
+        : seal([update])
+    case "unpost":
+      return seal([{ action, object, id, expectedVersion }])
+    case "markDeletion":
+      return seal([
+        { action, object, id, expectedVersion, mark: need(command.mark) },
+      ])
+    case "create":
+      throw new Error("unreachable: create over an existing row")
+  }
+}
+
+// Журнал заповнює ці поля для своєї дії; порожнє — дефект, а не помилка
+// викликача.
+const need = <T>(value: T | undefined): T => {
+  if (value === undefined) throw new Error("commandPackage: incomplete command")
+  return value
 }
 
 function refuseTabular(

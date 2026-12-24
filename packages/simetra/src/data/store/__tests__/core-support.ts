@@ -68,6 +68,30 @@ export const org: CatalogEntry = catalogEntry({
 })
 export const OBJECTS = [task, org]
 
+const stateFlag = (name: string, column: string): CatalogEntryAttribute => ({
+  ...{ name, column, type: "Boolean" as const },
+  ...{ required: false, insert: false, update: false },
+})
+/**
+ * The task with posting and reopening. The journal reads the facts of the
+ * catalog, not the kind, so the kind stays the one of the other tests.
+ */
+export const postedTask: CatalogEntry = catalogEntry({
+  attributes: [
+    ...task.attributes,
+    stateFlag("posted", "posted"),
+    stateFlag("deletionMark", "deletion_mark"),
+  ],
+  operationFacts: {
+    create: { right: "create" },
+    update: { right: "update" },
+    markDeletion: { right: "markDeletion" },
+    post: { right: "post" },
+    unpost: { right: "unpost", reopen: true },
+  },
+})
+export const POSTING_OBJECTS = [postedTask, org]
+
 /**
  * A nullable `Integer` sort field: of the task fields only the required `title`
  * sorts otherwise, so a view that needs `NULL` in its order takes this one.

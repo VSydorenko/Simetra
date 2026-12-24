@@ -990,7 +990,10 @@ export function createWriteModel(deps: WriteModelDeps) {
 
   /** The port received a `run`: it is bound later, in the order of arrival. */
   const arrive = (request: ArrivedRun["request"]): ArrivedRun => {
-    const decoded = operationFromWire(deps.index, request.operation)
+    const decoded = operationFromWire(
+      deps.index,
+      (request.batch ?? [request.operation])[0]!
+    )
     const operation = decoded.ok ? decoded.value : undefined
     const key =
       operation !== undefined && "id" in operation ? operation.id : undefined

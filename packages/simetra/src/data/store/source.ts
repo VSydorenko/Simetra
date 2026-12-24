@@ -1,4 +1,5 @@
 import {
+  BATCH_MAX,
   CommandFailure,
   FILTER_IN_MAX,
   LIMIT_REASONS,
@@ -21,7 +22,6 @@ import {
   type KnownMarker,
   type KnownVersions,
   type MetadataRef,
-  type Operation,
   type ReadQuery,
   type ReadRows,
   type RegisterReadQuery,
@@ -37,7 +37,8 @@ import {
   frozenValues,
   scopeFieldOf,
 } from "simetra/model"
-import { differentEpochs, effectiveEpoch } from "./epoch"
+import type { CommandPackage } from "./command-package"
+import { effectiveEpoch } from "./epoch"
 import {
   recordOf,
   type Flight,
@@ -200,42 +201,17 @@ export interface CoreReadResult {
   items: CoreReadItem[]
 }
 
-/** An operation with the version epoch its `expectedVersion` belongs to. */
+/** A command package with the version epoch its `expectedVersion` belongs to. */
 export interface RunPart {
-  readonly operation: Operation
+  readonly package: CommandPackage
   /** `null` — not known. */
   readonly epoch: string | null
 }
 
-/**
- * The one `versionEpoch` of a `run` request (`docs/architecture/client-write.md`
- * «Дріт, епоха»): the epoch of the versions its operations carry, `undefined`
- * when none is known; an operation without `expectedVersion` (`create`) has
- * none. Versions of different epochs have no common one: the refusal
- * `command.conflict` `version` instead of a pick, so nothing is sent and the
- * key is re-read.
- */
-export function requestEpoch(
-  parts: readonly RunPart[]
-):
-  | { readonly ok: true; readonly epoch: string | undefined }
-  | { readonly ok: false; readonly error: CommandError } {
-  let epoch: string | undefined
-  for (const part of parts) {
-    if (!("expectedVersion" in part.operation) || part.epoch === null) continue
-    if (differentEpochs(epoch, part.epoch))
-      return {
-        ok: false,
-        error: notSent({
-          code: "command.conflict",
-          reason: "version",
-          object: part.operation.object,
-        }),
-      }
-    epoch = part.epoch
-  }
-  return { ok: true, epoch }
-}
+/** The body of a `run` request: one operation, or a batch in one transaction. */
+type RunBody =
+  | { readonly operation: WireOperation; readonly batch?: never }
+  | { readonly operation?: never; readonly batch: WireOperation[] }
 
 /**
  * What the core sends past the source adapters
@@ -244,10 +220,9 @@ export function requestEpoch(
  * object. Rejects with `CommandFailure` when the whole request is refused.
  */
 export interface ServerPort {
-  /** Sends one `run` request of one operation; resolves with the raw value. */
+  /** Sends one `run` request; resolves with the raw value. */
   run(
-    request: {
-      operation: WireOperation
+    request: RunBody & {
       kernels: Record<string, string>
       /** The row version epoch of the `expectedVersion` of the request; absent — not known. */
       versionEpoch?: string
@@ -447,8 +422,10 @@ export interface CoreSource {
     options: ReadOptions
   ): Promise<CoreReadResult>
   /**
-   * Runs one operation through the server port with the kernel hash of its
-   * object and the version epoch of its `expectedVersion`, outside the read limiter. A value the mapping cannot encode is
+   * Runs a package through the server port in one request with the kernel hash
+   * of its object and the version epoch of its `expectedVersion`, outside the
+   * read limiter. A package longer than `BATCH_MAX` is `command.invalid`
+   * `batch-too-large` and never reaches the port: it is not split. A value the mapping cannot encode is
    * `command.invalid` with its logical `path` and never reaches the port; a
    * name outside the catalog throws a plain `Error`, not a `DataError`
    * (unreachable: the writer has checked the name); the local refusal carries
@@ -856,37 +833,41 @@ export function createCoreSource(
    */
   const decodeRun = (
     entry: CatalogEntry,
-    operation: Operation,
+    operations: CommandPackage,
     value: unknown
   ): CoreRunResult => {
-    const parsed = wireRunResultFor([operation]).safeParse(value)
+    const parsed = wireRunResultFor(operations).safeParse(value)
     if (!parsed.success) return unreadRun()
     const answer = parsed.data
     const mapped = changesFromWire(index, answer.changes)
     if (!mapped.ok) return unreadRun()
     const { epoch } = answer
-    // Елемент рівно один: кількість звірив `wireRunResultFor`.
-    const { previousVersion, writtenVersion } = answer.operations[0]!
-    const ran = (row: ServerRow | null | undefined): CoreRunResult => ({
-      ok: true,
-      operations: [{ row, previousVersion, writtenVersion }],
-      changes: mapped.value,
-      epoch,
-    })
-    // Відповідь понад бюджет: рядок ядро перечитує за ключем.
-    if (answer.rowsOmitted) return ran(undefined)
-    const wire = answer.operations[0]!.row
-    // Операція без рядка, видимого клієнту (спека принципалів §5.2): ні
-    // write-back, ні перечитування — читати нема чого.
-    if (wire === null) return ran(null)
-    const id = "id" in operation ? operation.id : undefined
+    // Елементів рівно стільки, скільки операцій: це звірив `wireRunResultFor`.
+    const ran: Extract<CoreRunResult, { ok: true }>["operations"] = []
     try {
-      const row = serverRow(entry, decodeRow(entry, wire), epoch)
-      // Рядок чужого ключа write-back записав би не туди: це дефект сервера.
-      if (id !== undefined && row.key.toLowerCase() !== id.toLowerCase()) {
-        return unreadRun()
+      for (const [at, element] of answer.operations.entries()) {
+        const { previousVersion, writtenVersion } = element
+        // Відповідь понад бюджет: рядок ядро перечитує за ключем. Операція
+        // без рядка, видимого клієнту (спека принципалів §5.2): ні
+        // write-back, ні перечитування — читати нема чого.
+        const wire = answer.rowsOmitted ? undefined : answer.operations[at]!.row
+        const row =
+          wire === undefined || wire === null
+            ? wire
+            : serverRow(entry, decodeRow(entry, wire), epoch)
+        const operation = operations[at]!
+        const id = "id" in operation ? operation.id : undefined
+        // Рядок чужого ключа write-back записав би не туди: це дефект сервера
+        // за будь-якої позиції, тож не пишеться жоден рядок пакета.
+        if (
+          row &&
+          id !== undefined &&
+          row.key.toLowerCase() !== id.toLowerCase()
+        )
+          return unreadRun()
+        ran.push({ row, previousVersion, writtenVersion })
       }
-      return ran(row)
+      return { ok: true, operations: ran, changes: mapped.value, epoch }
     } catch (error) {
       if (error instanceof CommandFailure) return unreadRun(error.error.detail)
       if (error instanceof WireDecodeError) return unreadRun()
@@ -900,31 +881,48 @@ export function createCoreSource(
       limiter.close()
     },
     async run(part, options) {
-      const { operation } = part
-      const entry = index.byRef.get(
-        `${operation.object.kind}.${operation.object.name}`
-      )
+      const operations = part.package
+      const { object } = operations[0]!
+      const entry = index.byRef.get(`${object.kind}.${object.name}`)
       if (entry === undefined) {
         throw new Error("unreachable: run: object outside the catalog")
       }
-      const mapped = operationToWire(index, operation)
-      if (!mapped.ok) {
-        if ("invalid" in mapped)
-          return { ok: false, error: notSent(mapped.invalid) }
-        throw new Error("unreachable: run: name outside the catalog")
+      if (operations.length > BATCH_MAX)
+        return {
+          ok: false,
+          error: notSent({
+            code: "command.invalid",
+            reason: LIMIT_REASONS.batchTooLarge,
+          }),
+        }
+      const wires: WireOperation[] = []
+      for (const operation of operations) {
+        const mapped = operationToWire(index, operation)
+        if (!mapped.ok) {
+          if ("invalid" in mapped)
+            return { ok: false, error: notSent(mapped.invalid) }
+          throw new Error("unreachable: run: name outside the catalog")
+        }
+        wires.push(mapped.value)
       }
-      const versions = requestEpoch([part])
-      if (!versions.ok) return versions
-      // Хеш ядра лише об'єкта операції: за ним сервер звіряє контракт, з
+      // Епоха належить версії викликача: `create` її не несе.
+      const versioned = operations.some(
+        (operation) =>
+          "expectedVersion" in operation &&
+          operation.expectedVersion !== undefined
+      )
+      // Хеш ядра лише об'єкта пакета: за ним сервер звіряє контракт, з
       // яким клієнт зібрав команду (`client-data.md` «Звірка сумісності й контракт сесії»). Запис не займає слота читання.
       const request = (requestOptions?: RequestOptions) =>
         server.run(
           {
-            operation: mapped.value,
+            ...(wires.length === 1
+              ? { operation: wires[0]! }
+              : { batch: wires }),
             kernels: { [entry.id]: entry.kernelHash },
-            ...(versions.epoch === undefined
-              ? {}
-              : { versionEpoch: versions.epoch }),
+            ...(versioned && part.epoch !== null
+              ? { versionEpoch: part.epoch }
+              : {}),
           },
           requestOptions
         )
@@ -938,7 +936,7 @@ export function createCoreSource(
               fate: "unknown",
             })
       )
-      return answer.ok ? decodeRun(entry, operation, answer.value) : answer
+      return answer.ok ? decodeRun(entry, operations, answer.value) : answer
     },
     async read(requested, options) {
       // Адаптер без `capabilities.include` не віддає `included`: частина йде
