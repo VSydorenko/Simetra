@@ -228,7 +228,7 @@ export interface FakeSource {
    * {@link edit} always raises it. Returns that version.
    */
   restore(
-    epoch: string,
+    epoch: string | null,
     object: string,
     key: Key,
     values: Values,

@@ -1079,7 +1079,7 @@ describe("a confirmed row is the only stored base (client-write.md «Дельт�
     ) as CoreSnapshot
     const version = fake.row(TASK, K)!.version
     // Відновлення бази: той самий номер версії, інші значення.
-    ;(fake.row(TASK, K)!.values as Record<string, unknown>).title = "theirs"
+    fake.restore(fake.epoch, TASK, K, { title: "theirs" })
     expect(fake.row(TASK, K)!.version).toBe(version)
     return { fake, snapshot, version }
   }
@@ -1252,7 +1252,7 @@ describe("a confirmed row is the only stored base (client-write.md «Дельт�
     expect(e.versionEpoch).toBeNull()
     expect(e.stale).toEqual({})
     const version = fake.row(TASK, K)!.version
-    ;(fake.row(TASK, K)!.values as Record<string, unknown>).title = "theirs"
+    fake.restore(fake.epoch, TASK, K, { title: "theirs" })
     await refusedOver(fake, client, version, unread)
   })
 
@@ -1290,7 +1290,7 @@ describe("a confirmed row is the only stored base (client-write.md «Дельт�
     // Перечитування на старті відповідає первинна база поточної епохи.
     fake.epoch = OTHER_EPOCH
     const version = fake.row(TASK, K)!.version
-    ;(fake.row(TASK, K)!.values as Record<string, unknown>).title = "theirs"
+    fake.restore(fake.epoch, TASK, K, { title: "theirs" })
     await refusedOver(fake, client, version)
   })
 
@@ -1328,8 +1328,7 @@ describe("a confirmed row is the only stored base (client-write.md «Дельт�
     expect(client.inspect.versionEpochs().current).toBe(OTHER_EPOCH)
     // Первинна база поточної епохи: відновлено на місці з тією самою версією.
     const version = fake.row(TASK, K)!.version
-    const values = fake.row(TASK, K)!.values as Record<string, unknown>
-    values.title = "theirs"
+    fake.restore(OTHER_EPOCH, TASK, K, { title: "theirs" })
     fake.hold = (read) => isCard(read)
     const m = client.core.update(
       TASK,
@@ -1339,11 +1338,9 @@ describe("a confirmed row is the only stored base (client-write.md «Дельт�
     )
     await settle()
     // Перечитування на старті відповідає репліка без епохи зі старим рядком.
-    fake.epoch = null
-    values.title = "t1"
+    fake.restore(null, TASK, K, { title: "t1" })
     fake.take((read) => isCard(read)).answer()
-    values.title = "theirs"
-    fake.epoch = OTHER_EPOCH
+    fake.restore(OTHER_EPOCH, TASK, K, { title: "theirs" })
     fake.hold = undefined
     expect(await m.settled).toEqual({ ok: false, error: unread })
     await settle()

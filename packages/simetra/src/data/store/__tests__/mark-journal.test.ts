@@ -168,9 +168,15 @@ describe("a visible value and the marks that cover its row", () => {
     on.put({ notes: "old" })
     on.hide(K1, true)
     // Сховище взяло інше значення, ніж несла відповідь: гетер дає щоразу нове.
-    const answer = Object.assign(row(K1, 1), { versionEpoch: V })
+    const { values, ...rest } = row(K1, 1)
     const notes = { enumerable: true, get: () => ({}) }
-    Object.defineProperty(answer.values, "notes", notes)
+    const answer = {
+      ...rest,
+      versionEpoch: V,
+      values: frozenValues(
+        Object.defineProperty({ ...values }, "notes", notes)
+      ),
+    }
     on.write((s) => on.store.put(s, answer, on.now(), true))
     expect(found(on.journal)).toEqual(["notes<hideKeys"])
   })
