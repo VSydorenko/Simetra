@@ -171,6 +171,13 @@ describe("nitro startup plugin", () => {
       expect(() => startupPlugin()).toThrow(/SIMETRA_JOURNAL_LEVEL/)
     })
 
+    // Недійсний рівень журналу видно першим: решта відмов іде вже після нього
+    it("judges the journal before the rest of the environment", () => {
+      vi.stubEnv("SIMETRA_JOURNAL_LEVEL", "verbose")
+      vi.stubEnv("SIMETRA_APP_ORIGIN", undefined)
+      expect(() => startupPlugin()).toThrow(/journal\.level-invalid/)
+    })
+
     it("creates the journal at start: journal.full-mode is emitted before any event", () => {
       vi.stubEnv("SIMETRA_JOURNAL_FULL", "1")
       startupPlugin()

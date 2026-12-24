@@ -530,6 +530,25 @@ const noConsoleConfig = {
   },
 }
 
+// Production визначає лише host (ADR-0207, Р-1358-6): збірник підставляє
+// `process.env.NODE_ENV` у застосунку, а не в пакеті, тож рішення ядра за цією
+// змінною розійшлося б із рішенням host-а. Без `object` правило бачить читання
+// з будь-якого об'єкта й деструктуризацію; ключ, зібраний у змінній, — ні.
+const agentOauthProductionConfig = {
+  files: ["src/shell/agent-oauth/**/*.{ts,tsx,mts,cts}"],
+  ignores: PURITY_IGNORES,
+  rules: {
+    "no-restricted-properties": [
+      "error",
+      {
+        property: "NODE_ENV",
+        message:
+          "t6.agent-oauth-production-by-host: this module reads NODE_ENV. Rule (ADR-0207): only the host decides what production is, src/shell/agent-oauth never judges it. Fix: take the decision from the host as an option, like processKeys of agentOauthKeys.",
+      },
+    ],
+  },
+}
+
 export const tierZoneConfigs = [
   noConsoleConfig,
   ...tierConfigs,
@@ -537,6 +556,7 @@ export const tierZoneConfigs = [
   ...uiSyntaxConfigs,
   ...purityConfigs,
   dataErrorConfig,
+  agentOauthProductionConfig,
 ]
 
 // Межа фреймворку для пакета `create-simetra-app` (AGENTS.md): TanStack Start —

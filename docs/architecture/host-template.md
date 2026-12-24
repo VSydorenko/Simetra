@@ -38,7 +38,8 @@ host». Рішення й причини:
 від `test-host` і `simetra/*/testing`; e2e — у `packages/create-simetra-app/e2e/`.
 
 **Відмови старту.** Плагін Nitro `startupPlugin` і верхній рівень `server.ts`
-синхронно перевіряють канонічне `SIMETRA_APP_ORIGIN`, `BETTER_AUTH_SECRET` у
+кличуть одну функцію `assertStartable` (`server/start-checks.ts`). Вона
+синхронно перевіряє канонічне `SIMETRA_APP_ORIGIN`, `BETTER_AUTH_SECRET` у
 production, ключі входу агента (`agentOauthKeys` з `simetra/shell/agent-oauth`),
 налаштування входу (`assertAuthStartable`) і
 пару `SIMETRA_SIGNALS_URL` / `SIMETRA_SIGNALS_KEYS` (обидві або жодної),
@@ -48,7 +49,12 @@ production, ключі входу агента (`agentOauthKeys` з `simetra/she
 завантаження `SIMETRA_FILES_*` (`files-limit-invalid`). Без змінних S3 шаблон
 стартує: файлові маршрути відповідають 404 `files-not-configured`.
 Плагін потрібен, бо production Nitro вантажить entry лише першим запитом;
-ротація без зрілого ключа — попередження ([Реалтайм](realtime.md) «Токени»).
+у `vite dev` він теж іде, але процесу не зупиняє, і відмову видно на запиті.
+Ротація без зрілого ключа — попередження лише плагіна ([Реалтайм](realtime.md) «Токени»).
+
+**Production** визначає одна функція `isProduction()` (`server/config.ts`) із
+суцільним літералом `process.env.NODE_ENV`: збірка підставляє саме цей вираз, тож
+production-збірка лишається production і без змінної `NODE_ENV` у процесі.
 
 ## Серверний entry
 
@@ -89,13 +95,13 @@ production, ключі входу агента (`agentOauthKeys` з `simetra/she
 [П4-F](../superpowers/specs/2026-11-24-p4-f-agents-design.md) §5.4.
 `server/agent-oauth.ts` створює його фабрикою `createAgentOauth` раз на процес, ліниво;
 невдалий старт не кешується. Host передає `origin` (`appOrigin()`), `pool` (пул
-ролі auth), `keys` (`hostAgentOauthKeys()` з `server/config.ts`), `verifySession` (сесія Better
+ролі auth), `keys` (`agentKeys()` з `server/config.ts`), `verifySession` (сесія Better
 Auth) і `diagnostics` (приймач журналу процесу). У `server.ts` `withAgentOauth`
 лише віддає шляхи сервера авторизації ядру й вантажить його. Вимог до entry ядро не
 ставить: захист цих шляхів — у `AgentOauth.fetch`, адреси клієнта ядро не читає.
-Ключі з оточення дає лише `hostAgentOauthKeys`: вона передає пакету літерал
-`process.env.NODE_ENV`, який збірка підставляє, тож production-збірка без
-ключів не стартує й тоді, коли змінної `NODE_ENV` у процесі немає.
+Ключі з оточення дає лише `agentKeys`: вона дозволяє пакету ключі процесу, коли
+`isProduction()` хибне. Сам пакет про production не судить: без ключів і без
+дозволу він відмовляє.
 
 Таблиці задає `simetra/shell/agent-oauth/schema.sql`, їх ставить крок
 `db:setup`. Після оновлення пакета `simetra` host повторює `db:setup`: файл

@@ -28,8 +28,7 @@ const DAY = 86_400
 export interface AgentOauthProviderOptions {
   origin: string
   pool: AgentOauthPool
-  /** `undefined` — ефемерні ключі процесу (`providerKeys`). */
-  keys: AgentOauthKeys | undefined
+  keys: AgentOauthKeys
   diagnostics: DiagnosticSink
   adapter?: (model: string) => ProviderAdapter
   /** Транспорт документів CIMD; типово — власний, із захистом від SSRF. */
@@ -63,7 +62,7 @@ export function createAgentOauthProvider(
   o: AgentOauthProviderOptions
 ): Provider {
   const { origin, pool, diagnostics } = o
-  const { cookieKeys, jwks } = providerKeys(o.keys, diagnostics)
+  const { cookieKeys, jwks } = providerKeys(o.keys)
   const resource = `${origin}${AGENT_MCP_PATH}`
   const provider = new Provider(origin, {
     adapter: o.adapter ?? createPgAdapter(pool),
