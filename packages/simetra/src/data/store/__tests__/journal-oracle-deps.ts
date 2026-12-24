@@ -110,8 +110,8 @@ export function journalWriteModel(
 
     /**
      * The action the snapshot's closure takes still applies (the core's
-     * `held`): the call's current attempt is the snapshot's, and its status
-     * offers the action. Otherwise the closure does nothing, and the model
+     * `offered`): the call's current attempt is the snapshot's, in the state
+     * the snapshot showed, and its status offers the action. Otherwise the closure does nothing, and the model
      * records nothing.
      */
     const applies = (
@@ -124,7 +124,11 @@ export function journalWriteModel(
         source === "row" && shown?.id === snap.status.id ? shown : snap.status
       if (surface[what] === undefined) return false
       const now = facts.statusOf(snap.call)
-      return now?.id === snap.status.id && now[what] !== undefined
+      return (
+        now?.id === snap.status.id &&
+        now.state === snap.status.state &&
+        now[what] !== undefined
+      )
     }
 
     const erasures = queueErasures({
