@@ -1286,8 +1286,8 @@ Supabase Realtime (`realtime.send`, Postgres Changes) не використов�
   табличні частини — react-data-grid за власним `GridAdapter` (версія закріплена
   точно); дерево — headless-tree; панелі — react-resizable-panels; палітра
   команд — cmdk; перетягування — pragmatic-drag-and-drop; RefPicker — Combobox
-  Base UI над `useRows` ядра T4 (`full` для малого довідника, `window` з
-  фільтром `contains` для великого) + власна логіка `ref`/`allowedTypes`/
+  Base UI над `useRows` ядра T4 (завжди `window`, шукає сервер —
+  [модель інтерфейсу](2026-11-26-ui-model-design.md) §5.10) + власна логіка `ref`/`allowedTypes`/
   скоупу; окремого кешу запитів у T5 немає (лінт-зона T5 не пускає рушія
   даних; [ядро даних клієнта](../../architecture/client-data.md) «Швидкодія»); rich
   text — Tiptap (лише MIT-розширення, ліниво).
