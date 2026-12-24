@@ -5,11 +5,12 @@ import {
 } from "@tanstack/react-start/server"
 import { LIMIT_REASONS, PAYLOAD_MAX_BYTES } from "simetra/model"
 import { fileStorageConfig } from "simetra/server"
-import { agentOauthKeys, withAgentOauth } from "simetra/shell/agent-oauth"
+import { withAgentOauth } from "simetra/shell/agent-oauth"
 import {
   appOrigin,
   authSecret,
   fileLimits,
+  hostAgentOauthKeys,
   signalsConfig,
 } from "./server/config"
 import { withAgentEntry } from "./server/agent-entry"
@@ -32,7 +33,7 @@ import "./server/data-fn"
 journal()
 appOrigin()
 authSecret()
-agentOauthKeys(process.env)
+hostAgentOauthKeys()
 // Способи входу (Р-D5-1, Р-D5-2)
 assertAuthStartable()
 // Форма й пара ключів (`x` до `d`) перевіряються синхронно, як решта конфігу

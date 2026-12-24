@@ -1,14 +1,10 @@
 // Зв'язування сервера авторизації агентів із host-ом (спека П4-F §5.4): ядро —
 // в пакеті `simetra`, тут лише його параметри. Модуль тягне `auth` і пул, тож
 // entry бере його тільки через `import()`.
-import {
-  agentOauthKeys,
-  createAgentOauth,
-  type AgentOauth,
-} from "simetra/shell/agent-oauth"
+import { createAgentOauth, type AgentOauth } from "simetra/shell/agent-oauth"
 import { verifySession } from "./auth"
 import { getAuthPool } from "./auth-db"
-import { appOrigin } from "./config"
+import { appOrigin, hostAgentOauthKeys } from "./config"
 import { journal } from "./journal"
 
 let instance: Promise<AgentOauth> | undefined
@@ -17,7 +13,7 @@ async function start(): Promise<AgentOauth> {
   return createAgentOauth({
     origin: appOrigin(),
     pool: getAuthPool(),
-    keys: agentOauthKeys(process.env),
+    keys: hostAgentOauthKeys(),
     verifySession,
     diagnostics: journal().sink,
   })

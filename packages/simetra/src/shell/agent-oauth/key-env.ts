@@ -101,8 +101,11 @@ function parseVariable(name: string, raw: string): unknown {
 /**
  * The keys of the authorization server from `SIMETRA_AGENT_OAUTH_COOKIE_KEYS`
  * and `SIMETRA_AGENT_OAUTH_SIGNING_KEY`: both variables or neither. Throws on a
- * bad value, on one variable without the other, and in production
- * (`NODE_ENV` of `env`) without both; otherwise `undefined` without both.
+ * bad value, on one variable without the other, and in production without
+ * both; otherwise `undefined` without both. Production is judged by
+ * `NODE_ENV` of `env`: a host whose bundler inlines `process.env.NODE_ENV`
+ * passes that literal explicitly,
+ * `{ ...process.env, NODE_ENV: process.env.NODE_ENV }`.
  */
 export function agentOauthKeys(
   env: Readonly<Record<string, string | undefined>>

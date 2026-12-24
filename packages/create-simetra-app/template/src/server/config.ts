@@ -3,6 +3,7 @@
 // а не при імпорті: збірка й клієнтський бандл не мають падати без оточення.
 import { createPrivateKey, createPublicKey } from "node:crypto"
 import type { SigningKey } from "simetra/server/signals"
+import { agentOauthKeys, type AgentOauthKeys } from "simetra/shell/agent-oauth"
 
 /** Канонічне походження застосунку: схема, хост, порт без шляху. */
 export function appOrigin(): string {
@@ -170,6 +171,17 @@ export function signalsConfig(): SignalsConfig | undefined {
     throw new Error(`${URL_VARIABLE} must be a ws: or wss: URL`)
   }
   return { url, keys: parseKeys(keys) }
+}
+
+/**
+ * Ключі сервера авторизації агентів з оточення; єдине місце, що кличе
+ * `agentOauthKeys` пакета. `NODE_ENV` — літералом: збірка підставляє лише
+ * вираз `process.env.NODE_ENV`, а пакет читає поле переданого об'єкта. Без
+ * цього production-збірка, запущена без змінної `NODE_ENV`, стартувала б без
+ * ключів.
+ */
+export function hostAgentOauthKeys(): AgentOauthKeys | undefined {
+  return agentOauthKeys({ ...process.env, NODE_ENV: process.env.NODE_ENV })
 }
 
 /** Провайдери OAuth шаблону (Р-D5-1); застосунок розширює перелік. */

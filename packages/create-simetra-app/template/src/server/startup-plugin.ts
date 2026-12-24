@@ -1,8 +1,7 @@
-import { appOrigin, authSecret, fileLimits, signalsConfig } from "./config"
+import { appOrigin, authSecret, fileLimits, hostAgentOauthKeys, signalsConfig } from "./config"
 import { journal } from "./journal"
 import { assertAuthStartable } from "./start-checks"
 import { fileStorageConfig } from "simetra/server"
-import { agentOauthKeys } from "simetra/shell/agent-oauth"
 import { signingKeyProblem } from "simetra/server/signals"
 
 // Відмова старту (`docs/architecture/host-template.md` «Будова»). У
@@ -19,7 +18,7 @@ export default function startupPlugin(): void {
   const log = journal()
   appOrigin()
   authSecret()
-  agentOauthKeys(process.env)
+  hostAgentOauthKeys()
   assertAuthStartable()
   // Файли — опційні: часткова множина змінних S3 чи хибний ліміт зупиняють старт
   fileStorageConfig(process.env)

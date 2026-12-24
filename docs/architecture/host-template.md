@@ -89,10 +89,13 @@ production, ключі входу агента (`agentOauthKeys` з `simetra/she
 [П4-F](../superpowers/specs/2026-11-24-p4-f-agents-design.md) §5.4.
 `server/agent-oauth.ts` створює його фабрикою `createAgentOauth` раз на процес, ліниво;
 невдалий старт не кешується. Host передає `origin` (`appOrigin()`), `pool` (пул
-ролі auth), `keys` (`agentOauthKeys(process.env)`), `verifySession` (сесія Better
+ролі auth), `keys` (`hostAgentOauthKeys()` з `server/config.ts`), `verifySession` (сесія Better
 Auth) і `diagnostics` (приймач журналу процесу). У `server.ts` `withAgentOauth`
 лише віддає шляхи сервера авторизації ядру й вантажить його. Вимог до entry ядро не
 ставить: захист цих шляхів — у `AgentOauth.fetch`, адреси клієнта ядро не читає.
+Ключі з оточення дає лише `hostAgentOauthKeys`: вона передає пакету літерал
+`process.env.NODE_ENV`, який збірка підставляє, тож production-збірка без
+ключів не стартує й тоді, коли змінної `NODE_ENV` у процесі немає.
 
 Таблиці задає `simetra/shell/agent-oauth/schema.sql`, їх ставить крок
 `db:setup`. Після оновлення пакета `simetra` host повторює `db:setup`: файл
