@@ -350,7 +350,7 @@ const MEASURE_SLOTS: Record<
   opening: ["balance"],
   receipt: ["receipt"],
   expense: ["expense"],
-  net: ["net"],
+  turnover: ["net"],
   // Залишок на кінець — залишок на початок плюс рух періоду; у таблиці
   // `balance` періоду немає, тож це сам залишок на момент.
   closing: ["balance", "receipt", "expense"],

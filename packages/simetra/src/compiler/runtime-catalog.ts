@@ -373,7 +373,8 @@ function registersOf(
           {
             ...attribute,
             name:
-              vt.kind === "balanceAndTurnovers" && c.source.measure !== "net"
+              vt.kind === "balanceAndTurnovers" &&
+              c.source.measure !== "turnover"
                 ? measureLogicalName(field.name, c.source.measure, style)
                 : attribute.name,
             column: c.name,
