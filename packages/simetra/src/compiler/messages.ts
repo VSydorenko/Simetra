@@ -3156,12 +3156,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "subscription.source-movements": {
     en: (p) =>
-      `A beforeWrite subscription listens to ${p.source}, a register with a recorder; only the movement query of the document computes its movements, a handler never changes them`,
+      `A ${p.event} subscription listens to ${p.source}, a register with a recorder; only the movement query of the document computes its movements, a handler neither changes them nor cancels their write or removal`,
     uk: (p) =>
-      `Підписка beforeWrite слухає ${p.source}, регістр із реєстратором; його рухи обчислює лише запит рухів документа, обробник їх не змінює`,
+      `Підписка ${p.event} слухає ${p.source}, регістр із реєстратором; його рухи обчислює лише запит рухів документа, обробник їх не змінює й не скасовує їхнього запису чи видалення`,
     hint: {
-      en: "Remove the source. Compute the value in the movement query of the document (-- @movements); put a rule several documents share into an SQL function their queries call. To check a written movement, use an onWrite subscription and RAISE.",
-      uk: "Приберіть джерело. Значення обчислюйте в запиті рухів документа (-- @movements); спільне для кількох документів правило винесіть у SQL-функцію, яку кличуть їхні запити. Щоб перевірити записаний рух, візьміть підписку onWrite і RAISE.",
+      en: "Remove the source. Compute the value in the movement query of the document (-- @movements); put a rule several documents share into an SQL function their queries call. To check a movement, use an onWrite or onDelete subscription instead of beforeWrite or beforeDelete, and RAISE.",
+      uk: "Приберіть джерело. Значення обчислюйте в запиті рухів документа (-- @movements); спільне для кількох документів правило винесіть у SQL-функцію, яку кличуть їхні запити. Щоб перевірити рух, замість beforeWrite чи beforeDelete візьміть підписку onWrite чи onDelete і RAISE.",
     },
   },
   "subscription.provider-table-unknown": {

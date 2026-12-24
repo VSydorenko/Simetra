@@ -1161,7 +1161,7 @@ concurrently updated` або `40P01`). Зміна, що створює перш�
 перерахування; файл на підписку з `sources`, `event`, `whenChanged` і
 `handler`, а `physicalName` підписки — база імені тригера П3, призначена
 раз. Джерело (`sources`, щонайменше одне) — об'єкти застосунку (регістр із
-реєстратором — без події `beforeWrite`,
+реєстратором — без подій `beforeWrite` і `beforeDelete`,
 [ADR-0206](../../adr/0206-movements-only-from-the-movement-query.md)) або таблиця
 провайдера з пресету (платформна спека §6.9); подія (`event`) ∈ {`beforeWrite`,
 `onWrite`, `beforeDelete`, `onDelete`}, опційно `whenChanged: [реквізити]`

@@ -129,11 +129,11 @@ model they call, by an allowlist (`sql.head-not-allowed`):
   scope column nor the key of a scope root (`subscription.handler-assigns-scope`):
   whoever calls the command passes the scope in the values of `create`. A handler
   may compare it and `RAISE`.
-- **A register with a recorder is no `beforeWrite` source**
+- **A register with a recorder is no `beforeWrite` or `beforeDelete` source**
   (`subscription.source-movements`): only the movement query of the document
   (`-- @movements`) computes its movements. Put a rule several documents share
-  into an SQL function their queries call; check a written movement in an
-  `onWrite` subscription with `RAISE`.
+  into an SQL function their queries call; check a movement in an
+  `onWrite` or `onDelete` subscription with `RAISE`.
 - **Everything else is a query function.** `LANGUAGE sql`, a string body of
   exactly one `SELECT` (no `INTO`, no `FOR UPDATE`, no data-modifying `WITH`),
   `SET search_path = ''` and no other `SET` option except the pinned session

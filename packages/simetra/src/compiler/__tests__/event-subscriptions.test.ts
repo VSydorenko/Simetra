@@ -1032,11 +1032,14 @@ describe("EventSubscription", () => {
         .filter((d) => d.severity === "error")
         .map((d) => [d.code, d.file, d.pointer, d.params])
     }
-    const refused = ([index, source]: readonly [number, string]) => [
+    const refused = (
+      [index, source]: readonly [number, string],
+      event: string
+    ) => [
       "subscription.source-movements",
       COUNT_COMMENT_FILE,
       `/sources/${index}`,
-      { source },
+      { source, event },
     ]
 
     it.each([
@@ -1055,13 +1058,21 @@ describe("EventSubscription", () => {
         [COMMENT, HOURS, PRICE],
         [1, "AccumulationRegister.TaskHours"],
       ],
-    ] as const)("is no beforeWrite source: %s", async (_, sources, at) => {
-      expect(await sourceFound([...sources])).toEqual([refused(at)])
-    })
+    ] as const)(
+      "is no source of an event before the row: %s",
+      async (_, sources, at) => {
+        for (const event of ["beforeWrite", "beforeDelete"])
+          expect(await sourceFound([...sources], event)).toEqual([
+            refused(at, event),
+          ])
+      }
+    )
 
-    it("keeps onWrite, and an independent register keeps beforeWrite", async () => {
-      expect(await sourceFound([HOURS, NOTE], "onWrite")).toEqual([])
-      expect(await sourceFound([PRICE])).toEqual([])
+    it("keeps the events after the row, and an independent register keeps all", async () => {
+      for (const event of ["onWrite", "onDelete"])
+        expect(await sourceFound([HOURS, NOTE], event)).toEqual([])
+      for (const event of ["beforeWrite", "beforeDelete"])
+        expect(await sourceFound([PRICE], event)).toEqual([])
     })
   })
 

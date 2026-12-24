@@ -824,10 +824,16 @@ function insertTriggerLength(
     : []
 }
 
+/** Події, обробник яких може змінити чи скасувати дію над рядком. */
+const BEFORE_EVENTS: ReadonlySet<string> = new Set([
+  "beforeWrite",
+  "beforeDelete",
+])
+
 /**
  * Підписки на подію (спека промоції §9.3): таблиця провайдера — з пресету
  * провайдера проєкту; джерело й ім'я `whenChanged` — не більше разу;
- * регістр з реєстратором події `beforeWrite` не має (ADR-0206);
+ * регістр з реєстратором подій `before…` не має (ADR-0206);
  * `whenChanged` — лише з подіями запису, і кожне ім'я мусить бути в кожному
  * джерелі (фізичні колонки контракт несе окремо для кожного джерела).
  * `physicalName` — база імені тригера: дві однакові дали б однойменні тригери
@@ -896,10 +902,11 @@ function checkSubscriptions(
       }
       seenSources.add(key)
       // Рух обчислює лише запит рухів, а замки проведення рахують з його рядків
-      // (ADR-0206): обробник до запису розвів би рух із запитом і замками.
+      // (ADR-0206): обробник до запису чи видалення розвів би рух
+      // із запитом і замками.
       const target = objects.find((o) => objectKey(o.kind, o.name) === key)
       if (
-        spec.event === "beforeWrite" &&
+        BEFORE_EVENTS.has(spec.event) &&
         "ref" in source &&
         target !== undefined &&
         registerTargetError(target) === undefined
@@ -909,7 +916,10 @@ function checkSubscriptions(
             "subscription.source-movements",
             object.file,
             source.pointer,
-            { source: `${source.ref.kind}.${source.ref.name}` }
+            {
+              source: `${source.ref.kind}.${source.ref.name}`,
+              event: spec.event,
+            }
           )
         )
       }

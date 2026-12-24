@@ -1123,9 +1123,13 @@ describe("messages catalog", () => {
     ],
     [
       "subscription.source-movements",
-      { source: "AccumulationRegister.Stock" },
-      ["AccumulationRegister.Stock", "only the movement query"],
-      "use an onWrite subscription",
+      { source: "AccumulationRegister.Stock", event: "beforeDelete" },
+      [
+        "A beforeDelete subscription",
+        "AccumulationRegister.Stock",
+        "only the movement query",
+      ],
+      "use an onWrite or onDelete subscription",
     ],
   ] as const)(
     "%s names the problem, the rule and the way out",
