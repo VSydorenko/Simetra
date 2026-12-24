@@ -56,7 +56,7 @@ export function checkedKeys(value: unknown, names: KeyNames): AgentOauthKeys {
   if (
     !Array.isArray(cookieKeys) ||
     cookieKeys.length === 0 ||
-    // Копія, бо `every` оминає пропущені позиції списку
+    // Кожна позиція списку мусить бути ключем; копія робить пропуск `undefined`
     ![...cookieKeys].every(
       (k): k is string =>
         typeof k === "string" && k.length >= COOKIE_KEY_MIN_LENGTH
@@ -99,7 +99,7 @@ function parseVariable(name: string, raw: string, form: string): unknown {
     return JSON.parse(raw)
   } catch {
     throw new Error(
-      `${name} is not valid JSON: the variable holds ${form}. Set it to the output of JSON.stringify, and check that the shell or the env file keeps the quotes. (agent-oauth.keys-invalid)`
+      `${name} is not valid JSON: the variable must hold ${form}. Set it to the output of JSON.stringify, and check that the shell or the env file keeps the quotes. (agent-oauth.keys-invalid)`
     )
   }
 }

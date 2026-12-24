@@ -50,7 +50,7 @@ async function readWithinLimit(
   for (;;) {
     const { done, value } = await reader.read()
     if (done) return Buffer.concat(chunks, received)
-    // Без `byteLength` лічильник став би `NaN`, і межа не спрацювала б
+    // Тіло запиту — потік байтів, і межа лічиться в байтах куска
     if (!(value instanceof Uint8Array)) {
       reader.cancel().catch(() => undefined)
       throw new TypeError(
