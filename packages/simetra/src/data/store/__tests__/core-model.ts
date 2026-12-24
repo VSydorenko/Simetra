@@ -371,7 +371,11 @@ export async function runModelOn(
   // Порт запису моделі: кожен `run` тримається, доки крок `run` не відповість
   // на нього (будь-який у будь-якому порядку); сервер пише лише тоді.
   const runs: HeldRun[] = []
-  const lateRuns = createLateRuns(runs, () => bindRuns())
+  const lateRuns = createLateRuns(
+    runs,
+    () => bindRuns(),
+    () => fake.log.length
+  )
   // Порушення, які модель бачить поза кроком: у слухачі чи в `settled`.
   const asyncViolations: string[] = []
   // Годинник ядра — свій: фальшиві таймери vitest його не рухають, тож крок

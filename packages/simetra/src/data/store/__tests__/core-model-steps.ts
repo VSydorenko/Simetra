@@ -1081,7 +1081,11 @@ export interface HeldRun {
  * його з невідомою долею й відповіді вже не чує. Сервер ще може його виконати:
  * суд той самий, що й у вчасного (`answerRun`), а наслідок бере {@link end}.
  */
-export function createLateRuns(runs: HeldRun[], bind: () => void) {
+export function createLateRuns(
+  runs: HeldRun[],
+  bind: () => void,
+  logLength: () => number
+) {
   const late: HeldRun[] = []
   return {
     hold(held: HeldRun, signal: AbortSignal | undefined) {
@@ -1094,7 +1098,10 @@ export function createLateRuns(runs: HeldRun[], bind: () => void) {
         late.push(held)
         held.late = true
         const { attempt, arrived } = held
-        if (attempt !== undefined) attempt.answer = "command.timeout"
+        if (attempt !== undefined) {
+          attempt.answer = "command.timeout"
+          attempt.expiredFrom = logLength()
+        }
         if (arrived !== undefined) {
           arrived.answered = true
           if (arrived.bound !== undefined)
