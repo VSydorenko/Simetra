@@ -1665,3 +1665,59 @@ describe("useLiveUpdatesLost", () => {
     act(() => root!.unmount())
   })
 })
+
+// `client-data.md` «Публічний API читання», «Картка `useRow`»: без ключа хук
+// не тримає вигляду й не читає.
+describe("useRow without a key", () => {
+  const silent = {
+    row: undefined,
+    tabularSections: {},
+    writable: "stale-row",
+    editable: false,
+    status: "ready",
+    needsRefresh: false,
+    isStale: false,
+  }
+
+  it("null → key → null: no view and no read at null, the view is released after the key", async () => {
+    const { fake, runtime, core } = makeRuntime()
+    seed(fake, 1, 1)
+    let id: string | null = null
+    const card = mount(createRuntimeHolder(runtime), () =>
+      useRow({ object: TASK, id, tabularSections: ["lines"] })
+    )
+    await flush()
+    expect(card.last()).toMatchObject(silent)
+    expect(card.last().fieldWritable("title")).toBe("stale-row")
+    expect(card.last().now()).toEqual({ row: undefined, purged: false })
+    card.last().refresh()
+    await flush()
+    expect(core.activeViews(TASK)).toHaveLength(0)
+    expect(fake.log).toHaveLength(0)
+
+    id = key(1)
+    card.rerender()
+    await flush()
+    expect(card.last().row?.key).toBe(key(1))
+    expect(core.activeViews(TASK)).not.toHaveLength(0)
+
+    vi.useFakeTimers()
+    try {
+      id = null
+      card.rerender()
+      expect(card.last()).toMatchObject(silent)
+      vi.advanceTimersByTime(DEFAULT_CORE_LIMITS.releaseDelayMs)
+      expect(core.activeViews(TASK)).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("without a runtime a null key is ready, not loading", () => {
+    const probe = mount(createRuntimeHolder(), () =>
+      useRow({ object: TASK, id: null })
+    )
+    expect(probe.frames).toHaveLength(1)
+    expect(probe.last()).toMatchObject(silent)
+  })
+})

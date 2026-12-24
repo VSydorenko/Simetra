@@ -15,8 +15,13 @@ import { useViews } from "./views"
 export interface UseRowInput {
   /** Logical object name `"<kind>.<name>"`. */
   object: string
-  /** The row key. */
-  id: string
+  /**
+   * The row key. `null` — there is no row to read: the hook holds no view and
+   * sends no request, `row` is `undefined`, `tabularSections` is empty,
+   * `writable` is `"stale-row"`, `editable` is `false` and `status` is `"ready"`
+   * (never `"loading"`, with a live runtime or without one).
+   */
+  id: string | null
   /** Tabular sections to read with the header. */
   tabularSections?: readonly string[]
 }
@@ -97,6 +102,22 @@ function combineStatus(
   return "ready"
 }
 
+// Відповідь «рядка немає, читати нічого» — сталий об'єкт: знімок хука
+// незмінний, поки ключа немає.
+const NO_ROW: UseRowResult = Object.freeze({
+  row: undefined,
+  tabularSections: Object.freeze({}),
+  version: undefined,
+  writable: "stale-row",
+  fieldWritable: () => "stale-row",
+  editable: false,
+  status: "ready",
+  needsRefresh: false,
+  isStale: false,
+  now: () => ({ row: undefined, purged: false }),
+  refresh: () => {},
+})
+
 /** One card: the header row and the requested tabular sections. */
 export function useRow(input: UseRowInput): UseRowResult {
   const source = useCoreSource()
@@ -104,18 +125,23 @@ export function useRow(input: UseRowInput): UseRowResult {
   const sections = input.tabularSections ?? []
   const { snapshots, handles } = useViews(
     source,
-    () => [
-      { kind: "card", object, key: id },
-      ...sections.map((section) => ({
-        kind: "section" as const,
-        object,
-        owner: id,
-        section,
-      })),
-    ],
+    () =>
+      id === null
+        ? []
+        : [
+            { kind: "card", object, key: id },
+            ...sections.map((section) => ({
+              kind: "section" as const,
+              object,
+              owner: id,
+              section,
+            })),
+          ],
     JSON.stringify([object, id, sections])
   )
   return useMemo(() => {
+    // До знімків: без живого ядра `useViews` дає знімок `loading`.
+    if (id === null) return NO_ROW
     const row = snapshots[0]!.rows[0]
     const tabularSections: Record<string, CardSection> = {}
     sections.forEach((name, i) => {
@@ -171,5 +197,5 @@ export function useRow(input: UseRowInput): UseRowResult {
         for (const handle of handles) handle.refresh()
       },
     }
-  }, [snapshots, handles, source.core])
+  }, [id, snapshots, handles, source.core])
 }
