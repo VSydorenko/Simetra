@@ -113,15 +113,18 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     }
   }
   const now = () => store.view(facts())
-  const riskNow = () => {
-    // Згоду людини судить кадр, який вона бачила (`facts`), а втрату —
-    // теперішній стан ядра: запис чи закриття цієї ж події кадру ще не має.
+  // Теперішній стан ядра: запис чи закриття цієї ж події кадру ще не має.
+  const live = (): DraftFacts => {
     const m = held.current
-    const over: DraftFacts = {
+    return {
       ...card.now(),
       editable: card.editable,
       own: m && mutationStatus(m),
     }
+  }
+  const riskNow = () => {
+    // Згоду людини судить кадр, який вона бачила (`facts`), а втрату — ядро.
+    const over = live()
     return atRisk({ ...over, draft: store.view(over) })
   }
 
@@ -199,7 +202,10 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
 
   const cancel = () => {
     const { canCancel, actions } = now()
-    if (!canCancel) return
+    // Скидання — частина дії: коли журнал дії кадру вже не пропонує (відмову
+    // повторено деінде), правки лишаються разом із нею.
+    if (!canCancel || store.view(live()).actions.cancel !== actions.cancel)
+      return
     reset()
     actions.cancel?.()
   }

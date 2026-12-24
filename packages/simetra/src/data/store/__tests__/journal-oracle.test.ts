@@ -9,7 +9,11 @@ import {
 } from "./journal-model"
 import { bindChecks, journalWriteModel } from "./journal-oracle-deps"
 import { K1 } from "./journal-oracle-keys"
-import { createJournalRun, type HeldRun } from "./journal-oracle-runner"
+import {
+  createJournalRun,
+  type HeldRun,
+  type CallRecord,
+} from "./journal-oracle-runner"
 import { runHeader, runJournal } from "./journal-oracle-runs"
 import {
   JOURNAL_STEPS,
@@ -323,6 +327,137 @@ describe("journal model: the judges on every step", () => {
     expect(judgementsOf("В18").judged).toBeGreaterThan(0)
     expect(judgementsOf("В17").judged).toBeGreaterThan(0)
     expect(judgementsOf("В18.unknown").judged).toBe(0)
+  })
+
+  // #1066, #1332: «Скасувати» зі знімка, стан якого вже минув. Мутація
+  // лишається в журналі, і відмова сервера має де показатись.
+  const cancel = (back: number, from: "now" | "old" = "now"): Step => ({
+    t: "act",
+    back,
+    act: "cancel",
+    from,
+    source: "status",
+  })
+  const mark = (k: number): Step => ({ t: "mark", k, mark: false })
+  const title: Step = {
+    t: "field",
+    k: 0,
+    field: "title",
+    value: "a",
+    base: "shown",
+  }
+  it.each<[string, Step[], string]>([
+    [
+      "the row left `removed` by a purge",
+      [
+        { t: "remove", k: 0 },
+        mark(0),
+        { t: "purge", k: 0 },
+        cancel(0),
+        { t: "answer", pick: 0, how: "failed" },
+      ],
+      "failed",
+    ],
+    [
+      "the refusal came after the snapshot",
+      [
+        { t: "remove", k: 0 },
+        mark(0),
+        { t: "answer", pick: 0, how: "failed" },
+        cancel(0, "old"),
+      ],
+      "failed",
+    ],
+    [
+      "#1066, seed 624625812",
+      [
+        mark(0),
+        { t: "remove", k: 0 },
+        mark(0),
+        { t: "purge", k: 0 },
+        title,
+        title,
+        cancel(3),
+      ],
+      "pending",
+    ],
+    [
+      "#1332, seed 394220715",
+      [
+        { t: "remove", k: 1 },
+        mark(1),
+        { t: "purge", k: 1 },
+        cancel(0),
+        { t: "remove", k: 0 },
+        { t: "look", k: 0 },
+      ],
+      "pending",
+    ],
+    [
+      "#1332, seed 747823801",
+      [
+        mark(0),
+        { t: "remove", k: 0 },
+        { t: "purge", k: 0 },
+        mark(1),
+        { t: "answer", pick: 3, how: "ok" },
+        title,
+        cancel(2),
+        title,
+      ],
+      "pending",
+    ],
+  ])(
+    "a cancel of a passed snapshot changes nothing: %s",
+    async (_, steps, state) => {
+      let before: unknown
+      let acted: CallRecord | undefined
+      const seen: unknown[] = []
+      await runHeader(steps, false, (facts) => ({
+        act: (snap) => {
+          acted = snap.call
+          before = facts.statusOf(acted)
+        },
+        step: (s, index) => {
+          if (s.t === "act") seen.push(facts.statusOf(acted!) === before)
+          if (index === steps.length - 1)
+            seen.push(facts.statusOf(acted!)?.state)
+        },
+      }))
+      expect(seen).toEqual([true, state])
+    }
+  )
+
+  // #1341, сид 1322425764. Відповідь «рядка немає» стирає чергу ключа, і стерту
+  // відмову дельти забирає новіша позначка, що стоїть зі своєю. Між стиранням і
+  // осіданням сусідньої правки суддя питав її базу, не бачивши стирання, і
+  // вважав вихід дельти безпричинним.
+  it("an erased refusal leaves for a newer refused mark that stays (#1341)", async () => {
+    const states: (string | undefined)[][] = []
+    const mark = (on: boolean): Step => ({ t: "mark", k: 0, mark: on })
+    await runJournal(
+      [
+        { t: "remove", k: 0 },
+        { t: "line", line: 0, field: "qty", value: 1 },
+        mark(false),
+        { t: "field", k: 1, field: "title", value: "a", base: "shown" },
+        { t: "drain" },
+        mark(true),
+        { t: "answer", pick: 0, how: "failed" },
+        mark(false),
+        { t: "act", back: 0, act: "retry", from: "now", source: "status" },
+        mark(false),
+        mark(false),
+      ],
+      false,
+      (facts) => ({
+        act: () => {
+          states.push(facts.calls.map((c) => facts.statusOf(c)?.state))
+        },
+      })
+    )
+    // Перша дія — «Скасувати» зливу над позначкою: доти її відмову видно.
+    expect(states[0]).toEqual(["settled", "failed", "settled"])
   })
 
   // Сид 140222986: дельта над власником `removed` замінила дельту іншого поля
