@@ -158,6 +158,8 @@ const EXPECTED: Readonly<Record<keyof typeof QUEUE_SEQUENCES, Expected>> = {
     outcomes: ["ok", "conflict"],
     bases: ["a", "-"],
     server: { title: "b", notes: "body 1" },
+    // Лічильника немає: рух версії `update` сам дав би порушення Ж2.
+    counts: [],
   },
   moved: {
     outcomes: ["ok", "ok"],
