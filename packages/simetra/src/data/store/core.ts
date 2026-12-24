@@ -194,8 +194,9 @@ export interface CoreSession {
     lastTickAt(): number | undefined
   }
   /**
-   * Aborted when the session closes; internal, for the write transport and
-   * the liveness of the core the hooks read.
+   * Aborted when the session closes; internal, for the liveness of the core
+   * the hooks read. A write in flight does not take it: closing never aborts
+   * its request.
    */
   readonly signal: AbortSignal
   /** A memoized handle; throws synchronously on a refused form (`DataError`, `command.invalid`). */
