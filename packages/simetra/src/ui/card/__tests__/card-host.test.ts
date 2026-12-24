@@ -358,7 +358,7 @@ async function reach(
 ) {
   const save = await editAndSave(o, via, "mine")
   if (state === "conflict") await foreignChange(o, { title: "theirs" })
-  // ЗП-1: повторюваний код, тож ядро дає `retry`, і «Повторити» є.
+  // Повторюваний код: ядро дає `retry`.
   else
     o.wire.replies.push(
       failedWrite({ code: "command.busy", fate: "not_applied" })
@@ -1113,22 +1113,39 @@ describe("useCardDraft — запис", () => {
     expect(button(o.c, "action.save")?.disabled).toBe(false)
   })
 
-  it("ЗП-1: failed з повторюваним кодом — «Повторити» шле мутацію ще раз і переносить базу", async () => {
-    const o = await opened()
-    type(o.c, "title", "again")
-    o.wire.replies.push(
-      failedWrite({ code: "command.busy", fate: "not_applied" })
-    )
-    click(o.c, "action.save")
-    await flush()
-    expect(draftState(o.c)).toBe("failed")
-    click(o.c, "action.retry")
-    await flush()
-    expect(runs(o)).toHaveLength(2)
-    expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "again" })
-    expect(draftState(o.c)).toBe("idle")
-    expect(o.blocks.at(-1)).toBe(false)
-  })
+  // ЗП-2: «Повторити» не слало б пізнішої правки, тож з правками його немає.
+  // Два коди перечитують ключ: «Зберегти» тоді чекає в черзі, а не губиться.
+  it.each([
+    ["command.busy", 0],
+    ["command.internal", 1],
+    ["command.unavailable", 1],
+  ] as const)(
+    "ЗП-2: %s — «Повторити» немає; «Зберегти» до кінця перечитування записує поточні значення",
+    async (code, reads) => {
+      const o = await opened()
+      type(o.c, "title", "again")
+      o.fake.hold = () => true
+      o.wire.replies.push(failedWrite({ code, fate: "not_applied" }))
+      click(o.c, "action.save")
+      await flush()
+      expect(draftState(o.c)).toBe("failed")
+      expect(o.fake.pending).toHaveLength(reads)
+      expect(button(o.c, "action.retry")).toBeUndefined()
+      type(o.c, "title", "second")
+      click(o.c, "action.save")
+      await flush()
+      o.fake.hold = undefined
+      while (o.fake.pending.length > 0) {
+        o.fake.take(() => true).answer()
+        await flush()
+      }
+      expect(runs(o)).toHaveLength(2)
+      expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "second" })
+      expect(draftState(o.c)).toBe("idle")
+      expect(card(o.c).getAttribute("data-state")).toBe("synced")
+      expect(o.blocks.at(-1)).toBe(false)
+    }
+  )
 
   it("ЗП-1: failed з неповторюваним кодом — retry() хука нічого не шле", async () => {
     const o = await opened({ probe: true })
@@ -1169,37 +1186,24 @@ describe("useCardDraft — запис", () => {
 
 describe("useCardDraft — одна охорона запису: save, overwrite, retry", () => {
   describe.each(["conflict", "failed"] as const)("%s", (state) => {
-    // ЗП-1: повтор мутації журналу охорони запису не питає; несумісний
-    // клієнт ховає рядок, тож і його в нього немає.
-    const repeats = (blocker: string) =>
-      state === "failed" && !blocker.startsWith("isStale")
-
     it.each(BLOCKERS)(
-      "%s — з дій запису ввімкнена лише «Повторити» для failed (ЗП-1)",
+      "%s — жодна дія запису не ввімкнена",
       async (name, block) => {
         const o = await opened()
         await reach(o, state, "host")
         await block(o)
         // Несумісний клієнт ховає рядок (`docs/architecture/client-data.md`
-        // «Звірка сумісності й контракт сесії»): чернетка переходить у
-        // `hidden`.
+        // «Звірка сумісності й контракт сесії»): чернетка переходить у `hidden`.
         expect(draftState(o.c)).toBe(
           name.startsWith("isStale") ? "hidden" : state
         )
-        expect(enabledWrites(o.c)).toEqual(
-          repeats(name) ? ["action.retry"] : []
-        )
-        if (!repeats(name)) return
-        const sent = runs(o).length
-        click(o.c, "action.retry")
-        await flush()
-        expect(runs(o)).toHaveLength(sent + 1)
+        expect(enabledWrites(o.c)).toEqual([])
       }
     )
 
     it.each(BLOCKERS)(
-      "%s — save() і overwrite() хука нічого не шлють; retry() — лише повтор журналу (ЗП-1)",
-      async (name, block) => {
+      "%s — save(), overwrite() і retry() хука нічого не шлють",
+      async (_, block) => {
         const o = await opened({ probe: true })
         await reach(o, state, "probe")
         await block(o)
@@ -1208,12 +1212,10 @@ describe("useCardDraft — одна охорона запису: save, overwrite
         act(() => {
           o.draft.current.save()
           o.draft.current.overwrite()
+          o.draft.current.retry()
         })
         await flush()
         expect(runs(o)).toHaveLength(sent)
-        act(() => o.draft.current.retry())
-        await flush()
-        expect(runs(o)).toHaveLength(sent + (repeats(name) ? 1 : 0))
       }
     )
 
@@ -1225,29 +1227,24 @@ describe("useCardDraft — одна охорона запису: save, overwrite
       act(() =>
         state === "conflict"
           ? o.draft.current.overwrite()
-          : o.draft.current.retry()
+          : o.draft.current.save()
       )
       await flush()
       expect(runs(o)).toHaveLength(sent + 1)
     })
   })
 
-  // Повтор журналу шле старі значення, тож відмова кодека поточної чернетки
-  // його не стосується.
-  it("ЗП-1: відмова кодека не вимикає повтор мутації журналу — ідуть старі значення", async () => {
+  // Введене з відмовою кодека не можна послати ні поточним, ні старим: людина
+  // виправляє його або скасовує.
+  it("ЗП-2: після відмови введене з відмовою кодека не шле ніщо; «Скасувати» є", async () => {
     const o = await opened()
     await reach(o, "failed", "host")
     type(o.c, "title", "x".repeat(101))
     expect(
       slot(o.c, "title").querySelector("[data-field-error]")
     ).not.toBeNull()
-    expect(button(o.c, "action.save")?.disabled).toBe(true)
-    expect(button(o.c, "action.retry")?.disabled).toBe(false)
-    click(o.c, "action.retry")
-    await flush()
-    expect(runs(o)).toHaveLength(2)
-    expect(runs(o)[1]!.values).toEqual(runs(o)[0]!.values)
-    expect(runs(o)[1]!.expectedVersion).toBe(runs(o)[0]!.expectedVersion)
+    expect(enabledWrites(o.c)).toEqual([])
+    expect(button(o.c, "action.cancel")?.disabled).toBe(false)
   })
 
   it("conflict до перечитування — без серверного значення й «Перезаписати»; після — обидва з новою версією", async () => {
@@ -2247,14 +2244,14 @@ describe("CardHost — стан, дії й фокус", () => {
     expect(document.activeElement).toBe(document.body)
   })
 
-  it("натиснута дія зникла — фокус на картці, а відмова поля веде його далі", async () => {
+  it("дія у фокусі зникла — фокус на картці, а відмова поля веде його далі", async () => {
     const o = await opened()
     await reach(o, "failed", "host")
-    button(o.c, "action.retry")!.focus()
+    button(o.c, "action.cancel")!.focus()
     o.wire.hold = true
-    click(o.c, "action.retry")
+    click(o.c, "action.save")
     await flush()
-    expect(button(o.c, "action.retry")).toBeUndefined()
+    expect(button(o.c, "action.cancel")).toBeUndefined()
     expect(document.activeElement).toBe(card(o.c))
     o.wire.replies.push(invalid("title"))
     act(() => o.wire.release())

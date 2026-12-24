@@ -323,8 +323,8 @@ export const isValued = (row: RowView | undefined): row is ValuedRow =>
  */
 export type AnyRowMutation = RowMutation & {
   readonly retry?: () => Mutation | undefined
-  readonly cancel?: () => void
-  readonly dismiss?: () => void
+  readonly cancel?: () => boolean
+  readonly dismiss?: () => boolean
   readonly overwrite?: () => Mutation | undefined
 }
 
@@ -337,8 +337,8 @@ export type AnyMutationStatus = MutationStatus & {
   readonly error?: CommandError | DataError
   readonly result?: MutationResult
   readonly retry?: () => Mutation | undefined
-  readonly cancel?: () => void
-  readonly dismiss?: () => void
+  readonly cancel?: () => boolean
+  readonly dismiss?: () => boolean
   readonly overwrite?: () => Mutation | undefined
 }
 

@@ -228,10 +228,12 @@ export interface Overlay {
     options: UpdateOptions
   ): Mutation
   /**
-   * Starts a `create` with the `await` policy (`docs/architecture/client-write.md`): the writer
-   * generates the id (`crypto.randomUUID`) and `values` never carry the key,
-   * except for a scope kind root, whose id T3 generates; the values go as
-   * given, `create` fills none. The confirmed
+   * Starts a `create` with the `await` policy (`docs/architecture/client-write.md`): the id is
+   * `options.key`, the same for every attempt to save one new row, or one the
+   * writer generates (`crypto.randomUUID`); T3 generates the id of a scope
+   * kind root. `values` never carry the key; they go as given, `create` fills
+   * none. A `create` of a key takes out a settled refusal of its earlier
+   * `create`, whatever fields it carries. The confirmed
    * row of the answer becomes, once and first, part of every live `full` and
    * `window` view of the object whose filter accepts it — unless its pair was
    * purged or denied since the start of the attempt. Throws synchronously
@@ -240,7 +242,9 @@ export interface Overlay {
    * version of the row in `values` or in `creatorMember`, or for an
    * attribute without the insert grant in either,
    * `data.creator-member-not-taken` for `creatorMember` on an entry without
-   * `creatorMembership`.
+   * `creatorMembership`, `data.create-key-invalid` for a key that is not a
+   * lowercase UUID or is given for a scope kind root, `data.create-key-busy`
+   * while a mutation of the key has not settled.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
@@ -574,16 +578,16 @@ type Covering = Pick<EntrySpec, "action" | "values" | "delta" | "based">
 /** The actions each journal state gives, over all row variants. */
 interface StateActions {
   readonly queued: { readonly cancel?: undefined }
-  readonly pending: { readonly cancel?: () => void }
+  readonly pending: { readonly cancel?: () => boolean }
   readonly failed: {
     readonly retry?: (() => Mutation | undefined) | undefined
-    readonly cancel: () => void
+    readonly cancel: () => boolean
   }
   readonly conflict: {
-    readonly cancel: () => void
+    readonly cancel: () => boolean
     readonly overwrite?: undefined
   }
-  readonly unknown: { readonly dismiss: () => void }
+  readonly unknown: { readonly dismiss: () => boolean }
 }
 
 /**
@@ -2731,7 +2735,13 @@ export function createOverlay(deps: {
       return now[name] === undefined ? undefined : act(entry, attempt)
     }
   }
-  const cancelOf = (entry: JournalEntry) => offered(entry, "cancel", cancel)
+  // Відповідь дії — чи вона подіяла: чинність виводить лише `offered`.
+  const effective =
+    (act: () => boolean | undefined): (() => boolean) =>
+    () =>
+      act() === true
+  const cancelOf = (entry: JournalEntry) =>
+    effective(offered(entry, "cancel", cancel))
 
   /**
    * The actions of a journal entry by its state and the row variant: every action of the state is a field, one that
@@ -2762,7 +2772,9 @@ export function createOverlay(deps: {
       removed || hidden
         ? { cancel: cancelOf(entry) }
         : { cancel: cancelOf(entry), overwrite: undefined },
-    unknown: (entry) => ({ dismiss: offered(entry, "dismiss", dismiss) }),
+    unknown: (entry) => ({
+      dismiss: effective(offered(entry, "dismiss", dismiss)),
+    }),
   }
 
   /** The actions of the entry's row of {@link actionTable} for `state`. */
@@ -2912,8 +2924,8 @@ export function createOverlay(deps: {
    * «Скасувати» (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): the mutation leaves the journal; the cells and
    * the versions of the other mutations stay as they are.
    */
-  function cancel(entry: JournalEntry, attempt: Attempt) {
-    commit(() => {
+  function cancel(entry: JournalEntry, attempt: Attempt): boolean {
+    return commit(() => {
       const queue = queueOf(entry.object, entry.key)
       attempt.live = false
       leave(entry, "cancelled")
@@ -2930,8 +2942,8 @@ export function createOverlay(deps: {
    * «Скасувати показ» of `unknown` (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»): the mutation leaves the journal;
    * its `run` may have committed, so its base is handed to nobody.
    */
-  function dismiss(entry: JournalEntry, attempt: Attempt) {
-    commit(() => {
+  function dismiss(entry: JournalEntry, attempt: Attempt): boolean {
+    return commit(() => {
       const queue = queueOf(entry.object, entry.key)
       attempt.live = false
       leave(entry, "dismissed")

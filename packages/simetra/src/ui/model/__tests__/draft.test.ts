@@ -52,7 +52,7 @@ const invalid = (path: string): CommandError => ({
   pathKind: "attribute",
 })
 
-const noop = () => {}
+const noop = () => true
 
 /** The own mutation refused with an attribute error of `field`. */
 const failedAt = (field: string): DraftFacts["own"] => ({
@@ -89,10 +89,9 @@ const edit = (
 
 /** Sends the draft; the returned function answers this attempt with success. */
 function send(store: DraftStore) {
-  store.sent()
-  const attempt = store.attempt()
+  const mark = store.sent()?.mark ?? {}
   return (version: number | undefined, versionEpoch?: string) =>
-    store.confirmed(attempt, version, versionEpoch)
+    store.confirmed(mark, version, versionEpoch)
 }
 
 /** A draft with an edit that the codec refused, over version 5. */
@@ -372,7 +371,7 @@ describe("один запис чернетки", () => {
       expect(
         store.view(factsOver(rowAt(5), { own, editable: false })).canSave
       ).toBe(false)
-      expect(store.sent()).toEqual({
+      expect(store.sent()?.write).toEqual({
         values: { title: "mine" },
         expectedVersion: 5,
       })
@@ -381,14 +380,18 @@ describe("один запис чернетки", () => {
     }
   )
 
-  it("«Повторити» — лише коли ядро дає retry, і охорони запису не питає", () => {
+  it("«Повторити» — лише без правок і коли ядро дає retry; охорони запису не питає", () => {
     const over = (own: DraftFacts["own"]) =>
-      edited().view(factsOver(rowAt(5), { own, editable: false }))
+      createDraftStore().view(factsOver(rowAt(5), { own, editable: false }))
     expect(over(OWN.failed)).toMatchObject({ state: "failed", canRetry: false })
     expect(over(OWN.retryable)).toMatchObject({
       canRetry: true,
       canSave: false,
     })
+    // З правками нову спробу дає «Зберегти»: воно шле поточні значення.
+    expect(
+      edited().view(factsOver(rowAt(5), { own: OWN.retryable }))
+    ).toMatchObject({ state: "failed", canRetry: false, canSave: true })
   })
 
   // Рядок схований: дозвіл той самий, бо чернетка жива.
@@ -473,7 +476,7 @@ describe("один запис чернетки", () => {
       edited: new Set(["title"]),
       canSave: true,
     })
-    expect(store.sent()?.values).toEqual({ title: row.values.title })
+    expect(store.sent()?.write.values).toEqual({ title: row.values.title })
   })
 })
 
@@ -526,15 +529,14 @@ describe("переходи чернетки", () => {
 
   it("мітка спроби стану чернетки не показує, а чужа мітка нічого не міняє", () => {
     const store = edited()
-    store.sent()
-    const attempt = store.attempt()
-    expect(Reflect.ownKeys(attempt)).toEqual([])
+    const { mark } = store.sent()!
+    expect(Reflect.ownKeys(mark)).toEqual([])
     const other = edited()
-    other.sent()
+    const foreign = other.sent()!.mark
     const before = store.getState()
-    store.confirmed(other.attempt(), 6, undefined)
+    store.confirmed(foreign, 6, undefined)
     expect(store.getState()).toBe(before)
-    store.confirmed(attempt, 6, undefined)
+    store.confirmed(mark, 6, undefined)
     expect(store.view(factsOver(rowAt(6))).edited).toEqual(new Set())
   })
 
@@ -572,7 +574,7 @@ describe("база чернетки — номер і епоха", () => {
     store: DraftStore,
     pair: { expectedVersion: number; versionEpoch?: string }
   ) =>
-    expect(store.sent()).toStrictEqual({
+    expect(store.sent()?.write).toStrictEqual({
       values: expect.anything() as unknown,
       ...pair,
     })
@@ -681,7 +683,6 @@ const STEP = fc.oneof(
     }),
   },
   { weight: 4, arbitrary: fc.record({ t: fc.constant("send" as const) }) },
-  { weight: 1, arbitrary: fc.record({ t: fc.constant("resend" as const) }) },
   {
     weight: 4,
     arbitrary: fc.record({
@@ -714,7 +715,6 @@ describe("властивості чернетки над випадковими 
         let rebased = false
         let oracle: OracleDraft = { edits: [], base: undefined }
         let attempts: Attempt[] = []
-        let last: Attempt | undefined
 
         const held = () =>
           new Map(
@@ -731,8 +731,7 @@ describe("властивості чернетки над випадковими 
           carries: readonly OracleEdit[],
           answer: Attempt["answer"]
         ) => {
-          last = { of: oracle, carries, answer }
-          attempts.push(last)
+          attempts.push({ of: oracle, carries, answer })
         }
 
         for (const step of steps) {
@@ -756,13 +755,6 @@ describe("властивості чернетки над випадковими 
             case "send":
               if (writable) attempt([...oracle.edits], send(store))
               break
-            case "resend": {
-              // «Повторити» журналу: нова спроба зі старими правками.
-              if (last === undefined || last.of !== oracle) break
-              const mark = store.attempt()
-              attempt(last.carries, (v) => store.confirmed(mark, v, undefined))
-              break
-            }
             case "answer": {
               const answered = attempts[step.which]
               if (answered === undefined) break

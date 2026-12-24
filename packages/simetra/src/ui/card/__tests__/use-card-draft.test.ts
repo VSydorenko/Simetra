@@ -193,7 +193,7 @@ describe("useCardDraft — сховище чернетки", () => {
     expect(o.draft.current.values).toMatchObject({ title: "new" })
   })
 
-  it("«Повторити» журналу несе старі значення: правка після відмови лишається після його успіху", async () => {
+  it("відмова й пізніша правка: «Повторити» немає, «Зберегти» шле поточні значення", async () => {
     const o = await opened()
     const acted = (run: () => void) =>
       act(async () => {
@@ -205,27 +205,19 @@ describe("useCardDraft — сховище чернетки", () => {
     )
     act(() => o.draft.current.setValue("title", "first"))
     await acted(() => o.draft.current.save())
-    expect(o.draft.current).toMatchObject({ state: "failed", canRetry: true })
-    const { base } = o.draft.current
     act(() => o.draft.current.setValue("title", "later"))
+    expect(o.draft.current).toMatchObject({ state: "failed", canRetry: false })
+    // Ядро повтор дає: не пропонує його саме чернетка.
+    expect(o.draft.current.actions.retry).toBeTypeOf("function")
     await acted(() => o.draft.current.retry())
+    expect(o.sent()).toHaveLength(1)
+    await acted(() => o.draft.current.save())
     expect(o.sent()).toMatchObject([
       { values: { title: "first" } },
-      { values: { title: "first" } },
+      { values: { title: "later" } },
     ])
-    const { shown, values, edited, base: moved, state } = o.draft.current
-    expect({ state, edited }).toEqual({
-      state: "idle",
-      edited: new Set(["title"]),
-    })
-    expect(values).toMatchObject({ title: "later" })
-    // Підтверджено стару правку, і база — версія саме цього успіху.
-    expect(shown?.values).toMatchObject({ title: "first" })
-    expect(moved!.version).toBeGreaterThan(base!.version)
-    expect(moved).toEqual({
-      version: shown?.version,
-      versionEpoch: shown?.versionEpoch,
-    })
+    expect(o.draft.current).toMatchObject({ state: "idle", edited: new Set() })
+    expect(o.fake.row(TASK, K)!.values.title).toBe("later")
   })
 
   const acted = (run: () => void) =>
@@ -548,6 +540,28 @@ describe("useCardDraft — сховище чернетки", () => {
     })
     await acted(() => o.wire.release())
     expect(o.fake.row(TASK, K)!.values.title).toBe("mine")
+  })
+
+  // #1354: дія `cancel` чинна й над схованим рядком, тож другого натиску не треба.
+  it("рядок став hidden між кадром і «Скасувати»: перший натиск знімає відмову й правки", async () => {
+    const o = await opened()
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
+    act(() => o.draft.current.setValue("title", "mine"))
+    await acted(() => o.draft.current.save())
+    const old = o.draft.current
+    expect(old).toMatchObject({ state: "failed", canCancel: true })
+    await acted(() => {
+      // Несумісний клієнт ховає рядок; кадру картки до натиску немає.
+      serverEvents(runtime!).kernelChanged(TASK)
+      old.cancel()
+    })
+    expect(o.draft.current).toMatchObject({
+      state: "hidden",
+      edited: new Set(),
+      canCancel: false,
+    })
   })
 
   // Версію чернетки судить сервер: власний запис іншої картки чи списку для
