@@ -1316,6 +1316,76 @@ describe("tier zones", () => {
     )
   })
 
+  describe("T6 agent-oauth zone", () => {
+    const inside = "src/shell/agent-oauth/__fixture.ts"
+    const LIBRARIES = [
+      "oidc-provider",
+      "oidc-provider/lib/helpers/x",
+      "srvx",
+      "srvx/node",
+    ]
+
+    it("allows its libraries, lower tiers and ./x in the folder", async () => {
+      for (const spec of [
+        ...LIBRARIES,
+        "simetra/server",
+        "simetra/model",
+        "./x",
+      ]) {
+        expect(await restricted(importOf(spec), inside), spec).toEqual([])
+        expect(await purity(importOf(spec), inside), spec).toEqual([])
+      }
+      expect(
+        await purity(
+          importOf("oidc-provider"),
+          "src/shell/agent-oauth/a/__fixture.ts"
+        )
+      ).toEqual([])
+    })
+
+    it.each(
+      [
+        ...TIERS.map((tier) => `src/${tier}/__fixture.ts`),
+        "src/shell/a/__fixture.ts",
+        "src/shell/mcp/__fixture.ts",
+      ].flatMap((file) => LIBRARIES.map((spec) => [file, spec]))
+    )("%s refuses %s", async (file, spec) => {
+      expect(await purity(importOf(spec), file)).toHaveLength(1)
+    })
+
+    it.each(LIBRARIES)("a type import of %s is refused too", async (spec) => {
+      const code = `import type { Probe } from "${spec}"\nexport type Used = Probe\n`
+      expect(await purity(code, "src/shell/__fixture.ts")).toHaveLength(1)
+    })
+
+    // Лише `purity`: ярусна зона відмовила б міжярусний обхід і без цієї
+    // заборони, тож вона мусить тримати його сама
+    it.each([
+      ["src/shell/__fixture.ts", "./agent-oauth"],
+      ["src/shell/__fixture.ts", "./agent-oauth/provider"],
+      ["src/shell/a/__fixture.ts", "../agent-oauth"],
+      ["src/shell/mcp/__fixture.ts", "../agent-oauth"],
+      ["src/schema/__fixture.ts", "../../src/shell/agent-oauth/x"],
+      ["src/compiler/__fixture.ts", "../shell/agent-oauth"],
+      ["src/ui/__fixture.ts", "../shell/agent-oauth"],
+      ["src/ui/primitives/__fixture.ts", "../../shell/agent-oauth"],
+    ])("%s: agent-oauth detour %s is refused", async (file, spec) => {
+      const msgs = await purity(importOf(spec), file)
+      expect(msgs, spec).toHaveLength(1)
+      expect(msgs[0]).toContain("t6.agent-oauth-zone")
+    })
+
+    it.each([
+      "@modelcontextprotocol/server",
+      "../mcp",
+      "pg",
+      "better-auth",
+      "@supabase/pg-delta",
+    ])("the folder still refuses %s", async (spec) => {
+      expect(await purity(importOf(spec), inside)).toHaveLength(1)
+    })
+  })
+
   it("mts and cts are covered", async () => {
     for (const ext of ["mts", "cts"]) {
       const msgs = await restricted(

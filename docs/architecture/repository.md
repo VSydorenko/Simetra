@@ -18,7 +18,7 @@
 | T3 | `server/signals` | сервер сигналів: токени Centrifugo й тип гранту каналів ([реалтайм](realtime.md)) |
 | T4 | `data` | ядро даних клієнта (`store`), рантайм (`runtime`), React-хуки (`data/react`), адаптер каналу Centrifugo (`data/centrifugo`) ([ядро даних клієнта](client-data.md), [запис даних клієнта](client-write.md)) |
 | T5 | `ui` | хости списку й картки, редактори полів, повідомлення, інтерфейс навігації ([хости сторінки](page-hosts.md)) |
-| T6 | `shell` | адаптер роутера TanStack: маршрути, навігація, гідратація; вхід MCP (`shell/mcp`) |
+| T6 | `shell` | адаптер роутера TanStack: маршрути, навігація, гідратація; вхід MCP (`shell/mcp`); сервер авторизації агентів (`shell/agent-oauth`) |
 
 Межі ярусів і фреймворку тримає `packages/simetra/eslint.tier-zones.js` з
 негативним тестом `packages/simetra/test/tier-boundary.test.ts`. Там само

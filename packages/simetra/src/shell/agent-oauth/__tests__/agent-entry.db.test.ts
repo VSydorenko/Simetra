@@ -7,6 +7,7 @@ import {
   runtimeCatalogSchema,
   type DiagnosticEvent,
   type ReadQuery,
+  type VerifyAgentToken,
 } from "simetra/model"
 import { createAgentToolCatalog, type CommandRuntime } from "simetra/server"
 import { createMcpEntry } from "simetra/shell/mcp"
@@ -19,22 +20,18 @@ import {
   it,
   vi,
 } from "vitest"
-import generatedCatalog from "../generated/runtime-catalog.json"
-import { withAgentEntry } from "../src/server/agent-entry"
-import { requestContextOf } from "../src/server/request-context"
-import { agentInputHashKey } from "../src/server/agent-oauth/keys"
 import {
-  createPgAdapter,
-  sweepExpired,
-  type AdapterHooks,
-} from "../src/server/agent-oauth/store"
-import { createVerifyAgentToken } from "../src/server/agent-oauth/verify-token"
+  runtimeCatalog as catalogOf,
+  runtimeObject,
+} from "../../../model/runtime/__tests__/entries"
+import { createPgAdapter, sweepExpired, type AdapterHooks } from "../store"
 import {
   connectAgent,
   fixture,
   grantRow,
   ORIGIN,
   refresh,
+  requestIdOf,
   RESOURCE,
   startStand,
   type App,
@@ -42,10 +39,10 @@ import {
   type Login,
   type Stand,
   tokenPost,
-} from "./agent-oauth-helpers"
+} from "../../../../test/db/agent-oauth-stand"
 
 /**
- * Вхід MCP шаблону над справжнім сервером авторизації (спека П4-F §5.4,
+ * Вхід MCP (`createMcpEntry`) над справжнім сервером авторизації (спека П4-F §5.4,
  * Р-F4-11): порт `VerifyAgentToken` читає `AccessToken`, `Grant`, рядок
  * `agent_grants` і користувача Better Auth у Postgres — відмови й `last_used_at`
  * видно лише на базі. Кожна відмова — на обох ерах MCP. Кожен випадок ламає
@@ -58,7 +55,7 @@ type Fetch = (request: Request) => Promise<Response>
 let mcp: Fetch
 // Вхід застосунку з видами скоупу (Р-F4-4): порт вимагає закріплення сам
 let pinnedMcp: Fetch
-let port: ReturnType<typeof createVerifyAgentToken>
+let port: VerifyAgentToken
 const events: DiagnosticEvent[] = []
 const reads: ReadQuery[] = []
 const hooks: AdapterHooks = {}
@@ -75,12 +72,26 @@ const INPUT_SENTINEL = "input-sentinel-9e07"
 type Era = "legacy" | "modern"
 const ERAS: Era[] = ["legacy", "modern"]
 
-// `scopeKinds: false` явно, а не з метаданих шаблону: порт стенду має
+// Каталог з одним довідником. `scopeKinds: false`: порт стенду має
 // `requiresTenant: false`, тож каталог не вимагає закріплення, а відмову дає лише порт
-const runtimeCatalog = {
-  ...runtimeCatalogSchema.parse(generatedCatalog),
-  scopeKinds: false,
-}
+const code = runtimeObject().attributes.find((a) => a.name === "title")!
+const runtimeCatalog = runtimeCatalogSchema.parse(
+  catalogOf({
+    scopeKinds: false,
+    registers: [],
+    objects: [
+      runtimeObject({
+        name: "Country",
+        kindLabel: "country",
+        table: { schema: "public", name: "country" },
+        scopeKindId: undefined,
+        scopeColumn: undefined,
+        attributes: [{ ...code, name: "code", column: "code" }],
+        tabularSections: [],
+      }),
+    ],
+  })
+)
 
 beforeAll(async () => {
   stand = await startStand()
@@ -104,11 +115,7 @@ beforeAll(async () => {
   })
   app = stand.app(provider)
   tenantApp = stand.app(provider, { requiresTenant: true })
-  port = createVerifyAgentToken({
-    provider,
-    pool: stand.pool,
-    requiresTenant: false,
-  })
+  port = app.core.verifyAgentToken({ requiresTenant: false })
   // Рантайм без застосованої схеми застосунку: `describe` і подія не
   // торкаються бази даних застосунку, а `read` віддає рядок зі значенням-
   // сторожем, щоб довести, що його немає в події
@@ -135,20 +142,15 @@ beforeAll(async () => {
         for (const { event } of records) events.push(event)
       },
       appOrigin: ORIGIN,
-      // Як `loadEntry`: `requestId` дає модуль доступу шаблону
-      requestIdOf: (request) => requestContextOf(request).requestId,
-      inputHashKey: agentInputHashKey(stand.keys),
+      requestIdOf,
+      inputHashKey: app.core.inputHashKey(),
     })
-    // Вхід MCP поверх застосунку стенду — так, як `src/server.ts` монтує його
-    // над сервером авторизації
-    return withAgentEntry(app, async () => (request) => entry.fetch(request))
+    return (request) => entry.fetch(request)
   }
   mcp = over(port)
   // Каталог тесту з `scopeKinds: false`, тож адаптер закріплення не вимагає:
   // відмову дає лише порт
-  pinnedMcp = over(
-    createVerifyAgentToken({ provider, pool: stand.pool, requiresTenant: true })
-  )
+  pinnedMcp = over(app.core.verifyAgentToken({ requiresTenant: true }))
 }, 180_000)
 afterAll(() => stand?.close(), 60_000)
 afterEach(() => {
@@ -713,10 +715,11 @@ describe("after the expiry sweep (P4-F §5.4)", () => {
 })
 
 describe("the human session verifier", () => {
-  it("refuses an agent access token on the signals token route", async () => {
+  it("a real agent access token is not a Better Auth session", async () => {
     const l = await login()
-    // Маршрут токенів сигналів пускає лише сесію людини (`guardRequest` →
-    // `verifySession`); токен агента — не сесія Better Auth
+    // Маршрути host-а для людини (зокрема токени сигналів) пускають лише за
+    // сесією; токен агента, чинний на вході MCP, — не сесія Better Auth
+    await expectAccepted(at(l))
     expect(
       await stand.verifySession(
         new Headers({ authorization: `Bearer ${at(l)}` })

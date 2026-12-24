@@ -17,6 +17,7 @@ export default defineConfig({
     "ui/model/index": "src/ui/model/index.ts",
     "shell/index": "src/shell/index.ts",
     "shell/mcp/index": "src/shell/mcp/index.ts",
+    "shell/agent-oauth/index": "src/shell/agent-oauth/index.ts",
     // Не ярус: правила лінту для коду застосунку (спека інтерфейсу §5.12)
     "eslint/index": "src/eslint/index.ts",
   },
@@ -32,8 +33,26 @@ export default defineConfig({
   outDir: "dist",
   // Стилі T5 їдуть як є (ADR-0196). Обидва файли в одній теці, щоб
   // `@import "./theme.css"` резолвився і в `src`, і в `dist`
-  copy: [{ from: "src/ui/styles/*.css", to: "dist/ui" }],
+  copy: [
+    { from: "src/ui/styles/*.css", to: "dist/ui" },
+    // DDL сервера авторизації агентів: `db-setup` host-а читає файл звичайним
+    // `node`, тож це файл входу, а не константа TS
+    { from: "src/shell/agent-oauth/*.sql", to: "dist/shell/agent-oauth" },
+  ],
   outputOptions: {
+    // Спільні й ліниві чанки входу `simetra/shell/agent-oauth` — у його теку:
+    // типово вони лягають у корінь `dist`, а корінь відведено чанкам двох груп
+    // нижче (тест пакування). Саме ім'ям, а не групою: група загортає лінивий
+    // модуль у простір імен і виносить у корінь `rolldown-runtime`, а `paths`
+    // віддає з `index.js` зайвими експортами. Важкі модулі вхід бере лише
+    // динамічним `import()`: статичний імпорт тягнув би `oidc-provider` і
+    // `srvx` з самим входом
+    chunkFileNames: (chunk) =>
+      chunk.moduleIds.some((id) =>
+        /[\\/]src[\\/]shell[\\/]agent-oauth[\\/]/.test(id)
+      )
+        ? "shell/agent-oauth/[name]-[hash].js"
+        : "[name]-[hash].js",
     codeSplitting: {
       // Спільний чанк двох входів `simetra/data` і `simetra/data/react` — лише
       // спільний стан-одинак: `WeakMap` хендлів рантайму, лічильник id

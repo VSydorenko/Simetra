@@ -1,10 +1,12 @@
 // Portions copied from munin-mcp (https://github.com/VSydorenko/munin-mcp, gateway/src/oauth/adapter.ts, gateway/src/oauth/revoke.ts)
 // Copyright 2026 Volodymyr Sydorenko
-// Licensed under Apache-2.0. Modified: Kysely replaced by pg over the Better Auth pool, tables moved to the agent_oauth schema, grant_activity replaced by agent_grants (revoked_at instead of deletion), every timestamp comes from the JS clock, the expiry sweep runs in batches with SKIP LOCKED and a 5-minute clock margin and has no idle rule, pairing, script keys, audit and events removed.
+// Licensed under Apache-2.0. Modified: Kysely replaced by pg over the Better Auth pool, tables moved to the agent_oauth schema, grant_activity replaced by agent_grants (revoked_at instead of deletion), every timestamp comes from the JS clock, the expiry sweep runs in batches with SKIP LOCKED and a 5-minute clock margin and has no idle rule, pairing, script keys, audit and events removed; moved from the host template into the simetra package: the pool is a structural type and events go to a DiagnosticSink.
+/// <reference path="./oidc-provider.d.ts" />
 import { createHash } from "node:crypto"
-import type { Pool } from "pg"
 import { errors, type ProviderAdapter } from "oidc-provider"
-import { journal } from "../journal"
+import type { DiagnosticSink } from "simetra/model"
+import type { AgentOauthPool } from "./contract"
+import { emitHostEvent } from "./journal"
 
 export type AdapterPayload = Record<string, unknown>
 
@@ -55,7 +57,10 @@ const DELETE_GRANT_RECORDS =
  * Кличуть програна гонка адаптера, екран підключених клієнтів і повторна
  * авторизація трійки.
  */
-export async function revokeGrant(pool: Pool, grantId: string): Promise<void> {
+export async function revokeGrant(
+  pool: AgentOauthPool,
+  grantId: string
+): Promise<void> {
   const client = await pool.connect()
   try {
     await client.query("BEGIN")
@@ -75,7 +80,7 @@ export async function revokeGrant(pool: Pool, grantId: string): Promise<void> {
 
 /** Слухач `grant.revoked` (повторне вживання, `/revoke`): записи гранту бібліотека вже видалила, лишається рядок. */
 export async function markGrantRevoked(
-  pool: Pool,
+  pool: AgentOauthPool,
   grantId: string
 ): Promise<void> {
   await pool.query(
@@ -86,7 +91,7 @@ export async function markGrantRevoked(
 
 /** Рядок гранту → тенант; строк — абсолютна межа гранту (365 днів від створення). */
 export async function insertAgentGrant(
-  pool: Pool,
+  pool: AgentOauthPool,
   g: {
     grantId: string
     userId: string
@@ -105,7 +110,7 @@ export async function insertAgentGrant(
 
 /** Тенант гранту для закріплення в токені (`extraTokenClaims`). */
 export async function grantTenant(
-  pool: Pool,
+  pool: AgentOauthPool,
   grantId: string
 ): Promise<string | null> {
   const { rows } = await pool.query(
@@ -143,7 +148,7 @@ export interface SweepOptions {
  * роблять паралельні прибирання кількох екземплярів безпечними.
  */
 export async function sweepExpired(
-  pool: Pool,
+  pool: AgentOauthPool,
   o: SweepOptions = {}
 ): Promise<{ models: number; grants: number }> {
   const before = new Date((o.now ?? new Date()).getTime() - SWEEP_MARGIN_MS)
@@ -189,7 +194,7 @@ export async function sweepExpired(
 // повтор у видаленні рядка лише рахує гранти, які паралельне прибирання не
 // видалило раніше
 async function sweepGrantOnce(
-  pool: Pool,
+  pool: AgentOauthPool,
   grantId: string,
   before: Date
 ): Promise<{ models: number; grant: number }> {
@@ -216,7 +221,7 @@ async function sweepGrantOnce(
 // запиту, а не гарантія Postgres: на 40P01 повторюється лише крок прибирання,
 // один раз, — відкликання користувача не повторюється й не стає жертвою двічі
 async function sweepGrant(
-  pool: Pool,
+  pool: AgentOauthPool,
   grantId: string,
   before: Date
 ): Promise<{ models: number; grant: number }> {
@@ -235,6 +240,7 @@ async function sweepGrant(
  */
 export function startSweepTimer(
   sweep: () => Promise<unknown>,
+  sink: DiagnosticSink,
   everyMs: number = SWEEP_EVERY_MS
 ): () => void {
   let running = false
@@ -243,7 +249,7 @@ export function startSweepTimer(
     running = true
     sweep()
       .catch((error: unknown) => {
-        journal().host("host.agent-oauth-sweep", "error", undefined, error)
+        emitHostEvent(sink, "host.agent-oauth-sweep", "error", error)
       })
       .finally(() => {
         running = false
@@ -269,7 +275,10 @@ type Row = {
  * у `find`), а не в SQL: так само рахує бібліотека, а тест керує годинником
  * через `Date` (Р-F4-11).
  */
-export function createPgAdapter(pool: Pool, hooks: AdapterHooks = {}) {
+export function createPgAdapter(
+  pool: AgentOauthPool,
+  hooks: AdapterHooks = {}
+) {
   return (model: string): ProviderAdapter => {
     const grantOf = GRANT_ID[model]
     if (grantOf === undefined) {

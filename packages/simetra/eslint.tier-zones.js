@@ -174,6 +174,19 @@ const MCP_SDK_PATTERN = {
   message: MCP_MESSAGE,
 }
 
+// `oidc-provider` і `srvx` — необов'язкові peer входу `simetra/shell/agent-oauth`
+// (спека П4-F §5.4): їх і саму теку імпортує лише `src/shell/agent-oauth`, тож
+// решта `simetra` працює без них. Один шаблон на пакет і на обхід: на імпорт —
+// одне повідомлення.
+const AGENT_OAUTH_RELATIVE =
+  "(?:\\./(?:\\.\\./)*|(?:\\.\\./)+)(?:(?:src/)?shell/)?agent-oauth(?:/|$)"
+const AGENT_OAUTH_MESSAGE =
+  "t6.agent-oauth-zone: this module imports oidc-provider, srvx or the agent-oauth folder. Rule (P4-F spec §5.4): only src/shell/agent-oauth imports them; both libraries are optional peers of simetra. Fix: move the code into src/shell/agent-oauth, or take what you need through the entry simetra/shell/agent-oauth."
+const AGENT_OAUTH_PATTERN = {
+  regex: `^(?:(?:oidc-provider|srvx)(?:/|$)|${AGENT_OAUTH_RELATIVE})`,
+  message: AGENT_OAUTH_MESSAGE,
+}
+
 // Чистота T4 (`docs/architecture/client-data.md` «Шари»). Allow-list: нерелятивні імпорти — лише
 // simetra/model, zod і react; `@tanstack/*` не дозволено ніде в `src/data`
 // (власне ядро даних, без бібліотек рушія). Ядро в `src/data/store` ще й без
@@ -274,6 +287,7 @@ const T5_PATTERNS = [
       "t5.relative-model: a relative path into a model folder. Rule: the rest of src/ui takes the form modules through their package entry, a relative path embeds a second copy of them. Fix: import from simetra/ui/model (the metamodel is simetra/model).",
   },
   { regex: `^${MCP_RELATIVE}`, message: MCP_MESSAGE },
+  { regex: `^${AGENT_OAUTH_RELATIVE}`, message: AGENT_OAUTH_MESSAGE },
 ]
 
 // Хости складають примітиви, а не навпаки (ADR-0196).
@@ -314,6 +328,7 @@ export const purityConfigs = [
             DB_ENGINE_PATTERN,
             TEST_ONLY_AUTH_PATTERN,
             MCP_SDK_PATTERN,
+            AGENT_OAUTH_PATTERN,
           ],
         },
       ],
@@ -327,7 +342,30 @@ export const purityConfigs = [
     rules: {
       "@typescript-eslint/no-restricted-imports": [
         "error",
-        { patterns: [DB_ENGINE_PATTERN, TEST_ONLY_AUTH_PATTERN] },
+        {
+          patterns: [
+            DB_ENGINE_PATTERN,
+            TEST_ONLY_AUTH_PATTERN,
+            AGENT_OAUTH_PATTERN,
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Такий самий блок дозволу для `oidc-provider` і `srvx`
+    files: ["src/shell/agent-oauth/**/*.{ts,tsx,mts,cts}"],
+    ignores: PURITY_IGNORES,
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            DB_ENGINE_PATTERN,
+            TEST_ONLY_AUTH_PATTERN,
+            MCP_SDK_PATTERN,
+          ],
+        },
       ],
     },
   },
@@ -431,6 +469,7 @@ export const purityConfigs = [
             DB_ENGINE_PATTERN,
             TEST_ONLY_AUTH_PATTERN,
             MCP_SDK_PATTERN,
+            AGENT_OAUTH_PATTERN,
             {
               regex:
                 "^(?:node:|(?:fs|path|os|crypto|url|child_process)(?:/|$))",

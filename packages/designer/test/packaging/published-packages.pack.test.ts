@@ -109,6 +109,8 @@ describe("simetra", () => {
       "./server",
       "./server/signals",
       "./shell",
+      "./shell/agent-oauth",
+      "./shell/agent-oauth/schema.sql",
       "./shell/mcp",
       "./ui",
       "./ui/model",
@@ -144,6 +146,9 @@ describe("simetra", () => {
       "dist/ui/model/index.d.ts",
       "dist/shell/index.js",
       "dist/shell/index.d.ts",
+      "dist/shell/agent-oauth/index.js",
+      "dist/shell/agent-oauth/index.d.ts",
+      "dist/shell/agent-oauth/schema.sql",
       "dist/shell/mcp/index.js",
       "dist/shell/mcp/index.d.ts",
       "dist/eslint/index.js",
@@ -233,11 +238,15 @@ describe("simetra", () => {
     }
   })
 
-  it("declares react, react-dom, react-virtual, react-router, Base UI, Lucide, centrifuge, the MCP SDK and eslint as the only peers, all optional", async () => {
+  it("declares react, react-dom, react-virtual, react-router, Base UI, Lucide, centrifuge, the MCP SDK, oidc-provider, srvx and eslint as the only peers, all optional", async () => {
     const m = await readPackedManifest(tarballs.simetra)
     expect(m.peerDependencies).toEqual({
       // Точна версія (Р-F4-8): адаптер спирається на опції SDK саме 2.4.0
       "@modelcontextprotocol/server": "2.4.0",
+      // Точні версії: вхід `./shell/agent-oauth` спирається на внутрішню межу
+      // читання тіла й сховище саме цих версій
+      "oidc-provider": "9.12.2",
+      srvx: "1.0.8",
       "@base-ui/react": "^1.10.0",
       "lucide-react": "^1.94.0",
       centrifuge: "^5.8.0",
@@ -252,7 +261,7 @@ describe("simetra", () => {
       Object.values(
         m.peerDependenciesMeta as Record<string, { optional?: boolean }>
       ).map((v) => v.optional)
-    ).toEqual([true, true, true, true, true, true, true, true, true])
+    ).toEqual(Array(11).fill(true))
     expect(Object.keys(m.peerDependenciesMeta as object).sort()).toEqual(
       Object.keys(m.peerDependencies as object).sort()
     )
@@ -298,6 +307,28 @@ describe("simetra", () => {
     await expect(
       readFile(join(consumer, "node_modules/eslint/package.json"))
     ).rejects.toThrow()
+  })
+
+  // `oidc-provider` і `srvx` — необов'язкові peer: вхід вантажить їх лише в
+  // `createAgentOauth`. Тут їх немає, тож статичний імпорт упав би.
+  it("imports simetra/shell/agent-oauth in plain Node without its peers", async () => {
+    for (const peer of ["oidc-provider", "srvx"]) {
+      await expect(
+        readFile(join(consumer, `node_modules/${peer}/package.json`))
+      ).rejects.toThrow("ENOENT")
+    }
+    const script = [
+      'const outcome = await import("simetra/shell/agent-oauth").then((m) => Object.keys(m).sort().join(), (e) => String(e))',
+      "console.log(outcome)",
+    ].join("\n")
+    const { stdout } = await exec(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { cwd: consumer }
+    )
+    expect(stdout.trim()).toBe(
+      "AGENT_MCP_PATH,agentOauthKeys,createAgentOauth,isAgentEntryPath,withAgentOauth"
+    )
   })
 
   it("imports every tier in plain Node", async () => {
@@ -412,9 +443,11 @@ console.log(JSON.stringify({ signed, forged }))
         "esm-only",
         "--format",
         "ascii",
-        // Стилі не мають типів і не резолвляться як модуль: їх резолв і
-        // `@import` перевіряє окремий кейс вище
+        // Стилі й `schema.sql` — не JS і типів не мають, як модуль не
+        // резолвляться: стилі та їхній `@import` перевіряє окремий кейс вище,
+        // `schema.sql` — перелік файлів тарболу
         "--exclude-entrypoints",
+        "shell/agent-oauth/schema.sql",
         "ui/styles.css",
         "ui/theme.css",
       ])
@@ -573,7 +606,9 @@ describe("simetra/data", () => {
           !p.startsWith("@tanstack/") &&
           p !== "eslint" &&
           p !== "@base-ui/react" &&
-          p !== "lucide-react"
+          p !== "lucide-react" &&
+          p !== "oidc-provider" &&
+          p !== "srvx"
       ),
       "simetra/model",
     ])
@@ -591,7 +626,11 @@ describe("simetra/data", () => {
     const allowed = new Set([
       ...Object.keys(m.peerDependencies as object).filter(
         (p) =>
-          p !== "@tanstack/react-router" && p !== "centrifuge" && p !== "eslint"
+          p !== "@tanstack/react-router" &&
+          p !== "centrifuge" &&
+          p !== "eslint" &&
+          p !== "oidc-provider" &&
+          p !== "srvx"
       ),
       "simetra/data/react",
       // Порівняння пари «номер і епоха» належить ядру (`rowNewerThanBase`), а
@@ -653,18 +692,23 @@ describe("simetra/data", () => {
     // вхід; shell його не імпортує, але перелік peer-ів ширший за вхід.
     const allowed = new Set([
       ...Object.keys(m.peerDependencies as object).filter(
-        (p) => p !== "eslint"
+        (p) => p !== "eslint" && p !== "oidc-provider" && p !== "srvx"
       ),
       "simetra/data",
       "simetra/data/react",
       "simetra/model",
       "simetra/ui",
     ])
-    // `dist/shell/mcp` — окремий вхід `simetra/shell/mcp` зі своєю перевіркою нижче.
+    // `dist/shell/mcp` і `dist/shell/agent-oauth` — окремі входи зі своїми
+    // перевірками
     const specifiers = [
       ...(await packedSources(tarballs.simetra, "dist/shell/", ".js")),
     ]
-      .filter(([f]) => !f.startsWith("dist/shell/mcp/"))
+      .filter(
+        ([f]) =>
+          !f.startsWith("dist/shell/mcp/") &&
+          !f.startsWith("dist/shell/agent-oauth/")
+      )
       .flatMap(([, source]) => bareSpecifiers(source))
     expect(specifiers).toContain("@tanstack/react-router")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
@@ -698,6 +742,44 @@ describe("simetra/data", () => {
     ].flatMap(bareSpecifiers)
     expect(specifiers).toContain("@modelcontextprotocol/server")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
+  })
+
+  // `pg` і `better-auth` дає host: пул — структурним типом, сесію — функцією
+  it("the shell/agent-oauth entry imports only its peers and the lower tiers", async () => {
+    const allowed = new Set([
+      "node:crypto",
+      "node:dns",
+      "node:https",
+      "node:net",
+      "oidc-provider",
+      "simetra/model",
+      "simetra/server",
+      "srvx/node",
+    ])
+    const specifiers = [
+      ...(
+        await packedSources(tarballs.simetra, "dist/shell/agent-oauth/", ".js")
+      ).values(),
+    ].flatMap(bareSpecifiers)
+    expect(specifiers).toContain("oidc-provider")
+    expect(specifiers).toContain("srvx/node")
+    expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
+  })
+
+  it("public declarations of shell/agent-oauth name no library of the core or the host", async () => {
+    const dts = await packedSources(
+      tarballs.simetra,
+      "dist/shell/agent-oauth/",
+      ".d.ts"
+    )
+    expect([...dts.keys()]).toEqual(["dist/shell/agent-oauth/index.d.ts"])
+    const source = dts.get("dist/shell/agent-oauth/index.d.ts")!
+    expect(source).toContain("AgentOauthPool")
+    expect(bareSpecifiers(source)).toEqual(["simetra/model"])
+    // JSDoc називає `pg.Pool` і `oidc-provider` прозою; у самих типах — ні
+    expect(source.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(
+      /oidc-provider|better-auth|\bpg\b/
+    )
   })
 })
 
@@ -804,6 +886,30 @@ describe("simetra/data in a pnpm host", () => {
       { cwd: consumer }
     )
     expect(stdout.trim()).toBe("function")
+  })
+
+  // Запаковане ядро над справжніми peer: чанк `core` знаходить обидві
+  // бібліотеки й віддає метадані з походженням застосунку
+  it("creates the core of simetra/shell/agent-oauth in plain Node with its peers", async () => {
+    const script = [
+      'import { generateKeyPairSync } from "node:crypto"',
+      'const { agentOauthKeys, createAgentOauth } = await import("simetra/shell/agent-oauth")',
+      'const { x, d } = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })',
+      "const keys = agentOauthKeys({",
+      '  SIMETRA_AGENT_OAUTH_COOKIE_KEYS: JSON.stringify(["k".repeat(32)]),',
+      '  SIMETRA_AGENT_OAUTH_SIGNING_KEY: JSON.stringify({ kty: "OKP", crv: "Ed25519", x, d }),',
+      "})",
+      "const query = async () => ({ rows: [], rowCount: 0 })",
+      'const core = await createAgentOauth({ origin: "https://app.test", pool: { query, connect: async () => ({ query, release() {} }) }, keys, verifySession: async () => null })',
+      'const response = await core.fetch(new Request("https://app.test/.well-known/oauth-authorization-server"))',
+      "console.log(response.status, (await response.json()).issuer)",
+    ].join("\n")
+    const { stdout } = await exec(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { cwd: consumer }
+    )
+    expect(stdout.trim()).toBe("200 https://app.test")
   })
 
   it("imports simetra/ui in plain Node with the peers", async () => {

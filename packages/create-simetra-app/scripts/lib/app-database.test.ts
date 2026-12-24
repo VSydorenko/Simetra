@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fileStorageConfig } from "simetra/server"
-import { agentOauthKeys } from "../../template/src/server/config"
+import { agentOauthKeys } from "simetra/shell/agent-oauth"
 import {
   appServerEnv,
   authSchemaSql,
@@ -54,7 +54,7 @@ describe("appServerEnv", () => {
     const e = env()
     expect(e.NODE_ENV).toBe("production")
     for (const [k, v] of Object.entries(e)) vi.stubEnv(k, v)
-    expect(agentOauthKeys()).toMatchObject({
+    expect(agentOauthKeys(process.env)).toMatchObject({
       signingKey: { kty: "OKP", crv: "Ed25519" },
     })
   })
