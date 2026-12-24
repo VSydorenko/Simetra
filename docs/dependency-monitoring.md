@@ -159,13 +159,17 @@ syncpack. Імпортуються лише входи з `T5_IMPORTS`
 На оновленні Base UI звірити: вимкнена кнопка з `focusableWhenDisabled` лишає
 фокус і не надсилає форму (`packages/simetra/src/ui/primitives/__tests__/button.test.ts`).
 
-## `oidc-provider` і `srvx` — сервер авторизації агентів шаблону
+## `oidc-provider` і `srvx` — сервер авторизації агентів
 
-Точні піни в `dependencies` шаблону (`packages/create-simetra-app/template/package.json`):
-`oidc-provider` 9.12.2, `srvx` 1.0.8. Сервер авторизації агентів (спека П4-F
-§5.4) — `template/src/server/agent-oauth/`. CIMD у бібліотеці експериментальний
+`oidc-provider` 9.12.2 і `srvx` 1.0.8 — точні необов'язкові peer (і
+`devDependencies`) пакета `simetra` (`packages/simetra/package.json`) та прямі
+залежності шаблону (`packages/create-simetra-app/template/package.json`); піни
+піднімаються разом. Сервер авторизації агентів (спека П4-F §5.4) —
+`packages/simetra/src/shell/agent-oauth/`. CIMD у бібліотеці експериментальний
 (`features.clientIdMetadataDocument`, `ack: "draft-02"`): оновлення
-`oidc-provider` — окрема зміна з тестами F4 (`template/test/agent-oauth-*.test.ts`).
+`oidc-provider` — окрема зміна з тестами F4
+(`packages/simetra/src/shell/agent-oauth/__tests__/`; host-а —
+`template/test/agent-oauth-*.test.ts`).
 
 На оновленні звірити:
 
@@ -173,17 +177,33 @@ syncpack. Імпортуються лише входи з `T5_IMPORTS`
   `lib/actions/grants/authorization_code.js`) і токен оновлення
   (`refreshToken.consume()`, `lib/actions/grants/refresh_token.js`)
   вживаються раніше, ніж `resolveResource` розв'язує ресурс. Тому перевірка
-  `resource` на `/token` стоїть у шарі монтування (`mount.ts`). Стережуть тести
-  «/token resource checked before the library» (`agent-oauth-flows.db.test.ts`).
+  `resource` на `/token` стоїть у ядрі до бібліотеки (`request-guard.ts`).
+  Стережуть тести «/token resource checked before the library»
+  (`agent-oauth-flows.db.test.ts`).
+- **Межа тіла `/token`.** Перевірка `resource` читає тіло не більше 56 КБ —
+  стільки ж, скільки бібліотека (`lib/shared/selective_body.js`). Звірити, що
+  межі збігаються. Стережуть тести «/token body limit» і «the real library parses
+  a /token body of exactly the limit» (`agent-oauth-mount.test.ts`).
+- **Адреса клієнта.** `ctx.ip` читає лише `deviceInfo` device flow
+  (`lib/helpers/defaults.js`), а device flow вимкнений, тож ядро адреси клієнта
+  не передає. Звірити, що інший код бібліотеки `ctx.ip` не читає.
+- **Шляхи.** Маршрутизатор бібліотеки (`lib/helpers/router.js`) зіставляє шлях
+  не дослівно, а ядро віддає бібліотеці лише точні шляхи з `paths.ts`. Звірити
+  перелік із маршрутами бібліотеки. Стереже «the core over the real library
+  refuses a path its router would accept» (`agent-oauth-mount.test.ts`).
 - **Вживання читанням до запису.** Бібліотека перевіряє `consumed` читанням,
-  атомарність дає адаптер (`store.ts`). Стереже тест паралельних оновлень.
+  атомарність дає адаптер (`store.ts`). Стереже тест паралельних оновлень
+  (`agent-oauth-flows.db.test.ts`).
 - **Адреси кінцевих точок.** `urlFor` (`lib/helpers/oidc_context.js`) будує їх
-  з `ctx.href`, тобто з `Host` і `X-Forwarded-*`, тому монтування закріплює
-  запит за `appOrigin()`. Стереже «host pinning over the real library»
-  (`agent-oauth-mount.test.ts`).
+  з `ctx.href`, тобто з `Host` і `X-Forwarded-*`, тому ядро закріплює запит за
+  `origin`, переданим `createAgentOauth`. Стереже «host pinning over the real
+  library» (`agent-oauth-mount.test.ts`).
 - **Порт loopback.** `#redirectAllowed` (`lib/models/client.js`) ігнорує порт
   лише для `native` loopback. Стереже тест Claude Code (`agent-oauth-cimd.db.test.ts`).
 - **Ім'я й `ack` CIMD.** Вони в `lib/helpers/features.js` (`EXPERIMENTS`).
+- **Типи.** Бібліотека власних типів не має; локальний
+  `oidc-provider.d.ts` описує лише те, чим користується ядро. Звірити його з
+  новою версією; у публічні `.d.ts` пакета він не потрапляє.
 - **`srvx`: `toFetchHandler`** (`srvx/node`). Будує Node-обгортки над
   веб-`Request` без `runtime`. Звірити, що `Host` проходить, а сокет не
   `encrypted`.

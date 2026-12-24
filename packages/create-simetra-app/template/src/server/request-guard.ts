@@ -4,9 +4,13 @@
 // сигналів проходять один і той самий порядок «походження → сесія → не анонім»,
 // щоб правило не розійшлося між шляхами. Режим читання (Р-ПГ5Б-7) — той самий
 // вартовий без правила походження, а не другий.
-import { checkRequestOrigin, type RequestOrigin } from "simetra/server"
+import {
+  checkRequestOrigin,
+  requestOriginOf,
+  type RequestOrigin,
+} from "simetra/server"
 import { verifySession } from "./auth"
-import { httpOrigin } from "./origin"
+import { appOrigin } from "./config"
 import { routeRefusal } from "./route-refusal"
 
 type Claims = NonNullable<Awaited<ReturnType<typeof verifySession>>>
@@ -62,7 +66,7 @@ export async function guardRequest(
   request: Request,
   { envelope, mode = "write" }: GuardOptions = {}
 ): Promise<GuardResult> {
-  const origin = httpOrigin(request)
+  const origin = requestOriginOf(request, appOrigin())
   if (mode === "read") {
     // Без правила походження сесію не продовжуємо: міжсайтова навігація не
     // має спричиняти запису в базу й `Set-Cookie`

@@ -30,10 +30,13 @@ import {
   ORGANIZATION_ID,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
+import { CardHost } from "../../card/card-host"
 import { CatalogProvider } from "../../catalog"
 import { en, type MessageKey } from "simetra/ui/model"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
+import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
+import { stubDialog } from "../../__tests__/dialog-stub"
 import { installStyles } from "../../__tests__/stylesheet"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import { ListHost, ListRow, edgeLoader, type ListHostProps } from "../list-host"
@@ -379,6 +382,80 @@ describe("ListHost", () => {
     await flush()
     expect(shown(container)).toEqual([key(1), key(3)])
     expect(harness.events.viewRequests(TASK)).toHaveLength(read)
+  })
+
+  it("вибраний скоуп: лише його рядки, корінь — усі; інше значення — інший вигляд, а незбережена правка картки лишається", async () => {
+    stubDialog()
+    const harness = makeRuntime({
+      objects: OBJECTS.map((o) => ({
+        ...o,
+        rights: catalogRights(),
+        saveMode: "explicit" as const,
+      })),
+    })
+    const other = key(901)
+    grantAlso(harness, other)
+    harness.fake.insert(ORG, { ref: S })
+    harness.fake.insert(ORG, { ref: other })
+    harness.fake.insert(TASK, taskValues(1))
+    harness.fake.insert(TASK, taskValues(2, { org: other }))
+    harness.fake.insert(TASK, taskValues(3))
+    const holder = createRuntimeHolder(harness.runtime)
+    const page = (value: SelectedScope) =>
+      createElement(
+        CatalogProvider,
+        { catalog: harness.catalog },
+        createElement(
+          SelectedScopeProvider,
+          { value },
+          createElement(
+            NavigationProvider,
+            { adapter: navigation() },
+            createElement(
+              DataRuntimeProvider,
+              { holder },
+              createElement(ListHost, { object: TASK }),
+              createElement(ListHost, { object: ORG }),
+              createElement(CardHost, { object: TASK, id: key(1) })
+            )
+          )
+        )
+      )
+    const { container, rerender } = render(page({ org: S }))
+    const select = async (value: SelectedScope) => {
+      rerender(page(value))
+      await flush()
+    }
+    const shown = (object: string) =>
+      [
+        ...container.querySelectorAll(
+          `[data-region="list"][data-object="${object}"] [data-row-key]`
+        ),
+      ].map((slot) => slot.getAttribute("data-row-key"))
+    await flush()
+    expect(shown(TASK)).toEqual([key(1), key(3)])
+    expect(shown(ORG)).toHaveLength(2)
+
+    const card = container.querySelector('[data-region="card"]')!
+    const title = () =>
+      card.querySelector<HTMLInputElement>('input[data-field="title"]')!
+    // «Зберегти» активна лише над незбереженою правкою.
+    const save = () => button(card, text("action.save"))!
+    expect(save().getAttribute("aria-disabled")).toBe("true")
+    fireEvent.change(title(), { target: { value: "mine" } })
+    expect(save().getAttribute("aria-disabled")).not.toBe("true")
+
+    await select({ org: other })
+    expect(shown(TASK)).toEqual([key(2)])
+    expect(title().value).toBe("mine")
+    // Правка саме незбережена: на сервері досі старе значення.
+    expect(harness.fake.row(TASK, key(1))!.values).toMatchObject({
+      title: "t1",
+    })
+    expect(save().getAttribute("aria-disabled")).not.toBe("true")
+
+    await select({})
+    expect(shown(TASK)).toEqual([key(1), key(2), key(3)])
   })
 
   it("інша where над виглядом із пам'яті — місце нового списку, а не попереднього; та сама за значенням — список той самий", async () => {

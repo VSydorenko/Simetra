@@ -1,7 +1,7 @@
 // Portions copied from munin-mcp (https://github.com/VSydorenko/munin-mcp, gateway/src/oauth/provider.ts)
 // Copyright 2026 Volodymyr Sydorenko
-// Licensed under Apache-2.0. Modified: removed tokenGate, grant activity, DCR, MCP bases, the redirect allowlist and pino; issuer and resource come from appOrigin(); keys come from the environment; the adapter is Postgres; the account is looked up in Better Auth; the grant tenant is pinned into the token; the error page is in English.
-import type { Pool } from "pg"
+// Licensed under Apache-2.0. Modified: removed tokenGate, grant activity, DCR, MCP bases, the redirect allowlist and pino; issuer and resource come from appOrigin(); keys come from the environment; the adapter is Postgres; the account is looked up in Better Auth; the grant tenant is pinned into the token; the error page is in English; moved from the host template into the simetra package: origin, pool, keys and the event sink are parameters, the process singleton is gone.
+/// <reference path="./oidc-provider.d.ts" />
 import Provider, {
   errors,
   interactionPolicy,
@@ -9,9 +9,9 @@ import Provider, {
   type ProviderAdapter,
   type StoredToken,
 } from "oidc-provider"
-import { getAuthPool } from "../auth-db"
-import { agentOauthKeys, appOrigin, type AgentOauthKeys } from "../config"
-import { journal } from "../journal"
+import { UUID_TEXT, type DiagnosticSink } from "simetra/model"
+import type { AgentOauthKeys, AgentOauthPool } from "./contract"
+import { emitHostEvent } from "./journal"
 import { AGENT_MCP_PATH, agentConnectPath } from "./paths"
 import { providerKeys } from "./keys"
 import { safeFetch, withCimdNormalization } from "./safe-fetch"
@@ -20,17 +20,17 @@ import {
   GRANT_TTL_SECONDS,
   grantTenant,
   markGrantRevoked,
-  startSweepTimer,
-  sweepExpired,
 } from "./store"
 
 const DAY = 86_400
 
-export interface AgentOauthOptions {
+/** Внутрішні: `adapter` і `fetch` підміняють лише тести пакета (Р-1308-2). */
+export interface AgentOauthProviderOptions {
   origin: string
-  pool: Pool
-  /** Типово — ключі середовища (`agentOauthKeys`), у розробці ефемерні. */
-  keys?: AgentOauthKeys
+  pool: AgentOauthPool
+  /** `undefined` — ефемерні ключі процесу (`providerKeys`). */
+  keys: AgentOauthKeys | undefined
+  diagnostics: DiagnosticSink
   adapter?: (model: string) => ProviderAdapter
   /** Транспорт документів CIMD; типово — власний, із захистом від SSRF. */
   fetch?: typeof fetch
@@ -38,10 +38,6 @@ export interface AgentOauthOptions {
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
-
-// Ідентифікатор користувача Better Auth (`generateId: "uuid"`): інший рядок у
-// запит не йде, бо `uuid`-стовпець відповів би помилкою, а не «не знайдено»
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Сторінка взаємодії на кожному `/authorize`; наявний грант не перевикористовується
 function alwaysInteractionPolicy() {
@@ -63,9 +59,11 @@ function alwaysInteractionPolicy() {
 }
 
 /** Конфіг `oidc-provider` за спекою П4-F §5.4. */
-export function createAgentOauthProvider(o: AgentOauthOptions): Provider {
-  const { origin, pool } = o
-  const { cookieKeys, jwks } = providerKeys(o.keys)
+export function createAgentOauthProvider(
+  o: AgentOauthProviderOptions
+): Provider {
+  const { origin, pool, diagnostics } = o
+  const { cookieKeys, jwks } = providerKeys(o.keys, diagnostics)
   const resource = `${origin}${AGENT_MCP_PATH}`
   const provider = new Provider(origin, {
     adapter: o.adapter ?? createPgAdapter(pool),
@@ -193,7 +191,10 @@ export function createAgentOauthProvider(o: AgentOauthOptions): Provider {
     // Обліковий запис — користувач Better Auth: оновлення токена видаленого
     // користувача — `invalid_grant`
     findAccount: async (_ctx: unknown, sub: string) => {
-      if (!UUID.test(sub)) return undefined
+      // Ідентифікатор користувача Better Auth (`generateId: "uuid"`): інший
+      // рядок у запит не йде, бо `uuid`-стовпець відповів би помилкою, а не «не
+      // знайдено»
+      if (!UUID_TEXT.test(sub)) return undefined
       const { rowCount } = await pool.query(
         'SELECT 1 FROM better_auth."user" WHERE id = $1',
         [sub]
@@ -224,8 +225,8 @@ export function createAgentOauthProvider(o: AgentOauthOptions): Provider {
     cookies: { keys: cookieKeys },
     jwks,
   })
-  // Заголовки `X-Forwarded-*` ставить лише шар монтування від `appOrigin()`
-  // (`mount.ts`): клієнтські він стирає, тож довіряємо тільки своїм
+  // Заголовки `X-Forwarded-*` ставить лише `pinnedToOrigin` від походження
+  // застосунку (`request-guard.ts`): клієнтські він стирає, тож довіряємо тільки своїм
   provider.proxy = true
   provider.use(async (ctx, next) => {
     await next()
@@ -243,28 +244,8 @@ export function createAgentOauthProvider(o: AgentOauthOptions): Provider {
   // Повторне вживання й `/revoke` лишають рядок `agent_grants` живим без цього слухача
   provider.on("grant.revoked", (_ctx: never, grantId: never) => {
     markGrantRevoked(pool, grantId as string).catch((error: unknown) => {
-      journal().host("host.agent-oauth-revoke", "error", undefined, error)
+      emitHostEvent(diagnostics, "host.agent-oauth-revoke", "error", error)
     })
   })
   return provider
-}
-
-let singleton: Provider | undefined
-
-/**
- * Сервер авторизації процесу: ліниво, з оточення й пула Better Auth. Разом із
- * ним стартує таймер прибирання сховища за строком: модуль поза статичним
- * графом entry, тож таймер з'являється з першим запитом агента.
- */
-export function agentOauthProvider(): Provider {
-  if (singleton === undefined) {
-    const pool = getAuthPool()
-    singleton = createAgentOauthProvider({
-      origin: appOrigin(),
-      pool,
-      keys: agentOauthKeys(),
-    })
-    startSweepTimer(() => sweepExpired(pool))
-  }
-  return singleton
 }

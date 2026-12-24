@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import { cleanup, render } from "@testing-library/react"
+import { createElement } from "react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import type { CatalogEntry, ClientCatalog } from "simetra/model"
+import { S, org, task } from "../../data/store/__tests__/core-support"
+import { testCatalog } from "../../data/store/testing/test-runtime"
+import { CatalogProvider } from "../catalog"
+import { listQuery } from "../list/list-host"
+import { SelectedScopeProvider, type SelectedScope } from "../selected-scope"
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe("listQuery і вибраний скоуп", () => {
+  // Ім'я виду навмисно не дорівнює імені поля: поле дає носій, а не вид.
+  const scoped: CatalogEntry = { ...task, scopeKindName: "tenant" }
+  const byScope = { attribute: "org", op: "eq", value: S }
+  const byTitle = { attribute: "title", op: "ne" as const, value: "t2" }
+
+  it("умова стоїть на носії скоупу й діє разом із where застосунку", () => {
+    const selectedScope = { tenant: S }
+    expect(listQuery(scoped, { selectedScope }).where).toEqual(byScope)
+    expect(listQuery(scoped, { selectedScope, where: byTitle }).where).toEqual({
+      and: [byScope, byTitle],
+    })
+  })
+
+  it.each<[string, CatalogEntry, SelectedScope]>([
+    [
+      "об'єкт без скоупу",
+      {
+        ...task,
+        scopeKindId: undefined,
+        scopeKindName: undefined,
+        scopeColumn: undefined,
+      },
+      { tenant: S },
+    ],
+    ["вид, якого у значенні немає", scoped, { region: S }],
+    [
+      "вид з іменем успадкованого члена",
+      { ...task, scopeKindName: "constructor" },
+      {},
+    ],
+    ["корінь скоупу", { ...org, scopeKindName: "tenant" }, { tenant: S }],
+  ])("не звужує: %s", (_, entry, selectedScope) => {
+    expect(listQuery(entry, { selectedScope })).not.toHaveProperty("where")
+    expect(listQuery(entry, { selectedScope, where: byTitle }).where).toEqual(
+      byTitle
+    )
+  })
+})
+
+describe("SelectedScopeProvider", () => {
+  const mount = (objects: ClientCatalog["objects"], value: SelectedScope) =>
+    render(
+      createElement(
+        CatalogProvider,
+        { catalog: testCatalog(objects) },
+        createElement(SelectedScopeProvider, { value }, "shown")
+      )
+    )
+
+  it("вид, якого немає в жодного об'єкта каталогу, — помилка з кодом і відомими видами", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    expect(() => mount([task, org], { orgs: S })).toThrow(
+      /"orgs".*Use one of: org;.*\(ui\.scope-kind-unknown\)/
+    )
+    // Вид оголошено в проєкті, але об'єктів у нього немає: звузити нічого, і
+    // каталог його не знає — та сама відмова каже, що зробити.
+    const free = { ...task, scopeKindName: undefined }
+    expect(() => mount([free], { org: S })).toThrow(
+      /scope an object to it.*\(ui\.scope-kind-unknown\)/
+    )
+  })
+
+  it("вид, до якого належить лише корінь, відомий", () => {
+    expect(mount([org], { org: S }).container.textContent).toBe("shown")
+  })
+})
