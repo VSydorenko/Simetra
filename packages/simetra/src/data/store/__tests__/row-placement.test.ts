@@ -134,6 +134,53 @@ describe("the place a read decides (rows 4, 5, 10)", () => {
     }
   )
 
+  it.each(PLACES)(
+    "%s: the system re-read sets the flag with the neighbours the same, and lifts it when the value returns",
+    async (_, spec, limits) => {
+      const { core, fake } = setup({ epoch: EPOCH, limits })
+      seed(fake, 1, 3)
+      const view = await open(core, spec)
+      fake.edit(TASK, key(1), { title: "t1a" })
+      await core.revalidate(TASK, { visibleOnly: false })
+      expect(titles(view)).toEqual(["t1a", "t2", "t3"])
+      expect(flag(view)).toBe(true)
+      fake.edit(TASK, key(1), { title: "t1" })
+      await core.revalidate(TASK, { visibleOnly: false })
+      expect(titles(view)).toEqual(["t1", "t2", "t3"])
+      expect(flag(view)).toBe(false)
+    }
+  )
+
+  // Ключ випав з відповіді й знайшовся за ключем: значення ті самі, змінився
+  // список довкола нього.
+  it.each([
+    ["window (row 7)", WINDOW, { windowPage: 2 }],
+    [
+      "full over the limit (row 6)",
+      FULL,
+      { fullLimit: 2, windowPage: 2, fullPageSize: 2 },
+    ],
+  ] as const)(
+    "%s: a key pushed out by new rows with its values the same is only `hasNewRows`",
+    async (_, spec, limits) => {
+      const { core, fake } = setup({ epoch: EPOCH, limits })
+      seed(fake, 1, 3)
+      const view = await open(core, spec)
+      expect(titles(view)).toEqual(["t1", "t2"])
+      for (const n of [11, 12, 13])
+        fake.insert(TASK, taskValues(n, { title: `a${n}` }))
+      const from = fake.log.length
+      await core.revalidate(TASK, { visibleOnly: false })
+      // Передумова: ключ складу справді дочитано за ключем.
+      expect(fake.log.slice(from).filter(isKeys)).toHaveLength(1)
+      expect(titles(view)).toEqual(["t1", "t2"])
+      expect(view.getSnapshot()).toMatchObject({
+        hasNewRows: true,
+        needsRefresh: false,
+      })
+    }
+  )
+
   // Читання іншого вигляду того самого об'єкта — той самий шлях запису.
   it("the load of another view of the object sets the flag too", async () => {
     const { core, fake } = setup({ epoch: EPOCH })
@@ -234,7 +281,7 @@ describe("the edge of the loaded range decides `hasNewRows`", () => {
       between(fake, 4)
       await reread(core)
       expect(titles(view)).toEqual(["t1", "t2"])
-      expect(banners(view).hasNewRows).toBe(true)
+      expect(banners(view)).toEqual({ hasNewRows: true, needsRefresh: false })
     }
   )
 
@@ -246,7 +293,7 @@ describe("the edge of the loaded range decides `hasNewRows`", () => {
       between(fake, 4)
       await reread(core)
       expect(titles(view)).toEqual(["t1", "t2", "removed"])
-      expect(banners(view).hasNewRows).toBe(true)
+      expect(banners(view)).toEqual({ hasNewRows: true, needsRefresh: false })
     }
   )
 
@@ -385,6 +432,46 @@ describe("the filter compares, the journal decides an own exit (rows 7, 8)", () 
     expect(flag(view)).toBe(false)
   })
 
+  it("an own exit from the filter with a refused successor in the queue: a system re-read sets no flag while the journal decides", async () => {
+    const h = harness()
+    seed(h.fake, 1, 2)
+    const view = await open(h.core, kept("full"))
+    const row = view.getSnapshot().rows[0]!
+    if (!isValued(row)) throw new Error("no row")
+    h.port.hold = true
+    const first = h.core.update(
+      TASK,
+      key(1),
+      { title: "gone" },
+      { expectedVersion: row.version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    const next = h.core.update(
+      TASK,
+      key(1),
+      { notes: "mine" },
+      { expectedVersion: row.version, baseValues: { notes: "body 1" } }
+    )
+    await settle()
+    h.port.release()
+    expect((await first.settled).ok).toBe(true)
+    await settle()
+    h.port.hold = false
+    h.port.refuse = { code: "command.forbidden", fate: "not_applied" }
+    h.port.release()
+    expect((await next.settled).ok).toBe(false)
+    await settle()
+    await h.core.revalidate(TASK, { visibleOnly: false })
+    // Передумова: рядок поза фільтром, а черга ключа ще не розв'язана.
+    expect(titles(view)).toEqual(["gone", "t2"])
+    expect(h.inspect.ownPending(TASK, key(1))).toBe(true)
+    expect(flag(view)).toBe(false)
+    mutationOf(view.getSnapshot().rows[0]!)!.cancel!()
+    await settle()
+    expect(titles(view)).toEqual(["t2"])
+    expect(flag(view)).toBe(false)
+  })
+
   it("a foreign exit from the filter under an own refused write waits for the journal: `cancel` sets the flag without a change of the values", async () => {
     const h = harness()
     seed(h.fake, 1, 2)
@@ -470,6 +557,31 @@ describe("the row of the answer decides, not the stored one (rows 12, 17)", () =
     }
   )
 
+  // Рядок переїхав між сторінками одного читання, і відповідь несе його двічі:
+  // видно новіше значення, а стоїть ключ за першою появою.
+  it("full over the limit: a key the answer carries twice is judged by its first row", async () => {
+    const h = setup({
+      epoch: EPOCH,
+      mode: "manual",
+      limits: { fullLimit: 3, fullPageSize: 2, windowPage: 10 },
+    })
+    seed(h.fake, 1, 4)
+    const view = h.core.view(FULL)
+    watch(view)
+    await settle()
+    h.fake.take(isPage).answer()
+    await settle()
+    h.fake.edit(TASK, key(1), { title: "t2a" })
+    h.fake.take(isPage).answer()
+    await settle()
+    expect(view.getSnapshot()).toMatchObject({
+      status: "ready",
+      truncated: true,
+    })
+    expect(titles(view)[0]).toBe("t2a")
+    expect(flag(view)).toBe(true)
+  })
+
   it("an answer without an epoch after a switch of the epoch does not hide the difference", async () => {
     const h = setup({ epoch: EPOCH })
     seed(h.fake, 1, 2)
@@ -501,11 +613,12 @@ describe("a row without visible values (rows 13–16)", () => {
     await settle()
     expect(titles(view)).toEqual(["hidden", "t2"])
     expect(flag(view)).toBe(false)
-    h.fake.edit(TASK, key(1), { title: "zzz" })
+    // Сусіди ті самі: зміну видно лише проти значень місця.
+    h.fake.edit(TASK, key(1), { title: "t1a" })
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
-    expect(titles(view)).toEqual(["zzz", "t2"])
+    expect(titles(view)).toEqual(["t1a", "t2"])
     expect(flag(view)).toBe(true)
   })
 
@@ -527,7 +640,7 @@ describe("a row without visible values (rows 13–16)", () => {
     ["the same sort value", "t1", false],
     ["another sort value", "zzz", true],
   ] as const)(
-    "removed and back with %s: the flag is %s",
+    "removed and back with %s (%s): the flag is %s",
     async (_, title, expected) => {
       const h = setup({ epoch: EPOCH })
       seed(h.fake, 1, 2)
@@ -685,6 +798,26 @@ describe("the placement values go with the access to the row", () => {
     // Передумова: заборону старої пари застосовано.
     expect(h.core.rights()?.rightsVersion).toBe(h.fake.rightsVersion)
     expect(placementOf(s)).not.toContain(SECRET)
+  })
+
+  it("an own write that takes the row out of the filter drops them", async () => {
+    const h = harness()
+    h.fake.insert(TASK, taskValues(1, { title: SECRET }))
+    const view = await open(h.core, kept("full"))
+    const s = subsetOf(h.core, kept("full"))
+    expect(placementOf(s)).toContain(SECRET)
+    const row = view.getSnapshot().rows[0]!
+    if (!isValued(row)) throw new Error("no row")
+    const own = h.core.update(
+      TASK,
+      key(1),
+      { title: "gone" },
+      { expectedVersion: row.version }
+    )
+    expect((await own.settled).ok).toBe(true)
+    await settle()
+    expect(titles(view)).toEqual([])
+    expect(s.placement.size).toBe(0)
   })
 
   it("a released view keeps none, though its unsubscribe closure still holds it", async () => {

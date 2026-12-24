@@ -1502,7 +1502,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       atEnd: form.spec.kind === "full",
       window: form.spec.kind === "window" ? EMPTY_WINDOW : undefined,
       paging: new Map(),
-      placed: new Set(),
       placement: new Map(),
       waiters: [],
       snapshotRevision: undefined,

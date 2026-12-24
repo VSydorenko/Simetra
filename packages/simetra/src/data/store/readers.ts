@@ -201,12 +201,6 @@ export interface ReaderTarget extends TargetOwner {
    */
   readonly paging: Map<"after" | "before", PageRead>
   /**
-   * Keys an own `create` put first (`client-write.md`, «`create`»): a system re-read takes them as in
-   * place — no `needsRefresh` for their position — until a load composes the
-   * list again by the server order (a `full` load, a new window chain).
-   */
-  placed: ReadonlySet<Key>
-  /**
    * `full` and `window` forms: the values each key of the composition was
    * placed by (`Form.placeFields` only). A key without an entry was placed
    * while its values were not known, so its place is not proved. Written by
@@ -837,7 +831,6 @@ async function readFull(
     s.truncated = false
     s.atEnd = true
     s.window = undefined
-    s.placed = new Set()
     setLayout(s, fullLayout(s, values))
     s.placement.clear()
     for (const key of s.layout) recordPlacement(s, key)
@@ -948,11 +941,9 @@ function writePage(
     generation: keys.length === 0 ? prev.generation : generation,
   }
   // Читання сторінок старого ланцюжка вже нічого не напишуть: їхні позначки
-  // не мають блокувати читання нового. Новий ланцюжок — серверний порядок:
-  // власні створення вже на своїх місцях.
+  // не мають блокувати читання нового. Новий ланцюжок ставить кожен ключ наново.
   if (replace) {
     cancelPages(s)
-    s.placed = new Set()
     s.placement.clear()
   }
   // Ключ, що вже стояв у вікні, сюди не входить: його місце вирішила інша

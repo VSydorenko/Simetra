@@ -69,9 +69,6 @@ const FIELDS = {
       "included",
       "layout",
       "layoutSet",
-      // Ключі, які власне `create` поставило першими: факт складу
-      // вигляду, як `layout`; пише й очищає лише складання, читає `needsRefresh`.
-      "placed",
       "strategy",
       "truncated",
       "atEnd",

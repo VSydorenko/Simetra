@@ -34,8 +34,9 @@ import {
  * Власний підтверджений запис (`update`, `markDeletion`) судить рядок відповіді
  * фільтром живих видів `full`/`window` (`docs/architecture/client-data.md` «Стани рядка й правило
  * стабільності», «Суд власного запису — одна точка»): рядок, якого
- * фільтр не приймає, виходить зі складу без перечитування; зміна поля
- * сортування лишає рядок на місці з `needsRefresh`. Чужі й системні зміни
+ * фільтр не приймає, виходить зі складу без перечитування; прийнятий рядок зі
+ * зміненим полем сортування лишається на місці, а вигляд показує
+ * `needsRefresh`, доки значення не повернеться. Чужі й системні зміни
  * складу не міняють.
  */
 
@@ -472,7 +473,7 @@ describe("one judgement point: the key queue empties (client-data.md «Стан�
     }
   )
 
-  it("a sort change by A, kept by B (the row equals A's answer), still gets needsRefresh: before is the row before the whole queue run", async () => {
+  it("a sort change by A, kept by B (the row equals A's answer), gets needsRefresh: it is compared with the values the key was placed by", async () => {
     const { h, views, port } = await opened([byTitle("full")])
     const [view] = views
     const version = versionOf(rowsOf(view!), key(1))
