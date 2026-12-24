@@ -34,6 +34,21 @@
 - Reviewing a parallel session's work: skip typecheck, lint and tests; review
   the code against the spec.
 
+## Session roles
+<!-- kit-onboard: keep -->
+
+Two architect levels (skill `agent-kit:architect`, "Two levels"):
+
+- **`chief-architect`** — the chief architect. It approves and merges every PR
+  itself (`AGENTS.md` § "Git discipline"). A line lead or an executor never
+  runs `pr-gate land`, even where a kit skill says so.
+- **Line leads** — `lead-database` (metadata, rights, database updates, table
+  migration), `lead-server` (documents, registers, object events, agent
+  entrance), `lead-app` (client data, forms, lists, look). A lead is the task
+  architect (`AGENTS.md`) of its line.
+- A task runs in its own session, which the owner starts and may enter; a lead
+  does not run it as its own subagent.
+
 ## Commits
 
 `AGENTS.md` § "Git discipline" applies; it overrides Claude Code's default
