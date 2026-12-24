@@ -2108,6 +2108,22 @@ describe("core model regressions", () => {
     )
   })
 
+  // Вимога виправдовує читання молодого вигляду лише тоді, коли стоїть: спокійний
+  // вигляд без вимоги `return` не читає, і зайве читання суддя ловить.
+  it("catches a read of an idle young view without a requirement (#1323)", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "return", minAge: 1000 },
+    ]
+    const run = (defects: readonly DefectFlag[]) =>
+      withJitter(1, () => modelRun(runModel(steps, false, "full", defects)))
+    await run([])
+    await expect(run(["min-age-ignored"])).rejects.toThrow(
+      "a view younger than the limit was re-read"
+    )
+  })
+
   // #1182: крок `closeInFlight` без запису в дорозі доводить сесію до межі
   // відкинутих (`exhaust`) і чекає понад інтервал. Планувальник виходив за
   // межею для всіх цілей, тож вимога знімка прав стояла з минулим строком.
