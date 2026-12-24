@@ -195,12 +195,10 @@ export interface ReaderTarget extends TargetOwner {
    * generation of the read. A new chain, a purge and a narrowing of rights
    * newer than the read drop them, so the answers in flight write nothing.
    * `epoch` is the start of the attempt in flight; `undefined` in the pause of
-   * a discarded answer, whose repeat starts later.
+   * a discarded answer, whose repeat starts later. Dropped only by
+   * `cancelPages`, apart from the end of the read itself.
    */
-  readonly paging: Map<
-    "after" | "before",
-    { readonly generation: number; epoch: number | undefined }
-  >
+  readonly paging: Map<"after" | "before", PageRead>
   /**
    * Keys an own `create` put first (`client-write.md`, «`create`»): a system re-read takes them as in
    * place — no `needsRefresh` for their position — until a load composes the
@@ -628,6 +626,30 @@ export async function fetchFullAgain(
   return fetchFull(ctx, form, token, own, [], accepted)
 }
 
+/** A window page being read (`ReaderTarget.paging`). */
+export interface PageRead {
+  readonly generation: number
+  epoch: number | undefined
+  /** Settles the attempt in flight as lost; no attempt, or a settled one — nothing. */
+  settleLost: () => void
+}
+
+/**
+ * Скасовує читання сторінок: пізня відповідь нічого не пише, а спроба осідає
+ * для діагностики зараз, а не з відповіддю, якої вже ніхто не чекає. Єдине
+ * місце скасування: інакше спостерігач мусив би вгадувати його причини.
+ */
+export function cancelPages(
+  s: Pick<ReaderTarget, "paging">,
+  directions: readonly ("after" | "before")[] = [...s.paging.keys()]
+) {
+  for (const direction of directions) {
+    const page = s.paging.get(direction)
+    s.paging.delete(direction)
+    page?.settleLost()
+  }
+}
+
 /**
  * Raises the view's requirement «composition not confirmed since `since`»
  * (`client-data.md` «Ціль і вимога»): never lowers a newer one.
@@ -872,7 +894,7 @@ function writePage(
   // не мають блокувати читання нового. Новий ланцюжок — серверний порядок:
   // власні створення вже на своїх місцях.
   if (replace) {
-    s.paging.clear()
+    cancelPages(s)
     s.placed = new Set()
   }
   if (page.position !== "prepend") s.atEnd = page.end

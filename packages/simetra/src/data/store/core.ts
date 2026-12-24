@@ -100,6 +100,7 @@ import type {
 } from "./sync/vocabulary"
 import type { ObjectState } from "./forms"
 import {
+  cancelPages,
   requireConfirmation,
   type ServiceTarget,
   type StoreOps,
@@ -1690,7 +1691,10 @@ export function createCore(options: {
         const pages = [...s.paging].filter(
           ([, page]) => page.epoch !== undefined && page.epoch < at
         )
-        for (const [direction] of pages) s.paging.delete(direction)
+        cancelPages(
+          s,
+          pages.map(([direction]) => direction)
+        )
         const older =
           (state.flight !== undefined && (state.flightEpoch ?? 0) < at) ||
           state.rereadEpochs.some((e) => e < at) ||

@@ -1,6 +1,7 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { coreInternals, type CoreSession } from "../core"
+import type { DefectFlag } from "../defects"
 import { mutationStatus } from "../mutation-status"
 import type { ViewHandle } from "../types"
 import type { ReadCollector } from "./oracles"
@@ -1701,6 +1702,69 @@ describe("core model regressions", () => {
           false
         )
       )
+    )
+  })
+
+  // #1233: `purge` скасовує сторінку в польоті, і ядро одразу читає вигляд за
+  // вимогою складу. Модель вважала сторінку відкритою до відповіді й називала
+  // це читання зайвим.
+  const CANCELLED_PAGE: Step[] = [
+    { t: "sub", v: 12 },
+    { t: "answer", pick: 0, how: "ok", at: 0 },
+    { t: "page", w: 1, dir: "after" },
+    { t: "hide", org: false, k: 0 },
+    { t: "stale", org: false },
+    { t: "answer", pick: 0, how: "forbidden", at: 0 },
+    { t: "onMutation", pick: 0, what: "purge" },
+    { t: "unsub", v: 0, release: true },
+    { t: "return", minAge: 1000 },
+  ]
+  it.each<{ jitter: number; rights: boolean; steps: Step[] }>([
+    {
+      jitter: 1,
+      rights: false,
+      steps: CANCELLED_PAGE,
+    },
+    {
+      jitter: 443293908,
+      rights: true,
+      steps: [
+        { t: "sub", v: 11 },
+        { t: "answer", pick: 0, how: "stale", at: 0 },
+        { t: "gap", k: 0, remove: false },
+        { t: "closeInFlight" },
+        { t: "race", group: 0, settle: "now" },
+        { t: "answer", pick: 0, how: "forbidden", at: 0 },
+        { t: "answer", pick: 2, how: "unavailable", at: 0 },
+        { t: "page", w: 0, dir: "after" },
+        { t: "purgeKey", org: false, k: 0 },
+        { t: "return", minAge: 1000 },
+      ],
+    },
+  ])(
+    "lets a cancelled page free its view for the read of a requirement (#1233, jitter $jitter)",
+    async ({ jitter, rights, steps }) => {
+      await withJitter(jitter, () =>
+        modelRun(runModel(steps, false, "full", [], true, rights))
+      )
+    }
+  )
+
+  // Скасування виправдовує одне читання, а не всі наступні: щойно прочитаний
+  // вигляд молодий, і зайве читання суддя ловить.
+  it("still catches a read of a young view after its page was cancelled (#1233)", async () => {
+    const steps: Step[] = [
+      ...CANCELLED_PAGE,
+      ...Array.from({ length: 6 }, (): Step => {
+        return { t: "answer", pick: 0, how: "ok", at: 0 }
+      }),
+      { t: "return", minAge: 1000 },
+    ]
+    const run = (defects: readonly DefectFlag[]) =>
+      withJitter(1, () => modelRun(runModel(steps, false, "full", defects)))
+    await run([])
+    await expect(run(["min-age-ignored"])).rejects.toThrow(
+      'step 15 {"t":"return","minAge":1000}: a view younger than the limit was re-read'
     )
   })
 
