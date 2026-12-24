@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import {
+  frozenValues,
   CommandFailure,
   catalogIndex,
   readPartToWire,
@@ -1153,7 +1154,12 @@ describe("rowFromMarker", () => {
     const held = {
       key: key(1),
       version: 3,
-      values: { ref: key(1), version: 3, title: "kept", ownerOrg: "old" },
+      values: frozenValues({
+        ref: key(1),
+        version: 3,
+        title: "kept",
+        ownerOrg: "old",
+      }),
     }
     const row = rowFromMarker(entry, held, {
       known: 0,
@@ -1172,7 +1178,7 @@ describe("rowFromMarker", () => {
     const held = {
       key: key(1),
       version: 3,
-      values: { ref: key(1), version: 3 },
+      values: frozenValues({ ref: key(1), version: 3 }),
     }
     expect(rowFromMarker(entry, held, { known: 0 })).toEqual(held)
   })

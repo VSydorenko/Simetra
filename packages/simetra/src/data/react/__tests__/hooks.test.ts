@@ -12,11 +12,12 @@ import {
 } from "react"
 import { renderToString } from "react-dom/server"
 import { hydrateRoot } from "react-dom/client"
-import type {
-  DataTransport,
-  RightsRow,
-  RightsSnapshot,
-  SourceAdapter,
+import {
+  frozenValues,
+  type DataTransport,
+  type RightsRow,
+  type RightsSnapshot,
+  type SourceAdapter,
 } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
@@ -954,7 +955,7 @@ describe("useRow", () => {
     const fresh = fake.row(TASK, key(1))!
     const values = { ...fresh.values }
     delete values.notes
-    const row = { ...fresh, values }
+    const row = { ...fresh, values: frozenValues(values) }
     // Дочитування поля змонтованою карткою стартує мікрозадачею: `act` його
     // чекає, а відповідь тримає сервер.
     await act(async () => {

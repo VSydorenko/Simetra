@@ -1,4 +1,4 @@
-import { READ_BATCH_MAX } from "simetra/model"
+import { frozenValues, READ_BATCH_MAX } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { coreInternals, createCore, inspectCore } from "../core"
 import { keyId } from "../epoch"
@@ -772,7 +772,7 @@ describe("core: the epoch switch", () => {
     const old = {
       key: key(2),
       version: 99,
-      values: { ref: key(2), version: 99, org: S, title: "old" },
+      values: frozenValues({ ref: key(2), version: 99, org: S, title: "old" }),
     }
     expect(receive(h, { rows: [], absent: [key(1)] }, EA)).toBe("discarded")
     expect(receive(h, { rows: [old], absent: [] }, EA)).toBe("discarded")
@@ -794,7 +794,7 @@ describe("core: the epoch switch", () => {
       key: key(1),
       version: 99,
       versionEpoch: EA,
-      values: { ref: key(1), version: 99, org: S, title: "old" },
+      values: frozenValues({ ref: key(1), version: 99, org: S, title: "old" }),
     }
     expect(receive(h, { rows: [old], absent: [] }, null)).toBe("discarded")
     expect(h.handle.getSnapshot().rows[0]).toMatchObject({
@@ -809,7 +809,7 @@ describe("core: the epoch switch", () => {
       key: key(1),
       version: 99,
       versionEpoch: EA,
-      values: { ref: key(1), version: 99, org: S, title: "old" },
+      values: frozenValues({ ref: key(1), version: 99, org: S, title: "old" }),
     }
     expect(receive(h, { rows: [old], absent: [key(2)] }, EB)).toBe("discarded")
     expect(h.handle.getSnapshot().rows).toMatchObject([
@@ -824,7 +824,7 @@ describe("core: the epoch switch", () => {
       key: key(1),
       version: 99,
       versionEpoch: EB,
-      values: { ref: key(1), version: 99, org: S, title: "new" },
+      values: frozenValues({ ref: key(1), version: 99, org: S, title: "new" }),
     }
     const written = new Map([[key(1), { result: "written" }]])
     expect(receive(h, { rows: [fresh], absent: [] }, null)).toEqual(written)

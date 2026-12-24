@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  equalValue,
   NO_FIELD_MUTATIONS,
   computeRowView,
   createRowViews,
@@ -489,5 +490,15 @@ describe("withRefs", () => {
       fields: { notes: carried },
       refs: { org: target },
     })
+  })
+})
+
+// Виняток звірки посеред `commit` зірвав би перечитування.
+describe("equalValue", () => {
+  it("a value nested past the stack equals nothing and does not throw", () => {
+    const deep = () =>
+      JSON.parse('{"a":'.repeat(50_000) + "1" + "}".repeat(50_000)) as unknown
+    expect(equalValue(deep(), deep())).toBe(false)
+    expect(equalValue({ a: [1] }, { a: [1] })).toBe(true)
   })
 })
