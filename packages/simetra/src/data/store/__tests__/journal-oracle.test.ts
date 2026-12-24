@@ -428,6 +428,38 @@ describe("journal model: the judges on every step", () => {
     }
   )
 
+  // #1341, сид 1322425764. Відповідь «рядка немає» стирає чергу ключа, і стерту
+  // відмову дельти забирає новіша позначка, що стоїть зі своєю. Між стиранням і
+  // осіданням сусідньої правки суддя питав її базу, не бачивши стирання, і
+  // вважав вихід дельти безпричинним.
+  it("an erased refusal leaves for a newer refused mark that stays (#1341)", async () => {
+    const states: (string | undefined)[][] = []
+    const mark = (on: boolean): Step => ({ t: "mark", k: 0, mark: on })
+    await runJournal(
+      [
+        { t: "remove", k: 0 },
+        { t: "line", line: 0, field: "qty", value: 1 },
+        mark(false),
+        { t: "field", k: 1, field: "title", value: "a", base: "shown" },
+        { t: "drain" },
+        mark(true),
+        { t: "answer", pick: 0, how: "failed" },
+        mark(false),
+        { t: "act", back: 0, act: "retry", from: "now", source: "status" },
+        mark(false),
+        mark(false),
+      ],
+      false,
+      (facts) => ({
+        act: () => {
+          states.push(facts.calls.map((c) => facts.statusOf(c)?.state))
+        },
+      })
+    )
+    // Перша дія — «Скасувати» зливу над позначкою: доти її відмову видно.
+    expect(states[0]).toEqual(["settled", "failed", "settled"])
+  })
+
   // Сид 140222986: дельта над власником `removed` замінила дельту іншого поля
   // того самого рядка. Стертою відмову робить лише відома відповідь «рядка
   // немає» після її виклику; тоді її покриває будь-який новіший виклик.

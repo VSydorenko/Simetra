@@ -445,7 +445,12 @@ export function journalJudges(): JournalJudges {
         line: c.line,
         values: c.values,
         base: c.baseValues,
-        expected: (f) => bases.baseOf(j(c), f),
+        // База — теж мить: `baseOf` відпускає відмови, що вийшли, тож стирання,
+        // яке їх вивело, класифікатор мусить побачити раніше.
+        expected: (f) => {
+          observe()
+          return bases.baseOf(j(c), f)
+        },
         seen: c.expectedVersion,
         step: c.step,
         before,
