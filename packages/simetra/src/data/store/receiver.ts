@@ -64,6 +64,11 @@ export const REJOIN_JITTER_MS = 2000
 export const RIGHTS_JITTER_MS = 2000
 /** Вікно дедуплікації: стільки останніх `id` повідомлень. */
 export const SEEN_SIGNALS_MAX = 4096
+/**
+ * `liveUpdatesLost` turns `true` after this many milliseconds without a
+ * moment when every held channel was joined.
+ */
+export const LIVE_UPDATES_LOST_MS = 10_000
 
 /** What the receiver needs from the core. */
 export interface ReceiverContext {
@@ -103,6 +108,13 @@ export interface ReceiverContext {
   requestVersion(): void
   /** The transport refused the connection for good: the runtime closes. */
   connectionRefused(): void
+  /** `liveUpdatesLost` changed; called outside any `commit`. */
+  liveUpdatesChanged(): void
+  /**
+   * `stop()` turned `liveUpdatesLost` from `true` to `false`. It may run inside
+   * a `commit`: the core tells the listeners at the flush or at its close.
+   */
+  liveUpdatesStopped(): void
   /**
    * Test-only (`inspectCore().watchSignalReads`): the watcher of the reads a
    * batch starts, `undefined` without one — then nothing is built for it.
@@ -133,6 +145,8 @@ export type SignalRead =
   | { readonly by: "wave"; readonly views: readonly Subset[] }
 
 export interface Receiver {
+  /** `LIVE_UPDATES_LOST_MS` have passed without a moment when every held channel was joined. */
+  readonly liveUpdatesLost: boolean
   /** The set of active views or the rows they show may have changed. */
   touch(): void
   /** A rights snapshot (the first one too) replaced the current one. */
@@ -395,6 +409,38 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   let planned = false
   const { session, limits } = writer
 
+  // Оновлень наживо немає (`realtime.md` «Відмова й розрив»): одна затримка на
+  // приймач, а не на канал. Вона стоїть, доки є неприєднаний канал, і заново
+  // не починається. Відмовлений канал приймач відпускає, тож його тут немає.
+  let lost = false
+  let untilLost: AbortController | undefined
+  const setLost = (next: boolean) => {
+    if (lost === next) return
+    lost = next
+    ctx.liveUpdatesChanged()
+  }
+  // Кличеться після кожної зміни `held`, обриву чи приєднання.
+  const recomputeLive = () => {
+    // Приймач можуть спинити посеред `sync` (синхронний `onError` із
+    // `subscribe`): цикл іде далі й кладе канали в уже очищений `held`.
+    if (stopped) return
+    const unjoined = [...held.keys()].some(
+      (channel) =>
+        session.epochs.joinAt(channel) <= session.epochs.gapAt(channel)
+    )
+    if (!unjoined) {
+      untilLost?.abort()
+      untilLost = undefined
+      return setLost(false)
+    }
+    if (untilLost !== undefined) return
+    const delay = new AbortController()
+    untilLost = delay
+    void session.sleep(LIVE_UPDATES_LOST_MS, delay.signal).then(() => {
+      if (!delay.signal.aborted) setLost(true)
+    })
+  }
+
   // Горизонт витіснення над ключем чи парою, новіший за початок читання
   // (`client-data.md` «Сховища, власність рядка й версія», «Правило версії»):
   // реакція на нього — як у сховищах.
@@ -542,6 +588,10 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   }
 
   const onError = (error: SignalError) => {
+    handleError(error)
+    recomputeLive()
+  }
+  const handleError = (error: SignalError) => {
     if (stopped) return
     // Розрив: рядки каналу (чи всі) не знають, що пропустили (`realtime.md` «Відмова й розрив»).
     if (error.kind === "transport") {
@@ -581,26 +631,29 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // приєднання: `joinAt` каналу — нова епоха (`realtime.md` «Потік»: `recovered` для свіжості не
   // береться), а його об'єкт іде в хвилю приєднання ядра. Знімає позначки
   // лише читання, що почалось після цієї епохи.
+  const handleSubscribed = (channel: string, recovered: boolean) => {
+    if (stopped || !held.has(channel)) return
+    if (rightsTopic(channel) !== undefined) {
+      // Перше приєднання каналу прав — хвиля без об'єкта: вікно між знімком
+      // і підпискою читається разом із приєднаннями каналів змін, тож
+      // запиту понад хвилю немає. Повторне без `recovered` — доказ втрати
+      // сигналів (той самий, що в каналу змін): вимога знімка з джитером,
+      // допущена й на прихованій вкладці; з `recovered` пропущене дійшло.
+      const rejoined = session.epochs.joinAt(channel) > 0
+      session.epochs.join(channel)
+      if (!rejoined) return ctx.joinWave()
+      if (!recovered) ctx.requireRights({ jitter: true, refreshTokens: false })
+      return
+    }
+    const pair = pairOf(channel)
+    if (pair === undefined) return
+    session.epochs.join(channel)
+    ctx.joinWave(pair.object)
+  }
   const offSubscribed = guarded(() =>
     transport.onSubscribed(({ channel, recovered }) => {
-      if (stopped || !held.has(channel)) return
-      if (rightsTopic(channel) !== undefined) {
-        // Перше приєднання каналу прав — хвиля без об'єкта: вікно між знімком
-        // і підпискою читається разом із приєднаннями каналів змін, тож
-        // запиту понад хвилю немає. Повторне без `recovered` — доказ втрати
-        // сигналів (той самий, що в каналу змін): вимога знімка з джитером,
-        // допущена й на прихованій вкладці; з `recovered` пропущене дійшло.
-        const rejoined = session.epochs.joinAt(channel) > 0
-        session.epochs.join(channel)
-        if (!rejoined) return ctx.joinWave()
-        if (!recovered)
-          ctx.requireRights({ jitter: true, refreshTokens: false })
-        return
-      }
-      const pair = pairOf(channel)
-      if (pair === undefined) return
-      session.epochs.join(channel)
-      ctx.joinWave(pair.object)
+      handleSubscribed(channel, recovered)
+      recomputeLive()
     })
   )
 
@@ -1202,6 +1255,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     }
     for (const channel of next)
       if (!held.has(channel) && !refused.has(channel)) join(channel)
+    recomputeLive()
   }
 
   const touch = () => {
@@ -1211,6 +1265,9 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   }
 
   return {
+    get liveUpdatesLost() {
+      return lost
+    },
     touch,
     waitingKeys: () =>
       waiting === undefined
@@ -1290,6 +1347,12 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       guarded(() => offSubscribed?.())
       for (const slot of held.values()) guarded(() => slot.off?.())
       held.clear()
+      untilLost?.abort()
+      untilLost = undefined
+      if (lost) {
+        lost = false
+        ctx.liveUpdatesStopped()
+      }
       // Службові мапи не переживають приймача.
       seen.clear()
       refused.clear()

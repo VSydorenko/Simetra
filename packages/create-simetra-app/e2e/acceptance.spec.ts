@@ -7,6 +7,7 @@
 // читання кожного вигляду, не статична довжина вікна.
 // Сценарії йдуть послідовно; відкликання — останнім, бо міняє права R до кінця
 // прогону воркера.
+import { setTimeout as delay } from "node:timers/promises"
 import type { BrowserContext, Page } from "@playwright/test"
 import { VIEW_SELECTORS } from "@simetrajs/designer/testing"
 import { MAX_BATCH_MS } from "simetra/data"
@@ -15,12 +16,18 @@ import runtimeCatalog from "../template/generated/runtime-catalog.json" with { t
 import { TAB_BUS_CHANNEL } from "../template/src/tab-bus"
 import { revokeRole } from "../scripts/lib/seed.mts"
 import { runTag } from "../../simetra/test/db/connection"
-import { contextWithCookie, freshSession, listRows } from "./browser"
+import {
+  contextWithCookie,
+  freshSession,
+  holdDataFn,
+  listRows,
+} from "./browser"
 import { expect, R_ROWS, signalsOf, test, type App } from "./fixtures"
 import {
   RIGHTS_REACTION_MS,
   SIGNAL_REACTION_MS,
   attachPageLog,
+  parseReadBody,
   boundCondition,
   epochSwitch,
   publicationsOf,
@@ -737,6 +744,16 @@ test.describe("M4 acceptance", () => {
       expect(refused?.code).toBe("command.forbidden")
       expect(await assignment()).toEqual(held)
 
+      // Картка R звужує права останньою, коли кінцевий стан інших уже видно,
+      // а її перечитування запізнюється: проміжний стан не мить, а секунда
+      let narrowCardR = () => {}
+      const others = new Promise<void>((done) => (narrowCardR = done))
+      await holdDataFn(cardR.page, app, (body) =>
+        parseReadBody(body).some((item) => item.type === "rights")
+          ? others
+          : delay(1_000)
+      )
+
       // Відкликання від адміністратора
       const triggerAt = Date.now()
       const noEpochSwitch = await boundAt(all, triggerAt)
@@ -784,7 +801,7 @@ test.describe("M4 acceptance", () => {
           cardR: expect.stringContaining(rRow.description) as unknown,
           paths: all.map((o) => o.path),
         })
-      expect(await regionText(cardR.page, CARD)).toContain(rRow.code)
+      narrowCardR()
 
       // Механізм: кадр прав → читання `rights`, надіслане після нього в межі,
       // несе знімок без `read any` (кожна вкладка — свій рантайм)
@@ -813,6 +830,26 @@ test.describe("M4 acceptance", () => {
           )
         )
         snapshotRead.set(o, verdict.read)
+        if (o === cardR) {
+          // Нові права на мить ховають і власну картку, доки її не перечитано:
+          // кінцевий стан — після них, а не той, що був до них
+          await appliedFrame(o, verdict.read)
+          await expect
+            .poll(
+              async () => {
+                const text = await regionText(cardR.page, CARD)
+                return [rRow.code, rRow.description].filter(
+                  (value) => !text.includes(value)
+                )
+              },
+              {
+                timeout: SIGNAL_REACTION_MS,
+                intervals: [50],
+                message: `${o.path}: the own row is back after the new rights`,
+              }
+            )
+            .toEqual([])
+        }
         if (o !== cardA) continue
         // Картка A — `removed` з перечитування без рядка (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»)
         const reread = o.log.requests.find((q) => {

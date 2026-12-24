@@ -1,5 +1,6 @@
 import { DISCARD_PAUSE_MS } from "../session"
 import type { FakeSource } from "../testing/fake-source"
+import { DEFAULT_CORE_LIMITS } from "../types"
 import type { StampedEvent } from "./oracles"
 import type { AttemptSource } from "./view-facts"
 
@@ -15,12 +16,17 @@ type WaitingKind = "composition-unconfirmed" | "channel-rejoin"
  * Позначку сторінки з ядра (`sync()`) модуль не бере: інакше забута позначка
  * сама себе виправдала б.
  */
-export function trackPageWaits<View extends { readonly targetId: number }>(
+export function trackPageWaits<
+  View extends {
+    readonly targetId: number
+    readonly form: { readonly include: readonly unknown[] }
+  },
+>(
   source: AttemptSource & {
     versionEpochs(): { readonly discards: number }
   },
   reads: { readonly events: readonly StampedEvent[] },
-  fake: Pick<FakeSource, "log" | "rightsLog">,
+  fake: Pick<FakeSource, "log" | "rightsLog" | "inFlight">,
   now: () => number,
   requires: (view: View, kind: WaitingKind) => boolean
 ): (view: View, kind?: WaitingKind) => boolean {
@@ -46,12 +52,17 @@ export function trackPageWaits<View extends { readonly targetId: number }>(
   })
   // Запит відповідає цілим: доки одна його частина (і знімок прав теж) чекає,
   // відповіді на сторінку немає. Спроба без запиту ще стоїть у черзі збирача.
-  const waits = (attempt: number) => {
+  const waits = (attempt: number, view: View) => {
     const sent = new Set(
       reads.events.flatMap((e) => (e.attempt === attempt ? [e.journal] : []))
     )
     return (
       sent.size === 0 ||
+      // Цілі `include`, яких вигляд ще не тримав, сторінка читає другим запитом.
+      // Доки місця обмежувача зайняті, він стоїть у черзі, і фейк його не бачив.
+      (sent.size === 1 &&
+        view.form.include.length > 0 &&
+        fake.inFlight >= DEFAULT_CORE_LIMITS.readParallel) ||
       fake.log.some(
         (part) =>
           sent.has(part.request) &&
@@ -66,7 +77,7 @@ export function trackPageWaits<View extends { readonly targetId: number }>(
   return (view, kind = "composition-unconfirmed") =>
     requires(view, kind) &&
     ([...open].some(
-      ([attempt, id]) => id === view.targetId && waits(attempt)
+      ([attempt, id]) => id === view.targetId && waits(attempt, view)
     ) ||
       [...paused.values()].some(
         (pause) => pause.id === view.targetId && now() < pause.until

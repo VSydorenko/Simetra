@@ -328,25 +328,81 @@ describe("O4: the idle window of a hidden tab", () => {
   })
 
   // Вимога знімка прав від події каналу допущена на прихованій вкладці
-  // (`client-data.md` «Кеш прав клієнта», «Свіжість»): одне читання у вікні
-  // джитера 2000 мс.
-  it.each([
-    { name: "inside the jitter", asks: [0], reads: [1999], red: false },
-    { name: "one read for two asks", asks: [0, 10], reads: [500], red: false },
-    { name: "past the jitter", asks: [0], reads: [2000], red: true },
-    { name: "before the ask", asks: [600], reads: [500], red: true },
-    { name: "without an ask", asks: [], reads: [500], red: true },
-    { name: "a second read", asks: [0, 10], reads: [500, 600], red: true },
-  ])("a rights read of a requirement: $name", ({ asks, reads, red }) => {
+  // (`client-data.md` «Кеш прав клієнта», «Свіжість»): читання, чий крок
+  // почався до кінця вікна джитера 2000 мс, доки прохання не виконано.
+  // Крок — мить його кінця, прохання й читання прав у ньому (`false` — збій).
+  it.each<{
+    name: string
+    before?: { ask?: boolean; read?: boolean }
+    steps: readonly { at: number; read?: boolean }[]
+    red: boolean
+  }>([
+    {
+      name: "inside the jitter",
+      before: { ask: true },
+      steps: [{ at: 1999, read: true }],
+      red: false,
+    },
+    {
+      name: "in a step that began inside the jitter and ended past it",
+      before: { ask: true },
+      steps: [{ at: 1999 }, { at: 9000, read: true }],
+      red: false,
+    },
+    {
+      name: "in a step that began past the jitter",
+      before: { ask: true },
+      steps: [{ at: 2000 }, { at: 2500, read: true }],
+      red: true,
+    },
+    { name: "without an ask", steps: [{ at: 500, read: true }], red: true },
+    {
+      name: "a second one after the answer",
+      before: { ask: true },
+      steps: [
+        { at: 500, read: true },
+        { at: 600, read: true },
+      ],
+      red: true,
+    },
+    {
+      name: "a repeat of a failed one",
+      before: { ask: true },
+      steps: [
+        { at: 500, read: false },
+        { at: 1000, read: true },
+      ],
+      red: false,
+    },
+    {
+      name: "after an answer that came before the window",
+      before: { ask: true, read: true },
+      steps: [{ at: 500, read: true }],
+      red: true,
+    },
+    {
+      name: "after a failure that came before the window",
+      before: { ask: true, read: false },
+      steps: [{ at: 500, read: true }],
+      red: false,
+    },
+  ])("a rights read of a requirement: $name", ({ before, steps, red }) => {
     const f = feed()
     let clock = 0
-    const collector = collectReads(f.source, setup().fake, {
-      standalone: true,
-      clock: () => clock,
-    })
-    collector.idleStep({ quiet: false, idle: true })
-    for (const at of reads) {
-      clock = at
+    const rightsLog: {
+      request: number
+      known: undefined
+      response?: unknown
+    }[] = []
+    const requests: number[] = []
+    const { fake } = setup()
+    const collector = collectReads(
+      f.source,
+      { ...fake, rightsLog, requests, pending: [], inFlight: 0 },
+      { standalone: true, clock: () => clock }
+    )
+    const asks: number[] = []
+    const read = (ok: boolean) => {
       f.emit({
         reason: "requirement",
         requirement: "rights-unconfirmed",
@@ -354,14 +410,30 @@ describe("O4: the idle window of a hidden tab", () => {
         site: "S2",
         request: 1,
       } as ReadEvent)
+      rightsLog.push({
+        request: requests.length,
+        known: undefined,
+        ...(ok ? { response: {} } : {}),
+      })
+      requests.push(1)
     }
-    const problem = collector.idleStep({
-      quiet: true,
-      idle: true,
-      rightsAsked: asks,
+    const step = (quiet: boolean) =>
+      collector.idleStep({ quiet, idle: true, rightsAsked: asks })
+    // Прохання й читання до вікна спокою — у різних кроках.
+    if (before?.ask === true) asks.push(0)
+    step(false)
+    if (before?.read !== undefined) {
+      read(before.read)
+      step(false)
+    }
+    const problems = steps.map(({ at, read: ok }) => {
+      clock = at
+      if (ok !== undefined) read(ok)
+      return step(true)
     })
-    if (red) expect(problem).toMatch(/a read in the idle window: S2/)
-    else expect(problem).toBeUndefined()
+    expect(problems.slice(0, -1)).toEqual(steps.slice(1).map(() => undefined))
+    if (red) expect(problems.at(-1)).toMatch(/a read in the idle window: S2/)
+    else expect(problems.at(-1)).toBeUndefined()
   })
 
   it("only a repeated join of a rights channel without `recovered` asks for the rights", () => {
