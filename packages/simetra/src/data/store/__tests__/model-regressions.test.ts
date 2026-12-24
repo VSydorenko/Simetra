@@ -1783,6 +1783,33 @@ describe("core model regressions", () => {
     await withJitter(775238014, () => modelRun(runModel(steps, false, "full")))
   })
 
+  // #1305: канал прав приєднався повторно без `recovered`, і вимога знімка
+  // читає його у вікні джитера й на прихованій вкладці. О4 знав лише читання.
+  it("admits the rights read a rejoined channel asked for on a hidden tab (#1305)", async () => {
+    const steps: Step[] = [
+      { t: "suspend" },
+      { t: "refreshTokens" },
+      { t: "refreshTokens" },
+      { t: "time", ms: 500 },
+    ]
+    await withJitter(1379813034, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false }
+        )
+      )
+    )
+  })
+
   // #1182: крок `closeInFlight` без запису в дорозі доводить сесію до межі
   // відкинутих (`exhaust`) і чекає понад інтервал. Планувальник виходив за
   // межею для всіх цілей, тож вимога знімка прав стояла з минулим строком.

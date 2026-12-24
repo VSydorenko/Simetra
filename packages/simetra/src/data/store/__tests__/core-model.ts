@@ -78,6 +78,7 @@ import {
 } from "./o3"
 import { judgeFailurePauses, trackDiscardPauses } from "./discard-pause"
 import { trackPageWaits } from "./page-wait"
+import { trackRightsAsks } from "./rights-asks"
 import { trackViews } from "./view-facts"
 import { statusSourceOf } from "../mutation-status"
 import {
@@ -604,6 +605,7 @@ export async function runModelOn(
     syncedViews()
       .get(sub.targetId)
       ?.requirements.some((r) => r.kind === kind) ?? false
+  const rightsAsked = trackRightsAsks(transport, () => clock)
   const heldByPage = trackPageWaits(inspect, reads, fake, () => clock, requires)
   /** Сторінок вікна в польоті (кожен напрям — окремий політ). */
   const pagesFlying = (sub: Subset) =>
@@ -5332,6 +5334,7 @@ export async function runModelOn(
       ? reads.idleStep({
           quiet: s.t === "time" || s.t === "due",
           idle: !core.visible && runs.length === 0,
+          rightsAsked,
         })
       : undefined
     if (idleProblem !== undefined) fail(label, idleProblem)
@@ -5369,7 +5372,6 @@ export async function runModelOn(
             revalidateMs: runInterval,
             releaseDelayMs: DEFAULT_CORE_LIMITS.releaseDelayMs,
             lastJoin: () => joinMark,
-            // Тримач — слухач вигляду з кроків моделі, видимий на видимій вкладці.
             // Власник «відсутній», доки його не прочитано знову після purge.
             ownerPurged: (object, k) =>
               purgedTargets.has(id(object as ObjectName, k)) &&
@@ -6018,11 +6020,6 @@ export const property = (
   )
 
 /**
- * Профіль запису: кроки сигналів, прав і запису разом, з правами й
- * приймачем; половина прогонів — над фейком з `beforeWrite` задач.
- */
-
-/**
  * Профіль ширини: кроки `WIDE_STEP` над профілем запису; половина
  * прогонів — з малою `fullLimit` (`full` понад межу).
  */
@@ -6061,6 +6058,7 @@ export const wideProperty = () =>
       )
   )
 
+/** Профіль запису: сигнали, права й запис; половина прогонів — з `beforeWrite`. */
 export const writeProperty = (judge: boolean) =>
   fc.asyncProperty(
     // Сценарії черги ключа — лише в судженому прогоні: вони виводять на світло дефект
