@@ -1,0 +1,159 @@
+import {
+  compileFilter,
+  encodeItemValue,
+  fieldInfoOf,
+  filterCollator,
+  filterOperatorAllowed,
+  scopeFieldOf,
+  standardElementId,
+  type CatalogEntry,
+  type CatalogEntryAttribute,
+  type CatalogIndex,
+  type Filter,
+  type OrderBy,
+} from "simetra/model"
+import type { RowView } from "simetra/data/react"
+
+/*
+ * Правила швидкого вибору посилання (спека моделі інтерфейсу §5.10): чисті
+ * функції без React. Запит цілі й суддя рядка беруть умову з одного місця
+ * (`refQuery`), тож локальне звуження не розходиться із серверним.
+ */
+
+/** The scope of an edited row: the name of its scope kind and the root key. */
+export interface RowScope {
+  readonly kind: string
+  readonly value: string
+}
+
+/**
+ * The scope of a row of `entry`: `null` — the object has no scope;
+ * `undefined` — it has one, but the value is not known yet.
+ */
+// Два стани, а не один: з `null` пошук цілі йде без звуження, тож невідоме
+// значення під ним показало б рядки чужих скоупів.
+export function rowScopeOf(
+  entry: CatalogEntry,
+  key: string,
+  values: Readonly<Record<string, unknown>>
+): RowScope | null | undefined {
+  if (entry.scopeKindId === undefined) return null
+  const kind = entry.scopeKindName
+  const field = scopeFieldOf(entry)
+  if (kind === undefined || field === undefined) return undefined
+  // Скоуп кореня — він сам: робочі значення ключа не змінюють.
+  const value = field === entry.keyName ? key : values[field]
+  return typeof value === "string" && value !== "" ? { kind, value } : undefined
+}
+
+const presentationOf = (
+  target: CatalogEntry
+): CatalogEntryAttribute | undefined =>
+  target.attributes.find((a) => a.name === target.presentation?.attribute)
+
+/**
+ * The target of a reference that can be picked by typing; `undefined` when the
+ * field only shows it: a reference without a single object target, a target
+ * outside the catalog or one without a text presentation.
+ */
+export function pickableTarget(
+  attribute: CatalogEntryAttribute,
+  catalog: CatalogIndex
+): CatalogEntry | undefined {
+  if (attribute.ref === undefined) return undefined
+  const target = catalog.byId.get(attribute.ref.object)
+  if (target === undefined) return undefined
+  const shown = presentationOf(target)
+  if (shown === undefined || shown.load === "lazy") return undefined
+  return filterOperatorAllowed(shown, "startsWith") ? target : undefined
+}
+
+/**
+ * What to read of the target. `unknownScope` — the target must be narrowed by
+ * the scope of the row, and that scope or the scope field of the target is not
+ * known; `noMatches` — no stored value can start with the text. Neither sends
+ * a request.
+ */
+export type RefQuery =
+  | {
+      readonly state: "query"
+      readonly where?: Filter
+      readonly orderBy: OrderBy
+    }
+  | { readonly state: "unknownScope" }
+  | { readonly state: "noMatches" }
+
+/** Звуження цілі скоупом рядка: умова, «не треба» чи «треба, а нічим». */
+function scopeCondition(
+  attribute: CatalogEntryAttribute,
+  target: CatalogEntry,
+  rowScope: RowScope | null | undefined
+): Filter | "free" | "unknown" {
+  if (target.scopeKindId === undefined) return "free"
+  if (attribute.ref?.crossScope === true) return "free"
+  if (rowScope === null) return "free"
+  // Без імені виду цілі не сказати, чи він той самий: «не знаю» — не «інший».
+  if (rowScope === undefined || target.scopeKindName === undefined) {
+    return "unknown"
+  }
+  if (target.scopeKindName !== rowScope.kind) return "free"
+  const field = scopeFieldOf(target)
+  if (field === undefined) return "unknown"
+  return { attribute: field, op: "eq", value: rowScope.value }
+}
+
+/**
+ * The query of the matches of `text` among the rows of `target`, a target
+ * {@link pickableTarget} gave for `attribute`; an empty text narrows nothing.
+ */
+export function refQuery(
+  attribute: CatalogEntryAttribute,
+  target: CatalogEntry,
+  rowScope: RowScope | null | undefined,
+  text: string
+): RefQuery {
+  const shown = presentationOf(target)
+  if (shown === undefined) return { state: "noMatches" }
+  const scope = scopeCondition(attribute, target, rowScope)
+  if (scope === "unknown") return { state: "unknownScope" }
+  const conditions: Filter[] = scope === "free" ? [] : [scope]
+  // За id, а не за іменем: ім'я реквізиту залежить від стилю проєкту.
+  const markId = standardElementId(target.id, { logicalName: "deletionMark" })
+  const mark = target.attributes.find((a) => a.id === markId)
+  if (mark !== undefined) {
+    conditions.push({ attribute: mark.name, op: "eq", value: false })
+  }
+  if (text !== "") {
+    // Операнд, якого колонка не вміщає, відхиляють і сервер, і обчислювач.
+    if ("error" in encodeItemValue(shown, text, "where", "structural")) {
+      return { state: "noMatches" }
+    }
+    conditions.push({ attribute: shown.name, op: "startsWith", value: text })
+  }
+  const [first, ...rest] = conditions
+  return {
+    state: "query",
+    ...(first === undefined
+      ? {}
+      : { where: rest.length === 0 ? first : { and: conditions } }),
+    orderBy: [{ attribute: shown.name, direction: "asc" }],
+  }
+}
+
+/**
+ * Whether a row of the target may be offered under `where`, the condition of
+ * its {@link refQuery}. The field asks it for every row of every snapshot and
+ * once more on the choice: a view keeps a row that left its filter in place.
+ */
+export function refRowTest(
+  target: CatalogEntry,
+  where: Filter | undefined,
+  sortLanguage: string
+): (row: RowView) => boolean {
+  const matches =
+    where === undefined
+      ? () => true
+      : compileFilter(where, fieldInfoOf(target), filterCollator(sortLanguage))
+  return (row) =>
+    row.state !== "hidden" && row.state !== "removed" && matches(row.values)
+}
