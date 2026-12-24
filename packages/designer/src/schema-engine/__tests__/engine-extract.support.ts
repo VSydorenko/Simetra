@@ -324,8 +324,10 @@ export function unitClasses(
         },
       ],
       primaryKey: { name: "tag_pk", columns: ["id"] },
+      rowLevelSecurity: "enabled",
     }),
     "sql/app/units.sql": [
+      `CREATE POLICY tag_open ON app.tag AS PERMISSIVE FOR ALL TO ${ANON} USING (true) WITH CHECK (true);`,
       "CREATE FUNCTION app.note_count(p_from int, p_note uuid) RETURNS bigint",
       "  LANGUAGE sql STABLE AS $$ SELECT count(*) FROM app.note $$;",
       "ALTER FUNCTION app.note_count(int, uuid) SET search_path = app;",

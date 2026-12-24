@@ -391,7 +391,9 @@ describe.concurrent("promotion lifecycle", () => {
         migrator,
         `create schema if not exists app;
          alter default privileges for role "${session!.role}" in schema app grant select, insert on tables to ${USER};
-         create table app.things (id uuid primary key, title text not null, is_deleted boolean not null default false);`
+         create table app.things (id uuid primary key, title text not null, is_deleted boolean not null default false);
+         alter table app.things enable row level security;
+         create policy things_open on app.things as permissive for all to ${USER} using (true) with check (true);`
       )
       const [holds] = await query<{ writes: boolean }>(
         migrator,
@@ -428,6 +430,7 @@ describe.concurrent("promotion lifecycle", () => {
             title: { to: "standard", name: "description" },
             isDeleted: { to: "standard", name: "deletionMark" },
           },
+          conversions: { "policy:app.things.things_open": "platform" },
         },
         options(dir, migrator)
       )

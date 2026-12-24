@@ -2803,6 +2803,7 @@ describe("reverseGenerate", () => {
           }),
           table("reports", "customer", {
             primaryKey: undefined,
+            rowLevelSecurity: "enabled",
             foreignKeys: [
               {
                 name: "customer_id_fkey",
@@ -2825,6 +2826,7 @@ describe("reverseGenerate", () => {
             "CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions;",
             "COMMENT ON VIEW reports.active IS 'Active';",
             "ALTER DEFAULT PRIVILEGES IN SCHEMA reports GRANT SELECT ON TABLES TO simetra_anon;",
+            "CREATE POLICY customer_open ON reports.customer AS PERMISSIVE FOR ALL TO simetra_anon USING (true) WITH CHECK (true);",
             "CREATE SEQUENCE app.counter;",
             "ALTER SEQUENCE app.counter OWNED BY app.customer.id;",
           ].join("\n")

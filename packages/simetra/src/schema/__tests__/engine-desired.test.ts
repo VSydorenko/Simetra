@@ -21,7 +21,9 @@ async function scopeOf(
     await acceptDebt(
       metaFiles({
         "project.meta.json": project({ defaultSchema }),
-        "custom-tables/Note/Note.meta.json": customTable("Note"),
+        "custom-tables/Note/Note.meta.json": customTable("Note", {
+          rowLevelSecurity: "enabled",
+        }),
         "sql/app/units.sql": sql,
         ...files,
       })
@@ -50,6 +52,7 @@ describe("engineScope", () => {
         'CREATE TRIGGER app_on_user AFTER INSERT ON better_auth."user"',
         "  FOR EACH ROW EXECUTE FUNCTION app.on_user();",
         "GRANT SELECT ON app.note TO simetra_user;",
+        "CREATE POLICY note_open ON app.note AS PERMISSIVE FOR ALL TO simetra_user USING (true) WITH CHECK (true);",
         "",
       ].join("\n")
     )

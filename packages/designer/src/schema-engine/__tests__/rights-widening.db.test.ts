@@ -40,9 +40,19 @@ const close = (signature: string) =>
 const open = (signature: string, role: string) =>
   `GRANT EXECUTE ON FUNCTION ${signature} TO ${role};`
 
+/**
+ * Нотатки під RLS з політикою автора, відкритою ролі запиту: без RLS таблицю з
+ * грантом компілятор відмовляє. Політика стоїть до й після, тож розширює право
+ * лише грант.
+ */
+const NOTES_UNDER_RLS = {
+  [NOTES]: { ...notes({ type: "Text" }), rowLevelSecurity: "enabled" },
+  "sql/app/notes.sql": `CREATE POLICY notes_open ON app.notes AS PERMISSIVE FOR ALL TO ${USER} USING (true) WITH CHECK (true);\n`,
+}
+
 const model = (sql: readonly string[]): Promise<CompiledModel> =>
   compiled({
-    [NOTES]: notes({ type: "Text" }),
+    ...NOTES_UNDER_RLS,
     "sql/app/rights.sql": sql.join("\n"),
   })
 
@@ -187,7 +197,7 @@ describe.concurrent("widened rights", () => {
     }
     const of = (rights: readonly string[]) =>
       compiled({
-        [NOTES]: notes({ type: "Text" }),
+        ...NOTES_UNDER_RLS,
         "pg-enums/Hue/Hue.meta.json": hue,
         "sql/app/rights.sql": [...objects, ...rights].join("\n"),
       })
