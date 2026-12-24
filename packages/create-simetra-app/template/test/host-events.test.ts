@@ -2,6 +2,7 @@
 // Better Auth, подія ядра сервера авторизації, відмова зв'язування. Журнал — процесу
 // (`journal()`), рядки читаються з `process.stdout.write`.
 import { describe, expect, it, vi } from "vitest"
+import { stubAgentOauthKeys } from "./agent-oauth-keys"
 import { useJournalCapture } from "./journal-capture"
 
 // Слухачі пулу — поза екземпляром, як у `runtime.test.ts`
@@ -51,6 +52,24 @@ describe("host.agent-oauth-ephemeral-keys", () => {
       expect(journal.named("host.agent-oauth-ephemeral-keys")).toMatchObject([
         { SeverityText: "WARN" },
       ])
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+
+  // Ключі середовища, які зв'язування не передало б ядру, дали б у розробці
+  // мовчазну підміну ключами процесу
+  it("is silent with keys from the environment", async () => {
+    vi.stubEnv("SIMETRA_APP_ORIGIN", "https://app.test")
+    vi.stubEnv("SIMETRA_AUTH_DATABASE_URL", "postgres://a@h/db")
+    await stubAgentOauthKeys()
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    try {
+      const { agentOauth } = await import("../src/server/agent-oauth")
+      // Ефемерні ключі ядро бере вже на старті, тож подія була б тут
+      await agentOauth()
+      expect(journal.named("host.agent-oauth-ephemeral-keys")).toEqual([])
     } finally {
       vi.clearAllTimers()
       vi.useRealTimers()
