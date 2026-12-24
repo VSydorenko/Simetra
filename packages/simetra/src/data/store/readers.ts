@@ -14,6 +14,7 @@ import {
   type IncludeStep,
   type Included,
 } from "./include"
+import type { Defects } from "./defects"
 import { differentEpochs } from "./epoch"
 import {
   scopeOf,
@@ -130,6 +131,8 @@ export interface ReaderContextBase {
   >
   readonly limits: CoreLimits
   readonly strict: boolean
+  /** Deliberate defects of the model test's self-check. */
+  readonly defects: Defects
   readonly log: (entry: CoreLogEntry) => void
   readonly ops: StoreOps
   objectOf(name: ObjectName): ObjectState
@@ -833,7 +836,8 @@ async function readFull(
     s.window = undefined
     setLayout(s, fullLayout(s, values))
     s.placement.clear()
-    for (const key of s.layout) recordPlacement(s, key)
+    if (!ctx.defects.has("load-places-without-values"))
+      for (const key of s.layout) recordPlacement(s, key)
   }
 }
 
@@ -949,7 +953,8 @@ function writePage(
   // Ключ, що вже стояв у вікні, сюди не входить: його місце вирішила інша
   // сторінка. Ключ, який відповідь несе двічі, стоїть за першою появою, тож її
   // записано останньою.
-  for (const row of [...fresh].reverse())
+  const placed = ctx.defects.has("rearrival-rewrites-place") ? page.rows : fresh
+  for (const row of [...placed].reverse())
     recordPlacement(s, row.key, row.values)
   if (page.position !== "prepend") s.atEnd = page.end
   s.strategy = "window"

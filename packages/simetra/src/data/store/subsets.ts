@@ -1569,7 +1569,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     const shown = e === undefined ? undefined : visibleRow(e)
     if (shown === undefined) return false
     const by = s.placement.get(key)
-    if (by === undefined) return true
+    if (by === undefined) return !ctx.defects.has("unknown-place-in-place")
     const left = placeLeft(s.form, by, shown)
     return (
       left === "order" ||
@@ -1579,6 +1579,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
 
   /** The row of a key `s` holds changed its pair: the values of the old one go. */
   function rowChangedPair(s: Subset, key: Key) {
+    if (ctx.defects.has("pair-change-keeps-place")) return
     s.placement.delete(key)
   }
 
