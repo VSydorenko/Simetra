@@ -438,6 +438,31 @@ describe("RefField — choosing", () => {
       key(3)
     )
   })
+
+  // `mainPresentation: "Code"` з цілим кодом: числового пошуку немає.
+  it("a field of a target presented by a numeric code only shows it", async () => {
+    const o = await mount({
+      value: key(3),
+      target: client({
+        ...UNSCOPED,
+        presentation: { attribute: "code" },
+        attributes: [
+          ...client().attributes,
+          catalogEntryAttribute({
+            name: "code",
+            column: "code",
+            type: "Integer",
+            maxLength: undefined,
+          }),
+        ],
+      }),
+    })
+    expect(o.input).toBeNull()
+    expect(document.querySelector('[data-field="client"]')!.textContent).toBe(
+      key(3)
+    )
+    expect(o.reads()).toEqual([])
+  })
 })
 
 describe("RefField — the scope of the row", () => {
