@@ -121,6 +121,11 @@ const incompatible = (
     ? { status: "incompatible", section }
     : { status: "incompatible", section, id }
 
+const crossScopeRef = withHeader("org", (a) => ({
+  ...a,
+  ref: { ...a.ref!, crossScope: true },
+}))
+
 describe("judgeCatalogCompatibility", () => {
   it("passes a catalog against itself", () => {
     expect(judgeCatalogCompatibility(base, base)).toEqual({
@@ -528,6 +533,19 @@ describe("judgeCatalogCompatibility", () => {
           },
         },
       })),
+      incompatible("objects", OBJECT_ID),
+    ],
+    // `ref` порівнюється цілим: позначка — частина FK, а не підпис.
+    [
+      "crossScope only in the applied ref",
+      base,
+      crossScopeRef,
+      incompatible("objects", OBJECT_ID),
+    ],
+    [
+      "crossScope only in the host ref",
+      crossScopeRef,
+      base,
       incompatible("objects", OBJECT_ID),
     ],
   ])("%s is incompatible", (_, host, applied, expected) => {

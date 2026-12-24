@@ -365,6 +365,18 @@
     overflow-wrap: anywhere;
   }
 
+  /* Стан пошуку в переліку; без тексту місця не займає */
+  .simetra-combobox__status {
+    color: var(--color-text-secondary);
+  }
+
+  .simetra-combobox__status:not(:empty) {
+    display: grid;
+    justify-items: start;
+    gap: var(--spacing);
+    padding: var(--spacing) calc(var(--spacing) * 2);
+  }
+
   /* Смуга повідомлення. Без тону — лише місце для живого регіону */
   .simetra-notice {
     display: flex;

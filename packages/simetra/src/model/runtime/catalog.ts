@@ -109,10 +109,15 @@ export const catalogEntryAttributeSchema = z.strictObject({
   /**
    * Ціль одноцільового `Ref` на об'єкт: id об'єкта моделі й ім'я FK, за яким
    * читання приєднує ціль (`include`). Перерахування, масив і пара FK не
-   * мають, тож і `ref` теж.
+   * мають, тож і `ref` теж. `crossScope` — свідомо міжскоупове посилання:
+   * вибір цілі не звужує її скоупом рядка; ключ є лише коли істина.
    */
   ref: z
-    .strictObject({ object: z.string(), constraint: z.string() })
+    .strictObject({
+      object: z.string(),
+      constraint: z.string(),
+      crossScope: z.literal(true).optional(),
+    })
     .optional(),
   /** Лише ефективно лінивий реквізит шапки: списочне читання його не віддає. */
   load: z.literal("lazy").optional(),
