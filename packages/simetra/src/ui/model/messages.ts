@@ -23,7 +23,7 @@ export const en = {
   "state.copied": "Copied",
   "ref.noMatches": "Nothing found",
   "ref.failed": "Could not load the matches",
-  "ref.denied": "No right to read the list to choose from",
+  "ref.denied": "No right to read the values of this field",
   "ref.unknownScope":
     "The scope of this row is not known yet, so no matches are offered",
   "action.open": "Open",
