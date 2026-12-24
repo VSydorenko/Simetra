@@ -65,6 +65,18 @@ export function useSelectedScope(): SelectedScope {
 }
 
 /**
+ * The one form of the condition «the scope carrier of `entry` equals `value`»,
+ * for the selected scope and the scope of an edited row; `undefined` — the
+ * catalog has no carrier.
+ */
+export function scopeKeyCondition(entry: CatalogEntry, value: string) {
+  const field = scopeFieldOf(entry)
+  return field === undefined
+    ? undefined
+    : ({ attribute: field, op: "eq", value } as const)
+}
+
+/**
  * The condition of the selected scope on the rows of `entry`; `undefined` when
  * it narrows nothing: an object without a scope, a kind that is not selected,
  * or the root of the kind, the list a scope is chosen from.
@@ -76,7 +88,6 @@ export function selectedScopeFilter(
   const kind = entry.scopeKindName
   // `hasOwn`: `constructor` — допустиме ім'я виду, а не його значення.
   if (kind === undefined || !Object.hasOwn(selected, kind)) return undefined
-  const field = scopeFieldOf(entry)
-  if (field === undefined || field === entry.keyName) return undefined
-  return { attribute: field, op: "eq", value: selected[kind]! }
+  if (scopeFieldOf(entry) === entry.keyName) return undefined
+  return scopeKeyCondition(entry, selected[kind]!)
 }

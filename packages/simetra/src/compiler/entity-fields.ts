@@ -28,6 +28,8 @@ export interface ValueSource {
   precision?: number
   scale?: number
   ref?: MetadataRef
+  /** Свідомо міжскоупове посилання; у стандартної колонки не буває. */
+  crossScope?: true
   allowedTypes?: MetadataRef[]
   array?: boolean
   enum?: MetadataRef
