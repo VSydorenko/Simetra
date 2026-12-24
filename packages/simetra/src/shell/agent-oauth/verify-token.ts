@@ -18,7 +18,8 @@ type GrantRow = {
   revoked_at: Date | null
   expires_at: Date
   tenant: string | null
-  is_anonymous: boolean | null
+  // Тип дає парсер пула host-а, тож він не припускається, а перевіряється
+  is_anonymous: unknown
 }
 
 const asArray = (v: unknown): string[] =>
@@ -82,7 +83,9 @@ export function createVerifyAgentToken(
     // Відмови адаптера (анонім, нема закріплення) — тут же, до запису
     // `last_used_at`: відмова не має виглядати використанням гранту.
     // Адаптер перевіряє їх ще раз як другий шар
-    const isAnonymous = row.is_anonymous === true
+    // Сувора перевірка типу (Р-1308-13): звичайний користувач — лише `false` і
+    // `null`, будь-яке інше значення — відмова
+    const isAnonymous = row.is_anonymous !== false && row.is_anonymous !== null
     if (isAnonymous) return null
     if (requiresTenant && typeof pin !== "string") return null
     await pool.query(
