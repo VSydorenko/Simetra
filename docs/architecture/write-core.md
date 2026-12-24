@@ -489,6 +489,10 @@ DEFINER`, `row_security = off`, порожній `search_path`, `EXECUTE` лиш
   відомостей і не підміняє його рядка: `subscription.handler-assigns-record-key`
   (`beforeWriteRecordKey`). Ключ запису тримає лише колонковий грант, а його
   Postgres звіряє зі списком `SET`.
+- Скоупу рядка обробник `beforeWrite` не присвоює в жодному виді, у кореня — його
+  ключа: `subscription.handler-assigns-scope` (`beforeWriteScope`). Скоуп називає
+  команда, і право судять за ним. Прийнятої таблиці правило не стосується: її пише
+  SQL застосунку.
 - `whenChanged` підписки не називає колонок механіки, авторства, розміру й типу
   файлу (`checkSubscriptions`): умова `BEFORE`-тригера рахується з `NEW` після
   попередніх тригерів, тож спрацювання залежало б від їхнього порядку.
