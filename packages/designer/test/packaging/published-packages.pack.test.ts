@@ -421,9 +421,11 @@ console.log(JSON.stringify({ signed, forged }))
         "esm-only",
         "--format",
         "ascii",
-        // Стилі не мають типів і не резолвляться як модуль: їх резолв і
-        // `@import` перевіряє окремий кейс вище
+        // Стилі й `schema.sql` — не JS і типів не мають, як модуль не
+        // резолвляться: стилі та їхній `@import` перевіряє окремий кейс вище,
+        // `schema.sql` — перелік файлів тарболу
         "--exclude-entrypoints",
+        "shell/agent-oauth/schema.sql",
         "ui/styles.css",
         "ui/theme.css",
       ])
@@ -582,7 +584,9 @@ describe("simetra/data", () => {
           !p.startsWith("@tanstack/") &&
           p !== "eslint" &&
           p !== "@base-ui/react" &&
-          p !== "lucide-react"
+          p !== "lucide-react" &&
+          p !== "oidc-provider" &&
+          p !== "srvx"
       ),
       "simetra/model",
     ])
@@ -600,7 +604,11 @@ describe("simetra/data", () => {
     const allowed = new Set([
       ...Object.keys(m.peerDependencies as object).filter(
         (p) =>
-          p !== "@tanstack/react-router" && p !== "centrifuge" && p !== "eslint"
+          p !== "@tanstack/react-router" &&
+          p !== "centrifuge" &&
+          p !== "eslint" &&
+          p !== "oidc-provider" &&
+          p !== "srvx"
       ),
       "simetra/data/react",
       // Порівняння пари «номер і епоха» належить ядру (`rowNewerThanBase`), а
@@ -662,18 +670,23 @@ describe("simetra/data", () => {
     // вхід; shell його не імпортує, але перелік peer-ів ширший за вхід.
     const allowed = new Set([
       ...Object.keys(m.peerDependencies as object).filter(
-        (p) => p !== "eslint"
+        (p) => p !== "eslint" && p !== "oidc-provider" && p !== "srvx"
       ),
       "simetra/data",
       "simetra/data/react",
       "simetra/model",
       "simetra/ui",
     ])
-    // `dist/shell/mcp` — окремий вхід `simetra/shell/mcp` зі своєю перевіркою нижче.
+    // `dist/shell/mcp` і `dist/shell/agent-oauth` — окремі входи зі своїми
+    // перевірками
     const specifiers = [
       ...(await packedSources(tarballs.simetra, "dist/shell/", ".js")),
     ]
-      .filter(([f]) => !f.startsWith("dist/shell/mcp/"))
+      .filter(
+        ([f]) =>
+          !f.startsWith("dist/shell/mcp/") &&
+          !f.startsWith("dist/shell/agent-oauth/")
+      )
       .flatMap(([, source]) => bareSpecifiers(source))
     expect(specifiers).toContain("@tanstack/react-router")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
