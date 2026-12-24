@@ -29,8 +29,8 @@ export interface CardSection {
    * card shows: only then may a full array of the section be built from
    * {@link lines}. `false` also while the lines shown are older than the
    * header (a write or a change raised its version and the re-read has not
-   * landed), while a newer header version is known, and until a read has
-   * given a row version epoch (after a hydration).
+   * landed) and while a newer header version is known. Before the first read
+   * after a hydration it is what the server frame showed.
    */
   readonly complete: boolean
   readonly ownerState: RowState

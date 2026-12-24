@@ -668,6 +668,14 @@ export interface SubsetSnapshot {
    * that is not ready), so `ownerState` is the same on both sides.
    */
   readonly ownerState?: RowState
+  /**
+   * Section views only, next to {@link ownerState} and under its condition:
+   * the lines were confirmed against that header
+   * (`section-store.ts::sectionConfirmed`), so `complete` of the view is the
+   * same on both sides. `SectionSnapshot.complete` is another fact: the store
+   * read all the lines, whatever the header.
+   */
+  readonly linesConfirmed?: true
 }
 
 /**

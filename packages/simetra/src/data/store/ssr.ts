@@ -18,7 +18,7 @@ import {
   type RowEntry,
 } from "./object-store"
 import type { StoreOps } from "./readers"
-import type { SectionEntry } from "./section-store"
+import { sectionConfirmed, type SectionEntry } from "./section-store"
 import type { Scope, Session } from "./session"
 import type { AdoptedView, Subset, SubsetRegistry } from "./subsets"
 import {
@@ -52,7 +52,7 @@ import type {
 
 /** What the snapshot and the hydration need from the core. */
 export interface SsrContext {
-  readonly session: Pick<Session, "epochs" | "acceptEpoch">
+  readonly session: Pick<Session, "epochs" | "acceptEpoch" | "versions">
   readonly objects: ReadonlyMap<ObjectName, ObjectState>
   readonly registry: SubsetRegistry
   readonly ops: StoreOps
@@ -214,7 +214,12 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
     })
 
   const subsets: SubsetSnapshot[] = []
-  const headers: { at: number; o: ObjectState; owner: Key }[] = []
+  const headers: {
+    at: number
+    o: ObjectState
+    owner: Key
+    section: string
+  }[] = []
   const sections: Record<ObjectName, SectionSnapshot[]> = {}
   for (const s of ready) {
     const { spec } = s.form
@@ -239,7 +244,12 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
           ...(entry.staleEpoch === true ? { stale: true as const } : {}),
         })
       }
-      headers.push({ at: subsets.length, o, owner: spec.owner })
+      headers.push({
+        at: subsets.length,
+        o,
+        owner: spec.owner,
+        section: spec.section,
+      })
       subsets.push({ spec })
       continue
     }
@@ -285,8 +295,9 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
   }
 
   // Шапка, яку тримає не готовий вигляд, у знімок не йде: вигляд ТЧ несе
-  // лише її стан, без значень, щоб `ownerState` збігався з серверним.
-  for (const { at, o, owner } of headers) {
+  // лише її стан і суд рядків проти неї, без значень, щоб `ownerState` і
+  // `complete` збігалися з серверними.
+  for (const { at, o, owner, section } of headers) {
     const e = o.rows.get(owner)
     if (e === undefined || placed.get(o.name)?.has(owner) === true) continue
     subsets[at] = {
@@ -297,6 +308,13 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
           : hidesValues(e) || rowOutdated(e)
             ? "stale"
             : "synced",
+      ...(sectionConfirmed(
+        e,
+        o.sections.get(owner, section),
+        ctx.session.versions.current()
+      )
+        ? { linesConfirmed: true as const }
+        : {}),
     }
   }
 
@@ -623,10 +641,16 @@ export function parseSnapshot(
       (spec.kind !== "section" || !ownerStates.includes(sub.ownerState))
     )
       return bad(what`an owner state`)
+    if (
+      sub.linesConfirmed !== undefined &&
+      (spec.kind !== "section" || sub.linesConfirmed !== true)
+    )
+      return bad(what`a confirmation of lines`)
     parsedSubsets.push({
       form,
       state: {
         ownerState: sub.ownerState,
+        linesConfirmed: sub.linesConfirmed === true,
         layout,
         unshown,
         misplaced,

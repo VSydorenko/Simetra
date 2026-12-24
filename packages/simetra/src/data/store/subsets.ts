@@ -16,7 +16,12 @@ import {
 import type { Defects } from "./defects"
 import { formOf, type Form, type ObjectState } from "./forms"
 import { includeKeys, refsOf } from "./include"
-import { changesObjectOf, lazyFieldStale, visibleRow } from "./object-store"
+import {
+  changesObjectOf,
+  epochProves,
+  lazyFieldStale,
+  visibleRow,
+} from "./object-store"
 import { sectionConfirmed, sectionLinesStale } from "./section-store"
 import {
   cancelPages,
@@ -221,6 +226,7 @@ export interface AdoptedView {
   readonly atEnd: boolean
   readonly truncated: boolean
   readonly ownerState: RowState | undefined
+  readonly linesConfirmed: boolean
   /** The epoch of the hydration: the read epoch of a section it brings. */
   readonly at: number
 }
@@ -1512,6 +1518,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       purged: false,
       hydrated: false,
       headerState: undefined,
+      hydratedConfirmed: undefined,
       answerRejected: false,
     }
     subsets.set(form.specKey, s)
@@ -1597,12 +1604,16 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       section = {
         ownerVersion: hidden ? undefined : entry?.ownerVersion,
         // Факт сховища «рядки прочитано повністю» лишається істинним і тоді,
-        // коли шапка вже новіша за них: вигляд судить їх проти шапки.
-        complete: sectionConfirmed(
-          o.rows.get(spec.owner),
-          entry,
-          ctx.session.versions.current()
-        ),
+        // коли шапка вже новіша за них: вигляд судить їх проти шапки. Суд
+        // сервера діє над тими самими рядками, доки його не погасить
+        // `fadeHydratedConfirmed`.
+        complete:
+          (entry !== undefined && entry === s.hydratedConfirmed) ||
+          sectionConfirmed(
+            o.rows.get(spec.owner),
+            entry,
+            ctx.session.versions.current()
+          ),
         lines: hidden ? NO_LINES : (entry?.lines ?? NO_LINES),
         // Без шапки в сховищі стан власника невідомий. `RowState` не має
         // `hidden`: схована шапка — застарілий власник, як і до варіанта
@@ -1709,6 +1720,26 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     }
     // Цілі `include`: зміна будь-якого рядка цільового об'єкта.
     return s.form.include.some((step) => (rows.get(step.target)?.size ?? 0) > 0)
+  }
+
+  /**
+   * Суд сервера над рядками ТЧ гасне назавжди, щойно з'явилась шапка (далі
+   * вона може й піти зі сховища) чи стала відомою інша епоха версій, ніж у
+   * рядків: перша епоха сесії записів сховища не чіпає, тож за записом цього
+   * не видно.
+   */
+  function fadeHydratedConfirmed(s: Subset) {
+    const lines = s.hydratedConfirmed
+    const { spec, object } = s.form
+    if (lines === undefined || spec.kind !== "section") return
+    const current = ctx.session.versions.current()
+    if (
+      object.rows.get(spec.owner) === undefined &&
+      (current === null || epochProves(lines.versionEpoch, current))
+    )
+      return
+    s.hydratedConfirmed = undefined
+    s.targetState = derivedInputChanged(s.targetState, "affected")
   }
 
   function queueCheck(s: Subset, held: boolean, why: ReadWhy) {
@@ -1929,6 +1960,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           readStart: state.at,
         })
         s.headerState = state.ownerState
+        s.hydratedConfirmed = state.linesConfirmed
+          ? o.sections.get(spec.owner, spec.section)
+          : undefined
       }
       s.loaded = true
       s.settled = true
@@ -1965,6 +1999,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         // `sync()` бачить її одразу, і в цілі без слухачів теж (рядок 17).
         placeBehindHeader(s)
         placeOwnerHeader(s)
+        fadeHydratedConfirmed(s)
         if (!closing && snapshotFresh(s) && !affected(s)) continue
         // Уже застарілий кеш ревізії не потребує: повторний рух нічого не
         // змінив би.

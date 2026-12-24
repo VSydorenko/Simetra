@@ -213,6 +213,14 @@ export interface ReaderTarget extends TargetOwner {
    */
   headerState: RowState | undefined
   /**
+   * Section form only: the store entry of the lines a snapshot brought
+   * confirmed against a header the store does not hold. The view is complete
+   * by it only while the store holds this very entry and still no header:
+   * every write, reset or epoch switch replaces the entry, and a header that
+   * came once drops the fact for good.
+   */
+  hydratedConfirmed: SectionEntry | undefined
+  /**
    * The answer being applied rejected a row and raised the requirement
    * «composition not confirmed»
    * (П15). Its reader sets it, a page flight resets it before the write and
