@@ -184,7 +184,7 @@ export function checkLinks(
   ]
   return {
     diagnostics,
-    adoptedReaders: adoptedReaders(objects, project, scope),
+    adoptedReaders: adoptedReaders(objects, project, physical.tables, scope),
   }
 }
 

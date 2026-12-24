@@ -57,13 +57,13 @@ import { principalProvisionFunctionName } from "./rights/principal-names"
 import { effectsFunctionName } from "./rights/effects-names"
 import { isUsers, writesByCommand } from "./rights/facts"
 import {
-  isDeclaredTable,
   mainTableIn,
   RECORDER_POSTED,
   type ModelStageResult,
 } from "./stages/model"
 import { usersCatalogOf } from "./stages/standard-targets"
 import { functionIdentity } from "./sql/identity"
+import { kindTables } from "./sql/kind-tables"
 import { isMovementQuery, type SqlUnit } from "./sql/units"
 import { findStyleFreeColumn, recordColumnsOf } from "./standard-column"
 import { objectKey, type ParsedObject } from "./stages/files"
@@ -1770,19 +1770,9 @@ export function eventSubscriptionContracts(
   project: Pick<Project, "defaultSchema">,
   adoptedReaders: ReadonlySet<string>
 ): EventSubscriptionContract[] {
-  const kinds = new Set(
-    objects.filter((o) => !isDeclaredTable(o)).map((o) => o.id ?? "")
-  )
   // Таблиця провайдера в знімку не стоїть, а прийняту агентові закриває її
   // власна межа: запобіжник потрібен лише таблиці виду.
-  const isKindTable = (schema: string, name: string) =>
-    physical.tables.some(
-      (t) =>
-        t.schema === schema &&
-        t.name === name &&
-        isObjectTable(t) &&
-        kinds.has(t.origin.objectId)
-    )
+  const kinds = kindTables(objects, physical.tables).qualified
   return objects
     .flatMap((object): EventSubscriptionContract[] => {
       const spec = KIND_REGISTRY[object.kind].subscription?.(object.data)
@@ -1814,7 +1804,7 @@ export function eventSubscriptionContracts(
             whenChanged: (spec.whenChanged ?? []).flatMap((name) => [
               ...must(columns.get(name)),
             ]),
-            ...(reads && isKindTable(schema, table)
+            ...(reads && kinds.has(`${schema}.${table}`)
               ? { agentGuard: true as const }
               : {}),
           })),

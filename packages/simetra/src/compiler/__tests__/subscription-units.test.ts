@@ -631,6 +631,45 @@ describe("the agent guard of a handler that reads an adopted table", () => {
     ])
   })
 
+  // Приведення до домену виконує його `CHECK`, а типів суддя голів не
+  // відстежує: такий домен робить читачем кожен обробник проєкту.
+  describe("a domain whose CHECK reads a table", () => {
+    const TWO = {
+      [COUNT_COMMENT_SQL_FILE]:
+        handler("count_comment", "NULL;") + handler("idle", "NULL;"),
+    }
+    const ON_TASK = sub(9901, "Idle", "idle", "beforeDelete", {
+      kind: "Document",
+      name: "Task",
+    })
+    const domain = (table: string) => ({
+      "sql/public/seen.sql":
+        `CREATE FUNCTION public.seen(p bigint) RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT p > 0 OR EXISTS (SELECT 1 FROM public.${table}) $$;\n` +
+        "CREATE DOMAIN public.seen_number AS bigint CHECK (public.seen(VALUE));\n",
+    })
+
+    it("guards the table of every handler, though no handler reads it", async () => {
+      expect(
+        await triggersOf({ ...TWO, ...domain("comment_counter") }, RLS, ON_TASK)
+      ).toEqual([
+        tree(TRIGGER("DELETE", "task")),
+        tree(TRIGGER("INSERT OR UPDATE")),
+      ])
+    })
+
+    it.each([
+      ["reads only a kind table", "region", RLS],
+      ["reads an adopted table without RLS", "comment_counter", {}],
+    ] as [string, string, Layer][])(
+      "guards nothing when it %s",
+      async (_, table, layer) => {
+        expect(
+          await guardUnits({ ...TWO, ...domain(table) }, layer, ON_TASK)
+        ).toEqual([])
+      }
+    )
+  })
+
   it("a subscription may not take the name of the guard", async () => {
     const taken = sub(9901, "Reads", "reads", "onWrite")
     const [file] = Object.keys(taken)
