@@ -1,8 +1,5 @@
 import {
-  compileFilter,
   encodeItemValue,
-  fieldInfoOf,
-  filterCollator,
   filterOperatorAllowed,
   scopeFieldOf,
   standardElementId,
@@ -13,11 +10,12 @@ import {
   type OrderBy,
 } from "simetra/model"
 import type { RowView } from "simetra/data/react"
+import { scopeKeyCondition } from "../selected-scope"
 
 /*
  * Правила швидкого вибору посилання (спека моделі інтерфейсу §5.10): чисті
- * функції без React. Запит цілі й суддя рядка беруть умову з одного місця
- * (`refQuery`), тож локальне звуження не розходиться із серверним.
+ * функції без React. Запит цілі й суддя рядка беруть скоуп і позначку з одного
+ * місця (`narrowing`), тож суддя не розходиться із запитом.
  */
 
 /** The scope of an edited row: the name of its scope kind and the root key. */
@@ -83,12 +81,18 @@ export type RefQuery =
   | { readonly state: "unknownScope" }
   | { readonly state: "noMatches" }
 
+type Equality = {
+  readonly attribute: string
+  readonly op: "eq"
+  readonly value: string | boolean
+}
+
 /** Звуження цілі скоупом рядка: умова, «не треба» чи «треба, а нічим». */
 function scopeCondition(
   attribute: CatalogEntryAttribute,
   target: CatalogEntry,
   rowScope: RowScope | null | undefined
-): Filter | "free" | "unknown" {
+): Equality | "free" | "unknown" {
   if (target.scopeKindId === undefined) return "free"
   if (attribute.ref?.crossScope === true) return "free"
   if (rowScope === null) return "free"
@@ -97,9 +101,28 @@ function scopeCondition(
     return "unknown"
   }
   if (target.scopeKindName !== rowScope.kind) return "free"
-  const field = scopeFieldOf(target)
-  if (field === undefined) return "unknown"
-  return { attribute: field, op: "eq", value: rowScope.value }
+  return scopeKeyCondition(target, rowScope.value) ?? "unknown"
+}
+
+/**
+ * Умови цілі, що не залежать від тексту: скоуп і позначка; `undefined` —
+ * звузити скоупом треба, а нічим.
+ */
+function narrowing(
+  attribute: CatalogEntryAttribute,
+  target: CatalogEntry,
+  rowScope: RowScope | null | undefined
+): Equality[] | undefined {
+  const scope = scopeCondition(attribute, target, rowScope)
+  if (scope === "unknown") return undefined
+  const conditions = scope === "free" ? [] : [scope]
+  // За id, а не за іменем: ім'я реквізиту залежить від стилю проєкту.
+  const markId = standardElementId(target.id, { logicalName: "deletionMark" })
+  const mark = target.attributes.find((a) => a.id === markId)
+  if (mark !== undefined) {
+    conditions.push({ attribute: mark.name, op: "eq", value: false })
+  }
+  return conditions
 }
 
 /**
@@ -114,15 +137,9 @@ export function refQuery(
 ): RefQuery {
   const shown = presentationOf(target)
   if (shown === undefined) return { state: "noMatches" }
-  const scope = scopeCondition(attribute, target, rowScope)
-  if (scope === "unknown") return { state: "unknownScope" }
-  const conditions: Filter[] = scope === "free" ? [] : [scope]
-  // За id, а не за іменем: ім'я реквізиту залежить від стилю проєкту.
-  const markId = standardElementId(target.id, { logicalName: "deletionMark" })
-  const mark = target.attributes.find((a) => a.id === markId)
-  if (mark !== undefined) {
-    conditions.push({ attribute: mark.name, op: "eq", value: false })
-  }
+  const narrowed = narrowing(attribute, target, rowScope)
+  if (narrowed === undefined) return { state: "unknownScope" }
+  const conditions: Filter[] = [...narrowed]
   if (text !== "") {
     // Операнд, якого колонка не вміщає, відхиляють і сервер, і обчислювач.
     if ("error" in encodeItemValue(shown, text, "where", "structural")) {
@@ -141,19 +158,20 @@ export function refQuery(
 }
 
 /**
- * Whether a row of the target may be offered under `where`, the condition of
- * its {@link refQuery}. The field asks it for every row of every snapshot and
- * once more on the choice: a view keeps a row that left its filter in place.
+ * Whether a row of the target may be offered: it has values, and they still
+ * meet the scope and the deletion mark of its {@link refQuery}. The text is
+ * judged by the server only. The field asks it for every row of every
+ * snapshot: a view keeps a row that left its filter in place.
  */
 export function refRowTest(
+  attribute: CatalogEntryAttribute,
   target: CatalogEntry,
-  where: Filter | undefined,
-  sortLanguage: string
+  rowScope: RowScope | null | undefined
 ): (row: RowView) => boolean {
-  const matches =
-    where === undefined
-      ? () => true
-      : compileFilter(where, fieldInfoOf(target), filterCollator(sortLanguage))
+  const narrowed = narrowing(attribute, target, rowScope)
   return (row) =>
-    row.state !== "hidden" && row.state !== "removed" && matches(row.values)
+    narrowed !== undefined &&
+    row.state !== "hidden" &&
+    row.state !== "removed" &&
+    narrowed.every((c) => row.values[c.attribute] === c.value)
 }

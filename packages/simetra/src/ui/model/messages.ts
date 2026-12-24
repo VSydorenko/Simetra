@@ -22,7 +22,6 @@ export const en = {
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
   "ref.noMatches": "Nothing found",
-  "ref.refine": "No matches yet — type more of the name",
   "ref.failed": "Could not load the matches",
   "ref.denied": "No right to read the list to choose from",
   "ref.unknownScope":
@@ -116,7 +115,6 @@ export const uk: Record<MessageKey, string> = {
   "state.problemRows": "Рядки з проблемою",
   "state.copied": "Скопійовано",
   "ref.noMatches": "Нічого не знайдено",
-  "ref.refine": "Збігів поки немає, уточніть текст",
   "ref.failed": "Не вдалося завантажити збіги",
   "ref.denied": "Немає права читати перелік для вибору",
   "ref.unknownScope":

@@ -15,7 +15,6 @@ import {
 // Каталог — артефакт збірки, а не стан сесії: хости читають його з власного
 // контексту, тож колонки є й тоді, коли рантайму даних ще чи вже немає.
 const CatalogContext = createContext<CatalogIndex | null>(null)
-const SortLanguageContext = createContext<string | null>(null)
 
 /** Provides the client catalog (`client-catalog.json`) to T5 hosts. */
 export function CatalogProvider(props: {
@@ -29,11 +28,7 @@ export function CatalogProvider(props: {
   return createElement(
     CatalogContext.Provider,
     { value: index },
-    createElement(
-      SortLanguageContext.Provider,
-      { value: props.catalog.sortLanguage },
-      props.children
-    )
+    props.children
   )
 }
 
@@ -46,19 +41,6 @@ export function useCatalogIndex(): CatalogIndex {
     throw new Error("useCatalogEntry requires a CatalogProvider")
   }
   return index
-}
-
-/**
- * Внутрішній доступ до мови сортування бази: нею T5 порівнює рядки так само,
- * як сервер; не публічний API.
- */
-export function useSortLanguage(): string {
-  const language = useContext(SortLanguageContext)
-  // Типової мови немає: з нею локальні збіги розійшлися б із серверними.
-  if (language === null) {
-    throw new Error("useCatalogEntry requires a CatalogProvider")
-  }
-  return language
 }
 
 /**

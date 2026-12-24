@@ -7,7 +7,6 @@ import {
   standardElementId,
   type CatalogEntry,
   type CatalogEntryAttribute,
-  type SourceAdapter,
 } from "simetra/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import { createDataRuntime } from "../../../data/runtime/runtime"
@@ -18,10 +17,7 @@ import {
   settle,
   task,
 } from "../../../data/store/__tests__/core-support"
-import {
-  createFakeSource,
-  type FakeSource,
-} from "../../../data/store/testing/fake-source"
+import { createFakeSource } from "../../../data/store/testing/fake-source"
 import { serverEvents } from "../../../data/store/testing/server-events"
 import {
   createTestRuntime,
@@ -107,10 +103,8 @@ interface Options {
   rowScope?: RowScope | null
   row?: RowView | null
   residency?: "full"
-  fullLimit?: number
   limits?: Partial<CoreLimits>
   mode?: "manual"
-  adapter?: (fake: FakeSource) => SourceAdapter
   refused?: boolean
 }
 
@@ -140,7 +134,6 @@ async function mount(options: Options = {}) {
   const { runtime } = createTestRuntime({
     fake,
     catalog,
-    ...(options.adapter === undefined ? {} : { adapter: options.adapter }),
     ...(options.limits === undefined ? {} : { limits: options.limits }),
     create: (wired) =>
       createDataRuntime({
@@ -149,9 +142,6 @@ async function mount(options: Options = {}) {
         ...(options.residency === undefined
           ? {}
           : { residency: { [CLIENT]: options.residency } }),
-        ...(options.fullLimit === undefined
-          ? {}
-          : { fullLimit: options.fullLimit }),
       }),
   })
   cleanups.push(() => runtime.dispose())
@@ -246,12 +236,6 @@ const type = async (o: Mounted, value: string) => {
 /** The pause of typing passes, and the reads it started are answered. */
 const pause = async (ms = 300) => {
   await act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
-  // Дочитування поле ставить наступним тактом після знімка, тож кожна
-  // відповідь тягне ще один крок.
-  for (let step = 0; step < 4; step++) {
-    await flush()
-    await act(async () => void (await vi.advanceTimersByTimeAsync(10)))
-  }
   await flush()
 }
 const open = (o: Mounted) => press(o, "ArrowDown")
@@ -503,7 +487,7 @@ describe("RefField — what the list does not offer", () => {
     expect(offered()).toEqual(rest)
   })
 
-  it("a row that left the typed text is not offered", async () => {
+  it("leaves the text to the server: a renamed row stays until the next query", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const o = await mount({
       target: client(),
@@ -514,6 +498,9 @@ describe("RefField — what the list does not offer", () => {
     expect(offered()).toEqual(["Alpha", "Alto"])
     await act(() => o.events.foreignChange(CLIENT, key(2), { title: "Gamma" }))
     await flush()
+    expect(offered()).toEqual(["Alpha", "Gamma"])
+    await type(o, "Alp")
+    await pause()
     expect(offered()).toEqual(["Alpha"])
   })
 })
@@ -528,6 +515,8 @@ describe("RefField — reads", () => {
       await pause(100)
     }
     expect(o.reads()).toEqual([marked])
+    // Поки триває пауза, стоїть відповідь на попередній текст.
+    expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
     await pause()
     expect(o.reads()).toEqual([
       marked,
@@ -566,83 +555,23 @@ describe("RefField — reads", () => {
     expect(await changed("Alto 2")).toBe(0)
   })
 
-  it("a full set under the limit is narrowed in memory", async () => {
+  it("searches a target with residency full by a window on the server", async () => {
     vi.useFakeTimers()
-    const o = await mount({ target: client(UNSCOPED), residency: "full" })
-    await type(o, "Al")
-    await pause()
-    await type(o, "Alt")
-    await pause()
-    expect(offered()).toEqual(["Alto"])
-    expect(o.reads()).toHaveLength(1)
-  })
-
-  /** 30 rows of `a…`; the match stands past the limit of the full set. */
-  const beyond = (match: number): Seed[] =>
-    Array.from({ length: 30 }, (_, i): Seed => [
-      i + 1,
-      i + 1 === match ? "zz" : `a${String(i + 1).padStart(2, "0")}`,
-    ])
-  const overLimit = (match: number) =>
-    mount({
-      target: client(UNSCOPED),
-      seed: beyond(match),
-      residency: "full",
-      fullLimit: 4,
-      limits: { fullPageSize: 2, windowPage: 4 },
-    })
-
-  it("finds a row past the limit of a full set", async () => {
-    vi.useFakeTimers()
-    const o = await overLimit(7)
-    await type(o, "zz")
-    await pause()
-    expect(offered()).toEqual(["zz"])
-    // Сам вигляд `full` тексту не шле: його несе лише дочитана сторінка.
-    const searched = o
-      .reads()
-      .map((where) => JSON.stringify(where ?? null).includes("startsWith"))
-    expect(searched.filter(Boolean)).toHaveLength(1)
-    expect(searched.at(-1)).toBe(true)
-  })
-
-  it("asks for two pages of one text and no more, then asks to refine", async () => {
-    vi.useFakeTimers()
-    // Сервер, що тексту в умові не бачить: кожна сторінка приносить нові
-    // рядки, жоден з яких не збігається, і кінця все немає.
-    let searched = 0
-    const unaware = (value: unknown): unknown => {
-      if (Array.isArray(value)) {
-        return value
-          .filter((v) => (v as { op?: string }).op !== "startsWith")
-          .map(unaware)
-      }
-      if (typeof value !== "object" || value === null) return value
-      return Object.fromEntries(
-        Object.entries(value).map(([name, v]) => [name, unaware(v)])
-      )
-    }
     const o = await mount({
       target: client(UNSCOPED),
-      seed: beyond(30),
       residency: "full",
-      fullLimit: 4,
-      limits: { fullPageSize: 2, windowPage: 4 },
-      adapter: (fake) => ({
-        capabilities: fake.adapter.capabilities,
-        read: (items, readOptions) => {
-          if (JSON.stringify(items).includes("startsWith")) searched++
-          return fake.adapter.read(unaware(items) as typeof items, readOptions)
-        },
-      }),
+      limits: { windowPage: 2 },
     })
-    await type(o, "zz")
+    await open(o)
+    // Вікно бере одну сторінку; `full` дочитав би всю множину.
+    expect(offered()).toEqual(["Alpha", "Alto"])
+    await type(o, "Be")
     await pause()
-    await pause(2_000)
-    // Сам вигляд `full` читає без умови, тож обидва — дочитування поля.
-    expect(searched).toBe(2)
-    expect(status()).toBe("No matches yet — type more of the name")
-    expect(offered()).toEqual([])
+    expect(offered()).toEqual(["Beta"])
+    expect(o.reads()).toEqual([
+      marked,
+      { and: [marked, { attribute: "title", op: "startsWith", value: "Be" }] },
+    ])
   })
 })
 

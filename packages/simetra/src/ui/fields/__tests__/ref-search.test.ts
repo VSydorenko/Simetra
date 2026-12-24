@@ -218,44 +218,30 @@ describe("refRowTest", () => {
   ]
   const offered = (
     attribute: CatalogEntryAttribute,
-    text: string,
-    language = "en-US"
-  ) => {
-    const query = refQuery(attribute, same, inA, text)
-    if (query.state !== "query") throw new Error(query.state)
-    return rows
-      .filter(refRowTest(same, query.where, language))
+    entry = same,
+    rowScope: RowScope = inA
+  ) =>
+    rows
+      .filter(refRowTest(attribute, entry, rowScope))
       .map((row) => Number(row.key.slice(-2)))
-  }
 
+  // Тексту суддя не судить: «Beta» під будь-яким набраним лишається, доки
+  // сервер не відповів на новий запит.
   it("лишає рядки скоупу без позначених, схованих і прибраних", () => {
-    expect(offered(plain, "")).toEqual([1, 2, 3, 8])
-    expect(offered(crossScope, "")).toEqual([1, 2, 3, 4, 8])
+    expect(offered(plain)).toEqual([1, 2, 3, 8])
+    expect(offered(crossScope)).toEqual([1, 2, 3, 4, 8])
   })
 
-  it("звужує текстом без огляду на регістр", () => {
-    expect(offered(plain, "ac")).toEqual([1, 2])
-    expect(offered(crossScope, "ac")).toEqual([1, 2, 4])
+  it("без скоупу й реквізиту позначки відкидає лише рядки без значень", () => {
+    const entry = target({
+      ...unscoped,
+      attributes: [target().attributes[1]!],
+    })
+    expect(offered(plain, entry)).toEqual([1, 2, 3, 4, 5, 8])
   })
 
-  it("згортає регістр мовою каталогу", () => {
-    const row = values(9, "Isparta")
-    const byLanguage = (language: string) => {
-      const query = refQuery(plain, same, inA, "isp")
-      if (query.state !== "query") throw new Error(query.state)
-      return refRowTest(same, query.where, language)(row)
-    }
-    expect(byLanguage("en-US")).toBe(true)
-    // Турецька `I` згортається в `ı`, а не в `i`.
-    expect(byLanguage("tr-TR")).toBe(false)
-  })
-
-  it("без умови відкидає лише рядки без значень", () => {
-    expect(
-      rows
-        .filter(refRowTest(same, undefined, "en-US"))
-        .map((row) => Number(row.key.slice(-2)))
-    ).toEqual([1, 2, 3, 4, 5, 8])
+  it("невідомий скоуп, яким треба звузити, не пропонує нічого", () => {
+    expect(rows.filter(refRowTest(plain, same, undefined))).toEqual([])
   })
 })
 
