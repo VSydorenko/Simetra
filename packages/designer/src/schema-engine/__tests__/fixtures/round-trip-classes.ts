@@ -11,6 +11,7 @@ import {
   type CatalogShape,
   type CatalogTable,
 } from "../../../../../simetra/test/support"
+import { agentBoundary } from "../../../__tests__/support/agent-boundary"
 
 /**
  * Незалежний оракул round-trip (спека П2 §9): форма `pg_catalog`, яку
@@ -228,10 +229,6 @@ function table(shape: OracleShape, qualified: string): CatalogTable {
   return found
 }
 
-/** Умова межі агента у формі, яку друкує каталог. */
-const AGENT_BOUNDARY =
-  "( SELECT (NOT COALESCE(((NULLIF(current_setting('request.jwt.claims'::text, true), ''::text))::jsonb ? 'act'::text), false)))"
-
 /**
  * Фікстура класу: SQL цілі, керовані схеми й проєкція властивості класу з
  * оракула. Тест вимагає `expected` і в цілі, і в тіні після round-trip:
@@ -255,8 +252,7 @@ export interface ClassFixture {
 
 /**
  * Одиниці платформи, яких чужа база не мала: перший план після прийому створює
- * рівно їх. Тексти — літерали: спільний із генератором рядок не помітив би його
- * помилки.
+ * рівно їх.
  */
 export interface Gain {
   actions: string[]
@@ -276,6 +272,7 @@ export function classFixtures(): ClassFixture[] {
   // `sub` сесії й форма, яку для нього віддає `pg_get_expr`, — спільний
   // помічник фікстур (форма `current_user_id()` платформи)
   const subject = claimSubject()
+  const boundary = agentBoundary("app", "diary")
   return [
     {
       name: "expression and partial indexes",
@@ -540,23 +537,10 @@ export function classFixtures(): ClassFixture[] {
           },
         ],
       },
-      // Межа агента (`docs/architecture/rights.md` «Act-as і закріплення»)
       gained: {
-        actions: [
-          `CREATE POLICY "diary_agent" ON "app"."diary" AS RESTRICTIVE FOR ALL TO "simetra_anon", "simetra_command", "simetra_user" USING (${AGENT_BOUNDARY})`,
-        ],
-        identities: ["policy:app.diary.diary_agent"],
-        policies: [
-          {
-            table: "app.diary",
-            name: "diary_agent",
-            command: "*",
-            permissive: false,
-            roles: ["simetra_anon", "simetra_command", "simetra_user"],
-            using: AGENT_BOUNDARY,
-            check: null,
-          },
-        ],
+        actions: [boundary.action],
+        identities: [boundary.identity],
+        policies: [boundary.policy],
       },
     },
     {
