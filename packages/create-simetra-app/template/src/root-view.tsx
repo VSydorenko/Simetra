@@ -7,7 +7,13 @@ import {
 import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { routerNavigation } from "simetra/shell"
-import { Button, NavigationProvider, Notice, RefusalText } from "simetra/ui"
+import {
+  Button,
+  LiveUpdatesNotice,
+  NavigationProvider,
+  Notice,
+  RefusalText,
+} from "simetra/ui"
 import { errorCodeOf } from "simetra/ui/model"
 import { app } from "./app"
 import { NAV_LINKS } from "./demo-config"
@@ -33,13 +39,17 @@ export function RootError({ error }: ErrorComponentProps) {
   )
 }
 
+/**
+ * Банер оновлення застосунку; без нього слот віддано смузі обриву оновлень
+ * наживо (`docs/architecture/host-template.md` «Рантайм даних»).
+ */
 function StaleBanner({ scope }: { scope: HostScope }) {
   const stale = useSyncExternalStore(
     scope.stale.subscribe,
     scope.stale.isStale,
     () => false
   )
-  if (!stale) return null
+  if (!stale) return <LiveUpdatesNotice />
   return (
     <div role="alert" data-simetra-stale>
       <span>Потрібне оновлення застосунку</span>{" "}

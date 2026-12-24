@@ -43,6 +43,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "InterfaceCodeRegistrations",
     "ListHost",
     "ListHostProps",
+    "LiveUpdatesNotice",
     "MessagesProvider",
     "NavigationAdapter",
     "NavigationProvider",
