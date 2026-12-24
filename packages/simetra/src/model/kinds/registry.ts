@@ -54,6 +54,7 @@ export {
   TWO_WAY_ACTIONS,
   actionRequires,
   markDeletionAction,
+  postAction,
   closeRequires,
   transitionWrittenColumns,
   type ActionEffects,

@@ -3,12 +3,18 @@ import {
   catalogIndex,
   readPartToWire,
   readResultFromWire,
+  CommandFailure,
+  decodeRow,
   type CatalogEntry,
+  type MetadataRef,
+  type Operation,
   type ServerReadQuery,
+  type WireRow,
   type WireReadParts,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import {
+  catalogEntry,
   catalogEntryAttribute,
   catalogEntryRecords,
   catalogEntryRegister,
@@ -24,6 +30,13 @@ import {
   taskValues,
 } from "./core-support"
 import { createFakeSource, type FakeSource } from "../testing/fake-source"
+import {
+  RUN_SCENARIOS,
+  judgeScenario,
+  type ScenarioStand,
+  type ScenarioStep,
+  type StoredDocument,
+} from "../../../../test/run-scenarios"
 
 const index = catalogIndex(OBJECTS)
 const task = OBJECTS[0]!
@@ -374,6 +387,140 @@ describe("fake server: previousVersion and writtenVersion", () => {
     })
     expect(fake.row(TASK, key(1))!.version).toBeGreaterThan(current)
   })
+})
+
+describe("fake server: the shared scenarios of posting batches", () => {
+  const REPORT: MetadataRef = { kind: "Document", name: "Report" }
+  const flag = (name: string, column: string) =>
+    catalogEntryAttribute({
+      name,
+      column,
+      type: "Boolean",
+      required: false,
+      insert: false,
+      update: false,
+    })
+  const report = catalogEntry({
+    kind: "Document",
+    name: "Report",
+    attributes: [
+      ...task.attributes,
+      flag("posted", "posted"),
+      flag("deletionMark", "deletion_mark"),
+    ],
+    tabularSections: [],
+    operationFacts: {
+      create: { right: "create" },
+      update: { right: "update" },
+      markDeletion: { right: "markDeletion" },
+      post: { right: "post" },
+      unpost: { right: "unpost", reopen: true },
+    },
+  })
+  const reports = catalogIndex([report])
+
+  const stand = (): ScenarioStand => {
+    const fake = createFakeSource({ objects: [report], epoch: "1" })
+    let rows = 0
+    const operation = (
+      id: string,
+      { action, own, base, mark }: ScenarioStep,
+      version: number | undefined
+    ) => {
+      const mapped = operationToWire(reports, {
+        action,
+        object: REPORT,
+        id,
+        ...(own && version !== undefined ? { expectedVersion: version } : {}),
+        ...(action === "create"
+          ? { values: { org: S, title: "new" } }
+          : action === "update"
+            ? {
+                values: { title: "new" },
+                ...(base === undefined
+                  ? {}
+                  : { expectedValues: { title: base } }),
+              }
+            : {}),
+        ...(mark === undefined ? {} : { mark }),
+      } as Operation)
+      if (!mapped.ok) throw new Error("fixture: operation does not map")
+      return mapped.value
+    }
+    const documentOf = (values: Record<string, unknown>): StoredDocument => ({
+      state: values.posted
+        ? "posted"
+        : values.deletionMark
+          ? "marked"
+          : "draft",
+      value: values.title as StoredDocument["value"],
+      version: values.version as number,
+    })
+    return {
+      async prepare(state) {
+        const id = key(++rows)
+        if (state !== "absent")
+          fake.insert(REPORT, {
+            ref: id,
+            org: S,
+            title: "old",
+            posted: state === "posted",
+            deletionMark: state === "marked",
+          })
+        return id
+      },
+      async changeByOther(id) {
+        fake.edit(REPORT, id, { title: "foreign" })
+      },
+      async read(id) {
+        const values = fake.row(REPORT, id)?.values
+        if (values === undefined) return undefined
+        return {
+          state: values.posted
+            ? "posted"
+            : values.deletionMark
+              ? "marked"
+              : "draft",
+          value: values.title as "old" | "new" | "foreign",
+          version: values.version as number,
+        }
+      },
+      async run(id, batch, { version, hookRefuses, versionEpoch }) {
+        fake.postingRefuses = hookRefuses
+        const wires = batch.map((step) => operation(id, step, version))
+        try {
+          const answer = (await fake.server.run({
+            ...(wires.length === 1
+              ? { operation: wires[0]! }
+              : { batch: wires }),
+            kernels: { [report.id]: report.kernelHash },
+            ...(versionEpoch === undefined ? {} : { versionEpoch }),
+          })) as {
+            operations: {
+              row: WireRow
+              previousVersion: number
+              writtenVersion: number
+            }[]
+          }
+          return {
+            ok: true,
+            operations: answer.operations.map((o) => ({
+              ...o,
+              row: documentOf(decodeRow(report, o.row)),
+            })),
+          }
+        } catch (error) {
+          if (error instanceof CommandFailure)
+            return { ok: false, error: error.error }
+          throw error
+        }
+      },
+    }
+  }
+
+  it.each(RUN_SCENARIOS)("$name", (scenario) =>
+    judgeScenario(stand(), scenario)
+  )
 })
 
 describe("fake server: create (P4 spec §6.13)", () => {

@@ -26,14 +26,10 @@ import {
   CommandFailure,
   INTEGER_TEXT,
   PRINCIPAL_KEY_KINDS,
+  REOPEN_WITHOUT_POST,
 } from "simetra/model"
 import { decodeCoreRow as decodeCore } from "./decode"
-import {
-  REOPEN_WITHOUT_POST,
-  refOf,
-  withObject,
-  type ErrorPhase,
-} from "./errors"
+import { refOf, withObject, type ErrorPhase } from "./errors"
 import {
   balanceCall,
   decodeBalanceRows,
