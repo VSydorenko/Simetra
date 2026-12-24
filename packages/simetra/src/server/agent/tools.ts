@@ -20,7 +20,7 @@ import {
   type AgentToolResult,
   type AgentToolSuccess,
 } from "./result"
-import { OPERATION_VERBS, type AgentVerb } from "./verbs"
+import { actionsOf, batchVerb, operationVerb, type AgentVerb } from "./verbs"
 import { AgentWriteRefused } from "./write-refusal"
 
 /** The default size limit of a result text: 20 000 tokens at about 2.2 characters. */
@@ -62,8 +62,14 @@ const WRITES: AgentToolAnnotations = {
   openWorldHint: false,
 }
 
+const REMOVE_ACTIONS = actionsOf("remove")
+const oneOf = (actions: readonly string[]) =>
+  actions.map((action) => `'${action}'`).join(" | ")
+
 // Уточнення — на вхідній схемі, тож `path` помилки веде до дії, яка не
-// пасує: пакет вужчий за ядро, де змішані пакети лишаються для designer.
+// пасує: пакет вужчий за ядро, де пакети кількох об'єктів лишаються для
+// designer. Інструмент обирає весь пакет, і текст відмови каже слати його
+// цілим: розбитий на два виклики, він уже не одна транзакція.
 function narrowedBatch(verb: AgentVerb) {
   return z
     .strictObject({ operations: batchSchema })
@@ -79,15 +85,19 @@ function narrowedBatch(verb: AgentVerb) {
             path: ["operations", i, "object"],
             message: `A batch changes one object; expected ${first.kind}.${first.name}`,
           })
-        if (OPERATION_VERBS[op.action] !== verb) {
-          const other = verb === "write" ? "remove" : "write"
+        if (verb === "write" && operationVerb(op) === "remove")
           ctx.addIssue({
             code: "custom",
             path: ["operations", i, "action"],
-            message: `The ${verb} tool does not run "${op.action}"; use the ${other} tool`,
+            message: `The write tool does not run "${op.action}". One such action makes the batch a remove batch: send the whole batch to the remove tool, do not split it`,
           })
-        }
       })
+      if (verb === "remove" && batchVerb(value.operations) === "write")
+        ctx.addIssue({
+          code: "custom",
+          path: ["operations", 0, "action"],
+          message: `The batch marks or deletes nothing. The remove tool needs at least one ${REMOVE_ACTIONS.join(" or ")}: send the whole batch to the write tool`,
+        })
     })
 }
 
@@ -97,20 +107,32 @@ const removeInput = narrowedBatch("remove")
 export const AGENT_TOOLS: readonly AgentTool[] = [
   {
     name: "describe",
-    title: "Describe objects",
+    title: "Describe objects and registers",
     description:
-      "List the objects of the application, or describe one object. Without `object` it returns the objects with their title, description, tools (verbs) and runtime operations; a long list is cut with `truncated` and `continuation.offset`, pass it as `offset` to get the next objects. With `object` ({ kind, name }) it returns that object's attributes (name, type, required, maxLength, enum values, Ref target), tabular sections, tools and operations. Call it first to learn the names and types that read, write and remove need. It does not judge access rights: the database does when you read or change data.",
+      "List the objects and registers of the application, or describe one of them. Without arguments it returns `objects` with their title, description, tools (verbs) and runtime operations, then `registers`; a long list is cut with `truncated` and `continuation.offset`, pass it as `offset` to get the next entries. With `object` ({ kind, name }) it returns that object's attributes (name, type, required, maxLength, enum values, Ref target), tabular sections, tools and operations. With `register` ({ kind, name }) it returns the fields of that register with their role (dimension, resource, attribute) and its `sources`: the value of `source` for read, the `parameters` that go into it, the columns a query may name and the key. Call it first to learn the names and types that read, write and remove need. It does not judge access rights: the database does when you read or change data.",
     input: z
       .strictObject({
         object: metadataRefSchema.optional(),
+        register: metadataRefSchema.optional(),
         offset: z.int().min(0).optional(),
       })
       .superRefine((value, ctx) => {
-        if (value.object !== undefined && value.offset !== undefined)
+        if (value.object !== undefined && value.register !== undefined)
+          ctx.addIssue({
+            code: "custom",
+            path: ["register"],
+            message:
+              "One call describes one object or one register; send object and register in separate calls",
+          })
+        if (
+          value.offset !== undefined &&
+          (value.object !== undefined || value.register !== undefined)
+        )
           ctx.addIssue({
             code: "custom",
             path: ["offset"],
-            message: "offset applies to the object list, not with object",
+            message:
+              "offset continues the list of objects and registers; remove it, or remove object and register to get the list",
           })
       }),
     annotations: READ_ONLY,
@@ -119,22 +141,21 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     name: "read",
     title: "Read data",
     description:
-      "Read data under the current user's rights. The input schema describes every form of `query` and every register `source`; moments are ISO with a time zone. Groups cover the visible rows of all your tenants: for one tenant name the scope attribute in `where`, for a total per tenant in `groupBy`. Sums over 'movements' ignore the movement kind sign and `active`: for balances and turnovers use a virtual table. A page over the size limit is cut from the end: the result has `truncated: true` and `continuation.offset` to pass as `offset` of the next call. Use describe to learn attribute names first.",
+      "Read data under the current user's rights. The input schema describes every form of `query` and every register `source`; moments are ISO with a time zone. Groups cover the visible rows of all your tenants: for one tenant name the scope attribute in `where`, for a total per tenant in `groupBy`. Sums over 'movements' ignore the movement kind sign and `active`: for balances and turnovers use a virtual table. A page over the size limit is cut from the end: the result has `truncated: true` and `continuation.offset` to pass as `offset` of the next call. Use describe first to learn the names of objects, registers, their attributes and sources.",
     input: z.strictObject({ query: readQuerySchema }),
     annotations: READ_ONLY,
   },
   {
     name: "write",
     title: "Create or update rows",
-    description:
-      "Create and update rows of ONE object in one transaction. `operations` is a non-empty list of { action: 'create' | 'update' | 'publish' | 'unpublish', object, ... }; publish and unpublish take `id` and `expectedVersion`; a marked row cannot be published. An update needs `id` and `expectedVersion` (the version you read) and replaces the values and tabular sections it names. If another user changed the row, the call fails with command.conflict: read it again and resend. The result lists the written rows and changes; when it is too large the rows are cut to key and version and `truncated` is true, but the change is done. Do not repeat a write because of `truncated`.",
+    description: `Create, change, publish and post rows of ONE object in one transaction. \`operations\` is a non-empty list of { action: ${oneOf(actionsOf("write"))}, object, ... }; the input schema says when \`expectedVersion\` may be omitted. An update replaces the values and tabular sections it names; a marked row cannot be published; post makes the register movements of a document, unpost removes them. A batch that also marks or deletes goes whole to the remove tool. If another user changed the row, the call fails with command.conflict: read it again and resend. The result lists the written rows and changes; when it is too large the rows are cut to key and version and \`truncated\` is true, but the change is done. Do not repeat a write because of \`truncated\`.`,
     input: writeInput,
     annotations: WRITES,
   },
   {
     name: "remove",
     title: "Mark or delete rows",
-    description: `Mark rows of ONE object for deletion, unmark them, or delete them, in one transaction. \`operations\` is a non-empty list of { action: 'markDeletion' | 'delete', object, id, expectedVersion, ... }; markDeletion takes \`mark: true | false\` and applies to every subordinate row too (children in the hierarchy, rows it owns): \`changes\` lists them, and one refused row refuses the call. Reason \`subordinate\`: the user may not mark one of them, or its hook was refused a right. Reason \`subordinates-too-many\`: one call marks at most ${MARK_TARGETS_MAX} subordinate rows, all operations together (changes made by application hooks may lower that); mark in parts, one call per part, from the bottom up. Prefer markDeletion to delete: unmarking brings the rows back, though it does not restore publication and also clears marks set separately on subordinate rows. A row changed by another user fails with command.conflict: read it again and resend. When the result is too large the rows are cut to key and version and \`truncated\` is true, but the change is done. Do not repeat a remove because of \`truncated\`.`,
+    description: `Mark rows of ONE object for deletion, unmark them, or delete them, in one transaction. \`operations\` is a non-empty list with at least one { action: ${oneOf(REMOVE_ACTIONS)}, object, id, ... }; the actions of the write tool may stand in the same batch: to undo the posting of a document and mark it, send [{ action: 'unpost', object, id, expectedVersion }, { action: 'markDeletion', object, id, mark: true }] in one call. The input schema says when \`expectedVersion\` may be omitted. markDeletion takes \`mark: true | false\` and applies to every subordinate row too (children in the hierarchy, rows it owns): \`changes\` lists them, and one refused row refuses the call. Reason \`subordinate\`: the user may not mark one of them, or its hook was refused a right. Reason \`subordinates-too-many\`: one call marks at most ${MARK_TARGETS_MAX} subordinate rows, all operations together (changes made by application hooks may lower that); mark in parts, one call per part, from the bottom up. Prefer markDeletion to delete: unmarking brings the rows back, though it does not restore publication and also clears marks set separately on subordinate rows. A row changed by another user fails with command.conflict: read it again and resend. When the result is too large the rows are cut to key and version and \`truncated\` is true, but the change is done. Do not repeat a remove because of \`truncated\`.`,
     input: removeInput,
     annotations: WRITES,
   },
@@ -339,9 +360,21 @@ export function createToolCaller(
     const catalog = options.catalog()
     switch (tool.name) {
       case "describe": {
-        const { object, offset = 0 } = input as {
+        const {
+          object,
+          register,
+          offset = 0,
+        } = input as {
           object?: MetadataRef
+          register?: MetadataRef
           offset?: number
+        }
+        if (register !== undefined) {
+          const full: AgentToolSuccess = {
+            state: "done",
+            data: core.describe({ register }),
+          }
+          return fits(full) ? full : tooLarge("register description")
         }
         if (object !== undefined) {
           const full: AgentToolSuccess = {
@@ -350,25 +383,31 @@ export function createToolCaller(
           }
           return fits(full) ? full : tooLarge("object description")
         }
-        const { objects } = core.describe()
-        const rest = objects.slice(offset)
-        const full: AgentToolSuccess = {
-          state: "done",
-          data: { objects: rest },
+        const { objects, registers } = core.describe()
+        // Зсув наскрізний: спершу об'єкти, за ними регістри.
+        const page = (count: number) => {
+          const first = Math.max(0, offset - objects.length)
+          const end = Math.max(0, offset + count - objects.length)
+          return {
+            objects: objects.slice(offset, offset + count),
+            registers: registers.slice(first, end),
+          }
         }
+        const rest = Math.max(0, objects.length + registers.length - offset)
+        const full: AgentToolSuccess = { state: "done", data: page(rest) }
         if (fits(full)) return full
-        // Продовження — зсув, як у `read`: названий об'єкт агент назвати не
-        // може, поки не бачив, тож хвіст має бути досяжним сторінками.
-        // Менше одного об'єкта не лишаємо: порожня сторінка зациклила б агента.
+        // Продовження — зсув, як у `read`: назви агент не знає, поки
+        // її не бачив, тож хвіст має бути досяжним сторінками.
+        // Менше одного запису не лишаємо: порожня сторінка зациклила б агента.
         const build = (n: number): AgentToolSuccess => ({
           state: "done",
-          data: { objects: rest.slice(0, n) },
+          data: page(n),
           truncated: true,
           continuation: { offset: offset + n },
-          hint: "The list was cut to fit the size limit. Call describe again with continuation.offset as offset to see the next objects.",
+          hint: "The list was cut to fit the size limit. Call describe again with continuation.offset as offset to see the next entries.",
         })
-        const n = largest(1, rest.length - 1, (k) => fits(build(k)))
-        return n === undefined ? tooLarge("object") : build(n)
+        const n = largest(1, rest - 1, (k) => fits(build(k)))
+        return n === undefined ? tooLarge("list entry") : build(n)
       }
       case "read": {
         const { query } = input as { query: ReadQuery }
