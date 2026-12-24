@@ -43,6 +43,7 @@ const REQUIRED_KEYS = [
   "value.notSelected",
   "value.notInSlice",
   "app.updateRequired",
+  "app.liveUpdatesLost",
 ] as const
 
 function Probe() {

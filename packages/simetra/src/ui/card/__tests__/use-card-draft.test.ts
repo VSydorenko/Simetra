@@ -526,7 +526,30 @@ describe("useCardDraft — сховище чернетки", () => {
     })
   })
 
-  // Номер порівнянний лише в межах епохи версій (#1176).
+  // #1066: людина тисне «Скасувати» кадру, стан якого вже минув.
+  it("«Скасувати» старого кадру, коли відмову вже повторено зі списку: введене лишається, повтор іде", async () => {
+    const o = await opened()
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
+    act(() => o.draft.current.setValue("title", "mine"))
+    await acted(() => o.draft.current.save())
+    const old = o.draft.current
+    expect(old).toMatchObject({ state: "failed", canCancel: true })
+    o.wire.hold = true
+    await acted(() => {
+      // Повтор іншого місця екрана; кадру картки між ними немає.
+      old.actions.retry!()
+      old.cancel()
+    })
+    expect(o.draft.current).toMatchObject({
+      values: { title: "mine" },
+      edited: new Set(["title"]),
+    })
+    await acted(() => o.wire.release())
+    expect(o.fake.row(TASK, K)!.values.title).toBe("mine")
+  })
+
   // Версію чернетки судить сервер: власний запис іншої картки чи списку для
   // неї така сама чужа зміна (`client-write.md` «Черга ключа запису й доказ бази»).
   describe("запис того самого рядка поруч", () => {
@@ -620,6 +643,7 @@ describe("useCardDraft — сховище чернетки", () => {
     })
   })
 
+  // Номер порівнянний лише в межах епохи версій (#1176).
   describe("база — номер і епоха", () => {
     it("рядок без епохи: на дріт іде лише номер", async () => {
       const o = await opened(undefined, { epoch: null })

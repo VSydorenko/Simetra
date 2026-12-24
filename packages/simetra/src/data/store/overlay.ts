@@ -2686,10 +2686,32 @@ export function createOverlay(deps: {
     })
   }
 
-  const cancelOf = (entry: JournalEntry) => {
-    const { attempt } = entry
-    return () => cancel(entry, attempt)
+  /**
+   * An action as a snapshot gives it, the one check of all of them: the user
+   * decided over what that snapshot showed, so it acts only while the journal
+   * still offers it — the same attempt in the same state, and the action table
+   * names it over the row of now. Otherwise it changes neither the journal nor
+   * the transport: a refusal the user has not seen stays with its actions.
+   */
+  const offered = <R>(
+    entry: JournalEntry,
+    name: "retry" | "cancel" | "dismiss",
+    act: (entry: JournalEntry, attempt: Attempt) => R
+  ) => {
+    const { attempt, state } = entry
+    return (): R | undefined => {
+      if (!held(entry, attempt) || entry.state !== state) return undefined
+      const e = objectOf(entry.object).rows.get(entry.key)
+      const now: { readonly [A in typeof name]?: unknown } = actionsOf(
+        state,
+        entry,
+        e?.removed !== undefined,
+        e?.stale.hidden !== undefined
+      )
+      return now[name] === undefined ? undefined : act(entry, attempt)
+    }
   }
+  const cancelOf = (entry: JournalEntry) => offered(entry, "cancel", cancel)
 
   /**
    * The actions of a journal entry by its state and the row variant: every action of the state is a field, one that
@@ -2700,8 +2722,7 @@ export function createOverlay(deps: {
    * or `removed` row gives no `retry` or `overwrite`: its values are not the
    * user's to repeat; `removed` cancels `pending` too.
    * `unknown` — `dismiss`. One table for the row view, the field views and
-   * the host status; an action of an attempt that is no longer the entry's
-   * does nothing.
+   * the host status; when an action of an older snapshot acts — {@link offered}.
    */
   const actionTable: ActionTable = {
     queued: (_, removed) => (removed ? { cancel: undefined } : {}),
@@ -2709,12 +2730,11 @@ export function createOverlay(deps: {
     failed: (entry, removed, hidden) => {
       const cancel = cancelOf(entry)
       if (removed || hidden) return { cancel }
-      const { attempt } = entry
       return {
         retry:
           entry.values === undefined || !isRetryable(judged(entry.error!))
             ? undefined
-            : () => retry(entry, attempt),
+            : offered(entry, "retry", retry),
         cancel,
       }
     },
@@ -2722,10 +2742,7 @@ export function createOverlay(deps: {
       removed || hidden
         ? { cancel: cancelOf(entry) }
         : { cancel: cancelOf(entry), overwrite: undefined },
-    unknown: (entry) => {
-      const { attempt } = entry
-      return { dismiss: () => dismiss(entry, attempt) }
-    },
+    unknown: (entry) => ({ dismiss: offered(entry, "dismiss", dismiss) }),
   }
 
   /** The actions of the entry's row of {@link actionTable} for `state`. */
@@ -2876,7 +2893,6 @@ export function createOverlay(deps: {
    * the versions of the other mutations stay as they are.
    */
   function cancel(entry: JournalEntry, attempt: Attempt) {
-    if (!held(entry, attempt)) return
     commit(() => {
       const queue = queueOf(entry.object, entry.key)
       attempt.live = false
@@ -2895,7 +2911,6 @@ export function createOverlay(deps: {
    * its `run` may have committed, so its base is handed to nobody.
    */
   function dismiss(entry: JournalEntry, attempt: Attempt) {
-    if (!held(entry, attempt)) return
     commit(() => {
       const queue = queueOf(entry.object, entry.key)
       attempt.live = false
@@ -2905,18 +2920,8 @@ export function createOverlay(deps: {
   }
 
   function retry(entry: JournalEntry, attempt: Attempt): Mutation | undefined {
-    const e = objectOf(entry.object).rows.get(entry.key)
     const admitted = judge(entry.object, entry.key, {})
-    if (!held(entry, attempt) || admitted.answer === "refuse") return undefined
-    // Замикання могло пережити свій стан і варіант рядка: чи повтор ще дія,
-    // каже лише таблиця дій на нинішньому рядку.
-    const actions = actionsOf(
-      entry.state,
-      entry,
-      e?.removed !== undefined,
-      e?.stale.hidden !== undefined
-    )
-    if (!("retry" in actions) || actions.retry === undefined) return undefined
+    if (admitted.answer === "refuse") return undefined
     const next = newAttempt(entry)
     next.entry = entry
     commit(() => {

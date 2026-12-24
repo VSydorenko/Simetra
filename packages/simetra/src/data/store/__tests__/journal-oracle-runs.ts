@@ -47,13 +47,21 @@ export async function runJournal(
  * Ж1–Ж4 (`createWriteModel`) in the journal runner: header steps only, a
  * final drain and `judgeEnd`, then close.
  */
-export async function runHeader(steps: readonly Step[], beforeWrite: boolean) {
+export async function runHeader(
+  steps: readonly Step[],
+  beforeWrite: boolean,
+  observer?: (facts: JournalFacts) => JournalHooks
+) {
   const judges = journalJudges()
   // НВП — це Ж3: кожна його перевірка — судження над міченими викликами.
   const model = journalWriteModel((calls) => judges.credit(calls, "НВП (Ж3)"))
   const run = await createJournalRun({
     beforeWrite,
-    hooks: [model.hooks, judges.hooks],
+    hooks: [
+      model.hooks,
+      judges.hooks,
+      ...(observer === undefined ? [] : [observer]),
+    ],
   })
   try {
     for (const step of steps) await run.step(step)
