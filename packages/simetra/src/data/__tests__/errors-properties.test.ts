@@ -1015,14 +1015,12 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         ["keysPerRequest", 10 ** 9],
         ["readTimeoutMs", 2 ** 31],
       ] as const
-    ).map(
-      ([name, over]): Scenario => ({
-        site: "store/core.ts",
-        channels: "none",
-        delivery: "thrown",
-        run: () => runtimeWith({ limits: { [name]: over } }),
-      })
-    ),
+    ).map(([name, over]): Scenario => ({
+      site: "store/core.ts",
+      channels: "none",
+      delivery: "thrown",
+      run: () => runtimeWith({ limits: { [name]: over } }),
+    })),
   ],
   "data.limit-order": [
     {
