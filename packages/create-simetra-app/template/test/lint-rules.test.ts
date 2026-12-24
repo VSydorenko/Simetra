@@ -221,20 +221,32 @@ describe("consumer lint", () => {
     )
   })
 
-  it("lets the inProcess literal appear only in ssr-transport.ts", async () => {
+  it("lets the inProcess literal appear only in ssr-transport.ts and agent-tenants.ts", async () => {
     const property = "export const o = { inProcess: true }"
     const string = 'export const o = { "inProcess": true }'
     for (const code of [property, string]) {
       await expectRefused("syntax", "src/server/data-fn.ts", code, "inProcess")
       await expectRefused("syntax", "src/routes/x.tsx", code, "inProcess")
+      // Зв'язування сервера авторизації саме `inProcess` не вживає
+      await expectRefused(
+        "syntax",
+        "src/server/agent-oauth.ts",
+        code,
+        "inProcess"
+      )
       await expectAllowed("syntax", "src/server/ssr-transport.ts", code)
+      await expectAllowed("syntax", "src/server/agent-tenants.ts", code)
     }
   })
 
-  it("forbids createServerFn in ssr-transport.ts and router.tsx", async () => {
+  it("forbids createServerFn in ssr-transport.ts, agent-tenants.ts and router.tsx", async () => {
     const code =
       'import { createServerFn } from "@tanstack/react-start"\nexport const f = createServerFn({ method: "GET" })'
-    for (const file of ["src/server/ssr-transport.ts", "src/router.tsx"]) {
+    for (const file of [
+      "src/server/ssr-transport.ts",
+      "src/server/agent-tenants.ts",
+      "src/router.tsx",
+    ]) {
       const messages = await lint(code, file, "syntax")
       // Імпорт дає кілька збігів ідентифікатора, виклик — ще один
       expect(messages.length, file).toBeGreaterThan(1)
@@ -336,6 +348,30 @@ describe("consumer lint", () => {
       "test/x.test.ts",
       use("../scripts/dev-user.mjs")
     )
+  })
+
+  it("lets only agent-oauth.ts import agent-tenants", async () => {
+    const dynamic = (specifier: string) =>
+      `export const m = () => import("${specifier}")`
+    for (const form of [use, dynamic]) {
+      for (const [file, specifier] of [
+        ["src/routes/x.tsx", "../server/agent-tenants"],
+        ["src/server/data-fn.ts", "./agent-tenants"],
+        ["src/server/data-fn.ts", "./agent-tenants.ts?raw"],
+        ["src/server.ts", "./server/agent-tenants"],
+      ] as const)
+        await expectRefused(
+          "imports",
+          file,
+          form(specifier),
+          "template.agent-tenants-import"
+        )
+      await expectAllowed(
+        "imports",
+        "src/server/agent-oauth.ts",
+        form("./agent-tenants")
+      )
+    }
   })
 
   it("applies the import grants to dynamic import() too", async () => {
@@ -564,6 +600,7 @@ describe("consumer lint", () => {
       ["src/server/data-fn.ts", true, false],
       ["src/server/data-request.ts", true, false],
       ["src/server/ssr-transport.ts", true, false],
+      ["src/server/agent-tenants.ts", true, false],
       ["src/server/s3-store.ts", true, false],
       ["src/data-transport.ts", true, true],
       ["src/router.tsx", true, true],

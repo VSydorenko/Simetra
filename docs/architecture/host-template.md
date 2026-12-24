@@ -28,7 +28,7 @@ host». Рішення й причини:
 | зв'язування рантайму команд: пул `simetra_runtime`, `createCommandRuntime`, `createDataHandler` | `server/runtime.ts` |
 | вартовий запиту й транспорт даних (`dataFn`, `ssrTransport`) | `server/request-guard.ts`, `data-fn.ts`, `data-request.ts`, `ssr-transport.ts` |
 | сесія: конфіг Better Auth, `verifySession`, читання сесії для SSR | `server/auth.ts`, `auth-db.ts`, `session.ts` |
-| сервер авторизації агентів: зв'язування ядра `simetra/shell/agent-oauth` | `server/agent-oauth.ts` |
+| сервер авторизації агентів: зв'язування ядра `simetra/shell/agent-oauth` | `server/agent-oauth.ts`, `agent-tenants.ts` |
 | сигнали: маршрути токенів і JWKS, клієнт токенів | `server/signal-routes.ts`, `routes/simetra/signals/`, `signal-tokens-client.ts` |
 | файли: обробники двох маршрутів і `fileResponse`; ліміти host-а на завантаження; `FileStore` процесу; клієнт S3 (єдине місце шаблону з `@aws-sdk/*`); скрипти оператора `files:bind`, `files:reconcile` (`scripts/files-*.mjs`, обгортки над командами CLI `simetra files-bind` / `files-reconcile`); Garage у compose | `server/file-routes.ts`, `routes/api/files/`, `server/file-limits.ts`, `server/files.ts`, `server/s3-store.ts`; compose стенда розробки (профіль `files`, `pnpm db:dev up --files`) |
 | SSR і клієнт: роутер, область host-а, `RuntimeHolder`, видимість, шина вкладок | `router.tsx`, `host-scope.ts`, `host-session.ts`, `visibility.ts`, `tab-bus.ts` |
@@ -100,8 +100,9 @@ Auth) і `diagnostics` (приймач журналу процесу). У `serve
 лише віддає шляхи сервера авторизації ядру й вантажить його. Вимог до entry ядро не
 ставить: захист цих шляхів — у `AgentOauth.fetch`, адреси клієнта ядро не читає.
 API взаємодії для сторінки згоди й списку підключених клієнтів дає `agentInteraction()`:
-тенанти людини — `workspaces()` рантайму під її сесією, підпис — з рядка кореня, а
-без видимого кореня — `id`; `null` — у каталозі без видів скоупу.
+тенанти людини — `workspaces()` рантайму під її сесією (`server/agent-tenants.ts`),
+підпис — з рядка кореня, а без видимого кореня — `id`; `null` — у каталозі без
+видів скоупу.
 Ключі з оточення дає лише `agentKeys`: вона дозволяє пакету ключі процесу, коли
 `isProduction()` хибне. Сам пакет про production не судить: без ключів і без
 дозволу він відмовляє.
@@ -471,8 +472,11 @@ production задайте обидві змінні.
   `simetra.`, `request.jwt.claims` — лише `runtime.ts`;
 - `@aws-sdk/*` — лише `server/s3-store.ts`: маршрути доходять до байтів через
   порт `FileStore`;
-- `inProcess` — лише `ssr-transport.ts`, його імпортує лише `router.tsx`, і
-  обидва не вживають `createServerFn`; `#instrument` — лише точки з `allow`
+- `inProcess` — лише `ssr-transport.ts` (читання SSR іде в процесі сервера) і
+  `agent-tenants.ts` (список тенантів для згоди агента: ядро кличе функцію з
+  перевіреною сесією, а не із запитом). Перший імпортує лише `router.tsx`,
+  другий — лише `agent-oauth.ts`; обидва модулі й `router.tsx` не вживають
+  `createServerFn`; `#instrument` — лише точки з `allow`
   свого рядка;
 - `child_process` у `scripts/` і `src/` — лише
   `packages/create-simetra-app/template/scripts/run-process.mjs`: один
@@ -498,7 +502,10 @@ production задайте обидві змінні.
 
 ## Інваріанти
 
-1. `inProcess` не доходить до обробника з HTTP-шляху.
+1. Запит з HTTP не вибирає `inProcess`: обробник даних дістає його лише від
+   SSR. Для списку тенантів агента його ставить сервер (`agent-tenants.ts`):
+   виклик лише читає членство людини з перевіреної сесії, а підтвердження
+   згоди тримає токен показу, зв'язаний із цією людиною.
 2. Відмова походження передує будь-якому кроку з сесією — на шляхах запису:
    `dataFn`, маршрути токенів, завантаження файлу. Єдиний виняток — режим
    читання вартового (`GET` файлу): лише сесія й «не анонім», з `disableRefresh`.
