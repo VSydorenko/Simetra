@@ -9,6 +9,7 @@ import {
   type AgentOauthPool,
 } from "../index"
 import { AGENT_MCP_PATH, AGENT_PRM_PATH } from "../paths"
+import { agentInputHashKey } from "../keys"
 import { createAgentOauthProvider } from "../provider"
 import { SWEEP_EVERY_MS } from "../store"
 import { eventsNamed, fullSink, testKeys } from "./support"
@@ -256,6 +257,15 @@ describe("createAgentOauth", () => {
     await vi.advanceTimersByTimeAsync(SWEEP_EVERY_MS)
     expect(query).toHaveBeenCalled()
     expect(eventsNamed(sink, "host.agent-oauth-sweep")).toHaveLength(1)
+  })
+
+  // Ключ хешу входу мусить іти від ключів host-а: сталий ключ дав би хеші,
+  // які може перебрати кожен, хто читає журнал
+  it("derives the input hash key from the keys of the host", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const keys = testKeys()
+    const core = await createAgentOauth(options({ keys }))
+    expect(core.inputHashKey()).toEqual(agentInputHashKey(keys))
   })
 
   it("calls verifySession on the object of the host", async () => {

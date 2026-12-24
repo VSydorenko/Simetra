@@ -28,13 +28,16 @@ describe("agentOauthKeys (Р-F4-1)", () => {
       ).toBe("process")
   })
 
-  it("parses both variables", () => {
+  it.each<[string, { processKeys: boolean } | undefined]>([
+    ["with the permission", { processKeys: true }],
+    ["without it", undefined],
+  ])("parses both variables %s", (_name, allow) => {
     const env = testKeyEnv()
     const jwk = JSON.parse(env.signingKey) as Record<string, string>
     expect(
       agentOauthKeys(
         { [COOKIE]: env.cookieKeys, [SIGNING]: env.signingKey },
-        { processKeys: true }
+        allow
       )
     ).toEqual({
       cookieKeys: JSON.parse(env.cookieKeys),
