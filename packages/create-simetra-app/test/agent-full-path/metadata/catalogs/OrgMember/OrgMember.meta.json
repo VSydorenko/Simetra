@@ -1,0 +1,32 @@
+{
+  "id": "2e6e23b5-9d91-4dd3-b947-fb07475c7245",
+  "kind": "Catalog",
+  "name": "OrgMember",
+  "physicalName": "org_member",
+  "kindLabel": "org_member",
+  "scope": "org",
+  "title": {
+    "en": "Organization members"
+  },
+  "numbering": {
+    "autonumber": false
+  },
+  "membership": {
+    "user": "user"
+  },
+  "attributes": [
+    {
+      "id": "544dad4c-f501-4155-8cb0-c85c27b75d59",
+      "name": "user",
+      "physicalName": "user_id",
+      "title": {
+        "en": "User"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Users"
+      }
+    }
+  ]
+}

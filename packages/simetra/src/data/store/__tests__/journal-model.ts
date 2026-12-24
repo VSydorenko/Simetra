@@ -96,6 +96,12 @@ export interface ModelAttempt {
   purged: boolean
   /** What the model's server answered: `ok` or the refusal code. */
   answer?: "ok" | CommandError["code"]
+  /**
+   * Довжина журналу читань у мить, коли минула межа часу запису: записи
+   * осідають одним ходом, тож перечитування ключа стає в журнал раніше, ніж
+   * модель чує осідання.
+   */
+  expiredFrom?: number
   /** The model clock when the model heard `settled` (Ж4 «поступ»). */
   settledAt?: number
   /** The confirming re-read its refusal sets (`client-write.md` «Черга ключа запису й доказ бази»), as the model sees it. */
@@ -248,6 +254,10 @@ const emptyWriteCounters = () => ({
   /** A refused edit judged out of the journal since its settle: a newer one covers it. */
   leftOnSettle: 0,
   fieldsRefusals: 0,
+  /** Writes past their deadline; of them the server committed late or refused. */
+  pastDeadline: 0,
+  lateCommitted: 0,
+  lateRefused: 0,
   journalFull: 0,
   localJudged: 0,
   localUnjudged: 0,
@@ -592,7 +602,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     const based = attempt.call?.baseValues !== undefined
     if (!setsReread(result.error.code, based, attempt.runs)) return
     attempt.reread = {
-      from: deps.logLength(),
+      from: attempt.expiredFrom ?? deps.logLength(),
       until: deps.now() + REREAD_TIMEOUT_MS,
       owned: deps.rowsOf(attempt.key).length > 0,
       closed: false,

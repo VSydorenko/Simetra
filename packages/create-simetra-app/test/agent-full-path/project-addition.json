@@ -1,0 +1,19 @@
+{
+  "scopeKinds": [
+    {
+      "id": "5086034a-f321-496e-a352-a659de01d09f",
+      "name": "org",
+      "physicalName": "org_id",
+      "title": {
+        "en": "Organization"
+      },
+      "root": {
+        "object": {
+          "kind": "Catalog",
+          "name": "Organization"
+        }
+      },
+      "setFunction": "membership"
+    }
+  ]
+}

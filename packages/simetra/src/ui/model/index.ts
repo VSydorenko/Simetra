@@ -10,6 +10,7 @@ export {
   offersReadRetry,
   type ConsequenceText,
 } from "./outcomes"
+export { draftOwner, type ShowFacts, type ShownRow } from "./basis"
 export {
   atRisk,
   exitAnswer,
@@ -35,5 +36,4 @@ export {
   type DraftStore,
   type DraftView,
   type DraftWrite,
-  type ShownRow,
 } from "./draft"

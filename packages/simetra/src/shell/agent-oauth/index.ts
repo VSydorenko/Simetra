@@ -11,6 +11,7 @@ export type {
   AgentOauthOptions,
   AgentOauthPool,
   AgentOauthQueryable,
+  AgentTenant,
   InteractionOutcome,
 } from "./contract"
 export { agentOauthKeys } from "./key-env"

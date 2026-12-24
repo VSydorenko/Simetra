@@ -55,8 +55,8 @@ const ALLOWED: Record<string, string> = {
   "source.ts ran row-value return.operations.row":
     "an element of the run answer, not a state write",
   // Запит `run` несе епоху номера на дріт, а не в сховище.
-  "source.ts  row-spread server.run()": "the epoch of the request",
-  "source.ts  epoch-property server.run().versionEpoch":
+  "source.ts request row-spread server.run()": "the epoch of the request",
+  "source.ts request epoch-property server.run().versionEpoch":
     "the epoch of the request",
   "testing/fake-source.ts runWrite row-spread dataRequestSchema.shape.request.safeParse()":
     "the fake parses the request of a run",
@@ -131,6 +131,10 @@ const ALLOWED: Record<string, string> = {
   "snapshot.ts get row-value cache.set().view": "the cache of row views",
   "include.ts refsOf row-value refs[step.attribute]":
     "the target views of one row view",
+  // Гідрований суд рядків ТЧ: вигляд лише вказує на запис, який уже лежить у
+  // сховищі, і порівнює його за тотожністю; епохи він не пише.
+  "subsets.ts adopt row-value s.hydratedConfirmed":
+    "points at the section entry the store holds",
   "subsets.ts computeSnapshot row-value base":
     "a self-test defect keeps a view",
   "subsets.ts computeSnapshot row-value kept.set":
