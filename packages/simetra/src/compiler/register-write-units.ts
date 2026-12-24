@@ -25,7 +25,7 @@ import {
   inputLines,
   invalid,
   noRight,
-  referenceChecks,
+  referenceViolations,
   rowJson,
 } from "./catalog-command/units"
 import {
@@ -412,38 +412,32 @@ function writeFunction(
     "END LOOP;",
   ])
 
-  // Без старого запису `v_old` порожній, тож новим є кожне значення; неназване
-  // поле у `v_row` порожнє й посиланням не судиться.
-  const checkReferences =
-    references.length === 0
-      ? []
-      : [
-          `FOR v_pair IN SELECT p.a, p.b FROM ${pairs("v_rows", "v_olds")} WHERE p.a IS NOT NULL ORDER BY p.a LOOP`,
-          ...indent([
-            "v_row := v_rows[v_pair.a];",
-            "v_old := v_olds[v_pair.b];",
-            ...referenceChecks(
-              references,
-              {
-                value: (c) => `v_row.${q(c)}`,
-                old: (c) => `v_old.${q(c)}`,
-                ...(carrier === undefined
-                  ? {}
-                  : {
-                      scope: `v_row.${q(carrier.name)}`,
-                      ...(carrier.origin.scopeKindId === undefined
-                        ? {}
-                        : { scopeKindId: carrier.origin.scopeKindId }),
-                    }),
-              },
-              (detail) =>
-                invalid(
-                  `${sqlLiteral(`${E.invalid.records}.`)} || (v_pair.a - 1) || '.' || ${detail}`
-                )
-            ),
-          ]),
-          "END LOOP;",
-        ]
+  // Без старого запису його значення порожні, тож новим є кожне; неназване поле
+  // запису порожнє й посиланням не судиться. Один оператор на колонку, а не на
+  // запис: права на ціль під RLS тоді рахуються раз.
+  const checkReferences = references
+    .flatMap((reference) =>
+      referenceViolations(reference, {
+        value: (c) => `(${local("v_rows")}[p.a]).${q(c)}`,
+        old: (c) => `(${local("v_olds")}[p.b]).${q(c)}`,
+        ...(carrier === undefined
+          ? {}
+          : {
+              scope: `(${local("v_rows")}[p.a]).${q(carrier.name)}`,
+              ...(carrier.origin.scopeKindId === undefined
+                ? {}
+                : { scopeKindId: carrier.origin.scopeKindId }),
+            }),
+      })
+    )
+    .flatMap(({ column, condition }) => [
+      `SELECT p.a INTO v_index FROM ${pairs("v_rows", "v_olds")} WHERE p.a IS NOT NULL AND ${condition} ORDER BY p.a LIMIT 1;`,
+      ...ifThen("v_index IS NOT NULL", [
+        invalid(
+          `${sqlLiteral(`${E.invalid.records}.`)} || (v_index - 1) || ${sqlLiteral(`.${column}`)}`
+        ),
+      ]),
+    ])
 
   const guard = (action: string) =>
     contextGuard(label, action, uuidLiteral(ZERO_UUID))
