@@ -17,7 +17,6 @@ import {
 import { K, harness, holdReads, mounted, rowOf } from "./overlay-harness"
 import { assertEvaluated } from "./o2"
 import { assertEvaluated as assertO3Evaluated, o3Judged, o3Skipped } from "./o3"
-import { placementCounters, resetPlacementCounters } from "./placement-oracle"
 import { resetWriteCounters, writeCounters } from "./journal-model"
 import { DISCARD_PAUSE_MS } from "../session"
 import {
@@ -533,10 +532,10 @@ describe("core model regressions", () => {
   })
   // Сид 1387297005 випадкової властивості запису,
   // мінімізовано: перший власний запис черги (`markDeletion`) отримав
-  // відповідь `run` над рядком без видимих значень (крок 3 сховав його), тож бази суду
-  // поля сортування немає ні в ядра, ні в моделі. Заголовок `a7` — чужа правка, яку принесло читання за ключем
-  // (до #691).
-  it("does not judge the sort field of a queue whose first own write found the row hidden (seed 1387297005)", async () => {
+  // відповідь `run` над рядком без видимих значень (крок 3 сховав його). Показаний
+  // знову, рядок судять за значеннями розміщення, а не за власним записом.
+  // Заголовок `a7` — чужа правка, яку принесло читання за ключем.
+  it("judges a row by its place when the first own write of the queue found it hidden (seed 1387297005)", async () => {
     const steps: Step[] = [
       { t: "rights", what: "lose", object: 1, scope: 0 },
       { t: "revalidate", org: false, visibleOnly: false },
@@ -566,10 +565,9 @@ describe("core model regressions", () => {
       )
     )
   })
-  // Задача 19, рев'ю 1: база — лише з відповіді `run`, не з виклику.
   // `markDeletion` викликано над показаним рядком, але до відповіді його
-  // `run` читання сховало рядок (`missing`): ядро бази не має, модель теж.
-  it("does not judge the sort field when the row was shown at the call but hidden at the run answer", async () => {
+  // `run` читання сховало рядок (`missing`): судять його так само за місцем.
+  it("judges a row by its place when it was shown at the call but hidden at the run answer", async () => {
     const steps: Step[] = [
       { t: "rights", what: "lose", object: 1, scope: 0 },
       { t: "revalidate", org: false, visibleOnly: false },
@@ -1212,44 +1210,11 @@ describe("core model regressions", () => {
     BUDGET_MS
   )
 
-  // Винятки оракула розміщення (спека #792 §5.6, рядки 7, 12/17 і 13): реплеї
-  // прогонів сиду `TIME_BUDGET_SEED`, де старий код їх справді показав.
-  // Спрацювання тут — доказ, що виняток живий на старому коді; рядка 12/17
-  // закріплені сиди профілів не досягають, 7 і 13 дає ще й профіль ширини.
-  // Сам тест бюджету часу оракула розміщення не має
-  // (`judge = false`).
-  it.each([
-    { jitter: true, row: "7", path: "111" },
-    { jitter: true, row: "12/17", path: "150" },
-    { jitter: true, row: "13", path: "297" },
-  ])(
-    "the old code needs the placement exception of row $row (row-placement spec §5.6)",
-    async ({ jitter, row, path }) => {
-      resetPlacementCounters()
-      await withJitter(jitter, () =>
-        fc.assert(property(), {
-          seed: 20261127,
-          path,
-          numRuns: 1,
-          endOnFailure: true,
-          ...interruptWithin(BUDGET_MS),
-        })
-      )
-      expect(
-        placementCounters.exceptions[row] ?? 0,
-        `the exception of row ${row} never fired`
-      ).toBeGreaterThan(0)
-    },
-    BUDGET_MS
-  )
-
   // Пошук `CORE_MODEL_SEED=random`: чужа зміна поля
   // сортування дійшла до `full` 5 сторінкою завантаження вигляду 6, який
   // крок `churn` підписав, відпустив і звільнив у тому самому кроці. Це
-  // читання іншого вигляду (рядок 4 §5.6 спеки #792); реєстр звільненої підмножини вже
-  // не знав, і оракул розміщення не впізнавав доставки.
+  // читання іншого вигляду (рядок 4 §5.6 спеки #792).
   it("judges a read of a view released by `churn` as a read of another view (row 4, seed -1329336161)", async () => {
-    resetPlacementCounters()
     await withJitter(1, () =>
       fc.assert(property(), {
         seed: -1329336161,
@@ -1258,10 +1223,6 @@ describe("core model regressions", () => {
         ...interruptWithin(BUDGET_MS),
       })
     )
-    expect(
-      placementCounters.exceptions["4"] ?? 0,
-      "the exception of row 4 never fired"
-    ).toBeGreaterThan(0)
   })
 
   // #114: вигляд із `needsRefresh` від механізму свіжості стає видимим
@@ -1468,11 +1429,9 @@ describe("core model regressions", () => {
     )
   }, 120_000)
 
-  // #1008: суд поля сортування у випадкових прогонах (`ownLeft`) вимагав
-  // `needsRefresh` там, де ядро власного запису свідомо не судить: правку стерто
-  // до відповіді `run` або рядок сховано в мить суду. Кроки — стиснуті
-  // контрприклади; `judge = false` і джитер 35 — як у випадковій властивості
-  // запису.
+  // #1008: ознаки, якої ядро не винне, модель не вимагає: правку стерто до
+  // відповіді `run` або рядок сховано в мить суду. Кроки — стиснуті
+  // контрприклади; джитер 35 — як у випадковій властивості запису.
   it.each([
     {
       jitter: 35,
@@ -1572,8 +1531,186 @@ describe("core model regressions", () => {
             true,
             true,
             REVALIDATE_MS,
-            false,
+            true,
             { beforeWrite: false }
+          )
+        )
+      )
+    }
+  )
+
+  // Рядок складу зі зміненим полем сортування приходить у вигляд ще раз —
+  // догортанням, читанням за ключем чи власним записом, — а місця не міняє:
+  // ознаку мусить дати кожен шлях запису.
+  it.each([
+    {
+      why: "a scrolled page brings a changed row again, view 15 (#798)",
+      seed: 404881578,
+      profile: "scroll",
+      wide: true,
+      steps: [
+        { t: "race", group: 0, settle: "now" },
+        { t: "sub", v: 15 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "edit", k: 2, title: 1 },
+        { t: "page", w: 2, dir: "after" },
+        { t: "answer", pick: 0, how: "stale", at: 0 },
+      ],
+    },
+    {
+      why: "a scrolled page brings a changed row again, view 13 (#798)",
+      seed: 1795788320,
+      profile: "burial",
+      wide: true,
+      steps: [
+        { t: "sub", v: 13 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "sortEdit", org: false, k: 1, value: 4 },
+        { t: "page", w: 2, dir: "after" },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+    {
+      why: "an own edit under a page in flight, view 11 (#1295)",
+      seed: 2003861963,
+      profile: "full",
+      wide: false,
+      steps: [
+        { t: "sub", v: 11 },
+        { t: "answer", pick: 0, how: "missing", at: 0 },
+        { t: "edit", k: 1, title: 3 },
+        { t: "page", w: 0, dir: "after" },
+        { t: "onMutation", pick: 0, what: "edit" },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "delete", k: 0 },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "rights", what: "narrow", object: 0, scope: 0 },
+        { t: "purgeScope", org: false, scope: 0 },
+        { t: "answer", pick: 0, how: "missing", at: 0 },
+        { t: "close", reason: "disposed" },
+        { t: "ownFirst", scope: 0 },
+      ],
+    },
+    {
+      why: "a move and a change of the sort field under a page in flight, view 15 (#798)",
+      seed: -1169574428,
+      profile: "scroll",
+      wide: true,
+      steps: [
+        { t: "sub", v: 15 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "edit", k: 0, title: 0 },
+        { t: "revalidate", org: false, visibleOnly: false },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "page", w: 2, dir: "after" },
+        { t: "sortEdit", org: false, k: 3, value: 0 },
+        { t: "follow", pick: 0 },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        {
+          t: "signal",
+          org: false,
+          k: 0,
+          op: "update",
+          ch: 0,
+          ver: 0,
+          change: false,
+        },
+        { t: "visible", v: 0, on: false },
+        { t: "purgeKey", org: false, k: 0 },
+        { t: "return", minAge: 1000 },
+        { t: "sub", v: 13 },
+        { t: "write", k: 1, lazy: true, base: 0, based: true, same: false },
+        { t: "move", k: 0 },
+        { t: "answer", pick: 2, how: "missing", at: 0 },
+      ],
+    },
+  ] satisfies {
+    why: string
+    seed: number
+    profile: Profile
+    wide: boolean
+    steps: Step[]
+  }[])(
+    "flags a row whose sort value left the one it was placed by: $why (seed $seed)",
+    async ({ seed, profile, wide, steps }) => {
+      await withJitter(seed, () =>
+        modelRun(
+          runModel(
+            steps,
+            false,
+            profile,
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            { beforeWrite: false, ...(wide ? { wide: {} } : {}) }
+          )
+        )
+      )
+    }
+  )
+
+  // Місце ключа вирішує рядок відповіді, а не рядок сховища, і перша його поява
+  // у відповіді: закріплені сиди профілів цих станів не досягають.
+  it.each([
+    {
+      why: "a page answers with an older row than the stored one",
+      over: false,
+      steps: [
+        { t: "sub", v: 11 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "page", w: 0, dir: "after" },
+        { t: "edit", k: 2, title: 0 },
+        { t: "sub", v: 1 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "stale", at: 0 },
+      ],
+    },
+    // Цей реплей закріплює читання відповіді оракулом (`answeredRows` бере
+    // першу появу ключа). Правило ядра він не тримає: до подвоєння в
+    // `writePage` модель не доходить; його тримає `row-placement.test.ts`,
+    // «full over the limit: a key the answer carries twice…».
+    {
+      why: "a load over the limit answers a key twice",
+      over: true,
+      steps: [
+        { t: "sub", v: 5 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "edit", k: 0, title: 3 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+  ] satisfies { why: string; over: boolean; steps: Step[] }[])(
+    "judges a key by the answer row that placed it: $why",
+    async ({ over, steps }) => {
+      await withJitter(1, () =>
+        modelRun(
+          runModel(
+            steps,
+            false,
+            "full",
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            {
+              beforeWrite: false,
+              wide: over ? { fullLimit: WIDE_FULL_LIMIT } : {},
+            }
           )
         )
       )

@@ -143,6 +143,14 @@ export type DefectFlag =
   | "read-bypasses-gate-testing"
   /** The tail re-read (K3) writes its answer with its own `commit`, without the epoch gate of the settle pass. */
   | "settle-bypasses-pass"
+  /** A key of the composition that arrives again with a page takes the values of that page as its place. */
+  | "rearrival-rewrites-place"
+  /** A key placed without values counts as in its place. */
+  | "unknown-place-in-place"
+  /** A load of a `full` view within the limit places its keys without values. */
+  | "load-places-without-values"
+  /** A row that changed its pair keeps the values it was placed by. */
+  | "pair-change-keeps-place"
 
 /** The defect set of a core; empty outside the self-check. */
 export type Defects = ReadonlySet<DefectFlag>

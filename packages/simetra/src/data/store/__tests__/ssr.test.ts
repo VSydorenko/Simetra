@@ -723,6 +723,134 @@ describe("hydrate", () => {
   })
 })
 
+// Місце рядка після гідратації (`docs/superpowers/specs/2026-12-14-row-placement-design.md`
+// §5.3, рядки 15 і 18 §5.6): знімок несе індекси ключів не на своєму місці, а
+// значень, за якими їх поставлено, не несе.
+describe("the place of a row after hydrate (row-placement spec §5.3)", () => {
+  const listed = [
+    ["full", full],
+    ["window", win],
+  ] as const
+  const flag = (core: CoreSession, spec: ViewSpec) =>
+    core.view(spec).getSnapshot().needsRefresh
+
+  it.each(listed)(
+    "%s: a row the donor showed out of its place keeps the flag at once, until `refresh`; its old sort value stays on the server",
+    async (_, spec) => {
+      const { core, fake } = setup()
+      fake.insert(TASK, taskValues(1, { title: "a-OLD-PLACE" }))
+      for (const n of [2, 3]) fake.insert(TASK, taskValues(n))
+      watch(core.view(spec))
+      await settle()
+      expect(core.dehydrate().subsets[0]).not.toHaveProperty("misplaced")
+      fake.edit(TASK, key(1), { title: "zzz" })
+      // Читання картки, після якого картку відпущено: знімок лише зі списком.
+      watch(core.view(card(1)))
+      core.view(card(1)).refresh()
+      await settle()
+      expect(flag(core, spec)).toBe(true)
+      const snapshot = core.dehydrate()
+      expect(JSON.stringify(snapshot)).not.toContain("OLD-PLACE")
+      expect(
+        snapshot.subsets.find((s) => s.spec.kind === spec.kind)
+      ).toMatchObject({ misplaced: [0, 1] })
+
+      const next = coreOver(fake)
+      next.core.hydrate(through(snapshot))
+      expectSameViews(core, next.core, [spec])
+      expect(flag(next.core, spec)).toBe(true)
+      watch(next.core.view(spec))
+      next.core.view(spec).refresh()
+      await settle()
+      expect(
+        next.core
+          .view(spec)
+          .getSnapshot()
+          .rows.map((r) => r.key)
+      ).toEqual([key(2), key(3), key(1)])
+      expect(flag(next.core, spec)).toBe(false)
+    }
+  )
+
+  it.each(listed)(
+    "%s: rows in their place have no flag after hydrate; a later foreign sort value sets it",
+    async (_, spec) => {
+      const { core, fake } = setup()
+      seed(fake, 1, 3)
+      watch(core.view(spec))
+      await settle()
+      const next = coreOver(fake)
+      next.core.hydrate(through(core.dehydrate()))
+      expect(flag(next.core, spec)).toBe(false)
+      watch(next.core.view(spec))
+      fake.edit(TASK, key(1), { title: "zzz" })
+      await next.core.revalidate(TASK, { visibleOnly: false })
+      expect(flag(next.core, spec)).toBe(true)
+    }
+  )
+
+  it.each(listed)(
+    "%s: a hidden slot is placed without values: once shown it has the flag until `refresh`",
+    async (_, spec) => {
+      const { core, fake } = setup()
+      seed(fake, 1, 2)
+      watch(core.view(spec))
+      await settle()
+      fake.hold = () => true
+      write(core, (w) => w.hide(TASK, [key(1)]))
+      const snapshot = core.dehydrate()
+      fake.hold = undefined
+      const next = coreOver(fake)
+      next.core.hydrate(through(snapshot))
+      const view = next.core.view(spec)
+      expect(view.getSnapshot().rows[0]).toMatchObject({ state: "hidden" })
+      expect(flag(next.core, spec)).toBe(false)
+      watch(view)
+      await next.core.revalidate(TASK, { visibleOnly: false })
+      expect(isValued(view.getSnapshot().rows[0])).toBe(true)
+      expect(flag(next.core, spec)).toBe(true)
+      view.refresh()
+      await settle()
+      expect(flag(next.core, spec)).toBe(false)
+    }
+  )
+
+  it.each([
+    ["out of the slots", full, [0, 99]],
+    ["of a row the list does not show", full, [2, 1]],
+    ["of a view without an order", keysView(1, 2), [0, 1]],
+  ] as const)(
+    "refuses a misplaced list %s with data.snapshot-invalid",
+    async (_, of, misplaced) => {
+      const { core, fake } = setup()
+      seed(fake, 1, 3)
+      fake.edit(TASK, key(3), { title: "other" })
+      const spec: ViewSpec =
+        of.kind === "full"
+          ? { ...of, where: { attribute: "title", op: "ne", value: "other" } }
+          : of
+      watch(core.view(spec))
+      watch(core.view(keysView(1, 2, 3)))
+      await settle()
+      const snapshot = through(core.dehydrate())
+      const next = coreOver(fake)
+      // Передумова: сам знімок ядро приймає, відмову дає лише перелік.
+      expect(snapshot.objects[TASK]!.slots).toHaveLength(3)
+      const broken = {
+        ...snapshot,
+        subsets: snapshot.subsets.map((sub, i) =>
+          i === 0 ? { ...sub, misplaced } : sub
+        ),
+      }
+      expect(() => next.core.hydrate(broken)).toThrow(
+        expect.objectContaining({ code: "data.snapshot-invalid" })
+      )
+      next.core.hydrate(snapshot)
+      expect(heldSpecs(next.core)).toHaveLength(2)
+    }
+  )
+})
+
 describe("a hydrated view first shown after the reconciliation", () => {
   /**
    * A snapshot of the views and a core hydrated from it, `endHydration` done:
