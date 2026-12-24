@@ -2,7 +2,6 @@ import { createHash, randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
-import { betterAuth } from "better-auth"
 import pg from "pg"
 import { quoteIdent } from "simetra/model"
 import { callContextOf, defaultSink } from "simetra/server"
@@ -25,7 +24,7 @@ import {
   type AgentOauthProviderOptions,
 } from "../../src/shell/agent-oauth/provider"
 import { authLoginRole } from "./auth"
-import { testAuthOptions } from "./better-auth"
+import { testAuth } from "./better-auth"
 import {
   superuserClient,
   testSuperuserUrl,
@@ -78,7 +77,7 @@ export interface Credentials {
 }
 
 export interface Stand {
-  /** Пул ролі auth: один на ядро й Better Auth, як у host-і. */
+  /** Пул ролі auth для ядра; Better Auth стенду має власний. */
   pool: pg.Pool
   /** Суперкористувач на базі стенда: наглядач тесту (`pg_stat_activity`). */
   admin: pg.Client
@@ -161,18 +160,13 @@ async function standOn(
   url.pathname = `/${database}`
   const authUrl = withSessionOptions(
     url.toString(),
-    `-c role=${authLoginRole()} -c search_path=better_auth`
+    `-c role=${authLoginRole()}`
   )
   await migrateAgentOauth(admin, authUrl)
   const pool = new pg.Pool({ connectionString: authUrl })
   opened.push(() => pool.end())
-  // Опції `testAuth`, але на походженні стенду: браузер тесту шле `Origin`,
-  // а Better Auth пускає лише довірені
-  const auth = betterAuth({
-    ...testAuthOptions(pool),
-    baseURL: ORIGIN,
-    trustedOrigins: [ORIGIN],
-  })
+  const { auth, close: closeAuth } = testAuth(authUrl)
+  opened.push(closeAuth)
 
   const docs = new Map<string, string>()
   const hits = new Map<string, number>()
