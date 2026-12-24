@@ -727,13 +727,18 @@ const HYDRATION_TRUST: ReadWhy = {
 
 const KEYS_PER_REQUEST_MAX = Math.min(READ_LIMIT_MAX, FILTER_IN_MAX)
 
+// Найбільша затримка `setTimeout` (32 біти зі знаком): більша переповнюється, і
+// таймер спрацьовує одразу, тож «вимкнена» великим числом межа діяла б завжди.
+const TIMER_MAX_MS = 2_147_483_647
+
 // Нуль чи дріб у межі тихо вимикає її (горизонт без кошиків пропускає все):
 // межі перевіряються до створення сесії. Явне `undefined` — типове значення,
 // як і відсутнє поле.
 /**
  * Merges `overrides` with {@link DEFAULT_CORE_LIMITS} (an `undefined` field
  * takes the default) and checks them; a limit that is not a positive
- * integer is `DataError` `data.limit-invalid`.
+ * integer, or a `…Ms` limit longer than a timer can wait (2 147 483 647 ms),
+ * is `DataError` `data.limit-invalid`.
  */
 export function limitsOf(
   overrides: Partial<CoreLimits> | undefined
@@ -763,6 +768,11 @@ export function limitsOf(
           : what`limits names a limit that does not exist; limits: ${namesOf(Object.keys(DEFAULT_CORE_LIMITS).map((n) => ({ name: n })))}`
       )
     }
+    if (name.endsWith("Ms") && value > TIMER_MAX_MS)
+      throw new DataError(
+        "data.limit-invalid",
+        what`limits.${ident(name)} exceeds the maximum ${count(TIMER_MAX_MS)}`
+      )
   }
   if (limits.fullPageSize > READ_LIMIT_MAX)
     throw new DataError(
@@ -942,6 +952,7 @@ export function createCore(options: {
     staleObject: gate.staleObject,
     // Сон сесії йде в кожне читання джерела: власного таймера джерело не має.
     sleep: session.sleep,
+    readTimeoutMs: limits.readTimeoutMs,
     // Строк знімка (`docs/architecture/client-data.md` «Кеш прав клієнта»,
     // «Службові частини звірки») — від справжньої відправки частини: пакет може
     // чекати вільного слота читань довше за інтервал. Відправка — спроба
@@ -1141,6 +1152,10 @@ export function createCore(options: {
           ? { type: "rights" }
           : { type: "rights", known: rightsKnown }
       rightsFirstSent = true
+      // Повтор після збою йде без сусідів: читання, що висить щоразу, забирало б
+      // знімок щоразу, і відкликане право лишалось би на екрані. Факт збою — у
+      // стані цілі, тож шлях повтору (інтервал, вимога, `resume()`) не важить.
+      const apart = services.rights.targetState.failures > 0
       services.rights.targetState = startFlight(services.rights.targetState, {
         kind: "service",
         epoch: sentEpoch,
@@ -1151,7 +1166,7 @@ export function createCore(options: {
       // тут ми поза `commit`.
       notifyRights()
       try {
-        answered = await batcher.read(forward, origins)
+        answered = await batcher.read(forward, origins, apart)
       } catch (error) {
         if (session.token().valid) log({ kind: "rights-failed" })
         // Запит відмовлено цілком уже після відправки: відповіді частини не

@@ -184,9 +184,10 @@ describe("watchAttempts", () => {
       expect(pages()).toEqual(["started"])
       await cancel(h)
       await settle()
-      expect(h.fake.pending).toContain(late)
+      // Закриття скасовує й сам запит; решта лише перестає його чекати.
+      expect(h.fake.pending.includes(late)).toBe(outcome !== "closed")
       expect(pages()).toEqual(["started", outcome])
-      h.fake.take((read) => read === late).answer()
+      late.answer()
       await settle()
       expect(pages()).toEqual(["started", outcome])
     }

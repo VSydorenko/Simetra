@@ -430,10 +430,10 @@ export async function runModelOn(
   // `serverFunctionAdapter`: частини пакета й `rights` ідуть одним запитом.
   let sharedRead: ServerPort["read"] | undefined
   const readOf = (f: FakeSource): ServerPort["read"] =>
-    (sharedRead ??= async (items) => {
+    (sharedRead ??= async (items, options) => {
       const request = f.requests.length
       const slot = items.findIndex((item) => item.type === "rights")
-      const result = await f.server.read(items)
+      const result = await f.server.read(items, options)
       resolved.add(request)
       const item = slot < 0 ? undefined : result.items[slot]
       if (item !== undefined) deliveredRights(item)

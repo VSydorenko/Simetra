@@ -1008,14 +1008,19 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
       delivery: "thrown",
       run: (p) => runtimeWith({ limits: { [p.text("name")]: 0 } }),
     },
-    ...(["fullPageSize", "windowPage", "keysPerRequest"] as const).map(
-      (name): Scenario => ({
-        site: "store/core.ts",
-        channels: "none",
-        delivery: "thrown",
-        run: () => runtimeWith({ limits: { [name]: 10 ** 9 } }),
-      })
-    ),
+    ...(
+      [
+        ["fullPageSize", 10 ** 9],
+        ["windowPage", 10 ** 9],
+        ["keysPerRequest", 10 ** 9],
+        ["readTimeoutMs", 2 ** 31],
+      ] as const
+    ).map(([name, over]): Scenario => ({
+      site: "store/core.ts",
+      channels: "none",
+      delivery: "thrown",
+      run: () => runtimeWith({ limits: { [name]: over } }),
+    })),
   ],
   "data.limit-order": [
     {
@@ -1533,7 +1538,7 @@ describe("every site that builds a code has a scenario", () => {
     expect(sites.get("store/overlay.ts")?.get("data.field-not-writable")).toBe(
       3
     )
-    expect(sites.get("store/core.ts")?.get("data.limit-invalid")).toBe(4)
+    expect(sites.get("store/core.ts")?.get("data.limit-invalid")).toBe(5)
     expect(sites.get("store/overlay.ts")?.get("data.unknown-attribute")).toBe(3)
     expect(sites.get("store/overlay.ts")?.get("data.mutation-erased")).toBe(2)
     expect(calls.get("erasedError")).toBe(2)

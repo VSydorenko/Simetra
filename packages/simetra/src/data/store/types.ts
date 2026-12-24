@@ -697,6 +697,14 @@ export interface CoreLimits {
   readonly horizonBuckets: number
   readonly viewsMax: number
   readonly readParallel: number
+  /**
+   * How long a sent read request waits for its answer (default 30 s): past it
+   * the request is aborted, its parts fail with `command.timeout` and its read
+   * slot is free. Keep it above the server read budget
+   * (`readBudgetMs`, 15 s by default): a host that raises that budget
+   * raises this limit too, or the client drops reads the server still runs.
+   */
+  readonly readTimeoutMs: number
   readonly keysPerRequest: number
   readonly fullPageSize: number
   /**
@@ -735,6 +743,7 @@ export const DEFAULT_CORE_LIMITS: CoreLimits = Object.freeze({
   horizonBuckets: 65_536,
   viewsMax: 200,
   readParallel: 4,
+  readTimeoutMs: 30_000,
   keysPerRequest: 200,
   fullPageSize: 200,
   windowPage: 100,

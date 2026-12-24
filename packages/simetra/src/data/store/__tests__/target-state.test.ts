@@ -766,12 +766,13 @@ describe("TargetState: політ стартував", () => {
       answerPending: true,
     })
     const evidence = { kind: "service-sent", epoch: 3 } as const
-    // Збій строку не відкочує й паузи не рахує (службове до SK-4).
+    // Збій строку не відкочує, лише рахується: повтор прав після нього йде
+    // окремим запитом.
     const failed = settleFlight(
       sent,
       settle({ outcome: "failed", flight: "service", evidence, startedAt: 500 })
     )
-    expect(failed).toMatchObject({ refreshedAt: 500, failures: 0 })
+    expect(failed).toMatchObject({ refreshedAt: 500, failures: 1 })
     // Повторна відправка тієї самої спроби (запит, розбитий після відмови
     // мапінгу) зсуває строк уперед.
     expect(
