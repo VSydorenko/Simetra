@@ -403,6 +403,13 @@ export interface CoreSession {
    * Returns the unsubscribe.
    */
   onRightsChange(listener: () => void): () => void
+  /** See `DataRuntime.liveUpdatesLost`; `false` without a receiver. */
+  readonly liveUpdatesLost: boolean
+  /**
+   * Calls `listener`, outside any `commit`, whenever
+   * {@link CoreSession.liveUpdatesLost} changes. Returns the unsubscribe.
+   */
+  onLiveUpdatesChange(listener: () => void): () => void
   /**
    * Internal, for the runtime: the `serverHash` of a response that passed the
    * closed check. A change against the last seen hash asks for the version —
@@ -1228,6 +1235,18 @@ export function createCore(options: {
       }
     }
   }
+  // Слухачі `liveUpdatesLost`: приймач кличе поза `commit`.
+  const liveListeners = new Set<() => void>()
+  const notifyLiveUpdates = () => {
+    for (const listener of [...liveListeners]) {
+      try {
+        listener()
+      } catch (error) {
+        log({ kind: "listener-failed", error })
+      }
+    }
+  }
+
   // Зміна, позначена всередині `commit`, сповіщається тут, уже поза ним.
   session.onFlush(() => {
     if (rightsChanged) notifyRights()
@@ -2797,6 +2816,7 @@ export function createCore(options: {
       },
       requestVersion: () => core.requestVersion(),
       connectionRefused,
+      liveUpdatesChanged: notifyLiveUpdates,
       signalReads: () => signalReadListener,
     })
     // Кожен `commit` міг змінити активні вигляди чи скоупи їхніх рядків.
@@ -3430,6 +3450,17 @@ export function createCore(options: {
       scheduler.request()
       return () => {
         if (rightsListeners.delete(held)) scheduler.request()
+      }
+    },
+    get liveUpdatesLost() {
+      return receiver?.liveUpdatesLost ?? false
+    },
+    onLiveUpdatesChange(listener) {
+      // Як у `onRightsChange`: кожна підписка — окремий утримувач.
+      const held = () => listener()
+      liveListeners.add(held)
+      return () => {
+        liveListeners.delete(held)
       }
     },
   }

@@ -44,11 +44,13 @@ import {
   settle,
   taskValues,
 } from "../../store/__tests__/core-support"
+import { createFakeSignalTransport } from "../../store/testing/fake-signal-transport"
 import { createFakeSource } from "../../store/testing/fake-source"
 import { DEFAULT_CORE_LIMITS, type RowView } from "../../store/types"
 import {
   DataRuntimeProvider,
   useCan,
+  useLiveUpdatesLost,
   useRow,
   useMutation,
   useRows,
@@ -1560,5 +1562,101 @@ describe("useRow().now()", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+// `client-data.md` «Публічний API читання»: `useLiveUpdatesLost` — факт
+// рантайму; сервер і кадр гідратації кажуть `false`.
+describe("useLiveUpdatesLost", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** A runtime that holds the rights channels and never sees them join. */
+  async function offline() {
+    vi.useFakeTimers()
+    const signals = createFakeSignalTransport()
+    const box: { read?: SourceAdapter["read"] } = {}
+    const made = createDataRuntime({
+      catalog: { ...clientCatalog(), objects: OBJECTS, rightsSnapshot: true },
+      transport: async (body) =>
+        ok(
+          await box.read!(
+            (body.request as { items: unknown }).items as Parameters<
+              SourceAdapter["read"]
+            >[0]
+          )
+        ),
+      subject: SUBJECT,
+      log: () => {},
+      signals: () => signals,
+    })
+    runtimes.push(made)
+    const fake = createFakeSource({ objects: OBJECTS })
+    fake.rightsSnapshot = {
+      userId: "00000000-0000-4000-8000-0000000000a1",
+      scopeSets: [],
+      rights: [],
+      members: [],
+      heldContainers: [],
+      dimensionValues: [],
+    }
+    fake.rightsVersion = "1".repeat(64)
+    box.read = (items) => fake.adapter.read(items)
+    made.onRightsChange(() => {})
+    await settle()
+    expect(signals.subscribed().size).toBeGreaterThan(0)
+    return made
+  }
+  const pass = (ms: number) =>
+    act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+
+  it("follows the runtime and shows the state of the new one after replace", async () => {
+    const runtime = await offline()
+    const holder = createRuntimeHolder(runtime)
+    const probe = mount(holder, () => useLiveUpdatesLost())
+    expect(probe.frames).toEqual([false])
+    await pass(10_000)
+    expect(probe.frames).toEqual([false, true])
+    act(() => holder.replace(makeRuntime().runtime))
+    expect(probe.last()).toBe(false)
+  })
+
+  it("answers false without a runtime", () => {
+    const probe = mount(createRuntimeHolder(), () => useLiveUpdatesLost())
+    expect(probe.frames).toEqual([false])
+  })
+
+  it("answers false on the server and in the hydration frame", async () => {
+    const runtime = await offline()
+    await pass(10_000)
+    expect(runtime.liveUpdatesLost).toBe(true)
+    const holder = createRuntimeHolder(runtime)
+    const frames: string[] = []
+    const Probe = () => {
+      const answer = String(useLiveUpdatesLost())
+      frames.push(answer)
+      return answer
+    }
+    const tree = () =>
+      createElement(DataRuntimeProvider, {
+        holder,
+        children: createElement(Probe),
+      })
+    const html = renderToString(tree())
+    expect(html).toBe("false")
+    frames.length = 0
+    const container = document.createElement("div")
+    container.innerHTML = html
+    const errors: unknown[] = []
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    await act(async () => {
+      root = hydrateRoot(container, tree(), {
+        onRecoverableError: (error) => errors.push(error),
+      })
+    })
+    expect(frames).toEqual(["false", "true"])
+    expect(errors).toEqual([])
+    act(() => root!.unmount())
   })
 })
