@@ -1315,9 +1315,9 @@ describe("the queue actions act on a delta like on any entry", () => {
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 
-  it("an older cancel of a delta whose owner came back, waiting for the re-read after its run: ok, the key free at once", async () => {
-    // Дію взято, поки власник був `removed`; нинішній стан її вже не дає.
-    // #1066 цей шлях закриє: тоді старий `cancel` не діятиме.
+  it("an older cancel of a delta whose owner came back, waiting for the re-read after its run, does nothing: the delta settles by the re-read", async () => {
+    // Дію взято, поки власник був `removed`; нинішній стан її вже не дає
+    // (#1066).
     const h = await owner({ card: true })
     const m = h.core.removeLine(TASK, K, "lines", L1)
     let cancel: (() => void) | undefined
@@ -1343,12 +1343,13 @@ describe("the queue actions act on a delta like on any entry", () => {
     const waits: AnyMutationStatus = mutationStatus(m)
     expect([waits.state, waits.cancel]).toEqual(["pending", undefined])
     cancel!()
-    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
-    expect(mutationStatus(m).state).toBe("settled")
-    expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
+    expect(mutationStatus(m)).toBe(waits)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
     h.fake.hold = undefined
     h.fake.deliverAll()
     await pump()
+    expect(await m.settled).toMatchObject({ ok: true, rows: [{ key: K }] })
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 
   it("cancel of a delta waiting for the re-read after its run: ok, the key free in the same commit", async () => {
