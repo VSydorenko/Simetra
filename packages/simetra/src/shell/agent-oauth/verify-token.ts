@@ -1,14 +1,15 @@
-// Порт `VerifyAgentToken` шаблону (спека П4-F §5.4, Р-F4-11): у процесі, над
+// Порт `VerifyAgentToken` ядра (спека П4-F §5.4, Р-F4-11): у процесі, над
 // сховищем сервера авторизації, на кожен запит MCP — без кешу, тож
 // відкликання діє з наступного виклику.
-import type { Pool } from "pg"
+/// <reference path="./oidc-provider.d.ts" />
 import type Provider from "oidc-provider"
 import type { AgentTokenInfo, VerifyAgentToken } from "simetra/model"
+import type { AgentOauthPool } from "./contract"
 
 export interface VerifyAgentTokenOptions {
   provider: Provider
-  /** Пул ролі auth (`getAuthPool()`): `agent_oauth` і `better_auth`. */
-  pool: Pool
+  /** Пул ролі auth: `agent_oauth` і `better_auth`. */
+  pool: AgentOauthPool
   /** Застосунок має види скоупу (Р-F4-4): токен без закріплення не проходить. */
   requiresTenant: boolean
 }
@@ -17,7 +18,8 @@ type GrantRow = {
   revoked_at: Date | null
   expires_at: Date
   tenant: string | null
-  is_anonymous: boolean | null
+  // Тип дає парсер пула host-а, тож він не припускається, а перевіряється
+  is_anonymous: unknown
 }
 
 const asArray = (v: unknown): string[] =>
@@ -81,7 +83,9 @@ export function createVerifyAgentToken(
     // Відмови адаптера (анонім, нема закріплення) — тут же, до запису
     // `last_used_at`: відмова не має виглядати використанням гранту.
     // Адаптер перевіряє їх ще раз як другий шар
-    const isAnonymous = row.is_anonymous === true
+    // Сувора перевірка типу (Р-1308-13): звичайний користувач — лише `false` і
+    // `null`, будь-яке інше значення — відмова
+    const isAnonymous = row.is_anonymous !== false && row.is_anonymous !== null
     if (isAnonymous) return null
     if (requiresTenant && typeof pin !== "string") return null
     await pool.query(

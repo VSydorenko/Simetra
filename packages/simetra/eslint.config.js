@@ -79,6 +79,18 @@ export default defineConfig([
       },
     },
   },
+  {
+    // `oidc-provider` без власних типів: кожен модуль ядра, що його імпортує,
+    // сам називає локальний `oidc-provider.d.ts`. Тоді типи бачить будь-який
+    // tsconfig, який доходить до модуля, а не лише той, що включає теку
+    files: ["src/shell/agent-oauth/*.ts"],
+    rules: {
+      "@typescript-eslint/triple-slash-reference": [
+        "error",
+        { lib: "always", path: "always", types: "prefer-import" },
+      ],
+    },
+  },
   ...tierZoneConfigs,
   ...standardColumnConfigs,
   ...identityConfigs,

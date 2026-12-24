@@ -601,6 +601,24 @@ test.describe("server start (spec 4.1)", () => {
     )
   })
 
+  // Збірка production і без `NODE_ENV` у процесі: перевірка не може
+  // спиратися лише на змінну запуску, інакше сервер слухає порт без ключів
+  test("a production build without NODE_ENV and agent AS keys stops the server", async ({
+    app,
+  }) => {
+    await refusesToStart(
+      app,
+      {
+        NODE_ENV: undefined,
+        SIMETRA_APP_ORIGIN: app.origin,
+        BETTER_AUTH_SECRET: app.secret,
+        SIMETRA_AGENT_OAUTH_COOKIE_KEYS: undefined,
+        SIMETRA_AGENT_OAUTH_SIGNING_KEY: undefined,
+      },
+      "SIMETRA_AGENT_OAUTH_COOKIE_KEYS and SIMETRA_AGENT_OAUTH_SIGNING_KEY are required in production"
+    )
+  })
+
   // Невідповідні `x`/`d` видно лише порту: форма ключа правильна, тож це
   // перевіряє саме асинхронна частина старту (Р3)
   test("a signing key with x not matching d stops the server", async ({

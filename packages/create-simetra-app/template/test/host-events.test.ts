@@ -1,9 +1,8 @@
 // Події `host.*` місць шаблону, яким не вистачає окремого файлу тесту: пул
-// Better Auth, ефемерні ключі, відкликання гранту агента. Журнал — процесу
+// Better Auth, подія ядра сервера авторизації, відмова зв'язування. Журнал — процесу
 // (`journal()`), рядки читаються з `process.stdout.write`.
-import type { EventEmitter } from "node:events"
 import { describe, expect, it, vi } from "vitest"
-import { agentOauthKeyEnv } from "./agent-oauth-keys"
+import { stubAgentOauthKeys } from "./agent-oauth-keys"
 import { useJournalCapture } from "./journal-capture"
 
 // Слухачі пулу — поза екземпляром, як у `runtime.test.ts`
@@ -38,54 +37,43 @@ describe("host.auth-pool", () => {
   })
 })
 
+// Самі події судять тести пакета; тут — що приймач ядра є журналом процесу
 describe("host.agent-oauth-ephemeral-keys", () => {
-  it("warns once per process and carries no key material", async () => {
-    const { providerKeys } = await import("../src/server/agent-oauth/keys")
-    const first = providerKeys(undefined)
-    providerKeys(undefined)
-    expect(journal.named("host.agent-oauth-ephemeral-keys")).toMatchObject([
-      { SeverityText: "WARN" },
-    ])
-    expect(JSON.stringify(journal.lines)).not.toContain(first.cookieKeys[0])
+  it("reaches the process journal from the core of the package", async () => {
+    vi.stubEnv("SIMETRA_APP_ORIGIN", "https://app.test")
+    vi.stubEnv("SIMETRA_AUTH_DATABASE_URL", "postgres://a@h/db")
+    vi.stubEnv("SIMETRA_AGENT_OAUTH_COOKIE_KEYS", undefined)
+    vi.stubEnv("SIMETRA_AGENT_OAUTH_SIGNING_KEY", undefined)
+    // Таймер прибирання: підмінений пул запитів не виконує
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    try {
+      const { agentOauth } = await import("../src/server/agent-oauth")
+      await agentOauth()
+      expect(journal.named("host.agent-oauth-ephemeral-keys")).toMatchObject([
+        { SeverityText: "WARN" },
+      ])
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
   })
 
+  // Ключі середовища, які зв'язування не передало б ядру, дали б у розробці
+  // мовчазну підміну ключами процесу
   it("is silent with keys from the environment", async () => {
-    const env = await agentOauthKeyEnv()
-    const { providerKeys } = await import("../src/server/agent-oauth/keys")
-    providerKeys({
-      cookieKeys: JSON.parse(env.cookieKeys) as string[],
-      signingKey: JSON.parse(env.signingKey),
-    })
-    expect(journal.named("host.agent-oauth-ephemeral-keys")).toEqual([])
-  })
-})
-
-describe("host.agent-oauth-revoke", () => {
-  it("journals a failure to mark a revoked grant", async () => {
-    const env = await agentOauthKeyEnv()
-    const { createAgentOauthProvider } =
-      await import("../src/server/agent-oauth/provider")
-    const provider = createAgentOauthProvider({
-      origin: "https://app.test",
-      pool: {
-        query: () => Promise.reject(new Error("grants table down")),
-      } as never,
-      keys: {
-        cookieKeys: JSON.parse(env.cookieKeys) as string[],
-        signingKey: JSON.parse(env.signingKey),
-      },
-      adapter: (() => ({})) as never,
-    })
-    ;(provider as unknown as EventEmitter).emit("grant.revoked", {}, "grant-1")
-    await vi.waitFor(() =>
-      expect(journal.named("host.agent-oauth-revoke")).toHaveLength(1)
-    )
-    expect(journal.named("host.agent-oauth-revoke")).toMatchObject([
-      {
-        SeverityText: "ERROR",
-        Attributes: { "cause.message": "grants table down" },
-      },
-    ])
+    vi.stubEnv("SIMETRA_APP_ORIGIN", "https://app.test")
+    vi.stubEnv("SIMETRA_AUTH_DATABASE_URL", "postgres://a@h/db")
+    await stubAgentOauthKeys()
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    try {
+      const { agentOauth } = await import("../src/server/agent-oauth")
+      // Ефемерні ключі ядро бере вже на старті, тож подія була б тут
+      await agentOauth()
+      expect(journal.named("host.agent-oauth-ephemeral-keys")).toEqual([])
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
   })
 })
 

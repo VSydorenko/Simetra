@@ -697,7 +697,16 @@ function runtimeObject(
     ),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
-      : { scopeKindId: scope.origin.scopeKindId, scopeColumn: scope.name }),
+      : {
+          scopeKindId: scope.origin.scopeKindId,
+          ...present(
+            "scopeKindName",
+            facts.model.scopeKinds.find(
+              (k) => k.id === scope.origin.scopeKindId
+            )?.name
+          ),
+          scopeColumn: scope.name,
+        }),
     ...(membership === undefined
       ? {}
       : { membership: { userColumn: membership.userColumn } }),

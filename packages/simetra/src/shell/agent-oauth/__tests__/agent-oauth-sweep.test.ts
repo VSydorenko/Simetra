@@ -1,12 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { startSweepTimer } from "../src/server/agent-oauth/store"
-import { useJournalCapture } from "./journal-capture"
-
-// Повний режим: текст збою прибирання — лише в причині події
-const journal = useJournalCapture(
-  { SIMETRA_JOURNAL_FULL: "1" },
-  { reset: false }
-)
+import { startSweepTimer } from "../store"
+import { eventsNamed, fullSink } from "./support"
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
@@ -23,7 +17,7 @@ describe("the sweep timer", () => {
     const sweep = vi.fn(
       () => new Promise<void>((resolve) => (finish = resolve))
     )
-    const stop = startSweepTimer(sweep, 1000)
+    const stop = startSweepTimer(sweep, fullSink(), 1000)
     await vi.advanceTimersByTimeAsync(1000)
     await vi.advanceTimersByTimeAsync(1000)
     expect(sweep).toHaveBeenCalledTimes(1)
@@ -39,12 +33,13 @@ describe("the sweep timer", () => {
 
   it("journals host.agent-oauth-sweep for a failed sweep and keeps ticking", async () => {
     const sweep = vi.fn(() => Promise.reject(new Error("db down")))
-    const stop = startSweepTimer(sweep, 1000)
+    const sink = fullSink()
+    const stop = startSweepTimer(sweep, sink, 1000)
     await vi.advanceTimersByTimeAsync(2000)
     expect(sweep).toHaveBeenCalledTimes(2)
-    expect(journal.named("host.agent-oauth-sweep")).toMatchObject([
-      { SeverityText: "ERROR", Attributes: { "cause.message": "db down" } },
-      { SeverityText: "ERROR", Attributes: { "cause.message": "db down" } },
+    expect(eventsNamed(sink, "host.agent-oauth-sweep")).toMatchObject([
+      { event: { severity: "error" }, cause: { message: "db down" } },
+      { event: { severity: "error" }, cause: { message: "db down" } },
     ])
     stop()
   })

@@ -5,6 +5,7 @@ import {
   parseTopic,
   type CatalogEntry,
   frozenValues,
+  scopeFieldOf,
 } from "simetra/model"
 import { NO_DEFECTS, type Defects } from "./defects"
 import { differentEpochs, effectiveEpoch, heldEpoch, keyId } from "./epoch"
@@ -40,16 +41,6 @@ export function mergeVersioned(
     versionEpoch: effectiveEpoch(incoming.versionEpoch, current.versionEpoch),
     values: frozenValues({ ...current.values, ...incoming.values }),
   }
-}
-
-/**
- * The logical scope field: the key of a scope kind root, the
- * attribute on the scope column otherwise; none without a scope column.
- */
-export function scopeFieldOf(entry: CatalogEntry): string | undefined {
-  if (entry.scopeColumn === undefined) return undefined
-  if (entry.scopeColumn === entry.key) return entry.keyName
-  return entry.attributes.find((a) => a.column === entry.scopeColumn)?.name
 }
 
 /**

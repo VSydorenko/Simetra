@@ -463,7 +463,6 @@ describe("consumer lint", () => {
   it("has no outside-import exception, the formerly exempt files included", async () => {
     const code = use("../../../simetra/test/support")
     for (const file of [
-      "test/agent-oauth-helpers.ts",
       "test/auth-options.test.ts",
       "test/dev-user.db.test.ts",
       "test/seed.db.test.ts",

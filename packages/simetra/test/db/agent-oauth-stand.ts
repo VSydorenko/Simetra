@@ -2,57 +2,71 @@ import { createHash, randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
-import type { RunDatabase } from "@simetrajs/designer/testing"
-import { betterAuth } from "better-auth"
 import pg from "pg"
-import { vi } from "vitest"
-import { toFetchHandler } from "srvx/node"
-import { authSchemaOptions, withAuthOptions } from "../scripts/auth-options.mjs"
-import { migrateAgentOauth } from "../scripts/db-setup-steps.mjs"
-import { createVerifySession } from "../src/server/auth"
-import {
-  createAgentInteraction,
-  type AgentInteraction,
-  type AgentInteractionOptions,
-  type AgentInteractionView,
-} from "../src/server/agent-oauth/interaction"
-import { withAgentOauth } from "../src/server/agent-oauth/mount"
+import { quoteIdent } from "simetra/model"
+import { callContextOf, defaultSink } from "simetra/server"
+import { testKeys } from "../../src/shell/agent-oauth/__tests__/support"
+import type {
+  AgentInteraction,
+  AgentInteractionView,
+  AgentOauth,
+  AgentOauthKeys,
+  AgentOauthOptions,
+} from "../../src/shell/agent-oauth/contract"
+import { agentOauthOver } from "../../src/shell/agent-oauth/core"
+import { withAgentOauth } from "../../src/shell/agent-oauth/mount"
 import {
   agentConnectPath,
   agentConnectUid,
-} from "../src/server/agent-oauth/paths"
+} from "../../src/shell/agent-oauth/paths"
 import {
   createAgentOauthProvider,
-  type AgentOauthOptions,
-} from "../src/server/agent-oauth/provider"
-import { agentOauthKeyEnv } from "./agent-oauth-keys"
-import { adminDsn, openRunDatabase } from "./run-database"
+  type AgentOauthProviderOptions,
+} from "../../src/shell/agent-oauth/provider"
+import { authLoginRole } from "./auth"
+import { testAuth } from "./better-auth"
+import {
+  superuserClient,
+  testSuperuserUrl,
+  withSessionOptions,
+} from "./connection"
+import { taggedModelDatabase } from "./tagged-model-database"
 
 /**
- * Стенд сервера авторизації агентів на базі прогону тестового входу (схеми
- * ролі auth і міграція Better Auth — з шаблону прогону), крок DDL
- * `agent_oauth` від ролі auth, сервер документів CIMD.
- * Сторінка взаємодії стенду віддає API взаємодії шаблону під
+ * Стенд сервера авторизації агентів: власна тегована база зі схемою Better
+ * Auth, таблиці `agent_oauth` зі `schema.sql` пакета від ролі auth, сервер
+ * документів CIMD. Запити йдуть справжнім шляхом пакета: `withAgentOauth` →
+ * `AgentOauth.fetch` з усім захистом → `oidc-provider`.
+ * Сторінка взаємодії стенду віддає API взаємодії ядра під
  * `/agent/connect/<uid>`, `/api/auth/*` — Better Auth: браузер тесту
  * (`Browser`) ходить туди зі своїм cookie-jar, як справжній.
  */
 export const ORIGIN = "https://app.test"
 export const RESOURCE = `${ORIGIN}/mcp`
-const SECRET = "simetra-agent-oauth-test-secret-0123456789"
+
+const SHELL = "../../src/shell/agent-oauth"
 
 export const fixture = (name: string): Record<string, unknown> =>
   JSON.parse(
     readFileSync(
-      new URL(`./fixtures/cimd/${name}.json`, import.meta.url),
+      new URL(`${SHELL}/__tests__/fixtures/cimd/${name}.json`, import.meta.url),
       "utf8"
     )
   ) as Record<string, unknown>
 
-type Provider = ReturnType<typeof createAgentOauthProvider>
+/** `requestId` межі, як у host-і: заголовок, який ставить його entry. */
+export const requestIdOf = (request: Request): string =>
+  callContextOf({
+    requestId: request.headers.get("x-simetra-request-id") ?? undefined,
+  }).requestId
 
-/** Застосунок стенду: Fetch-обробник плюс його сервер авторизації й API взаємодії. */
+type Provider = ReturnType<typeof createAgentOauthProvider>
+type VerifySession = AgentOauthOptions["verifySession"]
+
+/** Застосунок стенду: Fetch-обробник плюс його ядро й API взаємодії. */
 export type App = ((request: Request) => Promise<Response>) & {
   provider: Provider
+  core: AgentOauth
   api: AgentInteraction
 }
 
@@ -63,65 +77,96 @@ export interface Credentials {
 }
 
 export interface Stand {
-  db: RunDatabase
-  /** Пул ролі auth — той самий, що й у робочого процесу (`getAuthPool`). */
+  /** Пул ролі auth для ядра; Better Auth стенду має власний. */
   pool: pg.Pool
   /** Суперкористувач на базі стенда: наглядач тесту (`pg_stat_activity`). */
-  admin: pg.Pool
-  keys: NonNullable<AgentOauthOptions["keys"]>
+  admin: pg.Client
+  keys: AgentOauthKeys
   docs: Map<string, string>
   hits: Map<string, number>
-  /** Транспорт-підміна: `https://host/path` → локальний сервер документів. */
-  substituteFetch: typeof fetch
-  provider(o?: Partial<AgentOauthOptions>): Provider
+  provider(o?: Partial<AgentOauthProviderOptions>): Provider
   /** `requiresTenant` — прапорець застосунку з видами скоупу (Р-F4-4); типово `false`. */
   app(
     provider: Provider,
     o?: {
       requiresTenant?: boolean
       /** Підміна сесії Better Auth (тест збою моста); типово — справжня. */
-      verifySession?: AgentInteractionOptions["verifySession"]
+      verifySession?: VerifySession
     }
   ): App
   /** Користувач Better Auth із паролем (вхід — `Browser.signIn`). */
   signUp(): Promise<Credentials>
   /** Новий браузер, у якому щойно зареєстрований користувач увійшов. */
   browser(app: App): Promise<Browser>
-  /** Сесійний верифікатор людини шаблону (`createVerifySession`) над Better Auth стенду. */
-  verifySession: AgentInteractionOptions["verifySession"]
+  /** Сесійний верифікатор людини над Better Auth стенду. */
+  verifySession: VerifySession
   close(): Promise<void>
 }
 
+/** Стенд файлу тестів; `close` — в `afterAll`. */
 export async function startStand(): Promise<Stand> {
-  // Монтування читає канонічне походження з оточення, як у робочому процесі
-  vi.stubEnv("SIMETRA_APP_ORIGIN", ORIGIN)
-  const db = await openRunDatabase()
-  // Збій кроку після створення бази закриває вже відкрите й видаляє базу:
-  // стенда ще немає, тож `afterAll` її не прибере
-  const opened: (() => Promise<void>)[] = []
+  const db = taggedModelDatabase("agent_oauth")
+  // Що відкрито, закривається у зворотному порядку, база — останньою; збій
+  // одного кроку решти не зупиняє, інакше база лишилася б на стеку
+  const opened: (() => Promise<unknown>)[] = [() => db.drop()]
+  const close = async (): Promise<void> => {
+    const failures: unknown[] = []
+    for (const step of opened.splice(0).reverse())
+      await step().catch((error: unknown) => failures.push(error))
+    if (failures.length > 0) throw failures[0]
+  }
   try {
-    return await standOn(db, opened)
+    await db.create()
+    return await standOn(db.database, opened, close)
   } catch (error) {
-    for (const close of opened.reverse()) await close().catch(() => {})
-    await db.drop()
+    // Стенда ще немає, тож `afterAll` його не прибере
+    await close().catch(() => {})
     throw error
   }
 }
 
+/** Таблиці ядра зі `schema.sql` пакета від ролі auth, як крок `db-setup` host-а. */
+async function migrateAgentOauth(
+  admin: pg.Client,
+  authUrl: string
+): Promise<void> {
+  // Схему з власником auth у проді створює `simetra roles`
+  await admin.query(
+    `CREATE SCHEMA agent_oauth AUTHORIZATION ${quoteIdent(authLoginRole())}`
+  )
+  const ddl = readFileSync(
+    new URL(`${SHELL}/schema.sql`, import.meta.url),
+    "utf8"
+  )
+  const client = new pg.Client({ connectionString: authUrl })
+  await client.connect()
+  try {
+    // Другий запуск доводить ідемпотентність: host повторює крок після оновлення
+    await client.query(ddl)
+    await client.query(ddl)
+  } finally {
+    await client.end()
+  }
+}
+
 async function standOn(
-  db: RunDatabase,
-  opened: (() => Promise<void>)[]
+  database: string,
+  opened: (() => Promise<unknown>)[],
+  close: () => Promise<void>
 ): Promise<Stand> {
-  const options = (pool: pg.Pool) =>
-    authSchemaOptions(pool, { origin: ORIGIN, secret: SECRET, signUp: true })
-  // Крок db-setup від ролі auth; другий запуск доводить ідемпотентність
-  await migrateAgentOauth(db.urls.auth)
-  await migrateAgentOauth(db.urls.auth)
-  const pool = new pg.Pool({ connectionString: withAuthOptions(db.urls.auth) })
-  opened.push(() => pool.end())
-  const admin = new pg.Pool({ connectionString: adminDsn(db.name) })
+  const admin = await superuserClient(database)
   opened.push(() => admin.end())
-  const auth = betterAuth(options(pool))
+  const url = new URL(testSuperuserUrl())
+  url.pathname = `/${database}`
+  const authUrl = withSessionOptions(
+    url.toString(),
+    `-c role=${authLoginRole()}`
+  )
+  await migrateAgentOauth(admin, authUrl)
+  const pool = new pg.Pool({ connectionString: authUrl })
+  opened.push(() => pool.end())
+  const { auth, close: closeAuth } = testAuth(authUrl)
+  opened.push(closeAuth)
 
   const docs = new Map<string, string>()
   const hits = new Map<string, number>()
@@ -134,8 +179,9 @@ async function standOn(
     res.end(body ?? "{}")
   })
   await new Promise<void>((r) => docServer.listen(0, "127.0.0.1", r))
-  opened.push(async () => void docServer.close())
+  opened.push(async () => docServer.close())
   const docPort = (docServer.address() as AddressInfo).port
+  // Транспорт-підміна: `https://host/path` → локальний сервер документів
   const substituteFetch = (async (input: string | URL | Request) => {
     const u = new URL(
       typeof input === "string"
@@ -147,40 +193,43 @@ async function standOn(
     return fetch(`http://127.0.0.1:${docPort}/${u.host}${u.pathname}`)
   }) as typeof fetch
 
-  const env = await agentOauthKeyEnv()
-  const keys = {
-    cookieKeys: JSON.parse(env.cookieKeys) as string[],
-    signingKey: JSON.parse(env.signingKey),
-  }
-
+  const keys = testKeys()
   let seq = 0
-  const verifySession = createVerifySession((args) => auth.api.getSession(args))
+  // Адаптер сесії host-а: `sub` нижнім регістром, анонімність — булева
+  const verifySession: VerifySession = async (headers) => {
+    const session = await auth.api.getSession({ headers })
+    if (session === null) return null
+    return {
+      sub: session.user.id.toLowerCase(),
+      is_anonymous: session.user.isAnonymous === true,
+    }
+  }
   const stand: Stand = {
-    db,
     pool,
     admin,
     keys,
     docs,
     hits,
-    substituteFetch,
     provider: (o = {}) =>
       createAgentOauthProvider({
         origin: ORIGIN,
         pool,
         keys,
+        diagnostics: defaultSink,
         fetch: substituteFetch,
         ...o,
       }),
     app: (provider, o = {}) => {
-      const api = createAgentInteraction({
-        provider,
-        pool,
+      const core = agentOauthOver(provider, {
         origin: ORIGIN,
-        cookieKeys: keys.cookieKeys,
+        pool,
+        keys,
         verifySession: o.verifySession ?? verifySession,
+      })
+      const api = core.interaction({
         requiresTenant: o.requiresTenant ?? false,
       })
-      const fetch = withAgentOauth(
+      const handler = withAgentOauth(
         async (request: Request) => {
           const { pathname } = new URL(request.url)
           if (pathname.startsWith("/api/auth/")) return auth.handler(request)
@@ -188,9 +237,9 @@ async function standOn(
             return interactionPage(api, request)
           return new Response("not found", { status: 404 })
         },
-        async () => toFetchHandler(provider.callback())
+        async () => core
       )
-      return Object.assign(fetch, { provider, api })
+      return Object.assign(handler, { provider, core, api })
     },
     signUp: async () => {
       const email = `u${++seq}-${randomBytes(4).toString("hex")}@example.test`
@@ -206,19 +255,14 @@ async function standOn(
       return browser
     },
     verifySession,
-    close: async () => {
-      docServer.close()
-      await pool.end()
-      await admin.end()
-      await db.drop()
-    },
+    close,
   }
   return stand
 }
 
 /**
  * Сторінка взаємодії стенду (екрани — F5): GET — дані згоди, POST — згода
- * чи відмова з тенантом і токеном CSRF у JSON. Лише обгортка над API шаблону.
+ * чи відмова з тенантом і токеном CSRF у JSON. Лише обгортка над API ядра.
  */
 async function interactionPage(
   api: AgentInteraction,
@@ -290,8 +334,6 @@ export class Jar {
  */
 export class Browser {
   userId: string | undefined
-  // Своя адреса на браузер: ліміт входу Better Auth рахується за адресою
-  private readonly ip = `10.${[1, 2, 3].map(() => randomBytes(1)[0]!).join(".")}`
   constructor(
     readonly app: App,
     readonly jar = new Jar()
@@ -306,7 +348,6 @@ export class Browser {
     const headers = new Headers(init.headers)
     const cookie = this.jar.header(target)
     if (cookie !== "") headers.set("cookie", cookie)
-    headers.set("x-forwarded-for", this.ip)
     const res = await this.app(
       new Request(target, { ...init, headers, redirect: "manual" })
     )

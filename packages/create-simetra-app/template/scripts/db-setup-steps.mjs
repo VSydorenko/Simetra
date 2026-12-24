@@ -3,6 +3,8 @@
 // Крок `simetra roles` сюди не входить: його робить лише `db-setup.mjs`, а
 // фікстура на спільному стеку замінює його власним (там логіни Simetra мають
 // `CONNECT` до інших баз, і `roles` відмовляє, `roles.shared-cluster`).
+import { readFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { getMigrations } from "better-auth/db/migration"
 import pg from "pg"
 import config from "../simetra.config.ts"
@@ -27,46 +29,24 @@ async function migrateBetterAuth(authUrl, { origin, secret }) {
   }
 }
 
-/**
- * Таблиці сервера авторизації агентів (спека П4-F §5.4, Р-F4-3). Схему
- * `agent_oauth` створює кластер профілю з власником `simetra_auth`, тож тут
- * лише таблиці від цієї ролі: `CREATE SCHEMA IF NOT EXISTS` вимагав би
- * `CREATE` на базу. Строкових типових значень немає: усі строки ставить
- * годинник JS (Р-F4-11). Ідемпотентно.
- */
-export const AGENT_OAUTH_DDL = `
-CREATE TABLE IF NOT EXISTS agent_oauth.models (
-  model       text        NOT NULL,
-  id_hash     text        NOT NULL,
-  grant_id    text,
-  uid         text,
-  payload     jsonb       NOT NULL,
-  consumed_at timestamptz,
-  expires_at  timestamptz,
-  PRIMARY KEY (model, id_hash)
-);
-CREATE INDEX IF NOT EXISTS models_grant_id ON agent_oauth.models (grant_id);
-CREATE INDEX IF NOT EXISTS models_uid ON agent_oauth.models (uid);
-CREATE INDEX IF NOT EXISTS models_expires_at ON agent_oauth.models (expires_at);
-CREATE TABLE IF NOT EXISTS agent_oauth.agent_grants (
-  grant_id     text        PRIMARY KEY,
-  user_id      uuid        NOT NULL REFERENCES better_auth."user" (id) ON DELETE CASCADE,
-  client_id    text        NOT NULL,
-  tenant       uuid,
-  created_at   timestamptz NOT NULL,
-  last_used_at timestamptz NOT NULL,
-  expires_at   timestamptz NOT NULL,
-  revoked_at   timestamptz
-);
-CREATE INDEX IF NOT EXISTS agent_grants_user_id ON agent_oauth.agent_grants (user_id);
-`
+// DDL таблиць сервера авторизації агентів — файл пакета `simetra`, тож з
+// оновленням пакета приходить і він. Шлях, а не `import`: скрипт іде звичайним
+// `node`, який входів пакета у воркспейсі (сирий TS) не вантажить
+const AGENT_OAUTH_SCHEMA = createRequire(import.meta.url).resolve(
+  "simetra/shell/agent-oauth/schema.sql"
+)
 
-/** Крок DDL `agent_oauth` від `simetra_auth`; після міграції Better Auth (FK на `user`). */
+/**
+ * Крок DDL `agent_oauth` від `simetra_auth`; після міграції Better Auth (FK на
+ * `user`). Схему `agent_oauth` створює кластер профілю з власником
+ * `simetra_auth`, тож тут лише таблиці. Ідемпотентно.
+ */
 export async function migrateAgentOauth(authUrl) {
+  const ddl = await readFile(AGENT_OAUTH_SCHEMA, "utf8")
   const client = new pg.Client({ connectionString: authUrl })
   await client.connect()
   try {
-    await client.query(AGENT_OAUTH_DDL)
+    await client.query(ddl)
   } finally {
     await client.end()
   }

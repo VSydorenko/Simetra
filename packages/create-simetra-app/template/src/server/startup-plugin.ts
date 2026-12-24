@@ -1,8 +1,8 @@
 import {
-  agentOauthKeys,
   appOrigin,
   authSecret,
   fileLimits,
+  hostAgentOauthKeys,
   signalsConfig,
 } from "./config"
 import { journal } from "./journal"
@@ -24,7 +24,7 @@ export default function startupPlugin(): void {
   const log = journal()
   appOrigin()
   authSecret()
-  agentOauthKeys()
+  hostAgentOauthKeys()
   assertAuthStartable()
   // Файли — опційні: часткова множина змінних S3 чи хибний ліміт зупиняють старт
   fileStorageConfig(process.env)

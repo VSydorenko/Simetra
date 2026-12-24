@@ -1,7 +1,8 @@
 import { createHmac, randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { revokeTriple } from "../src/server/agent-oauth/interaction"
-import { insertAgentGrant } from "../src/server/agent-oauth/store"
+import type { AgentInteraction } from "../contract"
+import { revokeTriple } from "../interaction"
+import { insertAgentGrant } from "../store"
 import {
   authorize,
   Browser,
@@ -18,7 +19,7 @@ import {
   type Flow,
   type Login,
   type Stand,
-} from "./agent-oauth-helpers"
+} from "../../../../test/db/agent-oauth-stand"
 
 /**
  * Міст входу й API взаємодії сервера авторизації агентів (спека П4-F §5.4,
@@ -26,8 +27,8 @@ import {
  * cookie браузера на її сторінці, токен CSRF, тенант за `requiresTenant`,
  * повторна авторизація трійки, список і відкликання лише своїх грантів.
  * DB-тест: грант, сесія й cookie живуть у `agent_oauth` і `better_auth`.
- * Відмову 401 на `/mcp` дає порт задачі 6; тут — те, що порт читає: `Grant`,
- * рядок `agent_grants`, записи токенів.
+ * Відмову 401 на `/mcp` судить `agent-entry.db.test.ts`; тут — те, що порт
+ * читає: `Grant`, рядок `agent_grants`, записи токенів.
  */
 let stand: Stand
 let provider: ReturnType<Stand["provider"]>
@@ -100,11 +101,31 @@ const consent = async (
     browser
   )
 
-/** Запит від імені сесії браузера (для `listAgentGrants`, `revokeAgentGrant`). */
-const sessionRequest = (browser: Browser) =>
+/** Запит від імені сесії браузера (для `listAgentGrants`; для відкликання — із `SAME_ORIGIN`). */
+const sessionRequest = (
+  browser: Browser,
+  headers: Record<string, string> = {}
+) =>
   new Request(`${ORIGIN}/`, {
-    headers: { cookie: browser.jar.header(`${ORIGIN}/`) },
+    headers: { ...headers, cookie: browser.jar.header(`${ORIGIN}/`) },
   })
+
+/** Заголовки, які браузер ставить на запит зі сторінки застосунку. */
+const SAME_ORIGIN = { origin: ORIGIN, "sec-fetch-site": "same-origin" }
+
+/** Відмова `revokeAgentGrant`: статус судиться, щоб одна відмова не сховала іншої. */
+async function expectRevokeRefused(
+  api: AgentInteraction,
+  request: Request,
+  grantId: string,
+  status: number,
+  error: string
+): Promise<void> {
+  const out = await api.revokeAgentGrant(request, grantId)
+  if (out.ok) throw new Error("revokeAgentGrant: the grant was revoked")
+  expect(out.response.status).toBe(status)
+  expect(await out.response.json()).toMatchObject({ error })
+}
 
 async function listed(browser: Browser): Promise<string[]> {
   const out = await browser.app.api.listAgentGrants(sessionRequest(browser))
@@ -385,14 +406,25 @@ describe("listAgentGrants and revokeAgentGrant", () => {
     const lb = await connectAgent(b, client)
     expect(await listed(a)).toEqual([la.grantId])
     expect(await listed(b)).toEqual([lb.grantId])
-    const out = await app.api.revokeAgentGrant(sessionRequest(b), la.grantId)
-    expect(out.ok).toBe(false)
+    await expectRevokeRefused(
+      app.api,
+      sessionRequest(b, SAME_ORIGIN),
+      la.grantId,
+      404,
+      "grant_not_found"
+    )
     await expectAlive(la)
     expect(await listed(a)).toEqual([la.grantId])
     // Без сесії — ні списку, ні відкликання
-    const anon = new Request(`${ORIGIN}/`)
+    const anon = new Request(`${ORIGIN}/`, { headers: SAME_ORIGIN })
     expect((await app.api.listAgentGrants(anon)).ok).toBe(false)
-    expect((await app.api.revokeAgentGrant(anon, la.grantId)).ok).toBe(false)
+    await expectRevokeRefused(
+      app.api,
+      anon,
+      la.grantId,
+      401,
+      "sign_in_required"
+    )
     await expectAlive(la)
   }, 60_000)
 
@@ -414,7 +446,7 @@ describe("listAgentGrants and revokeAgentGrant", () => {
       })
     )
     const out = await tenantApp.api.revokeAgentGrant(
-      sessionRequest(browser),
+      sessionRequest(browser, SAME_ORIGIN),
       l1.grantId
     )
     expect(out.ok).toBe(true)
@@ -429,6 +461,52 @@ describe("listAgentGrants and revokeAgentGrant", () => {
       [l3.grantId]
     )
     expect(await listed(browser)).toEqual([l2.grantId])
+  }, 60_000)
+})
+
+describe("revokeAgentGrant: request origin check (Р-1308-5)", () => {
+  // Сесія й грант справжні й власні, тож 403 дає лише перевірка походження
+  it("refuses a request that is not of the application before the session is read", async () => {
+    const browser = await stand.browser(app)
+    const login = await connectAgent(browser, client)
+    const verifySession = vi.fn(stand.verifySession)
+    const { api } = stand.app(provider, { verifySession })
+    const cases: [string, Record<string, string>][] = [
+      ["a foreign Origin", { origin: "https://evil.test" }],
+      [
+        "a foreign Origin with Sec-Fetch-Site: same-origin",
+        { ...SAME_ORIGIN, origin: "https://evil.test" },
+      ],
+      [
+        "the own Origin with Sec-Fetch-Site: cross-site",
+        { ...SAME_ORIGIN, "sec-fetch-site": "cross-site" },
+      ],
+      ["neither header", {}],
+    ]
+    for (const [name, headers] of cases) {
+      const out = await api.revokeAgentGrant(
+        sessionRequest(browser, headers),
+        login.grantId
+      )
+      expect(out.ok ? "revoked" : out.response.status, name).toBe(403)
+      if (!out.ok)
+        expect(await out.response.json(), name).toMatchObject({
+          error: "request_origin_refused",
+        })
+    }
+    expect(verifySession).not.toHaveBeenCalled()
+    await expectAlive(login)
+    // Перелік перевірки не має: лише читання
+    expect((await api.listAgentGrants(sessionRequest(browser))).ok).toBe(true)
+    // Контроль: той самий запит із заголовками застосунку відкликає
+    verifySession.mockClear()
+    const out = await api.revokeAgentGrant(
+      sessionRequest(browser, SAME_ORIGIN),
+      login.grantId
+    )
+    expect(out.ok).toBe(true)
+    expect(verifySession).toHaveBeenCalledOnce()
+    await expectRevoked(login)
   }, 60_000)
 })
 

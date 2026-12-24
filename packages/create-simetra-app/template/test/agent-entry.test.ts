@@ -1,4 +1,3 @@
-import { hkdfSync } from "node:crypto"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { runtimeCatalogSchema, type AgentTokenInfo } from "simetra/model"
 import {
@@ -6,20 +5,16 @@ import {
   type AgentToolCatalog,
   type CommandRuntime,
 } from "simetra/server"
+import { AGENT_MCP_PATH, isAgentEntryPath } from "simetra/shell/agent-oauth"
 import { createMcpEntry } from "simetra/shell/mcp"
 import { describe, expect, it, vi } from "vitest"
 import generatedCatalog from "../generated/runtime-catalog.json"
 import { withAgentEntry } from "../src/server/agent-entry"
-import { agentInputHashKey } from "../src/server/agent-oauth/keys"
-import {
-  AGENT_MCP_PATH,
-  AGENT_PRM_PATH,
-  isAgentEntryPath,
-} from "../src/server/agent-oauth/paths"
-import { agentOauthKeyEnv } from "./agent-oauth-keys"
 
 const ORIGIN = "https://app.test"
 const RESOURCE = `${ORIGIN}/mcp`
+// Шлях метаданих ресурсу вхід пакета не віддає: тут він — оракул-літерал
+const AGENT_PRM_PATH = "/.well-known/oauth-protected-resource/mcp"
 // Прапорець видів скоупу задає кожен кейс, а не метадані шаблону: каталог
 // з `generated/` лише дає форму, тож тест однаковий з видом скоупу в шаблоні й без
 const catalogWith = (scopeKinds: boolean) => ({
@@ -60,14 +55,6 @@ function entryOver(
 }
 
 describe("MCP entry paths", () => {
-  it("the light path constants are the paths the adapter serves", () => {
-    expect(entryOver().paths).toEqual({
-      mcp: AGENT_MCP_PATH,
-      protectedResourceMetadata: AGENT_PRM_PATH,
-    })
-    expect(AGENT_PRM_PATH).toBe("/.well-known/oauth-protected-resource/mcp")
-  })
-
   it.each([
     ["/mcp", true],
     ["/.well-known/oauth-protected-resource/mcp", true],
@@ -206,32 +193,5 @@ describe("the async context of the request reaches the catalog call", () => {
     expect(response.status).toBe(200)
     await response.text()
     expect(seen).toEqual(["request-1"])
-  })
-})
-
-describe("agentInputHashKey", () => {
-  it("is an HKDF subkey of the current cookie key with its own label", async () => {
-    const env = await agentOauthKeyEnv()
-    const keys = {
-      cookieKeys: JSON.parse(env.cookieKeys) as string[],
-      signingKey: JSON.parse(env.signingKey),
-    }
-    const key = agentInputHashKey(keys)
-    expect(key.byteLength).toBe(32)
-    expect(Buffer.from(key)).toEqual(
-      Buffer.from(
-        hkdfSync(
-          "sha256",
-          keys.cookieKeys[0]!,
-          new Uint8Array(0),
-          "simetra/agent-call/input-hash",
-          32
-        )
-      )
-    )
-    expect(Buffer.from(key).toString("base64url")).not.toBe(keys.cookieKeys[0])
-    expect(Buffer.from(key).includes(Buffer.from(keys.cookieKeys[0]!))).toBe(
-      false
-    )
   })
 })

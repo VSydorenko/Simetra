@@ -1,12 +1,15 @@
-// Легкий модуль без `oidc-provider`: його імпортує entry (знахідка 7 F0)
+// Легкий модуль без `oidc-provider`: його статично імпортує вхід пакета
 
-/** Шлях ресурсу MCP під походженням застосунку: токен обов'язково прив'язаний до нього. */
+/** The MCP resource path under the application origin: a token is always bound to it. */
 export const AGENT_MCP_PATH = "/mcp"
 
 /** Метадані захищеного ресурсу (RFC 9728) для `AGENT_MCP_PATH`; шлях будує адаптер MCP так само. */
 export const AGENT_PRM_PATH = `/.well-known/oauth-protected-resource${AGENT_MCP_PATH}`
 
-/** Шляхи входу MCP (Р-F4-5): їх обслуговує адаптер, а не Start і не сервер авторизації. */
+/**
+ * The paths of the MCP entry: the adapter serves them, not the application
+ * framework and not the authorization server.
+ */
 export function isAgentEntryPath(pathname: string): boolean {
   return pathname === AGENT_MCP_PATH || pathname === AGENT_PRM_PATH
 }
@@ -19,7 +22,10 @@ export function agentConnectUid(pathname: string): string | undefined {
   return /^\/agent\/connect\/([^/]+)$/.exec(pathname)?.[1]
 }
 
-/** Шляхи, які віддаються сервера авторизації (спека П4-F §5.4); решта йде в Start. */
+/**
+ * Шляхи сервера авторизації (спека П4-F §5.4). На решту `AgentOauth.fetch` дає
+ * 404; розводить запити між ядром і host-ом `withAgentOauth`.
+ */
 const AGENT_OAUTH_PATHS: readonly RegExp[] = [
   /^\/\.well-known\/oauth-authorization-server$/,
   /^\/authorize(\/[^/]+)?$/,

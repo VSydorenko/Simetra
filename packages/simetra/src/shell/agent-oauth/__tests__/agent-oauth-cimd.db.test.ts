@@ -1,7 +1,7 @@
 import net from "node:net"
 import type { AddressInfo } from "node:net"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { safeFetch } from "../src/server/agent-oauth/safe-fetch"
+import { safeFetch } from "../safe-fetch"
 import {
   authorize,
   authorizeUrl,
@@ -11,7 +11,7 @@ import {
   RESOURCE,
   startStand,
   type Stand,
-} from "./agent-oauth-helpers"
+} from "../../../../test/db/agent-oauth-stand"
 
 /**
  * CIMD і `/authorize` сервера авторизації агентів (спека П4-F §5.4, Р-F4-6)

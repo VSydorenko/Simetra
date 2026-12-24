@@ -8,8 +8,8 @@ import {
   it,
   vi,
 } from "vitest"
-import { SWEEP_MARGIN_MS, sweepExpired } from "../src/server/agent-oauth/store"
-import { startStand, type Stand } from "./agent-oauth-helpers"
+import { SWEEP_MARGIN_MS, sweepExpired } from "../store"
+import { startStand, type Stand } from "../../../../test/db/agent-oauth-stand"
 
 /**
  * Прибирання сховища сервера авторизації за строком (спека П4-F §5.4): що

@@ -1,4 +1,6 @@
 import { runtimeCatalogSchema } from "simetra/model"
+import type { AgentOauthOptions } from "simetra/shell/agent-oauth"
+import type { McpEntryOptions } from "simetra/shell/mcp"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import generatedCatalog from "../generated/runtime-catalog.json"
 import { stubAgentOauthKeys } from "./agent-oauth-keys"
@@ -16,6 +18,10 @@ const state = vi.hoisted(() => ({
   requiresTenant: [] as boolean[],
   // Порт, що пропускає будь-який токен: до хендлера MCP доходить виклик інструмента
   accept: false,
+  // Що зв'язування шаблону передало ядру й входу MCP
+  oauthOptions: [] as AgentOauthOptions[],
+  inputHashKeys: [] as Uint8Array[],
+  entryOptions: [] as McpEntryOptions[],
 }))
 vi.mock("../src/server/runtime", () => ({
   serverHash: "hash",
@@ -36,27 +42,50 @@ const runtimeStub = {
   read: async () => ({ rows: [] }),
   run: async () => ({ operations: [], changes: [], epoch: "e" }),
 }
-// Порт бачить прапорець, який `loadEntry` вивів із каталогу рантайму
-vi.mock("../src/server/agent-oauth/verify-token", async (importOriginal) => {
+// Порт бачить прапорець, який `loadEntry` вивів із каталогу рантайму: ядро
+// пакета справжнє, підмінено лише порт токена
+vi.mock("simetra/shell/agent-oauth", async (importOriginal) => {
   const real =
-    await importOriginal<
-      typeof import("../src/server/agent-oauth/verify-token")
-    >()
+    await importOriginal<typeof import("simetra/shell/agent-oauth")>()
   return {
     ...real,
-    createVerifyAgentToken: (
-      o: Parameters<typeof real.createVerifyAgentToken>[0]
+    createAgentOauth: async (
+      o: Parameters<typeof real.createAgentOauth>[0]
     ) => {
-      state.requiresTenant.push(o.requiresTenant)
-      if (state.accept) {
-        return async () => ({
-          sub: "00000000-0000-4000-8000-000000000001",
-          isAnonymous: false,
-          clientId: "https://client.test/cimd.json",
-          aud: ["https://app.test/mcp"],
-        })
+      state.oauthOptions.push(o)
+      const core = await real.createAgentOauth(o)
+      return {
+        ...core,
+        inputHashKey: () => {
+          const key = core.inputHashKey()
+          state.inputHashKeys.push(key)
+          return key
+        },
+        verifyAgentToken: (port: { requiresTenant: boolean }) => {
+          state.requiresTenant.push(port.requiresTenant)
+          if (state.accept) {
+            return async () => ({
+              sub: "00000000-0000-4000-8000-000000000001",
+              isAnonymous: false,
+              clientId: "https://client.test/cimd.json",
+              aud: ["https://app.test/mcp"],
+            })
+          }
+          return core.verifyAgentToken(port)
+        },
       }
-      return real.createVerifyAgentToken(o)
+    },
+  }
+})
+
+// Адаптер MCP справжній: обгортка лише запам'ятовує його параметри
+vi.mock("simetra/shell/mcp", async (importOriginal) => {
+  const real = await importOriginal<typeof import("simetra/shell/mcp")>()
+  return {
+    ...real,
+    createMcpEntry: (o: McpEntryOptions) => {
+      state.entryOptions.push(o)
+      return real.createMcpEntry(o)
     },
   }
 })
@@ -78,6 +107,9 @@ beforeEach(async () => {
   state.scopeKinds = false
   state.requiresTenant.length = 0
   state.accept = false
+  state.oauthOptions.length = 0
+  state.inputHashKeys.length = 0
+  state.entryOptions.length = 0
 })
 afterEach(() => {
   vi.clearAllTimers()
@@ -214,5 +246,49 @@ describe("the MCP entry of the server entry", () => {
     } finally {
       write.mockRestore()
     }
+  })
+})
+
+// Один сервер авторизації на процес: інакше шляхи OAuth і вхід MCP мали б
+// різні ефемерні ключі й по таймеру прибирання
+describe("the authorization server of the host", () => {
+  it("is one for the OAuth paths and the MCP entry", async () => {
+    const server = await entry()
+    const metadata = await server.fetch(
+      new Request(`${ORIGIN}/.well-known/oauth-authorization-server`)
+    )
+    expect(metadata.status).toBe(200)
+    expect(
+      (
+        await server.fetch(
+          new Request(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`)
+        )
+      ).status
+    ).toBe(200)
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
+  // Тотожність об'єктів, а не їхня форма: інший пул чи інша перевірка сесії
+  // мали б ту саму форму
+  it("gets the auth pool and the session check of the host, the MCP entry gets its input hash key", async () => {
+    await (
+      await entry()
+    ).fetch(new Request(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`))
+    const { getAuthPool } = await import("../src/server/auth-db")
+    const { verifySession } = await import("../src/server/auth")
+    expect(state.oauthOptions).toHaveLength(1)
+    expect(state.oauthOptions[0]!.pool).toBe(getAuthPool())
+    expect(state.oauthOptions[0]!.verifySession).toBe(verifySession)
+    expect(state.entryOptions).toHaveLength(1)
+    expect(state.inputHashKeys).toHaveLength(1)
+    expect(state.entryOptions[0]!.inputHashKey).toBe(state.inputHashKeys[0])
+  })
+
+  it("does not cache a failed start: the next call tries again", async () => {
+    const { agentOauth } = await import("../src/server/agent-oauth")
+    vi.stubEnv("SIMETRA_APP_ORIGIN", undefined)
+    await expect(agentOauth()).rejects.toThrow(/SIMETRA_APP_ORIGIN/)
+    vi.stubEnv("SIMETRA_APP_ORIGIN", ORIGIN)
+    await expect(agentOauth()).resolves.toHaveProperty("fetch")
   })
 })

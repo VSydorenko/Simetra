@@ -28,8 +28,8 @@ function RootDocument({ children }: { children: ReactNode }) {
 }
 
 function Layout() {
-  const { host } = Route.useRouteContext()
-  return <RootLayout scope={host} />
+  const { host, selectedScope } = Route.useRouteContext()
+  return <RootLayout scope={host} selectedScope={selectedScope} />
 }
 
 // Маршрути без даних: решта потребує сесії
