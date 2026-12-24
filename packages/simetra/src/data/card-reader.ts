@@ -244,6 +244,9 @@ export function cardStore(
     },
     async reread() {
       if (core === undefined) return "closed"
+      // Без ключа читати нічого: порожній перелік виглядів ядро назвало б
+      // прочитаним.
+      if (id === null) return "not-read"
       const read = await core.reread(specs)
       if (core.signal.aborted) return "closed"
       return read ? "read" : "not-read"
