@@ -328,12 +328,12 @@ export function hasActorSnapshot(
  * читання»): функції прав, самі «Користувачі» й хоч одне членство — довідник чи
  * прийняте джерело; без учасників «моїх скоупів» множина звелася б до «я».
  */
-export function hasVisibleUsers(
-  contracts: Pick<
-    Contracts,
-    "roles" | "users" | "membership" | "membershipSources"
-  >
-): boolean {
+export function hasVisibleUsers(contracts: {
+  roles: readonly unknown[]
+  users?: unknown
+  membership: readonly unknown[]
+  membershipSources: readonly unknown[]
+}): boolean {
   return (
     hasRightsFunctions(contracts) &&
     contracts.users !== undefined &&

@@ -68,7 +68,7 @@ import {
   recordSetColumns,
   roleFixedColumns,
 } from "./command-columns"
-import { hasRightsFunctions } from "./functions"
+import { hasRightsFunctions, hasVisibleUsers } from "./functions"
 import { must, projectTarget } from "./references"
 
 /** Вхід правил прав стадії 4: усе, що вже знає цілісність. */
@@ -334,6 +334,10 @@ function peopleRowsOf(
  * відкрив би рядок), або на «Користувачі» — там простий FK, бо предикат
  * власності йде AND зі скоупами. Ключ (`ref`) — власник лише рядка самих
  * «Користувачів».
+ *
+ * З межею видимості «Користувачів» власність самих «Користувачів» — лише `ref`.
+ * Судить носій до його розв'язання, бо виправлення від нього не залежить, і на
+ * метаданих, а не на гранті: обсяг `own` може додати й дельта в базі.
  */
 function checkOwnership(
   object: ParsedObject,
@@ -341,8 +345,25 @@ function checkOwnership(
   carriers: CarrierContext
 ): Diagnostic[] {
   const scopeOf = (o: ParsedObject) => scopeKindOf(o, ctx.references)
+  // Та сама умова, що в межі читання; тут її факти — ще метадані.
+  const onlyKey =
+    isUsers(object) &&
+    hasVisibleUsers({
+      roles: declarationsOf(ctx.objects, "role"),
+      users: object,
+      membership: ctx.objects.filter(isMembershipCatalog),
+      membershipSources: ctx.project.membershipSources,
+    })
   return ownershipOf(object).flatMap((carrier, index) => {
     const pointer = `/ownership/${index}`
+    if (onlyKey && carrier !== "ref") {
+      return [
+        diagnostic("rights.ownership-target", object.file, pointer, {
+          attribute: [carrier].flat().join("."),
+          reason: "visibility",
+        }),
+      ]
+    }
     const resolved = resolveCarrier(
       object,
       carrier,

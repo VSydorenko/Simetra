@@ -4450,16 +4450,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "rights.ownership-target": {
     en: (p) =>
-      p.reason === "key"
-        ? `Owner "${p.attribute}" is the key, but only the users catalog owns its own rows`
-        : `Owner "${p.attribute}" references neither a membership catalog or adopted membership source of the object's scope kind nor the users catalog`,
+      p.reason === "visibility"
+        ? `Owner "${p.attribute}" is not allowed on the users catalog: where the project limits who sees which users (roles and a membership), only ref owns its rows`
+        : p.reason === "key"
+          ? `Owner "${p.attribute}" is the key, but only the users catalog owns its own rows`
+          : `Owner "${p.attribute}" references neither a membership catalog or adopted membership source of the object's scope kind nor the users catalog`,
     uk: (p) =>
-      p.reason === "key"
-        ? `Власник "${p.attribute}" — ключ, але власником свого рядка є лише довідник «Користувачі»`
-        : `Власник "${p.attribute}" не посилається ні на довідник членства чи прийняте джерело членства виду скоупу об'єкта, ні на «Користувачі»`,
+      p.reason === "visibility"
+        ? `Власник "${p.attribute}" на довіднику «Користувачі» не дозволений: коли проєкт обмежує, хто кого з користувачів бачить (ролі й членство), власник його рядків — лише ref`
+        : p.reason === "key"
+          ? `Власник "${p.attribute}" — ключ, але власником свого рядка є лише довідник «Користувачі»`
+          : `Власник "${p.attribute}" не посилається ні на довідник членства чи прийняте джерело членства виду скоупу об'єкта, ні на «Користувачі»`,
     hint: {
-      en: "Name a reference to a member of the same scope kind or to the users catalog; ref is an owner only on the users catalog.",
-      uk: "Назвіть посилання на учасника того самого виду скоупу чи на «Користувачі»; ref — власник лише в довіднику «Користувачі».",
+      en: (p) =>
+        p.reason === "visibility"
+          ? 'Use "ref" as the owner, or remove this carrier and grant the role that needs these rows read on the users catalog at extent "any".'
+          : "Name a reference to a member of the same scope kind or to the users catalog; ref is an owner only on the users catalog.",
+      uk: (p) =>
+        p.reason === "visibility"
+          ? "Зробіть власником «ref» або приберіть цей носій і дайте ролі, якій потрібні ці рядки, read на довіднику «Користувачі» обсягу «any»."
+          : "Назвіть посилання на учасника того самого виду скоупу чи на «Користувачі»; ref — власник лише в довіднику «Користувачі».",
     },
   },
 

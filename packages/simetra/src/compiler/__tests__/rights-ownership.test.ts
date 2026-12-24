@@ -6,8 +6,14 @@ import {
   PROJECT_CATALOG_FILE,
   TASK_FILE,
   TASK_ID,
+  adoptedMembership,
   compileRights,
+  membersSource,
+  refAttribute,
   rightsFiles,
+  singleTenantRights,
+  withRoles,
+  type Layer,
 } from "./fixtures/rights"
 import { metaFiles, uuid } from "./helpers"
 
@@ -32,6 +38,27 @@ async function codes(files: Files) {
 }
 
 const ref = (kind: string, name: string) => ({ kind, name })
+
+/** «Користувачі» з носіями, окрім ключа: автор рядка й наставник. */
+const usersOwnedBy = (...ownership: unknown[]) => ({
+  trackAuthor: true,
+  attributes: [
+    refAttribute(6070, "mentor", "mentor_id", ref("Catalog", "Users")),
+  ],
+  ownership,
+})
+
+/** Членство виду дає прийнята таблиця, а не довідник членства. */
+function adoptedSourceUsers(users: Record<string, unknown>) {
+  const membership = adoptedMembership()
+  return withRoles(membership, {
+    "project.meta.json": {
+      ...membership["project.meta.json"],
+      membershipSources: [membersSource()],
+    },
+    [USERS_FILE]: users,
+  } satisfies Layer)
+}
 
 /** Реквізити `Task` фікстури плюс додаткові: перевизначення замінює масив. */
 function taskAttributes(...extra: Record<string, unknown>[]) {
@@ -110,6 +137,54 @@ describe("rights ownership", () => {
     expect(other.map((d) => [d.code, d.pointer, d.params?.reason])).toEqual([
       ["rights.ownership-target", "/ownership/0", "key"],
     ])
+  })
+
+  // `docs/architecture/rights.md` «Обсяг: власність, контейнер, вимір».
+  it.each([
+    ["an attribute", "mentor", "mentor"],
+    ["the author", "createdBy", "createdBy"],
+    ["a path", ["mentor", "createdBy"], "mentor.createdBy"],
+    ["a path to the key", ["mentor", "ref"], "mentor.ref"],
+  ])(
+    "rejects %s as owner of users under the visibility boundary",
+    async (_, carrier, attribute) => {
+      const users = usersOwnedBy("ref", carrier)
+      for (const files of [
+        withRoles({ [USERS_FILE]: users }),
+        adoptedSourceUsers(users),
+      ]) {
+        expect(
+          errors(await compileRights(files)).map((d) => [
+            d.code,
+            d.pointer,
+            d.params,
+          ])
+        ).toEqual([
+          [
+            "rights.ownership-target",
+            "/ownership/1",
+            { attribute, reason: "visibility" },
+          ],
+        ])
+      }
+    }
+  )
+
+  it("accepts the key of users under the visibility boundary", async () => {
+    const users = { ownership: ["ref"] }
+    expect(await codes(withRoles({ [USERS_FILE]: users }))).toEqual([])
+    expect(await codes(adoptedSourceUsers(users))).toEqual([])
+  })
+
+  it.each([
+    ["without roles", rightsFiles],
+    ["without a membership", singleTenantRights],
+  ])("accepts any owner of users %s", async (_, project) => {
+    expect(
+      await codes(
+        project({ [USERS_FILE]: usersOwnedBy("mentor", "createdBy") })
+      )
+    ).toEqual([])
   })
 
   it("accepts a path through an in-scope reference", async () => {
