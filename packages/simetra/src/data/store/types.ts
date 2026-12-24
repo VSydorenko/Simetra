@@ -642,6 +642,13 @@ export interface SubsetSnapshot {
   readonly spec: ViewSpec
   readonly layout?: readonly number[]
   readonly unshown?: readonly number[]
+  /**
+   * `full` and `window` forms: the rows of `layout` that were not in their
+   * place, as runs of the same indices; absent when there are none. No value
+   * of the place goes with them, so the client shows `needsRefresh` until it
+   * loads the list again.
+   */
+  readonly misplaced?: readonly number[]
   readonly window?: WindowSnapshot
   /** `full` and `window` forms: the list reached the end of the order. */
   readonly atEnd?: boolean

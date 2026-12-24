@@ -215,6 +215,8 @@ export interface AdoptedView {
   readonly layout: readonly Key[]
   /** Owned without being shown (a `full` filter drops them locally). */
   readonly unshown: readonly Key[]
+  /** The keys of `layout` that were not in their place in the donor core. */
+  readonly misplaced: ReadonlySet<Key>
   readonly window: WindowState | undefined
   readonly atEnd: boolean
   readonly truncated: boolean
@@ -236,6 +238,8 @@ export interface SubsetRegistry {
   subsets(): Iterable<Subset>
   /** The current snapshot of a held subset (the cached one while its record revision stands). */
   snapshotOf(s: Subset): ViewSnapshot
+  /** The key of the composition is not in its place: the judge of `needsRefresh`. */
+  misplaced(s: Subset, key: Key): boolean
   /**
    * The stored row of the key took another pair: every view that holds the key
    * forgets what it kept of the old pair, inside the same `commit`.
@@ -1868,6 +1872,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
 
     subsets: () => subsets.values(),
     snapshotOf,
+    misplaced,
     find: (spec) => subsets.get(formOf(ctx, spec).specKey),
     formOf: (spec) => formOf(ctx, spec),
     load,
@@ -1888,7 +1893,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.layoutSet = new Set(s.layout)
       }
       if (spec.kind === "full" || spec.kind === "window")
-        for (const key of s.layout) recordPlacement(s, key)
+        // Ключ, що вже в донора був не на місці, стає без значень: рядок
+        // знімка несе видимі значення, а не ті, за якими ключ поставлено.
+        for (const key of s.layout)
+          if (!state.misplaced.has(key)) recordPlacement(s, key)
       if (form.include.length > 0) {
         const wanted = includeKeys(
           form.include,

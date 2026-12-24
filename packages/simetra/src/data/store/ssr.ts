@@ -250,6 +250,12 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
       o,
       [...s.owned].filter((key) => !shownKeys.has(key))
     )
+    // Лише індекси: значення місця — від рядка, якого користувач уже не бачить,
+    // і в HTML їм не місце.
+    const misplaced = indicesOf(
+      o,
+      layoutKeys.filter((key) => ctx.registry.misplaced(s, key))
+    )
     // Цілі `include` — не окремий перелік: їх дають значення показаних
     // рядків, так само як `refs` вигляду, тож у знімок йдуть ті цілі, які
     // вигляд показує, а не ті, що він утримував на мить читання.
@@ -268,6 +274,7 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
       spec,
       ...(layout.length === 0 ? {} : { layout: runsOf(layout) }),
       ...(unshown.length === 0 ? {} : { unshown: runsOf(unshown) }),
+      ...(misplaced.length === 0 ? {} : { misplaced: runsOf(misplaced) }),
       ...(s.window === undefined ? {} : { window: windowSnapshot(s.window) }),
       ...(spec.kind === "full" || spec.kind === "window"
         ? { atEnd: s.atEnd }
@@ -580,6 +587,10 @@ export function parseSnapshot(
       layout.length + unshown.length
     )
       return bad(what`a row twice in a view`)
+    const misplaced = new Set(
+      parseRuns(sub.misplaced, keys, what`misplaced list`)
+    )
+    const shown = new Set(layout)
     if (spec.kind === "section" && (layout.length > 0 || unshown.length > 0))
       return bad(what`rows in a section view`)
     if (spec.kind === "card" && (unshown.length > 0 || layout.length > 1))
@@ -587,6 +598,11 @@ export function parseSnapshot(
     if (spec.kind === "card" && layout.length === 1 && layout[0] !== spec.key)
       return bad(what`a card of another key`)
     const listed = spec.kind === "full" || spec.kind === "window"
+    if (
+      sub.misplaced !== undefined &&
+      (!listed || [...misplaced].some((key) => !shown.has(key)))
+    )
+      return bad(what`misplaced list`)
     if (sub.window !== undefined && !listed)
       return bad(what`a window of a view`)
     if (spec.kind === "window" && sub.window === undefined)
@@ -612,6 +628,7 @@ export function parseSnapshot(
         ownerState: sub.ownerState,
         layout,
         unshown,
+        misplaced,
         window:
           sub.window === undefined
             ? undefined
