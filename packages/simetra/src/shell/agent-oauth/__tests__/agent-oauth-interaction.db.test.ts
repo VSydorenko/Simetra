@@ -328,19 +328,21 @@ describe("the tenant of the consent (Р-1309-1…4)", () => {
   /** Згода на `tenant` без `resume`: її грант — ще не повернутий клієнтові. */
   async function pendingConsent(target: typeof app, tenant: string) {
     const browser = await stand.browser(target)
+    const userId = browser.userId!
     const flow = await startFlow(browser)
     const { csrf } = await interactionView(flow)
     const given = await consent(flow, { tenant, csrf })
     expect(given.status).toBe(303)
-    const [grantId, ...rest] = await liveGrants(browser.userId!)
+    const [grantId, ...rest] = await liveGrants(userId)
     expect(rest).toEqual([])
     return {
+      browser,
       flow,
       csrf,
       /** Відмови нічого не записали й не зачепили: грант єдиний і доходить до клієнта. */
       expectUntouched: async () => {
-        expect(await liveGrants(browser.userId!)).toEqual([grantId])
-        expect(await storedGrants(browser.userId!)).toEqual([grantId])
+        expect(await liveGrants(userId)).toEqual([grantId])
+        expect(await storedGrants(userId)).toEqual([grantId])
         const code = await resume(flow, given)
         expect((await provider.AuthorizationCode.find(code))?.grantId).toBe(
           grantId
@@ -394,6 +396,25 @@ describe("the tenant of the consent (Р-1309-1…4)", () => {
       "tenant_required"
     )
     await pending.expectUntouched()
+  }, 60_000)
+
+  it("a refused abort leaves the pending grant alive", async () => {
+    const { browser, flow, csrf, expectUntouched } = await pendingConsent(
+      tenantApp,
+      tenants.add()
+    )
+    await expectRefusal(
+      await postInteraction(flow, { action: "abort", csrf: "wrong" }),
+      403,
+      "invalid_csrf"
+    )
+    await browser.signOut()
+    await expectRefusal(
+      await postInteraction(flow, { action: "abort", csrf }),
+      401,
+      "sign_in_required"
+    )
+    await expectUntouched()
   }, 60_000)
 
   it("a failed or malformed list throws before anything is written", async () => {

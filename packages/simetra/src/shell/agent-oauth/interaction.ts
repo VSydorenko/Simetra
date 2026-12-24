@@ -73,26 +73,28 @@ const hostOf = (url: unknown): string =>
 
 /**
  * Список host-а — межа довіри: з нього береться закріплення гранту, тож
- * хибна форма — виняток до будь-якого запису. Далі йдуть лише поля контракту.
+ * хибна форма — виняток до будь-якого запису. Далі йдуть лише перевірені копії
+ * полів контракту.
  */
 export function checkedTenants(value: unknown): AgentTenant[] {
-  // Копія робить пропуск у списку `undefined`
-  const list: unknown[] | undefined = Array.isArray(value)
-    ? [...value]
-    : undefined
-  if (list === undefined || !list.every(isTenant))
+  // Розгортання робить пропуск у списку `undefined`
+  const list = Array.isArray(value) ? [...value].map(tenantCopy) : [undefined]
+  if (!list.every((tenant) => tenant !== undefined))
     throw new Error(
       "the tenants function of AgentOauth.interaction did not return a list of { id, label }: id must be the UUID of the scope and label a string. Return an array of such objects, empty for a user without a tenant. (agent-oauth.tenant-list-invalid)"
     )
-  return list.map(({ id, label }) => ({ id, label }))
+  return list
 }
 
-function isTenant(value: unknown): value is AgentTenant {
-  if (typeof value !== "object" || value === null) return false
+/** Копія полів, прочитаних один раз, тож перевірене значення і є результатом. */
+function tenantCopy(value: unknown): AgentTenant | undefined {
+  if (typeof value !== "object" || value === null) return undefined
   const { id, label } = value as Record<string, unknown>
-  return (
-    typeof id === "string" && UUID_TEXT.test(id) && typeof label === "string"
-  )
+  return typeof id === "string" &&
+    UUID_TEXT.test(id) &&
+    typeof label === "string"
+    ? { id, label }
+    : undefined
 }
 
 /**
@@ -228,12 +230,17 @@ export function createAgentInteraction(
     if (pending !== undefined) await revokeGrant(pool, pending)
   }
 
-  /** Людина сесії запиту; без сесії чи з анонімною — `undefined`. */
+  /** Людина сесії запиту; без сесії, з анонімною чи без `sub` — `undefined`. */
   async function sessionUser(
     request: Request
   ): Promise<SessionUser | undefined> {
     const claims = await o.verifySession(request.headers)
-    return claims === null || claims.is_anonymous ? undefined : claims
+    // Host без типів може не дати `sub`: без нього людини немає
+    return claims === null ||
+      claims.is_anonymous ||
+      typeof claims.sub !== "string"
+      ? undefined
+      : claims
   }
 
   /** Свіжий список host-а: показ і згода кличуть його кожне само (Р-1309-2). */

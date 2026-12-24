@@ -97,6 +97,9 @@ export interface AgentOauth {
    * @example
    * const interaction = agentOauth.interaction({
    *   tenants: async (user) => {
+   *     // `inProcess` skips the request origin rule. It is right here: the core
+   *     // calls this function in the server process with a verified session,
+   *     // and the call only reads. Keep it in a module no HTTP route calls.
    *     const scopes = await runtime.workspaces(user, { inProcess: true })
    *     return scopes.map(({ scope }) => ({ id: scope, label: scope }))
    *   },
