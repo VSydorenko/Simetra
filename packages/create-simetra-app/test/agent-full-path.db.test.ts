@@ -292,7 +292,7 @@ describe("the full path of an agent", () => {
       browser.fetch(page, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "consent", csrf: view.csrf, tenant }),
+        body: JSON.stringify({ csrf: view.csrf, tenant }),
       })
     const agreed = await consent(TENANTS.own)
     expect(agreed.status).toBe(303)
@@ -447,5 +447,6 @@ describe("the full path of an agent", () => {
     expect(await refresh(entry, CLIENT_ID, tokens.refresh_token)).toMatchObject(
       { status: 400, body: { error: "invalid_grant" } }
     )
+    await client.close()
   }, 120_000)
 })

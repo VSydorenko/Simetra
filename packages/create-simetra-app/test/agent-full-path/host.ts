@@ -8,10 +8,7 @@ import { join, relative, resolve } from "node:path"
 import pg from "pg"
 import { vi, type MockInstance } from "vitest"
 import { loginSecrets } from "../../../../scripts/db-stack.mjs"
-import {
-  interactionPage,
-  type FetchHandler,
-} from "../../../simetra/test/db/agent-oauth-stand"
+import type { FetchHandler } from "../../../simetra/test/db/agent-oauth-stand"
 import {
   superuserClient,
   testDatabaseName,
@@ -186,7 +183,15 @@ async function pages(request: Request): Promise<Response> {
     import("../../template/src/server/agent-oauth"),
   ])
   if (pathname.startsWith("/api/auth/")) return getAuth().handler(request)
-  if (pathname.startsWith("/agent/connect/"))
-    return interactionPage(await agentInteraction(), request)
-  return new Response("test pages", { status: 404 })
+  if (!pathname.startsWith("/agent/connect/"))
+    return new Response("test pages", { status: 404 })
+  const interaction = await agentInteraction()
+  if (request.method === "GET") {
+    const details = await interaction.interactionDetails(request)
+    return details.ok ? Response.json(details.value) : details.response
+  }
+  return interaction.submitConsent(
+    request,
+    (await request.json()) as { csrf: string; tenant: string }
+  )
 }

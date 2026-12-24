@@ -287,7 +287,7 @@ async function standOn(
  * Сторінка взаємодії стенду (екрани — F5): GET — дані згоди, POST — згода
  * чи відмова з тенантом і токеном CSRF у JSON. Лише обгортка над API ядра.
  */
-export async function interactionPage(
+async function interactionPage(
   api: AgentInteraction,
   request: Request
 ): Promise<Response> {
