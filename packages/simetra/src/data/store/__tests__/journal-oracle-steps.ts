@@ -508,6 +508,7 @@ const command = (
   values: Values,
   version: "shown" | "first" = "shown"
 ): Step => ({ t: "command", k: 0, values, version })
+const mark = (on: boolean): Step => ({ t: "mark", k: 0, mark: on })
 const foreign = (field: Field, value: unknown): Step => ({
   t: "foreign",
   k: 0,
@@ -538,10 +539,10 @@ export const QUEUE_SEQUENCES = {
     ans("failed"),
     ans("ok"),
   ],
-  // Старша ширша за новішу: покрита вийшла б на осіданні, без повтору.
+  // Команда позначки не покриває: відмова лишається, і є що повторити.
   retryOlder: [
     ...reset,
-    command({ title: "b", notes: "y" }),
+    mark(true),
     command({ title: "c" }),
     ans("failed"),
     act("retry", 1),
@@ -616,13 +617,7 @@ export const QUEUE_SEQUENCES = {
     ans("failed"),
     ans("ok"),
   ],
-  hook: [
-    ...reset,
-    f("title", "b"),
-    command({ title: "c" }),
-    ans("hook"),
-    ans("ok"),
-  ],
+  hook: [...reset, f("title", "b"), mark(true), ans("hook"), ans("ok")],
   sameName: [
     ...reset,
     f("title", "b"),
@@ -639,18 +634,20 @@ export const QUEUE_SEQUENCES = {
     ans("ok"),
     ans("ok"),
   ],
-  moved: [
+  // Черга рухає версію лише позначки; `update` без бази йде від версії викликача.
+  unmoved: [
     ...reset,
     f("title", "b"),
     command({ notes: "y" }),
     ans("ok"),
     ans("ok"),
   ],
+  moved: [...reset, f("title", "b"), mark(true), ans("ok"), ans("ok")],
   chained: [
     ...reset,
     f("title", "b"),
-    command({ title: "c" }),
-    command({ notes: "y" }),
+    mark(true),
+    mark(false),
     ans("ok"),
     ans("ok"),
     ans("ok"),
@@ -667,14 +664,14 @@ export const QUEUE_SEQUENCES = {
   committedHead: [
     ...reset,
     f("title", "b"),
-    command({ notes: "y" }),
+    mark(true),
     ans("committed"),
     ans("ok"),
   ],
   foreignBefore: [
     ...reset,
     f("title", "b"),
-    command({ title: "c" }),
+    mark(true),
     foreign("notes", "z"),
     ans("ok"),
     ans("ok"),
@@ -683,7 +680,7 @@ export const QUEUE_SEQUENCES = {
   foreignAfter: [
     ...reset,
     f("title", "b"),
-    command({ title: "c" }),
+    mark(true),
     ans("ok"),
     foreign("notes", "z"),
     ans("ok"),

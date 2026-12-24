@@ -60,6 +60,8 @@ const NO_COPY = Symbol("no copy")
 
 /** Що обхід приймає листям і ключем; структуру (цикл, дірка, вид) судить він сам. */
 interface CopyRule {
+  /** Кожен масив і об'єкт копії заморожено: її віддають назовні живою. */
+  readonly frozen: boolean
   readonly primitive: (value: unknown) => boolean
   readonly key: (key: string) => boolean
 }
@@ -84,7 +86,7 @@ function copyTree(
         if (element === NO_COPY) return NO_COPY
         copy.push(element)
       }
-      return copy
+      return rule.frozen ? Object.freeze(copy) : copy
     }
     if (!isPlainObject(value) || Object.getOwnPropertySymbols(value).length) {
       return NO_COPY
@@ -102,13 +104,14 @@ function copyTree(
         configurable: true,
       })
     }
-    return copy
+    return rule.frozen ? Object.freeze(copy) : copy
   } finally {
     ancestors.delete(value)
   }
 }
 
 const JSON_RULE: CopyRule = {
+  frozen: false,
   primitive: (value) =>
     value === null ||
     typeof value === "boolean" ||
@@ -128,12 +131,14 @@ function pureJson(value: unknown): unknown {
 }
 
 const PLAIN_RULE: CopyRule = {
+  frozen: true,
   primitive: (value) => typeof value !== "symbol",
   key: () => true,
 }
 
 /**
- * A full copy of plain data, or `undefined` when the value has none. Plain
+ * A full copy of plain data, frozen at every level, or `undefined` when the
+ * value has none; the value itself is not frozen. Plain
  * data is any primitive but a symbol (kept as it is, `Object.is`), an array
  * without holes and a plain object without symbol keys. A cycle, a `Date`, a
  * class instance, a function, a getter that throws and nesting past the stack

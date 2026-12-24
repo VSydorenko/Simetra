@@ -289,7 +289,7 @@ describe("the version of a key queue successor on the version path (client-write
     expect(h.fake.row(TASK, K)!.values.deletionMark).toBe(true)
   })
 
-  it("an update without baseValues of another field behind an update: both ok", async () => {
+  it("an update with baseValues behind an update: both ok, it sends the version of the row its cells were checked against", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -299,12 +299,11 @@ describe("the version of a key queue successor on the version path (client-write
       { title: "a" },
       { expectedVersion: version }
     )
-    // Поле `notes` попередник не несе: клітинки немає, лише версія.
     const second = h.core.update(
       TASK,
       K,
       { notes: "b" },
-      { expectedVersion: version }
+      { expectedVersion: version, baseValues: { notes: "body 1" } }
     )
     h.port.release()
     expect((await first.settled).ok).toBe(true)
@@ -358,7 +357,7 @@ describe("the version of a key queue successor on the version path (client-write
 
   // Відмова `session-changed` на самому ядрі (без хоста, що закрив би рантайм)
   // знімає лише свій запис і версії не рухає.
-  it("a predecessor out by session-changed moves nothing: the successor sends the version the first write left", async () => {
+  it("a predecessor out by session-changed moves nothing: the mark sends the version the first write left", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -374,13 +373,9 @@ describe("the version of a key queue successor on the version path (client-write
       { title: "b" },
       { expectedVersion: version }
     )
-    // Поле `notes` попередники не несуть: клітинки немає, лише версія.
-    const third = h.core.update(
-      TASK,
-      K,
-      { notes: "c" },
-      { expectedVersion: version }
-    )
+    const third = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    })
     h.port.release()
     expect((await first.settled).ok).toBe(true)
     await settle()
@@ -398,7 +393,7 @@ describe("the version of a key queue successor on the version path (client-write
     expect(h.inspect.mutations().map((m) => m.id)).toEqual([third.id])
     expect(sent(h)).toHaveLength(3)
     expect(sent(h)[2]).toMatchObject({
-      values: { notes: "c" },
+      action: "markDeletion",
       expectedVersion: version + 1,
     })
     h.port.refuse = undefined
@@ -406,14 +401,14 @@ describe("the version of a key queue successor on the version path (client-write
     expect(await third.settled).toMatchObject({ ok: true })
   })
 
-  it("a chain of own version-path writes: an update, a mark, then an update of another field — all ok", async () => {
+  it("a chain of own version-path writes: an update, a mark, then its removal — all ok", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
     const calls = [
       h.core.update(TASK, K, { title: "a" }, { expectedVersion: version }),
       h.core.markDeletion(TASK, K, true, { expectedVersion: version }),
-      h.core.update(TASK, K, { notes: "b" }, { expectedVersion: version }),
+      h.core.markDeletion(TASK, K, false, { expectedVersion: version }),
     ]
     for (const call of calls) {
       h.port.release()
@@ -722,7 +717,7 @@ describe("the version of a key queue successor on the version path (client-write
     expect(sent(h)[1]).toMatchObject({ expectedVersion: version + 1 })
   })
 
-  it("a foreign write before the confirmation re-read: every successor sends the version of the first write and gets the server's conflict", async () => {
+  it("a foreign write before the confirmation re-read: every waiting mark sends the version of the first write and gets the server's conflict", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -733,19 +728,16 @@ describe("the version of a key queue successor on the version path (client-write
       { title: "a" },
       { expectedVersion: version }
     )
-    const second = h.core.update(
-      TASK,
-      K,
-      { title: "a" },
-      { expectedVersion: version }
-    )
+    const second = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    })
     const mark = h.core.markDeletion(TASK, K, true, {
       expectedVersion: version,
     })
     holdReads(h.fake)
     h.port.release()
     await settle()
-    // Чужий запис до перечитування підтвердження першої: друга без бази шле
+    // Чужий запис до перечитування підтвердження першої: друга шле
     // версію першої, а не перечитаного рядка.
     h.fake.edit(TASK, K, { notes: "theirs" })
     h.fake.hold = undefined
@@ -763,7 +755,7 @@ describe("the version of a key queue successor on the version path (client-write
     await settle()
     expect(sent(h).map((op) => [op.action, op.expectedVersion])).toEqual([
       ["update", version],
-      ["update", version + 1],
+      ["markDeletion", version + 1],
       ["markDeletion", version + 1],
     ])
     expect(await mark.settled).toMatchObject({
@@ -857,12 +849,10 @@ describe("the version epoch of a queued mutation", () => {
       { notes: "old draft" },
       { expectedVersion: version, versionEpoch: OTHER_EPOCH }
     )
-    const own = h.core.update(
-      TASK,
-      K,
-      { notes: "own" },
-      { expectedVersion: version, versionEpoch: EPOCH }
-    )
+    const own = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+      versionEpoch: EPOCH,
+    })
     await drain(h, 4)
     expect(await first.settled).toMatchObject({ ok: true })
     for (const foreign of [foreignMark, foreignEdit])
@@ -872,7 +862,10 @@ describe("the version epoch of a queued mutation", () => {
       })
     expect(await own.settled).toMatchObject({ ok: true })
     expect(versions(h)).toEqual([version, version, version, version + 1])
-    expect(h.fake.row(TASK, K)!.values).toMatchObject({ notes: "own" })
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({
+      notes: "body 1",
+      deletionMark: true,
+    })
   })
 
   /** Another key switches the session: the row of `K` stays in `EPOCH`. */
@@ -903,12 +896,9 @@ describe("the version epoch of a queued mutation", () => {
     )
     await switchEpoch()
     expect(shown(rowOf(card))).toMatchObject({ version, versionEpoch: EPOCH })
-    const second = h.core.update(
-      TASK,
-      K,
-      { notes: "over the old row" },
-      { expectedVersion: version }
-    )
+    const second = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    })
     await drain(h, 2)
     expect(await first.settled).toMatchObject({ ok: true })
     expect(await second.settled).toMatchObject({
@@ -933,12 +923,9 @@ describe("the version epoch of a queued mutation", () => {
       { title: "a" },
       { expectedVersion: newer }
     )
-    const second = h.core.update(
-      TASK,
-      K,
-      { notes: "b" },
-      { expectedVersion: newer }
-    )
+    const second = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: newer,
+    })
     await drain(h, 2)
     expect(await first.settled).toMatchObject({ ok: true })
     expect(await second.settled).toMatchObject({ ok: true })
