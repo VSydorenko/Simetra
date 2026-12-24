@@ -179,7 +179,7 @@ withAgentEntry(
 
 ### Задача 0. Якорі, ADR і спека
 
-`orient --plan`, `doc anchors`. ADR за номером із `doc adr-free` (зараз вільний 0206): Р-1308-1, -5, -7, -9, -13. Поправки П4-F §3, §5.4, §6. **Готово:** `doc anchors` і `doc lint` чисті. Зберегти перелік імен тестів `agent-*`, `config`, `host-events`.
+`orient --plan`, `doc anchors`. ADR за номером із `doc adr-free` (зараз вільний 0207): Р-1308-1, -5, -7, -9, -13. Поправки П4-F §3, §5.4, §6. **Готово:** `doc anchors` і `doc lint` чисті. Зберегти перелік імен тестів `agent-*`, `config`, `host-events`.
 
 ### Задача 1. Підшлях, залежності, лінт-зона
 
