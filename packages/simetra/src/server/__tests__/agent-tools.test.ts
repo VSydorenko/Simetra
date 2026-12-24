@@ -77,9 +77,9 @@ const claims = session as SessionClaims
 // визначення в `$defs` входів `write` і `remove`), дії проведення й мішаний
 // пакет `remove` в описах (#673, #1245): до — 44662 (база гілки), після —
 // 45764 символи → бюджет 48 053 (45764 × 1,05). Регістри в `describe` (ключ
-// входу `register` і опис відповіді, #1155): до — 45764, після — 46712
-// символів → бюджет 49 048 (46712 × 1,05).
-const AGENT_TOOLS_BUDGET = 49_048
+// входу `register` і опис відповіді, #1155) і перелік операцій, що передають
+// версію: до — 45764, після — 46910 символів → бюджет 49 256 (46910 × 1,05).
+const AGENT_TOOLS_BUDGET = 49_256
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -262,6 +262,12 @@ describe("input narrowing (І-F3-5)", () => {
       "remove-дія",
       [update(CLIENT), mark(CLIENT)],
       "operations.1.action",
+    ],
+    [
+      "write",
+      "remove-дія не остання",
+      [mark(CLIENT), update(CLIENT)],
+      "operations.0.action",
     ],
     [
       "write",

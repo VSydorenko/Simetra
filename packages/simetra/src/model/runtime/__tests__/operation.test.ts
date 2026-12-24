@@ -486,8 +486,6 @@ describe("length limits", () => {
     expect(reasonsOf(batchSchema.safeParse(batch))).toEqual(issues)
   })
 
-  // MCP `data-command` публікує `batchSchema` як JSON Schema входу: перевірка
-  // меж не має підмінити форму елемента на `unknown`.
   // Правило ланцюга версій агент бере лише звідси: описи інструментів його не
   // переказують. Одне визначення — бо версію несуть кілька операцій.
   it("states the version rule once and keeps each operation's own requirement", () => {
@@ -530,6 +528,8 @@ describe("length limits", () => {
     })
   })
 
+  // MCP `data-command` публікує `batchSchema` як JSON Schema входу: перевірка
+  // меж не має підмінити форму елемента на `unknown`.
   it("keeps the input JSON Schema of the batch and its section rows", () => {
     const schema = z.toJSONSchema(batchSchema, { io: "input" }) as {
       minItems?: number

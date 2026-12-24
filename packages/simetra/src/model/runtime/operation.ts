@@ -126,7 +126,7 @@ const rowIdSchema = z.guid()
 const expectedVersionSchema = z.int().min(1).meta({
   id: "ExpectedVersion",
   description:
-    "The row version you read. `delete`, `publish` and `unpublish` always need their own. `update`, `markDeletion`, `post` and `unpost` may omit it only when an earlier operation of the same batch on the same row gave a checked version: it created the row or named its version. An `update` with `expectedValues` needs its own too, checks those fields instead of it, and no later operation on the row may omit it.",
+    "The row version you read. `delete`, `publish` and `unpublish` always need their own. `update`, `markDeletion`, `post` and `unpost` may omit it only after a `create`, `update`, `markDeletion`, `post` or `unpost` of the same row in the same batch, when the chain of versions starts with a `create` or a named version; `delete`, `publish` and `unpublish` pass no version on. An `update` with `expectedValues` needs its own too, checks those fields instead of it, and no later operation on the row may omit it.",
 })
 // Версія необов'язкова там, де операція може йти без CAS за версією
 // (проведення «Операції й пакет»): `update`, `markDeletion`, `post`, `unpost`.
@@ -201,9 +201,10 @@ export const updateOperationObjectSchema = z.strictObject({
    * Base values of the fields `values` changes (CAS by fields, spec P4
    * §6.4): the same logical attributes, so the key set equals that of
    * `values`. Given, the kernel checks these fields instead of the version;
-   * `expectedVersion` stays optional. Not combined with `tabularSections` or
-   * `deleteIds`: a section array replaces the section whole, so a header-only
-   * check would silently erase a parallel edit of other rows.
+   * the server still requires the operation's own `expectedVersion`. Not
+   * combined with `tabularSections` or `deleteIds`: a section array replaces
+   * the section whole, so a header-only check would silently erase a parallel
+   * edit of other rows.
    */
   expectedValues: valuesSchema.optional(),
   tabularSections: tabularSectionsSchema.optional(),
