@@ -97,8 +97,9 @@ export interface DataWriter {
    * empties with no refusal left unresolved (while a successor waits or a
    * refusal awaits `cancel`, `dismiss` or `retry`, the row stays): a view whose filter
    * refuses it drops the row without a re-read, one that still accepts it
-   * but whose sort field changed keeps it in place and gets `needsRefresh`;
-   * a refusal alone changes no composition.
+   * keeps it in place; a refusal alone changes no composition. A changed sort
+   * field shows in `needsRefresh` of the view as soon as the row shows it, and
+   * goes when the value returns.
    */
   update(
     object: ObjectName,

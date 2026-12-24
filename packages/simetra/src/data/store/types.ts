@@ -647,6 +647,13 @@ export interface SubsetSnapshot {
   readonly spec: ViewSpec
   readonly layout?: readonly number[]
   readonly unshown?: readonly number[]
+  /**
+   * `full` and `window` forms: the rows of `layout` that were not in their
+   * place, as runs of the same indices; absent when there are none. No value
+   * of the place goes with them, so the client shows `needsRefresh` until it
+   * loads the list again.
+   */
+  readonly misplaced?: readonly number[]
   readonly window?: WindowSnapshot
   /** `full` and `window` forms: the list reached the end of the order. */
   readonly atEnd?: boolean
@@ -886,17 +893,10 @@ export interface Writer {
    * queue of the journal empties and no refusal is left unresolved, in the
    * `commit` where that happens: a view
    * whose filter refuses the row drops it without a re-read; one that still
-   * accepts it but whose sort field differs from `before` (the values before
-   * the first own write of the queue run) keeps it in place and gets
-   * `needsRefresh`. Foreign and system changes never come here — they go
+   * accepts it keeps it in place. Foreign and system changes never come here — they go
    * through `apply`.
    */
-  judgeOwn(
-    object: ObjectName,
-    key: Key,
-    values: Values,
-    before: Values | undefined
-  ): void
+  judgeOwn(object: ObjectName, key: Key, values: Values): void
   /**
    * Hides the values of the keys (rights, the eviction horizon): the only
    * entry point of rights narrowing. The values return only
