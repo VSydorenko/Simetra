@@ -34,6 +34,7 @@ import {
   requestIdOf,
   RESOURCE,
   startStand,
+  TenantList,
   type App,
   type Browser,
   type Login,
@@ -51,6 +52,7 @@ import {
 let stand: Stand
 let app: App
 let tenantApp: App
+const tenants = new TenantList()
 type Fetch = (request: Request) => Promise<Response>
 let mcp: Fetch
 // Вхід застосунку з видами скоупу (Р-F4-4): порт вимагає закріплення сам
@@ -114,7 +116,7 @@ beforeAll(async () => {
     },
   })
   app = stand.app(provider)
-  tenantApp = stand.app(provider, { requiresTenant: true })
+  tenantApp = stand.app(provider, { tenants: tenants.of })
   port = app.core.verifyAgentToken({ requiresTenant: false })
   // Рантайм без застосованої схеми застосунку: `describe` і подія не
   // торкаються бази даних застосунку, а `read` віддає рядок зі значенням-
@@ -393,7 +395,7 @@ describe("a granted agent calls the MCP entry", () => {
   }, 60_000)
 
   it("a tenant grant passes its pin to the call", async () => {
-    const tenant = randomUUID()
+    const tenant = tenants.add()
     const l = await login({ tenant })
     const response = await mcp(describeCall("modern", at(l)))
     expect(response.status).toBe(200)
@@ -520,7 +522,7 @@ describe("401 on both eras (invariants 17, 18)", () => {
   )
 
   it("the tenant of the row differs from the pin of the token", async () => {
-    const l = await login({ tenant: randomUUID() })
+    const l = await login({ tenant: tenants.add() })
     await expectAccepted(at(l))
     events.length = 0
     await stand.pool.query(

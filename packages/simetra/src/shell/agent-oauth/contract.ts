@@ -57,6 +57,14 @@ export interface AgentOauthOptions {
   diagnostics?: DiagnosticSink
 }
 
+/** One tenant the consent screen offers. */
+export interface AgentTenant {
+  /** The scope UUID: the value the grant is pinned to. */
+  id: string
+  /** The name the screen shows. */
+  label: string
+}
+
 /** The agent authorization server of one process. */
 export interface AgentOauth {
   /**
@@ -73,8 +81,35 @@ export interface AgentOauth {
    * application has scope kinds, so a token without a pin is refused.
    */
   verifyAgentToken(o: { requiresTenant: boolean }): VerifyAgentToken
-  /** The interaction API of the consent screens and the list of connected clients. */
-  interaction(o: { requiresTenant: boolean }): AgentInteraction
+  /**
+   * The interaction API of the consent screens and the list of connected clients.
+   *
+   * `tenants` gives the tenants of the signed-in user, and `null` says that the
+   * application has no scope kinds; any other value throws
+   * `agent-oauth.tenants-invalid`. The list is both the choice on the screen
+   * and the check of the consent: the core calls the function again on every
+   * consent, and a tenant outside the list gets no grant. An empty list is a
+   * user without a tenant, who cannot connect an agent. An error of the
+   * function is thrown as is; a result that is not a list of
+   * {@link AgentTenant} throws `agent-oauth.tenant-list-invalid`. Neither
+   * writes anything.
+   *
+   * @example
+   * const interaction = agentOauth.interaction({
+   *   tenants: async (user) => {
+   *     const scopes = await runtime.workspaces(user, { inProcess: true })
+   *     return scopes.map(({ scope }) => ({ id: scope, label: scope }))
+   *   },
+   * })
+   */
+  interaction(o: {
+    tenants:
+      | ((user: {
+          sub: string
+          is_anonymous: boolean
+        }) => Promise<readonly AgentTenant[]>)
+      | null
+  }): AgentInteraction
   /** The `inputHashKey` of `createMcpEntry`. */
   inputHashKey(): Uint8Array
 }
@@ -89,8 +124,15 @@ export interface AgentInteractionView {
   redirectUriHost: string
   /** Stated by the client and not verified: the screen must mark these fields so. */
   clientProvided: { name?: string; clientUri?: string; logoUri?: string }
-  requiresTenant: boolean
-  /** The CSRF token `submitConsent` and `abortInteraction` require. */
+  /**
+   * The tenants the user may connect the agent to; empty: the user has none,
+   * so a consent is refused. `null`: the application has no scope kinds.
+   */
+  tenants: readonly AgentTenant[] | null
+  /**
+   * The CSRF token `submitConsent` and `abortInteraction` require; valid only
+   * for the user it was shown to.
+   */
   csrf: string
 }
 
@@ -113,7 +155,8 @@ export type InteractionOutcome<T> =
  * `interactionDetails`, `submitConsent` and `abortInteraction` work only on the
  * path `/agent/connect/<uid>`: the interaction cookie is bound to it, so a
  * Server Function never receives it. `listAgentGrants` and `revokeAgentGrant`
- * work on any path.
+ * work on any path. Every method needs the session of a user: without one, or
+ * with an anonymous one, the answer is 401 `sign_in_required`.
  */
 export interface AgentInteraction {
   /** The data of the consent screen. */
@@ -122,7 +165,10 @@ export interface AgentInteraction {
   ): Promise<InteractionOutcome<AgentInteractionView>>
   /**
    * Consent of the signed-in user: a new grant and a redirect to the client.
-   * A refusal leaves the interaction as it was.
+   * `tenant` is an `id` of {@link AgentInteractionView.tenants}: without it the
+   * answer is 400 `tenant_required`, outside the list 403 `tenant_not_member`;
+   * in an application without scope kinds any tenant is 400
+   * `tenant_not_allowed`. A refusal leaves the interaction as it was.
    */
   submitConsent(
     request: Request,

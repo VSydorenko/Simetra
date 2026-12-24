@@ -9,6 +9,7 @@ import {
   type AgentOauthPool,
 } from "../index"
 import { AGENT_MCP_PATH, AGENT_PRM_PATH } from "../paths"
+import { checkedTenants } from "../interaction"
 import { agentInputHashKey } from "../keys"
 import { createAgentOauthProvider } from "../provider"
 import { SWEEP_EVERY_MS } from "../store"
@@ -60,6 +61,44 @@ describe("MCP entry paths", () => {
       protectedResourceMetadata: AGENT_PRM_PATH,
     })
     expect(AGENT_PRM_PATH).toBe("/.well-known/oauth-protected-resource/mcp")
+  })
+})
+
+describe("the list of the tenants function", () => {
+  const id = "0b9f6c1e-6d0f-4b7a-9d55-3f1f6a2c8e10"
+
+  it("keeps only id and label", () => {
+    expect(checkedTenants([{ id, label: "", extra: 1 }])).toEqual([
+      { id, label: "" },
+    ])
+    expect(checkedTenants([])).toEqual([])
+  })
+
+  it.each([
+    ["not a list", undefined],
+    ["null", null],
+    ["an object", { id, label: "T" }],
+    ["a missing item", new Array(1)],
+    ["a null item", [null]],
+    ["no id", [{ label: "T" }]],
+    ["an id that is not a UUID", [{ id: "secret-7", label: "T" }]],
+    ["no label", [{ id }]],
+    [
+      "a bad item after a good one",
+      [
+        { id, label: "T" },
+        { id, label: 7 },
+      ],
+    ],
+  ])("refuses %s without its values", (_name, list) => {
+    let message = ""
+    try {
+      checkedTenants(list)
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toMatch(/\(agent-oauth\.tenant-list-invalid\)$/)
+    expect(message).not.toContain("secret-7")
   })
 })
 
@@ -268,6 +307,18 @@ describe("createAgentOauth", () => {
     expect(core.inputHashKey()).toEqual(agentInputHashKey(keys))
   })
 
+  // Лише літерал `null` — застосунок без видів скоупу: пропущена опція не
+  // має тихо вимкнути вибір тенанта
+  it.each([[undefined], [false], [[]], [{}], ["null"]])(
+    "interaction refuses tenants %j",
+    async (tenants) => {
+      const core = await createAgentOauth(options())
+      expect(() => core.interaction({ tenants } as never)).toThrow(
+        /\(agent-oauth\.tenants-invalid\)$/
+      )
+    }
+  )
+
   it("calls verifySession on the object of the host", async () => {
     const pool: AgentOauthPool = {
       query: async () => ({ rows: [], rowCount: 0 }),
@@ -283,7 +334,7 @@ describe("createAgentOauth", () => {
     }
     const core = await createAgentOauth(host)
     const list = await core
-      .interaction({ requiresTenant: false })
+      .interaction({ tenants: null })
       .listAgentGrants(new Request(`${ORIGIN}/`))
     expect(list).toEqual({ ok: true, value: [] })
   })
