@@ -41,9 +41,17 @@ export type StampedEvent = ReadEvent & {
    * читання вигляду, що саме цей рядок тримає на старті.
    */
   readonly held?: readonly string[]
+  /** Так само рядки, які вигляд тримає цілями `include`. */
+  readonly heldIncluded?: readonly string[]
 }
 
-const holdsOf = new WeakMap<object, (event: ReadEvent) => readonly string[]>()
+/** Рядки вигляду на мить старту читання: свої й цілі `include`. */
+export interface HeldRows {
+  readonly own: readonly string[]
+  readonly included: readonly string[]
+}
+
+const holdsOf = new WeakMap<object, (event: ReadEvent) => HeldRows>()
 
 const codes: ReadonlySet<string> = new Set(SITE_CODES)
 const reasons: ReadonlySet<string> = new Set(READ_REASONS)
@@ -339,6 +347,12 @@ export const IDLE_EXCEPTIONS: readonly IdleException[] = [
   { site: "R17", row: 13, after: "object", delayMs: 0 },
 ]
 
+/**
+ * Вікно, у якому читає вимога знімка прав (`RIGHTS_JITTER_MS`): літерал, бо
+ * оракул не бере сталої, яку судить.
+ */
+const RIGHTS_ASK_MS = 2000
+
 /** Причини читань, що вкладку у спокої не порушують: дія host-а чи користувача. */
 const ADMITTED_AT_REST: ReadonlySet<string> = new Set(["mount", "user"])
 
@@ -353,6 +367,8 @@ export interface IdleStep {
   readonly quiet: boolean
   /** Після кроку вкладка прихована й немає записів у польоті. */
   readonly idle: boolean
+  /** Миті подій, що просили знімок прав (`trackRightsAsks`). */
+  readonly rightsAsked?: readonly number[]
 }
 
 export interface ReadCollectorOptions {
@@ -364,7 +380,7 @@ export interface ReadCollectorOptions {
 
 export interface ReadCollector {
   /** Що вигляд цілі тримає на мить старту читання (див. `StampedEvent.held`). */
-  setHolds(holds: (event: ReadEvent) => readonly string[]): void
+  setHolds(holds: (event: ReadEvent) => HeldRows): void
   readonly events: StampedEvent[]
   /** Події спроб читання вигляду (`watchAttempts`). */
   readonly attempts: AttemptEvent[]
@@ -428,12 +444,14 @@ export function collectReads(
   const events: StampedEvent[] = shared?.events ?? []
   const attempts: AttemptEvent[] = shared?.attempts ?? []
   const unsubscribe = inspect.watchReads((event) => {
-    const holds = holdsOf.get(fake)
+    const held = holdsOf.get(fake)?.(event)
     events.push({
       ...event,
       at: clock(),
       journal: fake.requests.length,
-      ...(holds === undefined ? {} : { held: holds(event) }),
+      ...(held === undefined
+        ? {}
+        : { held: held.own, heldIncluded: held.included }),
     })
   })
   const unsubscribeAttempts = inspect.watchAttempts?.((event) =>
@@ -475,6 +493,16 @@ export function collectReads(
     depth.set(index, best)
     return true
   }
+  // Читання знімка прав на вимогу події каналу: одне на всі її прохання, не
+  // пізніше за джитер. Прохання, старші за виконане, вдруге не виправдовують.
+  let answeredAsks = 0
+  const answersAsk = (event: StampedEvent, asks: readonly number[]) => {
+    if (event.site !== "S2" || event.reason !== "requirement") return false
+    const open = asks.slice(answeredAsks).filter((at) => at <= event.at)
+    if (!open.some((at) => event.at - at < RIGHTS_ASK_MS)) return false
+    answeredAsks += open.length
+    return true
+  }
   const retained: FakeReadLog[] = []
   const collector: ReadCollector = {
     events,
@@ -489,7 +517,7 @@ export function collectReads(
         requestParts: fake.requestParts,
       }),
     ],
-    idleStep({ quiet, idle }) {
+    idleStep({ quiet, idle, rightsAsked = [] }) {
       let problem: string | undefined
       if (open && quiet) {
         windowSteps++
@@ -499,6 +527,7 @@ export function collectReads(
           // `tab-hidden` — допуск); черга M6 несе причину свого виклику.
           if (ADMITTED_AT_REST.has(event.reason)) continue
           if (excused(event)) continue
+          if (answersAsk(event, rightsAsked)) continue
           const target =
             event.target.kind === "service"
               ? event.target.service

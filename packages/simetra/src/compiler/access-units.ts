@@ -776,8 +776,9 @@ export function buildAccessUnits(
       }
       if (boundaries.includes("users")) {
         // «Користувачі» нескоуплені, тож межа тенанта їх не обмежує: роль
-        // рівня скоупу з `read@any` бачила б користувачів усіх тенантів
-        // (спека системної схеми §12).
+        // рівня скоупу з `read@any` бачила б користувачів усіх тенантів. Скоуп,
+        // де це право є, визначає сама межа (`docs/architecture/rights.md`
+        // «Політики читання»).
         policies.push(
           policy(names.scopeRead, table, "RESTRICTIVE", "SELECT", bounded, {
             using: usersBoundary(

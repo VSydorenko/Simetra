@@ -1,6 +1,7 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { coreInternals, type CoreSession } from "../core"
+import type { DefectFlag } from "../defects"
 import { mutationStatus } from "../mutation-status"
 import type { ViewHandle } from "../types"
 import type { ReadCollector } from "./oracles"
@@ -23,6 +24,7 @@ import {
   grewAtEdge,
   REVALIDATE_MS,
   SPECS,
+  WIDE_FULL_LIMIT,
   type Profile,
   type Step,
 } from "./core-model-steps"
@@ -1706,6 +1708,422 @@ describe("core model regressions", () => {
     )
   })
 
+  // #1233: `purge` скасовує сторінку в польоті, і ядро одразу читає вигляд за
+  // вимогою складу. Модель вважала сторінку відкритою до відповіді й називала
+  // це читання зайвим.
+  const CANCELLED_PAGE: Step[] = [
+    { t: "sub", v: 12 },
+    { t: "answer", pick: 0, how: "ok", at: 0 },
+    { t: "page", w: 1, dir: "after" },
+    { t: "hide", org: false, k: 0 },
+    { t: "stale", org: false },
+    { t: "answer", pick: 0, how: "forbidden", at: 0 },
+    { t: "onMutation", pick: 0, what: "purge" },
+    { t: "unsub", v: 0, release: true },
+    { t: "return", minAge: 1000 },
+  ]
+  it.each<{ jitter: number; rights: boolean; steps: Step[] }>([
+    {
+      jitter: 1,
+      rights: false,
+      steps: CANCELLED_PAGE,
+    },
+    {
+      jitter: 443293908,
+      rights: true,
+      steps: [
+        { t: "sub", v: 11 },
+        { t: "answer", pick: 0, how: "stale", at: 0 },
+        { t: "gap", k: 0, remove: false },
+        { t: "closeInFlight" },
+        { t: "race", group: 0, settle: "now" },
+        { t: "answer", pick: 0, how: "forbidden", at: 0 },
+        { t: "answer", pick: 2, how: "unavailable", at: 0 },
+        { t: "page", w: 0, dir: "after" },
+        { t: "purgeKey", org: false, k: 0 },
+        { t: "return", minAge: 1000 },
+      ],
+    },
+  ])(
+    "lets a cancelled page free its view for the read of a requirement (#1233, jitter $jitter)",
+    async ({ jitter, rights, steps }) => {
+      await withJitter(jitter, () =>
+        modelRun(runModel(steps, false, "full", [], true, rights))
+      )
+    }
+  )
+
+  // Скасування виправдовує одне читання, а не всі наступні: щойно прочитаний
+  // вигляд молодий, і зайве читання суддя ловить.
+  it("still catches a read of a young view after its page was cancelled (#1233)", async () => {
+    const steps: Step[] = [
+      ...CANCELLED_PAGE,
+      ...Array.from({ length: 6 }, (): Step => {
+        return { t: "answer", pick: 0, how: "ok", at: 0 }
+      }),
+      { t: "return", minAge: 1000 },
+    ]
+    const run = (defects: readonly DefectFlag[]) =>
+      withJitter(1, () => modelRun(runModel(steps, false, "full", defects)))
+    await run([])
+    await expect(run(["min-age-ignored"])).rejects.toThrow(
+      'step 15 {"t":"return","minAge":1000}: a view younger than the limit was re-read'
+    )
+  })
+
+  // #1304: за межею відкинутих ядро паузи не ставить, а відмова сторінки стирає
+  // з вигляду `EPOCH_UNAVAILABLE`, тож `return` читає старий вигляд. Модель
+  // рахувала паузу й за межею.
+  it("owes no discard pause past the discard bound (#1304)", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 12 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "closeInFlight" },
+      { t: "page", w: 1, dir: "after" },
+      { t: "answer", pick: 0, how: "forbidden", at: 0 },
+      { t: "return", minAge: 1000 },
+    ]
+    await withJitter(775238014, () => modelRun(runModel(steps, false, "full")))
+  })
+
+  // #1305: канал прав приєднався повторно без `recovered`, і вимога знімка
+  // читає його у вікні джитера й на прихованій вкладці. О4 знав лише читання.
+  it("admits the rights read a rejoined channel asked for on a hidden tab (#1305)", async () => {
+    const steps: Step[] = [
+      { t: "suspend" },
+      { t: "refreshTokens" },
+      { t: "refreshTokens" },
+      { t: "time", ms: 500 },
+    ]
+    await withJitter(1379813034, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false }
+        )
+      )
+    )
+  })
+
+  // #815: шапку приносить і читання з відбором, і сторінка вікна. О2 судив текст
+  // запиту й визнавав лише читання за ключем чи без відбору.
+  it.each<{
+    jitter: number
+    by: string
+    profile: Profile
+    steps: Step[]
+  }>([
+    {
+      jitter: 1946334601,
+      by: "a filtered read",
+      profile: "full",
+      steps: [
+        { t: "hideSection", state: "held", then: "none", evict: false },
+        { t: "write", k: 3, lazy: false, base: 0, based: true, same: false },
+        { t: "onMutation", pick: 0, what: "edit" },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "sub", v: 15 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+    {
+      jitter: 1058766449,
+      by: "a window page",
+      profile: "scroll",
+      steps: [
+        { t: "sub", v: 0 },
+        { t: "hideSection", state: "flight", then: "none", evict: false },
+        { t: "sub", v: 13 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "sortEdit", org: false, k: 0, value: 3 },
+        { t: "revalidate", org: false, visibleOnly: false },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "page", w: 2, dir: "after" },
+        {
+          t: "signal",
+          org: false,
+          k: 0,
+          op: "update",
+          ch: 0,
+          ver: 0,
+          change: false,
+        },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+  ])(
+    "takes the header $by brought as the proof of its target (#815)",
+    async ({ jitter, profile, steps }) => {
+      await withJitter(jitter, () =>
+        modelRun(
+          runModel(
+            steps,
+            false,
+            profile,
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            { beforeWrite: false, wide: {} }
+          )
+        )
+      )
+    }
+  )
+
+  // #815: читання за ключем шапки відповіло «рядка немає», і слот `removed` —
+  // теж доказ (контрольний прогін самотесту `write-back-lifts-hidden`).
+  it("takes the accepted absence of the header as the proof of its target (#815)", async () => {
+    const steps: Step[] = [
+      { t: "move", k: 0 },
+      { t: "answer", pick: 1, how: "stale", at: 6 },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "sub", v: 6 },
+      { t: "hideSection", state: "held", then: "none", evict: true },
+      { t: "answer", pick: 5, how: "ok", at: 4 },
+      { t: "move", k: 3 },
+      { t: "create", scope: 1 },
+      { t: "update", k: 3, lazy: false, base: 0 },
+      { t: "run", pick: 1, how: "ok", at: 1 },
+      { t: "sub", v: 9 },
+      { t: "suspend" },
+      { t: "answer", pick: 5, how: "stale", at: 2 },
+      { t: "answer", pick: 1, how: "missing", at: 5 },
+      { t: "epoch", which: 2 },
+      { t: "purgeKey", org: true, k: 2 },
+      { t: "unsub", v: 11, release: true },
+      { t: "answer", pick: 6, how: "missing", at: 0 },
+      { t: "run", pick: 2, how: "ok", at: 0 },
+      { t: "answer", pick: 7, how: "missing", at: 6 },
+      { t: "return", minAge: 5000 },
+      { t: "answer", pick: 1, how: "missing", at: 5 },
+      { t: "return", minAge: 1000 },
+      { t: "epoch", which: 2 },
+      { t: "answer", pick: 1, how: "stale", at: 1 },
+    ]
+    await withJitter(true, () => modelRun(runModel(steps, false, "scroll")))
+  })
+
+  // #1294: видалену організацію тримає лише `include` вигляду задач. Її
+  // позначку епохи читає такт цього вигляду, і `sync()` називає його строк.
+  // Останні кроки доводять до строку: О2 чекає, що читання ціль просило.
+  it("names and keeps the deadline of a row held through `include` (#1294)", async () => {
+    const steps: Step[] = [
+      { t: "ownFirst", scope: 0 },
+      { t: "sub", v: 13 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "sortEdit", org: false, k: 0, value: 2 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "sub", v: 15 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "edit", k: 0, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "epoch", which: 2 },
+      { t: "hideSection", state: "held", then: "sub", evict: false },
+      { t: "answer", pick: 6, how: "missing", at: 0 },
+      { t: "sub", v: 14 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "sortEdit", org: true, k: 0, value: 0 },
+      { t: "revalidate", org: true, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "sub", v: 13 },
+      { t: "sub", v: 0 },
+      { t: "churn", v: 0, scroll: true },
+      { t: "onMutation", pick: 0, what: "edit" },
+      { t: "slow", v: 0 },
+      { t: "edit", k: 0, title: 0 },
+      { t: "time", ms: 500 },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "refresh", v: 13, showNew: false },
+      { t: "sub", v: 15 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "edit", k: 0, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "time", ms: REVALIDATE_MS },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+    ]
+    await withJitter(1634490871, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: { fullLimit: WIDE_FULL_LIMIT } }
+        )
+      )
+    )
+  })
+
+  // #1323: `resume()` пускає хвилю приєднання одразу, її вимога складу чекає
+  // сторінки в дорозі, а після сторінки ядро вигляд читає (О2, О3).
+  // Поряд — `return`, у якому молодий вигляд читає вимога, що вже стояла.
+  it.each<{ jitter: number; name: string; profile: Profile; steps: Step[] }>([
+    {
+      jitter: 1867050527,
+      name: "resume over a page and a waiting wave",
+      profile: "full",
+      steps: [
+        { t: "sub", v: 12 },
+        { t: "answer", pick: 0, how: "stale", at: 0 },
+        { t: "churn", v: 0, scroll: false },
+        { t: "refreshTokens" },
+        { t: "page", w: 1, dir: "after" },
+        { t: "resume" },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+    {
+      jitter: 819758560,
+      name: "resume over a page and a refused channel",
+      profile: "full",
+      steps: [
+        { t: "rights", what: "lose", object: 0, scope: 0 },
+        { t: "sub", v: 11 },
+        { t: "join", ch: 1, recovered: false },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "time", ms: 500 },
+        { t: "slow", v: 0 },
+        { t: "page", w: 0, dir: "after" },
+        { t: "rights", what: "lose", object: 0, scope: 0 },
+        { t: "chanAuth", ch: 0 },
+        { t: "return", minAge: 1000 },
+        { t: "run", pick: 0, how: "internal", at: 0 },
+        { t: "resume" },
+      ],
+    },
+    {
+      jitter: 1928996758,
+      name: "return over a requirement that already stood",
+      profile: "burial",
+      steps: [
+        { t: "churn", v: 6, scroll: false },
+        { t: "rights", what: "lose", object: 0, scope: 0 },
+        { t: "delete", k: 0 },
+        { t: "answer", pick: 0, how: "missing", at: 1 },
+        { t: "sub", v: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "race", group: 4, settle: "now" },
+        { t: "answer", pick: 1, how: "missing", at: 0 },
+        { t: "return", minAge: 1000 },
+      ],
+    },
+  ])(
+    "knows which read of a requirement a step waits for: $name (#1323)",
+    async ({ jitter, profile, steps }) => {
+      await withJitter(jitter, () =>
+        modelRun(runModel(steps, false, profile, [], true, true, true))
+      )
+    }
+  )
+
+  // #815: стан сховища береться в мить осідання читання: наприкінці кроку
+  // звільнений вигляд уже забрав рядок шапки.
+  it("takes a header read by a view released in the same step as a proof (#815)", async () => {
+    const steps: Step[] = [
+      { t: "preload", v: 2, short: false },
+      { t: "answer", pick: 0, how: "missing", at: 1 },
+      { t: "churn", v: 0, scroll: false },
+      { t: "churn", v: 4, scroll: false },
+    ]
+    await withJitter(2037259212, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false }
+        )
+      )
+    )
+  })
+
+  // Вимога виправдовує читання молодого вигляду лише тоді, коли стоїть: спокійний
+  // вигляд без вимоги `return` не читає, і зайве читання суддя ловить.
+  it("catches a read of an idle young view without a requirement (#1323)", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "return", minAge: 1000 },
+    ]
+    const run = (defects: readonly DefectFlag[]) =>
+      withJitter(1, () => modelRun(runModel(steps, false, "full", defects)))
+    await run([])
+    await expect(run(["min-age-ignored"])).rejects.toThrow(
+      "a view younger than the limit was re-read"
+    )
+  })
+
   // #1182: крок `closeInFlight` без запису в дорозі доводить сесію до межі
   // відкинутих (`exhaust`) і чекає понад інтервал. Планувальник виходив за
   // межею для всіх цілей, тож вимога знімка прав стояла з минулим строком.
@@ -1829,6 +2247,83 @@ describe("core model regressions", () => {
       )
     )
   }
+  // `return` читає молодий вигляд лише за вимогою, яка нікого не чекає
+  // (`client-data.md` «Ціль і вимога»): у паузі збою й поки летить сторінка
+  // вимога вигляду не виправдовує, і зайве читання суддя ловить.
+  it.each<{
+    waits: string
+    jitter: number
+    profile: Profile
+    steps: readonly Step[]
+  }>([
+    {
+      waits: "its page",
+      jitter: 1,
+      profile: "full",
+      // Сигнали лишають вимогу складу, а сторінка ще летить.
+      steps: [
+        { t: "sub", v: 12 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        {
+          t: "signal",
+          org: true,
+          k: 2,
+          op: "garbage",
+          ch: 1,
+          ver: 0,
+          change: false,
+        },
+        { t: "update", k: 3, lazy: true, base: 2 },
+        { t: "page", w: 1, dir: "after" },
+        { t: "answer", pick: 1, how: "missing", at: 1 },
+        { t: "time", ms: 1000 },
+        {
+          t: "signal",
+          org: false,
+          k: 4,
+          op: "create",
+          ch: 0,
+          ver: 1,
+          change: false,
+        },
+        { t: "time", ms: 500 },
+        { t: "answer", pick: 4, how: "unavailable", at: 6 },
+      ],
+    },
+    {
+      waits: "the pause of a failure",
+      jitter: 1,
+      profile: "scroll",
+      steps: [...pageAlone, answer(), answer("unavailable")],
+    },
+  ])(
+    "catches `return` reading a young view whose requirement waits for $waits (#1323)",
+    async ({ jitter, profile, steps }) => {
+      const list: Step[] = [...steps, { t: "return", minAge: 1000 }]
+      const run = (defects: readonly DefectFlag[]) =>
+        withJitter(jitter, () =>
+          modelRun(
+            runModel(
+              list,
+              false,
+              profile,
+              defects,
+              true,
+              true,
+              true,
+              REVALIDATE_MS,
+              true,
+              { beforeWrite: false, wide: {} }
+            )
+          )
+        )
+      await run([])
+      await expect(run(["min-age-ignored"])).rejects.toThrow(
+        "a view younger than the limit was re-read"
+      )
+    }
+  )
+
   it.each<{ jitter: number; page: string; steps: readonly Step[] }>([
     { jitter: 1, page: "stands unanswered", steps: pageOverRequirement },
     { jitter: 1, page: "is applied", steps: [...pageAlone, answer()] },

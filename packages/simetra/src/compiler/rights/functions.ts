@@ -144,6 +144,11 @@ export interface RightsUser {
   /** Учасники цього користувача виду скоупу `scopeKind`. */
   members: (scopeKind: string) => string
   /**
+   * Права цього користувача для пари (SQL-вирази). Рядки пари й дії читач
+   * фільтрує сам: публічна пара дає ще й вимоги дії, решта — усі права.
+   */
+  rights: (action: string, object: string) => string
+  /**
    * Поточний користувач сесії: лише його множину знають дослівні функції
    * проєкту (виміру, множини скоупу).
    */
@@ -154,6 +159,7 @@ const CURRENT: RightsUser = {
   user: CURRENT_USER,
   scopes: call(RIGHTS_FUNCTIONS.myScopes),
   members: (scopeKind) => call(RIGHTS_FUNCTIONS.myMembers, [scopeKind]),
+  rights: (action, object) => call(RIGHTS_FUNCTIONS.minePair, [action, object]),
   current: true,
 }
 
@@ -167,6 +173,7 @@ export const LIVE: RightsUser = {
   user: CURRENT_USER,
   scopes: call(RIGHTS_FUNCTIONS.myScopesLive),
   members: (scopeKind) => call(RIGHTS_FUNCTIONS.myMembersLive, [scopeKind]),
+  rights: () => call(RIGHTS_FUNCTIONS.mineLive),
   current: true,
 }
 
@@ -202,6 +209,7 @@ export function rightsUserOf(
         : `(SELECT ${key} FROM ${qualified(users.table)} u WHERE ${key} = ${p} AND NOT u.${quoteIdent(users.invalidColumn)})`,
     scopes: call(RIGHTS_FUNCTIONS.scopesOf, [p]),
     members: (scopeKind) => call(RIGHTS_FUNCTIONS.membersOf, [p, scopeKind]),
+    rights: () => call(RIGHTS_FUNCTIONS.detailOf, [p]),
     current: false,
   }
 }
@@ -320,12 +328,12 @@ export function hasActorSnapshot(
  * читання»): функції прав, самі «Користувачі» й хоч одне членство — довідник чи
  * прийняте джерело; без учасників «моїх скоупів» множина звелася б до «я».
  */
-export function hasVisibleUsers(
-  contracts: Pick<
-    Contracts,
-    "roles" | "users" | "membership" | "membershipSources"
-  >
-): boolean {
+export function hasVisibleUsers(contracts: {
+  roles: readonly unknown[]
+  users?: unknown
+  membership: readonly unknown[]
+  membershipSources: readonly unknown[]
+}): boolean {
   return (
     hasRightsFunctions(contracts) &&
     contracts.users !== undefined &&
@@ -1442,54 +1450,66 @@ export function roleTableJoin(source: AssignmentSourceContract): string[] {
 }
 
 /**
- * Видимі «Користувачі» (спека системної схеми §12): я ∪ користувачі
- * учасників моїх скоупів. Мої скоупи обчислює лише `rights_my_scopes`;
- * таблицю членства виду K функція читає лише за рядками
- * `rights_my_scopes()` того самого виду (`docs/architecture/rights.md` «Функції
- * прав») — інакше учасник іншого виду з тим самим значенням скоупу відкрив би
- * чужих користувачів.
+ * Видимі «Користувачі» (`docs/architecture/rights.md` «Політики читання»): я ∪
+ * користувачі учасників тих моїх скоупів, де маю `read@any` на «Користувачах».
+ * Скоуп із правом визначає саме це тіло: політика `any` нескоуплених
+ * «Користувачів» бере право з будь-якого скоупу, тож скоуп, де є лише `own`,
+ * тут не рахується. Рівні права — переліком дозволених: контейнерний рядок і
+ * «кожен користувач» скоупу не називають.
+ *
+ * Право й мій скоуп, мій скоуп і членство зіставляються за видом і значенням:
+ * id скоупів різних видів можуть збігтися. Глобальне право теж іде через «мої
+ * скоупи», тож закріплення звужує і його. Права рахуються раз на тіло
+ * (`granted`), а скоуп шукається в хешованій множині: `OR` в умові з'єднання
+ * порівнював би кожен мій скоуп з кожним рядком прав.
  */
 function visibleUsersBody(
   contracts: RightsFunctionContracts,
   physical: Pick<PhysicalSnapshot, "tables">,
   whose: RightsUser
 ): string {
-  return [
+  const { objectId } = must(contracts.users)
+  const object = sqlLiteral(
+    must(contracts.rights.find((c) => c.objectId === objectId)).kindLabel
+  )
+  const granted = [
+    `SELECT r.level, r.level_id, r.scope`,
+    `FROM ${whose.rights("'read'", object)} r`,
+    `WHERE r.object = ${object}`,
+    `  AND r.action = 'read'`,
+    `  AND r.extent = 'any'`,
+  ].join("\n")
+  const opened = [
+    `SELECT o.scope_kind_id, o.scope`,
+    `FROM ${whose.scopes} o`,
+    `WHERE EXISTS (SELECT 1 FROM granted g WHERE g.level = 'global')`,
+    `   OR (o.scope_kind_id, o.scope) IN (SELECT g.level_id, g.scope FROM granted g WHERE g.level = 'scope')`,
+  ].join("\n")
+  // Псевдонім відкритого скоупу — не `m` і не `s`: їх займають гілки
+  // `scopeMembers`, і умова скоупу порівняла б рядок сам із собою.
+  const members = scopeMembers(
+    contracts,
+    physical,
+    { kind: "o.scope_kind_id", scope: "o.scope" },
+    undefined
+  )
+  const users = [
     `SELECT ${whose.user}`,
     `WHERE ${whose.user} IS NOT NULL`,
-    ...contracts.membership.flatMap((m) => {
-      const user = `m.${quoteIdent(m.userColumn)}`
-      return [
-        `UNION`,
-        `SELECT ${user}`,
-        `FROM ${qualified(m.table)} m`,
-        `JOIN ${whose.scopes} s`,
-        `  ON s.scope_kind_id = ${uuidLiteral(m.scopeKindId)}`,
-        ` AND s.scope = m.${quoteIdent(m.scopeColumn)}`,
-        `WHERE ${user} IS NOT NULL`,
-      ]
-    }),
-    // Учасники прийнятого джерела (`docs/architecture/rights.md` «Політики
-    // читання») — за тією самою умовою активності, що «мої скоупи»: неактивний
-    // учасник не відкриває свого користувача.
-    ...contracts.membershipSources.flatMap((source) => {
-      const user = `m.${quoteIdent(source.user)}`
-      return [
-        `UNION`,
-        `SELECT ${user}`,
-        `FROM ${qualified(source.table)} m`,
-        `JOIN ${whose.scopes} s`,
-        `  ON s.scope_kind_id = ${uuidLiteral(source.scopeKindId)}`,
-        ` AND s.scope = m.${quoteIdent(source.scope)}`,
-        `WHERE ${user} IS NOT NULL`,
-        ...activeCondition("m", source.active).map((c) => `  AND ${c}`),
-        ...sourceConditions("m", source.where).map((c) => `  AND ${c}`),
-        ...memberSourceFilter(contracts, physical, source, "m").map(
-          (c) => `  AND ${c}`
-        ),
-      ]
-    }),
+    `UNION`,
+    `SELECT u.user_id`,
+    `FROM opened o`,
+    `CROSS JOIN LATERAL (`,
+    indent(members.join("\nUNION ALL\n")),
+    `) u`,
   ].join("\n")
+  return withCtes(
+    [
+      ["granted", granted],
+      ["opened", opened],
+    ],
+    users
+  )
 }
 
 /**
@@ -2580,8 +2600,9 @@ export function globalAdministerRights(label: string): string {
 }
 
 /**
- * Учасники скоупу запиту з їхнім користувачем
- * (`docs/architecture/rights-administration.md` «Аналіз прав»): довідники
+ * Учасники скоупу запиту з їхнім користувачем — для функцій аналізу
+ * (`docs/architecture/rights-administration.md` «Аналіз прав»), де скоуп дають
+ * аргументи, і для межі «Користувачів», де його дає рядок запиту: довідники
  * членства й прийняті джерела членства виду запиту — з тими самими умовами
  * рядків, що «мої скоупи» (`docs/architecture/rights.md` «Джерела членства й
  * призначень»). Учасник без користувача прав не має.

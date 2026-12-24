@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { catalogIndex, type ReadQuery } from "simetra/model"
+import {
+  ZERO_UUID,
+  catalogIndex,
+  channelTopic,
+  type ReadQuery,
+} from "simetra/model"
 import type { AttemptEvent } from "../attempts"
 import type { ReadEvent } from "../source"
 import { DISCARDS_MAX } from "../session"
 import type { SiteCode } from "../sync/vocabulary"
 import type { FakePart } from "../testing/fake-source"
+import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import {
   IDLE_EXCEPTIONS,
   collectReads,
@@ -22,6 +28,7 @@ import {
   setup,
   watch,
 } from "./core-support"
+import { trackRightsAsks } from "./rights-asks"
 
 /*
  * Самотести оракулів О1 і О4: оракул, що мовчить на
@@ -318,6 +325,58 @@ describe("O4: the idle window of a hidden tab", () => {
       expect(
         await window({ reason, target, site, request: 1 } as ReadEvent)
       ).toBeUndefined()
+  })
+
+  // Вимога знімка прав від події каналу допущена на прихованій вкладці
+  // (`client-data.md` «Кеш прав клієнта», «Свіжість»): одне читання у вікні
+  // джитера 2000 мс.
+  it.each([
+    { name: "inside the jitter", asks: [0], reads: [1999], red: false },
+    { name: "one read for two asks", asks: [0, 10], reads: [500], red: false },
+    { name: "past the jitter", asks: [0], reads: [2000], red: true },
+    { name: "before the ask", asks: [600], reads: [500], red: true },
+    { name: "without an ask", asks: [], reads: [500], red: true },
+    { name: "a second read", asks: [0, 10], reads: [500, 600], red: true },
+  ])("a rights read of a requirement: $name", ({ asks, reads, red }) => {
+    const f = feed()
+    let clock = 0
+    const collector = collectReads(f.source, setup().fake, {
+      standalone: true,
+      clock: () => clock,
+    })
+    collector.idleStep({ quiet: false, idle: true })
+    for (const at of reads) {
+      clock = at
+      f.emit({
+        reason: "requirement",
+        requirement: "rights-unconfirmed",
+        target: { kind: "service", service: "rights" },
+        site: "S2",
+        request: 1,
+      } as ReadEvent)
+    }
+    const problem = collector.idleStep({
+      quiet: true,
+      idle: true,
+      rightsAsked: asks,
+    })
+    if (red) expect(problem).toMatch(/a read in the idle window: S2/)
+    else expect(problem).toBeUndefined()
+  })
+
+  it("only a repeated join of a rights channel without `recovered` asks for the rights", () => {
+    const transport = createFakeSignalTransport()
+    const asks = trackRightsAsks(transport, () => 7)
+    const rights = channelTopic({
+      kind: "rights",
+      scopeKindId: ZERO_UUID,
+      scope: ZERO_UUID,
+    })
+    transport.join(rights, false)
+    transport.join(rights, true)
+    expect(asks).toEqual([])
+    transport.join(rights, false)
+    expect(asks).toEqual([7])
   })
 
   it("is green for a quiet step without reads, and a step with an action closes the window", async () => {

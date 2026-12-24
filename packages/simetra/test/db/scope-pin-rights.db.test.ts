@@ -12,6 +12,7 @@ import {
 import {
   GLOBAL_ADMIN_ID,
   GLOBAL_CAPPED_ID,
+  GLOBAL_USERS_READER_ID,
   INVITATIONS,
   ORG_ADMIN_ID,
   ORG_KIND_ID,
@@ -24,6 +25,7 @@ import {
   adminRoles,
   cappedRoles,
   compileRights,
+  globalRightsAdmins,
   grant,
   objects,
   policyDomain,
@@ -169,6 +171,7 @@ describe("the scope pin in the facts of the actor", () => {
         writeRoles(),
         adminRoles(),
         cappedRoles(),
+        globalRightsAdmins(),
         announcementReader(),
         profileLayer()
       )
@@ -176,7 +179,7 @@ describe("the scope pin in the facts of the actor", () => {
     expect(result.diagnostics).toEqual([])
     const client = await tx.open()
     await deploy(client, result.model!)
-    for (const user of ["u", "g", "other", "joiner"])
+    for (const user of ["u", "g", "other", "joiner", "globalReader"])
       ids[user] = await signUp(client)
     // C — значення без членства й без рядка: закріплення нічого не додає
     for (const org of ["A", "B", "C"]) ids[org] = randomUUID()
@@ -221,6 +224,16 @@ describe("the scope pin in the facts of the actor", () => {
     // `other` — учасник B без ролі: видимий користувач лише через B і
     // «без права» для порівняння відмов.
     await join("other", "B", [])
+    // `globalReader` — право читання «Користувачів» лише глобальне, членство в
+    // A і B рядове: саме ним судиться глобальна гілка межі «Користувачів» (`g`
+    // має ще й роль скоупу).
+    await join("globalReader", "A", [])
+    await join("globalReader", "B", [])
+    await insert(
+      client,
+      "global_role_assignments",
+      assignmentRow(key("globalReader"), { archetype: GLOBAL_USERS_READER_ID })
+    )
     // Учасник A, якого чекає запрошення для `joiner`.
     await join(null, "A", [{ archetype: TASK_VIEWER_ID }], "pending@A")
     for (const [name, org] of [
@@ -240,26 +253,28 @@ describe("the scope pin in the facts of the actor", () => {
   }, 120_000)
   afterAll(() => tx.close())
 
-  /** Очікувані факти `u` за закріпленням: усе B (і PB) зникає. */
-  const expectedFacts = (pin: "A" | "C" | undefined): Facts => {
-    const scopes = pin === undefined ? ["A", "B"] : pin === "A" ? ["A"] : []
+  const PINS = [undefined, "A", "B", "C"] as const
+
+  /**
+   * Очікувані факти `u` за закріпленням: на A зникає все B (і PB), на B — лише
+   * A.
+   */
+  const expectedFacts = (pin: (typeof PINS)[number]): Facts => {
+    const scopes = ["A", "B"].filter((org) => pin === undefined || pin === org)
+    const inB = scopes.includes("B")
     return {
       my_scopes: sorted(scopes.map(key)),
       mine: sorted(scopes.map(key)),
-      announcement: pin === undefined,
+      announcement: inB,
       my_members: sorted(scopes.map((org) => key(`u@${org}`))),
-      // Користувачі учасників моїх скоупів: `other` — лише через B
+      // `read@any` на «Користувачах» `u` має лише в B (`OrgAdmin`), тож під
+      // закріпленням на A лишається він сам, а на B — усі учасники B
       visible_users: sorted(
-        [
-          "u",
-          ...(scopes.length > 0 ? ["g"] : []),
-          ...(pin === undefined ? ["other"] : []),
-        ].map(key)
+        ["u", ...(inB ? ["g", "other", "globalReader"] : [])].map(key)
       ),
-      held: pin === undefined ? [key("PB")] : [],
+      held: inB ? [key("PB")] : [],
     }
   }
-  const PINS = [undefined, "A", "C"] as const
 
   it("facts of the live branch narrow to the pin under the request role and the command role (И-F1-4, И-F1-5)", async () => {
     const actual: [string | undefined, string, unknown][] = []
@@ -318,6 +333,52 @@ describe("the scope pin in the facts of the actor", () => {
           ],
         },
       ])
+    )
+  })
+
+  // Глобальне право відкриває рівно мої скоупи в межах закріплення: на A —
+  // учасників A, на B — учасників B, на C (членства немає) — нікого, крім себе. `other` — лише в B.
+  it("a global read right on Users opens exactly the pinned scope in both branches", async () => {
+    const VISIBLE = `SELECT ${setOf("SELECT simetra.rights_visible_users()")} AS v`
+    const expected = {
+      none: ["u", "g", "other", "globalReader"],
+      A: ["u", "g", "globalReader"],
+      B: ["u", "g", "other", "globalReader"],
+      C: ["globalReader"],
+    }
+    const actual: Record<string, unknown> = {}
+    for (const pin of PINS) {
+      const actor = claims("globalReader", pin)
+      const live = await commandSteps(tx.client(), actor, [
+        { sql: VISIBLE },
+        { check: async (c) => (await c.query(SNAPSHOT_FACTS)).rows[0] },
+      ])
+      const snapshot = await commandSteps(tx.client(), actor, [
+        takeSnapshot,
+        { sql: VISIBLE },
+        { check: async (c) => (await c.query(SNAPSHOT_FACTS)).rows[0] },
+      ])
+      actual[pin ?? "none"] = [live, snapshot]
+    }
+    expect(actual).toEqual(
+      Object.fromEntries(
+        Object.entries(expected).map(([pin, users]) => {
+          const visible = { rows: [{ v: sorted(users.map(key)) }], rowCount: 1 }
+          return [
+            pin,
+            [
+              { completed: [visible, { facts: null }] },
+              {
+                completed: [
+                  { rows: [], rowCount: 0 },
+                  visible,
+                  { facts: ["rights", "scopes", "values"] },
+                ],
+              },
+            ],
+          ]
+        })
+      )
     )
   })
 
