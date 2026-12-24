@@ -142,7 +142,7 @@ key?, creatorMember? }` (`creatorMember` — за правилом `create` ко
   `store/__tests__/command-package.test.ts`) червоніє, коли бренд зникне.
 
 Збереження чернетки картки кличе `writer.update(object, id, values, {
-expectedVersion, versionEpoch })`, а не `perform` (`ui/card/use-card-draft.ts`); перехід на
+expectedVersion, versionEpoch })`, а не `perform` (`ui/card/use-card-form.ts`); перехід на
 `perform` — умова #476.
 
 **Знімок входу** — правило кожного методу записувача, не лише `perform`. Вхід
