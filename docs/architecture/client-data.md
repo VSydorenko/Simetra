@@ -1151,6 +1151,8 @@ no-store` і `Vary: Cookie`) — [Шаблон host-а](host-template.md) «Ра
   шапки клієнт не підтвердив сам, — `false`. Відоме обмеження: `endHydration`
   слухача не кличе, тож показане `true` може дожити до осідання перечитування;
   умову дії над рядками бери з `getSnapshot()` у мить дії.
+  Рядків, прочитаних без епохи версій, інша епоха сесії не заперечує: їхнє
+  серверне `true` стоїть до появи шапки чи `endHydration`.
 - **Гідратація до першого рендера** — `RuntimeHolder.hydrateFrom` чи
   `DataRuntime.hydrate`: `DataError` без запису: `data.snapshot-invalid` на іншому `format`,
   `data.snapshot-subject-mismatch` на іншому `subject` чи знімку прав іншого
