@@ -1,6 +1,6 @@
 # ADR-0168: записувач виконує команду за іменем дії, склад пакета — одна функція T4
 
-Status: accepted 2026-12-14
+Status: accepted 2026-12-14; дельти ТЧ поза чернеткою скасував [ADR-0209](0209-tabular-lines-only-full-array.md)
 Decided by: architect
 Spec: П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §7.1 «Пакет команди»; [client-data.md](../architecture/client-data.md) «Запис»
 

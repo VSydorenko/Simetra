@@ -14,10 +14,11 @@ import {
   type DataStateCode,
 } from "../errors"
 import type { Defects } from "./defects"
+import { differentEpochs } from "./epoch"
 import { formOf, type Form, type ObjectState } from "./forms"
 import { includeKeys, refsOf } from "./include"
 import { changesObjectOf, lazyFieldStale, visibleRow } from "./object-store"
-import { sectionLinesStale } from "./section-store"
+import { sectionConfirmed, sectionLinesStale } from "./section-store"
 import {
   cancelPages,
   diffOwn,
@@ -221,6 +222,7 @@ export interface AdoptedView {
   readonly atEnd: boolean
   readonly truncated: boolean
   readonly ownerState: RowState | undefined
+  readonly linesConfirmed: boolean
   /** The epoch of the hydration: the read epoch of a section it brings. */
   readonly at: number
 }
@@ -436,7 +438,7 @@ export function settleTarget(
     readonly unconfirmedSince?: number
     /** Цілі, чию вимогу шапки це читання може зняти як чужий політ (рядок 20). */
     readonly covered?: readonly CoveredTarget[]
-    /** Мить осідання: строк повтору вимоги запису цілі (спека ядра §5.2). */
+    /** Мить осідання: строк повтору вимоги знімка прав (спека ядра §5.2). */
     readonly settledAt?: number
   }
 ): boolean {
@@ -485,11 +487,6 @@ export function settleTarget(
       : { sectionRead: context.report.sectionRead }),
     // Читання ТЧ несло шапку власника: доказ рядка 22.
     ...(context.report?.carriedHeader === true ? { carriedHeader: true } : {}),
-    // Що записало саме це читання ТЧ: доказ вимоги «ТЧ підтверджено перед
-    // записом» (спека ядра §5.2).
-    ...(context.report?.sectionConfirmed === true
-      ? { sectionConfirmed: true }
-      : {}),
     ...(context.settledAt === undefined
       ? {}
       : { settledAt: context.settledAt }),
@@ -716,7 +713,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           tabHidden: ctx.tabHidden,
           ...(entry.report === undefined ? {} : { report: entry.report }),
           ...(outcome === "applied" ? { covered: coveredBy(s) } : {}),
-          settledAt: ctx.now(),
         })
         if (outcome === "applied") verdict.again = again
       },
@@ -1518,6 +1514,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       purged: false,
       hydrated: false,
       headerState: undefined,
+      hydratedConfirmed: undefined,
       answerRejected: false,
     }
     subsets.set(form.specKey, s)
@@ -1602,7 +1599,17 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         o.rows.get(spec.owner)?.stale.hidden !== undefined
       section = {
         ownerVersion: hidden ? undefined : entry?.ownerVersion,
-        complete: hidden ? false : (entry?.complete ?? false),
+        // Факт сховища «рядки прочитано повністю» лишається істинним і тоді,
+        // коли шапка вже новіша за них: вигляд судить їх проти шапки. Суд
+        // сервера діє над тими самими рядками, доки його не погасить
+        // `fadeHydratedConfirmed`.
+        complete:
+          (entry !== undefined && entry === s.hydratedConfirmed) ||
+          sectionConfirmed(
+            o.rows.get(spec.owner),
+            entry,
+            ctx.session.versions.current()
+          ),
         lines: hidden ? NO_LINES : (entry?.lines ?? NO_LINES),
         // Без шапки в сховищі стан власника невідомий. `RowState` не має
         // `hidden`: схована шапка — застарілий власник, як і до варіанта
@@ -1709,6 +1716,36 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     }
     // Цілі `include`: зміна будь-якого рядка цільового об'єкта.
     return s.form.include.some((step) => (rows.get(step.target)?.size ?? 0) > 0)
+  }
+
+  /**
+   * Суд сервера над рядками ТЧ гасне назавжди, щойно шапка в сховищі йому
+   * суперечить чи стала відомою інша епоха версій, ніж у рядків: перша епоха
+   * сесії записів сховища не чіпає, тож за записом цього не видно. Поки
+   * поточної епохи немає, шапку звірено за її власною. Строк суду —
+   * кінець гідратації (`endHydration`): він потрібен лише першому кадру, а
+   * пізнішої версії шапки, якої сховище не тримає (власний запис, сигнал),
+   * вигляд ТЧ не побачив би.
+   */
+  function fadeHydratedConfirmed(s: Subset) {
+    const lines = s.hydratedConfirmed
+    const { spec, object } = s.form
+    if (lines === undefined || spec.kind !== "section") return
+    const current = ctx.session.versions.current()
+    const header = object.rows.get(spec.owner)
+    if (
+      !differentEpochs(lines.versionEpoch, current) &&
+      (header === undefined ||
+        sectionConfirmed(header, lines, current ?? header.versionEpoch))
+    )
+      return
+    dropHydratedConfirmed(s)
+  }
+
+  function dropHydratedConfirmed(s: Subset) {
+    if (s.hydratedConfirmed === undefined) return
+    s.hydratedConfirmed = undefined
+    s.targetState = derivedInputChanged(s.targetState, "affected")
   }
 
   function queueCheck(s: Subset, held: boolean, why: ReadWhy) {
@@ -1929,6 +1966,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           readStart: state.at,
         })
         s.headerState = state.ownerState
+        s.hydratedConfirmed = state.linesConfirmed
+          ? o.sections.get(spec.owner, spec.section)
+          : undefined
       }
       s.loaded = true
       s.settled = true
@@ -1942,6 +1982,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
 
     endHydration() {
       for (const s of subsets.values()) {
+        // І для підписаного вигляду, який `hydrated` уже скинув.
+        dropHydratedConfirmed(s)
         if (!s.hydrated) continue
         s.hydrated = false
         if (idle(s)) scheduleRelease(s)
@@ -1965,6 +2007,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         // `sync()` бачить її одразу, і в цілі без слухачів теж (рядок 17).
         placeBehindHeader(s)
         placeOwnerHeader(s)
+        fadeHydratedConfirmed(s)
         if (!closing && snapshotFresh(s) && !affected(s)) continue
         // Уже застарілий кеш ревізії не потребує: повторний рух нічого не
         // змінив би.

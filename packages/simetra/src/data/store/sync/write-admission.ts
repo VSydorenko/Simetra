@@ -12,14 +12,12 @@ import type { WriteCondition } from "./vocabulary"
 /** Стани умов у мить спроби; кожен — факт, а не подія. */
 export type WriteFacts = Readonly<Record<WriteCondition, boolean>>
 
-/** Відповідь таблиці — одна з п'яти. */
+/** Відповідь таблиці — одна з чотирьох. */
 export type WriteAnswer =
   /** Жодної умови: спроба стартує. */
   | { readonly answer: "start" }
   /** Спроба ключа в польоті чи її вимога підтвердження не осіла: черга ключа. */
   | { readonly answer: "queue" }
-  /** ТЧ власника не підтверджено: відкладено зі строком вимоги. */
-  | { readonly answer: "defer"; readonly condition: "section-unconfirmed" }
   /**
    * Відмова як стан мутації: мутація стає `state` без запиту (`run`). Код
    * помилки — лише там, де його дає сервер (`command.stale-client`).
@@ -43,15 +41,13 @@ export const NO_WRITE_FACTS: WriteFacts = Object.freeze({
   "journal-full": false,
   "key-busy": false,
   "base-diverged": false,
-  "section-unconfirmed": false,
 })
 
 /**
  * Судить спробу запису. Порядок — перша умова, що виконується: `closed`,
  * `journal-full` (межа рахує мутації, тож черга її не обходить), `key-busy`
  * (спроба в черзі проходить передперевірку на старті, тож `stale-object` і
- * решта судять її тоді, а не тепер), `stale-object`, `base-diverged`,
- * `section-unconfirmed`.
+ * решта судять її тоді, а не тепер), `stale-object`, `base-diverged`.
  */
 export function admitWrite(facts: WriteFacts): WriteAnswer {
   if (facts.closed) return { answer: "refuse", condition: "closed" }
@@ -71,7 +67,5 @@ export function admitWrite(facts: WriteFacts): WriteAnswer {
       condition: "base-diverged",
       state: "conflict",
     }
-  if (facts["section-unconfirmed"])
-    return { answer: "defer", condition: "section-unconfirmed" }
   return { answer: "start" }
 }

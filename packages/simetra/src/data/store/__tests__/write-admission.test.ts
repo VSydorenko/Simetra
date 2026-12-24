@@ -51,13 +51,6 @@ describe("write admission table (kernel spec §5.3)", () => {
     })
   })
 
-  it("section-unconfirmed: deferred with the requirement deadline", () => {
-    expect(admitWrite(only("section-unconfirmed"))).toEqual({
-      answer: "defer",
-      condition: "section-unconfirmed",
-    })
-  })
-
   it("the table is closed: every condition of the vocabulary has a cell", () => {
     for (const c of WRITE_CONDITIONS)
       expect(admitWrite(only(c)).answer).not.toBe("start")
@@ -81,13 +74,9 @@ describe("write admission table (kernel spec §5.3)", () => {
     ).toEqual({ answer: "queue" })
   })
 
-  it("a stale object refuses before the base and the section are looked at", () => {
-    expect(
-      admitWrite(only("stale-object", "base-diverged", "section-unconfirmed"))
-        .answer
-    ).toBe("refuse-state")
-    expect(
-      admitWrite(only("base-diverged", "section-unconfirmed"))
-    ).toMatchObject({ condition: "base-diverged" })
+  it("a stale object refuses before the base is looked at", () => {
+    expect(admitWrite(only("stale-object", "base-diverged"))).toMatchObject({
+      condition: "stale-object",
+    })
   })
 })
