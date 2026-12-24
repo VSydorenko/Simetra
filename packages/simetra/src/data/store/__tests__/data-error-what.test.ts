@@ -90,45 +90,6 @@ describe("data.version-required", () => {
   })
 })
 
-describe("data.tabular-incomplete", () => {
-  it.each([
-    [
-      "addLine",
-      (core: ReturnType<typeof setup>["core"]) =>
-        core.addLine(TASK, K, "lines", GUARD_LINE, { comment: GUARD }),
-    ],
-    [
-      "updateLine",
-      (core: ReturnType<typeof setup>["core"]) =>
-        core.updateLine(
-          TASK,
-          K,
-          "lines",
-          GUARD_LINE,
-          { comment: GUARD },
-          { baseValues: { comment: `${GUARD}-base` } }
-        ),
-    ],
-    [
-      "removeLine",
-      (core: ReturnType<typeof setup>["core"]) =>
-        core.removeLine(TASK, K, "lines", GUARD_LINE),
-    ],
-  ])(
-    "%s: line key, values and baseValues are not in the text",
-    (action, call) => {
-      const { core, fake } = setup()
-      seed(fake, 1, 1)
-      watch(core.view({ kind: "card", object: TASK, key: K }))
-      const error = thrown(() => call(core))
-      expect(error).toMatchObject({ code: "data.tabular-incomplete" })
-      expect(clean(error, `${GUARD}-base`)).toContain(
-        `${action} on ${TASK}.lines`
-      )
-    }
-  )
-})
-
 describe("data.journal-full", () => {
   it("update, markDeletion and create settle refused without key or values", async () => {
     const h = harness({ journalMax: 1 })

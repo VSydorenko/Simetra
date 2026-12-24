@@ -64,7 +64,7 @@ describe("the one pipeline of the journal judges", () => {
   })
 
   it("an excused failure reaches only the exceptions fired", () => {
-    expect(judge({ cell: "line erased" }, false, () => "ЗП-4")).toEqual({
+    expect(judge({ cell: "update erased" }, false, () => "ЗП-4")).toEqual({
       ...NOTHING,
       fired: [
         {
@@ -78,14 +78,14 @@ describe("the one pipeline of the journal judges", () => {
   })
 
   it("a passed judgement is counted demanding, with its cell", () => {
-    expect(judge({ cell: "line erased" }, true)).toEqual({
+    expect(judge({ cell: "update erased" }, true)).toEqual({
       ...NOTHING,
       counted: [
         {
           judge: "таблиця дій",
           subjects: [S],
           kind: "demanding",
-          cell: "line erased",
+          cell: "update erased",
         },
       ],
     })

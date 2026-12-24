@@ -49,14 +49,12 @@ import {
  */
 
 const K = "k1"
-const L = "l1"
 
 interface Made {
   seq: number
   values: Values
   base?: Values
   method?: JudgedCall["method"]
-  line?: string
   seen?: number
   step?: number
   before?: [JudgedCall, JudgedState, boolean][]
@@ -81,7 +79,6 @@ const call = (m: Made): JudgedCall => ({
   seq: m.seq,
   key: K,
   method: m.method ?? "update",
-  line: m.line,
   values: m.values,
   base: m.base,
   seen: m.seen,
@@ -186,7 +183,6 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
               version: 5,
               own,
               fields: ["title"],
-              cells: [],
               prior: () => prior,
             },
           ],
@@ -227,8 +223,8 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
         before: [[p, "pending", true]],
       })
       const writes: JudgedWrite[] = [
-        { key: K, version: 2, own: undefined, fields: ["title"], cells: [] },
-        { key: K, version: 3, own, fields: ["title"], cells: [] },
+        { key: K, version: 2, own: undefined, fields: ["title"] },
+        { key: K, version: 3, own, fields: ["title"] },
       ]
       expect(failed((v) => judgeWrite(writes, 1, v))).toBeUndefined()
     })
@@ -417,7 +413,7 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
       expect(by({})).toEqual([])
       expect(by({ base: undefined })).toHaveLength(1)
       expect(by({ values: { notes: "c" } })).toHaveLength(1)
-      expect(by({ method: "line", line: L })).toHaveLength(1)
+      expect(by({ method: "markDeletion" })).toHaveLength(1)
     })
   })
 
@@ -648,7 +644,7 @@ describe("journal judges: the path of each exception (field-refusal spec §5.13)
         runs,
       })
     const over = (one: JudgedCall, shown: RowView | undefined) =>
-      judged((v) => judgeNoRun([one], (x) => confirmedCells(x, shown), v)).map(
+      judged((v) => judgeNoRun([one], () => confirmedCells(shown), v)).map(
         (j) => j.pass
       )
     const a = row({ title: "a" })
