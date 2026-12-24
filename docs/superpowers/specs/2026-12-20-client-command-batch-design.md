@@ -31,7 +31,7 @@ Mechanisms touched: функція пакета й диспетчер `perform` 
 - Власні дії (`customAction`) — К7 (#582) і #816.
 - Звіт масової команди над вибором — #229. Команда над вибіркою «усе за
   відбором» — пізніша служба; у `window` вибірка лише фільтром.
-- Повна перевірка ТЧ у пакеті: `tabularSections` у `perform` — блок #806.
+- Рядки ТЧ у пакеті: `tabularSections` у `perform` — [рядки ТЧ у чернетці](2026-12-24-tabular-draft-design.md) §5.1, §5.4 (#806).
 - Збереження чернетки картки через `perform` замість `writer.update`
   (`packages/simetra/src/ui/card/use-card-draft.ts`) — блок UI-4 лінії
   інтерфейсу (#476, [ADR-0168](../../adr/0168-writer-perform-by-action-name.md)).
