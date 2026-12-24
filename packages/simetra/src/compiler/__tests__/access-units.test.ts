@@ -496,22 +496,19 @@ describe("an adopted table without row-level security that a session reaches", (
     expect((await found(sql)).map((d) => d.code)).not.toContain(CODE)
   })
 
-  it("the policy of the message names everyone with access and compiles", async () => {
-    const grants = `GRANT SELECT, INSERT ${ON} TO simetra_user, app_writer;\n`
-    const [refused] = await found(grants)
-    const fix =
-      "CREATE POLICY legacy_access ON public.legacy AS PERMISSIVE FOR ALL TO app_writer, simetra_user USING (true) WITH CHECK (true);"
-    expect(refused!.hint).toContain(` ${fix} `)
-    expect(await found(grants + fix, { rowLevelSecurity: "enabled" })).toEqual(
-      []
+  const fix = (to: string) =>
+    `BEGIN; ALTER TABLE public.legacy ENABLE ROW LEVEL SECURITY; CREATE POLICY legacy_access ON public.legacy AS PERMISSIVE FOR ALL TO ${to} USING (true) WITH CHECK (true); COMMIT;`
+
+  it("the transaction of the message names everyone with access", async () => {
+    const [refused] = await found(
+      `GRANT SELECT, INSERT ${ON} TO simetra_user, app_writer;\n`
     )
+    expect(refused!.hint).toContain(` ${fix("app_writer, simetra_user")} `)
   })
 
-  it("PUBLIC stays a keyword in the policy of the message", async () => {
+  it("PUBLIC stays a keyword in the transaction of the message", async () => {
     const [refused] = await found(`GRANT SELECT ${ON} TO PUBLIC, simetra_user;`)
-    expect(refused!.params!.policy).toBe(
-      "CREATE POLICY legacy_access ON public.legacy AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);"
-    )
+    expect(refused!.params!.fix).toBe(fix("PUBLIC"))
   })
 })
 

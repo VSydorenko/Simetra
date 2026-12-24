@@ -135,26 +135,30 @@ export function checkAdoptedAccess(
           name: table.name,
           table: qualifiedName(table.schema, table.name),
           roles: reached.join(", "),
-          // RLS закрила б таблицю кожному отримувачу гранту, зокрема
-          // зовнішній ролі, тож політика називає їх усіх
-          policy: accessPolicy(table, grantees),
+          fix: accessFix(table, grantees),
         }
       ),
     ]
   })
 }
 
-/** Готова політика виправлення: увімкнена RLS лишає отримувачам той самий доступ. */
-function accessPolicy(
-  table: AdoptedTable,
-  grantees: readonly string[]
-): string {
+/**
+ * Готове виправлення в базі. Одна транзакція: сама RLS, без політики, забирає в
+ * людей усі рядки. RLS закрила б таблицю кожному отримувачу гранту, зокрема
+ * зовнішній ролі, тож політика називає їх усіх.
+ */
+function accessFix(table: AdoptedTable, grantees: readonly string[]): string {
   // `PUBLIC` — ключове слово, а не ім'я ролі, і решту ролей уже містить
   const to = grantees.includes(PUBLIC)
     ? PUBLIC
     : grantees.map((role) => quoteIdent(role)).join(", ")
   const name = quoteIdent(makeObjectName(table.name, undefined, "access"))
-  return `CREATE POLICY ${name} ON ${qualified(table)} AS PERMISSIVE FOR ALL TO ${to} USING (true) WITH CHECK (true);`
+  return [
+    "BEGIN;",
+    `ALTER TABLE ${qualified(table)} ENABLE ROW LEVEL SECURITY;`,
+    `CREATE POLICY ${name} ON ${qualified(table)} AS PERMISSIVE FOR ALL TO ${to} USING (true) WITH CHECK (true);`,
+    "COMMIT;",
+  ].join(" ")
 }
 
 /** Привілеї, що відкривають рядки таблиці. */

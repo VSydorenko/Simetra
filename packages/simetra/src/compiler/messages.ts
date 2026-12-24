@@ -4975,9 +4975,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Таблиця ${p.table} має rowLevelSecurity "off", а ${p.roles} має до неї доступ`,
     hint: {
       en: (p) =>
-        `An agent session never reaches an adopted table, and the policy that closes it to agents works only with row-level security on. Set rowLevelSecurity: "enabled" on the table and add this policy to its .sql file: ${p.policy} It keeps the access of everyone who has it now; policies already on the table start to act as well. In a folder with sql-debt.json, enable row-level security and create the policy in the database and run simetra introspect again: introspect alone adds debt. If these roles do not need the table, revoke their privileges instead.`,
+        `An agent session never reaches an adopted table, and the policy that closes it to agents works only with row-level security on. Run this transaction in the database, then run simetra introspect: ${p.fix} It keeps the access of everyone who has it now; policies already on the table start to act as well. Never enable row-level security without a policy: people lose every row of the table. If these roles do not need the table, revoke their privileges and run simetra introspect instead. Or turn the table into a kind with simetra promote.`,
       uk: (p) =>
-        `Сесія агента не дістає прийнятої таблиці, а політика, що закриває її агентові, діє лише з увімкненою RLS. Задайте таблиці rowLevelSecurity: "enabled" і додайте в її файл .sql цю політику: ${p.policy} Вона лишає доступ усім, хто має його зараз; наявні політики таблиці теж почнуть діяти. У теці з sql-debt.json увімкніть RLS і створіть політику в базі та повторіть simetra introspect: борг додає лише він. Якщо таблиця цим ролям не потрібна, натомість відкличте їхні привілеї.`,
+        `Сесія агента не дістає прийнятої таблиці, а політика, що закриває її агентові, діє лише з увімкненою RLS. Виконайте в базі цю транзакцію, тоді simetra introspect: ${p.fix} Вона лишає доступ усім, хто має його зараз; наявні політики таблиці теж почнуть діяти. Не вмикайте RLS без політики: люди втратять усі рядки таблиці. Якщо таблиця цим ролям не потрібна, натомість відкличте їхні привілеї та запустіть simetra introspect. Або перенесіть таблицю у вид через simetra promote.`,
     },
   },
   "customTable.sql-form": {
