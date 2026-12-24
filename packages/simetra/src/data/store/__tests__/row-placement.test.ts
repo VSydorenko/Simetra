@@ -346,6 +346,29 @@ describe("the edge of the loaded range decides `hasNewRows`", () => {
     expect(banners(view)).toEqual({ hasNewRows: false, needsRefresh: true })
   })
 
+  it("window: the last key placed while hidden has no known place and is not the edge: rows past the range are not new", async () => {
+    const { core, fake, view } = await loaded(WINDOW, 2)
+    fake.hold = () => true
+    view.refresh()
+    await settle()
+    core.commit((w) => w.hide(TASK, [key(2)]), core.token())
+    await settle()
+    fake.take(isPage).answer()
+    await settle()
+    fake.take((r) => isKeys(r) || isCard(r)).answer()
+    await settle()
+    fake.hold = undefined
+    fake.deliverAll()
+    await settle()
+    // Передумова: ключ показано знову, а значень розміщення в нього немає.
+    expect(titles(view)).toEqual(["t1", "t2"])
+    expect(subsetOf(core, WINDOW).placement.has(key(2))).toBe(false)
+    expect(banners(view)).toEqual({ hasNewRows: false, needsRefresh: true })
+    fake.edit(TASK, key(2), { title: "zzz" })
+    await reread(core)
+    expect(banners(view)).toEqual({ hasNewRows: false, needsRefresh: true })
+  })
+
   it.each(LISTS)(
     "%s: a page shortened by a purge reads past the range: those rows are not new",
     async (_, spec) => {
