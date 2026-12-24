@@ -190,9 +190,8 @@ export function computeRowView(
   }
   const shown = SHOWN[policy](e)
   const values = shown ?? EMPTY_VALUES
-  // Факт, а не показ: стан мутації затуляє `stale`, а кожна позначка
-  // застарілості — нижча версія, зміна епохи, розрив сигналів — мусить
-  // лишатись видимою.
+  // Факт, а не показ: стан мутації затуляє `stale`, а відоме новіше — нижча
+  // версія чи зміна епохи — мусить лишатись видимим.
   const outdated = rowOutdated(e)
   const live = mutation as RowMutation<"live"> | undefined
   const state = live?.state ?? (outdated ? "stale" : "synced")
