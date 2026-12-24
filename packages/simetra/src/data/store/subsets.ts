@@ -17,7 +17,7 @@ import type { Defects } from "./defects"
 import { formOf, type Form, type ObjectState } from "./forms"
 import { includeKeys, refsOf } from "./include"
 import { changesObjectOf, lazyFieldStale, visibleRow } from "./object-store"
-import { sectionLinesStale } from "./section-store"
+import { sectionConfirmed, sectionLinesStale } from "./section-store"
 import {
   cancelPages,
   diffOwn,
@@ -1596,7 +1596,13 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         o.rows.get(spec.owner)?.stale.hidden !== undefined
       section = {
         ownerVersion: hidden ? undefined : entry?.ownerVersion,
-        complete: hidden ? false : (entry?.complete ?? false),
+        // Факт сховища «рядки прочитано повністю» лишається істинним і тоді,
+        // коли шапка вже новіша за них: вигляд судить їх проти шапки.
+        complete: sectionConfirmed(
+          o.rows.get(spec.owner),
+          entry,
+          ctx.session.versions.current()
+        ),
         lines: hidden ? NO_LINES : (entry?.lines ?? NO_LINES),
         // Без шапки в сховищі стан власника невідомий. `RowState` не має
         // `hidden`: схована шапка — застарілий власник, як і до варіанта

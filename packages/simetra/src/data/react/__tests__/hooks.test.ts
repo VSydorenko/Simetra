@@ -768,6 +768,8 @@ describe("useRow", () => {
 
   it("reads the header and a tabular section; editable when versions match", async () => {
     const { fake, runtime } = makeRuntime()
+    // Без відомої епохи версій ядро не підтверджує жодного рядка.
+    fake.epoch = "e".repeat(64)
     seed(fake, 1, 1)
     fake.setLines(TASK, key(1), "lines", [
       { ref: key(11), qty: 1 },

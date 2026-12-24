@@ -499,6 +499,11 @@ export interface ViewSnapshot {
   readonly staleComposition?: true
   readonly section?: {
     readonly ownerVersion: number | undefined
+    /**
+     * The full set of lines, read for the confirmed header version
+     * (`section-store.ts::sectionConfirmed`): `false` while {@link lines} are
+     * older than the header, though all of them were loaded.
+     */
     readonly complete: boolean
     readonly lines: readonly SectionLine[]
     /**
