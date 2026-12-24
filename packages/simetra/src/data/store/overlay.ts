@@ -10,6 +10,7 @@ import {
   type Operation,
   type WriteFate,
   frozenValues,
+  TOPIC_UUID_PATTERN,
 } from "simetra/model"
 import {
   DataError,
@@ -176,8 +177,21 @@ export interface UpdateLineOptions {
   readonly baseValues: Values
 }
 
+const ROW_KEY = new RegExp(`^${TOPIC_UUID_PATTERN}$`)
+
 /** The options of `create` (`docs/architecture/client-write.md`, «`create` кореня виду скоупу»). */
 export interface CreateOptions {
+  /**
+   * The key of the new row, a lowercase UUID the caller took once; the writer
+   * generates one without it. Every attempt to save the same new row passes
+   * the same key: the primary key then gives no second row, whatever became
+   * of the first attempt. A create with the key of a settled refusal, `unknown`
+   * too, takes its place in the journal whatever fields it carries. Throws
+   * `DataError` `data.create-key-busy` while a mutation of the key has not
+   * settled, and `data.create-key-invalid` for another form of a key or for a
+   * scope kind root, which gets its key from the server.
+   */
+  readonly key?: Key
   /**
    * The creator's membership row of a new scope kind root, by the logical
    * names of the membership catalog; only for an entry with
@@ -891,7 +905,8 @@ export function createOverlay(deps: {
    * «Що покрито» (`client-write.md` «`update`: база — клітинки й версія»): a
    * refusal is covered by a mutation of the same action and line that carries
    * all its fields, one with a base only by an edit with a base; an erased one
-   * by any mutation. The caller gives a newer mutation.
+   * by any mutation. A `create` is covered by any `create` of its key: the row
+   * is one, and its author gives it whole. The caller gives a newer mutation.
    */
   const covers = (newer: Covering, refused: JournalEntry) =>
     refused.error !== undefined &&
@@ -902,12 +917,17 @@ export function createOverlay(deps: {
         sameLine(refused.delta, newer.delta) &&
         // Мутація без бази не доводить, що людина бачила відмовлене значення.
         (!refused.based || newer.based === true) &&
-        Object.keys(refused.values).every((f) =>
-          Object.hasOwn(newer.values ?? {}, f)
-        )))
+        (refused.action === "create" ||
+          Object.keys(refused.values).every((f) =>
+            Object.hasOwn(newer.values ?? {}, f)
+          ))))
   // Спроби, чий `settled` ще не розв'язано, — і ті, що вже поза журналом
   // (скасовані в польоті), і ті, що чекають черги: закриття розв'язує всі.
   const unsettled = new Set<Attempt>()
+  const unsettledKey = (object: ObjectName, key: Key) =>
+    [...unsettled].some(
+      ({ entry }) => entry?.object === object && entry.key === key
+    )
 
   const touchKey = (object: ObjectName, key: Key) => {
     // Ревізія — лише для ключа зі слотом сховища: рядка без слота не
@@ -3182,8 +3202,29 @@ export function createOverlay(deps: {
           "data.creator-member-not-taken",
           what`create on ${on}: the object takes no creatorMember`
         )
-      // Id генерує writer; у кореня — лише ключ слота журналу, на дріт не йде.
-      const key = crypto.randomUUID()
+      const given = (options as Partial<CreateOptions> | undefined)?.key
+      // Інший регістр того самого UUID був би для клієнта іншим рядком, ніж
+      // той, що віддасть сервер.
+      if (
+        given !== undefined &&
+        (root || typeof given !== "string" || !ROW_KEY.test(given))
+      )
+        throw new DataError(
+          "data.create-key-invalid",
+          root
+            ? what`create on ${on} got a key, and the object is a scope kind root`
+            : what`create on ${on} got a key that is not a lowercase UUID`
+        )
+      // Без ключа викликача id генерує writer; у кореня — лише ключ слота
+      // журналу, на дріт не йде.
+      const key = given ?? crypto.randomUUID()
+      // Не черга: друга спроба після успіху першої лише дістала б `exists`, а
+      // викликач мав би дві мутації одного рядка.
+      if (given !== undefined && unsettledKey(object, key))
+        throw new DataError(
+          "data.create-key-busy",
+          what`create on ${on} got a key whose earlier mutation has not settled`
+        )
       const mapped = operationToWire(index, {
         action: "create",
         object: o.ref,
@@ -3218,7 +3259,8 @@ export function createOverlay(deps: {
           "creatorMember"
         )
       const sent = Object.freeze({ ...values })
-      // Ключ щойно згенерований, тож допуск його в чергу не ставить.
+      // У черзі чекає лише створення ключа, який ще перечитують після
+      // `unknown`: відмова осіла, а місце ключа зайняте.
       return admitNew({
         object,
         key,

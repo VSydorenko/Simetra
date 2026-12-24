@@ -960,6 +960,27 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         ),
     },
   ],
+  "data.create-key-invalid": [
+    {
+      site: "store/overlay.ts",
+      channels: ["rowKey"],
+      delivery: "thrown",
+      run: (p) => freshCore().create(TASK, {}, { key: p.text("rowKey") }),
+    },
+  ],
+  "data.create-key-busy": [
+    {
+      site: "store/overlay.ts",
+      channels: ["rowKey"],
+      delivery: "thrown",
+      run: (p) => {
+        const core = freshCore()
+        const key = p.key("rowKey")
+        void core.create(TASK, {}, { key })
+        return core.create(TASK, {}, { key })
+      },
+    },
+  ],
   "data.residency-invalid": [
     {
       site: "runtime/runtime.ts",
