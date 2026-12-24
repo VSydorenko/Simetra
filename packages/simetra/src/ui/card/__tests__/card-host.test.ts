@@ -2176,6 +2176,62 @@ describe("CardHost — стан, дії й фокус", () => {
     ).toBe(text("outcome.invalid"))
   })
 
+  it("посилання на ціль без текстового представлення — показ: відмову каже регіон із назвою поля", async () => {
+    const CLIENT_ID = "00000000-0000-4000-8000-000000000301"
+    const target = catalogEntry({
+      id: CLIENT_ID,
+      name: "Client",
+      table: { schema: "public", name: "client" },
+      rights: catalogRights(),
+      presentation: undefined,
+      scopeKindId: undefined,
+      scopeKindName: undefined,
+      scopeColumn: undefined,
+      tabularSections: [],
+      attributes: [catalogEntryAttribute({ name: "title", column: "title" })],
+    })
+    const reference = catalogEntryAttribute({
+      id: "00000000-0000-4000-8000-000000000320",
+      name: "client",
+      column: "client_id",
+      type: "Ref",
+      required: false,
+      maxLength: undefined,
+      ref: { object: CLIENT_ID, constraint: "task_client_id_fkey" },
+    })
+    const o = await opened({
+      objects: [
+        {
+          ...task,
+          rights: catalogRights(),
+          attributes: [...task.attributes, reference],
+        },
+        ...OBJECTS.slice(1),
+        target,
+      ],
+    })
+    type(o.c, "title", "mine")
+    o.wire.replies.push(
+      failedWrite({
+        code: "command.invalid",
+        path: "client",
+        pathKind: "attribute",
+        fate: "not_applied",
+      })
+    )
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("failed")
+    expect(slot(o.c, "client").querySelector("input")).toBeNull()
+    expect(reason(o.c)).toBe(`client: ${text("outcome.invalid")}`)
+    expect(o.c.querySelector("[data-field-error]")).toBeNull()
+    const labels = [...o.c.querySelectorAll<HTMLLabelElement>("label[for]")]
+    expect(labels.length).toBeGreaterThan(0)
+    for (const label of labels) {
+      expect(document.getElementById(label.htmlFor)).not.toBeNull()
+    }
+  })
+
   // Без редактора відмову ні з чим зв'язати: диктор не дійшов би до неї.
   describe("відмова поля, яке стало лише для читання", () => {
     /** Назва поля з його підпису: смуга мусить казати ту саму. */
