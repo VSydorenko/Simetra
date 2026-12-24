@@ -465,7 +465,7 @@ describe("listAgentGrants and revokeAgentGrant", () => {
 })
 
 describe("revokeAgentGrant: request origin check (Р-1308-5)", () => {
-  // Сесія й грант справжні й власні: без перевірки кожен запит відкликав би
+  // Сесія й грант справжні й власні, тож 403 дає лише перевірка походження
   it("refuses a request that is not of the application before the session is read", async () => {
     const browser = await stand.browser(app)
     const login = await connectAgent(browser, client)
