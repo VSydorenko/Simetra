@@ -18,6 +18,7 @@ import {
   type RightsCatalogContract,
 } from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
+import { ACT_CLAIM_SQL } from "../platform/names"
 import { dollarTag } from "../movement-functions"
 import { sqlLiteral } from "../stages/model"
 import { standardColumn } from "../standard-column"
@@ -49,12 +50,6 @@ const PENDING_TABLE = {
   schema: PLATFORM_SCHEMA,
   name: "rights_tx_pending",
 } as const satisfies QualifiedName
-
-/**
- * Сесія з claim `act` — агент від імені користувача (спека запрошень §4,
- * §5): одна умова для видачі й прийняття.
- */
-export const ACT_CLAIM_SQL = `coalesce(nullif(current_setting(${sqlLiteral(SESSION_CLAIMS_SETTING)}, true), '')::jsonb ? 'act', false)`
 
 /**
  * Hex `sha256` ключа сесії принципала з claims (спека ключів §5.4) —
