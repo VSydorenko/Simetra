@@ -439,14 +439,19 @@ describe("ListHost", () => {
     const card = container.querySelector('[data-region="card"]')!
     const title = () =>
       card.querySelector<HTMLInputElement>('input[data-field="title"]')!
-    fireEvent.change(title(), { target: { value: "mine" } })
     // «Зберегти» активна лише над незбереженою правкою.
     const save = () => button(card, text("action.save"))!
+    expect(save().getAttribute("aria-disabled")).toBe("true")
+    fireEvent.change(title(), { target: { value: "mine" } })
     expect(save().getAttribute("aria-disabled")).not.toBe("true")
 
     await select({ org: other })
     expect(shown(TASK)).toEqual([key(2)])
     expect(title().value).toBe("mine")
+    // Правка саме незбережена: на сервері досі старе значення.
+    expect(harness.fake.row(TASK, key(1))!.values).toMatchObject({
+      title: "t1",
+    })
     expect(save().getAttribute("aria-disabled")).not.toBe("true")
 
     await select({})
