@@ -391,7 +391,10 @@ interface RowWithValues {
   readonly staleFields: readonly string[]
   /**
    * Header field → the mutation that carries it; the shared empty record
-   * without one. The same object while the key queue is unchanged.
+   * without one. The same object while the key queue is unchanged. Read only:
+   * `value` is the value the waiting edit sends, frozen at every level, so an
+   * in-place change (`value.push(x)`) throws a `TypeError`. Change a copy
+   * (`structuredClone(value)`) and pass it to `DataWriter.update`.
    */
   readonly fields: Readonly<Record<string, FieldMutation>>
   /** The target rows of a view's `include`, by `Ref` attribute. */
