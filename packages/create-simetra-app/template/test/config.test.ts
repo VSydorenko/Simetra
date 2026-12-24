@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
+  agentKeys,
   appOrigin,
   authSecret,
   authSettings,
   fileLimits,
+  isProduction,
   signalsConfig,
 } from "../src/server/config"
+import { stubAgentOauthKeys } from "./agent-oauth-keys"
 import { generateKey, mismatchedKey } from "./signal-keys"
 
 afterEach(() => vi.unstubAllEnvs())
@@ -30,6 +33,48 @@ describe("appOrigin", () => {
     vi.stubEnv("SIMETRA_APP_ORIGIN", undefined)
     expect(() => appOrigin()).toThrow(/SIMETRA_APP_ORIGIN/)
   })
+})
+
+describe("isProduction", () => {
+  it.each([
+    ["production", true],
+    ["development", false],
+    ["test", false],
+    [undefined, false],
+  ])("judges NODE_ENV %s", (value, expected) => {
+    vi.stubEnv("NODE_ENV", value)
+    expect(isProduction()).toBe(expected)
+  })
+})
+
+describe("agentKeys (Р-1358-4)", () => {
+  function withoutKeys(nodeEnv: string | undefined) {
+    vi.stubEnv("NODE_ENV", nodeEnv)
+    vi.stubEnv("SIMETRA_AGENT_OAUTH_COOKIE_KEYS", undefined)
+    vi.stubEnv("SIMETRA_AGENT_OAUTH_SIGNING_KEY", undefined)
+  }
+
+  it("refuses to do without the variables in production", () => {
+    withoutKeys("production")
+    expect(() => agentKeys()).toThrow(/\(agent-oauth\.keys-required\)/)
+  })
+
+  it("allows keys of the process outside production", () => {
+    withoutKeys("development")
+    expect(agentKeys()).toBe("process")
+  })
+
+  it.each(["development", "production"])(
+    "takes the keys of the environment under NODE_ENV %s",
+    async (nodeEnv) => {
+      vi.stubEnv("NODE_ENV", nodeEnv)
+      await stubAgentOauthKeys()
+      expect(agentKeys()).toEqual({
+        cookieKeys: JSON.parse(process.env.SIMETRA_AGENT_OAUTH_COOKIE_KEYS!),
+        signingKey: expect.objectContaining({ kty: "OKP", crv: "Ed25519" }),
+      })
+    }
+  )
 })
 
 describe("authSecret", () => {

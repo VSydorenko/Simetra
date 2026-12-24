@@ -2,8 +2,20 @@
 // «Будова»). Усе читається під час виклику,
 // а не при імпорті: збірка й клієнтський бандл не мають падати без оточення.
 import { createPrivateKey, createPublicKey } from "node:crypto"
+import { isCanonicalOrigin } from "simetra/server"
 import type { SigningKey } from "simetra/server/signals"
 import { agentOauthKeys, type AgentOauthKeys } from "simetra/shell/agent-oauth"
+
+/**
+ * Чи це production; єдине місце шаблону, що про це судить. Вираз нижче мусить
+ * лишатися суцільним: збірник підставляє значення лише замість нього самого.
+ * Деструктуризація, змінна з `process.env` чи передача його об'єктом читали б
+ * оточення процесу, і production-збірка, запущена без `NODE_ENV`, стала б
+ * розробкою: ключі процесу, без секрету входу.
+ */
+export function isProduction(): boolean {
+  return process.env.NODE_ENV === "production"
+}
 
 /** Канонічне походження застосунку: схема, хост, порт без шляху. */
 export function appOrigin(): string {
@@ -11,14 +23,7 @@ export function appOrigin(): string {
   if (value === undefined || value === "") {
     throw new Error("SIMETRA_APP_ORIGIN is not set")
   }
-  // `new URL(v).origin === v` відсікає шлях, слеш наприкінці й "null"
-  let canonical: boolean
-  try {
-    canonical = new URL(value).origin === value
-  } catch {
-    canonical = false
-  }
-  if (!canonical) {
+  if (!isCanonicalOrigin(value)) {
     throw new Error(
       "SIMETRA_APP_ORIGIN must be a canonical origin (scheme, host, optional port, no path)"
     )
@@ -30,7 +35,7 @@ export function appOrigin(): string {
 export function authSecret(): string | undefined {
   const value = process.env.BETTER_AUTH_SECRET
   if (value !== undefined && value !== "") return value
-  if (process.env.NODE_ENV === "production") {
+  if (isProduction()) {
     throw new Error("BETTER_AUTH_SECRET is required in production")
   }
   return undefined
@@ -175,13 +180,11 @@ export function signalsConfig(): SignalsConfig | undefined {
 
 /**
  * Ключі сервера авторизації агентів з оточення; єдине місце, що кличе
- * `agentOauthKeys` пакета. `NODE_ENV` — літералом: збірка підставляє лише
- * вираз `process.env.NODE_ENV`, а пакет читає поле переданого об'єкта. Без
- * цього production-збірка, запущена без змінної `NODE_ENV`, стартувала б без
- * ключів.
+ * `agentOauthKeys` пакета. Пакет про production не судить: ключі процесу
+ * дозволяє host, і лише в розробці.
  */
-export function hostAgentOauthKeys(): AgentOauthKeys | undefined {
-  return agentOauthKeys({ ...process.env, NODE_ENV: process.env.NODE_ENV })
+export function agentKeys(): AgentOauthKeys | "process" {
+  return agentOauthKeys(process.env, { processKeys: !isProduction() })
 }
 
 /** Провайдери OAuth шаблону (Р-D5-1); застосунок розширює перелік. */

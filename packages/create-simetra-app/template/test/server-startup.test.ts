@@ -130,6 +130,32 @@ describe("server entry startup (spec 4.1)", () => {
     await expect(import("../src/server")).rejects.toThrow(/x must match d/)
   })
 
+  // Попередження ротації видає лише плагін: з entry воно йшло б двічі (Р-1358-5)
+  it("leaves the warning about a rotation without a mature key to the plugin", async () => {
+    const old = {
+      ...(await generateKey("old")),
+      retiredAt: new Date(Date.now() - 60_000).toISOString(),
+    }
+    const fresh = await generateKey("new", new Date().toISOString())
+    vi.stubEnv("SIMETRA_SIGNALS_URL", "wss://signals.test/connection/websocket")
+    vi.stubEnv("SIMETRA_SIGNALS_KEYS", JSON.stringify([old, fresh]))
+    await import("../src/server")
+    expect(journal.named("host.signals-key")).toEqual([])
+  })
+
+  it("refuses to start on a partial set of the S3 variables", async () => {
+    vi.stubEnv("SIMETRA_S3_ENDPOINT", "http://127.0.0.1:3900")
+    vi.stubEnv("SIMETRA_S3_BUCKET", undefined)
+    await expect(import("../src/server")).rejects.toThrow(
+      /files-config-incomplete/
+    )
+  })
+
+  it("refuses to start on an invalid file limit", async () => {
+    vi.stubEnv("SIMETRA_FILES_ATTACH_WINDOW_SECONDS", "3600")
+    await expect(import("../src/server")).rejects.toThrow(/files-limit-invalid/)
+  })
+
   it("imports with signals fully configured", async () => {
     vi.stubEnv("SIMETRA_SIGNALS_URL", "wss://signals.test/connection/websocket")
     vi.stubEnv("SIMETRA_SIGNALS_KEYS", JSON.stringify([await generateKey("k")]))
