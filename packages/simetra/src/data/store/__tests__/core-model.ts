@@ -5398,6 +5398,8 @@ export async function runModelOn(
             },
             storeEmpty: !heldKeys().size,
             rowAlive: (_object, k) => heldKeys().has(k),
+            storedVersion: (o, k) =>
+              objectOf(o as ObjectName).rows.get(k as Key)?.row?.version,
             suspends,
             waitingAt,
             ...(hiddenSince === undefined ? {} : { hiddenSince }),

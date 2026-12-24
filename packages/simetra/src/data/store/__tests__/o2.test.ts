@@ -1054,6 +1054,7 @@ describe("O2 self-check", () => {
             fake,
             attempts: [...loaded, ...outcomeOf(8, id, "reread", outcome)],
             events: [read(id, 0, 8)],
+            storedVersion: () => 1,
           }
         }
         it("lifts it when the query covers the header key", async () => {
@@ -1064,6 +1065,40 @@ describe("O2 self-check", () => {
         it("does not lift it when the query does not cover the header", async () => {
           expect(
             run("target-behind-header", await by(3, [key(2)]), states)
+          ).toMatch(noProof)
+        })
+        it("does not lift it when the query names the header and the answer lacks it", async () => {
+          expect(
+            run("target-behind-header", await by(2, [key(2)]), states)
+          ).toMatch(noProof)
+        })
+        // Старша відповідь чи рядок, якого сховище не взяло, шапки не довели.
+        it.each([undefined, 2])(
+          "does not lift it when the store holds the header at %s, not at the answered version",
+          async (version) => {
+            const window = await by(2, [key(1)])
+            expect(
+              run(
+                "target-behind-header",
+                { ...window, storedVersion: () => version },
+                states
+              )
+            ).toMatch(noProof)
+          }
+        )
+        it("does not lift it when the read started before the requirement stood", async () => {
+          const window = await by(2, [key(1)])
+          expect(
+            run(
+              "target-behind-header",
+              {
+                ...window,
+                attempts: window.attempts.filter(
+                  (a) => a.attempt !== 8 || a.phase === "settled"
+                ),
+              },
+              states
+            )
           ).toMatch(noProof)
         })
         it("does not lift it when the read failed", async () => {

@@ -1810,6 +1810,83 @@ describe("core model regressions", () => {
     )
   })
 
+  // #815: шапку приносить і читання з відбором, і сторінка вікна. О2 судив текст
+  // запиту й визнавав лише читання за ключем чи без відбору.
+  it.each<{
+    jitter: number
+    by: string
+    profile: Profile
+    steps: Step[]
+  }>([
+    {
+      jitter: 1946334601,
+      by: "a filtered read",
+      profile: "full",
+      steps: [
+        { t: "hideSection", state: "held", then: "none", evict: false },
+        { t: "write", k: 3, lazy: false, base: 0, based: true, same: false },
+        { t: "onMutation", pick: 0, what: "edit" },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "sub", v: 15 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+    {
+      jitter: 1058766449,
+      by: "a window page",
+      profile: "scroll",
+      steps: [
+        { t: "sub", v: 0 },
+        { t: "hideSection", state: "flight", then: "none", evict: false },
+        { t: "sub", v: 13 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "sortEdit", org: false, k: 0, value: 3 },
+        { t: "revalidate", org: false, visibleOnly: false },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "page", w: 2, dir: "after" },
+        {
+          t: "signal",
+          org: false,
+          k: 0,
+          op: "update",
+          ch: 0,
+          ver: 0,
+          change: false,
+        },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+  ])(
+    "takes the header $by brought as the proof of its target (#815)",
+    async ({ jitter, profile, steps }) => {
+      await withJitter(jitter, () =>
+        modelRun(
+          runModel(
+            steps,
+            false,
+            profile,
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            { beforeWrite: false, wide: {} }
+          )
+        )
+      )
+    }
+  )
+
   // #1182: крок `closeInFlight` без запису в дорозі доводить сесію до межі
   // відкинутих (`exhaust`) і чекає понад інтервал. Планувальник виходив за
   // межею для всіх цілей, тож вимога знімка прав стояла з минулим строком.

@@ -34,6 +34,8 @@ export interface O2Input {
    * вимогою, а не з доказом. Без нього рядок вважається живим.
    */
   readonly rowAlive?: (object: string, key: string) => boolean
+  /** Версія рядка, яку тримає сховище; `undefined` — рядка немає чи його сховано. */
+  readonly storedVersion?: (object: string, key: string) => number | undefined
   /** Скільки кроків `suspend` зробила модель (лічильник, не мить). */
   readonly suspends?: number
   /**
@@ -325,30 +327,37 @@ const startedInWindow = (w: Window, target: SyncTarget): boolean =>
       w.attempts.some((b) => b.phase === "started" && b.attempt === a.attempt)
   )
 
-/** Запит читає ключ шапки: за `id`, за `ref in […]` чи списком без відбору. */
-const queryCovers = (
-  query: NonNullable<Window["log"][number]["query"]>,
+/**
+ * Відповідь `entry` несе рядок `key` об'єкта, і сховище його прийняло: тримає
+ * саме ту версію, що прийшла (маркер `known` версії не несе — досить рядка).
+ * Текст запиту доказом не є: читання за ключем могло рядка не принести, а
+ * читання з відбором чи сторінка — принести.
+ */
+const answerStored = (
+  w: Window,
+  entry: Log[number],
   object: string,
   key: string
 ): boolean => {
-  if (`${query.object.kind}.${query.object.name}` !== object) return false
-  if ("id" in query) return query.id === key
-  const where = "where" in query ? query.where : undefined
-  if (where === undefined) return true
+  if (entry.query === undefined || entry.error !== undefined) return false
+  if (objectName(entry.query) !== object) return false
+  const got = deliveredRows([entry], w.input.fake.index).get(
+    `${object}\u0000${key}`
+  )
+  const stored = w.input.storedVersion?.(object, key)
   return (
-    "op" in where &&
-    where.attribute === "ref" &&
-    where.op === "in" &&
-    Array.isArray(where.value) &&
-    where.value.includes(key)
+    got !== undefined &&
+    stored !== undefined &&
+    (got === Infinity || got === stored)
   )
 }
 
 /**
  * Доказ (б) рядка 20 (`settleFlight` — `coversHeader`): застосоване
- * читання ІНШОГО польоту стартувало у вікні й його запит покриває ключ шапки
- * власника. Те, що після нього ціль повна за предикатом, оракул не бачить —
- * це частина переходу, яку судять його unit-тести; тут лише спостережуване.
+ * читання ІНШОГО польоту, і сторінка теж, стартувало у вікні, його відповідь
+ * принесла шапку власника, і сховище її прийняло. Те, що після нього ціль повна
+ * за предикатом, оракул не бачить — це частина переходу, яку судять його
+ * unit-тести; тут лише спостережуване.
  */
 const headerCovered = (w: Window, target: SyncTarget): boolean => {
   if (target.kind !== "view") return false
@@ -360,7 +369,6 @@ const headerCovered = (w: Window, target: SyncTarget): boolean => {
     (a) =>
       a.phase === "settled" &&
       a.outcome === "applied" &&
-      a.kind !== "page" &&
       a.target.id !== target.id &&
       started(a.attempt) &&
       w.events.some(
@@ -369,10 +377,7 @@ const headerCovered = (w: Window, target: SyncTarget): boolean => {
           w.log.some(
             (p) =>
               p.request === e.journal &&
-              p.response !== undefined &&
-              p.error === undefined &&
-              p.query !== undefined &&
-              queryCovers(p.query, target.object, header)
+              answerStored(w, p, target.object, header)
           )
       )
   )
