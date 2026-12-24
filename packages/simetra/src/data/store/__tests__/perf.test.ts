@@ -108,7 +108,9 @@ describe.runIf(PERF)("core perf", () => {
     while (full.getSnapshot().status !== "ready") await drain()
     const shown = full.getSnapshot().rows.length
     const epoch = () => core.readEpoch()
-    // Правка показаного рядка: склад той самий, знімок — новий.
+    // Правка показаного рядка: склад той самий, знімок — новий. Полів порядку
+    // й фільтра вона не змінює: інакше суд розміщення спинився б на першому ж
+    // рядку, і замір не бачив би ціни обходу всього складу.
     const target = full.getSnapshot().rows[0]!.key
     const index = Number(target.slice(-12)) - 1
     const edit = measure(200, (i) => {
@@ -116,7 +118,7 @@ describe.runIf(PERF)("core perf", () => {
       const row: ServerRow = {
         key: target,
         version,
-        values: frozenValues({ ...listValues(index), version, rank: 500 + i }),
+        values: frozenValues({ ...listValues(index), version }),
       }
       core.commit(
         (w) => w.apply(TASK, { rows: [row], absent: [] }, epoch(), null),

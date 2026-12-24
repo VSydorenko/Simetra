@@ -48,6 +48,11 @@ export interface Form {
   readonly keys: readonly Key[]
   readonly test: (values: Values) => boolean
   readonly compare: ((a: Values, b: Values) => number) | undefined
+  /**
+   * The fields that decide the place of a row in a `full` or `window` list:
+   * the key, the order and the filter. Empty for the other forms.
+   */
+  readonly placeFields: readonly string[]
   readonly include: readonly IncludeStep[]
 }
 
@@ -97,6 +102,14 @@ function operandText(node: unknown): unknown {
 const plainOperands = (where: Filter): Filter =>
   filterWithinLimits(where) ? (operandText(where) as Filter) : where
 
+// Імена полів у листах умови; дужки — лише `and`, `or`, `not`.
+function filterFields(node: Filter): string[] {
+  if ("not" in node) return filterFields(node.not)
+  if ("and" in node) return node.and.flatMap(filterFields)
+  if ("or" in node) return node.or.flatMap(filterFields)
+  return [node.attribute]
+}
+
 // Канонічний JSON: рівні фільтри з різним порядком полів — одна форма.
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
@@ -132,6 +145,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         keys,
         test: all,
         compare: undefined,
+        placeFields: [],
         include: [],
       }
     }
@@ -149,6 +163,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         keys: [spec.key],
         test: all,
         compare: undefined,
+        placeFields: [],
         include,
       }
     }
@@ -166,6 +181,7 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         keys: [],
         test: all,
         compare: undefined,
+        placeFields: [],
         include: [],
       }
     case "full":
@@ -230,6 +246,13 @@ export function formOf(ctx: FormContext, spec: ViewSpec): Form {
         keys: [],
         test,
         compare,
+        placeFields: [
+          ...new Set([
+            entry.keyName,
+            ...orderBy.map((o) => o.attribute),
+            ...(plain.where === undefined ? [] : filterFields(plain.where)),
+          ]),
+        ],
         include,
       }
     }

@@ -452,8 +452,13 @@ export function createObjectStore(options: {
   defects?: Defects
   /** Inspection only: a fresh "row absent" answer re-marked a `removed` slot. */
   onRemark?: (key: Key) => void
+  /**
+   * The slot of the key took another pair (`put`, its only writer over an
+   * entry), inside the same `commit` and before the caller writes anything else.
+   */
+  onPairChange?: (key: Key) => void
 }): ObjectStore {
-  const { object, entry, session, log, onRemark } = options
+  const { object, entry, session, log, onRemark, onPairChange } = options
   const { epochs, versions } = session
   const defects = options.defects ?? NO_DEFECTS
   const bury = (id: string, at?: number) => {
@@ -903,7 +908,9 @@ export function createObjectStore(options: {
       }
       e.version = e.row.version
       e.versionEpoch = effectiveEpoch(e.row.versionEpoch, e.versionEpoch)
+      const moved = e.scope !== incoming
       e.scope = incoming
+      if (moved) onPairChange?.(row.key)
       e.writtenEpoch = Math.max(e.writtenEpoch, readEpoch)
       setLazy(e, row, lazyRead)
       clearMarks(e, row, readEpoch, lazyRead)

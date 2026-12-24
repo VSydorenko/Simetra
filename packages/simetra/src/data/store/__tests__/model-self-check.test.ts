@@ -103,6 +103,10 @@ const DEFECTS: readonly DefectFlag[] = [
   "discard-no-retry",
   "read-bypasses-gate",
   "read-bypasses-gate-testing",
+  "rearrival-rewrites-place",
+  "unknown-place-in-place",
+  "load-places-without-values",
+  "pair-change-keeps-place",
 ]
 
 // Какою перевіркою дефект ловиться, коли це важливо: нові перевірки
@@ -136,6 +140,16 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   "hydrate-without-revalidate": /after hydrate: view \d+ .*(server|hidden)/,
   // Липка позначка: збіг `kernelHash` її не знімає.
   "stale-mark-lifts": /not isStale/,
+  // Розміщення: кожен дефект — оракулом розміщення, зайва ознака —
+  // його зворотним боком.
+  "rearrival-rewrites-place":
+    /: placement: view \d+: \S+ placed by .*, no needsRefresh$/,
+  "unknown-place-in-place":
+    /: placement: (after hydrate: )?view \d+: \S+ place unknown \(.*\), no needsRefresh$/,
+  "load-places-without-values":
+    /: placement: view \d+: needsRefresh with every key in its place$/,
+  "pair-change-keeps-place":
+    /: placement: view \d+: \S+ place unknown \(moved to another pair\), no needsRefresh$/,
   // Повернення: межа свіжості виглядів.
   "min-age-ignored": /a view younger than the limit (got a read|was re-read)/,
   "min-age-ignored-sections": /a view younger than the limit was re-read/,
@@ -211,13 +225,14 @@ const SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
   "fate-ignored": 39,
 }
 
-// Явний контрприклад самотесту: мутацію знаходить лише вузька послідовність, яку
-// випадковий пошук майже не складає. Вигляд-вікно прихований, хвиля приєднання
-// ставить йому вимогу «склад не підтверджено» без польоту, сторінка осідає й
-// не мусить її зняти (її знімає лише читання всього вигляду).
+// Явні контрприклади самотесту: мутацію знаходить лише вузька послідовність, яку
+// випадковий пошук майже не складає чи складає іншим шляхом.
 const SELF_CHECK_EXAMPLES: Partial<
   Record<DefectFlag, [Step[], boolean, Profile]>
 > = {
+  // Вигляд-вікно прихований, хвиля приєднання ставить йому вимогу «склад не
+  // підтверджено» без польоту, сторінка осідає й не мусить її зняти (її
+  // знімає лише читання всього вигляду).
   "page-drops-requirement": [
     [
       { t: "sub", v: 11 },
@@ -226,6 +241,20 @@ const SELF_CHECK_EXAMPLES: Partial<
       { t: "visible", v: 11, on: false },
       { t: "join", ch: 0, recovered: false },
       { t: "time", ms: 5000 },
+      { t: "page", w: 0, dir: "after" },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+    ],
+    false,
+    "full",
+  ],
+  // Перший рядок вікна дістав пізніший заголовок, і наступна сторінка приносить
+  // його ще раз: місце лишається від першої.
+  "rearrival-rewrites-place": [
+    [
+      { t: "sub", v: 11 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "edit", k: 0, title: 2 },
       { t: "page", w: 0, dir: "after" },
       { t: "answer", pick: 0, how: "ok", at: 0 },
     ],
@@ -280,8 +309,10 @@ describe("core model self-check", () => {
       // Стале насіння: самотест відтворюваний, а найдовший шлях до червоного
       // (дефект горизонту) займає кілька тисяч прогонів.
       const checks = !WITHOUT_SCHEDULER_CHECKS.includes(flag)
+      const example = SELF_CHECK_EXAMPLES[flag]
       const result = await fc.check(property([flag], checks), {
         ...fixedRun(SELF_CHECK_SEEDS[flag] ?? 1, SELF_CHECK_RUNS),
+        ...(example === undefined ? {} : { examples: [example] }),
         // Достатньо знайти червоний прогін: ужимання контрприкладу лише
         // подовжує самотест.
         endOnFailure: true,

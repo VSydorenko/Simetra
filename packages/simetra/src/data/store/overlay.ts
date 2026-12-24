@@ -46,7 +46,6 @@ import {
   epochProves,
   lazyFieldStale,
   rowConfirmed,
-  visibleRow,
   type RowEntry,
 } from "./object-store"
 import { sectionConfirmed, type SectionEntry } from "./section-store"
@@ -218,8 +217,8 @@ export interface Overlay {
    * holds the key, once the key queue empties with no refusal left
    * unresolved (while a successor waits or a refusal awaits `cancel`,
    * `dismiss` or `retry`, the row stays): a view whose filter refuses it drops the row without a
-   * re-read, one that still accepts it but whose sort field changed keeps it
-   * in place and gets `needsRefresh`.
+   * re-read, one that still accepts it keeps it in place. A changed sort field
+   * shows in `needsRefresh` of the view as soon as the row shows it.
    */
   update(
     object: ObjectName,
@@ -380,7 +379,7 @@ interface Attempt {
   lines: readonly Values[] | undefined
   /**
    * The delta's `run` committed: the header row of its answer (`undefined` —
-   * none), the epoch of the answer and the stored values before it. The
+   * none) and the epoch of the answer. The
    * attempt waits for the re-read of the section before it settles (`client-write.md`
    * «Спроба й write-back»); the row is written in the `commit` of that settle.
    */
@@ -388,7 +387,6 @@ interface Attempt {
     | {
         readonly row: ServerRow | undefined
         readonly epoch: Extract<CoreRunResult, { ok: true }>["epoch"]
-        readonly prior: Values | undefined
       }
     | undefined
   /**
@@ -444,8 +442,8 @@ type Outcome =
       readonly kind: "ok"
       readonly rows: Extract<Settle, { ok: true }>["rows"]
       readonly writtenVersions: Extract<Settle, { ok: true }>["writtenVersions"]
-      /** The own write confirmed its row: it waits to be judged. */
-      readonly confirmed?: ConfirmedWrite | undefined
+      /** The values of the row the own write confirmed: they wait to be judged. */
+      readonly confirmed?: Values | undefined
     }
   | {
       readonly kind: "refused"
@@ -455,12 +453,6 @@ type Outcome =
   | { readonly kind: "erased" }
   | { readonly kind: "closed"; readonly error: ClosedError }
   | { readonly kind: "withdrawn"; readonly result: Settle }
-
-/** The confirmed values of an own write and the stored ones before it. */
-interface ConfirmedWrite {
-  readonly prior: Values | undefined
-  readonly values: Values
-}
 
 /**
  * The own mutation of a row view: its write mode, its actions and the field
@@ -636,15 +628,13 @@ interface WriteQueue {
   busy: Attempt | undefined
   /**
    * A confirmed own write of the current run of the queue waits to be judged
-   * by the filter of the views (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): `before` — the stored row values before
-   * the first of them. Judged once, when the queue empties and no refusal
+   * by the filter of the views (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»). Judged once, when the queue empties and no refusal
    * (`failed`, `conflict`, `unknown`) awaits the user. `scope` — the
    * stored scope of the confirmed row, `undefined` — unknown: the purge of a
    * pair erases the judge of its scope.
    */
   judge:
     | {
-        readonly before: Values | undefined
         readonly values: Values
         readonly scope: string | null | undefined
       }
@@ -900,7 +890,7 @@ export function createOverlay(deps: {
     const queue = byKey?.get(key)
     if (queue === undefined || queue.entries.length > 0) return
     if (queue.busy !== undefined) return
-    // Черга лише із судом лишається: інакше суд зник би разом із нею.
+    // Черга тримає свій суд, доки його не виконано чи не знято.
     if (queue.judge !== undefined) return
     byKey!.delete(key)
     if (byKey!.size === 0) journal.delete(object)
@@ -1517,41 +1507,29 @@ export function createOverlay(deps: {
     setJudge(object, key, queue, undefined)
     if (current === undefined)
       throw new Error("the own write is judged outside the settle commit")
-    current.judgeOwn(object, key, judged.values, judged.before)
+    current.judgeOwn(object, key, judged.values)
   }
 
   /**
    * Inside the settle `commit`: the own write of the key confirmed its row
-   * (the `run` answer or the confirmation re-read); `prior` — the stored
-   * values before it. The first one of the queue run fixes `before`, also
-   * when it is `undefined` (the values were not visible): the judge then
-   * has no baseline for the sort field. An erased mutation sets no judge.
+   * (the `run` answer or the confirmation re-read) with `values`. An erased
+   * mutation sets no judge.
    */
-  function confirmed(entry: JournalEntry, { prior, values }: ConfirmedWrite) {
+  function confirmed(entry: JournalEntry, values: Values) {
     // Стерту мутацію (права, `removed`, `purge`) вже знято з ключа: її пізнє
     // осідання не повертає суд, який стирання зняло.
     if (entry.values === undefined) return
     const queue = queueOf(entry.object, entry.key)
     // Судиться саме останній підтверджений рядок власного запису, а не рядок
     // сховища: після відмови перечитування могло принести чужий (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»).
-    // База — лише значення перед першим записом черги: невідома база не
-    // підміняється значеннями перед наступником, які вже могло принести
-    // чуже читання за ключем — без бази поле сортування не судиться.
     // Скоуп суду — слота після запису рядка (спека розміщення рядка §5.2): `purge` пари, куди
     // рядок пішов, стирає й суд. Корінь `create` сюди не доходить: `create`
     // осідає без `confirmed`, а ключ його черги лише адреса слота журналу.
     if (queue !== undefined)
       setJudge(entry.object, entry.key, queue, {
-        before: queue.judge === undefined ? prior : queue.judge.before,
         values,
         scope: objectOf(entry.object).rows.get(entry.key)?.scope,
       })
-  }
-
-  /** The stored visible values of the key: the base of the own write's judge. */
-  function storedValues(entry: JournalEntry): Values | undefined {
-    const e = objectOf(entry.object).rows.get(entry.key)
-    return e === undefined ? undefined : visibleRow(e)
   }
 
   /** Releases the lease of the attempt's `run`: its settle is done. */
@@ -1925,7 +1903,6 @@ export function createOverlay(deps: {
       return
     }
     const o = objectOf(entry.object)
-    const prior = storedValues(entry)
     // Рядок `run` — без лінивих колонок (`data-read.md` «Конверт і обробник»): змінене ліниве поле він не
     // підтверджує, тож власник отримує його з форми картки до осідання.
     const lazy = o.lazyFields.some((f) => Object.hasOwn(entry.values ?? {}, f))
@@ -1968,9 +1945,8 @@ export function createOverlay(deps: {
           else unread()
           return
         }
-        const own = { prior, values: row.values }
         if (defects.has("settle-separate-commit")) {
-          confirmed(entry, own)
+          confirmed(entry, row.values)
           separate = true
           return
         }
@@ -1980,7 +1956,7 @@ export function createOverlay(deps: {
           kind: "ok",
           rows: [marked(entry, attempt) ? undefined : row],
           writtenVersions: writtenBy(attempt),
-          confirmed: own,
+          confirmed: row.values,
         })
         release(entry, attempt)
       }, tokenOf(attempt))
@@ -2007,7 +1983,7 @@ export function createOverlay(deps: {
     const version = row?.version ?? result.operations[0]!.writtenVersion
     if (version === null)
       throw new Error("unreachable: the run left no written version")
-    reread(entry, attempt, form, { version, epoch: result.epoch }, prior)
+    reread(entry, attempt, form, { version, epoch: result.epoch })
   }
 
   /**
@@ -2019,8 +1995,7 @@ export function createOverlay(deps: {
     entry: JournalEntry,
     attempt: Attempt,
     form: "list" | "card",
-    unconfirmed: { version: number; epoch: string },
-    prior: Values | undefined
+    unconfirmed: { version: number; epoch: string }
   ) {
     deps.reread(entry.object, entry.key, {
       form,
@@ -2041,7 +2016,7 @@ export function createOverlay(deps: {
           writtenVersions: writtenBy(attempt),
           // Рядок перечитування підтверджує власний запис так само, як рядок
           // `run` (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): суд — по спорожнінні черги.
-          confirmed: row && { prior, values: row.values },
+          confirmed: row?.values,
         })
         release(entry, attempt)
       }),
@@ -2590,7 +2565,7 @@ export function createOverlay(deps: {
     // Рядок шапки чекає осідання: запис підтвердженого рядка й зняття
     // мутації — одне сповіщення (`client-write.md` «Спроба й write-back»), тож до нього кадр показує
     // старий рядок з `pending`, а не рядок `run` з мутацією в журналі.
-    const answer = { row, epoch: result.epoch, prior: storedValues(entry) }
+    const answer = { row, epoch: result.epoch }
     const ran = commit(() => {
       attempt.ran = answer
       waitSection(entry, attempt)
@@ -2624,9 +2599,7 @@ export function createOverlay(deps: {
       kind: "ok",
       rows: [shown ? e.row : undefined],
       writtenVersions: writtenBy(attempt),
-      confirmed: written
-        ? { prior: ran.prior, values: ran.row!.values }
-        : undefined,
+      confirmed: written ? ran.row!.values : undefined,
     })
     release(entry, attempt)
   }
