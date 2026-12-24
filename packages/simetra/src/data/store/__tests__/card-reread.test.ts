@@ -120,7 +120,7 @@ describe("reread — прочитано", () => {
   it("системне перечитування, яке летить, витіснено: рахується лише нове читання", async () => {
     const h = harness()
     const { reader } = await h.loaded()
-    void h.core.revalidate(TASK)
+    void h.core.revalidate(TASK, { visibleOnly: false })
     await settle()
     expect(h.fake.pending).toHaveLength(1)
     const seen = watch(reader.reread())
@@ -296,7 +296,7 @@ describe("reread — не прочитано", () => {
   it("летить системне перечитування, а шлюз відмовив: осідають обидві обіцянки", async () => {
     const h = harness()
     const { reader } = await h.loaded()
-    void h.core.revalidate(TASK)
+    void h.core.revalidate(TASK, { visibleOnly: false })
     await settle()
     expect(h.fake.pending).toHaveLength(1)
     h.core.staleClient(TASK)
