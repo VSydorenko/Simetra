@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react"
 import { createElement, type ReactNode } from "react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { writerOf, type DataWriter } from "simetra/data"
 import {
   DataRuntimeProvider,
@@ -12,7 +12,10 @@ import {
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
-import type { DataRuntime } from "../../../data/runtime/runtime"
+import {
+  createDataRuntime,
+  type DataRuntime,
+} from "../../../data/runtime/runtime"
 import {
   OBJECTS,
   TASK,
@@ -22,13 +25,21 @@ import {
   settle,
 } from "../../../data/store/__tests__/core-support"
 import {
+  T,
+  grant,
+  readRow,
+  snapshotOf,
+} from "../../../data/store/__tests__/rights-support"
+import {
   createFakeSource,
   type FakeSource,
 } from "../../../data/store/testing/fake-source"
 import { serverEvents } from "../../../data/store/testing/server-events"
 import {
+  TEST_SCOPE,
   createTestRuntime,
   testCatalog,
+  testRuntimeOf,
 } from "../../../data/store/testing/test-runtime"
 import { useCardDraft } from "../use-card-draft"
 
@@ -725,6 +736,246 @@ describe("useCardDraft — сховище чернетки", () => {
         edited: new Set(["title"]),
         base: { version: own, versionEpoch: EPOCH },
         storeAhead: true,
+      })
+    })
+  })
+})
+
+// Розрив сигналів — не відомість про нові дані: рядок править і зберігає
+// людина, а чужу зміну ловить версія бази на сервері (`realtime.md` «Свіжість
+// після розриву»). Права за обриву доносить такт інтервалу.
+describe("картка без служби сигналів", () => {
+  beforeEach(() => void vi.useFakeTimers())
+  // Таймери рантайму фейкові: закрити його треба до повернення справжніх.
+  afterEach(() => {
+    cleanup()
+    runtime?.dispose()
+    vi.useRealTimers()
+  })
+
+  /** Longer than the default revalidation interval: one tick surely ran. */
+  const INTERVAL = 70_000
+  const tick = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+      await settle()
+    })
+  const acted = (run: () => void) =>
+    act(async () => {
+      run()
+      await settle()
+    })
+
+  async function card(init: Parameters<typeof opened>[1] = {}) {
+    const o = await opened(undefined, init)
+    const { signals } = testRuntimeOf(runtime!)
+    // Стан рядка — з публічного `useRow` того самого рантайму: хост іншого
+    // шляху до ядра не має, а позначку розриву судять тести сховища.
+    const holder = createRuntimeHolder(runtime!)
+    const { result: row } = renderHook(() => useRow({ object: TASK, id: K }), {
+      wrapper: (props: { children: ReactNode }) =>
+        createElement(DataRuntimeProvider, { holder }, props.children),
+    })
+    await act(async () => void (await settle()))
+    /** Every channel joins, and the wave after the join has passed. */
+    const join = async () => {
+      await acted(() => {
+        for (const channel of signals.subscribed().keys())
+          signals.join(channel, false)
+      })
+      await tick(5000)
+    }
+    const drop = async () => {
+      // Без підписаних каналів розриву не було б чого доводити.
+      expect(signals.subscribed().size).toBeGreaterThan(0)
+      await acted(() => signals.fail({ kind: "transport" }))
+    }
+    /** The row is neither outdated nor closed for editing. */
+    const editable = () =>
+      expect(row.current).toMatchObject({
+        status: "ready",
+        writable: "ok",
+        row: { stale: false },
+      })
+    const type = (title: string) =>
+      act(() => expect(o.draft.current.setValue("title", title)).toBe("ok"))
+    const save = () => acted(() => o.draft.current.save())
+    /** The saved text is on the server after one write with the base of the edit. */
+    const saved = (title: string, version: number) => {
+      expect(o.pairs()).toStrictEqual([
+        { expectedVersion: version, versionEpoch: EPOCH },
+      ])
+      expect(o.fake.row(TASK, K)!.values.title).toBe(title)
+      expect(o.draft.current).toMatchObject({
+        state: "idle",
+        edited: new Set(),
+      })
+    }
+    return { ...o, signals, row, join, drop, type, save, saved, editable }
+  }
+
+  /** The channel worked, then broke: the row stays editable and not outdated. */
+  async function broken(
+    init?: Parameters<typeof card>[0],
+    beforeDrop?: (o: Awaited<ReturnType<typeof card>>) => void
+  ) {
+    const o = await card(init)
+    await o.join()
+    beforeDrop?.(o)
+    await o.drop()
+    o.editable()
+    return o
+  }
+
+  it("не налаштовано: правка приймається і зберігається", async () => {
+    const catalog = testCatalog(OBJECTS)
+    const o = await card({
+      create: (options) =>
+        createDataRuntime({ ...options, catalog, signals: undefined }),
+    })
+    expect(o.signals.subscribed().size).toBe(0)
+    const asked = o.fake.log.length
+    await tick(INTERVAL)
+    expect(o.fake.log.length).toBeGreaterThan(asked)
+    const { version } = o.draft.current.shown!
+    o.type("mine")
+    expect(o.draft.current.canSave).toBe(true)
+    await o.save()
+    o.saved("mine", version)
+  })
+
+  it("недоступна від початку: правка приймається і зберігається", async () => {
+    const o = await card()
+    await o.drop()
+    const asked = o.fake.log.length
+    await tick(INTERVAL)
+    expect(o.fake.log.length).toBeGreaterThan(asked)
+    o.editable()
+    const { version } = o.draft.current.shown!
+    o.type("mine")
+    expect(o.draft.current.canSave).toBe(true)
+    await o.save()
+    o.saved("mine", version)
+  })
+
+  it("обрив посеред правки: введене лишається, правка триває і зберігається", async () => {
+    const o = await broken(undefined, (o) => o.type("mine"))
+    const { version } = o.draft.current.shown!
+    expect(o.draft.current).toMatchObject({
+      state: "idle",
+      canSave: true,
+      values: { title: "mine" },
+    })
+    o.type("mine, further")
+    await o.save()
+    o.saved("mine, further", version)
+  })
+
+  it("служба повернулась: набране за обриву лишається і зберігається", async () => {
+    const o = await broken()
+    const { version } = o.draft.current.shown!
+    o.type("mine")
+    await o.join()
+    o.editable()
+    expect(o.draft.current).toMatchObject({
+      state: "idle",
+      canSave: true,
+      storeAhead: false,
+      values: { title: "mine" },
+      edited: new Set(["title"]),
+    })
+    await o.save()
+    o.saved("mine", version)
+  })
+
+  it.each([
+    { name: "рядок перечитав інтервал", reread: true },
+    { name: "рядка ніхто не перечитував", reread: false },
+  ])(
+    "чужа зміна за обриву, $name: «Зберегти» — conflict від версії початку правки, чуже значення ціле",
+    async ({ reread }) => {
+      const o = await broken()
+      const { version } = o.draft.current.shown!
+      o.type("mine")
+      o.fake.edit(TASK, K, { title: "theirs" })
+      if (reread) await tick(INTERVAL)
+      o.editable()
+      expect(o.draft.current).toMatchObject({
+        shown: {
+          version: reread ? version + 1 : version,
+          values: { title: reread ? "theirs" : "t1" },
+        },
+        base: { version, versionEpoch: EPOCH },
+        storeAhead: reread,
+        canSave: true,
+      })
+      await o.save()
+      expect(o.pairs()).toStrictEqual([
+        { expectedVersion: version, versionEpoch: EPOCH },
+      ])
+      expect(o.draft.current).toMatchObject({
+        state: "conflict",
+        values: { title: "mine" },
+        edited: new Set(["title"]),
+      })
+      expect(o.fake.row(TASK, K)!.values.title).toBe("theirs")
+    }
+  )
+
+  describe("права, змінені за обриву", () => {
+    const rights = catalogRights()
+    const objects = OBJECTS.map((entry) => ({ ...entry, rights }))
+
+    /** An edited card in a gap. */
+    const edited = () => broken({ objects }, (o) => o.type("mine"))
+
+    it("пару втрачено: такт інтервалу дає purged, значень і чернетки немає", async () => {
+      const o = await edited()
+      grant(o.fake, snapshotOf([readRow(T)]))
+      o.fake.setVisibleScopes([T])
+      expect(o.draft.current.values).toMatchObject({ title: "mine" })
+      await tick(INTERVAL)
+      // Причина відрізняє втрату прав від рядка, якого сервер не повернув.
+      expect(o.row.current).toMatchObject({
+        status: "purged",
+        reason: "access-changed",
+        row: undefined,
+      })
+      expect(o.draft.current).toMatchObject({
+        state: "purged",
+        shown: undefined,
+        values: {},
+        edited: new Set(),
+        canSave: false,
+      })
+      expect(o.sent()).toEqual([])
+    })
+
+    it("права звужено, перечитування затримано: writable і правка нового поля — hidden", async () => {
+      const o = await edited()
+      // Знімок прав їде одним пакетом із читанням інтервалу; висить лише
+      // перечитування, яке викликало саме звуження.
+      const asked = o.fake.rightsLog.length
+      o.fake.hold = (read) =>
+        read.object === TASK &&
+        o.fake.rightsLog
+          .slice(asked)
+          .some(({ request }) => request < read.log.request)
+      grant(
+        o.fake,
+        snapshotOf([readRow(TEST_SCOPE, { extent: "own" }), readRow(T)])
+      )
+      await tick(INTERVAL)
+      expect(o.fake.pending.length).toBeGreaterThan(0)
+      expect(o.row.current.writable).toBe("hidden")
+      act(() =>
+        expect(o.draft.current.setValue("notes", "blind")).toBe("hidden")
+      )
+      expect(o.draft.current).toMatchObject({
+        state: "hidden",
+        edited: new Set(["title"]),
+        values: {},
+        canSave: false,
       })
     })
   })

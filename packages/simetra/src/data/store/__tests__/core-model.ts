@@ -1306,15 +1306,13 @@ export async function runModelOn(
     if (row.version < max && fields.length > 0 && !row.stale)
       fail(label, `${at}: version ${max} → ${row.version} as ${row.state}`)
     maxVersion.set(versionKey(object, row.key), Math.max(max, row.version))
-    // Факт `stale` покриває кожну позначку застарілості збереженого рядка —
-    // нижчу версію, зміну епохи, розрив сигналів — за будь-якого стану
+    // Факт `stale` каже, що відомо новіше за збережений рядок — нижча версія чи
+    // зміна епохи; розрив сигналів його не ставить — за будь-якого стану
     // мутації (`client-data.md` «Стани рядка й правило стабільності», «Стан показу»); `hide` — окремий факт `hidden`.
     const marks = objectOf(object).rows.get(row.key)?.stale
     if (
       marks !== undefined &&
-      (marks.minVersion !== undefined ||
-        marks.epoch !== undefined ||
-        marks.disconnect !== undefined) &&
+      (marks.minVersion !== undefined || marks.epoch !== undefined) &&
       !row.stale
     )
       fail(label, `${at}: a stale mark not shown as stale (${row.state})`)
