@@ -935,7 +935,6 @@ describe("EventSubscription", () => {
     // судить (доказ на базі — `command-grants.db.test.ts`).
     describe("and the record key of an independent register", () => {
       const PRICE = { kind: "InformationRegister", name: "SubjectPrice" }
-      const NOTE = { kind: "InformationRegister", name: "ReportNote" }
       const TASK = { kind: "Catalog", name: "TaskComment" }
       const keyFound = async (
         body: string,
@@ -1005,14 +1004,6 @@ describe("EventSubscription", () => {
         ).toEqual([])
       })
 
-      // Ознака — форма ядра з даних об'єкта, а не вид: підлеглий регістр пише
-      // проведення.
-      it("does not judge a subordinate register", async () => {
-        expect(
-          await keyFound("BEGIN NEW.org_id := NULL; RETURN NEW; END", [NOTE])
-        ).toEqual([])
-      })
-
       it("tells the mechanics of another source from the key", async () => {
         const both = [TASK, PRICE]
         expect(
@@ -1022,6 +1013,151 @@ describe("EventSubscription", () => {
           await keyFound("BEGIN NEW.period := now(); RETURN NEW; END", both)
         ).toEqual(refused("new.period"))
       })
+    })
+  })
+
+  // Рух обчислює лише запит рухів (ADR-0206).
+  describe("a register with a recorder", () => {
+    const HOURS = { kind: "AccumulationRegister", name: "TaskHours" }
+    const NOTE = { kind: "InformationRegister", name: "ReportNote" }
+    const PRICE = { kind: "InformationRegister", name: "SubjectPrice" }
+    const COMMENT = { kind: "Catalog", name: "TaskComment" }
+    const sourceFound = async (sources: unknown[], event = "beforeWrite") => {
+      const files = policyDomain(periodicRegister(), postingK3Layer(), {
+        [COUNT_COMMENT_FILE]: { event, sources },
+      })
+      return (await compile(await acceptDebt(files))).diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => [d.code, d.file, d.pointer, d.params])
+    }
+    const refused = ([index, source]: readonly [number, string]) => [
+      "subscription.source-movements",
+      COUNT_COMMENT_FILE,
+      `/sources/${index}`,
+      { source },
+    ]
+
+    it.each([
+      [
+        "an accumulation register",
+        [HOURS],
+        [0, "AccumulationRegister.TaskHours"],
+      ],
+      [
+        "a subordinate information register",
+        [NOTE],
+        [0, "InformationRegister.ReportNote"],
+      ],
+      [
+        "one of several sources",
+        [COMMENT, HOURS, PRICE],
+        [1, "AccumulationRegister.TaskHours"],
+      ],
+    ] as const)("is no beforeWrite source: %s", async (_, sources, at) => {
+      expect(await sourceFound([...sources])).toEqual([refused(at)])
+    })
+
+    it("keeps onWrite, and an independent register keeps beforeWrite", async () => {
+      expect(await sourceFound([HOURS, NOTE], "onWrite")).toEqual([])
+      expect(await sourceFound([PRICE])).toEqual([])
+    })
+  })
+
+  // Скоуп рядка називає команда: `docs/architecture/write-core.md`.
+  describe("a beforeWrite handler and the scope", () => {
+    const COMMENT = { kind: "Catalog", name: "TaskComment" }
+    const TASK = { kind: "Document", name: "Task" }
+    const ROOT = { kind: "Catalog", name: "Organization" }
+    const USERS = { kind: "Catalog", name: "Users" }
+    const scopeFound = async (
+      body: string,
+      sources: unknown[] = [COMMENT],
+      event = "beforeWrite"
+    ) => {
+      const files = policyDomain({ [COUNT_COMMENT_FILE]: { event, sources } })
+      files.set(
+        COUNT_COMMENT_SQL_FILE,
+        `CREATE FUNCTION public.count_comment() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ ${body} $$;`
+      )
+      files.set(
+        "sql/public/routines.sql",
+        "CREATE PROCEDURE public.bump(INOUT v uuid) LANGUAGE plpgsql AS $$ BEGIN END $$;\n" +
+          "CREATE FUNCTION public.pick() RETURNS uuid LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT NULL::uuid $$;"
+      )
+      return (await compile(await acceptDebt(files))).diagnostics
+        .filter(
+          (d) => d.severity === "error" && d.code !== "sql.head-not-allowed"
+        )
+        .map((d) => [d.code, d.file, d.pointer, d.params?.problem])
+    }
+    const refused = (problem: string, code = "scope") => [
+      [
+        `subscription.handler-assigns-${code}`,
+        COUNT_COMMENT_FILE,
+        "/handler",
+        problem,
+      ],
+    ]
+
+    it.each([
+      ["a catalog", COMMENT, "org_id"],
+      ["a document", TASK, "org_id"],
+      ["the key of a scope root", ROOT, "id"],
+    ])("refuses to assign it in %s", async (_, source, column) => {
+      expect(
+        await scopeFound(`BEGIN NEW.${column} := NULL; RETURN NEW; END`, [
+          source,
+        ])
+      ).toEqual(refused(`new.${column}`))
+    })
+
+    it.each([
+      ["SELECT … INTO", "SELECT public.pick() INTO NEW.org_id;", "new.org_id"],
+      [
+        "one of several targets",
+        "SELECT 'x', NULL::uuid INTO NEW.description, NEW.org_id;",
+        "new.org_id",
+      ],
+      ["a quoted name", 'NEW."org_id" := NULL;', "new.org_id"],
+      ["a helper with INOUT", "CALL public.bump(NEW.org_id);", undefined],
+    ])("refuses %s", async (_, statement, problem) => {
+      const found = await scopeFound(`BEGIN ${statement} RETURN NEW; END`)
+      expect(found.map(([code]) => code)).toEqual([
+        "subscription.handler-assigns-scope",
+      ])
+      if (problem !== undefined) expect(found).toEqual(refused(problem))
+    })
+
+    // Без механіки й ключа запису підміну рядка називає сам скоуп; у довідника
+    // її раніше називає механіка.
+    it("refuses to replace the row", async () => {
+      expect(await scopeFound("BEGIN NEW := OLD; RETURN NEW; END")).toEqual(
+        refused("new", "mechanics")
+      )
+    })
+
+    it("one source with a scope is enough", async () => {
+      expect(
+        await scopeFound("BEGIN NEW.org_id := NULL; RETURN NEW; END", [
+          USERS,
+          COMMENT,
+        ])
+      ).toEqual(refused("new.org_id"))
+    })
+
+    it("leaves an attribute, a read and an AFTER event alone", async () => {
+      expect(
+        await scopeFound(
+          "BEGIN IF NEW.org_id IS NULL THEN RAISE EXCEPTION 'x'; END IF; NEW.description := 'x'; RETURN NEW; END"
+        )
+      ).toEqual([])
+      expect(
+        await scopeFound(
+          "BEGIN NEW.org_id := NULL; RETURN NEW; END",
+          [COMMENT],
+          "onWrite"
+        )
+      ).toEqual([])
     })
   })
 

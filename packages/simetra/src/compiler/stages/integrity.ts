@@ -824,9 +824,16 @@ function insertTriggerLength(
     : []
 }
 
+/** Чи тримає об'єкт рухи документа: регістр з реєстратором — факт ключів виду. */
+const keepsMovements = (object: ParsedObject | undefined): boolean =>
+  object !== undefined &&
+  KIND_REGISTRY[object.kind].registerKeys?.(object.data).movementsPrimaryKey ===
+    "recorder"
+
 /**
  * Підписки на подію (спека промоції §9.3): таблиця провайдера — з пресету
  * провайдера проєкту; джерело й ім'я `whenChanged` — не більше разу;
+ * регістр з реєстратором події `beforeWrite` не має (ADR-0206);
  * `whenChanged` — лише з подіями запису, і кожне ім'я мусить бути в кожному
  * джерелі (фізичні колонки контракт несе окремо для кожного джерела).
  * `physicalName` — база імені тригера: дві однакові дали б однойменні тригери
@@ -894,6 +901,22 @@ function checkSubscriptions(
         )
       }
       seenSources.add(key)
+      // Рух обчислює лише запит рухів, а замки проведення рахують з його рядків
+      // (ADR-0206): обробник до запису розвів би рух із запитом і замками.
+      if (
+        spec.event === "beforeWrite" &&
+        "ref" in source &&
+        keepsMovements(objects.find((o) => objectKey(o.kind, o.name) === key))
+      ) {
+        found.push(
+          diagnostic(
+            "subscription.source-movements",
+            object.file,
+            source.pointer,
+            { source: `${source.ref.kind}.${source.ref.name}` }
+          )
+        )
+      }
       if (!("providerTable" in source) || tables.get(source.pointer)) continue
       const { schema, table } = source.providerTable
       found.push(
