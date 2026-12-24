@@ -13,14 +13,18 @@
 
 **Поза межами:** #754, #890, #454; екрани; профіль `supabase`; спільні помічники лінивого завантаження й транзакції; розбір ключів сигналів.
 
-**Поведінка токенів, згоди, відкликання, ротації й закріплення не змінюється.** Дозволені зміни — лише Р-1308-3, Р-1308-4 і Р-1308-5.
+**Поведінка токенів, згоди, відкликання, ротації й закріплення не змінюється.** Дозволені зміни — лише Р-1308-3, Р-1308-4 і Р-1308-5; Р-1308-12 міняє місце захисту, а не його дію.
 
 ## Контракт входу
 
 Один підшлях `simetra/shell/agent-oauth` і файл `simetra/shell/agent-oauth/schema.sql`. Імпорт підшляху не вантажить ні `oidc-provider`, ні `srvx`.
 
 ```ts
-/** What the core needs of a `pg` pool of the auth role; `pg.Pool` fits. */
+/**
+ * What the core needs of a `pg` pool of the auth role; `pg.Pool` fits.
+ * The pool must keep the default type parsers of `pg`: the core reads
+ * `boolean` as a boolean, `timestamptz` as a `Date` and `jsonb` parsed.
+ */
 export interface AgentOauthQueryable {
   query(
     text: string,
@@ -50,7 +54,12 @@ export interface AgentOauthOptions {
   diagnostics?: DiagnosticSink // default: defaultSink of simetra/server
 }
 export interface AgentOauth {
-  fetch(request: Request): Promise<Response> // paths of the authorization server
+  /**
+   * The paths of the authorization server. Holds every guard of them: the
+   * request is pinned to `origin`, client `X-Forwarded-*` and `Forwarded` are
+   * dropped, `resource` on /token is checked before the library, 413 over the limit.
+   */
+  fetch(request: Request): Promise<Response>
   verifyAgentToken(o: { requiresTenant: boolean }): VerifyAgentToken
   interaction(o: { requiresTenant: boolean }): AgentInteraction
   inputHashKey(): Uint8Array // inputHashKey of createMcpEntry
@@ -58,15 +67,20 @@ export interface AgentOauth {
 /** Loads oidc-provider and srvx, starts the sweep timer. Call once per process. */
 export function createAgentOauth(o: AgentOauthOptions): Promise<AgentOauth>
 
-/** Its paths go to the authorization server, the rest to `inner`. `load` runs on the first such request. */
+/** Routing only: its paths go to `fetch` of the loaded core, the rest to `inner`. `load` runs on the first such request. */
 export function withAgentOauth<Rest extends unknown[]>(
   inner: (request: Request, ...rest: Rest) => Response | Promise<Response>,
-  o: { origin: string; load: () => Promise<Pick<AgentOauth, "fetch">> }
+  load: () => Promise<Pick<AgentOauth, "fetch">>
 ): (request: Request, ...rest: Rest) => Promise<Response>
 
 export const AGENT_MCP_PATH: "/mcp"
 export function isAgentEntryPath(pathname: string): boolean
 
+/**
+ * `interactionDetails`, `submitConsent` and `abortInteraction` work only on the
+ * path /agent/connect/<uid>: the interaction cookie is bound to it, so a Server
+ * Function never receives it. `listAgentGrants` and `revokeAgentGrant` work on any path.
+ */
 export interface AgentInteraction {
   interactionDetails(request: Request): Promise<InteractionOutcome<AgentInteractionView>>
   submitConsent(request: Request, input: { tenant?: string | null; csrf: string }): Promise<Response>
@@ -82,10 +96,9 @@ export interface AgentInteraction {
 ```ts
 // src/server.ts
 withAgentEntry(
-  withAgentOauth(createStartHandler(defaultStreamHandler), {
-    origin: appOrigin(),
-    load: async () => (await import("./server/agent-oauth")).agentOauth(),
-  })
+  withAgentOauth(createStartHandler(defaultStreamHandler), async () =>
+    (await import("./server/agent-oauth")).agentOauth()
+  )
 )
 ```
 
@@ -97,8 +110,9 @@ withAgentEntry(
 | --- | --- | --- |
 | Р-1308-1 | Код — у пакеті T6, процес, пул, ключі й сесія — у host-і. Рішення `chief-architect` в #1308. | П4-F §3, §5.4; новий ADR уточнює ADR-0106 |
 | Р-1308-2 | Одна фабрика `createAgentOauth`. `Provider`, адаптер, транспорт CIMD і гачки тестів — внутрішні; тести пакета беруть їх відносним шляхом. Публічної підміни транспорту CIMD немає: вона вимикала б захист від SSRF. | П4-F §3 «Інтерфейси» |
-| Р-1308-3 | Адреса клієнта зникає з ядра: її читає лише device flow, а він вимкнений. **Клас відхилення: одне очікування тесту.** У «pins the request to the app origin» `x-forwarded-for` стає `null` замість `10.0.0.7`. #454 додасть параметр разом із читачем. | П4-F §5.4 «Оточення» |
+| Р-1308-3 | Адреса клієнта зникає з ядра: її читає лише device flow, а він вимкнений. **Клас відхилення: одне очікування тесту.** У «pins the request to the app origin» `x-forwarded-for` стає `null` замість `10.0.0.7`. Адреса в контракт не повертається: частоту за адресою тримає вхід host-а, стелю анонімних взаємодій — ядро (#454). | П4-F §5.4 «Оточення» |
 | Р-1308-4 | Перевірка `resource` на `/token` читає не більше 56 КБ (межа `lib/shared/selective_body.js`). `content-length` понад межу — 413 без читання; потік — 413, щойно межу перейдено, решту скасовано. Лічаться байти потоку. Помилка читання від межі host-а йде далі без змін. Прочитані байти передаються бібліотеці, другого читання немає. | П4-F §5.4 «Шаблон host-а» |
+| Р-1308-12 | Увесь захист шляхів сервера авторизації — у `AgentOauth.fetch`; `withAgentOauth` лише маршрутизує й ліниво вантажить. Походження одне — з `createAgentOauth`. **Клас відхилення: форма тесту.** Відмова до бібліотеки доводиться тим, що обробник бібліотеки не викликано, а не тим, що ядро не завантажено. | П4-F §5.4 «Шаблон host-а» |
 | Р-1308-5 | `revokeAgentGrant` кличе `checkRequestOrigin` (`simetra/server`) з `Origin` і `Sec-Fetch-Site` запиту та `expectedOrigin: origin` до читання сесії; відмова 403. Рішення `chief-architect`, єдине посилення захисту в перенесенні; окремий рядок в ADR і в тілі PR. | П4-F §5.4, §6 |
 | Р-1308-6 | Журнал — `DiagnosticSink`: `diagnosticEventBase` + `emitDiagnostic`, причина — `causeOf`. Імена `host.agent-oauth-revoke`, `-sweep`, `-ephemeral-keys` і рівні не змінюються. | `host-template.md` «Журнал» |
 | Р-1308-7 | Пул — мінімальний структурний тип, а не `PgPoolLike`: той віддає текст, а перевірки аноніма, строку й атомарного вживання стоять на `boolean`, `Date` і `rowCount`. | ADR |
@@ -126,11 +140,11 @@ withAgentEntry(
 
 ## Інваріанти безпеки (мутація мусить дати червоний тест)
 
-- **І-1. Клієнт не підставляє адреси й походження.** Мутації: пропустити `x-forwarded-for`; пропустити `forwarded`; повернути читання `x-simetra-client-ip`.
-- **І-2. `/token` не вживає код чи токен до перевірки `resource`.** Мутації: прибрати перевірку; пропустити запит понад 56 КБ далі замість 413; судити лише за `content-length`. Межі: рівно 56 КБ проходить, на байт більше — 413, потік без `content-length` — 413, менша межа host-а дає 413 host-а.
+- **І-1. Клієнт не підставляє адреси й походження.** Мутації: пропустити `x-forwarded-for`; пропустити `forwarded`; повернути читання `x-simetra-client-ip`; перенести закріплення в `withAgentOauth`. Тести кличуть `fetch` напряму.
+- **І-2. `/token` не вживає код чи токен до перевірки `resource`.** Тести кличуть `fetch` напряму. Мутації: прибрати перевірку; пропустити запит понад 56 КБ далі замість 413; судити лише за `content-length`. Межі: рівно 56 КБ проходить, на байт більше — 413, потік без `content-length` — 413, менша межа host-а дає 413 host-а.
 - **І-3. Чуже походження гранту не відкликає.** Мутації: прибрати перевірку; поставити її після читання сесії. Випадки: чужий `Origin`; без `Origin` і без `Sec-Fetch-Site`. В обох — 403, грант живий, `verifySession` не викликано.
 - **І-4. Ядро ліниве й необов'язкове.** Імпорт входу з `dist` без двох peer успішний. Мутація: повернути групу чанка без `includeDependenciesRecursively: false` — вхід статично тягне `oidc-provider`.
-- **І-5. Набір захисту не зменшився.** Тести токенів, CSRF, SSRF, ротації, відкликання, закріплення й прибирання переходять без зміни очікувань, крім Р-1308-3. Доказ — порівняння імен тестів до і після.
+- **І-5. Набір захисту не зменшився.** Тести токенів, CSRF, SSRF, ротації, відкликання, закріплення й прибирання переходять без зміни очікувань, крім Р-1308-3 і Р-1308-12. Доказ — порівняння імен тестів до і після.
 - **І-6. Production без ключів не стартує.** Мутація: читати ключі лише в `load`.
 - **І-7. Секрет не потрапляє в подію.** Наявний тест ефемерних ключів і тест збою мосту.
 
@@ -151,7 +165,7 @@ withAgentEntry(
 
 ## Глобальні обмеження
 
-- Очікування тестів не змінювати, крім Р-1308-3. Змінюються імпорти, стенд і форма виклику.
+- Очікування тестів не змінювати, крім Р-1308-3 і Р-1308-12. Змінюються імпорти, стенд і форма виклику.
 - `pg` у виробничому коді `simetra` немає, навіть `import type`. Локальний `oidc-provider.d.ts` не потрапляє в публічні `.d.ts`.
 - Заголовки копій `munin-mcp` переходять із файлами; `Modified:` доповнити.
 - Вада безпеки, знайдена дорогою, — рядок `lead-server`, не правка й не публічний текст.
