@@ -21,11 +21,13 @@ export function isProduction(): boolean {
 export function appOrigin(): string {
   const value = process.env.SIMETRA_APP_ORIGIN
   if (value === undefined || value === "") {
-    throw new Error("SIMETRA_APP_ORIGIN is not set")
+    throw new Error(
+      "SIMETRA_APP_ORIGIN is not set: the server needs the public address of the application. Set it to scheme and host, like https://app.example.com. (host.origin-missing)"
+    )
   }
   if (!isCanonicalOrigin(value)) {
     throw new Error(
-      "SIMETRA_APP_ORIGIN must be a canonical origin (scheme, host, optional port, no path)"
+      "SIMETRA_APP_ORIGIN is not a canonical origin: it must be scheme, lower-case host and a non-default port, without a path, a trailing slash or user info, like https://app.example.com. Set it to the value of new URL(address).origin. (host.origin-invalid)"
     )
   }
   return value

@@ -21,17 +21,17 @@ describe("appOrigin", () => {
     expect(appOrigin()).toBe("http://127.0.0.1:3000")
   })
 
-  it.each(["https://a.test/", "https://a.test/x", "null", "a.test", ""])(
+  it.each(["https://a.test/", "https://a.test/x", "null", "a.test"])(
     "refuses to start on %j",
     (value) => {
       vi.stubEnv("SIMETRA_APP_ORIGIN", value)
-      expect(() => appOrigin()).toThrow(/SIMETRA_APP_ORIGIN/)
+      expect(() => appOrigin()).toThrow(/host\.origin-invalid/)
     }
   )
 
-  it("refuses to start without the variable", () => {
-    vi.stubEnv("SIMETRA_APP_ORIGIN", undefined)
-    expect(() => appOrigin()).toThrow(/SIMETRA_APP_ORIGIN/)
+  it.each([undefined, ""])("refuses to start without a value (%j)", (value) => {
+    vi.stubEnv("SIMETRA_APP_ORIGIN", value)
+    expect(() => appOrigin()).toThrow(/host\.origin-missing/)
   })
 })
 
