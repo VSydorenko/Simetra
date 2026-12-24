@@ -14,7 +14,9 @@ import {
 import {
   COUNT_COMMENT_FILE,
   COUNT_COMMENT_SQL_FILE,
+  ORG_SCOPE_KIND,
   PROJECT_FILE,
+  type Layer,
   periodicRegister,
   policyDomain,
   tenantOperator,
@@ -1069,12 +1071,16 @@ describe("EventSubscription", () => {
     const TASK = { kind: "Document", name: "Task" }
     const ROOT = { kind: "Catalog", name: "Organization" }
     const USERS = { kind: "Catalog", name: "Users" }
+    const RATE = { kind: "Constant", name: "Rate" }
     const scopeFound = async (
       body: string,
       sources: unknown[] = [COMMENT],
-      event = "beforeWrite"
+      event = "beforeWrite",
+      layer: Layer = {}
     ) => {
-      const files = policyDomain({ [COUNT_COMMENT_FILE]: { event, sources } })
+      const files = policyDomain(layer, {
+        [COUNT_COMMENT_FILE]: { event, sources },
+      })
       files.set(
         COUNT_COMMENT_SQL_FILE,
         `CREATE FUNCTION public.count_comment() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ ${body} $$;`
@@ -1128,12 +1134,45 @@ describe("EventSubscription", () => {
       if (problem !== undefined) expect(found).toEqual(refused(problem))
     })
 
-    // Без механіки й ключа запису підміну рядка називає сам скоуп; у довідника
-    // її раніше називає механіка.
+    // Підміну рядка називає механіка, а без неї (константа) — сам скоуп.
     it("refuses to replace the row", async () => {
-      expect(await scopeFound("BEGIN NEW := OLD; RETURN NEW; END")).toEqual(
-        refused("new", "mechanics")
-      )
+      const body = "BEGIN NEW := OLD; RETURN NEW; END"
+      expect(await scopeFound(body)).toEqual(refused("new", "mechanics"))
+      expect(
+        await scopeFound(body, [RATE], "beforeWrite", {
+          "constants/Rate/Rate.meta.json": {
+            id: uuid(7990),
+            kind: "Constant",
+            name: "Rate",
+            physicalName: "rate_const",
+            kindLabel: "rate_const",
+            scope: "org",
+            type: "Integer",
+          },
+        })
+      ).toEqual(refused("new"))
+    })
+
+    // Глобальний корінь колонки скоупу не має: його ключ називає вид скоупу.
+    it("refuses the key of the users catalog as a scope root", async () => {
+      const own = "BEGIN NEW.id := NULL; RETURN NEW; END"
+      expect(await scopeFound(own, [USERS])).toEqual([])
+      expect(
+        await scopeFound(own, [USERS], "beforeWrite", {
+          [PROJECT_FILE]: {
+            scopeKinds: [
+              ORG_SCOPE_KIND,
+              {
+                id: uuid(7991),
+                name: "person",
+                physicalName: "person_id",
+                root: { object: USERS },
+                setFunction: { schema: "public", name: "my_person" },
+              },
+            ],
+          },
+        })
+      ).toEqual(refused("new.id"))
     })
 
     it("one source with a scope is enough", async () => {

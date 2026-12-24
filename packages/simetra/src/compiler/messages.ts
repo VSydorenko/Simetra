@@ -3274,8 +3274,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Обробник ${p.function} присвоює колонку скоупу або підміняє рядок (${p.problem}); скоуп рядка називає команда, обробник його не змінює`,
     hint: {
-      en: "Remove the assignment and return NEW, or NULL to skip the write. Pass the scope in the values of the create operation: whoever calls the command chooses it. To refuse a wrong scope, compare it and RAISE.",
-      uk: "Приберіть присвоєння й повертайте NEW або NULL, щоб пропустити запис. Скоуп передавайте у значеннях операції create: його обирає той, хто кличе команду. Щоб відхилити хибний скоуп, порівняйте його й викличте RAISE.",
+      en: "Remove the assignment and return NEW, or NULL to skip the write. For a catalog or a document, pass the scope in the values of create: whoever calls the command chooses it. To refuse a wrong scope, compare it and RAISE.",
+      uk: "Приберіть присвоєння й повертайте NEW або NULL, щоб пропустити запис. Для довідника чи документа скоуп передавайте у значеннях create: його обирає той, хто кличе команду. Щоб відхилити хибний скоуп, порівняйте його й викличте RAISE.",
     },
   },
   "subscription.handler-reads-carrier": {

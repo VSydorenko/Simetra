@@ -1119,7 +1119,7 @@ describe("messages catalog", () => {
       "subscription.handler-assigns-scope",
       { function: "app.stamp", problem: "new.org_id" },
       ["app.stamp", "(new.org_id)", "the command names the scope"],
-      "in the values of the create operation",
+      "pass the scope in the values of create",
     ],
     [
       "subscription.source-movements",

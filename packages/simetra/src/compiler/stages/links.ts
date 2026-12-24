@@ -749,7 +749,7 @@ function checkSubscriptionHandlers(
         const mechanics = beforeWriteMechanics(spec, objects, project, physical)
         const carriers = beforeWriteCarriers(spec, objects, physical)
         const recordKey = beforeWriteRecordKey(spec, objects, project, physical)
-        const scope = beforeWriteScope(spec, objects, physical)
+        const scope = beforeWriteScope(spec, objects, project, physical)
         // Рядок таблиці провайдера тригери платформи переносять у
         // «Користувачі» (`docs/architecture/application-sql.md` «Голови»), тож
         // `RETURN OLD` чи копія запису змінили б таблицю виду повз команду й
@@ -922,23 +922,38 @@ function beforeWriteRecordKey(
  * Носії скоупу джерел підписки `beforeWrite` (`docs/architecture/scope.md`
  * «Носій скоупу»): скоуп рядка називає команда, у кореня — його ключ. Прийняту
  * таблицю пише SQL застосунку, а не команда, тож правило її не стосується.
+ * Регістр з реєстратором джерелом бути не може (`subscription.source-movements`).
  */
 function beforeWriteScope(
   spec: SubscriptionSpec,
   objects: readonly ParsedObject[],
+  project: Project,
   physical: PhysicalSnapshot
 ): ReadonlySet<string> {
   const names = new Set<string>()
   if (spec.event !== "beforeWrite") return names
+  // Глобальний корінь («Користувачі») лишається без скоупу, тож походження його
+  // ключа скоупу не називає — називає вид скоупу.
+  const roots = new Set(
+    project.scopeKinds.flatMap(({ root }) =>
+      "object" in root ? [objectKey(root.object.kind, root.object.name)] : []
+    )
+  )
   for (const source of spec.sources) {
     if (!("ref" in source)) continue
-    const target = objects.find(
-      (o) =>
-        objectKey(o.kind, o.name) ===
-        objectKey(source.ref.kind, source.ref.name)
-    )
-    if (target === undefined || KIND_REGISTRY[target.kind].declared) continue
+    const key = objectKey(source.ref.kind, source.ref.name)
+    const target = objects.find((o) => objectKey(o.kind, o.name) === key)
+    if (target === undefined) continue
+    const kind = KIND_REGISTRY[target.kind]
+    const movements =
+      kind.registerKeys?.(target.data).movementsPrimaryKey === "recorder"
+    if (kind.declared || movements) continue
     const table = mainTableIn(physical.tables, target.id ?? "")
+    if (roots.has(key)) {
+      for (const name of table?.primaryKey?.columns ?? []) {
+        names.add(name.toLowerCase())
+      }
+    }
     for (const { name, origin } of table?.columns ?? []) {
       if (origin.scopeKindId !== undefined) names.add(name.toLowerCase())
     }
