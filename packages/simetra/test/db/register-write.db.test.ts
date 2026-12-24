@@ -805,6 +805,25 @@ describe("record set kernel", () => {
       )
     })
 
+    it("a record that already has the named values is not written", async () => {
+      const versions = `SELECT s.region_id AS r, s.ctid::text AS v FROM public.${SUBJECT_PRICE_TABLE} s WHERE s.org_id = '${ids.A}' ORDER BY s.price`
+      const before = (await tx.client().query(versions)).rows
+      const result = await writeAs(
+        tx.client(),
+        ids.w!,
+        merge([
+          { region_id: ids.r1, period: EARLY, price: "10.0" },
+          { region_id: ids.r2, period: EARLY, price: 21 },
+        ]),
+        { after: versions }
+      )
+      if (!("rows" in result)) throw new Error(JSON.stringify(result))
+      const changed = result
+        .after!.filter((now, i) => now.v !== before[i].v)
+        .map((now) => now.r as unknown)
+      expect(changed).toEqual([ids.r2])
+    })
+
     it("case 9: a set of one tenant leaves the same key of another", async () => {
       expect(await written(replace({ region_id: null }))).toEqual(
         rows(R1, R2, B)
@@ -1039,6 +1058,22 @@ describe("record set kernel", () => {
       await client.query(`ANALYZE public.${SUBJECT_PRICE_TABLE}`)
     }
 
+    /** Десять тенантів порівну: A і дев'ять без регіонів. */
+    const growTenants = async (client: pg.Client) => {
+      await grow(client, 1, 10_000)
+      for (let i = 0; i < 9; i++) {
+        const org = randomUUID()
+        await insert(client, "organization", { id: org })
+        await client.query(
+          `INSERT INTO public.${SUBJECT_PRICE_TABLE} (org_id, period, price)
+         SELECT $1, '1900-01-01 00:00+00'::timestamptz + (i || ' days')::interval, 1
+         FROM generate_series(1, 10000) i`,
+          [org]
+        )
+      }
+      await client.query(`ANALYZE public.${SUBJECT_PRICE_TABLE}`)
+    }
+
     /** Функція з порожнім кешем планів — як у новій сесії. */
     const forgetPlans = async (client: pg.Client) => {
       const unit = model.sqlUnits.find((u) =>
@@ -1177,7 +1212,10 @@ describe("record set kernel", () => {
     it("a set with every pattern joins by the whole key on the eighth call", async () => {
       const client = tx.client()
       await seeded(client, async () => {
-        await grow(client, 1, 100_000)
+        await growTenants(client)
+        // Дешеві виклики інших тестів лишили б середню ціну плану зі сталими
+        // низькою, і узагальнений не обирався б ніколи.
+        await forgetPlans(client)
         const plans = await plansOf(
           client,
           change(Array.from({ length: 500 }, (_, i) => i + 1)),
@@ -1205,7 +1243,10 @@ describe("record set kernel", () => {
             ),
             JSON.stringify(nodes[0])
           ).toEqual([])
-          expect(text(["Join Filter"])).not.toMatch(/ OR /)
+          // Незгорнутий прапорець поєднання — параметр узагальненого плану.
+          expect(`${access} ${filter} ${text(["Join Filter"])}`).not.toMatch(
+            /\$\d/
+          )
         }
       })
     }, 120_000)
@@ -1215,18 +1256,7 @@ describe("record set kernel", () => {
     it("reads a set with an unnamed dimension through the scope of the key index", async () => {
       const client = tx.client()
       await seeded(client, async () => {
-        await grow(client, 1, 10_000)
-        for (let i = 0; i < 9; i++) {
-          const org = randomUUID()
-          await insert(client, "organization", { id: org })
-          await client.query(
-            `INSERT INTO public.${SUBJECT_PRICE_TABLE} (org_id, period, price)
-           SELECT $1, '1900-01-01 00:00+00'::timestamptz + (i || ' days')::interval, 1
-           FROM generate_series(1, 10000) i`,
-            [org]
-          )
-        }
-        await client.query(`ANALYZE public.${SUBJECT_PRICE_TABLE}`)
+        await growTenants(client)
         const index = model.physical.tables
           .find((t) => t.name === SUBJECT_PRICE_TABLE)!
           .uniques.find((u) => u.columns.join() === KEY.join())!.name

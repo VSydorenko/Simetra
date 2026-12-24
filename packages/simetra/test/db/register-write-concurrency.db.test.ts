@@ -199,7 +199,8 @@ async function behind(
   try {
     await before(first)
     pending = command(second, user, write)
-    await waitForLock(observer, pids[1]!)
+    // Команда, що не чекає, теж кінець: про неї скаже вміст бази.
+    await Promise.race([waitForLock(observer, pids[1]!), pending])
     if (table !== undefined) {
       const { rows } = await observer.query(
         "SELECT l.relation::regclass::text AS name FROM pg_locks l WHERE l.pid = $1 AND NOT l.granted",
