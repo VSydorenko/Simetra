@@ -51,7 +51,8 @@ export interface AgentOauth {
    * The paths of the authorization server, matched exactly; any other path is
    * 404 before the library. Holds every guard of them: the request is pinned
    * to `origin`, client `X-Forwarded-*` and `Forwarded` are dropped,
-   * `resource` on `/token` is checked before the library.
+   * `resource` on `/token` is checked before the library, 413 over the limit
+   * of its body (56 KB). An error of the request body stream is thrown as is.
    */
   fetch(request: Request): Promise<Response>
   /**

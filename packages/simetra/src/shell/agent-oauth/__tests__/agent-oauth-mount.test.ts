@@ -118,6 +118,150 @@ describe("withAgentOauth", () => {
     expect(s.seen).toHaveLength(1)
   })
 
+  describe("/token body limit (Р-1308-4)", () => {
+    // Літерал, а не константа ядра: межа — читання тіла самої бібліотеки
+    const LIMIT = 57_344
+    const CHUNK = 1_024
+    const FORM = "application/x-www-form-urlencoded"
+
+    /** Тіло кусками по `CHUNK` на запит читача; рахує видані куски й скасування. */
+    function chunked(total: number, failure?: Error) {
+      const cancelled = vi.fn()
+      let sent = 0
+      let pulls = 0
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            pulls++
+            if (sent < total) {
+              const size = Math.min(CHUNK, total - sent)
+              sent += size
+              controller.enqueue(new Uint8Array(size).fill(97))
+            } else if (failure !== undefined) controller.error(failure)
+            else controller.close()
+          },
+          cancel: cancelled,
+        },
+        { highWaterMark: 0 }
+      )
+      return { stream, cancelled, pulls: () => pulls }
+    }
+
+    const streamed = (
+      body: ReadableStream<Uint8Array>,
+      headers: Record<string, string> = { "content-type": FORM }
+    ) =>
+      new Request(`${ORIGIN}/token`, {
+        method: "POST",
+        headers,
+        body,
+        duplex: "half",
+      } as RequestInit & { duplex: "half" })
+
+    async function expectTooLarge(response: Response) {
+      expect(response.status).toBe(413)
+      expect(response.headers.get("cache-control")).toBe("no-store")
+      expect(await response.json()).toEqual({
+        error: "invalid_request",
+        error_description: expect.stringContaining(
+          "(agent-oauth.token-body-too-large)"
+        ),
+      })
+    }
+
+    it.each<[string, Record<string, string>]>([
+      ["without content-length", {}],
+      ["with its content-length", { "content-length": "57344" }],
+      ["with a content-length below the body", { "content-length": "10" }],
+      ["with transfer-encoding", { "transfer-encoding": "chunked" }],
+    ])(
+      "hands exactly the limit to the library %s: same bytes and type, their own length",
+      async (_n, headers) => {
+        const s = stub()
+        const body = chunked(LIMIT)
+        const response = await s.core(
+          streamed(body.stream, { "content-type": FORM, ...headers })
+        )
+        expect(await response.text()).toBe("library")
+        const seen = s.seen[0]!
+        // Запит із прочитаним тілом закріплений так само, як решта
+        expect(seen.headers.get("host")).toBe("app.test")
+        expect(seen.headers.get("content-type")).toBe(FORM)
+        expect(seen.headers.get("content-length")).toBe("57344")
+        expect(seen.headers.get("transfer-encoding")).toBeNull()
+        expect(await seen.text()).toBe("a".repeat(LIMIT))
+        expect(body.cancelled).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each<[string, Record<string, string>]>([
+      ["without content-length", { "content-type": FORM }],
+      [
+        "with a content-length that lies",
+        { "content-type": FORM, "content-length": "10" },
+      ],
+      [
+        "with a content-length that is not a number",
+        { "content-type": FORM, "content-length": "many" },
+      ],
+      ["of another content type", { "content-type": "application/json" }],
+      ["without a content type", {}],
+    ])("refuses one byte more %s", async (_n, headers) => {
+      const s = stub()
+      await expectTooLarge(
+        await s.core(streamed(chunked(LIMIT + 1).stream, headers))
+      )
+      expect(s.seen).toHaveLength(0)
+    })
+
+    it("stops reading as soon as the limit is crossed and cancels the rest", async () => {
+      const s = stub()
+      const body = chunked(LIMIT * 4)
+      await expectTooLarge(await s.core(streamed(body.stream)))
+      // 56 кусків — рівно межа, 57-й її переходить
+      expect(body.pulls()).toBe(57)
+      expect(body.cancelled).toHaveBeenCalledOnce()
+      expect(s.seen).toHaveLength(0)
+    })
+
+    it("refuses a content-length over the limit without reading the body", async () => {
+      const s = stub()
+      const body = chunked(10)
+      await expectTooLarge(
+        await s.core(
+          streamed(body.stream, {
+            "content-type": FORM,
+            "content-length": "57345",
+          })
+        )
+      )
+      expect(body.pulls()).toBe(0)
+      expect(s.seen).toHaveLength(0)
+    })
+
+    // Менша межа host-а рве потік своєю помилкою, і відповідає на неї host
+    it.each([FORM, "application/json"])(
+      "an error of the body stream reaches the caller as the same object (%s)",
+      async (type) => {
+        const s = stub()
+        const hostLimit = new Error("host limit")
+        await expect(
+          s.core(
+            streamed(chunked(CHUNK, hostLimit).stream, { "content-type": type })
+          )
+        ).rejects.toBe(hostLimit)
+        expect(s.seen).toHaveLength(0)
+      }
+    )
+
+    it("leaves a POST without a body as it came", async () => {
+      const s = stub()
+      await s.core(new Request(`${ORIGIN}/token`, { method: "POST" }))
+      expect(s.seen[0]!.body).toBeNull()
+      expect(s.seen[0]!.headers.get("content-length")).toBeNull()
+    })
+  })
+
   it("pins the request to the app origin: host and forwarded headers are its own", async () => {
     const s = stub()
     await s.core(
@@ -313,6 +457,20 @@ describe("host pinning over the real library (architect ruling)", () => {
     expect(response.status).toBe(303)
     for (const cookie of response.headers.getSetCookie())
       expect(cookie).not.toMatch(/;\s*secure/i)
+  })
+
+  // Межа ядра й бібліотеки одна: тіло рівно на межі бібліотека ще розбирає
+  it("the real library parses a /token body of exactly the limit", async () => {
+    const fetch = realMount(ORIGIN)
+    const answer = async (form: string) => {
+      const response = await fetch(tokenRequest(form))
+      return { status: response.status, body: await response.json() }
+    }
+    const form = "grant_type=no_such_grant&client_id=c&pad="
+    const short = await answer(form)
+    expect(short.status).toBeGreaterThanOrEqual(400)
+    expect(JSON.stringify(short.body)).not.toContain("failed to parse")
+    expect(await answer(form.padEnd(57_344, "a"))).toEqual(short)
   })
 
   it("the core over the real library refuses a path its router would accept", async () => {
