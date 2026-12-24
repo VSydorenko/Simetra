@@ -1621,6 +1621,58 @@ describe("core model regressions", () => {
     }
   )
 
+  // Місце ключа вирішує рядок відповіді, а не рядок сховища, і перша його поява
+  // у відповіді: закріплені сиди профілів цих станів не досягають.
+  it.each([
+    {
+      why: "a page answers with an older row than the stored one",
+      over: false,
+      steps: [
+        { t: "sub", v: 11 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "page", w: 0, dir: "after" },
+        { t: "edit", k: 2, title: 0 },
+        { t: "sub", v: 1 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "stale", at: 0 },
+      ],
+    },
+    {
+      why: "a load over the limit answers a key twice",
+      over: true,
+      steps: [
+        { t: "sub", v: 5 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "edit", k: 0, title: 3 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+  ] satisfies { why: string; over: boolean; steps: Step[] }[])(
+    "judges a key by the answer row that placed it: $why",
+    async ({ over, steps }) => {
+      await withJitter(1, () =>
+        modelRun(
+          runModel(
+            steps,
+            false,
+            "full",
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            {
+              beforeWrite: false,
+              wide: over ? { fullLimit: WIDE_FULL_LIMIT } : {},
+            }
+          )
+        )
+      )
+    }
+  )
+
   // #361: ТЧ власника тримала рядок, картку показано зі сховища, ТЧ відпущено,
   // рядок на сервері змінився без сигналу. Кроками, а не сидом: шлях сида
   // залежить від генератора.
