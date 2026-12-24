@@ -1114,6 +1114,35 @@ describe("messages catalog", () => {
     }
   })
 
+  it.each([
+    [
+      "subscription.handler-assigns-scope",
+      { function: "app.stamp", problem: "new.org_id" },
+      ["app.stamp", "(new.org_id)", "the command names the scope"],
+      "pass the scope in the values of create",
+    ],
+    [
+      "subscription.source-movements",
+      { source: "AccumulationRegister.Stock", event: "beforeDelete" },
+      [
+        "A beforeDelete subscription",
+        "AccumulationRegister.Stock",
+        "only the movement query",
+      ],
+      "use an onWrite or onDelete subscription",
+    ],
+  ] as const)(
+    "%s names the problem, the rule and the way out",
+    (code, params, rule, fix) => {
+      const { message, hint } = localize(
+        diagnostic(code, "a.meta.json", "/handler", params),
+        "en"
+      )
+      for (const part of rule) expect(message).toContain(part)
+      expect(hint).toContain(fix)
+    }
+  )
+
   it("identity.name-reserved tells the key of tabular sections from a standard element", () => {
     const params = { name: "tabularSections", kind: "Catalog" }
     const at = (extra: object) =>
