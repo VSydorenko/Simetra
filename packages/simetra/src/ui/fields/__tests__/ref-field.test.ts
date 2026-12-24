@@ -333,10 +333,11 @@ describe("RefField — the chosen value", () => {
 
   it("access lost to the target leaves no presentation in the document", async () => {
     const o = await mount({
-      value: key(3),
       target: client({ rights: catalogRights() }),
       rowScope: { kind: "org", value: S },
     })
+    await open(o)
+    await click("Beta")
     expect(o.input.value).toBe("Beta")
     await act(() => o.events.accessLost())
     await flush()
@@ -398,9 +399,12 @@ describe("RefField — choosing", () => {
     expect(o.input.value).toBe("")
   })
 
-  it.each(["Escape", "Enter"])(
-    "%s after erasing the text of a NOT NULL column gives the label back at once",
-    async (name) => {
+  it.each([
+    ["Escape", "Beta"],
+    ["Enter", ""],
+  ])(
+    "%s after erasing the text of a NOT NULL column leaves %j in the field",
+    async (name, left) => {
       const o = await mount({
         value: key(3),
         target: client(UNSCOPED),
@@ -410,10 +414,22 @@ describe("RefField — choosing", () => {
       expect(o.input.value).toBe("")
       await press(o, name)
       expect(document.activeElement).toBe(o.input)
-      expect(o.input.value).toBe("Beta")
+      expect(o.input.value).toBe(left)
       expect(o.changes).toEqual([])
     }
   )
+
+  it("Enter with no highlighted row keeps the list and the typed text", async () => {
+    vi.useFakeTimers()
+    const o = await mount({ value: key(3), target: client(UNSCOPED) })
+    await type(o, "Al")
+    await pause()
+    await press(o, "Enter")
+    expect(screen.getByRole("listbox")).toBeTruthy()
+    expect(o.input.value).toBe("Al")
+    expect(offered()).toEqual(["Alpha", "Alto"])
+    expect(o.changes).toEqual([])
+  })
 
   it("erased text keeps the value of a NOT NULL column", async () => {
     const o = await mount({
@@ -584,6 +600,64 @@ describe("RefField — what the list does not offer", () => {
   })
 })
 
+describe("RefField — the highlighted row and a list that changes", () => {
+  const highlighted = (o: Mounted) =>
+    document.getElementById(o.input.getAttribute("aria-activedescendant") ?? "")
+      ?.textContent
+  const mark = async (o: Mounted, n: number, value: boolean) => {
+    await act(() =>
+      o.events.foreignChange(CLIENT, key(n), { deletion_mark: value })
+    )
+    await flush()
+  }
+  // Права й скоуп — щоб чужа зміна рядка дійшла до клієнта.
+  const mountSeen = () =>
+    mount({
+      target: client({ rights: catalogRights() }),
+      rowScope: { kind: "org", value: S },
+    })
+  /** Walks the list with the arrow down to `name`. */
+  const walkTo = async (o: Mounted, name: string) => {
+    for (let step = 0; step < 4 && highlighted(o) !== name; step++) {
+      await press(o, "ArrowDown")
+    }
+    expect(highlighted(o)).toBe(name)
+  }
+
+  it("Enter after the highlighted row left chooses nothing", async () => {
+    const o = await mountSeen()
+    await open(o)
+    await walkTo(o, "Alto")
+    await mark(o, 2, true)
+    expect(offered()).toEqual(["Alpha", "Beta"])
+    expect(highlighted(o)).toBeUndefined()
+    await press(o, "Enter")
+    expect(o.changes).toEqual([])
+  })
+
+  it("Enter after a row above left chooses the highlighted row", async () => {
+    const o = await mountSeen()
+    await open(o)
+    await walkTo(o, "Alto")
+    await mark(o, 1, true)
+    expect(offered()).toEqual(["Alto", "Beta"])
+    await press(o, "Enter")
+    expect(o.changes).toEqual([key(2)])
+  })
+
+  it("Enter after a row appeared above chooses the highlighted row", async () => {
+    const o = await mountSeen()
+    await open(o)
+    await mark(o, 1, true)
+    expect(offered()).toEqual(["Alto", "Beta"])
+    await walkTo(o, "Alto")
+    await mark(o, 1, false)
+    expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
+    await press(o, "Enter")
+    expect(o.changes).toEqual([key(2)])
+  })
+})
+
 describe("RefField — reads", () => {
   it("one view per pause, not per letter; none after the list closes", async () => {
     vi.useFakeTimers()
@@ -737,11 +811,13 @@ describe("RefField — states of the list", () => {
     await flush()
     expect(status()).toContain("Could not load the matches")
     o.fake.mode = "auto"
-    await act(
-      async () =>
-        void fireEvent.click(screen.getByRole("button", { name: "Retry" }))
-    )
+    const retry = screen.getByRole("button", { name: "Retry" })
+    act(() => retry.focus())
+    expect(document.activeElement).toBe(retry)
+    await act(async () => void fireEvent.click(retry))
     await flush()
+    // Кнопка зникла разом зі збоєм: фокус — у полі, а не на `body`.
+    expect(document.activeElement).toBe(o.input)
     expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
   })
 

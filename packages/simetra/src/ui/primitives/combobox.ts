@@ -6,6 +6,7 @@ import {
   useContext,
   type ReactElement,
   type ReactNode,
+  type Ref,
 } from "react"
 import { labelIdOf, type FieldControl } from "./field"
 
@@ -23,6 +24,8 @@ export interface ComboboxProps extends FieldControl {
    * refuses: the value stays and the list stays as it is.
    */
   onChoose(value: string | null): boolean
+  /** The text input, for a caller that gives the focus back to it. */
+  inputRef?: Ref<HTMLInputElement>
   name?: string
   disabled?: boolean
   "data-field"?: string
@@ -49,6 +52,7 @@ export function Combobox(props: ComboboxProps): ReactElement {
     onOpenChange,
     onType,
     onChoose,
+    inputRef,
     name,
     disabled,
     children,
@@ -61,7 +65,20 @@ export function Combobox(props: ComboboxProps): ReactElement {
       value,
       inputValue: text,
       open,
-      onOpenChange,
+      onOpenChange: (next, details) => {
+        // Enter без підсвіченого пункту Base UI закриває перелік, і набране
+        // пропало б.
+        if (
+          !next &&
+          details.reason === "none" &&
+          "key" in details.event &&
+          details.event.key === "Enter"
+        ) {
+          details.cancel()
+          return
+        }
+        onOpenChange(next)
+      },
       name,
       disabled,
       onInputValueChange: (next, details) => {
@@ -81,16 +98,16 @@ export function Combobox(props: ComboboxProps): ReactElement {
     },
     createElement(BaseCombobox.Input, {
       ...input,
+      ref: inputRef,
       id,
       className: "simetra-input",
       // Стирання тексту переліку не відкриває, тож без цих двох відхилене
-      // очищення лишило б поле порожнім.
+      // очищення лишило б поле порожнім і після виходу з нього.
       onBlur: () => {
         if (!open) onOpenChange(false)
       },
       onKeyDown: (event) => {
-        if (open) return
-        if (event.key === "Escape" || event.key === "Enter") onOpenChange(false)
+        if (!open && event.key === "Escape") onOpenChange(false)
       },
     }),
     createElement(
@@ -120,7 +137,13 @@ export function Combobox(props: ComboboxProps): ReactElement {
 }
 
 export interface ComboboxListProps {
-  items: readonly { value: string; label: string }[]
+  /**
+   * `index` is the place of an item that does not move while the list is
+   * open. The highlight holds a place, so without it a row that leaves or
+   * appears above moves the highlight to another item. Give it to every item
+   * or to none.
+   */
+  items: readonly { value: string; label: string; index?: number }[]
 }
 
 /** The matches; the keyboard walks them from the input. */
@@ -134,6 +157,7 @@ export function ComboboxList({ items }: ComboboxListProps): ReactElement {
         {
           key: item.value,
           value: item.value,
+          index: item.index,
           className: "simetra-select__item",
         },
         createElement(

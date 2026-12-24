@@ -2,9 +2,11 @@ import {
   createElement,
   Fragment,
   useEffect,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react"
 import {
   useCan,
@@ -86,8 +88,10 @@ function RefPicker({
         refPresentation(given ?? card.row ?? null, entry) || key
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState<string | null>(null)
+  const input = useRef<HTMLInputElement>(null)
   return createElement(Combobox, {
     ...control,
+    inputRef: input,
     name: attribute.name,
     "data-field": attribute.name,
     disabled,
@@ -113,6 +117,7 @@ function RefPicker({
           rowScope,
           text: typed ?? "",
           right,
+          input,
         })
       : null,
   })
@@ -123,6 +128,8 @@ interface MatchesProps {
   entry: CatalogEntry
   rowScope: RowScope | null | undefined
   text: string
+  /** The input of the field: the focus returns there from the list. */
+  input: RefObject<HTMLInputElement | null>
 }
 
 function Matches({
@@ -148,6 +155,7 @@ function Found({
   entry,
   rowScope,
   text,
+  input,
   base,
 }: MatchesProps & {
   base: Extract<RefQuery, { state: "query" }>
@@ -177,9 +185,14 @@ function Found({
   const sending = judged.state === "query" && sent !== text
   // Складу вигляду поле не довіряє: рядок, що вийшов із фільтра, стоїть у
   // ньому й далі.
+  const offerable = refRowTest(attribute, entry, rowScope)
+  // Місце пункту — місце рядка у вигляді, разом із відсіяними: підсвітка
+  // тримає місце, тож зсув віддав би її й `Enter` іншому рядку.
   const rows =
     judged.state === "query" && !sending
-      ? result.rows.filter(refRowTest(attribute, entry, rowScope))
+      ? result.rows.flatMap((row, index) =>
+          offerable(row) ? [{ row, index }] : []
+        )
       : []
 
   let said: MessageKey | undefined
@@ -200,11 +213,18 @@ function Found({
       null,
       said === undefined ? null : createElement(Said, { said }),
       said === "ref.failed"
-        ? createElement(Retry, { retry: result.refresh })
+        ? createElement(Retry, {
+            retry: () => {
+              // Кнопка зникає разом зі збоєм, і фокус упав би на `body`.
+              input.current?.focus()
+              result.refresh()
+            },
+          })
         : null
     ),
     createElement(ComboboxList, {
-      items: rows.map((row) => ({
+      items: rows.map(({ row, index }) => ({
+        index,
         value: row.key,
         label: refPresentation(row, entry),
       })),
