@@ -882,10 +882,11 @@ export interface Writer {
   hide(object: ObjectName, keys: readonly Key[]): void
   /**
    * A gap of the held `channel` (of every held channel when omitted) began:
-   * records its `gapAt` and marks its rows `stale` (`docs/architecture/realtime.md`
-   * «Відмова й розрив»). Marks
-   * are kept per channel; only an applied read lifts them — of a held channel
-   * one that started at or after its next join.
+   * records its `gapAt` and sets the internal gap mark on its rows
+   * (`docs/architecture/realtime.md` «Відмова й розрив»). The mark judges
+   * neither `writable` nor the row view. Marks are kept per channel; only an
+   * applied read lifts them — of a held channel one that started at or after
+   * its next join.
    */
   markDisconnected(channel?: string): void
   /**

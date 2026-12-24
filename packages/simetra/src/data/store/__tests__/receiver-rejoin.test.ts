@@ -841,16 +841,19 @@ describe("refusals and breaks", () => {
     expect(calls).not.toHaveBeenCalled()
   })
 
-  it("lifts the marks and purges in one commit: no frame shows a gap row without its mark", async () => {
+  it("a channel refused after a gap drops its rows in the same turn: no frame shows them", async () => {
     const h = await open(keysView(key(1)))
     h.transport.fail({ kind: "transport", channel })
     await settle()
+    expect(states(h)).toEqual(["gap"])
     const frames: string[][] = []
     h.handle.subscribe(() => frames.push(states(h)))
     h.transport.fail({ kind: "auth", channel })
+    // Синхронно, до будь-якої мікрозадачі: рядків без прав уже немає.
+    expect(states(h)).toEqual([])
     await settle()
     expect(frames.length).toBeGreaterThan(0)
-    for (const frame of frames) expect(frame).not.toContain("synced")
+    for (const frame of frames) expect(frame).toEqual([])
   })
 
   it("purges an unscoped object by ZERO_UUID", async () => {

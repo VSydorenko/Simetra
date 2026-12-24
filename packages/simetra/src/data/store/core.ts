@@ -383,7 +383,8 @@ export interface CoreSession {
    * Whether the row `key` of `object` may be edited now (`docs/architecture/client-data.md` «Публічний API читання»):
    * `"ok"` or the first reason in this order — `stale-client`
    * (the object is marked stale-client); `stale-row` (no row in the store);
-   * `removed`; `stale-row` (the row carries the stale mark); `hidden`;
+   * `removed`; `stale-row` (the row is known to be outdated: a version below
+   * the known one or a version epoch switch); `hidden`;
    * `stale-field` (`field` given: it is in the row's `staleFields`, or it is a
    * lazy field the row does not hold yet — a read `null` is held; without it:
    * any field is stale, an unread one does not count: a list never reads
