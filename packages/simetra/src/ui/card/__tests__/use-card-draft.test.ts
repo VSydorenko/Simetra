@@ -544,7 +544,10 @@ describe("useCardDraft — сховище чернетки", () => {
 
   // #1354: дія `cancel` чинна й над схованим рядком, тож другого натиску не треба.
   it("рядок став hidden між кадром і «Скасувати»: перший натиск знімає відмову й правки", async () => {
-    const o = await opened()
+    const rights = catalogRights()
+    const o = await opened(undefined, {
+      objects: OBJECTS.map((entry) => ({ ...entry, rights })),
+    })
     o.wire.replies.push(
       failedWrite({ code: "command.busy", fate: "not_applied" })
     )
@@ -552,9 +555,9 @@ describe("useCardDraft — сховище чернетки", () => {
     await acted(() => o.draft.current.save())
     const old = o.draft.current
     expect(old).toMatchObject({ state: "failed", canCancel: true })
-    await acted(() => {
-      // Несумісний клієнт ховає рядок; кадру картки до натиску немає.
-      serverEvents(runtime!).kernelChanged(TASK)
+    await act(async () => {
+      // Звуження прав ховає рядок; натиск — ще за старим кадром картки.
+      await serverEvents(runtime!).rightsNarrowed({ hold: true })
       old.cancel()
     })
     expect(o.draft.current).toMatchObject({
