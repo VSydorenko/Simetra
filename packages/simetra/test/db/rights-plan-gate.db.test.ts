@@ -1043,7 +1043,7 @@ describe("rights plan gate", () => {
                 )
           )
         ),
-        "rights and snapshot tables scanned per outer row"
+        "rights, membership and snapshot tables scanned per outer row"
       )
       .toEqual([])
   }
@@ -1272,7 +1272,32 @@ describe("rights plan gate", () => {
         bodies.some((p) => MEMBER_TABLES.every((t) => executes(p, t))),
         "the body reads the members"
       ).toBe(true)
-      if (snapshot)
+      if (snapshot) {
+        // Тіло бере й мої скоупи, і права, тож доказ — на кожен факт. Права
+        // читають і політики того самого запиту: прочитана таблиця їх входів ще
+        // не доводить, що знімок бере саме тіло, тож живих входів не має
+        // планувати жоден оператор.
+        expect(
+          [SNAPSHOT_TABLES.scopes.name, SNAPSHOT_TABLES.typed.name].filter(
+            (t) => !plans.some((p) => executes(p, t))
+          ),
+          "the snapshot branches of the scopes and the rights ran"
+        ).toEqual([])
+        expect(
+          plans.some((p) => executes(p, SNAPSHOT_TABLES.header.name)),
+          "the branch conditions read the header"
+        ).toBe(true)
+        expect
+          .soft(
+            plans.flatMap((p) =>
+              LIVE_INPUT_TABLES.some((t) => scansOf(p, t).length > 0) ||
+              LIVE_FACT_BRANCHES.some((branch) => liveBranch(p, branch))
+                ? [where(p)]
+                : []
+            ),
+            "the live branches are not planned with a snapshot"
+          )
+          .toEqual([])
         expect
           .soft(
             plans.flatMap((p) =>
@@ -1285,7 +1310,7 @@ describe("rights plan gate", () => {
             "snapshot tables read without an index"
           )
           .toEqual([])
-      else
+      } else
         expect
           .soft(
             plans.flatMap((p) =>
