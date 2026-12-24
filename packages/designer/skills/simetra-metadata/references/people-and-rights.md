@@ -767,6 +767,9 @@ role and a session user (a users catalog or a membership source):
   where you have `read` on the users catalog at extent `any`. A role of a scope
   opens that scope; a global role opens all your scopes. A session pinned to a
   scope is narrowed to it, also for a global role. `own` opens no other member.
+  A command accepts a new or changed reference only to a user the caller sees
+  (`command.invalid` otherwise): give a scope role whose holders pick colleagues
+  in a record `read` on the users catalog at extent `any`.
 
 Without any role (or without a session user: no users catalog and no
 membership source) no right opens a row: only
