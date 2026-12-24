@@ -1,4 +1,5 @@
 import {
+  ACT_REFUSED_ACTIONS,
   CommandFailure,
   COMMAND_ERROR_CODES,
   RETRYABLE_CODES,
@@ -71,8 +72,11 @@ const claims = session as SessionClaims
 // регістр, та їх опис): до — 41521 (дерево без зміни, база гілки), після —
 // 45452 символи → бюджет 47 725 (45452 × 1,05). Значення форм читання — у схемі
 // входу, джерело регістра — одне визначення в `$defs`: до — 45452, після —
-// 43659 символів → бюджет 47 725 − 1793 = 45 932.
-const AGENT_TOOLS_BUDGET = 45_932
+// 43659 символів → бюджет 47 725 − 1793 = 45 932. Правило версії (одне
+// визначення в `$defs` входів `write` і `remove`), дії проведення й мішаний
+// пакет `remove` в описах (#673, #1245): до — 44662 (база гілки), після —
+// 45764 символи → бюджет 48 053 (45764 × 1,05).
+const AGENT_TOOLS_BUDGET = 48_053
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -202,6 +206,32 @@ describe("descriptors", () => {
       write: writes,
       remove: writes,
     })
+  })
+
+  // Р-F3-14; #673: перелік дій виводиться з T0, тож дія без рядка в описі
+  // неможлива, а відмовленої агентові дії опис не пропонує.
+  it("описи write і remove називають рівно дії, які агент виконує", () => {
+    const textOf = (name: string) =>
+      tools.find((t) => t.name === name)!.description
+    expect(textOf("write")).toContain(
+      "{ action: 'create' | 'update' | 'publish' | 'unpublish' | 'post' | 'unpost', object, ... }"
+    )
+    expect(textOf("remove")).toContain("{ action: 'markDeletion' | 'delete', ")
+    for (const name of ["write", "remove"])
+      for (const action of ACT_REFUSED_ACTIONS)
+        expect(textOf(name)).not.toContain(action)
+  })
+
+  it("правило версії — одне визначення в схемі входу write і remove", () => {
+    for (const name of ["write", "remove"]) {
+      const schema = z.toJSONSchema(tools.find((t) => t.name === name)!.input)
+      const rule = schema.$defs?.ExpectedVersion?.description
+      expect(rule).toBeTruthy()
+      expect(
+        JSON.stringify(schema).split(JSON.stringify(rule)),
+        name
+      ).toHaveLength(2)
+    }
   })
 
   // Р-F3-14

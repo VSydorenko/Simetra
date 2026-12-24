@@ -27,7 +27,7 @@ import {
   setupRoots,
 } from "./harness"
 import { ID, catalog, rootCatalog, sample } from "./fixtures"
-import { STOCK, registerCatalog } from "./register-fixtures"
+import { DOC, STOCK, registerCatalog } from "./register-fixtures"
 
 const OPTED_IN = { rightsWrite: true }
 const NO_RIGHTS = { rightsWrite: false }
@@ -268,6 +268,17 @@ describe("agent core describe", () => {
     const role = objects.find((o) => o.object.name === "RightsRole")!
     expect(role.operations).toEqual(["create", "update", "markDeletion"])
     expect(role.verbs).toEqual(["write", "remove"])
+  })
+
+  // #673: дію пропонує лише об'єкт, чия операція є в каталозі рантайму.
+  it("post показує лише документ, що проводиться", async () => {
+    const { core: c } = await core(undefined, registerCatalog)
+    const entries = c.describe().objects
+    const operations = (name: string) =>
+      entries.find((o) => o.object.name === name)!.operations
+    expect(operations("Doc")).toContain("post")
+    expect(operations("Client")).not.toContain("post")
+    expect(c.describe(DOC).operations).toContain("post")
   })
 
   it("описує об'єкт явним переліком полів без внутрішніх фактів", async () => {

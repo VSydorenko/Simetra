@@ -20,7 +20,7 @@ import {
   type AgentToolResult,
   type AgentToolSuccess,
 } from "./result"
-import { batchVerb, operationVerb, type AgentVerb } from "./verbs"
+import { actionsOf, batchVerb, operationVerb, type AgentVerb } from "./verbs"
 import { AgentWriteRefused } from "./write-refusal"
 
 /** The default size limit of a result text: 20 000 tokens at about 2.2 characters. */
@@ -62,6 +62,10 @@ const WRITES: AgentToolAnnotations = {
   openWorldHint: false,
 }
 
+const REMOVE_ACTIONS = actionsOf("remove")
+const oneOf = (actions: readonly string[]) =>
+  actions.map((action) => `'${action}'`).join(" | ")
+
 // Уточнення — на вхідній схемі, тож `path` помилки веде до дії, яка не
 // пасує: пакет вужчий за ядро, де пакети кількох об'єктів лишаються для
 // designer. Інструмент обирає весь пакет, і текст відмови каже слати його
@@ -92,8 +96,7 @@ function narrowedBatch(verb: AgentVerb) {
         ctx.addIssue({
           code: "custom",
           path: ["operations", 0, "action"],
-          message:
-            "The batch marks or deletes nothing. The remove tool needs at least one markDeletion or delete: send the whole batch to the write tool",
+          message: `The batch marks or deletes nothing. The remove tool needs at least one ${REMOVE_ACTIONS.join(" or ")}: send the whole batch to the write tool`,
         })
     })
 }
@@ -133,15 +136,14 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   {
     name: "write",
     title: "Create or update rows",
-    description:
-      "Create and update rows of ONE object in one transaction. `operations` is a non-empty list of { action: 'create' | 'update' | 'publish' | 'unpublish', object, ... }; publish and unpublish take `id` and `expectedVersion`; a marked row cannot be published. An update needs `id` and `expectedVersion` (the version you read) and replaces the values and tabular sections it names. If another user changed the row, the call fails with command.conflict: read it again and resend. The result lists the written rows and changes; when it is too large the rows are cut to key and version and `truncated` is true, but the change is done. Do not repeat a write because of `truncated`.",
+    description: `Create, change, publish and post rows of ONE object in one transaction. \`operations\` is a non-empty list of { action: ${oneOf(actionsOf("write"))}, object, ... }; the input schema says when \`expectedVersion\` may be omitted. An update replaces the values and tabular sections it names; a marked row cannot be published; post makes the register movements of a document, unpost removes them. A batch that also marks or deletes goes whole to the remove tool. If another user changed the row, the call fails with command.conflict: read it again and resend. The result lists the written rows and changes; when it is too large the rows are cut to key and version and \`truncated\` is true, but the change is done. Do not repeat a write because of \`truncated\`.`,
     input: writeInput,
     annotations: WRITES,
   },
   {
     name: "remove",
     title: "Mark or delete rows",
-    description: `Mark rows of ONE object for deletion, unmark them, or delete them, in one transaction. \`operations\` is a non-empty list of { action: 'markDeletion' | 'delete', object, id, expectedVersion, ... }; markDeletion takes \`mark: true | false\` and applies to every subordinate row too (children in the hierarchy, rows it owns): \`changes\` lists them, and one refused row refuses the call. Reason \`subordinate\`: the user may not mark one of them, or its hook was refused a right. Reason \`subordinates-too-many\`: one call marks at most ${MARK_TARGETS_MAX} subordinate rows, all operations together (changes made by application hooks may lower that); mark in parts, one call per part, from the bottom up. Prefer markDeletion to delete: unmarking brings the rows back, though it does not restore publication and also clears marks set separately on subordinate rows. A row changed by another user fails with command.conflict: read it again and resend. When the result is too large the rows are cut to key and version and \`truncated\` is true, but the change is done. Do not repeat a remove because of \`truncated\`.`,
+    description: `Mark rows of ONE object for deletion, unmark them, or delete them, in one transaction. \`operations\` is a non-empty list with at least one { action: ${oneOf(REMOVE_ACTIONS)}, object, id, ... }; the actions of the write tool may stand in the same batch: to undo the posting of a document and mark it, send [{ action: 'unpost', object, id, expectedVersion }, { action: 'markDeletion', object, id, mark: true }] in one call. The input schema says when \`expectedVersion\` may be omitted. markDeletion takes \`mark: true | false\` and applies to every subordinate row too (children in the hierarchy, rows it owns): \`changes\` lists them, and one refused row refuses the call. Reason \`subordinate\`: the user may not mark one of them, or its hook was refused a right. Reason \`subordinates-too-many\`: one call marks at most ${MARK_TARGETS_MAX} subordinate rows, all operations together (changes made by application hooks may lower that); mark in parts, one call per part, from the bottom up. Prefer markDeletion to delete: unmarking brings the rows back, though it does not restore publication and also clears marks set separately on subordinate rows. A row changed by another user fails with command.conflict: read it again and resend. When the result is too large the rows are cut to key and version and \`truncated\` is true, but the change is done. Do not repeat a remove because of \`truncated\`.`,
     input: removeInput,
     annotations: WRITES,
   },

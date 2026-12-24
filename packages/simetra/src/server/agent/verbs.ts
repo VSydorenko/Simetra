@@ -1,4 +1,5 @@
 import {
+  isActRefused,
   OBJECT_OPERATIONS,
   type Batch,
   type ObjectOperation,
@@ -32,6 +33,13 @@ export const OPERATION_VERBS: Readonly<Record<ObjectOperation, AgentVerb>> = {
   issuePrincipalKey: "write",
   revokePrincipalKey: "write",
 }
+
+/** The actions of a verb an agent may run, in the order of `OBJECT_OPERATIONS`. */
+// Описи інструментів беруть перелік звідси: нова дія з'являється в них сама.
+export const actionsOf = (verb: AgentVerb): ObjectOperation[] =>
+  OBJECT_OPERATIONS.filter(
+    (action) => OPERATION_VERBS[action] === verb && !isActRefused(action)
+  )
 
 /** The verb of one operation. */
 // Бере операцію, а не назву дії: дієслово запису регістра залежить від режиму

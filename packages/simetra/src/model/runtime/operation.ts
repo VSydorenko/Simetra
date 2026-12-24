@@ -119,7 +119,15 @@ export const isStandardCommandOperation = (
 
 // `z.guid()`, а не `z.uuid()`: Postgres приймає UUID без RFC-варіанта.
 const rowIdSchema = z.guid()
-const expectedVersionSchema = z.int().min(1)
+// `id` на внутрішній схемі: обов'язкова й необов'язкова версія посилаються на
+// одне визначення, тож схема входу інструмента несе правило раз, у `$defs`.
+// Правило — згортка `chainStep` (`docs/architecture/posting.md` «Операції й
+// пакет»); чи версія обов'язкова сама по собі, каже форма операції.
+const expectedVersionSchema = z.int().min(1).meta({
+  id: "ExpectedVersion",
+  description:
+    "The row version you read. `delete`, `publish` and `unpublish` always need their own. `update`, `markDeletion`, `post` and `unpost` may omit it only when an earlier operation of the same batch on the same row gave a checked version: it created the row or named its version. An `update` with `expectedValues` needs its own too, checks those fields instead of it, and no later operation on the row may omit it.",
+})
 // Версія необов'язкова там, де операція може йти без CAS за версією
 // (проведення «Операції й пакет»): `update`, `markDeletion`, `post`, `unpost`.
 const optionalVersionSchema = expectedVersionSchema.optional()
