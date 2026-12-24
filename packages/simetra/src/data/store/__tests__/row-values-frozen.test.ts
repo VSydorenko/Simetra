@@ -8,7 +8,7 @@ import {
 import { DataError } from "../../errors"
 import { mergeVersioned } from "../object-store"
 import { rowFromMarker } from "../source"
-import type { ViewSpec } from "../types"
+import type { ServerRow, ViewSpec } from "../types"
 import {
   ORG,
   S,
@@ -130,6 +130,16 @@ describe("the confirmed values are read only at every level", () => {
     const copies = { title: tagged() }
     const row = rowFromMarker(entry, held, { known: 0, copies })
     expectReadOnly(row.values, "title")
+  })
+
+  // Тип — сторож нового входу: копія замороженого значення не заморожена.
+  it("a spread of frozen values is not frozen, and its type says so", () => {
+    const values = frozenValues({ title: tagged() })
+    const copy = { ...values, notes: "n" }
+    expect(Object.isFrozen(copy)).toBe(false)
+    // @ts-expect-error -- рядок будує лише `frozenValues`.
+    const row: ServerRow = { key: key(1), version: 1, values: copy }
+    expect(row.values).toBe(copy)
   })
 
   it("a row merged from two answers", () => {

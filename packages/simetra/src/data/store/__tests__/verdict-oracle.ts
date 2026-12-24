@@ -335,7 +335,7 @@ export async function verdictOf(input: Input): Promise<Verdict> {
     const kept = stored(epoch)
     const init: RestoredRow = {
       ...{ key: K1, state: "row", scope, version: 5, versionEpoch: E },
-      row: { ...kept, values: { ...kept.values, org: scope } },
+      row: { ...kept, values: frozenValues({ ...kept.values, org: scope }) },
       ...{ lazyVersions: new Map(), lazyIn: new Map(), stale: false },
     }
     write((s) => {
@@ -482,13 +482,13 @@ export async function verdictOf(input: Input): Promise<Verdict> {
       const marker = {
         ...held,
         version: copy === "version" ? 4 : held.version,
-        values: {
+        values: frozenValues({
           ...held.values,
           ...(copy === "field" ? { status: "open" } : {}),
           ...(copy === "value" ? { org: T } : {}),
-        },
+        }),
       }
-      const values = { ...marker.values, title: R }
+      const values = frozenValues({ ...marker.values, title: R })
       const epoch = copy === "epoch" ? E2 : E
       const marked = { ...marker, versionEpoch: epoch, values, marker }
       answered(marked, R)
@@ -537,7 +537,7 @@ export async function verdictOf(input: Input): Promise<Verdict> {
   act[kind]()
   if (input.then === "tail") {
     at(TAIL)
-    const values = { ...answer.values, version: 7, title: TAIL }
+    const values = frozenValues({ ...answer.values, version: 7, title: TAIL })
     answered({ ...answer, version: 7, values }, TAIL)
   }
   if (settled !== undefined)

@@ -83,6 +83,7 @@ export interface SignalTransport {
  *
  * The response belongs to the runtime: it freezes the values it takes in
  * place, without a copy. A transport that answers within its own process (a
- * cache, a test server) gives a fresh object or a copy, not its live state.
+ * cache, a test server) gives a fresh object or a copy, not its live state;
+ * an object it gives already frozen is frozen at every level.
  */
 export type DataTransport = (request: DataRequest) => Promise<DataResponse>

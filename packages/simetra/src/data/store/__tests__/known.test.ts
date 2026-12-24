@@ -57,7 +57,10 @@ const listRow = (
 /** The same row with its lazy field, as a card read brings it. */
 const cardRow = (k: Key, version: number): ServerRow => ({
   ...listRow(k, version),
-  values: { ...listRow(k, version).values, notes: `n${version}` },
+  values: frozenValues({
+    ...listRow(k, version).values,
+    notes: `n${version}`,
+  }),
 })
 
 /** A harness whose session is in the version epoch `EA`. */
@@ -136,7 +139,7 @@ describe("knownFor", () => {
       arrange(h) {
         const values = { ...listRow(K1, 1).values }
         delete values.status
-        hold(h, { ...listRow(K1, 1), values })
+        hold(h, { ...listRow(K1, 1), values: frozenValues(values) })
       },
     },
     {
@@ -565,7 +568,7 @@ describe("copies of a carrier carried by a partial marker", () => {
               {
                 ...server,
                 versionEpoch: EA,
-                values: { ...server.values, title: "old" },
+                values: frozenValues({ ...server.values, title: "old" }),
               },
             ],
             absent: [],
