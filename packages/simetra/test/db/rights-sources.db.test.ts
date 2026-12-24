@@ -344,6 +344,8 @@ const ADOPTED_CASES: Case[] = [
     "source-visible-users",
     (id) => [
       ["u7", set("simetra.rights_visible_users()"), ACTIVE_IN_A.map(id)],
+      // Членство в A без права на «Користувачах» — лише себе
+      ["u1", set("simetra.rights_visible_users()"), [id("u1")]],
     ],
   ],
   // Право читання «Користувачів» з прийнятого глобального джерела відкриває
