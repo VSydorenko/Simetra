@@ -136,12 +136,14 @@ describe("withAgentOauth", () => {
     expect(seen.url).toBe(`${ORIGIN}/authorize?x=1`)
     expect(seen.headers.get("host")).toBe("app.test")
     expect(seen.headers.get("x-forwarded-proto")).toBe("https")
-    expect(seen.headers.get("x-forwarded-for")).toBe("10.0.0.7")
+    // Адреси клієнта ядро не читає (Р-1308-3): її не бачить і бібліотека
+    expect(seen.headers.get("x-forwarded-for")).toBeNull()
+    expect(seen.headers.get("x-simetra-client-ip")).toBeNull()
     expect(seen.headers.get("x-forwarded-host")).toBeNull()
     expect(seen.headers.get("forwarded")).toBeNull()
   })
 
-  // Окремо від випадку вище: там адреса від entry перекриває клієнтську
+  // Окремо від випадку вище: лише `X-Forwarded-For`, без заголовка entry
   it("drops a client x-forwarded-for when the entry gave no address", async () => {
     const s = stub()
     await s.core(

@@ -5,7 +5,7 @@ import { AGENT_MCP_PATH, isAgentOauthPath } from "./paths"
 
 type Handler = (request: Request) => Response | Promise<Response>
 
-// Заголовок адреси клієнта, який ставить сам entry host-а
+// Внутрішній заголовок entry host-а з адресою клієнта: до бібліотеки не доходить
 const CLIENT_IP_HEADER = "x-simetra-client-ip"
 
 // Типи гранту, чий ресурс перевіряється до бібліотеки (Р-F4-7 і рішення
@@ -51,8 +51,9 @@ async function tokenResourceRefusal(
 /**
  * Запит, закріплений за походженням застосунку (рішення архітекторки): адреси
  * кінцевих точок бібліотека будує з `Host` і `X-Forwarded-*` запиту, тож
- * клієнтські стираються, а свої ставляться від канонічного походження. Адреса клієнта —
- * лише та, що визначив entry.
+ * клієнтські стираються, а свої ставляться від канонічного походження. Адреси
+ * клієнта ядро не читає й не ставить (Р-1308-3): частоту за адресою тримає
+ * вхід host-а.
  */
 export function pinnedToOrigin(request: Request, origin: string): Request {
   const canonical = new URL(origin)
@@ -60,12 +61,11 @@ export function pinnedToOrigin(request: Request, origin: string): Request {
   const headers = new Headers()
   for (const [name, value] of request.headers) {
     if (name.startsWith("x-forwarded-") || name === "forwarded") continue
+    if (name === CLIENT_IP_HEADER) continue
     headers.append(name, value)
   }
   headers.set("host", canonical.host)
   headers.set("x-forwarded-proto", canonical.protocol.slice(0, -1))
-  const client = request.headers.get(CLIENT_IP_HEADER)
-  if (client !== null) headers.set("x-forwarded-for", client)
   const hasBody =
     request.body !== null &&
     request.method !== "GET" &&
