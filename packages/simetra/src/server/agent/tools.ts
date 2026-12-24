@@ -107,20 +107,32 @@ const removeInput = narrowedBatch("remove")
 export const AGENT_TOOLS: readonly AgentTool[] = [
   {
     name: "describe",
-    title: "Describe objects",
+    title: "Describe objects and registers",
     description:
-      "List the objects of the application, or describe one object. Without `object` it returns the objects with their title, description, tools (verbs) and runtime operations; a long list is cut with `truncated` and `continuation.offset`, pass it as `offset` to get the next objects. With `object` ({ kind, name }) it returns that object's attributes (name, type, required, maxLength, enum values, Ref target), tabular sections, tools and operations. Call it first to learn the names and types that read, write and remove need. It does not judge access rights: the database does when you read or change data.",
+      "List the objects and registers of the application, or describe one of them. Without arguments it returns `objects` with their title, description, tools (verbs) and runtime operations, then `registers`; a long list is cut with `truncated` and `continuation.offset`, pass it as `offset` to get the next entries. With `object` ({ kind, name }) it returns that object's attributes (name, type, required, maxLength, enum values, Ref target), tabular sections, tools and operations. With `register` ({ kind, name }) it returns the fields of that register with their role (dimension, resource, attribute) and its `sources`: the value of `source` for read, the `parameters` that go into it, the columns a query may name and the key. Call it first to learn the names and types that read, write and remove need. It does not judge access rights: the database does when you read or change data.",
     input: z
       .strictObject({
         object: metadataRefSchema.optional(),
+        register: metadataRefSchema.optional(),
         offset: z.int().min(0).optional(),
       })
       .superRefine((value, ctx) => {
-        if (value.object !== undefined && value.offset !== undefined)
+        if (value.object !== undefined && value.register !== undefined)
+          ctx.addIssue({
+            code: "custom",
+            path: ["register"],
+            message:
+              "One call describes one object or one register; send object and register in separate calls",
+          })
+        if (
+          value.offset !== undefined &&
+          (value.object !== undefined || value.register !== undefined)
+        )
           ctx.addIssue({
             code: "custom",
             path: ["offset"],
-            message: "offset applies to the object list, not with object",
+            message:
+              "offset continues the list of objects and registers; remove it, or remove object and register to get the list",
           })
       }),
     annotations: READ_ONLY,
@@ -129,7 +141,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     name: "read",
     title: "Read data",
     description:
-      "Read data under the current user's rights. The input schema describes every form of `query` and every register `source`; moments are ISO with a time zone. Groups cover the visible rows of all your tenants: for one tenant name the scope attribute in `where`, for a total per tenant in `groupBy`. Sums over 'movements' ignore the movement kind sign and `active`: for balances and turnovers use a virtual table. A page over the size limit is cut from the end: the result has `truncated: true` and `continuation.offset` to pass as `offset` of the next call. Use describe to learn attribute names first.",
+      "Read data under the current user's rights. The input schema describes every form of `query` and every register `source`; moments are ISO with a time zone. Groups cover the visible rows of all your tenants: for one tenant name the scope attribute in `where`, for a total per tenant in `groupBy`. Sums over 'movements' ignore the movement kind sign and `active`: for balances and turnovers use a virtual table. A page over the size limit is cut from the end: the result has `truncated: true` and `continuation.offset` to pass as `offset` of the next call. Use describe first to learn the names of objects, registers, their attributes and sources.",
     input: z.strictObject({ query: readQuerySchema }),
     annotations: READ_ONLY,
   },
@@ -348,9 +360,21 @@ export function createToolCaller(
     const catalog = options.catalog()
     switch (tool.name) {
       case "describe": {
-        const { object, offset = 0 } = input as {
+        const {
+          object,
+          register,
+          offset = 0,
+        } = input as {
           object?: MetadataRef
+          register?: MetadataRef
           offset?: number
+        }
+        if (register !== undefined) {
+          const full: AgentToolSuccess = {
+            state: "done",
+            data: core.describe({ register }),
+          }
+          return fits(full) ? full : tooLarge("register description")
         }
         if (object !== undefined) {
           const full: AgentToolSuccess = {
@@ -359,25 +383,31 @@ export function createToolCaller(
           }
           return fits(full) ? full : tooLarge("object description")
         }
-        const { objects } = core.describe()
-        const rest = objects.slice(offset)
-        const full: AgentToolSuccess = {
-          state: "done",
-          data: { objects: rest },
+        const { objects, registers } = core.describe()
+        // Зсув наскрізний: спершу об'єкти, за ними регістри.
+        const page = (count: number) => {
+          const first = Math.max(0, offset - objects.length)
+          const end = Math.max(0, offset + count - objects.length)
+          return {
+            objects: objects.slice(offset, offset + count),
+            registers: registers.slice(first, end),
+          }
         }
+        const rest = Math.max(0, objects.length + registers.length - offset)
+        const full: AgentToolSuccess = { state: "done", data: page(rest) }
         if (fits(full)) return full
-        // Продовження — зсув, як у `read`: названий об'єкт агент назвати не
-        // може, поки не бачив, тож хвіст має бути досяжним сторінками.
-        // Менше одного об'єкта не лишаємо: порожня сторінка зациклила б агента.
+        // Продовження — зсув, як у `read`: назви агент не знає, поки
+        // її не бачив, тож хвіст має бути досяжним сторінками.
+        // Менше одного запису не лишаємо: порожня сторінка зациклила б агента.
         const build = (n: number): AgentToolSuccess => ({
           state: "done",
-          data: { objects: rest.slice(0, n) },
+          data: page(n),
           truncated: true,
           continuation: { offset: offset + n },
-          hint: "The list was cut to fit the size limit. Call describe again with continuation.offset as offset to see the next objects.",
+          hint: "The list was cut to fit the size limit. Call describe again with continuation.offset as offset to see the next entries.",
         })
-        const n = largest(1, rest.length - 1, (k) => fits(build(k)))
-        return n === undefined ? tooLarge("object") : build(n)
+        const n = largest(1, rest - 1, (k) => fits(build(k)))
+        return n === undefined ? tooLarge("list entry") : build(n)
       }
       case "read": {
         const { query } = input as { query: ReadQuery }

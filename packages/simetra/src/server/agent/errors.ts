@@ -140,7 +140,7 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
     "The input does not match the tool schema. Fix the field named in path and resend.",
   "catalog.unknown-tool": "There is no such tool. Use one of the listed tools.",
   "catalog.unknown-object":
-    "There is no such object. Call describe without arguments to list the objects.",
+    "There is no such object or register. Call describe without arguments to list both; name a register under `register`, not `object`.",
   "catalog.rights-write-refused":
     "This tool may not change rights. Ask the user to change them in the application.",
   "catalog.result-too-large":

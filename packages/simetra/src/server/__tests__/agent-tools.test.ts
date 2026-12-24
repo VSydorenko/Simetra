@@ -41,6 +41,7 @@ import {
   setup,
 } from "./harness"
 import { ID, catalog, rootCatalog } from "./fixtures"
+import { STOCK, recordsCatalog } from "./register-fixtures"
 
 const claims = session as SessionClaims
 
@@ -75,8 +76,10 @@ const claims = session as SessionClaims
 // 43659 символів → бюджет 47 725 − 1793 = 45 932. Правило версії (одне
 // визначення в `$defs` входів `write` і `remove`), дії проведення й мішаний
 // пакет `remove` в описах (#673, #1245): до — 44662 (база гілки), після —
-// 45764 символи → бюджет 48 053 (45764 × 1,05).
-const AGENT_TOOLS_BUDGET = 48_053
+// 45764 символи → бюджет 48 053 (45764 × 1,05). Регістри в `describe` (ключ
+// входу `register` і опис відповіді, #1155): до — 45764, після — 46712
+// символів → бюджет 49 048 (46712 × 1,05).
+const AGENT_TOOLS_BUDGET = 49_048
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -445,8 +448,8 @@ describe("describe tool", () => {
     expect(r.outcome).toBe("fix_input")
   })
 
-  it("перелік понад межу — сторінки за continuation.offset, кожен об'єкт рівно раз", async () => {
-    const f = fake({ maxResultChars: 400 })
+  it("перелік понад межу — сторінки за continuation.offset, кожен об'єкт і регістр рівно раз", async () => {
+    const f = fake({ maxResultChars: 400, catalog: recordsCatalog })
     const seen: string[] = []
     let offset: number | undefined
     let pages = 0
@@ -459,10 +462,16 @@ describe("describe tool", () => {
         )
       )
       expect(JSON.stringify(r).length).toBeLessThanOrEqual(400)
-      const page = (r.data as { objects: { object: { name: string } }[] })
-        .objects
+      const { objects, registers } = r.data as {
+        objects: { object: { name: string } }[]
+        registers: { register: { name: string } }[]
+      }
+      const page = [
+        ...objects.map((o) => o.object.name),
+        ...registers.map((x) => x.register.name),
+      ]
       expect(page.length).toBeGreaterThan(0)
-      seen.push(...page.map((o) => o.object.name))
+      seen.push(...page)
       if (r.truncated) {
         expect(r.hint).toContain("offset")
         expect(r.continuation).toEqual({ offset: seen.length })
@@ -474,21 +483,42 @@ describe("describe tool", () => {
       pages++
     } while (offset !== undefined)
     expect(pages).toBeGreaterThan(1)
-    expect(seen).toEqual(catalog.objects.map((o) => o.name))
+    expect(seen).toEqual([
+      ...recordsCatalog.objects.map((o) => o.name),
+      "Stock",
+      "Rates",
+      "Banner",
+    ])
   })
 
-  it("offset разом з object — invalid-input", async () => {
-    const f = fake()
-    const r = failed(
-      await f.tools.call(claims, "describe", { object: CLIENT, offset: 1 })
-    )
+  it.each([
+    ["object і offset", { object: CLIENT, offset: 1 }, "offset"],
+    ["register і offset", { register: STOCK, offset: 1 }, "offset"],
+    ["object і register", { object: CLIENT, register: STOCK }, "register"],
+  ])("%s разом — invalid-input", async (_, input, path) => {
+    const f = fake({ catalog: recordsCatalog })
+    const r = failed(await f.tools.call(claims, "describe", input))
     expect(r.code).toBe("catalog.invalid-input")
-    expect(r.path).toBe("offset")
+    expect(r.path).toBe(path)
+  })
+
+  it("register описує регістр; невідомий — catalog.unknown-object", async () => {
+    const one = ok(
+      await fake({ catalog: recordsCatalog }).tools.call(claims, "describe", {
+        register: STOCK,
+      })
+    )
+    expect(one.data).toMatchObject({ register: STOCK })
+    const r = failed(
+      await fake().tools.call(claims, "describe", { register: STOCK })
+    )
+    expect(r.code).toBe("catalog.unknown-object")
+    expect(r.outcome).toBe("fix_input")
   })
 
   it("offset поза переліком — порожня сторінка без помилки", async () => {
     const r = ok(await fake().tools.call(claims, "describe", { offset: 999 }))
-    expect((r.data as { objects: unknown[] }).objects).toEqual([])
+    expect(r.data).toEqual({ objects: [], registers: [] })
     expect(r.truncated).toBeUndefined()
   })
 })

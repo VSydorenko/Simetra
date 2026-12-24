@@ -444,13 +444,65 @@ describe("register read under the user's RLS", () => {
     ).toEqual({ rows: [] })
   })
 
-  it("the agent read: a register form under the user's rights", async () => {
+  // Мутації: `describe` без регістрів; ключ джерела колонками бази. Назви
+  // запиту — лише з `describe`; ключ опису судить база: умова за ним лишає
+  // рівно той рядок, з якого взято значення.
+  it("the agent read: every source by the names of describe, under the user's rights", async () => {
     const core = createAgentCore({ runtime: rt })
-    const result = (await core.read(
-      as("narrow"),
-      page({ virtualTable: "balance" }, inRegions(all))
-    )) as { rows: Record<string, unknown>[] }
-    expect(unique(sortedRegions(result.rows))).toEqual(shown)
+    const { registers } = core.describe()
+    expect(registers).toContainEqual({ register: HOURS })
+    const {
+      register,
+      fields,
+      sources: described,
+    } = core.describe({
+      register: HOURS,
+    })
+    const dimension = fields.find((f) => f.role === "dimension")!.name
+    expect(described.map((s) => s.source)).toEqual([
+      "movements",
+      { virtualTable: "balance" },
+      { virtualTable: "balanceAndTurnovers" },
+    ])
+    for (const { source, parameters, key } of described) {
+      const read = async (where: object) =>
+        (
+          (await core.read(as("narrow"), {
+            register,
+            source:
+              typeof source === "string"
+                ? source
+                : {
+                    ...source,
+                    // Обов'язкові лише межі періоду; `null` — відкрита.
+                    ...Object.fromEntries(
+                      parameters
+                        .filter((p) => p === "from" || p === "to")
+                        .map((p) => [p, null])
+                    ),
+                  },
+            where,
+            limit: 200,
+          } as Page)) as { rows: Record<string, unknown>[] }
+        ).rows
+      const label = JSON.stringify(source)
+      const rows = await read({ attribute: dimension, op: "in", value: all })
+      expect(unique(rows.map((r) => r[dimension] as string)), label).toEqual(
+        shown
+      )
+      expect(key.length, label).toBeGreaterThan(0)
+      expect(
+        await read({
+          // Порожній вимір ключа судить `isNull`: `eq` з `null` — відмова.
+          and: key.map((attribute) =>
+            rows[0]![attribute] === null
+              ? { attribute, op: "isNull" }
+              : { attribute, op: "eq", value: rows[0]![attribute] }
+          ),
+        }),
+        label
+      ).toEqual([rows[0]])
+    }
   })
 })
 
