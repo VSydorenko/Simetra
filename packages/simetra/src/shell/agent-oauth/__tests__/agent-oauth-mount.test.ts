@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { runInNewContext } from "node:vm"
 import { describe, expect, it, vi } from "vitest"
 import type { AgentOauthOptions } from "../contract"
 import { agentOauthOver } from "../core"
@@ -266,6 +267,25 @@ describe("withAgentOauth", () => {
       expect(pulls).toBe(1)
       expect(cancelled).toHaveBeenCalledOnce()
       expect(s.seen).toHaveLength(0)
+    })
+
+    // Host чи середовище тестів дає байти з іншого realm: тип той самий, а
+    // конструктор інший
+    it("takes bytes made in another realm", async () => {
+      const s = stub()
+      const foreign = runInNewContext(
+        `Uint8Array.from(${JSON.stringify([...Buffer.from("grant_type=x")])})`
+      ) as Uint8Array
+      expect(foreign).not.toBeInstanceOf(Uint8Array)
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(foreign)
+          controller.close()
+        },
+      })
+      await s.core(streamed(body))
+      expect(s.seen).toHaveLength(1)
+      expect(await s.seen[0]!.text()).toBe("grant_type=x")
     })
 
     // Менша межа host-а рве потік своєю помилкою, і відповідає на неї host
