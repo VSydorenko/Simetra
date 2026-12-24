@@ -228,6 +228,10 @@ function table(shape: OracleShape, qualified: string): CatalogTable {
   return found
 }
 
+/** Умова межі агента у формі, яку друкує каталог. */
+const AGENT_BOUNDARY =
+  "( SELECT (NOT COALESCE(((NULLIF(current_setting('request.jwt.claims'::text, true), ''::text))::jsonb ? 'act'::text), false)))"
+
 /**
  * Фікстура класу: SQL цілі, керовані схеми й проєкція властивості класу з
  * оракула. Тест вимагає `expected` і в цілі, і в тіні після round-trip:
@@ -245,6 +249,19 @@ export interface ClassFixture {
    * в цілі.
    */
   refused?: { code: string; schema: string; name?: string }[]
+  /** Що платформа законно додає прийнятій таблиці першим планом. */
+  gained?: Gain
+}
+
+/**
+ * Одиниці платформи, яких чужа база не мала: перший план після прийому створює
+ * рівно їх. Тексти — літерали: спільний із генератором рядок не помітив би його
+ * помилки.
+ */
+export interface Gain {
+  actions: string[]
+  identities: string[]
+  policies: OracleShape["policies"]
 }
 
 /**
@@ -519,6 +536,24 @@ export function classFixtures(): ClassFixture[] {
             permissive: true,
             roles: [user],
             using: `(owner_id = ${subject.deparsed})`,
+            check: null,
+          },
+        ],
+      },
+      // Межа агента (`docs/architecture/rights.md` «Act-as і закріплення»)
+      gained: {
+        actions: [
+          `CREATE POLICY "diary_agent" ON "app"."diary" AS RESTRICTIVE FOR ALL TO "simetra_anon", "simetra_command", "simetra_user" USING (${AGENT_BOUNDARY})`,
+        ],
+        identities: ["policy:app.diary.diary_agent"],
+        policies: [
+          {
+            table: "app.diary",
+            name: "diary_agent",
+            command: "*",
+            permissive: false,
+            roles: ["simetra_anon", "simetra_command", "simetra_user"],
+            using: AGENT_BOUNDARY,
             check: null,
           },
         ],
