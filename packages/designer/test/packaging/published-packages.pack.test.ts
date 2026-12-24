@@ -644,6 +644,7 @@ describe("simetra/data", () => {
       // Субшляхи peer-а названо поіменно: лише ті, що є в переліку T5
       "@base-ui/react/button",
       "@base-ui/react/select",
+      "@base-ui/react/combobox",
       // Межа ярусів дозволяє T5 імпортувати вниз; T0 залежить лише від `zod`,
       // а план вимагає кодек T0 (каталог клієнта) у хостах.
       "simetra/model",
@@ -656,6 +657,7 @@ describe("simetra/data", () => {
     expect(specifiers).toContain("@tanstack/react-virtual")
     expect(specifiers).toContain("@base-ui/react/button")
     expect(specifiers).toContain("@base-ui/react/select")
+    expect(specifiers).toContain("@base-ui/react/combobox")
     expect(specifiers).toContain("simetra/ui/model")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
   })

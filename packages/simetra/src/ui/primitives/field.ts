@@ -11,6 +11,11 @@ export interface FieldControl {
   "aria-invalid"?: boolean
 }
 
+/** The id of the label of the field whose control has `controlId`. */
+export function labelIdOf(controlId: string): string {
+  return `${controlId}-label`
+}
+
 /**
  * A field: the label, the control and the refusal under it. A function child
  * draws the control and spreads what it gets on it, so the label names the
@@ -31,7 +36,7 @@ export function Field(props: {
   const { label, error, labelBy = "for", children } = props
   const id = useId()
   const errorId = `${id}-error`
-  const labelId = `${id}-label`
+  const labelId = labelIdOf(id)
   const refused = error !== undefined
   const editable = typeof children === "function"
   const byId = editable && labelBy === "id"
@@ -42,7 +47,9 @@ export function Field(props: {
       "label",
       {
         className: "simetra-field__label",
-        id: byId ? labelId : undefined,
+        // Підпис має id і тоді, коли називає через `for`: ним називають те,
+        // чого `for` не дістає, як-от перелік поля.
+        id: editable ? labelId : undefined,
         // Показ значення не є контролом: `for` вів би в нікуди.
         htmlFor: editable && !byId ? id : undefined,
       },
