@@ -2,7 +2,7 @@
 
 Status: accepted 2026-12-24
 Decided by: architect
-Supersedes in part: [ADR-0076](0076-tabular-sections-own-store-full-replace.md) (друга форма зміни ТЧ — дельта рядка `addLine`, `updateLine`, `removeLine`)
+Supersedes in part: [ADR-0076](0076-tabular-sections-own-store-full-replace.md) (друга форма зміни ТЧ — дельта рядка `addLine`, `updateLine`, `removeLine`), [ADR-0168](0168-writer-perform-by-action-name.md) (дельти ТЧ поза чернеткою як джерело типізованих методів), [ADR-0170](0170-field-refusal-base-shown-actions-bound.md) (рішення 5 — клітинки бази `updateLine`)
 Doc: [Запис даних клієнта](../architecture/client-write.md), [Ядро даних клієнта](../architecture/client-data.md) «Сховища, власність рядка й версія»
 
 ## Context
