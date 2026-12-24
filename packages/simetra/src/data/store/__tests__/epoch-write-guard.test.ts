@@ -101,11 +101,6 @@ const ALLOWED: Record<string, string> = {
     "restores the epoch read from a snapshot",
   // Локальна мапа рядків відповіді, не стан: у сховище вони йдуть через `put`.
   "writer.ts readFullAgain row-value got.set": "a local map of answer rows",
-  // Рядок шапки з відповіді `run` дельти чекає `commit` її осідання на
-  // спробі, не в сховищі: туди його пише `finishDelta` через `writeBack` за
-  // правилом епох (`client-write.md` «Спроба й write-back», «Правило епохи write-back»).
-  "overlay.ts ranDelta row-value answer.row":
-    "the run's answer row held on the attempt until its settle writeBack",
   // Ціль `perform` — вхід викликача на шляху до журналу, а не рядок сховища.
   "perform.ts  epoch-shorthand context.overlay.update().versionEpoch":
     "passes the caller's epoch to the journal",

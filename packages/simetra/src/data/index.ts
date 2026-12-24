@@ -26,11 +26,7 @@ export { rowNewerThanBase } from "./store/epoch"
 export { mutationStatus, onMutationStatus } from "./store/mutation-status"
 export { DEFAULT_CORE_LIMITS } from "./store/types"
 export type { CanAnswer, CanOptions } from "./store/rights"
-export type {
-  CreateOptions,
-  UpdateLineOptions,
-  UpdateOptions,
-} from "./store/overlay"
+export type { CreateOptions, UpdateOptions } from "./store/overlay"
 export type {
   CoreSnapshot,
   FieldMutation,

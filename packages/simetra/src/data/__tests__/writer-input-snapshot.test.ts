@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import { catalogIndex, type CatalogEntry } from "simetra/model"
 import { createWriter, writerOf } from "../data-writer"
 import type { CoreSession } from "../store/core"
@@ -76,9 +76,6 @@ const stub = () => {
     create: record,
     markDeletion: record,
     perform: record,
-    addLine: record,
-    updateLine: record,
-    removeLine: record,
     defaults: record,
   } as unknown as CoreSession
   return { writer: createWriter(core, catalogIndex(ROOT_OBJECTS)), got }
@@ -179,13 +176,11 @@ describe("the input of the writer is judged and journaled as one snapshot", () =
     const on = (fields: object) => Object.assign(make(), fields) as never
     const base = on({ expectedVersion: 1, baseValues: { title: list } })
     writer.update(TASK, key(1), {}, base)
-    writer.updateLine(TASK, key(1), "lines", key(7), {}, base)
     writer.create(ORG, {}, on({ creatorMember: { user: list } }))
     writer.markDeletion(TASK, key(1), true, on({ expectedVersion: 1 }))
     list[0] = "x"
     const based = { expectedVersion: 1, baseValues: { title: ["a"] } }
     expect(got.map((args) => args.at(-1))).toStrictEqual([
-      based,
       based,
       { creatorMember: { user: ["a"] } },
       { expectedVersion: 1 },
@@ -197,18 +192,6 @@ describe("the input of the writer is judged and journaled as one snapshot", () =
     const options = { expectedVersion: 1 }
     writer.markDeletion(TASK, key(1), true, options)
     copied(got[0]![3], options)
-  })
-
-  it("values and baseValues of addLine and updateLine are copies", () => {
-    const { writer, got } = stub()
-    const values = { qty: 1 }
-    const options = { baseValues: { qty: 0 } }
-    writer.addLine(TASK, key(1), "lines", key(7), values)
-    writer.updateLine(TASK, key(1), "lines", key(7), values, options)
-    copied(got[0]![4], values)
-    copied(got[1]![4], values)
-    copied(got[1]![5], options)
-    copied((got[1]![5] as typeof options).baseValues, options.baseValues)
   })
 
   it("the targets of perform are copies, alone and in a selection", () => {
@@ -557,10 +540,10 @@ describe("the copy of a field is exact or a caller error", () => {
     },
   ])("$name is no part of the value", ({ make, own, data }) => {
     const { writer, got } = stub()
-    writer.addLine(TASK, key(1), "lines", key(7), { comment: make() } as never)
-    const { comment } = got[0]![4] as { comment: object }
-    expect(comment).toStrictEqual(data)
-    expect(Object.hasOwn(comment, own)).toBe(false)
+    writer.create(TASK, { title: make() } as never)
+    const { title } = got[0]![1] as { title: object }
+    expect(title).toStrictEqual(data)
+    expect(Object.hasOwn(title, own)).toBe(false)
   })
 })
 
@@ -571,7 +554,6 @@ describe("a value without a full copy is refused at the call", () => {
   const V1 = { expectedVersion: 1 }
   type Call = (w: W, record: never) => unknown
   const row = { key: key(1), ...V1 }
-  const line = [TASK, key(1), "lines", key(7)] as const
   // Вхід, де він (`on`), реквізит, який текст називає, і виклик.
   const calls = (
     [
@@ -605,24 +587,6 @@ describe("a value without a full copy is refused at the call", () => {
         `perform on ${ORG}`,
         "user",
         (w, r) => w.perform(ORG, "create", { new: true, creatorMember: r }),
-      ],
-      [
-        "values",
-        `addLine on ${TASK}.lines`,
-        "comment",
-        (w, r) => w.addLine(...line, r),
-      ],
-      [
-        "values",
-        `updateLine on ${TASK}.lines`,
-        "comment",
-        (w, r) => w.updateLine(...line, r, { baseValues: {} }),
-      ],
-      [
-        "baseValues",
-        `updateLine on ${TASK}.lines`,
-        "comment",
-        (w, r) => w.updateLine(...line, {}, { baseValues: r }),
       ],
     ] satisfies [string, string, string, Call][]
   ).map(([input, on, field, run]) => ({ input, on, field, run: run as Call }))
@@ -840,10 +804,10 @@ describe("the copy keeps the verdict on a value", () => {
     const { writer, got } = stub()
     const list = () => ({ title: [{ a: 1 }] }) as never
     const seen = (at: unknown) => (at as { title: [{ a: number }] }).title[0].a
-    const inputs = Array.from({ length: 8 }, list) as {
+    const inputs = Array.from({ length: 5 }, list) as {
       title: [{ a: number }]
     }[]
-    const [v0, m0, v1, m1, v2, v3, b3, b4] = inputs as never[]
+    const [v0, m0, v1, m1, b2] = inputs as never[]
     writer.create(TASK, v0!, { creatorMember: m0! })
     writer.perform(
       TASK,
@@ -853,104 +817,20 @@ describe("the copy keeps the verdict on a value", () => {
         values: v1!,
       }
     )
-    writer.addLine(TASK, key(1), "lines", key(7), v2!)
-    writer.updateLine(TASK, key(1), "lines", key(7), v3!, { baseValues: b3! })
-    writer.update(TASK, key(1), {}, { expectedVersion: 1, baseValues: b4! })
+    writer.update(TASK, key(1), {}, { expectedVersion: 1, baseValues: b2! })
     for (const input of inputs) input.title[0].a = 9
-    const [create, perform, add, line, update] = got as Record<
-      string,
-      unknown
-    >[][]
+    const [create, perform, update] = got as Record<string, unknown>[][]
     expect([
       seen(create![1]),
       seen(create![2]!.creatorMember),
       seen(perform![2]!.creatorMember),
       seen(perform![3]!.values),
-      seen(add![4]),
-      seen(line![4]),
-      seen(line![5]!.baseValues),
       seen(update![3]!.baseValues),
-    ]).toEqual(Array(8).fill(1))
+    ]).toEqual(Array(5).fill(1))
   })
 })
 
 describe("the base of an edit is a copy and a record", () => {
-  const L = key(901)
-  const JSON_COMMENT = OBJECTS.map((o) => ({
-    ...o,
-    tabularSections: o.tabularSections.map((s) => ({
-      ...s,
-      attributes: s.attributes.map((a) =>
-        a.name === "comment" ? { ...a, type: "Json" as const } : a
-      ),
-    })),
-  }))
-
-  // База рядка ТЧ на дріт не йде, тож кодування її не судить: чуже значення
-  // береже лише звірка в ядрі.
-  it.each([
-    { name: "a changed array", base: [1], foreign: [2], kept: true },
-    {
-      name: "undefined inside",
-      base: [{ a: 1, b: undefined }],
-      foreign: [{ a: 1 }],
-      kept: true,
-    },
-    { name: "NaN inside", base: [NaN], foreign: [null], kept: true },
-    { name: "a zero byte inside", base: ["a\0"], foreign: ["a"], kept: true },
-    { name: "a bigint inside", base: [1n], foreign: [1], kept: true },
-    {
-      name: "undefined over null",
-      base: undefined,
-      foreign: null,
-      kept: false,
-    },
-  ])(
-    "updateLine: $name in the base, the foreign value is kept: $kept",
-    async ({ name, base, foreign, kept }) => {
-      const h = await opened(JSON_COMMENT)
-      const line = (qty: number, comment: unknown) =>
-        h.fake.setLines(TASK, key(1), "lines", [
-          { ref: L, qty, comment } as never,
-        ])
-      line(1, [1])
-      const section = runtimeHandleOf(h.runtime).core.view({
-        kind: "section",
-        object: TASK,
-        owner: key(1),
-        section: "lines",
-      })
-      watch(section)
-      await vi.waitFor(() =>
-        expect(section.getSnapshot().section?.lines).toHaveLength(1)
-      )
-      h.wire.hold = true
-      const put = (values: object, baseValues: object) =>
-        h.writer.updateLine(TASK, key(1), "lines", L, values as never, {
-          baseValues: baseValues as never,
-        })
-      const first = put({ qty: 7 }, { qty: 1 })
-      await vi.waitFor(() => expect(h.sent()).not.toBe("[]"))
-      const second = put({ comment: "mine" }, { comment: base })
-      if (name === "a changed array") (base as number[])[0] = 2
-      line(5, foreign)
-      h.wire.hold = false
-      h.wire.release()
-      expect(await first.settled).toMatchObject({ ok: false })
-      expect(await second.settled).toMatchObject(
-        kept
-          ? {
-              ok: false,
-              error: { code: "command.conflict", reason: "fields" },
-            }
-          : { ok: true }
-      )
-      expect(h.fake.linesOf(TASK, key(1), "lines")).toMatchObject([
-        { qty: 5, comment: kept ? foreign : "mine" },
-      ])
-    }
-  )
-
   // Покриття судять за іменами полів, тож такий об'єкт пройшов би перевірку й
   // лишився б посиланням викликача: чуже, рівне зміненій базі, перезаписалось би.
   // Форму судять і за порожніх `values`, коли покривати нічого.
@@ -976,16 +856,6 @@ describe("the base of an edit is a copy and a record", () => {
           expectedVersion: 1,
           baseValues: make({ title: ["a"] }) as never,
         })
-      ).toThrow(refusal)
-      expect(() =>
-        h.writer.updateLine(
-          TASK,
-          key(1),
-          "lines",
-          key(7),
-          pick({ comment: "mine" }) as never,
-          { baseValues: make({ comment: "a" }) as never }
-        )
       ).toThrow(refusal)
       await settle()
       expect(h.sent()).toBe("[]")

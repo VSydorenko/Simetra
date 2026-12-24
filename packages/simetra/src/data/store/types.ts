@@ -53,7 +53,7 @@ export interface SectionLine {
   readonly key: Key
   /**
    * Read only: frozen at every level, as {@link RowView.values}. Change a copy
-   * (`structuredClone(value)`) and pass it to `DataWriter.updateLine`.
+   * (`structuredClone(value)`).
    */
   readonly values: FrozenValues
 }
@@ -115,11 +115,10 @@ export type MutationResult =
       /**
        * Per operation, next to `rows`: the version this own write left on its
        * row — the base of the next save. `rows` may carry a newer row, with a
-       * foreign change the user has not seen, and is not a base. A line delta
-       * gives the version of the owner row. `undefined` — nothing was sent (a
-       * local `noop`), the action leaves no row with a version, or the server
-       * answered in another row version epoch than the session's (also while
-       * no read has given one yet).
+       * foreign change the user has not seen, and is not a base. `undefined` —
+       * nothing was sent (a local `noop`), the action leaves no row with a
+       * version, or the server answered in another row version epoch than the
+       * session's (also while no read has given one yet).
        */
       readonly writtenVersions: readonly (number | undefined)[]
       /**

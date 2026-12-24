@@ -24,11 +24,7 @@ import {
   type RestoredRow,
   type RowEntry,
 } from "./object-store"
-import {
-  sectionConfirmed,
-  type OwnerScope,
-  type SectionEntry,
-} from "./section-store"
+import type { OwnerScope, SectionEntry } from "./section-store"
 import type { Scope, Session } from "./session"
 import type { Flight } from "./sync/flight"
 import type { Subset } from "./subsets"
@@ -236,11 +232,6 @@ export interface WriteReport {
   sectionRead?: number
   /** The write of a section read carried the header of its owner (row 22). */
   carriedHeader?: true
-  /**
-   * What the section read itself wrote is a confirmed section (`sectionConfirmed`):
-   * the proof of «section confirmed before a write».
-   */
-  sectionConfirmed?: boolean
 }
 
 /** Writes a read result inside one `commit`; `report` collects what step 7 records. */
@@ -1261,19 +1252,6 @@ async function readSection(
     // ТЧ, відкинута бар'єром знімка, не рухає `sectionRead`: її змонтований
     // вигляд читає її ще раз, уже після знімка (`client-data.md` «Сховища, власність рядка й версія», «Втрата доступу»).
     if (put === "barred" && report !== undefined) report.sectionRead = undefined
-    // Доказ вимоги «ТЧ підтверджено перед записом» (спека ядра §5.2) — лише з того, що
-    // записало саме це читання, за тим самим предикатом, яким старт дельти
-    // рядка судить сховище (`sectionConfirmed`): доказ, що старт відкинув би,
-    // зняв би вимогу й дав `conflict` без повтору. Розрив каналу
-    // (`disconnect`) шапки не знімає: версію щойно дала відповідь сервера.
-    if (report !== undefined)
-      report.sectionConfirmed =
-        put === "written" &&
-        sectionConfirmed(
-          o.rows.get(spec.owner),
-          o.sections.get(spec.owner, spec.section),
-          ctx.session.versions.current()
-        )
   }
 }
 

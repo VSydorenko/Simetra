@@ -77,10 +77,7 @@ it("a run of the journal model draws nothing at all", async () => {
   )
   for (const steps of runs) {
     await runJournal(steps, false)
-    await runHeader(
-      steps.filter((s) => s.t !== "line"),
-      false
-    )
+    await runHeader(steps, false)
   }
   expect(drawn).toEqual({ random: 0, ids: 0 })
 })

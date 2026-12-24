@@ -128,7 +128,6 @@ export const STEP_VERDICTS: Readonly<
   // `noop`: нічого не йде й у журнал не стає, тож судити є лише Б2.
   В19: ["Б2"],
   В20: ["прив'язка", "НТП: дія без run"],
-  В21: ["НТП (б)", "НТП: немає run"],
   В22: ["НТП (а)"],
   // Базу передано: очікуване клітинки відрізняється від даного викликачем.
   "В22.base": ["НТП (а)"],
@@ -173,7 +172,6 @@ export const STEP_CREDIT = {
   В18: "event",
   В19: "event",
   В20: "event",
-  В21: "event",
   В22: "cause",
   В23: "event",
   А1: "cause",
@@ -193,7 +191,6 @@ export const STEP_CREDIT = {
   "В18.unknown": "event",
   "В20.none": "event",
   "В20.now": "event",
-  "В21.cancel": "event",
   "В22.base": "event",
 } as const satisfies Readonly<Record<StepTag, "event" | "cause">>
 
@@ -299,7 +296,6 @@ const JUDGED_METHOD = {
   command: "update",
   overwrite: "update",
   repeat: "update",
-  line: "line",
   markDeletion: "markDeletion",
 } as const satisfies Record<CallMethod, JudgedCall["method"]>
 
@@ -308,7 +304,7 @@ const IN_FLIGHT: ReadonlySet<string> = new Set(["queued", "pending"])
 /**
  * The steps whose verdict names НВП (the plan's table «Кроки й вердикт»):
  * НВП is Ж3, which judges only the header property, so each of them gets a
- * judgement of Ж3 there. В21 (line deltas only) has no НВП by §5.8; В19 is a
+ * judgement of Ж3 there. В19 is a
  * local `noop`, never in the journal Ж3 judges (Б2 judges it).
  */
 export const NVP_STEPS: readonly Stimulus[] = [
@@ -424,8 +420,7 @@ export function journalJudges(): JournalJudges {
     const started = new Set<CallRecord>()
     /** The calls the user took out by an action that took effect. */
     const byUser = new Set<CallRecord>()
-    const fieldOf = (c: CallRecord) =>
-      c.method === "line" ? undefined : Object.keys(c.values)[0]
+    const fieldOf = (c: CallRecord) => Object.keys(c.values)[0]
     const adapt = (c: CallRecord): JudgedCall => {
       const before = new Map<
         JudgedCall,
@@ -442,7 +437,6 @@ export function journalJudges(): JournalJudges {
         seq: c.seq,
         key: c.key,
         method: JUDGED_METHOD[c.method],
-        line: c.line,
         values: c.values,
         base: c.baseValues,
         // База — теж мить: `baseOf` відпускає відмови, що вийшли, тож стирання,
@@ -597,25 +591,15 @@ export function journalJudges(): JournalJudges {
         // щойно ліг.
         for (const w of facts.writes.slice(writes.length)) {
           const by = w.author === "foreign" ? undefined : w.author.call
-          const line = by?.line
           writes.push({
             key: w.key,
             version: w.version,
             own: by === undefined ? undefined : j(by),
             fields: Object.keys(w.values),
-            cells:
-              w.author === "foreign"
-                ? (w.cells ?? [])
-                : line === undefined
-                  ? []
-                  : Object.keys(by!.values).map((field) => ({ line, field })),
             ...(w.prior === undefined
               ? {}
               : {
-                  prior: (f: string) =>
-                    line === undefined
-                      ? w.prior!.values[f]
-                      : w.prior!.lines.find((l) => l.ref === line)?.[f],
+                  prior: (f: string) => w.prior![f],
                 }),
           })
         }
@@ -670,7 +654,6 @@ export function journalJudges(): JournalJudges {
               (n) =>
                 n.seq > c.seq &&
                 n.key === c.key &&
-                n.method !== "line" &&
                 Object.hasOwn(n.values, field) &&
                 facts.inJournal(n)
             ),
@@ -733,16 +716,7 @@ export function journalJudges(): JournalJudges {
         judgeCovered(calls, verdict)
         judgeActions(calls, facts.rowOf, verdict)
         judgeSurface(calls, KEYS, facts.rowOf, verdict)
-        judgeNoRun(
-          calls,
-          (c) =>
-            confirmedCells(
-              c,
-              facts.rowOf(c.key),
-              c.line === undefined ? undefined : facts.lineOf(c.line)
-            ),
-          verdict
-        )
+        judgeNoRun(calls, (c) => confirmedCells(facts.rowOf(c.key)), verdict)
       },
     }
   }

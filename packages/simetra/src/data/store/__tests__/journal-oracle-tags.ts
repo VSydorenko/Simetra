@@ -45,7 +45,6 @@ export const STIMULI = [
   "В18",
   "В19",
   "В20",
-  "В21",
   "В22",
   "В23",
   "А1",
@@ -54,7 +53,7 @@ export const STIMULI = [
 ] as const
 export type Stimulus = (typeof STIMULI)[number]
 
-/** The variants of В7, В12, В15, В18, В20, В21 the spec names one by one. */
+/** The variants of В7, В12, В15, В18, В20 the spec names one by one. */
 export const SUB_STIMULI = [
   "В7.reread",
   "В14.write",
@@ -70,7 +69,6 @@ export const SUB_STIMULI = [
   "В18.unknown",
   "В20.none",
   "В20.now",
-  "В21.cancel",
   "В22.base",
 ] as const
 export type SubStimulus = (typeof SUB_STIMULI)[number]
@@ -91,30 +89,25 @@ const same = (a: unknown, b: unknown) =>
 
 /** A one-field `update` with `baseValues` (an autosave write, §5.3). */
 export const oneField = (c: CallRecord) =>
-  c.method !== "line" &&
   c.method !== "fields" &&
   c.method !== "command" &&
   c.baseValues !== undefined &&
   Object.keys(c.values).length === 1
 const fieldOf = (c: CallRecord) => Object.keys(c.values)[0]!
-const carries = (c: CallRecord, field: string) =>
-  c.method !== "line" && Object.hasOwn(c.values, field)
+const carries = (c: CallRecord, field: string) => Object.hasOwn(c.values, field)
 /** A refusal of the journal: its user has not acted (not `failed` with `dismiss` only). */
 const refusedNow = (facts: JournalFacts, c: CallRecord) => {
   const s = facts.statusOf(c)
   return s !== undefined && REFUSED.has(s.state) && facts.inJournal(c)
 }
 
-/** Successors of a predecessor in flight: В18, В21, В22 follow the predecessor. */
+/** Successors of a predecessor in flight: В18, В22 follow the predecessor. */
 const followed = new WeakMap<
   CallRecord,
-  { readonly kind: "В18" | "В21" | "В22"; readonly by: CallRecord }[]
+  { readonly kind: "В18" | "В22"; readonly by: CallRecord }[]
 >()
-const follow = (
-  pred: CallRecord,
-  kind: "В18" | "В21" | "В22",
-  by: CallRecord
-) => followed.set(pred, [...(followed.get(pred) ?? []), { kind, by }])
+const follow = (pred: CallRecord, kind: "В18" | "В22", by: CallRecord) =>
+  followed.set(pred, [...(followed.get(pred) ?? []), { kind, by }])
 /** The state each call had at the last count: a transition counts once. */
 const counted = new WeakMap<CallRecord, string | undefined>()
 /** No-base refusals a purge erased, by key: А2. */
@@ -160,19 +153,6 @@ export function countCall(facts: JournalFacts, made: CallRecord, tag: Tag) {
   }
   const erased = erasedNoBase.get(facts)?.get(made.key)
   if (erased !== undefined && erased.size >= 2) tag(made, "А2")
-  if (made.method === "line") {
-    const pred = [...live, ...refused].find(
-      (c) =>
-        c.method === "line" &&
-        c.line === made.line &&
-        Object.keys(made.values).some((f) => Object.hasOwn(c.values, f))
-    )
-    if (pred !== undefined) {
-      tag(made, "В21")
-      follow(pred, "В21", made)
-    }
-    return
-  }
   if (!oneField(made)) return
   const field = fieldOf(made)
   const base = made.baseValues![field]
@@ -344,7 +324,7 @@ export function countAct(
   const current = facts.statusOf(c)
   if (what === "retry" && current?.id === snap.status.id && current.retry)
     retriedAt.set(c, c.runs.length)
-  const field = c.method === "line" ? undefined : Object.keys(c.values)[0]
+  const field = Object.keys(c.values)[0]
   const rowNow = facts.rowOf(c.key)
   const serverOf = (row: ActionSnapshot["row"]) =>
     row === undefined ||
@@ -363,7 +343,6 @@ export function countAct(
     for (const f of followed.get(c) ?? []) {
       if (!IN_FLIGHT.has(facts.statusOf(f.by)?.state ?? "")) continue
       if (f.kind === "В18") tag(f.by, "В18.cancel")
-      if (f.kind === "В21") tag(f.by, "В21.cancel")
     }
   if (what === "dismiss" && unknownWithLiveSuccessor(facts, c))
     for (const f of followed.get(c) ?? [])

@@ -1722,7 +1722,6 @@ export async function revalidateViews(
         ...(outcome === "applied"
           ? { covered: ctx.registry.covered(entry.s) }
           : {}),
-        settledAt: ctx.now(),
       })
       if (outcome === "applied" && again)
         entry.verdict.again = repeatOf(flight, "R18")

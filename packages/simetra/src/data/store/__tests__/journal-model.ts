@@ -508,7 +508,6 @@ export function createWriteModel(deps: WriteModelDeps) {
         return c.key
       },
       method: c.action,
-      line: undefined,
       values: c.values,
       base: c.baseValues,
       status: () => statusOf(current(c)),
@@ -1613,10 +1612,7 @@ export function createWriteModel(deps: WriteModelDeps) {
    * An own `update` or `markDeletion` settled `ok`: its row is the last
    * confirmed row of the key (the `run` answer or the confirmation re-read).
    * `undefined` — the model does not see it: a cancelled attempt, a row the
-   * mark of the key hid, a re-read without a row. Line deltas (`client-write.md` «Дельта ТЧ», the
-   * header of their answer) are not modelled here: the write profile makes no
-   * line call yet; the step that adds one records its confirmation too, or
-   * the base of the queue run diverges from the core's `confirmed()`.
+   * mark of the key hid, a re-read without a row.
    */
   const noteOwnConfirm = (
     attempt: ModelAttempt,

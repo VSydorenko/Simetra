@@ -7,7 +7,7 @@ import { STORE, dataProgram, inlineProgram } from "./guard-program"
  * Страж виходу з журналу й осідання спроби (`docs/architecture/client-write.md`
  * «Черга ключа запису й доказ бази»). Запис, знятий з черги повз `leave`,
  * лишився б без виду виходу й збив би лічильник; спроба, осіла повз `settle`,
- * тримала б вимогу ТЧ й оренду. Правила — за символами type checker-а:
+ * тримала б оренду. Правила — за символами type checker-а:
  *
  * (exit) Масив `WriteQueue.entries` міняє лише `leave`. Поза ним дозволено
  *     читання: члени `ReadonlyArray`, індекс, `...`, `for…of`, `yield*` — і

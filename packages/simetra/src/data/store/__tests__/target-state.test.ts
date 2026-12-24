@@ -11,7 +11,6 @@ import {
   dropRequirementForDefect,
   inFlight,
   isVisible,
-  liftWithAttempt,
   promisedFrom,
   releaseTarget,
   requirementOf,
@@ -1067,113 +1066,48 @@ describe("TargetState: дрібні гарантії переходів", () => 
   })
 })
 
-describe("TargetState: ТЧ підтверджено перед записом (kernel spec §5.2)", () => {
-  const confirm = (
+describe("TargetState: повтор вимоги знімка прав (kernel spec §5.2)", () => {
+  const rights = (
     since: number,
     due: number | undefined = 100,
     attempt = 0
-  ): Requirement => ({ kind: "section-unconfirmed", since, due, attempt })
+  ): Requirement => ({ kind: "rights-unconfirmed", since, due, attempt })
   const read = (over: Partial<SettleInput> = {}) =>
     settle({
-      flight: "reread",
-      evidence: started(10),
+      flight: "service",
+      outcome: "failed",
+      evidence: undefined,
       epoch: 10,
-      sectionConfirmed: true,
       settledAt: 1000,
       ...over,
     })
-  const stands = (s: TargetState) => requirementOf(s, "section-unconfirmed")
+  const stands = (s: TargetState) => requirementOf(s, "rights-unconfirmed")
 
-  it("знімає застосоване власне читання ТЧ: старт не раніше since, записана підтверджена ТЧ", () => {
-    const lifted: Record<FlightKind, boolean> = {
-      load: true,
-      reread: true,
-      page: false,
-      keys: false,
-      service: false,
+  it("збій — повтор з відступом від миті осідання; за бюджетом строку немає", () => {
+    let s = withReqs(rights(10))
+    const after: unknown[] = []
+    for (const settledAt of [1000, 2000, 3000, 4000]) {
+      s = settleFlight(s, read({ settledAt }))
+      after.push(stands(s))
     }
-    for (const flight of FLIGHT_KINDS)
-      expect(
-        stands(settleFlight(withReqs(confirm(10)), read({ flight }))) ===
-          undefined,
-        flight
-      ).toBe(lifted[flight])
-    expect(
-      stands(settleFlight(withReqs(confirm(10)), read({ own: false })))
-    ).toEqual(confirm(10))
+    expect(after).toEqual([
+      rights(10, 1500, 1),
+      rights(10, 3000, 2),
+      rights(10, 5000, 3),
+      { kind: "rights-unconfirmed", since: 10, due: undefined, attempt: 3 },
+    ])
   })
 
-  it("(а) читання зі стартом раніше since не знімає і спробою не рахується", () => {
-    const next = settleFlight(
-      withReqs(confirm(10)),
-      read({ evidence: started(9), epoch: 9 })
-    )
-    expect(stands(next)).toEqual(confirm(10))
-  })
-
-  it("(б) читання, що не записало підтвердженої ТЧ, не знімає: наступне читання — за відступом", () => {
-    // Умови підтвердження судить предикат сховища (`sectionConfirmed`, тести
-    // `section-store.test.ts` і `section-confirm.test.ts`); перехід читає лише
-    // звіт читання.
-    const next = settleFlight(
-      withReqs(confirm(10)),
-      read({ sectionConfirmed: undefined })
-    )
-    expect(stands(next)).toEqual(confirm(10, 1500, 1))
-  })
-
-  it("(г) збій і відкинуте за епохою — повтор з відступом «мінімальної версії» від миті осідання", () => {
-    for (const outcome of ["failed", "discarded-by-epoch"] as const) {
-      let s = withReqs(confirm(10))
-      s = settleFlight(s, read({ outcome, evidence: undefined }))
-      expect(stands(s), outcome).toEqual(confirm(10, 1500, 1))
-      s = settleFlight(
-        s,
-        read({ outcome, evidence: undefined, epoch: 12, settledAt: 2000 })
-      )
-      expect(stands(s), outcome).toEqual(confirm(10, 3000, 2))
-    }
-  })
-
-  it("(д) бюджет вичерпано — вимога без строку: запитувач здається", () => {
-    let s = withReqs(confirm(10))
-    const dues: (number | undefined)[] = []
-    for (let n = 0; n < 4; n++) {
-      s = settleFlight(s, read({ outcome: "failed", evidence: undefined }))
-      dues.push(stands(s)?.due)
-    }
-    expect(dues).toEqual([1500, 2000, 3000, undefined])
-    expect(stands(s)).toEqual({
-      kind: "section-unconfirmed",
-      since: 10,
-      due: undefined,
-      attempt: 3,
-    })
+  it("збій спроби, що стартувала раніше since, бюджету не рахує", () => {
+    const next = settleFlight(withReqs(rights(10)), read({ epoch: 9 }))
+    expect(stands(next)).toEqual(rights(10))
   })
 
   it("evicted, after-purge і closed спробою не рахуються", () => {
     for (const outcome of ["evicted", "after-purge", "closed"] as const)
       expect(
-        stands(
-          settleFlight(
-            withReqs(confirm(10)),
-            read({ outcome, evidence: undefined })
-          )
-        ),
+        stands(settleFlight(withReqs(rights(10)), read({ outcome }))),
         outcome
-      ).toEqual(confirm(10))
-  })
-
-  it("знімається разом зі спробою; інші вимоги лишаються", () => {
-    const s = withReqs(confirm(10), composition(5))
-    expect(kinds(liftWithAttempt(s))).toEqual(["composition-unconfirmed"])
-    const bare = withReqs(composition(5))
-    expect(liftWithAttempt(bare)).toBe(bare)
-  })
-
-  it("нова постановка — нова спроба: since більший, бюджет і строк нової", () => {
-    expect(
-      withReqs(confirm(10, 3000, 2), confirm(12, 200)).requirements
-    ).toEqual([confirm(12, 200)])
+      ).toEqual(rights(10))
   })
 })
