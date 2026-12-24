@@ -289,7 +289,6 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
         return c.key
       },
       method: JUDGED_ACTION[c.action].method,
-      line: undefined,
       values: c.values,
       base: c.baseValues,
       expected: (f) => bases.baseOf(j(c), f),
@@ -497,7 +496,6 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
           version,
           own: j(call),
           fields: Object.keys(op.values ?? {}),
-          cells: [],
           prior: (f) => prior?.values[f],
         },
       ],
@@ -604,7 +602,7 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
       if (rows !== undefined)
         judgeSurface(all, [...KEYS, ...m().ownKeys()], rowOfView, verdict)
     }
-    judgeNoRun(all, (c) => confirmedCells(c, rowOf(c.key)), verdict)
+    judgeNoRun(all, (c) => confirmedCells(rowOf(c.key)), verdict)
     stepIndex++
     report = deps.violation
     const first = pending.splice(0)[0]

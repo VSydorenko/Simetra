@@ -25,7 +25,7 @@ export const JOURNAL_MAX = 3
  */
 export const FIELDS = ["title", "notes"] as const
 export type Field = (typeof FIELDS)[number]
-/** `title` — однойменне з полем шапки: дельта рядка правкою шапки не є. */
+/** `title` — однойменне з полем шапки: чужа зміна рядка полем шапки не є. */
 export const LINE_FIELDS = ["qty", "comment", "title"] as const
 export type LineField = (typeof LINE_FIELDS)[number]
 /** The values the model and the foreign writer give: collisions are the point (А1). */

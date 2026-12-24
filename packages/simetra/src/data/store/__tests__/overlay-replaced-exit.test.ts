@@ -3,7 +3,6 @@ import { mutationStatus } from "../mutation-status"
 import type { Mutation } from "../types"
 import {
   TASK,
-  key,
   mutationOf,
   seed,
   settle,
@@ -36,9 +35,8 @@ afterEach(() => {
 })
 
 const BUSY = { code: "command.busy", fate: "not_applied" } as const
-const LINE = key(901)
 
-/** Таймер планувальника ТЧ і відповіді фейка — кілька кругів. */
+/** Таймер планувальника й відповіді фейка — кілька кругів. */
 const pump = async () => {
   for (let i = 0; i < 4; i++) {
     await vi.advanceTimersByTimeAsync(0)
@@ -92,11 +90,6 @@ const notes =
     )
 const mark: Case["refused"] = (h, version) =>
   h.core.markDeletion(TASK, K, true, { expectedVersion: version })
-const addLine =
-  (qty: number): Case["refused"] =>
-  (h) =>
-    h.core.addLine(TASK, K, "lines", LINE, { qty })
-
 const cases: readonly Case[] = [
   {
     name: "an update that starts",
@@ -131,14 +124,6 @@ const cases: readonly Case[] = [
     state: "pending",
     runs: 1,
   },
-  {
-    name: "a line delta that waits for its section",
-    view: "card",
-    refused: addLine(1),
-    replacing: addLine(2),
-    state: "pending",
-    runs: 0,
-  },
 ]
 
 describe("a mutation that replaces a refusal is one frame of the row", () => {
@@ -147,17 +132,6 @@ describe("a mutation that replaces a refusal is one frame of the row", () => {
     const { card, seen, version } = await (view === "card"
       ? mounted(h)
       : listed(h))
-    // ТЧ читає й шапку з лінивими полями: для вигляду списку її не тримаємо.
-    if (view === "card")
-      watch(
-        h.core.view({
-          kind: "section",
-          object: TASK,
-          owner: K,
-          section: "lines",
-        })
-      )
-    await pump()
     h.port.refuse = BUSY
     const first = refused(h, version)
     await pump()

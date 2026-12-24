@@ -30,7 +30,15 @@ export interface CardInput {
 /** One tabular section of a card. */
 export interface CardSection {
   readonly lines: readonly SectionLine[]
-  /** All lines are loaded and belong to the header version shown. */
+  /**
+   * Every line is loaded and was read for the confirmed header version the
+   * card shows: only then may a full array of the section be built from
+   * {@link lines}. `false` also while the lines shown are older than the
+   * header (a write or a change raised its version and the re-read has not
+   * landed) and while a newer header version is known. Until the end of a
+   * hydration it is what the server frame showed; from then on, with no header
+   * in the store, `false` until the re-read lands.
+   */
   readonly complete: boolean
   readonly ownerState: RowState
 }

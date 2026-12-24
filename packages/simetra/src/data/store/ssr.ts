@@ -18,7 +18,7 @@ import {
   type RowEntry,
 } from "./object-store"
 import type { StoreOps } from "./readers"
-import type { SectionEntry } from "./section-store"
+import { sectionConfirmed, type SectionEntry } from "./section-store"
 import type { Scope, Session } from "./session"
 import type { AdoptedView, Subset, SubsetRegistry } from "./subsets"
 import {
@@ -52,7 +52,7 @@ import type {
 
 /** What the snapshot and the hydration need from the core. */
 export interface SsrContext {
-  readonly session: Pick<Session, "epochs" | "acceptEpoch">
+  readonly session: Pick<Session, "epochs" | "acceptEpoch" | "versions">
   readonly objects: ReadonlyMap<ObjectName, ObjectState>
   readonly registry: SubsetRegistry
   readonly ops: StoreOps
@@ -214,7 +214,12 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
     })
 
   const subsets: SubsetSnapshot[] = []
-  const headers: { at: number; o: ObjectState; owner: Key }[] = []
+  const headers: {
+    at: number
+    o: ObjectState
+    owner: Key
+    section: string
+  }[] = []
   const sections: Record<ObjectName, SectionSnapshot[]> = {}
   for (const s of ready) {
     const { spec } = s.form
@@ -239,7 +244,12 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
           ...(entry.staleEpoch === true ? { stale: true as const } : {}),
         })
       }
-      headers.push({ at: subsets.length, o, owner: spec.owner })
+      headers.push({
+        at: subsets.length,
+        o,
+        owner: spec.owner,
+        section: spec.section,
+      })
       subsets.push({ spec })
       continue
     }
@@ -285,18 +295,31 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
   }
 
   // Шапка, яку тримає не готовий вигляд, у знімок не йде: вигляд ТЧ несе
-  // лише її стан, без значень, щоб `ownerState` збігався з серверним.
-  for (const { at, o, owner } of headers) {
+  // лише її стан, без значень, щоб `ownerState` збігався з серверним. Суд
+  // рядків проти шапки вигляд несе завжди: сам клієнт його не повторить — без
+  // шапки чи поточної епохи версій, якої мішаний знімок не дає.
+  for (const { at, o, owner, section } of headers) {
     const e = o.rows.get(owner)
-    if (e === undefined || placed.get(o.name)?.has(owner) === true) continue
+    if (e === undefined) continue
     subsets[at] = {
       ...subsets[at]!,
-      ownerState:
-        e.removed !== undefined
-          ? "removed"
-          : hidesValues(e) || rowOutdated(e)
-            ? "stale"
-            : "synced",
+      ...(placed.get(o.name)?.has(owner) === true
+        ? {}
+        : {
+            ownerState:
+              e.removed !== undefined
+                ? ("removed" as const)
+                : hidesValues(e) || rowOutdated(e)
+                  ? ("stale" as const)
+                  : ("synced" as const),
+          }),
+      ...(sectionConfirmed(
+        e,
+        o.sections.get(owner, section),
+        ctx.session.versions.current()
+      )
+        ? { linesConfirmed: true as const }
+        : {}),
     }
   }
 
@@ -623,10 +646,16 @@ export function parseSnapshot(
       (spec.kind !== "section" || !ownerStates.includes(sub.ownerState))
     )
       return bad(what`an owner state`)
+    if (
+      sub.linesConfirmed !== undefined &&
+      (spec.kind !== "section" || sub.linesConfirmed !== true)
+    )
+      return bad(what`a confirmation of lines`)
     parsedSubsets.push({
       form,
       state: {
         ownerState: sub.ownerState,
+        linesConfirmed: sub.linesConfirmed === true,
         layout,
         unshown,
         misplaced,
@@ -712,11 +741,13 @@ export function applySnapshot(
   // не має `known` (умова `client-data.md` «Швидкодія», «`known`» — рядок прочитано за поточної епохи) і
   // повертає повні рядки. Лише коли епоха одна: знімок з рядками різних
   // епох (SSR зробив кілька читань, епоха змінилась між ними) не вгадує, яка
-  // поточна, — тоді `known` не буде, а перша відповідь сервера скаже.
+  // поточна, — тоді `known` не буде, а перша відповідь сервера скаже. Рядки ТЧ
+  // рахуються теж: шапку новішої епохи знімок може не нести.
   const epochs = new Set(
-    parsed.rows.flatMap(([, row]) =>
-      row.versionEpoch === null ? [] : [row.versionEpoch]
-    )
+    [
+      ...parsed.rows.map(([, row]) => row.versionEpoch),
+      ...parsed.sections.map(({ entry }) => entry.versionEpoch),
+    ].flatMap((epoch) => epoch ?? [])
   )
   if (epochs.size === 1) ctx.session.acceptEpoch([...epochs][0]!, at)
   for (const { object, owner, section, entry } of parsed.sections)

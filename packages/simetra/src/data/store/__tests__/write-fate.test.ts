@@ -2,7 +2,14 @@ import type { CommandError } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { mutationStatus } from "../mutation-status"
 import { TASK, settle } from "./core-support"
-import { K, harness, holdReads, mounted, type Harness } from "./overlay-harness"
+import {
+  K,
+  harness,
+  holdReads,
+  mounted,
+  withoutRows,
+  type Harness,
+} from "./overlay-harness"
 
 /*
  * Доля запису на джерелах ядра (`docs/architecture/client-write.md` «Помилки»): кожна помилка запису несе
@@ -51,6 +58,27 @@ describe("close over an attempt the server answered: the fate of that answer", (
         fate: "unknown",
       },
     })
+  })
+
+  it("an ok without a row waits for its confirmation re-read: dropped with fate applied", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.transform = withoutRows
+    holdReads(h.fake)
+    const m = update(h, version)
+    await settle()
+    // Запис на сервері стоїть, а перечитування підтвердження ще летить.
+    expect(h.fake.row(TASK, K)!.values.title).toBe("a")
+    expect(h.fake.pending.length).toBeGreaterThan(0)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    h.core.close("disposed")
+    const error = {
+      code: "command.unavailable",
+      reason: "disposed",
+      fate: "applied",
+    }
+    expect(await m.settled).toEqual({ ok: false, error })
+    expect(mutationStatus(m)).toMatchObject({ state: "dropped", error })
   })
 })
 

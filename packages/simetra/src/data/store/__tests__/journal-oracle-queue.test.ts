@@ -138,21 +138,24 @@ const EXPECTED: Readonly<Record<keyof typeof QUEUE_SEQUENCES, Expected>> = {
     server: { title: "b", notes: "x" },
     counts: ["versionMoved"],
   },
-  sameName: {
+  otherField: {
     outcomes: ["unavailable", "ok", "ok"],
     bases: ["a", "-", "a"],
-    server: { title: "c" },
+    server: { title: "c", notes: "y" },
     first: "settled",
+    counts: ["baseHanded", "leftOnSettle"],
   },
   staleOverOk: {
     outcomes: ["ok", "conflict"],
     bases: ["a"],
     server: { title: "b" },
   },
-  lineStale: {
-    outcomes: ["ok", "conflict"],
-    bases: ["-"],
-    server: { title: "a" },
+  foreignLines: {
+    outcomes: ["ok"],
+    bases: ["a"],
+    // Шлях версії відмовляє й повторює `run` з тією самою базою.
+    basesByVersion: ["a", "a"],
+    server: { title: "b" },
   },
   unmoved: {
     outcomes: ["ok", "conflict"],

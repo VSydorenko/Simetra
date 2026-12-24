@@ -455,7 +455,7 @@ export async function runModelOn(
     // Сервер судить версію задач: хибна версія спроби мала б наслідок.
     ...(write?.beforeWrite === true ? { beforeWrite: [TASK] } : {}),
     // База з епохою з першої відповіді: без поточної епохи запис з
-    // `baseValues` осідає без `run` (`client-write.md` «Дельта ТЧ», `epochProves`), і Ж2 нічого б не
+    // `baseValues` осідає без `run` (`client-write.md` «`update`: база — клітинки й версія», `epochProves`), і Ж2 нічого б не
     // судив. Крок `epoch` і далі перемикає епохи, зокрема на `null`.
     ...(write !== undefined ? { epoch: EA } : {}),
     ...(signals ? { signals: transport } : {}),
