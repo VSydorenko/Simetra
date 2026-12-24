@@ -334,7 +334,8 @@ const ITEMS = {
           onClick: draft.save,
           disabled: !draft.canSave,
         }),
-  // «Повторити» — лише `retry` ядра, без власних умов (ЗП-1).
+  // «Повторити» — лише `retry` ядра, без умови редагованості (ЗП-1).
+  // Чернетка дає її лише без правок: правки шле «Зберегти» (ЗП-2).
   retry: ({ draft }: ItemProps) =>
     draft.canRetry ? item("action.retry", { onClick: draft.retry }) : null,
   cancel: ({ draft }: ItemProps) =>
