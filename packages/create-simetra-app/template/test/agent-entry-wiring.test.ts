@@ -36,27 +36,32 @@ const runtimeStub = {
   read: async () => ({ rows: [] }),
   run: async () => ({ operations: [], changes: [], epoch: "e" }),
 }
-// Порт бачить прапорець, який `loadEntry` вивів із каталогу рантайму
-vi.mock("../src/server/agent-oauth/verify-token", async (importOriginal) => {
+// Порт бачить прапорець, який `loadEntry` вивів із каталогу рантайму: ядро
+// пакета справжнє, підмінено лише порт токена
+vi.mock("simetra/shell/agent-oauth", async (importOriginal) => {
   const real =
-    await importOriginal<
-      typeof import("../src/server/agent-oauth/verify-token")
-    >()
+    await importOriginal<typeof import("simetra/shell/agent-oauth")>()
   return {
     ...real,
-    createVerifyAgentToken: (
-      o: Parameters<typeof real.createVerifyAgentToken>[0]
+    createAgentOauth: async (
+      o: Parameters<typeof real.createAgentOauth>[0]
     ) => {
-      state.requiresTenant.push(o.requiresTenant)
-      if (state.accept) {
-        return async () => ({
-          sub: "00000000-0000-4000-8000-000000000001",
-          isAnonymous: false,
-          clientId: "https://client.test/cimd.json",
-          aud: ["https://app.test/mcp"],
-        })
+      const core = await real.createAgentOauth(o)
+      return {
+        ...core,
+        verifyAgentToken: (port: { requiresTenant: boolean }) => {
+          state.requiresTenant.push(port.requiresTenant)
+          if (state.accept) {
+            return async () => ({
+              sub: "00000000-0000-4000-8000-000000000001",
+              isAnonymous: false,
+              clientId: "https://client.test/cimd.json",
+              aud: ["https://app.test/mcp"],
+            })
+          }
+          return core.verifyAgentToken(port)
+        },
       }
-      return real.createVerifyAgentToken(o)
     },
   }
 })
@@ -214,5 +219,33 @@ describe("the MCP entry of the server entry", () => {
     } finally {
       write.mockRestore()
     }
+  })
+})
+
+// Один сервер авторизації на процес: інакше шляхи OAuth і вхід MCP мали б
+// різні ефемерні ключі й по таймеру прибирання
+describe("the authorization server of the host", () => {
+  it("is one for the OAuth paths and the MCP entry", async () => {
+    const server = await entry()
+    const metadata = await server.fetch(
+      new Request(`${ORIGIN}/.well-known/oauth-authorization-server`)
+    )
+    expect(metadata.status).toBe(200)
+    expect(
+      (
+        await server.fetch(
+          new Request(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`)
+        )
+      ).status
+    ).toBe(200)
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it("does not cache a failed start: the next call tries again", async () => {
+    const { agentOauth } = await import("../src/server/agent-oauth")
+    vi.stubEnv("SIMETRA_APP_ORIGIN", undefined)
+    await expect(agentOauth()).rejects.toThrow(/SIMETRA_APP_ORIGIN/)
+    vi.stubEnv("SIMETRA_APP_ORIGIN", ORIGIN)
+    await expect(agentOauth()).resolves.toHaveProperty("fetch")
   })
 })

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { betterAuth } from "better-auth"
+import { memoryAdapter } from "better-auth/adapters/memory"
 import { CommandFailure } from "simetra/model"
 import { SignalTokenError } from "simetra/server/signals"
 import { useJournalCapture } from "./journal-capture"
@@ -203,6 +205,90 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
         tokens.channelTokens.mock.calls.length
     ).toBe(2)
   })
+})
+
+// Claims маршрут бере лише з сесії Better Auth за cookie: `Authorization:
+// Bearer` без cookie нічого не дає. Сесія тут справжня, з опціями auth шаблону
+// над сховищем у пам'яті; bearer — токен живої сесії, тож плагін, що приймав
+// би його, пустив би запит
+describe("a bearer on the signals token routes", () => {
+  async function signedIn() {
+    const auth =
+      await vi.importActual<typeof import("../src/server/auth")>(
+        "../src/server/auth"
+      )
+    const rows: Record<
+      "user" | "session" | "account" | "verification",
+      Record<string, unknown>[]
+    > = { user: [], session: [], account: [], verification: [] }
+    const instance = betterAuth(
+      auth.authOptions(
+        memoryAdapter(rows) as never,
+        APP,
+        "simetra-signal-routes-test-secret-01",
+        {
+          signUp: "closed",
+          password: true,
+          emailCode: false,
+          providers: [],
+        },
+        undefined
+      )
+    )
+    // Реєстрація паролем закрита опціями шаблону: користувач і пароль
+    // кладуться в сховище, а сесію видає звичайний вхід
+    const context = await instance.$context
+    const password = "correct-horse-battery"
+    const id = "00000000-0000-4000-8000-00000000000a"
+    const at = { createdAt: new Date(), updatedAt: new Date() }
+    rows.user.push({
+      ...at,
+      id,
+      email: "user@example.test",
+      name: "User",
+      emailVerified: true,
+      isAnonymous: false,
+    })
+    rows.account.push({
+      ...at,
+      id: "00000000-0000-4000-8000-00000000000b",
+      userId: id,
+      accountId: id,
+      providerId: "credential",
+      password: await context.password.hash(password),
+    })
+    const signIn = await instance.api.signInEmail({
+      body: { email: "user@example.test", password },
+      asResponse: true,
+    })
+    const cookie = signIn.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0])
+      .join("; ")
+    const { token } = (await signIn.json()) as { token: string }
+    verifySession.mockImplementation(
+      auth.createVerifySession((args) => instance.api.getSession(args))
+    )
+    return { cookie, token, sub: id }
+  }
+
+  it.each(ROUTES)(
+    "%s: a bearer without a cookie is refused with 401",
+    async (_name, handle) => {
+      const session = await signedIn()
+      const make = () => post("x", { subject: session.sub, channels: ["a"] })
+
+      const bearer = make()
+      bearer.headers.set("authorization", `Bearer ${session.token}`)
+      expect((await handle(bearer)).status).toBe(401)
+      expect(getRuntime).not.toHaveBeenCalled()
+
+      // Контроль: та сама сесія за cookie проходить
+      const withCookie = make()
+      withCookie.headers.set("cookie", session.cookie)
+      expect((await handle(withCookie)).status).toBe(200)
+    }
+  )
 })
 
 describe("request context", () => {

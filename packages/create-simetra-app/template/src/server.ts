@@ -5,8 +5,8 @@ import {
 } from "@tanstack/react-start/server"
 import { LIMIT_REASONS, PAYLOAD_MAX_BYTES } from "simetra/model"
 import { fileStorageConfig } from "simetra/server"
+import { agentOauthKeys, withAgentOauth } from "simetra/shell/agent-oauth"
 import {
-  agentOauthKeys,
   appOrigin,
   authSecret,
   fileLimits,
@@ -14,7 +14,6 @@ import {
 } from "./server/config"
 import { withAgentEntry } from "./server/agent-entry"
 import { journal } from "./server/journal"
-import { withAgentOauth } from "./server/agent-oauth/mount"
 import { assertAuthStartable } from "./server/start-checks"
 import { BodyTooLarge, bodyExceeded, limitBody } from "./server/body-limit"
 import { REQUEST_ID_HEADER } from "./server/request-context"
@@ -33,7 +32,7 @@ import "./server/data-fn"
 journal()
 appOrigin()
 authSecret()
-agentOauthKeys()
+agentOauthKeys(process.env)
 // Способи входу (Р-D5-1, Р-D5-2)
 assertAuthStartable()
 // Форма й пара ключів (`x` до `d`) перевіряються синхронно, як решта конфігу
@@ -222,6 +221,10 @@ export function createEntryFetch<Rest extends unknown[]>(inner: Fetch<Rest>) {
 
 export default createServerEntry({
   fetch: createEntryFetch(
-    withAgentEntry(withAgentOauth(createStartHandler(defaultStreamHandler)))
+    withAgentEntry(
+      withAgentOauth(createStartHandler(defaultStreamHandler), async () =>
+        (await import("./server/agent-oauth")).agentOauth()
+      )
+    )
   ),
 })
