@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest"
-import type { CardSnapshot, RowView, WritableAnswer } from "simetra/data"
+import {
+  onMutationStatus,
+  type CardSnapshot,
+  type RowView,
+  type WritableAnswer,
+} from "simetra/data"
 import type { CommandError } from "simetra/model"
 import {
   createFormController,
@@ -310,6 +315,21 @@ describe("дії згоди", () => {
       base: { version: 1 },
     })
     expect(writer.attempts[0]!.acted).toEqual([])
+  })
+
+  it("новіший рядок прийшов під час самого перенесення: база — той, який людина бачила", async () => {
+    const { reader, writer, form } = await conflicted()
+    releases.push(
+      onMutationStatus(writer.attempts[0]!.mutation, () =>
+        reader.show(snapshot(live(3)))
+      )
+    )
+    expect(form.getState().transfer?.()).toBe(true)
+    expect(form.getState()).toMatchObject({
+      base: { version: 2 },
+      shown: { version: 3 },
+      storeAhead: true,
+    })
   })
 
   it("новіший рядок ще без сповіщення: старий стан відмовляє й тоді", async () => {
