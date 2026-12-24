@@ -44,6 +44,14 @@ const IMPORT_BANS = [
       "ssr-transport is imported only by src/router.tsx (Дх7). Fix: use the transport that the router sets up instead of importing the module",
   },
   {
+    module: "(?:^|/)agent-tenants(?:\\.[a-z]+)?/?(?:\\?.*)?$",
+    files: ["src/**/*"],
+    allow: ["src/server/agent-oauth.ts"],
+    code: "template.agent-tenants-import",
+    message:
+      "agent-tenants reads the membership of a user in process, without the origin rule, so only src/server/agent-oauth.ts imports it. Fix: take the tenants from the consent API, agentInteraction() of src/server/agent-oauth.ts; for a list of workspaces of a request use src/server/invitation-request.ts",
+  },
+  {
     module: "^@aws-sdk(?:/.*)?$",
     files: ["src/**/*"],
     allow: ["src/server/s3-store.ts"],
@@ -197,13 +205,13 @@ const IN_PROCESS = {
   selector:
     "Identifier[name='inProcess'], Literal[value='inProcess'], TemplateElement[value.cooked='inProcess']",
   message:
-    "inProcess appears only in src/server/ssr-transport.ts: on the HTTP path it would skip the origin rule (Дх7).",
+    "inProcess appears only in src/server/ssr-transport.ts (SSR has no HTTP call to check) and src/server/agent-tenants.ts (reads the membership of a verified user for the agent consent): on the HTTP path it would skip the origin rule (Дх7). Fix: pass the origin of the request, as guardRequest of src/server/request-guard.ts gives it.",
 }
 const CREATE_SERVER_FN = {
   selector:
     "Identifier[name='createServerFn'], Literal[value='createServerFn'], TemplateElement[value.cooked='createServerFn']",
   message:
-    "ssr-transport.ts and router.tsx never use createServerFn: the in-process form must not become an HTTP route (Дх7).",
+    "ssr-transport.ts, agent-tenants.ts and their importers router.tsx and agent-oauth.ts never use createServerFn: the in-process form must not become an HTTP route (Дх7). Fix: declare the Server Function in another file of src/server and pass the origin of the request.",
 }
 const ENV_RUNTIME_URL = [
   // `process.env.SIMETRA_RUNTIME_DATABASE_URL` рядкового літерала не має
@@ -249,7 +257,7 @@ function syntaxRestrictions(o) {
     "error",
     ...DYNAMIC_LOADING,
     ...(o.runtime ? [] : [...ENV_RUNTIME_URL, ...SESSION_SQL]),
-    ...(o.ssrTransport ? [] : [IN_PROCESS]),
+    ...(o.inProcess ? [] : [IN_PROCESS]),
     ...(o.noServerFn ? [CREATE_SERVER_FN] : []),
   ]
 }
@@ -257,7 +265,9 @@ function syntaxRestrictions(o) {
 // Права на синтаксис окремих файлів `src/`
 const GRANTS = {
   "src/server/runtime.ts": { runtime: true },
-  "src/server/ssr-transport.ts": { ssrTransport: true, noServerFn: true },
+  "src/server/ssr-transport.ts": { inProcess: true, noServerFn: true },
+  "src/server/agent-tenants.ts": { inProcess: true, noServerFn: true },
+  "src/server/agent-oauth.ts": { noServerFn: true },
   "src/router.tsx": { noServerFn: true },
 }
 
