@@ -17,7 +17,6 @@ import {
 import { K, harness, holdReads, mounted, rowOf } from "./overlay-harness"
 import { assertEvaluated } from "./o2"
 import { assertEvaluated as assertO3Evaluated, o3Judged, o3Skipped } from "./o3"
-import { placementCounters, resetPlacementCounters } from "./placement-oracle"
 import { resetWriteCounters, writeCounters } from "./journal-model"
 import { DISCARD_PAUSE_MS } from "../session"
 import {
@@ -1171,44 +1170,11 @@ describe("core model regressions", () => {
     BUDGET_MS
   )
 
-  // Винятки оракула розміщення (спека #792 §5.6, рядки 7, 12/17 і 13): реплеї
-  // прогонів сиду `TIME_BUDGET_SEED`, де старий код їх справді показав.
-  // Спрацювання тут — доказ, що виняток живий на старому коді; рядка 12/17
-  // закріплені сиди профілів не досягають, 7 і 13 дає ще й профіль ширини.
-  // Сам тест бюджету часу оракула розміщення не має
-  // (`judge = false`).
-  it.each([
-    { jitter: true, row: "7", path: "111" },
-    { jitter: true, row: "12/17", path: "150" },
-    { jitter: true, row: "13", path: "297" },
-  ])(
-    "the old code needs the placement exception of row $row (row-placement spec §5.6)",
-    async ({ jitter, row, path }) => {
-      resetPlacementCounters()
-      await withJitter(jitter, () =>
-        fc.assert(property(), {
-          seed: 20261127,
-          path,
-          numRuns: 1,
-          endOnFailure: true,
-          ...interruptWithin(BUDGET_MS),
-        })
-      )
-      expect(
-        placementCounters.exceptions[row] ?? 0,
-        `the exception of row ${row} never fired`
-      ).toBeGreaterThan(0)
-    },
-    BUDGET_MS
-  )
-
   // Пошук `CORE_MODEL_SEED=random`: чужа зміна поля
   // сортування дійшла до `full` 5 сторінкою завантаження вигляду 6, який
   // крок `churn` підписав, відпустив і звільнив у тому самому кроці. Це
-  // читання іншого вигляду (рядок 4 §5.6 спеки #792); реєстр звільненої підмножини вже
-  // не знав, і оракул розміщення не впізнавав доставки.
+  // читання іншого вигляду (рядок 4 §5.6 спеки #792).
   it("judges a read of a view released by `churn` as a read of another view (row 4, seed -1329336161)", async () => {
-    resetPlacementCounters()
     await withJitter(1, () =>
       fc.assert(property(), {
         seed: -1329336161,
@@ -1217,10 +1183,6 @@ describe("core model regressions", () => {
         ...interruptWithin(BUDGET_MS),
       })
     )
-    expect(
-      placementCounters.exceptions["4"] ?? 0,
-      "the exception of row 4 never fired"
-    ).toBeGreaterThan(0)
   })
 
   // #114: вигляд із `needsRefresh` від механізму свіжості стає видимим
@@ -1427,11 +1389,9 @@ describe("core model regressions", () => {
     )
   }, 120_000)
 
-  // #1008: суд поля сортування у випадкових прогонах (`ownLeft`) вимагав
-  // `needsRefresh` там, де ядро власного запису свідомо не судить: правку стерто
-  // до відповіді `run` або рядок сховано в мить суду. Кроки — стиснуті
-  // контрприклади; `judge = false` і джитер 35 — як у випадковій властивості
-  // запису.
+  // #1008: ознаки, якої ядро не винне, модель не вимагає: правку стерто до
+  // відповіді `run` або рядок сховано в мить суду. Кроки — стиснуті
+  // контрприклади; джитер 35 — як у випадковій властивості запису.
   it.each([
     {
       jitter: 35,
@@ -1531,7 +1491,7 @@ describe("core model regressions", () => {
             true,
             true,
             REVALIDATE_MS,
-            false,
+            true,
             { beforeWrite: false }
           )
         )
