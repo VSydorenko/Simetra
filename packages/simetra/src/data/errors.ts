@@ -98,11 +98,6 @@ export const DATA_ERROR_TEXT = {
     rule: "A write to an existing row names the version of the row it is based on.",
     fix: "Pass expectedVersion with the version of the row (a positive integer): in the options of update and markDeletion, and in the perform target ({ key, expectedVersion }, or in each element of a selection). versionEpoch next to it is the epoch the same row (RowView, useRow) or write result (MutationResult) gave with that version, or absent.",
   },
-  "data.tabular-incomplete": {
-    channel: "caller",
-    rule: "A line delta needs the full set of lines of its section, or it would delete the lines that are not loaded.",
-    fix: "Hold a view of the section (useRow with the section, or a section view) until it is complete, then write the delta.",
-  },
   "data.full-too-large": {
     channel: "state",
     rule: "A strict full form holds at most the full limit of rows.",
@@ -136,7 +131,7 @@ export const DATA_ERROR_TEXT = {
   "data.unknown-section": {
     channel: "caller",
     rule: "A tabular section is one of the sections of its object.",
-    fix: "Pass the name of a section the object declares (the section of a form, the section of addLine, updateLine, removeLine).",
+    fix: "Pass the name of a section the object declares: in the ViewSpec of a section view, or in tabularSections of useRow.",
   },
   "data.view-spec-invalid": {
     channel: "caller",
@@ -146,7 +141,7 @@ export const DATA_ERROR_TEXT = {
   "data.unknown-attribute": {
     channel: "caller",
     rule: "A field in values is an attribute the object declares.",
-    fix: "Name only the attributes the object declares in the values of update, create, addLine and updateLine.",
+    fix: "Name only the attributes the object declares in the values of update and create.",
   },
   "data.include-not-ref": {
     channel: "caller",
@@ -155,13 +150,13 @@ export const DATA_ERROR_TEXT = {
   },
   "data.field-not-writable": {
     channel: "caller",
-    rule: "values names only the fields the action writes: not the key, the version, the owner or the number of a line, and not a field without a write grant.",
-    fix: "Drop that field from values of update, create, addLine or updateLine; read the writable fields from useRow (writable) before you build values.",
+    rule: "values names only the fields the action writes: never the key, the version or a field without a write grant.",
+    fix: "Drop that field from values of update or create; read the writable fields from useRow (writable) before you build values.",
   },
   "data.base-values-incomplete": {
     channel: "caller",
     rule: "baseValues covers every field of values: it is the state the user saw before the change.",
-    fix: "Pass in baseValues the value of each field named in values (update, updateLine), or omit baseValues.",
+    fix: "Pass in baseValues the value of each field named in values of update, or omit baseValues.",
   },
   "data.value-not-copyable": {
     channel: "caller",
@@ -276,7 +271,7 @@ export const DATA_ERROR_TEXT = {
   "data.perform-tabular-sections-pending": {
     channel: "caller",
     rule: "perform does not take tabularSections yet.",
-    fix: "Write tabular sections with the line deltas of the writer: addLine, updateLine and removeLine; drop tabularSections from the payload.",
+    fix: "Drop tabularSections from the payload; write the lines on the server, as tabularSections of a create or update operation of the command runtime (simetra/server).",
   },
 } as const satisfies Readonly<Record<string, ErrorText>>
 

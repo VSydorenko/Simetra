@@ -1161,7 +1161,10 @@ describe("revalidate", () => {
   })
 
   it("re-reads a mounted section once the tail restores a divergent removed header", async () => {
-    const { core, fake, log } = setup()
+    const { core, fake, log } = setup({
+      // Без відомої епохи версій ядро не підтверджує жодного рядка.
+      epoch: "e".repeat(64),
+    })
     seed(fake, 1, 1)
     fake.setLines(TASK, key(1), "lines", [
       { ref: key(901), qty: 1, lineNumber: 1 },

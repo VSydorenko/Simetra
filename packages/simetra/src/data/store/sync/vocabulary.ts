@@ -44,7 +44,6 @@ export const WRITE_CONDITIONS = [
   "journal-full",
   "key-busy",
   "base-diverged",
-  "section-unconfirmed",
 ] as const
 export type WriteCondition = (typeof WRITE_CONDITIONS)[number]
 
@@ -59,7 +58,6 @@ export const REQUIREMENT_KINDS = [
   "value-hidden",
   "row-unfinished",
   "version-epoch-switched",
-  "section-unconfirmed",
   "rights-unconfirmed",
   "version-unconfirmed",
 ] as const
@@ -104,7 +102,6 @@ export const SITE_CODES = [
   "R16",
   "R17",
   "R18",
-  "R19",
   "K1",
   "K2",
   "K3",
