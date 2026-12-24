@@ -40,6 +40,19 @@ export default defineConfig({
     { from: "src/shell/agent-oauth/*.sql", to: "dist/shell/agent-oauth" },
   ],
   outputOptions: {
+    // Спільні й ліниві чанки входу `simetra/shell/agent-oauth` — у його теку:
+    // типово вони лягають у корінь `dist`, а корінь відведено чанкам двох груп
+    // нижче (тест пакування). Саме ім'ям, а не групою: група загортає лінивий
+    // модуль у простір імен і виносить у корінь `rolldown-runtime`, а `paths`
+    // віддає з `index.js` зайвими експортами. Важкі модулі вхід бере лише
+    // динамічним `import()`: статичний імпорт тягнув би `oidc-provider` і
+    // `srvx` з самим входом
+    chunkFileNames: (chunk) =>
+      chunk.moduleIds.some((id) =>
+        /[\\/]src[\\/]shell[\\/]agent-oauth[\\/]/.test(id)
+      )
+        ? "shell/agent-oauth/[name]-[hash].js"
+        : "[name]-[hash].js",
     codeSplitting: {
       // Спільний чанк двох входів `simetra/data` і `simetra/data/react` — лише
       // спільний стан-одинак: `WeakMap` хендлів рантайму, лічильник id
@@ -59,17 +72,6 @@ export default defineConfig({
         {
           name: "channel-grant",
           test: /[\\/]src[\\/]server[\\/]signals[\\/]grant\.ts$/,
-        },
-        // Важкі модулі входу `simetra/shell/agent-oauth`: вхід бере їх лише
-        // динамічним `import()`, тож `oidc-provider` і `srvx` не вантажаться
-        // з самим входом. Без групи чанк ліг би в корінь `dist`; із
-        // залежностями групи туди пішли б і `paths`, і легкий вхід статично
-        // тягнув би `oidc-provider`. Тому модуль, що збігається з `test`,
-        // входу статично імпортувати не можна
-        {
-          name: "shell/agent-oauth/core",
-          test: /[\\/]src[\\/]shell[\\/]agent-oauth[\\/](?:core|provider|store|interaction|verify-token|safe-fetch|keys)\.ts$/,
-          includeDependenciesRecursively: false,
         },
       ],
     },
