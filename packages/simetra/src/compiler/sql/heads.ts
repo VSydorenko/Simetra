@@ -4,6 +4,7 @@ import {
   PLATFORM_SCHEMA,
   PROVIDER_FUNCTIONS,
   isObjectOrigin,
+  isObjectTable,
   type PhysicalSnapshot,
   type PhysicalTable,
   HEAD_READABLE_SETTINGS,
@@ -16,6 +17,7 @@ import { movementWrapperName } from "../movement-functions"
 import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import type { ParsedObject } from "../stages/files"
 import type { ResolvedReference } from "../stages/identity"
+import { isDeclaredTable } from "../stages/model"
 import type { PolicyFunctions } from "./policy-functions"
 import { HEAD_BUILTINS } from "./head-builtins"
 import {
@@ -1338,6 +1340,42 @@ function handlersOf(
     handlers.set(identity, (handlers.get(identity) ?? false) || provider)
   }
   return handlers
+}
+
+/**
+ * Обробники підписок, що читають прийняту таблицю прямо чи транзитивно
+ * (`docs/architecture/application-sql.md` «Голови»): таку заборону агент обійшов
+ * би, бо сесії з `act` ця таблиця порожня. Рахується таблиця з увімкненою RLS:
+ * без неї межа агента не діє, і обробник бачить ті самі рядки.
+ */
+export function adoptedReaders(
+  objects: readonly ParsedObject[],
+  project: Project,
+  scope: HeadScope
+): ReadonlySet<string> {
+  const declared = new Set(
+    objects.filter(isDeclaredTable).map((o) => o.id ?? "")
+  )
+  const adopted = new Set(
+    [...scope.readable].flatMap(([key, table]) =>
+      table.rowLevelSecurity !== "off" &&
+      isObjectTable(table) &&
+      declared.has(table.origin.objectId)
+        ? [key]
+        : []
+    )
+  )
+  if (adopted.size === 0) return new Set()
+  const handlers = handlersOf(objects, project)
+  return new Set(
+    scope.units.flatMap((unit) =>
+      unit.class === "function" &&
+      handlers.has(unit.identity) &&
+      judgeHandler(unit, scope).relations.some((r) => adopted.has(r.relation))
+        ? [unit.identity]
+        : []
+    )
+  )
 }
 
 /**

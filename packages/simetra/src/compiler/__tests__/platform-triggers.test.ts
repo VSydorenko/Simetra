@@ -3,6 +3,7 @@ import { PLATFORM_SCHEMA } from "simetra/model"
 import { compile, type CompiledModel } from "simetra/compiler"
 import { AUTHOR_FUNCTION, authorUpdateTriggerName } from "../author-units"
 import { KEY_FUNCTION } from "../key-units"
+import { AGENT_GUARD_FUNCTION } from "../subscription-units"
 import {
   NUMBER_ASSIGN_FUNCTION,
   NUMBER_REGISTRY_FUNCTION,
@@ -19,6 +20,7 @@ import {
 import {
   INVITATIONS,
   adminRoles,
+  adoptedReaderHandler,
   authorCarrier,
   catalog,
   commandCoreLayer,
@@ -28,6 +30,7 @@ import {
   policyDomain,
   singleTenantRights,
   withRoles,
+  withSql,
   writeRoles,
 } from "./fixtures/rights"
 import { registersK4 } from "./fixtures/registers-k4"
@@ -48,16 +51,18 @@ const FAMILIES: readonly PlatformTriggerFamily[] = [
   "totals",
   "storage",
   "posted",
+  "agentGuard",
 ]
 
 // Тригери застосунку (генератор `subscription`) реєстр платформи не описує
 // свідомо: вони належать застосунку. Тригери шару платформи (`platformLayer`)
-// стоять на `better_auth.user`, якої немає в `physical.tables`, тож сюди не потрапляють.
+// на `better_auth.user` сюди не потрапляють: її немає в `physical.tables`.
 const APPLICATION_GENERATORS: ReadonlySet<string> = new Set(["subscription"])
 
 let models: CompiledModel[]
 beforeAll(async () => {
   models = []
+  const reader = adoptedReaderHandler()
   for (const files of [
     // Носії, ефекти, запобіжники; `Ticket` з авторством та ієрархією;
     // «Мови» зі станом мови; тригери існування запрошень на довіднику членства
@@ -72,6 +77,8 @@ beforeAll(async () => {
     singleTenantRights(authorCarrier()),
     // Ланцюжок прив'язок: тригери переприв'язування на видах з нащадками
     withRoles(containerChain()),
+    // Обробник, що читає прийняту таблицю: запобіжник агента
+    withSql(policyDomain(reader.layer), reader),
     // Довідник зі сховищем: тригери прикріплення, незмінності й обліку
     singleTenantRights({
       "catalogs/Scan/Scan.meta.json": catalog(uuid(7201), "Scan", "scan", {
@@ -171,6 +178,7 @@ describe("platformTriggers", () => {
       KEY_FUNCTION,
       NUMBER_ASSIGN_FUNCTION,
       NUMBER_REGISTRY_FUNCTION,
+      AGENT_GUARD_FUNCTION,
     ])
   })
 })

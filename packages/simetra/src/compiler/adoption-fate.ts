@@ -115,4 +115,5 @@ export const PLATFORM_FAMILY_FATE: Readonly<
   numbering: { fate: "kindBound", layer: { form: "triggerArguments" } },
   totals: { fate: "kindBound" },
   posted: { fate: "kindBound" },
+  agentGuard: { fate: "kindBound" },
 }

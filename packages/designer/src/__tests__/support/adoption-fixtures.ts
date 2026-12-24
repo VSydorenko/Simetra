@@ -4,12 +4,15 @@ import { POLICY_SHELL } from "../../../../simetra/src/compiler/__tests__/fixture
 import {
   INVITATIONS,
   adminRoles,
+  adoptedReaderHandler,
   catalog as rightsCatalog,
   commandCoreLayer,
   languagesLayer,
   policyDomain,
   rootCreationDomain,
+  withSql,
   writeRoles,
+  type Layer,
 } from "../../../../simetra/src/compiler/__tests__/fixtures/rights"
 import {
   acceptDebt,
@@ -30,7 +33,7 @@ const STORAGE = { maxBytes: 1024, mediaTypes: ["image/png"] }
 const ATTACHMENT_FILE = "catalogs/Attachment/Attachment.meta.json"
 
 /** Rights, root creation and storage in one folder. */
-export const rightsStorageFolder = () =>
+export const rightsStorageFolder = (...layers: Layer[]) =>
   policyDomain(
     writeRoles(),
     adminRoles(),
@@ -43,8 +46,18 @@ export const rightsStorageFolder = () =>
         scope: "none",
         storage: STORAGE,
       }),
-    }
+    },
+    ...layers
   )
+
+/**
+ * The rights folder with a subscription handler that reads an adopted table:
+ * its source catalog carries the agent guard trigger.
+ */
+function agentGuardFolder(): Map<string, string> {
+  const reader = adoptedReaderHandler()
+  return withSql(rightsStorageFolder(reader.layer), reader)
+}
 
 /** A model with only the Users catalog. */
 export const usersOnlyFolder = () =>
@@ -179,13 +192,13 @@ export function simetraManaged(model: CompiledModel): {
 
 /**
  * Folders of a Simetra database with kinds for the adoption corpus:
- * rights, storage and a call guard; a kind with a root creator (#593); the
+ * rights, storage, a call guard and an agent guard; a kind with a root creator (#593); the
  * Users catalog only.
  */
 export const SIMETRA_FOLDERS: [string, () => Map<string, string>][] = [
   [
-    "rights, storage and a call guard",
-    () => withCallGuard(rightsStorageFolder()),
+    "rights, storage, a call guard and an agent guard",
+    () => withCallGuard(agentGuardFolder()),
   ],
   ["a kind with a root creator (#593)", rootCreatorFolder],
   ["the Users catalog only", usersOnlyFolder],

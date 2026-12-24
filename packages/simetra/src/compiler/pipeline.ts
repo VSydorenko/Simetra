@@ -467,28 +467,29 @@ export async function runStages(
       parse
     ),
   ]
+  const links = checkLinks(
+    stage1.objects,
+    stage2.references,
+    stage1.project,
+    physical,
+    sql.units,
+    parse,
+    plpgsql,
+    validMembershipFunctions(
+      stage1.objects,
+      physical,
+      stage1.project,
+      integrity
+    ),
+    rightsCatalogTables(stage1.objects, physical),
+    declared,
+    policies
+  )
   const staged = sortDiagnostics([
     ...early,
     ...debt.stale,
     ...integrity,
-    ...checkLinks(
-      stage1.objects,
-      stage2.references,
-      stage1.project,
-      physical,
-      sql.units,
-      parse,
-      plpgsql,
-      validMembershipFunctions(
-        stage1.objects,
-        physical,
-        stage1.project,
-        integrity
-      ),
-      rightsCatalogTables(stage1.objects, physical),
-      declared,
-      policies
-    ),
+    ...links.diagnostics,
   ])
   if (blocks(staged)) return { ok: !hasErrors(staged), diagnostics: staged }
 
@@ -768,7 +769,8 @@ export async function runStages(
   const eventSubscriptions = eventSubscriptionContracts(
     stage1.objects,
     physical,
-    stage1.project
+    stage1.project,
+    links.adoptedReaders
   )
   const membership = membershipContracts(
     stage1.objects,
