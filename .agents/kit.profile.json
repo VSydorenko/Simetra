@@ -2,8 +2,9 @@
   "pr": {
     "base": "main",
     "mergeMethod": "merge",
-    "waitTimeout": 1800,
-    "land": "approved"
+    "waitTimeout": 3600,
+    "land": "approved",
+    "manualWorkflows": ["Model search"]
   },
   "tests": {
     "default": "unit",
