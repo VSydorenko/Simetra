@@ -38,7 +38,7 @@ import { uuid } from "../../../simetra/test/support"
 /**
  * Прийнята таблиця без RLS, яку дістає сесія (`customTable.rls-off-reachable`,
  * `docs/architecture/rights.md` «Act-as і закріплення»): обидва виходи з
- * помилки на живій базі — промоція у вид і транзакція з тексту повідомлення.
+ * тексту повідомлення на живій базі й промоція бази, застосованої раніше.
  * DB-рівень: які рядки бачить роль, вирішує Postgres.
  */
 
@@ -203,63 +203,102 @@ describe("promotion of an adopted table without RLS", () => {
   })
 })
 
-describe("the transaction of the message", () => {
+describe("a freshly adopted database with several such tables", () => {
   const introspect = (dir: string, url: string) =>
     invoke(toolByName("introspect")!, { schemas: ["app"] }, options(dir, url))
+  // `tags` відкривають типові привілеї схеми, решту — явні гранти
+  const TABLES = ["notes", "pages", "tags"]
+  const table = (name: string) =>
+    `CREATE TABLE app.${name} (id uuid PRIMARY KEY, body text NOT NULL);
+     INSERT INTO app.${name} VALUES (gen_random_uuid(), 'a'), (gen_random_uuid(), 'b');`
+  const ADOPTED = `CREATE SCHEMA app;
+     GRANT USAGE ON SCHEMA app TO ${USER}, ${COMMAND};
+     ${table("notes")} ${table("pages")}
+     GRANT SELECT, INSERT, UPDATE, DELETE ON app.notes TO ${USER}, ${COMMAND};
+     GRANT SELECT ON app.pages TO ${USER};
+     ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO ${USER};
+     ${table("tags")}`
+  const DENIED = "42501"
 
-  it("RLS alone takes every row from people; the transaction keeps their access and closes the table to the agent", async () => {
-    await inTarget(
-      `CREATE SCHEMA app;
-       CREATE TABLE app.notes (id uuid PRIMARY KEY, body text NOT NULL);
-       INSERT INTO app.notes VALUES (gen_random_uuid(), 'a'), (gen_random_uuid(), 'b');
-       GRANT USAGE ON SCHEMA app TO ${USER}, ${COMMAND};
-       GRANT SELECT, INSERT, UPDATE, DELETE ON app.notes TO ${USER}, ${COMMAND};`,
-      scope,
-      async (url) => {
-        const OPERATORS = [
-          "SELECT 1 FROM app.notes",
-          "UPDATE app.notes SET body = 'c'",
-          "INSERT INTO app.notes VALUES (gen_random_uuid(), 'd')",
-          "DELETE FROM app.notes",
-        ]
-        const access = async (claims: SessionClaims, before?: string[]) => {
-          const rows: (number | null)[] = []
-          for (const role of [USER, COMMAND])
-            for (const sql of OPERATORS)
-              rows.push(await rowsAs(url, role, claims, sql, before))
-          return rows
-        }
-        const everything = [2, 2, 1, 2, 2, 2, 1, 2]
-        expect(await access(human)).toEqual(everything)
+  /** Відповідь кожної ролі на кожну дію над кожною таблицею: рядки чи код. */
+  async function access(url: string, claims: SessionClaims) {
+    const answers: Record<string, number | string | null> = {}
+    for (const role of [USER, COMMAND])
+      for (const name of TABLES)
+        for (const sql of [
+          `SELECT 1 FROM app.${name}`,
+          `UPDATE app.${name} SET body = 'c'`,
+          `INSERT INTO app.${name} VALUES (gen_random_uuid(), 'd')`,
+          `DELETE FROM app.${name}`,
+        ])
+          answers[`${role}: ${sql}`] = await rowsAs(
+            url,
+            role,
+            claims,
+            sql
+          ).catch((error: unknown) => {
+            if (!(error instanceof pg.DatabaseError)) throw error
+            return error.code ?? error.message
+          })
+    return answers
+  }
+  const reads = (answers: Awaited<ReturnType<typeof access>>) =>
+    Object.entries(answers)
+      .filter(([key]) => key.includes("SELECT"))
+      .map(([, answer]) => answer)
+  const granted = [2, 2, 2, 2, DENIED, DENIED]
 
-        const dir = await projectWith()
-        const first = await introspect(dir, url)
-        const [refused] = first.diagnostics.filter((d) => d.code === CODE)
-        expect(errors(first)).toEqual([CODE])
-        expect(first).toMatchObject({ ok: false, written: true })
-
-        // Застереження тексту: увімкнена RLS без політики
-        for (const role of [USER, COMMAND])
-          expect(
-            await rowsAs(url, role, human, OPERATORS[0]!, [
-              "ALTER TABLE app.notes ENABLE ROW LEVEL SECURITY",
-            ])
-          ).toBe(0)
-
-        const fix = String(refused!.params!.fix)
-        expect(refused!.hint).toContain(` ${fix} `)
-        await query(url, fix)
-        expect(await access(human)).toEqual(everything)
-
-        const again = await introspect(dir, url)
-        expect(errors(again), JSON.stringify(again.diagnostics)).toEqual([])
-        const done = await apply(dir, url, await planned(dir, url))
-        expect(errors(done), JSON.stringify(done.diagnostics)).toEqual([])
-        expect((done.data as ApplyData).status).toBe("committed")
-        expect(await access(human)).toEqual(everything)
-        for (const role of [USER, COMMAND])
-          expect(await rowsAs(url, role, agent, OPERATORS[0]!)).toBe(0)
-      }
+  /** Прийом, виправлення кожної таблиці текстом `exit`, прийом і застосування. */
+  async function repaired(url: string, exit: "fix" | "revoke") {
+    const dir = await projectWith()
+    const first = await introspect(dir, url)
+    expect(first).toMatchObject({ ok: false, written: true })
+    const refused = first.diagnostics.filter((d) => d.severity === "error")
+    expect(refused.map((d) => [d.code, d.params?.table])).toEqual(
+      TABLES.map((name) => [CODE, `app.${name}`])
     )
+    for (const d of refused) {
+      const sql = String(d.params![exit])
+      expect(d.hint).toContain(` ${sql} `)
+      await query(url, sql)
+    }
+    const again = await introspect(dir, url)
+    expect(errors(again), JSON.stringify(again.diagnostics)).toEqual([])
+    const done = await apply(dir, url, await planned(dir, url))
+    expect(errors(done), JSON.stringify(done.diagnostics)).toEqual([])
+    expect((done.data as ApplyData).status).toBe("committed")
+  }
+
+  it("the transaction of the message keeps the access of people and closes the tables to the agent", async () => {
+    await inTarget(ADOPTED, scope, async (url) => {
+      const before = await access(url, human)
+      expect(reads(before)).toEqual(granted)
+      await repaired(url, "fix")
+      expect(await access(url, human)).toEqual(before)
+      expect(reads(await access(url, agent))).toEqual(
+        granted.map((answer) => (answer === DENIED ? DENIED : 0))
+      )
+    })
+  })
+
+  it("the revoke of the message takes the access from people and the agent", async () => {
+    await inTarget(ADOPTED, scope, async (url) => {
+      expect(reads(await access(url, human))).toEqual(granted)
+      await repaired(url, "revoke")
+      for (const claims of [human, agent])
+        expect(new Set(Object.values(await access(url, claims)))).toEqual(
+          new Set([DENIED])
+        )
+    })
+  })
+
+  it("row-level security without a policy takes every row from people", async () => {
+    await inTarget(ADOPTED, scope, async (url) => {
+      expect(
+        await rowsAs(url, USER, human, "SELECT 1 FROM app.notes", [
+          "ALTER TABLE app.notes ENABLE ROW LEVEL SECURITY",
+        ])
+      ).toBe(0)
+    })
   })
 })

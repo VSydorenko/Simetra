@@ -504,11 +504,18 @@ describe("an adopted table without row-level security that a session reaches", (
       `GRANT SELECT, INSERT ${ON} TO simetra_user, app_writer;\n`
     )
     expect(refused!.hint).toContain(` ${fix("app_writer, simetra_user")} `)
+    // Відкликання зовнішньої ролі не чіпає: агент через неї не ходить
+    expect(refused!.hint).toContain(
+      " REVOKE ALL ON TABLE public.legacy FROM simetra_user; "
+    )
   })
 
   it("PUBLIC stays a keyword in the transaction of the message", async () => {
     const [refused] = await found(`GRANT SELECT ${ON} TO PUBLIC, simetra_user;`)
-    expect(refused!.params!.fix).toBe(fix("PUBLIC"))
+    expect(refused!.params).toMatchObject({
+      fix: fix("PUBLIC"),
+      revoke: "REVOKE ALL ON TABLE public.legacy FROM PUBLIC, simetra_user;",
+    })
   })
 })
 

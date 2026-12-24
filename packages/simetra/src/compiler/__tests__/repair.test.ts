@@ -329,8 +329,8 @@ async function tail(before: Map<string, string>, after: Map<string, string>) {
   return completeAndCompile(before, after, options(), new Set(), input.accepted)
 }
 
-// Прийнята тека з кількома таблицями без RLS доходить до 0 помилок промоціями
-// по одній таблиці.
+// Помилка класу в сусідній таблиці промоції не заважає; план такої теки не
+// приймає, доки помилка є.
 describe("promote on a folder with repair-class errors only", () => {
   const OFF = "customTable.rls-off-reachable"
   const GRANTS = "sql/app/grants.sql"

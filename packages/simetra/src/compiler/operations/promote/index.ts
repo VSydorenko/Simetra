@@ -349,8 +349,8 @@ export async function promoteObject(
   input: PromoteInput,
   o: CompletionOptions
 ): Promise<PromoteResult> {
-  // 1. Вхід і модель. Режим `repair` — як у `create`: прийнята тека з кількома
-  // помилками класу ремонту доходить до 0 помилок промоціями по одній таблиці.
+  // 1. Вхід і модель. Режим `repair` — як у `create`: помилка класу ремонту в
+  // сусідньому об'єкті файловій мутації не заважає. План таку теку не приймає.
   const supplied = suppliedId(files, input)
   if (supplied !== undefined) return supplied
   const clean = await compileInput(files, { repair: true })

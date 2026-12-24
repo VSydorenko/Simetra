@@ -136,6 +136,7 @@ export function checkAdoptedAccess(
           table: qualifiedName(table.schema, table.name),
           roles: reached.join(", "),
           fix: accessFix(table, grantees),
+          revoke: `REVOKE ALL ON TABLE ${qualified(table)} FROM ${granteeList(reached)};`,
         }
       ),
     ]
@@ -148,10 +149,8 @@ export function checkAdoptedAccess(
  * зовнішній ролі, тож політика називає їх усіх.
  */
 function accessFix(table: AdoptedTable, grantees: readonly string[]): string {
-  // `PUBLIC` — ключове слово, а не ім'я ролі, і решту ролей уже містить
-  const to = grantees.includes(PUBLIC)
-    ? PUBLIC
-    : grantees.map((role) => quoteIdent(role)).join(", ")
+  // `PUBLIC` решту ролей уже містить
+  const to = grantees.includes(PUBLIC) ? PUBLIC : granteeList(grantees)
   const name = quoteIdent(makeObjectName(table.name, undefined, "access"))
   return [
     "BEGIN;",
@@ -160,6 +159,10 @@ function accessFix(table: AdoptedTable, grantees: readonly string[]): string {
     "COMMIT;",
   ].join(" ")
 }
+
+/** `PUBLIC` — ключове слово, а не ім'я ролі. */
+const granteeList = (roles: readonly string[]) =>
+  roles.map((role) => (role === PUBLIC ? PUBLIC : quoteIdent(role))).join(", ")
 
 /** Привілеї, що відкривають рядки таблиці. */
 const ACCESS_PRIVILEGES: readonly string[] = ["select", ...WRITE_PRIVILEGES]
