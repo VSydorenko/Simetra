@@ -966,7 +966,11 @@ interface PerformRow {
 /** The target of `DataWriter.perform`: one row, a new row, or a selection. */
 export type PerformTarget =
   | PerformRow
-  | { readonly new: true; readonly creatorMember?: Values }
+  | {
+      readonly new: true
+      readonly key?: Key
+      readonly creatorMember?: Values
+    }
   | readonly PerformRow[]
 
 /**

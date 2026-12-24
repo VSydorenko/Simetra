@@ -637,6 +637,47 @@ describe("core model regressions", () => {
       )
     )
   })
+  // Ключ від викликача (#1246): над неосілою спробою — помилка викликача, після
+  // відмови новий `create` заступає її. `at` 1 — сервер записав, а відповідь
+  // загубилась: повтор дістає `exists`, а рядок один.
+  it.each([
+    ["wrote nothing", 0],
+    ["wrote the row", 1],
+  ])(
+    "creates again with the key of a create whose lost answer %s",
+    async (_, at) => {
+      const again: Step = { t: "own", scope: 0, high: false, again: true }
+      const steps: Step[] = [
+        { t: "sub", v: 11 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "own", scope: 0, high: false },
+        again,
+        { t: "run", pick: 0, how: "unavailable", at },
+        again,
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+      ]
+      resetWriteCounters()
+      await withJitter(1, () =>
+        modelRun(
+          runModel(
+            steps,
+            false,
+            "full",
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            false,
+            { beforeWrite: false }
+          )
+        )
+      )
+      expect(writeCounters).toMatchObject({ createBusy: 1, createdAgain: 1 })
+    }
+  )
+
   // `run` власного `create` летить, об'єкт стає `stale-client`, відповідь `ok` кладе
   // новий рядок першим у живе вікно. Позначка ховає значення всіх рядків
   // об'єкта (ядро даних «Звірка сумісності й контракт сесії»), тож і цей рядок

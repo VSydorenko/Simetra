@@ -4004,20 +4004,20 @@ export async function runModelOn(
         // значень, а сервер заповнив би відсутнє `DEFAULT` колонки (`client-write.md`, «`create`»);
         // відсутнє ліниве поле у відповіді картки ядро перечитувало б без
         // кінця.
-        const values = {
-          org: SCOPES[s.scope]!,
-          title: `${s.high ? "p" : "c"}${n}`,
-          notes: `o${n}`,
-        }
+        const title = `${s.high ? "p" : "c"}${n}`
+        const values = { org: SCOPES[s.scope]!, title, notes: `o${n}` }
+        const own = (key: Key) => core.create(TASK, values, { key })
+        const key = s.again === true ? writes.keyAgain(own) : ""
+        if (key === undefined) break
         invoke(
           {
-            key: "",
+            key,
             action: "create",
             values,
             baseValues: undefined,
             expectedVersion: 0,
           },
-          () => core.create(TASK, values)
+          () => (key === "" ? core.create(TASK, values) : own(key))
         )
         break
       }

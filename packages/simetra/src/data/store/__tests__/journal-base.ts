@@ -119,14 +119,16 @@ export const carriesAll = (
   Object.keys(older.values).every((f) => Object.hasOwn(newer.values, f))
 
 /**
- * «Покриття»: a newer call of the key carries every field of `older`; an edit
+ * «Покриття»: a `create` of the key covers an older one whatever they carry;
+ * otherwise a newer call of the key carries every field of `older`; an edit
  * with a base is covered only by an edit with a base (a call without one does
  * not prove what the user saw).
  */
 export const coversEdit = (newer: EditFacts, older: EditFacts) =>
   newer.seq > older.seq &&
   newer.key === older.key &&
-  carriesAll(newer, older) &&
+  ((newer.method === "create" && older.method === "create") ||
+    carriesAll(newer, older)) &&
   (older.base === undefined || newer.base !== undefined)
 
 /**

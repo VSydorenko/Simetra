@@ -333,6 +333,12 @@ describe("core model", () => {
         writeCounters.secondRuns,
         "no second run of the version path (pinned)"
       ).toBeGreaterThan(0)
+      // Ключ від викликача: створення ще раз після відмови. Відмову над
+      // неосілою спробою доводять записані кроки (`model-regressions.test.ts`).
+      expect(
+        writeCounters.createdAgain,
+        "no create again with the key of a refused one (pinned)"
+      ).toBeGreaterThan(0)
       expect(
         writeCounters.fieldsRefusals,
         "no conflict fields from the fake's CAS (pinned)"
