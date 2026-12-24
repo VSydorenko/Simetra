@@ -1408,6 +1408,28 @@ export function hasDueViews(
 }
 
 /**
+ * Чекає, доки вигляд нічого не читає: ні польоту, ні його черги. Перевірка шапки
+ * в черзі (`queueCheck`) — продовження завантаження: вона може стартувати нове
+ * читання вже після того, як осідання розбудило очікувачів, і той, хто
+ * прокинувся між ними, пропустив би його (#312). Тому вона рахується польотом,
+ * а сама будить очікувачів, коли нового читання не почала. Закриття й звільнення
+ * гасять `alive` і будять очікувачів: окремої перевірки закриття цикл не має.
+ */
+export async function whenIdle(s: Subset): Promise<void> {
+  while ((inFlight(s) || s.checkQueued) && s.alive && !s.purged) {
+    await new Promise<void>((resolve) => {
+      if (s.targetState.flight !== undefined || !inFlight(s))
+        s.waiters.push(resolve)
+      else
+        s.targetState = slotChanged(s.targetState, {
+          kind: "waiter",
+          waiter: resolve,
+        })
+    })
+  }
+}
+
+/**
  * The tail of an explicit `revalidate` over a view in flight: waits until the
  * load and the system re-reads of the view settle, then re-reads it once with
  * a new start epoch, composition kept.
@@ -1419,24 +1441,7 @@ async function tailPass(
   why: ReadWhy
 ): Promise<void> {
   try {
-    // Перевірка шапки в черзі (`queueCheck`) — продовження завантаження:
-    // вона може стартувати нове читання вже після того, як осідання
-    // розбудило очікувачів, і хвіст, що прокинувся між ними, пропустив би
-    // його (#312). Тому вона рахується польотом, а сама будить очікувачів,
-    // коли нового читання не почала.
-    // Закриття гасить `alive` (`close()` реєстру) і будить очікувачів:
-    // окремої перевірки закриття цикл не має.
-    while ((inFlight(s) || s.checkQueued) && s.alive && !s.purged) {
-      await new Promise<void>((resolve) => {
-        if (s.targetState.flight !== undefined || !inFlight(s))
-          s.waiters.push(resolve)
-        else
-          s.targetState = slotChanged(s.targetState, {
-            kind: "waiter",
-            waiter: resolve,
-          })
-      })
-    }
+    await whenIdle(s)
   } finally {
     s.targetState = slotChanged(s.targetState, {
       kind: "tail",
