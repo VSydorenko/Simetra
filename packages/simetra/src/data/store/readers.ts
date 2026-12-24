@@ -345,6 +345,25 @@ export function recordPlacement(s: ReaderTarget, key: Key, by?: Values) {
   )
 }
 
+/**
+ * How `row` leaves the place the values `by` decided: `order` — the order tells
+ * them apart, `filter` — the filter took `by` and refuses `row`; `undefined` —
+ * the place is still its own. Compares only: a local filter that disagrees with
+ * the server never judges a row the server has just given.
+ */
+export function placeLeft(
+  { compare, placeFields, test }: Form,
+  by: Values,
+  row: Values
+): "order" | "filter" | undefined {
+  // Тотожні поля — без колації. Не за версією: копія реквізиту носія
+  // змінюється без неї (`object-store.ts::holdsMarked`).
+  if (placeFields.every((name) => Object.is(by[name], row[name])))
+    return undefined
+  if (compare !== undefined && compare(by, row) !== 0) return "order"
+  return test(by) && !test(row) ? "filter" : undefined
+}
+
 function setLayout(s: ReaderTarget, layout: readonly Key[]) {
   s.layout = layout
   s.layoutSet = new Set(layout)

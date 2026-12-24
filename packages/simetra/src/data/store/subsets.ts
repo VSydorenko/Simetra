@@ -21,6 +21,7 @@ import { sectionLinesStale } from "./section-store"
 import {
   cancelPages,
   diffOwn,
+  placeLeft,
   readForm,
   readGated,
   readWindowMore,
@@ -1556,23 +1557,21 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
    * (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»):
    * the values it was placed by are unknown, the order tells them from the
    * visible ones, or the filter took them and refuses the visible ones while
-   * no own mutation decides that exit. Compares only: a local filter that
-   * disagrees with the server never judges a row the server has just given.
+   * no own mutation decides that exit ({@link placeLeft}).
    */
   function misplaced(s: Subset, key: Key): boolean {
-    const { compare, object, placeFields, test } = s.form
+    const { compare, object } = s.form
     if (compare === undefined) return false
     const e = object.rows.get(key)
     const shown = e === undefined ? undefined : visibleRow(e)
     if (shown === undefined) return false
     const by = s.placement.get(key)
     if (by === undefined) return true
-    // Тотожні поля — без колації. Не за версією: копія реквізиту носія
-    // змінюється без неї (`object-store.ts::holdsMarked`).
-    if (placeFields.every((name) => Object.is(by[name], shown[name])))
-      return false
-    if (compare(by, shown) !== 0) return true
-    return test(by) && !test(shown) && !ctx.ownPending(object.name, key)
+    const left = placeLeft(s.form, by, shown)
+    return (
+      left === "order" ||
+      (left === "filter" && !ctx.ownPending(object.name, key))
+    )
   }
 
   /** The row of a key `s` holds changed its pair: the values of the old one go. */

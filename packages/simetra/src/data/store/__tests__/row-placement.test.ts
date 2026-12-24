@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
 import { coreInternals, createCore, type CoreSession } from "../core"
 import { createCoreSource, createReadLimiter } from "../source"
+import { derivedInputChanged } from "../sync/target-state"
 import { createFakeSource, type FakeSource } from "../testing/fake-source"
 import {
   DEFAULT_CORE_LIMITS,
@@ -192,6 +193,135 @@ describe("a key that arrives again keeps the values of its place (row 7)", () =>
     await readCard(h, 3)
     expect(flag(h.view)).toBe(true)
   })
+})
+
+// Край завантаженого діапазону: останній ключ складу, який сервер ще має на
+// місці, де ключ поставлено. Рядки перечитування перед ним — нові, після — ні.
+describe("the edge of the loaded range decides `hasNewRows`", () => {
+  const LIMITS = { fullLimit: 3, fullPageSize: 2 }
+  const LISTS = [
+    ["window", WINDOW],
+    ["full over the limit", FULL],
+  ] as const
+  const banners = (view: ViewHandle) => {
+    const { hasNewRows, needsRefresh } = view.getSnapshot()
+    return { hasNewRows, needsRefresh }
+  }
+  /** `t1`…`t6` on the server, the first `page` of them loaded. */
+  async function loaded(spec: ViewSpec, page: number) {
+    const h = harness({ ...LIMITS, windowPage: page })
+    seed(h.fake, 1, 6)
+    const view = await open(h.core, spec)
+    expect(view.getSnapshot().rows).toHaveLength(page)
+    expect(view.getSnapshot().atEnd).toBe(false)
+    expect(banners(view)).toEqual({ hasNewRows: false, needsRefresh: false })
+    return { ...h, view }
+  }
+  /** `count` rows between `t1` and `t2`. */
+  const between = (fake: FakeSource, count: number) => {
+    for (let n = 0; n < count; n++)
+      fake.insert(TASK, taskValues(20 + n, { title: `t1${n}` }))
+  }
+  const reread = async (core: CoreSession) => {
+    await core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+  }
+
+  it.each(LISTS)(
+    "%s: rows inserted between the loaded ones push the last key out: new rows, its place is its own",
+    async (_, spec) => {
+      const { core, fake, view } = await loaded(spec, 2)
+      between(fake, 4)
+      await reread(core)
+      expect(titles(view)).toEqual(["t1", "t2"])
+      expect(banners(view).hasNewRows).toBe(true)
+    }
+  )
+
+  it.each(LISTS)(
+    "%s: the last key is gone from the server and the one before it is pushed out: new rows",
+    async (_, spec) => {
+      const { core, fake, view } = await loaded(spec, 3)
+      fake.remove(TASK, key(3))
+      between(fake, 4)
+      await reread(core)
+      expect(titles(view)).toEqual(["t1", "t2", "removed"])
+      expect(banners(view).hasNewRows).toBe(true)
+    }
+  )
+
+  it.each(LISTS)(
+    "%s: an own create first out of order is not the edge: rows past the range are not new",
+    async (_, spec) => {
+      const { core, fake, view } = await loaded(spec, 2)
+      const from = fake.log.length
+      const own = await core.create(TASK, { org: S, title: "zz" }).settled
+      expect(own.ok).toBe(true)
+      await reread(core)
+      // Передумова: створення випало зі сторінок і знайшлось за ключем.
+      expect(fake.log.slice(from).filter(isKeys)).toHaveLength(1)
+      expect(titles(view)).toEqual(["zz", "t1", "t2"])
+      expect(banners(view)).toEqual({ hasNewRows: false, needsRefresh: false })
+    }
+  )
+
+  it("window: the first key of a page read backwards is not the edge: nothing changed, nothing is new", async () => {
+    const { core, fake, view } = await loaded(WINDOW, 2)
+    view.loadAfter()
+    await settle()
+    const s = subsetOf(core, WINDOW)
+    // Вікно, що почалося посеред порядку (так його ставитиме `goTo`).
+    const w = s.window!
+    s.window = { ...w, pages: [w.pages[1]!], atStart: false }
+    s.layout = [...w.pages[1]!.keys]
+    s.layoutSet = new Set(s.layout)
+    s.targetState = derivedInputChanged(s.targetState, "affected")
+    view.loadBefore()
+    await settle()
+    // Останньою лишається сторінка `from`: рядки після неї вигляд не тримає.
+    core.commit((c) => c.purge(TASK, { keys: [key(3), key(4)] }), core.token())
+    await settle()
+    expect(s.window!.pages).toHaveLength(1)
+    expect(s.window!.pages[0]!.lower.kind).toBe("from")
+    expect(titles(view)).toEqual(["t1", "t2"])
+    const from = fake.log.length
+    await reread(core)
+    expect(fake.log.slice(from).filter(isKeys)).toHaveLength(1)
+    expect(banners(view)).toEqual({ hasNewRows: false, needsRefresh: false })
+  })
+
+  it("full over the limit: no loaded key in its place, so there is no edge: the flag, no new rows", async () => {
+    const { core, fake, view } = await loaded(FULL, 2)
+    fake.edit(TASK, key(1), { title: "zz1" })
+    fake.edit(TASK, key(2), { title: "zz2" })
+    await reread(core)
+    expect(titles(view)).toEqual(["zz1", "zz2"])
+    expect(banners(view)).toEqual({ hasNewRows: false, needsRefresh: true })
+  })
+
+  it.each(LISTS)(
+    "%s: a page shortened by a purge reads past the range: those rows are not new",
+    async (_, spec) => {
+      const { core, view } = await loaded(spec, 3)
+      core.commit((w) => w.purge(TASK, { keys: [key(3)] }), core.token())
+      await settle()
+      expect(titles(view)).toEqual(["t1", "t2"])
+      await reread(core)
+      expect(banners(view)).toEqual({ hasNewRows: false, needsRefresh: false })
+    }
+  )
+
+  it.each(LISTS)(
+    "%s: the last key a card already showed moved past the range is not the edge: the flag, no new rows",
+    async (_, spec) => {
+      const h = await loaded(spec, 2)
+      h.fake.edit(TASK, key(2), { title: "zzz" })
+      await readCard(h, 2)
+      expect(titles(h.view)).toEqual(["t1", "zzz"])
+      await reread(h.core)
+      expect(banners(h.view)).toEqual({ hasNewRows: false, needsRefresh: true })
+    }
+  )
 })
 
 describe("the filter compares, the journal decides an own exit (rows 7, 8)", () => {
