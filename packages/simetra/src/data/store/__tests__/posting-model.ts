@@ -471,21 +471,22 @@ export async function runPosting(steps: readonly PostingStep[]) {
       const { result } = current(older)
       if (result === undefined || result.ok || older.acted) continue
       const inJournal = REFUSED.includes(stateOf(older))
-      const covering = calls.filter((c) => mayCover(c, older))
-      // Введене зникає з рядка лише за новішим записом тих самих полів.
-      if (!inJournal && covering.length === 0)
-        flag(`call ${older.seq}: a refusal left the journal, nothing covers it`)
       const fate = "fate" in result.error ? result.error.fate : undefined
-      const saved = covering.filter(
+      // Збереження не каже, чи проведено документ, тож непевного проведення не
+      // знімає.
+      const covering = calls.filter(
         (c) =>
-          current(c).result?.ok === true &&
-          // Збереження не каже, чи проведено документ.
+          mayCover(c, older) &&
           !(
             fate !== "not_applied" &&
             older.action === "post" &&
             c.action === "update"
           )
       )
+      // Введене зникає з рядка лише за новішим записом тих самих полів.
+      if (!inJournal && covering.length === 0)
+        flag(`call ${older.seq}: a refusal left the journal, nothing covers it`)
+      const saved = covering.filter((c) => current(c).result?.ok === true)
       if (inJournal && saved.length > 0)
         flag(`call ${older.seq}: a covered refusal stays in the journal`)
       if (!inJournal && saved.some((c) => c.action !== older.action))

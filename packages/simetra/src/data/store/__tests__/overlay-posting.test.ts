@@ -301,7 +301,10 @@ describe("post over an own mutation that has not settled", () => {
     const edit = t.perform("update", { notes: "two" })
     await settle()
     const busy = retryOf(post)!()!
-    expect(await codeOf(busy)).toBe("data.key-busy")
+    expect(statusOf(busy)).toMatchObject({
+      state: "refused",
+      error: { code: "data.key-busy" },
+    })
     expect(statusOf(post).state).toBe("failed")
     t.port.refuse = { code: "command.rejected", fate: "not_applied" }
     t.port.release()
