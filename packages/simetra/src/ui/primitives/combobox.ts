@@ -4,6 +4,7 @@ import {
   createContext,
   createElement,
   useContext,
+  useRef,
   type ReactElement,
   type ReactNode,
   type Ref,
@@ -24,6 +25,11 @@ export interface ComboboxProps extends FieldControl {
    * refuses: the value stays and the list stays as it is.
    */
   onChoose(value: string | null): boolean
+  /**
+   * `Enter` with no highlighted item. `true` — the caller used the key, so a
+   * surrounding form is not submitted.
+   */
+  onIdleEnter?(): boolean
   /** The text input, for a caller that gives the focus back to it. */
   inputRef?: Ref<HTMLInputElement>
   name?: string
@@ -52,12 +58,16 @@ export function Combobox(props: ComboboxProps): ReactElement {
     onOpenChange,
     onType,
     onChoose,
+    onIdleEnter,
     inputRef,
     name,
     disabled,
     children,
     ...input
   } = props
+  // Base UI тримає підсвітку на місці, а не на пункті: зміна переліку мовчки
+  // віддає її сусідові, тож клавіша бере лише те, що підсвітила людина.
+  const pointed = useRef<string | undefined>(undefined)
   return createElement(
     BaseCombobox.Root<string>,
     {
@@ -75,12 +85,16 @@ export function Combobox(props: ComboboxProps): ReactElement {
           details.event.key === "Enter"
         ) {
           details.cancel()
+          if (onIdleEnter?.() === true) details.event.preventDefault()
           return
         }
         onOpenChange(next)
       },
       name,
       disabled,
+      onItemHighlighted: (item, details) => {
+        if (details.reason !== "none") pointed.current = item
+      },
       onInputValueChange: (next, details) => {
         // Base UI шле сюди й підпис вибраного; набраним є лише набране.
         if (details.reason === "input-change") onType(next)
@@ -93,7 +107,11 @@ export function Combobox(props: ComboboxProps): ReactElement {
           details.allowPropagation()
           return
         }
-        if (next !== value && !onChoose(next)) details.cancel()
+        const slid =
+          details.reason === "item-press" &&
+          "key" in details.event &&
+          next !== pointed.current
+        if (next !== value && (slid || !onChoose(next))) details.cancel()
       },
     },
     createElement(BaseCombobox.Input, {

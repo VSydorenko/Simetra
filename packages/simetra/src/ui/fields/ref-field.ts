@@ -89,6 +89,8 @@ function RefPicker({
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  // Повтор читання стоїть у переліку, а клавіатура людини — у полі.
+  const retry = useRef<(() => void) | null>(null)
   return createElement(Combobox, {
     ...control,
     inputRef: input,
@@ -103,6 +105,10 @@ function RefPicker({
       if (!next) setTyped(null)
     },
     onType: setTyped,
+    onIdleEnter: () => {
+      retry.current?.()
+      return retry.current !== null
+    },
     onChoose: (next) => {
       // Колонка NOT NULL порожнього не вміщає: вибір лишається.
       if (next === null && attribute.notNull === true) return false
@@ -118,6 +124,7 @@ function RefPicker({
           text: typed ?? "",
           right,
           input,
+          retry,
         })
       : null,
   })
@@ -130,6 +137,8 @@ interface MatchesProps {
   text: string
   /** The input of the field: the focus returns there from the list. */
   input: RefObject<HTMLInputElement | null>
+  /** What `Enter` in the input does while the matches could not be read. */
+  retry: RefObject<(() => void) | null>
 }
 
 function Matches({
@@ -156,6 +165,7 @@ function Found({
   rowScope,
   text,
   input,
+  retry,
   base,
 }: MatchesProps & {
   base: Extract<RefQuery, { state: "query" }>
@@ -204,6 +214,16 @@ function Found({
   else if (result.status !== "ready") said = "state.loading"
   // Сервер ріже сторінку лише до непорожнього префікса: порожня — це все.
   else said = "ref.noMatches"
+
+  const failed = said === "ref.failed"
+  const refresh = result.refresh
+  useEffect(() => {
+    if (!failed) return
+    retry.current = refresh
+    return () => {
+      retry.current = null
+    }
+  }, [failed, refresh, retry])
 
   return createElement(
     Fragment,

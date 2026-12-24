@@ -821,6 +821,24 @@ describe("RefField — states of the list", () => {
     expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
   })
 
+  it("after a failure Enter in the field reads again and submits no form", async () => {
+    const o = await mount({ target: client(UNSCOPED), mode: "manual" })
+    await open(o)
+    await act(async () => o.fake.take().fail("command.internal"))
+    await flush()
+    expect(status()).toContain("Could not load the matches")
+    o.fake.mode = "auto"
+    let allowed = true
+    await act(async () => {
+      allowed = fireEvent.keyDown(o.input, { key: "Enter" })
+    })
+    await flush()
+    expect(allowed).toBe(false)
+    expect(document.activeElement).toBe(o.input)
+    expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
+    expect(o.changes).toEqual([])
+  })
+
   it("no right to read the target: says so and reads nothing", async () => {
     // Права сіду — лише на `S`, а скоуп рядка інший.
     const o = await mount({
