@@ -4,6 +4,7 @@ import {
   applyChanges,
   compile,
   promoteObject,
+  type Diagnostic,
   type PromoteInput,
   type SchemaPathResolver,
 } from "simetra/compiler"
@@ -63,6 +64,13 @@ const TOUCH_SHARED = "sql/app/counterparty_touch.sql"
 const errors = (result: { diagnostics: { severity: string }[] }) =>
   result.diagnostics.filter((d) => d.severity === "error")
 
+/** Код і таблиця кожної помилки: помилка іншого коду таблиці не має. */
+const openTables = (result: { diagnostics: readonly Diagnostic[] }) =>
+  result.diagnostics
+    .filter((d) => d.severity === "error")
+    .map((d) => [d.code, d.params?.schema, d.params?.name])
+    .sort()
+
 const brief = (result: {
   diagnostics: {
     code: string
@@ -82,16 +90,28 @@ function mapping(edit: (input: PromoteInput) => void = () => {}): PromoteInput {
   return input
 }
 
-/** Повна фікстура з додатковими SQL-файлами; борг приймається як є. */
+const CONTACTS = "counterparty_contacts"
+/** Прийняті таблиці фікстури без RLS: їх відкривають типові привілеї схеми. */
+const WITHOUT_RLS = [CONTACTS, "invoices"]
+const UNCHANGED = () => {}
+
+/**
+ * Повна фікстура з додатковими SQL-файлами; борг приймається як є. `open` —
+ * таблиці без RLS, які SQL фікстури відкриває ролям сесії: рівно їхні помилки
+ * `customTable.rls-off-reachable` тека має до промоції.
+ */
 async function project(
   sql: Record<string, string> = {},
-  edit: (files: Map<string, string>) => void = () => {}
+  edit: (files: Map<string, string>) => void = UNCHANGED,
+  open: readonly string[] = []
 ): Promise<Map<string, string>> {
   const files = promotionProject()
   for (const [path, text] of Object.entries(sql)) files.set(path, text)
   edit(files)
   const accepted = await acceptDebt(files)
-  expect(errors(await compile(accepted))).toEqual([])
+  expect(openTables(await compile(accepted))).toEqual(
+    open.map((table) => ["customTable.rls-off-reachable", "app", table])
+  )
   return accepted
 }
 
@@ -420,10 +440,14 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO simetra_us
   })
 
   it("refuses a write privilege that comes from the schema's default privileges", async () => {
-    const files = await project({
-      "sql/app/default-privileges.sql":
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT ALL ON TABLES TO simetra_user;\n",
-    })
+    const files = await project(
+      {
+        "sql/app/default-privileges.sql":
+          "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT ALL ON TABLES TO simetra_user;\n",
+      },
+      UNCHANGED,
+      WITHOUT_RLS
+    )
     const { result } = await promoted(files)
     expect(brief(result)).toEqual([
       {
@@ -436,13 +460,23 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO simetra_us
   })
 
   it("ignores default privileges of another schema and read-only ones", async () => {
-    const files = await project({
-      "sql/public/default-privileges.sql":
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO simetra_user;\n",
-      "sql/app/default-privileges.sql":
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO simetra_user;\n",
-    })
-    await passes(files)
+    const files = await project(
+      {
+        "sql/public/default-privileges.sql":
+          "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO simetra_user;\n",
+        "sql/app/default-privileges.sql":
+          "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO simetra_user;\n",
+      },
+      UNCHANGED,
+      WITHOUT_RLS
+    )
+    const { result, after } = await promoted(files)
+    // Сусідні таблиці лишають свою помилку, нової немає
+    expect(result.written).toBe(true)
+    for (const compiled of [result, await compile(after, { baseline: files })])
+      expect(openTables(compiled)).toEqual(
+        WITHOUT_RLS.map((t) => ["customTable.rls-off-reachable", "app", t])
+      )
   })
 
   // І13: подання без `security_invoker` пише базову таблицю від власника, тож
@@ -486,7 +520,7 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO simetra_us
 
   // Письменник — будь-яка роль, крім ролі, що застосовує (ADR-0193): грант
   // прийнятої таблиці промоція вирізає, тож пропущена роль губила б запис мовчки.
-  it.each([
+  it.each<[string, string, string, string[]?]>([
     [
       "a grant to an external role",
       "GRANT INSERT ON TABLE app.counterparties TO app_writer;",
@@ -523,14 +557,19 @@ CREATE POLICY counterparties_edit ON app.counterparties FOR UPDATE TO simetra_us
       "default privileges FOR ROLE another migrator",
       "ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA app GRANT INSERT ON TABLES TO simetra_user;",
       "simetra_user",
+      WITHOUT_RLS,
     ],
     [
       "a view of the owner writable by an external role",
       "CREATE VIEW app.cp_v AS SELECT id, name FROM app.counterparties;\nGRANT UPDATE ON TABLE app.cp_v TO app_writer;",
       "app_writer",
     ],
-  ])("names the writer of %s", async (_, statement, writer) => {
-    const files = await project({ "sql/app/named.sql": `${statement}\n` })
+  ])("names the writer of %s", async (_, statement, writer, open = []) => {
+    const files = await project(
+      { "sql/app/named.sql": `${statement}\n` },
+      UNCHANGED,
+      open
+    )
     const { result } = await promoted(files)
     expect(
       result.diagnostics
@@ -964,7 +1003,7 @@ async function identities(
   files: ReadonlyMap<string, string>,
   file: string
 ): Promise<string[]> {
-  const compiled = await compile(files)
+  const compiled = await compile(files, { repair: true })
   return (compiled.model?.sqlUnits ?? [])
     .filter((u) => u.file === file)
     .map((u) => u.identity)
@@ -1048,7 +1087,7 @@ describe("promoteObject: SQL units, review round 1", () => {
     expect(debt).not.toContain("function:app.k(app.counterparties)")
   })
 
-  it.each([
+  it.each<[string, string, string[]?]>([
     [
       "a column grant of ALL",
       "GRANT ALL (name) ON app.counterparties TO simetra_user;",
@@ -1060,9 +1099,14 @@ describe("promoteObject: SQL units, review round 1", () => {
     [
       "default privileges FOR ROLE",
       "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA app GRANT INSERT ON TABLES TO simetra_anon;",
+      WITHOUT_RLS,
     ],
-  ])("refuses the write path of %s", async (_, statement) => {
-    const files = await project({ "sql/app/write.sql": `${statement}\n` })
+  ])("refuses the write path of %s", async (_, statement, open = []) => {
+    const files = await project(
+      { "sql/app/write.sql": `${statement}\n` },
+      UNCHANGED,
+      open
+    )
     const { result } = await promoted(files)
     expect(
       result.diagnostics
@@ -1073,10 +1117,14 @@ describe("promoteObject: SQL units, review round 1", () => {
   })
 
   it("gates a grant naming several promoted tables for each of them", async () => {
-    const files = await project({
-      "sql/app/all.sql":
-        "GRANT INSERT ON app.counterparties, app.counterparty_contacts TO simetra_user;\n",
-    })
+    const files = await project(
+      {
+        "sql/app/all.sql":
+          "GRANT INSERT ON app.counterparties, app.counterparty_contacts TO simetra_user;\n",
+      },
+      UNCHANGED,
+      [CONTACTS]
+    )
     const { result } = await promoted(files, withContacts())
     expect(
       result.diagnostics
@@ -1087,10 +1135,14 @@ describe("promoteObject: SQL units, review round 1", () => {
   })
 
   it("gates and classifies a grant on a tabular section table", async () => {
-    const write = await project({
-      "sql/app/contacts.sql":
-        "GRANT INSERT ON app.counterparty_contacts TO simetra_user;\n",
-    })
+    const write = await project(
+      {
+        "sql/app/contacts.sql":
+          "GRANT INSERT ON app.counterparty_contacts TO simetra_user;\n",
+      },
+      UNCHANGED,
+      [CONTACTS]
+    )
     const refused = await promoted(write, withContacts())
     expect(
       refused.result.diagnostics
@@ -1098,10 +1150,14 @@ describe("promoteObject: SQL units, review round 1", () => {
         .map((d) => d.params?.table)
     ).toEqual(["app.counterparty_contacts"])
 
-    const read = await project({
-      "sql/app/contacts.sql":
-        "GRANT SELECT ON app.counterparty_contacts TO simetra_user;\n",
-    })
+    const read = await project(
+      {
+        "sql/app/contacts.sql":
+          "GRANT SELECT ON app.counterparty_contacts TO simetra_user;\n",
+      },
+      UNCHANGED,
+      [CONTACTS]
+    )
     const [grant] = await identities(read, "sql/app/contacts.sql")
     const unclassified = await promoted(read, withContacts())
     expect(brief(unclassified.result)).toEqual([
