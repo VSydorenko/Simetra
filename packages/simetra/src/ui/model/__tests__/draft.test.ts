@@ -3,12 +3,8 @@ import { describe, expect, it } from "vitest"
 import type { WritableAnswer } from "simetra/data"
 import type { CommandError } from "simetra/model"
 import { DataError, what } from "../../../data/errors"
-import {
-  createDraftStore,
-  type DraftFacts,
-  type DraftStore,
-  type ShownRow,
-} from "../draft"
+import type { ShownRow } from "../basis"
+import { createDraftStore, type DraftFacts, type DraftStore } from "../draft"
 import {
   budgetFor,
   propertyRun,
