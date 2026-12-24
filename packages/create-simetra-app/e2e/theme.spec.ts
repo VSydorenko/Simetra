@@ -109,9 +109,16 @@ async function open(app: App, page: Page, path: string): Promise<void> {
   await settle(page, log, 1)
 }
 
-/** Картка першого рядка списку `Client` переходом усередині застосунку. */
+/**
+ * Картка першого рядка списку `Client` переходом усередині застосунку. Рядок
+ * шукають лише в списку `Client`: після переходу з іншого списку на екрані ще
+ * стоять його рядки, доки не прийде читання.
+ */
 async function openFirstCard(page: Page): Promise<void> {
-  await page.locator("[data-row-key]").first().click()
+  await page
+    .locator('[data-region=list][data-object="Catalog.Client"] [data-row-key]')
+    .first()
+    .click()
   await expect(
     page.locator('[data-region=card] input[data-field="description"]')
   ).toBeVisible()

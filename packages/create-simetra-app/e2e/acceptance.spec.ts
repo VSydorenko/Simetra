@@ -831,8 +831,24 @@ test.describe("M4 acceptance", () => {
         )
         snapshotRead.set(o, verdict.read)
         if (o === cardR) {
+          // Нові права на мить ховають і власну картку, доки її не перечитано:
+          // кінцевий стан — після них, а не той, що був до них
           await appliedFrame(o, verdict.read)
-          expect(await regionText(cardR.page, CARD)).toContain(rRow.code)
+          await expect
+            .poll(
+              async () => {
+                const text = await regionText(cardR.page, CARD)
+                return [rRow.code, rRow.description].filter(
+                  (value) => !text.includes(value)
+                )
+              },
+              {
+                timeout: SIGNAL_REACTION_MS,
+                intervals: [50],
+                message: `${o.path}: the own row is back after the new rights`,
+              }
+            )
+            .toEqual([])
         }
         if (o !== cardA) continue
         // Картка A — `removed` з перечитування без рядка (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»)
