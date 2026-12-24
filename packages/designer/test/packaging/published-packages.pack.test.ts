@@ -209,6 +209,9 @@ describe("simetra", () => {
         "src/data/store/closed-mutation.ts",
       ],
       "channel-grant": ["src/server/signals/grant.ts"],
+      // Без стану: знімок картки складає одне місце для `cardReader`
+      // (`simetra/data`) і `useRow` (`simetra/data/react`).
+      "card-reader": ["src/data/views.ts", "src/data/card-reader.ts"],
     }
     const chunkOf = (f: string) =>
       Object.keys(CHUNKS).find((name) =>
