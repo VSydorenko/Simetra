@@ -4,7 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { ObjectModule, Operation, ServerReadQuery } from "simetra/model"
 import {
   createAgentCore,
+  createAgentToolCatalog,
   fromPgPool,
+  type AgentRegisterDescription,
   type CommandRuntime,
 } from "simetra/server"
 import {
@@ -442,6 +444,52 @@ describe("register read under the user's RLS", () => {
         limit: 200,
       } as Page)
     ).toEqual({ rows: [] })
+  })
+
+  // Межі оборотів агент називає сам: `describe` дає `source` і `parameters`
+  // окремо, а запит без межі — відмова, що веде до параметра.
+  it("the agent reads turnovers by describe: source with its parameters gives the sum, without `from` the refusal names it", async () => {
+    const tools = createAgentToolCatalog({ runtime: rt })
+    const call = async (name: string, input: unknown) =>
+      (await tools.call(as("full"), name, input)) as {
+        data?: unknown
+        code?: string
+        path?: string
+      }
+    const { data } = await call("describe", { register: TURNOVER })
+    const { register, fields, sources } = data as AgentRegisterDescription
+    const { source, parameters } = sources.find(
+      (s) =>
+        typeof s.source !== "string" && s.source.virtualTable === "turnovers"
+    )!
+    const resource = fields.find((f) => f.role === "resource")!.name
+    const turnovers = (names: readonly string[]) =>
+      call("read", {
+        query: {
+          register,
+          source: {
+            ...(source as object),
+            ...Object.fromEntries(names.map((name) => [name, null])),
+          },
+          limit: 200,
+        },
+      })
+    const { rows } = await env.owner.query<{ hours: string }>(
+      "SELECT sum(hours)::text AS hours FROM public.task_turnover WHERE org_id = $1 AND active",
+      [env.users.org]
+    )
+    expect(Number(rows[0]!.hours)).toBeGreaterThan(0)
+    const read = (await turnovers(parameters)).data as {
+      rows: Record<string, unknown>[]
+    }
+    expect(read.rows.map((row) => Number(row[resource]))).toEqual([
+      Number(rows[0]!.hours),
+    ])
+    const refused = await turnovers(parameters.filter((p) => p !== "from"))
+    expect(refused).toMatchObject({
+      code: "catalog.invalid-input",
+      path: "query.source.from",
+    })
   })
 
   // Мутації: `describe` без регістрів; ключ джерела колонками бази. Назви
