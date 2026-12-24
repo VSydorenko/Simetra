@@ -14,8 +14,14 @@ import {
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
 import type { DataError } from "../../errors"
-import { createCore, inspectCore, type CoreSession } from "../core"
+import {
+  coreInternals,
+  createCore,
+  inspectCore,
+  type CoreSession,
+} from "../core"
 import type { Epochs } from "../epoch"
+import type { RowEntry } from "../object-store"
 import type { Scope } from "../session"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { collectReads, type ReadCollector } from "./oracles"
@@ -443,3 +449,34 @@ export const advanceTo =
     while (epochs.now() < at) epochs.next()
     return at
   }
+
+/**
+ * Позначка розриву сигналів на записі рядка. Публічний вигляд її не показує
+ * (`docs/architecture/realtime.md` «Свіжість після розриву»), тож тести, що
+ * доводять її появу й зняття, читають стан сховища. Єдиний такий помічник:
+ * зникає разом із самою позначкою (#1312).
+ */
+export const gapMarked = (e: RowEntry | undefined): boolean =>
+  e?.stale.disconnect !== undefined
+
+/** {@link gapMarked} of the stored row `key` of `object`. */
+export const rowGapMarked = (
+  core: CoreSession,
+  object: string,
+  key: Key
+): boolean => gapMarked(coreInternals(core).objects.get(object)?.rows.get(key))
+
+/** The state a shown row has, or `"gap"` while its stored row is {@link gapMarked}. */
+export const gapStateOf = (
+  core: CoreSession,
+  object: string,
+  row: RowView
+): RowView["state"] | "gap" =>
+  rowGapMarked(core, object, row.key) ? "gap" : row.state
+
+/** {@link gapStateOf} of every row a view of `object` shows, in order. */
+export const gapStates = (
+  core: CoreSession,
+  view: Pick<ViewHandle, "getSnapshot">,
+  object: string = TASK
+) => view.getSnapshot().rows.map((row) => gapStateOf(core, object, row))

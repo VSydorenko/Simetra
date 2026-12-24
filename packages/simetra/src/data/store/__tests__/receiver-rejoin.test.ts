@@ -22,6 +22,8 @@ import { DEFAULT_CORE_LIMITS, type Key, type ViewSpec } from "../types"
 import {
   ORG,
   TASK,
+  gapStateOf,
+  gapStates,
   isPage,
   key,
   keysIn,
@@ -40,7 +42,8 @@ import {
  * Приєднання, розрив і відмови каналів (`docs/architecture/realtime.md` «Свіжість після розриву»,
  * «Відмова й розрив»): хвиля приєднання з одним строком у ядрі, `recovered`, позначки
  * «розрив», відмови `auth` і `final`. Фейковий канал над справжнім ядром;
- * кожен кейс рахує запити сервера.
+ * кожен кейс рахує запити сервера. Позначку розриву читає `gapStates` зі
+ * сховища: публічний вигляд її не показує.
  */
 
 const USER = "00000000-0000-4000-8000-0000000000a1"
@@ -152,7 +155,7 @@ const advance = async (ms: number) => {
   await vi.advanceTimersByTimeAsync(ms)
   await settle()
 }
-const states = (h: Opened) => h.handle.getSnapshot().rows.map((r) => r.state)
+const states = (h: Opened) => gapStates(h.core, h.handle)
 
 describe("the rejoin wave", () => {
   it("re-reads once after the jitter, with known versions, and nothing before it", async () => {
@@ -169,7 +172,7 @@ describe("the rejoin wave", () => {
     expect(reads[0]!.known).toBeDefined()
     expect(h.fake.rightsLog.at(-1)!.known).toBeDefined()
     // Нічого не змінилось: рядки ті самі, позначок немає.
-    expect(states(h)).not.toContain("stale")
+    expect(states(h)).toEqual(["synced", "synced", "synced"])
   })
 
   // `client-data.md` «Ціль і вимога»: вимогу «склад не підтверджено» хвиля ставить кожному
@@ -429,14 +432,14 @@ describe("the rejoin wave", () => {
     const h = await open(keysView(key(1)))
     h.transport.fail({ kind: "transport", channel })
     await settle()
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     expect(requestsSince(h)).toHaveLength(0)
     h.transport.join(channel, false)
     await settle()
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     await advance(REJOIN_JITTER_MS)
     expect(requestsSince(h)).toHaveLength(1)
-    expect(states(h)).not.toContain("stale")
+    expect(states(h)).toEqual(["synced"])
   })
 
   it("sends one request for 19 scopes of Task and the unscoped Plain, whatever the random", async () => {
@@ -473,6 +476,7 @@ describe("the rejoin wave", () => {
     h.core.setVisible(hidden, false)
     const from = h.fake.requests.length
     h.transport.fail({ kind: "transport", channel })
+    expect(states(h)).toEqual(["gap"])
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
     // Невидимому вигляду — лише `needsRefresh`, у пакеті його читання немає.
@@ -483,15 +487,15 @@ describe("the rejoin wave", () => {
     // Рядок, який хвиля прочитала після приєднання, доведено; рядок
     // невидимого вигляду — ні, і склад цього вигляду теж.
     expect(states(h)).toEqual(["synced"])
-    expect(other.getSnapshot().rows.map((r) => r.state)).toEqual(["stale"])
+    expect(gapStates(h.core, other)).toEqual(["gap"])
     expect(other.getSnapshot().staleComposition).toBe(true)
     await advance(20_000)
-    expect(other.getSnapshot().rows.map((r) => r.state)).toEqual(["stale"])
+    expect(gapStates(h.core, other)).toEqual(["gap"])
     h.core.setVisible(hidden, true)
     await advance(0)
     await h.core.revalidate(TASK, { visibleOnly: true })
     await settle()
-    expect(other.getSnapshot().rows.map((r) => r.state)).toEqual(["synced"])
+    expect(gapStates(h.core, other)).toEqual(["synced"])
     expect(other.getSnapshot().staleComposition).toBeUndefined()
   })
 
@@ -505,12 +509,12 @@ describe("the rejoin wave", () => {
     h.fake.mode = "auto"
     await settle()
     expect(h.handle.getSnapshot().status).toBe("error")
-    expect(states(h)).toContain("stale")
+    expect(states(h)).toEqual(["gap"])
     const from = h.fake.requests.length
     await h.core.revalidate(TASK, { visibleOnly: true })
     await settle()
     expect(h.handle.getSnapshot().status).not.toBe("error")
-    expect(states(h)).not.toContain("stale")
+    expect(states(h)).toEqual(["synced"])
     // Знімає саме відстежене читання: нових запитів для цього не було.
     expect(h.fake.requests.length - from).toBe(1)
   })
@@ -526,7 +530,7 @@ describe("the rejoin wave", () => {
     await settle()
     expect(h.handle.getSnapshot().status).toBe("error")
     // Вигляд в `error` не довів, що дані свіжі: позначка «розрив» лишається.
-    expect(states(h)).toContain("stale")
+    expect(states(h)).toEqual(["gap"])
   })
 
   it("sends one request for 20 channels of one window, whatever the random", async () => {
@@ -592,23 +596,24 @@ describe("the rejoin wave", () => {
     h.transport.join(channel, false)
     await advance(10 * REJOIN_JITTER_MS)
     expect(requestsSince(h)).toHaveLength(0)
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     h.core.resume()
     await settle()
     expect(requestsSince(h).length).toBeGreaterThan(0)
     // Хвилю бере `resume()`: вона ж знімає «розрив» після осідання.
-    expect(states(h)).not.toContain("stale")
+    expect(states(h)).toEqual(["synced"])
   })
 
   it("takes a wave that is not due yet on resume(), and lifts the mark after it", async () => {
     const h = await open(keysView(key(1)))
     h.core.suspend()
     h.transport.fail({ kind: "transport", channel })
+    expect(states(h)).toEqual(["gap"])
     h.transport.join(channel, false)
     await advance(1)
     h.core.resume()
     await settle()
-    expect(states(h)).not.toContain("stale")
+    expect(states(h)).toEqual(["synced"])
     expect(requestsSince(h)).toHaveLength(1)
   })
 
@@ -685,11 +690,11 @@ describe("recovered: true is not trusted for freshness", () => {
     h.transport.join(channel, true)
     await advance(REJOIN_JITTER_MS / 2 - 1)
     // Тиші після `recovered` немає, що її можна було б брати за доказ свіжості.
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     expect(requestsSince(h)).toHaveLength(0)
     await advance(1)
     expect(requestsSince(h)).toHaveLength(1)
-    expect(states(h)).not.toContain("stale")
+    expect(states(h)).toEqual(["synced"])
   })
 
   it.each([
@@ -704,11 +709,11 @@ describe("recovered: true is not trusted for freshness", () => {
       h.transport.join(channel, first)
       h.transport.join(channel, second)
       await advance(REJOIN_JITTER_MS / 2 - 1)
-      expect(states(h)).toEqual(["stale", "stale"])
+      expect(states(h)).toEqual(["gap", "gap"])
       expect(requestsSince(h)).toHaveLength(0)
       await advance(1)
       expect(requestsSince(h)).toHaveLength(1)
-      expect(states(h)).not.toContain("stale")
+      expect(states(h)).toEqual(["synced", "synced"])
       expect(h.handle.getSnapshot().rows[1]).toMatchObject({
         values: { title: "missed" },
       })
@@ -800,10 +805,10 @@ describe("recovered: true is not trusted for freshness", () => {
       op: "invalidate",
     })
     await advance(QUIET_MS)
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     // І хвиля невидимому вигляду дає лише `needsRefresh`: рядок не прочитано.
     await advance(REJOIN_JITTER_MS)
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     expect(h.handle.getSnapshot().needsRefresh).toBe(true)
   })
 
@@ -817,10 +822,10 @@ describe("recovered: true is not trusted for freshness", () => {
     h.fake.mode = "auto"
     await settle()
     expect(h.handle.getSnapshot().status).toBe("error")
-    expect(states(h)).toContain("stale")
+    expect(states(h)).toEqual(["gap"])
     await h.core.revalidate(TASK, { visibleOnly: true })
     await settle()
-    expect(states(h)).not.toContain("stale")
+    expect(states(h)).toEqual(["synced"])
   })
 })
 
@@ -838,18 +843,19 @@ describe("refusals and breaks", () => {
     expect(calls).not.toHaveBeenCalled()
   })
 
-  it("lifts the marks and purges in one commit: no frame shows the gap rows as fresh", async () => {
+  it("a channel refused after a gap drops its rows in the same turn: no frame shows them", async () => {
     const h = await open(keysView(key(1)))
     h.transport.fail({ kind: "transport", channel })
     await settle()
+    expect(states(h)).toEqual(["gap"])
     const frames: string[][] = []
-    h.handle.subscribe(() =>
-      frames.push(h.handle.getSnapshot().rows.map((r) => r.state))
-    )
+    h.handle.subscribe(() => frames.push(states(h)))
     h.transport.fail({ kind: "auth", channel })
+    // Синхронно, до будь-якої мікрозадачі: рядків без прав уже немає.
+    expect(states(h)).toEqual([])
     await settle()
     expect(frames.length).toBeGreaterThan(0)
-    for (const frame of frames) expect(frame).not.toContain("synced")
+    for (const frame of frames) expect(frame).toEqual([])
   })
 
   it("purges an unscoped object by ZERO_UUID", async () => {
@@ -899,7 +905,7 @@ describe("refusals and breaks", () => {
     const h = await open(keysView(key(1)))
     h.transport.fail({ kind: "transport" })
     await advance(REJOIN_JITTER_MS)
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     expect(requestsSince(h)).toHaveLength(0)
   })
 
@@ -1001,6 +1007,7 @@ describe("a newer gap is not lifted by an older wave", () => {
   it("keeps the mark of a new transport gap when the row is read later without a new join", async () => {
     const h = await withHiddenView()
     h.transport.fail({ kind: "transport", channel })
+    expect(states(h)).toEqual(["gap"])
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
     expect(states(h)).toEqual(["synced"])
@@ -1013,7 +1020,7 @@ describe("a newer gap is not lifted by an older wave", () => {
     await h.core.revalidate(TASK, { visibleOnly: true })
     await settle()
     // Вигляд ключа 1 читався до нового розриву: позначка лишається.
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
   })
 
   it("keeps the mark of a new gap when the wave read failed earlier and a view recovers", async () => {
@@ -1029,7 +1036,7 @@ describe("a newer gap is not lifted by an older wave", () => {
     await settle()
     await h.core.revalidate(TASK, { visibleOnly: true })
     await settle()
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
   })
 
   it("keeps the mark of a gap that came while the wave read was in flight", async () => {
@@ -1043,7 +1050,7 @@ describe("a newer gap is not lifted by an older wave", () => {
     h.fake.mode = "auto"
     h.fake.deliverAll()
     await settle()
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
   })
 
   it.each([
@@ -1058,7 +1065,7 @@ describe("a newer gap is not lifted by an older wave", () => {
       h.transport.fail(error)
       await advance(REJOIN_JITTER_MS)
       expect(requestsSince(h)).toHaveLength(1)
-      expect(states(h)).toEqual(["stale"])
+      expect(states(h)).toEqual(["gap"])
     }
   )
 
@@ -1068,13 +1075,14 @@ describe("a newer gap is not lifted by an older wave", () => {
     h.transport.join(channel, true)
     h.transport.fail({ kind: "transport", channel })
     await advance(REJOIN_JITTER_MS)
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
   })
 
   it("a view that fails after the wave read keeps its proved row; the other row waits for its own read", async () => {
     const h = await withHiddenView()
     const other = h.core.view(hiddenSpec)
     h.transport.fail({ kind: "transport", channel })
+    expect(states(h)).toEqual(["gap"])
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
     expect(states(h)).toEqual(["synced"])
@@ -1089,21 +1097,17 @@ describe("a newer gap is not lifted by an older wave", () => {
     expect(h.handle.getSnapshot().status).toBe("error")
     expect(states(h)).toEqual(["synced"])
     expect(h.handle.getSnapshot().staleComposition).toBeUndefined()
-    expect(other.getSnapshot().rows.map((r) => r.state)).toEqual(["stale"])
+    expect(gapStates(h.core, other)).toEqual(["gap"])
     h.core.setVisible(hiddenSpec, true)
     h.core.setVisible(keysView(key(1)), false)
     await advance(0)
     await h.core.revalidate(TASK, { visibleOnly: true })
     await settle()
-    expect(other.getSnapshot().rows.map((r) => r.state)).toEqual(["synced"])
+    expect(gapStates(h.core, other)).toEqual(["synced"])
   })
 })
 
 describe("the disconnect mark and the composition on session epochs", () => {
-  const rows = (handle: {
-    getSnapshot(): { rows: readonly { state: string }[] }
-  }) => handle.getSnapshot().rows.map((r) => r.state)
-
   it("lifts the mark by a read after the last join when an older wave read answers last", async () => {
     const h = await open(keysView(key(1)))
     const v1 = keysView(key(1))
@@ -1126,11 +1130,11 @@ describe("the disconnect mark and the composition on session epochs", () => {
     h.core.setVisible(v2, true)
     await advance(0)
     await advance(2 * REJOIN_JITTER_MS)
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     // Читання хвилі A почалось до другого розриву: не доводить нічого.
     slowA.answer()
     await settle()
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     expect(h.handle.getSnapshot().staleComposition).toBe(true)
     h.core.setVisible(v1, true)
     await advance(0)
@@ -1156,7 +1160,7 @@ describe("the disconnect mark and the composition on session epochs", () => {
     h.fake.mode = "auto"
     await settle()
     expect(h.handle.getSnapshot().status).not.toBe("error")
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     expect(h.handle.getSnapshot().staleComposition).toBe(true)
   })
 
@@ -1167,14 +1171,15 @@ describe("the disconnect mark and the composition on session epochs", () => {
     const second = h.core.view(keysView(key(2)))
     second.subscribe(() => {})
     await settle()
-    expect(rows(second)).toEqual(["stale"])
+    expect(gapStates(h.core, second)).toEqual(["gap"])
     // Правка в розриві: сигнал не дійшов.
     h.fake.edit(TASK, key(2), { title: "missed" })
     await h.core.revalidate(TASK, { visibleOnly: true })
     await settle()
-    expect(rows(second)).toEqual(["stale"])
+    expect(gapStates(h.core, second)).toEqual(["gap"])
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
+    expect(gapStates(h.core, second)).toEqual(["synced"])
     expect(second.getSnapshot().rows[0]).toMatchObject({
       state: "synced",
       values: { title: "missed" },
@@ -1256,14 +1261,15 @@ describe("the disconnect mark and the composition on session epochs", () => {
     await settle()
     const target = () => {
       const row = tasks.getSnapshot().rows[0]
-      return !isValued(row) ? undefined : row?.refs?.org?.state
+      const ref = !isValued(row) ? undefined : row?.refs?.org
+      return ref ? gapStateOf(h.core, ORG, ref) : undefined
     }
-    expect(target()).toBe("stale")
+    expect(target()).toBe("gap")
     off()
     // Відписка — після затримки звільнення, до будь-якого перечитування.
     await advance(1_000)
     expect(h.transport.subscribed().has(orgChannel)).toBe(false)
-    expect(target()).toBe("stale")
+    expect(target()).toBe("gap")
     // Відпущений канал сигналів не чекає: читання цілі після відпускання
     // доводить її на свою мить (такт інтервалу перечитує вигляд з цілями).
     await advance(60_000)
@@ -1317,6 +1323,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     await replaceRights(h, [S])
     expect(h.transport.subscribed().has(dropped)).toBe(false)
     h.transport.fail({ kind: "transport" })
+    expect(states(h)).toEqual(["gap", "gap", "gap"])
     await settle()
     expect(h.handle.getSnapshot().staleComposition).toBe(true)
     h.transport.join(channel, false)
@@ -1355,16 +1362,17 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     await advance(REJOIN_JITTER_MS)
     const target = () => {
       const row = tasks.getSnapshot().rows[0]
-      return !isValued(row) ? undefined : row?.refs?.org?.state
+      const ref = !isValued(row) ? undefined : row?.refs?.org
+      return ref ? gapStateOf(h.core, ORG, ref) : undefined
     }
     h.transport.fail({ kind: "transport" })
     await settle()
     expect(target()).toBe("synced")
-    expect(tasks.getSnapshot().rows[0]?.state).toBe("stale")
+    expect(gapStates(h.core, tasks)).toEqual(["gap"])
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
     expect(target()).toBe("synced")
-    expect(tasks.getSnapshot().rows[0]?.state).toBe("synced")
+    expect(gapStates(h.core, tasks)).toEqual(["synced"])
   })
 
   it("B2: an include target first read after a connection gap is not marked", async () => {
@@ -1376,6 +1384,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
     h.transport.fail({ kind: "transport" })
+    expect(gapStates(h.core, tasks)).toEqual(["gap"])
     await settle()
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
@@ -1385,15 +1394,18 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     await settle()
     const rows = tasks.getSnapshot().rows
     expect(
-      rows.map((r) => (!isValued(r) ? null : r.refs?.org?.state))
-    ).not.toContain("stale")
+      rows.map((r) => {
+        const ref = isValued(r) ? r.refs?.org : undefined
+        return ref ? gapStateOf(h.core, ORG, ref) : null
+      })
+    ).toEqual(["synced", "synced"])
   })
 
   it("C: a connection gap before the first onSubscribed counts for the held channel", async () => {
     const h = await open(keysView(key(1)))
     h.transport.fail({ kind: "transport" })
     await settle()
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     expect(h.handle.getSnapshot().staleComposition).toBe(true)
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
@@ -1474,12 +1486,12 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     h.fake.take(0).answer()
     h.fake.mode = "auto"
     await settle()
-    expect(view.getSnapshot().rows.map((r) => r.state)).toEqual(["synced"])
+    expect(gapStates(h.core, view)).toEqual(["synced"])
     // Правка без нагляду: повторна підписка з записом позначає рядок.
     h.fake.edit(TASK, key(1), { title: "missed" })
     await replaceRights(h, [S], [S, S2])
     expect(h.transport.subscribed().has(channel)).toBe(true)
-    expect(view.getSnapshot().rows.map((r) => r.state)).toEqual(["stale"])
+    expect(gapStates(h.core, view)).toEqual(["gap"])
   })
 
   // `realtime.md` «Свіжість після розриву»: читання сторінки вікна в польоті ще запише рядки
@@ -1513,20 +1525,12 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     h.fake.mode = "auto"
     h.fake.take(0).answer()
     await settle()
-    expect(win.getSnapshot().rows.map((r) => r.state)).toEqual([
-      "synced",
-      "synced",
-      "synced",
-    ])
+    expect(gapStates(h.core, win)).toEqual(["synced", "synced", "synced"])
     // Правка без нагляду: повторна підписка з записом позначає рядок сторінки.
     h.fake.edit(TASK, key(3), { title: "missed" })
     await replaceRights(h, [S, S2], [S, S2])
     expect(transport.subscribed().has(channel)).toBe(true)
-    expect(win.getSnapshot().rows.map((r) => r.state)).toEqual([
-      "synced",
-      "synced",
-      "stale",
-    ])
+    expect(gapStates(h.core, win)).toEqual(["synced", "synced", "gap"])
   })
 
   // `realtime.md` «Свіжість після розриву»: читання ключів приймача в польоті ще запише рядок, що
@@ -1541,7 +1545,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     h.transport.join(channel, false)
     h.transport.join(channelOf(S2), false)
     await advance(REJOIN_JITTER_MS)
-    expect(view.getSnapshot().rows.map((r) => r.state)).toEqual(["synced"])
+    expect(gapStates(h.core, view)).toEqual(["synced"])
     // Рядок переїжджає зі скоупу S2 у S; сигнал — читання ключа в польоті.
     const moved = h.fake.edit(TASK, key(1), { org: S })
     h.fake.mode = "manual"
@@ -1559,12 +1563,12 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     h.fake.mode = "auto"
     h.fake.take(0).answer()
     await settle()
-    expect(view.getSnapshot().rows.map((r) => r.state)).toEqual(["synced"])
+    expect(gapStates(h.core, view)).toEqual(["synced"])
     // Правка без нагляду: повторна підписка з записом позначає рядок.
     h.fake.edit(TASK, key(1), { title: "missed" })
     await replaceRights(h, [S, S2], [S, S2])
     expect(h.transport.subscribed().has(channel)).toBe(true)
-    expect(view.getSnapshot().rows.map((r) => r.state)).toEqual(["stale"])
+    expect(gapStates(h.core, view)).toEqual(["gap"])
   })
 
   // `realtime.md` «Свіжість після розриву», з цілями `include`: читання вигляду іншого об'єкта, що
@@ -1622,14 +1626,15 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     }
     const target = () => {
       const row = tasks.getSnapshot().rows[0]
-      return !isValued(row) ? undefined : row?.refs?.org
+      const ref = !isValued(row) ? undefined : row?.refs?.org
+      return ref ? { ...ref, gap: gapStateOf(h.core, ORG, ref) } : undefined
     }
-    expect(target()).toMatchObject({ state: "synced", version: 1 })
+    expect(target()).toMatchObject({ gap: "synced", version: 1 })
     // Правка без нагляду: повторна підписка з записом позначає ціль.
     h.fake.edit(ORG, S, {})
     await replaceRights(h, [S, S2], [S, S2], withOrgRights)
     expect(h.transport.subscribed().has(orgChannel)).toBe(true)
-    expect(target()).toMatchObject({ state: "stale", version: 1 })
+    expect(target()).toMatchObject({ gap: "gap", version: 1 })
   }
 
   it("keeps the entry of a released channel while a read of another object's view that includes it is in flight", async () => {
@@ -1732,17 +1737,17 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     h.fake.mode = "auto"
     h.fake.take(0).answer()
     await settle()
-    expect(first.getSnapshot().rows.map((r) => r.state)).toEqual(["synced"])
+    expect(gapStates(h.core, first)).toEqual(["synced"])
     // Такт приймача під час другого читання: запис тримається.
     await advance(60_000)
     h.fake.take(0).answer()
     await settle()
-    expect(second.getSnapshot().rows.map((r) => r.state)).toEqual(["synced"])
+    expect(gapStates(h.core, second)).toEqual(["synced"])
     // Правка без нагляду: повторна підписка з записом позначає рядок.
     h.fake.edit(TASK, key(2), { title: "missed" })
     await replaceRights(h, [S, S2], [S, S2])
     expect(h.transport.subscribed().has(channel)).toBe(true)
-    expect(second.getSnapshot().rows.map((r) => r.state)).toEqual(["stale"])
+    expect(gapStates(h.core, second)).toEqual(["gap"])
   })
 
   it("a release without a gap leaves the composition confirmed", async () => {
@@ -1766,15 +1771,16 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     h.fake.edit(TASK, key(1), { title: "missed" })
     await replaceRights(h, [S], [S, S2])
     expect(h.transport.subscribed().has(channel)).toBe(true)
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     h.transport.join(channel, false)
     await advance(REJOIN_JITTER_MS)
     // Невидимий вигляд хвиля не читає: позначка лишається, не старе значення.
-    expect(states(h)).toEqual(["stale"])
+    expect(states(h)).toEqual(["gap"])
     h.core.setVisible(keysView(key(1)), true)
     await advance(0)
     await h.core.revalidate(TASK, { visibleOnly: true })
     await settle()
+    expect(states(h)).toEqual(["synced"])
     expect(h.handle.getSnapshot().rows[0]).toMatchObject({
       state: "synced",
       values: { title: "missed" },
