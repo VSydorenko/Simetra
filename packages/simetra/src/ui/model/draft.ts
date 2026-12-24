@@ -8,6 +8,7 @@ import {
   type WritableAnswer,
 } from "simetra/data"
 import type { CommandError } from "simetra/model"
+import { takesEdit, valueShow, type ShowFacts, type ShownRow } from "./basis"
 
 /**
  * The state of a card draft (P4-D spec §5.2, `docs/architecture/page-hosts.md` «Чернетка картки»): `saving` while
@@ -20,9 +21,6 @@ import type { CommandError } from "simetra/model"
  */
 export type CardDraftState =
   "idle" | "saving" | "failed" | "conflict" | "unknown" | "purged" | "hidden"
-
-/** A row that carries values: `removed` and `hidden` have none. */
-export type ShownRow = Exclude<RowView, { state: "removed" | "hidden" }>
 
 /**
  * A refusal of a write: of the server or the transport, or before the
@@ -260,7 +258,9 @@ export function createDraftStore(): DraftStore {
     edit({ writable, version, versionEpoch, ...edit }) {
       // Виняток — лише саме поле (#1156): інше поле чернетки могло взяти базою
       // вже нову версію, значення якої для цього поля людина не бачила.
-      if (writable !== "ok" && !Object.hasOwn(draft.fields, edit.field))
+      if (
+        !takesEdit(Object.hasOwn(draft.fields, edit.field), writable === "ok")
+      )
         return writable
       apply({ type: "edit", ...edit, base: baseOf(version, versionEpoch) })
       return "ok"
@@ -314,11 +314,7 @@ function shownMutation(
 }
 
 /** What a draft is shown over. */
-export interface DraftFacts {
-  /** The row as the view shows it; `undefined` until it is read. */
-  readonly row: RowView | undefined
-  /** The view of the row was purged. */
-  readonly purged: boolean
+export interface DraftFacts extends ShowFacts {
   /** The row may be edited now. */
   readonly editable: boolean
   /** The status of the draft's own mutation, while it holds one. */
@@ -447,11 +443,11 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   const mutation = shownMutation(own, row, edits)
   const attempt = mutationState(mutation)
   const actions = mutationActions(mutation)
-  const purged = facts.purged || row?.state === "removed"
-  const hidden = row?.state === "hidden"
   // Єдина перевірка показу: сховане правами не потрапляє в DOM навіть
   // значенням чернетки, тож усе, що показує картка, виводиться звідси.
-  const shown: ShownRow | undefined = purged || hidden ? undefined : row
+  const show = valueShow(facts)
+  const purged = show.state === "purged"
+  const shown = show.row
 
   const failure: CardWriteError | undefined =
     mutation !== undefined && "error" in mutation ? mutation.error : undefined
@@ -464,10 +460,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
       ? { [failure.path]: failure }
       : {}
 
-  let state: CardDraftState
-  if (purged) state = "purged"
-  else if (hidden) state = "hidden"
-  else state = attempt
+  const state: CardDraftState = show.state === "shown" ? attempt : show.state
 
   const edited = new Set(purged ? [] : Object.keys(draft.fields))
   const dirty = edited.size > 0

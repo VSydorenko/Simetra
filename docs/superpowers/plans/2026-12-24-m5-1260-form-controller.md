@@ -61,7 +61,7 @@
 | `createFormController` (T5, `simetra/ui/model`) | картка, #476, UI-11, UI-14, ЖЦ-6б, ЖЦ-9 | ціль `{ key }` або `{ new: true }` зі скоупом; `getState`, `subscribe`, `change(зміни[])`, `save`, `transfer`, `takeServer`, `cancel`, `dismiss`, `atRisk`, `dispose` |
 | порт запису `FormWriter` (тип T5) | хост | `update(values, база)` і `create(key, values)`, обидва повертають `Mutation` T4; `defaults()` — початкові значення нового запису з `DataWriter.defaults` |
 | порт читання `FormReader` (тип T5) | хост, тест без рантайму | підмножина читача картки |
-| основа чернетки (внутрішня) | UI-3в | фаза правки поля, заборона показу прихованого, вхід сторожа виходу, тотожність власника |
+| основа чернетки (`ui/model/basis.ts`) | UI-3в, контролер | внутрішні: `fieldEdit` — фаза правки поля, `valueShow` — заборона показу прихованого; публічні: `draftOwner(runtime, object, id)` — тотожність власника, тип `ShowFacts`; вхід сторожа виходу — наявний `ExitFacts`. У частині Г власника тримає контролер: експорт `draftOwner`, який тоді нікому не потрібен, прибрати |
 
 Бере: `create` з ключем (#1246), `mutationStatus` і `onMutationStatus`, `rowNewerThanBase`, `writer.defaults`, `scopeFieldOf` (T0), вибраний скоуп (#1214).
 
