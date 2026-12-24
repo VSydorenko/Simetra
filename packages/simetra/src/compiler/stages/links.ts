@@ -944,10 +944,9 @@ function beforeWriteScope(
     const key = objectKey(source.ref.kind, source.ref.name)
     const target = objects.find((o) => objectKey(o.kind, o.name) === key)
     if (target === undefined) continue
-    const kind = KIND_REGISTRY[target.kind]
-    const movements =
-      kind.registerKeys?.(target.data).movementsPrimaryKey === "recorder"
-    if (kind.declared || movements) continue
+    // `undefined` — регістр приймає рухи документа, тобто джерелом не буває
+    if (registerTargetError(target) === undefined) continue
+    if (KIND_REGISTRY[target.kind].declared) continue
     const table = mainTableIn(physical.tables, target.id ?? "")
     if (roots.has(key)) {
       for (const name of table?.primaryKey?.columns ?? []) {
