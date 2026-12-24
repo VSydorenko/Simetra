@@ -465,6 +465,10 @@ describe("an adopted table without row-level security that a session reaches", (
       "default privileges that lose only the grant option",
       `${ADP} SELECT ON TABLES TO simetra_user;\nREVOKE GRANT OPTION FOR SELECT ${ON} FROM simetra_user;`,
     ],
+    [
+      "default privileges revoked only on a column",
+      `${ADP} SELECT ON TABLES TO simetra_user;\nREVOKE SELECT (id) ${ON} FROM simetra_user;`,
+    ],
   ])("is refused: %s", async (_, sql) => {
     const own = (await found(sql)).filter((d) => d.code === CODE)
     expect(own).toMatchObject([
