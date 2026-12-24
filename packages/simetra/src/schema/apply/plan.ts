@@ -960,10 +960,13 @@ export async function buildPlan(
         if (identityGate !== undefined)
           return { ok: false as const, unsupported: identityGate }
       }
+      const state = await readApplyState(tx)
       return {
         ok: true as const,
-        state: await readApplyState(tx),
-        labelHolders: await readLabelHolders(tx, model),
+        state,
+        // Ledger невідомої форми не читається: про неї відмова стану
+        labelHolders:
+          state.status === "applied" ? await readLabelHolders(tx, model) : [],
         identity: {
           server: await readServerFacts(tx),
           ledgerHead: await readLedgerHead(tx),

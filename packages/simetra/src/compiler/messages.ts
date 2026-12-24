@@ -6937,8 +6937,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.kind} ${p.name} (${p.objectId}) бере мітку виду "${p.label}", яка в історії застосувань цілі належала іншому об'єктові: ${p.previousKind} ${p.previousName} (${p.previousId})`,
     hint: {
-      en: "No plan was written. A kind label is never reused: grants, role deltas, number counters and `_type` values stay in the data under the label, and the new object would take them over. For a new object set a different `kindLabel` in its file; to bring the previous object back, give the file its former `id`.",
-      uk: "План не записано. Мітку виду не вживають повторно: гранти, дельти ролей, лічильники номерів і значення `_type` лишаються в даних під міткою, і новий об'єкт перейняв би їх. Для нового об'єкта задайте інший `kindLabel` у його файлі; щоб повернути попередній об'єкт, дайте файлу його колишній `id`.",
+      en: "No plan was written. A kind label is never reused: grants, role deltas, number counters and `_type` values stay in the data under the label, and the new object would take them over. For a new object set a different `kindLabel` in its file, and if the file is already committed, a new `id` too: the label of a committed object never changes. To bring the previous object back, give the file its former `id`.",
+      uk: "План не записано. Мітку виду не вживають повторно: гранти, дельти ролей, лічильники номерів і значення `_type` лишаються в даних під міткою, і новий об'єкт перейняв би їх. Для нового об'єкта задайте інший `kindLabel` у його файлі, а якщо файл уже закомічено — ще й новий `id`: мітка закоміченого об'єкта не змінюється. Щоб повернути попередній об'єкт, дайте файлу його колишній `id`.",
     },
   },
   "plan.not-null-violation": {

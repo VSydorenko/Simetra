@@ -94,8 +94,8 @@ describe.concurrent("buildPlan: the kind label of a removed object", () => {
 
   it("plans a target where the reuse was applied before the rule", async () => {
     // Змінити мітку наявного об'єкта компілятор не дає, тож відмова тут не
-    // мала б виходу. Стан до правила: у першому рядку історії мітку тримає
-    // інший об'єкт
+    // мала б виходу. Стан до правила: мітку тримав і цей об'єкт, і — пізніше
+    // за нього — інший; досить того, що цей її вже мав
     const before = await compiled({ [DEAL]: deal(NEW, "deal") })
     await inTarget(EMPTY, async (url) => {
       await establish(url, before)
@@ -107,7 +107,7 @@ describe.concurrent("buildPlan: the kind label of a removed object", () => {
         url,
         `update simetra.ledger
             set snapshot = replace(snapshot::text, '${NEW}', '${REMOVED}')::jsonb
-          where id = (select min(id) from simetra.ledger)`
+          where id = (select max(id) from simetra.ledger)`
       )
       planned(await plan(url, before))
     })
