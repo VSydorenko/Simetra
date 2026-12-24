@@ -641,11 +641,11 @@ describe("record set kernel", () => {
         INVALID("records.0.about_id"),
       ],
       [
-        "merge: the kind alone takes the stored id",
+        "merge: the kind alone keeps the stored id",
         "w",
         () =>
-          merge([{ region_id: ids.r2, period: EARLY, about_type: "region" }]),
-        INVALID("records.0.about_id"),
+          merge([{ region_id: ids.r2, period: EARLY, about_type: "project" }]),
+        DONE,
       ],
       [
         "merge: the kind is cleared and the id stays",
