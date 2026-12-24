@@ -173,6 +173,7 @@ import {
   type RenameIntent,
   type TransitionVerdict,
 } from "./promotion"
+import { kindLabelReuse, readLabelHolders } from "./kind-labels"
 import { readSessionSearchPath } from "./settings"
 import { currentDatabaseLocaleRefusal } from "./postgres-cluster"
 import { readServerFacts, serverVersionRefusal } from "./server"
@@ -962,6 +963,7 @@ export async function buildPlan(
       return {
         ok: true as const,
         state: await readApplyState(tx),
+        labelHolders: await readLabelHolders(tx, model),
         identity: {
           server: await readServerFacts(tx),
           ledgerHead: await readLedgerHead(tx),
@@ -980,6 +982,8 @@ export async function buildPlan(
     state.status === "applied" ? state.marker.snapshot : undefined
   )
   if (entries.length > 0) return refused(entries)
+  const reused = kindLabelReuse(model, read.labelHolders)
+  if (reused.length > 0) return refused(reused)
   // Каталог рантайму, який план запише в marker: бік «після» звіту хостів і
   // умова «нічого застосовувати»
   const runtimeCatalog = buildRuntimeCatalog(model)

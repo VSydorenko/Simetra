@@ -6931,6 +6931,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "План не записано. Перетворення наявного об'єкта на довідник членства чи призначень ролей ще не підтримується; оголосіть новий довідник.",
     },
   },
+  "plan.kind-label-reused": {
+    en: (p) =>
+      `${p.kind} ${p.name} (${p.objectId}) takes the kind label "${p.label}", which belonged to another object, ${p.previousKind} ${p.previousName} (${p.previousId}), in the applied history of the target`,
+    uk: (p) =>
+      `${p.kind} ${p.name} (${p.objectId}) бере мітку виду "${p.label}", яка в історії застосувань цілі належала іншому об'єктові: ${p.previousKind} ${p.previousName} (${p.previousId})`,
+    hint: {
+      en: "No plan was written. A kind label is never reused: grants, role deltas, number counters and `_type` values stay in the data under the label, and the new object would take them over. For a new object set a different `kindLabel` in its file; to bring the previous object back, give the file its former `id`.",
+      uk: "План не записано. Мітку виду не вживають повторно: гранти, дельти ролей, лічильники номерів і значення `_type` лишаються в даних під міткою, і новий об'єкт перейняв би їх. Для нового об'єкта задайте інший `kindLabel` у його файлі; щоб повернути попередній об'єкт, дайте файлу його колишній `id`.",
+    },
+  },
   "plan.not-null-violation": {
     en: (p) =>
       p.detail === "promotion"
