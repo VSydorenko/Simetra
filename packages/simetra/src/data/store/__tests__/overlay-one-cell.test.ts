@@ -647,6 +647,20 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
 })
 
 describe("the version of the key queue", () => {
+  // #1250: автор другої першого запису не бачив, хоч обидва — цієї вкладки.
+  it.each([{ title: "b" }, { notes: "n" }])(
+    "an update without a base behind an own write keeps the caller's version: conflict (%o)",
+    async (values) => {
+      const t = await open(false)
+      t.command({ title: "a" })
+      t.command(values)
+      await t.drain()
+      expect(t.outcomes()).toEqual(["ok", "conflict"])
+      expect(t.versions()).toEqual([t.version, t.version])
+      expect(t.server()).toMatchObject({ ...SEEDED, title: "a" })
+    }
+  )
+
   it("only a newer mutation moves: the older one retried behind it keeps its version", async () => {
     const t = await open(false)
     t.command({ title: "b" })

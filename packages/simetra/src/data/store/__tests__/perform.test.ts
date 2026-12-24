@@ -302,14 +302,17 @@ describe("perform: caller errors", () => {
  * пропуску компілятор не покаже. Мутація чужої епохи версії черги не бере.
  */
 describe("perform: the pair of the target reaches the journal", () => {
+  // Черга рухає версію лише позначки: `update` без бази йде від версії цілі.
   it.each([
-    { action: "update", payload: { values: { title: "second" } } },
-    { action: "markDeletion", payload: { mark: true } },
-  ])("$action", async ({ action, payload }) => {
-    for (const [versionEpoch, moved] of [
-      [EPOCH, true],
-      ["f".repeat(64), false],
-    ] as const) {
+    {
+      action: "update",
+      payload: { values: { title: "second" } },
+      movedIn: [],
+    },
+    { action: "markDeletion", payload: { mark: true }, movedIn: [EPOCH] },
+  ])("$action", async ({ action, payload, movedIn }) => {
+    for (const versionEpoch of [EPOCH, "f".repeat(64)]) {
+      const moved = (movedIn as string[]).includes(versionEpoch)
       const t = await opened()
       const target = t.target(1)
       t.port.hold = true
@@ -336,7 +339,9 @@ describe("perform: the pair of the target reaches the journal", () => {
           action,
           expectedVersion: moved ? after : target.expectedVersion,
         },
+        versionEpoch,
       })
+      expect(t.row(1).values.title).toBe("first")
       t.unsubscribe()
     }
   })
