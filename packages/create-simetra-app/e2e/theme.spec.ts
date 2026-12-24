@@ -4,10 +4,12 @@
 // `Country` читається цілком, тож далека прокрутка не чекає дочитування.
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
 import type { Browser, Locator, Page } from "@playwright/test"
 import {
   contextWithCookie,
+  holdDataFn,
   refuseCountryWrite,
   settle,
   watchDataFn,
@@ -142,7 +144,9 @@ test("an application theme layer restyles both themes without touching component
     await expect.poll(() => styleOf(slot, "height")).toBe("52px")
     await expect.poll(async () => (await view(scroll)).total).toBe(rows * 52)
 
-    // Кнопка з тлом акценту — на картці; стиль переживає перехід застосунку
+    // Кнопка з тлом акценту — на картці; стиль переживає перехід застосунку.
+    // Читання списку `Client` запізнюється: доти на екрані ще рядки країн
+    await holdDataFn(page, app, () => delay(1_000))
     await page.getByRole("link", { name: "Clients" }).click()
     await openFirstCard(page)
     const save = action(page, "Save")

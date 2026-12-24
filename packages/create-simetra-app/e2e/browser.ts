@@ -60,6 +60,21 @@ export async function freshSession(app: App, user: TestUser): Promise<string> {
 }
 
 /**
+ * Затримує кожен запит `dataFn` сторінки, доки `until` не дасть згоди: стан, який
+ * перехід чи нові права показують лише мить, стає видимим тестові завжди.
+ */
+export const holdDataFn = (
+  page: Page,
+  app: App,
+  until: (postData: string | null) => Promise<unknown>
+) =>
+  page.route(`**/_serverFn/${app.functionId("dataFn")}`, async (route) => {
+    await until(route.request().postData())
+    // Сторінку могли вже закрити: тоді відповідати нема кому
+    await route.continue().catch(() => {})
+  })
+
+/**
  * Відмова запису `Client` без зміни бази: у запиті `run` країну підмінено на
  * неіснуючу, і відмовляє справжнє зовнішнє обмеження. Повертає лічильник
  * підмін: без нього тест не знає, чи відмову дала саме підміна.
