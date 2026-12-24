@@ -29,11 +29,12 @@ export type WireQueryPart = Omit<
 export interface RequestOptions {
   /**
    * Aborted when the runtime no longer waits for the answer: the read passed
-   * its deadline (`limits.readTimeoutMs`) or the runtime closed. A later
+   * its deadline (`limits.readTimeoutMs`), the write passed its own
+   * (`limits.runTimeoutMs`) or the runtime closed. A later
    * answer is dropped whether the signal is honoured or not; a transport that
    * ignores it leaves the connection open, and over HTTP/1.1 a browser holds
-   * six per origin, so a few hung requests stop every other one. A write
-   * carries no signal.
+   * six per origin, so a few hung requests stop every other one. The close of
+   * the runtime does not abort a write: it may not have reached the server yet.
    */
   readonly signal?: AbortSignal
 }

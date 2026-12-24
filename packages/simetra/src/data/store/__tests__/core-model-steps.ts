@@ -23,7 +23,12 @@ import {
   type Writer,
 } from "../types"
 import { ORG, S, TASK, key, org, rankAttribute, task } from "./core-support"
-import { type ArrivedRun, type ModelAttempt } from "./journal-model"
+import {
+  writeCounters,
+  type ArrivedRun,
+  type ModelAttempt,
+} from "./journal-model"
+import { heardRun } from "./write-fate-judge"
 
 export const T = "00000000-0000-4000-8000-0000000000b2"
 export const SCOPES = [S, T] as const
@@ -1067,6 +1072,56 @@ export interface HeldRun {
   /** Old profiles: the attempt that sent it; the write profile binds it later. */
   attempt: ModelAttempt | undefined
   readonly arrived?: ArrivedRun
+  /** Its deadline passed: the core has settled it and hears no answer. */
+  late?: true
+}
+
+/**
+ * Межа часу запису (`docs/architecture/client-write.md` «Помилки») очима
+ * сервера моделі: запис, чий `signal` скасовано, виходить з `runs` — ядро осіло
+ * його з невідомою долею й відповіді вже не чує. Сервер ще може його виконати:
+ * суд той самий, що й у вчасного (`answerRun`), а наслідок бере {@link end}.
+ */
+export function createLateRuns(
+  runs: HeldRun[],
+  bind: () => void,
+  logLength: () => number
+) {
+  const late: HeldRun[] = []
+  return {
+    hold(held: HeldRun, signal: AbortSignal | undefined) {
+      runs.push(held)
+      signal?.addEventListener("abort", () => {
+        bind()
+        const at = runs.indexOf(held)
+        if (at < 0) return
+        runs.splice(at, 1)
+        late.push(held)
+        held.late = true
+        const { attempt, arrived } = held
+        if (attempt !== undefined) {
+          attempt.answer = "command.timeout"
+          attempt.expiredFrom = logLength()
+        }
+        if (arrived !== undefined) {
+          arrived.answered = true
+          if (arrived.bound !== undefined)
+            arrived.bound.answer = "command.timeout"
+        }
+        heardRun(attempt, { applied: false, delivered: false })
+        writeCounters.pastDeadline++
+      })
+    },
+    /** The oldest write past its deadline the server has not judged yet. */
+    next: () => late.shift(),
+    /** The server ended a late write: nobody hears it, only the fact stays. */
+    end(held: HeldRun, applied: boolean) {
+      if (applied) {
+        heardRun(held.attempt, { applied, delivered: false })
+        writeCounters.lateCommitted++
+      } else writeCounters.lateRefused++
+    },
+  }
 }
 
 /**

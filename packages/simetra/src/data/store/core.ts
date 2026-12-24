@@ -195,8 +195,9 @@ export interface CoreSession {
     lastTickAt(): number | undefined
   }
   /**
-   * Aborted when the session closes; internal, for the write transport and
-   * the liveness of the core the hooks read.
+   * Aborted when the session closes; internal, for the liveness of the core
+   * the hooks read. A write in flight does not take it: closing never aborts
+   * its request.
    */
   readonly signal: AbortSignal
   /** A memoized handle; throws synchronously on a refused form (`DataError`, `command.invalid`). */
@@ -961,6 +962,7 @@ export function createCore(options: {
     // Сон сесії йде в кожне читання джерела: власного таймера джерело не має.
     sleep: session.sleep,
     readTimeoutMs: limits.readTimeoutMs,
+    runTimeoutMs: limits.runTimeoutMs,
     // Строк знімка (`docs/architecture/client-data.md` «Кеш прав клієнта»,
     // «Службові частини звірки») — від справжньої відправки частини: пакет може
     // чекати вільного слота читань довше за інтервал. Відправка — спроба

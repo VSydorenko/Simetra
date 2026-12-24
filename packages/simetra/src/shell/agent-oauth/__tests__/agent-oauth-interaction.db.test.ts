@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import type { AgentInteraction } from "../contract"
+import type { AgentInteraction, AgentTenant } from "../contract"
 import { revokeTriple } from "../interaction"
 import { insertAgentGrant } from "../store"
 import {
@@ -16,6 +16,7 @@ import {
   RESOURCE,
   resume,
   startStand,
+  TenantList,
   type Flow,
   type Login,
   type Stand,
@@ -24,7 +25,7 @@ import {
 /**
  * Міст входу й API взаємодії сервера авторизації агентів (спека П4-F §5.4,
  * Р-F4-12): особа гранту — сесія Better Auth запиту, взаємодія — лише за
- * cookie браузера на її сторінці, токен CSRF, тенант за `requiresTenant`,
+ * cookie браузера на її сторінці, токен CSRF, тенант зі списку host-а,
  * повторна авторизація трійки, список і відкликання лише своїх грантів.
  * DB-тест: грант, сесія й cookie живуть у `agent_oauth` і `better_auth`.
  * Відмову 401 на `/mcp` судить `agent-entry.db.test.ts`; тут — те, що порт
@@ -34,6 +35,7 @@ let stand: Stand
 let provider: ReturnType<Stand["provider"]>
 let app: ReturnType<Stand["app"]>
 let tenantApp: ReturnType<Stand["app"]>
+const tenants = new TenantList()
 
 const CLIENT = "https://claude.ai/oauth/claude-code-client-metadata"
 const LOOPBACK = "http://localhost:53123/callback"
@@ -47,7 +49,7 @@ beforeAll(async () => {
   )
   provider = stand.provider()
   app = stand.app(provider)
-  tenantApp = stand.app(provider, { requiresTenant: true })
+  tenantApp = stand.app(provider, { tenants: tenants.of })
 }, 180_000)
 afterAll(() => stand?.close(), 60_000)
 
@@ -78,6 +80,27 @@ async function expectAlive(l: Login): Promise<void> {
   expect(
     await provider.AccessToken.find(l.tokens.access_token as string)
   ).toBeDefined()
+}
+
+/** Записи `Grant` користувача в сховищі: грант без рядка `agent_grants` теж видно. */
+async function storedGrants(userId: string): Promise<string[]> {
+  const { rows } = await stand.pool.query(
+    "SELECT grant_id FROM agent_oauth.models WHERE model = 'Grant' AND payload->>'accountId' = $1",
+    [userId]
+  )
+  return (rows as { grant_id: string }[]).map((r) => r.grant_id)
+}
+
+async function expectRefusal(
+  response: Response,
+  status: number,
+  error: string
+): Promise<void> {
+  // Одним порівнянням і текстом: успішна згода має порожнє тіло, а не JSON
+  expect([response.status, await response.text()]).toEqual([
+    status,
+    JSON.stringify({ error }),
+  ])
 }
 
 async function startFlow(browser: Browser): Promise<Flow> {
@@ -144,7 +167,7 @@ describe("interactionDetails", () => {
       clientHost: "claude.ai",
       redirectUriHost: "localhost:53123",
       clientProvided: { name: "Claude Code", clientUri: "https://claude.ai" },
-      requiresTenant: false,
+      tenants: null,
     })
     expect(view.csrf).toMatch(/^[\w-]{43}$/)
     // Поза сторінкою взаємодії браузер cookie взаємодії не шле
@@ -185,44 +208,32 @@ describe("interactionDetails", () => {
 })
 
 describe("submitConsent", () => {
-  it("an anonymous or missing session gets no grant; the same interaction then works for a signed-in user", async () => {
-    const browser = new Browser(app)
+  it("an anonymous or missing session gets 401 and no grant; the same interaction then works for a signed-in user", async () => {
+    const browser = await stand.browser(app)
     const flow = await startFlow(browser)
-    const none = await consent(flow)
-    expect(none.status).toBe(401)
+    // Токен показу людини: відмову нижче дає лише відсутність її сесії
+    const { csrf } = await interactionView(flow)
+    const expectSignIn = async () => {
+      for (const response of [
+        await consent(flow, { csrf }),
+        await postInteraction(flow, { action: "abort", csrf }),
+        await browser.fetch(`/agent/connect/${flow.uid}`),
+      ])
+        await expectRefusal(response, 401, "sign_in_required")
+    }
+    const human = browser.userId!
+    await browser.signOut()
+    await expectSignIn()
     await browser.signInAnonymous()
-    const anon = await consent(flow)
-    expect(anon.status).toBe(401)
+    await expectSignIn()
     expect(await liveGrants(browser.userId!)).toEqual([])
+    expect(await storedGrants(browser.userId!)).toEqual([])
+    expect(await storedGrants(human)).toEqual([])
     const user = await stand.signUp()
     await browser.signIn(user)
     const code = await resume(flow, await consent(flow))
     const grantId = (await provider.AuthorizationCode.find(code))?.grantId
     expect(await liveGrants(user.userId)).toEqual([grantId])
-  }, 60_000)
-
-  it("requiresTenant: without a tenant — no grant; a tenant without requiresTenant — refused", async () => {
-    const browser = await stand.browser(tenantApp)
-    const flow = await startFlow(browser)
-    expect((await interactionView(flow)).requiresTenant).toBe(true)
-    const bare = await consent(flow)
-    expect(bare.status).toBe(400)
-    expect(await bare.json()).toEqual({ error: "tenant_required" })
-    expect((await consent(flow, { tenant: "not-a-uuid" })).status).toBe(400)
-    expect(await liveGrants(browser.userId!)).toEqual([])
-    const tenant = randomUUID()
-    await resume(flow, await consent(flow, { tenant }))
-    const [grantId] = await liveGrants(browser.userId!)
-    expect((await grantRow(stand.pool, grantId!))?.tenant).toBe(tenant)
-
-    const plain = browser.with(app)
-    const flow2 = await startFlow(plain)
-    const extra = await consent(flow2, { tenant: randomUUID() })
-    expect(extra.status).toBe(400)
-    expect(await extra.json()).toEqual({ error: "tenant_not_allowed" })
-    expect(await liveGrants(browser.userId!)).toEqual([grantId])
-    await resume(flow2, await consent(flow2))
-    expect(await liveGrants(browser.userId!)).toHaveLength(2)
   }, 60_000)
 
   it("a cookie of another browser, a missing CSRF token or one of another interaction give no grant", async () => {
@@ -242,11 +253,11 @@ describe("submitConsent", () => {
     const crossed = await consent(flow2, { csrf })
     expect(crossed.status).toBe(403)
     expect(await liveGrants(victim.userId!)).toEqual([])
-    // Токен CSRF — HMAC ключем cookie від `uid` і `jti` (у бібліотеці це одне
-    // значення): без ключа його не підробити, а чужий браузер вище мав правильний
+    // Токен CSRF — HMAC ключем cookie від `uid`, `jti` (у бібліотеці це одне
+    // значення) і `sub` людини: без ключа його не підробити, а чужий браузер вище мав правильний
     expect(csrf).toBe(
       createHmac("sha256", stand.keys.cookieKeys[0]!)
-        .update(`${flow.uid}.${flow.uid}`)
+        .update(`${flow.uid}.${flow.uid}.${victim.userId!}`)
         .digest("base64url")
     )
 
@@ -304,6 +315,213 @@ describe("submitConsent", () => {
   }, 60_000)
 })
 
+describe("the tenant of the consent (Р-1309-1…4)", () => {
+  // Що відповідає функція host-а: випадок міняє її між показом і згодою
+  let answer: () => Promise<unknown>
+  let switched: ReturnType<Stand["app"]>
+  beforeAll(() => {
+    switched = stand.app(provider, {
+      tenants: () => answer() as Promise<readonly AgentTenant[]>,
+    })
+  })
+
+  /** Згода на `tenant` без `resume`: її грант — ще не повернутий клієнтові. */
+  async function pendingConsent(target: typeof app, tenant: string) {
+    const browser = await stand.browser(target)
+    const userId = browser.userId!
+    const flow = await startFlow(browser)
+    const { csrf } = await interactionView(flow)
+    const given = await consent(flow, { tenant, csrf })
+    expect(given.status).toBe(303)
+    const [grantId, ...rest] = await liveGrants(userId)
+    expect(rest).toEqual([])
+    return {
+      browser,
+      flow,
+      csrf,
+      /** Відмови нічого не записали й не зачепили: грант єдиний і доходить до клієнта. */
+      expectUntouched: async () => {
+        expect(await liveGrants(userId)).toEqual([grantId])
+        expect(await storedGrants(userId)).toEqual([grantId])
+        const code = await resume(flow, given)
+        expect((await provider.AuthorizationCode.find(code))?.grantId).toBe(
+          grantId
+        )
+      },
+    }
+  }
+
+  it("shows the tenants of the host function, asked for the signed-in user; the grant is pinned to the chosen one", async () => {
+    const id = randomUUID()
+    const asked: unknown[] = []
+    const host = {
+      // Функція може читати свій стан через `this`; зайве поле до екрана не йде
+      rows: [{ id, label: "Acme", note: "internal" }],
+      async tenants(this: { rows: AgentTenant[] }, user: unknown) {
+        asked.push(user)
+        return this.rows
+      },
+    }
+    const browser = await stand.browser(tenantApp)
+    const flow = await startFlow(browser)
+    const page = `${ORIGIN}/agent/connect/${flow.uid}`
+    const api = tenantApp.core.interaction(host)
+    const request = () =>
+      new Request(page, { headers: { cookie: browser.jar.header(page) } })
+    const details = await api.interactionDetails(request())
+    if (!details.ok) throw new Error(`details: ${details.response.status}`)
+    expect(details.value.tenants).toEqual([{ id, label: "Acme" }])
+    const given = await api.submitConsent(request(), {
+      csrf: details.value.csrf,
+      tenant: id,
+    })
+    expect(given.status).toBe(303)
+    const user = { sub: browser.userId, is_anonymous: false }
+    expect(asked).toEqual([user, user])
+    const [grantId] = await liveGrants(browser.userId!)
+    expect((await grantRow(stand.pool, grantId!))?.tenant).toBe(id)
+  }, 60_000)
+
+  it("a tenant outside the list gives no grant and leaves the pending one alive", async () => {
+    const pending = await pendingConsent(tenantApp, tenants.add())
+    for (const tenant of [randomUUID(), "not-a-uuid", ""])
+      await expectRefusal(
+        await consent(pending.flow, { tenant, csrf: pending.csrf }),
+        403,
+        "tenant_not_member"
+      )
+    await expectRefusal(
+      await consent(pending.flow, { csrf: pending.csrf }),
+      400,
+      "tenant_required"
+    )
+    await pending.expectUntouched()
+  }, 60_000)
+
+  it("a refused abort leaves the pending grant alive", async () => {
+    const { browser, flow, csrf, expectUntouched } = await pendingConsent(
+      tenantApp,
+      tenants.add()
+    )
+    await expectRefusal(
+      await postInteraction(flow, { action: "abort", csrf: "wrong" }),
+      403,
+      "invalid_csrf"
+    )
+    await browser.signOut()
+    await expectRefusal(
+      await postInteraction(flow, { action: "abort", csrf }),
+      401,
+      "sign_in_required"
+    )
+    await expectUntouched()
+  }, 60_000)
+
+  it("a failed or malformed list throws before anything is written", async () => {
+    const id = randomUUID()
+    const good = async () => [{ id, label: "T" }]
+    answer = good
+    const pending = await pendingConsent(switched, id)
+    const send = (tenant?: string) =>
+      consent(pending.flow, { tenant, csrf: pending.csrf })
+
+    const down = new Error("membership store down")
+    answer = () => Promise.reject(down)
+    await expect(send(id)).rejects.toBe(down)
+    await expect(send()).rejects.toBe(down)
+    await expect(interactionView(pending.flow)).rejects.toBe(down)
+
+    for (const [list, tenant] of [
+      [undefined, id],
+      [undefined, undefined],
+      // Тенант запиту є в списку: відмову дає лише форма `id`
+      [[{ id: "not-a-uuid", label: "T" }], "not-a-uuid"],
+    ] as const) {
+      answer = async () => list
+      await expect(send(tenant)).rejects.toThrow(
+        /\(agent-oauth\.tenant-list-invalid\)$/
+      )
+    }
+    await pending.expectUntouched()
+  }, 60_000)
+
+  it("an empty list is a user without a tenant, not an application without scope kinds", async () => {
+    answer = async () => []
+    const browser = await stand.browser(switched)
+    const flow = await startFlow(browser)
+    const view = await interactionView(flow)
+    expect(view.tenants).toEqual([])
+    await expectRefusal(await consent(flow), 400, "tenant_required")
+    await expectRefusal(
+      await consent(flow, { tenant: randomUUID() }),
+      403,
+      "tenant_not_member"
+    )
+    expect(await storedGrants(browser.userId!)).toEqual([])
+  }, 60_000)
+
+  it("an application without scope kinds takes a consent without a tenant and refuses one with it", async () => {
+    const browser = await stand.browser(app)
+    const flow = await startFlow(browser)
+    await expectRefusal(
+      await consent(flow, { tenant: randomUUID() }),
+      400,
+      "tenant_not_allowed"
+    )
+    expect(await storedGrants(browser.userId!)).toEqual([])
+    await resume(flow, await consent(flow))
+    const [grantId] = await liveGrants(browser.userId!)
+    expect((await grantRow(stand.pool, grantId!))?.tenant).toBeNull()
+  }, 60_000)
+
+  it("a tenant removed from the list after the screen was shown is refused", async () => {
+    const tenant = tenants.add()
+    const browser = await stand.browser(tenantApp)
+    const flow = await startFlow(browser)
+    const view = await interactionView(flow)
+    expect(view.tenants?.map((t) => t.id)).toContain(tenant)
+    tenants.remove(tenant)
+    await expectRefusal(
+      await consent(flow, { tenant, csrf: view.csrf }),
+      403,
+      "tenant_not_member"
+    )
+    expect(await storedGrants(browser.userId!)).toEqual([])
+  }, 60_000)
+
+  it.each([
+    ["a tenant both users have", true],
+    ["no scope kinds", false],
+  ])(
+    "the screen shown to one user does not work for another (%s)",
+    async (_name, scoped) => {
+      const target = scoped ? tenantApp : app
+      const tenant = scoped ? { tenant: tenants.add() } : {}
+      const browser = await stand.browser(target)
+      const flow = await startFlow(browser)
+      const { csrf } = await interactionView(flow)
+      await browser.signOut()
+      const second = await stand.signUp()
+      await browser.signIn(second)
+      await expectRefusal(
+        await consent(flow, { ...tenant, csrf }),
+        403,
+        "invalid_csrf"
+      )
+      await expectRefusal(
+        await postInteraction(flow, { action: "abort", csrf }),
+        403,
+        "invalid_csrf"
+      )
+      expect(await storedGrants(second.userId)).toEqual([])
+      // Контроль: власний показ другої людини дає її грант
+      await resume(flow, await consent(flow, tenant))
+      expect(await liveGrants(second.userId)).toHaveLength(1)
+    },
+    60_000
+  )
+})
+
 describe("abortInteraction", () => {
   it("needs the CSRF token, returns access_denied to the client and gives no grant", async () => {
     const browser = await stand.browser(app)
@@ -331,11 +549,11 @@ describe("re-authorisation of the (client, user, tenant) triple", () => {
 
   it("with a tenant: revokes the previous grant of that tenant only", async () => {
     const browser = await stand.browser(tenantApp)
-    const t1 = randomUUID()
+    const t1 = tenants.add()
     const old = await connectAgent(browser, { ...client, tenant: t1 })
     const other = await connectAgent(browser, {
       ...client,
-      tenant: randomUUID(),
+      tenant: tenants.add(),
     })
     const fresh = await connectAgent(browser, { ...client, tenant: t1 })
     await expectRevoked(old)
@@ -430,7 +648,7 @@ describe("listAgentGrants and revokeAgentGrant", () => {
 
   it("revokes the grant of the pair, the others live; the list shows only grants still in the store", async () => {
     const browser = await stand.browser(tenantApp)
-    const [t1, t2, t3] = [randomUUID(), randomUUID(), randomUUID()]
+    const [t1, t2, t3] = [tenants.add(), tenants.add(), tenants.add()]
     const l1 = await connectAgent(browser, { ...client, tenant: t1 })
     const l2 = await connectAgent(browser, { ...client, tenant: t2 })
     const l3 = await connectAgent(browser, { ...client, tenant: t3 })

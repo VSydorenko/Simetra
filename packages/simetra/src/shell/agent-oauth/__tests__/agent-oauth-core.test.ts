@@ -9,6 +9,7 @@ import {
   type AgentOauthPool,
 } from "../index"
 import { AGENT_MCP_PATH, AGENT_PRM_PATH } from "../paths"
+import { checkedTenants } from "../interaction"
 import { agentInputHashKey } from "../keys"
 import { createAgentOauthProvider } from "../provider"
 import { SWEEP_EVERY_MS } from "../store"
@@ -22,6 +23,19 @@ export const fitsPgPool = (pool: Pool): AgentOauthPool => pool
 /** Пул, чиї запити падають: ядро має стартувати й без бази. */
 const downPool = () => {
   const query = vi.fn(() => Promise.reject(new Error("grants table down")))
+  const pool: AgentOauthPool = {
+    query,
+    connect: () => Promise.reject(new Error("no connection")),
+  }
+  return { pool, query }
+}
+
+/** Пул без рядків: видно, з якими параметрами ядро питає базу. */
+const emptyPool = () => {
+  const query = vi.fn<AgentOauthPool["query"]>(async () => ({
+    rows: [],
+    rowCount: 0,
+  }))
   const pool: AgentOauthPool = {
     query,
     connect: () => Promise.reject(new Error("no connection")),
@@ -60,6 +74,58 @@ describe("MCP entry paths", () => {
       protectedResourceMetadata: AGENT_PRM_PATH,
     })
     expect(AGENT_PRM_PATH).toBe("/.well-known/oauth-protected-resource/mcp")
+  })
+})
+
+describe("the list of the tenants function", () => {
+  const id = "0b9f6c1e-6d0f-4b7a-9d55-3f1f6a2c8e10"
+
+  it("keeps only id and label", () => {
+    expect(checkedTenants([{ id, label: "", extra: 1 }])).toEqual([
+      { id, label: "" },
+    ])
+    expect(checkedTenants([])).toEqual([])
+  })
+
+  it("returns the values it checked, not a second read of them", () => {
+    const ids = [id, "not-a-uuid"]
+    const labels = ["T", 7]
+    const item = {
+      get id() {
+        return ids.shift()
+      },
+      get label() {
+        return labels.shift()
+      },
+    }
+    expect(checkedTenants([item])).toEqual([{ id, label: "T" }])
+  })
+
+  it.each([
+    ["not a list", undefined],
+    ["null", null],
+    ["an object", { id, label: "T" }],
+    ["a missing item", new Array(1)],
+    ["a null item", [null]],
+    ["no id", [{ label: "T" }]],
+    ["an id that is not a UUID", [{ id: "secret-7", label: "T" }]],
+    ["no label", [{ id }]],
+    [
+      "a bad item after a good one",
+      [
+        { id, label: "T" },
+        { id, label: 7 },
+      ],
+    ],
+  ])("refuses %s without its values", (_name, list) => {
+    let message = ""
+    try {
+      checkedTenants(list)
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toMatch(/\(agent-oauth\.tenant-list-invalid\)$/)
+    expect(message).not.toContain("secret-7")
   })
 })
 
@@ -268,11 +334,20 @@ describe("createAgentOauth", () => {
     expect(core.inputHashKey()).toEqual(agentInputHashKey(keys))
   })
 
-  it("calls verifySession on the object of the host", async () => {
-    const pool: AgentOauthPool = {
-      query: async () => ({ rows: [], rowCount: 0 }),
-      connect: () => Promise.reject(new Error("no connection")),
+  // Лише літерал `null` — застосунок без видів скоупу: пропущена опція не
+  // має тихо вимкнути вибір тенанта
+  it.each([[undefined], [false], [[]], [{}], ["null"]])(
+    "interaction refuses tenants %j",
+    async (tenants) => {
+      const core = await createAgentOauth(options())
+      expect(() => core.interaction({ tenants } as never)).toThrow(
+        /\(agent-oauth\.tenants-invalid\)$/
+      )
     }
+  )
+
+  it("calls verifySession on the object of the host", async () => {
+    const { pool, query } = emptyPool()
     // Контракт оголошує метод: host може читати свій стан через `this`
     const host = {
       ...options({ pool }),
@@ -283,8 +358,39 @@ describe("createAgentOauth", () => {
     }
     const core = await createAgentOauth(host)
     const list = await core
-      .interaction({ requiresTenant: false })
+      .interaction({ tenants: null })
       .listAgentGrants(new Request(`${ORIGIN}/`))
     expect(list).toEqual({ ok: true, value: [] })
+    // Особа, що дійшла до запиту: втрачений `this` дав би іншу
+    expect(query).toHaveBeenCalledExactlyOnceWith(expect.any(String), [
+      "user-1",
+      expect.any(Date),
+    ])
   })
+
+  it.each([
+    ["no sub", { is_anonymous: false }],
+    ["a sub that is not a string", { sub: 7, is_anonymous: false }],
+  ])(
+    "a session with %s is no user: 401 before a query",
+    async (_name, claims) => {
+      const { pool, query } = emptyPool()
+      const core = await createAgentOauth(
+        options({ pool, verifySession: async () => claims as never })
+      )
+      const api = core.interaction({ tenants: null })
+      const request = new Request(`${ORIGIN}/`, {
+        headers: { origin: ORIGIN, "sec-fetch-site": "same-origin" },
+      })
+      for (const out of [
+        await api.listAgentGrants(request),
+        await api.revokeAgentGrant(request, "grant-1"),
+      ]) {
+        if (out.ok) throw new Error("the session was taken for a user")
+        expect(out.response.status).toBe(401)
+        expect(await out.response.json()).toEqual({ error: "sign_in_required" })
+      }
+      expect(query).not.toHaveBeenCalled()
+    }
+  )
 })

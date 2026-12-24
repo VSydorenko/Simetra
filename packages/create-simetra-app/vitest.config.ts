@@ -21,7 +21,12 @@ export default defineConfig({
           name: "db",
           root: TEMPLATE,
           globals: true,
-          include: ["test/**/*.db.test.ts", "src/**/*.db.test.ts"],
+          include: [
+            "test/**/*.db.test.ts",
+            "src/**/*.db.test.ts",
+            // Тести пакета над шаблоном: поза його текою, бо її копіює споживач
+            "../test/**/*.db.test.ts",
+          ],
           exclude: ["**/node_modules/**"],
           globalSetup: [
             resolve(
