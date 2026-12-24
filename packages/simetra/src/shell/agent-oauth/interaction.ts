@@ -1,6 +1,6 @@
 // Portions copied from munin-mcp (https://github.com/VSydorenko/munin-mcp, gateway/src/oauth/login.ts, gateway/src/oauth/grants.ts)
 // Copyright 2026 Volodymyr Sydorenko
-// Licensed under Apache-2.0. Modified: the pairing login is replaced by the Better Auth session bridge; functions over Request instead of screens; a CSRF token bound to the interaction; the tenant of the grant and re-authorisation of the (client, user, tenant) triple; grants are listed and revoked from agent_grants for the session user only; no pair state machine; moved from the host template into the simetra package: the pool is a structural type and the public types live in contract.ts.
+// Licensed under Apache-2.0. Modified: the pairing login is replaced by the Better Auth session bridge; functions over Request instead of screens; a CSRF token bound to the interaction; the tenant of the grant and re-authorisation of the (client, user, tenant) triple; grants are listed and revoked from agent_grants for the session user only; no pair state machine; moved from the host template into the simetra package: the pool is a structural type and the public types live in contract.ts; revoking a grant checks the request origin first.
 // API взаємодії сервера авторизації агентів для екранів F5 (спека П4-F
 // §5.4, Р-F4-12). Сервер авторизації передає той, хто монтує сторінку.
 /// <reference path="./oidc-provider.d.ts" />
@@ -9,6 +9,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type Provider from "oidc-provider"
 import { errors, type InteractionModel } from "oidc-provider"
 import { UUID_TEXT } from "simetra/model"
+import { checkRequestOrigin, type RequestOrigin } from "simetra/server"
 import { toFetchHandler } from "srvx/node"
 import type {
   AgentGrantView,
@@ -36,17 +37,38 @@ export interface AgentInteractionOptions {
   requiresTenant: boolean
 }
 
-function refusal(status: number, error: string): Response {
+function refusal(
+  status: number,
+  error: string,
+  description?: string
+): Response {
   return Response.json(
-    { error },
+    description === undefined
+      ? { error }
+      : { error, error_description: description },
     { status, headers: { "cache-control": "no-store" } }
   )
 }
 
-const refused = <T>(status: number, error: string): InteractionOutcome<T> => ({
+const refused = <T>(
+  status: number,
+  error: string,
+  description?: string
+): InteractionOutcome<T> => ({
   ok: false,
-  response: refusal(status, error),
+  response: refusal(status, error, description),
 })
+
+/** Факти походження запиту: відсутній заголовок — відсутнє поле. */
+function originFacts(request: Request, expectedOrigin: string): RequestOrigin {
+  const origin = request.headers.get("origin")
+  const secFetchSite = request.headers.get("sec-fetch-site")
+  return {
+    expectedOrigin,
+    ...(origin === null ? {} : { origin }),
+    ...(secFetchSite === null ? {} : { secFetchSite }),
+  }
+}
 
 const hostOf = (url: unknown): string =>
   typeof url === "string" ? (URL.parse(url)?.host ?? "") : ""
@@ -336,11 +358,20 @@ export function createAgentInteraction(
     }
   }
 
-  /** Відкликання власного гранту; чужий і відсутній — однакова відмова. */
+  /**
+   * Відкликання власного гранту; чужий і відсутній — однакова відмова.
+   * Походження запиту перевіряється першим, до читання сесії (Р-1308-5).
+   */
   async function revokeAgentGrant(
     request: Request,
     grantId: string
   ): Promise<InteractionOutcome<void>> {
+    if (checkRequestOrigin(originFacts(request, o.origin), undefined))
+      return refused(
+        403,
+        "request_origin_refused",
+        "the request does not come from the application origin; a grant is revoked only by a same-origin request: pass the request of the browser with its Origin and Sec-Fetch-Site headers"
+      )
     const userId = await sessionUser(request)
     if (userId === undefined) return refused(401, "sign_in_required")
     const { rowCount } = await pool.query(

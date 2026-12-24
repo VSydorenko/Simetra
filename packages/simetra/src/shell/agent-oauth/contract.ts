@@ -121,7 +121,12 @@ export interface AgentInteraction {
   listAgentGrants(
     request: Request
   ): Promise<InteractionOutcome<AgentGrantView[]>>
-  /** Revokes a grant of the signed-in user; a foreign and a missing grant get the same refusal. */
+  /**
+   * Revokes a grant of the signed-in user; a foreign and a missing grant get
+   * the same refusal (404). The request origin is checked first, before the
+   * session: pass the request of the browser with its `Origin` and
+   * `Sec-Fetch-Site` headers, or the answer is 403.
+   */
   revokeAgentGrant(
     request: Request,
     grantId: string
