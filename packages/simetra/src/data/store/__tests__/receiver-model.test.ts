@@ -266,8 +266,8 @@ async function run(steps: readonly Step[]): Promise<void> {
     // Збій читання (крок `release` з `broken`): відповідь джерела відхилено.
     adapter: (fake) => ({
       capabilities: fake.adapter.capabilities,
-      read: async (items) => {
-        const result = await fake.adapter.read(items)
+      read: async (items, readOptions) => {
+        const result = await fake.adapter.read(items, readOptions)
         if (broken.on) throw new Error("network")
         return result
       },

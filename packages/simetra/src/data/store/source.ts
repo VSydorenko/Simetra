@@ -25,6 +25,7 @@ import {
   type ReadQuery,
   type ReadRows,
   type RegisterReadQuery,
+  type RequestOptions,
   type RightsValue,
   type RunOperationResult,
   type SourceAdapter,
@@ -65,9 +66,10 @@ export type RegisterPageQuery = Exclude<
 >
 
 /**
- * The refusal of a read the limiter never started: it was queued or asked
- * for after {@link ReadLimiter.close}. The core ignores it — its session is
- * already closed.
+ * The refusal of a read of a closed session: the read was queued in the limiter
+ * or asked for after {@link ReadLimiter.close}, or it was sent and the close
+ * aborted its request ({@link CoreSource.close}). The core ignores it — its
+ * session is already closed.
  */
 export class ReadLimiterClosed extends Error {
   constructor() {
@@ -90,7 +92,8 @@ export interface ReadLimiter {
   /**
    * Closes the limiter (session close, `dispose()`): queued tasks never
    * start and reject with {@link ReadLimiterClosed}, as does every later
-   * `run`; tasks in flight finish normally.
+   * `run`. The limiter does not stop a task in flight: the source aborts its
+   * request itself ({@link CoreSource.close}).
    */
   close(): void
 }
@@ -254,7 +257,10 @@ export interface ServerPort {
    * objects is the one whose `read` is this very function (see
    * `serverFunctionAdapter`), so their parts and `version` share a request.
    */
-  read(items: readonly WireReadPart[]): Promise<WireReadParts>
+  read(
+    items: readonly WireReadPart[],
+    options?: RequestOptions
+  ): Promise<WireReadParts>
 }
 
 /**
@@ -278,8 +284,15 @@ export type CoreRunResult =
 
 /** What the core passes to every {@link CoreSource.read}. */
 export interface ReadOptions {
-  /** `Session.sleep`: wakes at once when the session closes. */
-  readonly sleep: (ms: number) => Promise<void>
+  /** `Session.sleep`: wakes at once when the session closes or `signal` aborts. */
+  readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
+  /**
+   * The deadline of one request, counted by `sleep` from its sending
+   * (`limits.readTimeoutMs`): past it the request is aborted, its live parts
+   * fail with `command.timeout` and its limiter slot is free. Without it (a
+   * source called directly by a test) a request waits without a limit.
+   */
+  readonly readTimeoutMs?: number
   /**
    * Called when a request carrying the `rights` part actually goes out: a
    * read slot was free (the deadline counts from sending, `docs/architecture/client-data.md` «Кеш прав
@@ -430,7 +443,8 @@ export interface CoreSource {
   run(part: RunPart): Promise<CoreRunResult>
   /**
    * Closes the read limiter of the source (session close): a read still
-   * queued never goes out and rejects with {@link ReadLimiterClosed}.
+   * queued never goes out and rejects with {@link ReadLimiterClosed}, as does
+   * a sent one, whose request is aborted (the session wakes `options.sleep`).
    */
   close(): void
 }
@@ -635,13 +649,49 @@ export function createCoreSource(
   // самі частини каталогу, коли жоден об'єкт не читає Server Function.
   const readVia = (
     adapter: SourceAdapter | null,
-    wires: readonly WireReadPart[]
+    wires: readonly WireReadPart[],
+    options?: RequestOptions
   ): Promise<WireReadParts> =>
     adapter === null || adapter.read === server.read
-      ? server.read(wires)
+      ? server.read(wires, options)
       : adapter.read(
-          wires.filter((wire): wire is WireQueryPart => wire.type === "query")
+          wires.filter((wire): wire is WireQueryPart => wire.type === "query"),
+          options
         )
+
+  let closed = false
+
+  /**
+   * Відповідь запиту або кінець чекання: межа часу чи закриття сесії. Обидва
+   * скасовують запит і звільняють місце обмежувача, бо чекає саме його задача.
+   * Пізня відповідь нікуди не йде: змагання вже вирішене.
+   */
+  const answered = async (
+    request: (options?: RequestOptions) => Promise<WireReadParts>,
+    { sleep, readTimeoutMs }: ReadOptions
+  ): Promise<WireReadParts> => {
+    if (readTimeoutMs === undefined) return request()
+    const abort = new AbortController()
+    const done = new AbortController()
+    try {
+      return await Promise.race([
+        request({ signal: abort.signal }),
+        sleep(readTimeoutMs, done.signal).then(() => {
+          // Сон будить і відповідь (`done`): тоді змагання вже вирішене, і
+          // скасовувати нема чого.
+          if (!done.signal.aborted)
+            abort.abort(
+              closed
+                ? new ReadLimiterClosed()
+                : new CommandFailure({ code: "command.timeout" })
+            )
+          throw abort.signal.reason
+        }),
+      ])
+    } finally {
+      done.abort()
+    }
+  }
 
   // Один запит — один слот обмежувача; відмова всього запиту (CommandFailure
   // адаптера: транспорт, `session-changed`) стає відмовою кожної його частини.
@@ -650,8 +700,9 @@ export function createCoreSource(
     queries: readonly CorePart[],
     wires: readonly WireReadPart[],
     origins: readonly (Flight | undefined)[],
-    { onRightsSent, onRead, ownFlight, staleObject }: ReadOptions
+    options: ReadOptions
   ): Promise<CoreReadItem[]> => {
+    const { onRightsSent, onRead, ownFlight, staleObject } = options
     let answer: WireReadParts | undefined
     // Частини, що справді пішли: добираються на старті задачі, не при постановці.
     let live: number[] = []
@@ -678,9 +729,14 @@ export function createCoreSource(
         if (live.some((i) => queries[i]!.type === "rights")) onRightsSent?.()
         return live.length === 0
           ? Promise.resolve(undefined)
-          : readVia(
-              adapter,
-              live.map((i) => wires[i]!)
+          : answered(
+              (requestOptions) =>
+                readVia(
+                  adapter,
+                  live.map((i) => wires[i]!),
+                  requestOptions
+                ),
+              options
             )
       })
     } catch (error) {
@@ -816,7 +872,10 @@ export function createCoreSource(
   }
 
   return {
-    close: () => limiter.close(),
+    close() {
+      closed = true
+      limiter.close()
+    },
     async run(part) {
       const { operation } = part
       const entry = index.byRef.get(

@@ -1,6 +1,7 @@
 import {
   CommandFailure,
   wireReadPartsResultSchema,
+  type RequestOptions,
   type SourceAdapter,
   type WireReadPart,
   type WireReadParts,
@@ -27,7 +28,10 @@ export function createServerFunctionAdapter(
  * puts in the same request.
  */
 export interface ServerFunctionAdapter extends SourceAdapter {
-  read(items: readonly WireReadPart[]): Promise<WireReadParts>
+  read(
+    items: readonly WireReadPart[],
+    options?: RequestOptions
+  ): Promise<WireReadParts>
 }
 
 /**
@@ -41,8 +45,8 @@ export function serverFunctionAdapter(
     // Сервер повертає `included` сам (`docs/architecture/data-read.md`
     // «Запит читання»).
     capabilities: { include: true },
-    async read(items) {
-      const value = await send({ type: "read", items: [...items] })
+    async read(items, options) {
+      const value = await send({ type: "read", items: [...items] }, options)
       // Значення — від сервера, а не від ядра: форму перевіряє схема, і
       // хибна відповідь — дефект сервера (`command.internal`), а не
       // `TypeError` на чужому полі. Помилки частин мапить джерело ядра.

@@ -1,4 +1,4 @@
-import type { DataRequest } from "simetra/model"
+import type { DataRequest, RequestOptions } from "simetra/model"
 import { DataError, what } from "../errors"
 import type { DataWriter } from "../data-writer"
 import type { CoreSession } from "../store/core"
@@ -24,9 +24,11 @@ export interface RuntimeHandle {
    * carries `fate` (`docs/architecture/client-write.md` «Помилки»): `not_applied` when it never reached the
    * transport, the server's own on a decoded refusal, otherwise `unknown`, or
    * `applied` when an `ok` arrived after the close; a `read` rejection never
-   * carries it, nor does the close error itself.
+   * carries it, nor does the close error itself. A request whose
+   * `options.signal` is aborted rejects with the reason of the signal, and its
+   * late answer changes nothing.
    */
-  send(request: RuntimeRequest): Promise<unknown>
+  send(request: RuntimeRequest, options?: RequestOptions): Promise<unknown>
   /**
    * The core session of the runtime (`docs/architecture/client-data.md` «Сесія й рантайм»); closed by `dispose()`
    * (`disposed`) and by `session-changed`.

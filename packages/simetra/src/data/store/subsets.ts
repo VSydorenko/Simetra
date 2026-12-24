@@ -496,8 +496,8 @@ export function settleTarget(
   })
   if ("part" in s) {
     // Службова ціль: ознак реєстру (`status`, `error`, банери) у
-    // неї немає, тож осідання — лише перехід запису; збій паузи не рахує
-    // (`failureCounts`).
+    // неї немає, тож осідання — лише перехід запису; збій входить у
+    // лік (`failureCounts`), а паузи з нього службова ціль не бере.
     if (outcome === "applied" || outcome === "failed")
       s.targetState = settleFlight(s.targetState, settle(outcome === "applied"))
     return false
