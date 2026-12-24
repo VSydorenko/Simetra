@@ -21,6 +21,7 @@ import {
   conflict,
   contextGuard,
   coreFunction,
+  defaultOf,
   fieldsDiffer,
   inputLines,
   invalid,
@@ -412,14 +413,36 @@ function writeFunction(
     "END LOOP;",
   ])
 
-  // Без старого запису його значення порожні, тож новим є кожне; неназване поле
-  // запису порожнє й посиланням не судиться. Один оператор на колонку, а не на
-  // запис: права на ціль під RLS тоді рахуються раз.
+  const oldValue = (c: string) => `(${local("v_olds")}[p.b]).${q(c)}`
+  const keyNames = new Set(names(key))
+  /**
+   * Значення запису після зміни, тією самою формою, що в рядка ТЧ: неназване
+   * поле наявного запису лишається, нового — дістає типове. Пара судиться
+   * цілою: вхід може назвати лише одну її колонку.
+   */
+  const newValue = (c: string) => {
+    const value = `(${local("v_rows")}[p.a]).${q(c)}`
+    return keyNames.has(c)
+      ? value
+      : `(CASE WHEN (${RECORDS} -> (p.a - 1)) ? ${sqlLiteral(c)} THEN ${value} WHEN p.b IS NOT NULL THEN ${oldValue(c)} ELSE ${defaultOf(table, c)} END)`
+  }
+  // Без старого запису його значення порожні, тож новим є кожне. Один оператор
+  // на колонку, а не на запис: права на ціль під RLS тоді рахуються раз.
   const checkReferences = references
-    .flatMap((reference) =>
-      referenceViolations(reference, {
-        value: (c) => `(${local("v_rows")}[p.a]).${q(c)}`,
-        old: (c) => `(${local("v_olds")}[p.b]).${q(c)}`,
+    .flatMap((reference) => [
+      // Ідентифікатор без виду спільна перевірка вважає порожнім посиланням, а
+      // ні CHECK, ні FK половини пари не тримають.
+      ...(reference.form === "pair" && !reference.array
+        ? [
+            {
+              column: reference.typeColumn,
+              condition: `${newValue(reference.typeColumn)} IS NULL AND ${newValue(reference.idColumn)} IS NOT NULL AND (${oldValue(reference.typeColumn)} IS NOT NULL OR ${newValue(reference.idColumn)} IS DISTINCT FROM ${oldValue(reference.idColumn)})`,
+            },
+          ]
+        : []),
+      ...referenceViolations(reference, {
+        value: newValue,
+        old: oldValue,
         ...(carrier === undefined
           ? {}
           : {
@@ -428,8 +451,8 @@ function writeFunction(
                 ? {}
                 : { scopeKindId: carrier.origin.scopeKindId }),
             }),
-      })
-    )
+      }),
+    ])
     .flatMap(({ column, condition }) => [
       `SELECT p.a INTO v_index FROM ${pairs("v_rows", "v_olds")} WHERE p.a IS NOT NULL AND ${condition} ORDER BY p.a LIMIT 1;`,
       ...ifThen("v_index IS NOT NULL", [

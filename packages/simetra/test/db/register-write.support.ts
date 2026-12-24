@@ -31,7 +31,7 @@ import {
 
 /**
  * Модель і засів ядра набору записів (`register-write`): періодичний регістр
- * `SubjectPrice` з обсягом виміру `region`, полем-посиланням `project` і поясом
+ * `SubjectPrice` з обсягом виміру `region`, полями-посиланнями `project` і `about` (поліморфне) та поясом
  * проєкту, відмінним від UTC, тож обрізання періоду видно на годинах.
  */
 
@@ -79,6 +79,16 @@ export async function registerWriteModel(): Promise<CompiledModel> {
               "project_id",
               objects(["Catalog", "Project"])[0]!
             ),
+            {
+              id: uuid(9911),
+              name: "about",
+              physicalName: "about",
+              type: "Ref",
+              allowedTypes: objects(
+                ["Catalog", "Project"],
+                ["Catalog", "Region"]
+              ),
+            },
           ],
         },
         ...Object.fromEntries(

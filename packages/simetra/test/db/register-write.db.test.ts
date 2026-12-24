@@ -54,6 +54,10 @@ const NEXT = "2031-01-02T22:30:00Z"
 const FREE = "2033-05-05T10:00:00Z"
 
 type Node = Record<string, unknown> & { Plans?: Node[] }
+const nodesOf = (node: Node): Node[] => [
+  node,
+  ...(node.Plans ?? []).flatMap(nodesOf),
+]
 
 describe("record set kernel", () => {
   const tx = describeTransaction()
@@ -87,7 +91,13 @@ describe("record set kernel", () => {
         comment: "one",
         project_id: ids.PA,
       },
-      { org_id: ids.A, region_id: ids.r2, price: 20 },
+      {
+        org_id: ids.A,
+        region_id: ids.r2,
+        price: 20,
+        about_type: "project",
+        about_id: ids.PA,
+      },
       { org_id: ids.A, price: 5 },
       { org_id: ids.B, price: 50 },
     ])
@@ -352,9 +362,22 @@ describe("record set kernel", () => {
         () => merge([{ region_id: ids.r1, period: EARLY }]),
         DONE,
       ],
+      // Порожній вимір робить предикат обсягу `NULL`, а не `false`.
+      [
+        "write limited by a dimension: the dimension is empty",
+        "n",
+        () => merge([{ period: FREE }]),
+        NO_RIGHT,
+      ],
     ])("%s", (_, ...rest) => check(...rest))
 
     it.each<Case>([
+      [
+        "a key with the empty dimension",
+        "j",
+        () => keep([{ period: FREE }]),
+        NO_RIGHT,
+      ],
       [
         "a taken key",
         "j",
@@ -392,6 +415,37 @@ describe("record set kernel", () => {
 
   describe("expected", () => {
     it.each<Case>([
+      // Той самий ключ без регіону: `w` бачить обидва записи, скоуп судить ядро.
+      ...(
+        [
+          ["A", 5],
+          ["B", 50],
+        ] as const
+      ).map(([org, price]): Case => [
+        `case 9: merge in ${org} sees the record of its own tenant`,
+        "w",
+        () => ({
+          ...merge([{ period: EARLY, price: 1 }], [{ period: EARLY, price }]),
+          filter: { org_id: ids[org] },
+        }),
+        DONE,
+      ]),
+      [
+        "expected in another order than records, each with its own fields",
+        "w",
+        () =>
+          merge(
+            [
+              { region_id: ids.r1, period: EARLY, price: 1 },
+              { region_id: ids.r2, period: EARLY, comment: "x" },
+            ],
+            [
+              { region_id: ids.r2, period: EARLY, comment: null },
+              { region_id: ids.r1, period: EARLY, price: 10 },
+            ]
+          ),
+        DONE,
+      ],
       [
         "case 25: the named field is the same",
         "w",
@@ -562,6 +616,63 @@ describe("record set kernel", () => {
         () => merge([{ region_id: ids.r1, period: EARLY, project_id: ids.PA }]),
         DONE,
       ],
+      [
+        "merge: the stored target is matched by key, not by position",
+        "b",
+        () =>
+          merge([
+            { region_id: ids.r1, period: FREE },
+            { region_id: ids.r1, period: EARLY, project_id: ids.PA },
+          ]),
+        DONE,
+      ],
+      // У базі r2 має `about` = (project, PA); вхід називає лише половину пари.
+      [
+        "merge: the id alone takes the stored kind",
+        "w",
+        () => merge([{ region_id: ids.r2, period: EARLY, about_id: ids.PB }]),
+        INVALID("records.0.about_id"),
+      ],
+      [
+        "replace: the id alone takes the stored kind",
+        "w",
+        () =>
+          replace({ period: EARLY }, [{ region_id: ids.r2, about_id: ids.PB }]),
+        INVALID("records.0.about_id"),
+      ],
+      [
+        "merge: the kind alone takes the stored id",
+        "w",
+        () =>
+          merge([{ region_id: ids.r2, period: EARLY, about_type: "region" }]),
+        INVALID("records.0.about_id"),
+      ],
+      [
+        "merge: the kind is cleared and the id stays",
+        "w",
+        () => merge([{ region_id: ids.r2, period: EARLY, about_type: null }]),
+        INVALID("records.0.about_type"),
+      ],
+      [
+        "merge: the whole pair",
+        "w",
+        () =>
+          merge([
+            {
+              region_id: ids.r2,
+              period: EARLY,
+              about_type: "region",
+              about_id: ids.r1,
+            },
+          ]),
+        DONE,
+      ],
+      ...[EARLY, FREE].map((period): Case => [
+        `keepExisting: an id without its kind, ${period === FREE ? "a free" : "a taken"} key`,
+        "w",
+        () => keep([{ region_id: ids.r2, period, about_id: ids.PB }]),
+        INVALID("records.0.about_type"),
+      ]),
       ...[EARLY, FREE].map((period): Case => [
         `keepExisting: an invisible target, ${period === FREE ? "a free" : "a taken"} key`,
         "b",
@@ -624,7 +735,7 @@ describe("record set kernel", () => {
     }
 
     const plansOf = async (client: pg.Client, call: WriteCall, times = 1) => {
-      const plans: { text: string; scan: Node }[] = []
+      const plans: { nodes: Node[]; scan: Node }[] = []
       const scanOf = (node: Node): Node | undefined =>
         node["Relation Name"] === SUBJECT_PRICE_TABLE ||
         String(node["Node Type"]).startsWith("Bitmap")
@@ -640,7 +751,7 @@ describe("record set kernel", () => {
         }
         if (!parsed["Query Text"].includes(`public.${SUBJECT_PRICE_TABLE} r`))
           return
-        plans.push({ text: parsed["Query Text"], scan: scanOf(parsed.Plan)! })
+        plans.push({ nodes: nodesOf(parsed.Plan), scan: scanOf(parsed.Plan)! })
       }
       await client.query("SAVEPOINT plans")
       client.on("notice", onNotice)
@@ -742,6 +853,58 @@ describe("record set kernel", () => {
           )
         }
       await client.query("ROLLBACK TO SAVEPOINT grown")
+    }, 120_000)
+
+    // Решту умов планувальник ділить між індексом і фільтром за ціною, тож
+    // тримається лише те, що читання не виходить за тенант.
+    it("reads a set with an unnamed dimension through the scope of the key index", async () => {
+      const client = tx.client()
+      await client.query("SAVEPOINT tenants")
+      await grow(client, 1, 10_000)
+      for (let i = 0; i < 9; i++) {
+        const org = randomUUID()
+        await insert(client, "organization", { id: org })
+        await client.query(
+          `INSERT INTO public.${SUBJECT_PRICE_TABLE} (org_id, period, price)
+           SELECT $1, '1900-01-01 00:00+00'::timestamptz + (i || ' days')::interval, 1
+           FROM generate_series(1, 10000) i`,
+          [org]
+        )
+      }
+      await client.query(`ANALYZE public.${SUBJECT_PRICE_TABLE}`)
+      const index = model.physical.tables
+        .find((t) => t.name === SUBJECT_PRICE_TABLE)!
+        .uniques.find((u) => u.columns.join() === KEY.join())!.name
+      const subject = { subject_type: "project", subject_id: ids.PA }
+      for (const filter of [
+        // Не названо період, порожній регіон.
+        { org_id: ids.A, region_id: null, ...subject },
+        // Не названо предмет, порожній регіон.
+        { org_id: ids.A, region_id: null, period: day(9) },
+      ]) {
+        await forgetPlans(client)
+        const plans = await plansOf(
+          client,
+          { filter, records: [], mode: "replace" },
+          8
+        )
+        expect(plans).toHaveLength(8)
+        for (const { nodes } of plans) {
+          const plan = JSON.stringify(nodes[0])
+          expect(
+            nodes.filter((n) => n["Node Type"] === "Seq Scan"),
+            plan
+          ).toEqual([])
+          const access = nodes.filter((n) => n["Index Name"] === index)
+          expect(access.length, plan).toBeGreaterThan(0)
+          // `= ANY` дає політика RLS, рівність — умова ядра.
+          for (const node of access)
+            expect(String(node["Index Cond"]), plan).toMatch(
+              /\borg_id = (?!ANY)/
+            )
+        }
+      }
+      await client.query("ROLLBACK TO SAVEPOINT tenants")
     }, 120_000)
   })
 })
