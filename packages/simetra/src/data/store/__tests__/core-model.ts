@@ -3877,8 +3877,9 @@ export async function runModelOn(
         break
       }
       case "markViews": {
-        commit((w) => markViewsStep(core, w, s))
-        if (s.needs) storedFlag = true
+        commit((w) => {
+          if (markViewsStep(core, w, s) && s.needs) storedFlag = true
+        })
         break
       }
       case "time":

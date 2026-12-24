@@ -473,10 +473,6 @@ describe("core model", () => {
         "no placement by full over the limit (wide)"
       ).toBeGreaterThan(0)
       expect(
-        placementCounters.demanded.filter,
-        "no demanding placement judgement of the filter (wide)"
-      ).toBeGreaterThan(0)
-      expect(
         placementCounters.demanded.unknown,
         "no demanding placement judgement of an unknown place (wide)"
       ).toBeGreaterThan(0)

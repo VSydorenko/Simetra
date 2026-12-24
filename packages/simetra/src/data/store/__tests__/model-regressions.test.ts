@@ -1679,6 +1679,10 @@ describe("core model regressions", () => {
         { t: "answer", pick: 0, how: "stale", at: 0 },
       ],
     },
+    // Цей реплей закріплює читання відповіді оракулом (`answeredRows` бере
+    // першу появу ключа). Правило ядра він не тримає: до подвоєння в
+    // `writePage` модель не доходить; його тримає `row-placement.test.ts`,
+    // «full over the limit: a key the answer carries twice…».
     {
       why: "a load over the limit answers a key twice",
       over: true,

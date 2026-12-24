@@ -112,7 +112,11 @@ export const placementCounters = {
     "own-create": 0,
     hydration: 0,
   } as Record<PlacementSource, number>,
-  /** Demanding judgements by the condition of §5.3: the view had no flag before the step. */
+  /**
+   * Demanding judgements by the condition of §5.3: the view had no flag before
+   * the step. `filter` counts only where no other condition demands the flag
+   * of the view.
+   */
   demanded: { unknown: 0, order: 0, filter: 0 } as Record<
     OutOfPlace["cond"],
     number
@@ -267,7 +271,7 @@ const showOut = (out: OutOfPlace) => {
  */
 export function judgePlacement(sight: PlacementSight): string | undefined {
   const { spec, copy, snap, predicateOf, strict, onDemand } = sight
-  let misplaced = false
+  const demands: OutOfPlace[] = []
   let unsure = false
   for (const row of snap.rows) {
     const place = copy.get(row.key)
@@ -281,15 +285,20 @@ export function judgePlacement(sight: PlacementSight): string | undefined {
         unsure = true
         continue
       }
-      misplaced = true
-      onDemand?.(out)
+      demands.push(out)
       if (!snap.needsRefresh)
         return `${row.key} ${showOut(out)}, no needsRefresh`
     }
   }
-  if (misplaced || unsure || !strict) return undefined
+  // Поруч з іншою умовою фільтр ознаки не доводить: її дала б і вона.
+  const onlyFilter = demands.every((out) => out.cond === "filter")
+  for (const out of demands)
+    if (out.cond !== "filter" || onlyFilter) onDemand?.(out)
+  if (demands.length > 0 || unsure || !strict) return undefined
   if (snap.needsRefresh) return "needsRefresh with every key in its place"
-  placementCounters.reverse++
+  // Вигляд без видимого рядка зворотного боку нічим не судить.
+  if (snap.rows.some((row) => shownValues(row) !== undefined))
+    placementCounters.reverse++
   return undefined
 }
 
