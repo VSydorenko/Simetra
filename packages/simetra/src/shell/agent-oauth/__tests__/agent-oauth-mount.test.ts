@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { runInNewContext } from "node:vm"
 import { describe, expect, it, vi } from "vitest"
 import type { AgentOauthOptions } from "../contract"
 import { agentOauthOver } from "../core"
@@ -268,6 +269,25 @@ describe("withAgentOauth", () => {
       expect(s.seen).toHaveLength(0)
     })
 
+    // Host чи середовище тестів дає байти з іншого realm: тип той самий, а
+    // конструктор інший
+    it("takes bytes made in another realm", async () => {
+      const s = stub()
+      const foreign = runInNewContext(
+        `Uint8Array.from(${JSON.stringify([...Buffer.from("grant_type=x")])})`
+      ) as Uint8Array
+      expect(foreign).not.toBeInstanceOf(Uint8Array)
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(foreign)
+          controller.close()
+        },
+      })
+      await s.core(streamed(body))
+      expect(s.seen).toHaveLength(1)
+      expect(await s.seen[0]!.text()).toBe("grant_type=x")
+    })
+
     // Менша межа host-а рве потік своєю помилкою, і відповідає на неї host
     it.each([FORM, "application/json"])(
       "an error of the body stream reaches the caller as the same object (%s)",
@@ -392,17 +412,17 @@ const claudeAi = readFileSync(
 
 /** `AgentOauth.fetch` над справжньою бібліотекою, складений як у робочому процесі. */
 function realMount(origin: string) {
-  const options: AgentOauthOptions = {
+  const keys = testKeys()
+  const options: Omit<AgentOauthOptions, "keys"> = {
     origin,
     pool: {} as never,
-    keys: testKeys(),
     verifySession: async () => null,
     diagnostics: fullSink(),
   }
   const provider = createAgentOauthProvider({
     origin,
     pool: options.pool,
-    keys: options.keys,
+    keys,
     diagnostics: fullSink(),
     adapter: emptyAdapter as never,
     fetch: (async () =>
@@ -410,7 +430,7 @@ function realMount(origin: string) {
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch,
   })
-  return agentOauthOver(provider, options).fetch
+  return agentOauthOver(provider, options, keys).fetch
 }
 
 describe("host pinning over the real library (architect ruling)", () => {

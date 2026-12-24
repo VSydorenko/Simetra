@@ -1787,6 +1787,7 @@ export function createCore(options: {
       log,
       defects,
       onRemark: (key) => remarkListener?.(name, key),
+      onPairChange: (key) => registry.pairChanged(name, key),
     })
     objects.set(name, {
       name,
@@ -1941,6 +1942,7 @@ export function createCore(options: {
   // Один колатор на рантайм: його побудова дорога, а мова в усіх фільтрів одна.
   const collator = filterCollator(options.sortLanguage)
   const registry = createRegistry({
+    ownPending: (object, key) => overlay.ownPending(object, key),
     session,
     tabHidden: () => gate.tabHidden(),
     closed: () => gate.closed(),

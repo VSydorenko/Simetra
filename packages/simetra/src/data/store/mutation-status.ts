@@ -156,9 +156,10 @@ function build(
   // Мутація поза журналом не має запису, який знімали б дії: лишається
   // тільки зняти її показ — після нього стан термінальний.
   const dismiss = () => {
-    if (o.end === "acted") return
+    if (o.end === "acted") return false
     recordAction(o)
     dismissed()
+    return true
   }
   return { id: o.id, ...exit!, dismiss }
 }

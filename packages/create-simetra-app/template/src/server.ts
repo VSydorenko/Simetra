@@ -4,18 +4,10 @@ import {
   defaultStreamHandler,
 } from "@tanstack/react-start/server"
 import { LIMIT_REASONS, PAYLOAD_MAX_BYTES } from "simetra/model"
-import { fileStorageConfig } from "simetra/server"
 import { withAgentOauth } from "simetra/shell/agent-oauth"
-import {
-  appOrigin,
-  authSecret,
-  fileLimits,
-  hostAgentOauthKeys,
-  signalsConfig,
-} from "./server/config"
 import { withAgentEntry } from "./server/agent-entry"
 import { journal } from "./server/journal"
-import { assertAuthStartable } from "./server/start-checks"
+import { assertStartable } from "./server/start-checks"
 import { BodyTooLarge, bodyExceeded, limitBody } from "./server/body-limit"
 import { REQUEST_ID_HEADER } from "./server/request-context"
 import { serverHash } from "./server/runtime"
@@ -26,21 +18,8 @@ import { serverHash } from "./server/runtime"
 import "./server/data-fn"
 
 // Відмова старту (`docs/architecture/host-template.md` «Будова»): хибне
-// оточення має зупинити сервер при імпорті entry, а не першим запитом.
-//
-// Рівень журналу перевіряється тут, як решта конфігу; `journal.full-mode`
-// видається на старті процесу
-journal()
-appOrigin()
-authSecret()
-hostAgentOauthKeys()
-// Способи входу (Р-D5-1, Р-D5-2)
-assertAuthStartable()
-// Форма й пара ключів (`x` до `d`) перевіряються синхронно, як решта конфігу
-signalsConfig()
-// Файли опційні; часткова множина змінних S3 чи хибний ліміт — відмова старту
-fileStorageConfig(process.env)
-fileLimits()
+// оточення має зупинити сервер при імпорті entry, а не першим запитом
+assertStartable()
 
 // Заголовок, який читає Better Auth (`ipAddressHeaders` у `auth.ts`)
 const CLIENT_IP_HEADER = "x-simetra-client-ip"

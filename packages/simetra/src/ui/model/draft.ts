@@ -54,7 +54,7 @@ export interface Draft {
   readonly base: DraftBase | undefined
   /** The revision counter: every edit is a new revision. */
   readonly revision: number
-  /** The revision the last attempt was sent with; a `retry` of it takes the same. */
+  /** The revision the last attempt was sent with. */
   readonly sent: number
   /** The generation of the draft: an answer to an attempt of an older one is ignored. */
   readonly generation: number
@@ -186,6 +186,13 @@ export interface DraftWrite {
   readonly versionEpoch?: string
 }
 
+/** One attempt of a draft: what it writes and which edits it carries. */
+export interface DraftAttempt {
+  readonly write: DraftWrite
+  /** An opaque mark for {@link DraftStore.confirmed}. */
+  readonly mark: object
+}
+
 /** Holds the edits of one draft; a transition is applied at once: the next call sees it. */
 export interface DraftStore {
   /** An opaque snapshot, stable between transitions; read the draft through {@link view}. */
@@ -204,13 +211,7 @@ export interface DraftStore {
    */
   edit(edit: DraftEdit): WritableAnswer
   /** An attempt leaves with every edit made so far; `undefined` — the draft has no base, nothing leaves. */
-  sent(): DraftWrite | undefined
-  /**
-   * An opaque mark of the last attempt for {@link confirmed}: which edits it
-   * carries. A `retry` of the core carries the same edits, so it takes the
-   * mark of the attempt it repeats.
-   */
-  attempt(): object
+  sent(): DraftAttempt | undefined
   /**
    * An attempt succeeded: drops the edits it carried. `version` and
    * `versionEpoch` are the pair the write itself left: `writtenVersions` and
@@ -220,7 +221,7 @@ export interface DraftStore {
    * nothing.
    */
   confirmed(
-    attempt: object,
+    mark: object,
     version: number | undefined,
     versionEpoch: string | undefined
   ): void
@@ -269,15 +270,15 @@ export function createDraftStore(): DraftStore {
       if (base === undefined) return undefined
       apply({ type: "sent" })
       const { version: expectedVersion, ...epoch } = base
-      return { values: draftValues(draft), expectedVersion, ...epoch }
-    },
-    attempt() {
       const mark = Object.freeze({})
       attempts.set(mark, { generation: draft.generation, sent: draft.sent })
-      return mark
+      return {
+        write: { values: draftValues(draft), expectedVersion, ...epoch },
+        mark,
+      }
     },
-    confirmed(attempt, version, versionEpoch) {
-      const carried = attempts.get(attempt)
+    confirmed(mark, version, versionEpoch) {
+      const carried = attempts.get(mark)
       if (carried !== undefined)
         apply({
           type: "confirmed",
@@ -327,8 +328,9 @@ export interface DraftFacts {
 /** The actions the core gives on the mutation a draft shows; no values of the row. */
 export interface DraftActions {
   readonly retry: (() => Mutation | undefined) | undefined
-  readonly cancel: (() => void) | undefined
-  readonly dismiss: (() => void) | undefined
+  /** `true` — it took effect; `false` — the mutation is not in the shown state any more. */
+  readonly cancel: (() => boolean) | undefined
+  readonly dismiss: (() => boolean) | undefined
 }
 
 const NO_ACTIONS: DraftActions = {
@@ -391,9 +393,10 @@ export interface DraftView {
   /** «Overwrite» is allowed now. */
   readonly canOverwrite: boolean
   /**
-   * `failed`: the core gives a `retry` of the shown mutation. It sends the
-   * old values and needs no write guard. A refusal outside the journal
-   * (`refused`, `dropped`) has none: «Save» sends the edits again.
+   * `failed` without edits: the core gives a `retry` of the mutation of the
+   * row, which this draft did not send. It sends the old values and needs no
+   * write guard. With edits there is none: «Save» sends the current values,
+   * and the core takes out the refusal they cover.
    */
   readonly canRetry: boolean
   /**
@@ -508,7 +511,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
     serverRead,
     // «Перезаписати» шле правки чернетки: без них перезаписувати нічого.
     canOverwrite: serverRead && canWrite && dirty,
-    canRetry: state === "failed" && actions.retry !== undefined,
+    canRetry: state === "failed" && !dirty && actions.retry !== undefined,
     // Наслідок `unknown` невідомий: скидання викинуло б правки, яких на
     // сервері може не бути. Судить спроба, а не `state`: на `hidden` вона та сама.
     canCancel:

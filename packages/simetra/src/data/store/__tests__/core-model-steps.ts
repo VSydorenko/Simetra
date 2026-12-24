@@ -128,7 +128,7 @@ export function markViewsStep(
 ) {
   const spec = SPECS[s.v]!
   const view = core.activeViews(spec.object).find((v) => v.spec === spec)
-  if (s.one && view === undefined) return
+  if (s.one && view === undefined) return false
   // `needs` генератор тягне як і раніше (сиди й шляхи стабільні), але
   // `needsRefresh: false` — мертва гілка продукту: жоден викликач ядра не
   // знімає позначку без нового розміщення, і оракул розміщення хибно
@@ -138,6 +138,7 @@ export function markViewsStep(
     { ...(s.needs ? { needsRefresh: true } : {}), hasNewRows: s.news },
     s.one ? view : undefined
   )
+  return true
 }
 
 /** Вигляди старих профілів: хвіст `SPECS` — лише профіль ширини. */

@@ -6,23 +6,25 @@
 import type Provider from "oidc-provider"
 import { defaultSink, isCanonicalOrigin } from "simetra/server"
 import { toFetchHandler } from "srvx/node"
-import type { AgentOauth, AgentOauthOptions } from "./contract"
+import type { AgentOauth, AgentOauthKeys, AgentOauthOptions } from "./contract"
 import { createAgentInteraction } from "./interaction"
-import { checkedKeys, KEY_OPTIONS } from "./key-env"
-import { agentInputHashKey, providerKeys } from "./keys"
+import { checkedKeys, KEY_OPTIONS, KEYS_REQUIRED } from "./key-env"
+import { agentInputHashKey, ephemeralKeys } from "./keys"
 import { createAgentOauthProvider } from "./provider"
 import { guardedFetch } from "./request-guard"
 import { startSweepTimer, sweepExpired } from "./store"
 import { createVerifyAgentToken } from "./verify-token"
 
-/** Ядро над готовим `Provider`, без таймера прибирання. */
+/**
+ * Ядро над готовим `Provider`, без таймера прибирання. `keys` — ті самі, з
+ * якими створено `Provider`: дозвіл `"process"` уже зведено до ключів.
+ */
 export function agentOauthOver(
   provider: Provider,
-  o: AgentOauthOptions
+  o: Omit<AgentOauthOptions, "keys">,
+  keys: AgentOauthKeys
 ): AgentOauth {
-  const { origin, pool, keys } = o
-  const sink = o.diagnostics ?? defaultSink
-  const { cookieKeys } = providerKeys(keys, sink)
+  const { origin, pool } = o
   return {
     fetch: guardedFetch(origin, toFetchHandler(provider.callback())),
     verifyAgentToken: ({ requiresTenant }) =>
@@ -32,39 +34,41 @@ export function agentOauthOver(
         provider,
         pool,
         origin,
-        cookieKeys,
+        cookieKeys: keys.cookieKeys,
         // Метод об'єкта host-а, а не відірвана функція: він може читати `this`
         verifySession: (headers) => o.verifySession(headers),
         requiresTenant,
       }),
-    inputHashKey: () => agentInputHashKey(keys, sink),
+    inputHashKey: () => agentInputHashKey(keys),
   }
 }
 
 // Хибне значення тут означало б сервер, який стартує й далі відмовляє на
 // кожному запиті: походження — видавець токенів і основа перевірки походження.
 // Лише відмова, без виправлення: ядро лишає опції host-а як є (Р-1308-14).
-// `keys: undefined` судить `providerKeys`
+// `keys` без типів може бути чим завгодно, а дозвіл — лише літерал `"process"`
 function refuseBadOptions({ origin, keys }: AgentOauthOptions): void {
   if (!isCanonicalOrigin(origin))
     throw new Error(
       "origin of createAgentOauth is not a canonical origin: it must be scheme, lower-case host and a non-default port, without a path, a trailing slash or user info, like https://app.example.com. Pass the value of new URL(address).origin. (agent-oauth.origin-invalid)"
     )
-  if (keys !== undefined) checkedKeys(keys, KEY_OPTIONS)
+  if (keys === undefined) throw new Error(KEYS_REQUIRED)
+  if (keys !== "process") checkedKeys(keys, KEY_OPTIONS)
 }
 
 /** Ядро процесу: `Provider` над сховищем пула й таймер прибирання за строком. */
 export function startAgentOauth(o: AgentOauthOptions): AgentOauth {
   refuseBadOptions(o)
   const sink = o.diagnostics ?? defaultSink
-  const { origin, pool, keys } = o
+  const { origin, pool } = o
+  const keys = o.keys === "process" ? ephemeralKeys(sink) : o.keys
   const provider = createAgentOauthProvider({
     origin,
     pool,
     keys,
     diagnostics: sink,
   })
-  const core = agentOauthOver(provider, o)
+  const core = agentOauthOver(provider, o, keys)
   startSweepTimer(() => sweepExpired(pool), sink)
   return core
 }

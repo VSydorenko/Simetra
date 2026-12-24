@@ -69,9 +69,6 @@ const FIELDS = {
       "included",
       "layout",
       "layoutSet",
-      // Ключі, які власне `create` поставило першими: факт складу
-      // вигляду, як `layout`; пише й очищає лише складання, читає `needsRefresh`.
-      "placed",
       "strategy",
       "truncated",
       "atEnd",
@@ -79,7 +76,9 @@ const FIELDS = {
       "headerState",
     ],
     // Запис цілі: усі поля свіжості — в ньому.
-    forbidden: ["paging", "targetState", "answerRejected"],
+    // `placement` — значення, за якими ядро судить місце ключа: оракул моделі
+    // виводить їх зі своєї історії, а не з полів ядра.
+    forbidden: ["paging", "placement", "targetState", "answerRejected"],
   },
   Subset: {
     allowed: [

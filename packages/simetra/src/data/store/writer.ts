@@ -24,8 +24,10 @@ import {
   fetchFullAgain,
   ownDeclaredKeys,
   ownsDeclaredKeys,
+  placeLeft,
   readFormWrite,
   readGated,
+  recordPlacement,
   requireConfirmation,
   type GatedRead,
   type ReaderHost,
@@ -33,14 +35,7 @@ import {
   type WithSource,
   type WriteReport,
 } from "./readers"
-import {
-  dropKeys,
-  keysOfPages,
-  rereadPages,
-  cursorOf,
-  type WindowCursor,
-  type WindowPage,
-} from "./window"
+import { dropKeys, keysOfPages, rereadPages, type WindowPage } from "./window"
 import { DISCARD_PAUSE_MS, type Scope, type Session } from "./session"
 import type { RowViews } from "./snapshot"
 import {
@@ -228,6 +223,7 @@ function forget(
       ) {
         s.layout = s.layout.filter((key) => !dropped.has(key))
         s.layoutSet = new Set(s.layout)
+        for (const key of dropped) s.placement.delete(key)
         if (s.window !== undefined) s.window = dropKeys(s.window, dropped)
       }
     }
@@ -444,14 +440,14 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       return skipped
     },
 
-    judgeOwn(object, key, values, before) {
+    judgeOwn(object, key, values) {
       scope.assert()
       const o = ctx.objectOf(object)
       // Рядок, якого вже немає в сховищі чи значення якого сховано (чуже
       // видалення, права), судить не власний запис, а свій шлях.
       const e = o.rows.get(key)
       if (e === undefined || visibleRow(e) === undefined) return
-      judgeOwnRow(ctx, scope, o, key, values, before)
+      judgeOwnRow(ctx, scope, o, key, values)
     },
 
     hide(object, keys) {
@@ -567,7 +563,7 @@ function placeCreated(
       (s.form.spec.kind === "full" || s.form.spec.kind === "window") &&
       s.form.test(row.values)
   )
-  for (const s of views) placeFirst(ctx, scope, s, row.key)
+  for (const s of views) placeFirst(ctx, scope, s, row)
   if (views.length === 0) o.rows.disown(scope, row.key)
   else ctx.rowViews.touch(o.name, row.key)
 }
@@ -576,8 +572,8 @@ function placeCreated(
  * Підтверджений власний запис (`update`, `markDeletion`) судить підтверджений
  * рядок ключа — по спорожнінні черги ключа, одним судом — фільтром кожного живого вигляду `full`/`window`, що тримає ключ
  * (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»): рядок, якого фільтр не приймає, виходить зі складу без перечитування;
- * прийнятий, але зі зміненим полем сортування лишається на місці, а вигляд
- * отримує `needsRefresh`. Це дія користувача, тож правило стабільності, що
+ * прийнятий лишається на місці, а чи місце ще його, судить знімок вигляду
+ * (`subsets.ts::misplaced`). Це дія користувача, тож правило стабільності, що
  * береже від чужих і системних змін, на неї не поширюється. Зсуву сторінок
  * вікна за сортуванням немає: рядок лишається на місці з `needsRefresh`
  * («Суд власного запису — одна точка» там само).
@@ -587,30 +583,17 @@ function judgeOwnRow(
   scope: Scope,
   o: ObjectState,
   rowKey: Key,
-  values: Values,
-  before: Values | undefined
+  values: Values
 ) {
   const gone = new Set([rowKey])
   for (const s of subsetsOf(ctx, o)) {
     if (s.form.spec.kind !== "full" && s.form.spec.kind !== "window") continue
     if (!s.layoutSet.has(rowKey)) continue
-    if (s.form.test(values)) {
-      const { compare } = s.form
-      if (
-        compare !== undefined &&
-        before !== undefined &&
-        compare(before, values) !== 0
-      ) {
-        s.needsRefresh = true
-        // Як `markViews`: прапорець — вхід похідних цілі.
-        s.targetState = derivedInputChanged(s.targetState, "registry-flag")
-      }
-      continue
-    }
+    if (s.form.test(values)) continue
     s.layout = s.layout.filter((key) => key !== rowKey)
     s.layoutSet = new Set(s.layout)
     if (s.window !== undefined) s.window = dropKeys(s.window, gone)
-    s.placed = without(s.placed, gone)
+    s.placement.delete(rowKey)
     if (s.owned.has(rowKey)) {
       s.owned = without(s.owned, gone)
       ctx.ops.disown(scope, o, rowKey)
@@ -626,13 +609,18 @@ function judgeOwnRow(
  * понад межу) тримає склад сторінками: ключ лягає на початок першої, без
  * нового покоління, тож перечитування сторінок у польоті лишається чинним.
  */
-function placeFirst(ctx: WriterContext, scope: Scope, s: Subset, key: Key) {
+function placeFirst(
+  ctx: WriterContext,
+  scope: Scope,
+  s: Subset,
+  { key, values }: ServerRow
+) {
   if (!s.owned.has(key)) {
     ctx.ops.own(scope, s.form.object, key)
     s.owned = new Set([...s.owned, key])
   }
   if (s.layoutSet.has(key)) return
-  s.placed = new Set([...s.placed, key])
+  recordPlacement(s, key, values)
   const window = s.window
   if (window === undefined) {
     s.layout = [key, ...s.layout]
@@ -765,27 +753,6 @@ function applyKeys(
   }
 }
 
-/** A composition row out of the filter or the order: the list changed (`client-data.md` «Стани рядка й правило стабільності», «Правило стабільності»). */
-function outOfPlace(s: Subset): boolean {
-  const { form } = s
-  let prev: ReturnType<typeof visibleRow>
-  for (const key of s.layout) {
-    const e = form.object.rows.get(key)
-    const values = e === undefined ? undefined : visibleRow(e)
-    if (values === undefined) continue
-    if (!form.test(values)) return true
-    // Власне створення стоїть першим не за порядком (`client-write.md`, «`create`»): на місці.
-    if (s.placed.has(key)) continue
-    // Вікно понад межу тримає серверний порядок: локальний компаратор міг
-    // би розійтися з ним у колації.
-    if (form.compare !== undefined && !s.truncated && prev !== undefined) {
-      if (form.compare(prev, values) > 0) return true
-    }
-    prev = values
-  }
-  return false
-}
-
 /** The `known` of a re-read by keys of the view's own rows (`client-data.md` «Швидкодія», «`known`»). */
 const listKnown = (s: Subset) => (keys: readonly Key[]) =>
   s.form.object.rows.knownFor(keys, { owned: s.owned, form: "list" })
@@ -838,6 +805,33 @@ function readHeldTargets(
   )
 }
 
+/**
+ * The edge of the loaded range: the last of `keys` (in the order of the
+ * composition) the server still has and whose server row stands in the place
+ * the key was put to. Rows of a re-read after it lie past the range. An edge
+ * the pages did not bring stands after every row they did.
+ */
+function loadedEdge(
+  s: Subset,
+  keys: readonly Key[],
+  rowOf: (key: Key) => ServerRow | undefined
+): Key | undefined {
+  // З кінця: власне створення й перший ключ сторінки `from` стоять на початку,
+  // тож краєм стають, лише коли інших ключів немає.
+  for (const key of [...keys].reverse()) {
+    const by = s.placement.get(key)
+    const row = rowOf(key)
+    // Рядок сервера, не видимі значення: зміну могло вже принести інше читання.
+    if (
+      by !== undefined &&
+      row !== undefined &&
+      placeLeft(s.form, by, row.values) === undefined
+    )
+      return key
+  }
+  return undefined
+}
+
 async function readFullAgain(
   ctx: BoundWriter,
   s: Subset,
@@ -848,6 +842,7 @@ async function readFullAgain(
   const { form } = s
   const o = form.object
   const { keysPerRequest } = ctx.limits
+  const layout = s.layout
   const [fetched, held] = await Promise.all([
     fetchFullAgain(ctx, form, token, s),
     readHeldTargets(ctx, s, [...s.owned]),
@@ -859,26 +854,20 @@ async function readFullAgain(
   // змінити поле сортування між читаннями сторінок і проскочити keyset.
   // Підтверджуємо за ключем; лише відсутній — `removed` (`client-data.md` «Сховища, власність рядка й версія», «Відсутній рядок»).
   const missing = composition.filter((k) => !got.has(k))
-  const moved = new Set<Key>()
   if (missing.length > 0) {
     const rows = await readKeys(ctx.source, o.entry, missing, {
       keysPerRequest,
       known: listKnown(s),
     })
-    for (const row of rows) {
-      got.set(row.key, row)
-      moved.add(row.key)
-    }
+    for (const row of rows) got.set(row.key, row)
   }
   // Понад межу вікно тримає лише початок серверного порядку: нові — лише
-  // рядки до останнього ключа складу, решта — просто поза вікном.
+  // рядки до краю завантаженого діапазону, решта — просто поза вікном.
   const order = new Map(fetched.rows.map((r, i) => [r.key, i] as const))
   let cut = fetched.rows.length
   if (fetched.over) {
-    cut = -1
-    fetched.rows.forEach((r, i) => {
-      if (s.layoutSet.has(r.key)) cut = i
-    })
+    const edge = loadedEdge(s, layout, (key) => got.get(key))
+    cut = edge === undefined ? -1 : (order.get(edge) ?? fetched.rows.length)
   }
   const wanted = includeKeys(
     form.include,
@@ -928,12 +917,6 @@ async function readFullAgain(
     // Банери ставить лише вид польоту, чия клітинка це каже (ядро даних
     // «Осідання»).
     if (banners && fresh) s.hasNewRows = true
-    if (
-      banners &&
-      (outOfPlace(s) ||
-        [...moved].some((key) => s.layoutSet.has(key) && !s.placed.has(key)))
-    )
-      s.needsRefresh = true
     rebuildLayout(ctx, s)
   }
 }
@@ -943,7 +926,7 @@ async function readFullAgain(
  * own page again by a keyset from its lower bound, all in one call of the
  * source, with the `known` of its own keys (`client-data.md` «Швидкодія», «Системне перечитування вікна й `full`»). The composition stays: a value goes to its place,
  * a key that is not in the pages of the answer is read by key — absent is
- * `removed`, present is `needsRefresh` (it moved) — and a key the window
+ * `removed`, present keeps its place — and a key the window
  * does not hold is only `hasNewRows`. The result is written only while the
  * window is in the same chain and every page keeps the generation it was
  * read with.
@@ -980,45 +963,29 @@ async function readWindowAgain(
   const got = new Map(answers.flat().map((row) => [row.key, row] as const))
   const composition = keysOfPages(start.pages)
   const missing = composition.filter((key) => !got.has(key))
-  const moved =
+  const reread =
     missing.length === 0
       ? []
       : await readKeys(ctx.source, o.entry, missing, {
           keysPerRequest: ctx.limits.keysPerRequest,
           known: listKnown(s),
         })
-  const found = new Map(moved.map((row) => [row.key, row] as const))
+  const found = new Map(reread.map((row) => [row.key, row] as const))
   // Останню сторінку, коли край порядку ще не прочитано, читають із запасом
-  // до розміру сторінки: рядки відповіді після останнього її ключа, що
-  // лишився у відповіді, лежать за завантаженим діапазоном (сторінку
-  // скоротив purge) — вони не нові. Порядок — серверний, клієнт не сортує.
+  // до розміру сторінки: рядки відповіді після краю лежать за завантаженим
+  // діапазоном (сторінку скоротив purge) — вони не нові. Краю у відповіді
+  // немає — нічого не за діапазоном. Порядок — серверний, клієнт не сортує.
   const beyond = new Set<Key>()
   const lastPage = start.pages.at(-1)
   if (lastPage !== undefined && !s.atEnd) {
     const answer = answers[start.pages.length - 1]!
-    const mine = new Set(lastPage.keys)
-    const at = answer.map((row) => mine.has(row.key)).lastIndexOf(true)
+    const edge = loadedEdge(
+      s,
+      lastPage.keys,
+      (key) => got.get(key) ?? found.get(key)
+    )
+    const at = answer.findIndex((row) => row.key === edge)
     for (const row of at < 0 ? [] : answer.slice(at + 1)) beyond.add(row.key)
-  }
-  // Перший рядок сторінки `from` лежить на її межі: keyset читає строго
-  // після неї, тож він «випадає» завжди. На місці, якщо сортувальні колонки
-  // ті самі, що в курсора, — тоді це не переїзд.
-  const orderBy = (form.spec as { orderBy?: Parameters<typeof cursorOf>[0] })
-    .orderBy
-  const boundary = new Map<Key, WindowCursor>(
-    start.pages.flatMap((page) =>
-      page.lower.kind === "from"
-        ? [[page.lower.cursor.key, page.lower.cursor]]
-        : []
-    )
-  )
-  const inPlace = (row: ServerRow) => {
-    const edge = boundary.get(row.key)
-    if (edge === undefined) return false
-    const now = cursorOf(orderBy ?? [], o.entry.keyName, row.values)
-    return Object.keys(edge.values).every((name) =>
-      Object.is(edge.values[name], now.values[name])
-    )
   }
   const wanted = includeKeys(
     form.include,
@@ -1062,7 +1029,6 @@ async function readWindowAgain(
       else if (!beyond.has(row.key) && isNew(ctx, o, row, startEpoch))
         fresh = true
     }
-    let needsRefresh = false
     for (const key of composition) {
       if (!s.owned.has(key) || got.has(key)) continue
       const row = found.get(key)
@@ -1071,13 +1037,10 @@ async function readWindowAgain(
         continue
       }
       ctx.ops.put(scope, o, row, startEpoch, false)
-      // Власне створення стоїть першим не за порядком (`client-write.md`, «`create`»): на місці.
-      if (!inPlace(row) && !s.placed.has(key)) needsRefresh = true
     }
     if (included !== undefined)
       applyIncluded(ctx, scope, s, included, startEpoch, true)
     if (banners && fresh) s.hasNewRows = true
-    if (banners && needsRefresh) s.needsRefresh = true
     rebuildLayout(ctx, s)
   }
 }

@@ -718,8 +718,8 @@ describe("a system re-read of a window", () => {
     expect(keysIn(snap)).toEqual(before)
     expect(snap.rows[2]).toMatchObject({ values: { status: "Closed" } })
     // Новий рядок виштовхнув останній ключ першої сторінки: той читається за
-    // ключем і лишається на місці, а список вже не збігається з сервером.
-    expect(snap).toMatchObject({ hasNewRows: true, needsRefresh: true })
+    // ключем і лишається на своєму місці — його значення ті самі.
+    expect(snap).toMatchObject({ hasNewRows: true, needsRefresh: false })
   })
 
   it("does not take rows past a purge-shortened last page for new", async () => {
@@ -741,7 +741,7 @@ describe("a system re-read of a window", () => {
     expect(handle.getSnapshot().hasNewRows).toBe(true)
   })
 
-  it("reads a key that fell out by key: present is needsRefresh, gone is removed", async () => {
+  it("reads a key that fell out by key: present with another sort value is needsRefresh, gone is removed", async () => {
     const { core, fake, handle, inspect } = await twoPages()
     const before = keysIn(handle.getSnapshot())
     // Рядок переїхав за межі складу.

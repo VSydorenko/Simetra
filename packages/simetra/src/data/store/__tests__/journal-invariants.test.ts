@@ -151,7 +151,7 @@ const row = (values: Values): RowView => ({
   staleFields: [],
   fields: {},
 })
-const noop = () => {}
+const noop = () => true
 
 describe("journal judges: the path of each exception (field-refusal spec §5.13)", () => {
   // Очікувана база — викликача чи передана: клітинка попередника й запис

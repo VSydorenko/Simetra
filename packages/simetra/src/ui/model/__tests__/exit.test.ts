@@ -13,7 +13,7 @@ import {
 // інтерфейсу §5.3 «Сторож виходу», а не обчислення з коду.
 
 const KEY = "00000000-0000-4000-8000-000000000001"
-const noop = () => {}
+const noop = () => true
 const error = { code: "command.busy" } as const
 
 const OWN = {

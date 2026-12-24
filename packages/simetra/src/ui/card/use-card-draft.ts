@@ -49,15 +49,19 @@ export interface CardDraft extends DraftView {
   save(): void
   /** `conflict`: a new save based on the current server row; only while {@link canOverwrite}. */
   overwrite(): void
-  /** `failed`: the `retry` of the shown mutation; only while {@link canRetry}. */
+  /** `failed` without edits: the `retry` of the mutation of the row; only while {@link canRetry}. */
   retry(): void
   /**
    * Drops the draft and cancels the shown mutation, one frame back to the
-   * confirmed row; only while {@link canCancel}. A refusal of the row the
-   * draft did not show stays with its actions.
+   * confirmed row; only while {@link canCancel}. When the journal does not
+   * offer the action of this frame any more (the refusal was repeated or
+   * resolved elsewhere), nothing changes: the edits stay too.
    */
   cancel(): void
-  /** `unknown`: drops the shown mutation (`dismiss`); the draft stays. */
+  /**
+   * `unknown`: drops the shown mutation (`dismiss`); the draft stays. A call
+   * from an older frame changes nothing, as for {@link cancel}.
+   */
   dismiss(): void
   /**
    * What leaving the card would lose at the moment of the call, not of the
@@ -140,8 +144,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     if (dropped) reset()
   }, [dropped, reset])
 
-  const track = (m: Mutation) => {
-    const attempt = store.attempt()
+  const track = (m: Mutation, mark: object) => {
     hold(m)
     void m.settled.then((result: MutationResult) => {
       // Відмову з її діями показує стан мутації з журналу; успіх ревізії —
@@ -150,16 +153,16 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
       // База — версія й епоха власного запису, а не показаного рядка:
       // перечитаний рядок міг уже нести чужу зміну (#1150), зокрема з тим
       // самим номером в іншій епосі (#1176).
-      store.confirmed(attempt, result.writtenVersions[0], result.versionEpoch)
+      store.confirmed(mark, result.writtenVersions[0], result.versionEpoch)
       if (held.current === m) hold(undefined)
     })
   }
 
   const send = () => {
-    const write = store.sent()
-    if (write === undefined) return
-    const { values, ...base } = write
-    track(writer.update(object, id, values, base))
+    const attempt = store.sent()
+    if (attempt === undefined) return
+    const { values, ...base } = attempt.write
+    track(writer.update(object, id, values, base), attempt.mark)
   }
 
   const setValue = (field: string, value: unknown, error?: CommandError) =>
@@ -188,26 +191,20 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     send()
   }
 
+  // Повторюється мутація рядка, якої чернетка не слала: власною спробою вона не
+  // стає, тож ні бази, ні стану пізнішої правки не дає.
   const retry = () => {
     const { canRetry, actions } = now()
-    if (!canRetry) return
-    // Без власної спроби повторюється мутація рядка з журналу. Правок цієї
-    // чернетки вона не несе: взята за власну, її успіх перевів би базу нової
-    // правки через чужу зміну, а її `conflict` став би станом цієї правки.
-    const ownAttempt = held.current !== undefined
-    // Повтор несе старі значення, тож і послана ревізія лишається старою.
-    const next = actions.retry?.()
-    if (ownAttempt && next !== undefined) track(next)
+    if (canRetry) actions.retry?.()
   }
 
   const cancel = () => {
     const { canCancel, actions } = now()
-    // Скидання — частина дії: коли журнал дії кадру вже не пропонує (відмову
-    // повторено деінде), правки лишаються разом із нею.
-    if (!canCancel || store.view(live()).actions.cancel !== actions.cancel)
-      return
+    if (!canCancel) return
+    // Скидання — частина дії: журнал каже, чи дія кадру ще чинна. Ні — правки
+    // лишаються разом із відмовою, якої людина не бачила.
+    if (actions.cancel !== undefined && !actions.cancel()) return
     reset()
-    actions.cancel?.()
   }
 
   const dismiss = () => now().actions.dismiss?.()
