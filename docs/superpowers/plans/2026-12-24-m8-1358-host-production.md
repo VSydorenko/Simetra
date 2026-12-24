@@ -38,7 +38,7 @@ interface AgentOauthOptions {
 | Р-1358-1 | `keys` — ключі або літерал `"process"`. `undefined` — відмова `agent-oauth.keys-required`, будь-що інше — `keys-invalid`. Обидві — у `refuseBadOptions`, після `origin`, до `Provider`, таймера, подій і запитів. | ADR-0207 п. 6, П4-F §5.4 |
 | Р-1358-2 | `agentOauthKeys` без обох змінних дає `"process"` лише за `processKeys === true`, інакше кидає `keys-required`. Так відмова синхронна на старті, а не на першому запиті агента (ядро ліниве), і текст один. Одна змінна без другої — відмова завжди, як тепер. | П4-F §5.4 |
 | Р-1358-3 | Production у шаблоні — одна функція `isProduction()` у `config.ts` з літералом `process.env.NODE_ENV`. Її беруть `authSecret`, `start-checks`, `mail-dev` і ключі агентів. | `host-template.md` |
-| Р-1358-4 | `hostAgentOauthKeys` зникає. У `config.ts` лишається `agentKeys()` — один виклик `agentOauthKeys(process.env, { processKeys: !isProduction() })`; його беруть перевірка старту й `agent-oauth.ts`, тож розійтися вони не можуть. | П4-F §5.4 |
+| Р-1358-4 | `hostAgentOauthKeys` зникає. У `config.ts` лишається `agentKeys()` — один виклик `agentOauthKeys(process.env, { processKeys: !isProduction() })`; його беруть перевірка старту й `agent-oauth.ts`. Графи плагіна й SSR збираються окремо, і збірка з `NODE_ENV=development` підставляє в SSR `"development"`; старт такої збірки зупиняє плагін (І-4). | П4-F §5.4 |
 | Р-1358-5 | Перевірки старту — одна функція `assertStartable()` у `start-checks.ts`. Плагін після неї видає лише попередження `host.signals-key`: у спільній функції воно йшло б двічі. | `host-template.md` |
 | Р-1358-6 | Читання `NODE_ENV` у `src/shell/agent-oauth` забороняє лінт (`no-restricted-properties`, будь-який об'єкт), а не тест, що читає файли. | немає |
 
@@ -61,7 +61,7 @@ interface AgentOauthOptions {
 
 - **І-1. Ядро без ключів і без дозволу не стартує** за будь-якого `NODE_ENV`: немає змінної, `development`, `production`. Мутація: вважати `undefined` дозволом. Тест пакета.
 - **І-2. Розбір оточення без дозволу відмовляє.** Випадки: без `allow`; `processKeys: false`; істинне не-логічне значення. Мутація: `=== true` → перевірка на істинність; повернути `"process"` без дозволу.
-- **І-3. Production-збірка без ключів не стартує й без змінної `NODE_ENV`.** Мутація: `isProduction` читає змінну не літералом. Тест — наявний випадок e2e `security.spec`.
+- **І-3. Production-збірка без ключів не стартує й без змінної `NODE_ENV`.** Мутація: `isProduction` читає `NODE_ENV` деструктуризацією `process.env` (форму `process.env["NODE_ENV"]` збірник теж підставляє, тож вона еквівалентна). Тест — наявний випадок e2e `security.spec`. Він єдиний гейт літерала: ядро дозвіл host-а вже не перевіряє, тож випадок не послаблювати.
 - **І-4. Обидва місця старту мають повний набір перевірок.** Мутації: прибрати виклик ключів з `assertStartable`; прибрати виклик `assertStartable` з плагіна, потім із `server.ts`. Тести — `startup-plugin`, `server-startup`.
 - **І-5. Байти тіла `/token` судяться за типом, а не за realm.** `Uint8Array` з іншого контексту `vm` проходить, рядок — відмова. Мутація: повернути `instanceof`.
 - **І-6. Лінт-заборона діє.** Негативний випадок на `process.env.NODE_ENV` і `env.NODE_ENV`. Мутація: прибрати правило.
@@ -84,7 +84,7 @@ interface AgentOauthOptions {
 
 ### Задача 2. Шаблон: один production, один перелік старту (ризикова: ключі)
 
-`config.ts`, `start-checks.ts`, `startup-plugin.ts`, `server.ts`, `agent-oauth.ts`, `mail-dev.ts`; `app-database.test.ts` за типом. **Готово:** І-3, І-4 із червоними мутаціями; літерал `process.env.NODE_ENV` у `src` шаблону один. **Доказ:** `run-tests unit --package template --filter` для `startup-plugin`, `server-startup`, `config`, `host-events`, `mail`; `run-tests e2e --filter security.spec`. Після 1; один PR, бо контракт і споживач міняються разом.
+`config.ts`, `start-checks.ts`, `startup-plugin.ts`, `server.ts`, `agent-oauth.ts`, `mail-dev.ts`; `app-database.test.ts` за типом. `appOrigin()` судить `isCanonicalOrigin` з `simetra/server`, власна копія через `new URL` зникає. **Готово:** І-3, І-4 із червоними мутаціями; літерал `process.env.NODE_ENV` у `src` шаблону один. **Доказ:** `run-tests unit --package template --filter` для `startup-plugin`, `server-startup`, `config`, `host-events`, `mail`; `run-tests e2e --filter security.spec`. Після 1; один PR, бо контракт і споживач міняються разом.
 
 ## Задачі власника
 
@@ -92,4 +92,4 @@ interface AgentOauthOptions {
 
 ## Аудит
 
-—
+Один раунд над 11e00253f: Sonnet «план проти спеки й коду», Opus «безпека й старе покоління» з питаннями хибно-зеленого гейта для інваріантів. Знайдено: 0 blocker, 0 major, 2 minor (`appOrigin` не було в задачі 2; мутація І-3 мала еквівалентну форму), обидві виправлено. Спростованих немає. Уточнено обґрунтування Р-1358-4. Тригера другого раунду й Codex немає.
