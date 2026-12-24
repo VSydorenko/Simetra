@@ -41,7 +41,11 @@ interface Expected {
   /** The same by version, where the version path sends another number of runs. */
   readonly basesByVersion?: readonly unknown[]
   /** The row on the fake at the end. */
-  readonly server: Readonly<{ title: string; notes?: string }>
+  readonly server: Readonly<{
+    title: string
+    notes?: string
+    deletionMark?: boolean
+  }>
   /** What the first call shows at the end: it left the journal, or stays. */
   readonly first?: string
   /** The counters of the header property that must grow. */
@@ -94,7 +98,7 @@ const EXPECTED: Readonly<Record<keyof typeof QUEUE_SEQUENCES, Expected>> = {
     bases: ["a", "-"],
     server: { title: "a" },
     first: "settled",
-    counts: ["leftOnSettle", "refused"],
+    counts: ["leftOnSettle"],
   },
   partly: {
     outcomes: ["unavailable", "conflict"],
@@ -150,16 +154,21 @@ const EXPECTED: Readonly<Record<keyof typeof QUEUE_SEQUENCES, Expected>> = {
     bases: ["-"],
     server: { title: "a" },
   },
+  unmoved: {
+    outcomes: ["ok", "conflict"],
+    bases: ["a", "-"],
+    server: { title: "b", notes: "body 1" },
+  },
   moved: {
     outcomes: ["ok", "ok"],
     bases: ["a", "-"],
-    server: { title: "b", notes: "y" },
+    server: { title: "b", deletionMark: true },
     counts: ["versionMoved"],
   },
   chained: {
     outcomes: ["ok", "ok", "ok"],
     bases: ["a", "-", "-"],
-    server: { title: "c", notes: "y" },
+    server: { title: "b", deletionMark: false },
     counts: ["versionMoved", "versionChained"],
   },
   committedHead: {
@@ -250,11 +259,20 @@ describe.each(PATHS)("the queue sequences, $path", ({ beforeWrite }) => {
 
   // Обмеження 1–3: `conflict` без чужої зміни в самому полі. Набране лишається
   // в журналі, а повтор над перечитаним рядком проходить.
-  it.each(["committedHead", "foreignBefore", "foreignAfter"] as const)(
+  it.each([
+    "unmoved",
+    "committedHead",
+    "foreignBefore",
+    "foreignAfter",
+  ] as const)(
     "%s: the refused value stays, the same command over the re-read row passes",
     async (name) => {
       const steps: readonly Step[] = QUEUE_SEQUENCES[name]
-      const [last] = steps.filter((s) => s.t === "command").slice(-1)
+      const [last] = steps
+        .filter((s) => s.t === "command" || s.t === "mark")
+        .slice(-1)
+      const written =
+        last!.t === "mark" ? { deletionMark: last!.mark } : last!.values
       const repeat: Step[] = [
         { t: "refresh" },
         last!,
@@ -269,16 +287,19 @@ describe.each(PATHS)("the queue sequences, $path", ({ beforeWrite }) => {
           ...hooks(facts),
           call: (made) => {
             const [, refused] = facts.calls.slice(1)
-            if (refused === undefined || made.values !== refused.values) return
-            kept = [facts.statusOf(refused)?.state, refused.values]
+            if (refused === undefined || made === refused) return
+            kept = [
+              facts.statusOf(refused)?.state,
+              refused.method === "markDeletion"
+                ? { deletionMark: refused.mark }
+                : refused.values,
+            ]
           },
         })
       )
-      expect(kept).toEqual(["conflict", last!.values])
+      expect(kept).toEqual(["conflict", written])
       expect(end.outcomes.at(-1)).toBe("ok")
-      expect(run.fake.row("Catalog.Task", K1)!.values).toMatchObject(
-        last!.values
-      )
+      expect(run.fake.row("Catalog.Task", K1)!.values).toMatchObject(written)
     }
   )
 })

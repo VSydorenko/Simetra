@@ -928,21 +928,23 @@ describe("journal model: the sequences А1–А3 (field-refusal spec §5.14)", (
 
   // І-1: відмова P версії не рухає — `run` M несе версію викликача, сервер
   // відмовляє, і чуже значення ціле (#863).
-  it.each([true, false])(
-    "А1: behind a refused predecessor (with a base: %s) the command sends the caller's version and is refused",
-    async (based) => {
-      const steps = based
-        ? SCENARIOS.ownAgainst!
-        : SCENARIOS.ownAgainst!.map((s): Step =>
-            s.t === "field" && s.value === "b"
-              ? {
-                  t: "command",
-                  k: 0,
-                  values: { title: "b" },
-                  version: "shown",
-                }
-              : s
-          )
+  // Позначка — єдина, чию версію черга взагалі рухає: лише в неї модель
+  // судить причину «попередник відмовлений».
+  it.each([
+    { based: true, successor: "command" },
+    { based: false, successor: "command" },
+    { based: true, successor: "mark" },
+    { based: false, successor: "mark" },
+  ])(
+    "А1: behind a refused predecessor (with a base: $based) the $successor sends the caller's version and is refused",
+    async ({ based, successor }) => {
+      const steps = SCENARIOS.ownAgainst!.map((s): Step => {
+        if (s.t === "command" && successor === "mark")
+          return { t: "mark", k: 0, mark: true }
+        return s.t === "field" && s.value === "b" && !based
+          ? { t: "command", k: 0, values: { title: "b" }, version: "shown" }
+          : s
+      })
       resetWriteCounters()
       resetJournalJudgements()
       for (const beforeWrite of [false, true]) {
@@ -957,8 +959,10 @@ describe("journal model: the sequences А1–А3 (field-refusal spec §5.14)", (
         ).toEqual([["command.conflict", m!.expectedVersion]])
         expect(run.fake.row("Catalog.Task", K1)!.values.title).toBe("b")
       }
-      expect(writeCounters.versionKept.refused).toBe(2)
-      if (based)
+      expect(writeCounters.versionKept.refused).toBe(
+        successor === "mark" ? 2 : 0
+      )
+      if (based && successor === "command")
         expect(judgementsOf("А1").demandingBy["НТП (а)"] ?? 0).toBeGreaterThan(
           0
         )
