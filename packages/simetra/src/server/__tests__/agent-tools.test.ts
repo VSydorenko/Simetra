@@ -41,7 +41,7 @@ import {
   setup,
 } from "./harness"
 import { ID, catalog, rootCatalog } from "./fixtures"
-import { STOCK, recordsCatalog } from "./register-fixtures"
+import { RATES, STOCK, recordsCatalog } from "./register-fixtures"
 
 const claims = session as SessionClaims
 
@@ -514,6 +514,21 @@ describe("describe tool", () => {
     )
     expect(r.code).toBe("catalog.unknown-object")
     expect(r.outcome).toBe("fix_input")
+  })
+
+  it("offset за об'єктами продовжує перелік регістрів", async () => {
+    const r = ok(
+      await fake({ catalog: recordsCatalog }).tools.call(claims, "describe", {
+        offset: recordsCatalog.objects.length + 1,
+      })
+    )
+    expect(r.data).toEqual({
+      objects: [],
+      registers: [
+        { register: RATES },
+        { register: { kind: "InformationRegister", name: "Banner" } },
+      ],
+    })
   })
 
   it("offset поза переліком — порожня сторінка без помилки", async () => {
