@@ -257,52 +257,28 @@ function executeGrantees(model: CompiledModel): {
 }
 
 /**
- * Кожне читання таблиці членства в `rights_visible_users`: з'єднання з
- * `rights_my_scopes()` за видом скоупу (стала) і за скоупом рядка членства.
+ * Очікуване тіло `rights_visible_users` (`docs/architecture/rights.md`
+ * «Політики читання»): мої скоупи, які відкриває `read@any` на «Користувачах»
+ * — глобальне чи того самого виду й скоупу, — і їхні учасники `members`:
+ * запити над рядком `o` відкритого скоупу, кожен зі сталою свого виду.
  */
-function membershipJoins(
-  model: CompiledModel
-): { scopeKind: Value; scope: string }[] {
-  const column = (node: unknown) =>
-    (
-      node as { ColumnRef?: { fields: { String?: { sval: string } }[] } }
-    ).ColumnRef?.fields
-      .map((f) => f.String?.sval)
-      .join(".")
-  const tree = bodyTree(functionUnit(model, RIGHTS_FUNCTIONS.visibleUsers.name))
-  return nodes(tree, "JoinExpr").map((join) => {
-    const { larg, rarg, quals } = join as {
-      larg: { RangeVar?: { schemaname: string; relname: string } }
-      rarg: { RangeFunction?: unknown }
-      quals: { BoolExpr: { boolop: string; args: unknown[] } }
-    }
-    expect(larg.RangeVar).toBeDefined()
-    expect(unitCallsOf(rarg)).toEqual([
-      `${RIGHTS_FUNCTIONS.myScopes.schema}.${RIGHTS_FUNCTIONS.myScopes.name}`,
-    ])
-    expect(quals.BoolExpr.boolop).toBe("AND_EXPR")
-    const pairs = quals.BoolExpr.args.map((arg) => {
-      const { lexpr, rexpr } = (
-        arg as { A_Expr: { lexpr: unknown; rexpr: unknown } }
-      ).A_Expr
-      return [column(lexpr), rexpr] as const
-    })
-    expect(pairs.map(([left]) => left)).toEqual(["s.scope_kind_id", "s.scope"])
-    return {
-      scopeKind: constant(pairs[0]![1]),
-      scope: column(pairs[1]![1])!,
-    }
-  })
-}
-
-/** Імена функцій у піддереві. */
-function unitCallsOf(node: unknown): string[] {
-  return nodes(node, "FuncCall").map((call) =>
-    (call as { funcname: { String: { sval: string } }[] }).funcname
-      .map((n) => n.String.sval)
-      .join(".")
+const visibleUsersTree = (...members: string[]) =>
+  tree(
+    `WITH granted AS (
+       SELECT r.level, r.level_id, r.scope FROM simetra.rights_mine('read', 'users') r
+       WHERE r.object = 'users' AND r.action = 'read' AND r.extent = 'any'
+     ), opened AS (
+       SELECT o.scope_kind_id, o.scope FROM simetra.rights_my_scopes() o
+       WHERE EXISTS (SELECT 1 FROM granted g WHERE g.level = 'global')
+          OR (o.scope_kind_id, o.scope) IN (SELECT g.level_id, g.scope FROM granted g WHERE g.level = 'scope')
+     )
+     SELECT ${CURRENT} WHERE ${CURRENT} IS NOT NULL
+     UNION SELECT u.user_id FROM opened o CROSS JOIN LATERAL (${members.join(" UNION ALL ")}) u`
   )
-}
+
+/** Учасники довідника членства `table` виду `kind` зі скоупом у `scope`. */
+const catalogMembers = (table: string, scope: string, kind: string) =>
+  `SELECT m.id AS member, m.user_id AS user_id FROM public.${table} m WHERE o.scope_kind_id = '${kind}'::uuid AND m.${scope} = o.scope AND m.user_id IS NOT NULL`
 
 const DATA = [
   RIGHTS_FUNCTIONS.projection,
@@ -757,9 +733,11 @@ describe("rights functions", () => {
         .map((fn) => fn.name)
         .sort()
     )
-    expect(membershipJoins(model)).toEqual([
-      { scopeKind: ORG_KIND_ID, scope: "m.org_id" },
-    ])
+    expect(
+      bodyTree(functionUnit(model, RIGHTS_FUNCTIONS.visibleUsers.name))
+    ).toEqual(
+      visibleUsersTree(catalogMembers("org_member", "org_id", ORG_KIND_ID))
+    )
   })
 
   it("renders the visible users set", () => {
@@ -863,16 +841,19 @@ describe("rights functions", () => {
     for (const arm of arms) expect(target(arm, "catalog")).toEqual(origin)
   })
 
-  it("reads the members of every scope kind only in my scopes of that kind", async () => {
-    // `docs/architecture/rights.md` «Функції прав»: учасники довідника членства
-    // виду K — лише за рядками `rights_my_scopes()` з `scope_kind_id = K`,
-    // інакше учасник іншого виду з тим самим значенням скоупу відкрив би чужих
-    // користувачів.
+  it("reads the members of every scope kind only in the opened scopes of that kind", async () => {
+    // `docs/architecture/rights.md` «Політики читання»: учасники виду K — лише
+    // за відкритими скоупами з `scope_kind_id = K`: id скоупів різних видів
+    // можуть збігтися.
     const two = await compiled(withRoles(BASE, secondScopeKind()))
-    expect(membershipJoins(two)).toEqual([
-      { scopeKind: ORG_KIND_ID, scope: "m.org_id" },
-      { scopeKind: TEAM_KIND_ID, scope: "m.team_id" },
-    ])
+    expect(
+      bodyTree(functionUnit(two, RIGHTS_FUNCTIONS.visibleUsers.name))
+    ).toEqual(
+      visibleUsersTree(
+        catalogMembers("org_member", "org_id", ORG_KIND_ID),
+        catalogMembers("team_member", "team_id", TEAM_KIND_ID)
+      )
+    )
   })
 })
 
@@ -1132,13 +1113,13 @@ describe("rights functions over adopted sources", () => {
 
   it("visible users include an adopted membership", () => {
     // `docs/architecture/rights.md` «Політики читання»: учасники джерела — лише
-    // за моїми скоупами того самого виду й з тією самою умовою активності, що
-    // «мої скоупи».
+    // за відкритими скоупами того самого виду й з тією самою умовою активності,
+    // що «мої скоупи».
     expect(
       bodyTree(functionUnit(model, RIGHTS_FUNCTIONS.visibleUsers.name))
     ).toEqual(
-      tree(
-        `SELECT ${CURRENT} WHERE ${CURRENT} IS NOT NULL UNION SELECT m.user_id FROM public.membership m JOIN simetra.rights_my_scopes() s ON s.scope_kind_id = '${ORG_KIND_ID}'::uuid AND s.scope = m.org_id WHERE m.user_id IS NOT NULL AND m.is_active IS TRUE${serviceFilter("m.user_id", orgLevel("m.org_id"))}`
+      visibleUsersTree(
+        `SELECT s.id AS member, s.user_id AS user_id FROM public.membership s WHERE o.scope_kind_id = '${ORG_KIND_ID}'::uuid AND s.org_id = o.scope AND s.user_id IS NOT NULL AND s.is_active IS TRUE${serviceFilter("s.user_id", orgLevel("s.org_id"))}`
       )
     )
   })
@@ -1172,8 +1153,8 @@ describe("rights functions over adopted sources", () => {
     expect(
       bodyTree(functionUnit(narrowed, RIGHTS_FUNCTIONS.visibleUsers.name))
     ).toEqual(
-      tree(
-        `SELECT ${CURRENT} WHERE ${CURRENT} IS NOT NULL UNION SELECT m.user_id FROM public.membership m JOIN simetra.rights_my_scopes() s ON s.scope_kind_id = '${ORG_KIND_ID}'::uuid AND s.scope = m.org_id WHERE m.user_id IS NOT NULL AND m.is_active IS TRUE AND m.user_id IS NOT NULL AND m.is_active = TRUE${serviceFilter("m.user_id", orgLevel("m.org_id"))}`
+      visibleUsersTree(
+        `SELECT s.id AS member, s.user_id AS user_id FROM public.membership s WHERE o.scope_kind_id = '${ORG_KIND_ID}'::uuid AND s.org_id = o.scope AND s.user_id IS NOT NULL AND s.is_active IS TRUE AND s.user_id IS NOT NULL AND s.is_active = TRUE${serviceFilter("s.user_id", orgLevel("s.org_id"))}`
       )
     )
   })
@@ -1493,6 +1474,13 @@ function toVariant(
     const name = callName(node)
     if (name === qualifiedName(F.myScopes))
       return renamed(node, F.scopesOf, () => [p])
+    // Права пари — усі живі права `p_user`: пару читач фільтрує сам. Повної
+    // форми без аргументів жодне тіло з варіантом не кличе.
+    if (
+      name === qualifiedName(F.minePair) &&
+      (node as CallNode).FuncCall.args?.length === 2
+    )
+      return renamed(node, F.detailOf, () => [p])
     if (
       name === qualifiedName(F.myMembers) ||
       name === qualifiedName(F.myMembersLive)
