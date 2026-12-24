@@ -92,7 +92,8 @@ function tokenResourceRefusal(
  * клієнтські стираються, а свої ставляться від канонічного походження. Адреси
  * клієнта ядро не читає й не ставить (Р-1308-3): частоту за адресою тримає
  * вхід host-а. `read` — тіло, яке ядро вже прочитало: потік запиту вдруге не
- * читається, а довжина в заголовках стає довжиною цих байтів.
+ * читається. `content-length` лишається заголовком запиту: розбіжність із
+ * тілом, як і раніше, відмовляє бібліотека.
  */
 export function pinnedToOrigin(
   request: Request,
@@ -109,10 +110,6 @@ export function pinnedToOrigin(
   }
   headers.set("host", canonical.host)
   headers.set("x-forwarded-proto", canonical.protocol.slice(0, -1))
-  if (read !== undefined) {
-    headers.delete("transfer-encoding")
-    headers.set("content-length", String(read.byteLength))
-  }
   const hasBody =
     request.body !== null &&
     request.method !== "GET" &&

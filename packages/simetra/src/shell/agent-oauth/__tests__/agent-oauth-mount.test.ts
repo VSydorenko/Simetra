@@ -175,7 +175,7 @@ describe("withAgentOauth", () => {
       ["with a content-length below the body", { "content-length": "10" }],
       ["with transfer-encoding", { "transfer-encoding": "chunked" }],
     ])(
-      "hands exactly the limit to the library %s: same bytes and type, their own length",
+      "hands exactly the limit to the library %s: same bytes, headers as they came",
       async (_n, headers) => {
         const s = stub()
         const body = chunked(LIMIT)
@@ -187,8 +187,9 @@ describe("withAgentOauth", () => {
         // Запит із прочитаним тілом закріплений так само, як решта
         expect(seen.headers.get("host")).toBe("app.test")
         expect(seen.headers.get("content-type")).toBe(FORM)
-        expect(seen.headers.get("content-length")).toBe("57344")
-        expect(seen.headers.get("transfer-encoding")).toBeNull()
+        // Чи сходиться оголошена довжина з тілом, судить бібліотека
+        for (const name of ["content-length", "transfer-encoding"])
+          expect(seen.headers.get(name), name).toBe(headers[name] ?? null)
         expect(await seen.text()).toBe("a".repeat(LIMIT))
         expect(body.cancelled).not.toHaveBeenCalled()
       }
@@ -472,6 +473,35 @@ describe("host pinning over the real library (architect ruling)", () => {
     expect(JSON.stringify(short.body)).not.toContain("failed to parse")
     expect(await answer(form.padEnd(57_344, "a"))).toEqual(short)
   })
+
+  // Ядро читає тіло саме, але оголошену довжину не виправляє: розбіжність
+  // відмовляє бібліотека
+  it.each([
+    ["smaller", -1],
+    ["larger", 1],
+  ])(
+    "the real library refuses a /token body whose declared length is %s",
+    async (_n, by) => {
+      const fetch = realMount(ORIGIN)
+      const form = "grant_type=no_such_grant&client_id=c"
+      const answer = async (length: number) => {
+        const response = await fetch(
+          tokenRequest(form, { "content-length": String(length) })
+        )
+        return { status: response.status, body: await response.json() }
+      }
+      const mismatch = {
+        status: 400,
+        body: {
+          error: "invalid_request",
+          error_description: "failed to parse the request body",
+        },
+      }
+      expect(await answer(form.length + by)).toEqual(mismatch)
+      // Контроль: з правдивою довжиною те саме тіло розібрано
+      expect(await answer(form.length)).not.toEqual(mismatch)
+    }
+  )
 
   it("the core over the real library refuses a path its router would accept", async () => {
     const fetch = realMount(ORIGIN)
