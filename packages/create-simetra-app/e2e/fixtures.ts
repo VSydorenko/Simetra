@@ -20,6 +20,7 @@ import {
   type CommandRuntime,
   type FileStorageConfig,
 } from "simetra/server"
+import { reportPageErrors } from "./browser"
 import { authOptions } from "../template/src/server/auth"
 import type { AuthSettings } from "../template/src/server/config"
 import runtimeCatalog from "../template/generated/runtime-catalog.json" with { type: "json" }
@@ -614,6 +615,13 @@ export const test = base.extend<
   // Так само `test.use({ files: true })`: бакет прогону один на тег, тож
   // сховище має рівно один воркер — `files.spec`
   files: [false, { scope: "worker", option: true }],
+  browser: [
+    async ({ browser }, use) => {
+      reportPageErrors(browser)
+      await use(browser)
+    },
+    { scope: "worker" },
+  ],
   app: [
     async ({ signals, files }, use, workerInfo) => {
       const earlier = knownFailure()
