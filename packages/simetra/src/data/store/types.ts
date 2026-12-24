@@ -416,9 +416,9 @@ interface RowWithValues {
 type RowInMutation<M extends RowMutation<"live">> = RowWithValues & {
   readonly state: M["state"]
   /**
-   * The stored row carries a stale mark — a version below the known one, a
-   * version epoch switch not proved since, or a signal gap: the mutation
-   * state takes the label, the fact stays here.
+   * The stored row is known to be outdated — a version below the known one or
+   * a version epoch switch not proved since; a signal gap does not count: the
+   * mutation state takes the label, the fact stays here.
    */
   readonly stale: boolean
   /** The oldest live mutation of the key in this state. */
@@ -452,7 +452,7 @@ export type RowView =
   | RowInMutation<Extract<RowMutation<"live">, { state: "unknown" }>>
   | RowInMutation<Extract<RowMutation<"live">, { state: "pending" }>>
   | (RowWithValues & {
-      /** The stored row carries a stale mark and no live mutation. */
+      /** The stored row is known to be outdated and has no live mutation. */
       readonly state: "stale"
       readonly stale: true
     })
@@ -577,7 +577,7 @@ export interface RowSlotExtra {
   readonly lazy?: Readonly<Record<string, number>>
   /** The version epoch of a lazy field, when it is not the row's. */
   readonly lazyIn?: Readonly<Record<string, string | null>>
-  /** The row carries a stale mark (the epochs of the marks stay on the server). */
+  /** The row is known to be outdated (the epochs of the marks stay on the server). */
   readonly stale?: true
 }
 
@@ -896,10 +896,11 @@ export interface Writer {
   hide(object: ObjectName, keys: readonly Key[]): void
   /**
    * A gap of the held `channel` (of every held channel when omitted) began:
-   * records its `gapAt` and marks its rows `stale` (`docs/architecture/realtime.md`
-   * «Відмова й розрив»). Marks
-   * are kept per channel; only an applied read lifts them — of a held channel
-   * one that started at or after its next join.
+   * records its `gapAt` and sets the internal gap mark on its rows
+   * (`docs/architecture/realtime.md` «Відмова й розрив»). The mark judges
+   * neither `writable` nor the row view. Marks are kept per channel; only an
+   * applied read lifts them — of a held channel one that started at or after
+   * its next join.
    */
   markDisconnected(channel?: string): void
   /**

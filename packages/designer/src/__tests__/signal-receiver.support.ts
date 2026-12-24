@@ -58,6 +58,7 @@ import {
   type SignalStand,
 } from "../../../simetra/test/db/signal-stand"
 import { runtimeHandleOf } from "../../../simetra/src/data/runtime/handle"
+import { coreInternals } from "../../../simetra/src/data/store/core"
 import { REJOIN_JITTER_MS } from "../../../simetra/src/data/store/receiver"
 import type { ViewSnapshot } from "../../../simetra/src/data/store/types"
 import {
@@ -198,13 +199,16 @@ const readsRights = (request: DataRequest) =>
   )
 
 /**
- * Транспорт, що записує кожну подію, яку дістає приймач. `lostRights` —
+ * Транспорт, що записує кожну подію, яку дістає приймач. `handled` кличеться
+ * синхронно після того, як приймач обробив відмову чи приєднання: стан ядра
+ * цієї миті не змагається з читанням хвилі. `lostRights` —
  * сигнали каналів прав і користувача губляться до приймача: кейс доводить шлях
  * транспорту (відмову токена), а не реакцію приймача на сигнал прав.
  */
 function recorded(
   inner: SignalTransport,
   log: PortEvent[],
+  handled: (event: PortEvent) => void,
   lostRights = false
 ): SignalTransport {
   const lost = (channel: string) => {
@@ -225,14 +229,18 @@ function recorded(
           onSignal(channel, payload)
         },
         (error) => {
-          logged(log, { type: "error", error })
+          const event: PortEvent = { type: "error", error }
+          logged(log, event)
           onError(error)
+          handled(event)
         }
       ),
     onSubscribed: (handler) =>
       inner.onSubscribed((event) => {
-        logged(log, { type: "subscribed", ...event })
+        const joined: PortEvent = { type: "subscribed", ...event }
+        logged(log, joined)
         handler(event)
+        handled(joined)
       }),
     refreshTokens: (channels) => inner.refreshTokens(channels),
     close: () => inner.close(),
@@ -243,6 +251,8 @@ function recorded(
 interface Client {
   readonly runtime: DataRuntime
   readonly port: PortEvent[]
+  /** Слухачі миті після обробки події приймачем (див. `recorded`). */
+  readonly handled: Set<(event: PortEvent) => void>
   /** Канали кожного виклику `getChannelToken`, по порядку. */
   readonly channelCalls: string[]
   readonly requests: DataRequest[]
@@ -253,9 +263,8 @@ interface Client {
   transport(): SignalTransport
 }
 
-/** Утримуваний вигляд картки і кожен його знімок, від першого. */
+/** Утримуваний вигляд картки. */
 interface Card {
-  readonly snapshots: ViewSnapshot[]
   current(): ViewSnapshot
   release(): void
 }
@@ -417,6 +426,7 @@ export function describeSignalReceiver(
       } = {}
     ): Client {
       const port: PortEvent[] = []
+      const handled: Client["handled"] = new Set()
       const channelCalls: string[] = []
       const requests: DataRequest[] = []
       const requestedAt: number[] = []
@@ -475,6 +485,9 @@ export function describeSignalReceiver(
               },
             }),
             port,
+            (event) => {
+              for (const listener of handled) listener(event)
+            },
             o.lostRights
           )
           return transport
@@ -484,6 +497,7 @@ export function describeSignalReceiver(
       return {
         runtime: data,
         port,
+        handled,
         channelCalls,
         requests,
         requestedAt,
@@ -498,16 +512,14 @@ export function describeSignalReceiver(
         object: `${TICKET.kind}.${TICKET.name}`,
         key,
       })
-      const snapshots: ViewSnapshot[] = []
-      const release = view.subscribe(() => snapshots.push(view.getSnapshot()))
-      snapshots.push(view.getSnapshot())
-      return { snapshots, current: () => view.getSnapshot(), release }
+      const release = view.subscribe(() => {})
+      return { current: () => view.getSnapshot(), release }
     }
 
     const rowOf = (snapshot: ViewSnapshot, key: string) => {
       const row = snapshot.rows.find((r) => r.key === key)
       // Лише варіант зі значеннями: `removed` і `hidden` не несуть ні версії,
-      // ні значень, ні позначки свіжості
+      // ні значень
       return row === undefined ||
         row.state === "removed" ||
         row.state === "hidden"
@@ -515,6 +527,66 @@ export function describeSignalReceiver(
         : row
     }
     const versionIn = (c: Card, key: string) => rowOf(c.current(), key)?.version
+
+    // Позначка розриву — внутрішній факт сховища, вигляд її не показує. Той
+    // самий вираз, що `rowGapMarked` у `core-support.ts` ядра: імпорт того
+    // файлу реєструє тут `afterEach` його оракулів. Спільне місце — #1312
+    const gapMarked = (c: Client, key: string) =>
+      coreInternals(runtimeHandleOf(c.runtime).core)
+        .objects.get(`${TICKET.kind}.${TICKET.name}`)
+        ?.rows.get(key)?.stale.disconnect !== undefined
+
+    /**
+     * Позначка й версія рядка одразу після кожної відмови й приєднання каналу
+     * `ch` (чи з'єднання), від цієї миті. Спершу чекає рядка без
+     * позначки: її дає й перше завантаження до першого приєднання, а кейс
+     * доводить позначку від розриву.
+     */
+    async function watchGap(c: Client, view: Card, key: string, ch: string) {
+      await until(
+        () => !gapMarked(c, key),
+        CONVERGE_MS,
+        `the row ${key} is marked before the gap`
+      )
+      const seen: {
+        type: PortEvent["type"]
+        marked: boolean
+        version: number | undefined
+      }[] = []
+      c.handled.add((event) => {
+        const channel =
+          event.type === "error" ? event.error.channel : event.channel
+        if (channel !== undefined && channel !== ch) return
+        seen.push({
+          type: event.type,
+          marked: gapMarked(c, key),
+          version: versionIn(view, key),
+        })
+      })
+      return seen
+    }
+
+    /**
+     * Рядок стояв позначеним від розриву на старій версії й до приєднання
+     * включно, а позначку зняло читання, що почалось після приєднання.
+     */
+    async function expectGapLifted(
+      c: Client,
+      seen: Awaited<ReturnType<typeof watchGap>>,
+      key: string,
+      ch: string,
+      before: number
+    ) {
+      await until(
+        () => !gapMarked(c, key),
+        CONVERGE_MS,
+        `the gap mark of ${key} was never lifted`
+      )
+      expect(seen[0]).toEqual({ type: "error", marked: true, version: before })
+      expect(seen.find((e) => e.type === "subscribed")?.marked).toBe(true)
+      const joinedAt = arrivals.get(subscribedOf(c, ch)[1]!)!
+      expect(c.requestedAt.at(-1)).toBeGreaterThan(joinedAt)
+    }
 
     const subscribedOf = (c: Client, channel: string) =>
       c.port.filter(
@@ -757,6 +829,7 @@ export function describeSignalReceiver(
           CONVERGE_MS,
           "the receiver never saw the connection cut"
         )
+        expect(tickets.filter((t) => !gapMarked(c, t.id))).toEqual([])
         const changed = await Promise.all(
           tickets.map((t) => updateTicket(a.people.writer!, t, "in the gap"))
         )
@@ -812,7 +885,7 @@ export function describeSignalReceiver(
             changed.every(
               (ch, i) =>
                 versionIn(views[i]!, ch.id) === ch.version &&
-                rowOf(views[i]!.current(), ch.id)?.stale === false
+                !gapMarked(c, ch.id)
             ),
           CONVERGE_MS + WAVE_MS,
           "a card never showed the change of the gap fresh"
@@ -916,7 +989,7 @@ export function describeSignalReceiver(
       const view = card(c, ticket.id)
       await ready(c, view, ticket.id, channelOf(a))
       let changed: { id: string; version: number } | undefined
-      const snapFrom = view.snapshots.length
+      const gap = await watchGap(c, view, ticket.id, channelOf(a))
       await stand.restart(async () => {
         changed = await updateTicket(a.people.writer!, ticket, "while down")
       })
@@ -931,24 +1004,17 @@ export function describeSignalReceiver(
         recovered: false,
       })
       expect(errorsOf(c)).toContainEqual({ kind: "transport" })
-      // Значення може принести й читання, що стартувало до приєднання: позначку
-      // розриву знімає лише перше читання після нього (`realtime.md` «Свіжість після розриву»)
       await until(
-        () =>
-          versionIn(view, ticket.id) === changed!.version &&
-          rowOf(view.current(), ticket.id)?.stale === false,
+        () => versionIn(view, ticket.id) === changed!.version,
         CONVERGE_MS,
         `the re-read never showed the change: ${JSON.stringify(view.current())}`
       )
       expect(rowOf(view.current(), ticket.id)?.values.description).toBe(
         "while down"
       )
-      // Розрив позначив рядок, і зняло позначку читання після приєднання
-      const marked = view.snapshots
-        .slice(snapFrom)
-        .find((s) => rowOf(s, ticket.id)?.stale === true)
-      expect(marked).toBeDefined()
-      expect(rowOf(marked!, ticket.id)?.version).toBe(ticket.version)
+      // Значення може принести й читання, що стартувало до приєднання: позначку
+      // розриву знімає лише перше читання після нього (`realtime.md` «Свіжість після розриву»)
+      await expectGapLifted(c, gap, ticket.id, channelOf(a), ticket.version)
     }, 90_000)
 
     // Втрата на живому з'єднанні (передумова правила епох, `realtime.md` «Свіжість після розриву»): у Memory
@@ -977,7 +1043,7 @@ export function describeSignalReceiver(
         await ready(c, view, ticket.id, channelOf(a))
         await sleep(META_IDLE_MS)
         const from = c.port.length
-        const snapFrom = view.snapshots.length
+        const gap = await watchGap(c, view, ticket.id, channelOf(a))
         const changed = await updateTicket(a.people.writer!, ticket, "lost")
         await until(
           () => subscribedOf(c, channelOf(a)).length >= 2,
@@ -998,16 +1064,11 @@ export function describeSignalReceiver(
           `the read after the join never came: ${JSON.stringify(view.current())}`
         )
         // Позначка — від 2500, а не з першого завантаження вигляду
-        const marked = view.snapshots
-          .slice(snapFrom)
-          .find((s) => rowOf(s, ticket.id)?.stale === true)
-        expect(marked).toBeDefined()
-        expect(rowOf(marked!, ticket.id)?.version).toBe(ticket.version)
+        await expectGapLifted(c, gap, ticket.id, channelOf(a), ticket.version)
         expect(rowOf(view.current(), ticket.id)).toMatchObject({
           version: changed.version,
           values: { description: "lost" },
         })
-        expect(rowOf(view.current(), ticket.id)?.stale).toBe(false)
         expect(signalsAbout(c, ticket.id)).toEqual([])
       } finally {
         for (const r of open) r.dispose()
