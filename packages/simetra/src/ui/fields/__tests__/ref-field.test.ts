@@ -170,15 +170,13 @@ async function mount(options: Options = {}) {
     const [value, setValue] = useState<unknown>(options.value ?? null)
     return createElement(Field, {
       label: "Client",
+      error: options.refused === true ? "Refused" : undefined,
       children: (control) =>
         createElement(FieldEditor, {
           ...control,
           attribute,
           value,
           rowScope: "rowScope" in options ? options.rowScope : ROW_SCOPE,
-          ...(options.refused === true
-            ? { "aria-invalid": true, "aria-describedby": "why" }
-            : {}),
           target: options.row,
           onChange: (next) => {
             changes.push(next)
@@ -600,6 +598,12 @@ describe("RefField — reads", () => {
     await type(o, "zz")
     await pause()
     expect(offered()).toEqual(["zz"])
+    // Сам вигляд `full` тексту не шле: його несе лише дочитана сторінка.
+    const searched = o
+      .reads()
+      .map((where) => JSON.stringify(where ?? null).includes("startsWith"))
+    expect(searched.filter(Boolean)).toHaveLength(1)
+    expect(searched.at(-1)).toBe(true)
   })
 
   it("asks for two pages of one text and no more, then asks to refine", async () => {
@@ -646,8 +650,9 @@ describe("RefField — states of the list", () => {
   it("is named by the label and described by the refusal", async () => {
     const o = await mount({ target: client(UNSCOPED), refused: true })
     expect(o.input.getAttribute("aria-invalid")).toBe("true")
-    expect(o.input.getAttribute("aria-describedby")).toBe("why")
-    expect(screen.getByRole("combobox", { name: "Client" })).toBe(o.input)
+    expect(
+      screen.getByRole("combobox", { name: "Client", description: "Refused" })
+    ).toBe(o.input)
   })
 
   it("says that it reads", async () => {
