@@ -2,6 +2,7 @@
 // `import()`. Тести пакета збирають ядро над своїм `Provider` (інший адаптер
 // чи транспорт CIMD) через `agentOauthOver`; назовні таких підмін немає
 // (Р-1308-2).
+/// <reference path="./oidc-provider.d.ts" />
 import type Provider from "oidc-provider"
 import { defaultSink } from "simetra/server"
 import { toFetchHandler } from "srvx/node"

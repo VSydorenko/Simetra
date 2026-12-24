@@ -1,6 +1,7 @@
 // Portions copied from munin-mcp (https://github.com/VSydorenko/munin-mcp, gateway/src/oauth/provider.ts)
 // Copyright 2026 Volodymyr Sydorenko
 // Licensed under Apache-2.0. Modified: removed tokenGate, grant activity, DCR, MCP bases, the redirect allowlist and pino; issuer and resource come from appOrigin(); keys come from the environment; the adapter is Postgres; the account is looked up in Better Auth; the grant tenant is pinned into the token; the error page is in English; moved from the host template into the simetra package: origin, pool, keys and the event sink are parameters, the process singleton is gone.
+/// <reference path="./oidc-provider.d.ts" />
 import Provider, {
   errors,
   interactionPolicy,

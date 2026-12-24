@@ -1,6 +1,7 @@
 // Порт `VerifyAgentToken` ядра (спека П4-F §5.4, Р-F4-11): у процесі, над
 // сховищем сервера авторизації, на кожен запит MCP — без кешу, тож
 // відкликання діє з наступного виклику.
+/// <reference path="./oidc-provider.d.ts" />
 import type Provider from "oidc-provider"
 import type { AgentTokenInfo, VerifyAgentToken } from "simetra/model"
 import type { AgentOauthPool } from "./contract"

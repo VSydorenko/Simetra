@@ -1,6 +1,7 @@
 // Portions copied from munin-mcp (https://github.com/VSydorenko/munin-mcp, gateway/src/oauth/adapter.ts, gateway/src/oauth/revoke.ts)
 // Copyright 2026 Volodymyr Sydorenko
 // Licensed under Apache-2.0. Modified: Kysely replaced by pg over the Better Auth pool, tables moved to the agent_oauth schema, grant_activity replaced by agent_grants (revoked_at instead of deletion), every timestamp comes from the JS clock, the expiry sweep runs in batches with SKIP LOCKED and a 5-minute clock margin and has no idle rule, pairing, script keys, audit and events removed; moved from the host template into the simetra package: the pool is a structural type and events go to a DiagnosticSink.
+/// <reference path="./oidc-provider.d.ts" />
 import { createHash } from "node:crypto"
 import { errors, type ProviderAdapter } from "oidc-provider"
 import type { DiagnosticSink } from "simetra/model"
