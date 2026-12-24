@@ -1,0 +1,696 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { createElement, Profiler, useState } from "react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { DataRuntimeProvider, type RowView } from "simetra/data/react"
+import {
+  standardElementId,
+  type CatalogEntry,
+  type CatalogEntryAttribute,
+  type SourceAdapter,
+} from "simetra/model"
+import { createRuntimeHolder } from "../../../data/runtime/holder"
+import { createDataRuntime } from "../../../data/runtime/runtime"
+import {
+  OBJECTS,
+  S,
+  key,
+  settle,
+  task,
+} from "../../../data/store/__tests__/core-support"
+import {
+  createFakeSource,
+  type FakeSource,
+} from "../../../data/store/testing/fake-source"
+import { serverEvents } from "../../../data/store/testing/server-events"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
+import type { CoreLimits } from "../../../data/store/types"
+import {
+  catalogEntry,
+  catalogEntryAttribute,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
+import { CatalogProvider } from "../../catalog"
+import { Field } from "../../primitives/field"
+import { SelectedScopeProvider } from "../../selected-scope"
+import { FieldEditor } from "../field"
+import type { RowScope } from "../ref-search"
+
+const CLIENT = "Catalog.Client"
+const CLIENT_ID = "00000000-0000-4000-8000-000000000301"
+const REGION_KIND_ID = "00000000-0000-4000-8000-000000000302"
+/** Скоуп рядка, який редагують; вибраний скоуп — `S`. */
+const ROW_SCOPE_KEY = "00000000-0000-4000-8000-0000000000b2"
+const ROW_SCOPE: RowScope = { kind: "org", value: ROW_SCOPE_KEY }
+
+const client = (overrides: Partial<CatalogEntry> = {}): CatalogEntry =>
+  catalogEntry({
+    id: CLIENT_ID,
+    name: "Client",
+    kindLabel: "client",
+    table: { schema: "public", name: "client" },
+    presentation: { attribute: "title" },
+    tabularSections: [],
+    attributes: [
+      task.attributes[0]!,
+      catalogEntryAttribute({ name: "title", column: "title", maxLength: 10 }),
+      // Ім'я стилю `snake_case`: позначку поле знаходить за id, а не за ним.
+      catalogEntryAttribute({
+        id: standardElementId(CLIENT_ID, { logicalName: "deletionMark" }),
+        name: "deletion_mark",
+        column: "deletion_mark",
+        type: "Boolean",
+        maxLength: undefined,
+      }),
+    ],
+    ...overrides,
+  })
+const UNSCOPED = {
+  scopeKindId: undefined,
+  scopeKindName: undefined,
+  scopeColumn: undefined,
+}
+
+const reference = (
+  overrides: Partial<CatalogEntryAttribute> = {},
+  crossScope?: true
+): CatalogEntryAttribute =>
+  catalogEntryAttribute({
+    name: "client",
+    column: "client_id",
+    type: "Ref",
+    maxLength: undefined,
+    ref: {
+      object: CLIENT_ID,
+      constraint: "task_client_id_fkey",
+      ...(crossScope === undefined ? {} : { crossScope }),
+    },
+    ...overrides,
+  })
+
+type Seed = [number, string, { org?: string; marked?: boolean }?]
+const SEED: Seed[] = [
+  [1, "Alpha"],
+  [2, "Alto"],
+  [3, "Beta"],
+  [4, "Alfa", { marked: true }],
+]
+
+interface Options {
+  target?: CatalogEntry
+  seed?: readonly Seed[]
+  attribute?: CatalogEntryAttribute
+  value?: string | null
+  rowScope?: RowScope | null
+  row?: RowView | null
+  residency?: "full"
+  fullLimit?: number
+  limits?: Partial<CoreLimits>
+  mode?: "manual"
+  adapter?: (fake: FakeSource) => SourceAdapter
+  refused?: boolean
+}
+
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  for (const undo of cleanups.splice(0)) undo()
+})
+
+const flush = () => act(async () => void (await settle(1_000)))
+
+async function mount(options: Options = {}) {
+  const target = options.target ?? client()
+  const objects = [...OBJECTS, target]
+  const fake = createFakeSource({ objects })
+  for (const [n, title, row] of options.seed ?? SEED) {
+    fake.insert(CLIENT, {
+      ref: key(n),
+      org: row?.org ?? S,
+      title,
+      deletion_mark: row?.marked === true,
+    })
+  }
+  if (options.mode !== undefined) fake.mode = options.mode
+  const catalog = testCatalog(objects)
+  const { runtime } = createTestRuntime({
+    fake,
+    catalog,
+    ...(options.adapter === undefined ? {} : { adapter: options.adapter }),
+    ...(options.limits === undefined ? {} : { limits: options.limits }),
+    create: (wired) =>
+      createDataRuntime({
+        ...wired,
+        catalog,
+        ...(options.residency === undefined
+          ? {}
+          : { residency: { [CLIENT]: options.residency } }),
+        ...(options.fullLimit === undefined
+          ? {}
+          : { fullLimit: options.fullLimit }),
+      }),
+  })
+  cleanups.push(() => runtime.dispose())
+  const holder = createRuntimeHolder(runtime)
+  const changes: unknown[] = []
+  const frames: string[] = []
+  const attribute = options.attribute ?? reference()
+  const snapshot = () =>
+    [
+      document.body.innerHTML,
+      ...[...document.body.querySelectorAll("input")].map(
+        (input) => `${input.name}=${input.value};`
+      ),
+    ].join("\n")
+  function Host() {
+    const [value, setValue] = useState<unknown>(options.value ?? null)
+    return createElement(Field, {
+      label: "Client",
+      children: (control) =>
+        createElement(FieldEditor, {
+          ...control,
+          attribute,
+          value,
+          rowScope: "rowScope" in options ? options.rowScope : ROW_SCOPE,
+          ...(options.refused === true
+            ? { "aria-invalid": true, "aria-describedby": "why" }
+            : {}),
+          target: options.row,
+          onChange: (next) => {
+            changes.push(next)
+            setValue(next)
+          },
+        }),
+    })
+  }
+  render(
+    createElement(
+      CatalogProvider,
+      { catalog },
+      createElement(
+        SelectedScopeProvider,
+        { value: { org: S } },
+        createElement(
+          DataRuntimeProvider,
+          { holder },
+          createElement(
+            Profiler,
+            { id: "field", onRender: () => frames.push(snapshot()) },
+            createElement(Host)
+          )
+        )
+      )
+    )
+  )
+  await flush()
+  const input = screen.queryByRole("combobox") as HTMLInputElement
+  if (input !== null) act(() => input.focus())
+  return {
+    fake,
+    runtime,
+    changes,
+    frames,
+    input,
+    events: serverEvents(runtime),
+    /** The `where` of every read of the target, in order. */
+    reads: () =>
+      fake.log
+        .filter((read) => read.query?.object.name === "Client")
+        .map((read) => ("where" in read.query! ? read.query.where : undefined)),
+  }
+}
+type Mounted = Awaited<ReturnType<typeof mount>>
+
+const offered = () =>
+  screen.queryAllByRole("option").map((option) => option.textContent)
+const status = () =>
+  document
+    .querySelector(".simetra-combobox__status")!
+    .textContent!.replace("\u2060", "")
+const press = async (o: Mounted, name: string) => {
+  await act(async () => void fireEvent.keyDown(o.input, { key: name }))
+  await flush()
+}
+const type = async (o: Mounted, value: string) => {
+  await act(
+    async () =>
+      void fireEvent.input(o.input, {
+        target: { value },
+        inputType: "insertText",
+      })
+  )
+  await flush()
+}
+/** The pause of typing passes, and the reads it started are answered. */
+const pause = async (ms = 300) => {
+  await act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+  // Дочитування поле ставить наступним тактом після знімка, тож кожна
+  // відповідь тягне ще один крок.
+  for (let step = 0; step < 4; step++) {
+    await flush()
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10)))
+  }
+  await flush()
+}
+const open = (o: Mounted) => press(o, "ArrowDown")
+const click = async (name: string) => {
+  await act(
+    async () => void fireEvent.click(screen.getByRole("option", { name }))
+  )
+  await flush()
+}
+const leave = async (o: Mounted) => {
+  await press(o, "Escape")
+}
+
+const marked = { attribute: "deletion_mark", op: "eq", value: false }
+const scoped = { attribute: "org", op: "eq", value: ROW_SCOPE_KEY }
+
+describe("RefField — the chosen value", () => {
+  it("shows the presentation of the row; at rest there is no view of the list", async () => {
+    const o = await mount({
+      value: key(3),
+      target: client(UNSCOPED),
+    })
+    expect(o.input.value).toBe("Beta")
+    expect(screen.getByRole("combobox", { name: "Client" })).toBe(o.input)
+    // Один рядок за ключем, а не перелік.
+    expect(o.reads()).toEqual([undefined])
+  })
+
+  it("an empty value reads nothing", async () => {
+    const o = await mount({ target: client(UNSCOPED) })
+    expect(o.input.value).toBe("")
+    expect(o.reads()).toEqual([])
+  })
+
+  it("takes the label from the row the host gives and reads nothing", async () => {
+    const row: RowView = {
+      key: key(3),
+      version: 1,
+      values: { title: "From host" },
+      state: "synced",
+      stale: false,
+      staleFields: [],
+      fields: {},
+    }
+    const o = await mount({ value: key(3), row, target: client(UNSCOPED) })
+    expect(o.input.value).toBe("From host")
+    expect(o.reads()).toEqual([])
+  })
+
+  it("a row the host gives for another key is not the label", async () => {
+    const row: RowView = {
+      key: key(1),
+      version: 1,
+      values: { title: "Other" },
+      state: "synced",
+      stale: false,
+      staleFields: [],
+      fields: {},
+    }
+    const o = await mount({ value: key(3), row, target: client(UNSCOPED) })
+    expect(o.input.value).toBe("Beta")
+  })
+
+  it.each([
+    ["a row that does not exist", { value: key(9) }],
+    ["no row for the host", { value: key(9), row: null }],
+  ])("%s shows the key", async (_, options) => {
+    const o = await mount({ ...options, target: client(UNSCOPED) })
+    expect(o.input.value).toBe(key(9))
+  })
+
+  it("a removed row shows the key", async () => {
+    const o = await mount({ value: key(3) })
+    expect(o.input.value).toBe("Beta")
+    await act(() => o.events.rowRemoved(CLIENT, key(3)))
+    expect(o.input.value).toBe(key(3))
+  })
+
+  it("a marked choice is still shown by its presentation", async () => {
+    const o = await mount({ value: key(4), target: client(UNSCOPED) })
+    expect(o.input.value).toBe("Alfa")
+    await open(o)
+    expect(o.input.value).toBe("Alfa")
+    expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
+  })
+
+  it("access lost to the target leaves no presentation in the document", async () => {
+    const o = await mount({
+      value: key(3),
+      target: client({ rights: catalogRights() }),
+      rowScope: { kind: "org", value: S },
+    })
+    expect(o.input.value).toBe("Beta")
+    await act(() => o.events.accessLost())
+    await flush()
+    expect(o.input.value).toBe(key(3))
+    expect(document.body.innerHTML).not.toContain("Beta")
+  })
+})
+
+describe("RefField — choosing", () => {
+  it("typing narrows, arrows and Enter choose, the key is never shown", async () => {
+    vi.useFakeTimers()
+    const o = await mount({ target: client(UNSCOPED) })
+    await type(o, "Al")
+    await pause()
+    expect(offered()).toEqual(["Alpha", "Alto"])
+    await press(o, "ArrowDown")
+    await press(o, "ArrowDown")
+    const before = o.frames.length
+    await press(o, "Enter")
+    expect(o.changes).toEqual([key(2)])
+    expect(o.input.value).toBe("Alto")
+    expect(screen.queryByRole("listbox")).toBeNull()
+    expect(o.frames.length).toBeGreaterThan(before)
+    // Видиме поле не має `name`: його несе прихований input зі значенням.
+    expect(o.frames.at(-1)).toMatch(/^=Alto;/m)
+    for (const frame of o.frames.slice(before))
+      expect(frame).not.toMatch(new RegExp(`^=${key(2)};`, "m"))
+  })
+
+  it("the mouse chooses, and the chosen item is marked", async () => {
+    const o = await mount({ value: key(1), target: client(UNSCOPED) })
+    await act(async () => void fireEvent.mouseDown(o.input))
+    await flush()
+    expect(
+      screen
+        .getByRole("option", { name: "Alpha" })
+        .getAttribute("aria-selected")
+    ).toBe("true")
+    await click("Beta")
+    expect(o.changes).toEqual([key(3)])
+    expect(o.input.value).toBe("Beta")
+  })
+
+  it("Escape and leaving without a choice give the label back", async () => {
+    const o = await mount({ value: key(3), target: client(UNSCOPED) })
+    await type(o, "Al")
+    expect(o.input.value).toBe("Al")
+    await leave(o)
+    expect(o.input.value).toBe("Beta")
+    await press(o, "Escape")
+    expect(o.input.value).toBe("Beta")
+    expect(o.changes).toEqual([])
+  })
+
+  it("erased text clears a column that takes an empty value", async () => {
+    const o = await mount({ value: key(3), target: client(UNSCOPED) })
+    await type(o, "")
+    expect(o.changes).toEqual([null])
+    expect(o.input.value).toBe("")
+  })
+
+  it("erased text keeps the value of a NOT NULL column", async () => {
+    const o = await mount({
+      value: key(3),
+      target: client(UNSCOPED),
+      attribute: reference({ notNull: true }),
+    })
+    await type(o, "")
+    expect(o.changes).toEqual([])
+    await act(async () => o.input.blur())
+    await flush()
+    expect(o.input.value).toBe("Beta")
+  })
+
+  it("a field of a target without a text presentation only shows it", async () => {
+    const o = await mount({
+      value: key(3),
+      target: client({ ...UNSCOPED, presentation: undefined }),
+    })
+    expect(o.input).toBeNull()
+    expect(document.querySelector('[data-field="client"]')!.textContent).toBe(
+      key(3)
+    )
+  })
+})
+
+describe("RefField — the scope of the row", () => {
+  const rows: Seed[] = [
+    [1, "Selected"],
+    [2, "Row", { org: ROW_SCOPE_KEY }],
+  ]
+  const region = {
+    scopeKindId: REGION_KIND_ID,
+    scopeKindName: "region",
+  }
+
+  it.each([
+    [
+      "the same kind",
+      client(),
+      reference(),
+      { and: [scoped, marked] },
+      ["Row"],
+    ],
+    [
+      "the same kind, crossScope",
+      client(),
+      reference({}, true),
+      marked,
+      ["Row", "Selected"],
+    ],
+    ["another kind", client(region), reference(), marked, ["Row", "Selected"]],
+    ["no scope", client(UNSCOPED), reference(), marked, ["Row", "Selected"]],
+  ])("%s", async (_, target, attribute, where, names) => {
+    const o = await mount({ seed: rows, target, attribute })
+    await open(o)
+    expect(o.reads()).toEqual([where])
+    expect(offered()).toEqual(names)
+  })
+
+  it("an unknown scope of the row offers nothing and reads nothing", async () => {
+    const o = await mount({ seed: rows, rowScope: undefined, value: null })
+    await open(o)
+    expect(offered()).toEqual([])
+    expect(status()).toBe(
+      "The scope of this row is not known yet, so no matches are offered"
+    )
+    expect(o.reads()).toEqual([])
+  })
+})
+
+describe("RefField — what the list does not offer", () => {
+  it.each<[string, (o: Mounted) => Promise<void>, string[]]>([
+    [
+      "marked under the open list",
+      (o) =>
+        act(() =>
+          o.events.foreignChange(CLIENT, key(2), { deletion_mark: true })
+        ),
+      ["Alpha", "Beta"],
+    ],
+    [
+      "removed",
+      (o) => act(() => o.events.rowRemoved(CLIENT, key(2))),
+      ["Alpha", "Beta"],
+    ],
+    ["hidden", (o) => act(() => o.events.rightsNarrowed({ hold: true })), []],
+  ])("a row %s is not offered", async (_, event, rest) => {
+    const o = await mount({
+      target: client({ rights: catalogRights() }),
+      rowScope: { kind: "org", value: S },
+    })
+    await open(o)
+    expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
+    await event(o)
+    await flush()
+    expect(offered()).toEqual(rest)
+  })
+
+  it("a row that left the typed text is not offered", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const o = await mount({
+      target: client(),
+      rowScope: { kind: "org", value: S },
+    })
+    await type(o, "Al")
+    await pause()
+    expect(offered()).toEqual(["Alpha", "Alto"])
+    await act(() => o.events.foreignChange(CLIENT, key(2), { title: "Gamma" }))
+    await flush()
+    expect(offered()).toEqual(["Alpha"])
+  })
+})
+
+describe("RefField — reads", () => {
+  it("one view per pause, not per letter; none after the list closes", async () => {
+    vi.useFakeTimers()
+    const o = await mount({ target: client(UNSCOPED) })
+    expect(o.reads()).toEqual([])
+    for (const text of ["A", "Al", "Alt"]) {
+      await type(o, text)
+      await pause(100)
+    }
+    expect(o.reads()).toEqual([marked])
+    await pause()
+    expect(o.reads()).toEqual([
+      marked,
+      { and: [marked, { attribute: "title", op: "startsWith", value: "Alt" }] },
+    ])
+    expect(offered()).toEqual(["Alto"])
+  })
+
+  // Вигляд видно з сервера: зміну рядка, який щось тримає, клієнт
+  // перечитує, а звільненого — ні.
+  it("holds no view of the list once it is closed", async () => {
+    const o = await mount({
+      rowScope: { kind: "org", value: S },
+      limits: { releaseDelayMs: 10 },
+    })
+    const changed = async (title: string) => {
+      const before = o.reads().length
+      await act(() => o.events.foreignChange(CLIENT, key(2), { title }))
+      await flush()
+      return o.reads().length - before
+    }
+    await open(o)
+    expect(await changed("Alto 1")).toBeGreaterThan(0)
+    await leave(o)
+    await act(() => new Promise((done) => setTimeout(done, 50)))
+    expect(await changed("Alto 2")).toBe(0)
+  })
+
+  it("a full set under the limit is narrowed in memory", async () => {
+    vi.useFakeTimers()
+    const o = await mount({ target: client(UNSCOPED), residency: "full" })
+    await type(o, "Al")
+    await pause()
+    await type(o, "Alt")
+    await pause()
+    expect(offered()).toEqual(["Alto"])
+    expect(o.reads()).toHaveLength(1)
+  })
+
+  /** 30 rows of `a…`; the match stands past the limit of the full set. */
+  const beyond = (match: number): Seed[] =>
+    Array.from({ length: 30 }, (_, i): Seed => [
+      i + 1,
+      i + 1 === match ? "zz" : `a${String(i + 1).padStart(2, "0")}`,
+    ])
+  const overLimit = (match: number) =>
+    mount({
+      target: client(UNSCOPED),
+      seed: beyond(match),
+      residency: "full",
+      fullLimit: 4,
+      limits: { fullPageSize: 2, windowPage: 4 },
+    })
+
+  it("finds a row past the limit of a full set", async () => {
+    vi.useFakeTimers()
+    const o = await overLimit(7)
+    await type(o, "zz")
+    await pause()
+    expect(offered()).toEqual(["zz"])
+  })
+
+  // Коротка порожня сторінка без кінця: сервер обрізав відповідь бюджетом.
+  const emptyPages = (fake: FakeSource): SourceAdapter => ({
+    capabilities: fake.adapter.capabilities,
+    read: async (items, readOptions) => {
+      const result = await fake.adapter.read(items, readOptions)
+      const searched = JSON.stringify(items).includes("startsWith")
+      return {
+        ...result,
+        items: result.items.map((item) =>
+          searched && item.ok && "rows" in item.value
+            ? { ...item, value: { ...item.value, rows: [], more: true } }
+            : item
+        ),
+      }
+    },
+  })
+
+  it("asks for two pages of one text and no more, then asks to refine", async () => {
+    vi.useFakeTimers()
+    const o = await mount({
+      target: client(UNSCOPED),
+      seed: beyond(30),
+      residency: "full",
+      fullLimit: 4,
+      limits: { fullPageSize: 2, windowPage: 4 },
+      adapter: emptyPages,
+    })
+    await type(o, "zz")
+    await pause()
+    await pause(2_000)
+    const searched = o
+      .reads()
+      .filter((where) => JSON.stringify(where ?? null).includes("startsWith"))
+    expect(searched).toHaveLength(2)
+    expect(status()).toBe("No matches yet — type more of the name")
+    expect(offered()).toEqual([])
+  })
+})
+
+describe("RefField — states of the list", () => {
+  it("is named by the label and described by the refusal", async () => {
+    const o = await mount({ target: client(UNSCOPED), refused: true })
+    expect(o.input.getAttribute("aria-invalid")).toBe("true")
+    expect(o.input.getAttribute("aria-describedby")).toBe("why")
+    expect(screen.getByRole("combobox", { name: "Client" })).toBe(o.input)
+  })
+
+  it("says that it reads", async () => {
+    const o = await mount({ target: client(UNSCOPED), mode: "manual" })
+    await open(o)
+    expect(status()).toBe("Loading…")
+    await act(async () => o.fake.deliverAll())
+    await flush()
+    expect(status()).toBe("")
+    expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
+  })
+
+  it("says that nothing is found", async () => {
+    vi.useFakeTimers()
+    const o = await mount({ target: client(UNSCOPED) })
+    await type(o, "zz")
+    await pause()
+    expect(status()).toBe("Nothing found")
+    expect(offered()).toEqual([])
+  })
+
+  it("a text the column cannot hold finds nothing without a read", async () => {
+    vi.useFakeTimers()
+    const o = await mount({ target: client(UNSCOPED) })
+    await type(o, "Alpha beta gamma")
+    await pause()
+    expect(status()).toBe("Nothing found")
+    expect(o.reads()).toEqual([marked])
+  })
+
+  it("shows a failure and reads again on retry", async () => {
+    const o = await mount({ target: client(UNSCOPED), mode: "manual" })
+    await open(o)
+    await act(async () => o.fake.take().fail("command.internal"))
+    await flush()
+    expect(status()).toContain("Could not load the matches")
+    o.fake.mode = "auto"
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    )
+    await flush()
+    expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
+  })
+
+  it("no right to read the target: says so and reads nothing", async () => {
+    // Права сіду — лише на `S`, а скоуп рядка інший.
+    const o = await mount({
+      value: key(1),
+      target: client({ rights: catalogRights() }),
+    })
+    await open(o)
+    expect(status()).toBe("No right to read the list to choose from")
+    expect(o.input.value).toBe(key(1))
+    expect(o.reads()).toEqual([])
+  })
+})
