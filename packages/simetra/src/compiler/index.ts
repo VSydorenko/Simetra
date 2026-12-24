@@ -31,6 +31,7 @@ export {
   type SourceObject,
 } from "./compile"
 export { accessPolicyNames } from "./access-units"
+export { adoptedLayer } from "./adopted-layer"
 export { readProjectFile } from "./stages/files"
 export { metadataRights } from "./pipeline"
 export type { ResolvedReference } from "./stages/identity"

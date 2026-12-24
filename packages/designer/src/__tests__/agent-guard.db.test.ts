@@ -3,6 +3,7 @@ import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   CommandFailure,
+  PLATFORM_ROLES,
   SESSION_CLAIMS_SETTING,
   type Operation,
   type SessionClaims,
@@ -34,7 +35,10 @@ import {
 } from "../../../simetra/src/compiler/__tests__/helpers"
 import { pinnedSettingsClause } from "../../../simetra/src/compiler/sql/head-settings"
 import { profileLayer } from "../../../simetra/test/support"
-import { setLocalSetting } from "../../../simetra/test/db/connection"
+import {
+  setLocalSetting,
+  testRoleFor,
+} from "../../../simetra/test/db/connection"
 import {
   committed,
   seedMember,
@@ -188,7 +192,7 @@ const documentWithNotes: Layer = {
   },
 }
 
-const WRITTEN = ["Parcel", "Shelf", "Early", "Late", "Gate", "Holder"]
+const WRITTEN = ["Parcel", "Shelf", "Early", "Late", "Gate", "Holder", "Box"]
 const ON_NOTE = { whenChanged: ["note"] }
 
 const layer: Layer = {
@@ -223,6 +227,16 @@ const layer: Layer = {
   "catalogs/Early/Early.meta.json": plain(9850, "Early"),
   "catalogs/Late/Late.meta.json": plain(9855, "Late"),
   "catalogs/Gate/Gate.meta.json": plain(9860, "Gate"),
+  // Обов'язкове посилання на прийняту таблицю без скоупу, без обробника
+  "catalogs/Box/Box.meta.json": plain(9865, "Box", {
+    attributes: [
+      text(9866, "note"),
+      {
+        ...refAttribute(9867, "vault", "vault_id", ref("CustomTable", "Vault")),
+        required: true,
+      },
+    ],
+  }),
   ...documentWithRegister(9870, "Slip"),
   ...documentWithRegister(9880, "Memo"),
   // Регістр, підлеглий реєстратору: його пише лише проведення, а читання
@@ -552,6 +566,138 @@ async function direct(session: SessionClaims, sql: string, key: string) {
   }
 }
 
+type SessionPurpose = "anonymous" | "command" | "user"
+
+/**
+ * Прямий оператор під роллю сесії на новому з'єднанні: налаштування claims, яке
+ * з'єднання вже мало, після транзакції лишається порожнім рядком, а не
+ * незаданим. Нічого не лишає.
+ */
+async function rowsAs(
+  purpose: SessionPurpose,
+  claims: SessionClaims | "" | undefined,
+  sql: string
+): Promise<number | null | { code?: string; message: string }> {
+  const client = new pg.Client({ connectionString: env.url })
+  await client.connect()
+  try {
+    await client.query("BEGIN")
+    if (claims !== undefined)
+      await setLocalSetting(
+        client,
+        SESSION_CLAIMS_SETTING,
+        claims === "" ? "" : JSON.stringify(claims)
+      )
+    const { rows } = await client.query<{ claims: string | null }>(
+      "SELECT current_setting($1, true) AS claims",
+      [SESSION_CLAIMS_SETTING]
+    )
+    expect(rows[0]!.claims).toBe(
+      claims === undefined ? null : claims === "" ? "" : JSON.stringify(claims)
+    )
+    await client.query(
+      purpose === "command"
+        ? `SET LOCAL ROLE ${PLATFORM_ROLES.command}`
+        : `SET LOCAL ROLE ${testRoleFor(purpose)}`
+    )
+    return (await client.query(sql)).rowCount
+  } catch (error) {
+    if (!(error instanceof pg.DatabaseError)) throw error
+    return { code: error.code, message: error.message }
+  } finally {
+    await client.end()
+  }
+}
+
+const VAULT_SQL = {
+  select: "SELECT 1 FROM public.vault",
+  insert:
+    "INSERT INTO public.vault (id, secret) VALUES (gen_random_uuid(), 'new')",
+  // Без `WHERE` і `RETURNING`: з ними Postgres застосував би й політику
+  // читання, і межа лише на читання пройшла б непоміченою
+  update: "UPDATE public.vault SET secret = 'changed'",
+  delete: "DELETE FROM public.vault",
+}
+
+describe.each(["anonymous", "command", "user"] as const)(
+  "the boundary under the role %s",
+  (purpose) => {
+    const vault = async () =>
+      (await env.owner.query("SELECT * FROM public.vault ORDER BY id")).rows
+
+    it.each([
+      ["act", () => agent()],
+      ["act and pin", () => ({ ...agent(), pin: id("org") })],
+    ])("a session with %s neither reads nor writes", async (_, claims) => {
+      const before = await vault()
+      expect(before.length).toBeGreaterThan(0)
+      const as = (sql: string) => rowsAs(purpose, claims(), sql)
+      expect(await as(VAULT_SQL.select)).toBe(0)
+      expect(await as(VAULT_SQL.insert)).toEqual({
+        code: "42501",
+        message:
+          'new row violates row-level security policy "vault_agent" for table "vault"',
+      })
+      expect(await as(VAULT_SQL.update)).toBe(0)
+      expect(await as(VAULT_SQL.delete)).toBe(0)
+      expect(await vault()).toEqual(before)
+    })
+
+    it.each([
+      ["claims without act", () => human()],
+      ["pin only", () => ({ ...human(), pin: id("org") })],
+      ["an empty setting", () => "" as const],
+      ["the setting not set", () => undefined],
+    ])("a session with %s does both", async (_, claims) => {
+      for (const [name, sql] of Object.entries(VAULT_SQL))
+        expect(await rowsAs(purpose, claims(), sql), name).toBeGreaterThan(0)
+    })
+  }
+)
+
+describe("a reference to an adopted table", () => {
+  const BOX = ref("Catalog", "Box")
+  const vaultRow = async () =>
+    (await env.owner.query<{ id: string }>("SELECT id FROM public.vault"))
+      .rows[0]!.id
+
+  it("the agent gets one answer for an existing row and an invented key", async () => {
+    const existing = await vaultRow()
+    const make = (vault: string) => create(BOX, randomUUID(), { vault })
+    const refused = await run(agent(), make(existing))
+    expect(refused).toMatchObject({ code: "command.invalid", path: "vault" })
+    expect(await run(agent(), make(randomUUID()))).toEqual(refused)
+    expect(await run(human(), make(existing))).toBe("done")
+  })
+
+  it("the agent changes a row whose reference stays, but not the reference", async () => {
+    const vault = await vaultRow()
+    const other = randomUUID()
+    await env.owner.query(
+      "INSERT INTO public.vault (id, secret) VALUES ($1, 'other')",
+      [other]
+    )
+    try {
+      const key = await seeded(BOX, { vault })
+      const update = async (values: object) =>
+        run(agent(), await on(BOX, key, { action: "update", values }))
+      expect(await update({ note: "a" })).toBe("done")
+      expect(await update({ note: "b", vault })).toBe("done")
+      expect(await rowOf("box", key)).toMatchObject({ note: "b" })
+      expect(await update({ note: "c", vault: other })).toMatchObject({
+        code: "command.invalid",
+        path: "vault",
+      })
+      expect(await rowOf("box", key)).toMatchObject({
+        note: "b",
+        vault_id: vault,
+      })
+    } finally {
+      await env.owner.query("DELETE FROM public.vault WHERE id = $1", [other])
+    }
+  })
+})
+
 describe("an agent does not change an object whose handler reads an adopted table", () => {
   it.each([
     ["a table with rows", "Parcel"],
@@ -754,8 +900,7 @@ describe("a change of A that reaches B names B, though B has no rows", () => {
 
 describe("a handler that reads the adopted table only through a rights function", () => {
   // Суддя голів у тіло функції множини не заходить, тож запобіжника тут немає.
-  // Функція читає таблицю від власника бази, тож межа агента її не порожнить:
-  // це доводить політика з умовою агента, накладена на час кейсу.
+  // Функція читає таблицю від власника бази, тож межа агента її не порожнить.
   it("answers the agent as it answers the human, also under the boundary", async () => {
     const gate = ref("Catalog", "Gate")
     expect(
@@ -768,15 +913,9 @@ describe("a handler that reads the adopted table only through a rights function"
       expect(await run(session, create(gate, key))).toBe("done")
       return (await rowOf("gate", key))!.note
     }
-    const notes = async () => [await noteOf(human()), await noteOf(agent())]
-    expect(await notes()).toEqual(["2", "2"])
-    await env.owner.query(
-      `CREATE POLICY seat_probe ON public.seat AS RESTRICTIVE FOR ALL TO ${ROLES} USING ((SELECT NOT coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ? 'act', false)))`
-    )
-    try {
-      expect(await notes()).toEqual(["2", "2"])
-    } finally {
-      await env.owner.query("DROP POLICY seat_probe ON public.seat")
-    }
+    expect([await noteOf(human()), await noteOf(agent())]).toEqual(["2", "2"])
+    // Рядки `seat` самому агентові закрито: їх читає лише власник функції
+    expect(await rowsAs("user", agent(), "SELECT 1 FROM public.seat")).toBe(0)
+    expect(await rowsAs("user", human(), "SELECT 1 FROM public.seat")).toBe(2)
   })
 })

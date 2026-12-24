@@ -1098,13 +1098,14 @@ function tableOf(physical: PhysicalSnapshot, name: QualifiedName) {
   )
 }
 
-type Command = "SELECT" | "INSERT" | "UPDATE" | "DELETE"
+type Command = "ALL" | "SELECT" | "INSERT" | "UPDATE" | "DELETE"
 interface Clauses {
   using?: string
   check?: string
 }
 
-function policy(
+/** Текст політики — один для таблиць видів і шару прийнятої таблиці. */
+export function policy(
   name: string,
   table: QualifiedName,
   mode: "PERMISSIVE" | "RESTRICTIVE",

@@ -92,6 +92,7 @@ import {
 } from "./fixtures/posting-k3"
 import { readReferenceDomain } from "./fixtures/reference-domain"
 import {
+  acceptDebt,
   expectClean,
   STOCK_FILE,
   SALE_FILE,
@@ -372,6 +373,60 @@ const ROW_LITERALS: RightsCondition[] = [
   { kind: "rowLiteral", field: "published", value: true },
   { kind: "rowLiteral", field: "deletionMark", value: false },
 ]
+
+describe("adopted tables: the boundary of an agent session", () => {
+  // Літерал, а не `ACT_CLAIM_SQL`: зміна умови мусить бути видима
+  const boundary = (table: string, name = `${table}_agent`) =>
+    `CREATE POLICY ${name} ON public.${table} AS RESTRICTIVE FOR ALL TO simetra_anon, simetra_command, simetra_user USING ((SELECT NOT coalesce(nullif(current_setting('request.jwt.claims'::text, true), ''::text)::jsonb ? 'act'::text, false)));`
+  const policiesOf = (model: CompiledModel) =>
+    model.sqlUnits.filter((u) => u.class === "policy" && u.schema === "public")
+  const table = (name: string, rowLevelSecurity: string, rest = {}) => ({
+    [`custom-tables/${name}/${name}.meta.json`]: customTable(name, {
+      rowLevelSecurity,
+      ...rest,
+    }),
+  })
+
+  it.each([
+    ["off", []],
+    ["enabled", [boundary("legacy")]],
+    ["forced", [boundary("legacy")]],
+  ])("row-level security %s", async (mode, expected) => {
+    // Проєкт без видів скоупу й без грантів: межа від них не залежить
+    const model = await compiled({
+      "project.meta.json": project(),
+      ...table("Legacy", mode),
+    })
+    expect(policiesOf(model).map((u) => u.sql)).toEqual(expected)
+  })
+
+  it("belongs to the adopted table, and a kind table has none", async () => {
+    const model = await compiled(
+      scoped({
+        "catalogs/Region/Region.meta.json": catalog("Region", { scope: "org" }),
+        ...table("Legacy", "enabled", { scope: "none" }),
+      })
+    )
+    const agent = policiesOf(model).filter((u) =>
+      u.sql.includes("? 'act'::text")
+    )
+    expect(agent.map((u) => u.sql)).toEqual([boundary("legacy")])
+    expect(agent[0]!.ownerObjectId).toBe(
+      model.objects.find((o) => o.name === "Legacy")!.id
+    )
+  })
+
+  it("a long table name is cut, not the label", async () => {
+    const name = "l".repeat(63)
+    const model = await compiled({
+      "project.meta.json": project(),
+      ...table("Legacy", "enabled", { physicalName: name }),
+    })
+    expect(policiesOf(model).map((u) => u.sql)).toEqual([
+      boundary(name, `${"l".repeat(57)}_agent`),
+    ])
+  })
+})
 
 describe("publicReadConditions (Р-D1-3)", () => {
   it("gives the same logical row literals for a header and its section; only the render differs", () => {

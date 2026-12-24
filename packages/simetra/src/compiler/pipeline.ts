@@ -43,6 +43,7 @@ import {
   type FunctionExecuteSources,
   generatedGrantConflicts,
 } from "./function-execute"
+import { buildAdoptedUnits } from "./adopted-layer"
 import { buildPresentation } from "./presentation"
 import { interfaceDiagnostics } from "./interface/checks"
 import { rowBudgetDiagnostics } from "./row-budget"
@@ -913,6 +914,7 @@ export async function runStages(
       module,
       parse
     ),
+    ...buildAdoptedUnits(physical.tables, kinds, module, parse),
     ...buildFunctionExecuteUnits(executeSources, module, parse),
     ...buildExternalSessionUnits(sql.units, module, parse),
     ...buildMechanicsUnits(

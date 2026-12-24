@@ -358,9 +358,9 @@ describe("creation order", () => {
 
   it("schema default privileges come before the objects of their schema", async () => {
     const list = await order({
-      [CODES]: codes([]),
+      [CODES]: codes([], { rowLevelSecurity: "enabled" }),
       [MISC]: [
-        "CREATE VIEW public.v AS SELECT id FROM public.codes;",
+        "CREATE VIEW public.v WITH (security_invoker = true) AS SELECT id FROM public.codes;",
         "CREATE SEQUENCE public.a_seq;",
         "ALTER DEFAULT PRIVILEGES FOR ROLE simetra_owner IN SCHEMA public GRANT SELECT ON TABLES TO simetra_anon;",
       ].join("\n"),
@@ -368,6 +368,7 @@ describe("creation order", () => {
     expect(list).toEqual([
       "defaultPrivileges:simetra_owner:public:table:grant:simetra_anon:select",
       "table:public.codes",
+      "policy:public.codes.codes_agent",
       "sequence:public.a_seq",
       "view:public.v",
     ])
@@ -812,7 +813,7 @@ describe("creation order", () => {
   it("a table revoke goes before a grant on the same table", async () => {
     // Табличний REVOKE знімає й колонкові гранти: навпаки грант пропав би
     const list = await order({
-      [CODES]: codes([column("body", {})]),
+      [CODES]: codes([column("body", {})], { rowLevelSecurity: "enabled" }),
       [MISC]:
         "GRANT SELECT (body) ON public.codes TO simetra_anon;\n" +
         "REVOKE ALL ON public.codes FROM simetra_anon;",
