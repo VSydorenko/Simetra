@@ -141,6 +141,17 @@ describe("withAgentOauth", () => {
     expect(seen.headers.get("forwarded")).toBeNull()
   })
 
+  // Окремо від випадку вище: там адреса від entry перекриває клієнтську
+  it("drops a client x-forwarded-for when the entry gave no address", async () => {
+    const s = stub()
+    await s.core(
+      new Request(`${ORIGIN}/authorize`, {
+        headers: { "x-forwarded-for": "6.6.6.6" },
+      })
+    )
+    expect(s.seen[0]!.headers.get("x-forwarded-for")).toBeNull()
+  })
+
   // Маршрутизатор бібліотеки прийняв би ці шляхи як `/token`, повз перевірку
   // `resource` (Р-1308-12)
   it.each(["/token/", "/TOKEN", "/Token", "/authorize/a/b", "/mcp", "/"])(
