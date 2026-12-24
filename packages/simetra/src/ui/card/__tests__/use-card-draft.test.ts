@@ -12,7 +12,6 @@ import {
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
-import { runtimeHandleOf } from "../../../data/runtime/handle"
 import {
   createDataRuntime,
   type DataRuntime,
@@ -22,10 +21,8 @@ import {
   TASK,
   isCard,
   key,
-  rowGapMarked,
   seed,
   settle,
-  watch,
 } from "../../../data/store/__tests__/core-support"
 import {
   T,
@@ -748,7 +745,14 @@ describe("картка без служби сигналів", () => {
   async function card(init: Parameters<typeof opened>[1] = {}) {
     const o = await opened(undefined, init)
     const { signals } = testRuntimeOf(runtime!)
-    const { core } = runtimeHandleOf(runtime!)
+    // Стан рядка — з публічного `useRow` того самого рантайму: хост іншого
+    // шляху до ядра не має, а позначку розриву судять тести сховища.
+    const holder = createRuntimeHolder(runtime!)
+    const { result: row } = renderHook(() => useRow({ object: TASK, id: K }), {
+      wrapper: (props: { children: ReactNode }) =>
+        createElement(DataRuntimeProvider, { holder }, props.children),
+    })
+    await act(async () => void (await settle()))
     /** Every channel joins, and the wave after the join has passed. */
     const join = async () => {
       await acted(() => {
@@ -757,7 +761,18 @@ describe("картка без служби сигналів", () => {
       })
       await tick(5000)
     }
-    const drop = () => acted(() => signals.fail({ kind: "transport" }))
+    const drop = async () => {
+      // Без підписаних каналів розриву не було б чого доводити.
+      expect(signals.subscribed().size).toBeGreaterThan(0)
+      await acted(() => signals.fail({ kind: "transport" }))
+    }
+    /** The row is neither outdated nor closed for editing. */
+    const editable = () =>
+      expect(row.current).toMatchObject({
+        status: "ready",
+        writable: "ok",
+        row: { stale: false },
+      })
     const type = (title: string) =>
       act(() => expect(o.draft.current.setValue("title", title)).toBe("ok"))
     const save = () => acted(() => o.draft.current.save())
@@ -772,21 +787,19 @@ describe("картка без служби сигналів", () => {
         edited: new Set(),
       })
     }
-    const gap = () => rowGapMarked(core, TASK, K)
-    return { ...o, signals, core, join, drop, type, save, saved, gap }
+    return { ...o, signals, row, join, drop, type, save, saved, editable }
   }
 
-  /** The channel worked, then broke: the row carries the mark of the gap. */
+  /** The channel worked, then broke: the row stays editable and not outdated. */
   async function broken(
     init?: Parameters<typeof card>[0],
     beforeDrop?: (o: Awaited<ReturnType<typeof card>>) => void
   ) {
     const o = await card(init)
     await o.join()
-    expect(o.gap()).toBe(false)
     beforeDrop?.(o)
     await o.drop()
-    expect(o.gap()).toBe(true)
+    o.editable()
     return o
   }
 
@@ -809,13 +822,11 @@ describe("картка без служби сигналів", () => {
 
   it("недоступна від початку: правка приймається і зберігається", async () => {
     const o = await card()
-    expect(o.signals.subscribed().size).toBeGreaterThan(0)
     await o.drop()
     const asked = o.fake.log.length
     await tick(INTERVAL)
     expect(o.fake.log.length).toBeGreaterThan(asked)
-    // Канал не приєднувався, тож перечитування інтервалу позначки не зняло.
-    expect(o.gap()).toBe(true)
+    o.editable()
     const { version } = o.draft.current.shown!
     o.type("mine")
     expect(o.draft.current.canSave).toBe(true)
@@ -841,7 +852,7 @@ describe("картка без служби сигналів", () => {
     const { version } = o.draft.current.shown!
     o.type("mine")
     await o.join()
-    expect(o.gap()).toBe(false)
+    o.editable()
     expect(o.draft.current).toMatchObject({
       state: "idle",
       canSave: true,
@@ -864,7 +875,7 @@ describe("картка без служби сигналів", () => {
       o.type("mine")
       o.fake.edit(TASK, K, { title: "theirs" })
       if (reread) await tick(INTERVAL)
-      expect(o.gap()).toBe(true)
+      o.editable()
       expect(o.draft.current).toMatchObject({
         shown: {
           version: reread ? version + 1 : version,
@@ -891,16 +902,8 @@ describe("картка без служби сигналів", () => {
     const rights = catalogRights()
     const objects = OBJECTS.map((entry) => ({ ...entry, rights }))
 
-    /** An edited card in a gap; `handle` shows the status and reason of its view. */
-    async function edited() {
-      const o = await broken({ objects }, (o) => o.type("mine"))
-      const handle = o.core.view({ kind: "card", object: TASK, key: K })
-      watch(handle)
-      await tick(0)
-      expect(handle.getSnapshot()).toMatchObject({ status: "ready" })
-      expect(o.core.writable(TASK, K)).toBe("ok")
-      return { ...o, handle }
-    }
+    /** An edited card in a gap. */
+    const edited = () => broken({ objects }, (o) => o.type("mine"))
 
     it("пару втрачено: такт інтервалу дає purged, значень і чернетки немає", async () => {
       const o = await edited()
@@ -909,10 +912,10 @@ describe("картка без служби сигналів", () => {
       expect(o.draft.current.values).toMatchObject({ title: "mine" })
       await tick(INTERVAL)
       // Причина відрізняє втрату прав від рядка, якого сервер не повернув.
-      expect(o.handle.getSnapshot()).toMatchObject({
+      expect(o.row.current).toMatchObject({
         status: "purged",
         reason: "access-changed",
-        rows: [],
+        row: undefined,
       })
       expect(o.draft.current).toMatchObject({
         state: "purged",
@@ -940,7 +943,7 @@ describe("картка без служби сигналів", () => {
       )
       await tick(INTERVAL)
       expect(o.fake.pending.length).toBeGreaterThan(0)
-      expect(o.core.writable(TASK, K)).toBe("hidden")
+      expect(o.row.current.writable).toBe("hidden")
       act(() =>
         expect(o.draft.current.setValue("notes", "blind")).toBe("hidden")
       )
