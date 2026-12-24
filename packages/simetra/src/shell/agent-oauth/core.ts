@@ -18,7 +18,7 @@ export function agentOauthOver(
   provider: Provider,
   o: AgentOauthOptions
 ): AgentOauth {
-  const { origin, pool, keys, verifySession } = o
+  const { origin, pool, keys } = o
   const sink = o.diagnostics ?? defaultSink
   const { cookieKeys } = providerKeys(keys, sink)
   return {
@@ -31,7 +31,8 @@ export function agentOauthOver(
         pool,
         origin,
         cookieKeys,
-        verifySession,
+        // Метод об'єкта host-а, а не відірвана функція: він може читати `this`
+        verifySession: (headers) => o.verifySession(headers),
         requiresTenant,
       }),
     inputHashKey: () => agentInputHashKey(keys, sink),

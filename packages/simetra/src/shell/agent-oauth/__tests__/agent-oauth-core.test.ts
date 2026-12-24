@@ -114,4 +114,24 @@ describe("createAgentOauth", () => {
     expect(query).toHaveBeenCalled()
     expect(eventsNamed(sink, "host.agent-oauth-sweep")).toHaveLength(1)
   })
+
+  it("calls verifySession on the object of the host", async () => {
+    const pool: AgentOauthPool = {
+      query: async () => ({ rows: [], rowCount: 0 }),
+      connect: () => Promise.reject(new Error("no connection")),
+    }
+    // Контракт оголошує метод: host може читати свій стан через `this`
+    const host = {
+      ...options({ pool }),
+      user: "user-1",
+      async verifySession(this: { user: string }) {
+        return { sub: this.user, is_anonymous: false }
+      },
+    }
+    const core = await createAgentOauth(host)
+    const list = await core
+      .interaction({ requiresTenant: false })
+      .listAgentGrants(new Request(`${ORIGIN}/`))
+    expect(list).toEqual({ ok: true, value: [] })
+  })
 })
