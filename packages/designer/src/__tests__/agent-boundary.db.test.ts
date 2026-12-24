@@ -241,28 +241,24 @@ describe("the plan of a user over an adopted table", () => {
    * Планувальник без порогів таблиці, машини й налаштувань стека: план вирішує
    * лише форма політики.
    */
-  const PLANNER = {
-    debug_parallel_query: "off",
-    enable_indexonlyscan: "off",
-    jit: "off",
-    max_parallel_workers_per_gather: "0",
-    min_parallel_table_scan_size: "0",
-    parallel_setup_cost: "0",
-    parallel_tuple_cost: "0",
-    random_page_cost: "4",
-    seq_page_cost: "1",
-  }
+  const PLANNER = [
+    "SET LOCAL debug_parallel_query = off",
+    "SET LOCAL enable_indexonlyscan = off",
+    "SET LOCAL jit = off",
+    "SET LOCAL max_parallel_workers_per_gather = 0",
+    "SET LOCAL min_parallel_table_scan_size = 0",
+    "SET LOCAL parallel_setup_cost = 0",
+    "SET LOCAL parallel_tuple_cost = 0",
+    "SET LOCAL random_page_cost = 4",
+    "SET LOCAL seq_page_cost = 1",
+  ]
 
   /**
    * План запиту людини з межею (`bounded`) і без неї (`free`) — під роллю
    * запиту: власник обходить RLS, і його план політик не має. Рядки плану без
    * відступів. Нічого не лишає.
    */
-  async function plans(
-    sql: string,
-    setup: readonly string[] = [],
-    settings: Partial<typeof PLANNER> = {}
-  ) {
+  async function plans(sql: string, setup: readonly string[] = []) {
     const explain = async () => {
       const plan = await queryAs<{ "QUERY PLAN": string }>(
         env.owner,
@@ -275,9 +271,8 @@ describe("the plan of a user over an adopted table", () => {
     }
     await env.owner.query("BEGIN")
     try {
-      for (const [name, value] of Object.entries({ ...PLANNER, ...settings }))
-        await env.owner.query("SELECT set_config($1, $2, true)", [name, value])
-      for (const statement of setup) await env.owner.query(statement)
+      for (const statement of [...PLANNER, ...setup])
+        await env.owner.query(statement)
       await env.owner.query("ANALYZE public.bench")
       const bounded = await explain()
       await env.owner.query("DROP POLICY bench_agent ON public.bench")
@@ -289,9 +284,9 @@ describe("the plan of a user over an adopted table", () => {
 
   it("stays parallel, and the boundary is computed once per query", async () => {
     expect(
-      await plans("SELECT count(*) FROM public.bench", [], {
-        max_parallel_workers_per_gather: "2",
-      })
+      await plans("SELECT count(*) FROM public.bench", [
+        "SET LOCAL max_parallel_workers_per_gather = 2",
+      ])
     ).toEqual({
       bounded: [
         "Finalize Aggregate",
