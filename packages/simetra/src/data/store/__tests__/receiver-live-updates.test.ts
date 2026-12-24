@@ -165,6 +165,33 @@ describe("liveUpdatesLost", () => {
     expect(h.seen).toEqual([true, false])
   })
 
+  it("starts no delay when stopped in the middle of taking channels", async () => {
+    const fake = createFakeSignalTransport()
+    const subscribe = vi.fn<SignalTransport["subscribe"]>(
+      (channels, onSignal, onError) => {
+        const off = fake.subscribe(channels, onSignal, onError)
+        // Транспорт відмовляє назавжди ще всередині `subscribe`.
+        onError({ kind: "auth", final: true })
+        return off
+      }
+    )
+    const h = setup({
+      rightsSnapshot: true,
+      signals: { ...fake, subscribe },
+    })
+    h.fake.rightsSnapshot = snapshot
+    const seen: boolean[] = []
+    h.core.onLiveUpdatesChange(() => seen.push(h.core.liveUpdatesLost))
+    h.core.requestRights()
+    await settle()
+    // Цикл узяв і решту каналів уже після зупинки.
+    expect(subscribe.mock.calls.length).toBeGreaterThan(1)
+    expect(h.core.liveUpdatesLost).toBe(false)
+    await pass(10_000)
+    expect(h.core.liveUpdatesLost).toBe(false)
+    expect(seen).toEqual([])
+  })
+
   it("isolates a throwing listener", async () => {
     const transport: SignalTransport = createFakeSignalTransport()
     const h = setup({ rightsSnapshot: true, signals: transport })

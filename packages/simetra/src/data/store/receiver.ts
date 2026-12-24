@@ -421,6 +421,9 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   }
   // Кличеться після кожної зміни `held`, обриву чи приєднання.
   const recomputeLive = () => {
+    // Приймач можуть спинити посеред `sync` (синхронний `onError` із
+    // `subscribe`): цикл іде далі й кладе канали в уже очищений `held`.
+    if (stopped) return
     const unjoined = [...held.keys()].some(
       (channel) =>
         session.epochs.joinAt(channel) <= session.epochs.gapAt(channel)
