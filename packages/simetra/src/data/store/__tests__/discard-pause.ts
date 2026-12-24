@@ -26,7 +26,10 @@ interface Reads {
  */
 export function trackDiscardPauses(
   source: AttemptSource & {
-    versionEpochs(): { readonly discards: number }
+    versionEpochs(): {
+      readonly discards: number
+      readonly unavailable: boolean
+    }
   },
   now: () => number,
   errors: unknown[]
@@ -56,6 +59,10 @@ export function trackDiscardPauses(
     }
     reads.flying.delete(event.attempt)
     if (event.outcome !== "discarded-by-epoch") return
+    // За межею відкинутих паузи немає: повтору вже не буде до нової сесії
+    // (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»), і
+    // читає вигляд лише явна дія, яка паузи не чекає.
+    if (source.versionEpochs().unavailable) return
     if (event.kind === "load") reads.loadWaits = true
     else if (reads.flying.size === 0 && !reads.loadWaits)
       reads.until =

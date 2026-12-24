@@ -1768,6 +1768,21 @@ describe("core model regressions", () => {
     )
   })
 
+  // #1304: за межею відкинутих ядро паузи не ставить, а відмова сторінки стирає
+  // з вигляду `EPOCH_UNAVAILABLE`, тож `return` читає старий вигляд. Модель
+  // рахувала паузу й за межею.
+  it("owes no discard pause past the discard bound (#1304)", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 12 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "closeInFlight" },
+      { t: "page", w: 1, dir: "after" },
+      { t: "answer", pick: 0, how: "forbidden", at: 0 },
+      { t: "return", minAge: 1000 },
+    ]
+    await withJitter(775238014, () => modelRun(runModel(steps, false, "full")))
+  })
+
   // #1182: крок `closeInFlight` без запису в дорозі доводить сесію до межі
   // відкинутих (`exhaust`) і чекає понад інтервал. Планувальник виходив за
   // межею для всіх цілей, тож вимога знімка прав стояла з минулим строком.
