@@ -453,6 +453,16 @@ const serviceAnswered = (w: Window, target: SyncTarget): boolean => {
   )
 }
 
+/** Епоха версій останньої відповіді, що її несла; `null` — такої не було. */
+const lastEpoch = (log: Log): string | null => {
+  let last:
+    { readonly epoch: string | null; readonly order: number } | undefined
+  for (const { answered } of log)
+    if (answered?.epoch != null && answered.order > (last?.order ?? -1))
+      last = answered
+  return last?.epoch ?? null
+}
+
 /** Відповідь у журналі несе рядок у версії не нижчій за `version`. */
 const carriesRow = (
   w: Window,
@@ -1105,11 +1115,7 @@ export function createO2(): O2 {
       events: events.length,
       attempts: input.attempts.length,
       log: fake.log.length,
-      epoch:
-        fake.log
-          .filter((l) => l.answered?.epoch != null)
-          .sort((a, b) => a.answered!.order - b.answered!.order)
-          .at(-1)?.answered?.epoch ?? null,
+      epoch: lastEpoch(fake.log),
       purged: new Set(
         states.flatMap((s) =>
           input.purgedView?.(s.target) === true ? [targetKey(s.target)] : []
