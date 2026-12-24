@@ -634,6 +634,7 @@ export function journalJudges(): JournalJudges {
             ? now?.id === snap.status.id && now.state === "conflict"
             : surface[what] !== undefined &&
               now?.id === snap.status.id &&
+              now.state === snap.status.state &&
               now[what] !== undefined
         const field = fieldOf(c)
         if ((what === "cancel" || what === "dismiss") && held) {

@@ -15,6 +15,7 @@ import {
   taskValues,
   watch,
   mutationOf,
+  type AnyMutationStatus,
 } from "./core-support"
 import {
   EPOCH,
@@ -1019,6 +1020,51 @@ describe("mutation actions", () => {
     expect(rowOf(card)).toEqual({ key: K, state: "removed" })
     expect(keyReads(h.fake).length).toBe(reads)
     expect(h.inspect.serviceSizes().journal).toBe(0)
+  })
+
+  // #1066: людина тисне кнопку кадру, стан якого вже минув.
+  it("a cancel kept from a removed pending row does nothing once the purge took the row, and the refusal shows", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    h.fake.setVisibleScopes([])
+    card.refresh()
+    await settle()
+    const m = h.core.markDeletion(TASK, K, true, { expectedVersion: version })
+    const stale = mutationOf(rowOf(card))!.cancel!
+    h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
+    const before = mutationStatus(m)
+    expect(before).toMatchObject({ state: "pending", cancel: undefined })
+    stale()
+    expect(mutationStatus(m)).toBe(before)
+    h.port.refuse = { code: "command.forbidden", fate: "not_applied" }
+    h.port.release()
+    await settle()
+    expect(mutationStatus(m)).toMatchObject({
+      state: "failed",
+      error: { code: "command.forbidden" },
+      cancel: expect.any(Function),
+    })
+  })
+
+  it("a cancel kept from a pending frame does not drop the refusal that came after it", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    h.fake.setVisibleScopes([])
+    card.refresh()
+    await settle()
+    const m = h.core.markDeletion(TASK, K, true, { expectedVersion: version })
+    const stale = mutationOf(rowOf(card))!.cancel!
+    h.port.refuse = { code: "command.forbidden", fate: "not_applied" }
+    h.port.release()
+    await settle()
+    stale()
+    const failed = mutationStatus(m) as AnyMutationStatus
+    expect(failed).toMatchObject({ state: "failed" })
+    // Дія теперішнього стану працює.
+    failed.cancel!()
+    expect(mutationStatus(m)).toMatchObject({ state: "settled" })
   })
 
   it("a refusal that comes after the cancel in flight settles the mutation with that refusal, not as erased", async () => {
