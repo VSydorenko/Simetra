@@ -24,6 +24,11 @@ import { EmptyState } from "../primitives/empty-state"
 import { stateTone } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { useReturnFocus } from "../return-focus"
+import {
+  selectedScopeFilter,
+  useSelectedScope,
+  type SelectedScope,
+} from "../selected-scope"
 import { LIST_HEIGHT } from "./geometry"
 import { viewMarkers } from "../view-markers"
 import { SelectionPanel } from "./selection-panel"
@@ -53,21 +58,29 @@ const isObjectRef = (column: FieldColumn) =>
   column.attribute.pair === undefined
 
 /**
- * The read of a list: the condition of the application, sort order and
- * `include`. One function for the host and the route loader (P4-D spec §6), so
+ * The read of a list: the selected scope and the condition of the application
+ * together, sort order and `include`. One function for the host and the route loader (P4-D spec §6), so
  * the view a loader preloads is the view the host subscribes to.
  */
 export function listQuery(
   entry: CatalogEntry,
-  options: Pick<ListHostProps, "where" | "orderBy" | "include"> = {}
+  options: Pick<ListHostProps, "where" | "orderBy" | "include"> & {
+    /** The value the application gives to `SelectedScopeProvider`. */
+    selectedScope?: SelectedScope
+  } = {}
 ): { where?: Filter; orderBy: OrderBy; include?: readonly string[] } {
   const include =
     options.include ??
     headerColumns(entry)
       .filter(isObjectRef)
       .map((column) => column.name)
+  const scope = selectedScopeFilter(entry, options.selectedScope ?? {})
+  const where =
+    scope === undefined || options.where === undefined
+      ? (scope ?? options.where)
+      : { and: [scope, options.where] }
   return {
-    ...(options.where === undefined ? {} : { where: options.where }),
+    ...(where === undefined ? {} : { where }),
     orderBy: options.orderBy ?? [
       { attribute: entry.keyName, direction: "asc" },
     ],
@@ -238,7 +251,8 @@ const isProblem = (row: RowView) => stateTone(row.state) !== undefined
  * selection panel, the eager header columns of the catalog and a state cell
  * that ends each row. A click or `Enter` on a row opens its card; `removed` and
  * `hidden` rows open nothing. In a narrow container a row has two lines of text
- * and the height of the theme for that.
+ * and the height of the theme for that. A `SelectedScopeProvider` above narrows
+ * the list to the selected scope.
  * Needs `CatalogProvider`, `NavigationProvider`, `DataRuntimeProvider` and the
  * stylesheet `simetra/ui/styles.css`, the only owner of the sizes.
  */
@@ -250,14 +264,16 @@ export function ListHost(props: ListHostProps): ReactElement {
   const { message, title } = useTexts()
   const titleId = useId()
   const columns = useMemo(() => headerColumns(entry), [entry])
+  const selectedScope = useSelectedScope()
   const query = useMemo(
     () =>
       listQuery(entry, {
         where: props.where,
         orderBy: props.orderBy,
         include: props.include,
+        selectedScope,
       }),
-    [entry, props.where, props.orderBy, props.include]
+    [entry, props.where, props.orderBy, props.include, selectedScope]
   )
   const view = useRows({ object, ...query })
 

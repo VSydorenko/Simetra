@@ -70,6 +70,7 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   versionColumn: o.versionColumn,
   versionName: o.versionName,
   ...present("scopeKindId", o.scopeKindId),
+  ...present("scopeKindName", o.scopeKindName),
   ...present("scopeColumn", o.scopeColumn),
   ...present("creatorMembership", o.creatorMembership),
   ...present("rootCreate", o.rootCreate),
