@@ -135,9 +135,10 @@ export interface DataRuntime {
    */
   onRightsChange(listener: () => void): () => void
   /**
-   * `true` while live updates have been missing for more than 10 seconds: some
-   * signal channel the runtime holds has stayed unjoined that long. It does
-   * not say whether the signal service is configured at all — without a signal
+   * `true` while live updates have been missing for more than 10 seconds: all
+   * that time there was no moment when every signal channel the runtime holds
+   * was joined. It turns `false` as soon as every one is. It does not say
+   * whether the signal service is configured at all — without a signal
    * transport it stays `false`, as after `dispose()`.
    */
   readonly liveUpdatesLost: boolean

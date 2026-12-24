@@ -65,8 +65,8 @@ export const RIGHTS_JITTER_MS = 2000
 /** Вікно дедуплікації: стільки останніх `id` повідомлень. */
 export const SEEN_SIGNALS_MAX = 4096
 /**
- * `liveUpdatesLost` turns `true` when some held channel has stayed unjoined
- * for this many milliseconds in a row.
+ * `liveUpdatesLost` turns `true` after this many milliseconds without a
+ * moment when every held channel was joined.
  */
 export const LIVE_UPDATES_LOST_MS = 10_000
 
@@ -145,7 +145,7 @@ export type SignalRead =
   | { readonly by: "wave"; readonly views: readonly Subset[] }
 
 export interface Receiver {
-  /** Some held channel has stayed unjoined for `LIVE_UPDATES_LOST_MS`. */
+  /** `LIVE_UPDATES_LOST_MS` have passed without a moment when every held channel was joined. */
   readonly liveUpdatesLost: boolean
   /** The set of active views or the rows they show may have changed. */
   touch(): void
