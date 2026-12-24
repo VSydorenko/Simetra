@@ -96,8 +96,11 @@ async function expectRefusal(
   status: number,
   error: string
 ): Promise<void> {
-  expect(await response.json()).toEqual({ error })
-  expect(response.status).toBe(status)
+  // Одним порівнянням і текстом: успішна згода має порожнє тіло, а не JSON
+  expect([response.status, await response.text()]).toEqual([
+    status,
+    JSON.stringify({ error }),
+  ])
 }
 
 async function startFlow(browser: Browser): Promise<Flow> {
