@@ -53,7 +53,7 @@ export interface SectionLine {
   readonly key: Key
   /**
    * Read only: frozen at every level, as {@link RowView.values}. Change a copy
-   * (`structuredClone(value)`) and pass it to `DataWriter.updateLine`.
+   * (`structuredClone(value)`).
    */
   readonly values: FrozenValues
 }
@@ -115,11 +115,10 @@ export type MutationResult =
       /**
        * Per operation, next to `rows`: the version this own write left on its
        * row — the base of the next save. `rows` may carry a newer row, with a
-       * foreign change the user has not seen, and is not a base. A line delta
-       * gives the version of the owner row. `undefined` — nothing was sent (a
-       * local `noop`), the action leaves no row with a version, or the server
-       * answered in another row version epoch than the session's (also while
-       * no read has given one yet).
+       * foreign change the user has not seen, and is not a base. `undefined` —
+       * nothing was sent (a local `noop`), the action leaves no row with a
+       * version, or the server answered in another row version epoch than the
+       * session's (also while no read has given one yet).
        */
       readonly writtenVersions: readonly (number | undefined)[]
       /**
@@ -500,6 +499,11 @@ export interface ViewSnapshot {
   readonly staleComposition?: true
   readonly section?: {
     readonly ownerVersion: number | undefined
+    /**
+     * The full set of lines, read for the confirmed header version
+     * (`section-store.ts::sectionConfirmed`): `false` while {@link lines} are
+     * older than the header, though all of them were loaded.
+     */
     readonly complete: boolean
     readonly lines: readonly SectionLine[]
     /**
@@ -664,6 +668,14 @@ export interface SubsetSnapshot {
    * that is not ready), so `ownerState` is the same on both sides.
    */
   readonly ownerState?: RowState
+  /**
+   * Section views only: the lines were confirmed against the header the store
+   * of the server held (`section-store.ts::sectionConfirmed`), so `complete`
+   * of the view is the same on both sides, also when the snapshot carries no
+   * header or rows of two version epochs. `SectionSnapshot.complete` is another fact: the store
+   * read all the lines, whatever the header.
+   */
+  readonly linesConfirmed?: true
 }
 
 /**

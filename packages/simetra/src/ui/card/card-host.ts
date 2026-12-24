@@ -14,8 +14,12 @@ import {
   type CardSection,
   type UseRowResult,
 } from "simetra/data/react"
-import type { CatalogEntry, CatalogEntrySection } from "simetra/model"
-import { useCatalogEntry } from "../catalog"
+import type {
+  CatalogEntry,
+  CatalogEntrySection,
+  CatalogIndex,
+} from "simetra/model"
+import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   FieldEditor,
   FieldView,
@@ -27,6 +31,7 @@ import {
   refPresentation,
   type FieldColumn,
 } from "../fields"
+import { pickableTarget } from "../fields/ref-search"
 import {
   draftOwner,
   isTabularTooLarge,
@@ -82,10 +87,18 @@ const isUnread = ({ attribute, name }: FieldColumn, draft: CardDraft) =>
 // Поле має редактор лише за правом атрибута й відповіддю ядра на це поле
 // (§5.2); поле, яке чернетка вже тримає, лишається редагованим. Тип, якого
 // зріз не редагує, — показ.
-const hasEditor = (column: FieldColumn, card: UseRowResult, draft: CardDraft) =>
+const hasEditor = (
+  column: FieldColumn,
+  card: UseRowResult,
+  draft: CardDraft,
+  catalog: CatalogIndex
+) =>
   column.attribute.update &&
   (card.fieldWritable(column.name) === "ok" || draft.edited.has(column.name)) &&
   isEditableType(column.attribute) &&
+  // Посилання, ціль якого не вибирають, поле лише показує.
+  (column.attribute.ref === undefined ||
+    pickableTarget(column.attribute, catalog) !== undefined) &&
   !isUnread(column, draft)
 
 function Field(props: {
@@ -99,7 +112,7 @@ function Field(props: {
   const { attribute, name } = column
   const { title } = useTexts()
   const unread = isUnread(column, draft)
-  const editable = hasEditor(column, card, draft)
+  const editable = hasEditor(column, card, draft, useCatalogIndex())
   const value = draft.values[name]
   // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон.
   const error = editable ? draft.fieldErrors[name] : undefined
@@ -579,6 +592,7 @@ function CardBody(props: CardHostProps): ReactElement {
   const entry = useCatalogEntry(object)
   const query = useMemo(() => cardQuery(entry), [entry])
   const fields = useMemo(() => cardFields(entry), [entry])
+  const catalog = useCatalogIndex()
   const card = useRow({ object, id, ...query })
   const draft = useCardDraft({ object, id, card })
   const question = useExitQuestion({
@@ -592,7 +606,8 @@ function CardBody(props: CardHostProps): ReactElement {
   const { error, fieldErrors } = draft
   const refusedFields = fields.filter(
     (column) =>
-      fieldErrors[column.name] !== undefined && hasEditor(column, card, draft)
+      fieldErrors[column.name] !== undefined &&
+      hasEditor(column, card, draft, catalog)
   )
   const atField =
     error !== undefined &&

@@ -260,6 +260,7 @@ const T5_IMPORTS = [
   "react",
   "@tanstack/react-virtual",
   "@base-ui/react/button",
+  "@base-ui/react/combobox",
   "@base-ui/react/select",
   "lucide-react",
   "simetra/model",

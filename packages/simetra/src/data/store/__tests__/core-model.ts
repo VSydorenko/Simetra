@@ -286,6 +286,12 @@ export const wideDemands = {
 export const LONG_INTERVAL_MS = 600_000
 
 /**
+ * Rounds of answers to the reads of one step. The reads queued behind the
+ * limiter come one per freed slot; past this bound the core asks without end.
+ */
+const ANSWER_ROUNDS = 200
+
+/**
  * Прогін моделі. Ядро закривається наприкінці (і після збою): модель
  * перевіряє, що після закриття таймерів немає, і наступний прогін не бачить
  * чужих таймерів.
@@ -455,7 +461,7 @@ export async function runModelOn(
     // Сервер судить версію задач: хибна версія спроби мала б наслідок.
     ...(write?.beforeWrite === true ? { beforeWrite: [TASK] } : {}),
     // База з епохою з першої відповіді: без поточної епохи запис з
-    // `baseValues` осідає без `run` (`client-write.md` «Дельта ТЧ», `epochProves`), і Ж2 нічого б не
+    // `baseValues` осідає без `run` (`client-write.md` «`update`: база — клітинки й версія», `epochProves`), і Ж2 нічого б не
     // судив. Крок `epoch` і далі перемикає епохи, зокрема на `null`.
     ...(write !== undefined ? { epoch: EA } : {}),
     ...(signals ? { signals: transport } : {}),
@@ -3331,6 +3337,25 @@ export async function runModelOn(
   }
 
   /**
+   * Answers every read sent since `from` — the reads of this step — until none
+   * is left. A freed slot is taken by the next queued read only after `flush`,
+   * so the step ends on a `flush` that brought no read of its own: leaving
+   * earlier shows the model a free limiter with reads still in its queue.
+   */
+  const answerFrom = async (from: number, label: string) => {
+    for (let round = 0; round < ANSWER_ROUNDS; round++) {
+      await flush()
+      const own = fake.pending.filter((r) => fake.log.indexOf(r.log) >= from)
+      if (own.length === 0) return
+      for (const read of own) {
+        fake.take((r) => r === read).answer()
+        record(read)
+      }
+    }
+    fail(label, `reads still come after ${ANSWER_ROUNDS} rounds of answers`)
+  }
+
+  /**
    * `purge` пари (скоуп, об'єкт) з обліком моделі (надгробки спроб, стерті
    * поля, бар'єри П12); `undefined` — ядро закрите.
    */
@@ -3550,18 +3575,7 @@ export async function runModelOn(
         for (const v of order) {
           if (subs[v] !== undefined || closed !== undefined) continue
           subscribe(v, label)
-          // Відповіді лише на читання цього кроку: завантаження вигляду.
-          for (let round = 0; round < 20; round++) {
-            await flush()
-            const own = fake.pending.filter(
-              (r) => fake.log.indexOf(r.log) >= stepStart
-            )
-            if (own.length === 0) break
-            for (const read of own) {
-              fake.take((r) => r === read).answer()
-              record(read)
-            }
-          }
+          await answerFrom(stepStart, label)
           // Інваріанти — і посеред прокрутки: інакше версії, які ядро
           // знало лише між завантаженням і звільненням, модель би не бачила.
           check(`${label} view ${v}`, stepStart)
@@ -4045,18 +4059,7 @@ export async function runModelOn(
           subscribe(v, label)
           userViews = new Set([v])
         }
-        // Відповіді лише на читання цього кроку: завантаження вигляду.
-        for (let round = 0; round < 20; round++) {
-          await flush()
-          const own = fake.pending.filter(
-            (r) => fake.log.indexOf(r.log) >= stepStart
-          )
-          if (own.length === 0) break
-          for (const read of own) {
-            fake.take((r) => r === read).answer()
-            record(read)
-          }
-        }
+        await answerFrom(stepStart, label)
         if (handles[v]!.getSnapshot().rows.length === 0) break
         // Заголовок `p…` приймає й фільтр `title >= "m"`.
         const values = { org: SCOPES[s.scope]!, title: `p${n}`, notes: `o${n}` }
@@ -4285,17 +4288,7 @@ export async function runModelOn(
         core
           .revalidate(TASK, { visibleOnly: false })
           .catch((error: unknown) => errors.push(error))
-        for (let round = 0; round < 20; round++) {
-          await flush()
-          const own = fake.pending.filter(
-            (r) => fake.log.indexOf(r.log) >= stepStart
-          )
-          if (own.length === 0) break
-          for (const read of own) {
-            fake.take((r) => r === read).answer()
-            record(read)
-          }
-        }
+        await answerFrom(stepStart, label)
         fake.setVisibleScopes(visibility)
         if (write !== undefined) {
           if (s.cancel && rowsOf(k)[0]?.state === "removed") {

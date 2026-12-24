@@ -28,9 +28,12 @@ import {
   setup,
   taskValues,
   watch,
+  type CoreHarness,
 } from "./core-support"
 
 const RELEASE = DEFAULT_CORE_LIMITS.releaseDelayMs
+/** Без відомої епохи версій ядро не підтверджує жодного рядка (`rowConfirmed`). */
+const EPOCH = "e".repeat(64)
 
 const keys = (...ns: number[]): ViewSpec => ({
   kind: "keys",
@@ -588,7 +591,7 @@ describe("section", () => {
   })
 
   it("marks lines stale on a new header version and re-reads a mounted section", async () => {
-    const { core, fake } = setup()
+    const { core, fake } = setup({ epoch: EPOCH })
     seed(fake, 1, 2)
     fake.setLines(TASK, key(1), "lines", lines)
     fake.setLines(TASK, key(2), "lines", lines)
@@ -619,8 +622,69 @@ describe("section", () => {
     expect(fake.log.filter(isSection)).toHaveLength(3)
   })
 
+  // Факт сховища «рядки прочитано повністю» лишається істинним, а рядки вже
+  // старіші за показану шапку: чернетка від них загубила б чужу зміну ТЧ.
+  it.each([
+    {
+      name: "an own update of the header",
+      raise: async (core: CoreHarness["core"], fake: CoreHarness["fake"]) => {
+        const m = core.update(
+          TASK,
+          key(1),
+          { title: "mine" },
+          { expectedVersion: fake.row(TASK, key(1))!.version }
+        )
+        await settle()
+        expect((await m.settled).ok).toBe(true)
+      },
+    },
+    {
+      name: "a known newer version of the header",
+      raise: async (core: CoreHarness["core"], fake: CoreHarness["fake"]) => {
+        const v = fake.edit(TASK, key(1), { title: "theirs" })
+        core.commit((w) => w.markStale(TASK, [key(1)], v), core.token())
+        await settle()
+      },
+    },
+  ])(
+    "complete is false after $name until the lines are re-read",
+    async ({ raise }) => {
+      const { core, fake } = setup({ epoch: EPOCH })
+      seed(fake, 1, 1)
+      fake.setLines(TASK, key(1), "lines", lines)
+      const header = core.view(card(1))
+      watch(header)
+      const mounted = core.view(section(1))
+      watch(mounted)
+      await settle()
+      const before = mounted.getSnapshot().section!
+      expect(before).toMatchObject({ complete: true, ownerState: "synced" })
+
+      fake.hold = () => true
+      await raise(core, fake)
+      const version = fake.row(TASK, key(1))!.version
+      expect(version).toBeGreaterThan(before.ownerVersion!)
+      expect(mounted.getSnapshot().section).toMatchObject({
+        ownerVersion: before.ownerVersion,
+        lines: [{ key: key(901) }],
+        complete: false,
+      })
+
+      fake.hold = undefined
+      fake.deliverAll()
+      header.refresh()
+      mounted.refresh()
+      await settle()
+      expect(mounted.getSnapshot().section).toMatchObject({
+        ownerVersion: version,
+        complete: true,
+      })
+    }
+  )
+
   it("re-reads a mounted section rejected under a horizon-hidden header once the tail resolves it", async () => {
     const { core, fake } = setup({
+      epoch: EPOCH,
       limits: { seenMax: 1, tombstonesMax: 1, horizonBuckets: 1 },
     })
     seed(fake, 1, 3)
@@ -699,7 +763,7 @@ describe("section of a removed owner", () => {
   })
 
   it("restores the owner by its own load: a section mounted over a removed owner reads the header (row 22)", async () => {
-    const { core, fake } = setup({ mode: "manual" })
+    const { core, fake } = setup({ mode: "manual", epoch: EPOCH })
     seed(fake, 1, 1)
     fake.setLines(TASK, key(1), "lines", lines)
     const cardView = core.view(card(1))

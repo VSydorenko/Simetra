@@ -71,6 +71,9 @@ const titleOf = (reader: ReturnType<typeof cardStore>) => {
 const linesOf = (reader: ReturnType<typeof cardStore>) =>
   reader.getSnapshot().tabularSections.lines?.lines.length
 
+const completeOf = (reader: ReturnType<typeof cardStore>) =>
+  reader.getSnapshot().tabularSections.lines?.complete
+
 describe("reread — прочитано", () => {
   it("завантажений вигляд: одне нове читання; знімок уже несе його відповідь", async () => {
     const h = harness()
@@ -205,7 +208,8 @@ describe("reread — прочитано", () => {
 describe("reread — усі вигляди в одну мить", () => {
   /** Шапка вже летить, `reread()` ставить її в чергу, а ТЧ відповіла першою. */
   async function sectionFirst() {
-    const h = harness()
+    // Без відомої епохи версій ядро не підтверджує жодного рядка (`complete`).
+    const h = harness({ epoch: EA })
     const { reader } = await h.loaded(["lines"])
     h.core.view({ kind: "card", object: TASK, key: K }).refresh()
     await settle()
@@ -238,11 +242,13 @@ describe("reread — усі вигляди в одну мить", () => {
     await settle()
     expect(titleOf(h.reader)).toBe("v2")
     expect(linesOf(h.reader)).toBe(1)
+    expect(completeOf(h.reader)).toBe(false)
     expect(h.fake.pending.some(isSection)).toBe(true)
     expect(h.seen.answer).toBeUndefined()
     await h.drain()
     expect(h.seen.answer).toBe("read")
     expect(linesOf(h.reader)).toBe(2)
+    expect(completeOf(h.reader)).toBe(true)
   })
 
   it("purge після відповіді ТЧ, картку відкрито знову, ТЧ збійнула: не прочитано", async () => {

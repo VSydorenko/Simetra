@@ -35,7 +35,6 @@ const go = async (ms: number) => {
   await settle()
 }
 const K = key(1)
-const LINE = "00000000-0000-4000-8000-0000000000f1"
 
 interface Held {
   readonly signal: AbortSignal | undefined
@@ -52,7 +51,6 @@ async function open(
     ...(options.beforeWrite === true ? { beforeWrite: [TASK] } : {}),
   })
   seed(fake, 1, 1)
-  fake.setLines(TASK, K, "lines", [{ ref: LINE, qty: 1, title: "x" }])
   const held: Held[] = []
   const state = { hang: 0 }
   const over =
@@ -100,7 +98,6 @@ async function open(
     state,
     writer: writerOf(runtime),
     title: () => fake.row(TASK, K)!.values.title,
-    qty: () => fake.linesOf(TASK, K, "lines").map((l) => l.qty),
     /** Поле `title`, яким його бачить людина. */
     field: () => {
       const [row] = card.getSnapshot().rows
@@ -215,43 +212,6 @@ describe("a write the server commits after the deadline", () => {
     })
     expect(h.title()).toBe("b")
     h.runtime.dispose()
-  })
-
-  describe("a line delta", () => {
-    const setQty = (h: Opened, qty: number, base: number) =>
-      h.writer.updateLine(
-        TASK,
-        K,
-        "lines",
-        LINE,
-        { qty },
-        { baseValues: { qty: base } }
-      )
-
-    it("lands before the next edit of the line: that edit is a conflict", async () => {
-      const h = await open()
-      const late = await hung(h, () => setQty(h, 2, 1))
-      await late.commit()
-      const next = outcomeOf(setQty(h, 3, 1))
-      await go(SECOND)
-      expect(next.result).toMatchObject(refused)
-      expect(h.qty()).toEqual([2])
-      h.runtime.dispose()
-    })
-
-    it("arrives after the next edit of the line: the server refuses the old array", async () => {
-      const h = await open()
-      const late = await hung(h, () => setQty(h, 2, 1))
-      const next = outcomeOf(setQty(h, 3, 1))
-      await go(SECOND)
-      expect(next.result).toMatchObject({ ok: true })
-      expect(await late.commit()).toMatchObject({
-        ok: false,
-        error: { code: "command.conflict" },
-      })
-      expect(h.qty()).toEqual([3])
-      h.runtime.dispose()
-    })
   })
 
   describe("a create with the key of the caller", () => {
