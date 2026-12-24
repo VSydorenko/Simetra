@@ -29,6 +29,13 @@ export const COMMAND_CORE_ERRORS = {
     languageState: "language-state",
     // Перелік цілей позначки: їх більше, ніж лишилося фаз транзакції.
     subordinatesTooMany: "subordinates-too-many",
+    // Ядро набору записів: сам аргумент і префікс протоколу
+    // `filter.<колонка>`, `records.<i>[.<колонка>]`, `expected.<i>[.<колонка>]`
+    // (`i` — з нуля, у порядку входу).
+    filter: "filter",
+    records: "records",
+    expected: "expected",
+    mode: "mode",
   },
   // Провізія нової ідентичності до наявного недійсного користувача (спека
   // користувачів §5): `errcode` класу платформи, який визнає `sqlstateOf`.
@@ -215,6 +222,15 @@ export const PRINCIPAL_KEY_ISOLATION_ERROR = {
 export const BALANCE_CHECK_ISOLATION_ERROR = {
   errcode: "0A000",
   message: "balance-check.isolation",
+} as const
+
+/**
+ * Ядро набору записів регістра відмовляє поза `READ COMMITTED`: заміна після
+ * замка набору мусить бачити закомічене попередньою.
+ */
+export const REGISTER_WRITE_ISOLATION_ERROR = {
+  errcode: "0A000",
+  message: "register-write.isolation",
 } as const
 
 /**
