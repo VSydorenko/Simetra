@@ -3,6 +3,9 @@ import type { FakeSource } from "../testing/fake-source"
 import type { StampedEvent } from "./oracles"
 import type { AttemptSource } from "./view-facts"
 
+/** Вимоги, що чекають сторінки: складу і приєднання, яке хвиля в неї обертає. */
+type WaitingKind = "composition-unconfirmed" | "channel-rejoin"
+
 /**
  * Чи чекає вимога вигляду «склад не підтверджено» його сторінки, очима моделі
  * (`docs/architecture/client-data.md` «Ціль і вимога»): сторінка летить — спроба
@@ -19,8 +22,8 @@ export function trackPageWaits<View extends { readonly targetId: number }>(
   reads: { readonly events: readonly StampedEvent[] },
   fake: Pick<FakeSource, "log" | "rightsLog">,
   now: () => number,
-  requires: (view: View, kind: "composition-unconfirmed") => boolean
-): (view: View) => boolean {
+  requires: (view: View, kind: WaitingKind) => boolean
+): (view: View, kind?: WaitingKind) => boolean {
   // Спроба сторінки, що не осіла, → її вигляд.
   const open = new Map<number, number>()
   // Відкинута спроба сторінки → її вигляд і кінець паузи.
@@ -60,8 +63,8 @@ export function trackPageWaits<View extends { readonly targetId: number }>(
       )
     )
   }
-  return (view) =>
-    requires(view, "composition-unconfirmed") &&
+  return (view, kind = "composition-unconfirmed") =>
+    requires(view, kind) &&
     ([...open].some(
       ([attempt, id]) => id === view.targetId && waits(attempt)
     ) ||

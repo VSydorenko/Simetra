@@ -13,6 +13,7 @@ import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import type { ReadEvent } from "../source"
 import type { CoreLimits, ViewSpec } from "../types"
 import {
+  ORG,
   S,
   TASK,
   key,
@@ -22,6 +23,7 @@ import {
   settle,
   setup,
   task,
+  taskValues,
   watch,
   type CoreHarness,
 } from "./core-support"
@@ -397,6 +399,35 @@ describe("sync(): a requirement of each kind main holds, with its promise or con
       queued: [],
       due: stateOf(h, viewTarget(h.spec))!.due,
     })
+  })
+
+  // Рядок, який тримає лише `include` чужого вигляду, читає такт того вигляду
+  // (#1294); вигляд того ж виду без цього ключа строку не дає, хоч і раніший.
+  it("a row held as an include target: due at the interval of the view that holds its key", async () => {
+    const h = setup({
+      now: () => Date.now(),
+      limits: { revalidateIntervalMs: INTERVAL },
+    })
+    const orgKey = (n: number) => key(10_000 + n)
+    for (const n of [1, 2]) {
+      h.fake.insert(ORG, { ref: orgKey(n) })
+      h.fake.insert(TASK, taskValues(n, { org: orgKey(n) }))
+    }
+    const views = [1, 2].map((n): ViewSpec => {
+      return { kind: "card", object: TASK, key: key(n), include: ["org"] }
+    })
+    for (const spec of views) {
+      watch(h.core.view(spec))
+      await settle()
+      await vi.advanceTimersByTimeAsync(1000)
+    }
+    write(h, (w) => w.markStale(ORG, [orgKey(2)], 99))
+    const [earlier, holder] = views.map(
+      (spec) => stateOf(h, viewTarget(spec))!.due!
+    )
+    expect(earlier).toBeLessThan(holder!)
+    const row: Probe = { kind: "row", object: ORG, key: orgKey(2) }
+    expect(stateOf(h, row)?.due).toBe(holder)
   })
 
   it("version-epoch-switched: the rows of the switch, due at the object's spread re-read", async () => {

@@ -876,10 +876,10 @@ const PLACES: readonly Group[] = [
     sites: ["writer.ts::rereadKey.quiet token"],
   },
   {
-    inventory: false,
+    inventory: true,
     reason:
-      "Гачок `lost` проходу осідання вигляду (`settleView`): токен сесії судить лише, чому область запису не відбулась (`closed` чи `evicted`) — не-читальний наслідок; читання судить `admit`",
-    sites: ["subsets.ts::createRegistry.settleView.lost token"],
+      "Наслідок загубленої спроби вигляду (`lostOutcome`: гачок `lost` і скасування сторінки): токен сесії судить лише, чому писати нікому (`closed` чи `evicted`) — не-читальний наслідок; читання судить `admit`",
+    sites: ["subsets.ts::createRegistry.lostOutcome token"],
   },
   {
     inventory: true,
