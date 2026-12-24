@@ -1,6 +1,6 @@
 # ADR-0106: сервер авторизації агента — `oidc-provider` у host-і поряд із Better Auth; MCP застосунку — сервер ресурсу; токени непрозорі
 
-Status: accepted 2026-11-24
+Status: accepted 2026-11-24; місце коду сервера авторизації уточнює [ADR-0207](0207-agent-oauth-core-in-package.md)
 Decided by: architect
 Spec: [П4-F](../superpowers/specs/2026-11-24-p4-f-agents-design.md) §5.4
 

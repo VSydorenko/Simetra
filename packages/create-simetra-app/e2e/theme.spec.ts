@@ -4,10 +4,12 @@
 // `Country` читається цілком, тож далека прокрутка не чекає дочитування.
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
 import type { Browser, Locator, Page } from "@playwright/test"
 import {
   contextWithCookie,
+  holdDataFn,
   refuseCountryWrite,
   settle,
   watchDataFn,
@@ -107,9 +109,16 @@ async function open(app: App, page: Page, path: string): Promise<void> {
   await settle(page, log, 1)
 }
 
-/** Картка першого рядка списку `Client` переходом усередині застосунку. */
+/**
+ * Картка першого рядка списку `Client` переходом усередині застосунку. Рядок
+ * шукають лише в списку `Client`: після переходу з іншого списку на екрані ще
+ * стоять його рядки, доки не прийде читання.
+ */
 async function openFirstCard(page: Page): Promise<void> {
-  await page.locator("[data-row-key]").first().click()
+  await page
+    .locator('[data-region=list][data-object="Catalog.Client"] [data-row-key]')
+    .first()
+    .click()
   await expect(
     page.locator('[data-region=card] input[data-field="description"]')
   ).toBeVisible()
@@ -142,7 +151,9 @@ test("an application theme layer restyles both themes without touching component
     await expect.poll(() => styleOf(slot, "height")).toBe("52px")
     await expect.poll(async () => (await view(scroll)).total).toBe(rows * 52)
 
-    // Кнопка з тлом акценту — на картці; стиль переживає перехід застосунку
+    // Кнопка з тлом акценту — на картці; стиль переживає перехід застосунку.
+    // Читання списку `Client` запізнюється: доти на екрані ще рядки країн
+    await holdDataFn(page, app, () => delay(1_000))
     await page.getByRole("link", { name: "Clients" }).click()
     await openFirstCard(page)
     const save = action(page, "Save")

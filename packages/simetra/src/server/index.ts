@@ -32,7 +32,12 @@ export {
   type CheckUploadInput,
   type UploadLimits,
 } from "./files"
-export { checkRequestOrigin, type RequestOrigin } from "./origin"
+export {
+  checkRequestOrigin,
+  isCanonicalOrigin,
+  requestOriginOf,
+  type RequestOrigin,
+} from "./origin"
 export {
   fromPgPool,
   type CommandDatabase,

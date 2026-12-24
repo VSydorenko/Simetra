@@ -60,6 +60,21 @@ export async function freshSession(app: App, user: TestUser): Promise<string> {
 }
 
 /**
+ * Затримує кожен запит `dataFn` сторінки, доки `until` не дасть згоди: стан, який
+ * перехід чи нові права показують лише мить, стає видимим тестові завжди.
+ */
+export const holdDataFn = (
+  page: Page,
+  app: App,
+  until: (postData: string | null) => Promise<unknown>
+) =>
+  page.route(`**/_serverFn/${app.functionId("dataFn")}`, async (route) => {
+    await until(route.request().postData())
+    // Сторінку могли вже закрити: тоді відповідати нема кому
+    await route.continue().catch(() => {})
+  })
+
+/**
  * Відмова запису `Client` без зміни бази: у запиті `run` країну підмінено на
  * неіснуючу, і відмовляє справжнє зовнішнє обмеження. Повертає лічильник
  * підмін: без нього тест не знає, чи відмову дала саме підміна.
@@ -323,3 +338,36 @@ export async function serverRendered(
     await context.close()
   }
 }
+
+/**
+ * Пише у вивід прогону кожну помилку сторінки: виняток посеред рендеру чи
+ * обробника лишає картку без полів, а тест бачить лише «поле не з'явилось».
+ * Слухає всі контексти браузера, тож специфікація нічого не вмикає. З адреси
+ * запиту — лише шлях: рядок параметрів міг би нести токен.
+ */
+export function reportPageErrors(browser: Browser): void {
+  const write = (kind: string, page: Page | null, text: string) => {
+    let path = "?"
+    if (page !== null && URL.canParse(page.url()))
+      path = new URL(page.url()).pathname
+    process.stdout.write(`[${kind}] ${path}: ${text.replace(QUERY, "")}\n`)
+  }
+  browser.on("context", (context) => {
+    context.on("weberror", (e) => {
+      const error = e.error()
+      write(
+        "pageerror",
+        e.page(),
+        error instanceof Error ? (error.stack ?? error.message) : String(error)
+      )
+    })
+    context.on("console", (message) => {
+      if (message.type() !== "error") return
+      const { url } = message.location()
+      const from = URL.canParse(url) ? ` (${new URL(url).pathname})` : ""
+      write("console.error", message.page(), message.text() + from)
+    })
+  })
+}
+
+const QUERY = /\?[^\s'")]*/g

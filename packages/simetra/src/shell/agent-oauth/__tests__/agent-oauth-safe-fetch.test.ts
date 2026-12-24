@@ -9,7 +9,7 @@ import {
   normalizeClientMetadata,
   safeFetch,
   withCimdNormalization,
-} from "../src/server/agent-oauth/safe-fetch"
+} from "../safe-fetch"
 
 const fixture = (name: string): Record<string, unknown> =>
   JSON.parse(
@@ -243,7 +243,6 @@ describe("safeFetch", () => {
   })
 
   it("does not follow redirects and caps the body", async () => {
-    let port = 0
     const server = http.createServer((req, res) => {
       if (req.url === "/redirect") {
         res.statusCode = 302
@@ -255,7 +254,7 @@ describe("safeFetch", () => {
     })
     servers.push(server)
     await new Promise<void>((r) => server.listen(0, "127.0.0.2", r))
-    port = (server.address() as AddressInfo).port
+    const { port } = server.address() as AddressInfo
     const o = {
       resolve: ((
         _h: string,

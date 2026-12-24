@@ -12,7 +12,11 @@ import {
 import { createElement, type ReactElement } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
 import type { ClientCatalog } from "simetra/model"
-import { NavigationProvider } from "simetra/ui"
+import {
+  NavigationProvider,
+  SelectedScopeProvider,
+  type SelectedScope,
+} from "simetra/ui"
 import {
   createRuntimeHolder,
   type RuntimeHolder,
@@ -64,12 +68,14 @@ export function browserHistory(initial: string): RouterHistory {
 /**
  * An in-memory router, or one over `history`. `routes` builds the child routes of the root;
  * `data` is the router context (`null` — no runtime), `holder` what the
- * hosts read; `extra` renders beside the outlet.
+ * hosts read; `selectedScope` goes to the loaders and to the hosts;
+ * `extra` renders beside the outlet.
  */
 export function memoryRouter(options: {
   app: SimetraApp
   data: RuntimeHolder | null
   holder?: RuntimeHolder
+  selectedScope?: SelectedScope
   initial: string
   routes: (root: AnyRoute) => unknown[]
   extra?: () => ReactElement | null
@@ -84,7 +90,11 @@ export function memoryRouter(options: {
         createElement(
           DataRuntimeProvider,
           { holder: hostsHolder },
-          createElement(Outlet),
+          createElement(
+            SelectedScopeProvider,
+            { value: options.selectedScope ?? {} },
+            createElement(Outlet)
+          ),
           options.extra?.() ?? null
         )
       ),
@@ -96,7 +106,7 @@ export function memoryRouter(options: {
     history:
       options.history ??
       createMemoryHistory({ initialEntries: [options.initial] }),
-    context: { data: options.data },
+    context: { data: options.data, selectedScope: options.selectedScope },
   })
   const navigation = routerNavigation(router)
   const element = createElement(

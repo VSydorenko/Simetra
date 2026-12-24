@@ -10,6 +10,25 @@ export type RequestOrigin =
   | { secFetchSite?: string; origin?: string; expectedOrigin: string }
   | { inProcess: true }
 
+/**
+ * The {@link RequestOrigin} facts of an HTTP request for
+ * {@link checkRequestOrigin}. `expectedOrigin` is the configured origin of the
+ * application: a client or a proxy can forge `Host` and `X-Forwarded-*`, so
+ * they are not read and the host must not derive the origin from them.
+ */
+export function requestOriginOf(
+  request: Request,
+  expectedOrigin: string
+): RequestOrigin {
+  const secFetchSite = request.headers.get("sec-fetch-site")
+  const origin = request.headers.get("origin")
+  return {
+    ...(secFetchSite === null ? {} : { secFetchSite }),
+    ...(origin === null ? {} : { origin }),
+    expectedOrigin,
+  }
+}
+
 const REFUSED: CommandError = {
   code: "command.forbidden",
   reason: LIMIT_REASONS.origin,
@@ -80,7 +99,14 @@ function httpAllowed(origin: {
   return origin.secFetchSite === "same-origin"
 }
 
-function isCanonicalOrigin(value: string): boolean {
+/**
+ * Whether `value` is an origin in its canonical form, as `URL.origin` writes
+ * it: scheme, host in lower case and a port only when it is not the default
+ * one; no path, no trailing slash, no user info. The opaque origin `"null"`
+ * is not canonical. {@link checkRequestOrigin} refuses every HTTP request when
+ * its `expectedOrigin` is not canonical, so check the configured origin at start.
+ */
+export function isCanonicalOrigin(value: string): boolean {
   try {
     return new URL(value).origin === value
   } catch {

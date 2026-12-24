@@ -309,3 +309,13 @@ jobs:
       # рахує успіхом, а звіт — ні
       - name: Playwright report gate
         run: pnpm --filter create-simetra-app e2e:gate
+      # Без знімка сторінки падіння не розібрати, а раннер зникає. Дані —
+      # демо-користувачі тимчасової бази прогону; трас і cookies там немає
+      - name: Upload failed test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-template-${{ matrix.browser }}-${{ matrix.build }}
+          path: packages/create-simetra-app/test-results
+          if-no-files-found: ignore
+          retention-days: 7

@@ -8,10 +8,7 @@ import {
   it,
   vi,
 } from "vitest"
-import {
-  createPgAdapter,
-  type AdapterHooks,
-} from "../src/server/agent-oauth/store"
+import { createPgAdapter, type AdapterHooks } from "../store"
 import {
   connectAgent,
   exchange,
@@ -22,14 +19,14 @@ import {
   startStand,
   type Browser,
   type Stand,
-} from "./agent-oauth-helpers"
+} from "../../../../test/db/agent-oauth-stand"
 
 /**
  * Токени сервера авторизації агентів (спека П4-F §5.4): атомарне вживання й
  * ротація токена оновлення, відкликання гранту, строки за керованим годинником,
  * перевірка `resource` до бібліотеки (Р-F4-7), закріплення тенанта.
- * Відмову 401 через порт `VerifyAgentToken` додає задача 6; тут — те, що порт
- * читає: `Grant`, рядок `agent_grants`, записи токенів.
+ * Відмову 401 через порт `VerifyAgentToken` судить `agent-entry.db.test.ts`;
+ * тут — те, що порт читає: `Grant`, рядок `agent_grants`, записи токенів.
  */
 let stand: Stand
 let provider: ReturnType<Stand["provider"]>

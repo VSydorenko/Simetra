@@ -13,7 +13,8 @@ host». Рішення й причини:
 - [ADR-0087](../adr/0087-postgres-profile-roles.md) — плагін `anonymous` увімкнено за профілем, екрана гостя немає;
 - [ADR-0074](../adr/0074-session-scoped-core-no-server-cache.md) — SSR — рантайм даних на запит; розрив сесії — виняток безпеки;
 - [ADR-0088](../adr/0088-centrifugo-namespaces-tokens-port.md) — токени сигналів видає host через порт, JWKS публікує host;
-- [ADR-0122](../adr/0122-app-client-every-user-own-sign-in-methods.md) — способи входу й самореєстрація — налаштування host-а.
+- [ADR-0122](../adr/0122-app-client-every-user-own-sign-in-methods.md) — способи входу й самореєстрація — налаштування host-а;
+- [ADR-0207](../adr/0207-agent-oauth-core-in-package.md) — ядро сервера авторизації агентів — у пакеті `simetra`, host його лише зв'язує.
 
 Хости сторінки (T5) і маршрути T6 — [П4-D](../superpowers/specs/2026-11-08-p4-d-hosts-design.md) §5–§6; вхід кодом, OAuth, запрошення й самореєстрація — [спека публічної частини](../superpowers/specs/2026-11-25-public-app-part-design.md) §5.5.
 
@@ -27,6 +28,7 @@ host». Рішення й причини:
 | зв'язування рантайму команд: пул `simetra_runtime`, `createCommandRuntime`, `createDataHandler` | `server/runtime.ts` |
 | вартовий запиту й транспорт даних (`dataFn`, `ssrTransport`) | `server/request-guard.ts`, `data-fn.ts`, `data-request.ts`, `ssr-transport.ts` |
 | сесія: конфіг Better Auth, `verifySession`, читання сесії для SSR | `server/auth.ts`, `auth-db.ts`, `session.ts` |
+| сервер авторизації агентів: зв'язування ядра `simetra/shell/agent-oauth` | `server/agent-oauth.ts` |
 | сигнали: маршрути токенів і JWKS, клієнт токенів | `server/signal-routes.ts`, `routes/simetra/signals/`, `signal-tokens-client.ts` |
 | файли: обробники двох маршрутів і `fileResponse`; ліміти host-а на завантаження; `FileStore` процесу; клієнт S3 (єдине місце шаблону з `@aws-sdk/*`); скрипти оператора `files:bind`, `files:reconcile` (`scripts/files-*.mjs`, обгортки над командами CLI `simetra files-bind` / `files-reconcile`); Garage у compose | `server/file-routes.ts`, `routes/api/files/`, `server/file-limits.ts`, `server/files.ts`, `server/s3-store.ts`; compose стенда розробки (профіль `files`, `pnpm db:dev up --files`) |
 | SSR і клієнт: роутер, область host-а, `RuntimeHolder`, видимість, шина вкладок | `router.tsx`, `host-scope.ts`, `host-session.ts`, `visibility.ts`, `tab-bus.ts` |
@@ -37,7 +39,8 @@ host». Рішення й причини:
 
 **Відмови старту.** Плагін Nitro `startupPlugin` і верхній рівень `server.ts`
 синхронно перевіряють канонічне `SIMETRA_APP_ORIGIN`, `BETTER_AUTH_SECRET` у
-production, ключі входу агента, налаштування входу (`assertAuthStartable`) і
+production, ключі входу агента (`agentOauthKeys` з `simetra/shell/agent-oauth`),
+налаштування входу (`assertAuthStartable`) і
 пару `SIMETRA_SIGNALS_URL` / `SIMETRA_SIGNALS_KEYS` (обидві або жодної),
 п'ять змінних `SIMETRA_S3_*` сховища файлів (`fileStorageConfig` з
 `simetra/server`; усі або жодної; код
@@ -79,6 +82,24 @@ production, ключі входу агента, налаштування вхо�
   політикою `Content-Security-Policy` поруч із політикою маршруту, а не
   директивою в ній: кожна політика діє незалежно, тож CSP маршруту заборони
   вбудовування не послабить.
+
+## Сервер авторизації агентів
+
+Ядро — вхід `simetra/shell/agent-oauth` пакета `simetra`; його будова й правила —
+[П4-F](../superpowers/specs/2026-11-24-p4-f-agents-design.md) §5.4.
+`server/agent-oauth.ts` створює його фабрикою `createAgentOauth` раз на процес, ліниво;
+невдалий старт не кешується. Host передає `origin` (`appOrigin()`), `pool` (пул
+ролі auth), `keys` (`hostAgentOauthKeys()` з `server/config.ts`), `verifySession` (сесія Better
+Auth) і `diagnostics` (приймач журналу процесу). У `server.ts` `withAgentOauth`
+лише віддає шляхи сервера авторизації ядру й вантажить його. Вимог до entry ядро не
+ставить: захист цих шляхів — у `AgentOauth.fetch`, адреси клієнта ядро не читає.
+Ключі з оточення дає лише `hostAgentOauthKeys`: вона передає пакету літерал
+`process.env.NODE_ENV`, який збірка підставляє, тож production-збірка без
+ключів не стартує й тоді, коли змінної `NODE_ENV` у процесі немає.
+
+Таблиці задає `simetra/shell/agent-oauth/schema.sql`, їх ставить крок
+`db:setup`. Після оновлення пакета `simetra` host повторює `db:setup`: файл
+ідемпотентний.
 
 ## Server Function даних
 
@@ -326,6 +347,9 @@ compose), пише змінні S3 у `.env.dev`, створює ключ і б�
   вкладках. `command.unauthenticated` без `reason` (розрив поза вкладкою) і
   `onSessionChanged` — заміна через `RuntimeHolder` і вхід, лише коли відповідь стосується
   поточного рантайму. `onStaleClient` вмикає банер оновлення.
+- **Обрив оновлень наживо.** Слот банера кореня тримає `LiveUpdatesNotice`
+  (`simetra/ui`, [Хости сторінки](page-hosts.md) «Доступність») і лише без банера
+  оновлення: той уже просить перезавантажити сторінку, а двох смуг слот не показує.
 - **`defer`** бере `waitUntil` поточного запиту на кожен виклик.
 
 ## Журнал
@@ -388,6 +412,9 @@ compose), пише змінні S3 у `.env.dev`, створює ключ і б�
 Рівень `error` — лише збій, якого клієнт не може викликати сам; відмову
 запиту чи тиск ліміту він не виправдовує (`info`, `warn`). Ім'я й поля файлу
 в події не потрапляють у жодному режимі.
+
+Події `host.agent-oauth-*` видає ядро пакета `simetra` у приймач `diagnostics`,
+який передає host.
 
 Виклик інструмента агента — подія `agent.call` (опція `diagnostics` MCP-входу;
 типово `defaultSink`).

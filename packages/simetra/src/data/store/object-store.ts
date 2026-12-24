@@ -5,6 +5,7 @@ import {
   parseTopic,
   type CatalogEntry,
   frozenValues,
+  scopeFieldOf,
 } from "simetra/model"
 import { NO_DEFECTS, type Defects } from "./defects"
 import { differentEpochs, effectiveEpoch, heldEpoch, keyId } from "./epoch"
@@ -40,16 +41,6 @@ export function mergeVersioned(
     versionEpoch: effectiveEpoch(incoming.versionEpoch, current.versionEpoch),
     values: frozenValues({ ...current.values, ...incoming.values }),
   }
-}
-
-/**
- * The logical scope field: the key of a scope kind root, the
- * attribute on the scope column otherwise; none without a scope column.
- */
-export function scopeFieldOf(entry: CatalogEntry): string | undefined {
-  if (entry.scopeColumn === undefined) return undefined
-  if (entry.scopeColumn === entry.key) return entry.keyName
-  return entry.attributes.find((a) => a.column === entry.scopeColumn)?.name
 }
 
 /**
@@ -113,7 +104,9 @@ export interface RowEntry {
      * keeps the mark of its old channel, so a read proving the new channel
      * never drops a gap of the old one. Only an applied read lifts an entry
      * `g`: the channel joined after it (`joinAt > g`) and the read started at
-     * or after that join (`readEpoch >= joinAt`).
+     * or after that join (`readEpoch >= joinAt`). An internal fact of the
+     * connection: it judges neither `writable`, nor the row view, nor the SSR
+     * snapshot ({@link rowOutdated}).
      */
     disconnect?: Map<string, number>
     hidden?: { epoch: number }
@@ -127,15 +120,13 @@ export interface RowEntry {
 }
 
 /**
- * The row carries a stale mark of its values (`client-data.md` «Сховища, власність рядка й версія», «Сховища»): a lower version, a
- * switch of the version epoch, or a gap of signals. `hidden` is not one — it
- * hides the values instead. The one predicate for the row view, `writable`
- * and the SSR snapshot.
+ * The row is known to be outdated (`client-data.md` «Сховища, власність рядка й версія», «Сховища»): a version below the known one, or
+ * a switch of the version epoch. `hidden` is not one — it hides the values
+ * instead; neither is `disconnect` — a gap of signals says nothing about newer
+ * data. The one predicate for the row view, `writable` and the SSR snapshot.
  */
 export const rowOutdated = (e: RowEntry): boolean =>
-  e.stale.minVersion !== undefined ||
-  e.stale.disconnect !== undefined ||
-  e.stale.epoch !== undefined
+  e.stale.minVersion !== undefined || e.stale.epoch !== undefined
 
 /**
  * The epoch condition of a base proof (`docs/architecture/client-write.md`

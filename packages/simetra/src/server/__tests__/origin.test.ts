@@ -1,6 +1,11 @@
 import { LIMIT_REASONS } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import { checkRequestOrigin, type RequestOrigin } from "../index"
+import {
+  checkRequestOrigin,
+  isCanonicalOrigin,
+  requestOriginOf,
+  type RequestOrigin,
+} from "../index"
 
 const OWN = "https://app.example.com"
 const refusal = { code: "command.forbidden", reason: LIMIT_REASONS.origin }
@@ -189,5 +194,57 @@ describe("checkRequestOrigin: inProcess", () => {
     }
     expect(checkRequestOrigin({ inProcess: true }, raw)).toBeUndefined()
     expect(reads).toBe(1)
+  })
+})
+
+describe("isCanonicalOrigin", () => {
+  it.each<[string, boolean]>([
+    [OWN, true],
+    ["http://localhost:3000", true],
+    [`${OWN}/`, false],
+    [`${OWN}/app`, false],
+    [`${OWN}:443`, false],
+    ["https://App.example.com", false],
+    ["https://user@app.example.com", false],
+    ["app.example.com", false],
+    ["null", false],
+    ["", false],
+  ])("%j: %s", (value, canonical) => {
+    expect(isCanonicalOrigin(value)).toBe(canonical)
+  })
+})
+
+describe("requestOriginOf", () => {
+  // `toStrictEqual`: поле зі значенням `undefined` — не відсутнє поле
+  it.each<[string, Record<string, string>, RequestOrigin]>([
+    ["no headers", {}, { expectedOrigin: OWN }],
+    [
+      "Origin only",
+      { origin: "https://evil.example" },
+      { origin: "https://evil.example", expectedOrigin: OWN },
+    ],
+    [
+      "Sec-Fetch-Site only",
+      { "sec-fetch-site": "same-origin" },
+      { secFetchSite: "same-origin", expectedOrigin: OWN },
+    ],
+    [
+      "empty headers",
+      { origin: "", "sec-fetch-site": "" },
+      { origin: "", secFetchSite: "", expectedOrigin: OWN },
+    ],
+    [
+      "Host and X-Forwarded-* of another host",
+      {
+        host: "evil.example",
+        "x-forwarded-host": "evil.example",
+        "x-forwarded-proto": "http",
+        "x-forwarded-for": "6.6.6.6",
+      },
+      { expectedOrigin: OWN },
+    ],
+  ])("%s", (_name, headers, facts) => {
+    const request = new Request("http://evil.example/x", { headers })
+    expect(requestOriginOf(request, OWN)).toStrictEqual(facts)
   })
 })

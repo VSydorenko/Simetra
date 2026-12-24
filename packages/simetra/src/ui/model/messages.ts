@@ -45,6 +45,8 @@ export const en = {
   "value.notSelected": "Not selected",
   "value.notInSlice": "Not shown in this slice",
   "app.updateRequired": "An app update is required",
+  "app.liveUpdatesLost":
+    "Live updates are temporarily unavailable. Changes by others will appear with a delay; you can still save.",
   "outcome.fateUnknown":
     "It is not known whether the changes were saved. Check the data before you repeat this.",
   "outcome.fateApplied":
@@ -130,6 +132,8 @@ export const uk: Record<MessageKey, string> = {
   "value.notSelected": "Не вибрано",
   "value.notInSlice": "Не показується в зрізі",
   "app.updateRequired": "Потрібне оновлення застосунку",
+  "app.liveUpdatesLost":
+    "Оновлення наживо тимчасово недоступні. Чужі зміни з'являться із затримкою, зберігати можна.",
   "outcome.fateUnknown":
     "Невідомо, чи збережено зміни. Перевірте дані, перш ніж повторювати.",
   "outcome.fateApplied":

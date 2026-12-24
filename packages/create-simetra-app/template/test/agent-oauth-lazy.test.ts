@@ -14,6 +14,11 @@ vi.mock("../src/server/runtime", () => ({ serverHash: "hash" }))
 vi.mock("oidc-provider", () => {
   throw new Error("oidc-provider was imported")
 })
+// Зв'язування тягне `auth` і пул: entry вантажить його лише `import()` на
+// першому запиті шляху агента
+vi.mock("../src/server/agent-oauth", () => {
+  throw new Error("src/server/agent-oauth was imported")
+})
 // Адаптер MCP і SDK — так само лише на першому запиті `/mcp` (Р-F4-5)
 vi.mock("simetra/shell/mcp", () => {
   throw new Error("simetra/shell/mcp was imported")

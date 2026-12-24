@@ -93,7 +93,13 @@ export function getRouter() {
     establish: (self, context) => establishSession(self, context),
   })
 
-  const context: AppRouterContext = { data: null, host: scope }
+  const context: AppRouterContext = {
+    data: null,
+    host: scope,
+    // Видів скоупу шаблон не має. Застосунок кладе сюди вибране значення
+    // (`{ <вид>: <ключ> }`): його беруть і завантажувачі, і `RootLayout`
+    selectedScope: {},
+  }
   const router = createRouter({
     routeTree,
     context,

@@ -1,8 +1,8 @@
 // Вхід MCP у Fetch-entry (спека П4-F §5.4, Р-F4-5): `/mcp` і PRM поряд із
 // сервером авторизації, а не маршрутом Start. Модуль легкий: адаптер MCP,
-// каталог інструментів, порт токена й `oidc-provider` вантажаться справжнім
-// `import()` на першому запиті свого шляху (знахідка 7 F0).
-import { isAgentEntryPath } from "./agent-oauth/paths"
+// каталог інструментів і сервер авторизації з `oidc-provider` вантажаться
+// справжнім `import()` на першому запиті свого шляху (знахідка 7 F0).
+import { AGENT_MCP_PATH, isAgentEntryPath } from "simetra/shell/agent-oauth"
 import { requestContextOf } from "./request-context"
 
 type Fetch<Rest extends unknown[]> = (
@@ -17,47 +17,38 @@ async function loadEntry(): Promise<Handler> {
     { createMcpEntry },
     { createAgentToolCatalog },
     { getRuntime },
-    { getAuthPool },
-    { agentOauthKeys, appOrigin },
-    { agentOauthProvider },
-    { agentInputHashKey },
-    { createVerifyAgentToken },
-    { AGENT_MCP_PATH },
+    { appOrigin },
+    { agentOauth },
     { journal },
   ] = await Promise.all([
     import("simetra/shell/mcp"),
     import("simetra/server"),
     import("./runtime"),
-    import("./auth-db"),
     import("./config"),
-    import("./agent-oauth/provider"),
-    import("./agent-oauth/keys"),
-    import("./agent-oauth/verify-token"),
-    import("./agent-oauth/paths"),
+    import("./agent-oauth"),
     import("./journal"),
   ])
   // Той самий рантайм процесу, що й у Server Function даних: агент не має
   // свого шляху до бази
   const runtime = await getRuntime()
   const origin = appOrigin()
+  const authorization = await agentOauth()
   const entry = createMcpEntry({
     catalog: createAgentToolCatalog({ runtime }),
     runtimeCatalog: runtime.catalog,
     resource: `${origin}${AGENT_MCP_PATH}`,
-    // Issuer сервера авторизації — походження застосунку (`provider.ts`)
+    // Issuer сервера авторизації — походження застосунку
     authorizationServer: origin,
-    verifyAgentToken: createVerifyAgentToken({
-      provider: agentOauthProvider(),
-      pool: getAuthPool(),
-      // Той самий прапорець каталогу, що й в адаптера (Р-F4-4): застосунок з
-      // видами скоупу вимагає закріплення
+    // Той самий прапорець каталогу, що й в адаптера (Р-F4-4): застосунок з
+    // видами скоупу вимагає закріплення
+    verifyAgentToken: authorization.verifyAgentToken({
       requiresTenant: runtime.catalog.scopeKinds,
     }),
     // Один приймач процесу: `agent.call` іде тим самим журналом, що й `host.*`
     diagnostics: journal().sink,
     appOrigin: origin,
     requestIdOf: (request) => requestContextOf(request).requestId,
-    inputHashKey: agentInputHashKey(agentOauthKeys()),
+    inputHashKey: authorization.inputHashKey(),
   })
   return (request) => entry.fetch(request)
 }

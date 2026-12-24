@@ -180,6 +180,7 @@ describe("buildClientCatalog", () => {
         "operationFacts",
         "reopen",
         "scopeKindId",
+        "scopeKindName",
         "publicRead",
         "rights",
         "binding",

@@ -55,11 +55,19 @@
     "centrifuge": "^5.8.0",
     "eslint": "^10.14.0",
     "lucide-react": "^1.94.0",
+    "oidc-provider": "9.12.2",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "srvx": "1.0.8"
   },
   "peerDependenciesMeta": {
     "@modelcontextprotocol/server": {
+      "optional": true
+    },
+    "oidc-provider": {
+      "optional": true
+    },
+    "srvx": {
       "optional": true
     },
     "centrifuge": {
@@ -92,6 +100,7 @@
     "@base-ui/react": "1.10.0",
     "@eslint/css": "2.0.1",
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/server": "2.4.0",
     "@tanstack/react-router": "1.170.46",
     "@tanstack/react-virtual": "3.14.26",
@@ -109,9 +118,11 @@
     "jsdom": "31.0.1",
     "kysely": "0.29.7",
     "lucide-react": "1.94.0",
+    "oidc-provider": "9.12.2",
     "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "srvx": "1.0.8",
     "tsdown": "0.23.5",
     "tsx": "4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
@@ -132,6 +143,8 @@
     "./ui/styles.css": "./src/ui/styles/styles.css",
     "./ui/model": "./src/ui/model/index.ts",
     "./shell": "./src/shell/index.ts",
+    "./shell/agent-oauth": "./src/shell/agent-oauth/index.ts",
+    "./shell/agent-oauth/schema.sql": "./src/shell/agent-oauth/schema.sql",
     "./shell/mcp": "./src/shell/mcp/index.ts",
     "./eslint": "./src/eslint/index.ts",
     "./schemas/*": "./schemas/*"
@@ -185,6 +198,11 @@
         "types": "./dist/shell/index.d.ts",
         "import": "./dist/shell/index.js"
       },
+      "./shell/agent-oauth": {
+        "types": "./dist/shell/agent-oauth/index.d.ts",
+        "import": "./dist/shell/agent-oauth/index.js"
+      },
+      "./shell/agent-oauth/schema.sql": "./dist/shell/agent-oauth/schema.sql",
       "./shell/mcp": {
         "types": "./dist/shell/mcp/index.d.ts",
         "import": "./dist/shell/mcp/index.js"

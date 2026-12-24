@@ -40,6 +40,7 @@ import {
   settle,
   task,
 } from "../store/__tests__/core-support"
+import { createFakeSignalTransport } from "../store/testing/fake-signal-transport"
 import { createFakeSource, type FakeSource } from "../store/testing/fake-source"
 import { isPermit } from "../store/sync/flight"
 import type { ViewSpec } from "../store/types"
@@ -1902,5 +1903,74 @@ describe("a rejection with a shortage", () => {
         key: { org: TENANT },
       },
     })
+  })
+})
+
+describe("runtime liveUpdatesLost", () => {
+  const rights = {
+    userId: "00000000-0000-4000-8000-0000000000a1",
+    scopeSets: [],
+    rights: [],
+    members: [],
+    heldContainers: [],
+    dimensionValues: [],
+  }
+
+  /** A runtime that holds the rights channels and never sees them join. */
+  async function offline() {
+    const fake = createFakeSource({ objects: OBJECTS })
+    fake.rightsSnapshot = rights
+    fake.rightsVersion = "1".repeat(64)
+    const transport: DataTransport = async (body) =>
+      ok(
+        await fake.adapter.read(
+          (body.request as { items: unknown }).items as Parameters<
+            SourceAdapter["read"]
+          >[0]
+        )
+      )
+    const signals = createFakeSignalTransport()
+    const runtime = createDataRuntime({
+      catalog: { ...catalogOf(OBJECTS), rightsSnapshot: true },
+      transport,
+      subject: SUBJECT,
+      log: () => {},
+      signals: () => signals,
+    })
+    runtime.onRightsChange(() => {})
+    const seen: boolean[] = []
+    runtime.onLiveUpdatesChange(() => seen.push(runtime.liveUpdatesLost))
+    await settle()
+    expect(signals.subscribed().size).toBeGreaterThan(0)
+    return { runtime, seen }
+  }
+
+  it("tells the subscriber false when disposed during an outage", async () => {
+    vi.useFakeTimers()
+    try {
+      const { runtime, seen } = await offline()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(runtime.liveUpdatesLost).toBe(true)
+      runtime.dispose()
+      expect(runtime.liveUpdatesLost).toBe(false)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(seen).toEqual([true, false])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("says nothing when disposed before the 10 s", async () => {
+    vi.useFakeTimers()
+    try {
+      const { runtime, seen } = await offline()
+      await vi.advanceTimersByTimeAsync(5_000)
+      runtime.dispose()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(runtime.liveUpdatesLost).toBe(false)
+      expect(seen).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

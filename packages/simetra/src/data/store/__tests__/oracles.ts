@@ -493,16 +493,33 @@ export function collectReads(
     depth.set(index, best)
     return true
   }
-  // Читання знімка прав на вимогу події каналу: одне на всі її прохання, не
-  // пізніше за джитер. Прохання, старші за виконане, вдруге не виправдовують.
-  let answeredAsks = 0
-  const answersAsk = (event: StampedEvent, asks: readonly number[]) => {
-    if (event.site !== "S2" || event.reason !== "requirement") return false
-    const open = asks.slice(answeredAsks).filter((at) => at <= event.at)
-    if (!open.some((at) => event.at - at < RIGHTS_ASK_MS)) return false
-    answeredAsks += open.length
-    return true
-  }
+  // Читання знімка прав, яке попросила подія каналу. Прохання відкрите, доки
+  // його не виконало читання прав, що стартувало після нього й дістало
+  // відповідь, — і поза вікном спокою теж; збій лишає його відкритим, бо ядро
+  // читання повторює. Крок часу пересуває годинник одразу на весь свій розмір,
+  // тож мить читання відома з точністю до кроку: читання законне, коли його
+  // крок почався до кінця вікна прохання.
+  let stepStart = Number.NEGATIVE_INFINITY
+  let asksSeen = 0
+  const rightsReads: { event: StampedEvent; asksBefore: number }[] = []
+  const answered = (event: StampedEvent) =>
+    fake.rightsLog.some(
+      (part) => part.request === event.journal && part.response !== undefined
+    )
+  const answersAsk = (event: StampedEvent, asks: readonly number[]) =>
+    event.site === "S2" &&
+    event.reason === "requirement" &&
+    asks.some(
+      (at, n) =>
+        at <= event.at &&
+        stepStart - at < RIGHTS_ASK_MS &&
+        !rightsReads.some(
+          (read) =>
+            read.event.journal < event.journal &&
+            (n < read.asksBefore || at < read.event.at) &&
+            answered(read.event)
+        )
+    )
   const retained: FakeReadLog[] = []
   const collector: ReadCollector = {
     events,
@@ -519,6 +536,12 @@ export function collectReads(
     ],
     idleStep({ quiet, idle, rightsAsked = [] }) {
       let problem: string | undefined
+      for (const event of events.slice(mark))
+        if (
+          event.target.kind === "service" &&
+          event.target.service === "rights"
+        )
+          rightsReads.push({ event, asksBefore: asksSeen })
       if (open && quiet) {
         windowSteps++
         for (const event of events.slice(mark)) {
@@ -537,6 +560,8 @@ export function collectReads(
         }
       }
       mark = events.length
+      stepStart = clock()
+      asksSeen = rightsAsked.length
       // Приховування посеред кроку й відповіді, що осідають після
       // `suspend()`, належать кроку: вікно відкриває лише його кінець.
       open = idle && fake.inFlight === 0 && fake.pending.length === 0
