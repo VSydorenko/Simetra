@@ -10,6 +10,7 @@ import { coreInternals, type CoreSession } from "../core"
 import {
   DEFAULT_CORE_LIMITS,
   type ViewSpec,
+  type ViewHandle,
   type ViewSnapshot,
   type Writer,
 } from "../types"
@@ -20,6 +21,7 @@ import {
   S,
   takeSection,
   TASK,
+  gapStateOf,
   isCard,
   isKeys,
   isPage,
@@ -83,6 +85,16 @@ const sectionsOf = (core: CoreSession, n: number) =>
 
 const stateOf = (snapshot: ViewSnapshot, n: number) =>
   snapshot.rows.find((r) => r.key === key(n))?.state
+
+const gapOf = (
+  core: CoreSession,
+  view: ViewHandle,
+  n: number,
+  object: string = TASK
+) => {
+  const row = view.getSnapshot().rows.find((r) => r.key === key(n))
+  return row === undefined ? undefined : gapStateOf(core, object, row)
+}
 
 const valueOf = (snapshot: ViewSnapshot, n: number, field: string) => {
   const row = snapshot.rows.find((r) => r.key === key(n))
@@ -300,8 +312,8 @@ describe("Writer", () => {
     await settle()
     hold(core, channel(S))
     write(core, (w) => w.markDisconnected())
-    expect(stateOf(view.getSnapshot(), 1)).toBe("stale")
-    expect(stateOf(view.getSnapshot(), 2)).toBe("synced")
+    expect(gapOf(core, view, 1)).toBe("gap")
+    expect(gapOf(core, view, 2)).toBe("synced")
   })
 
   it("marks the stored rows of a released channel when it is held again; a read after the join lifts them", async () => {
@@ -312,14 +324,14 @@ describe("Writer", () => {
     await settle()
     hold(core, channel(S))
     write(core, (w) => w.releaseChannel(channel(S)))
-    expect(stateOf(view.getSnapshot(), 1)).toBe("synced")
+    expect(gapOf(core, view, 1)).toBe("synced")
     hold(core, channel(S))
-    expect(stateOf(view.getSnapshot(), 1)).toBe("stale")
+    expect(gapOf(core, view, 1)).toBe("gap")
     await core.revalidate(TASK, { visibleOnly: false })
-    expect(stateOf(view.getSnapshot(), 1)).toBe("stale")
+    expect(gapOf(core, view, 1)).toBe("gap")
     coreInternals(core).epochs.join(channel(S))
     await core.revalidate(TASK, { visibleOnly: false })
-    expect(stateOf(view.getSnapshot(), 1)).toBe("synced")
+    expect(gapOf(core, view, 1)).toBe("synced")
   })
 
   it("forgets a released channel without rows: holding it again marks nothing", async () => {
@@ -338,13 +350,13 @@ describe("Writer", () => {
     await settle()
     hold(core, channel(S), channel(T))
     write(core, (w) => w.markDisconnected(channel(S)))
-    expect(stateOf(view.getSnapshot(), 1)).toBe("stale")
-    expect(stateOf(view.getSnapshot(), 2)).toBe("synced")
+    expect(gapOf(core, view, 1)).toBe("gap")
+    expect(gapOf(core, view, 2)).toBe("synced")
     write(core, (w) => w.markDisconnected(channel(T)))
     coreInternals(core).epochs.join(channel(S))
     await core.revalidate(TASK, { visibleOnly: false })
-    expect(stateOf(view.getSnapshot(), 1)).toBe("synced")
-    expect(stateOf(view.getSnapshot(), 2)).toBe("stale")
+    expect(gapOf(core, view, 1)).toBe("synced")
+    expect(gapOf(core, view, 2)).toBe("gap")
   })
 
   it("keeps the mark of the old channel when a marked row moves and only the new channel joins", async () => {
@@ -361,10 +373,10 @@ describe("Writer", () => {
     coreInternals(core).epochs.join(channel(T))
     await core.revalidate(TASK, { visibleOnly: false })
     // Пропущене в каналі S ще не відновлено: позначка лишається.
-    expect(stateOf(view.getSnapshot(), 1)).toBe("stale")
+    expect(gapOf(core, view, 1)).toBe("gap")
     coreInternals(core).epochs.join(channel(S))
     await core.revalidate(TASK, { visibleOnly: false })
-    expect(stateOf(view.getSnapshot(), 1)).toBe("synced")
+    expect(gapOf(core, view, 1)).toBe("synced")
   })
 
   it("marks an unscoped object on the channel with ZERO_UUID for kind and scope", async () => {
@@ -397,10 +409,10 @@ describe("Writer", () => {
     })
     hold(core, zero)
     write(core, (w) => w.markDisconnected(zero))
-    expect(stateOf(view.getSnapshot(), 1)).toBe("stale")
+    expect(gapOf(core, view, 1, "Catalog.Note")).toBe("gap")
     coreInternals(core).epochs.join(zero)
     await core.revalidate("Catalog.Note", { visibleOnly: false })
-    expect(stateOf(view.getSnapshot(), 1)).toBe("synced")
+    expect(gapOf(core, view, 1, "Catalog.Note")).toBe("synced")
   })
 
   it("refuses every writer method once its commit has ended", () => {
@@ -1427,10 +1439,9 @@ describe("revalidate", () => {
     expect(fake.log.slice(reads).flatMap((r) => keysOf(r.query))).toEqual([
       key(1),
     ])
-    expect(shown.getSnapshot().rows[0]).toMatchObject({
-      state: "stale",
-      values: { title: "new1" },
-    })
+    expect(valueOf(shown.getSnapshot(), 1, "title")).toBe("new1")
+    expect(gapOf(core, shown, 1)).toBe("gap")
+    expect(gapOf(core, hidden, 2)).toBe("gap")
     expect(valueOf(hidden.getSnapshot(), 2, "title")).toBe("t2")
   })
 
