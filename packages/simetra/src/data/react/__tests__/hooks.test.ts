@@ -355,6 +355,25 @@ describe("useRows", () => {
     expect(rowsOf(view.last())).toEqual(["t1", "t2"])
   })
 
+  it("reads a window of a full object when asked, as a view of its own", async () => {
+    const { fake, runtime } = makeRuntime({ residency: { [TASK]: "full" } })
+    seed(fake, 1, 2)
+    const asked: { residency?: "window" } = {}
+    const view = mount(createRuntimeHolder(runtime), () => ({
+      list: useRows({ object: TASK }),
+      picker: useRows({ object: TASK, ...asked }),
+    }))
+    await flush()
+    expect(view.last().picker.strategy).toBe("full")
+    asked.residency = "window"
+    view.rerender()
+    await flush()
+    expect(view.last().picker.strategy).toBe("window")
+    expect(rowsOf(view.last().picker)).toEqual(["t1", "t2"])
+    expect(view.last().list.strategy).toBe("full")
+    expect(rowsOf(view.last().list)).toEqual(["t1", "t2"])
+  })
+
   it("throws data.provider-missing for a hook without a provider", () => {
     expect(() =>
       renderToString(
