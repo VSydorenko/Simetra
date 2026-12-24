@@ -1,0 +1,12 @@
+{
+  "id": "5715436b-a97a-41be-a87f-ad6e9d3d5d9a",
+  "kind": "Catalog",
+  "name": "OrgRoles",
+  "physicalName": "org_roles",
+  "kindLabel": "org_roles",
+  "scope": "org",
+  "title": {
+    "en": "Organization roles"
+  },
+  "role": "rightsRoles"
+}

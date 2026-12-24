@@ -245,12 +245,15 @@ export function requestEpoch(
  */
 export interface ServerPort {
   /** Sends one `run` request of one operation; resolves with the raw value. */
-  run(request: {
-    operation: WireOperation
-    kernels: Record<string, string>
-    /** The row version epoch of the `expectedVersion` of the request; absent — not known. */
-    versionEpoch?: string
-  }): Promise<unknown>
+  run(
+    request: {
+      operation: WireOperation
+      kernels: Record<string, string>
+      /** The row version epoch of the `expectedVersion` of the request; absent — not known. */
+      versionEpoch?: string
+    },
+    options?: RequestOptions
+  ): Promise<unknown>
   /**
    * Sends one `read` request through the Server Function: the parts of the
    * objects it serves and the parts without an object. The adapter of those
@@ -281,6 +284,19 @@ export type CoreRunResult =
       epoch: string
     }
   | { ok: false; error: CommandError }
+
+/** What the core passes to every {@link CoreSource.run}. */
+export interface RunOptions {
+  /** As {@link ReadOptions.sleep}. */
+  readonly sleep: ReadOptions["sleep"]
+  /**
+   * The deadline of the request, counted by `sleep` from its sending
+   * (`limits.runTimeoutMs`): past it the request is aborted and the outcome is
+   * `command.timeout` with `fate: "unknown"`. Without it (a source called
+   * directly by a test) the write waits without a limit.
+   */
+  readonly runTimeoutMs?: number
+}
 
 /** What the core passes to every {@link CoreSource.read}. */
 export interface ReadOptions {
@@ -440,7 +456,7 @@ export interface CoreSource {
    * missing or `null` included — is `command.internal` with `fate:
    * "applied"`: the server committed; a refused request is its error.
    */
-  run(part: RunPart): Promise<CoreRunResult>
+  run(part: RunPart, options?: RunOptions): Promise<CoreRunResult>
   /**
    * Closes the read limiter of the source (session close): a read still
    * queued never goes out and rejects with {@link ReadLimiterClosed}, as does
@@ -662,29 +678,33 @@ export function createCoreSource(
   let closed = false
 
   /**
-   * Відповідь запиту або кінець чекання: межа часу чи закриття сесії. Обидва
-   * скасовують запит і звільняють місце обмежувача, бо чекає саме його задача.
-   * Пізня відповідь нікуди не йде: змагання вже вирішене.
+   * Відповідь запиту або кінець чекання: межа часу чи закриття сесії. Кінець
+   * чекання скасовує запит причиною `late` чи `onClose` і звільняє місце
+   * обмежувача, бо чекає саме його задача. Пізня відповідь нікуди не йде:
+   * змагання вже вирішене. Без `onClose` закриття лише знімає межу, а запит
+   * летить далі.
    */
-  const answered = async (
-    request: (options?: RequestOptions) => Promise<WireReadParts>,
-    { sleep, readTimeoutMs }: ReadOptions
-  ): Promise<WireReadParts> => {
-    if (readTimeoutMs === undefined) return request()
+  const answered = async <T>(
+    request: (options?: RequestOptions) => Promise<T>,
+    sleep: ReadOptions["sleep"],
+    timeoutMs: number | undefined,
+    late: CommandError,
+    onClose?: () => Error
+  ): Promise<T> => {
+    if (timeoutMs === undefined) return request()
     const abort = new AbortController()
     const done = new AbortController()
     try {
       return await Promise.race([
         request({ signal: abort.signal }),
-        sleep(readTimeoutMs, done.signal).then(() => {
+        sleep(timeoutMs, done.signal).then(() => {
           // Сон будить і відповідь (`done`): тоді змагання вже вирішене, і
           // скасовувати нема чого.
-          if (!done.signal.aborted)
-            abort.abort(
-              closed
-                ? new ReadLimiterClosed()
-                : new CommandFailure({ code: "command.timeout" })
-            )
+          if (!done.signal.aborted) {
+            if (closed && onClose === undefined)
+              return new Promise<never>(() => {})
+            abort.abort(closed ? onClose!() : new CommandFailure(late))
+          }
           throw abort.signal.reason
         }),
       ])
@@ -736,7 +756,10 @@ export function createCoreSource(
                   live.map((i) => wires[i]!),
                   requestOptions
                 ),
-              options
+              options.sleep,
+              options.readTimeoutMs,
+              { code: "command.timeout" },
+              () => new ReadLimiterClosed()
             )
       })
     } catch (error) {
@@ -876,7 +899,7 @@ export function createCoreSource(
       closed = true
       limiter.close()
     },
-    async run(part) {
+    async run(part, options) {
       const { operation } = part
       const entry = index.byRef.get(
         `${operation.object.kind}.${operation.object.name}`
@@ -894,14 +917,26 @@ export function createCoreSource(
       if (!versions.ok) return versions
       // Хеш ядра лише об'єкта операції: за ним сервер звіряє контракт, з
       // яким клієнт зібрав команду (`client-data.md` «Звірка сумісності й контракт сесії»). Запис не займає слота читання.
+      const request = (requestOptions?: RequestOptions) =>
+        server.run(
+          {
+            operation: mapped.value,
+            kernels: { [entry.id]: entry.kernelHash },
+            ...(versions.epoch === undefined
+              ? {}
+              : { versionEpoch: versions.epoch }),
+          },
+          requestOptions
+        )
+      // Закриття запису не скасовує: він міг ще не дійти до сервера, а людина
+      // вже натиснула «Зберегти».
       const answer = await answerOf(() =>
-        server.run({
-          operation: mapped.value,
-          kernels: { [entry.id]: entry.kernelHash },
-          ...(versions.epoch === undefined
-            ? {}
-            : { versionEpoch: versions.epoch }),
-        })
+        options === undefined
+          ? request()
+          : answered(request, options.sleep, options.runTimeoutMs, {
+              code: "command.timeout",
+              fate: "unknown",
+            })
       )
       return answer.ok ? decodeRun(entry, operation, answer.value) : answer
     },

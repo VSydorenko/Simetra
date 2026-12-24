@@ -68,6 +68,82 @@ const withJitter = async (jitter: Jitter, replay: () => Promise<unknown>) => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // Ж4 (сид 1724621578, #1347): межа часу двох записів минула одним ходом.
+  // Перечитування ключа стало в журнал читань раніше, ніж модель почула
+  // осідання, тож вона вважала зайнятий ним ключ вільним.
+  it("the re-read after the deadline of a write holds the key by the model", async () => {
+    const steps: Step[] = [
+      { t: "own", high: false, scope: 0, again: false },
+      { t: "churn", v: 0, scroll: false },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "time", ms: 5000 },
+      { t: "follow", pick: 0 },
+      { t: "purgeScope", org: false, scope: 0 },
+      { t: "return", minAge: 1000 },
+      { t: "ownFirst", scope: 0 },
+      { t: "sub", v: 0 },
+      { t: "overwrite", pick: 0 },
+    ]
+    resetWriteCounters()
+    await withJitter(1724621578, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "burial",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+    )
+    expect(writeCounters.pastDeadline).toBe(2)
+  })
+
+  // Ж4 (сид 1090719234, #1347): межа часу двох записів минула разом, тож
+  // перечитування обох ключів пішли одним запитом. Готова частина одного ключа
+  // ще не відповідь: ядро чекає всього запиту, а модель вважала ключ вільним.
+  it("a re-read sharing its request with another key holds its key until the whole answer", async () => {
+    const steps: Step[] = [
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "update", k: 2, lazy: false, base: 0 },
+      { t: "mark", k: 1, mark: false, base: 0 },
+      { t: "run", pick: 0, how: "forbidden", at: 0 },
+      { t: "preload", v: 0, short: false },
+      { t: "sub", v: 0 },
+      { t: "markViews", v: 0, one: false, needs: false, news: false },
+      { t: "sub", v: 0 },
+      { t: "follow", pick: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "sub", v: 0 },
+      { t: "time", ms: 5000 },
+      { t: "mark", k: 0, mark: false, base: 0 },
+    ]
+    resetWriteCounters()
+    await withJitter(1090719234, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+    )
+    expect(writeCounters.pastDeadline).toBe(2)
+  })
+
   // Ж4 (сид 1, прогін 617): позначка
   // stale-client лягла, поки перечитування підтвердження відмови чекало
   // обмежувача читань. Ядро більше не шле читань застарілого об'єкта (ядро

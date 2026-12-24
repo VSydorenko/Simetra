@@ -1,0 +1,14 @@
+{
+  "id": "a610adf6-caee-41ce-9fc9-8f83cbf63e97",
+  "kind": "Catalog",
+  "name": "Deal",
+  "physicalName": "deal",
+  "kindLabel": "deal",
+  "scope": "org",
+  "title": {
+    "en": "Deals"
+  },
+  "numbering": {
+    "autonumber": false
+  }
+}

@@ -343,6 +343,15 @@ describe("core model", () => {
         writeCounters.fieldsRefusals,
         "no conflict fields from the fake's CAS (pinned)"
       ).toBeGreaterThan(0)
+      // Межа часу запису: сервер виконав запис пізніше за неї або відмовив йому.
+      expect(
+        writeCounters.lateCommitted,
+        "no write committed past its deadline (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.lateRefused,
+        "no write refused past its deadline (pinned)"
+      ).toBeGreaterThan(0)
       // Версія черги (`client-write.md` «Черга ключа запису й доказ бази»): зрушена
       // власним записом, двома й більше, і лишена — за причиною. Базу з
       // показаного поля цей раннер не бере: «базу передано» судить модель журналу.

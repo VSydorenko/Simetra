@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
@@ -12,6 +12,7 @@ import type {
   AgentOauth,
   AgentOauthKeys,
   AgentOauthOptions,
+  AgentTenant,
 } from "../../src/shell/agent-oauth/contract"
 import { agentOauthOver } from "../../src/shell/agent-oauth/core"
 import { withAgentOauth } from "../../src/shell/agent-oauth/mount"
@@ -63,8 +64,29 @@ export const requestIdOf = (request: Request): string =>
 type Provider = ReturnType<typeof createAgentOauthProvider>
 type VerifySession = AgentOauthOptions["verifySession"]
 
+type Tenants = Parameters<AgentOauth["interaction"]>[0]["tenants"]
+
+/** Тенанти, спільні для людей стенда: список host-а, який тест міняє на ходу. */
+export class TenantList {
+  private items: AgentTenant[] = []
+  /** Новий тенант у списку; повертає його `id`. */
+  add(label = "Tenant"): string {
+    const id = randomUUID()
+    this.items.push({ id, label })
+    return id
+  }
+  remove(id: string): void {
+    this.items = this.items.filter((t) => t.id !== id)
+  }
+  /** Функція host-а для `Stand.app`. */
+  readonly of = async (): Promise<readonly AgentTenant[]> => this.items
+}
+
+/** Те, що потрібно браузеру: Fetch-обробник застосунку. */
+export type FetchHandler = (request: Request) => Promise<Response>
+
 /** Застосунок стенду: Fetch-обробник плюс його ядро й API взаємодії. */
-export type App = ((request: Request) => Promise<Response>) & {
+export type App = FetchHandler & {
   provider: Provider
   core: AgentOauth
   api: AgentInteraction
@@ -85,11 +107,11 @@ export interface Stand {
   docs: Map<string, string>
   hits: Map<string, number>
   provider(o?: Partial<AgentOauthProviderOptions>): Provider
-  /** `requiresTenant` — прапорець застосунку з видами скоупу (Р-F4-4); типово `false`. */
+  /** `tenants` — функція host-а (Р-1309-1); типово `null`, застосунок без видів скоупу. */
   app(
     provider: Provider,
     o?: {
-      requiresTenant?: boolean
+      tenants?: Tenants
       /** Підміна сесії Better Auth (тест збою моста); типово — справжня. */
       verifySession?: VerifySession
     }
@@ -229,9 +251,7 @@ async function standOn(
         },
         keys
       )
-      const api = core.interaction({
-        requiresTenant: o.requiresTenant ?? false,
-      })
+      const api = core.interaction({ tenants: o.tenants ?? null })
       const handler = withAgentOauth(
         async (request: Request) => {
           const { pathname } = new URL(request.url)
@@ -333,15 +353,15 @@ export class Jar {
 /**
  * Браузер людини: cookie-jar за `Path` і сесія Better Auth. Запити йдуть у
  * застосунок без ручних cookie; `with` — той самий браузер на іншому
- * застосунку стенду (інший `requiresTenant`).
+ * застосунку (інші `tenants`).
  */
-export class Browser {
+export class Browser<A extends FetchHandler = App> {
   userId: string | undefined
   constructor(
-    readonly app: App,
+    readonly app: A,
     readonly jar = new Jar()
   ) {}
-  with(app: App): Browser {
+  with<B extends FetchHandler>(app: B): Browser<B> {
     const other = new Browser(app, this.jar)
     other.userId = this.userId
     return other
@@ -393,7 +413,7 @@ export const pkce = () => {
 }
 
 export interface Flow {
-  browser: Browser
+  browser: Browser<FetchHandler>
   verifier: string
   uid: string
   clientId: string
@@ -419,9 +439,9 @@ export function authorizeUrl(
 }
 
 export async function authorize(
-  app: App,
+  app: FetchHandler,
   o: { clientId: string; redirectUri: string; scope?: string; prompt?: string },
-  browser = new Browser(app)
+  browser: Browser<FetchHandler> = new Browser(app)
 ): Promise<{ res: Response; flow?: Flow }> {
   const { verifier, challenge } = pkce()
   const res = await browser.fetch(
@@ -448,7 +468,7 @@ export async function interactionView(flow: Flow) {
 export function postInteraction(
   flow: Flow,
   body: { action: "consent" | "abort"; csrf?: string; tenant?: string },
-  browser: Browser = flow.browser
+  browser: Browser<FetchHandler> = flow.browser
 ): Promise<Response> {
   return browser.fetch(agentConnectPath(flow.uid), {
     method: "POST",
@@ -470,7 +490,7 @@ export async function resume(flow: Flow, consent: Response): Promise<string> {
 }
 
 export async function tokenPost(
-  app: App,
+  app: FetchHandler,
   form: Record<string, string | string[]>
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const params = new URLSearchParams()
@@ -539,7 +559,7 @@ export async function connectAgent(
 }
 
 export const exchange = (
-  app: App,
+  app: FetchHandler,
   login: Pick<Login, "code" | "flow">,
   resource: string | string[] = RESOURCE
 ) =>
@@ -553,7 +573,7 @@ export const exchange = (
   })
 
 export const refresh = (
-  app: App,
+  app: FetchHandler,
   clientId: string,
   refreshToken: string,
   resource: string | string[] | undefined = RESOURCE

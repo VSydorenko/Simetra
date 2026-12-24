@@ -1,6 +1,7 @@
 import {
   COMMAND_CORE_ERRORS,
   NUMBERING_ERRORS,
+  REOPEN_WITHOUT_POST,
   STORAGE_ERRORS,
   STORAGE_REASONS,
   type CommandError,
@@ -75,13 +76,6 @@ export function withObject(
   if (error.path === undefined && error.attributes === undefined) return error
   return { ...error, object: refOf(object) }
 }
-
-/**
- * Причина `23503` відкладеного FK реєстратора й ранньої відмови T3
- * (`docs/architecture/posting.md` «Операції й пакет», «Ядра проведення»): одне
- * джерело для мапінгу і фази повторного відкриття.
- */
-export const REOPEN_WITHOUT_POST = "reopen-without-post"
 
 const E = COMMAND_CORE_ERRORS
 const FORBIDDEN_REASONS = valuesOf(E.forbidden)

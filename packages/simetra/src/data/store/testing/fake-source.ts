@@ -1,6 +1,8 @@
 import {
+  COMMAND_CORE_ERRORS,
   CommandFailure,
   LIMIT_REASONS,
+  REOPEN_WITHOUT_POST,
   catalogIndex,
   encodeRow,
   errorToWire,
@@ -8,6 +10,7 @@ import {
   dataRequestSchema,
   operationFromWire,
   operationSchema,
+  postAction,
   readPartFromWire,
   readQuerySchema,
   readResultToWire,
@@ -29,6 +32,7 @@ import {
   type ReadQuery,
   type ReadRows,
   type RightsSnapshot,
+  type WireOperation,
   type ServerReadQuery,
   type WireReadParts,
   type WireReadResult,
@@ -71,6 +75,16 @@ import type { Key, ObjectName, ServerRow, Values } from "../types"
  * його читання»). Відповідь доходить і тоді, коли викликача вже немає:
  * захист від пізніх відповідей тримає ядро, а не транспорт (звіт спайку §2).
  */
+
+/** A `run` request as the fake serves it: one operation or a batch, as T3 takes. */
+export type FakeRunRequest = Omit<
+  Parameters<ServerPort["run"]>[0],
+  "operation"
+> &
+  (
+    | { readonly operation: WireOperation }
+    | { readonly batch: readonly WireOperation[] }
+  )
 
 /** An object as the fake takes it: a reference or `"<kind>.<name>"`. */
 export type FakeObject = MetadataRef | ObjectName
@@ -183,9 +197,20 @@ export interface FakeSource {
    * {@link adapter}'s own, so the `version` part answers {@link snapshotHash}
    * and {@link kernelHashes} in the request of the adapter's parts. Every
    * refusal of `run` comes before the write, from a rolled-back transaction:
-   * `fate: "not_applied"`; see {@link afterWrite} for the other ends.
+   * `fate: "not_applied"`; see {@link afterWrite} for the other ends. A batch
+   * is served whole or not at all; an operation without `expectedVersion`
+   * takes the version the earlier one left on its key. An object whose
+   * catalog entry has the `post` operation is posted and unposted by the state
+   * rules of the server; its movements are not modelled.
    */
-  readonly server: ServerPort
+  readonly server: Omit<ServerPort, "run"> & {
+    run(request: FakeRunRequest): Promise<unknown>
+  }
+  /**
+   * The posting hook of the application refuses every `post` and `unpost`
+   * with `shortage` (the fake has no balances to judge). Default `false`.
+   */
+  postingRefuses: boolean
   /**
    * How the server ends each `run` it serves (`docs/architecture/client-write.md` «Помилки»); `undefined` —
    * its answer. Otherwise the write commits and the answer is lost:
@@ -574,6 +599,10 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     return { history, current }
   }
 
+  // Скасування записів поточного `run`: відмова пізнішої операції пакета
+  // відкочує й ранішу, як транзакція сервера.
+  let rollback: (() => void)[] = []
+
   const write = (object: FakeObject, key: Key, values: Values): number => {
     const entry = entryOf(object)
     const table = tableOf(object)
@@ -584,6 +613,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       value: { ...values, [entry.keyName]: key, [entry.versionName]: version },
     })
     table.set(key, history)
+    rollback.push(() => history.pop())
     return version
   }
 
@@ -825,7 +855,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     object: FakeObject,
     id: Key,
     version: number,
-    operation: "create" | "update" | "markDeletion",
+    operation: Operation["action"],
     previousVersion: number | null
   ) => {
     const entry = entryOf(object)
@@ -838,8 +868,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     )
     const scope = scopeOf(entry, values)
     return {
-      // Дії фейка (`create`, `update`, `markDeletion`) рядок лишають; хуків
-      // запису він не має.
+      // Кожна дія фейка рядок лишає; хуків запису він не має.
       operations: [
         {
           row: encodeRow(entry, row),
@@ -886,8 +915,14 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     return answerOf(op.object, id, version, "create", null)
   }
 
-  /** Запис, як його виконав би сервер: `create` чи `update` зі звіркою версії. */
-  const runWrite = (request: Parameters<ServerPort["run"]>[0]) => {
+  const invalid = (reason: string, object: MetadataRef) =>
+    new CommandFailure({ code: "command.invalid", reason, object })
+
+  /**
+   * Запис, як його виконав би сервер: операції пакета по черзі, одним тактом
+   * успіху чи відмови.
+   */
+  const runWrite = (request: FakeRunRequest) => {
     // Конверт — справжньою схемою T0: зайве поле чи не-епоха дістали б
     // відмову й від сервера.
     const envelope = dataRequestSchema.shape.request.safeParse({
@@ -895,7 +930,80 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       ...request,
     })
     if (!envelope.success) throw new CommandFailure({ code: "command.invalid" })
-    const decoded = operationFromWire(index, request.operation)
+    const wires = "batch" in request ? request.batch : [request.operation]
+    const ops = wires.map((wire) => decodeRun(request, wire))
+    judgeChain(ops)
+    // Версія, яку лишила остання операція над ключем (носій версій T3).
+    const chain = new Map<string, number>()
+    const answers = ops.map((op, at) => {
+      const answer = runOne(op, {
+        chain,
+        postFollows: ops
+          .slice(at + 1)
+          .some((o) => o.action === "post" && "id" in op && o.id === op.id),
+      })
+      const { id, version } = answer.changes[0]!
+      chain.set(`${op.object.kind}.${op.object.name}:${id}`, version)
+      return answer
+    })
+    // Епоху T3 звіряє раз, після всіх операцій, і лише коли хоч одна несе
+    // власну версію (`commandTransaction`): її відмова `currentVersion` не має.
+    const versioned = ops.find(hasOwnVersion)
+    if (
+      versioned !== undefined &&
+      request.versionEpoch !== undefined &&
+      request.versionEpoch !== primaryEpoch
+    )
+      throw new CommandFailure({
+        code: "command.conflict",
+        reason: "version",
+        object: versioned.object,
+      })
+    return {
+      operations: answers.flatMap((a) => a.operations),
+      changes: answers.flatMap((a) => a.changes),
+      epoch: fake.epoch,
+    }
+  }
+
+  const hasOwnVersion = (op: Operation) =>
+    "expectedVersion" in op && op.expectedVersion !== undefined
+
+  /** Операцію `update` судять її поля, а не версія (ADR-0096). */
+  // Для `beforeWrite` T3 шле `p_expected_values = NULL` — звірка версії.
+  const judgedByFields = (op: Operation) =>
+    op.action === "update" &&
+    op.expectedValues !== undefined &&
+    !beforeWrite.has(nameOf(entryOf(op.object)))
+
+  /**
+   * Правило ланцюга версій пакета, до першого запису: операція без власної
+   * версії успадковує її лише від операції, чию версію звірено, а з базою
+   * полів — не успадковує зовсім.
+   */
+  const judgeChain = (ops: readonly ReturnType<typeof decodeRun>[]) => {
+    const verified = new Map<string, boolean>()
+    for (const op of ops) {
+      const id = `${nameOf(entryOf(op.object))}:${op.id}`
+      if (op.action === "create") {
+        verified.set(id, true)
+        continue
+      }
+      const based = op.action === "update" && op.expectedValues !== undefined
+      if (!hasOwnVersion(op) && (based || verified.get(id) !== true))
+        throw new CommandFailure({
+          code: "command.invalid",
+          path: "expectedVersion",
+          pathKind: "structural",
+          object: op.object,
+        })
+      if (hasOwnVersion(op)) verified.set(id, !judgedByFields(op))
+    }
+  }
+
+  /** Операція дроту після перевірок, які сервер робить до бази. */
+  const decodeRun = (request: FakeRunRequest, wire: WireOperation) => {
+    const decoded = operationFromWire(index, wire)
     if (!decoded.ok) {
       throw new CommandFailure(
         "invalid" in decoded
@@ -914,13 +1022,15 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         pathKind: "structural",
       })
     }
+    const entry = entryOf(op.object)
+    const posting = op.action === "post" || op.action === "unpost"
     if (
       op.action !== "update" &&
       op.action !== "create" &&
-      op.action !== "markDeletion"
+      op.action !== "markDeletion" &&
+      !(posting && entry.operationFacts?.[op.action] !== undefined)
     )
-      throw new Error("fake: only create, update and markDeletion are served")
-    const entry = entryOf(op.object)
+      throw new Error(`fake: ${op.action} of ${nameOf(entry)} is not served`)
     if (request.kernels[entry.id] !== entry.kernelHash) {
       throw new CommandFailure({ code: "command.stale-client" })
     }
@@ -934,16 +1044,30 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       if (rows.some((line) => Object.keys(line).some((f) => !allowed.has(f))))
         throw new CommandFailure({ code: "command.stale-client" })
     }
+    return op as Extract<
+      Operation,
+      { action: "create" | "update" | "markDeletion" | "post" | "unpost" }
+    >
+  }
+
+  /** Одна операція пакета: звірка версії й стану, потім запис. */
+  const runOne = (
+    op: ReturnType<typeof decodeRun>,
+    {
+      chain,
+      postFollows,
+    }: { chain: ReadonlyMap<string, number>; postFollows: boolean }
+  ) => {
+    const entry = entryOf(op.object)
     if (op.action === "create") return runCreate(op)
     const { current } = liveRow(op.object, op.id)
     const currentVersion = current[entry.versionName] as number
-    // ADR-0096: для `beforeWrite` T3 шле `p_expected_values = NULL` — звірка
-    // версії; інакше поля перевіряються замість версії.
-    const byFields =
-      op.action === "update" &&
-      op.expectedValues !== undefined &&
-      !beforeWrite.has(nameOf(entry))
-    if (!byFields && currentVersion !== op.expectedVersion) {
+    const byFields = judgedByFields(op)
+    // Без власної версії — та, яку лишила попередня над ключем; що вона є,
+    // доводить `judgeChain`.
+    const expectedVersion =
+      op.expectedVersion ?? chain.get(`${nameOf(entry)}:${op.id}`)
+    if (!byFields && currentVersion !== expectedVersion) {
       throw new CommandFailure({
         code: "command.conflict",
         reason: "version",
@@ -951,7 +1075,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       })
     }
     if (byFields) {
-      const differs = Object.entries(op.expectedValues!).some(
+      const { expectedValues } = op as Extract<Operation, { action: "update" }>
+      const differs = Object.entries(expectedValues!).some(
         ([name, base]) =>
           JSON.stringify(current[name] ?? null) !== JSON.stringify(base ?? null)
       )
@@ -963,17 +1088,32 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         })
       }
     }
-    // Після звірки фази, як у T3 (`commandTransaction`): її відмова несе
-    // `currentVersion`, а відмова за епохою — ні.
-    if (
-      request.versionEpoch !== undefined &&
-      request.versionEpoch !== primaryEpoch
-    )
-      throw new CommandFailure({
-        code: "command.conflict",
-        reason: "version",
-        object: op.object,
+    // Стан проведення — за фактами каталогу, як у ядер сервера.
+    const { column } = postAction.transition!
+    const posts = entry.operationFacts?.post !== undefined
+    const posted = posts && current[column] === true
+    const { posted: isPosted, notPosted, deletionMarked } = COMMAND_CORE_ERRORS
+    if (op.action === "post" || op.action === "unpost") {
+      if (op.action === "post" && posted)
+        throw invalid(isPosted.reason, op.object)
+      if (op.action === "post" && current.deletionMark === true)
+        throw invalid(deletionMarked.reason, op.object)
+      if (op.action === "unpost" && !posted)
+        throw invalid(notPosted.reason, op.object)
+      if (fake.postingRefuses)
+        throw new CommandFailure({
+          code: "command.rejected",
+          reason: "shortage",
+        })
+      const version = write(op.object, op.id, {
+        ...current,
+        [column]: op.action === "post",
       })
+      return answerOf(op.object, op.id, version, op.action, currentVersion)
+    }
+    if (posted && op.action === "markDeletion")
+      throw invalid(isPosted.reason, op.object)
+    if (posted && !postFollows) throw invalid(REOPEN_WITHOUT_POST, op.object)
     if (op.action === "markDeletion") {
       const marked = write(op.object, op.id, {
         ...current,
@@ -981,7 +1121,12 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       })
       return answerOf(op.object, op.id, marked, "markDeletion", currentVersion)
     }
-    const version = write(op.object, op.id, { ...current, ...op.values })
+    const version = write(op.object, op.id, {
+      ...current,
+      ...op.values,
+      // Повторне відкриття: проводить знову `post` далі в пакеті.
+      ...(posted ? { [column]: false } : {}),
+    })
     // Масив ТЧ — повна заміна: рядок поза масивом зникає (`server-command.md` «Повні масиви ТЧ»). Наявний
     // рядок зберігає колонку, якої елемент не несе, як `UPDATE` ядра бази.
     for (const [section, rows] of Object.entries(op.tabularSections ?? {})) {
@@ -999,6 +1144,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         })),
       })
       lines.set(id, history)
+      rollback.push(() => history.pop())
     }
     return answerOf(
       op.object,
@@ -1012,11 +1158,14 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   }
 
   /** `run` as the server ends it: a refusal rolls back, {@link FakeSource.afterWrite} — after the commit. */
-  const serveRun = (request: Parameters<ServerPort["run"]>[0]) => {
+  const serveRun = (request: FakeRunRequest) => {
     let value: ReturnType<typeof runWrite>
+    rollback = []
     try {
       value = runWrite(request)
     } catch (error) {
+      // Лічильник версій назад не йде, як і послідовність бази.
+      for (const undo of rollback.reverse()) undo()
       if (error instanceof CommandFailure)
         throw new CommandFailure({ ...error.error, fate: "not_applied" })
       throw error
@@ -1292,7 +1441,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     server: {
       // Запис і відповідь — мікрозадачею: викликач, як і з транспортом,
       // не бачить результату синхронно.
-      run: (request) => Promise.resolve().then(() => serveRun(request)),
+      run: (request: FakeRunRequest) =>
+        Promise.resolve().then(() => serveRun(request)),
       read: adapter.read,
     },
     get requests() {
@@ -1304,6 +1454,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     get clock() {
       return clock
     },
+    postingRefuses: false,
     responseRows: init.responseRows ?? Infinity,
     mode: init.mode ?? "auto",
     hold: undefined,

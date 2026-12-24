@@ -7,7 +7,7 @@ import type Provider from "oidc-provider"
 import { defaultSink, isCanonicalOrigin } from "simetra/server"
 import { toFetchHandler } from "srvx/node"
 import type { AgentOauth, AgentOauthKeys, AgentOauthOptions } from "./contract"
-import { createAgentInteraction } from "./interaction"
+import { createAgentInteraction, type TenantsOf } from "./interaction"
 import { checkedKeys, KEY_OPTIONS, KEYS_REQUIRED } from "./key-env"
 import { agentInputHashKey, ephemeralKeys } from "./keys"
 import { createAgentOauthProvider } from "./provider"
@@ -29,7 +29,7 @@ export function agentOauthOver(
     fetch: guardedFetch(origin, toFetchHandler(provider.callback())),
     verifyAgentToken: ({ requiresTenant }) =>
       createVerifyAgentToken({ provider, pool, requiresTenant }),
-    interaction: ({ requiresTenant }) =>
+    interaction: (options) =>
       createAgentInteraction({
         provider,
         pool,
@@ -37,10 +37,25 @@ export function agentOauthOver(
         cookieKeys: keys.cookieKeys,
         // Метод об'єкта host-а, а не відірвана функція: він може читати `this`
         verifySession: (headers) => o.verifySession(headers),
-        requiresTenant,
+        tenants: tenantsOption(options),
       }),
     inputHashKey: () => agentInputHashKey(keys),
   }
+}
+
+// Лише літерал `null` — застосунок без видів скоупу: пропущена опція інакше
+// тихо вимкнула б вибір тенанта й дала б грант без закріплення
+function tenantsOption(
+  options: Parameters<AgentOauth["interaction"]>[0]
+): TenantsOf | null {
+  const { tenants } = options
+  if (tenants === null) return null
+  if (typeof tenants !== "function")
+    throw new Error(
+      "tenants of AgentOauth.interaction is neither a function nor null: the consent needs the tenants of the signed-in user. Pass a function that returns them as { id, label }, or the literal null in an application without scope kinds. (agent-oauth.tenants-invalid)"
+    )
+  // Як `verifySession`: функція може читати `this` об'єкта опцій
+  return (user) => tenants.call(options, user)
 }
 
 // Хибне значення тут означало б сервер, який стартує й далі відмовляє на

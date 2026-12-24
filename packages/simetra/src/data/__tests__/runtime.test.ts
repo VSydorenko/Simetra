@@ -872,6 +872,7 @@ describe("runtime core", () => {
 
   it.each([
     "readTimeoutMs",
+    "runTimeoutMs",
     "releaseDelayMs",
     "preloadTtlMs",
     "revalidateIntervalMs",
