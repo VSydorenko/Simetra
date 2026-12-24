@@ -143,6 +143,14 @@ describe("createAgentOauth", () => {
     }
   )
 
+  // Свіжий екземпляр: ключі, які лишив інший випадок, сховали б подію
+  it("makes no keys of the process when the start is refused", async () => {
+    vi.resetModules()
+    expect(
+      await startRefusal({ origin: "https://app.test/", keys: "process" })
+    ).toContain("(agent-oauth.origin-invalid)")
+  })
+
   it("reports no keys of the process when the host gave its own", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
     vi.resetModules()
