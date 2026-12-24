@@ -68,6 +68,51 @@ const withJitter = async (jitter: Jitter, replay: () => Promise<unknown>) => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // Ж4 (сид 1208104117, #1427): перечитування ключа стояло в черзі обмежувача за
+  // читаннями прокрутки. Крок спинявся, не відповівши на всі свої читання, і
+  // модель бачила вільний слот, якого черга ще не взяла: ключ здавався вільним.
+  it("a re-read queued behind the reads of a scroll holds the key by the model", async () => {
+    const steps: Step[] = [
+      { t: "race", group: 5, settle: "now" },
+      { t: "hide", org: false, k: 0 },
+      { t: "unsub", v: 0, release: true },
+      { t: "answer", pick: 1, how: "missing", at: 0 },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "mark", k: 0, mark: true, base: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "churn", v: 0, scroll: true },
+      { t: "answer", pick: 2, how: "ok", at: 0 },
+      { t: "churn", v: 0, scroll: true },
+      { t: "update", k: 1, lazy: false, base: 0 },
+      { t: "suspend" },
+      { t: "mark", k: 1, mark: false, base: 0 },
+      { t: "churn", v: 0, scroll: true },
+    ]
+    resetWriteCounters()
+    await withJitter(1208104117, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+    )
+    expect(
+      writeCounters.rereads.wait.pending,
+      "no mutation waited for a re-read"
+    ).toBeGreaterThan(0)
+  })
+
   // Ж4 (сид 1724621578, #1347): межа часу двох записів минула одним ходом.
   // Перечитування ключа стало в журнал читань раніше, ніж модель почула
   // осідання, тож вона вважала зайнятий ним ключ вільним.

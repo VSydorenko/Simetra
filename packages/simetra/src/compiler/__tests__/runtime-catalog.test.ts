@@ -51,6 +51,7 @@ import {
   gaugeRichTextLayer,
   gaugeMaxBytesLayer,
   gaugeRowRule,
+  noteCopyLayer,
   externalScopeKindOnly,
   EVERYONE_ID,
   ORG_ADMIN_ID,
@@ -180,6 +181,7 @@ const objectOf = (name: string): RuntimeObject => {
   expect(found, name).toBeDefined()
   return found!
 }
+const NOTE_FILE = "catalogs/TicketNote/TicketNote.meta.json"
 const attributeOf = (object: string, name: string) => {
   const found = objectOf(object).attributes.find((a) => a.name === name)
   expect(found, `${object}.${name}`).toBeDefined()
@@ -854,6 +856,57 @@ describe("buildRuntimeCatalog: ref and parentConstraint", () => {
       object: idOf("Ticket"),
       constraint: fkOf("ticket_checklist", ["org_id", "related_id"]),
     })
+  })
+
+  // Обидва боки — з одного домену: різниця лише в позначці.
+  it("crossScope: true is a mark of the ref; kernelHash stays the same", async () => {
+    const noteOf = async (crossScope: boolean) => {
+      const layer = noteCopyLayer()
+      const file = layer[NOTE_FILE] as { attributes: Record<string, unknown>[] }
+      const attributes = file.attributes.map((attribute) => {
+        const copy = { ...attribute }
+        if (!crossScope) delete copy.crossScope
+        return copy
+      })
+      const { model: m, diagnostics } = await compileRights(
+        policyDomain(writeRoles(), adminRoles(), commandCoreLayer(), {
+          ...layer,
+          [NOTE_FILE]: { ...file, attributes },
+        })
+      )
+      expect(diagnostics).toEqual([])
+      const runtime = buildRuntimeCatalog(m!)
+      const client = buildClientCatalog(runtime, m!)
+      const entries = [runtime.objects, client.objects].map((objects) =>
+        objects.find((o) => o.name === "TicketNote")!
+      )
+      return {
+        kernelHash: entries[0]!.kernelHash,
+        refs: entries.map((entry) =>
+          Object.fromEntries(
+            entry.attributes.flatMap((a) =>
+              a.ref === undefined ? [] : [[a.name, a.ref]]
+            )
+          )
+        ),
+      }
+    }
+    const marked = await noteOf(true)
+    const plain = await noteOf(false)
+    for (const refs of marked.refs) {
+      expect(refs.site).toStrictEqual({
+        object: idOf("Region"),
+        constraint: "ticket_note_site_id_fkey",
+        crossScope: true,
+      })
+      // Позначка — реквізиту, а не об'єкта: сусіднє посилання її не має.
+      expect(refs.ticket).not.toHaveProperty("crossScope")
+    }
+    for (const refs of plain.refs) {
+      expect(refs.site).toMatchObject({ object: idOf("Region") })
+      expect(refs.site).not.toHaveProperty("crossScope")
+    }
+    expect(marked.kernelHash).toBe(plain.kernelHash)
   })
 
   it.each([
