@@ -22,9 +22,9 @@ export function withStartRefusal(
   call: DataTransport,
   serverHash: string
 ): DataTransport {
-  return async (request) => {
+  return async (request, options) => {
     try {
-      return await call(request)
+      return await call(request, options)
     } catch (error) {
       if (isStartRefusal(error)) {
         // Етапу, на якому відмовив Start, відповідь не називає: для запису
@@ -48,7 +48,11 @@ export function withStartRefusal(
 export function dataTransport(serverHash: string): DataTransport {
   return withStartRefusal(
     // Відповідь — JSON за побудовою; `dataFn` типізує її як JSON-значення
-    async (request) => (await dataFn({ data: request })) as DataResponse,
+    async (request, options) =>
+      (await dataFn({
+        data: request,
+        signal: options?.signal,
+      })) as DataResponse,
     serverHash
   )
 }
@@ -69,8 +73,8 @@ export function clientTransport(
   navigateToLogin: () => void
 ): DataTransport {
   const call = dataTransport(clientHash)
-  return wrapTransport(async (request) => {
-    const response = await call(request)
+  return wrapTransport(async (request, options) => {
+    const response = await call(request, options)
     if (
       !response.ok &&
       response.error.code === "command.unauthenticated" &&

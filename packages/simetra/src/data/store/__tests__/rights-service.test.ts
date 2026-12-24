@@ -7,6 +7,8 @@ import {
 } from "simetra/model"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import type { SyncState } from "../core"
+import type { ServerPort } from "../source"
+import type { FakeSource } from "../testing/fake-source"
 import type { ViewSpec } from "../types"
 import {
   ORG,
@@ -126,7 +128,8 @@ describe("the rights deadline of the snapshot", () => {
     await advance(I)
     expect(h.fake.rightsReads).toHaveLength(2)
     expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
-    expect(vi.getTimerCount()).toBe(0)
+    // Єдиний таймер — межа часу самого запиту (`limits.readTimeoutMs`).
+    expect(vi.getTimerCount()).toBe(1)
     const from = h.fake.requests.length
     await advance(1000)
     expect(h.fake.requests.length).toBe(from)
@@ -141,7 +144,12 @@ describe("the rights deadline of the snapshot", () => {
     const h = setup({
       mode: "auto",
       now: () => Date.now(),
-      limits: { revalidateIntervalMs: I, readParallel: 1 },
+      // Слот тримає довге читання: межа часу читання тут не судиться.
+      limits: {
+        revalidateIntervalMs: I,
+        readParallel: 1,
+        readTimeoutMs: 10 * I,
+      },
       rightsSnapshot: true,
     })
     seed(h.fake, 1, 4)
@@ -202,6 +210,55 @@ describe("the rights deadline of the snapshot", () => {
     expect(h.fake.rightsReads).toEqual([undefined, V1])
     // `version`, `rights` и перечитування виду — один запит.
     expect(h.fake.requests.slice(from)).toEqual([3])
+  })
+
+  it("a failed version sets no deadline, repeats nothing and leaves rights in the shared request", async () => {
+    let broken = false
+    let versions = 0
+    // Рядки й службові частини читає та сама функція, інакше вони не їхали б
+    // одним запитом.
+    let shared: ServerPort["read"] | undefined
+    const readOf = (fake: FakeSource): ServerPort["read"] =>
+      (shared ??= async (items, options) => {
+        const answer = await fake.server.read(items, options)
+        if (!items.some((item) => item.type === "version")) return answer
+        versions++
+        if (broken) throw new CommandFailure({ code: "command.unavailable" })
+        return answer
+      })
+    const h = setup({
+      mode: "auto",
+      now: () => Date.now(),
+      limits: { revalidateIntervalMs: I },
+      rightsSnapshot: true,
+      adapter: (fake) => ({
+        capabilities: fake.adapter.capabilities,
+        read: readOf(fake),
+      }),
+      server: (fake) => ({
+        run: (request) => fake.server.run(request),
+        read: readOf(fake),
+      }),
+    })
+    seed(h.fake, 1, 4)
+    h.fake.rightsSnapshot = SNAPSHOT
+    h.fake.rightsVersion = V1
+    watch(h.core.view(list))
+    await settle()
+    const due = h.inspect.schedulerDueAt()
+    expect(due).toBeDefined()
+    broken = true
+    h.core.requestVersion()
+    await settle()
+    expect(versions).toBe(1)
+    expect(h.inspect.schedulerDueAt()).toBe(due)
+    const from = h.fake.requestParts.length
+    await advance(I)
+    // Такт версії не просить; права їдуть з рядками, як без збою.
+    expect(versions).toBe(1)
+    expect(
+      h.fake.requestParts.slice(from).map((parts) => parts.map((p) => p.type))
+    ).toEqual([["rights", "query"]])
   })
 
   it("dispose() leaves 0 timers, nothing is sent after it", async () => {

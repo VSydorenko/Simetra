@@ -1046,7 +1046,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   let answers = 0
   const adapter: ServerFunctionAdapter = {
     capabilities: { include: true },
-    read(items) {
+    read(items, options) {
       return new Promise<WireReadParts>((resolve, reject) => {
         const request = requests.length
         requests.push(items.length)
@@ -1072,6 +1072,16 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
           inFlight--
           reject(error)
         }
+        // Скасований запит сервер більше не виконує: утримані читання йдуть з
+        // черги без відповіді, як обірване з'єднання. Відповідь одна на запит,
+        // тож і частина, яку вже виконано, відповіді не дала.
+        options?.signal?.addEventListener("abort", () => {
+          if (rejected || left <= 0) return
+          for (let i = pending.length - 1; i >= 0; i--)
+            if (reads.includes(pending[i]!.log)) pending.splice(i, 1)
+          for (const r of reads) r.error = options.signal!.reason
+          fail(options.signal!.reason)
+        })
         items.forEach((item, slot) => {
           const served = (() => {
             if (item.type !== "query") return undefined

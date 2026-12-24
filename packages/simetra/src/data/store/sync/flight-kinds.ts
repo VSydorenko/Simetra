@@ -31,10 +31,14 @@ export type Confirms =
   /** Службову ціль. */
   | "service"
 
-/** Чи збій рахує паузу збоїв. */
+/**
+ * Чи збій входить у лік збоїв поспіль стану цілі. Паузу з ліку бере лише
+ * вигляд; у службової цілі лік каже, що повтор прав іде окремим запитом
+ * (`client-data.md` «Кеш прав клієнта», «Свіжість»).
+ */
 export type FailureCounts =
-  | "never" // сторінка; службове — до SK-4 (рядок 6 §5.14 спеки ядра)
-  | "always" // завантаження, системне перечитування
+  | "never" // сторінка
+  | "always" // завантаження, системне перечитування, службове
   | "by-reason" // ключі: вирішує причина, див. `KEYS_FAILURE`
 
 /**
@@ -108,7 +112,7 @@ export const FLIGHT_KIND_RULES: Readonly<Record<FlightKind, FlightKindRules>> =
       reasons: ["requirement", "interval"],
       confirms: "service",
       successMovesDeadline: true,
-      failureCounts: "never",
+      failureCounts: "always",
       liftsBanners: null,
       setsBanners: false,
       discarded: "none",

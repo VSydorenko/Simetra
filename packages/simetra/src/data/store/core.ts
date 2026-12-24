@@ -942,6 +942,7 @@ export function createCore(options: {
     staleObject: gate.staleObject,
     // Сон сесії йде в кожне читання джерела: власного таймера джерело не має.
     sleep: session.sleep,
+    readTimeoutMs: limits.readTimeoutMs,
     // Строк знімка (`docs/architecture/client-data.md` «Кеш прав клієнта»,
     // «Службові частини звірки») — від справжньої відправки частини: пакет може
     // чекати вільного слота читань довше за інтервал. Відправка — спроба
@@ -1141,6 +1142,10 @@ export function createCore(options: {
           ? { type: "rights" }
           : { type: "rights", known: rightsKnown }
       rightsFirstSent = true
+      // Повтор після збою йде без сусідів: читання, що висить щоразу, забирало б
+      // знімок щоразу, і відкликане право лишалось би на екрані. Факт збою — у
+      // стані цілі, тож шлях повтору (інтервал, вимога, `resume()`) не важить.
+      const apart = services.rights.targetState.failures > 0
       services.rights.targetState = startFlight(services.rights.targetState, {
         kind: "service",
         epoch: sentEpoch,
@@ -1151,7 +1156,7 @@ export function createCore(options: {
       // тут ми поза `commit`.
       notifyRights()
       try {
-        answered = await batcher.read(forward, origins)
+        answered = await batcher.read(forward, origins, apart)
       } catch (error) {
         if (session.token().valid) log({ kind: "rights-failed" })
         // Запит відмовлено цілком уже після відправки: відповіді частини не
