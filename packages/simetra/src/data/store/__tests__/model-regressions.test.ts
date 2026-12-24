@@ -24,6 +24,7 @@ import {
   grewAtEdge,
   REVALIDATE_MS,
   SPECS,
+  WIDE_FULL_LIMIT,
   type Profile,
   type Step,
 } from "./core-model-steps"
@@ -1886,6 +1887,134 @@ describe("core model regressions", () => {
       )
     }
   )
+
+  // #815: читання за ключем шапки відповіло «рядка немає», і слот `removed` —
+  // теж доказ (контрольний прогін самотесту `write-back-lifts-hidden`).
+  it("takes the accepted absence of the header as the proof of its target (#815)", async () => {
+    const steps: Step[] = [
+      { t: "move", k: 0 },
+      { t: "answer", pick: 1, how: "stale", at: 6 },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "sub", v: 6 },
+      { t: "hideSection", state: "held", then: "none", evict: true },
+      { t: "answer", pick: 5, how: "ok", at: 4 },
+      { t: "move", k: 3 },
+      { t: "create", scope: 1 },
+      { t: "update", k: 3, lazy: false, base: 0 },
+      { t: "run", pick: 1, how: "ok", at: 1 },
+      { t: "sub", v: 9 },
+      { t: "suspend" },
+      { t: "answer", pick: 5, how: "stale", at: 2 },
+      { t: "answer", pick: 1, how: "missing", at: 5 },
+      { t: "epoch", which: 2 },
+      { t: "purgeKey", org: true, k: 2 },
+      { t: "unsub", v: 11, release: true },
+      { t: "answer", pick: 6, how: "missing", at: 0 },
+      { t: "run", pick: 2, how: "ok", at: 0 },
+      { t: "answer", pick: 7, how: "missing", at: 6 },
+      { t: "return", minAge: 5000 },
+      { t: "answer", pick: 1, how: "missing", at: 5 },
+      { t: "return", minAge: 1000 },
+      { t: "epoch", which: 2 },
+      { t: "answer", pick: 1, how: "stale", at: 1 },
+    ]
+    await withJitter(true, () => modelRun(runModel(steps, false, "scroll")))
+  })
+
+  // #1294: видалену організацію тримає лише `include` вигляду задач. Її
+  // позначку епохи читає такт цього вигляду, і `sync()` називає його строк.
+  // Останні кроки доводять до строку: О2 чекає, що читання ціль просило.
+  it("names and keeps the deadline of a row held through `include` (#1294)", async () => {
+    const steps: Step[] = [
+      { t: "ownFirst", scope: 0 },
+      { t: "sub", v: 13 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "sortEdit", org: false, k: 0, value: 2 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "sub", v: 15 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "edit", k: 0, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "epoch", which: 2 },
+      { t: "hideSection", state: "held", then: "sub", evict: false },
+      { t: "answer", pick: 6, how: "missing", at: 0 },
+      { t: "sub", v: 14 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "sortEdit", org: true, k: 0, value: 0 },
+      { t: "revalidate", org: true, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "sub", v: 13 },
+      { t: "sub", v: 0 },
+      { t: "churn", v: 0, scroll: true },
+      { t: "onMutation", pick: 0, what: "edit" },
+      { t: "slow", v: 0 },
+      { t: "edit", k: 0, title: 0 },
+      { t: "time", ms: 500 },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "refresh", v: 13, showNew: false },
+      { t: "sub", v: 15 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "edit", k: 0, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "time", ms: REVALIDATE_MS },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+    ]
+    await withJitter(1634490871, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: { fullLimit: WIDE_FULL_LIMIT } }
+        )
+      )
+    )
+  })
 
   // #1182: крок `closeInFlight` без запису в дорозі доводить сесію до межі
   // відкинутих (`exhaust`) і чекає понад інтервал. Планувальник виходив за

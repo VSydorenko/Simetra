@@ -41,9 +41,17 @@ export type StampedEvent = ReadEvent & {
    * читання вигляду, що саме цей рядок тримає на старті.
    */
   readonly held?: readonly string[]
+  /** Так само рядки, які вигляд тримає цілями `include`. */
+  readonly heldIncluded?: readonly string[]
 }
 
-const holdsOf = new WeakMap<object, (event: ReadEvent) => readonly string[]>()
+/** Рядки вигляду на мить старту читання: свої й цілі `include`. */
+export interface HeldRows {
+  readonly own: readonly string[]
+  readonly included: readonly string[]
+}
+
+const holdsOf = new WeakMap<object, (event: ReadEvent) => HeldRows>()
 
 const codes: ReadonlySet<string> = new Set(SITE_CODES)
 const reasons: ReadonlySet<string> = new Set(READ_REASONS)
@@ -372,7 +380,7 @@ export interface ReadCollectorOptions {
 
 export interface ReadCollector {
   /** Що вигляд цілі тримає на мить старту читання (див. `StampedEvent.held`). */
-  setHolds(holds: (event: ReadEvent) => readonly string[]): void
+  setHolds(holds: (event: ReadEvent) => HeldRows): void
   readonly events: StampedEvent[]
   /** Події спроб читання вигляду (`watchAttempts`). */
   readonly attempts: AttemptEvent[]
@@ -436,12 +444,14 @@ export function collectReads(
   const events: StampedEvent[] = shared?.events ?? []
   const attempts: AttemptEvent[] = shared?.attempts ?? []
   const unsubscribe = inspect.watchReads((event) => {
-    const holds = holdsOf.get(fake)
+    const held = holdsOf.get(fake)?.(event)
     events.push({
       ...event,
       at: clock(),
       journal: fake.requests.length,
-      ...(holds === undefined ? {} : { held: holds(event) }),
+      ...(held === undefined
+        ? {}
+        : { held: held.own, heldIncluded: held.included }),
     })
   })
   const unsubscribeAttempts = inspect.watchAttempts?.((event) =>

@@ -80,6 +80,7 @@ import { judgeFailurePauses, trackDiscardPauses } from "./discard-pause"
 import { trackPageWaits } from "./page-wait"
 import { trackRightsAsks } from "./rights-asks"
 import { trackViews } from "./view-facts"
+import { storedVersionOf, viewHolds } from "./view-holds"
 import { statusSourceOf } from "../mutation-status"
 import {
   emptyCopy,
@@ -523,25 +524,7 @@ export async function runModelOn(
   for (const flag of defects) inspect.defects.add(flag)
   opened(core, reads)
   const internals = coreInternals(core)
-  // Рядки, які вигляд цілі тримає на мить старту читання: обов'язок читання
-  // рядка закриває читання вигляду, що саме його тримає.
-  reads.setHolds((event) => {
-    if (event.target.kind !== "view") return []
-    const id = event.target.id
-    return SPECS.flatMap((spec, v) =>
-      internals.registry.find(spec)?.targetId === id
-        ? [
-            ...handles[v]!.getSnapshot().rows.map(
-              (row) => `${spec.object}\u0000${row.key}`
-            ),
-            // ТЧ — тримачка шапки власника (рядок 22): її читання читає й шапку.
-            ...(spec.kind === "section"
-              ? [`${spec.object}\u0000${spec.owner}`]
-              : []),
-          ]
-        : []
-    )
-  })
+  reads.setHolds(viewHolds(internals.registry, SPECS, (v) => handles[v]!))
   const o2 = createO2()
   // Крок `suspend` і показ вкладки очима моделі: О2 бачить відкладення прихованою вкладкою.
   let suspends = 0
@@ -5398,8 +5381,7 @@ export async function runModelOn(
             },
             storeEmpty: !heldKeys().size,
             rowAlive: (_object, k) => heldKeys().has(k),
-            storedVersion: (o, k) =>
-              objectOf(o as ObjectName).rows.get(k as Key)?.row?.version,
+            storedVersion: storedVersionOf(core),
             suspends,
             waitingAt,
             ...(hiddenSince === undefined ? {} : { hiddenSince }),

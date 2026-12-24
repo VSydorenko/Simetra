@@ -34,8 +34,14 @@ export interface O2Input {
    * вимогою, а не з доказом. Без нього рядок вважається живим.
    */
   readonly rowAlive?: (object: string, key: string) => boolean
-  /** Версія рядка, яку тримає сховище; `undefined` — рядка немає чи його сховано. */
-  readonly storedVersion?: (object: string, key: string) => number | undefined
+  /**
+   * Що сховище тримає за ключем: версія рядка, `"removed"` — прийнята відповідь
+   * «рядка немає», `undefined` — ні того, ні того (і схований рядок).
+   */
+  readonly storedVersion: (
+    object: string,
+    key: string
+  ) => number | "removed" | undefined
   /** Скільки кроків `suspend` зробила модель (лічильник, не мить). */
   readonly suspends?: number
   /**
@@ -252,6 +258,33 @@ export function eventNames(event: StampedEvent, target: SyncTarget): boolean {
   )
 }
 
+/**
+ * Читання вигляду, що тримає рядок ціллю `include`, закриває борг рядка, лише
+ * коли його запит цю ціль справді просив, полем `include` чи частиною за ключем
+ * (так просить перечитування): строк у `sync()` — обіцянка ядра, а
+ * запит — доказ, що її виконано.
+ */
+function asksIncluded(
+  event: StampedEvent,
+  target: SyncTarget,
+  log: Log
+): boolean {
+  if (target.kind !== "row" || event.target.kind !== "view") return false
+  const at = `${target.object}\u0000${target.key}`
+  if (event.heldIncluded?.includes(at) !== true) return false
+  return log.some(
+    (part) =>
+      part.request === event.journal &&
+      part.query !== undefined &&
+      (objectName(part.query) === target.object
+        ? queryNames(part.query, target.key)
+        : event.target.kind === "view" &&
+          objectName(part.query) === event.target.object &&
+          "include" in part.query &&
+          (part.query.include?.length ?? 0) > 0)
+  )
+}
+
 const objectName = (query: ReadQuery) =>
   `${query.object.kind}.${query.object.name}`
 
@@ -327,11 +360,31 @@ const startedInWindow = (w: Window, target: SyncTarget): boolean =>
       w.attempts.some((b) => b.phase === "started" && b.attempt === a.attempt)
   )
 
+/** Запит називає ключ: за `id` чи за `ref in […]`. */
+const queryNames = (
+  query: NonNullable<Log[number]["query"]>,
+  key: string
+): boolean => {
+  if ("id" in query) return query.id === key
+  const where = "where" in query ? query.where : undefined
+  return (
+    where !== undefined &&
+    "op" in where &&
+    where.attribute === "ref" &&
+    where.op === "in" &&
+    Array.isArray(where.value) &&
+    where.value.includes(key)
+  )
+}
+
 /**
- * Відповідь `entry` несе рядок `key` об'єкта, і сховище його прийняло: тримає
- * саме ту версію, що прийшла (маркер `known` версії не несе — досить рядка).
- * Текст запиту доказом не є: читання за ключем могло рядка не принести, а
- * читання з відбором чи сторінка — принести.
+ * Відповідь `entry` про рядок `key` об'єкта, яку сховище прийняло
+ * (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»,
+ * «Відсутній рядок»). Рядок прийшов: сховище тримає саме ту версію (маркер
+ * `known` версії не несе — досить рядка). «Рядка немає»: успішна відповідь на
+ * запит, що називав ключ, і слот `removed`; список без ключа відсутності не
+ * доводить, бо його могла обрізати межа. Самого тексту запиту не досить:
+ * читання за ключем могло рядка не принести, а сторінка — принести.
  */
 const answerStored = (
   w: Window,
@@ -344,12 +397,14 @@ const answerStored = (
   const got = deliveredRows([entry], w.input.fake.index).get(
     `${object}\u0000${key}`
   )
-  const stored = w.input.storedVersion?.(object, key)
-  return (
-    got !== undefined &&
-    stored !== undefined &&
-    (got === Infinity || got === stored)
-  )
+  const stored = w.input.storedVersion(object, key)
+  if (got === undefined)
+    return (
+      entry.response !== undefined &&
+      stored === "removed" &&
+      queryNames(entry.query, key)
+    )
+  return typeof stored === "number" && (got === Infinity || got === stored)
 }
 
 /**
@@ -666,11 +721,12 @@ export function createO2(): O2 {
   let attemptsSeen = 0
 
   /** Читання цілі стартувало: сторінка вигляду не рахується (вона підтверджує лише себе). */
-  const startedRead = (e: StampedEvent, target: SyncTarget) =>
-    eventNames(e, target) && e.target.kind !== "page"
+  const startedRead = (e: StampedEvent, target: SyncTarget, log: Log) =>
+    (eventNames(e, target) && e.target.kind !== "page") ||
+    asksIncluded(e, target, log)
   /** Читання цілі й осіло, не збоєм: для вигляду — спроба завантаження чи перечитування. */
-  const settledRead = (e: StampedEvent, target: SyncTarget) =>
-    startedRead(e, target) &&
+  const settledRead = (e: StampedEvent, target: SyncTarget, log: Log) =>
+    startedRead(e, target, log) &&
     (target.kind !== "view" ||
       (e.attempt !== undefined &&
         outcomes.has(e.attempt) &&
@@ -738,7 +794,9 @@ export function createO2(): O2 {
         continue
       }
       if (
-        events.slice(promise.since).some((e) => startedRead(e, state.target))
+        events
+          .slice(promise.since)
+          .some((e) => startedRead(e, state.target, fake.log))
       ) {
         obligations.delete(key)
         continue
@@ -884,7 +942,11 @@ export function createO2(): O2 {
         // Умова триває, доки вкладку не показано; після показу читання рядка чи
         // його тримача мусить стартувати в межах інтервалу плюс паузи збоїв.
         if (input.tabHidden !== false) continue
-        if (events.slice(f.sinceEvent).some((e) => startedRead(e, target))) {
+        if (
+          events
+            .slice(f.sinceEvent)
+            .some((e) => startedRead(e, target, fake.log))
+        ) {
           followUps.delete(key)
           continue
         }
@@ -940,7 +1002,9 @@ export function createO2(): O2 {
         f.holderSince = undefined
         continue
       }
-      if (events.slice(f.sinceEvent).some((e) => settledRead(e, target))) {
+      if (
+        events.slice(f.sinceEvent).some((e) => settledRead(e, target, fake.log))
+      ) {
         followUps.delete(key)
         continue
       }
