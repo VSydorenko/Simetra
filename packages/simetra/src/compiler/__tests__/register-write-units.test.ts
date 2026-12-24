@@ -4,12 +4,14 @@ import { REGISTER_WRITE_LOCK_SPACE } from "../register-write-units"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import {
+  SUBJECT_PRICE_FILE,
   periodicRegister,
   policyDomain,
   singletonRegisters,
   writableRegister,
   writeRoles,
 } from "./fixtures/rights"
+import { uuid } from "./helpers"
 
 let model: CompiledModel
 let plpgsql: PlpgsqlParser
@@ -101,6 +103,30 @@ describe("buildRegisterWriteUnits", () => {
       "'0A000'",
       "'register-write.isolation'",
     ])
+  })
+
+  // `1.0` і `1.00` — один ключ, а текст, з якого береться хеш, різний.
+  it("locks equal numbers of different scale as one set", async () => {
+    const files = policyDomain(writeRoles(), periodicRegister(), {
+      [SUBJECT_PRICE_FILE]: {
+        dimensions: [
+          {
+            id: uuid(9920),
+            name: "volume",
+            physicalName: "volume",
+            type: "Numeric",
+          },
+        ],
+      },
+    })
+    const numeric = (await compile(files)).model!
+    expect(
+      numeric.sqlUnits.find((u) =>
+        u.identity.startsWith("function:public.subject_price_write(")
+      )!.sql
+    ).toContain(
+      "v_filter.org_id, $1 ? 'org_id', trim_scale(v_filter.volume), $1 ? 'volume', v_filter.period, $1 ? 'period')::text)"
+    )
   })
 
   it("reads the set only after the lock of the set", () => {
