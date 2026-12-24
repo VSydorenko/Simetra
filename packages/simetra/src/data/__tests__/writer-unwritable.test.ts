@@ -190,8 +190,6 @@ describe("a register of the catalog is not writable", () => {
       "markDeletion",
       (w) => w.markDeletion(STOCK, key(1), true, { expectedVersion: 1 }),
     ],
-    ["addLine", (w) => w.addLine(STOCK, key(1), "lines", key(2), {})],
-    ["removeLine", (w) => w.removeLine(STOCK, key(1), "lines", key(2))],
   ])("%s is a synchronous DataError and sends nothing", async (_, act) => {
     const h = await openedWithRegister()
     expect(() => act(h.writer)).toThrow(

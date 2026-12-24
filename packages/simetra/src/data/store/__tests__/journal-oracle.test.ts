@@ -1,6 +1,7 @@
 import fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { statusSourceOf, trackedMutation } from "../mutation-status"
+import type { Values } from "../types"
 import { interruptWithin, modelRun, settleRuns } from "./core-support"
 import {
   resetWriteCounters,
@@ -77,14 +78,6 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-/** A line delta settled as a refusal, then a purge of its owner: the cell «line erased». */
-const LINE_ERASED: readonly Step[] = [
-  { t: "drain" },
-  { t: "line", line: 0, field: "qty", value: 3 },
-  { t: "answer", pick: 0, how: "failed" },
-  { t: "purge", k: 0 },
-]
-
 /**
  * В18 on the cancelled branch with a foreign write: P, covered only in part,
  * refused with V = `b`, a foreign write of V, M with the base B = `t1` ≠ V,
@@ -157,7 +150,7 @@ const SCENARIO_EXPECT: Readonly<
   equalBase: "demanding",
   noServer: "demanding",
   serverAppears: "demanding",
-  lineBase: "demanding",
+  applied: "demanding",
   settlesAfter: "demanding",
   noBaseNewer: "demanding",
   ownAgainst: "demanding",
@@ -221,11 +214,8 @@ describe("journal model: the judges on every step", () => {
             `${e} never excused ${judge}`
           ).toBeGreaterThan(0)
       // Головний гейт таблиці дій (§5.12): кожна клітинка «вид × стан ×
-      // server» має вимогливе судження по діях. Закріплений сид клітинки
-      // «дельта рядка, стерта» не досягає — її дає спрямований сценарій.
-      // Рядок `markDeletion` — у своєму прогоні (нижче).
-      for (const beforeWrite of [false, true])
-        await runJournal(LINE_ERASED, beforeWrite)
+      // server» має вимогливе судження по діях. Рядок `markDeletion` — у своєму
+      // прогоні (нижче).
       expect(
         ACTION_CELLS.filter(
           (c) => !MARK_CELLS.includes(c) && journalJudgements.cells[c] === 0
@@ -429,18 +419,22 @@ describe("journal model: the judges on every step", () => {
   )
 
   // #1341, сид 1322425764. Відповідь «рядка немає» стирає чергу ключа, і стерту
-  // відмову дельти забирає новіша позначка, що стоїть зі своєю. Між стиранням і
+  // відмову команди забирає новіша позначка, що стоїть зі своєю. Між стиранням і
   // осіданням сусідньої правки суддя питав її базу, не бачивши стирання, і
-  // вважав вихід дельти безпричинним.
+  // вважав вихід команди безпричинним.
   it("an erased refusal leaves for a newer refused mark that stays (#1341)", async () => {
     const states: (string | undefined)[][] = []
     const mark = (on: boolean): Step => ({ t: "mark", k: 0, mark: on })
     await runJournal(
       [
-        { t: "remove", k: 0 },
-        { t: "line", line: 0, field: "qty", value: 1 },
+        { t: "command", k: 0, values: { title: "b" }, version: "shown" },
+        { t: "answer", pick: 0, how: "failed" },
+        // «Рядка немає» приходить у зливі: вже після відповіді на позначку, але
+        // до відповіді на сусідню правку.
+        { t: "holdReads", on: true },
         mark(false),
         { t: "field", k: 1, field: "title", value: "a", base: "shown" },
+        { t: "remove", k: 0 },
         { t: "drain" },
         mark(true),
         { t: "answer", pick: 0, how: "failed" },
@@ -460,16 +454,16 @@ describe("journal model: the judges on every step", () => {
     expect(states[0]).toEqual(["settled", "failed", "settled"])
   })
 
-  // Сид 140222986: дельта над власником `removed` замінила дельту іншого поля
-  // того самого рядка. Стертою відмову робить лише відома відповідь «рядка
-  // немає» після її виклику; тоді її покриває будь-який новіший виклик.
-  it("a delta over a removed owner replaces only a refusal an answer «no row» erased", async () => {
+  // Сид 140222986: команда над рядком, якого вже немає, замінила команду іншого
+  // поля. Стертою відмову робить лише відома відповідь «рядка немає» після її
+  // виклику; тоді її покриває будь-який новіший виклик.
+  it("a command over a removed row replaces only a refusal an answer «no row» erased", async () => {
     resetJournalJudgements()
-    const line = (field: "qty" | "comment", value: unknown): Step => ({
-      t: "line",
-      line: 0,
-      field,
-      value,
+    const command = (values: Values): Step => ({
+      t: "command",
+      k: 0,
+      values,
+      version: "shown",
     })
     for (const beforeWrite of [false, true])
       await runJournal(
@@ -481,9 +475,10 @@ describe("journal model: the judges on every step", () => {
           { t: "field", k: 0, field: "title", value: "c", base: "shown" },
           { t: "answer", pick: 0, how: "failed" },
           { t: "remove", k: 0 },
-          line("qty", 1),
+          command({ title: "a" }),
+          { t: "answer", pick: 0, how: "failed" },
           { t: "remove", k: 1 },
-          line("comment", "p"),
+          command({ notes: "x" }),
         ],
         beforeWrite
       )
@@ -524,19 +519,6 @@ describe("journal model: the judges on every step", () => {
     expect(journalJudgements.judges["таблиця дій"]).toBe(3)
   })
 
-  // Клітинка «дельта рядка, стерта» (§5.12): дельта осіла відмовою, `purge`
-  // власника стирає її; таблиця дій судить кожну дію, ЗП-4 вибачає лише
-  // `cancel` замість `dismiss`, решта дій клітинки — вимогливо.
-  it("the action table judges a line delta a purge erased", async () => {
-    resetJournalJudgements()
-    for (const beforeWrite of [false, true])
-      await runJournal(LINE_ERASED, beforeWrite)
-    expect(journalJudgements.cells["line erased"]).toBeGreaterThan(0)
-    expect(
-      journalJudgements.firedBy["ЗП-4"]["таблиця дій"] ?? 0
-    ).toBeGreaterThan(0)
-  })
-
   // К2 показує лише список, без `notes`, тож новіша стартує з перечитування
   // бази. Його відповідь «рядка немає» стирає чергу й тим самим `commit` осідає
   // новішу без `run`; стерту відмову вона забирає, бо вже стартувала.
@@ -564,26 +546,6 @@ describe("journal model: the judges on every step", () => {
     }
   })
 
-  // Дельта стартувала й чекає ТЧ: стирання осідає її без `run`, та відмову вона
-  // забирає (сид 1896527718, стиснуто).
-  it("an erased refusal leaves for a started delta that waits for its section", async () => {
-    for (const beforeWrite of [false, true]) {
-      const run = await runJournal(
-        [
-          { t: "field", k: 0, field: "title", value: "b", base: "shown" },
-          { t: "answer", pick: 0, how: "failed" },
-          { t: "holdReads", on: true },
-          { t: "line", line: 0, field: "qty", value: 1 },
-          { t: "purge", k: 0 },
-        ],
-        beforeWrite
-      )
-      const [refused, delta] = run.calls.slice(-2)
-      expect(statusSourceOf(refused!.mutation!)!.status().state).toBe("settled")
-      expect(delta!.runs).toEqual([])
-    }
-  })
-
   // Стерта відмова виходить на своєму осіданні, а новіша, що її забрала,
   // випадає тим самим кроком. Без миті осідання суддя застав би журнал уже без
   // новішої й назвав би вихід безпідставним.
@@ -592,7 +554,7 @@ describe("journal model: the judges on every step", () => {
       [
         { t: "answer", pick: 0, how: "ok" },
         { t: "refresh" },
-        { t: "line", line: 0, field: "qty", value: 1 },
+        { t: "command", k: 0, values: { notes: "y" }, version: "shown" },
         { t: "field", k: 0, field: "title", value: "a", base: "shown" },
         { t: "remove", k: 0 },
         { t: "field", k: 0, field: "title", value: "a", base: "shown" },
@@ -674,13 +636,8 @@ describe("journal model: the judges on every step", () => {
   })
 })
 
-const HEADER_STEPS = JOURNAL_STEPS.map((steps) =>
-  steps.filter((s) => s.t !== "line")
-)
-
 describe("journal model: Ж1–Ж4 on header steps", () => {
-  // Ж1–Ж4 судять лише прогони з шапкою (дельту рядка `WriteAction` не знає):
-  // закріплений прогін бачить кожен стан Ж3 і прогони, де Ж4 судив межу.
+  // Закріплений прогін бачить кожен стан Ж3 і прогони, де Ж4 судив межу.
   it(
     "the pinned header run judges every Ж3 state and Ж4 at the journal limit",
     async () => {
@@ -689,7 +646,7 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
       bindChecks.count = 0
       let limitRuns = 0
       await fc.assert(
-        fc.asyncProperty(HEADER_STEPS, fc.boolean(), async (steps, bw) => {
+        fc.asyncProperty(JOURNAL_STEPS, fc.boolean(), async (steps, bw) => {
           const before = writeCounters.journalFull
           await modelRun(runHeader(steps, bw))
           if (writeCounters.journalFull > before) limitRuns++
@@ -736,10 +693,8 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
     async () => {
       resetWriteCounters()
       await fc.assert(
-        fc.asyncProperty(
-          MARK_STEPS.map((steps) => steps.filter((s) => s.t !== "line")),
-          fc.boolean(),
-          (steps, bw) => modelRun(runHeader(steps, bw)).then(() => undefined)
+        fc.asyncProperty(MARK_STEPS, fc.boolean(), (steps, bw) =>
+          modelRun(runHeader(steps, bw)).then(() => undefined)
         ),
         journalModelRun("header marks", PINNED_SEED)
       )
@@ -761,10 +716,7 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
     "Ж1–Ж4 hold on the scenario %s",
     async (_name, steps) => {
       for (const beforeWrite of [false, true])
-        await runHeader(
-          steps.filter((s) => s.t !== "line"),
-          beforeWrite
-        )
+        await runHeader(steps, beforeWrite)
     }
   )
 
@@ -1000,7 +952,7 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
     "Ж1–Ж4 hold on random header steps",
     async () => {
       await fc.assert(
-        fc.asyncProperty(HEADER_STEPS, fc.boolean(), (steps, beforeWrite) =>
+        fc.asyncProperty(JOURNAL_STEPS, fc.boolean(), (steps, beforeWrite) =>
           modelRun(runHeader(steps, beforeWrite)).then(() => undefined)
         ),
         journalModelRun("header", PLAIN_SEED)
@@ -1146,22 +1098,6 @@ describe("journal model: a step credits only its own judgements", () => {
     const marks = new Map([["В22" as const, [{ at: 3, attempt: first }]]])
     expect([...creditsOf(made(1, first), () => marks)]).toEqual(["В22"])
     expect([...creditsOf(made(5, second), () => marks)]).toEqual([])
-  })
-
-  // Відповідь після `COMMIT`, що не зібралась, доходить з `applied` (журнал «Сервер» §5.3):
-  // стан `unknown` (В5) судиться вимогливо, як і обрив. Поза SCENARIOS:
-  // новий сценарій зсунув би закріплений прогін генератора.
-  it("В5: a delivered command.internal applied is judged unknown", async () => {
-    resetJournalJudgements()
-    await runJournal(
-      [
-        { t: "drain" },
-        { t: "field", k: 0, field: "title", value: "b", base: "shown" },
-        { t: "answer", pick: 0, how: "applied" },
-      ],
-      false
-    )
-    expect(judgementsOf("В5").demanding).toBeGreaterThan(0)
   })
 
   // `run` нової спроби `retry` приходить у самій дії: його судження дроту —

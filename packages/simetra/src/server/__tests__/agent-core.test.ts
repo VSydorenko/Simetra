@@ -3,6 +3,7 @@ import {
   type Batch,
   runtimeCatalogSchema,
   type RuntimeCatalog,
+  type ServerReadQuery,
   type SessionClaims,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
@@ -12,6 +13,9 @@ import {
   agentWriteRefusal,
   createAgentCore,
   toJson,
+  type AgentColumnDescription,
+  type AgentRegisterDescription,
+  type AgentRegisterSource,
 } from "../agent"
 import {
   BRANCH,
@@ -27,7 +31,13 @@ import {
   setupRoots,
 } from "./harness"
 import { ID, catalog, rootCatalog, sample } from "./fixtures"
-import { STOCK, registerCatalog } from "./register-fixtures"
+import {
+  DOC,
+  RATES,
+  STOCK,
+  recordsCatalog,
+  registerCatalog,
+} from "./register-fixtures"
 
 const OPTED_IN = { rightsWrite: true }
 const NO_RIGHTS = { rightsWrite: false }
@@ -270,6 +280,17 @@ describe("agent core describe", () => {
     expect(role.verbs).toEqual(["write", "remove"])
   })
 
+  // #673: дію пропонує лише об'єкт, чия операція є в каталозі рантайму.
+  it("post показує лише документ, що проводиться", async () => {
+    const { core: c } = await core(undefined, registerCatalog)
+    const entries = c.describe().objects
+    const operations = (name: string) =>
+      entries.find((o) => o.object.name === name)!.operations
+    expect(operations("Doc")).toContain("post")
+    expect(operations("Client")).not.toContain("post")
+    expect(c.describe(DOC).operations).toContain("post")
+  })
+
   it("описує об'єкт явним переліком полів без внутрішніх фактів", async () => {
     const { core: c } = await core()
     const d = c.describe(CLIENT)
@@ -444,5 +465,177 @@ describe("agent core describe allow-list", () => {
       "type",
       "update",
     ])
+  })
+})
+
+/**
+ * Агент, що знає лише відповіді `describe`: назви, форми значень і джерела —
+ * з опису, жодної назви каталогу тут немає (`recorder` — параметр зі схеми
+ * запиту). Невідома форма значення — виняток.
+ */
+const MOMENT = "2026-03-01T00:00:00Z"
+function valueOf(column: AgentColumnDescription): unknown {
+  const [target] = column.allowedTypes ?? []
+  if (target !== undefined)
+    return { type: `${target.kind}.${target.name}`, id: ID }
+  if (column.type === "UUID") return ID
+  if (column.type === "Integer") return 1
+  throw new Error(`no value for ${column.name}: ${column.type}`)
+}
+function sourceValue(
+  d: AgentRegisterDescription,
+  { source, parameters }: AgentRegisterSource
+): unknown {
+  if (typeof source === "string") return source
+  const recorder = d.sources
+    .flatMap((s) => s.columns)
+    .find((c) => c.name === "recorder")?.allowedTypes?.[0]
+  const values: Record<string, unknown> = {
+    at: MOMENT,
+    recorder: { object: recorder, id: ID },
+    inclusive: true,
+    from: MOMENT,
+    to: null,
+  }
+  return {
+    ...source,
+    ...Object.fromEntries(parameters.map((p) => [p, values[p]])),
+  }
+}
+/** Запит джерела з умовою за кожним його виміром і кожним полем ключа. */
+function queryOf(
+  d: AgentRegisterDescription,
+  s: AgentRegisterSource
+): ServerReadQuery {
+  const dimensions = d.fields
+    .filter((f) => f.role === "dimension")
+    .map((f) => f.name)
+  const named = s.columns.filter((c) => dimensions.includes(c.name))
+  const and = [
+    ...named,
+    ...s.key.map((name) => {
+      const column = s.columns.find((c) => c.name === name)
+      if (column === undefined) throw new Error(`key ${name} is not a column`)
+      return column
+    }),
+  ].map((c) => ({ attribute: c.name, op: "eq", value: valueOf(c) }))
+  return {
+    register: d.register,
+    source: sourceValue(d, s),
+    ...(and.length === 0 ? {} : { where: { and } }),
+    limit: 5,
+  } as ServerReadQuery
+}
+
+describe("agent core describe: registers (#1155)", () => {
+  it("an agent that knows no names finds every register and reads every source of it", async () => {
+    const env = await setup(
+      (text) =>
+        text.includes("jsonb_build_object") ? { rows: [] } : undefined,
+      { catalog: recordsCatalog }
+    )
+    const c = createAgentCore({ runtime: env.runtime })
+    const found = c.describe().registers
+    expect(found.map((r) => r.register.name)).toEqual([
+      "Stock",
+      "Rates",
+      "Banner",
+    ])
+    const read: string[] = []
+    for (const { register } of found) {
+      const d = c.describe({ register })
+      for (const s of d.sources) {
+        expect(await c.read(session, queryOf(d, s))).toEqual({ rows: [] })
+        read.push(
+          `${register.name}: ${typeof s.source === "string" ? s.source : s.source.virtualTable} by ${s.key.join(", ")}`
+        )
+      }
+    }
+    expect(read).toEqual([
+      "Stock: movements by recorder, lineNumber",
+      "Stock: balance by org, item",
+      "Stock: turnovers by org, item",
+      "Stock: balanceAndTurnovers by ",
+      "Rates: records by org, region",
+      "Banner: records by ",
+    ])
+    // Кожне джерело дійшло до бази власним оператором, а не відмовою.
+    const statements = env.db.calls.flatMap((q) =>
+      "text" in q && q.text.includes("jsonb_build_object") ? [q.text] : []
+    )
+    expect(
+      statements.map((text) => /FROM "public"\."(\w+)"/.exec(text)?.[1])
+    ).toEqual([
+      "stock",
+      "stock_balance",
+      "stock_turnovers",
+      "stock_balance_and_turnovers",
+      "rates",
+      "banner",
+    ])
+  })
+
+  // Явний перелік полів: функції, таблиці, колонки бази, хеш форми й ознаки
+  // запису назовні не виходять.
+  it("describes a register by logical names only", async () => {
+    const { core: c } = await core(undefined, registerCatalog)
+    const org = { name: "org", type: "UUID" }
+    const item = { name: "item", type: "UUID" }
+    const quantity = { name: "quantity", type: "Numeric" }
+    expect(c.describe({ register: STOCK })).toEqual({
+      register: STOCK,
+      kindLabel: "stock",
+      registerType: "Balance",
+      fields: [
+        { ...item, role: "dimension" },
+        { ...quantity, role: "resource" },
+      ],
+      sources: [
+        {
+          source: "movements",
+          parameters: [],
+          columns: [
+            org,
+            { name: "recorder", type: "Ref", allowedTypes: [DOC] },
+            { name: "lineNumber", type: "Integer" },
+            item,
+            quantity,
+          ],
+          key: ["recorder", "lineNumber"],
+        },
+        {
+          source: { virtualTable: "balance" },
+          parameters: ["at", "recorder", "inclusive"],
+          columns: [org, item, quantity],
+          key: ["org", "item"],
+        },
+        {
+          source: { virtualTable: "turnovers" },
+          parameters: ["from", "to"],
+          columns: [org, item, quantity],
+          key: ["org", "item"],
+        },
+        {
+          source: { virtualTable: "balanceAndTurnovers" },
+          parameters: ["from", "to"],
+          columns: [quantity],
+          key: [],
+        },
+      ],
+    })
+  })
+
+  it("a catalog without registers lists none; an unknown register is refused with its name", async () => {
+    const { core: c } = await core()
+    expect(c.describe().registers).toEqual([])
+    const { core: other } = await core(undefined, registerCatalog)
+    let thrown: unknown
+    try {
+      other.describe({ register: RATES })
+    } catch (e) {
+      thrown = e
+    }
+    expect(thrown).toBeInstanceOf(AgentUnknownObject)
+    expect((thrown as AgentUnknownObject).object).toEqual(RATES)
   })
 })

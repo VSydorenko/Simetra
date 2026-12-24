@@ -499,9 +499,6 @@ export const PROOFS: Readonly<
   "version-epoch-switched": (w, t) => carriesRow(w, t, undefined),
   "rights-unconfirmed": (w, t) => serviceAnswered(w, t),
   "version-unconfirmed": (w, t) => serviceAnswered(w, t),
-  // ТЧ перед записом: застосоване читання ТЧ, що стартувало у вікні. Зняття
-  // разом зі спробою цей доказ не бере: чергу ключа веде профіль запису моделі.
-  "section-unconfirmed": (w, t) => startedInWindow(w, t),
 }
 
 /** Ключі рядків, які вигляд читає за власником: власник ТЧ, ключ картки, ключі `keys`. */

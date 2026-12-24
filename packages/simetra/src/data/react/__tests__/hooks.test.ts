@@ -768,6 +768,8 @@ describe("useRow", () => {
 
   it("reads the header and a tabular section; editable when versions match", async () => {
     const { fake, runtime } = makeRuntime()
+    // Без відомої епохи версій ядро не підтверджує жодного рядка.
+    fake.epoch = "e".repeat(64)
     seed(fake, 1, 1)
     fake.setLines(TASK, key(1), "lines", [
       { ref: key(11), qty: 1 },
@@ -789,6 +791,53 @@ describe("useRow", () => {
     card.rerender()
     expect(card.last()).toBe(stable)
   })
+
+  // Числа — літерали: інший шар між хуком і ядром не сміє додати ні утримання,
+  // ні читання.
+  it.each<[string, readonly string[], boolean, number, number, number]>([
+    ["header", [], false, 1, 1, 0],
+    ["header, StrictMode", [], true, 1, 1, 0],
+    ["header and section", ["lines"], false, 2, 2, 1],
+    ["header and section, StrictMode", ["lines"], true, 2, 2, 1],
+  ])(
+    "%s: holds and reads each view once",
+    async (_, tabularSections, strict, holds, cards, sections) => {
+      const { fake, runtime, core } = makeRuntime()
+      seed(fake, 1, 1)
+      fake.setLines(TASK, key(1), "lines", [{ ref: key(11), qty: 1 }])
+      let held = 0
+      let most = 0
+      const view = core.view.bind(core)
+      const counted = new Set<unknown>()
+      vi.spyOn(core, "view").mockImplementation((spec) => {
+        const handle = view(spec)
+        if (counted.has(handle)) return handle
+        counted.add(handle)
+        const subscribe = handle.subscribe.bind(handle)
+        handle.subscribe = (listener) => {
+          const release = subscribe(listener)
+          most = Math.max(most, ++held)
+          return () => {
+            held--
+            release()
+          }
+        }
+        return handle
+      })
+      const card = mount(
+        createRuntimeHolder(runtime),
+        () => useRow({ object: TASK, id: key(1), tabularSections }),
+        { strict }
+      )
+      await flush()
+      expect(card.last().status).toBe("ready")
+      expect([held, most]).toEqual([holds, holds])
+      expect(readsOf(fake, TASK).filter(isCard)).toHaveLength(cards)
+      expect(readsOf(fake, TASK).filter(isSection)).toHaveLength(sections)
+      card.unmount()
+      expect(held).toBe(0)
+    }
+  )
 
   it("is not editable while the header version differs from the lines version", async () => {
     // Задача без лінивого поля: повторно застосована шапка не робить жодного

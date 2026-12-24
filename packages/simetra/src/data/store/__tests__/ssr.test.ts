@@ -464,6 +464,238 @@ describe("an owner header held by a view that is not ready", () => {
   })
 })
 
+// Сам клієнт суду сервера над рядками не повторить без шапки у знімку чи без
+// відомої поточної епохи версій, тож вигляд ТЧ несе його (`linesConfirmed`).
+describe("complete of a section view over a hydration", () => {
+  const EPOCH = "e".repeat(64)
+  const OTHER = "f".repeat(64)
+  type Harness = ReturnType<typeof setup>
+  const isLines = (read: { query?: unknown }) =>
+    typeof read.query === "object" &&
+    read.query !== null &&
+    "tabularSection" in read.query
+  const completeOf = (core: CoreSession) =>
+    core.view(section(1)).getSnapshot().section?.complete
+  const headerOf = (core: CoreSession) =>
+    coreInternals(core).objects.get(TASK)!.rows.get(key(1))
+
+  /** A core over seeded tasks with lines after `act`, and a core hydrated from it. */
+  async function pages(act: (h: Harness) => Promise<void>) {
+    const h = setup({ epoch: EPOCH })
+    seed(h.fake, 1, 2)
+    h.fake.setLines(TASK, key(1), "lines", lines(3))
+    await act(h)
+    const next = coreOver(h.fake)
+    next.core.hydrate(through(h.core.dehydrate()))
+    return { ...h, next }
+  }
+  const sectionAlone = async ({ core }: Harness) => {
+    watch(core.view(section(1)))
+    await settle()
+  }
+
+  it.each<[string, boolean, (h: Harness) => Promise<void>]>([
+    [
+      "the card and the section are ready",
+      true,
+      async ({ core }) => {
+        watch(core.view(card(1)))
+        watch(core.view(section(1)))
+        await settle()
+      },
+    ],
+    ["the section alone", true, sectionAlone],
+    [
+      "the card is being re-read",
+      true,
+      async ({ core, fake }) => {
+        const header = core.view(card(1))
+        watch(header)
+        watch(core.view(section(1)))
+        await settle()
+        fake.hold = () => true
+        header.refresh()
+        await settle()
+      },
+    ],
+    [
+      "the snapshot holds rows of two version epochs",
+      true,
+      async ({ core, fake }) => {
+        fake.epoch = OTHER
+        await core.preload(keysView(2), { ttlMs: 600_000 })
+        fake.epoch = EPOCH
+        const header = core.view(card(1))
+        watch(header)
+        const mounted = core.view(section(1))
+        watch(mounted)
+        await settle()
+        // Відповідь, що перемкнула епоху, сама лишає рядки під сумнівом.
+        header.refresh()
+        mounted.refresh()
+        await settle()
+        const json = JSON.stringify(core.dehydrate())
+        expect(json).toContain(OTHER)
+        expect(json).toContain(EPOCH)
+      },
+    ],
+    [
+      "every row is of an older epoch than the lines, their header is absent",
+      true,
+      async ({ core, fake }) => {
+        fake.epoch = OTHER
+        await core.preload(keysView(2), { ttlMs: 600_000 })
+        fake.epoch = EPOCH
+        const mounted = core.view(section(1))
+        watch(mounted)
+        await settle()
+        mounted.refresh()
+        await settle()
+        const { objects, sections } = core.dehydrate()
+        expect(JSON.stringify(objects)).not.toContain(EPOCH)
+        expect(JSON.stringify(sections)).toContain(EPOCH)
+      },
+    ],
+    [
+      "the lines were read without a version epoch",
+      true,
+      async ({ core, fake }) => {
+        fake.epoch = null
+        watch(core.view(section(1)))
+        await settle()
+        fake.epoch = EPOCH
+        const header = core.view(card(1))
+        watch(header)
+        await core.preload(keysView(2), { ttlMs: 600_000 })
+        await settle()
+        // Епоху дістає лише шапка: рядки ТЧ лишаються прочитаними без неї.
+        header.refresh()
+        await settle()
+        // Шапка перечитується: знімок її не несе.
+        fake.hold = () => true
+        header.refresh()
+        await settle()
+        const { objects, sections } = core.dehydrate()
+        expect(objects[TASK]!.slots).toHaveLength(1)
+        expect(sections[TASK]).toMatchObject([{ epoch: null }])
+      },
+    ],
+    [
+      "the lines are older than the header",
+      false,
+      async ({ core, fake }) => {
+        const header = core.view(card(1))
+        watch(header)
+        // ТЧ без підписника шапки не наздоганяє, тож лишається готовою.
+        await core.preload(section(1), { ttlMs: 600_000 })
+        await settle()
+        fake.edit(TASK, key(1), { title: "newer" })
+        header.refresh()
+        await settle()
+        fake.hold = () => true
+        header.refresh()
+        await settle()
+      },
+    ],
+  ])("is the same on both sides: %s", async (_, complete, act) => {
+    const { core, next } = await pages(act)
+    expect(completeOf(core)).toBe(complete)
+    expectSameViews(core, next.core, [section(1)])
+  })
+
+  it("a newer header ends the judgement of the server, also after it left the store", async () => {
+    const { fake, next } = await pages(sectionAlone)
+    expect(headerOf(next.core)).toBeUndefined()
+    expect(completeOf(next.core)).toBe(true)
+    fake.edit(TASK, key(1), { title: "newer" })
+    fake.hold = isLines
+    const header = watch(next.core.view(card(1)))
+    await settle()
+    expect(headerOf(next.core)).toBeDefined()
+    expect(completeOf(next.core)).toBe(false)
+    header.unsubscribe()
+    vi.advanceTimersByTime(RELEASE)
+    await settle()
+    expect(headerOf(next.core)).toBeUndefined()
+    expect(completeOf(next.core)).toBe(false)
+    // Перечитані рядки знову повні.
+    fake.hold = undefined
+    watch(next.core.view(section(1)))
+    next.core.endHydration()
+    await settle()
+    expect(completeOf(next.core)).toBe(true)
+  })
+
+  // Версії шапки, якої сховище не тримає, вигляд ТЧ не бачить: після кінця
+  // гідратації суд сервера лишив би `true` над рядками, старішими за неї.
+  it.each<[string, (h: Pick<Harness, "core" | "fake">) => Promise<void>]>([
+    [
+      "an own update of the owner",
+      async ({ core, fake }) => {
+        const m = core.update(
+          TASK,
+          key(1),
+          { title: "mine" },
+          { expectedVersion: fake.row(TASK, key(1))!.version }
+        )
+        await settle()
+        expect((await m.settled).ok).toBe(true)
+      },
+    ],
+    [
+      "a known newer version of the owner",
+      async ({ core, fake }) => {
+        const v = fake.edit(TASK, key(1), { title: "theirs" })
+        core.commit((w) => w.markStale(TASK, [key(1)], v), core.token())
+        await settle()
+      },
+    ],
+  ])("the end of the hydration ends it before %s", async (_, raise) => {
+    const { fake, next } = await pages(sectionAlone)
+    watch(next.core.view(section(1)))
+    fake.hold = (read) => typeof read.query === "object"
+    expect(completeOf(next.core)).toBe(true)
+    next.core.endHydration()
+    expect(completeOf(next.core)).toBe(false)
+    await raise({ ...next, fake })
+    expect(headerOf(next.core)).toBeUndefined()
+    expect(completeOf(next.core)).toBe(false)
+  })
+
+  it("the first answer of another version epoch ends it too", async () => {
+    const { fake, next } = await pages(sectionAlone)
+    expect(completeOf(next.core)).toBe(true)
+    fake.epoch = OTHER
+    watch(next.core.view(keysView(2)))
+    await settle()
+    expect(headerOf(next.core)).toBeUndefined()
+    expect(completeOf(next.core)).toBe(false)
+  })
+
+  it.each([
+    ["a view of another kind", keysView(2), true],
+    ["a value other than true", section(1), false],
+  ])(
+    "a confirmation of lines on %s is data.snapshot-invalid",
+    async (_, spec, linesConfirmed) => {
+      const { core, fake } = setup({ epoch: EPOCH })
+      seed(fake, 1, 2)
+      fake.setLines(TASK, key(1), "lines", lines(3))
+      watch(core.view(spec))
+      await settle()
+      const snapshot = through(core.dehydrate())
+      const next = coreOver(fake)
+      expect(() =>
+        next.core.hydrate({
+          ...snapshot,
+          subsets: snapshot.subsets.map((sub) => ({ ...sub, linesConfirmed })),
+        } as CoreSnapshot)
+      ).toThrow(expect.objectContaining({ code: "data.snapshot-invalid" }))
+      expect(heldSpecs(next.core)).toEqual([])
+    }
+  )
+})
+
 describe("hydrate", () => {
   // Сховище бере копію знімка: значення, якого не прочитати, до нього не
   // доходить, а ядро лишається порожнім і читає рядок із сервера.

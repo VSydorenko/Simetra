@@ -19,13 +19,7 @@ import {
   type ExpectedBase,
 } from "./journal-base"
 import { mutationOf, isValued } from "./core-support"
-import type {
-  Key,
-  MutationStatus,
-  RowView,
-  SectionLine,
-  Values,
-} from "../types"
+import type { Key, MutationStatus, RowView, Values } from "../types"
 
 /*
  * Судді оракула журналу (спека #810 §5.8): НТП (а) і (б), Б2, І-поле,
@@ -239,20 +233,13 @@ export interface JudgedWrite {
   readonly own: JudgedCall | undefined
   /** The header fields it wrote. */
   readonly fields: readonly string[]
-  /** The line cells it wrote. */
-  readonly cells: readonly { readonly line: Key; readonly field: string }[]
   /** An own write: the value of its cell on the fake just before it. */
   readonly prior?: (field: string) => unknown
 }
 
-const touches = (w: JudgedWrite, call: JudgedCall, field: string) =>
-  call.method === "line"
-    ? w.cells.some((c) => c.line === call.line && c.field === field)
-    : w.fields.includes(field)
-
 /**
  * НТП (б) (§5.8): the consequence on the fake. A call with a base
- * (`update`, `updateLine`, `overwrite`) — CAS by value (ADR-0170): its write
+ * (`update`, `overwrite`) — CAS by value (ADR-0170): its write
  * is condemned when the cell on the fake just before it differs from the
  * expected base. A call without a base — by the author: the last write
  * of the field before it was a foreign one after the caller's
@@ -276,13 +263,13 @@ export function judgeWrite(
         "proof",
         isBase(expected, prior),
         () =>
-          `call ${call.seq} ${call.line ?? ""} ${f}: an own write at ${own.version} over ${show(prior)} on the fake, its base ${show(expected.values)}`
+          `call ${call.seq} ${f}: an own write at ${own.version} over ${show(prior)} on the fake, its base ${show(expected.values)}`
       )
       continue
     }
     let last: JudgedWrite | undefined
     for (let i = at - 1; i >= 0 && last === undefined; i--)
-      if (writes[i]!.key === own.key && touches(writes[i]!, call, f))
+      if (writes[i]!.key === own.key && writes[i]!.fields.includes(f))
         last = writes[i]
     const unseen =
       last !== undefined &&
@@ -402,10 +389,6 @@ export const ACTION_CELLS = [
   "update conflict",
   "update unknown",
   "update erased",
-  "line failed",
-  "line conflict",
-  "line unknown",
-  "line erased",
   "markDeletion failed",
   "markDeletion conflict",
   "markDeletion unknown",
@@ -420,7 +403,7 @@ const cellOf = (
   server: { readonly value: unknown } | undefined
 ): ActionCell => {
   const kind =
-    c.method === "line" || c.method === "markDeletion"
+    c.method === "markDeletion"
       ? c.method
       : oneFieldBased(c)
         ? "one-field"
@@ -577,27 +560,18 @@ export function judgeNoRun(
   }
 }
 
-/** The confirmed cells of a header or a line a view shows. */
+/** The confirmed cells of a row a view shows. */
 export interface ConfirmedCells {
   readonly values: Values
   /** The field is there and not stale. */
   readonly holds: (field: string) => boolean
 }
 
-/** The confirmed cells of the header, or of the line of a delta; `undefined` — not confirmed. */
+/** The confirmed cells of the row; `undefined` — not confirmed. */
 export const confirmedCells = (
-  c: JudgedCall,
-  row: RowView | undefined,
-  line?: SectionLine
+  row: RowView | undefined
 ): ConfirmedCells | undefined => {
   if (!isValued(row) || row.stale === true) return undefined
-  if (c.method === "line")
-    return line === undefined
-      ? undefined
-      : {
-          values: line.values,
-          holds: (f) => Object.hasOwn(line.values, f),
-        }
   return {
     values: row.values,
     holds: (f) => Object.hasOwn(row.values, f) && !row.staleFields.includes(f),
