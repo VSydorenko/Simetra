@@ -656,6 +656,61 @@ describe.each(PATHS)("one unsaved cell per field, $path", ({ beforeWrite }) => {
   })
 })
 
+// Об'єкт з `beforeWrite`: сервер судить версію, а не базу. Черга версії правок
+// не рухає, і `ok` вони мають без повтору: версію дає звірений рядок.
+describe("quick autosave edits judged by version", () => {
+  it("two fields, the second before the answer to the first: both ok, one run each", async () => {
+    const t = await open(true)
+    t.edit({ title: "a" })
+    t.edit({ notes: "n" })
+    await t.drain()
+    expect(t.outcomes()).toEqual(["ok", "ok"])
+    expect(t.versions()).toEqual([t.version, t.version + 1])
+    expect(t.server()).toMatchObject({ title: "a", notes: "n" })
+  })
+
+  it("three in a row, one field twice: all ok, one run each", async () => {
+    const t = await open(true)
+    t.edit({ title: "a" })
+    t.edit({ notes: "n" })
+    t.edit({ title: "b" })
+    await t.drain()
+    expect(t.outcomes()).toEqual(["ok", "ok", "ok"])
+    expect(t.versions()).toEqual([t.version, t.version + 1, t.version + 2])
+    expect(t.server()).toMatchObject({ title: "b", notes: "n" })
+  })
+
+  it("a foreign change of the field of the second between them: conflict, the foreign value intact", async () => {
+    const t = await open(true)
+    t.edit({ title: "a" })
+    t.edit({ notes: "mine" })
+    await t.answer()
+    t.foreign({ notes: "theirs" })
+    await t.drain()
+    expect(t.outcomes()).toEqual(["ok", "conflict"])
+    expect(t.server()).toMatchObject({ title: "a", notes: "theirs" })
+  })
+
+  it("the answer to the first carries no rows: the second is ok after the re-read, one run each", async () => {
+    const t = await open(true)
+    t.h.port.transform = withoutRows
+    holdReads(t.h.fake)
+    t.edit({ title: "a" })
+    t.edit({ notes: "n" })
+    await t.answer()
+    // Рядка відповіді немає: друга чекає перечитування підтвердження.
+    expect(t.versions()).toEqual([t.version])
+    t.h.port.transform = undefined
+    t.h.fake.hold = undefined
+    t.h.fake.deliverAll()
+    await settle()
+    await t.drain()
+    expect(t.outcomes()).toEqual(["ok", "ok"])
+    expect(t.versions()).toEqual([t.version, t.version + 1])
+    expect(t.server()).toMatchObject({ title: "a", notes: "n" })
+  })
+})
+
 describe("the version of the key queue", () => {
   // #1250: автор другої першого запису не бачив, хоч обидва — цієї вкладки.
   it.each([{ title: "b" }, { notes: "n" }])(
