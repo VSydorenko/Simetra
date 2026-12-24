@@ -148,6 +148,7 @@ import {
   singleFlight,
   rereadKey,
   setVisible,
+  isBusy,
   whenIdle,
   type WriterContext,
 } from "./writer"
@@ -203,12 +204,12 @@ export interface CoreSession {
   /** A memoized handle; throws synchronously on a refused form (`DataError`, `command.invalid`). */
   view(spec: ViewSpec): ViewHandle
   /**
-   * `refresh()` of a view with its outcome: whether an answer to a read
-   * started after this call is applied and the view needs no confirmation.
-   * Always settles, never rejects; `false` too when nobody holds the view or
-   * the core closes.
+   * `refresh()` of the views of one card with one outcome: whether, at one
+   * moment when none of them reads, each has applied an answer to a read
+   * started after this call and needs no confirmation. Always settles, never
+   * rejects; `false` too when nobody holds one of the views or the core closes.
    */
-  reread(spec: ViewSpec): Promise<boolean>
+  reread(specs: readonly ViewSpec[]): Promise<boolean>
   /**
    * Holds the form until the first subscription or `ttlMs` (default
    * `preloadTtlMs`); resolves after its first load. Throws `data.views-limit`
@@ -2744,28 +2745,34 @@ export function createCore(options: {
   }
 
   /**
-   * Дія користувача «перечитати» з наслідком. Читає той самий шлях, що й
-   * `refresh()`: вигляд у польоті отримує наступника, `purged` відкривається
-   * знову. Наслідок судить запис цілі, а не політ: доказ складу пише лише
-   * застосована відповідь, а читання, в якому відмовив шлюз, його не рухає.
+   * Дія користувача «перечитати» з наслідком, одним для всіх виглядів. Читає той
+   * самий шлях, що й `refresh()`: вигляд у польоті отримує наступника, `purged`
+   * відкривається знову. Наслідок судить запис цілі, а не політ: доказ складу
+   * пише лише застосована відповідь, а читання, в якому відмовив шлюз, його не
+   * рухає.
    */
-  async function reread(spec: ViewSpec): Promise<boolean> {
-    const s = registry.find(spec)
-    if (s === undefined) return false
+  async function reread(specs: readonly ViewSpec[]): Promise<boolean> {
+    const views = specs.flatMap((spec) => registry.find(spec) ?? [])
+    if (views.length < specs.length) return false
     // Епоха постановки — нова: читання, що вже летить, має теперішню.
     const since = session.epochs.next()
-    registry.view(spec).refresh()
-    await whenIdle(s)
+    for (const spec of specs) registry.view(spec).refresh()
+    // Спокійні мусять бути всі одночасно: поки один дочитується, його відповідь
+    // може забрати доказ іншого (нова версія шапки — нове читання ТЧ, `purge`).
+    for (let s = views.find(isBusy); s !== undefined; s = views.find(isBusy))
+      await whenIdle(s)
     // `ready` — теперішній стан: `purge` міг забрати вже прочитане, а нове
     // відкриття — збійнути.
-    return (
-      s.alive &&
-      !s.purged &&
-      s.status === "ready" &&
-      (s.targetState.okReadEpoch ?? -1) >= since &&
-      // Будь-яка вимога, а не лише та, яку читають зараз (`requirementPending`):
-      // відкладена паузою чи схованою вкладкою теж не підтверджена.
-      s.targetState.requirements.length === 0
+    return views.every(
+      (s) =>
+        s.alive &&
+        !s.purged &&
+        s.status === "ready" &&
+        (s.targetState.okReadEpoch ?? -1) >= since &&
+        // Будь-яка вимога, а не лише та, яку читають зараз
+        // (`requirementPending`): відкладена паузою чи схованою вкладкою теж не
+        // підтверджена.
+        s.targetState.requirements.length === 0
     )
   }
 

@@ -111,7 +111,9 @@ export interface CardReader extends CardActions {
    * to every view of the card, and nothing waits for a confirmation: only then
    * a missing or `removed` row means the server shows none (`hidden` never
    * does). `not-read` — a failure, a discarded or refused read, a view nobody
-   * holds: it says nothing about the row. `closed` — the runtime ended. A
+   * holds: it says nothing about the row. `read` does not promise that nothing newer is known: a
+   * change announced meanwhile leaves `row.state` `"stale"`, so look at it
+   * before you trust the values. `closed` — the runtime ended. A
    * `purged` card opens anew, as with {@link CardActions.refresh}.
    */
   reread(): Promise<RereadAnswer>
@@ -218,9 +220,9 @@ export function cardStore(
     },
     async reread() {
       if (core === undefined) return "closed"
-      const read = await Promise.all(specs.map((spec) => core.reread(spec)))
+      const read = await core.reread(specs)
       if (core.signal.aborted) return "closed"
-      return read.every(Boolean) ? "read" : "not-read"
+      return read ? "read" : "not-read"
     },
   }
 }

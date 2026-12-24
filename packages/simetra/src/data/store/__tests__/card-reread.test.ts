@@ -68,6 +68,9 @@ const titleOf = (reader: ReturnType<typeof cardStore>) => {
   return row !== undefined && "values" in row ? row.values.title : undefined
 }
 
+const linesOf = (reader: ReturnType<typeof cardStore>) =>
+  reader.getSnapshot().tabularSections.lines?.lines.length
+
 describe("reread — прочитано", () => {
   it("завантажений вигляд: одне нове читання; знімок уже несе його відповідь", async () => {
     const h = harness()
@@ -194,6 +197,81 @@ describe("reread — прочитано", () => {
     await settle()
     expect(seen.answer).toBeUndefined()
     await h.drain()
+    expect(seen.answer).toBe("read")
+  })
+})
+
+// Шапка й ТЧ осідають у різні миті, а відповідь — про картку цілком.
+describe("reread — усі вигляди в одну мить", () => {
+  /** Шапка вже летить, `reread()` ставить її в чергу, а ТЧ відповіла першою. */
+  async function sectionFirst() {
+    const h = harness()
+    const { reader } = await h.loaded(["lines"])
+    h.core.view({ kind: "card", object: TASK, key: K }).refresh()
+    await settle()
+    const old = [...h.fake.pending]
+    expect(old).toHaveLength(1)
+    const seen = watch(reader.reread())
+    await settle()
+    for (const read of h.fake.pending.filter((r) => !old.includes(r)))
+      h.fake.take((r) => r === read).answer()
+    await settle()
+    // Стан досягнуто: ТЧ прочитано, шапка ще летить.
+    expect(h.fake.pending).toEqual(old)
+    expect(seen.answer).toBeUndefined()
+    return { ...h, reader, seen }
+  }
+
+  it("шапка принесла новішу версію, ніж ТЧ: відповідь чекає нового читання ТЧ", async () => {
+    const h = await sectionFirst()
+    // v2 приносить наступник: нове читання ТЧ тоді йде окремим запитом, а не
+    // разом із шапкою, і шапка осідає першою.
+    h.fake.take().answer()
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    h.fake.edit(TASK, K, { title: "v2" })
+    h.fake.setLines(TASK, K, "lines", [
+      { ref: key(11), qty: 1 },
+      { ref: key(12), qty: 2 },
+    ])
+    h.fake.take().answer()
+    await settle()
+    expect(titleOf(h.reader)).toBe("v2")
+    expect(linesOf(h.reader)).toBe(1)
+    expect(h.fake.pending.some(isSection)).toBe(true)
+    expect(h.seen.answer).toBeUndefined()
+    await h.drain()
+    expect(h.seen.answer).toBe("read")
+    expect(linesOf(h.reader)).toBe(2)
+  })
+
+  it("purge після відповіді ТЧ, картку відкрито знову, ТЧ збійнула: не прочитано", async () => {
+    const h = await sectionFirst()
+    h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
+    h.reader.refresh()
+    await settle()
+    while (h.fake.pending.length > 0) {
+      const read = h.fake.take()
+      if (isSection(read)) read.fail({ code: "command.busy" })
+      else read.answer()
+      await settle()
+    }
+    // Стан досягнуто: шапка знову є, а ТЧ порожня через збій.
+    expect(titleOf(h.reader)).toBe("t1")
+    expect(h.reader.getSnapshot().status).toBe("error")
+    expect(h.seen.answer).toBe("not-read")
+  })
+
+  it("новіше за прочитане вже відоме: «прочитано», а рядок застарілий", async () => {
+    const h = harness()
+    const { reader } = await h.loaded()
+    const seen = watch(reader.reread())
+    await settle()
+    const read = h.fake.take()
+    h.core.commit((w) => w.markStale(TASK, [K], 99), h.core.token())
+    read.answer()
+    await settle()
+    expect(reader.getSnapshot().row?.state).toBe("stale")
     expect(seen.answer).toBe("read")
   })
 })
