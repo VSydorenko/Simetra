@@ -10,6 +10,7 @@ import {
   type Operation,
   type WriteFate,
   frozenValues,
+  scopeFieldOf,
 } from "simetra/model"
 import {
   DataError,
@@ -44,7 +45,6 @@ import {
   epochProves,
   lazyFieldStale,
   rowConfirmed,
-  scopeFieldOf,
   visibleRow,
   type RowEntry,
 } from "./object-store"

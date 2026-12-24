@@ -34,9 +34,9 @@ import {
   type WireReadPart,
   type WireReadParts,
   frozenValues,
+  scopeFieldOf,
 } from "simetra/model"
 import { differentEpochs, effectiveEpoch } from "./epoch"
-import { scopeFieldOf } from "./object-store"
 import {
   recordOf,
   type Flight,

@@ -1851,6 +1851,8 @@ describe("buildRuntimeCatalog: rights contract", () => {
     )
     expect(scoped.length).toBeGreaterThan(0)
     for (const object of scoped) {
+      // Ім'я виду — ключ, яким застосунок називає вибраний скоуп.
+      expect(object.scopeKindName, object.name).toBe("org")
       expect(object.rights?.scopeSet, object.name).toBe("verbatim")
     }
   })

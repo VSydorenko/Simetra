@@ -174,6 +174,8 @@ export const OBJECT_COMPATIBILITY_RULES = {
   versionColumn: "equal",
   versionName: "equal",
   scopeKindId: "equal",
+  // Ім'я виду — лише ключ на вході інтерфейсу: у SQL T3 його не кладе.
+  scopeKindName: "notJudged",
   scopeColumn: "equal",
   creatorMembership: "equal",
   rootCreate: "equal",
