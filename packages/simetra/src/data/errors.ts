@@ -150,7 +150,7 @@ export const DATA_ERROR_TEXT = {
   },
   "data.field-not-writable": {
     channel: "caller",
-    rule: "values names only the fields the action writes: not the key, the version, and not a field without a write grant.",
+    rule: "values names only the fields the action writes: never the key, the version or a field without a write grant.",
     fix: "Drop that field from values of update or create; read the writable fields from useRow (writable) before you build values.",
   },
   "data.base-values-incomplete": {
