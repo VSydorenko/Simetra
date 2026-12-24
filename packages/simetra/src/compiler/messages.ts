@@ -4968,6 +4968,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Цю колонку виводить із search і нею володіє платформа, тож план заблоковано, доки індекс чи обмеження не виправлено. Побудуйте його над колонкою-джерелом "${p.field}" або приберіть і покладіться на префіксний індекс, який search виводить для поля.`,
     },
   },
+  "customTable.rls-off-reachable": {
+    en: (p) =>
+      `Table ${p.table} has rowLevelSecurity "off", and ${p.roles} can reach it`,
+    uk: (p) =>
+      `Таблиця ${p.table} має rowLevelSecurity "off", а ${p.roles} має до неї доступ`,
+    hint: {
+      en: (p) =>
+        `An agent session never reaches an adopted table, and the policy that closes it to agents works only with row-level security on. Set rowLevelSecurity: "enabled" on the table and add this policy to its .sql file: ${p.policy} It keeps the access of everyone who has it now; policies already on the table start to act as well. In a folder with sql-debt.json, enable row-level security and create the policy in the database and run simetra introspect again: introspect alone adds debt. If these roles do not need the table, revoke their privileges instead.`,
+      uk: (p) =>
+        `Сесія агента не дістає прийнятої таблиці, а політика, що закриває її агентові, діє лише з увімкненою RLS. Задайте таблиці rowLevelSecurity: "enabled" і додайте в її файл .sql цю політику: ${p.policy} Вона лишає доступ усім, хто має його зараз; наявні політики таблиці теж почнуть діяти. У теці з sql-debt.json увімкніть RLS і створіть політику в базі та повторіть simetra introspect: борг додає лише він. Якщо таблиця цим ролям не потрібна, натомість відкличте їхні привілеї.`,
+    },
+  },
   "customTable.sql-form": {
     en: (p) =>
       p.expected === "type"

@@ -135,6 +135,13 @@ const FOLDERS: Record<string, () => Files | Promise<Files>> = {
           "CREATE FUNCTION public.f() RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$ BEGIN PERFORM pg_advisory_lock(1); END $$;\n",
       })
     ),
+  "customTable.rls-off-reachable": () =>
+    acceptDebt(
+      files({
+        "custom-tables/Notes/Notes.meta.json": customTable("Notes"),
+        [SQL]: "GRANT SELECT ON TABLE public.notes TO simetra_user;\n",
+      })
+    ),
   "customTable.index-derived-column": () =>
     files({
       "custom-tables/Notes/Notes.meta.json": customTable("Notes", {

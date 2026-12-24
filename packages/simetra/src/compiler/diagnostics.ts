@@ -114,6 +114,7 @@ export const COMPILER_RULES = [
   "interface.query-key-attribute",
   "customTable.column-unknown",
   "customTable.index-derived-column",
+  "customTable.rls-off-reachable",
   "customTable.sql-form",
   "posting.field-unknown",
   "posting.register-field-unknown",
@@ -671,6 +672,7 @@ export const REPAIR_CLASS: ReadonlySet<RuleCode> = new Set<RuleCode>([
   "sql.default-privileges-execute",
   "sql.function-body-session-builtin",
   "customTable.index-derived-column",
+  "customTable.rls-off-reachable",
 ])
 
 /**

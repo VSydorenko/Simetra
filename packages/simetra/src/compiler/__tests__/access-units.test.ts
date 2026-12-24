@@ -428,6 +428,93 @@ describe("adopted tables: the boundary of an agent session", () => {
   })
 })
 
+describe("an adopted table without row-level security that a session reaches", () => {
+  const CODE = "customTable.rls-off-reachable"
+  const FILE = "custom-tables/Legacy/Legacy.meta.json"
+  const files = (sql: string, table: object = {}) =>
+    acceptDebt(
+      metaFiles({
+        "project.meta.json": project(),
+        [FILE]: customTable("Legacy", table as Record<string, unknown>),
+        "sql/public/access.sql": sql,
+      })
+    )
+  const found = async (sql: string, table: object = {}) =>
+    (await compile(await files(sql, table))).diagnostics
+  const ON = "ON TABLE public.legacy"
+  const ADP = "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT"
+
+  it.each([
+    ["a grant to the user", `GRANT SELECT ${ON} TO simetra_user;`],
+    ["a grant to the guest", `GRANT SELECT ${ON} TO simetra_anon;`],
+    ["a grant to the commands", `GRANT SELECT ${ON} TO simetra_command;`],
+    ["a grant to PUBLIC", `GRANT SELECT ${ON} TO PUBLIC;`],
+    ["a grant to write only", `GRANT DELETE ${ON} TO simetra_user;`],
+    ["a grant on a column", `GRANT SELECT (id) ${ON} TO simetra_user;`],
+    ["default privileges", `${ADP} SELECT ON TABLES TO simetra_user;`],
+    ["default privileges of PUBLIC", `${ADP} ALL ON TABLES TO PUBLIC;`],
+    [
+      "default privileges revoked only in part",
+      `${ADP} SELECT, INSERT ON TABLES TO simetra_user;\nREVOKE SELECT ${ON} FROM simetra_user;`,
+    ],
+    [
+      "default privileges revoked from another role",
+      `${ADP} SELECT ON TABLES TO simetra_user;\nREVOKE ALL ${ON} FROM simetra_anon;`,
+    ],
+    [
+      "default privileges that lose only the grant option",
+      `${ADP} SELECT ON TABLES TO simetra_user;\nREVOKE GRANT OPTION FOR SELECT ${ON} FROM simetra_user;`,
+    ],
+  ])("is refused: %s", async (_, sql) => {
+    const own = (await found(sql)).filter((d) => d.code === CODE)
+    expect(own).toMatchObject([
+      {
+        code: CODE,
+        severity: "error",
+        file: FILE,
+        pointer: "/rowLevelSecurity",
+      },
+    ])
+  })
+
+  it.each([
+    ["no privileges", "GRANT USAGE ON SCHEMA public TO simetra_user;"],
+    ["an external role only", `GRANT SELECT ${ON} TO app_writer;`],
+    [
+      "default privileges revoked by name",
+      `${ADP} SELECT, INSERT ON TABLES TO simetra_user;\nREVOKE SELECT, INSERT ${ON} FROM simetra_user;`,
+    ],
+    [
+      "default privileges of another schema",
+      "ALTER DEFAULT PRIVILEGES IN SCHEMA other GRANT SELECT ON TABLES TO simetra_user;",
+    ],
+    [
+      "default privileges on sequences",
+      `${ADP} SELECT ON SEQUENCES TO simetra_user;`,
+    ],
+  ])("is accepted: %s", async (_, sql) => {
+    expect((await found(sql)).map((d) => d.code)).not.toContain(CODE)
+  })
+
+  it("the policy of the message names everyone with access and compiles", async () => {
+    const grants = `GRANT SELECT, INSERT ${ON} TO simetra_user, app_writer;\n`
+    const [refused] = await found(grants)
+    const fix =
+      "CREATE POLICY legacy_access ON public.legacy AS PERMISSIVE FOR ALL TO app_writer, simetra_user USING (true) WITH CHECK (true);"
+    expect(refused!.hint).toContain(` ${fix} `)
+    expect(await found(grants + fix, { rowLevelSecurity: "enabled" })).toEqual(
+      []
+    )
+  })
+
+  it("PUBLIC stays a keyword in the policy of the message", async () => {
+    const [refused] = await found(`GRANT SELECT ${ON} TO PUBLIC, simetra_user;`)
+    expect(refused!.params!.policy).toBe(
+      "CREATE POLICY legacy_access ON public.legacy AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);"
+    )
+  })
+})
+
 describe("publicReadConditions (Р-D1-3)", () => {
   it("gives the same logical row literals for a header and its section; only the render differs", () => {
     const header = contract({

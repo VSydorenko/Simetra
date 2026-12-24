@@ -43,7 +43,7 @@ import {
   type FunctionExecuteSources,
   generatedGrantConflicts,
 } from "./function-execute"
-import { buildAdoptedUnits } from "./adopted-layer"
+import { buildAdoptedUnits, checkAdoptedAccess } from "./adopted-layer"
 import { buildPresentation } from "./presentation"
 import { interfaceDiagnostics } from "./interface/checks"
 import { rowBudgetDiagnostics } from "./row-budget"
@@ -405,6 +405,17 @@ export async function runStages(
           sql.units,
           parse,
           plpgsql
+        )),
+    // Прийнята таблиця без RLS, яку дістає сесія: межа агента на ній не діє.
+    // Привілеї — факти тих самих дослівних грантів, що й у правил вище.
+    ...(stage3 === undefined
+      ? []
+      : checkAdoptedAccess(
+          stage3.physical.tables,
+          kinds,
+          stage1.objects,
+          sql.units,
+          parse
         )),
     // Дозвільний перелік операторів тіла і виклики функцій платформи
     // (`docs/architecture/application-sql.md` «Дозволені оператори тіла»,
