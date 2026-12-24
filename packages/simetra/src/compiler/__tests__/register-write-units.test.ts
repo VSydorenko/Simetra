@@ -34,12 +34,13 @@ const kernels = (m: CompiledModel) =>
     .map((u) => u.identity)
     .filter((i) => /^function:.*_write\(/.test(i))
 
+const kernelOf = (table: string) =>
+  model.sqlUnits.find((u) =>
+    u.identity.startsWith(`function:public.${table}_write(`)
+  )!.sql
+
 const statementsOf = (table: string) => {
-  const parsed = plpgsql(
-    model.sqlUnits.find((u) =>
-      u.identity.startsWith(`function:public.${table}_write(`)
-    )!.sql
-  )
+  const parsed = plpgsql(kernelOf(table))
   if (!parsed.ok || parsed.fn === undefined) throw new Error(table)
   return parsed.fn.statements
 }
@@ -142,5 +143,32 @@ describe("buildRegisterWriteUnits", () => {
     expect(lock).toBeGreaterThan(0)
     expect(reads.length).toBeGreaterThan(0)
     expect(Math.min(...reads)).toBeGreaterThan(lock)
+  })
+
+  // Елемент масиву за індексом Postgres шукає від початку, тож набір ішов би
+  // за квадратом: у запиті масив розкриває лише `unnest`.
+  it("never reads an array by index inside a query", () => {
+    for (const table of ["subject_price", "org_banner", "global_banner"]) {
+      const sql = kernelOf(table)
+      expect(sql).toMatch(/unnest\(shell\.v_rows\)/)
+      expect(sql).not.toContain("generate_subscripts")
+      expect(sql).not.toMatch(/shell\.v_\w+\s*\[/)
+    }
+  })
+
+  // Повтор лікує лише гонку за ключем: у одинака ключ — сам первинний.
+  it.each([
+    [
+      "subject_price",
+      "subject_price_org_id_region_id_subject_type_subject_id_peri_key",
+    ],
+    ["member_region", "member_region_org_id_member_id_region_id_key"],
+    ["org_banner", "org_banner_pkey"],
+    ["global_banner", "global_banner_pkey"],
+  ])("retries only the key constraint of %s", (table, constraint) => {
+    const names = [
+      ...kernelOf(table).matchAll(/v_constraint = '([^']+)'/g),
+    ].map((m) => m[1])
+    expect(names).toEqual([constraint])
   })
 })

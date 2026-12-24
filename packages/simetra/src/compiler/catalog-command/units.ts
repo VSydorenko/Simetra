@@ -123,7 +123,7 @@ const MARK = "$3"
 /** `DETAIL` — SQL-вираз: літерал ключа чи конкатенація з `v_key`. */
 export const invalid = (detail: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.invalid.errcode}', MESSAGE = '${E.invalid.message}', DETAIL = ${detail};`
-const forbidden = (reason: string) =>
+export const forbidden = (reason: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.forbidden.errcode}', MESSAGE = '${E.forbidden.message}', DETAIL = '${reason}';`
 export const posted = `RAISE EXCEPTION USING ERRCODE = '${E.posted.errcode}', MESSAGE = '${E.posted.message}';`
 export const notPosted = `RAISE EXCEPTION USING ERRCODE = '${E.notPosted.errcode}', MESSAGE = '${E.notPosted.message}';`
@@ -2004,7 +2004,9 @@ export function coreFunction(
   args: string,
   declarations: readonly string[],
   statements: readonly string[],
-  returns: "text" | "void" = "text"
+  returns: "text" | "void" = "text",
+  /** Власні налаштування ядра поруч із закріпленими, цілим рядком `SET …`. */
+  settings: readonly string[] = []
 ): string {
   const body = [
     `<<${LOCALS}>>`,
@@ -2021,6 +2023,7 @@ export function coreFunction(
     `LANGUAGE plpgsql VOLATILE SECURITY INVOKER\n` +
     `SET search_path = ''\n` +
     `${pinnedSettingsClause()}\n` +
+    settings.map((line) => `${line}\n`).join("") +
     `AS ${tag}\n${body}\n${tag};`
   )
 }

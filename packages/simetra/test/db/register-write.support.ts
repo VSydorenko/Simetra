@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type pg from "pg"
 import { expect } from "vitest"
-import type { CompiledModel } from "simetra/compiler"
+import { compile, type CompiledModel } from "simetra/compiler"
 import { ZERO_UUID, type CommandContext } from "simetra/model"
 import { uuid } from "../../src/compiler/__tests__/helpers"
 import { compileWithCodeNames } from "../../src/compiler/__tests__/fixtures/name-scope"
@@ -16,6 +16,9 @@ import {
   policyDomain,
   refAttribute,
   role,
+  singletonRegisters,
+  withSql,
+  type HandlerFixture,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
 import { claimsFor, commandAs } from "./connection"
@@ -37,6 +40,59 @@ import {
 
 const PRICE = objects(["InformationRegister", "SubjectPrice"])
 const REGION = { dimension: "region" }
+
+/** Регістри інших форм: значення за замовчуванням, лише виміри, одинак скоупу. */
+export const LIMIT_TABLE = "region_limit"
+export const TAG_TABLE = "region_tag"
+export const BANNER_TABLE = "org_banner"
+const OTHERS = objects(
+  ["InformationRegister", "RegionLimit"],
+  ["InformationRegister", "RegionTag"],
+  ["InformationRegister", "OrgBanner"]
+)
+const otherRegister = (
+  n: number,
+  name: string,
+  table: string,
+  rest: object
+) => ({
+  [`information-registers/${name}/${name}.meta.json`]: {
+    id: uuid(n),
+    kind: "InformationRegister",
+    name,
+    physicalName: table,
+    kindLabel: table,
+    scope: "org",
+    ...rest,
+  },
+})
+const regionDimension = (n: number) =>
+  refAttribute(n, "region", "region_id", objects(["Catalog", "Region"])[0]!)
+const text = (n: number, name: string) => ({
+  id: uuid(n),
+  name,
+  physicalName: name,
+  type: "String",
+  length: 50,
+})
+const OTHER_REGISTERS = {
+  ...otherRegister(9930, "RegionLimit", LIMIT_TABLE, {
+    dimensions: [regionDimension(9931)],
+    resources: [
+      {
+        id: uuid(9932),
+        name: "amount",
+        physicalName: "amount",
+        type: "Integer",
+        defaultValue: 3,
+      },
+      text(9933, "note"),
+    ],
+  }),
+  ...otherRegister(9940, "RegionTag", TAG_TABLE, {
+    dimensions: [regionDimension(9941), text(9942, "tag")],
+  }),
+}
 
 /** Ролі: обсяги `read`, `append`, `write` на регістрі. Проєктів не бачить лише `Blind`. */
 const ROLES = {
@@ -61,66 +117,130 @@ const roleIds = Object.fromEntries(
   Object.keys(ROLES).map((name, i) => [name, uuid(9900 + i)])
 ) as Record<RoleName, string>
 
-export async function registerWriteModel(): Promise<CompiledModel> {
+/** Обробник підписки на регістр: функція з тілом `body`. */
+const priceHandler = (
+  n: number,
+  event: "beforeWrite" | "onWrite" | "beforeDelete",
+  body: string
+): HandlerFixture => {
+  const name = `Price${event[0]!.toUpperCase()}${event.slice(1)}`
+  const fn = `price_${event.toLowerCase()}`
+  return {
+    layer: {
+      [`event-subscriptions/${name}/${name}.meta.json`]: {
+        id: uuid(n),
+        kind: "EventSubscription",
+        name,
+        physicalName: fn,
+        sources: PRICE,
+        event,
+        handler: { schema: "public", name: fn },
+      },
+    },
+    sql: {
+      [`sql/public/${fn}.sql`]: `CREATE FUNCTION public.${fn}() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN ${body} END $$;`,
+    },
+  }
+}
+
+/**
+ * Обробники, які вмикає сам коментар запису: `skip` — запис пропущено, `keep` —
+ * видалення пропущено, `upper` — обробник сам змінює запис, `duplicate` —
+ * чужий `23505`. Без цих слів вони нічого не роблять.
+ */
+const HANDLERS = [
+  priceHandler(
+    9920,
+    "beforeWrite",
+    "IF NEW.comment = 'skip' THEN RETURN NULL; END IF; IF NEW.comment = 'upper' THEN NEW.comment := 'UPPER'; END IF; RETURN NEW;"
+  ),
+  priceHandler(
+    9921,
+    "beforeDelete",
+    "IF OLD.comment = 'keep' THEN RETURN NULL; END IF; RETURN OLD;"
+  ),
+  priceHandler(
+    9922,
+    "onWrite",
+    "IF EXISTS (SELECT 1 FROM unnest(ARRAY['duplicate']) AS x(word) WHERE x.word = NEW.comment) THEN RAISE EXCEPTION USING ERRCODE = '23505', MESSAGE = 'handler', CONSTRAINT = 'handler_key'; END IF; RETURN NULL;"
+  ),
+]
+
+/**
+ * Модель набору. `plain` — без полів, що повторюють імена з тіл функцій: сотня
+ * зайвих колонок робить паралельні кейси у рази довшими.
+ */
+export async function registerWriteModel(
+  build: "codeNames" | "plain" = "codeNames"
+): Promise<CompiledModel> {
   const price = periodicRegister()[SUBJECT_PRICE_FILE] as {
     attributes: object[]
   }
-  const result = await compileWithCodeNames(
-    policyDomain(
-      periodicRegister(),
-      {
-        [SUBJECT_PRICE_FILE]: {
-          access: [{ attribute: "region", dimension: "region" }],
-          attributes: [
-            ...price.attributes,
-            refAttribute(
-              9910,
-              "project",
-              "project_id",
-              objects(["Catalog", "Project"])[0]!
-            ),
-            {
-              id: uuid(9911),
-              name: "about",
-              physicalName: "about",
-              type: "Ref",
-              allowedTypes: objects(
-                ["Catalog", "Project"],
-                ["Catalog", "Region"]
+  const result = await (build === "plain" ? compile : compileWithCodeNames)(
+    withSql(
+      policyDomain(
+        periodicRegister(),
+        singletonRegisters(),
+        OTHER_REGISTERS,
+        {
+          [SUBJECT_PRICE_FILE]: {
+            access: [{ attribute: "region", dimension: "region" }],
+            attributes: [
+              ...price.attributes,
+              refAttribute(
+                9910,
+                "project",
+                "project_id",
+                objects(["Catalog", "Project"])[0]!
               ),
-            },
-          ],
-        },
-        ...Object.fromEntries(
-          Object.entries(ROLES).map(([name, grants]) => [
-            ROLE_FILE(`Price${name}`),
-            role(
-              roleIds[name as RoleName],
-              `Price${name}`,
-              { scopeKind: "org" },
               {
-                grants: [
-                  ...grants.map(([extent, actions]) =>
-                    grant(PRICE, [...actions], extent)
-                  ),
-                  grant(
-                    objects(
-                      ["Catalog", "Region"],
-                      ...(name === "Blind"
-                        ? []
-                        : [["Catalog", "Project"] as [string, string]])
+                id: uuid(9911),
+                name: "about",
+                physicalName: "about",
+                type: "Ref",
+                allowedTypes: objects(
+                  ["Catalog", "Project"],
+                  ["Catalog", "Region"]
+                ),
+              },
+            ],
+          },
+          ...Object.fromEntries(
+            Object.entries(ROLES).map(([name, grants]) => [
+              ROLE_FILE(`Price${name}`),
+              role(
+                roleIds[name as RoleName],
+                `Price${name}`,
+                { scopeKind: "org" },
+                {
+                  grants: [
+                    ...grants.map(([extent, actions]) =>
+                      grant(PRICE, [...actions], extent)
                     ),
-                    ["read"],
-                    "any"
-                  ),
-                ],
-              }
-            ),
-          ])
-        ),
-      },
-      profileLayer(),
-      { [PROJECT_FILE]: { timezone: "Europe/Kyiv" } }
+                    ...(name === "Writer"
+                      ? [grant(OTHERS, ["read", "append", "write"], "any")]
+                      : []),
+                    grant(
+                      objects(
+                        ["Catalog", "Region"],
+                        ...(name === "Blind"
+                          ? []
+                          : [["Catalog", "Project"] as [string, string]])
+                      ),
+                      ["read"],
+                      "any"
+                    ),
+                  ],
+                }
+              ),
+            ])
+          ),
+        },
+        profileLayer(),
+        { [PROJECT_FILE]: { timezone: "Europe/Kyiv" } },
+        ...HANDLERS.map((h) => h.layer)
+      ),
+      ...HANDLERS
     )
   )
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
@@ -193,33 +313,40 @@ export interface WriteCall {
   expected?: unknown
   mode: Mode | null
   context?: Partial<CommandContext>
+  /** Регістр; типово — ціни. */
+  table?: string
 }
 
-/** Виклик ядра так, як його зробить T3: дія контексту — за режимом. */
+/** Контекст, оператор і параметри виклику — так, як їх зробить T3. */
+export function kernelCall(call: WriteCall) {
+  const table = call.table ?? SUBJECT_PRICE_TABLE
+  const context: CommandContext = {
+    action: call.mode === "keepExisting" ? "append" : "write",
+    object: table,
+    root: ZERO_UUID,
+    ...call.context,
+  }
+  return {
+    context,
+    sql: `SELECT public.${table}_write($1::jsonb, $2::jsonb, $3::jsonb, $4)`,
+    params: [
+      JSON.stringify(call.filter),
+      JSON.stringify(call.records),
+      call.expected === undefined ? null : JSON.stringify(call.expected),
+      call.mode,
+    ],
+  }
+}
+
 export function writeAs(
   client: pg.Client,
   user: string,
   call: WriteCall,
   options: { after?: string } = {}
 ) {
-  return commandAs(
-    client,
-    claimsFor("user", user),
-    {
-      action: call.mode === "keepExisting" ? "append" : "write",
-      object: SUBJECT_PRICE_TABLE,
-      root: ZERO_UUID,
-      ...call.context,
-    },
-    `SELECT public.${SUBJECT_PRICE_TABLE}_write($1::jsonb, $2::jsonb, $3::jsonb, $4)`,
-    {
-      ...options,
-      params: [
-        JSON.stringify(call.filter),
-        JSON.stringify(call.records),
-        call.expected === undefined ? null : JSON.stringify(call.expected),
-        call.mode,
-      ],
-    }
-  )
+  const { context, sql, params } = kernelCall(call)
+  return commandAs(client, claimsFor("user", user), context, sql, {
+    ...options,
+    params,
+  })
 }

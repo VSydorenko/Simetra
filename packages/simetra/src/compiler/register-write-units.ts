@@ -23,6 +23,7 @@ import {
   coreFunction,
   defaultOf,
   fieldsDiffer,
+  forbidden,
   inputLines,
   invalid,
   noRight,
@@ -72,6 +73,8 @@ export interface RegisterWriteContract {
   key: PhysicalColumn[]
   /** Ресурси й реквізити. */
   fields: PhysicalColumn[]
+  /** Обмеження бази над ключем: лише його `23505` — гонка двох записів. */
+  keyConstraint: string
   references: CommandReference[]
 }
 
@@ -124,6 +127,7 @@ export function registerWriteContracts(input: {
           ...(period[0] === undefined ? {} : { period: period[0] }),
           key,
           fields,
+          keyConstraint: keyConstraintOf(table, key),
           // Скоуп цілі судить саме ядро: `ON CONFLICT DO NOTHING` пропускає FK
           // для зайнятого ключа, тож відмова складеного FK видавала б, чи ключ
           // вільний.
@@ -141,6 +145,22 @@ export function registerWriteContracts(input: {
         compareStrings(a.table.schema, b.table.schema) ||
         compareStrings(a.table.name, b.table.name)
     )
+}
+
+/** `UNIQUE` над колонками ключа; в одинака ключ — сам первинний. */
+function keyConstraintOf(
+  table: ObjectTable,
+  key: readonly PhysicalColumn[]
+): string {
+  const names = new Set(key.map((c) => c.name))
+  const constraint =
+    table.uniques.find(
+      (u) =>
+        u.columns.length === names.size && u.columns.every((c) => names.has(c))
+    ) ?? table.primaryKey
+  if (constraint === undefined)
+    throw new Error(`internal: no key constraint on ${table.name}`)
+  return constraint.name
 }
 
 const q = quoteIdent
@@ -194,6 +214,8 @@ export function buildRegisterWriteUnits(input: {
 
 /** Масиви записів ядра: вхід, видимі записи кроку 4, очікувані. */
 type RecordArray = "v_rows" | "v_olds" | "v_exps"
+/** Масиви змін кроку 8. */
+type ChangeArray = "v_deletes" | "v_updates" | "v_inserts"
 
 function writeFunction(
   contract: RegisterWriteContract,
@@ -255,16 +277,23 @@ function writeFunction(
     ]
   }
 
-  const element = (array: RecordArray) => `(${local(array)}[i.n])`
+  /**
+   * Масив рядками: `n` — номер, `o` — запис. Елемент за індексом (`v[i]`)
+   * Postgres шукає від початку масиву, тож набір ішов би за квадратом. Номер дає
+   * `row_number`, а не `WITH ORDINALITY`: його колонка `ordinality` збіглася б
+   * з однойменним полем застосунку.
+   */
+  const numbered = (array: RecordArray | ChangeArray) =>
+    `(SELECT (row_number() OVER ())::int AS n, u.*::${t} AS o FROM unnest(${local(array)}) AS u)`
 
   /** Повтор ключа: порожній вимір дорівнює порожньому, як в обмеженні бази. */
   const repeatedKey = (place: string, array: RecordArray) => {
     const partition =
       key.length === 0
         ? ""
-        : `PARTITION BY ${key.map((c) => `${element(array)}.${q(c.name)}`).join(", ")} `
+        : `PARTITION BY ${key.map((c) => `(i.o).${q(c.name)}`).join(", ")} `
     return [
-      `SELECT d.n INTO v_index FROM (SELECT i.n, row_number() OVER (${partition}ORDER BY i.n) AS nth FROM generate_subscripts(${local(array)}, 1) AS i(n)) d WHERE d.nth > 1 ORDER BY d.n LIMIT 1;`,
+      `SELECT d.n INTO v_index FROM (SELECT i.n, row_number() OVER (${partition}ORDER BY i.n) AS nth FROM ${numbered(array)} i) d WHERE d.nth > 1 ORDER BY d.n LIMIT 1;`,
       ...ifThen("v_index IS NOT NULL", [
         invalid(`${sqlLiteral(`${place}.`)} || (v_index - 1)`),
       ]),
@@ -278,7 +307,7 @@ function writeFunction(
    */
   const pairs = (a: RecordArray, b: RecordArray) => {
     const side = (array: RecordArray, name: string) =>
-      `SELECT ${[`'${name}' AS side`, "i.n", ...key.map((c, k) => `${element(array)}.${q(c.name)} AS k${k}`)].join(", ")} FROM generate_subscripts(${local(array)}, 1) AS i(n)`
+      `SELECT ${[`'${name}' AS side`, "i.n", ...key.map((c, k) => `(i.o).${q(c.name)} AS k${k}`)].join(", ")} FROM ${numbered(array)} i`
     const group =
       key.length === 0
         ? ""
@@ -296,18 +325,54 @@ function writeFunction(
     dml: "insert" | "update"
   ) =>
     ifThen(
-      `EXISTS (SELECT 1 FROM generate_subscripts(${local(array)}, 1) AS i(n) WHERE (${rightsCheck(rights, action, table, element(array), dml)}) IS NOT TRUE)`,
+      `EXISTS (SELECT 1 FROM unnest(${local(array)}) AS i WHERE (${rightsCheck(rights, action, table, "i", dml)}) IS NOT TRUE)`,
       [noRight]
     )
 
-  /** Рівність колонки ключа, що йде за індексом і для порожнього виміру. */
-  const same = (c: PhysicalColumn, row: string) => {
+  /** Умова ключа, який назвав `filter`: іде за індексом і для порожнього. */
+  const inFilter = (c: PhysicalColumn) => {
     const column = `r.${q(c.name)}`
-    const value = `${local(row)}.${q(c.name)}`
+    const value = `${local("v_filter")}.${q(c.name)}`
     return c.notNull
       ? `${column} = ${value}`
       : `(${column} = ${value} OR (${column} IS NULL AND ${value} IS NULL))`
   }
+  /** Колонки ключа, які бувають порожніми, кожна зі своїм прапорцем. */
+  const nullable = key
+    .filter((c) => !c.notNull)
+    .map((c, k) => ({ name: c.name, flag: `v_empty${k}` }))
+  /**
+   * Оператор над набором за ключем — раз на кожне поєднання порожніх вимірів,
+   * яке є в `array`. Умова `=` чи `IS NULL` в одному операторі не дає ні
+   * з'єднання, ні індексу за всім ключем; прапорець у плані зі сталими
+   * (`force_custom_plan`) згортає її до однієї з двох.
+   */
+  const perPattern = (
+    array: RecordArray | ChangeArray,
+    lines: readonly string[]
+  ) =>
+    nullable.length === 0
+      ? [...lines]
+      : [
+          `FOR v_pattern IN SELECT DISTINCT ${nullable.map((c, k) => `v.${q(c.name)} IS NULL AS e${k}`).join(", ")} FROM unnest(${local(array)}) AS v ORDER BY ${nullable.map((_, k) => k + 1).join(", ")} LOOP`,
+          ...indent([
+            ...nullable.map((c, k) => `${c.flag} := v_pattern.e${k};`),
+            ...lines,
+          ]),
+          "END LOOP;",
+        ]
+  /** Умова ключа поточного поєднання; `v` — вираз запису набору. */
+  const byKey = (v: string) => [
+    ...key.map((c) => {
+      const column = `r.${q(c.name)}`
+      const equal = `${column} = ${v}.${q(c.name)}`
+      const flag = nullable.find((n) => n.name === c.name)?.flag
+      return flag === undefined
+        ? equal
+        : `((NOT ${local(flag)} AND ${equal}) OR (${local(flag)} AND ${column} IS NULL))`
+    }),
+    ...nullable.map((c) => `(${v}.${q(c.name)} IS NULL) = ${local(c.flag)}`),
+  ]
   const where = (conditions: readonly string[]) =>
     conditions.length === 0 ? "" : ` WHERE ${conditions.join(" AND ")}`
 
@@ -372,20 +437,18 @@ function writeFunction(
       `SELECT coalesce(array_agg(r.*), '{}') INTO v_olds FROM ${t} r${where(
         key.map((c) =>
           c === carrier
-            ? same(c, "v_filter")
-            : `(NOT ${FILTER} ? ${sqlLiteral(c.name)} OR ${same(c, "v_filter")})`
+            ? inFilter(c)
+            : `(NOT ${FILTER} ? ${sqlLiteral(c.name)} OR ${inFilter(c)})`
         )
       )};`,
     ]),
     "ELSE",
-    ...indent([
-      "FOREACH v_row IN ARRAY v_rows LOOP",
-      ...indent([
-        `SELECT r.* INTO v_old FROM ${t} r${where(key.map((c) => same(c, "v_row")))};`,
-        ...ifThen("FOUND", ["v_olds := array_append(v_olds, v_old);"]),
-      ]),
-      "END LOOP;",
-    ]),
+    ...indent(
+      perPattern("v_rows", [
+        `SELECT coalesce(array_agg(r.*), '{}') INTO v_part FROM unnest(${local("v_rows")}) AS v CROSS JOIN ${t} r${where(byKey("v"))};`,
+        "v_olds := v_olds || v_part;",
+      ])
+    ),
     "END IF;",
   ]
 
@@ -408,35 +471,82 @@ function writeFunction(
             `v_current := ${rowJson(table, "v_old")};`,
             `v_expected := ${rowJson(table, "v_row")};`,
             ...ifThen(differ, [conflict(E.conflict.fields)]),
+            `v_seen[v_pair.a] := jsonb_build_object('named', ${EXPECTED} -> (v_pair.b - 1), 'row', v_expected);`,
           ]),
     ]),
     "END LOOP;",
   ])
 
-  const oldValue = (c: string) => `(${local("v_olds")}[p.b]).${q(c)}`
-  const keyNames = new Set(names(key))
+  const named = (item: string, c: string) => `${item} ? ${sqlLiteral(c)}`
   /**
-   * Значення запису після зміни, тією самою формою, що в рядка ТЧ: неназване
-   * поле наявного запису лишається, нового — дістає типове. Пара судиться
-   * цілою: вхід може назвати лише одну її колонку.
+   * Зміни набору: що видалити, змінити й вставити. Запис стає станом після
+   * зміни (неназване поле наявного лишається, нового — дістає типове) раз на
+   * все ядро: посилання судяться за тим самим значенням, яке пише DML,
+   * зокрема й за типовим `random` чи `now`. Запис, чиї названі поля вже такі,
+   * до набору змін не входить.
    */
-  const newValue = (c: string) => {
-    const value = `(${local("v_rows")}[p.a]).${q(c)}`
-    return keyNames.has(c)
-      ? value
-      : `(CASE WHEN (${RECORDS} -> (p.a - 1)) ? ${sqlLiteral(c)} THEN ${value} WHEN p.b IS NOT NULL THEN ${oldValue(c)} ELSE ${defaultOf(table, c)} END)`
-  }
+  const planChanges = [
+    `FOR v_pair IN SELECT p.a, p.b FROM ${pairs("v_rows", "v_olds")} ORDER BY p.a, p.b LOOP`,
+    ...indent([
+      "v_old := v_olds[v_pair.b];",
+      "IF v_pair.a IS NULL THEN",
+      ...indent([
+        "v_deletes := array_append(v_deletes, v_old);",
+        ...(fields.length === 0
+          ? []
+          : [
+              "v_delete_facts := array_append(v_delete_facts, jsonb_build_object('seen', v_seen[v_pair.b]));",
+            ]),
+        "CONTINUE;",
+      ]),
+      "END IF;",
+      "v_row := v_rows[v_pair.a];",
+      ...(fields.length === 0
+        ? []
+        : [
+            `v_item := ${RECORDS} -> (v_pair.a - 1);`,
+            ...fields.flatMap(({ name }) =>
+              ifThen(`NOT ${named("v_item", name)}`, [
+                `v_row.${q(name)} := CASE WHEN v_pair.b IS NULL THEN ${defaultOf(table, name)} ELSE v_old.${q(name)} END;`,
+              ])
+            ),
+            "v_rows[v_pair.a] := v_row;",
+          ]),
+      ...ifThen("v_pair.b IS NULL", [
+        "v_inserts := array_append(v_inserts, v_row);",
+        "CONTINUE;",
+      ]),
+      ...(fields.length === 0
+        ? []
+        : [
+            `v_current := ${rowJson(table, "v_old")};`,
+            `v_expected := ${rowJson(table, "v_row")};`,
+            ...ifThen(
+              fieldsDiffer(table, names(fields), {
+                named: "v_item",
+                expected: "v_expected",
+                current: "v_current",
+              }),
+              [
+                "v_updates := array_append(v_updates, v_row);",
+                "v_update_facts := array_append(v_update_facts, jsonb_build_object('item', v_item, 'seen', v_seen[v_pair.b]));",
+              ]
+            ),
+          ]),
+    ]),
+    "END LOOP;",
+  ]
   // Без старого запису його значення порожні, тож новим є кожне. Один оператор
   // на колонку, а не на запис: права на ціль під RLS тоді рахуються раз.
   const checkReferences = references
     .flatMap((reference) =>
       referenceViolations(reference, {
-        value: newValue,
-        old: oldValue,
+        value: (c) => `(x.o).${q(c)}`,
+        old: (c) => `(y.o).${q(c)}`,
         ...(carrier === undefined
           ? {}
           : {
-              scope: `(${local("v_rows")}[p.a]).${q(carrier.name)}`,
+              scope: `(x.o).${q(carrier.name)}`,
               ...(carrier.origin.scopeKindId === undefined
                 ? {}
                 : { scopeKindId: carrier.origin.scopeKindId }),
@@ -444,13 +554,109 @@ function writeFunction(
       })
     )
     .flatMap(({ column, condition }) => [
-      `SELECT p.a INTO v_index FROM ${pairs("v_rows", "v_olds")} WHERE p.a IS NOT NULL AND ${condition} ORDER BY p.a LIMIT 1;`,
+      `SELECT p.a INTO v_index FROM ${pairs("v_rows", "v_olds")} JOIN ${numbered("v_rows")} x ON x.n = p.a LEFT JOIN ${numbered("v_olds")} y ON y.n = p.b WHERE ${condition} ORDER BY p.a LIMIT 1;`,
       ...ifThen("v_index IS NOT NULL", [
         invalid(
           `${sqlLiteral(`${E.invalid.records}.`)} || (v_index - 1) || ${sqlLiteral(`.${column}`)}`
         ),
       ]),
     ])
+
+  /**
+   * Поле, назване саме чи другою колонкою своєї пари: пара пишеться цілою, як
+   * її судила перевірка посилань.
+   */
+  const touched = ({ name }: PhysicalColumn) => {
+    const pair = references.flatMap((r) =>
+      r.form !== "single" && [r.typeColumn, r.idColumn].includes(name)
+        ? [r.typeColumn, r.idColumn]
+        : []
+    )
+    return (pair.length === 0 ? [name] : pair)
+      .map((c) => named("(v.f -> 'item')", c))
+      .join(" OR ")
+  }
+  /** Набір змін рядками; `f` — вхід і очікуване того самого запису. */
+  const changes = (array: "v_deletes" | "v_updates") =>
+    fields.length === 0
+      ? `${numbered(array)} v`
+      : `(SELECT z.n, z.o, ${local("v_facts")} -> (z.n - 1) AS f FROM ${numbered(array)} z) v`
+  const changeKey = byKey("(v.o)")
+  /**
+   * Звірка ще раз у самому DML: Postgres повторює умову над рядком, який
+   * дочекався чужого запису, тож чужа зміна після кроку 4 не стирається.
+   * `OFFSET 0` лишає образ рядка одним обчисленням на всі поля.
+   */
+  const asExpected =
+    fields.length === 0
+      ? "true"
+      : `(${EXPECTED} IS NULL OR (SELECT (${fieldsDiffer(table, names(fields), {
+          named: "(v.f -> 'seen' -> 'named')",
+          expected: "(v.f -> 'seen' -> 'row')",
+          current: "c.j",
+        })}) IS NOT TRUE FROM (SELECT ${rowJson(table, "r", "r.*")} AS j OFFSET 0) c))`
+
+  const skipped = forbidden(E.forbidden.skipped)
+  const race = `RAISE EXCEPTION USING ERRCODE = '${E.recordSetRace.errcode}', MESSAGE = '${E.recordSetRace.message}';`
+  /**
+   * Чому DML не торкнувся запису. Видимий і відповідний умові пропустив
+   * обробник або щойно відкликане право, і повтор цього не змінить;
+   * невидимий чи змінений — чужа робота, яку повтор побачить на кроці 4.
+   */
+  const missed = (
+    array: "v_deletes" | "v_updates",
+    only: readonly string[] = []
+  ) => [
+    "v_left := false;",
+    ...perPattern(array, [
+      `SELECT bool_or(${asExpected}) INTO v_match FROM ${changes(array)} CROSS JOIN ${t} r${where([...changeKey, ...only])};`,
+      ...ifThen("v_match", [skipped]),
+      "v_left := v_left OR v_match IS NOT NULL;",
+    ]),
+  ]
+
+  const remove = ifThen("cardinality(v_deletes) > 0", [
+    ...(fields.length === 0 ? [] : ["v_facts := to_jsonb(v_delete_facts);"]),
+    ...perPattern("v_deletes", [
+      `DELETE FROM ${t} r USING ${changes("v_deletes")}${where([...changeKey, asExpected])};`,
+      "GET DIAGNOSTICS v_count = ROW_COUNT;",
+      "v_deleted := v_deleted + v_count;",
+    ]),
+    ...ifThen("v_deleted < cardinality(v_deletes)", [
+      ...missed("v_deletes"),
+      // Запис, що зник раніше, — уже потрібний результат.
+      ...ifThen("v_left", [race]),
+    ]),
+  ])
+  const update =
+    fields.length === 0
+      ? []
+      : ifThen("cardinality(v_updates) > 0", [
+          "v_facts := to_jsonb(v_update_facts);",
+          ...perPattern("v_updates", [
+            `WITH w AS (UPDATE ${t} r SET ${fields.map((c) => `${q(c.name)} = CASE WHEN ${touched(c)} THEN (v.o).${q(c.name)} ELSE r.${q(c.name)} END`).join(", ")} FROM ${changes("v_updates")}${where([...changeKey, asExpected])} RETURNING v.n) SELECT coalesce(array_agg(w.n), '{}') INTO v_numbers FROM w;`,
+            "v_updated := v_updated || v_numbers;",
+          ]),
+          ...ifThen("cardinality(v_updated) < cardinality(v_updates)", [
+            // Записані вже мають нові значення й умові більше не судді.
+            ...missed("v_updates", [`v.n <> ALL (${local("v_updated")})`]),
+            race,
+          ]),
+        ])
+  const columns = [...key, ...fields]
+  const insertRows = `INSERT INTO ${t}${columns.length === 0 ? "" : ` (${columns.map((c) => q(c.name)).join(", ")})`} SELECT ${columns.map((c) => `v.${q(c.name)}`).join(", ")} FROM unnest(${local("v_inserts")}) AS v`
+  const insert = [
+    `IF ${MODE} = 'keepExisting' THEN`,
+    // Без цілі конфлікту й `RETURNING`: вони вимагали б права читання.
+    `  ${insertRows} ON CONFLICT DO NOTHING;`,
+    "ELSE",
+    ...indent([
+      `${insertRows};`,
+      "GET DIAGNOSTICS v_inserted = ROW_COUNT;",
+      ...ifThen("v_inserted < cardinality(v_inserts)", [skipped]),
+    ]),
+    "END IF;",
+  ]
 
   const guard = (action: string) =>
     contextGuard(label, action, uuidLiteral(ZERO_UUID))
@@ -472,6 +678,26 @@ function writeFunction(
       "v_pair record;",
       "v_current jsonb;",
       "v_expected jsonb;",
+      // Очікуване кожного запису `v_olds`; без `expected` — порожньо.
+      "v_seen jsonb[];",
+      `v_part ${t}[];`,
+      `v_deletes ${t}[] := '{}';`,
+      `v_updates ${t}[] := '{}';`,
+      `v_inserts ${t}[] := '{}';`,
+      "v_delete_facts jsonb[] := '{}';",
+      "v_update_facts jsonb[] := '{}';",
+      "v_facts jsonb;",
+      "v_pattern record;",
+      ...nullable.map((c) => `${c.flag} boolean;`),
+      "v_count bigint;",
+      "v_numbers integer[];",
+      // Записане: кількість видалених, номери змінених, кількість вставлених.
+      "v_deleted bigint := 0;",
+      "v_updated integer[] := '{}';",
+      "v_inserted bigint := 0;",
+      "v_left boolean;",
+      "v_match boolean;",
+      "v_constraint text;",
     ],
     [
       ...readCommittedOnly(REGISTER_WRITE_ISOLATION_ERROR),
@@ -504,8 +730,26 @@ function writeFunction(
         ...checkExpected,
       ]),
       "END IF;",
+      ...planChanges,
       ...checkReferences,
+      "BEGIN",
+      ...indent([...remove, ...update, ...insert]),
+      "EXCEPTION WHEN unique_violation THEN",
+      ...indent([
+        "GET STACKED DIAGNOSTICS v_constraint = CONSTRAINT_NAME;",
+        // Право на ключ уже звірено, тож зайнятий ключ — лише чужий запис після
+        // кроку 4. Решта `23505` — помилка застосунку, повтор її не лікує.
+        ...ifThen(`v_constraint = ${sqlLiteral(contract.keyConstraint)}`, [
+          race,
+        ]),
+        "RAISE;",
+      ]),
+      "END;",
     ],
-    "void"
+    "void",
+    // Узагальнений план не згортає прапорців поєднання, і набір ішов би за
+    // добутком входу й таблиці, а Postgres обирає його сам після кількох
+    // викликів у сесії.
+    ["SET plan_cache_mode = force_custom_plan"]
   )
 }

@@ -5,9 +5,18 @@ import type { CompiledModel } from "simetra/compiler"
 import { COMMAND_CORE_ERRORS } from "simetra/model"
 import { SUBJECT_PRICE_TABLE } from "../../src/compiler/__tests__/fixtures/rights"
 import { REGISTER_WRITE_LOCK_SPACE } from "../../src/compiler/register-write-units"
-import { asStackSuperuser, type Refusal } from "./connection"
+import {
+  asStackSuperuser,
+  claimsFor,
+  commandSteps,
+  type Refusal,
+} from "./connection"
 import { deploy, describeTransaction, insert, type Seed } from "./rights-seed"
 import {
+  BANNER_TABLE,
+  LIMIT_TABLE,
+  TAG_TABLE,
+  kernelCall,
   registerWriteModel,
   seedRegisterWrite,
   writeAs,
@@ -38,6 +47,12 @@ const CONFLICT: Refusal = {
   message: "command.conflict",
   detail: "fields",
 }
+/** Запис на місці, право було, а DML його не торкнувся. */
+const SKIPPED: Refusal = {
+  code: "42501",
+  message: "command.forbidden",
+  detail: "skipped",
+}
 const CONTEXT: Refusal = {
   code: E.context.errcode,
   message: E.context.message,
@@ -58,6 +73,48 @@ const nodesOf = (node: Node): Node[] => [
   node,
   ...(node.Plans ?? []).flatMap(nodesOf),
 ]
+
+/** Виконує `fn` і відкочує засів, зокрема після збою. */
+async function seeded(client: pg.Client, fn: () => Promise<void>) {
+  await client.query("SAVEPOINT seeded")
+  try {
+    await fn()
+  } finally {
+    await client.query("ROLLBACK TO SAVEPOINT seeded")
+  }
+}
+
+const row = (text: string) => text.split(" ").sort().join(" ")
+const rows = (...texts: string[]) => texts.map(row).sort()
+
+/**
+ * Рядки регістра після успіху: ідентифікатори засіву — іменами, період — днем
+ * у Києві, порожні поля прибрано.
+ */
+async function storedAfter(
+  client: pg.Client,
+  ids: Seed,
+  call: WriteCall,
+  user: string
+): Promise<string[] | Refusal> {
+  const table = call.table ?? SUBJECT_PRICE_TABLE
+  const result = await writeAs(client, ids[user]!, call, {
+    after: `SELECT jsonb_strip_nulls(to_jsonb(s.*)${table === SUBJECT_PRICE_TABLE ? " || jsonb_build_object('period', to_char(s.period AT TIME ZONE 'Europe/Kyiv', 'YYYY-MM-DD'))" : ""}) AS row FROM public.${table} s`,
+  })
+  if (!("rows" in result)) return result
+  const labels = Object.fromEntries(
+    ["A", "B", "PA", "PB", "r1", "r2", "rB"].map((k) => [ids[k]!, k])
+  )
+  return result
+    .after!.map((r) =>
+      row(
+        Object.entries(r.row as Record<string, unknown>)
+          .map(([k, v]) => `${k}=${labels[String(v)] ?? String(v)}`)
+          .join(" ")
+      )
+    )
+    .sort()
+}
 
 describe("record set kernel", () => {
   const tx = describeTransaction()
@@ -695,9 +752,277 @@ describe("record set kernel", () => {
   })
 
   /**
+   * Що лишилось у базі після успіху. Відмова перериває транзакцію цілою, тож
+   * «жоден запис не змінився» для неї не окремий доказ.
+   */
+  describe("what is written", () => {
+    const written = (call: WriteCall, user = "w") =>
+      storedAfter(tx.client(), ids, call, user)
+    const D = "period=2031-01-02"
+    const ONE = `org_id=A region_id=r1 ${D} comment=one project_id=PA`
+    const TWO = `org_id=A region_id=r2 ${D} about_type=project about_id=PA`
+    const R1 = `${ONE} price=10`
+    const R2 = `${TWO} price=20`
+    const EMPTY = `org_id=A ${D} price=5`
+    const B = `org_id=B ${D} price=50`
+
+    const NEW = "org_id=A region_id=r1 subject_type=project subject_id=PA"
+    /** Змінити r1, вставити запис іншого поєднання порожніх вимірів. */
+    const change = () => [
+      { region_id: ids.r1, price: 11 },
+      {
+        region_id: ids.r1,
+        subject_type: "project",
+        subject_id: ids.PA,
+        price: 1,
+      },
+    ]
+    it.each<[WriteCall["mode"], string[]]>([
+      ["merge", [`${ONE} price=11`, `${NEW} ${D} price=1`, R2, EMPTY, B]],
+      ["replace", [`${ONE} price=11`, `${NEW} ${D} price=1`, B]],
+      ["keepExisting", [R1, `${NEW} ${D} price=1`, R2, EMPTY, B]],
+    ])("case 6: %s over the same seed", async (mode, expected) => {
+      expect(
+        await written({ ...replace({ period: EARLY }, change()), mode })
+      ).toEqual(rows(...expected))
+    })
+
+    it("case 7: an unnamed field stays, an explicit null empties", async () => {
+      expect(
+        await written(
+          merge([
+            { region_id: ids.r1, period: EARLY, comment: null },
+            { region_id: ids.r2, period: EARLY, comment: "two" },
+          ])
+        )
+      ).toEqual(
+        rows(
+          `org_id=A region_id=r1 ${D} project_id=PA price=10`,
+          `${R2} comment=two`,
+          EMPTY,
+          B
+        )
+      )
+    })
+
+    it("case 9: a set of one tenant leaves the same key of another", async () => {
+      expect(await written(replace({ region_id: null }))).toEqual(
+        rows(R1, R2, B)
+      )
+    })
+
+    it("case 11: a key changes in two operations of one package", async () => {
+      const claims = claimsFor("user", ids.w!)
+      const { completed, refusal } = await commandSteps(tx.client(), claims, [
+        kernelCall(replace({ region_id: ids.r1, period: EARLY })),
+        kernelCall(
+          merge([
+            { region_id: ids.r1, period: NEXT, comment: "one", price: 10 },
+          ])
+        ),
+        {
+          check: async (client) =>
+            (
+              await client.query(
+                `SELECT to_char(s.period AT TIME ZONE 'Europe/Kyiv', 'DD') AS day, s.comment FROM public.${SUBJECT_PRICE_TABLE} s WHERE s.region_id = $1`,
+                [ids.r1]
+              )
+            ).rows,
+        },
+      ])
+      expect(refusal).toBeUndefined()
+      expect(completed.at(-1)).toEqual([{ day: "03", comment: "one" }])
+    })
+
+    it("case 12: append alone inserts and leaves a taken key as it is", async () => {
+      expect(
+        await written(
+          keep([
+            { region_id: ids.r1, period: EARLY, price: 1 },
+            { region_id: ids.r1, period: NEXT, price: 2 },
+          ]),
+          "j"
+        )
+      ).toEqual(
+        rows(
+          R1,
+          "org_id=A region_id=r1 period=2031-01-03 price=2",
+          R2,
+          EMPTY,
+          B
+        )
+      )
+    })
+
+    it("case 20: replace leaves the records the actor does not see", async () => {
+      expect(await written(replace({ period: EARLY }), "b")).toEqual(
+        rows(R2, EMPTY, B)
+      )
+    })
+
+    it("case 25: expected over some fields, records and patterns in any order", async () => {
+      expect(
+        await written(
+          merge(
+            [
+              { period: EARLY, price: 6 },
+              { region_id: ids.r1, period: EARLY, price: 11 },
+              { region_id: ids.r2, period: EARLY, comment: "x" },
+            ],
+            [
+              { region_id: ids.r2, period: EARLY, comment: null },
+              { region_id: ids.r1, period: EARLY, price: 10 },
+              { period: EARLY, price: 5 },
+            ]
+          )
+        )
+      ).toEqual(
+        rows(`${ONE} price=11`, `${R2} comment=x`, `org_id=A ${D} price=6`, B)
+      )
+    })
+
+    it("case 26: replace with expected deletes what was seen", async () => {
+      expect(
+        await written(
+          replace({ region_id: ids.r1 }, [], [{ period: EARLY, ...one() }])
+        )
+      ).toEqual(rows(R2, EMPTY, B))
+    })
+
+    it("half of a stored pair is written with the other half", async () => {
+      expect(
+        await written(
+          merge([{ region_id: ids.r2, period: EARLY, about_type: "project" }])
+        )
+      ).toEqual(rows(R1, R2, EMPTY, B))
+    })
+
+    it("a record changed earlier in the same transaction changes again", async () => {
+      // `upper` міняє сам обробник: у базі не те, що писало ядро.
+      const step = (comment: string, seen: string) =>
+        kernelCall(
+          merge(
+            [{ region_id: ids.r1, period: EARLY, comment }],
+            [{ region_id: ids.r1, period: EARLY, comment: seen }]
+          )
+        )
+      const { completed, refusal } = await commandSteps(
+        tx.client(),
+        claimsFor("user", ids.w!),
+        [
+          step("upper", "one"),
+          step("last", "UPPER"),
+          {
+            check: async (client) =>
+              (
+                await client.query(
+                  `SELECT s.comment FROM public.${SUBJECT_PRICE_TABLE} s WHERE s.region_id = $1`,
+                  [ids.r1]
+                )
+              ).rows,
+          },
+        ]
+      )
+      expect(refusal).toBeUndefined()
+      expect(completed.at(-1)).toEqual([{ comment: "last" }])
+    })
+  })
+
+  describe("case 23: a subscription handler", () => {
+    it.each<Case>([
+      [
+        "skips a change",
+        "w",
+        () => merge([{ region_id: ids.r1, period: EARLY, comment: "skip" }]),
+        SKIPPED,
+      ],
+      [
+        "skips a change, with expected",
+        "w",
+        () =>
+          merge(
+            [{ region_id: ids.r1, period: EARLY, comment: "skip" }],
+            [{ region_id: ids.r1, period: EARLY, comment: "one" }]
+          ),
+        SKIPPED,
+      ],
+      [
+        "skips one change of several",
+        "w",
+        () =>
+          merge([
+            { region_id: ids.r1, period: EARLY, comment: "x" },
+            { period: EARLY, comment: "skip" },
+          ]),
+        SKIPPED,
+      ],
+      [
+        "skips an insert",
+        "w",
+        () =>
+          merge([
+            { period: FREE, comment: "x" },
+            { period: NEXT, comment: "skip" },
+          ]),
+        SKIPPED,
+      ],
+      [
+        "skips an insert of keepExisting: not told apart from a taken key",
+        "w",
+        () => keep([{ period: FREE, comment: "skip" }]),
+        DONE,
+      ],
+      [
+        "raises its own 23505: not a race",
+        "w",
+        () => merge([{ period: FREE, comment: "duplicate" }]),
+        { code: "23505", message: "handler" },
+      ],
+    ])("%s", (_, ...rest) => check(...rest))
+
+    it("skips a delete", async () => {
+      const client = tx.client()
+      await seeded(client, async () => {
+        await insert(client, SUBJECT_PRICE_TABLE, {
+          org_id: ids.A,
+          region_id: ids.r1,
+          period: FREE,
+          comment: "keep",
+        })
+        await check("w", () => replace({ region_id: ids.r1 }), SKIPPED)
+      })
+    })
+  })
+
+  // Ідентифікатор без виду ядро окремо не відмовляє, тож судить його той
+  // запис, що вид додає.
+  it("a kind over the stored id of another tenant is refused", async () => {
+    const client = tx.client()
+    await seeded(client, async () => {
+      await insert(client, SUBJECT_PRICE_TABLE, {
+        org_id: ids.A,
+        region_id: ids.r1,
+        period: FREE,
+        about_id: ids.PB,
+      })
+      for (const mode of ["merge", "replace"] as const)
+        await check(
+          "w",
+          () => ({
+            ...replace({ region_id: ids.r1, period: FREE }, [
+              { about_type: "project" },
+            ]),
+            mode,
+          }),
+          INVALID("records.0.about_id")
+        )
+    })
+  })
+
+  /**
    * План умови ключа: судиться план самого оператора ядра під RLS ролі команд
-   * (`auto_explain` з вкладеними операторами), і після шостого виконання, коли
-   * plpgsql уже міг узяти узагальнений план.
+   * (`auto_explain` з вкладеними операторами), зокрема після восьмого виклику в
+   * сесії, коли plpgsql уже міг узяти узагальнений план.
    */
   describe("the key condition uses the key index", () => {
     /** `count` рядків A: кожен сьомий без регіону, кожен п'ятий без предмета. */
@@ -707,7 +1032,7 @@ describe("record set kernel", () => {
          SELECT $1, CASE WHEN i % 7 = 0 THEN NULL WHEN i % 2 = 0 THEN $2::uuid ELSE $3::uuid END,
                 CASE WHEN i % 5 = 0 THEN NULL ELSE 'project' END,
                 CASE WHEN i % 5 = 0 THEN NULL ELSE $4::uuid END,
-                '1900-01-01 00:00+00'::timestamptz + (i || ' days')::interval, 1
+                date_trunc('day', '1900-01-01 12:00+00'::timestamptz + (i || ' days')::interval, 'Europe/Kyiv'), 1
          FROM generate_series($5::int, $6::int) i`,
         [ids.A, ids.r1, ids.r2, ids.PA, from, to]
       )
@@ -723,12 +1048,7 @@ describe("record set kernel", () => {
     }
 
     const plansOf = async (client: pg.Client, call: WriteCall, times = 1) => {
-      const plans: { nodes: Node[]; scan: Node }[] = []
-      const scanOf = (node: Node): Node | undefined =>
-        node["Relation Name"] === SUBJECT_PRICE_TABLE ||
-        String(node["Node Type"]).startsWith("Bitmap")
-          ? node
-          : (node.Plans ?? []).map(scanOf).find((n) => n !== undefined)
+      const plans: { dml: string; nodes: Node[]; scan: Node }[] = []
       const onNotice = (notice: { severity?: string; message?: string }) => {
         const message = notice.message ?? ""
         const start = message.indexOf("plan:")
@@ -739,7 +1059,23 @@ describe("record set kernel", () => {
         }
         if (!parsed["Query Text"].includes(`public.${SUBJECT_PRICE_TABLE} r`))
           return
-        plans.push({ nodes: nodesOf(parsed.Plan), scan: scanOf(parsed.Plan)! })
+        const nodes = nodesOf(parsed.Plan)
+        const scan = nodes.find(
+          (n) =>
+            n["Relation Name"] === SUBJECT_PRICE_TABLE &&
+            n["Node Type"] !== "ModifyTable"
+        )!
+        plans.push({
+          dml: String(
+            nodes.find((n) => n["Node Type"] === "ModifyTable")?.Operation ??
+              "Select"
+          ),
+          nodes,
+          scan:
+            scan["Node Type"] === "Bitmap Heap Scan"
+              ? scan.Plans!.at(-1)!
+              : scan,
+        })
       }
       await client.query("SAVEPOINT plans")
       client.on("notice", onNotice)
@@ -766,133 +1102,273 @@ describe("record set kernel", () => {
       }
     }
 
-    const RECORDS = 12
     const day = (i: number) =>
       new Date(Date.UTC(1900, 0, 1 + i, 12)).toISOString()
-    /** `RECORDS` записів, повністю названих або з порожніми вимірами. */
-    const merge = (nulls: boolean): WriteCall => ({
-      filter: { org_id: ids.A },
-      records: Array.from({ length: RECORDS }, (_, i) => ({
-        ...(nulls
-          ? {}
-          : {
-              region_id: ids.r1,
-              subject_type: "project",
-              subject_id: ids.PA,
-            }),
+    /** Виміри `i`-го рядка `grow`: два порожні, один порожній, жодного. */
+    const dimensions = (i: number) => ({
+      region_id: i % 7 === 0 ? null : i % 2 === 0 ? ids.r1 : ids.r2,
+      ...(i % 5 === 0
+        ? { subject_type: null, subject_id: null }
+        : { subject_type: "project", subject_id: ids.PA }),
+    })
+    /** Поєднання порожніх вимірів: жодного, регіон, предмет, усі. */
+    const PATTERNS = [2, 7, 10, 35]
+    const change = (numbers: readonly number[]): WriteCall => ({
+      filter: a(),
+      records: numbers.map((i) => ({
+        ...dimensions(i),
         period: day(i),
-        price: 1,
+        price: 2,
       })),
       mode: "merge",
     })
 
     const KEY = ["org_id", "region_id", "subject_type", "subject_id", "period"]
-    const expectIndexed = (
-      plans: Awaited<ReturnType<typeof plansOf>>,
-      columns: readonly string[],
-      count: number
-    ) => {
-      expect(plans).toHaveLength(count)
+    type Plans = Awaited<ReturnType<typeof plansOf>>
+    /** Один запис: увесь ключ — умова доступу за індексом. */
+    const expectIndexed = (plans: Plans, dml: readonly string[]) => {
+      expect(plans.map((p) => p.dml)).toEqual(dml)
       for (const { scan } of plans) {
         const condition = String(scan["Index Cond"])
         expect(
-          columns.filter((c) => !condition.includes(`${c} `)),
+          KEY.filter((c) => !condition.includes(`${c} `)),
           JSON.stringify(scan)
         ).toEqual([])
       }
     }
 
-    it("keeps the condition in Index Cond on a large table and after it grew", async () => {
+    it("one record: the whole key in Index Cond on a large table and after it grew", async () => {
       const client = tx.client()
-      await client.query("SAVEPOINT grown")
-      // Перші виклики — на майже порожній таблиці: тут план кешу обирається.
-      await grow(client, 1, 5)
-      for (const nulls of [false, true]) await plansOf(client, merge(nulls))
-      await grow(client, 6, 100_000)
-      for (const nulls of [false, true])
-        expectIndexed(await plansOf(client, merge(nulls)), KEY, RECORDS)
-      // Типовий режим: кеш порожній, таблиця вже велика.
-      for (const nulls of [false, true]) {
+      await seeded(client, async () => {
+        // Перші виклики — на майже порожній таблиці: тут план кешу обирається.
+        await grow(client, 1, 5)
+        for (let i = 0; i < 8; i++) await plansOf(client, change([2]))
+        await grow(client, 6, 100_000)
+        for (const i of PATTERNS)
+          expectIndexed(await plansOf(client, change([i])), [
+            "Select",
+            "Update",
+          ])
         await forgetPlans(client)
-        expectIndexed(await plansOf(client, merge(nulls)), KEY, RECORDS)
-      }
-      // Набір заміни: умова — лише за названими ключами `filter`.
-      for (const period of [day(3), day(35)])
-        for (const region_id of [ids.r1!, null]) {
-          await forgetPlans(client)
+        for (const i of PATTERNS)
+          expectIndexed(
+            await plansOf(client, change([i]), 8),
+            Array.from({ length: 8 }, () => ["Select", "Update"]).flat()
+          )
+        // Заміна з повним ключем у `filter`: читання й видалення.
+        for (const i of PATTERNS)
           expectIndexed(
             await plansOf(
               client,
               {
-                filter: {
-                  org_id: ids.A,
-                  region_id,
-                  subject_type: null,
-                  subject_id: null,
-                  period,
-                },
+                filter: a({ ...dimensions(i), period: day(i) }),
                 records: [],
                 mode: "replace",
               },
               8
             ),
-            KEY,
-            8
+            Array.from({ length: 8 }, () => ["Select", "Delete"]).flat()
           )
+      })
+    }, 120_000)
+
+    // Набір може йти й з'єднанням за хешем: тоді порожні виміри — у фільтрі.
+    // Узагальнений план названих вимірів не має ні там, ні там.
+    it("a set with every pattern joins by the whole key on the eighth call", async () => {
+      const client = tx.client()
+      await seeded(client, async () => {
+        await grow(client, 1, 100_000)
+        const plans = await plansOf(
+          client,
+          change(Array.from({ length: 500 }, (_, i) => i + 1)),
+          8
+        )
+        const last = plans.slice(-2 * PATTERNS.length)
+        expect(last.map((p) => p.dml)).toEqual([
+          ...PATTERNS.map(() => "Select"),
+          ...PATTERNS.map(() => "Update"),
+        ])
+        for (const { nodes } of last) {
+          const text = (keys: readonly string[]) =>
+            nodes
+              .filter((n) => n["Parent Relationship"] !== "InitPlan")
+              .flatMap((n) => keys.map((k) => String(n[k] ?? "")))
+              .join(" ")
+          const access = text(["Index Cond", "Hash Cond", "Merge Cond"])
+          const filter = text(["Filter"])
+          expect(
+            KEY.filter(
+              (c) =>
+                !access.includes(`${c} `) &&
+                !access.includes(`r.${c})`) &&
+                !filter.includes(`(${c} IS NULL)`)
+            ),
+            JSON.stringify(nodes[0])
+          ).toEqual([])
+          expect(text(["Join Filter"])).not.toMatch(/ OR /)
         }
-      await client.query("ROLLBACK TO SAVEPOINT grown")
+      })
     }, 120_000)
 
     // Решту умов планувальник ділить між індексом і фільтром за ціною, тож
     // тримається лише те, що читання не виходить за тенант.
     it("reads a set with an unnamed dimension through the scope of the key index", async () => {
       const client = tx.client()
-      await client.query("SAVEPOINT tenants")
-      await grow(client, 1, 10_000)
-      for (let i = 0; i < 9; i++) {
-        const org = randomUUID()
-        await insert(client, "organization", { id: org })
-        await client.query(
-          `INSERT INTO public.${SUBJECT_PRICE_TABLE} (org_id, period, price)
+      await seeded(client, async () => {
+        await grow(client, 1, 10_000)
+        for (let i = 0; i < 9; i++) {
+          const org = randomUUID()
+          await insert(client, "organization", { id: org })
+          await client.query(
+            `INSERT INTO public.${SUBJECT_PRICE_TABLE} (org_id, period, price)
            SELECT $1, '1900-01-01 00:00+00'::timestamptz + (i || ' days')::interval, 1
            FROM generate_series(1, 10000) i`,
-          [org]
-        )
-      }
-      await client.query(`ANALYZE public.${SUBJECT_PRICE_TABLE}`)
-      const index = model.physical.tables
-        .find((t) => t.name === SUBJECT_PRICE_TABLE)!
-        .uniques.find((u) => u.columns.join() === KEY.join())!.name
-      const subject = { subject_type: "project", subject_id: ids.PA }
-      for (const filter of [
-        // Не названо період, порожній регіон.
-        { org_id: ids.A, region_id: null, ...subject },
-        // Не названо предмет, порожній регіон.
-        { org_id: ids.A, region_id: null, period: day(9) },
-      ]) {
-        await forgetPlans(client)
-        const plans = await plansOf(
-          client,
-          { filter, records: [], mode: "replace" },
-          8
-        )
-        expect(plans).toHaveLength(8)
-        for (const { nodes } of plans) {
-          const plan = JSON.stringify(nodes[0])
-          expect(
-            nodes.filter((n) => n["Node Type"] === "Seq Scan"),
-            plan
-          ).toEqual([])
-          const access = nodes.filter((n) => n["Index Name"] === index)
-          expect(access.length, plan).toBeGreaterThan(0)
-          // `= ANY` дає політика RLS, рівність — умова ядра.
-          for (const node of access)
-            expect(String(node["Index Cond"]), plan).toMatch(
-              /\borg_id = (?!ANY)/
-            )
+            [org]
+          )
         }
-      }
-      await client.query("ROLLBACK TO SAVEPOINT tenants")
+        await client.query(`ANALYZE public.${SUBJECT_PRICE_TABLE}`)
+        const index = model.physical.tables
+          .find((t) => t.name === SUBJECT_PRICE_TABLE)!
+          .uniques.find((u) => u.columns.join() === KEY.join())!.name
+        const subject = { subject_type: "project", subject_id: ids.PA }
+        for (const filter of [
+          // Не названо період, порожній регіон.
+          { org_id: ids.A, region_id: null, ...subject },
+          // Не названо предмет, порожній регіон.
+          { org_id: ids.A, region_id: null, period: day(9) },
+        ]) {
+          await forgetPlans(client)
+          const plans = await plansOf(
+            client,
+            { filter, records: [], mode: "replace" },
+            8
+          )
+          const reads = plans.filter((p) => p.dml === "Select")
+          expect(reads).toHaveLength(8)
+          for (const { nodes } of reads) {
+            const plan = JSON.stringify(nodes[0])
+            expect(
+              nodes.filter((n) => n["Node Type"] === "Seq Scan"),
+              plan
+            ).toEqual([])
+            const access = nodes.filter((n) => n["Index Name"] === index)
+            expect(access.length, plan).toBeGreaterThan(0)
+            // `= ANY` дає політика RLS, рівність — умова ядра.
+            for (const node of access)
+              expect(String(node["Index Cond"]), plan).toMatch(
+                /\borg_id = (?!ANY)/
+              )
+          }
+        }
+      })
     }, 120_000)
+  })
+})
+
+// Модель без зайвих полів: у спільній вони є в кожного регістра, і «лише
+// виміри» там не перевіриш.
+describe("record set kernel of registers of other forms", () => {
+  const tx = describeTransaction()
+  let ids: Seed = {}
+  beforeAll(async () => {
+    const client = await tx.open()
+    await deploy(client, await registerWriteModel("plain"))
+    ids = await seedRegisterWrite(client)
+  }, 120_000)
+  afterAll(() => tx.close())
+  const a = () => ({ org_id: ids.A })
+  const written = (call: WriteCall) => storedAfter(tx.client(), ids, call, "w")
+
+  it("case 6: a default for the unnamed field of a new record only", async () => {
+    const client = tx.client()
+    await seeded(client, async () => {
+      await insert(client, LIMIT_TABLE, {
+        org_id: ids.A,
+        region_id: ids.r1,
+        amount: 7,
+      })
+      expect(
+        await written({
+          filter: a(),
+          records: [
+            { region_id: ids.r1, note: "x" },
+            { region_id: ids.r2, note: "y" },
+            { note: "z", amount: null },
+          ],
+          mode: "merge",
+          table: LIMIT_TABLE,
+        })
+      ).toEqual(
+        rows(
+          "org_id=A region_id=r1 amount=7 note=x",
+          "org_id=A region_id=r2 amount=3 note=y",
+          "org_id=A note=z"
+        )
+      )
+    })
+  })
+
+  it.each<[WriteCall["mode"], string[]]>([
+    ["merge", ["r1 x", "r1 y", "r2"]],
+    ["replace", ["r1 x", "r1 y"]],
+    ["keepExisting", ["r1 x", "r1 y", "r2"]],
+  ])("case 6: %s on a register of dimensions only", async (mode, expected) => {
+    const client = tx.client()
+    await seeded(client, async () => {
+      await insert(client, TAG_TABLE, {
+        org_id: ids.A,
+        region_id: ids.r1,
+        tag: "x",
+      })
+      await insert(client, TAG_TABLE, { org_id: ids.A, region_id: ids.r2 })
+      expect(
+        await written({
+          filter: a(),
+          records: [
+            { region_id: ids.r1, tag: "x" },
+            { region_id: ids.r1, tag: "y" },
+          ],
+          ...(mode === "replace"
+            ? {
+                expected: [
+                  { region_id: ids.r2 },
+                  { region_id: ids.r1, tag: "x" },
+                ],
+              }
+            : {}),
+          mode,
+          table: TAG_TABLE,
+        })
+      ).toEqual(
+        rows(
+          ...expected.map((text) => {
+            const [region, tag] = text.split(" ")
+            return `org_id=A region_id=${region!}${tag === undefined ? "" : ` tag=${tag}`}`
+          })
+        )
+      )
+    })
+  })
+
+  it("a register with no dimension holds one record per scope", async () => {
+    const client = tx.client()
+    await seeded(client, async () => {
+      const banner = (records: unknown[], mode: WriteCall["mode"]) =>
+        written({ filter: a(), records, mode, table: BANNER_TABLE })
+      expect(await banner([{ text: "new" }], "merge")).toEqual([
+        "org_id=A text=new",
+      ])
+      await insert(client, BANNER_TABLE, { org_id: ids.A, text: "old" })
+      await insert(client, BANNER_TABLE, { org_id: ids.B, text: "other" })
+      for (const [mode, records, left] of [
+        ["merge", [{ text: "new" }], ["org_id=A text=new"]],
+        ["keepExisting", [{ text: "new" }], ["org_id=A text=old"]],
+        ["replace", [], []],
+      ] as const)
+        expect(await banner([...records], mode)).toEqual([
+          ...left,
+          "org_id=B text=other",
+        ])
+    })
   })
 })
