@@ -1,0 +1,128 @@
+// Публічні типи входу. Окремо від важких модулів: декларації входу не мають
+// тягнути типів `oidc-provider`, якого споживач міг не встановити
+import type { DiagnosticSink, VerifyAgentToken } from "simetra/model"
+
+/**
+ * What the core needs of a `pg` pool of the auth role; `pg.Pool` fits.
+ * The pool must keep the default type parsers of `pg`: the core reads
+ * `boolean` as a boolean, `timestamptz` as a `Date` and `jsonb` parsed.
+ */
+export interface AgentOauthQueryable {
+  query(
+    text: string,
+    values?: unknown[]
+  ): Promise<{ rows: unknown[]; rowCount: number | null }>
+}
+
+/** A pool of {@link AgentOauthQueryable}: `connect` gives one connection for a transaction. */
+export interface AgentOauthPool extends AgentOauthQueryable {
+  connect(): Promise<AgentOauthQueryable & { release(): void }>
+}
+
+/** The keys of the authorization server; {@link agentOauthKeys} reads them from the environment. */
+export interface AgentOauthKeys {
+  /** The first key signs cookies, the others only verify them (rotation). */
+  cookieKeys: string[]
+  signingKey: { kty: "OKP"; crv: "Ed25519"; x: string; d: string }
+}
+
+/** Options of {@link createAgentOauth}. */
+export interface AgentOauthOptions {
+  /** The canonical origin of the application, also the issuer. */
+  origin: string
+  /** The pool of the auth role: the schemas `agent_oauth` and `better_auth`. */
+  pool: AgentOauthPool
+  /**
+   * `undefined`: the core makes keys of the process and reports a warning
+   * event; in production it refuses to start.
+   */
+  keys: AgentOauthKeys | undefined
+  /** The signed-in user of the request, or `null`. */
+  verifySession(
+    headers: Headers
+  ): Promise<{ sub: string; is_anonymous: boolean } | null>
+  /** The sink of the `host.agent-oauth-*` events; default: `defaultSink` of `simetra/server`. */
+  diagnostics?: DiagnosticSink
+}
+
+/** The agent authorization server of one process. */
+export interface AgentOauth {
+  /**
+   * The paths of the authorization server, matched exactly; any other path is
+   * 404 before the library. Holds every guard of them: the request is pinned
+   * to `origin`, client `X-Forwarded-*` and `Forwarded` are dropped,
+   * `resource` on `/token` is checked before the library.
+   */
+  fetch(request: Request): Promise<Response>
+  /**
+   * The agent-token port of `createMcpEntry`. `requiresTenant`: the
+   * application has scope kinds, so a token without a pin is refused.
+   */
+  verifyAgentToken(o: { requiresTenant: boolean }): VerifyAgentToken
+  /** The interaction API of the consent screens and the list of connected clients. */
+  interaction(o: { requiresTenant: boolean }): AgentInteraction
+  /** The `inputHashKey` of `createMcpEntry`. */
+  inputHashKey(): Uint8Array
+}
+
+/** The data of the consent screen; the client is identified by hosts, not by what it says about itself. */
+export interface AgentInteractionView {
+  uid: string
+  clientId: string
+  /** The host of the client metadata document (`client_id`). */
+  clientHost: string
+  /** The host of `redirect_uri` of this request. */
+  redirectUriHost: string
+  /** Stated by the client and not verified: the screen must mark these fields so. */
+  clientProvided: { name?: string; clientUri?: string; logoUri?: string }
+  requiresTenant: boolean
+  /** The CSRF token `submitConsent` and `abortInteraction` require. */
+  csrf: string
+}
+
+/** One connected client of the signed-in user. */
+export interface AgentGrantView {
+  grantId: string
+  clientId: string
+  clientHost: string
+  tenant: string | null
+  lastUsedAt: Date
+  createdAt: Date
+  expiresAt: Date
+}
+
+/** A value, or the refusal response to send as is. */
+export type InteractionOutcome<T> =
+  { ok: true; value: T } | { ok: false; response: Response }
+
+/**
+ * `interactionDetails`, `submitConsent` and `abortInteraction` work only on the
+ * path `/agent/connect/<uid>`: the interaction cookie is bound to it, so a
+ * Server Function never receives it. `listAgentGrants` and `revokeAgentGrant`
+ * work on any path.
+ */
+export interface AgentInteraction {
+  /** The data of the consent screen. */
+  interactionDetails(
+    request: Request
+  ): Promise<InteractionOutcome<AgentInteractionView>>
+  /**
+   * Consent of the signed-in user: a new grant and a redirect to the client.
+   * A refusal leaves the interaction as it was.
+   */
+  submitConsent(
+    request: Request,
+    input: { tenant?: string | null; csrf: string }
+  ): Promise<Response>
+  /** The user declined: the client receives `access_denied`. */
+  abortInteraction(request: Request, input: { csrf: string }): Promise<Response>
+  /** The live grants of the signed-in user. */
+  listAgentGrants(
+    request: Request
+  ): Promise<InteractionOutcome<AgentGrantView[]>>
+  /** Revokes a grant of the signed-in user; a foreign and a missing grant get the same refusal. */
+  revokeAgentGrant(
+    request: Request,
+    grantId: string
+  ): Promise<InteractionOutcome<void>>
+}
