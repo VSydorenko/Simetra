@@ -8,11 +8,13 @@ import {
   COMMENT_TABLE,
   GLOBAL_USERS_READER_ID,
   HOURS_TABLES,
+  ORG_KIND_ID,
   ORG_MEMBER_ROLE_ID,
   PROJECT_LEAD_ID,
   ROLE_FILE,
   SUPPORT_ID,
   TEAM_KIND_ID,
+  TEAM_LEAD_ID,
   compileRights,
   globalRightsAdmins,
   grant,
@@ -53,7 +55,8 @@ const TASK = objects(["Document", "Task"])
  * Домен політик з другим видом скоупу `team` (кейс `users-cross-kind`) і
  * грантами ролей, яких типові файли не мають: контейнерна `ProjectLead`
  * читає задачі свого проєкту, глобальна `Support` — нескоуплені оголошення;
- * `GlobalUsersReader` читає «Користувачів» на глобальному рівні.
+ * `GlobalUsersReader` читає «Користувачів» на глобальному рівні, а роль
+ * команди `TeamLead` — у своїй команді.
  */
 async function policyModel(): Promise<CompiledModel> {
   const result = await compileRights(
@@ -62,6 +65,15 @@ async function policyModel(): Promise<CompiledModel> {
       globalRightsAdmins(),
       {
         [ROLE_FILE("ProjectLead")]: { grants: [grant(TASK, ["read"], "any")] },
+        [ROLE_FILE("TeamLead")]: {
+          grants: [
+            grant(
+              objects(["Catalog", "TeamNote"], ["Catalog", "Users"]),
+              ["read"],
+              "any"
+            ),
+          ],
+        },
         [ROLE_FILE("Support")]: {
           grants: [
             grant(objects(["Document", "Announcement"]), ["read"], "any"),
@@ -244,7 +256,8 @@ async function seedPolicies(client: pg.Client): Promise<Seed> {
  * обох. `reader` має `OrgMember` (`read@any` на «Користувачах») лише в C,
  * `global` — глобальну роль читання, `owner` — у C кастомну роль на `OrgMember`
  * з `deny read@any`, тож лише `own`, а в D — `OrgMember`. Організація й команда
- * E мають рівні id: `both` — учасник обох, право має лише в організації.
+ * E мають рівні id: `both` і `teamReader` — учасники обох, перший має право
+ * лише в організації, другий — лише в команді.
  */
 async function seedUsersBoundary(
   client: pg.Client,
@@ -265,6 +278,7 @@ async function seedUsersBoundary(
     "both",
     "inOrg",
     "inTeam",
+    "teamReader",
   ])
     ids[user] = await signUp(client)
   for (const org of ["C", "D", "E"]) await create(org, "organization")
@@ -279,13 +293,14 @@ async function seedUsersBoundary(
     ["owner", "D"],
     ["both", "E"],
     ["inOrg", "E"],
+    ["teamReader", "E"],
   ] as const)
     await create(`${user}@${org}`, "org_member", {
       org_id: ids[org],
       user_id: ids[user],
     })
   await insert(client, "team", { id: ids.E })
-  for (const user of ["both", "inTeam"])
+  for (const user of ["both", "inTeam", "teamReader"])
     await create(`${user}@teamE`, "team_member", {
       team_id: ids.E,
       user_id: ids[user],
@@ -303,6 +318,10 @@ async function seedUsersBoundary(
   await assign("owner@C", { customRole: ids.denyUsersRead })
   await assign("owner@D", { archetype: ORG_MEMBER_ROLE_ID })
   await assign("both@E", { archetype: ORG_MEMBER_ROLE_ID })
+  await insert(client, "team_role_assignments", {
+    team_id: ids.E,
+    ...assignmentRow(ids["teamReader@teamE"]!, { archetype: TEAM_LEAD_ID }),
+  })
   await insert(
     client,
     "global_role_assignments",
@@ -367,8 +386,9 @@ const CASES: [name: string, checks: Check[]][] = [
   ],
   // Членство без права відкриває лише себе
   ["users-no-right", [["x3", set("simetra.rights_visible_users()"), ["x3"]]]],
-  // Рівні id скоупів різних видів: право в організації команди не відкриває.
-  // Перша перевірка — що актор справді учасник обох видів.
+  // Рівні id скоупів різних видів: право в організації відкриває лише її
+  // учасників, право в команді — лише учасників команди. Перевірка членства —
+  // що актор справді учасник обох видів.
   [
     "users-cross-kind",
     [
@@ -377,7 +397,13 @@ const CASES: [name: string, checks: Check[]][] = [
         set(`simetra.rights_my_members('${TEAM_KIND_ID}'::uuid)`),
         ["both@teamE"],
       ],
-      ["both", USERS_READ, ["both", "inOrg"]],
+      ["both", USERS_READ, ["both", "inOrg", "teamReader"]],
+      [
+        "teamReader",
+        set(`simetra.rights_my_members('${ORG_KIND_ID}'::uuid)`),
+        ["teamReader@E"],
+      ],
+      ["teamReader", USERS_READ, ["both", "inTeam", "teamReader"]],
     ],
   ],
   [
