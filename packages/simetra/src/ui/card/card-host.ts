@@ -31,7 +31,6 @@ import {
   refPresentation,
   type FieldColumn,
 } from "../fields"
-import { pickableTarget } from "../fields/ref-search"
 import {
   draftOwner,
   isTabularTooLarge,
@@ -95,10 +94,7 @@ const hasEditor = (
 ) =>
   column.attribute.update &&
   (card.fieldWritable(column.name) === "ok" || draft.edited.has(column.name)) &&
-  isEditableType(column.attribute) &&
-  // Посилання, ціль якого не вибирають, поле лише показує.
-  (column.attribute.ref === undefined ||
-    pickableTarget(column.attribute, catalog) !== undefined) &&
+  isEditableType(column.attribute, catalog) &&
   !isUnread(column, draft)
 
 function Field(props: {

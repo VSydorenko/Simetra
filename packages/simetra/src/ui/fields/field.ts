@@ -9,6 +9,7 @@ import {
   encodeItemValue,
   type CatalogEntry,
   type CatalogEntryAttribute,
+  type CatalogIndex,
   type CommandError,
 } from "simetra/model"
 import { useTexts } from "../messages"
@@ -18,7 +19,7 @@ import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
 import { RefField } from "./ref-field"
 import { refPresentation } from "./ref-presentation"
-import type { RowScope } from "./ref-search"
+import { pickableTarget, type RowScope } from "./ref-search"
 
 /** How a logical type is shown and edited in the slice (P4-D spec §5.3). */
 type FieldKind =
@@ -74,12 +75,26 @@ export function isLongText(attribute: CatalogEntryAttribute): boolean {
   return fieldKind(attribute) === "longText"
 }
 
-/** Whether the slice can edit the attribute at all; the rest is read-only. */
-export function isEditableType(attribute: CatalogEntryAttribute): boolean {
+// Чи редагує зріз сам тип; чи вибирають ціль посилання, видно лише з каталогу.
+function editableType(attribute: CatalogEntryAttribute): boolean {
   const kind = fieldKind(attribute)
-  // Чи можна вибирати саму ціль, знає лише каталог: це судить поле посилання.
   if (kind === "object") return attribute.ref !== undefined
   return kind !== "uuid" && kind !== "unsupported"
+}
+
+/**
+ * Whether the attribute has an editor in the slice: its type is editable, and
+ * the target of a reference can be picked in `catalog`. The rest is read-only.
+ */
+export function isEditableType(
+  attribute: CatalogEntryAttribute,
+  catalog: CatalogIndex
+): boolean {
+  return (
+    editableType(attribute) &&
+    (fieldKind(attribute) !== "object" ||
+      pickableTarget(attribute, catalog) !== undefined)
+  )
 }
 
 /**
@@ -218,7 +233,9 @@ export function FieldEditor({
 }: FieldEditorProps): ReactNode {
   const { message } = useTexts()
   const kind = fieldKind(attribute)
-  if (!isEditableType(attribute)) {
+  // Посилання без цілі, яку вибирають, показує саме поле посилання: лише йому
+  // потрібен `CatalogProvider`.
+  if (!editableType(attribute)) {
     return createElement(FieldView, { attribute, value })
   }
   const emit = (next: unknown) => {
