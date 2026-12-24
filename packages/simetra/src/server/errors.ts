@@ -38,13 +38,22 @@ export type ErrorPhase =
 
 /**
  * The public error of a refusal inside a deletion-mark target phase: only
- * `code` and `reason`, and any `command.forbidden` is `subordinate`.
+ * `code` and `reason`, and any `command.forbidden` is `subordinate` — except
+ * `handler-reads-adopted`, which keeps its reason and object.
  */
 // Решта полів (об'єкт, шлях, поточна версія, нестача) описує підлеглий рядок:
 // клієнт узяв би їх за стан кореня, а без права на ціль не має їх бачити.
-export function targetError({ code, reason }: CommandError): CommandError {
+// Запобіжник агента називає факт метаданих, а не рядок, і йде після суду прав:
+// без права на ціль ядро відмовило б раніше.
+export function targetError({
+  code,
+  reason,
+  object,
+}: CommandError): CommandError {
   if (code === E.forbidden.message) {
-    return { code, reason: E.forbidden.subordinate }
+    return reason === E.forbidden.handlerReadsAdopted
+      ? { code, reason, ...(object === undefined ? {} : { object }) }
+      : { code, reason: E.forbidden.subordinate }
   }
   return reason === undefined ? { code } : { code, reason }
 }
@@ -151,25 +160,6 @@ function tableOf(
   if (found !== undefined) return found
   const all = catalog.objects.flatMap(tablesOf).filter((t) => t.name === name)
   return all.length === 1 ? all[0] : undefined
-}
-
-/**
- * Об'єкт чи регістр, на чиїй основній таблиці стоїть запобіжник агента: міняв
- * агент, можливо, інший, тож таблиці фази переваги не мають. Запобіжник стоїть
- * лише на основній таблиці. Ім'я без схеми може збігтися у двох — тоді об'єкта
- * не названо: хибна назва гірша за жодну.
- */
-function guardedOf(
-  catalog: RuntimeCatalog,
-  name: string | undefined
-): MetadataRef | undefined {
-  const found = [
-    ...catalog.objects.filter((o) => o.table.name === name),
-    ...(catalog.registers ?? []).filter(
-      (r) => (r.movements ?? r.records)?.table.name === name
-    ),
-  ]
-  return name !== undefined && found.length === 1 ? refOf(found[0]!) : undefined
 }
 
 /** Логічний шлях фізичної колонки таблиці; пара — за обома колонками. */
@@ -349,7 +339,13 @@ export function mapDatabaseError(
     case E.forbidden.errcode:
       if (message === E.forbidden.message) {
         if (detail === E.forbidden.handlerReadsAdopted) {
-          const object = guardedOf(catalog, error.table)
+          // Міняв агент, можливо, інший об'єкт, а таблиця може не мати запису
+          // ні в `objects`, ні в `registers`: назва — лише з переліку
+          // запобіжників. Немає запису — та сама відмова без назви.
+          const object = catalog.agentGuards?.find(
+            ({ table }) =>
+              table.schema === error.schema && table.name === error.table
+          )?.object
           return {
             code: "command.forbidden",
             reason: detail,

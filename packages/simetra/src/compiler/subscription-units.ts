@@ -29,7 +29,7 @@ const TIMING: Readonly<
   onDelete: { timing: "AFTER", write: false },
 }
 
-/** Одна функція запобіжника агента на проєкт: таблицю називає `TG_TABLE_NAME`. */
+/** Одна функція запобіжника агента на проєкт: таблицю називає сам тригер. */
 export const AGENT_GUARD_FUNCTION: QualifiedName = {
   schema: PLATFORM_SCHEMA,
   name: "agent_guard",
@@ -168,7 +168,7 @@ export function renderAgentGuardFunction(parse: SqlParser): RenderedUnit[] {
     COMMAND_CORE_ERRORS.forbidden
   const text = [
     "BEGIN",
-    `  RAISE EXCEPTION USING ERRCODE = '${errcode}', MESSAGE = '${message}', DETAIL = '${handlerReadsAdopted}', TABLE = TG_TABLE_NAME;`,
+    `  RAISE EXCEPTION USING ERRCODE = '${errcode}', MESSAGE = '${message}', DETAIL = '${handlerReadsAdopted}', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;`,
     "  RETURN NULL;",
     "END",
   ].join("\n")

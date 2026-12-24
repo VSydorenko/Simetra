@@ -128,6 +128,18 @@ describe("judgeCatalogCompatibility", () => {
     })
   })
 
+  // Перелік запобіжників лише називає об'єкт у відмові: хост без нього чи зі
+  // старим переліком відмовляє так само
+  it.each([
+    ["missing in the host catalog", without("agentGuards"), base],
+    ["missing in the applied catalog", base, without("agentGuards")],
+    ["another list", base, runtimeCatalog({ agentGuards: [] })],
+  ])("agentGuards %s does not matter", (_, host, applied) => {
+    expect(judgeCatalogCompatibility(host, applied)).toEqual({
+      status: "compatible",
+    })
+  })
+
   // Одна несумісна пара на кожен рядок таблиці правил каталогу і кожне правило
   // об'єкта: правило «не судиться» на будь-якому з них робить рядок червоним.
   it.each<[string, RuntimeCatalog, RuntimeCatalog, CatalogCompatibility]>([

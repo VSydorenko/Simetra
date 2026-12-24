@@ -616,7 +616,7 @@ describe("the agent guard of a handler that reads an adopted table", () => {
           "SET search_path = ''",
           "AS $$",
           "BEGIN",
-          "  RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'command.forbidden', DETAIL = 'handler-reads-adopted', TABLE = TG_TABLE_NAME;",
+          "  RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'command.forbidden', DETAIL = 'handler-reads-adopted', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;",
           "  RETURN NULL;",
           "END",
           "$$;",

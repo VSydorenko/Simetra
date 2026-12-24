@@ -125,6 +125,8 @@ export const CATALOG_COMPATIBILITY_RULES = {
   adoptedFacts: equal,
   roles: sameByIdWithoutTitle,
   rightsSets: sameByIdWithoutTitle,
+  // Лише назва об'єкта у відмові: у SQL не йде, а відмовляє тригер бази.
+  agentGuards: notJudged,
   registers,
   objects,
 } satisfies CatalogRules

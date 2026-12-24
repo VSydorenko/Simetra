@@ -201,6 +201,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
     // вимагає закріплення рівно там, де база його читає.
     scopeKinds: hasPinReader(model.project),
     ...rightsDeclarationsOf(model),
+    ...agentGuardsOf(model, facts),
     ...registersOf(model, facts, (ref) =>
       contracts.has(byRef.get(refKey(ref))?.id ?? "")
     ),
@@ -209,6 +210,39 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
       if (contract === undefined) return []
       return [runtimeObject(object, contract, facts)]
     }),
+  }
+}
+
+/**
+ * Таблиці із запобіжником агента: ті самі джерела контрактів підписок, з яких
+ * генератор кладе тригери (`subscription-units.ts`), — з регістром, якого
+ * розділ `registers` не має.
+ */
+function agentGuardsOf(
+  model: CompiledModel,
+  facts: Facts
+): Pick<RuntimeCatalog, "agentGuards"> {
+  const guards = new Map(
+    model.contracts.eventSubscriptions.flatMap(({ sources }) =>
+      sources.flatMap(({ schema, table: name, agentGuard }) => {
+        if (agentGuard !== true) return []
+        const table = must(facts.mainTable(schema, name), name)
+        return [
+          [
+            JSON.stringify([schema, name]),
+            { table: { schema, name }, object: facts.objectRef(table) },
+          ] as const,
+        ]
+      })
+    )
+  )
+  if (guards.size === 0) return {}
+  return {
+    agentGuards: [...guards.values()].sort(
+      (a, b) =>
+        compareStrings(a.table.schema, b.table.schema) ||
+        compareStrings(a.table.name, b.table.name)
+    ),
   }
 }
 

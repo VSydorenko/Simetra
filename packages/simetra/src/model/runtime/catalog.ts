@@ -877,6 +877,20 @@ export const runtimeCatalogSchema = z
     /** Немає в проєкті без ролей; порядок — за `order`, далі за `name`. */
     roles: z.array(catalogRoleSchema).optional(),
     rightsSets: z.array(catalogRightsSetSchema).optional(),
+    /**
+     * Таблиці із запобіжником агента й об'єкт кожної
+     * (`docs/architecture/server-command.md` «Помилки»): лише назва у відмові
+     * `handler-reads-adopted`. Жодне рішення за переліком не йде: відмовляє
+     * тригер, і без переліку відмова та сама. Немає запобіжників — немає поля.
+     */
+    agentGuards: z
+      .array(
+        z.strictObject({
+          table: qualifiedNameSchema,
+          object: metadataRefSchema,
+        })
+      )
+      .optional(),
     /** Серверний розділ: регістри для читання залишку. */
     registers: z.array(runtimeRegisterSchema).optional(),
     objects: z.array(runtimeObjectSchema),

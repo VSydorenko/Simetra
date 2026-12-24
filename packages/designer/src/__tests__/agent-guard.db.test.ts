@@ -23,6 +23,7 @@ import {
   grant,
   objects,
   policyDomain,
+  refAttribute,
   role,
   type Layer,
 } from "../../../simetra/src/compiler/__tests__/fixtures/rights"
@@ -66,6 +67,8 @@ const TASK = ref("Document", "Task")
 const SLIP = ref("Document", "Slip")
 const MEMO = ref("Document", "Memo")
 const COMMENT = ref("Catalog", "TaskComment")
+const HOLDER = ref("Catalog", "Holder")
+const LEAF = ref("Catalog", "Leaf")
 const DATE = "2026-04-01T10:00:00+00:00"
 
 const field = (id: number, name: string, type: string, rest = {}) => ({
@@ -150,7 +153,42 @@ const documentWithRegister = (id: number, name: string): Layer => {
   }
 }
 
-const WRITTEN = ["Parcel", "Shelf", "Early", "Late", "Gate"]
+/** Документ `Fact` і регістр відомостей `FactNotes`, підлеглий йому. */
+const documentWithNotes: Layer = {
+  "documents/Fact/Fact.meta.json": {
+    id: uuid(9885),
+    kind: "Document",
+    name: "Fact",
+    physicalName: "fact",
+    kindLabel: "fact",
+    scope: "org",
+    numbering: { autonumber: false },
+    attributes: [text(9886, "note")],
+    registerMovements: [ref("InformationRegister", "FactNotes")],
+    posting: {
+      movements: [
+        {
+          register: ref("InformationRegister", "FactNotes"),
+          source: "document",
+          fields: { note: "doc.note" },
+        },
+      ],
+    },
+  },
+  "information-registers/FactNotes/FactNotes.meta.json": {
+    id: uuid(9887),
+    kind: "InformationRegister",
+    name: "FactNotes",
+    physicalName: "fact_notes",
+    kindLabel: "fact_notes",
+    scope: "org",
+    writeMode: "RecorderSubordinate",
+    recorderTypes: [ref("Document", "Fact")],
+    resources: [text(9888, "note")],
+  },
+}
+
+const WRITTEN = ["Parcel", "Shelf", "Early", "Late", "Gate", "Holder"]
 const ON_NOTE = { whenChanged: ["note"] }
 
 const layer: Layer = {
@@ -187,6 +225,23 @@ const layer: Layer = {
   "catalogs/Gate/Gate.meta.json": plain(9860, "Gate"),
   ...documentWithRegister(9870, "Slip"),
   ...documentWithRegister(9880, "Memo"),
+  // Регістр, підлеглий реєстратору: його пише лише проведення, а читання
+  // рантайму він не має
+  ...documentWithNotes,
+  // Підлеглий довідник з обробником: позначка власника доходить до нього
+  "catalogs/Holder/Holder.meta.json": plain(9890, "Holder"),
+  "catalogs/Leaf/Leaf.meta.json": plain(9893, "Leaf", {
+    owners: objects(["Catalog", "Holder"]),
+    ownership: ["assignee"],
+    attributes: [
+      refAttribute(
+        9894,
+        "assignee",
+        "assignee_id",
+        ref("Catalog", "OrgMember")
+      ),
+    ],
+  }),
   // Ім'я `a_…` — раніше за ім'я запобіжника: рядковий запобіжник ішов би після
   // обробника, і відповів би сам обробник
   ...subscription(
@@ -203,9 +258,10 @@ const layer: Layer = {
     ref("Catalog", "Shelf"),
     "empty"
   ),
-  // Два порядки, у яких обходили б рядковий запобіжник з умовою зміни поля:
-  // обробник повертає старе значення раніше за нього; чужий обробник змінює
-  // поле, а читач прийнятої таблиці йде слідом
+  // Обробник, що діє лише на зміну `note`: за неї він спрацьовує сам чи слідом
+  // за чужим обробником, який її змінив. Умова запобіжника зміни не читає, тож
+  // він відмовляє в обох випадках. Форми тригера (рядок чи оператор) ці кейси
+  // не розрізняють: її доводять власна відмова обробника й нуль рядків
   ...subscription(
     9903,
     "a_revert",
@@ -257,6 +313,14 @@ const layer: Layer = {
     ref("AccumulationRegister", "MemoMoves"),
     "look"
   ),
+  ...subscription(
+    9910,
+    "a_notes",
+    "onWrite",
+    ref("InformationRegister", "FactNotes"),
+    "look"
+  ),
+  ...subscription(9911, "a_leaf", "beforeWrite", LEAF, "look"),
   [ROLE_FILE("ProbeWriter")]: role(
     WRITER,
     "ProbeWriter",
@@ -271,10 +335,20 @@ const layer: Layer = {
           ["read", "create", "update", "markDeletion"],
           "any"
         ),
+        // Лише власні: на рядок іншого виконавця права немає
+        grant(
+          objects(["Catalog", "Leaf"]),
+          ["read", "create", "update", "markDeletion"],
+          "own"
+        ),
         // Виконавець задачі мусить бути видимий
         grant(objects(["Catalog", "OrgMember"]), ["read"], "any"),
         grant(
-          objects(["Document", "Slip"], ["Document", "Memo"]),
+          objects(
+            ["Document", "Slip"],
+            ["Document", "Memo"],
+            ["Document", "Fact"]
+          ),
           ["read", "create", "update", "post"],
           "any"
         ),
@@ -421,6 +495,12 @@ const refusal = (object: ObjectRef) => ({
   object,
   fate: "not_applied",
 })
+
+const SUBORDINATE = {
+  code: "command.forbidden",
+  reason: "subordinate",
+  fate: "not_applied",
+}
 
 /** Рядок цілком очима власника: його читання жодна межа не звужує. */
 const rowOf = async (table: string, key: string) =>
@@ -589,24 +669,72 @@ describe("a change of A that reaches B names B, though B has no rows", () => {
   })
 
   it.each([
-    ["deletes the old movements", SLIP, "SlipMoves", {}],
-    ["writes movements", MEMO, "MemoMoves", { qty: 3 }],
-    ["writes no movements", MEMO, "MemoMoves", {}],
-  ])("a register: posting %s", async (_, document, register, values) => {
-    const key = await seeded(document, {
-      date: DATE,
-      ...values,
-    })
-    const table = document.name.toLowerCase()
-    const before = await rowOf(table, key)
-    const post = await on(document, key, { action: "post" })
-    expect(await run(agent(), post)).toEqual(
-      refusal(ref("AccumulationRegister", register))
-    )
-    expect(await rowOf(table, key)).toEqual(before)
-    expect(await run(human(), post)).toBe("done")
-    expect(await rowOf(table, key)).toMatchObject({ posted: true })
-  })
+    [
+      "deletes the old movements",
+      SLIP,
+      ref("AccumulationRegister", "SlipMoves"),
+      {},
+    ],
+    [
+      "writes movements",
+      MEMO,
+      ref("AccumulationRegister", "MemoMoves"),
+      { qty: 3 },
+    ],
+    ["writes no movements", MEMO, ref("AccumulationRegister", "MemoMoves"), {}],
+    [
+      "writes a register subordinate to the recorder",
+      ref("Document", "Fact"),
+      ref("InformationRegister", "FactNotes"),
+      { note: "x" },
+    ],
+  ] as const)(
+    "a register: posting %s",
+    async (_, document, register, values) => {
+      const key = await seeded(document, {
+        date: DATE,
+        ...values,
+      })
+      const table = document.name.toLowerCase()
+      const before = await rowOf(table, key)
+      const post = await on(document, key, { action: "post" })
+      expect(await run(agent(), post)).toEqual(refusal(register))
+      expect(await rowOf(table, key)).toEqual(before)
+      expect(await run(human(), post)).toBe("done")
+      expect(await rowOf(table, key)).toMatchObject({ posted: true })
+    }
+  )
+
+  // Право на підлеглий рядок судять раніше за запобіжник: без нього агент
+  // дізнається рівно те, що й людина
+  it.each([
+    ["the user may mark the row", "member", refusal(LEAF), "done"],
+    ["the user may not mark it", "otherMember", SUBORDINATE, SUBORDINATE],
+  ])(
+    "a subordinate row of a marked owner: %s",
+    async (_, assignee, forAgent, forHuman) => {
+      const holder = await seeded(HOLDER)
+      const leaf = randomUUID()
+      await committed(env.owner, async () => {
+        await env.owner.query(
+          "INSERT INTO public.leaf (id, org_id, owner_id, assignee_id) VALUES ($1, $2, $3, $4)",
+          [leaf, id("org"), holder, id(assignee)]
+        )
+      })
+      const rows = async () => [
+        await rowOf("holder", holder),
+        await rowOf("leaf", leaf),
+      ]
+      const before = await rows()
+      const mark = await on(HOLDER, holder, {
+        action: "markDeletion",
+        mark: true,
+      })
+      expect(await run(agent(), mark)).toEqual(forAgent)
+      expect(await rows()).toEqual(before)
+      expect(await run(human(), mark)).toEqual(forHuman)
+    }
+  )
 
   it("the tool result names B and the way out", async () => {
     const { change } = await reassigned()

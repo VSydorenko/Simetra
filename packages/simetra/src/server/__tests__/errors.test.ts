@@ -3,6 +3,7 @@ import {
   operationFactsOf,
   runtimeObjectSchema,
   type CommandError,
+  type MetadataRef,
   type RuntimeCatalog,
   type RuntimeObject,
   CommandFailure,
@@ -21,6 +22,7 @@ import {
   logsDatabaseError,
   mapDatabaseError,
   refOf,
+  targetError,
   type ErrorPhase,
 } from "../errors"
 import type { DatabaseError } from "../port"
@@ -171,35 +173,35 @@ describe("mapDatabaseError", () => {
     ).toEqual({ code: "command.forbidden", reason })
   })
 
-  // Запобіжник агента стоїть на таблиці B, а міняв агент A: названо B
+  // Запобіжник агента стоїть на таблиці B, а міняв агент A: названо B — лише за
+  // переліком каталогу
   describe("handler-reads-adopted names the object whose table carries the guard", () => {
-    const table = (name: string) => ({ schema: "public", name })
-    const source = { key: [], columns: [] }
-    const register = (name: string, tables: object) => ({
-      kind: "AccumulationRegister",
-      name,
-      ...tables,
+    const guard = (schema: string, name: string, owner: MetadataRef) => ({
+      table: { schema, name },
+      object: owner,
     })
-    // Лише поля, які читає мапінг
-    const withRegisters = {
+    const FACTS = { kind: "InformationRegister" as const, name: "Facts" }
+    const TWIN = { kind: "Catalog" as const, name: "Twin" }
+    const guarded: RuntimeCatalog = {
       ...catalog,
-      registers: [
-        register("Moves", { movements: { ...source, table: table("moves") } }),
-        register("Notes", { records: { ...source, table: table("notes") } }),
-        register("Twin", { movements: { ...source, table: table("mirror") } }),
+      agentGuards: [
+        guard("audit", "mirror", { kind: "Catalog", name: "Mirror" }),
+        // Регістра, підлеглого реєстратору, у розділі `registers` немає
+        guard("public", "facts", FACTS),
+        guard("audit", "facts", TWIN),
       ],
-    } as unknown as RuntimeCatalog
+    }
     const refused = (
-      name: string | undefined,
       over: RuntimeCatalog,
-      where: ErrorPhase | undefined
+      where: ErrorPhase | undefined,
+      table: Pick<DatabaseError, "schema" | "table">
     ) =>
       mapDatabaseError(
         db({
           code: "42501",
           message: "command.forbidden",
           detail: "handler-reads-adopted",
-          ...(name === undefined ? {} : { table: name }),
+          ...table,
         }),
         over,
         where
@@ -212,50 +214,88 @@ describe("mapDatabaseError", () => {
     it.each([
       [
         "another object",
+        "audit",
         "mirror",
         { kind: "Catalog", name: "Mirror" },
-        catalog,
       ],
-      // Однойменна ТЧ іншого об'єкта запобіжника не має: збігу не псує
-      ["the object of the phase", "sample", ref, catalog],
-      [
-        "a register by its movements",
-        "moves",
-        { kind: "AccumulationRegister", name: "Moves" },
-        withRegisters,
-      ],
-      [
-        "a register by its records",
-        "notes",
-        { kind: "AccumulationRegister", name: "Notes" },
-        withRegisters,
-      ],
-    ])("%s, in a phase and on COMMIT", (_, name, expected, over) => {
+      ["a register the catalog does not read", "public", "facts", FACTS],
+      ["the namesake table of another schema", "audit", "facts", TWIN],
+    ])("%s, in a phase and on COMMIT", (_, schema, table, expected) => {
       const error = { ...reason, object: expected }
-      expect(refused(name, over, phase)).toEqual(error)
-      expect(refused(name, over, undefined)).toEqual(error)
+      expect(refused(guarded, phase, { schema, table })).toEqual(error)
+      expect(refused(guarded, undefined, { schema, table })).toEqual(error)
     })
 
     it.each([
-      ["no table", undefined],
-      ["a table outside the catalog", "secret_table"],
-      ["a section table, which carries no guard", "mirror_lines"],
-      ["a name two tables share", "mirror"],
-    ])("%s gives the reason without an object", (_, name) => {
-      expect(refused(name, withRegisters, phase)).toEqual(reason)
+      ["no table", guarded, {}],
+      ["no schema", guarded, { table: "mirror" }],
+      // Таблиця фази є в каталозі, та запобіжника перелік на ній не знає
+      [
+        "a table outside the list",
+        guarded,
+        { schema: "public", table: "sample" },
+      ],
+      [
+        "a catalog without the list",
+        catalog,
+        { schema: "audit", table: "mirror" },
+      ],
+    ])("%s gives the same refusal without an object", (_, over, table) => {
+      expect(refused(over, phase, table)).toEqual(reason)
     })
 
     it("another reason names no object whatever the table", () => {
       expect(
-        map({
-          code: "42501",
-          message: "command.forbidden",
-          detail: "no-right",
-          table: "mirror",
-        })
+        mapDatabaseError(
+          db({
+            code: "42501",
+            message: "command.forbidden",
+            detail: "no-right",
+            schema: "audit",
+            table: "mirror",
+          }),
+          guarded,
+          phase
+        )
       ).toEqual({ code: "command.forbidden", reason: "no-right" })
     })
   })
+
+  it.each([
+    [
+      "keeps handler-reads-adopted with its object",
+      {
+        code: "command.forbidden",
+        reason: "handler-reads-adopted",
+        object: ref,
+        operation: "update",
+      },
+      {
+        code: "command.forbidden",
+        reason: "handler-reads-adopted",
+        object: ref,
+      },
+    ],
+    [
+      "reduces any other forbidden to subordinate",
+      { code: "command.forbidden", reason: "no-right", object: ref },
+      { code: "command.forbidden", reason: "subordinate" },
+    ],
+    [
+      "does not take the reason of another code for the guard",
+      {
+        code: "command.rejected",
+        reason: "handler-reads-adopted",
+        object: ref,
+      },
+      { code: "command.rejected", reason: "handler-reads-adopted" },
+    ],
+  ] as [string, CommandError, CommandError][])(
+    "a mark target phase %s",
+    (_, error, expected) => {
+      expect(targetError(error)).toStrictEqual(expected)
+    }
+  )
 
   it("a write refused by RLS is command.forbidden rls with the phase", () => {
     expect(
