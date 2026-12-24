@@ -309,6 +309,28 @@ describe("simetra", () => {
     ).rejects.toThrow()
   })
 
+  // `oidc-provider` і `srvx` — необов'язкові peer: вхід вантажить їх лише в
+  // `createAgentOauth`. Тут їх немає, тож статичний імпорт упав би.
+  it("imports simetra/shell/agent-oauth in plain Node without its peers", async () => {
+    for (const peer of ["oidc-provider", "srvx"]) {
+      await expect(
+        readFile(join(consumer, `node_modules/${peer}/package.json`))
+      ).rejects.toThrow("ENOENT")
+    }
+    const script = [
+      'const outcome = await import("simetra/shell/agent-oauth").then((m) => Object.keys(m).sort().join(), (e) => String(e))',
+      "console.log(outcome)",
+    ].join("\n")
+    const { stdout } = await exec(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { cwd: consumer }
+    )
+    expect(stdout.trim()).toBe(
+      "AGENT_MCP_PATH,agentOauthKeys,createAgentOauth,isAgentEntryPath,withAgentOauth"
+    )
+  })
+
   it("imports every tier in plain Node", async () => {
     const script = [
       'const model = await import("simetra/model")',
@@ -721,6 +743,44 @@ describe("simetra/data", () => {
     expect(specifiers).toContain("@modelcontextprotocol/server")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
   })
+
+  // `pg` і `better-auth` дає host: пул — структурним типом, сесію — функцією
+  it("the shell/agent-oauth entry imports only its peers and the lower tiers", async () => {
+    const allowed = new Set([
+      "node:crypto",
+      "node:dns",
+      "node:https",
+      "node:net",
+      "oidc-provider",
+      "simetra/model",
+      "simetra/server",
+      "srvx/node",
+    ])
+    const specifiers = [
+      ...(
+        await packedSources(tarballs.simetra, "dist/shell/agent-oauth/", ".js")
+      ).values(),
+    ].flatMap(bareSpecifiers)
+    expect(specifiers).toContain("oidc-provider")
+    expect(specifiers).toContain("srvx/node")
+    expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
+  })
+
+  it("public declarations of shell/agent-oauth name no library of the core or the host", async () => {
+    const dts = await packedSources(
+      tarballs.simetra,
+      "dist/shell/agent-oauth/",
+      ".d.ts"
+    )
+    expect([...dts.keys()]).toEqual(["dist/shell/agent-oauth/index.d.ts"])
+    const source = dts.get("dist/shell/agent-oauth/index.d.ts")!
+    expect(source).toContain("AgentOauthPool")
+    expect(bareSpecifiers(source)).toEqual(["simetra/model"])
+    // JSDoc називає `pg.Pool` і `oidc-provider` прозою; у самих типах — ні
+    expect(source.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(
+      /oidc-provider|better-auth|\bpg\b/
+    )
+  })
 })
 
 // Better Auth і kysely — тестова залежність `simetra`: жоден
@@ -826,6 +886,30 @@ describe("simetra/data in a pnpm host", () => {
       { cwd: consumer }
     )
     expect(stdout.trim()).toBe("function")
+  })
+
+  // Запаковане ядро над справжніми peer: чанк `core` знаходить обидві
+  // бібліотеки й віддає метадані з походженням застосунку
+  it("creates the core of simetra/shell/agent-oauth in plain Node with its peers", async () => {
+    const script = [
+      'import { generateKeyPairSync } from "node:crypto"',
+      'const { agentOauthKeys, createAgentOauth } = await import("simetra/shell/agent-oauth")',
+      'const { x, d } = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })',
+      "const keys = agentOauthKeys({",
+      '  SIMETRA_AGENT_OAUTH_COOKIE_KEYS: JSON.stringify(["k".repeat(32)]),',
+      '  SIMETRA_AGENT_OAUTH_SIGNING_KEY: JSON.stringify({ kty: "OKP", crv: "Ed25519", x, d }),',
+      "})",
+      "const query = async () => ({ rows: [], rowCount: 0 })",
+      'const core = await createAgentOauth({ origin: "https://app.test", pool: { query, connect: async () => ({ query, release() {} }) }, keys, verifySession: async () => null })',
+      'const response = await core.fetch(new Request("https://app.test/.well-known/oauth-authorization-server"))',
+      "console.log(response.status, (await response.json()).issuer)",
+    ].join("\n")
+    const { stdout } = await exec(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { cwd: consumer }
+    )
+    expect(stdout.trim()).toBe("200 https://app.test")
   })
 
   it("imports simetra/ui in plain Node with the peers", async () => {
