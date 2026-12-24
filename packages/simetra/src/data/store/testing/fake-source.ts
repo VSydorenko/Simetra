@@ -1134,13 +1134,12 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   /** `run` as the server ends it: a refusal rolls back, {@link FakeSource.afterWrite} — after the commit. */
   const serveRun = (request: FakeRunRequest) => {
     let value: ReturnType<typeof runWrite>
-    const start = clock
     rollback = []
     try {
       value = runWrite(request)
     } catch (error) {
+      // Лічильник версій назад не йде, як і послідовність бази.
       for (const undo of rollback.reverse()) undo()
-      clock = start
       if (error instanceof CommandFailure)
         throw new CommandFailure({ ...error.error, fate: "not_applied" })
       throw error
