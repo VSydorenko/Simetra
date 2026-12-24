@@ -132,7 +132,7 @@ const settle = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
-/** Any operations as a package: here the port is judged, not the table of the composition. */
+/** Будь-які операції як пакет: тут судять порт, а не таблицю складу. */
 const packed = (epoch: string | null, ...operations: Operation[]): RunPart => ({
   package: operations as unknown as CommandPackage,
   epoch,

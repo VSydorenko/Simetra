@@ -64,7 +64,7 @@ export function createPerform(context: PerformContext) {
     }
   }
 
-  /** Runs one target of a checked call. */
+  /** Одна ціль уже перевіреного виклику. */
   const run = (
     o: ObjectState,
     action: PerformableAction,

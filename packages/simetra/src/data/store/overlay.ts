@@ -92,7 +92,7 @@ interface Base {
   readonly version: number
   /** The version epoch `version` belongs to; `null` — not known. */
   readonly epoch: string | null
-  /** The confirmed values of the row; `undefined` — no confirmed row. */
+  /** Підтверджені значення рядка; `undefined` — підтвердженого рядка немає. */
   readonly row?: Values
 }
 
@@ -335,7 +335,7 @@ interface Attempt {
    * спроби»), never set without it; `null` — not known, nothing is sent.
    */
   epoch: string | null
-  /** The confirmed row its package is built over ({@link readsRow}). */
+  /** Підтверджений рядок, над яким складено пакет ({@link readsRow}). */
   row: Values | undefined
   /** The one retry of the version path was taken (`client-write.md` «Конфлікт»). */
   rebased: boolean
@@ -449,9 +449,9 @@ interface JournalEntry {
    */
   readonly key: Key
   readonly action: PerformableAction
-  /** The command creates the row: `create`, and `post` of a new row. */
+  /** Команда створює рядок: `create` чи `post` нового рядка. */
   readonly creates: boolean
-  /** The package depends on the confirmed row ({@link readsRow}). */
+  /** Склад пакета залежить від підтвердженого рядка ({@link readsRow}). */
   readonly overRow: boolean
   /** The mark of a `markDeletion`; `undefined` for the other actions. */
   readonly mark: boolean | undefined
@@ -826,10 +826,10 @@ export function createOverlay(deps: {
             Object.hasOwn(newer.values ?? {}, f)
           ))))
   /**
-   * Whether both mutations write the row the same way: the same action, or a
-   * save and a `post` with values — after a refused posting the user corrects
-   * the fields and only saves. Never over an `unknown` posting: a save says
-   * nothing of whether the row is posted.
+   * Чи пишуть обидві мутації рядок однаково: та сама дія або збереження й `post`
+   * з полями — після відмови проведення людина виправляє поля й лише зберігає.
+   * `unknown` проведення збереження не вирішує: воно не каже, чи проведено
+   * документ.
    */
   const sameWrite = (newer: Covering, refused: JournalEntry): boolean => {
     if (newer.creates || refused.creates)
@@ -1029,9 +1029,9 @@ export function createOverlay(deps: {
     })
 
   /**
-   * A `post` over an own mutation of the key that has not settled: `refused`,
-   * never sent, the journal unchanged — for a new `post` and for a `retry` of a
-   * refused one; `undefined` — no such mutation or another action.
+   * `post` за власною мутацією ключа, що ще не осіла: `refused`, без `run` і без
+   * зміни журналу — для нового `post` і для `retry` відмовленого; `undefined` —
+   * такої мутації немає чи дія інша.
    */
   // Після відмови попередника версія рядка та сама, і сервер провів би документ
   // без щойно введеного; після його `ok` версія викликача однаково застаріла.
@@ -1071,8 +1071,8 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The `rows` of a committed attempt with only the last row known, one element
-   * per operation: a re-read shows the row after the whole package.
+   * `rows` закоміченої спроби, з яких відомий лише останній, — по елементу на
+   * операцію: перечитування показує рядок після всього пакета.
    */
   const lastRow = (
     { written }: Attempt,
@@ -1603,7 +1603,7 @@ export function createOverlay(deps: {
     }
   }
 
-  /** Whether the attempt lacks a confirmed row its cells or its package need. */
+  /** Чи бракує спробі підтвердженого рядка для клітинок або для складу пакета. */
   const unread = (entry: JournalEntry, base: Base): boolean =>
     !base.checked || (entry.overRow && base.row === undefined)
 
@@ -2613,9 +2613,8 @@ export function createOverlay(deps: {
   }
 
   /**
-   * A mutation of an existing row by its fields: `update`, or `post` with or
-   * without them. The fields are written by the `update` of the package, so
-   * their caller errors are those of `update`.
+   * Мутація наявного рядка: `update` або `post`, з полями чи без них. Поля пише
+   * `update` пакета, тож помилки викликача в них — помилки `update`.
    */
   function save(
     action: "update" | "post",
@@ -2700,7 +2699,7 @@ export function createOverlay(deps: {
     })
   }
 
-  /** A mutation that creates a row: `create`, or `post` of a new row. */
+  /** Мутація, що створює рядок: `create` або `post` нового рядка. */
   function insert(
     action: "create" | "post",
     object: ObjectName,
@@ -2788,7 +2787,7 @@ export function createOverlay(deps: {
     })
   }
 
-  /** The `expectedVersion` of a call that is judged by the version only. */
+  /** `expectedVersion` виклику, який судить лише версія. */
   function versionOf(
     action: "markDeletion" | "unpost",
     on: Ident,

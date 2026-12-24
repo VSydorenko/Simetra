@@ -73,8 +73,8 @@ const stateFlag = (name: string, column: string): CatalogEntryAttribute => ({
   ...{ required: false, insert: false, update: false },
 })
 /**
- * The task with posting and reopening. The journal reads the facts of the
- * catalog, not the kind, so the kind stays the one of the other tests.
+ * Завдання з проведенням і повторним відкриттям. Журнал читає факти каталогу,
+ * а не вид, тож вид лишається той самий, що в інших тестах.
  */
 export const postedTask: CatalogEntry = catalogEntry({
   attributes: [

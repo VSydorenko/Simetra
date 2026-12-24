@@ -39,7 +39,7 @@ const codeOf = async (m: Mutation) => {
   return result.ok ? "ok" : result.error.code
 }
 
-/** A mounted card of one document, `posted` or a draft. */
+/** Змонтована картка одного документа, проведеного чи чернетки. */
 async function opened(posted: boolean, values: Values = {}) {
   const h = harness({}, { objects: POSTING_OBJECTS })
   h.fake.insert(TASK, taskValues(1, { posted, deletionMark: false, ...values }))
@@ -58,7 +58,7 @@ async function opened(posted: boolean, values: Values = {}) {
 }
 
 const statusOf = (m: Mutation): MutationStatus => mutationStatus(m)
-/** A refusal with `retry`: the same input may pass later. */
+/** Відмова з `retry`: те саме введене може пройти пізніше. */
 const BUSY = { code: "command.busy", fate: "not_applied" } as const
 const retryOf = (m: Mutation) => {
   const status = statusOf(m)

@@ -30,7 +30,7 @@ import { cardOf, rowOf, withoutRows } from "./overlay-harness"
  */
 
 const EPOCH = "e".repeat(64)
-/** The last key has no view: the store never holds its row. */
+/** Останній ключ не має вигляду: сховище його рядка не тримає ніколи. */
 const KEYS: readonly Key[] = [key(1), key(2), key(3)]
 const VIEWED = 2
 const FIELDS = ["title", "notes"] as const
@@ -38,7 +38,7 @@ const BUSY: CommandError = { code: "command.busy", fate: "not_applied" }
 
 type Action = "update" | "post" | "unpost" | "markDeletion"
 
-/** How the model's server answers a held `run`. */
+/** Як сервер моделі відповідає на утриманий `run`. */
 const HOWS = ["ok", "bare", "busy", "shortage", "lost"] as const
 
 export type PostingStep =
@@ -46,9 +46,9 @@ export type PostingStep =
       readonly t: "call"
       readonly action: Action
       readonly k: number
-      /** The fields of `values`, by the bits of {@link FIELDS}. */
+      /** Поля `values` — бітами {@link FIELDS}. */
       readonly fields: number
-      /** The version the caller names: of the server, the last answer or the last own write. */
+      /** Версія викликача: сервера, останньої відповіді чи останнього власного запису. */
       readonly version: "server" | "seen" | "written"
       readonly mark: boolean
     }
@@ -117,7 +117,7 @@ export const POSTING_STEP: fc.Arbitrary<PostingStep> = fc.oneof(
   }
 )
 
-/** The states a pinned run must reach, or its oracle proves nothing. */
+/** Стани, яких мусить дійти закріплений прогін: без них оракул порожній. */
 export const emptyPostingCounters = () => ({
   // Рядки таблиці складу §5.2.
   "[update, post] by post": 0,
@@ -155,11 +155,10 @@ interface Call {
   readonly creates: boolean
   readonly values: Values
   readonly mark: boolean
-  /** The version the call sends; own writes a mark waits for move it. */
+  /** Версія, яку шле виклик; позначку рухають власні записи, яких вона чекала. */
   sends: number
-  /** The posted state the model had seen at the call. */
+  /** Стан «проведено», який модель бачила в мить виклику. */
   readonly posted: boolean | undefined
-  readonly readsAt: number
   readonly attempts: Attempt[]
   acted: boolean
 }
@@ -182,7 +181,7 @@ const current = (call: Call) => call.attempts.at(-1)!
 const stateOf = (call: Call) => mutationStatus(current(call).mutation).state
 const REFUSED = ["failed", "conflict", "unknown"]
 
-/** One run of the model; throws at the first violation. */
+/** Один прогін моделі; кидає на першому порушенні. */
 export async function runPosting(steps: readonly PostingStep[]) {
   const held: Held[] = []
   const calls: Call[] = []
@@ -201,7 +200,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
       seen.set(id, { version: at, posted })
   }
 
-  /** The operations the wire must carry for a call that starts now. */
+  /** Операції, які мусить нести дріт виклику, що стартує над рядком `over`. */
   const expected = (
     call: Call,
     over: Seen | undefined
@@ -333,7 +332,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
     return attempt
   }
 
-  /** `post` over an unsettled own mutation: `refused`, the journal unchanged. */
+  /** `post` за неосілою власною мутацією: `refused`, журнал без змін. */
   const judgeBusy = (
     what: string,
     busy: boolean,
@@ -366,7 +365,6 @@ export async function runPosting(steps: readonly PostingStep[]) {
       ...{ seq: ++made, key: id, action, creates, values, mark },
       sends: expectedVersion,
       posted: seen.get(id)?.posted,
-      readsAt: h.fake.log.length,
       attempts: [],
       acted: false,
     }
@@ -385,7 +383,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
     calls.push(record)
   }
 
-  /** Serves a held `run`: the server acts even when nobody listens any more. */
+  /** Виконує утриманий `run`: сервер діє й тоді, коли відповіді вже не чекають. */
   const answer = async (run: Held, how: (typeof HOWS)[number]) => {
     held.splice(held.indexOf(run), 1)
     const { call: made, attempt } = run
@@ -451,7 +449,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
     run.resolve(how === "bare" ? withoutRows(value) : value)
   }
 
-  /** Whether a newer call may take out the refusal of an older one. */
+  /** Чи може новіший виклик зняти відмову старшого. */
   const mayCover = (newer: Call, older: Call) => {
     if (newer.key !== older.key || newer.seq <= older.seq) return false
     if (newer.creates || older.creates) return newer.creates && older.creates

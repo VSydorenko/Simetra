@@ -208,7 +208,7 @@ export interface RunPart {
   readonly epoch: string | null
 }
 
-/** The body of a `run` request: one operation, or a batch in one transaction. */
+/** Тіло запиту `run`: одна операція або пакет в одній транзакції. */
 type RunBody =
   | { readonly operation: WireOperation; readonly batch?: never }
   | { readonly operation?: never; readonly batch: WireOperation[] }

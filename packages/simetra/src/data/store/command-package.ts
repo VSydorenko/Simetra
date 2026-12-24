@@ -108,7 +108,7 @@ export const MARK_COLUMN: string = (() => {
   return column
 })()
 
-/** The column and the value `post` leaves, read from the kind registry. */
+/** Колонка й значення, які лишає `post`, — з реєстру видів. */
 const POSTED = (() => {
   const transition = postAction.transition
   if (transition?.to === undefined)
@@ -116,7 +116,7 @@ const POSTED = (() => {
   return { column: transition.column, to: transition.to }
 })()
 
-/** Whether the row stands where `post` leaves it. */
+/** Чи стоїть рядок там, де його лишає `post`. */
 const isPosted = (values: Values): boolean =>
   values[POSTED.column] === POSTED.to
 
