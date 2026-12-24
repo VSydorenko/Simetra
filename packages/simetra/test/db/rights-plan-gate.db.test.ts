@@ -88,6 +88,11 @@ const PROJECTS_PER_TENANT = 5
  */
 const FULL_ACCESS_SCOPES = 30
 /**
+ * Учасники з користувачем у кожному тенанті власника `fullAccess`: їх він
+ * читає в «Користувачах» (`docs/architecture/rights.md` «Політики читання»).
+ */
+const USERS_PER_TENANT = 5
+/**
  * Довідник прав помітного обсягу: учасники з призначеннями в кожному
  * тенанті, кастомна роль з дельтою на тенант — тоді перевірка на COMMIT, що
  * читає таблицю повним перебором, видна в плані як `Seq Scan`.
@@ -127,6 +132,8 @@ const RIGHTS_TABLES = [
   "global_roles_delta",
   JOURNAL,
 ]
+/** Довідник членства гейта: тіла, що перелічують учасників, читають його. */
+const MEMBER_TABLES = ["org_member"]
 /** Дельти кастомних ролей: у засіві рядок на кожен тенант і глобальну роль. */
 const DELTA_TABLES = ["org_roles_delta", "global_roles_delta"]
 /** Довідники призначень: їх читає лише жива гілка входів `rights_mine`. */
@@ -463,6 +470,27 @@ async function seed(client: pg.Client): Promise<Gate> {
      JOIN (SELECT id, row_number() OVER (ORDER BY id) AS n FROM public.global_roles) r USING (n)`
     )
   })
+  // Видимі «Користувачі» власника `fullAccess`: нові учасники його тенантів з
+  // користувачем без облікового запису — вони лише рядки, не актори. Після
+  // глобальних призначень, які добирають користувачів без членства.
+  const { rows: invited } = await client.query<{ user: string; org: string }>(
+    `SELECT gen_random_uuid() AS user, m.org_id AS org
+     FROM public.org_member m CROSS JOIN generate_series(1, $2) AS g
+     WHERE m.user_id = $1 ORDER BY m.org_id`,
+    [full, USERS_PER_TENANT]
+  )
+  const invitedIds = invited.map((v) => v.user)
+  await inMaintenance(client, async () => {
+    await client.query(
+      "INSERT INTO public.users (id) SELECT unnest($1::uuid[])",
+      [invitedIds]
+    )
+  })
+  await client.query(
+    `INSERT INTO public.org_member (id, org_id, user_id)
+     SELECT gen_random_uuid(), v.org, v.id FROM unnest($1::uuid[], $2::uuid[]) AS v(id, org)`,
+    [invitedIds, invited.map((v) => v.org)]
+  )
   // Власник `fullAccess` має й глобальну кастомну роль з обома гілками
   // дельт, `allow` і `deny`, обидві на `announcement`: `task` скоуплений і
   // поза глобальним доменом (`docs/architecture/rights-administration.md`
@@ -1006,10 +1034,13 @@ describe("rights plan gate", () => {
     expect
       .soft(
         plans.flatMap((p) =>
-          [...RIGHTS_TABLES, ...SNAPSHOT_NAMES].flatMap((table) =>
-            scansOf(p, table)
-              .filter((n) => n.type === "Seq Scan" && (n.loops ?? 1) > 1)
-              .map((n) => `Seq Scan on ${n.relation} x${n.loops}: ${where(p)}`)
+          [...RIGHTS_TABLES, ...MEMBER_TABLES, ...SNAPSHOT_NAMES].flatMap(
+            (table) =>
+              scansOf(p, table)
+                .filter((n) => n.type === "Seq Scan" && (n.loops ?? 1) > 1)
+                .map(
+                  (n) => `Seq Scan on ${n.relation} x${n.loops}: ${where(p)}`
+                )
           )
         ),
         "rights and snapshot tables scanned per outer row"
@@ -1191,6 +1222,81 @@ describe("rights plan gate", () => {
         )
         .toEqual([])
       judgeBodies(plans, pair)
+    }
+  )
+
+  /**
+   * Список «Користувачів» власника `fullAccess`: політика межі кличе тіло
+   * `rights_visible_users`, яке перелічує учасників усіх його скоупів. Без
+   * знімка й зі знімком, критерії тіл — ті самі.
+   */
+  it.each([false, true])(
+    "users list (snapshot: %s): the visible users body reads the members",
+    async (snapshot) => {
+      const { rows: functions } = await tx
+        .client()
+        .query<{ prosrc: string }>(
+          "SELECT prosrc FROM pg_catalog.pg_proc WHERE oid = $1::regprocedure",
+          [`${fn(RIGHTS_FUNCTIONS.visibleUsers)}()`]
+        )
+      const source = functions[0]!.prosrc.trim()
+      const { plans, rows, headers } = await autoExplain(
+        gate.full,
+        "SELECT id FROM public.users ORDER BY id",
+        snapshot
+          ? {
+              before: {
+                sql: "UPDATE public.users SET id = id WHERE false",
+                context: {
+                  action: "update",
+                  object: "users",
+                  root: randomUUID(),
+                },
+              },
+            }
+          : {}
+      )
+      // Я й по `USERS_PER_TENANT` учасників кожного мого тенанта.
+      expect(rows.length, "the visible users").toBe(
+        1 + FULL_ACCESS_SCOPES * USERS_PER_TENANT
+      )
+      expect(headers.length > 0, "the snapshot is taken").toBe(snapshot)
+      const bodies = plans.filter(
+        (p) => String(p["Query Text"]).trim() === source
+      )
+      expect(
+        bodies.length,
+        "plans of the rights_visible_users body"
+      ).toBeGreaterThan(0)
+      expect(
+        bodies.some((p) => MEMBER_TABLES.every((t) => executes(p, t))),
+        "the body reads the members"
+      ).toBe(true)
+      if (snapshot)
+        expect
+          .soft(
+            plans.flatMap((p) =>
+              SNAPSHOT_NAMES.flatMap((table) =>
+                scansOf(p, table)
+                  .filter((n) => n.type === "Seq Scan" && (n.loops ?? 0) > 0)
+                  .map((n) => `Seq Scan on ${n.relation}: ${where(p)}`)
+              )
+            ),
+            "snapshot tables read without an index"
+          )
+          .toEqual([])
+      else
+        expect
+          .soft(
+            plans.flatMap((p) =>
+              FACT_TABLE_NAMES.flatMap((t) => scansOf(p, t)).map(
+                (n) => `${n.relation}: ${where(p)}`
+              )
+            ),
+            "the snapshot branches are not planned without a snapshot"
+          )
+          .toEqual([])
+      judgeBodies(plans, true)
     }
   )
 
