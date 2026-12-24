@@ -173,6 +173,16 @@ export const DATA_ERROR_TEXT = {
     rule: "creatorMember is only for a root object with a creator member.",
     fix: "Drop creatorMember from the create options, or create the root object of the scope kind that takes it.",
   },
+  "data.create-key-invalid": {
+    channel: "caller",
+    rule: "The key of a create is a lowercase UUID, and a scope kind root takes none: the server generates it.",
+    fix: "Take the key once per new row from crypto.randomUUID() and pass the same one with every attempt, or drop key: for a scope kind root always, for another object the writer then generates it.",
+  },
+  "data.create-key-busy": {
+    channel: "caller",
+    rule: "One key has one create at a time: an attempt that has not settled, also a cancelled one, may still write the row.",
+    fix: "Await settled of the earlier mutation of this key, then call create with the same key again.",
+  },
   "data.residency-invalid": {
     channel: "caller",
     rule: 'The residency strategy of an object is "full" or "window".',

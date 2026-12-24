@@ -72,7 +72,11 @@ export type CommandTarget =
       readonly expectedVersion: number
       readonly versionEpoch?: string
     }
-  | { readonly new: true; readonly creatorMember?: Values }
+  | {
+      readonly new: true
+      readonly key?: string
+      readonly creatorMember?: Values
+    }
 
 /** The payload fields the package reads (the rest is ignored). */
 export interface CommandPayload {
@@ -210,6 +214,7 @@ export function commandPackage(input: {
       {
         action: "create",
         object,
+        ...(target.key === undefined ? {} : { id: target.key }),
         values: payload.values ?? {},
         ...(target.creatorMember === undefined
           ? {}

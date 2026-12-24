@@ -25,7 +25,9 @@ const SelectedScopeContext = createContext<SelectedScope>(NOTHING_SELECTED)
  * shown and decides no access: that is held by the policies of the server. The
  * application chooses, keeps and restores the value; give a route loader the
  * same one (`SimetraRouterContext.selectedScope`, or `listQuery` in a route of
- * your own). Needs `CatalogProvider`. Throws `TypeError`
+ * your own). A stored value may name a kind the catalog no longer has: the
+ * application removes it before it gives the value, or the provider throws on
+ * every route. Needs `CatalogProvider`. Throws `TypeError`
  * `ui.scope-kind-unknown` for a kind no object of the catalog belongs to.
  */
 export function SelectedScopeProvider(props: {
