@@ -1,4 +1,10 @@
-import { appOrigin, authSecret, fileLimits, hostAgentOauthKeys, signalsConfig } from "./config"
+import {
+  appOrigin,
+  authSecret,
+  fileLimits,
+  hostAgentOauthKeys,
+  signalsConfig,
+} from "./config"
 import { journal } from "./journal"
 import { assertAuthStartable } from "./start-checks"
 import { fileStorageConfig } from "simetra/server"
