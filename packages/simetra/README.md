@@ -31,7 +31,7 @@ Node.js 24 or newer. The package is ESM only.
 | `simetra/schema` | Desired database state and the schema-engine port |
 | `simetra/server` | The command runtime: `createCommandRuntime` over a database port, `fromPgPool` for a `pg` pool |
 | `simetra/ui` | The standard screens `ListHost` and `CardHost`, and the primitives for forms of the application: `Button`, `TextField`, `Notice`; needs the stylesheet and the peers of "Styles and theme" |
-| `simetra/shell/agent-oauth` | The authorization server for AI agents: `createAgentOauth`, `withAgentOauth`, `agentOauthKeys`, and the tables in `simetra/shell/agent-oauth/schema.sql`; needs `oidc-provider` and `srvx` installed beside the package, in the exact versions of its `peerDependencies` |
+| `simetra/shell/agent-oauth` | The authorization server for AI agents: `createAgentOauth`, `withAgentOauth`, `agentOauthKeys`, and the tables in `simetra/shell/agent-oauth/schema.sql`; needs `oidc-provider` and `srvx` installed beside the package, in the exact versions of its `peerDependencies`. Pass `NODE_ENV` to `agentOauthKeys` as a literal, `{ ...process.env, NODE_ENV: process.env.NODE_ENV }`: a bundler inlines only that expression |
 | `simetra/eslint` | ESLint rules for application interface code: `simetraInterface` (flat config) and `simetraPlugin`; needs `eslint` |
 | `simetra/schemas/*` | JSON Schema files for editor support of metadata files |
 
