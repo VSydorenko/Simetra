@@ -14,14 +14,10 @@ import {
   type DataStateCode,
 } from "../errors"
 import type { Defects } from "./defects"
+import { differentEpochs } from "./epoch"
 import { formOf, type Form, type ObjectState } from "./forms"
 import { includeKeys, refsOf } from "./include"
-import {
-  changesObjectOf,
-  epochProves,
-  lazyFieldStale,
-  visibleRow,
-} from "./object-store"
+import { changesObjectOf, lazyFieldStale, visibleRow } from "./object-store"
 import { sectionConfirmed, sectionLinesStale } from "./section-store"
 import {
   cancelPages,
@@ -1726,7 +1722,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
    * Суд сервера над рядками ТЧ гасне назавжди, щойно шапка в сховищі йому
    * суперечить чи стала відомою інша епоха версій, ніж у рядків: перша епоха
    * сесії записів сховища не чіпає, тож за записом цього не видно. Поки
-   * поточної епохи немає, шапку звірено з епохою самих рядків. Строк суду —
+   * поточної епохи немає, шапку звірено за її власною. Строк суду —
    * кінець гідратації (`endHydration`): він потрібен лише першому кадру, а
    * пізнішої версії шапки, якої сховище не тримає (власний запис, сигнал),
    * вигляд ТЧ не побачив би.
@@ -1738,9 +1734,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     const current = ctx.session.versions.current()
     const header = object.rows.get(spec.owner)
     if (
-      (current === null || epochProves(lines.versionEpoch, current)) &&
+      !differentEpochs(lines.versionEpoch, current) &&
       (header === undefined ||
-        sectionConfirmed(header, lines, lines.versionEpoch))
+        sectionConfirmed(header, lines, current ?? header.versionEpoch))
     )
       return
     dropHydratedConfirmed(s)

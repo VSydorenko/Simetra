@@ -540,6 +540,47 @@ describe("complete of a section view over a hydration", () => {
       },
     ],
     [
+      "every row is of an older epoch than the lines, their header is absent",
+      true,
+      async ({ core, fake }) => {
+        fake.epoch = OTHER
+        await core.preload(keysView(2), { ttlMs: 600_000 })
+        fake.epoch = EPOCH
+        const mounted = core.view(section(1))
+        watch(mounted)
+        await settle()
+        mounted.refresh()
+        await settle()
+        const { objects, sections } = core.dehydrate()
+        expect(JSON.stringify(objects)).not.toContain(EPOCH)
+        expect(JSON.stringify(sections)).toContain(EPOCH)
+      },
+    ],
+    [
+      "the lines were read without a version epoch",
+      true,
+      async ({ core, fake }) => {
+        fake.epoch = null
+        watch(core.view(section(1)))
+        await settle()
+        fake.epoch = EPOCH
+        const header = core.view(card(1))
+        watch(header)
+        await core.preload(keysView(2), { ttlMs: 600_000 })
+        await settle()
+        // Епоху дістає лише шапка: рядки ТЧ лишаються прочитаними без неї.
+        header.refresh()
+        await settle()
+        // Шапка перечитується: знімок її не несе.
+        fake.hold = () => true
+        header.refresh()
+        await settle()
+        const { objects, sections } = core.dehydrate()
+        expect(objects[TASK]!.slots).toHaveLength(1)
+        expect(sections[TASK]).toMatchObject([{ epoch: null }])
+      },
+    ],
+    [
       "the lines are older than the header",
       false,
       async ({ core, fake }) => {

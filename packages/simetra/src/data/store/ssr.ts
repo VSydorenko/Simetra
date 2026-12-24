@@ -741,11 +741,13 @@ export function applySnapshot(
   // не має `known` (умова `client-data.md` «Швидкодія», «`known`» — рядок прочитано за поточної епохи) і
   // повертає повні рядки. Лише коли епоха одна: знімок з рядками різних
   // епох (SSR зробив кілька читань, епоха змінилась між ними) не вгадує, яка
-  // поточна, — тоді `known` не буде, а перша відповідь сервера скаже.
+  // поточна, — тоді `known` не буде, а перша відповідь сервера скаже. Рядки ТЧ
+  // рахуються теж: шапку новішої епохи знімок може не нести.
   const epochs = new Set(
-    parsed.rows.flatMap(([, row]) =>
-      row.versionEpoch === null ? [] : [row.versionEpoch]
-    )
+    [
+      ...parsed.rows.map(([, row]) => row.versionEpoch),
+      ...parsed.sections.map(({ entry }) => entry.versionEpoch),
+    ].flatMap((epoch) => epoch ?? [])
   )
   if (epochs.size === 1) ctx.session.acceptEpoch([...epochs][0]!, at)
   for (const { object, owner, section, entry } of parsed.sections)
