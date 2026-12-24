@@ -132,6 +132,17 @@ describe("Combobox", () => {
     expect(onChoose).not.toHaveBeenCalled()
   })
 
+  it("a row pointed at before the list closed is not the user's choice in the next one", async () => {
+    const { input, onChoose, setItems } = mount(null)
+    await key(input, "ArrowDown")
+    await key(input, "ArrowDown")
+    await key(input, "Escape")
+    await key(input, "ArrowDown")
+    await setItems([ITEMS[1]!, ITEMS[0]!])
+    await key(input, "Enter")
+    expect(onChoose).not.toHaveBeenCalled()
+  })
+
   it("the mouse chooses", async () => {
     const { input, onChoose } = mount()
     await act(async () => void fireEvent.mouseDown(input))

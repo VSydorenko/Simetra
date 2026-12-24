@@ -88,6 +88,8 @@ export function Combobox(props: ComboboxProps): ReactElement {
           if (onIdleEnter?.() === true) details.event.preventDefault()
           return
         }
+        // Підсвічене в минулому відкритті — не вибір у наступному.
+        if (!next) pointed.current = undefined
         onOpenChange(next)
       },
       name,
