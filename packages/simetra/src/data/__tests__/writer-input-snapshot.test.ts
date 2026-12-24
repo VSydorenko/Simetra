@@ -307,8 +307,35 @@ describe("a change of a nested value after the call changes nothing in the journ
       return mutation
     }
     const title1 = () => h.fake.row(TASK, key(1))!.values.title
-    return { ...h, put, flying, title: title1 }
+    /** The value the row shows in `title` while an edit carries it. */
+    const shown = () => {
+      const row = card.getSnapshot().rows[0]!
+      if (!("fields" in row)) throw new Error("the row shows no fields")
+      return row.fields.title!.value
+    }
+    return { ...h, put, flying, title: title1, shown }
   }
+
+  // #1288: `RowView.fields` показує саме значення журналу, а не копію.
+  it.each<[string, (shown: { a: { b: number }; list: number[] }) => void]>([
+    ["at the top level", (shown) => void (shown.list = [9])],
+    ["in a nested object", (shown) => void (shown.a.b = 9)],
+    ["in a nested array", (shown) => void shown.list.push(9)],
+  ])(
+    "the shown value of a queued edit is read only %s: the change throws, the server gets the value of the call",
+    async (_, change) => {
+      const h = await held(null)
+      await h.flying({ notes: "n" }, { notes: "body 1" })
+      const second = h.put(
+        { title: { a: { b: 1 }, list: [1] } },
+        { title: null }
+      )
+      expect(() => change(h.shown() as never)).toThrow(TypeError)
+      h.wire.release()
+      expect(await second.settled).toMatchObject({ ok: true })
+      expect(h.title()).toEqual({ a: { b: 1 }, list: [1] })
+    }
+  )
 
   it.each([
     { on: "a plain object", kind: () => ({}) },
@@ -338,6 +365,7 @@ describe("a change of a nested value after the call changes nothing in the journ
     await h.flying({ notes: "n" }, { notes: "body 1" })
     const values = { title: { a: { b: 1 }, list: [{ c: 1 }] } }
     const second = h.put(values, { title: { a: { b: 0 } } })
+    // Заморожено копію, а не об'єкт викликача: він свій далі міняє.
     values.title.a.b = 9
     values.title.list[0]!.c = 9
     h.wire.release()

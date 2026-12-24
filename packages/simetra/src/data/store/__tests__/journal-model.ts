@@ -147,7 +147,7 @@ export interface WriteCall {
   readonly expectedVersion: number
   /**
    * The version the call sends without a base (`client-write.md` «Черга ключа
-   * запису й доказ бази»): the caller's, moved by the own writes it waited for.
+   * запису й доказ бази»): the caller's; own writes a mark waited for move it.
    */
   sends: number
   /** How many own writes moved it. */
@@ -520,11 +520,11 @@ export function createWriteModel(deps: WriteModelDeps) {
   /**
    * The one rule of the version in the key queue (`client-write.md` «Черга
    * ключа запису й доказ бази»), from the fake, but for the epoch of now
-   * (`WriteModelDeps.epoch`): an own write that settled `ok`
-   * took the row from the version before it to its own; a newer call still
-   * waiting that sends the version before it sends the own one, when the
-   * answer and the call belong to the epoch of now. A foreign write in
-   * between, a refusal and an older call (its `retry` waits) leave it.
+   * (`WriteModelDeps.epoch`): an own write that settled `ok` took the row
+   * from the version before it to its own; a newer mark still waiting that
+   * sends the version before it sends the own one, when the answer and the
+   * mark belong to the epoch of now. A foreign write in between, a refusal and
+   * an older mark (its `retry` waits) leave it. An `update` keeps its version.
    */
   const moveVersions = (attempt: ModelAttempt, result: MutationResult) => {
     const own = attempt.call
@@ -535,7 +535,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       after === undefined
         ? undefined
         : deps.serverRow(own.key, after - 1)?.version
-    for (const c of calls) {
+    for (const c of calls.filter((x) => x.action === "markDeletion")) {
       if (c === own || c.key !== own.key || c.cancelled) continue
       // `run` наступника ще не прив'язано, хоч він міг стартувати в тому
       // самому `commit`: `bind` іде після мікрозадач кроку.
@@ -1186,7 +1186,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     judgeVersion(made, version, flag)
   }
 
-  /** Ж2 of a write without a base: the caller's version, or the one own writes moved it to. */
+  /** Ж2 of a write without a base: the caller's version, or the one own writes moved a mark to. */
   const judgeVersion = (
     made: WriteCall,
     version: number,
