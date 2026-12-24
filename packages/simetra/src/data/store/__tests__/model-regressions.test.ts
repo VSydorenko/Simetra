@@ -2153,6 +2153,32 @@ describe("core model regressions", () => {
     )
   })
 
+  // #1345: перший запит сторінки з `include` відповів, а другий, по цілі, стоїть
+  // у черзі обмежувача. Сторінка ще летить, тож строку вигляд не має.
+  it("knows a page whose read of the targets waits for a free slot (#1345)", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 0 },
+      { t: "race", group: 0, settle: "now" },
+      { t: "move", k: 1 },
+      { t: "answer", pick: 0, how: "forbidden", at: 0 },
+      { t: "sub", v: 12 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "race", group: 4, settle: "now" },
+      { t: "outage", steps: 2 },
+      { t: "rights", what: "regain", object: 0, scope: 0 },
+      { t: "race", group: 3, settle: "now" },
+      { t: "page", w: 1, dir: "after" },
+      { t: "rights", what: "same", object: 0, scope: 0 },
+      { t: "churn", v: 0, scroll: true },
+      { t: "race", group: 0, settle: "now" },
+      { t: "answer", pick: 1, how: "missing", at: 0 },
+      { t: "answer", pick: 1, how: "stale", at: 3 },
+    ]
+    await withJitter(290544787, () =>
+      modelRun(runModel(steps, false, "full", [], true, true))
+    )
+  })
+
   // #1182: крок `closeInFlight` без запису в дорозі доводить сесію до межі
   // відкинутих (`exhaust`) і чекає понад інтервал. Планувальник виходив за
   // межею для всіх цілей, тож вимога знімка прав стояла з минулим строком.
