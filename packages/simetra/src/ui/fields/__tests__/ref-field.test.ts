@@ -828,7 +828,7 @@ describe("RefField — states of the list", () => {
       target: client({ rights: catalogRights() }),
     })
     await open(o)
-    expect(status()).toBe("No right to read the values of this field")
+    expect(status()).toBe("No right to read the list of choices")
     expect(o.input.value).toBe(key(1))
     expect(o.reads()).toEqual([])
   })
