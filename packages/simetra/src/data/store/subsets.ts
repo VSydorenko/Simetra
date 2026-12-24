@@ -1723,21 +1723,24 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   /**
-   * Суд сервера над рядками ТЧ гасне назавжди, щойно з'явилась шапка (далі
-   * вона може й піти зі сховища) чи стала відомою інша епоха версій, ніж у
-   * рядків: перша епоха сесії записів сховища не чіпає, тож за записом цього
-   * не видно. Строк суду — кінець гідратації (`endHydration`): він потрібен
-   * лише першому кадру, а пізнішої версії шапки, якої сховище не тримає
-   * (власний запис, сигнал), вигляд ТЧ не побачив би.
+   * Суд сервера над рядками ТЧ гасне назавжди, щойно шапка в сховищі йому
+   * суперечить чи стала відомою інша епоха версій, ніж у рядків: перша епоха
+   * сесії записів сховища не чіпає, тож за записом цього не видно. Поки
+   * поточної епохи немає, шапку звірено з епохою самих рядків. Строк суду —
+   * кінець гідратації (`endHydration`): він потрібен лише першому кадру, а
+   * пізнішої версії шапки, якої сховище не тримає (власний запис, сигнал),
+   * вигляд ТЧ не побачив би.
    */
   function fadeHydratedConfirmed(s: Subset) {
     const lines = s.hydratedConfirmed
     const { spec, object } = s.form
     if (lines === undefined || spec.kind !== "section") return
     const current = ctx.session.versions.current()
+    const header = object.rows.get(spec.owner)
     if (
-      object.rows.get(spec.owner) === undefined &&
-      (current === null || epochProves(lines.versionEpoch, current))
+      (current === null || epochProves(lines.versionEpoch, current)) &&
+      (header === undefined ||
+        sectionConfirmed(header, lines, lines.versionEpoch))
     )
       return
     dropHydratedConfirmed(s)

@@ -295,19 +295,24 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
   }
 
   // Шапка, яку тримає не готовий вигляд, у знімок не йде: вигляд ТЧ несе
-  // лише її стан і суд рядків проти неї, без значень, щоб `ownerState` і
-  // `complete` збігалися з серверними.
+  // лише її стан, без значень, щоб `ownerState` збігався з серверним. Суд
+  // рядків проти шапки вигляд несе завжди: сам клієнт його не повторить — без
+  // шапки чи поточної епохи версій, якої мішаний знімок не дає.
   for (const { at, o, owner, section } of headers) {
     const e = o.rows.get(owner)
-    if (e === undefined || placed.get(o.name)?.has(owner) === true) continue
+    if (e === undefined) continue
     subsets[at] = {
       ...subsets[at]!,
-      ownerState:
-        e.removed !== undefined
-          ? "removed"
-          : hidesValues(e) || rowOutdated(e)
-            ? "stale"
-            : "synced",
+      ...(placed.get(o.name)?.has(owner) === true
+        ? {}
+        : {
+            ownerState:
+              e.removed !== undefined
+                ? ("removed" as const)
+                : hidesValues(e) || rowOutdated(e)
+                  ? ("stale" as const)
+                  : ("synced" as const),
+          }),
       ...(sectionConfirmed(
         e,
         o.sections.get(owner, section),

@@ -464,8 +464,8 @@ describe("an owner header held by a view that is not ready", () => {
   })
 })
 
-// Шапка йде у знімок лише з готовим виглядом, що її показує; без неї вигляд
-// ТЧ несе суд сервера над своїми рядками (`linesConfirmed`).
+// Сам клієнт суду сервера над рядками не повторить без шапки у знімку чи без
+// відомої поточної епохи версій, тож вигляд ТЧ несе його (`linesConfirmed`).
 describe("complete of a section view over a hydration", () => {
   const EPOCH = "e".repeat(64)
   const OTHER = "f".repeat(64)
@@ -516,6 +516,27 @@ describe("complete of a section view over a hydration", () => {
         fake.hold = () => true
         header.refresh()
         await settle()
+      },
+    ],
+    [
+      "the snapshot holds rows of two version epochs",
+      true,
+      async ({ core, fake }) => {
+        fake.epoch = OTHER
+        await core.preload(keysView(2), { ttlMs: 600_000 })
+        fake.epoch = EPOCH
+        const header = core.view(card(1))
+        watch(header)
+        const mounted = core.view(section(1))
+        watch(mounted)
+        await settle()
+        // Відповідь, що перемкнула епоху, сама лишає рядки під сумнівом.
+        header.refresh()
+        mounted.refresh()
+        await settle()
+        const json = JSON.stringify(core.dehydrate())
+        expect(json).toContain(OTHER)
+        expect(json).toContain(EPOCH)
       },
     ],
     [

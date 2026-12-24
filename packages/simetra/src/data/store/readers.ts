@@ -214,10 +214,10 @@ export interface ReaderTarget extends TargetOwner {
   headerState: RowState | undefined
   /**
    * Section form only: the store entry of the lines a snapshot brought
-   * confirmed against a header the store does not hold. The view is complete
-   * by it only while the store holds this very entry and still no header:
-   * every write, reset or epoch switch replaces the entry, and a header that
-   * came once or the end of the hydration drops the fact for good.
+   * confirmed by the server. The view is complete by it only while the store
+   * holds this very entry and no header that disagrees: every write, reset or
+   * epoch switch replaces the entry, and such a header, another version epoch
+   * or the end of the hydration drops the fact for good.
    */
   hydratedConfirmed: SectionEntry | undefined
   /**
