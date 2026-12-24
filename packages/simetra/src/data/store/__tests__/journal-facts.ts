@@ -532,6 +532,9 @@ const REREAD_CODES: ReadonlySet<string> = new Set([
   "command.unavailable",
   "command.forbidden",
   "command.internal",
+  // У моделі цей код дає лише межа часу запису: доля невідома, ключ
+  // перечитується. Відмову `timeout` самого сервера модель не грає.
+  "command.timeout",
 ])
 
 /**

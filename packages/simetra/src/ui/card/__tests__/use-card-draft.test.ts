@@ -316,6 +316,74 @@ describe("useCardDraft — сховище чернетки", () => {
     })
   })
 
+  describe("запис завис: межа часу 75 с (#1347)", () => {
+    beforeEach(() => void vi.useFakeTimers())
+    // Рантайм закривається до справжніх таймерів: його таймери — фейкові.
+    afterEach(() => {
+      cleanup()
+      runtime?.dispose()
+      vi.useRealTimers()
+    })
+    const go = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+        await settle()
+      })
+    const hung = async () => {
+      const o = await opened()
+      act(() => void o.draft.current.setValue("title", "mine"))
+      o.wire.hold = true
+      await acted(() => o.draft.current.save())
+      await go(74_000)
+      expect(o.draft.current).toMatchObject({ state: "saving", canSave: false })
+      await go(2_000)
+      return o
+    }
+
+    it("картка каже «невідомо», введене на місці; після «Скасувати показ» зберігає знову", async () => {
+      const o = await hung()
+      expect(o.draft.current).toMatchObject({
+        state: "unknown",
+        canSave: false,
+        canRetry: false,
+        values: { title: "mine" },
+      })
+      // Вихід уже питає про незбережене, а не чекає на запис.
+      expect(o.draft.current.atRisk()).toBe("unsaved")
+      act(() => o.draft.current.dismiss())
+      expect(o.draft.current).toMatchObject({
+        state: "idle",
+        canSave: true,
+        values: { title: "mine" },
+      })
+      o.wire.hold = false
+      await acted(() => o.draft.current.save())
+      await go(1_000)
+      expect(o.fake.row(TASK, K)!.values.title).toBe("mine")
+      expect(o.draft.current).toMatchObject({
+        state: "idle",
+        edited: new Set(),
+      })
+      expect(o.sent()).toHaveLength(2)
+    })
+
+    it("перший запис закомітився пізно: нова правка лишається в картці як конфлікт", async () => {
+      const o = await hung()
+      await acted(() => o.wire.release())
+      expect(o.fake.row(TASK, K)!.values.title).toBe("mine")
+      expect(o.draft.current.state).toBe("unknown")
+      act(() => o.draft.current.dismiss())
+      act(() => void o.draft.current.setValue("title", "second"))
+      await acted(() => o.draft.current.save())
+      await go(1_000)
+      expect(o.fake.row(TASK, K)!.values.title).toBe("mine")
+      expect(o.draft.current).toMatchObject({
+        state: "conflict",
+        values: { title: "second" },
+      })
+    })
+  })
+
   it("рантайм закрито — save нічого не шле", async () => {
     const o = await opened()
     act(() => o.draft.current.setValue("title", "mine"))

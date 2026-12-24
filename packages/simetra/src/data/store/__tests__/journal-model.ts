@@ -248,6 +248,10 @@ const emptyWriteCounters = () => ({
   /** A refused edit judged out of the journal since its settle: a newer one covers it. */
   leftOnSettle: 0,
   fieldsRefusals: 0,
+  /** Writes past their deadline; of them the server committed late or refused. */
+  pastDeadline: 0,
+  lateCommitted: 0,
+  lateRefused: 0,
   journalFull: 0,
   localJudged: 0,
   localUnjudged: 0,

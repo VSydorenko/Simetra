@@ -953,6 +953,7 @@ export function createCore(options: {
     // Сон сесії йде в кожне читання джерела: власного таймера джерело не має.
     sleep: session.sleep,
     readTimeoutMs: limits.readTimeoutMs,
+    runTimeoutMs: limits.runTimeoutMs,
     // Строк знімка (`docs/architecture/client-data.md` «Кеш прав клієнта»,
     // «Службові частини звірки») — від справжньої відправки частини: пакет може
     // чекати вільного слота читань довше за інтервал. Відправка — спроба

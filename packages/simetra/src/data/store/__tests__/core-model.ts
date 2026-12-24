@@ -173,6 +173,7 @@ import {
   type Delivery,
   ModelFailure,
   QUIET_STEPS,
+  createLateRuns,
   type HeldRun,
   type Profile,
   leanStep,
@@ -370,6 +371,7 @@ export async function runModelOn(
   // Порт запису моделі: кожен `run` тримається, доки крок `run` не відповість
   // на нього (будь-який у будь-якому порядку); сервер пише лише тоді.
   const runs: HeldRun[] = []
+  const lateRuns = createLateRuns(runs, () => bindRuns())
   // Порушення, які модель бачить поза кроком: у слухачі чи в `settled`.
   const asyncViolations: string[] = []
   // Годинник ядра — свій: фальшиві таймери vitest його не рухають, тож крок
@@ -447,6 +449,8 @@ export async function runModelOn(
         : {
             ...LIMITS,
             journalMax: WRITE_JOURNAL_MAX,
+            // Коротка: кроки часу моделі переходять межу часу запису.
+            runTimeoutMs: 4_000,
             ...(fullLimit === undefined ? {} : { fullLimit }),
           },
     objects: OBJECTS,
@@ -485,7 +489,7 @@ export async function runModelOn(
         }
       : {}),
     server: (f) => ({
-      run(request) {
+      run(request, runOptions) {
         // Профіль запису прив'язує `run` до виклику пізніше, за дією й ключем, до `mutationId` (#111): черга
         // ключа, перечитування бази й повтор версійного шляху шлють його не
         // під час виклику.
@@ -494,19 +498,22 @@ export async function runModelOn(
           const arrived = writes.arrive(request)
           // Відповідь чує ядро: лише тоді ключ може слати наступний `run` (Ж4).
           return new Promise((resolve, reject) =>
-            runs.push({
-              request,
-              resolve: (value) => {
-                arrived.answered = true
-                resolve(value)
+            lateRuns.hold(
+              {
+                request,
+                resolve: (value) => {
+                  arrived.answered = true
+                  resolve(value)
+                },
+                reject: (error) => {
+                  arrived.answered = true
+                  reject(error)
+                },
+                attempt: undefined,
+                arrived,
               },
-              reject: (error) => {
-                arrived.answered = true
-                reject(error)
-              },
-              attempt: undefined,
-              arrived,
-            })
+              runOptions?.signal
+            )
           )
         }
         const attempt = writes.takeSending()
@@ -515,7 +522,10 @@ export async function runModelOn(
           asyncViolations.push("a run nobody asked for")
         else attempt.sent = true
         return new Promise((resolve, reject) =>
-          runs.push({ request, resolve, reject, attempt })
+          lateRuns.hold(
+            { request, resolve, reject, attempt },
+            runOptions?.signal
+          )
         )
       },
       read: rights ? readOf(f) : (items) => f.server.read(items),
@@ -2044,6 +2054,7 @@ export async function runModelOn(
     }
     // Сервер моделі сам записує долю `run` (суддя долі, `docs/architecture/client-write.md` «Помилки»).
     const refuse = (error: CommandError, applied = false) => {
+      if (held.late === true) return lateRuns.end(held, applied)
       if (attempt !== undefined) attempt.answer = error.code
       heard(error.code, error.reason)
       held.reject(new CommandFailure(refusedRun(attempt, error, applied)))
@@ -4659,7 +4670,12 @@ export async function runModelOn(
       }
       case "run": {
         bindRuns()
-        if (runs.length === 0) break
+        if (runs.length === 0) {
+          const late = lateRuns.next()
+          // Обрив після `COMMIT`: сервер судить запис, відповіді ніхто не чує.
+          if (late !== undefined) answerRun(late, "unavailable", 1)
+          break
+        }
         // Як і з читаннями: з кінця черги, тож давні `run` доходять пізно.
         const [held] = runs.splice(runs.length - 1 - (s.pick % runs.length), 1)
         answerRun(held!, s.how, s.at)
