@@ -1,4 +1,6 @@
 import { runtimeCatalogSchema } from "simetra/model"
+import type { AgentOauthOptions } from "simetra/shell/agent-oauth"
+import type { McpEntryOptions } from "simetra/shell/mcp"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import generatedCatalog from "../generated/runtime-catalog.json"
 import { stubAgentOauthKeys } from "./agent-oauth-keys"
@@ -16,6 +18,10 @@ const state = vi.hoisted(() => ({
   requiresTenant: [] as boolean[],
   // Порт, що пропускає будь-який токен: до хендлера MCP доходить виклик інструмента
   accept: false,
+  // Що зв'язування шаблону передало ядру й входу MCP
+  oauthOptions: [] as AgentOauthOptions[],
+  inputHashKeys: [] as Uint8Array[],
+  entryOptions: [] as McpEntryOptions[],
 }))
 vi.mock("../src/server/runtime", () => ({
   serverHash: "hash",
@@ -46,9 +52,15 @@ vi.mock("simetra/shell/agent-oauth", async (importOriginal) => {
     createAgentOauth: async (
       o: Parameters<typeof real.createAgentOauth>[0]
     ) => {
+      state.oauthOptions.push(o)
       const core = await real.createAgentOauth(o)
       return {
         ...core,
+        inputHashKey: () => {
+          const key = core.inputHashKey()
+          state.inputHashKeys.push(key)
+          return key
+        },
         verifyAgentToken: (port: { requiresTenant: boolean }) => {
           state.requiresTenant.push(port.requiresTenant)
           if (state.accept) {
@@ -62,6 +74,18 @@ vi.mock("simetra/shell/agent-oauth", async (importOriginal) => {
           return core.verifyAgentToken(port)
         },
       }
+    },
+  }
+})
+
+// Адаптер MCP справжній: обгортка лише запам'ятовує його параметри
+vi.mock("simetra/shell/mcp", async (importOriginal) => {
+  const real = await importOriginal<typeof import("simetra/shell/mcp")>()
+  return {
+    ...real,
+    createMcpEntry: (o: McpEntryOptions) => {
+      state.entryOptions.push(o)
+      return real.createMcpEntry(o)
     },
   }
 })
@@ -83,6 +107,9 @@ beforeEach(async () => {
   state.scopeKinds = false
   state.requiresTenant.length = 0
   state.accept = false
+  state.oauthOptions.length = 0
+  state.inputHashKeys.length = 0
+  state.entryOptions.length = 0
 })
 afterEach(() => {
   vi.clearAllTimers()
@@ -239,6 +266,22 @@ describe("the authorization server of the host", () => {
       ).status
     ).toBe(200)
     expect(vi.getTimerCount()).toBe(1)
+  })
+
+  // Тотожність об'єктів, а не їхня форма: інший пул чи інша перевірка сесії
+  // мали б ту саму форму
+  it("gets the auth pool and the session check of the host, the MCP entry gets its input hash key", async () => {
+    await (
+      await entry()
+    ).fetch(new Request(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`))
+    const { getAuthPool } = await import("../src/server/auth-db")
+    const { verifySession } = await import("../src/server/auth")
+    expect(state.oauthOptions).toHaveLength(1)
+    expect(state.oauthOptions[0]!.pool).toBe(getAuthPool())
+    expect(state.oauthOptions[0]!.verifySession).toBe(verifySession)
+    expect(state.entryOptions).toHaveLength(1)
+    expect(state.inputHashKeys).toHaveLength(1)
+    expect(state.entryOptions[0]!.inputHashKey).toBe(state.inputHashKeys[0])
   })
 
   it("does not cache a failed start: the next call tries again", async () => {
