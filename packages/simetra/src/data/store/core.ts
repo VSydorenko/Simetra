@@ -1235,9 +1235,12 @@ export function createCore(options: {
       }
     }
   }
-  // Слухачі `liveUpdatesLost`: приймач кличе поза `commit`.
+  // Слухачі `liveUpdatesLost`: приймач кличе поза `commit`, а з `stop()` —
+  // лише позначає (`stop()` буває всередині `commit`), як `rightsChanged`.
   const liveListeners = new Set<() => void>()
+  let liveChanged = false
   const notifyLiveUpdates = () => {
+    liveChanged = false
     for (const listener of [...liveListeners]) {
       try {
         listener()
@@ -1250,6 +1253,7 @@ export function createCore(options: {
   // Зміна, позначена всередині `commit`, сповіщається тут, уже поза ним.
   session.onFlush(() => {
     if (rightsChanged) notifyRights()
+    if (liveChanged) notifyLiveUpdates()
   })
 
   const sameFacts = (a: readonly string[], b: readonly string[]) =>
@@ -2817,6 +2821,9 @@ export function createCore(options: {
       requestVersion: () => core.requestVersion(),
       connectionRefused,
       liveUpdatesChanged: notifyLiveUpdates,
+      liveUpdatesStopped: () => {
+        liveChanged = true
+      },
       signalReads: () => signalReadListener,
     })
     // Кожен `commit` міг змінити активні вигляди чи скоупи їхніх рядків.
@@ -3346,6 +3353,8 @@ export function createCore(options: {
       // Закрите ядро відповідає `unknown`: знімок цього користувача вже не
       // діє.
       notifyRights()
+      // Приймач, спинений хуком закриття, стоїть уже після останнього flush.
+      if (liveChanged) notifyLiveUpdates()
     },
     writable(object, key, field) {
       // Ознаку «несумісний клієнт» несе знімок кожного вигляду об'єкта.

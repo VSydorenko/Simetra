@@ -201,7 +201,6 @@ describe("liveUpdatesLost", () => {
     }, h.core.token())
     expect(insideCommit).toEqual([true])
     expect(h.core.liveUpdatesLost).toBe(false)
-    await settle()
     expect(h.seen).toEqual([true, false])
   })
 
@@ -209,7 +208,6 @@ describe("liveUpdatesLost", () => {
     const h = await harness()
     await pass(10_000)
     h.core.close("disposed")
-    await settle()
     expect(h.core.liveUpdatesLost).toBe(false)
     expect(h.seen).toEqual([true, false])
   })

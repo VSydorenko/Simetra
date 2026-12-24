@@ -111,6 +111,11 @@ export interface ReceiverContext {
   /** `liveUpdatesLost` changed; called outside any `commit`. */
   liveUpdatesChanged(): void
   /**
+   * `stop()` turned `liveUpdatesLost` from `true` to `false`. It may run inside
+   * a `commit`: the core tells the listeners at the flush or at its close.
+   */
+  liveUpdatesStopped(): void
+  /**
    * Test-only (`inspectCore().watchSignalReads`): the watcher of the reads a
    * batch starts, `undefined` without one — then nothing is built for it.
    */
@@ -1339,13 +1344,11 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       guarded(() => offSubscribed?.())
       for (const slot of held.values()) guarded(() => slot.off?.())
       held.clear()
-      // `stop()` буває всередині `commit` (`dispose()` host-а), а після
-      // закриття сесії flush уже немає: слухачам — мікрозадачею.
       untilLost?.abort()
       untilLost = undefined
       if (lost) {
         lost = false
-        queueMicrotask(() => ctx.liveUpdatesChanged())
+        ctx.liveUpdatesStopped()
       }
       // Службові мапи не переживають приймача.
       seen.clear()

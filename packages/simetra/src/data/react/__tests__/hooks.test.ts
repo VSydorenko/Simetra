@@ -19,7 +19,7 @@ import {
   type RightsSnapshot,
   type SourceAdapter,
 } from "simetra/model"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   SCOPE_KIND_ID,
   catalogRights,
@@ -1568,13 +1568,15 @@ describe("useRow().now()", () => {
 // `client-data.md` «Публічний API читання»: `useLiveUpdatesLost` — факт
 // рантайму; сервер і кадр гідратації кажуть `false`.
 describe("useLiveUpdatesLost", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
   afterEach(() => {
     vi.useRealTimers()
   })
 
   /** A runtime that holds the rights channels and never sees them join. */
   async function offline() {
-    vi.useFakeTimers()
     const signals = createFakeSignalTransport()
     const box: { read?: SourceAdapter["read"] } = {}
     const made = createDataRuntime({
@@ -1618,8 +1620,11 @@ describe("useLiveUpdatesLost", () => {
     expect(probe.frames).toEqual([false])
     await pass(10_000)
     expect(probe.frames).toEqual([false, true])
-    act(() => holder.replace(makeRuntime().runtime))
+    const next = await offline()
+    act(() => holder.replace(next))
     expect(probe.last()).toBe(false)
+    await pass(10_000)
+    expect(probe.last()).toBe(true)
   })
 
   it("answers false without a runtime", () => {
