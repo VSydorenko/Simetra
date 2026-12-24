@@ -603,18 +603,17 @@ function writeFunction(
   /**
    * Чому DML не торкнувся запису. Видимий і відповідний умові пропустив
    * обробник або щойно відкликане право, і повтор цього не змінить;
-   * невидимий чи змінений — чужа робота, яку повтор побачить на кроці 4.
+   * невидимий чи змінений — гонка, яку повтор розсудить із кроку 4.
    */
   const missed = (
     array: "v_deletes" | "v_updates",
     only: readonly string[] = []
   ) => [
-    "v_left := false;",
     ...perPattern(array, [
       `SELECT bool_or(${asExpected}) INTO v_match FROM ${changes(array)} CROSS JOIN ${t} r${where([...changeKey, ...only])};`,
       ...ifThen("v_match", [skipped]),
-      "v_left := v_left OR v_match IS NOT NULL;",
     ]),
+    race,
   ]
 
   const remove = ifThen("cardinality(v_deletes) > 0", [
@@ -624,11 +623,9 @@ function writeFunction(
       "GET DIAGNOSTICS v_count = ROW_COUNT;",
       "v_deleted := v_deleted + v_count;",
     ]),
-    ...ifThen("v_deleted < cardinality(v_deletes)", [
-      ...missed("v_deletes"),
-      // Запис, що зник раніше, — уже потрібний результат.
-      ...ifThen("v_left", [race]),
-    ]),
+    // Зниклий запис — теж гонка: так само виглядає запис, який сховало щойно
+    // відкликане право читання, а він на місці.
+    ...ifThen("v_deleted < cardinality(v_deletes)", missed("v_deletes")),
   ])
   const update =
     fields.length === 0
@@ -642,7 +639,6 @@ function writeFunction(
           ...ifThen("cardinality(v_updated) < cardinality(v_updates)", [
             // Записані вже мають нові значення й умові більше не судді.
             ...missed("v_updates", [`v.n <> ALL (${local("v_updated")})`]),
-            race,
           ]),
         ])
   const columns = [...key, ...fields]
@@ -697,7 +693,6 @@ function writeFunction(
       "v_deleted bigint := 0;",
       "v_updated integer[] := '{}';",
       "v_inserted bigint := 0;",
-      "v_left boolean;",
       "v_match boolean;",
       "v_constraint text;",
     ],

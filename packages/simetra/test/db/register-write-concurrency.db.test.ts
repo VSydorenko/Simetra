@@ -383,25 +383,44 @@ describe("record set kernel: concurrent sessions", () => {
       expect(await stored(period)).toEqual(left)
     })
 
-    it("a vanished record: merge writes it anew, a delete is done", async () => {
-      const again = newDay().period
-      await seed(again, { ...one, region_id: ids.r1 })
-      expect(
-        await behind(
-          vanish(again),
-          "w",
-          merge(again, [{ region_id: ids.r1, price: 5 }])
+    const vanished: [
+      name: string,
+      write: (period: string, r1: Fields) => WriteCall,
+      outcomes: Outcome[],
+      left: string[],
+    ][] = [
+      [
+        "merge writes it anew",
+        (p, r1) => merge(p, [{ ...r1, price: 5 }]),
+        [RACE, "done"],
+        ["r1 5.00 null"],
+      ],
+      [
+        "a delete is done by the repeat",
+        (p) => replace(p, []),
+        [RACE, "done"],
+        [],
+      ],
+      [
+        "a delete with expected is a conflict",
+        (p, r1) =>
+          replace(p, [], [{ ...r1, ...all, price: 1, comment: "one" }]),
+        [RACE, CONFLICT],
+        [],
+      ],
+    ]
+    it.each(vanished)(
+      "a vanished record: %s",
+      async (_, write, outcomes, left) => {
+        const { period } = newDay()
+        const r1 = { region_id: ids.r1 }
+        await seed(period, { ...one, ...r1 })
+        expect(await behind(vanish(period), "w", write(period, r1))).toEqual(
+          outcomes
         )
-      ).toEqual([RACE, "done"])
-      expect(await stored(again)).toEqual(["r1 5.00 null"])
-
-      const gone = newDay().period
-      await seed(gone, { ...one, region_id: ids.r1 })
-      expect(await behind(vanish(gone), "w", replace(gone, []))).toEqual([
-        "done",
-      ])
-      expect(await stored(gone)).toEqual([])
-    })
+        expect(await stored(period)).toEqual(left)
+      }
+    )
 
     // Поєднання з названим регіоном оброблюється першим, друге — чисте.
     it("a race in the first of two patterns is not lost", async () => {
@@ -549,6 +568,12 @@ describe("record set kernel: concurrent sessions", () => {
         "read is revoked too: the record is invisible, the repeat has no right",
         [inRegion("read")],
         (p) => merge(p, [{ region_id: ids.r1, price: 5 }]),
+        [RACE, NO_RIGHT],
+      ],
+      [
+        "read is revoked before a delete: the hidden record is not taken for gone",
+        [inRegion("read")],
+        (p) => replace(p, []),
         [RACE, NO_RIGHT],
       ],
     ])("%s", (_, denied, write, outcomes) =>
