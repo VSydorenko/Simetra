@@ -564,6 +564,42 @@ describe("complete of a section view over a hydration", () => {
     expect(completeOf(next.core)).toBe(true)
   })
 
+  // Версії шапки, якої сховище не тримає, вигляд ТЧ не бачить: після кінця
+  // гідратації суд сервера лишив би `true` над рядками, старішими за неї.
+  it.each<[string, (h: Pick<Harness, "core" | "fake">) => Promise<void>]>([
+    [
+      "an own update of the owner",
+      async ({ core, fake }) => {
+        const m = core.update(
+          TASK,
+          key(1),
+          { title: "mine" },
+          { expectedVersion: fake.row(TASK, key(1))!.version }
+        )
+        await settle()
+        expect((await m.settled).ok).toBe(true)
+      },
+    ],
+    [
+      "a known newer version of the owner",
+      async ({ core, fake }) => {
+        const v = fake.edit(TASK, key(1), { title: "theirs" })
+        core.commit((w) => w.markStale(TASK, [key(1)], v), core.token())
+        await settle()
+      },
+    ],
+  ])("the end of the hydration ends it before %s", async (_, raise) => {
+    const { fake, next } = await pages(sectionAlone)
+    watch(next.core.view(section(1)))
+    fake.hold = (read) => typeof read.query === "object"
+    expect(completeOf(next.core)).toBe(true)
+    next.core.endHydration()
+    expect(completeOf(next.core)).toBe(false)
+    await raise({ ...next, fake })
+    expect(headerOf(next.core)).toBeUndefined()
+    expect(completeOf(next.core)).toBe(false)
+  })
+
   it("the first answer of another version epoch ends it too", async () => {
     const { fake, next } = await pages(sectionAlone)
     expect(completeOf(next.core)).toBe(true)

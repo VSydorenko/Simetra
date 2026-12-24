@@ -217,7 +217,7 @@ export interface ReaderTarget extends TargetOwner {
    * confirmed against a header the store does not hold. The view is complete
    * by it only while the store holds this very entry and still no header:
    * every write, reset or epoch switch replaces the entry, and a header that
-   * came once drops the fact for good.
+   * came once or the end of the hydration drops the fact for good.
    */
   hydratedConfirmed: SectionEntry | undefined
   /**

@@ -1726,7 +1726,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
    * Суд сервера над рядками ТЧ гасне назавжди, щойно з'явилась шапка (далі
    * вона може й піти зі сховища) чи стала відомою інша епоха версій, ніж у
    * рядків: перша епоха сесії записів сховища не чіпає, тож за записом цього
-   * не видно.
+   * не видно. Строк суду — кінець гідратації (`endHydration`): він потрібен
+   * лише першому кадру, а пізнішої версії шапки, якої сховище не тримає
+   * (власний запис, сигнал), вигляд ТЧ не побачив би.
    */
   function fadeHydratedConfirmed(s: Subset) {
     const lines = s.hydratedConfirmed
@@ -1738,6 +1740,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       (current === null || epochProves(lines.versionEpoch, current))
     )
       return
+    dropHydratedConfirmed(s)
+  }
+
+  function dropHydratedConfirmed(s: Subset) {
+    if (s.hydratedConfirmed === undefined) return
     s.hydratedConfirmed = undefined
     s.targetState = derivedInputChanged(s.targetState, "affected")
   }
@@ -1976,6 +1983,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
 
     endHydration() {
       for (const s of subsets.values()) {
+        // І для підписаного вигляду, який `hydrated` уже скинув.
+        dropHydratedConfirmed(s)
         if (!s.hydrated) continue
         s.hydrated = false
         if (idle(s)) scheduleRelease(s)

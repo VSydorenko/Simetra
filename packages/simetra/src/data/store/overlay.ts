@@ -818,7 +818,7 @@ export function createOverlay(deps: {
     // Предикат читають вигляди рядка (B2): зміна без `leave`/`changed` мусить
     // дати нову ревізію, інакше вигляд лишився б на старій відповіді.
     if (pending(queue) !== was) touchKey(object, key)
-    // `tidy` у `leave`/`free`/`advance` міг іти, поки суд ще стояв: без
+    // `tidy` у `leave`/`advance` міг іти, поки суд ще стояв: без
     // цього порожня черга лишилась би в журналі назавжди.
     if (judge === undefined) tidy(object, key)
   }
