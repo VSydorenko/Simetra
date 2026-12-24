@@ -2124,6 +2124,35 @@ describe("core model regressions", () => {
     )
   })
 
+  // #1305: крок часу довший за вікно джитера: читання прав, попросене до кроку,
+  // годинник моделі позначає кінцем кроку.
+  it("admits the rights read a channel asked for before a long step of time (#1305)", async () => {
+    const steps: Step[] = [
+      { t: "return", minAge: 1000 },
+      { t: "refreshTokens" },
+      { t: "chanAuth", ch: 0 },
+      { t: "answer", pick: 0, how: "forbidden", at: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "lines", qty: 0 },
+      { t: "refreshTokens" },
+      {
+        t: "signal",
+        org: false,
+        k: 0,
+        op: "update",
+        ch: 0,
+        ver: 0,
+        change: false,
+      },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "suspend" },
+      { t: "time", ms: 5000 },
+    ]
+    await withJitter(1789302920, () =>
+      modelRun(runModel(steps, false, "full", [], true, true, true))
+    )
+  })
+
   // #1182: крок `closeInFlight` без запису в дорозі доводить сесію до межі
   // відкинутих (`exhaust`) і чекає понад інтервал. Планувальник виходив за
   // межею для всіх цілей, тож вимога знімка прав стояла з минулим строком.
