@@ -4,10 +4,12 @@ import {
   readPartToWire,
   readResultFromWire,
   CommandFailure,
+  decodeRow,
   type CatalogEntry,
   type MetadataRef,
   type Operation,
   type ServerReadQuery,
+  type WireRow,
   type WireReadParts,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
@@ -33,6 +35,7 @@ import {
   judgeScenario,
   type ScenarioStand,
   type ScenarioStep,
+  type StoredDocument,
 } from "../../../../test/run-scenarios"
 
 const index = catalogIndex(OBJECTS)
@@ -421,7 +424,7 @@ describe("fake server: the shared scenarios of posting batches", () => {
     let rows = 0
     const operation = (
       id: string,
-      { action, own, mark }: ScenarioStep,
+      { action, own, base, mark }: ScenarioStep,
       version: number | undefined
     ) => {
       const mapped = operationToWire(reports, {
@@ -432,13 +435,27 @@ describe("fake server: the shared scenarios of posting batches", () => {
         ...(action === "create"
           ? { values: { org: S, title: "new" } }
           : action === "update"
-            ? { values: { title: "new" } }
+            ? {
+                values: { title: "new" },
+                ...(base === undefined
+                  ? {}
+                  : { expectedValues: { title: base } }),
+              }
             : {}),
         ...(mark === undefined ? {} : { mark }),
       } as Operation)
       if (!mapped.ok) throw new Error("fixture: operation does not map")
       return mapped.value
     }
+    const documentOf = (values: Record<string, unknown>): StoredDocument => ({
+      state: values.posted
+        ? "posted"
+        : values.deletionMark
+          ? "marked"
+          : "draft",
+      value: values.title as StoredDocument["value"],
+      version: values.version as number,
+    })
     return {
       async prepare(state) {
         const id = key(++rows)
@@ -468,7 +485,7 @@ describe("fake server: the shared scenarios of posting batches", () => {
           version: values.version as number,
         }
       },
-      async run(id, batch, { version, hookRefuses }) {
+      async run(id, batch, { version, hookRefuses, versionEpoch }) {
         fake.postingRefuses = hookRefuses
         const wires = batch.map((step) => operation(id, step, version))
         try {
@@ -477,10 +494,21 @@ describe("fake server: the shared scenarios of posting batches", () => {
               ? { operation: wires[0]! }
               : { batch: wires }),
             kernels: { [report.id]: report.kernelHash },
+            ...(versionEpoch === undefined ? {} : { versionEpoch }),
           })) as {
-            operations: { previousVersion: number; writtenVersion: number }[]
+            operations: {
+              row: WireRow
+              previousVersion: number
+              writtenVersion: number
+            }[]
           }
-          return { ok: true, operations: answer.operations }
+          return {
+            ok: true,
+            operations: answer.operations.map((o) => ({
+              ...o,
+              row: documentOf(decodeRow(report, o.row)),
+            })),
+          }
         } catch (error) {
           if (error instanceof CommandFailure)
             return { ok: false, error: error.error }

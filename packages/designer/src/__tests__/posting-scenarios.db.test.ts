@@ -13,6 +13,7 @@ import {
   type FieldValue,
   type ScenarioStand,
   type ScenarioStep,
+  type StoredDocument,
 } from "../../../simetra/test/run-scenarios"
 import { heldPostingTarget } from "./posting-runtime.support"
 import { sessionOf } from "./support/db"
@@ -78,7 +79,7 @@ const actor = (batch: readonly { action: string }[]) =>
 
 const operation = (
   id: string,
-  { action, own, mark }: ScenarioStep,
+  { action, own, base, mark }: ScenarioStep,
   version: number | undefined,
   value: FieldValue
 ) =>
@@ -90,10 +91,33 @@ const operation = (
     ...(action === "create"
       ? { values: { org: env.users.org, date: DATES[value] } }
       : action === "update"
-        ? { values: { date: DATES[value] } }
+        ? {
+            values: { date: DATES[value] },
+            ...(base === undefined
+              ? {}
+              : { expectedValues: { date: DATES[base] } }),
+          }
         : {}),
     ...(mark === undefined ? {} : { mark }),
   }) as Operation
+
+const documentOf = (row: {
+  posted: unknown
+  marked: unknown
+  date: unknown
+  version: unknown
+}): StoredDocument => {
+  const date = new Date(row.date as string | Date).toISOString()
+  const value = (Object.keys(DATES) as FieldValue[]).find(
+    (v) => DATES[v] === date
+  )
+  if (value === undefined) throw new Error(`fixture: unknown date ${date}`)
+  return {
+    state: row.posted ? "posted" : row.marked ? "marked" : "draft",
+    value,
+    version: Number(row.version),
+  }
+}
 
 const stand: ScenarioStand = {
   async prepare(state) {
@@ -125,33 +149,35 @@ const stand: ScenarioStand = {
     const { versionColumn } = objectOf(env, REPORT)
     const { rows } = await env.owner.query<{
       posted: boolean
-      deletion_mark: boolean
+      marked: boolean
       date: Date
       version: string
     }>(
-      `SELECT posted, deletion_mark, date, ${versionColumn}::text AS version FROM public.task_report WHERE id = $1`,
+      `SELECT posted, deletion_mark AS marked, date, ${versionColumn}::text AS version FROM public.task_report WHERE id = $1`,
       [id]
     )
-    const row = rows[0]
-    if (row === undefined) return undefined
-    const date = new Date(row.date).toISOString()
-    const value = (Object.keys(DATES) as FieldValue[]).find(
-      (v) => DATES[v] === date
-    )
-    if (value === undefined) throw new Error(`fixture: unknown date ${date}`)
-    return {
-      state: row.posted ? "posted" : row.deletion_mark ? "marked" : "draft",
-      value,
-      version: Number(row.version),
-    }
+    return rows[0] && documentOf(rows[0])
   },
-  async run(id, batch, { version, hookRefuses }) {
+  async run(id, batch, { version, hookRefuses, versionEpoch }) {
     try {
       const { operations } = await (hookRefuses ? refusing : plain).run(
         actor(batch),
-        batch.map((step) => operation(id, step, version, "new"))
+        batch.map((step) => operation(id, step, version, "new")),
+        versionEpoch === undefined ? {} : { versionEpoch }
       )
-      return { ok: true, operations }
+      const { versionName } = objectOf(env, REPORT)
+      return {
+        ok: true,
+        operations: operations.map((o) => ({
+          ...o,
+          row: documentOf({
+            posted: o.row!.posted,
+            marked: o.row!.deletionMark,
+            date: o.row!.date,
+            version: o.row![versionName],
+          }),
+        })),
+      }
     } catch (error) {
       if (error instanceof CommandFailure)
         return { ok: false, error: error.error }

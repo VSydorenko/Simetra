@@ -932,10 +932,11 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     if (!envelope.success) throw new CommandFailure({ code: "command.invalid" })
     const wires = "batch" in request ? request.batch : [request.operation]
     const ops = wires.map((wire) => decodeRun(request, wire))
+    judgeChain(ops)
     // Версія, яку лишила остання операція над ключем (носій версій T3).
     const chain = new Map<string, number>()
     const answers = ops.map((op, at) => {
-      const answer = runOne(request, op, {
+      const answer = runOne(op, {
         chain,
         postFollows: ops
           .slice(at + 1)
@@ -945,10 +946,58 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       chain.set(`${op.object.kind}.${op.object.name}:${id}`, version)
       return answer
     })
+    // Епоху T3 звіряє раз, після всіх операцій, і лише коли хоч одна несе
+    // власну версію (`commandTransaction`): її відмова `currentVersion` не має.
+    const versioned = ops.find(hasOwnVersion)
+    if (
+      versioned !== undefined &&
+      request.versionEpoch !== undefined &&
+      request.versionEpoch !== primaryEpoch
+    )
+      throw new CommandFailure({
+        code: "command.conflict",
+        reason: "version",
+        object: versioned.object,
+      })
     return {
       operations: answers.flatMap((a) => a.operations),
       changes: answers.flatMap((a) => a.changes),
       epoch: fake.epoch,
+    }
+  }
+
+  const hasOwnVersion = (op: Operation) =>
+    "expectedVersion" in op && op.expectedVersion !== undefined
+
+  /** Операцію `update` судять її поля, а не версія (ADR-0096). */
+  // Для `beforeWrite` T3 шле `p_expected_values = NULL` — звірка версії.
+  const judgedByFields = (op: Operation) =>
+    op.action === "update" &&
+    op.expectedValues !== undefined &&
+    !beforeWrite.has(nameOf(entryOf(op.object)))
+
+  /**
+   * Правило ланцюга версій пакета, до першого запису: операція без власної
+   * версії успадковує її лише від операції, чию версію звірено, а з базою
+   * полів — не успадковує зовсім.
+   */
+  const judgeChain = (ops: readonly ReturnType<typeof decodeRun>[]) => {
+    const verified = new Map<string, boolean>()
+    for (const op of ops) {
+      const id = `${nameOf(entryOf(op.object))}:${op.id}`
+      if (op.action === "create") {
+        verified.set(id, true)
+        continue
+      }
+      const based = op.action === "update" && op.expectedValues !== undefined
+      if (!hasOwnVersion(op) && (based || verified.get(id) !== true))
+        throw new CommandFailure({
+          code: "command.invalid",
+          path: "expectedVersion",
+          pathKind: "structural",
+          object: op.object,
+        })
+      if (hasOwnVersion(op)) verified.set(id, !judgedByFields(op))
     }
   }
 
@@ -1003,7 +1052,6 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
 
   /** Одна операція пакета: звірка версії й стану, потім запис. */
   const runOne = (
-    request: FakeRunRequest,
     op: ReturnType<typeof decodeRun>,
     {
       chain,
@@ -1014,23 +1062,11 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     if (op.action === "create") return runCreate(op)
     const { current } = liveRow(op.object, op.id)
     const currentVersion = current[entry.versionName] as number
-    // ADR-0096: для `beforeWrite` T3 шле `p_expected_values = NULL` — звірка
-    // версії; інакше поля перевіряються замість версії.
-    const byFields =
-      op.action === "update" &&
-      op.expectedValues !== undefined &&
-      !beforeWrite.has(nameOf(entry))
-    // Без власної версії операція успадковує ту, яку лишила попередня над
-    // ключем; попередньої немає — помилка форми, а не конфлікт.
+    const byFields = judgedByFields(op)
+    // Без власної версії — та, яку лишила попередня над ключем; що вона є,
+    // доводить `judgeChain`.
     const expectedVersion =
       op.expectedVersion ?? chain.get(`${nameOf(entry)}:${op.id}`)
-    if (expectedVersion === undefined)
-      throw new CommandFailure({
-        code: "command.invalid",
-        path: "expectedVersion",
-        pathKind: "structural",
-        object: op.object,
-      })
     if (!byFields && currentVersion !== expectedVersion) {
       throw new CommandFailure({
         code: "command.conflict",
@@ -1039,7 +1075,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       })
     }
     if (byFields) {
-      const differs = Object.entries(op.expectedValues!).some(
+      const { expectedValues } = op as Extract<Operation, { action: "update" }>
+      const differs = Object.entries(expectedValues!).some(
         ([name, base]) =>
           JSON.stringify(current[name] ?? null) !== JSON.stringify(base ?? null)
       )
@@ -1051,17 +1088,6 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         })
       }
     }
-    // Після звірки фази, як у T3 (`commandTransaction`): її відмова несе
-    // `currentVersion`, а відмова за епохою — ні.
-    if (
-      request.versionEpoch !== undefined &&
-      request.versionEpoch !== primaryEpoch
-    )
-      throw new CommandFailure({
-        code: "command.conflict",
-        reason: "version",
-        object: op.object,
-      })
     // Стан проведення — за фактами каталогу, як у ядер сервера.
     const { column } = postAction.transition!
     const posts = entry.operationFacts?.post !== undefined

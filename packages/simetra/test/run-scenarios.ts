@@ -20,6 +20,8 @@ export type FieldValue = "old" | "new" | "foreign"
 export interface ScenarioStep {
   readonly action: "create" | "update" | "post" | "unpost" | "markDeletion"
   readonly own?: true
+  /** The base of the field of an `update` (`expectedValues`). */
+  readonly base?: FieldValue
   readonly mark?: boolean
 }
 
@@ -30,6 +32,8 @@ export interface RunScenario {
   readonly foreign?: true
   /** The posting hook of the application refuses, as on a shortage. */
   readonly hookRefuses?: true
+  /** The request names another row version epoch than the database has. */
+  readonly otherEpoch?: true
   readonly batch: readonly ScenarioStep[]
   readonly expected:
     | { readonly state: DocumentState; readonly value: FieldValue }
@@ -237,7 +241,46 @@ export const RUN_SCENARIOS: readonly RunScenario[] = [
     batch: [update, { ...post, ...own }],
     expected: { refusal: VERSION },
   },
+  {
+    // Поля звірено, а версію — ні, тож успадкувати її `post` не може.
+    name: "[update, post] when the update is judged by its base",
+    given: "draft",
+    batch: [{ ...update, base: "old" }, post],
+    expected: { refusal: NO_CHAIN },
+  },
+  {
+    name: "[create, update] when the update has a base and no version",
+    given: "absent",
+    batch: [create, { action: "update", base: "new" }],
+    expected: { refusal: NO_CHAIN },
+  },
+
+  // Епоху версій судять після операцій і лише за власною версією.
+  {
+    name: "[update, post] of another version epoch",
+    given: "draft",
+    otherEpoch: true,
+    batch: [update, post],
+    expected: { refusal: VERSION },
+  },
+  {
+    name: "[post] of a posted document in another version epoch",
+    given: "posted",
+    otherEpoch: true,
+    batch: [{ ...post, ...own }],
+    expected: { refusal: invalid("posted") },
+  },
+  {
+    name: "[create, post] of another version epoch has no version to judge",
+    given: "absent",
+    otherEpoch: true,
+    batch: [create, post],
+    expected: { state: "posted", value: "new" },
+  },
 ]
+
+/** A well-formed row version epoch no database has. */
+export const OTHER_EPOCH = "e".repeat(64)
 
 /** The stored document, read past the command under test. */
 export interface StoredDocument {
@@ -257,13 +300,19 @@ export interface ScenarioStand {
   run(
     id: string,
     batch: readonly ScenarioStep[],
-    options: { version: number | undefined; hookRefuses: boolean }
+    options: {
+      version: number | undefined
+      hookRefuses: boolean
+      versionEpoch: string | undefined
+    }
   ): Promise<
     | {
         readonly ok: true
         readonly operations: readonly {
           readonly previousVersion: number | null
           readonly writtenVersion: number | null
+          /** The row of the answer: the client writes the last one to its store. */
+          readonly row: StoredDocument
         }[]
       }
     | { readonly ok: false; readonly error: CommandError }
@@ -276,7 +325,7 @@ export interface ScenarioStand {
  */
 export async function judgeScenario(
   stand: ScenarioStand,
-  { given, foreign, hookRefuses, batch, expected }: RunScenario
+  { given, foreign, hookRefuses, otherEpoch, batch, expected }: RunScenario
 ): Promise<void> {
   const id = await stand.prepare(given)
   const seen = await stand.read(id)
@@ -293,6 +342,7 @@ export async function judgeScenario(
   const outcome = await stand.run(id, batch, {
     version: seen?.version,
     hookRefuses: hookRefuses === true,
+    versionEpoch: otherEpoch ? OTHER_EPOCH : undefined,
   })
   const after = await stand.read(id)
 
@@ -312,7 +362,8 @@ export async function judgeScenario(
   for (const op of outcome.operations) {
     expect(op.previousVersion).toBe(previous)
     expect(op.writtenVersion).toBeGreaterThan(previous ?? 0)
+    expect(op.row.version).toBe(op.writtenVersion)
     previous = op.writtenVersion
   }
-  expect(previous).toBe(after!.version)
+  expect(outcome.operations.at(-1)!.row).toEqual(after)
 }
