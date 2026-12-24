@@ -11,12 +11,16 @@ import {
   ORG_KIND_ID,
   ORG_MEMBER_ROLE_ID,
   PROJECT_LEAD_ID,
+  ROLE_FILE,
   activeGrants,
   adoptedCrossKind,
   adoptedSourcesDomain,
   compileRights,
+  grant,
+  objects,
   polymorphicGrants,
   withoutUsers,
+  type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import {
   type RightsSourceInput,
@@ -167,6 +171,19 @@ function seeder(client: pg.Client, ids: Seed) {
   }
 }
 
+/** `Support` прийнятого глобального джерела читає ще й «Користувачів». */
+const supportReadsUsers = (): Layer => ({
+  [ROLE_FILE("Support")]: {
+    grants: [
+      grant(
+        objects(["Document", "Announcement"], ["Catalog", "Users"]),
+        ["read"],
+        "any"
+      ),
+    ],
+  },
+})
+
 /**
  * Засів опису «adopted sources»: тенанти A і B, учасники `Membership` (ключ
  * `u@O`; `un` — з `is_active IS NULL`, `nouser@A` — без користувача),
@@ -174,7 +191,8 @@ function seeder(client: pg.Client, ids: Seed) {
  * (рядки `lead` учасників u10@A і u11@A — з `is_active` `false` і `NULL`),
  * призначення довідника `org` з учасником u7 і учасник `team` u6 з id
  * неактивного u2@A у команді з id A (`docs/architecture/rights.md`
- * «Функції прав»).
+ * «Функції прав»). us — учасник A без призначень довідника з глобальним рядком
+ * `support`, як u4 без членства.
  */
 async function seedAdopted(client: pg.Client): Promise<Seed> {
   const ids: Seed = {}
@@ -191,6 +209,7 @@ async function seedAdopted(client: pg.Client): Promise<Seed> {
     "u10",
     "u11",
     "un",
+    "us",
   ])
     ids[user] = await signUp(client)
   await create("A", "organization")
@@ -201,7 +220,7 @@ async function seedAdopted(client: pg.Client): Promise<Seed> {
       user_id: user === null ? null : ids[user],
       is_active: active,
     })
-  for (const user of ["u1", "u5", "u7", "u9", "u10", "u11"])
+  for (const user of ["u1", "u5", "u7", "u9", "u10", "u11", "us"])
     await member(user, "A", true)
   await member("u2", "A", false)
   await member("un", "A", null)
@@ -239,11 +258,12 @@ async function seedAdopted(client: pg.Client): Promise<Seed> {
   await roleGrant(null, ADOPTED_LEAD_KEY, "P1")
   await roleGrant("u10@A", ADOPTED_LEAD_KEY, "P1", false)
   await roleGrant("u11@A", ADOPTED_LEAD_KEY, "P1", null)
-  await insert(client, "global_grant", {
-    id: randomUUID(),
-    member_id: ids.u4,
-    role_key: ADOPTED_SUPPORT_KEY,
-  })
+  for (const user of ["u4", "us"])
+    await insert(client, "global_grant", {
+      id: randomUUID(),
+      member_id: ids[user],
+      role_key: ADOPTED_SUPPORT_KEY,
+    })
   await insert(client, "org_role_assignments", {
     org_id: ids.A,
     ...assignmentRow(ids["u7@A"]!, { archetype: ORG_MEMBER_ROLE_ID }),
@@ -256,6 +276,9 @@ async function seedAdopted(client: pg.Client): Promise<Seed> {
   })
   return ids
 }
+
+/** Користувачі активних учасників A: неактивний `u2` і `un` з `NULL` — поза. */
+const ACTIVE_IN_A = ["u1", "u5", "u7", "u9", "u10", "u11", "us"]
 
 const ADOPTED_CASES: Case[] = [
   [
@@ -316,13 +339,22 @@ const ADOPTED_CASES: Case[] = [
     ],
   ],
   [
+    // `u7` має `read@any` на «Користувачах» у A (`OrgMember`): без права
+    // множина звелася б до нього самого, і активність учасників не було б видно
     "source-visible-users",
     (id) => [
-      [
-        "u1",
-        set("simetra.rights_visible_users()"),
-        [id("u1"), id("u5"), id("u7"), id("u9"), id("u10"), id("u11")],
-      ],
+      ["u7", set("simetra.rights_visible_users()"), ACTIVE_IN_A.map(id)],
+    ],
+  ],
+  // Право читання «Користувачів» з прийнятого глобального джерела відкриває
+  // мої скоупи: без членства (`u4`) — лише себе.
+  [
+    "source-users-right",
+    (id) => [
+      ["us", hasRight("read", "users"), true],
+      ["us", set("simetra.rights_visible_users()"), ACTIVE_IN_A.map(id)],
+      ["u4", hasRight("read", "users"), true],
+      ["u4", set("simetra.rights_visible_users()"), [id("u4")]],
     ],
   ],
 ]
@@ -336,7 +368,12 @@ describe("adopted sources", () => {
 
   beforeAll(async () => {
     model = await sourcesModel(
-      adoptedSourcesDomain(adoptedCrossKind(), activeGrants(), profileLayer())
+      adoptedSourcesDomain(
+        adoptedCrossKind(),
+        activeGrants(),
+        supportReadsUsers(),
+        profileLayer()
+      )
     )
     const client = await tx.open()
     await deploy(client, model)

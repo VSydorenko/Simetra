@@ -827,6 +827,18 @@ describe("rights analysis", () => {
       expect(
         await equivalence("g", "users", "users", USERS.map(key))
       ).toBeGreaterThan(0)
+      // `m6` має право в B, а в A — рядове членство: пояснення рядка учасника A
+      // непорожнє, право названо, а не пускає саме межа. Без цього збіг «не
+      // видно» дало б і порожнє пояснення.
+      const rowsOf = await explain("g", "users", [key("m1")], key("m6"))
+      expect(
+        rowsOf
+          .filter((r) => r.kind === "restrictive")
+          .map((r) => r.carrier_match)
+      ).toEqual([false])
+      expect(
+        rowsOf.some((r) => r.extent === "any" && r.has_right === true)
+      ).toBe(true)
     },
     EQUIVALENCE_TIMEOUT
   )
