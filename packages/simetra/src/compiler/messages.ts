@@ -3154,6 +3154,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Джерело підписки — об'єкт із таблицею (довідник, документ, регістр, константа, прийнята таблиця) або таблиця провайдера з пресету.",
     },
   },
+  "subscription.source-movements": {
+    en: (p) =>
+      `A ${p.event} subscription listens to ${p.source}, a register with a recorder; only the movement query of the document computes its movements, a handler neither changes them nor cancels their write or removal`,
+    uk: (p) =>
+      `Підписка ${p.event} слухає ${p.source}, регістр із реєстратором; його рухи обчислює лише запит рухів документа, обробник їх не змінює й не скасовує їхнього запису чи видалення`,
+    hint: {
+      en: "Remove the source. Compute the value in the movement query of the document (-- @movements); put a rule several documents share into an SQL function their queries call. To check a movement, use an onWrite or onDelete subscription instead of beforeWrite or beforeDelete, and RAISE.",
+      uk: "Приберіть джерело. Значення обчислюйте в запиті рухів документа (-- @movements); спільне для кількох документів правило винесіть у SQL-функцію, яку кличуть їхні запити. Щоб перевірити рух, замість beforeWrite чи beforeDelete візьміть підписку onWrite чи onDelete і RAISE.",
+    },
+  },
   "subscription.provider-table-unknown": {
     en: (p) => `Provider table ${p.table} is not an event source`,
     uk: (p) => `Таблиця провайдера ${p.table} не є джерелом подій`,
@@ -3256,6 +3266,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Change only resources and attributes of NEW and return NEW, or NULL to skip the write. Set the key in the record that is written: the database checks column rights against the SET list, not against what a trigger assigns, so the handler would move the record to another key. If the handler also serves another object, give the register its own subscription and handler.",
       uk: "Змінюйте лише ресурси й реквізити NEW і повертайте NEW або NULL, щоб пропустити запис. Ключ задавайте в самому записі, який пишуть: база звіряє права колонок зі списком SET, а не з присвоєнням тригера, тож обробник переніс би запис на інший ключ. Якщо обробник служить ще й іншому об'єкту, дайте регістру власну підписку й обробник.",
+    },
+  },
+  "subscription.handler-assigns-scope": {
+    en: (p) =>
+      `Handler ${p.function} assigns the scope column or replaces the row (${p.problem}); the command names the scope of a row, a handler never changes it`,
+    uk: (p) =>
+      `Обробник ${p.function} присвоює колонку скоупу або підміняє рядок (${p.problem}); скоуп рядка називає команда, обробник його не змінює`,
+    hint: {
+      en: "Remove the assignment and return NEW, or NULL to skip the write. For a catalog or a document, pass the scope in the values of create: whoever calls the command chooses it. To refuse a wrong scope, compare it and RAISE.",
+      uk: "Приберіть присвоєння й повертайте NEW або NULL, щоб пропустити запис. Для довідника чи документа скоуп передавайте у значеннях create: його обирає той, хто кличе команду. Щоб відхилити хибний скоуп, порівняйте його й викличте RAISE.",
     },
   },
   "subscription.handler-reads-carrier": {

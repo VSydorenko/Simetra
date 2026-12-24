@@ -113,6 +113,17 @@ post]`; позначка проведеного — `[unpost, markDeletion]`.
 значення користувача — лише `p_id`. Регістр у замиканні запиту —
 `posting.movements-reads-register` (`packages/simetra/src/compiler/stages/links.ts`).
 
+**Рух обчислює лише запит рухів** ([ADR-0206](../adr/0206-movements-only-from-the-movement-query.md)).
+Підписок `beforeWrite` і `beforeDelete` на регістрі з реєстратором немає:
+`subscription.source-movements`
+(`packages/simetra/src/compiler/stages/integrity.ts`). Обробник
+змінював би рух після того, як замки пораховано із запиту, міг би мовчки скасувати
+вставку, підмінити скоуп чи лишити старий рух після перепроведення. Спільне для кількох документів правило — SQL-функція,
+яку кличуть їхні запити; рух перевіряють `onWrite` і `onDelete`. Це відмінність від 1С,
+де є `ПередЗаписью` набору записів. Подія набору записів у серверному коді не
+відкинута, а відкладена ([спека життєвого
+циклу](../superpowers/specs/2026-12-23-object-lifecycle-design.md) §2).
+
 ## Події й читання для контролю
 
 Ключі модуля `posting({ ctx, row })` і `undoPosting({ ctx, row })` — після

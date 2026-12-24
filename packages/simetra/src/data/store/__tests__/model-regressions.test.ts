@@ -464,7 +464,7 @@ describe("core model regressions", () => {
       { t: "answer", pick: 0, how: "ok", at: 0 },
       { t: "answer", pick: 0, how: "ok", at: 0 },
       { t: "update", k: 0, lazy: true, base: 0 },
-      { t: "update", k: 0, lazy: true, base: 0 },
+      { t: "mark", k: 0, mark: true, base: 0 },
       { t: "mark", k: 0, mark: true, base: 0 },
       { t: "run", pick: 0, how: "ok", at: 0 },
       { t: "edit", k: 0, title: 0 },
@@ -495,9 +495,10 @@ describe("core model regressions", () => {
   // слав версію викликача й діставав `conflict` між своїми правками (`client-write.md`
   // «Черга ключа запису й доказ бази»).
   it("a version-path successor sends the version the server answered for its own predecessor", async () => {
+    resetWriteCounters()
     const steps: Step[] = [
       { t: "update", k: 3, lazy: false, base: 0 },
-      { t: "update", k: 3, lazy: false, base: 0 },
+      { t: "mark", k: 3, mark: true, base: 0 },
       { t: "rights", what: "narrow", object: 0, scope: 0 },
       { t: "answer", pick: 0, how: "ok", at: 0 },
       { t: "answer", pick: 0, how: "missing", at: 0 },
@@ -526,6 +527,7 @@ describe("core model regressions", () => {
         )
       )
     )
+    expect(writeCounters.versionMoved, "a run at another version").toBe(1)
   })
   // Сид 1387297005 випадкової властивості запису,
   // мінімізовано: перший власний запис черги (`markDeletion`) отримав

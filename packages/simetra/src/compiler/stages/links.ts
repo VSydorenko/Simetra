@@ -749,6 +749,7 @@ function checkSubscriptionHandlers(
         const mechanics = beforeWriteMechanics(spec, objects, project, physical)
         const carriers = beforeWriteCarriers(spec, objects, physical)
         const recordKey = beforeWriteRecordKey(spec, objects, project, physical)
+        const scope = beforeWriteScope(spec, objects, project, physical)
         // Рядок таблиці провайдера тригери платформи переносять у
         // «Користувачі» (`docs/architecture/application-sql.md` «Голови»), тож
         // `RETURN OLD` чи копія запису змінили б таблицю виду повз команду й
@@ -760,6 +761,7 @@ function checkSubscriptionHandlers(
           mechanics.size === 0 &&
           carriers.copies.size === 0 &&
           recordKey.size === 0 &&
+          scope.size === 0 &&
           !provider
             ? undefined
             : plpgsql(unit.sql)
@@ -768,6 +770,7 @@ function checkSubscriptionHandlers(
             ...mechanics,
             ...carriers.assigned,
             ...recordKey,
+            ...scope,
           ])
           for (const { problem, column } of assignmentProblems(
             parsed.fn,
@@ -785,17 +788,20 @@ function checkSubscriptionHandlers(
               )
               continue
             }
-            // Підміна рядка колонки не має: без механіки в джерелах вона
-            // ламає лише ключ запису.
-            const key =
-              column === undefined
-                ? mechanics.size === 0 && recordKey.size > 0
-                : recordKey.has(column)
+            // Підміна рядка колонки не має, тож її називає перша непорожня
+            // множина: без механіки в джерелах вона ламає лише ключ запису
+            // чи скоуп.
+            const hit = (columns: ReadonlySet<string>) =>
+              column === undefined ? columns.size > 0 : columns.has(column)
             found.push(
               diagnostic(
-                key
-                  ? "subscription.handler-assigns-record-key"
-                  : "subscription.handler-assigns-mechanics",
+                hit(mechanics)
+                  ? "subscription.handler-assigns-mechanics"
+                  : hit(recordKey)
+                    ? "subscription.handler-assigns-record-key"
+                    : hit(scope)
+                      ? "subscription.handler-assigns-scope"
+                      : "subscription.handler-assigns-mechanics",
                 object.file,
                 "/handler",
                 { function: fn, problem }
@@ -908,6 +914,48 @@ function beforeWriteRecordKey(
     if (kernel !== "recordSet" || table === undefined) continue
     const { key } = recordColumnsOf(target, table, project.naming.attributeCase)
     for (const column of key) names.add(column.name.toLowerCase())
+  }
+  return names
+}
+
+/**
+ * Носії скоупу джерел підписки `beforeWrite` (`docs/architecture/scope.md`
+ * «Носій скоупу»): скоуп рядка називає команда, у кореня — його ключ. Прийняту
+ * таблицю пише SQL застосунку, а не команда, тож правило її не стосується.
+ * Регістр з реєстратором джерелом бути не може (`subscription.source-movements`).
+ */
+function beforeWriteScope(
+  spec: SubscriptionSpec,
+  objects: readonly ParsedObject[],
+  project: Project,
+  physical: PhysicalSnapshot
+): ReadonlySet<string> {
+  const names = new Set<string>()
+  if (spec.event !== "beforeWrite") return names
+  // Глобальний корінь («Користувачі») лишається без скоупу, тож походження його
+  // ключа скоупу не називає — називає вид скоупу.
+  const roots = new Set(
+    project.scopeKinds.flatMap(({ root }) =>
+      "object" in root ? [objectKey(root.object.kind, root.object.name)] : []
+    )
+  )
+  for (const source of spec.sources) {
+    if (!("ref" in source)) continue
+    const key = objectKey(source.ref.kind, source.ref.name)
+    const target = objects.find((o) => objectKey(o.kind, o.name) === key)
+    if (target === undefined) continue
+    // `undefined` — регістр приймає рухи документа, тобто джерелом не буває
+    if (registerTargetError(target) === undefined) continue
+    if (KIND_REGISTRY[target.kind].declared) continue
+    const table = mainTableIn(physical.tables, target.id ?? "")
+    if (roots.has(key)) {
+      for (const name of table?.primaryKey?.columns ?? []) {
+        names.add(name.toLowerCase())
+      }
+    }
+    for (const { name, origin } of table?.columns ?? []) {
+      if (origin.scopeKindId !== undefined) names.add(name.toLowerCase())
+    }
   }
   return names
 }
