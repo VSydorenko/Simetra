@@ -5,7 +5,13 @@ import { createElement, useSyncExternalStore } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
-import { ORG, TASK, key, settle } from "../../data/store/__tests__/core-support"
+import {
+  ORG,
+  S,
+  TASK,
+  key,
+  settle,
+} from "../../data/store/__tests__/core-support"
 import { pressEscape, stubDialog } from "../../ui/__tests__/dialog-stub"
 import { entityCardRoute, entityListRoute } from "../routes"
 import { browserHistory, harness, memoryRouter, route } from "./support"
@@ -79,6 +85,34 @@ describe("entityListRoute", () => {
     expect(loaded).toBeGreaterThan(0)
     expect(events.viewRequests(TASK)).toHaveLength(loaded)
     // Хост справді змонтовано й він показує дані, які втримав loader (jsdom без розкладки рядків не малює).
+    expect(
+      container
+        .querySelector('[data-region="list"]')
+        ?.getAttribute("data-view-state")
+    ).toBe("ready")
+  })
+
+  it("the selected scope: the loader preloads the narrowed view the host subscribes to", async () => {
+    const { app, runtime, events, holder } = harness()
+    const preload = vi.spyOn(runtime, "preload")
+    const { router, element } = memoryRouter({
+      app,
+      data: holder,
+      selectedScope: { org: S },
+      initial: "/tasks",
+      routes: (root) => [
+        route(root, "/tasks", entityListRoute(app.object(task))),
+      ],
+    })
+    await router.load()
+    const loaded = events.viewRequests(TASK).length
+    const { container } = render(element)
+    await flush()
+    expect(preload.mock.calls[0]![0]).toMatchObject({
+      where: { attribute: "org", op: "eq", value: S },
+    })
+    expect(loaded).toBeGreaterThan(0)
+    expect(events.viewRequests(TASK)).toHaveLength(loaded)
     expect(
       container
         .querySelector('[data-region="list"]')

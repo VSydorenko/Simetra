@@ -108,6 +108,16 @@ export interface CatalogIndex {
 const refKey = (ref: MetadataRef) => `${ref.kind}.${ref.name}`
 
 /**
+ * The logical scope field: the key of a scope kind root, the
+ * attribute on the scope column otherwise; none without a scope column.
+ */
+export function scopeFieldOf(entry: CatalogEntry): string | undefined {
+  if (entry.scopeColumn === undefined) return undefined
+  if (entry.scopeColumn === entry.key) return entry.keyName
+  return entry.attributes.find((a) => a.column === entry.scopeColumn)?.name
+}
+
+/**
  * Indexes catalog entries (runtime or client) and, when the catalog has the
  * section, its registers for the mapping functions. Throws
  * `catalog.duplicate-target` when two of them share a UUID or a name.

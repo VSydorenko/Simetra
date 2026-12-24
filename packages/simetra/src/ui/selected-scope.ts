@@ -1,0 +1,80 @@
+import {
+  createContext,
+  createElement,
+  useContext,
+  useMemo,
+  type ReactNode,
+} from "react"
+import { scopeFieldOf, type CatalogEntry, type Filter } from "simetra/model"
+import { useCatalogIndex } from "./catalog"
+
+/**
+ * The scope the application shows: the logical name of a scope kind → the key
+ * of its root, one key per kind. A kind that is not listed narrows nothing.
+ */
+export type SelectedScope = Readonly<Record<string, string>>
+
+const NOTHING_SELECTED: SelectedScope = {}
+
+// Типове значення — «нічого не вибрано»: застосунок без скоупів провайдера не
+// ставить.
+const SelectedScopeContext = createContext<SelectedScope>(NOTHING_SELECTED)
+
+/**
+ * Names the selected scope once for every host below it. It narrows what is
+ * shown and decides no access: that is held by the policies of the server. The
+ * application chooses, keeps and restores the value; give a route loader the
+ * same one (`SimetraRouterContext.selectedScope`, or `listQuery` in a route of
+ * your own). Needs `CatalogProvider`. Throws `TypeError`
+ * `ui.scope-kind-unknown` for a kind no object of the catalog belongs to.
+ */
+export function SelectedScopeProvider(props: {
+  value: SelectedScope
+  children?: ReactNode
+}) {
+  const { value } = props
+  const { byRef } = useCatalogIndex()
+  const kinds = useMemo(
+    () =>
+      new Set(
+        [...byRef.values()].flatMap((entry) => entry.scopeKindName ?? [])
+      ),
+    [byRef]
+  )
+  // Перевірка тут, а не в `listQuery`: той бачить один запис і не відрізнив би
+  // помилку в імені від виду, якого об'єкт не має, — список показав би все.
+  for (const kind of Object.keys(value)) {
+    if (kinds.has(kind)) continue
+    throw new TypeError(
+      `SelectedScopeProvider: no object of the client catalog belongs to the scope kind "${kind}". ` +
+        "Each key of the selected scope is the name of a scope kind (project.scopeKinds) that at least one object of the catalog belongs to; any other key would narrow nothing. " +
+        (kinds.size === 0
+          ? "This catalog has no such kind: remove the key, or declare the kind, scope an object to it and regenerate the client catalog. "
+          : `Use one of: ${[...kinds].sort().join(", ")}; for a kind declared just now, scope an object to it and regenerate the client catalog. `) +
+        "(ui.scope-kind-unknown)"
+    )
+  }
+  return createElement(SelectedScopeContext.Provider, { value }, props.children)
+}
+
+/** Внутрішній доступ хостів; не публічний API. */
+export function useSelectedScope(): SelectedScope {
+  return useContext(SelectedScopeContext)
+}
+
+/**
+ * The condition of the selected scope on the rows of `entry`; `undefined` when
+ * it narrows nothing: an object without a scope, a kind that is not selected,
+ * or the root of the kind, the list a scope is chosen from.
+ */
+export function selectedScopeFilter(
+  entry: CatalogEntry,
+  selected: SelectedScope
+): Filter | undefined {
+  const kind = entry.scopeKindName
+  // `hasOwn`: `constructor` — допустиме ім'я виду, а не його значення.
+  if (kind === undefined || !Object.hasOwn(selected, kind)) return undefined
+  const field = scopeFieldOf(entry)
+  if (field === undefined || field === entry.keyName) return undefined
+  return { attribute: field, op: "eq", value: selected[kind]! }
+}

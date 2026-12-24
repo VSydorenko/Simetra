@@ -164,6 +164,7 @@ const objectBase = () => ({
   versionColumn: "version",
   versionName: "version",
   scopeKindId: SCOPE_KIND_ID,
+  scopeKindName: "org",
   scopeColumn: "org_id",
   kernelHash: KERNEL_HASH,
   signal: true,

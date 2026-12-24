@@ -665,6 +665,11 @@ export const catalogEntrySchema = z.strictObject({
   versionColumn: z.string(),
   versionName: z.string(),
   scopeKindId: z.string().optional(),
+  /**
+   * The logical name of the scope kind, present with `scopeKindId`. Only the
+   * key an application names the kind by; identity stays `scopeKindId`.
+   */
+  scopeKindName: z.string().optional(),
   scopeColumn: z.string().optional(),
   /**
    * The membership catalog of a scope root with a creator: `creatorMember`

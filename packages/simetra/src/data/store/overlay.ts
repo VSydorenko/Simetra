@@ -11,6 +11,7 @@ import {
   type WriteFate,
   frozenValues,
   TOPIC_UUID_PATTERN,
+  scopeFieldOf,
 } from "simetra/model"
 import {
   DataError,
@@ -45,7 +46,6 @@ import {
   epochProves,
   lazyFieldStale,
   rowConfirmed,
-  scopeFieldOf,
   visibleRow,
   type RowEntry,
 } from "./object-store"
