@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   CommandFailure,
+  type DiagnosticRecord,
   type Operation,
   type SessionClaims,
 } from "simetra/model"
@@ -146,13 +147,17 @@ let url = ""
 const login = heldLogin(() => url, "agent_boundary")
 let env: Env
 let core: AgentCore
+/** Події журналу: відповідь помилку бази не розкриває, журнал її називає. */
+const records: DiagnosticRecord[] = []
 
 beforeAll(async () => {
   const opened = await target.open()
   url = opened.url
   env = { ...opened, ...(await login.open()) }
   core = createAgentCore({
-    runtime: await runtime(env, fromPgPool(env.direct)),
+    runtime: await runtime(env, fromPgPool(env.direct), {
+      diagnostics: (batch) => void records.push(...batch),
+    }),
   })
 }, 180_000)
 afterAll(async () => {
@@ -229,10 +234,22 @@ describe("a domain whose CHECK reads an adopted table", () => {
 
   it("the user is answered by the CHECK itself", async () => {
     expect(await create(human(), 7)).toEqual({ answer: "done", written: true })
+    records.length = 0
     expect(await create(human(), 8)).toEqual({
       answer: { code: "command.internal", fate: "not_applied" },
       written: false,
     })
+    expect(
+      records.flatMap(({ event }) =>
+        event.name === "runtime.database-error" ? [event.database] : []
+      )
+    ).toEqual([
+      {
+        sqlstate: "23514",
+        schema: "public",
+        constraint: "allowed_number_check",
+      },
+    ])
   })
 })
 
