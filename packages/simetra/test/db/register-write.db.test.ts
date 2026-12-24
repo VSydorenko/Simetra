@@ -14,6 +14,7 @@ import {
 import { deploy, describeTransaction, insert, type Seed } from "./rights-seed"
 import {
   BANNER_TABLE,
+  GLOBAL_BANNER_TABLE,
   LIMIT_TABLE,
   TAG_TABLE,
   kernelCall,
@@ -1399,6 +1400,78 @@ describe("record set kernel of registers of other forms", () => {
           ...left,
           "org_id=B text=other",
         ])
+    })
+  })
+
+  // Порожній ключ: жодна умова, групування чи з'єднання ядра колонок не має.
+  describe("a register with an empty key", () => {
+    type Mode = "merge" | "replace" | "keepExisting"
+    const call = (
+      mode: Mode,
+      records: unknown[],
+      expected?: unknown[]
+    ): WriteCall => ({
+      filter: {},
+      records,
+      expected,
+      mode,
+      table: GLOBAL_BANNER_TABLE,
+    })
+    const banner = (...args: Parameters<typeof call>) =>
+      storedAfter(tx.client(), ids, call(...args), "g")
+    const text = (value: string) => [`singleton=true text=${value}`]
+    const stored = (fn: () => Promise<void>) =>
+      seeded(tx.client(), async () => {
+        await insert(tx.client(), GLOBAL_BANNER_TABLE, { text: "old" })
+        await fn()
+      })
+
+    it.each<[Mode, stored: string[], empty: string[]]>([
+      ["merge", text("new"), text("new")],
+      ["replace", text("new"), text("new")],
+      ["keepExisting", text("old"), text("new")],
+    ])("%s of the record, stored and not", async (mode, over, empty) => {
+      expect(await banner(mode, [{ text: "new" }])).toEqual(empty)
+      await stored(async () => {
+        expect(await banner(mode, [{ text: "new" }])).toEqual(over)
+      })
+    })
+
+    it.each<[Mode, string[]]>([
+      ["merge", text("old")],
+      ["keepExisting", text("old")],
+      ["replace", []],
+    ])("%s of no records, stored and not", async (mode, left) => {
+      expect(await banner(mode, [])).toEqual([])
+      await stored(async () => {
+        expect(await banner(mode, [])).toEqual(left)
+      })
+    })
+
+    it("a second record repeats the key", async () => {
+      expect(await banner("merge", [{ text: "a" }, { text: "b" }])).toEqual(
+        INVALID("records.1")
+      )
+    })
+
+    it("expected: nothing is there, then a valid call in the same session", async () => {
+      expect(await banner("merge", [{ text: "new" }], [])).toEqual(text("new"))
+      expect(await banner("replace", [{ text: "new" }], [])).toEqual(
+        text("new")
+      )
+      expect(await banner("replace", [], [])).toEqual([])
+      await stored(async () => {
+        for (const mode of ["merge", "replace"] as const) {
+          expect(await banner(mode, [{ text: "new" }], [])).toEqual(CONFLICT)
+          expect(
+            await banner(mode, [{ text: "new" }], [{ text: "seen" }])
+          ).toEqual(CONFLICT)
+          expect(
+            await banner(mode, [{ text: "new" }], [{ text: "old" }])
+          ).toEqual(text("new"))
+        }
+        expect(await banner("replace", [], [{ text: "old" }])).toEqual([])
+      })
     })
   })
 })

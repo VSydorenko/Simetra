@@ -17,6 +17,7 @@ import {
   waitForLock,
 } from "./connection"
 import {
+  GLOBAL_BANNER_TABLE,
   kernelCall,
   registerWriteModel,
   seedRegisterWrite,
@@ -27,6 +28,7 @@ import {
   inMaintenance,
   insert,
   orgDeltaRow,
+  type Delta,
   type Seed,
 } from "./rights-seed"
 import { taggedModelDatabase } from "./tagged-model-database"
@@ -254,6 +256,28 @@ describe("record set kernel: concurrent sessions", () => {
     expect(await stored(period)).toEqual(["r2 2.00 null"])
   })
 
+  // Ключ порожній, тож зайвий `DELETE` умови не мав би й забрав би чужий рядок.
+  // Замок таблиці ставить його після `COMMIT`, а читання набору — до.
+  it("an empty replace of a register with an empty key leaves a foreign insert", async () => {
+    const outcomes = await behind(
+      async (client) => {
+        await client.query(
+          `INSERT INTO public.${GLOBAL_BANNER_TABLE} (text) VALUES ('foreign')`
+        )
+        await client.query(
+          `LOCK TABLE public.${GLOBAL_BANNER_TABLE} IN SHARE MODE`
+        )
+      },
+      "g",
+      { filter: {}, records: [], mode: "replace", table: GLOBAL_BANNER_TABLE }
+    )
+    expect(outcomes).toEqual(["done"])
+    const { rows } = await setup.query(
+      `SELECT s.text FROM public.${GLOBAL_BANNER_TABLE} s`
+    )
+    expect(rows).toEqual([{ text: "foreign" }])
+  })
+
   it("case 18: two merges create one key, the later fields win", async () => {
     const { period } = newDay()
     const outcomes = await behind(
@@ -379,6 +403,48 @@ describe("record set kernel: concurrent sessions", () => {
       expect(await stored(gone)).toEqual([])
     })
 
+    // Поєднання з названим регіоном оброблюється першим, друге — чисте.
+    it("a race in the first of two patterns is not lost", async () => {
+      const { period } = newDay()
+      const records = [
+        { ...one, region_id: ids.r1 },
+        { price: 2, comment: "x" },
+      ]
+      await seed(period, ...records)
+      expect(
+        await behind(
+          foreign(period, "price = 50"),
+          "w",
+          replace(
+            period,
+            [],
+            records.map((record) => ({ ...all, ...record }))
+          )
+        )
+      ).toEqual([RACE, CONFLICT])
+      expect(await stored(period)).toEqual(["- 2.00 x", "r1 50.00 one"])
+    })
+
+    it("one vanished record of two is a race, not a skipped one", async () => {
+      const { period } = newDay()
+      await seed(
+        period,
+        { ...one, region_id: ids.r1 },
+        { ...one, region_id: ids.r2 }
+      )
+      expect(
+        await behind(
+          vanish(period),
+          "w",
+          merge(period, [
+            { region_id: ids.r1, price: 5 },
+            { region_id: ids.r2, price: 6 },
+          ])
+        )
+      ).toEqual([RACE, "done"])
+      expect(await stored(period)).toEqual(["r1 5.00 null", "r2 6.00 one"])
+    })
+
     it("half of a pair is written with the half it was judged with", async () => {
       const { period } = newDay()
       await seed(period, {
@@ -442,55 +508,75 @@ describe("record set kernel: concurrent sessions", () => {
         await setup.query("COMMIT")
       }
     }
-    const revoke = (action: "write" | "read") => (client: pg.Client) =>
+    /** Лишає ролі `wide` тільки заборони `denied`. */
+    const revoke = (denied: readonly Delta[]) => (client: pg.Client) =>
       inMaintenance(client, async () => {
         await client.query(
           "DELETE FROM public.org_roles_delta WHERE parent_id = $1",
           [ids.wideRole]
         )
-        const row: Fields = orgDeltaRow(ids.A!, ids.wideRole!, 1, [
-          "deny",
-          TABLE,
-          action,
-          "dimension",
-          REGION_DIMENSION_ID,
-        ])
-        const columns = Object.keys(row)
-        await client.query(
-          `INSERT INTO public.org_roles_delta (${columns.join(", ")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(", ")})`,
-          Object.values(row)
-        )
+        for (const [i, delta] of denied.entries()) {
+          const row: Fields = orgDeltaRow(ids.A!, ids.wideRole!, i + 1, delta)
+          const columns = Object.keys(row)
+          await client.query(
+            `INSERT INTO public.org_roles_delta (${columns.join(", ")}) VALUES (${columns.map((_, k) => `$${k + 1}`).join(", ")})`,
+            Object.values(row)
+          )
+        }
       })
+    const inRegion = (action: string): Delta => [
+      "deny",
+      TABLE,
+      action,
+      "dimension",
+      REGION_DIMENSION_ID,
+    ]
 
-    it.each<[string, "write" | "read", (p: string) => WriteCall, Outcome[]]>([
+    it.each<[string, Delta[], (p: string) => WriteCall, Outcome[]]>([
       [
         "write is revoked before a change",
-        "write",
+        [inRegion("write")],
         (p) => merge(p, [{ region_id: ids.r1, price: 5 }]),
         [SKIPPED],
       ],
       [
         "write is revoked before a delete",
-        "write",
+        [inRegion("write")],
         (p) => replace(p, []),
         [SKIPPED],
       ],
       [
         "read is revoked too: the record is invisible, the repeat has no right",
-        "read",
+        [inRegion("read")],
         (p) => merge(p, [{ region_id: ids.r1, price: 5 }]),
         [RACE, NO_RIGHT],
       ],
-    ])("%s", (_, action, write, outcomes) =>
+    ])("%s", (_, denied, write, outcomes) =>
       restoring(async () => {
         const { period } = newDay()
         await seed(period, { region_id: ids.r1, price: 1 })
-        expect(await between(revoke(action), "wide", write(period))).toEqual(
+        expect(await between(revoke(denied), "wide", write(period))).toEqual(
           outcomes
         )
         expect(await stored(period)).toEqual(["r1 1.00 null"])
       })
     )
+
+    // Недостачі тут немає: відмовляє сама політика `INSERT`.
+    it("the right to insert is revoked: refused by the policy, once", () =>
+      restoring(async () => {
+        const { period } = newDay()
+        expect(
+          await between(
+            revoke([inRegion("write"), ["deny", TABLE, "append", "any"]]),
+            "wide",
+            merge(period, [{ region_id: ids.r1, price: 5 }])
+          )
+        ).toEqual([
+          `42501 new row violates row-level security policy for table "${TABLE}"`,
+        ])
+        expect(await stored(period)).toEqual([])
+      }))
   })
 
   // `40P01` не перевіряється: чи станеться він, вирішує план. Доказ — обидві

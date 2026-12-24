@@ -45,6 +45,9 @@ const REGION = { dimension: "region" }
 export const LIMIT_TABLE = "region_limit"
 export const TAG_TABLE = "region_tag"
 export const BANNER_TABLE = "org_banner"
+/** Одинак без скоупу: його ключ порожній. */
+export const GLOBAL_BANNER_TABLE = "global_banner"
+const GLOBAL_WRITER_ID = uuid(9950)
 const OTHERS = objects(
   ["InformationRegister", "RegionLimit"],
   ["InformationRegister", "RegionTag"],
@@ -236,6 +239,22 @@ export async function registerWriteModel(
             ])
           ),
         },
+        {
+          [ROLE_FILE("GlobalBannerWriter")]: role(
+            GLOBAL_WRITER_ID,
+            "GlobalBannerWriter",
+            "global",
+            {
+              grants: [
+                grant(
+                  objects(["InformationRegister", "GlobalBanner"]),
+                  ["read", "append", "write"],
+                  "any"
+                ),
+              ],
+            }
+          ),
+        },
         profileLayer(),
         { [PROJECT_FILE]: { timezone: "Europe/Kyiv" } },
         ...HANDLERS.map((h) => h.layer)
@@ -250,7 +269,8 @@ export async function registerWriteModel(
 /**
  * Засів: тенанти A і B, проєкти PA і PB, регіони r1, r2 (A) і rB (B). `w` — Writer в
  * обох тенантах; `n` — Narrow, `b` — Blind, `j` — Journal в A з регіоном r1;
- * `wide` — Blind з дельтою `allow write any`, тобто `write` ширший за `read`.
+ * `wide` — Blind з дельтою `allow write any`, тобто `write` ширший за `read`;
+ * `g` пише лише одинак без скоупу.
  */
 export async function seedRegisterWrite(client: pg.Client): Promise<Seed> {
   const ids: Seed = {}
@@ -296,6 +316,12 @@ export async function seedRegisterWrite(client: pg.Client): Promise<Seed> {
   await member("b", "A", { archetype: roleIds.Blind })
   await member("j", "A", { archetype: roleIds.Journal })
   await member("wide", "A", { customRole: ids.wideRole })
+  ids.g = await signUp(client)
+  await insert(
+    client,
+    "global_role_assignments",
+    assignmentRow(ids.g, { archetype: GLOBAL_WRITER_ID })
+  )
   for (const user of ["n", "b", "j", "wide"])
     await insert(client, "member_region", {
       org_id: ids.A,

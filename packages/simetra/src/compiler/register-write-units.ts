@@ -303,7 +303,9 @@ function writeFunction(
   /**
    * Записи двох масивів, зіставлені за ключем: рядок на ключ, `a` і `b` —
    * номери записів чи `NULL`. Групування, а не з'єднання: `NULL` ключа збігся б
-   * лише умовою з `OR`, а вона дає порівняння кожного з кожним.
+   * лише умовою з `OR`, а вона дає порівняння кожного з кожним. `HAVING` — для
+   * порожнього ключа: агрегат без групування дає рядок і над порожнім входом, а
+   * пара з двох `NULL` стала б видаленням запису, якого ніхто не читав.
    */
   const pairs = (a: RecordArray, b: RecordArray) => {
     const side = (array: RecordArray, name: string) =>
@@ -312,7 +314,7 @@ function writeFunction(
       key.length === 0
         ? ""
         : ` GROUP BY ${key.map((_, k) => `s.k${k}`).join(", ")}`
-    return `(SELECT max(s.n) FILTER (WHERE s.side = 'a') AS a, max(s.n) FILTER (WHERE s.side = 'b') AS b FROM (${side(a, "a")} UNION ALL ${side(b, "b")}) s${group}) p`
+    return `(SELECT max(s.n) FILTER (WHERE s.side = 'a') AS a, max(s.n) FILTER (WHERE s.side = 'b') AS b FROM (${side(a, "a")} UNION ALL ${side(b, "b")}) s${group} HAVING count(*) > 0) p`
   }
 
   /**
