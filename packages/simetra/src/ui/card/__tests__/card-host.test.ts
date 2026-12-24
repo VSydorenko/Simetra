@@ -469,6 +469,27 @@ describe("CardHost — показ", () => {
     expect(card(o.c).getAttribute("data-view-state")).toBe("ready")
   })
 
+  it("числовий номер у представленні — текст заголовка, а не ключ", async () => {
+    const numbered = {
+      ...task,
+      presentation: { attribute: "number" },
+      attributes: [
+        ...task.attributes,
+        {
+          ...task.attributes[1]!,
+          name: "number",
+          column: "number",
+          type: "Integer" as const,
+        },
+      ],
+    }
+    const o = await opened({
+      objects: [numbered, ...OBJECTS.slice(1)],
+      before: async (_, fake) => void fake.edit(TASK, K, { number: 42 }),
+    })
+    expect(o.c.querySelector(".simetra-card__name")?.textContent).toBe("42")
+  })
+
   it("шапка в порядку каталогу; редаговане лише з update: true; ТЧ лише для читання в порядку номера рядка", async () => {
     // `status` без права зміни: той самий перерахування, але показ.
     const locked = {
