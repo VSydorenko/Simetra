@@ -2,7 +2,15 @@
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
-import { Profiler, createElement, type ReactNode } from "react"
+import {
+  Profiler,
+  Suspense,
+  createElement,
+  startTransition,
+  use,
+  useState,
+  type ReactNode,
+} from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog } from "simetra/model"
 import {
@@ -810,6 +818,79 @@ describe("ListHost", () => {
     await flush()
     expect(pages()).toBeGreaterThan(filled)
     expect(slotOf(view.container, filled * 5 + 1)).not.toBeNull()
+  })
+
+  it("діапазон нової сторінки судить її ж вигляд: заповнений вид сторінки не просить", async () => {
+    // Видно 15 рядків. Друга сторінка з 10 заповнює вид і в тому самому кадрі
+    // рухає діапазон; суд над попереднім виглядом (10 рядків) узяв би третю.
+    const { fake, runtime, catalog } = makeRuntime({ windowPage: 10 })
+    seed(fake, 1, 60)
+    const view = mount(createRuntimeHolder(runtime), catalog)
+    await flush()
+    expect(slotOf(view.container, 15)).not.toBeNull()
+    const further = readsOf(fake, TASK).filter(
+      ({ query }) =>
+        query !== undefined && "limit" in query && query.where !== undefined
+    )
+    expect(further).toHaveLength(1)
+  })
+
+  it("прокрутка показаного списку дочитує його, поки кадр іншого списку не закомічено", async () => {
+    const { fake, runtime, catalog } = makeRuntime({ windowPage: 5 })
+    seed(fake, 1, 60)
+    const never = new Promise<void>(() => {})
+    let attempts = 0
+    const Blocked = () => {
+      attempts++
+      use(never)
+      return null
+    }
+    let next = () => {}
+    // Перехід на іншу умову малює хост і зависає на сусіді: кадр не комітиться.
+    const Screen = () => {
+      const [other, setOther] = useState(false)
+      next = () => startTransition(() => setOther(true))
+      return createElement(
+        Suspense,
+        null,
+        createElement(ListHost, {
+          object: TASK,
+          ...(other
+            ? { where: { attribute: "org", op: "eq" as const, value: S } }
+            : {}),
+        }),
+        other ? createElement(Blocked) : null
+      )
+    }
+    const view = render(
+      createElement(
+        CatalogProvider,
+        { catalog },
+        createElement(
+          NavigationProvider,
+          { adapter: navigation() },
+          createElement(
+            DataRuntimeProvider,
+            { holder: createRuntimeHolder(runtime) },
+            createElement(Screen)
+          )
+        )
+      )
+    )
+    await flush()
+    const pages = () => readsOf(fake, TASK).filter((r) => isPage(r)).length
+    act(() => next())
+    await flush()
+    expect(attempts).toBeGreaterThan(0)
+    expect(slotOf(view.container, 1)).not.toBeNull()
+    const filled = pages()
+    const scroller = view.container.querySelector<HTMLElement>("[data-scroll]")!
+    act(() => {
+      scroller.scrollTop = filled * 5 * ROW_HEIGHT - LIST_HEIGHT + ROW_HEIGHT
+      fireEvent.scroll(scroller)
+    })
+    await flush()
+    expect(pages()).toBeGreaterThan(filled)
   })
 })
 
