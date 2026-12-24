@@ -35,10 +35,11 @@ export interface O2Input {
    */
   readonly rowAlive?: (object: string, key: string) => boolean
   /**
-   * Що сховище тримає за ключем: версія рядка, `"removed"` — прийнята відповідь
+   * Що сховище тримало за ключем, коли спроба осіла застосованою: версія рядка, `"removed"` — прийнята відповідь
    * «рядка немає», `undefined` — ні того, ні того (і схований рядок).
    */
   readonly storedVersion: (
+    attempt: number,
     object: string,
     key: string
   ) => number | "removed" | undefined
@@ -388,6 +389,7 @@ const queryNames = (
  */
 const answerStored = (
   w: Window,
+  attempt: number,
   entry: Log[number],
   object: string,
   key: string
@@ -397,7 +399,7 @@ const answerStored = (
   const got = deliveredRows([entry], w.input.fake.index).get(
     `${object}\u0000${key}`
   )
-  const stored = w.input.storedVersion(object, key)
+  const stored = w.input.storedVersion(attempt, object, key)
   if (got === undefined)
     return (
       entry.response !== undefined &&
@@ -432,7 +434,7 @@ const headerCovered = (w: Window, target: SyncTarget): boolean => {
           w.log.some(
             (p) =>
               p.request === e.journal &&
-              answerStored(w, p, target.object, header)
+              answerStored(w, a.attempt, p, target.object, header)
           )
       )
   )

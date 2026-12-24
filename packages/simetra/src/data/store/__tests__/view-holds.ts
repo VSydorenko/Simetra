@@ -1,7 +1,7 @@
-import { coreInternals, type CoreSession } from "../core"
+import { coreInternals, inspectCore, type CoreSession } from "../core"
 import type { ReadEvent } from "../source"
 import type { SubsetRegistry } from "../subsets"
-import type { Key, ObjectName, ViewHandle, ViewSpec } from "../types"
+import type { ViewHandle, ViewSpec } from "../types"
 import type { O2Input } from "./o2"
 import type { HeldRows } from "./oracles"
 
@@ -34,12 +34,24 @@ export const viewHolds =
     return { own, included }
   }
 
-/** Що сховище тримає за ключем (`O2Input.storedVersion`). */
-export const storedVersionOf =
-  (core: CoreSession): O2Input["storedVersion"] =>
-  (object, key) => {
-    const e = coreInternals(core)
-      .objects.get(object as ObjectName)
-      ?.rows.get(key as Key)
-    return e?.removed === undefined ? e?.row?.version : "removed"
-  }
+/**
+ * Що сховище тримало за ключем у мить, коли спроба осіла застосованою
+ * (`O2Input.storedVersion`): подія йде одразу після запису. Наприкінці кроку
+ * питати пізно: звільнений вигляд уже забрав рядок, а новіше читання замінило.
+ */
+export function trackStored(core: CoreSession): O2Input["storedVersion"] {
+  const at = new Map<string, number | "removed">()
+  const name = (attempt: number, object: string, key: string) =>
+    `${attempt}\u0000${object}\u0000${key}`
+  inspectCore(core).watchAttempts((event) => {
+    if (event.phase !== "settled" || event.outcome !== "applied") return
+    const { object } = event.target
+    const { rows } = coreInternals(core).objects.get(object)!
+    for (const key of rows.keys()) {
+      const e = rows.get(key)!
+      const stored = e.removed === undefined ? e.row?.version : "removed"
+      if (stored !== undefined) at.set(name(event.attempt, object, key), stored)
+    }
+  })
+  return (attempt, object, key) => at.get(name(attempt, object, key))
+}

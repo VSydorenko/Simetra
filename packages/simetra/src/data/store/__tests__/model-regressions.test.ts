@@ -2016,6 +2016,96 @@ describe("core model regressions", () => {
     )
   })
 
+  // #1323: `resume()` пускає хвилю приєднання одразу, її вимога складу чекає
+  // сторінки в дорозі, а після сторінки ядро вигляд читає (О2, О3).
+  // Поряд — `return`, у якому молодий вигляд читає вимога, що вже стояла.
+  it.each<{ jitter: number; name: string; profile: Profile; steps: Step[] }>([
+    {
+      jitter: 1867050527,
+      name: "resume over a page and a waiting wave",
+      profile: "full",
+      steps: [
+        { t: "sub", v: 12 },
+        { t: "answer", pick: 0, how: "stale", at: 0 },
+        { t: "churn", v: 0, scroll: false },
+        { t: "refreshTokens" },
+        { t: "page", w: 1, dir: "after" },
+        { t: "resume" },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+    {
+      jitter: 819758560,
+      name: "resume over a page and a refused channel",
+      profile: "full",
+      steps: [
+        { t: "rights", what: "lose", object: 0, scope: 0 },
+        { t: "sub", v: 11 },
+        { t: "join", ch: 1, recovered: false },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "time", ms: 500 },
+        { t: "slow", v: 0 },
+        { t: "page", w: 0, dir: "after" },
+        { t: "rights", what: "lose", object: 0, scope: 0 },
+        { t: "chanAuth", ch: 0 },
+        { t: "return", minAge: 1000 },
+        { t: "run", pick: 0, how: "internal", at: 0 },
+        { t: "resume" },
+      ],
+    },
+    {
+      jitter: 1928996758,
+      name: "return over a requirement that already stood",
+      profile: "burial",
+      steps: [
+        { t: "churn", v: 6, scroll: false },
+        { t: "rights", what: "lose", object: 0, scope: 0 },
+        { t: "delete", k: 0 },
+        { t: "answer", pick: 0, how: "missing", at: 1 },
+        { t: "sub", v: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "race", group: 4, settle: "now" },
+        { t: "answer", pick: 1, how: "missing", at: 0 },
+        { t: "return", minAge: 1000 },
+      ],
+    },
+  ])(
+    "knows which read of a requirement a step waits for: $name (#1323)",
+    async ({ jitter, profile, steps }) => {
+      await withJitter(jitter, () =>
+        modelRun(runModel(steps, false, profile, [], true, true, true))
+      )
+    }
+  )
+
+  // #815: стан сховища береться в мить осідання читання: наприкінці кроку
+  // звільнений вигляд уже забрав рядок шапки.
+  it("takes a header read by a view released in the same step as a proof (#815)", async () => {
+    const steps: Step[] = [
+      { t: "preload", v: 2, short: false },
+      { t: "answer", pick: 0, how: "missing", at: 1 },
+      { t: "churn", v: 0, scroll: false },
+      { t: "churn", v: 4, scroll: false },
+    ]
+    await withJitter(2037259212, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false }
+        )
+      )
+    )
+  })
+
   // #1182: крок `closeInFlight` без запису в дорозі доводить сесію до межі
   // відкинутих (`exhaust`) і чекає понад інтервал. Планувальник виходив за
   // межею для всіх цілей, тож вимога знімка прав стояла з минулим строком.

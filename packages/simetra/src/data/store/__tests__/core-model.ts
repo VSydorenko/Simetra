@@ -80,7 +80,7 @@ import { judgeFailurePauses, trackDiscardPauses } from "./discard-pause"
 import { trackPageWaits } from "./page-wait"
 import { trackRightsAsks } from "./rights-asks"
 import { trackViews } from "./view-facts"
-import { storedVersionOf, viewHolds } from "./view-holds"
+import { trackStored, viewHolds } from "./view-holds"
 import { statusSourceOf } from "../mutation-status"
 import {
   emptyCopy,
@@ -589,6 +589,7 @@ export async function runModelOn(
       .get(sub.targetId)
       ?.requirements.some((r) => r.kind === kind) ?? false
   const rightsAsked = trackRightsAsks(transport, () => clock)
+  const storedVersion = trackStored(core)
   const heldByPage = trackPageWaits(inspect, reads, fake, () => clock, requires)
   /** Сторінок вікна в польоті (кожен напрям — окремий політ). */
   const pagesFlying = (sub: Subset) =>
@@ -3621,6 +3622,18 @@ export async function runModelOn(
     )
   }
 
+  /**
+   * Вимога сильніша за вік (`client-data.md` «Ціль і вимога»): вигляд, чия
+   * вимога «склад не підтверджено» стояла на старті кроку й нікого не чекає (ні
+   * польоту, ні сторінки, ні паузи), читається й молодшим за межу.
+   */
+  const byRequirement = (sub: Subset, at: number) =>
+    requires(sub, "composition-unconfirmed") &&
+    tracker.failures(sub.targetId) === 0 &&
+    !inPause(sub, at) &&
+    !inFlight(sub) &&
+    !heldByPage(sub)
+
   /** Інваріанти планувальника після кроку. */
   const checkScheduler = (label: string) => {
     if (closed !== undefined) return
@@ -4786,7 +4799,7 @@ export async function runModelOn(
         // пауза після збою чи вигляд, що ще не читався), вигляд у польоті й
         // вигляд, що вичерпав межу відкинутих (`docs/architecture/client-data.md` «Стан цілі»).
         const youngNow = (sub: Subset) =>
-          young(sub, at, s.minAge) && !byTick(sub)
+          young(sub, at, s.minAge) && !byTick(sub) && !byRequirement(sub, at)
         for (const sub of readers) {
           if (inPause(sub, at)) pausedViews.set(sub, pauseOf(dueOf(sub)))
           if (youngNow(sub)) youngViews.set(sub, tracker.rereads(sub.targetId))
@@ -4931,8 +4944,12 @@ export async function runModelOn(
         )
         const readers = shownViews.filter((sub) => !readsObject(sub, dueNow))
         // Подвійний сигнал — одна звірка: другий виклик не читає нічого.
+        // Хвилю, що чекала, `resume()` пускає одразу: її вимога приєднання стає
+        // вимогою складу, а та чекає сторінки в дорозі (#1323).
         const byResume = (sub: Subset) =>
-          !coalesced && !young(sub, at, RESUME_MIN_MS)
+          !coalesced &&
+          !young(sub, at, RESUME_MIN_MS) &&
+          !heldByPage(sub, "channel-rejoin")
         // Вкладка стала видимою: планувальник бере прострочене одразу, і такт
         // читає всі вигляди зі строком у вікні `0,1 × I` (`client-data.md` «Стан цілі», «Такт»).
         const overdue =
@@ -4944,19 +4961,11 @@ export async function runModelOn(
           )
         const byTick = (sub: Subset) =>
           overdue && !young(sub, at, 0.9 * runInterval)
-        // Вимога сильніша за вік (`client-data.md` «Ціль і вимога»): вигляд, чия вимога «склад не
-        // підтверджено» стояла на старті кроку поза паузою збою, `resume()`
-        // читає й молодшим за межу. Лише такий: молодий вигляд без вимоги
-        // межа й далі тримає.
-        const byRequirement = (sub: Subset) =>
-          requires(sub, "composition-unconfirmed") &&
-          tracker.failures(sub.targetId) === 0 &&
-          !inPause(sub, at)
         // Вимогу «ціль відстала від шапки» читає перший `commit`, що зачепив
         // вигляд, і в паузі збою теж (спека ядра §5.2; рядки 14 і 25 §5.14).
         const byHeader = (sub: Subset) => requires(sub, "target-behind-header")
         const youngNow = (sub: Subset) =>
-          !byResume(sub) && !byTick(sub) && !byRequirement(sub)
+          !byResume(sub) && !byTick(sub) && !byRequirement(sub, at)
         for (const sub of readers) {
           if (inPause(sub, at)) pausedViews.set(sub, pauseOf(dueOf(sub)))
           if (youngNow(sub)) youngViews.set(sub, tracker.rereads(sub.targetId))
@@ -5381,7 +5390,7 @@ export async function runModelOn(
             },
             storeEmpty: !heldKeys().size,
             rowAlive: (_object, k) => heldKeys().has(k),
-            storedVersion: storedVersionOf(core),
+            storedVersion,
             suspends,
             waitingAt,
             ...(hiddenSince === undefined ? {} : { hiddenSince }),
