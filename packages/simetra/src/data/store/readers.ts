@@ -3,6 +3,7 @@ import {
   keysetFilter,
   nullableOf,
   type CatalogEntrySection,
+  frozenValues,
 } from "simetra/model"
 import { DataError, count, ident, what } from "../errors"
 import type { Form, ObjectState } from "./forms"
@@ -271,7 +272,7 @@ function lineOf(
   const key = values[section.keyName]
   if (typeof key !== "string")
     throw new CommandFailure({ code: "command.internal" })
-  return { key, values }
+  return Object.freeze({ key, values: frozenValues(values) })
 }
 
 /** Owns `wanted` keys that have an entry, disowns the rest of `prev`. */
@@ -1110,7 +1111,9 @@ async function readSection(
   )
   const result = answer.section
   const header = answer.header.find((r) => r.key === spec.owner)
-  const lines = result.rows.map((values) => lineOf(section, values))
+  const lines = Object.freeze(
+    result.rows.map((values) => lineOf(section, values))
+  )
   return (scope, report) => {
     // Читання прийнято (шлюз епохи пройдено), навіть коли сховище відкине
     // рядки: свіжість ТЧ-підмножини міряється епохою цього читання. Крім

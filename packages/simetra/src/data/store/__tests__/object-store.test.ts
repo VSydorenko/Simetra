@@ -1,3 +1,4 @@
+import { frozenValues } from "simetra/model"
 import { describe, expect, it, vi } from "vitest"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import { keyId } from "../epoch"
@@ -1074,7 +1075,7 @@ describe("a read that lifts `hidden` keeps only what it brought", () => {
   // за позначку.
   it("a read without an ordinary column drops that value too", () => {
     const { h, e } = hidden()
-    const values = { ref: K1, version: 1, org: S }
+    const values = frozenValues({ ref: K1, version: 1, org: S })
     put(h, { key: K1, version: 1, versionEpoch: E, values })
     expect(e.stale.hidden).toBeUndefined()
     expect(visibleRow(e)).toEqual({ ref: K1, version: 1, org: S })

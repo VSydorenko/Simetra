@@ -716,8 +716,7 @@ describe("update with baseValues (client-write.md «update: база — клі�
     await settle()
     expect(h.inspect.versionEpochs().current).toBe(OTHER_EPOCH)
     // Відновлення бази: той самий номер версії, інші значення.
-    const server = h.fake.row(TASK, K)!
-    ;(server.values as Record<string, unknown>).title = "theirs"
+    h.fake.restore(OTHER_EPOCH, TASK, K, { title: "theirs" })
     expect(h.fake.row(TASK, K)!.version).toBe(version)
     const m = h.core.update(
       TASK,

@@ -54,9 +54,8 @@ export const purgedSnapshot = (
 
 /**
  * Структурна рівність значень поля; значення, яке не читається, не дорівнює
- * нічому. Записувач і декодер дають лише копії, але значення знімка гідратації
- * лягають у сховище без копії (`parseSlot`, `ssr.ts`): хост може дати живий
- * об'єкт, чий геттер кинув би посеред `commit` перечитування.
+ * нічому. Глибину значення `Json` задає відповідь сервера, тож обхід може
+ * вичерпати стек, а виняток посеред `commit` зірвав би перечитування.
  */
 export function equalValue(a: unknown, b: unknown): boolean {
   try {
@@ -437,7 +436,7 @@ export function shareSnapshot(
     prev.section.ownerState === next.section.ownerState &&
     prev.section.lines === next.section.lines
       ? prev.section
-      : next.section
+      : next.section && Object.freeze(next.section)
   if (
     prev !== undefined &&
     prev.status === next.status &&

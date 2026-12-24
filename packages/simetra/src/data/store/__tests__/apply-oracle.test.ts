@@ -1,3 +1,4 @@
+import { frozenValues } from "simetra/model"
 import {
   afterAll,
   afterEach,
@@ -377,7 +378,11 @@ describe("the marks of the apply itself and the proof of absence", () => {
   it("applyKeys: a key the view does not own stays with its other holder", async () => {
     const input = { ...NONE, absent: true } as const
     const st = await stageOf(PLACES.applyKeys, "row", input)
-    const other = { key: ROW, version: 1, values: { ref: ROW, org: S } }
+    const other = {
+      key: ROW,
+      version: 1,
+      values: frozenValues({ ref: ROW, org: S }),
+    }
     st.at(40)
     st.write((s) => {
       st.rows.put(s, { ...other, versionEpoch: "e".repeat(64) }, 40, true)
@@ -472,7 +477,11 @@ describe("a hidden target stays with the view and its tail shows it", () => {
 
 describe("outside a view the result of `put` asks for nothing", () => {
   const answer = { ref: ROW, org: S, title: "20" }
-  const row = { key: ROW, version: 99, values: { ...answer, version: 99 } }
+  const row = {
+    key: ROW,
+    version: 99,
+    values: frozenValues({ ...answer, version: 99 }),
+  }
 
   it("patchRows: a rejected row, and a row without an owner", async () => {
     const st = await stageOf(PLACES.applyKeys, "row", {
@@ -481,7 +490,7 @@ describe("outside a view the result of `put` asks for nothing", () => {
     const alien = {
       ...row,
       key: BEFORE,
-      values: { ...row.values, ref: BEFORE },
+      values: frozenValues({ ...row.values, ref: BEFORE }),
     }
     st.write((s) => st.rows.disown(s, BEFORE))
     let results: ReturnType<Writer["apply"]> | undefined
