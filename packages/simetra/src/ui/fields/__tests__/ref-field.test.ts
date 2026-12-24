@@ -532,14 +532,38 @@ describe("RefField — reads", () => {
       await pause(100)
     }
     expect(o.reads()).toEqual([marked])
-    // Поки триває пауза, стоїть відповідь на попередній текст.
-    expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
+    // Поки на набраний текст немає відповіді, не пропонується нічого.
+    expect(offered()).toEqual([])
+    expect(status()).toBe("Loading…")
     await pause()
     expect(o.reads()).toEqual([
       marked,
       { and: [marked, { attribute: "title", op: "startsWith", value: "Alt" }] },
     ])
     expect(offered()).toEqual(["Alto"])
+  })
+
+  it("Enter inside the pause chooses no row of the old text", async () => {
+    vi.useFakeTimers()
+    const o = await mount({ target: client(UNSCOPED) })
+    await open(o)
+    await type(o, "B")
+    await press(o, "ArrowDown")
+    await press(o, "Enter")
+    expect(o.changes).toEqual([])
+  })
+
+  it("an arrow inside the pause and Enter after the answer choose no row of the old text", async () => {
+    vi.useFakeTimers()
+    const o = await mount({ target: client(UNSCOPED) })
+    await open(o)
+    expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
+    await type(o, "B")
+    await press(o, "ArrowDown")
+    await pause()
+    expect(offered()).toEqual(["Beta"])
+    await press(o, "Enter")
+    expect(o.changes).toEqual([])
   })
 
   // Вигляд видно з сервера: зміну рядка, який щось тримає, клієнт
@@ -605,6 +629,15 @@ describe("RefField — states of the list", () => {
     const o = await mount({ target: client(UNSCOPED) })
     await open(o)
     expect(screen.getByRole("listbox", { name: "Client" })).toBeTruthy()
+  })
+
+  it("says that it reads a new text, not the failure of the old one", async () => {
+    const o = await mount({ target: client(UNSCOPED), mode: "manual" })
+    await open(o)
+    await act(async () => o.fake.take().fail("command.internal"))
+    await flush()
+    await type(o, "B")
+    expect(status()).toBe("Loading…")
   })
 
   it("says that it reads", async () => {

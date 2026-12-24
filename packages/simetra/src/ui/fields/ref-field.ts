@@ -172,19 +172,23 @@ function Found({
     return () => clearTimeout(timer)
   }, [next, sent])
 
+  // Поки на чинний текст немає відповіді, не пропонується нічого: стрілка з
+  // Enter вибрали б збіг попереднього тексту.
+  const sending = judged.state === "query" && sent !== text
   // Складу вигляду поле не довіряє: рядок, що вийшов із фільтра, стоїть у
   // ньому й далі.
   const rows =
-    judged.state === "query"
+    judged.state === "query" && !sending
       ? result.rows.filter(refRowTest(attribute, entry, rowScope))
       : []
 
   let said: MessageKey | undefined
   if (result.status === "purged") said = "state.purged"
+  else if (judged.state === "noMatches") said = "ref.noMatches"
+  else if (sending) said = "state.loading"
   else if (result.status === "error") said = "ref.failed"
   else if (rows.length > 0) said = undefined
-  else if (judged.state === "noMatches") said = "ref.noMatches"
-  else if (sent !== text || result.status !== "ready") said = "state.loading"
+  else if (result.status !== "ready") said = "state.loading"
   // Сервер ріже сторінку лише до непорожнього префікса: порожня — це все.
   else said = "ref.noMatches"
 
@@ -195,7 +199,7 @@ function Found({
       ComboboxStatus,
       null,
       said === undefined ? null : createElement(Said, { said }),
-      result.status === "error"
+      said === "ref.failed"
         ? createElement(Retry, { retry: result.refresh })
         : null
     ),
