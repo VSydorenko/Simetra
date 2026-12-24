@@ -125,7 +125,10 @@ with a trigger on the target table, see "Carrier copies").
   The target is the users catalog, the membership catalog of the object's own
   scope kind, or the adopted table of that scope kind's membership source
   (`rights.ownership-target`); `"ref"` (the key) owns only rows of the users
-  catalog. An adopted target needs a `UNIQUE (<scope column>, <key>)`, so the
+  catalog. On the users catalog itself, in a project with roles and a
+  membership catalog or a membership source, `"ref"` is the only carrier allowed
+  (`rights.ownership-target`): use `"ref"`, or give a role `read` on the users
+  catalog at extent `any`. An adopted target needs a `UNIQUE (<scope column>, <key>)`, so the
   reference becomes a composite foreign key within the scope.
 - **`rightsContainer`** — the catalog is a rights container: roles can be
   assigned on its rows. `"rightsContainer": true`
@@ -759,10 +762,11 @@ role and a session user (a users catalog or a membership source):
   catalog with the public fields and a reference to the users catalog.
 - A scoped object is read only inside the reader's scopes, and only through a
   role assigned there: membership in a tenant without a role reads nothing.
-- The users catalog shows only yourself and the users of members of your
-  scopes (when the project has a membership catalog or a membership source),
-  whatever the role grants
-  on it: a scope-level `read` on the users catalog reads only those.
+- The users catalog, in a project with a membership catalog or a membership
+  source, shows only yourself and the users of members of those of your scopes
+  where you have `read` on the users catalog at extent `any`. A role of a scope
+  opens that scope; a global role opens all your scopes. A session pinned to a
+  scope is narrowed to it, also for a global role. `own` opens no other member.
 
 Without any role (or without a session user: no users catalog and no
 membership source) no right opens a row: only
