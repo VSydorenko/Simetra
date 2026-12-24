@@ -797,7 +797,9 @@ describe("картка без служби сигналів", () => {
         createDataRuntime({ ...options, catalog, signals: undefined }),
     })
     expect(o.signals.subscribed().size).toBe(0)
+    const asked = o.fake.log.length
     await tick(INTERVAL)
+    expect(o.fake.log.length).toBeGreaterThan(asked)
     const { version } = o.draft.current.shown!
     o.type("mine")
     expect(o.draft.current.canSave).toBe(true)
@@ -809,7 +811,9 @@ describe("картка без служби сигналів", () => {
     const o = await card()
     expect(o.signals.subscribed().size).toBeGreaterThan(0)
     await o.drop()
+    const asked = o.fake.log.length
     await tick(INTERVAL)
+    expect(o.fake.log.length).toBeGreaterThan(asked)
     // Канал не приєднувався, тож перечитування інтервалу позначки не зняло.
     expect(o.gap()).toBe(true)
     const { version } = o.draft.current.shown!
