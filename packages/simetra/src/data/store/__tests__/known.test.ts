@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { jsonBytes, type CatalogEntry } from "simetra/model"
+import { frozenValues, jsonBytes, type CatalogEntry } from "simetra/model"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import { bodyBound } from "./body-bound"
 import { visibleRow } from "../object-store"
@@ -45,14 +45,14 @@ const listRow = (
   key: k,
   version,
   versionEpoch: EA,
-  values: {
+  values: frozenValues({
     ref: k,
     version,
     org: S,
     title,
     status: null,
     subject: null,
-  },
+  }),
 })
 /** The same row with its lazy field, as a card read brings it. */
 const cardRow = (k: Key, version: number): ServerRow => ({

@@ -1,3 +1,4 @@
+import { frozenValues } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { keyId, pairId } from "../epoch"
 import { coreInternals, type CoreSession } from "../core"
@@ -46,7 +47,12 @@ const putLines = (h: Harness, owner: string, readEpoch: number) =>
       s,
       owner,
       "lines",
-      [{ key: "00000000-0000-4000-8000-0000000000c1", values: { qty: 1 } }],
+      [
+        {
+          key: "00000000-0000-4000-8000-0000000000c1",
+          values: frozenValues({ qty: 1 }),
+        },
+      ],
       1,
       null,
       readEpoch,

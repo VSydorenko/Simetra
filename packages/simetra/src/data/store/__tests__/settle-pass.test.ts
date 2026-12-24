@@ -1,3 +1,4 @@
+import { frozenValues } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { coreInternals } from "../core"
 import type { Scope } from "../session"
@@ -703,7 +704,7 @@ describe("settleAfter: the dependency of settlements", () => {
 
 describe("rereadOutcomeOf: the answer to the requester derives from the pass outcome", () => {
   it("maps the three outcomes a requester is told and leaves the rest", () => {
-    const row = { key: "k", version: 1, values: {} }
+    const row = { key: "k", version: 1, values: frozenValues({}) }
     expect(rereadOutcomeOf("applied", row)).toEqual({ kind: "read", row })
     expect(rereadOutcomeOf("applied", undefined)).toEqual({
       kind: "read",

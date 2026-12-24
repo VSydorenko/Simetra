@@ -1,3 +1,4 @@
+import { frozenValues } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { keyId } from "../epoch"
 import { mergeVersioned } from "../object-store"
@@ -27,7 +28,12 @@ const putLines = (
       s,
       K1,
       "lines",
-      [{ key: "00000000-0000-4000-8000-0000000000c1", values: { qty: 1 } }],
+      [
+        {
+          key: "00000000-0000-4000-8000-0000000000c1",
+          values: frozenValues({ qty: 1 }),
+        },
+      ],
       ownerVersion,
       versionEpoch,
       h.now(),

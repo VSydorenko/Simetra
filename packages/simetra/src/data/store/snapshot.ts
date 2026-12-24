@@ -437,7 +437,7 @@ export function shareSnapshot(
     prev.section.ownerState === next.section.ownerState &&
     prev.section.lines === next.section.lines
       ? prev.section
-      : next.section
+      : next.section && Object.freeze(next.section)
   if (
     prev !== undefined &&
     prev.status === next.status &&

@@ -1,3 +1,4 @@
+import { frozenValues } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { coreInternals, type SectionOutcome } from "../core"
 import type { FakeRead } from "../testing/fake-source"
@@ -315,7 +316,12 @@ describe("section-unconfirmed: the requirement of a line delta", () => {
       { assert: () => {} },
       key(1),
       "lines",
-      [{ key: key(902), values: { ref: key(902), qty: 2, lineNumber: 1 } }],
+      [
+        {
+          key: key(902),
+          values: frozenValues({ ref: key(902), qty: 2, lineNumber: 1 }),
+        },
+      ],
       v,
       EPOCH,
       h.core.readEpoch(),

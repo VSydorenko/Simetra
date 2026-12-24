@@ -1,3 +1,4 @@
+import { frozenValues } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import type { RowEntry } from "../object-store"
 import type { SectionLine } from "../types"
@@ -21,7 +22,10 @@ import {
 const U = "00000000-0000-4000-8000-0000000000b3"
 
 const LINES: SectionLine[] = [
-  { key: "00000000-0000-4000-8000-0000000000c1", values: { qty: 1 } },
+  {
+    key: "00000000-0000-4000-8000-0000000000c1",
+    values: frozenValues({ qty: 1 }),
+  },
 ]
 
 const putLines = (

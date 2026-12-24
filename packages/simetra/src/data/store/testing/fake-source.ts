@@ -4,6 +4,7 @@ import {
   catalogIndex,
   encodeRow,
   errorToWire,
+  frozenValues,
   dataRequestSchema,
   operationFromWire,
   operationSchema,
@@ -1384,7 +1385,12 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       const values = history === undefined ? null : valueAt(history, at)
       return values === null
         ? undefined
-        : { key, version: values[entry.versionName] as number, values }
+        : {
+            key,
+            version: values[entry.versionName] as number,
+            // Запис історії фейка незмінний: правка кладе новий.
+            values: frozenValues(values),
+          }
     },
     setObjectScopes(object, scopes) {
       const entry = entryOf(object)

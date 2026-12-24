@@ -1,3 +1,4 @@
+import { frozenValues } from "simetra/model"
 import { beforeEach, describe, expect, it } from "vitest"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
@@ -206,7 +207,10 @@ describe("the lazy value that outlived a move", () => {
 describe("a value without an observed read", () => {
   it("is a violation, also under the write that follows it", () => {
     on.put()
-    on.entry().row = { ...on.entry().row!, values: { title: "forged" } }
+    on.entry().row = {
+      ...on.entry().row!,
+      values: frozenValues({ title: "forged" }),
+    }
     on.write((scope) =>
       on.store.put(scope, partial(K1, 2, { org: S }), on.now(), false)
     )

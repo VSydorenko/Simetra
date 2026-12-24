@@ -1,7 +1,12 @@
 import { setFlagsFromString } from "node:v8"
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
-import { jsonBytes, type Filter, type OrderBy } from "simetra/model"
+import {
+  frozenValues,
+  jsonBytes,
+  type Filter,
+  type OrderBy,
+} from "simetra/model"
 import { coreInternals, inspectCore, type CoreSession } from "../core"
 import {
   compareRows,
@@ -111,7 +116,7 @@ describe.runIf(PERF)("core perf", () => {
       const row: ServerRow = {
         key: target,
         version,
-        values: { ...listValues(index), version, rank: 500 + i },
+        values: frozenValues({ ...listValues(index), version, rank: 500 + i }),
       }
       core.commit(
         (w) => w.apply(TASK, { rows: [row], absent: [] }, epoch(), null),
@@ -142,7 +147,11 @@ describe.runIf(PERF)("core perf", () => {
       const rows: ServerRow[] = ns.map((k, n) => ({
         key: k,
         version,
-        values: { ...listValues(n), version, title: `v${version}` },
+        values: frozenValues({
+          ...listValues(n),
+          version,
+          title: `v${version}`,
+        }),
       }))
       core.commit(
         (w) => w.apply(TASK, { rows, absent: [] }, core.readEpoch(), null),

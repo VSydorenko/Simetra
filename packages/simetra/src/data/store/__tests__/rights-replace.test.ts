@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  frozenValues,
   channelTopic,
   type CatalogEntry,
   type RightsSnapshot,
@@ -3502,7 +3503,12 @@ it("the row of an attempt from a pair the first snapshot denies is not given, wh
   const rows = rowsOf(core)
   const write = writeInto(core)
   const values = taskValues(1, { org: S })
-  const kept = { key: key(1), version: 1, versionEpoch: EA, values }
+  const kept = {
+    key: key(1),
+    version: 1,
+    versionEpoch: EA,
+    values: frozenValues(values),
+  }
   write((s) => rows.put(s, kept, epochs.next(), true))
   const expectedVersion = fake.row(TASK, key(1))!.version
   const change = { title: "new" }

@@ -1,3 +1,4 @@
+import { frozenValues } from "simetra/model"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
 import { keyId, pairId, type Epochs } from "../epoch"
@@ -415,7 +416,7 @@ export async function verdictOf(input: Input): Promise<Verdict> {
   const lines = (section: string, of: number, version: number) =>
     write((s) => {
       const scope: OwnerScope = input.pair === "unknown" ? "unknown" : pair!
-      const value = [{ key: K1, values: { of } }]
+      const value = [{ key: K1, values: frozenValues({ of }) }]
       const epoch = of === R ? versionEpoch : E
       const rest = [version, epoch, of, scope, "owner-section"] as const
       return sections.put(s, K1, section, value, ...rest)

@@ -33,6 +33,7 @@ import {
   type WireQueryPart,
   type WireReadPart,
   type WireReadParts,
+  frozenValues,
 } from "simetra/model"
 import { differentEpochs, effectiveEpoch } from "./epoch"
 import { scopeFieldOf } from "./object-store"
@@ -981,7 +982,7 @@ export function rowFromMarker(
       values[attribute.name] = marker.copies[attribute.name]
     }
   }
-  return { ...held, values }
+  return { ...held, values: frozenValues(values) }
 }
 
 /** The most keys one list request by keys may carry. */
@@ -1037,7 +1038,7 @@ export function serverRow(
       detail: `A row of ${entry.kind}.${entry.name} has no value in the scope field "${scope}". Every row of a scoped object carries its key, version and scope. Return the column "${entry.scopeColumn}", never empty, in every row of the answer.`,
     })
   }
-  return { key, version, versionEpoch, values }
+  return { key, version, versionEpoch, values: frozenValues(values) }
 }
 
 /**
