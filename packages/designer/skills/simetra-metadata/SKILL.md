@@ -202,11 +202,11 @@ offending field (for example `target.kind`); nothing is written.
 
 ## Mutations are checked, never raw
 
-- Every mutation writes files **only when the result compiles without errors**;
-  otherwise nothing is written and the diagnostics are returned.
-- `create`, `add`, `rename`, `delete` also need the current metadata to compile
-  cleanly (`operation.input-invalid` otherwise): run `fix` or repair the file by
-  hand first.
+- A mutation writes files **only when the result compiles without errors**. In a
+  folder with only repair-class errors (`introspect` leaves them) `create`, `add`
+  and `promote` write too if they add none: `ok: false`, `written: true`.
+- Any other error in the current metadata refuses them, and any error refuses
+  `rename` and `delete` (`operation.input-invalid`): run `fix` or repair it first.
 - `--dry-run` (MCP: `dryRun: true`) reports the changes without writing. Use it first.
 - `delete` is destructive: it needs `--yes` (MCP: `confirm: true`) and is refused
   while anything references the target: the result then carries
