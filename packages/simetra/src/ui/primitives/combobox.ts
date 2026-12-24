@@ -1,7 +1,13 @@
 import { Combobox as BaseCombobox } from "@base-ui/react/combobox"
 import { Check } from "lucide-react"
-import { createElement, type ReactElement, type ReactNode } from "react"
-import type { FieldControl } from "./field"
+import {
+  createContext,
+  createElement,
+  useContext,
+  type ReactElement,
+  type ReactNode,
+} from "react"
+import { labelIdOf, type FieldControl } from "./field"
 
 export interface ComboboxProps extends FieldControl {
   /** The chosen value; `null` — nothing is chosen. */
@@ -23,6 +29,9 @@ export interface ComboboxProps extends FieldControl {
   /** The content of the popup; mounted only while the popup is. */
   children?: ReactNode
 }
+
+/** Id підпису поля: ним названо перелік збігів. */
+const ListName = createContext<string | undefined>(undefined)
 
 // Відступ списку від поля, px: рушій позиції приймає лише число.
 const OFFSET = 4
@@ -74,10 +83,14 @@ export function Combobox(props: ComboboxProps): ReactElement {
       ...input,
       id,
       className: "simetra-input",
-      // Стирання тексту переліку не відкриває, тож без цього відхилене
-      // очищення лишило б поле порожнім і після виходу з нього.
+      // Стирання тексту переліку не відкриває, тож без цих двох відхилене
+      // очищення лишило б поле порожнім.
       onBlur: () => {
         if (!open) onOpenChange(false)
+      },
+      onKeyDown: (event) => {
+        if (open) return
+        if (event.key === "Escape" || event.key === "Enter") onOpenChange(false)
       },
     }),
     createElement(
@@ -89,11 +102,17 @@ export function Combobox(props: ComboboxProps): ReactElement {
         { className: "simetra-select__positioner", sideOffset: OFFSET },
         createElement(
           BaseCombobox.Popup,
-          {
-            className: "simetra-select__popup",
-            "aria-labelledby": input["aria-labelledby"],
-          },
-          children
+          { className: "simetra-select__popup" },
+          createElement(
+            ListName.Provider,
+            {
+              // Підпис поля з `for` атрибута `aria-labelledby` не дає.
+              value:
+                input["aria-labelledby"] ??
+                (id === undefined ? undefined : labelIdOf(id)),
+            },
+            children
+          )
         )
       )
     )
@@ -108,7 +127,7 @@ export interface ComboboxListProps {
 export function ComboboxList({ items }: ComboboxListProps): ReactElement {
   return createElement(
     BaseCombobox.List,
-    null,
+    { "aria-labelledby": useContext(ListName) },
     items.map((item) =>
       createElement(
         BaseCombobox.Item,

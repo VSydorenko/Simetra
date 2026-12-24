@@ -389,6 +389,23 @@ describe("RefField — choosing", () => {
     expect(o.input.value).toBe("")
   })
 
+  it.each(["Escape", "Enter"])(
+    "%s after erasing the text of a NOT NULL column gives the label back at once",
+    async (name) => {
+      const o = await mount({
+        value: key(3),
+        target: client(UNSCOPED),
+        attribute: reference({ notNull: true }),
+      })
+      await type(o, "")
+      expect(o.input.value).toBe("")
+      await press(o, name)
+      expect(document.activeElement).toBe(o.input)
+      expect(o.input.value).toBe("Beta")
+      expect(o.changes).toEqual([])
+    }
+  )
+
   it("erased text keeps the value of a NOT NULL column", async () => {
     const o = await mount({
       value: key(3),
@@ -582,6 +599,12 @@ describe("RefField — states of the list", () => {
     expect(
       screen.getByRole("combobox", { name: "Client", description: "Refused" })
     ).toBe(o.input)
+  })
+
+  it("names the list of matches by the label of the field", async () => {
+    const o = await mount({ target: client(UNSCOPED) })
+    await open(o)
+    expect(screen.getByRole("listbox", { name: "Client" })).toBeTruthy()
   })
 
   it("says that it reads", async () => {
