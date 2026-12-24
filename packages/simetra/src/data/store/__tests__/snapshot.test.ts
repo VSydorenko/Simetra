@@ -101,7 +101,7 @@ describe("computeRowView with an own mutation", () => {
     id: "m1",
     state: "failed" as const,
     error: { code: "command.busy" as const },
-    cancel: () => {},
+    cancel: () => true,
   })
 
   const stored = () => {
@@ -134,7 +134,7 @@ describe("computeRowView with an own mutation", () => {
       id: "m1",
       state: "conflict" as const,
       error: { code: "command.conflict" as const },
-      cancel: () => {},
+      cancel: () => true,
     })
     const h = harness()
     const accept = (epoch: string) =>
@@ -297,7 +297,7 @@ describe("computeRowView: the variant by the priority", () => {
       id: "m1",
       state: "conflict" as const,
       error,
-      cancel: () => {},
+      cancel: () => true,
       overwrite: undefined,
     }),
     failed: Object.freeze({
@@ -305,13 +305,13 @@ describe("computeRowView: the variant by the priority", () => {
       state: "failed" as const,
       error,
       retry: undefined,
-      cancel: () => {},
+      cancel: () => true,
     }),
     unknown: Object.freeze({
       id: "m1",
       state: "unknown" as const,
       error,
-      dismiss: () => {},
+      dismiss: () => true,
     }),
     pending: Object.freeze({ id: "m1", state: "pending" as const }),
   }

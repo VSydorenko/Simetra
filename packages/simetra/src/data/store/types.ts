@@ -159,7 +159,12 @@ export type WritePolicy = "await"
  */
 export type RowMutationIn = "live" | "hidden" | "removed"
 
-/** Actions of a refusal state per row variant. */
+/**
+ * Actions of a refusal state per row variant. An action belongs to the
+ * snapshot that gave it: once the mutation is no longer in that state, the
+ * call changes nothing. `cancel` and `dismiss` answer whether they took
+ * effect; `retry` answers with the new mutation or `undefined`.
+ */
 interface RowMutationActions {
   readonly live: {
     readonly pending: object
@@ -171,30 +176,30 @@ interface RowMutationActions {
        */
       readonly retry: (() => Mutation | undefined) | undefined
       /** Drops the mutation: the row shows the confirmed values again. */
-      readonly cancel: () => void
+      readonly cancel: () => boolean
     }
     readonly conflict: {
-      readonly cancel: () => void
+      readonly cancel: () => boolean
       /** «Перезаписати» of a field mutation; `undefined` until #813. */
       readonly overwrite: (() => Mutation | undefined) | undefined
     }
     /** Drops an `unknown` mutation from the row. */
-    readonly unknown: { readonly dismiss: () => void }
+    readonly unknown: { readonly dismiss: () => boolean }
   }
   readonly hidden: {
     readonly pending: object
-    readonly failed: { readonly cancel: () => void }
-    readonly conflict: { readonly cancel: () => void }
-    readonly unknown: { readonly dismiss: () => void }
+    readonly failed: { readonly cancel: () => boolean }
+    readonly conflict: { readonly cancel: () => boolean }
+    readonly unknown: { readonly dismiss: () => boolean }
   }
   readonly removed: {
     readonly pending: {
       /** `undefined` while the mutation waits for the key queue. */
-      readonly cancel: (() => void) | undefined
+      readonly cancel: (() => boolean) | undefined
     }
-    readonly failed: { readonly cancel: () => void }
-    readonly conflict: { readonly cancel: () => void }
-    readonly unknown: { readonly dismiss: () => void }
+    readonly failed: { readonly cancel: () => boolean }
+    readonly conflict: { readonly cancel: () => boolean }
+    readonly unknown: { readonly dismiss: () => boolean }
   }
 }
 
@@ -250,7 +255,7 @@ export type FieldMutation =
       readonly error: CommandError
       readonly resolve: "field"
       readonly retry: (() => Mutation | undefined) | undefined
-      readonly cancel: () => void
+      readonly cancel: () => boolean
     })
   | (FieldMutationBase & {
       readonly state: "failed"
@@ -262,7 +267,7 @@ export type FieldMutation =
       readonly error: CommandError
       readonly resolve: "field"
       readonly server: { readonly value: unknown } | undefined
-      readonly cancel: () => void
+      readonly cancel: () => boolean
       readonly overwrite: (() => Mutation | undefined) | undefined
     })
   | (FieldMutationBase & {
@@ -275,7 +280,7 @@ export type FieldMutation =
       readonly state: "unknown"
       readonly error: CommandError
       readonly resolve: "field"
-      readonly dismiss: () => void
+      readonly dismiss: () => boolean
     })
   | (FieldMutationBase & {
       readonly state: "unknown"
@@ -321,7 +326,7 @@ export type MutationStatus =
       readonly id: string
       readonly state: "pending"
       /** Drops the mutation; only over a `removed` row, else `undefined`. */
-      readonly cancel: (() => void) | undefined
+      readonly cancel: (() => boolean) | undefined
     }
   | {
       readonly id: string
@@ -334,13 +339,13 @@ export type MutationStatus =
        */
       readonly retry: (() => Mutation | undefined) | undefined
       /** Drops the mutation from the journal: the row shows the confirmed values. */
-      readonly cancel: () => void
+      readonly cancel: () => boolean
     }
   | {
       readonly id: string
       readonly state: "conflict"
       readonly error: CommandError
-      readonly cancel: () => void
+      readonly cancel: () => boolean
       /** «Перезаписати» of a field mutation; `undefined` until #813. */
       readonly overwrite: (() => Mutation | undefined) | undefined
     }
@@ -349,21 +354,21 @@ export type MutationStatus =
       readonly state: "unknown"
       readonly error: CommandError
       /** Drops the shown refusal; its cells stay with its successors. */
-      readonly dismiss: () => void
+      readonly dismiss: () => boolean
     }
   | {
       readonly id: string
       readonly state: "refused"
       readonly error: RefusedError
       /** Drops the shown refusal: the status becomes `settled` with the same result. */
-      readonly dismiss: () => void
+      readonly dismiss: () => boolean
     }
   | {
       readonly id: string
       readonly state: "dropped"
       readonly error: DroppedError
       /** Drops the shown refusal: the status becomes `settled` with the same result. */
-      readonly dismiss: () => void
+      readonly dismiss: () => boolean
     }
   | {
       readonly id: string

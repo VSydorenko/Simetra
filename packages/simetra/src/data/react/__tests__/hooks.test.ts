@@ -261,7 +261,7 @@ describe("useMutation", () => {
       error: { code: "command.unavailable" },
     })
     if (unknown?.state !== "unknown") throw new Error("not unknown")
-    act(() => unknown.dismiss())
+    act(() => void unknown.dismiss())
     expect(view.last()).toMatchObject({
       state: "settled",
       result: { ok: false, error: { code: "command.unavailable" } },
@@ -279,7 +279,7 @@ describe("useMutation", () => {
       error: { code: "command.unavailable", reason: "disposed" },
     })
     if (refused?.state !== "refused") throw new Error("not refused")
-    act(() => refused.dismiss())
+    act(() => void refused.dismiss())
     expect(view.last()).toMatchObject({ state: "settled" })
   })
 
