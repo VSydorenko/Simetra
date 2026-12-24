@@ -541,6 +541,16 @@ describe("RefField — reads", () => {
   // Вигляд видно з сервера: зміну рядка, який щось тримає, клієнт
   // перечитує, а звільненого — ні.
   it("holds no view of the list once it is closed", async () => {
+    // Анімація виходу не закінчується: перелік ще в документі, а вигляду
+    // вже немає.
+    const never = {
+      finished: new Promise<never>(() => {}),
+      effect: { getTiming: () => ({ duration: 100, iterations: 1 }) },
+    }
+    Element.prototype.getAnimations = () => [never as unknown as Animation]
+    cleanups.push(() => {
+      delete (Element.prototype as Partial<Element>).getAnimations
+    })
     const o = await mount({
       rowScope: { kind: "org", value: S },
       limits: { releaseDelayMs: 10 },
@@ -592,40 +602,41 @@ describe("RefField — reads", () => {
     expect(offered()).toEqual(["zz"])
   })
 
-  // Коротка порожня сторінка без кінця: сервер обрізав відповідь бюджетом.
-  const emptyPages = (fake: FakeSource): SourceAdapter => ({
-    capabilities: fake.adapter.capabilities,
-    read: async (items, readOptions) => {
-      const result = await fake.adapter.read(items, readOptions)
-      const searched = JSON.stringify(items).includes("startsWith")
-      return {
-        ...result,
-        items: result.items.map((item) =>
-          searched && item.ok && "rows" in item.value
-            ? { ...item, value: { ...item.value, rows: [], more: true } }
-            : item
-        ),
-      }
-    },
-  })
-
   it("asks for two pages of one text and no more, then asks to refine", async () => {
     vi.useFakeTimers()
+    // Сервер, що тексту в умові не бачить: кожна сторінка приносить нові
+    // рядки, жоден з яких не збігається, і кінця все немає.
+    let searched = 0
+    const unaware = (value: unknown): unknown => {
+      if (Array.isArray(value)) {
+        return value
+          .filter((v) => (v as { op?: string }).op !== "startsWith")
+          .map(unaware)
+      }
+      if (typeof value !== "object" || value === null) return value
+      return Object.fromEntries(
+        Object.entries(value).map(([name, v]) => [name, unaware(v)])
+      )
+    }
     const o = await mount({
       target: client(UNSCOPED),
       seed: beyond(30),
       residency: "full",
       fullLimit: 4,
       limits: { fullPageSize: 2, windowPage: 4 },
-      adapter: emptyPages,
+      adapter: (fake) => ({
+        capabilities: fake.adapter.capabilities,
+        read: (items, readOptions) => {
+          if (JSON.stringify(items).includes("startsWith")) searched++
+          return fake.adapter.read(unaware(items) as typeof items, readOptions)
+        },
+      }),
     })
     await type(o, "zz")
     await pause()
     await pause(2_000)
-    const searched = o
-      .reads()
-      .filter((where) => JSON.stringify(where ?? null).includes("startsWith"))
-    expect(searched).toHaveLength(2)
+    // Сам вигляд `full` читає без умови, тож обидва — дочитування поля.
+    expect(searched).toBe(2)
     expect(status()).toBe("No matches yet — type more of the name")
     expect(offered()).toEqual([])
   })
