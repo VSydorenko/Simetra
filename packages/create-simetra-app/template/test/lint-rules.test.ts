@@ -239,12 +239,13 @@ describe("consumer lint", () => {
     }
   })
 
-  it("forbids createServerFn in ssr-transport.ts, agent-tenants.ts and router.tsx", async () => {
+  it("forbids createServerFn in ssr-transport.ts, agent-tenants.ts and their importers", async () => {
     const code =
       'import { createServerFn } from "@tanstack/react-start"\nexport const f = createServerFn({ method: "GET" })'
     for (const file of [
       "src/server/ssr-transport.ts",
       "src/server/agent-tenants.ts",
+      "src/server/agent-oauth.ts",
       "src/router.tsx",
     ]) {
       const messages = await lint(code, file, "syntax")

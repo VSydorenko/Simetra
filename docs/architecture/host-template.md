@@ -475,7 +475,7 @@ production задайте обидві змінні.
 - `inProcess` — лише `ssr-transport.ts` (читання SSR іде в процесі сервера) і
   `agent-tenants.ts` (список тенантів для згоди агента: ядро кличе функцію з
   перевіреною сесією, а не із запитом). Перший імпортує лише `router.tsx`,
-  другий — лише `agent-oauth.ts`; обидва модулі й `router.tsx` не вживають
+  другий — лише `agent-oauth.ts`; обидва модулі й ці два файли не вживають
   `createServerFn`; `#instrument` — лише точки з `allow`
   свого рядка;
 - `child_process` у `scripts/` і `src/` — лише

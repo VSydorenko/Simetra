@@ -211,7 +211,7 @@ const CREATE_SERVER_FN = {
   selector:
     "Identifier[name='createServerFn'], Literal[value='createServerFn'], TemplateElement[value.cooked='createServerFn']",
   message:
-    "ssr-transport.ts, agent-tenants.ts and router.tsx never use createServerFn: the in-process form must not become an HTTP route (Дх7). Fix: declare the Server Function in another file of src/server and pass the origin of the request.",
+    "ssr-transport.ts, agent-tenants.ts and their importers router.tsx and agent-oauth.ts never use createServerFn: the in-process form must not become an HTTP route (Дх7). Fix: declare the Server Function in another file of src/server and pass the origin of the request.",
 }
 const ENV_RUNTIME_URL = [
   // `process.env.SIMETRA_RUNTIME_DATABASE_URL` рядкового літерала не має
@@ -267,6 +267,7 @@ const GRANTS = {
   "src/server/runtime.ts": { runtime: true },
   "src/server/ssr-transport.ts": { inProcess: true, noServerFn: true },
   "src/server/agent-tenants.ts": { inProcess: true, noServerFn: true },
+  "src/server/agent-oauth.ts": { noServerFn: true },
   "src/router.tsx": { noServerFn: true },
 }
 
