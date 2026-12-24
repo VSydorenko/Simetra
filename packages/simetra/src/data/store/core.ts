@@ -727,13 +727,18 @@ const HYDRATION_TRUST: ReadWhy = {
 
 const KEYS_PER_REQUEST_MAX = Math.min(READ_LIMIT_MAX, FILTER_IN_MAX)
 
+// Найбільша затримка `setTimeout` (32 біти зі знаком): більша переповнюється, і
+// таймер спрацьовує одразу, тож «вимкнена» великим числом межа діяла б завжди.
+const TIMER_MAX_MS = 2_147_483_647
+
 // Нуль чи дріб у межі тихо вимикає її (горизонт без кошиків пропускає все):
 // межі перевіряються до створення сесії. Явне `undefined` — типове значення,
 // як і відсутнє поле.
 /**
  * Merges `overrides` with {@link DEFAULT_CORE_LIMITS} (an `undefined` field
  * takes the default) and checks them; a limit that is not a positive
- * integer is `DataError` `data.limit-invalid`.
+ * integer, or a `…Ms` limit longer than a timer can wait (2 147 483 647 ms),
+ * is `DataError` `data.limit-invalid`.
  */
 export function limitsOf(
   overrides: Partial<CoreLimits> | undefined
@@ -763,6 +768,11 @@ export function limitsOf(
           : what`limits names a limit that does not exist; limits: ${namesOf(Object.keys(DEFAULT_CORE_LIMITS).map((n) => ({ name: n })))}`
       )
     }
+    if (name.endsWith("Ms") && value > TIMER_MAX_MS)
+      throw new DataError(
+        "data.limit-invalid",
+        what`limits.${ident(name)} exceeds the maximum ${count(TIMER_MAX_MS)}`
+      )
   }
   if (limits.fullPageSize > READ_LIMIT_MAX)
     throw new DataError(

@@ -870,6 +870,34 @@ describe("runtime core", () => {
     ).not.toThrow()
   })
 
+  it.each([
+    "readTimeoutMs",
+    "releaseDelayMs",
+    "preloadTtlMs",
+    "revalidateIntervalMs",
+    "resumeMinIntervalMs",
+  ] as const)(
+    "refuses limits.%s longer than a timer can wait with data.limit-invalid",
+    (name) => {
+      const fake = createFakeSource({ objects: OBJECTS })
+      const over = (value: number) => () =>
+        runtimeOver(fake, {
+          // Інтервал не менший за `resumeMinIntervalMs`: порядок меж тут не судиться.
+          limits: { revalidateIntervalMs: 2_147_483_647, [name]: value },
+        }).runtime.dispose()
+      expect(over(2_147_483_647)).not.toThrow()
+      expect(over(2_147_483_648)).toThrow(
+        expect.objectContaining({
+          code: "data.limit-invalid",
+          message: expect.stringContaining(`limits.${name}`) as string,
+        })
+      )
+      expect(over(Number.MAX_SAFE_INTEGER)).toThrow(
+        expect.objectContaining({ code: "data.limit-invalid" })
+      )
+    }
+  )
+
   it("never sends a read queued in the limiter when disposed", async () => {
     const fake = createFakeSource({ objects: OBJECTS, mode: "manual" })
     seed(fake, 1, 2)

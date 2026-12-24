@@ -66,9 +66,10 @@ export type RegisterPageQuery = Exclude<
 >
 
 /**
- * The refusal of a read the limiter never started: it was queued or asked
- * for after {@link ReadLimiter.close}. The core ignores it — its session is
- * already closed.
+ * The refusal of a read of a closed session: the read was queued in the limiter
+ * or asked for after {@link ReadLimiter.close}, or it was sent and the close
+ * aborted its request ({@link CoreSource.close}). The core ignores it — its
+ * session is already closed.
  */
 export class ReadLimiterClosed extends Error {
   constructor() {
@@ -91,7 +92,8 @@ export interface ReadLimiter {
   /**
    * Closes the limiter (session close, `dispose()`): queued tasks never
    * start and reject with {@link ReadLimiterClosed}, as does every later
-   * `run`; tasks in flight finish normally.
+   * `run`. The limiter does not stop a task in flight: the source aborts its
+   * request itself ({@link CoreSource.close}).
    */
   close(): void
 }
