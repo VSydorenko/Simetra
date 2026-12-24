@@ -194,7 +194,9 @@ describe("simetra", () => {
     // (`simetra/data/react`), тож копія мусить бути одна; `errors.ts` —
     // тотожність класу `DataError` між `simetra/data` і `simetra/data/react`)
     // і `channel-grant` (`simetra/server` і `simetra/server/signals`
-    // — `WeakSet` клейма гранту каналів). Тому кожен чанк несе рівно свої
+    // — `WeakSet` клейма гранту каналів), або одне складання без стану, яке
+    // два входи одного яруса ділять навмисно (`card-reader`); кожен такий чанк
+    // названо тут із причиною. Тому кожен чанк несе рівно свої
     // модулі: журнал (`overlay`) чи інший модуль без спільного стану там —
     // код входу, що втік у спільний чанк.
     const CHUNKS: Record<string, string[]> = {

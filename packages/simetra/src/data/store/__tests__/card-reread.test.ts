@@ -117,6 +117,22 @@ describe("reread — прочитано", () => {
     expect(seen.answer).toBe("read")
   })
 
+  it("системне перечитування, яке летить, витіснено: рахується лише нове читання", async () => {
+    const h = harness()
+    const { reader } = await h.loaded()
+    void h.core.revalidate(TASK)
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    const seen = watch(reader.reread())
+    await settle()
+    expect(h.fake.pending).toHaveLength(2)
+    h.fake.take(0).answer()
+    await settle()
+    expect(seen.answer).toBeUndefined()
+    await h.drain()
+    expect(seen.answer).toBe("read")
+  })
+
   it("наступне завантаження вже в черзі іншого виклику: обидві обіцянки осідають ним", async () => {
     const h = harness()
     const { reader } = await h.loaded()
@@ -264,6 +280,33 @@ describe("reread — не прочитано", () => {
     const seen = watch(reader.reread())
     await h.drain()
     expect(seen.answer).toBe("not-read")
+  })
+
+  it("об'єкт став несумісним, поки reread чекає в черзі: відповідь старого читання не рахується", async () => {
+    const h = harness()
+    const { reader } = await h.loaded()
+    reader.refresh()
+    await settle()
+    const seen = watch(reader.reread())
+    h.core.staleClient(TASK)
+    await h.drain()
+    expect(seen.answer).toBe("not-read")
+  })
+
+  it("летить системне перечитування, а шлюз відмовив: осідають обидві обіцянки", async () => {
+    const h = harness()
+    const { reader } = await h.loaded()
+    void h.core.revalidate(TASK)
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    h.core.staleClient(TASK)
+    const first = watch(reader.reread())
+    const second = watch(reader.reread())
+    await settle()
+    // Стан досягнуто: обидві чекають чужого польоту.
+    expect([first.answer, second.answer]).toEqual([undefined, undefined])
+    await h.drain()
+    expect([first.answer, second.answer]).toEqual(["not-read", "not-read"])
   })
 
   it("вимога підтвердження, яку схована вкладка відкладає, лишилась", async () => {
