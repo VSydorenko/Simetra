@@ -4,6 +4,7 @@ import type {
   KnownVersions,
   OrderBy,
   RightsSnapshot,
+  FrozenValues,
 } from "simetra/model"
 import type { DataError, DataStateCode } from "../errors"
 import type { PutResult } from "./object-store"
@@ -27,7 +28,8 @@ export interface ServerRow {
    * absent or `null` — the database has none, so versions compare as usual.
    */
   readonly versionEpoch?: string | null
-  readonly values: Values
+  /** Read only: frozen at every level (`frozenValues`). */
+  readonly values: FrozenValues
   /**
    * Set on a row a `known` marker stands for (`docs/architecture/client-data.md`
    * «Швидкодія»): the held row
@@ -49,7 +51,11 @@ export interface KnownSnapshot {
 /** A row of a tabular section of an owner. */
 export interface SectionLine {
   readonly key: Key
-  readonly values: Values
+  /**
+   * Read only: frozen at every level, as {@link RowView.values}. Change a copy
+   * (`structuredClone(value)`) and pass it to `DataWriter.updateLine`.
+   */
+  readonly values: FrozenValues
 }
 
 /** What a view reads (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»). */
@@ -386,6 +392,11 @@ interface RowWithValues {
    * which is not a protection (`UpdateOptions.versionEpoch`).
    */
   readonly versionEpoch?: string
+  /**
+   * The confirmed values. Read only: frozen at every level, so an in-place
+   * change (`values.tags.push(x)`) throws a `TypeError`. Change a copy
+   * (`structuredClone(value)`) and pass it to `DataWriter.update`.
+   */
   readonly values: Values
   /** The lazy fields read with an older row version (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»). */
   readonly staleFields: readonly string[]

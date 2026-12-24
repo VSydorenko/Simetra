@@ -66,7 +66,8 @@ export interface DataRuntime {
   /**
    * Takes a snapshot before the first render: every view of it is held,
    * loaded and ready. Throws a `DataError`, writing nothing: `data.snapshot-invalid` when
-   * the `format` is unknown, `data.snapshot-subject-mismatch` when
+   * the `format` is unknown or a value of a row has no full copy (the runtime
+   * keeps a copy; the snapshot stays yours), `data.snapshot-subject-mismatch` when
    * `meta.subject` is not this runtime's, `data.hydrate-not-fresh` when the
    * runtime was already hydrated or holds views. Does nothing after `dispose()`. A snapshot of
    * another subject never enters this runtime.

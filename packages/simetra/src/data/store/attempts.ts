@@ -44,6 +44,7 @@ export type AttemptEvent = { readonly attempt: number } & (
 export interface Attempts {
   /** Registers the start and returns the number the reads of the attempt carry. */
   start(kind: AttemptKind, target: AttemptTarget, why: ReadWhy): number
+  /** Reports the end of an attempt once: a later call for it reports nothing. */
   settle(
     attempt: number,
     kind: AttemptKind,
@@ -83,6 +84,9 @@ let next = 0
 
 export function createAttempts() {
   const listeners = new Set<(event: AttemptEvent) => void>()
+  // Спроби без події «осіло»: скасована сторінка осіла ще до своєї відповіді,
+  // і прохід осідання тієї відповіді другої події не дає.
+  const open = new Set<number>()
   const emit = (event: AttemptEvent) => {
     for (const listener of [...listeners]) {
       try {
@@ -95,10 +99,12 @@ export function createAttempts() {
   const attempts: Attempts = {
     start(kind, target, why) {
       const attempt = ++next
+      open.add(attempt)
       emit({ phase: "started", attempt, kind, target, ...why })
       return attempt
     },
     settle(attempt, kind, target, outcome, detail) {
+      if (!open.delete(attempt)) return
       emit({
         phase: "settled",
         attempt,

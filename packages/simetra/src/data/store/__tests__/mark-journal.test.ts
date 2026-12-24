@@ -1,3 +1,4 @@
+import { frozenValues } from "simetra/model"
 import { beforeEach, describe, expect, it } from "vitest"
 import { catalogEntry } from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
@@ -167,9 +168,15 @@ describe("a visible value and the marks that cover its row", () => {
     on.put({ notes: "old" })
     on.hide(K1, true)
     // Сховище взяло інше значення, ніж несла відповідь: гетер дає щоразу нове.
-    const answer = Object.assign(row(K1, 1), { versionEpoch: V })
+    const { values, ...rest } = row(K1, 1)
     const notes = { enumerable: true, get: () => ({}) }
-    Object.defineProperty(answer.values, "notes", notes)
+    const answer = {
+      ...rest,
+      versionEpoch: V,
+      values: frozenValues(
+        Object.defineProperty({ ...values }, "notes", notes)
+      ),
+    }
     on.write((s) => on.store.put(s, answer, on.now(), true))
     expect(found(on.journal)).toEqual(["notes<hideKeys"])
   })
@@ -206,7 +213,10 @@ describe("the lazy value that outlived a move", () => {
 describe("a value without an observed read", () => {
   it("is a violation, also under the write that follows it", () => {
     on.put()
-    on.entry().row = { ...on.entry().row!, values: { title: "forged" } }
+    on.entry().row = {
+      ...on.entry().row!,
+      values: frozenValues({ title: "forged" }),
+    }
     on.write((scope) =>
       on.store.put(scope, partial(K1, 2, { org: S }), on.now(), false)
     )

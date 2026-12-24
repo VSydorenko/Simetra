@@ -9,6 +9,7 @@ import {
   type CommandError,
   type Operation,
   type WriteFate,
+  frozenValues,
 } from "simetra/model"
 import {
   DataError,
@@ -2651,7 +2652,7 @@ export function createOverlay(deps: {
         e.row = {
           ...e.row,
           versionEpoch: heldEpoch(e.row.versionEpoch),
-          values: { ...e.row.values, ...entry.values },
+          values: frozenValues({ ...e.row.values, ...entry.values }),
         }
     }
     dispatch(entry, attempt, admitted)
