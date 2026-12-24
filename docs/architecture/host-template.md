@@ -87,12 +87,12 @@ production, ключі входу агента (`agentOauthKeys` з `simetra/she
 
 Ядро — вхід `simetra/shell/agent-oauth` пакета `simetra`; його будова й правила —
 [П4-F](../superpowers/specs/2026-11-24-p4-f-agents-design.md) §5.4.
-`server/agent-oauth.ts` створює його `createAgentOauth` раз на процес, ліниво;
+`server/agent-oauth.ts` створює його фабрикою `createAgentOauth` раз на процес, ліниво;
 невдалий старт не кешується. Host передає `origin` (`appOrigin()`), `pool` (пул
 ролі auth), `keys` (`agentOauthKeys(process.env)`), `verifySession` (сесія Better
 Auth) і `diagnostics` (приймач журналу процесу). У `server.ts` `withAgentOauth`
-лише віддає шляхи сервера авторизації ядру й вантажить його. Entry вимог ядра не
-несе: захист цих шляхів — у `AgentOauth.fetch`, адреси клієнта ядро не читає.
+лише віддає шляхи сервера авторизації ядру й вантажить його. Вимог до entry ядро не
+ставить: захист цих шляхів — у `AgentOauth.fetch`, адреси клієнта ядро не читає.
 
 Таблиці задає `simetra/shell/agent-oauth/schema.sql`, їх ставить крок
 `db:setup`. Після оновлення пакета `simetra` host повторює `db:setup`: файл
