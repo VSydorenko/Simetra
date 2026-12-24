@@ -1,4 +1,4 @@
-import { readResultFromWire } from "simetra/model"
+import { CommandFailure, readResultFromWire } from "simetra/model"
 import { DataError } from "../../errors"
 import type { FakeReadLog, FakeSource } from "../testing/fake-source"
 import type { Key, MutationStatus, RowView } from "../types"
@@ -532,6 +532,9 @@ const REREAD_CODES: ReadonlySet<string> = new Set([
   "command.unavailable",
   "command.forbidden",
   "command.internal",
+  // У моделі цей код дає лише межа часу запису: доля невідома, ключ
+  // перечитується. Відмову `timeout` самого сервера модель не грає.
+  "command.timeout",
 ])
 
 /**
@@ -624,7 +627,13 @@ export const keyReadsOf = (
     return byKey
       ? [
           {
-            answered: entry.response !== undefined || entry.error !== undefined,
+            // Відповідь одна на запит: готова частина ядру ще не видна, поки
+            // інша частина того самого запиту чекає. Обрив запиту частини
+            // відмовою не є.
+            answered:
+              entry.answered !== undefined ||
+              (entry.error !== undefined &&
+                !(entry.error instanceof CommandFailure)),
             ...(entry.response === undefined || entry.answered === undefined
               ? {}
               : { answer: entry.answered }),

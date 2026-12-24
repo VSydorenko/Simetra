@@ -717,6 +717,15 @@ export interface CoreLimits {
    * raises this limit too, or the client drops reads the server still runs.
    */
   readonly readTimeoutMs: number
+  /**
+   * How long a sent write waits for its answer (default 75 s): past it the
+   * request is aborted and the mutation settles `unknown` (`command.timeout`,
+   * `fate: "unknown"`), because the server may still have run it. Keep it above
+   * the server command budget (`commandBudgetMs`, 60 s by default): a host that
+   * raises that budget raises this limit too, or the client gives up on writes
+   * the server still runs.
+   */
+  readonly runTimeoutMs: number
   readonly keysPerRequest: number
   readonly fullPageSize: number
   /**
@@ -756,6 +765,7 @@ export const DEFAULT_CORE_LIMITS: CoreLimits = Object.freeze({
   viewsMax: 200,
   readParallel: 4,
   readTimeoutMs: 30_000,
+  runTimeoutMs: 75_000,
   keysPerRequest: 200,
   fullPageSize: 200,
   windowPage: 100,

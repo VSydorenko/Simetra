@@ -55,8 +55,8 @@ const ALLOWED: Record<string, string> = {
   "source.ts ran row-value return.operations.row":
     "an element of the run answer, not a state write",
   // Запит `run` несе епоху номера на дріт, а не в сховище.
-  "source.ts  row-spread server.run()": "the epoch of the request",
-  "source.ts  epoch-property server.run().versionEpoch":
+  "source.ts request row-spread server.run()": "the epoch of the request",
+  "source.ts request epoch-property server.run().versionEpoch":
     "the epoch of the request",
   "testing/fake-source.ts runWrite row-spread dataRequestSchema.shape.request.safeParse()":
     "the fake parses the request of a run",
