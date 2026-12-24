@@ -6,12 +6,17 @@ import {
   ATTACHMENTS_TABLE,
   CHECKLIST_TABLE,
   COMMENT_TABLE,
+  GLOBAL_USERS_READER_ID,
   HOURS_TABLES,
+  ORG_KIND_ID,
   ORG_MEMBER_ROLE_ID,
   PROJECT_LEAD_ID,
   ROLE_FILE,
   SUPPORT_ID,
+  TEAM_KIND_ID,
+  TEAM_LEAD_ID,
   compileRights,
+  globalRightsAdmins,
   grant,
   objects,
   policyDomain,
@@ -49,14 +54,26 @@ const TASK = objects(["Document", "Task"])
 /**
  * Домен політик з другим видом скоупу `team` (кейс `users-cross-kind`) і
  * грантами ролей, яких типові файли не мають: контейнерна `ProjectLead`
- * читає задачі свого проєкту, глобальна `Support` — нескоуплені оголошення.
+ * читає задачі свого проєкту, глобальна `Support` — нескоуплені оголошення;
+ * `GlobalUsersReader` читає «Користувачів» на глобальному рівні, а роль
+ * команди `TeamLead` — у своїй команді.
  */
 async function policyModel(): Promise<CompiledModel> {
   const result = await compileRights(
     policyDomain(
       secondScopeKind(),
+      globalRightsAdmins(),
       {
         [ROLE_FILE("ProjectLead")]: { grants: [grant(TASK, ["read"], "any")] },
+        [ROLE_FILE("TeamLead")]: {
+          grants: [
+            grant(
+              objects(["Catalog", "TeamNote"], ["Catalog", "Users"]),
+              ["read"],
+              "any"
+            ),
+          ],
+        },
         [ROLE_FILE("Support")]: {
           grants: [
             grant(objects(["Document", "Announcement"]), ["read"], "any"),
@@ -229,7 +246,87 @@ async function seedPolicies(client: pg.Client): Promise<Seed> {
     })
   }
   await create("a1", "announcement", { date: now })
+  await seedUsersBoundary(client, ids, create, assign)
   return ids
+}
+
+/**
+ * Межа «Користувачів» — в окремих тенантах, щоб її актори не змінювали множин
+ * решти кейсів. Рядові учасники: `inC` лише в C, `inD` лише в D; решта — в
+ * обох. `reader` має `OrgMember` (`read@any` на «Користувачах») лише в C,
+ * `global` — глобальну роль читання, `owner` — у C кастомну роль на `OrgMember`
+ * з `deny read@any`, тож лише `own`, а в D — `OrgMember`. Організація й команда
+ * E мають рівні id: `both` і `teamReader` — учасники обох, перший має право
+ * лише в організації, другий — лише в команді.
+ */
+async function seedUsersBoundary(
+  client: pg.Client,
+  ids: Seed,
+  create: (
+    key: string,
+    table: string,
+    values?: Record<string, unknown>
+  ) => Promise<void>,
+  assign: (member: string, a: Assignment) => Promise<void>
+): Promise<void> {
+  for (const user of [
+    "inC",
+    "inD",
+    "reader",
+    "global",
+    "owner",
+    "both",
+    "inOrg",
+    "inTeam",
+    "teamReader",
+  ])
+    ids[user] = await signUp(client)
+  for (const org of ["C", "D", "E"]) await create(org, "organization")
+  for (const [user, org] of [
+    ["inC", "C"],
+    ["inD", "D"],
+    ["reader", "C"],
+    ["reader", "D"],
+    ["global", "C"],
+    ["global", "D"],
+    ["owner", "C"],
+    ["owner", "D"],
+    ["both", "E"],
+    ["inOrg", "E"],
+    ["teamReader", "E"],
+  ] as const)
+    await create(`${user}@${org}`, "org_member", {
+      org_id: ids[org],
+      user_id: ids[user],
+    })
+  await insert(client, "team", { id: ids.E })
+  for (const user of ["both", "inTeam", "teamReader"])
+    await create(`${user}@teamE`, "team_member", {
+      team_id: ids.E,
+      user_id: ids[user],
+    })
+  await create("denyUsersRead", "org_roles", {
+    org_id: ids.C,
+    archetype: ORG_MEMBER_ROLE_ID,
+  })
+  await insert(
+    client,
+    "org_roles_delta",
+    orgDeltaRow(ids.C!, ids.denyUsersRead!, 1, ["deny", "users", "read", "any"])
+  )
+  await assign("reader@C", { archetype: ORG_MEMBER_ROLE_ID })
+  await assign("owner@C", { customRole: ids.denyUsersRead })
+  await assign("owner@D", { archetype: ORG_MEMBER_ROLE_ID })
+  await assign("both@E", { archetype: ORG_MEMBER_ROLE_ID })
+  await insert(client, "team_role_assignments", {
+    team_id: ids.E,
+    ...assignmentRow(ids["teamReader@teamE"]!, { archetype: TEAM_LEAD_ID }),
+  })
+  await insert(
+    client,
+    "global_role_assignments",
+    assignmentRow(ids.global!, { archetype: GLOBAL_USERS_READER_ID })
+  )
 }
 
 /** Значення колонки рядків запиту як множина тексту. */
@@ -238,6 +335,7 @@ const values = (sql: string) =>
 const TASKS_READ = values("SELECT id FROM public.task")
 const COMMENTS_READ = values(`SELECT id FROM public.${COMMENT_TABLE}`)
 const DEVICES_READ = values("SELECT parent_id FROM public.users_devices")
+const USERS_READ = values("SELECT id FROM public.users")
 
 /** Перевірка: користувач, запит з одним значенням `v`, ключі засіву. */
 type Check = [user: string, sql: string, expected: string[]]
@@ -257,19 +355,56 @@ const CASES: [name: string, checks: Check[]][] = [
       ["m1", values("SELECT id FROM public.announcement"), []],
     ],
   ],
+  ["users-cross-tenant", [["m1", USERS_READ, ["m1", "m2", "m3", "m4", "m6"]]]],
+  // Право читання діє лише у своєму скоупі: рядове членство в іншому його
+  // учасників не відкриває. ТЧ має ту саму межу; `m5` — позитивний контроль.
   [
-    "users-cross-tenant",
+    "users-right-in-another-scope",
     [
-      [
-        "m1",
-        values("SELECT id FROM public.users"),
-        ["m1", "m2", "m3", "m4", "m6"],
-      ],
+      ["m6", USERS_READ, ["m5", "m6"]],
+      ["m6", DEVICES_READ, ["m5"]],
     ],
   ],
   [
+    "users-right-in-one-scope",
+    [["reader", USERS_READ, ["inC", "reader", "global", "owner"]]],
+  ],
+  // Глобальне право — усі мої скоупи й лише вони
+  [
+    "users-global-right",
+    [["global", USERS_READ, ["inC", "inD", "reader", "global", "owner"]]],
+  ],
+  // `own` рівня скоупу учасників не відкриває. Перші дві перевірки — що стан
+  // досягнуто: у C є лише `own`, `any` — лише в D.
+  [
+    "users-own-right",
+    [
+      ["owner", set("simetra.rights_own('read', 'users')"), ["C", "D"]],
+      ["owner", set("simetra.rights_any('read', 'users')"), ["D"]],
+      ["owner", USERS_READ, ["inD", "reader", "global", "owner"]],
+    ],
+  ],
+  // Членство без права відкриває лише себе
+  ["users-no-right", [["x3", set("simetra.rights_visible_users()"), ["x3"]]]],
+  // Рівні id скоупів різних видів: право в організації відкриває лише її
+  // учасників, право в команді — лише учасників команди. Перевірка членства —
+  // що актор справді учасник обох видів.
+  [
     "users-cross-kind",
-    [["x3", set("simetra.rights_visible_users()"), ["x3", "x4"]]],
+    [
+      [
+        "both",
+        set(`simetra.rights_my_members('${TEAM_KIND_ID}'::uuid)`),
+        ["both@teamE"],
+      ],
+      ["both", USERS_READ, ["both", "inOrg", "teamReader"]],
+      [
+        "teamReader",
+        set(`simetra.rights_my_members('${ORG_KIND_ID}'::uuid)`),
+        ["teamReader@E"],
+      ],
+      ["teamReader", USERS_READ, ["both", "inTeam", "teamReader"]],
+    ],
   ],
   [
     "tabular",

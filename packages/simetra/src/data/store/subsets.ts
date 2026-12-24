@@ -19,12 +19,14 @@ import { includeKeys, refsOf } from "./include"
 import { changesObjectOf, lazyFieldStale, visibleRow } from "./object-store"
 import { sectionLinesStale } from "./section-store"
 import {
+  cancelPages,
   diffOwn,
   readForm,
   readGated,
   readWindowMore,
   requireConfirmation,
   type GatedRead,
+  type PageRead,
   type ReaderTarget,
   type ServiceTarget,
   type StoreOps,
@@ -641,6 +643,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       s.form.object.sections.get(s.form.spec.owner, s.form.spec.section) !==
         undefined)
 
+  /** Чому відповідь вигляду чи його сторінки вже нікому писати. */
+  const lostOutcome = (s: Subset): SettleOutcome =>
+    !session.token().valid ? "closed" : !s.alive ? "evicted" : "after-purge"
+
   /**
    * Осідання відповіді вигляду чи сторінки одним проходом (ядро даних
    * «Осідання»). Спільне для обох точок — тут; відмінності — клітинки виду
@@ -667,12 +673,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     return settlePass<ViewEntry, SettleDetail>(session, [entry], {
       token: required(flight.token, "its token"),
       what,
-      lost: () =>
-        !session.token().valid
-          ? "closed"
-          : !s.alive
-            ? "evicted"
-            : "after-purge",
+      lost: () => lostOutcome(s),
       refused: (error) => error instanceof ReadLimiterClosed,
       failureDetail: failureOf,
       beforeGate: extra.beforeGate,
@@ -980,9 +981,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     // чи `purge` прибирає його з `paging`, і пізня відповідь нічого не пише:
     // вона могла б принести рядок, якого на мить `purge` у сховищі не було.
     const generation = ++pageGenerations
-    const page: { readonly generation: number; epoch: number | undefined } = {
+    const page: PageRead = {
       generation,
       epoch: undefined,
+      settleLost: () => {},
     }
     s.paging.set(direction, page)
     const token = session.childToken(
@@ -1008,6 +1010,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       const { why } = permit
       const lease = ctx.source.lease()
       const number = ctx.attempts.start("page", target, why)
+      page.settleLost = () =>
+        ctx.attempts.settle(number, "page", target, lostOutcome(s))
       const flight = permit.flight({
         attempt: number,
         caller: s,
@@ -1944,7 +1948,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.layout = []
         s.layoutSet = new Set()
         s.window = undefined
-        s.paging.clear()
+        cancelPages(s)
       }
       for (const cache of idleCaches.values()) delete cache.snapshot
       idleCaches.clear()

@@ -34,6 +34,15 @@ export interface O2Input {
    * вимогою, а не з доказом. Без нього рядок вважається живим.
    */
   readonly rowAlive?: (object: string, key: string) => boolean
+  /**
+   * Що сховище тримало за ключем, коли спроба осіла застосованою: версія рядка, `"removed"` — прийнята відповідь
+   * «рядка немає», `undefined` — ні того, ні того (і схований рядок).
+   */
+  readonly storedVersion: (
+    attempt: number,
+    object: string,
+    key: string
+  ) => number | "removed" | undefined
   /** Скільки кроків `suspend` зробила модель (лічильник, не мить). */
   readonly suspends?: number
   /**
@@ -250,6 +259,33 @@ export function eventNames(event: StampedEvent, target: SyncTarget): boolean {
   )
 }
 
+/**
+ * Читання вигляду, що тримає рядок ціллю `include`, закриває борг рядка, лише
+ * коли його запит цю ціль справді просив, полем `include` чи частиною за ключем
+ * (так просить перечитування): строк у `sync()` — обіцянка ядра, а
+ * запит — доказ, що її виконано.
+ */
+function asksIncluded(
+  event: StampedEvent,
+  target: SyncTarget,
+  log: Log
+): boolean {
+  if (target.kind !== "row" || event.target.kind !== "view") return false
+  const at = `${target.object}\u0000${target.key}`
+  if (event.heldIncluded?.includes(at) !== true) return false
+  return log.some(
+    (part) =>
+      part.request === event.journal &&
+      part.query !== undefined &&
+      (objectName(part.query) === target.object
+        ? queryNames(part.query, target.key)
+        : event.target.kind === "view" &&
+          objectName(part.query) === event.target.object &&
+          "include" in part.query &&
+          (part.query.include?.length ?? 0) > 0)
+  )
+}
+
 const objectName = (query: ReadQuery) =>
   `${query.object.kind}.${query.object.name}`
 
@@ -325,17 +361,15 @@ const startedInWindow = (w: Window, target: SyncTarget): boolean =>
       w.attempts.some((b) => b.phase === "started" && b.attempt === a.attempt)
   )
 
-/** Запит читає ключ шапки: за `id`, за `ref in […]` чи списком без відбору. */
-const queryCovers = (
-  query: NonNullable<Window["log"][number]["query"]>,
-  object: string,
+/** Запит називає ключ: за `id` чи за `ref in […]`. */
+const queryNames = (
+  query: NonNullable<Log[number]["query"]>,
   key: string
 ): boolean => {
-  if (`${query.object.kind}.${query.object.name}` !== object) return false
   if ("id" in query) return query.id === key
   const where = "where" in query ? query.where : undefined
-  if (where === undefined) return true
   return (
+    where !== undefined &&
     "op" in where &&
     where.attribute === "ref" &&
     where.op === "in" &&
@@ -345,10 +379,42 @@ const queryCovers = (
 }
 
 /**
+ * Відповідь `entry` про рядок `key` об'єкта, яку сховище прийняло
+ * (`docs/architecture/client-data.md` «Сховища, власність рядка й версія»,
+ * «Відсутній рядок»). Рядок прийшов: сховище тримає саме ту версію (маркер
+ * `known` версії не несе — досить рядка). «Рядка немає»: успішна відповідь на
+ * запит, що називав ключ, і слот `removed`; список без ключа відсутності не
+ * доводить, бо його могла обрізати межа. Самого тексту запиту не досить:
+ * читання за ключем могло рядка не принести, а сторінка — принести.
+ */
+const answerStored = (
+  w: Window,
+  attempt: number,
+  entry: Log[number],
+  object: string,
+  key: string
+): boolean => {
+  if (entry.query === undefined || entry.error !== undefined) return false
+  if (objectName(entry.query) !== object) return false
+  const got = deliveredRows([entry], w.input.fake.index).get(
+    `${object}\u0000${key}`
+  )
+  const stored = w.input.storedVersion(attempt, object, key)
+  if (got === undefined)
+    return (
+      entry.response !== undefined &&
+      stored === "removed" &&
+      queryNames(entry.query, key)
+    )
+  return typeof stored === "number" && (got === Infinity || got === stored)
+}
+
+/**
  * Доказ (б) рядка 20 (`settleFlight` — `coversHeader`): застосоване
- * читання ІНШОГО польоту стартувало у вікні й його запит покриває ключ шапки
- * власника. Те, що після нього ціль повна за предикатом, оракул не бачить —
- * це частина переходу, яку судять його unit-тести; тут лише спостережуване.
+ * читання ІНШОГО польоту, і сторінка теж, стартувало у вікні, його відповідь
+ * принесла шапку власника, і сховище її прийняло. Те, що після нього ціль повна
+ * за предикатом, оракул не бачить — це частина переходу, яку судять його
+ * unit-тести; тут лише спостережуване.
  */
 const headerCovered = (w: Window, target: SyncTarget): boolean => {
   if (target.kind !== "view") return false
@@ -360,7 +426,6 @@ const headerCovered = (w: Window, target: SyncTarget): boolean => {
     (a) =>
       a.phase === "settled" &&
       a.outcome === "applied" &&
-      a.kind !== "page" &&
       a.target.id !== target.id &&
       started(a.attempt) &&
       w.events.some(
@@ -369,10 +434,7 @@ const headerCovered = (w: Window, target: SyncTarget): boolean => {
           w.log.some(
             (p) =>
               p.request === e.journal &&
-              p.response !== undefined &&
-              p.error === undefined &&
-              p.query !== undefined &&
-              queryCovers(p.query, target.object, header)
+              answerStored(w, a.attempt, p, target.object, header)
           )
       )
   )
@@ -661,11 +723,12 @@ export function createO2(): O2 {
   let attemptsSeen = 0
 
   /** Читання цілі стартувало: сторінка вигляду не рахується (вона підтверджує лише себе). */
-  const startedRead = (e: StampedEvent, target: SyncTarget) =>
-    eventNames(e, target) && e.target.kind !== "page"
+  const startedRead = (e: StampedEvent, target: SyncTarget, log: Log) =>
+    (eventNames(e, target) && e.target.kind !== "page") ||
+    asksIncluded(e, target, log)
   /** Читання цілі й осіло, не збоєм: для вигляду — спроба завантаження чи перечитування. */
-  const settledRead = (e: StampedEvent, target: SyncTarget) =>
-    startedRead(e, target) &&
+  const settledRead = (e: StampedEvent, target: SyncTarget, log: Log) =>
+    startedRead(e, target, log) &&
     (target.kind !== "view" ||
       (e.attempt !== undefined &&
         outcomes.has(e.attempt) &&
@@ -733,7 +796,9 @@ export function createO2(): O2 {
         continue
       }
       if (
-        events.slice(promise.since).some((e) => startedRead(e, state.target))
+        events
+          .slice(promise.since)
+          .some((e) => startedRead(e, state.target, fake.log))
       ) {
         obligations.delete(key)
         continue
@@ -879,7 +944,11 @@ export function createO2(): O2 {
         // Умова триває, доки вкладку не показано; після показу читання рядка чи
         // його тримача мусить стартувати в межах інтервалу плюс паузи збоїв.
         if (input.tabHidden !== false) continue
-        if (events.slice(f.sinceEvent).some((e) => startedRead(e, target))) {
+        if (
+          events
+            .slice(f.sinceEvent)
+            .some((e) => startedRead(e, target, fake.log))
+        ) {
           followUps.delete(key)
           continue
         }
@@ -935,7 +1004,9 @@ export function createO2(): O2 {
         f.holderSince = undefined
         continue
       }
-      if (events.slice(f.sinceEvent).some((e) => settledRead(e, target))) {
+      if (
+        events.slice(f.sinceEvent).some((e) => settledRead(e, target, fake.log))
+      ) {
         followUps.delete(key)
         continue
       }
