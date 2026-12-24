@@ -180,7 +180,8 @@ function slotOf(
     ...(e.lazyVersions.size === 0 ? {} : { lazy }),
     ...(Object.keys(lazyIn).length === 0 ? {} : { lazyIn }),
     // Чотири позначки `stale` рядка (`client-data.md` «Сховища, власність рядка й версія», «Сховища») не переносяться — їхні епохи
-    // належать серверній сесії; рядок іде з однією ознакою.
+    // належать серверній сесії; рядок іде з однією
+    // ознакою «відомо, що є новіше»; розрив каналу її не ставить.
     ...(rowOutdated(e) ? { stale: true as const } : {}),
   }
   return Object.keys(extra).length === 0 ? [values] : [values, extra]
