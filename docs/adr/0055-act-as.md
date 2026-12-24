@@ -2,6 +2,7 @@
 
 Status: accepted 2026-10-17
 Decided by: owner
+Amended 2026-12-24: виняток із «агент має права користувача» — прийнятих таблиць агент не дістає ([ADR-0208](0208-agent-session-does-not-reach-adopted-tables.md))
 Spec: [Права](../architecture/rights.md) «Act-as і закріплення», «Відомі обмеження»; спека прав `4bf37418b:docs/superpowers/specs/2026-10-17-rights-design.md` §2 (Рх12, Рх22)
 
 ## Context
