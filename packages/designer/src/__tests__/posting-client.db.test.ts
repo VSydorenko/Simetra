@@ -187,6 +187,31 @@ describe("a lost answer of a posting command of the client", () => {
     data.dispose()
   })
 
+  // Рядка сховище не має, епохи версій ще ніхто не дав: склад вирішує
+  // перечитування, а факти об'єкта й колонка переходу — зі справжнього каталогу.
+  it("a save of a posted row the client has not read posts it again", async () => {
+    const { data, writer, runs } = client("c")
+    const { id, hours } = await draft()
+    await commands.run(sessionOf(env.users.c!), {
+      action: "post",
+      object: REPORT,
+      id,
+      expectedVersion: await versionOf("task_report", id),
+    })
+    const saved = writer.perform(
+      "Document.TaskReport",
+      "update",
+      { key: id, expectedVersion: await versionOf("task_report", id) },
+      { values: { date: "2031-02-02T00:00:00.000Z" } }
+    )
+    expect(await saved.settled).toMatchObject({ ok: true })
+    expect(runs.map((run) => run.batch?.map((op) => op.action))).toEqual([
+      ["update", "post"],
+    ])
+    expect(await hours()).toEqual(["1:10.00", "10.00"])
+    data.dispose()
+  })
+
   it("[create, post]: the repeat with the same key is refused exists; there is one document", async () => {
     const { data, writer, runs, port } = client("w")
     const place = await region()

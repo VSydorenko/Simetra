@@ -319,6 +319,60 @@ describe("post over an own mutation that has not settled", () => {
     expect(t.stored().values).toMatchObject({ title: "one", posted: true })
   })
 
+  // Повтор шле версію, від якої людина проводила: правка, що стала `ok` після
+  // неї, для сервера — інша версія рядка.
+  it("retry over a newer edit that settled ok is an honest conflict and keeps the input", async () => {
+    const t = await opened(false)
+    t.port.refuse = BUSY
+    const post = t.perform("post", { title: "one" })
+    await post.settled
+    await settle()
+    t.port.refuse = undefined
+    expect(await codeOf(t.perform("update", { notes: "two" }))).toBe("ok")
+    await settle()
+    expect(await codeOf(retryOf(post)!()!)).toBe("command.conflict")
+    await settle()
+    expect(t.stored().values).toMatchObject({ title: "t1", posted: false })
+    expect(shown(rowOf(t.card)).fields.title).toMatchObject({
+      state: "conflict",
+      value: "one",
+    })
+    // Вихід: нове проведення від свіжої версії проходить одразу, без «Скасувати»,
+    // і саме знімає відмову, поля якої несе.
+    expect(await codeOf(t.perform("post", { title: "one" }))).toBe("ok")
+    await settle()
+    expect(t.stored().values).toMatchObject({
+      title: "one",
+      notes: "two",
+      posted: true,
+    })
+    const after = shown(rowOf(t.card))
+    expect(after.fields.title).toBeUndefined()
+    expect(after.mutation).toBeUndefined()
+  })
+
+  it("an attempt cancelled in flight still holds a new post back: its run may write", async () => {
+    const t = await opened(false)
+    t.port.hold = true
+    const save = t.perform("update", { title: "first" })
+    await settle()
+    const at = t.target()
+    // «Скасувати» в польоті дає лише рядок, якого вже немає у вигляді.
+    t.fake.setVisibleScopes([])
+    t.card.refresh()
+    await settle()
+    const status = statusOf(save)
+    expect(status.state === "pending" && status.cancel?.()).toBe(true)
+    const post = t.perform("post", { title: "second" }, at)
+    expect(statusOf(post)).toMatchObject({
+      state: "refused",
+      error: { code: "data.key-busy" },
+    })
+    t.port.release()
+    await settle()
+    expect(t.wire()).toEqual([["update"]])
+  })
+
   it("unpost waits in the queue instead: it fixes no input", async () => {
     const t = await opened(true)
     t.port.hold = true

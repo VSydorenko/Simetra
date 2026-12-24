@@ -6,6 +6,7 @@ import { modelRun, pinRandomness, settleRuns } from "./core-support"
 import { MARK_STEPS } from "./journal-oracle-mark"
 import { runHeader, runJournal } from "./journal-oracle-runs"
 import { JOURNAL_STEPS } from "./journal-oracle-steps"
+import { POSTING_STEP, runPosting } from "./posting-model"
 import { fixedRun } from "../../../../test/property-run"
 
 /*
@@ -79,6 +80,12 @@ it("a run of the journal model draws nothing at all", async () => {
     await runJournal(steps, false)
     await runHeader(steps, false)
   }
+  expect(drawn).toEqual({ random: 0, ids: 0 })
+})
+
+it("a run of the posting model draws nothing at all", async () => {
+  const steps = fc.array(POSTING_STEP, { minLength: 40, maxLength: 40 })
+  for (const run of fc.sample(steps, fixedRun(1, 60))) await runPosting(run)
   expect(drawn).toEqual({ random: 0, ids: 0 })
 })
 
