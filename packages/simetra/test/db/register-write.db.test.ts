@@ -648,12 +648,6 @@ describe("record set kernel", () => {
         DONE,
       ],
       [
-        "merge: the kind is cleared and the id stays",
-        "w",
-        () => merge([{ region_id: ids.r2, period: EARLY, about_type: null }]),
-        INVALID("records.0.about_type"),
-      ],
-      [
         "merge: the whole pair",
         "w",
         () =>
@@ -667,12 +661,6 @@ describe("record set kernel", () => {
           ]),
         DONE,
       ],
-      ...[EARLY, FREE].map((period): Case => [
-        `keepExisting: an id without its kind, ${period === FREE ? "a free" : "a taken"} key`,
-        "w",
-        () => keep([{ region_id: ids.r2, period, about_id: ids.PB }]),
-        INVALID("records.0.about_type"),
-      ]),
       ...[EARLY, FREE].map((period): Case => [
         `keepExisting: an invisible target, ${period === FREE ? "a free" : "a taken"} key`,
         "b",

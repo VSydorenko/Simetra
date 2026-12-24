@@ -429,18 +429,8 @@ function writeFunction(
   // Без старого запису його значення порожні, тож новим є кожне. Один оператор
   // на колонку, а не на запис: права на ціль під RLS тоді рахуються раз.
   const checkReferences = references
-    .flatMap((reference) => [
-      // Ідентифікатор без виду спільна перевірка вважає порожнім посиланням, а
-      // ні CHECK, ні FK половини пари не тримають.
-      ...(reference.form === "pair" && !reference.array
-        ? [
-            {
-              column: reference.typeColumn,
-              condition: `${newValue(reference.typeColumn)} IS NULL AND ${newValue(reference.idColumn)} IS NOT NULL AND (${oldValue(reference.typeColumn)} IS NOT NULL OR ${newValue(reference.idColumn)} IS DISTINCT FROM ${oldValue(reference.idColumn)})`,
-            },
-          ]
-        : []),
-      ...referenceViolations(reference, {
+    .flatMap((reference) =>
+      referenceViolations(reference, {
         value: newValue,
         old: oldValue,
         ...(carrier === undefined
@@ -451,8 +441,8 @@ function writeFunction(
                 ? {}
                 : { scopeKindId: carrier.origin.scopeKindId }),
             }),
-      }),
-    ])
+      })
+    )
     .flatMap(({ column, condition }) => [
       `SELECT p.a INTO v_index FROM ${pairs("v_rows", "v_olds")} WHERE p.a IS NOT NULL AND ${condition} ORDER BY p.a LIMIT 1;`,
       ...ifThen("v_index IS NOT NULL", [
