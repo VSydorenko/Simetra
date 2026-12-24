@@ -135,28 +135,43 @@ function combineStatus(
   return "ready"
 }
 
-/** The composition of a card: the only one, for the hook and for {@link cardReader}. */
+/**
+ * The composition of a card: the only one, for the hook and for
+ * {@link cardReader}. `id: null` (only the hook passes it) — there is no row to
+ * read: no view, with a live core or without one.
+ */
 export function cardStore(
   core: CoreSession | undefined,
   reason: CloseReason | undefined,
-  { object, id, tabularSections: sections = [] }: CardInput
+  {
+    object,
+    id,
+    tabularSections: sections = [],
+  }: Omit<CardInput, "id"> & { readonly id: string | null }
 ): CardReader {
-  const specs: readonly ViewSpec[] = [
-    { kind: "card", object, key: id },
-    ...sections.map((section) => ({
-      kind: "section" as const,
-      object,
-      owner: id,
-      section,
-    })),
-  ]
+  const specs: readonly ViewSpec[] =
+    id === null
+      ? []
+      : [
+          { kind: "card", object, key: id },
+          ...sections.map((section) => ({
+            kind: "section" as const,
+            object,
+            owner: id,
+            section,
+          })),
+        ]
+  // Без ключа виглядів немає й без ядра: його `loading` тут був би чеканням
+  // нічого.
   const views =
-    core === undefined
-      ? noViews(reason)
-      : combineViews(specs.map((spec) => core.view(spec)))
+    core !== undefined
+      ? combineViews(specs.map((spec) => core.view(spec)))
+      : id === null
+        ? combineViews([])
+        : noViews(reason)
 
   function snapshotOf(snapshots: readonly ViewSnapshot[]): CardSnapshot {
-    const row = snapshots[0]!.rows[0]
+    const row = snapshots[0]?.rows[0]
     const tabularSections: Record<string, CardSection> = {}
     sections.forEach((name, i) => {
       const section = snapshots[i + 1]?.section
@@ -176,8 +191,12 @@ export function cardStore(
     // `replace`). Живість судить токен, а не `signal`: слухачі знімка закриття
     // читають картку ще до `abort`.
     const alive = core?.token().valid === true ? core : undefined
-    const writable: WritableAnswer =
-      alive === undefined ? "stale-client" : alive.writable(object, id)
+    const answer = (field?: string): WritableAnswer => {
+      if (id === null) return "stale-row"
+      if (alive === undefined) return "stale-client"
+      return alive.writable(object, id, field)
+    }
+    const writable = answer()
     const failed = snapshots.find((s) => s.error !== undefined)
     const closed = snapshots.find((s) => s.reason !== undefined)
     return {
@@ -188,10 +207,7 @@ export function cardStore(
         ? {}
         : { versionEpoch: live.versionEpoch }),
       writable,
-      fieldWritable: (field) =>
-        alive === undefined
-          ? "stale-client"
-          : alive.writable(object, id, field),
+      fieldWritable: answer,
       editable: writable === "ok",
       status: combineStatus(snapshots, row !== undefined),
       ...(failed?.error === undefined ? {} : { error: failed.error }),
@@ -212,8 +228,8 @@ export function cardStore(
       return last.card
     },
     now() {
-      const header = views.handles[0]?.getSnapshot() ?? views.getSnapshot()[0]!
-      return { row: header.rows[0], purged: header.status === "purged" }
+      const header = views.handles[0]?.getSnapshot() ?? views.getSnapshot()[0]
+      return { row: header?.rows[0], purged: header?.status === "purged" }
     },
     refresh() {
       for (const handle of views.handles) handle.refresh()
