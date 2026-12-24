@@ -8,8 +8,11 @@ const SIGNING_KEY_VARIABLE = "SIMETRA_AGENT_OAUTH_SIGNING_KEY"
 // Ключ cookie коротший за 32 символи легко перебрати
 const COOKIE_KEY_MIN_LENGTH = 32
 
-/** Спільний текст двох відмов production без ключів: розбору оточення й самого ядра. */
-export const KEYS_REQUIRED = `${COOKIE_KEYS_VARIABLE} and ${SIGNING_KEY_VARIABLE} are required in production`
+/**
+ * Спільний початок двох відмов production без ключів: розбору оточення й
+ * самого ядра. Кінець речення й код додає кожна з них.
+ */
+export const KEYS_REQUIRED = `${COOKIE_KEYS_VARIABLE} and ${SIGNING_KEY_VARIABLE} are required in production: keys made by the process are lost on restart and differ between instances. Set both variables`
 
 // Невідповідний `x` опублікував би ключ, яким жоден токен не перевіряється.
 // Перевірка синхронна: асинхронна відмова плагіна старту процес host-а не
@@ -53,7 +56,8 @@ export function checkedKeys(value: unknown, names: KeyNames): AgentOauthKeys {
   if (
     !Array.isArray(cookieKeys) ||
     cookieKeys.length === 0 ||
-    !cookieKeys.every(
+    // Копія, бо `every` оминає пропущені позиції списку
+    ![...cookieKeys].every(
       (k): k is string =>
         typeof k === "string" && k.length >= COOKIE_KEY_MIN_LENGTH
     )
@@ -90,11 +94,13 @@ const fieldsOf = (value: unknown): Record<string, unknown> =>
     : {}
 
 // Помилка `JSON.parse` цитує вхід, тож далі вона не йде
-function parseVariable(name: string, raw: string): unknown {
+function parseVariable(name: string, raw: string, form: string): unknown {
   try {
     return JSON.parse(raw)
   } catch {
-    throw new Error(`${name} is not valid JSON`)
+    throw new Error(
+      `${name} is not valid JSON: the variable holds ${form}. Set it to the output of JSON.stringify, and check that the shell or the env file keeps the quotes. (agent-oauth.keys-invalid)`
+    )
   }
 }
 
@@ -115,18 +121,27 @@ export function agentOauthKeys(
   const hasCookie = cookie !== undefined && cookie !== ""
   const hasSigning = signing !== undefined && signing !== ""
   if (!hasCookie && !hasSigning) {
-    if (env.NODE_ENV === "production") throw new Error(KEYS_REQUIRED)
+    if (env.NODE_ENV === "production")
+      throw new Error(`${KEYS_REQUIRED}. (agent-oauth.keys-required)`)
     return undefined
   }
   if (!hasCookie || !hasSigning) {
     throw new Error(
-      `${COOKIE_KEYS_VARIABLE} and ${SIGNING_KEY_VARIABLE} must be set together or not at all`
+      `${COOKIE_KEYS_VARIABLE} and ${SIGNING_KEY_VARIABLE} must be set together or not at all: the authorization server needs both keys. Set ${hasCookie ? SIGNING_KEY_VARIABLE : COOKIE_KEYS_VARIABLE} too; production requires both. (agent-oauth.keys-required)`
     )
   }
   return checkedKeys(
     {
-      cookieKeys: parseVariable(COOKIE_KEYS_VARIABLE, cookie),
-      signingKey: parseVariable(SIGNING_KEY_VARIABLE, signing),
+      cookieKeys: parseVariable(
+        COOKIE_KEYS_VARIABLE,
+        cookie,
+        "a JSON array of strings"
+      ),
+      signingKey: parseVariable(
+        SIGNING_KEY_VARIABLE,
+        signing,
+        "a private Ed25519 JWK as a JSON object"
+      ),
     },
     VARIABLES
   )

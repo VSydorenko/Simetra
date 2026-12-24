@@ -27,7 +27,7 @@ function ephemeralKeys(sink: DiagnosticSink): AgentOauthKeys {
   // який передав `undefined` повз `agentOauthKeys`, у production не стартує
   if (process.env.NODE_ENV === "production")
     throw new Error(
-      `${KEYS_REQUIRED}: keys made by the process are lost on restart and differ between instances. Set both variables and pass agentOauthKeys(process.env) as keys of createAgentOauth. (agent-oauth.keys-required)`
+      `${KEYS_REQUIRED} and pass agentOauthKeys({ ...process.env, NODE_ENV: process.env.NODE_ENV }) as keys of createAgentOauth. (agent-oauth.keys-required)`
     )
   if (ephemeral !== undefined) return ephemeral
   // Подія несе лише ім'я: текст про змінні й перезапуск клієнтів ШІ був у

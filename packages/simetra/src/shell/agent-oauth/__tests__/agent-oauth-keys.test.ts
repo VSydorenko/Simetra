@@ -53,6 +53,44 @@ describe("agentOauthKeys (Р-F4-1)", () => {
     ).toThrow(COOKIE)
   })
 
+  // Початок тексту — що не так, кінець — код; між ними правило й виправлення
+  it.each<[string, Record<string, string>, RegExp]>([
+    [
+      "production without both variables",
+      { NODE_ENV: "production" },
+      /^\S+ and \S+ are required in production: .+ \(agent-oauth\.keys-required\)$/,
+    ],
+    [
+      "production without the signing key",
+      { NODE_ENV: "production", [COOKIE]: "[]" },
+      /must be set together or not at all: .+ Set SIMETRA_AGENT_OAUTH_SIGNING_KEY too.+ \(agent-oauth\.keys-required\)$/,
+    ],
+    [
+      "development without the cookie keys",
+      { NODE_ENV: "development", [SIGNING]: "{}" },
+      /must be set together or not at all: .+ Set SIMETRA_AGENT_OAUTH_COOKIE_KEYS too.+ \(agent-oauth\.keys-required\)$/,
+    ],
+    [
+      "cookie keys that are not JSON",
+      { [COOKIE]: "not-json-value", [SIGNING]: "{}" },
+      /^SIMETRA_AGENT_OAUTH_COOKIE_KEYS is not valid JSON: .+ \(agent-oauth\.keys-invalid\)$/,
+    ],
+    [
+      "a signing key that is not JSON",
+      { [COOKIE]: "[]", [SIGNING]: "not-json-value" },
+      /^SIMETRA_AGENT_OAUTH_SIGNING_KEY is not valid JSON: .+ \(agent-oauth\.keys-invalid\)$/,
+    ],
+  ])("names the rule, the fix and the code for %s", (_name, env, text) => {
+    let message = ""
+    try {
+      agentOauthKeys(env)
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toMatch(text)
+    expect(message).not.toContain("not-json-value")
+  })
+
   it("names no cookie key in the refusal", () => {
     const cookie = "cookie-key-of-31-characters-abc"
     let message = ""
@@ -147,6 +185,10 @@ describe("host.agent-oauth-ephemeral-keys", () => {
     vi.stubEnv("NODE_ENV", "production")
     expect(() => providerKeys(undefined, sink)).toThrow(
       /agent-oauth\.keys-required/
+    )
+    // Порада веде до форми, яку бачить і збірка з підставленим літералом
+    expect(() => providerKeys(undefined, sink)).toThrow(
+      "agentOauthKeys({ ...process.env, NODE_ENV: process.env.NODE_ENV })"
     )
     expect(sink).not.toHaveBeenCalled()
     vi.stubEnv("NODE_ENV", "development")

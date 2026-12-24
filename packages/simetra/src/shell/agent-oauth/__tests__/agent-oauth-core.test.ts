@@ -140,6 +140,11 @@ describe("createAgentOauth", () => {
       "keys.cookieKeys",
     ],
     [
+      "a list of cookie keys with a hole",
+      (keys) => ({ ...keys, cookieKeys: new Array(1) }),
+      "keys.cookieKeys",
+    ],
+    [
       "a public signing key",
       (keys) => ({
         ...keys,
