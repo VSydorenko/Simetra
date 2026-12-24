@@ -2247,6 +2247,83 @@ describe("core model regressions", () => {
       )
     )
   }
+  // `return` читає молодий вигляд лише за вимогою, яка нікого не чекає
+  // (`client-data.md` «Ціль і вимога»): у паузі збою й поки летить сторінка
+  // вимога вигляду не виправдовує, і зайве читання суддя ловить.
+  it.each<{
+    waits: string
+    jitter: number
+    profile: Profile
+    steps: readonly Step[]
+  }>([
+    {
+      waits: "its page",
+      jitter: 1,
+      profile: "full",
+      // Сигнали лишають вимогу складу, а сторінка ще летить.
+      steps: [
+        { t: "sub", v: 12 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        {
+          t: "signal",
+          org: true,
+          k: 2,
+          op: "garbage",
+          ch: 1,
+          ver: 0,
+          change: false,
+        },
+        { t: "update", k: 3, lazy: true, base: 2 },
+        { t: "page", w: 1, dir: "after" },
+        { t: "answer", pick: 1, how: "missing", at: 1 },
+        { t: "time", ms: 1000 },
+        {
+          t: "signal",
+          org: false,
+          k: 4,
+          op: "create",
+          ch: 0,
+          ver: 1,
+          change: false,
+        },
+        { t: "time", ms: 500 },
+        { t: "answer", pick: 4, how: "unavailable", at: 6 },
+      ],
+    },
+    {
+      waits: "the pause of a failure",
+      jitter: 1,
+      profile: "scroll",
+      steps: [...pageAlone, answer(), answer("unavailable")],
+    },
+  ])(
+    "catches `return` reading a young view whose requirement waits for $waits (#1323)",
+    async ({ jitter, profile, steps }) => {
+      const list: Step[] = [...steps, { t: "return", minAge: 1000 }]
+      const run = (defects: readonly DefectFlag[]) =>
+        withJitter(jitter, () =>
+          modelRun(
+            runModel(
+              list,
+              false,
+              profile,
+              defects,
+              true,
+              true,
+              true,
+              REVALIDATE_MS,
+              true,
+              { beforeWrite: false, wide: {} }
+            )
+          )
+        )
+      await run([])
+      await expect(run(["min-age-ignored"])).rejects.toThrow(
+        "a view younger than the limit was re-read"
+      )
+    }
+  )
+
   it.each<{ jitter: number; page: string; steps: readonly Step[] }>([
     { jitter: 1, page: "stands unanswered", steps: pageOverRequirement },
     { jitter: 1, page: "is applied", steps: [...pageAlone, answer()] },
