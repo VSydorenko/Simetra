@@ -36,7 +36,7 @@ export interface EntityListRouteOptions {
 
 /**
  * The route options of the standard list of an object: a loader that
- * preloads the list view, the `ListHost` component, `ssr: true` and the
+ * preloads the list view (narrowed to `selectedScope` of the router context), the `ListHost` component, `ssr: true` and the
  * `staticData` the navigation adapter looks up (P4-D spec §6). Use it as
  * `createFileRoute("/clients/")(entityListRoute(Client))`.
  */
@@ -44,9 +44,8 @@ export function entityListRoute(
   entity: EntityDescriptor,
   options: EntityListRouteOptions = {}
 ) {
-  // Запис і запит — один раз, на рівні модуля: той самий `listQuery`, що в
-  // `ListHost`, тож loader гріє саме той вигляд, на який підпишеться хост.
-  const query = listQuery(entryOf(entity), options)
+  // Дескриптор звіряється на рівні модуля: хибний маршрут падає на імпорті.
+  const entry = entryOf(entity)
   return {
     loader: async ({
       context,
@@ -60,7 +59,13 @@ export function entityListRoute(
       await runtime.preload({
         kind: runtime.residencyOf(entity.ref),
         object: entity.ref,
-        ...query,
+        // Той самий `listQuery`, що в `ListHost`, тож loader гріє саме той
+        // вигляд, на який підпишеться хост. Будується тут: вибраний скоуп
+        // змінюється під час роботи.
+        ...listQuery(entry, {
+          ...options,
+          selectedScope: context.selectedScope,
+        }),
       })
     },
     component: (): ReactElement =>

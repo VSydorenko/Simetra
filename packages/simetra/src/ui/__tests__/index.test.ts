@@ -49,6 +49,8 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "Notice",
     "NoticeProps",
     "RefusalText",
+    "SelectedScope",
+    "SelectedScopeProvider",
     "TextField",
     "TextFieldProps",
     "VirtualList",

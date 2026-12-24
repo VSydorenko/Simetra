@@ -7,7 +7,14 @@ import {
 import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
 import { routerNavigation } from "simetra/shell"
-import { Button, NavigationProvider, Notice, RefusalText } from "simetra/ui"
+import {
+  Button,
+  NavigationProvider,
+  Notice,
+  RefusalText,
+  SelectedScopeProvider,
+  type SelectedScope,
+} from "simetra/ui"
 import { errorCodeOf } from "simetra/ui/model"
 import { app } from "./app"
 import { NAV_LINKS } from "./demo-config"
@@ -75,7 +82,13 @@ function SignOut({ scope }: { scope: HostScope }) {
 }
 
 /** Макет кореня: провайдери T5, слот банера над маршрутом і ефект гідратації. */
-export function RootLayout({ scope }: { scope: HostScope }) {
+export function RootLayout({
+  scope,
+  selectedScope = {},
+}: {
+  scope: HostScope
+  selectedScope?: SelectedScope
+}) {
   const router = useRouter()
   // Адаптер на роутер: новий на кожен кадр перезапускав би блокувальник
   const navigation = useMemo(() => routerNavigation(router), [router])
@@ -100,7 +113,10 @@ export function RootLayout({ scope }: { scope: HostScope }) {
             ))}
             <SignOut scope={scope} />
           </nav>
-          <Outlet />
+          {/* Те саме значення, що в завантажувачів маршрутів: один вигляд */}
+          <SelectedScopeProvider value={selectedScope}>
+            <Outlet />
+          </SelectedScopeProvider>
         </DataRuntimeProvider>
       </NavigationProvider>
     </app.Provider>
