@@ -10,6 +10,25 @@ export type RequestOrigin =
   | { secFetchSite?: string; origin?: string; expectedOrigin: string }
   | { inProcess: true }
 
+/**
+ * The {@link RequestOrigin} facts of an HTTP request for
+ * {@link checkRequestOrigin}. `expectedOrigin` is the configured origin of the
+ * application: a client or a proxy can forge `Host` and `X-Forwarded-*`, so
+ * they are not read and the host must not derive the origin from them.
+ */
+export function requestOriginOf(
+  request: Request,
+  expectedOrigin: string
+): RequestOrigin {
+  const secFetchSite = request.headers.get("sec-fetch-site")
+  const origin = request.headers.get("origin")
+  return {
+    ...(secFetchSite === null ? {} : { secFetchSite }),
+    ...(origin === null ? {} : { origin }),
+    expectedOrigin,
+  }
+}
+
 const REFUSED: CommandError = {
   code: "command.forbidden",
   reason: LIMIT_REASONS.origin,

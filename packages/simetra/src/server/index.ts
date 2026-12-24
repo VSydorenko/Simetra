@@ -35,6 +35,7 @@ export {
 export {
   checkRequestOrigin,
   isCanonicalOrigin,
+  requestOriginOf,
   type RequestOrigin,
 } from "./origin"
 export {

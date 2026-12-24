@@ -9,7 +9,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type Provider from "oidc-provider"
 import { errors, type InteractionModel } from "oidc-provider"
 import { UUID_TEXT } from "simetra/model"
-import { checkRequestOrigin, type RequestOrigin } from "simetra/server"
+import { checkRequestOrigin, requestOriginOf } from "simetra/server"
 import { toFetchHandler } from "srvx/node"
 import type {
   AgentGrantView,
@@ -58,17 +58,6 @@ const refused = <T>(
   ok: false,
   response: refusal(status, error, description),
 })
-
-/** Факти походження запиту: відсутній заголовок — відсутнє поле. */
-function originFacts(request: Request, expectedOrigin: string): RequestOrigin {
-  const origin = request.headers.get("origin")
-  const secFetchSite = request.headers.get("sec-fetch-site")
-  return {
-    expectedOrigin,
-    ...(origin === null ? {} : { origin }),
-    ...(secFetchSite === null ? {} : { secFetchSite }),
-  }
-}
 
 const hostOf = (url: unknown): string =>
   typeof url === "string" ? (URL.parse(url)?.host ?? "") : ""
@@ -366,7 +355,7 @@ export function createAgentInteraction(
     request: Request,
     grantId: string
   ): Promise<InteractionOutcome<void>> {
-    if (checkRequestOrigin(originFacts(request, o.origin), undefined))
+    if (checkRequestOrigin(requestOriginOf(request, o.origin), undefined))
       return refused(
         403,
         "request_origin_refused",

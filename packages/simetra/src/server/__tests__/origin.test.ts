@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   checkRequestOrigin,
   isCanonicalOrigin,
+  requestOriginOf,
   type RequestOrigin,
 } from "../index"
 
@@ -210,5 +211,40 @@ describe("isCanonicalOrigin", () => {
     ["", false],
   ])("%j: %s", (value, canonical) => {
     expect(isCanonicalOrigin(value)).toBe(canonical)
+  })
+})
+
+describe("requestOriginOf", () => {
+  // `toStrictEqual`: поле зі значенням `undefined` — не відсутнє поле
+  it.each<[string, Record<string, string>, RequestOrigin]>([
+    ["no headers", {}, { expectedOrigin: OWN }],
+    [
+      "Origin only",
+      { origin: "https://evil.example" },
+      { origin: "https://evil.example", expectedOrigin: OWN },
+    ],
+    [
+      "Sec-Fetch-Site only",
+      { "sec-fetch-site": "same-origin" },
+      { secFetchSite: "same-origin", expectedOrigin: OWN },
+    ],
+    [
+      "empty headers",
+      { origin: "", "sec-fetch-site": "" },
+      { origin: "", secFetchSite: "", expectedOrigin: OWN },
+    ],
+    [
+      "Host and X-Forwarded-* of another host",
+      {
+        host: "evil.example",
+        "x-forwarded-host": "evil.example",
+        "x-forwarded-proto": "http",
+        "x-forwarded-for": "6.6.6.6",
+      },
+      { expectedOrigin: OWN },
+    ],
+  ])("%s", (_name, headers, facts) => {
+    const request = new Request("http://evil.example/x", { headers })
+    expect(requestOriginOf(request, OWN)).toStrictEqual(facts)
   })
 })
