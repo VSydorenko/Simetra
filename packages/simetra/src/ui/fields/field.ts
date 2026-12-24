@@ -16,7 +16,9 @@ import type { FieldControl } from "../primitives/field"
 import { TextArea, TextInput } from "../primitives/input"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
+import { RefField } from "./ref-field"
 import { refPresentation } from "./ref-presentation"
+import type { RowScope } from "./ref-search"
 
 /** How a logical type is shown and edited in the slice (P4-D spec §5.3). */
 type FieldKind =
@@ -75,7 +77,9 @@ export function isLongText(attribute: CatalogEntryAttribute): boolean {
 /** Whether the slice can edit the attribute at all; the rest is read-only. */
 export function isEditableType(attribute: CatalogEntryAttribute): boolean {
   const kind = fieldKind(attribute)
-  return kind !== "object" && kind !== "uuid" && kind !== "unsupported"
+  // Чи можна вибирати саму ціль, знає лише каталог: це судить поле посилання.
+  if (kind === "object") return attribute.ref !== undefined
+  return kind !== "uuid" && kind !== "unsupported"
 }
 
 /**
@@ -143,6 +147,18 @@ export interface FieldEditorProps extends FieldControl {
    */
   onChange(value: unknown, error?: CommandError): void
   disabled?: boolean
+  /**
+   * For a reference to an object: the scope of the edited row; `null` — its
+   * object has no scope. Absent — not known, and a target that must be
+   * narrowed by it offers no matches.
+   */
+  rowScope?: RowScope | null
+  /**
+   * For a reference to an object: the row of the target read with `include`,
+   * which gives the label without a read of its own. A host of many rows
+   * passes it always.
+   */
+  target?: RowView | null
 }
 
 const INTEGER_INPUT = /^-?\d+$/
@@ -186,7 +202,9 @@ function read(kind: FieldKind, event: ChangeEvent<HTMLInputElement>): unknown {
 
 /**
  * Edits a value by the logical type; types the slice does not edit render
- * {@link FieldView}. Validation is the T0 codec `encodeItemValue`, the same as
+ * {@link FieldView}. A reference to one object with a text presentation is
+ * picked by typing and needs `CatalogProvider` and `DataRuntimeProvider`
+ * above it. Validation is the T0 codec `encodeItemValue`, the same as
  * the core uses.
  */
 export function FieldEditor({
@@ -194,6 +212,8 @@ export function FieldEditor({
   value,
   onChange,
   disabled,
+  rowScope,
+  target,
   ...control
 }: FieldEditorProps): ReactNode {
   const { message } = useTexts()
@@ -222,6 +242,17 @@ export function FieldEditor({
   }
   const text = value === null || value === undefined ? "" : String(value)
   switch (kind) {
+    case "object":
+      return createElement(RefField, {
+        ...control,
+        attribute,
+        value,
+        onChange: emit,
+        disabled,
+        rowScope,
+        target,
+        shown: createElement(FieldView, { attribute, value }),
+      })
     case "boolean":
       return createElement(Switch, {
         ...common,

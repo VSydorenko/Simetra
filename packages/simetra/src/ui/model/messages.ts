@@ -21,6 +21,11 @@ export const en = {
   "state.emptyList": "No records yet",
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
+  "ref.noMatches": "Nothing found",
+  "ref.failed": "Could not load the matches",
+  "ref.denied": "No right to read the values of this field",
+  "ref.unknownScope":
+    "The scope of this row is not known yet, so no matches are offered",
   "action.open": "Open",
   "action.openList": "To list",
   "action.save": "Save",
@@ -109,6 +114,11 @@ export const uk: Record<MessageKey, string> = {
   "state.emptyList": "Записів ще немає",
   "state.problemRows": "Рядки з проблемою",
   "state.copied": "Скопійовано",
+  "ref.noMatches": "Нічого не знайдено",
+  "ref.failed": "Не вдалося завантажити збіги",
+  "ref.denied": "Немає права читати перелік для вибору",
+  "ref.unknownScope":
+    "Скоуп цього рядка ще невідомий, тому збігів не запропоновано",
   "action.open": "Відкрити",
   "action.openList": "До списку",
   "action.save": "Зберегти",

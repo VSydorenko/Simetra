@@ -10,7 +10,15 @@ import { useCoreSource } from "./provider"
 export type { CardSection } from "../card-reader"
 
 /** What {@link useRow} reads. */
-export type UseRowInput = CardInput
+export interface UseRowInput extends Omit<CardInput, "id"> {
+  /**
+   * The row key. `null` — there is no row to read: the hook holds no view and
+   * sends no request, `row` is `undefined`, `tabularSections` is empty,
+   * `writable` is `"stale-row"`, `editable` is `false` and `status` is `"ready"`
+   * (never `"loading"`, with a live runtime or without one).
+   */
+  readonly id: string | null
+}
 
 /** The facts of the card in this frame, and its actions. */
 export interface UseRowResult extends CardSnapshot, CardActions {}

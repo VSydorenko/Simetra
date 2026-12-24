@@ -260,13 +260,14 @@ test.describe("scenario 5: save conflicts with another session's change", () => 
 })
 
 // Сценарій 6. Редактор картки кличе той самий кодек T0, що й сервер, тож з UI
-// не ввести значення, яке відкидає лише сервер: `Ref` у шапці не редагується, а
-// `code`/`description` кодек відсікає ще до запиту. Тому в запиті збереження
-// `page.route` підміняє `country` на неіснуючий UUID, а відмову дає справжнє
-// зовнішнє обмеження бази. Що підміна справді подіяла, доводить відповідь у
-// журналі: `command.invalid` з `path: "country_id"` — колонка проводу поля `country` (позитивний контроль).
+// не ввести значення, яке відкидає лише сервер: `Ref` вибирають із наявних
+// рядків, а `code`/`description` кодек відсікає ще до запиту. Тому в запиті
+// збереження `page.route` підміняє `country` на неіснуючий UUID, а відмову дає
+// справжнє зовнішнє обмеження бази. Що підміна справді подіяла, доводить
+// відповідь у журналі: `command.invalid` з `path: "country_id"` — колонка
+// проводу поля `country` (позитивний контроль).
 test.describe("scenario 6: server refusal command.invalid with a path", () => {
-  test("edits stay, the refusal of a field without an editor stands in the region, no extra requests", async ({
+  test("edits stay, the refusal stands at its field, no extra requests", async ({
     app,
     browser,
   }) => {
@@ -287,13 +288,14 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
       await expect
         .poll(async () => (await cardFrames(page)).at(-1)?.draft)
         .toBe("failed")
-      const refused = page.locator("[data-status=security] [data-save-error]")
+      const refused = page.locator(
+        "[data-field-slot=country] [data-field-error]"
+      )
       await expect(refused).toHaveAttribute(
-        "data-save-error",
+        "data-field-error",
         "command.invalid"
       )
       await expect(refused).toBeVisible()
-      await expect(refused).toContainText("Country: ")
       await page.waitForTimeout(500)
 
       // Позитивний контроль: підміна дійшла, сервер відмовив саме за `country`
@@ -312,13 +314,16 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
         path: "country_id",
       })
 
-      // Правки лишаються в кожному кадрі після кліку. `country` редактора не
-      // має, тож відмову каже наполегливий регіон, один раз і з назвою поля
+      // Правки лишаються в кожному кадрі після кліку. `country` має редактор,
+      // тож відмова стоїть біля нього, один раз, а смуга її не повторює
       const frames = await framesSince(page, before)
-      for (const frame of frames)
-        expect(frame).toMatchObject({ value: EDIT, fieldError: null })
-      expect(frames.at(-1)?.draft).toBe("failed")
+      for (const frame of frames) expect(frame).toMatchObject({ value: EDIT })
+      expect(frames.at(-1)).toMatchObject({
+        draft: "failed",
+        fieldError: "command.invalid",
+      })
       await expect(refused).toHaveCount(1)
+      await expect(page.locator("[data-save-error]")).toHaveCount(0)
       await expect(editor(page, "description")).toHaveValue(EDIT)
       const [row] = await app.query<{ description: string }>(
         "SELECT description FROM app.client WHERE id = $1",
