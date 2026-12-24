@@ -24,6 +24,7 @@ import {
   readForm,
   readGated,
   readWindowMore,
+  recordPlacement,
   requireConfirmation,
   type GatedRead,
   type PageRead,
@@ -120,6 +121,11 @@ export interface RegistryContext {
   readonly log: (entry: CoreLogEntry) => void
   readonly ops: StoreOps
   readonly rowViews: RowViews
+  /**
+   * Whether the key has an own mutation or an own write still to be judged:
+   * the journal then decides its exit from the filter (`Overlay.ownPending`).
+   */
+  ownPending(object: ObjectName, key: Key): boolean
   objectOf(name: ObjectName): ObjectState
   dirtySections(): ReadonlyMap<ObjectName, ReadonlySet<Key>>
   /** Objects whose stale-client mark changed in the current `commit`. */
@@ -229,6 +235,11 @@ export interface SubsetRegistry {
   subsets(): Iterable<Subset>
   /** The current snapshot of a held subset (the cached one while its record revision stands). */
   snapshotOf(s: Subset): ViewSnapshot
+  /**
+   * The stored row of the key took another pair: every view that holds the key
+   * forgets what it kept of the old pair, inside the same `commit`.
+   */
+  pairChanged(object: ObjectName, key: Key): void
   /** A released signal channel was forgotten: its cached object id goes too. */
   forgetChannel(channel: string): void
   /** The held subset of a form, if any; throws on a refused form as `view` does. */
@@ -1388,6 +1399,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         }
         s.owned = new Set()
         s.included = new Map()
+        // Функція відписки ще тримає вигляд, а пізніший `purge` його вже не бачить.
+        s.placement.clear()
         const spec = s.form.spec
         // Останній вигляд ТЧ власника забирає його рядки ТЧ (`client-data.md` «Сховища, власність рядка й версія», «Власник рядка»).
         if (spec.kind === "section" && !otherSection(s, spec.owner))
@@ -1489,6 +1502,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       window: form.spec.kind === "window" ? EMPTY_WINDOW : undefined,
       paging: new Map(),
       placed: new Set(),
+      placement: new Map(),
       waiters: [],
       snapshotRevision: undefined,
       // Знімок без утримання — той самий LOADING: перша підписка не дає
@@ -1535,6 +1549,35 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       if (unproven(channel)) return true
     for (const channel of epochs.released()) if (unproven(channel)) return true
     return false
+  }
+
+  /**
+   * The key of a `full` or `window` composition is not in its place
+   * (`docs/architecture/client-data.md` «Стани рядка й правило стабільності»):
+   * the values it was placed by are unknown, the order tells them from the
+   * visible ones, or the filter took them and refuses the visible ones while
+   * no own mutation decides that exit. Compares only: a local filter that
+   * disagrees with the server never judges a row the server has just given.
+   */
+  function misplaced(s: Subset, key: Key): boolean {
+    const { compare, object, placeFields, test } = s.form
+    if (compare === undefined) return false
+    const e = object.rows.get(key)
+    const shown = e === undefined ? undefined : visibleRow(e)
+    if (shown === undefined) return false
+    const by = s.placement.get(key)
+    if (by === undefined) return true
+    // Тотожні поля — без колації. Не за версією: копія реквізиту носія
+    // змінюється без неї (`object-store.ts::holdsMarked`).
+    if (placeFields.every((name) => Object.is(by[name], shown[name])))
+      return false
+    if (compare(by, shown) !== 0) return true
+    return test(by) && !test(shown) && !ctx.ownPending(object.name, key)
+  }
+
+  /** The row of a key `s` holds changed its pair: the values of the old one go. */
+  function rowChangedPair(s: Subset, key: Key) {
+    s.placement.delete(key)
   }
 
   function computeSnapshot(s: Subset): ViewSnapshot {
@@ -1613,7 +1656,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       // «Ціль і вимога»): до того знімок це показує. Це вивід із вимоги, не збережена
       // ознака: її знімає те саме читання, що знімає вимогу.
       needsRefresh:
-        s.needsRefresh || derivedNeedsRefresh(s.targetState, ctx.tabHidden()),
+        s.needsRefresh ||
+        s.layout.some((key) => misplaced(s, key)) ||
+        derivedNeedsRefresh(s.targetState, ctx.tabHidden()),
       ...(ctx.isStale(o.name) ? { isStale: true } : {}),
       ...(staleComposition(s.targetState, (read) => channelUnproven(s, read))
         ? { staleComposition: true }
@@ -1844,6 +1889,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.layout = state.layout.filter((key) => s.owned.has(key))
         s.layoutSet = new Set(s.layout)
       }
+      if (spec.kind === "full" || spec.kind === "window")
+        for (const key of s.layout) recordPlacement(s, key)
       if (form.include.length > 0) {
         const wanted = includeKeys(
           form.include,
@@ -1927,6 +1974,12 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       return notify
     },
 
+    pairChanged(object, key) {
+      for (const s of subsets.values())
+        if (s.form.object.name === object && s.owned.has(key))
+          rowChangedPair(s, key)
+    },
+
     forgetChannel(channel) {
       channelObjects.delete(channel)
     },
@@ -1947,6 +2000,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         s.included = new Map()
         s.layout = []
         s.layoutSet = new Set()
+        s.placement.clear()
         s.window = undefined
         cancelPages(s)
       }

@@ -430,7 +430,7 @@ describe("one judgement point: the key queue empties (client-data.md «Стан�
   })
 
   it.each(["command.conflict", "command.forbidden"] as const)(
-    "a refused last mutation (%s) does not judge a foreign row the refusal re-read brought: the last confirmed row of A does",
+    "a refused last mutation (%s) does not judge a foreign row the refusal re-read brought: the last confirmed row of A does, and the foreign exit from the filter is a needsRefresh once the refusal is resolved",
     async (code) => {
       const { h, views, port } = await opened([filtered])
       const [view] = views
@@ -456,6 +456,8 @@ describe("one judgement point: the key queue empties (client-data.md «Стан�
       expect((await b.settled).ok).toBe(false)
       await settle()
       expect(keysIn(rowsOf(view!))).toEqual([key(2)])
+      // Доки відмова в черзі, вихід з фільтра вирішує журнал.
+      expect(view!.handle.getSnapshot().needsRefresh).toBe(false)
       // Відмову розв'язано: судить підтверджений рядок A (він приймається),
       // а не чужий рядок, який приніс перечитування після відмови.
       const row = rowsOf(view!)[0]
@@ -463,7 +465,9 @@ describe("one judgement point: the key queue empties (client-data.md «Стан�
       rowMutationOf(row)!.cancel!()
       await settle()
       expect(keysIn(rowsOf(view!))).toEqual([key(2)])
-      expect(view!.handle.getSnapshot().needsRefresh).toBe(false)
+      // Журнал порожній, а видимий чужий рядок фільтр не приймає: складу це не
+      // змінює, вигляд просить оновлення.
+      expect(view!.handle.getSnapshot().needsRefresh).toBe(true)
       expect(h.inspect.violations()).toEqual([])
     }
   )
@@ -496,12 +500,45 @@ describe("one judgement point: the key queue empties (client-data.md «Стан�
     expect(view!.handle.getSnapshot().needsRefresh).toBe(true)
   })
 
-  // Перший
-  // підтверджений запис черги отримав відповідь `run` над схованими
-  // значеннями — бази суду поля сортування немає, і значення перед
-  // наступником її не підміняють: власна зміна поля сортування B без бази
-  // не судиться (невідома база не судиться, `client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»).
-  it("a queue run whose first own write settled over hidden values has no sort baseline: a later write's sort change sets no needsRefresh", async () => {
+  // Ознака — з видимими значеннями, а не за чергою: наступник, що повертає
+  // поле сортування, її знімає.
+  it("a sort change by A shows needsRefresh at once, and the queued B that returns the value lifts it", async () => {
+    const { h, views, port } = await opened([byTitle("full")])
+    const [view] = views
+    const version = versionOf(rowsOf(view!), key(1))
+    const flag = () => view!.handle.getSnapshot().needsRefresh
+    expect(flag()).toBe(false)
+    port.hold = true
+    const a = h.core.update(
+      TASK,
+      key(1),
+      { title: "zzz" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    const b = h.core.update(
+      TASK,
+      key(1),
+      { title: "t1" },
+      { expectedVersion: version, baseValues: { title: "zzz" } }
+    )
+    await settle()
+    port.release()
+    await settle()
+    expect((await a.settled).ok).toBe(true)
+    expect(h.inspect.ownPending(TASK, key(1))).toBe(true)
+    expect(flag()).toBe(true)
+    port.hold = false
+    port.release()
+    expect((await b.settled).ok).toBe(true)
+    await settle()
+    expect(flag()).toBe(false)
+  })
+
+  // Перший підтверджений запис черги отримав відповідь `run` над схованими
+  // значеннями. Ключ поставлено, поки рядок був видимим, тож значення його
+  // місця відомі, і власна зміна поля сортування B судиться за ними.
+  it("a queue run whose first own write settled over hidden values: a later write's sort change is compared with the values the key was placed by", async () => {
     const { h, views, port } = await opened([byTitle("full")])
     const [view] = views
     const version = versionOf(rowsOf(view!), key(1))
@@ -534,7 +571,7 @@ describe("one judgement point: the key queue empties (client-data.md «Стан�
     expect((await b.settled).ok).toBe(true)
     await settle()
     expect(keysIn(rowsOf(view!))).toContain(key(1))
-    expect(view!.handle.getSnapshot().needsRefresh).toBe(false)
+    expect(view!.handle.getSnapshot().needsRefresh).toBe(true)
     expect(h.inspect.violations()).toEqual([])
   })
 

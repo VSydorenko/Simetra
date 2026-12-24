@@ -207,6 +207,14 @@ export interface ReaderTarget extends TargetOwner {
    */
   placed: ReadonlySet<Key>
   /**
+   * `full` and `window` forms: the values each key of the composition was
+   * placed by (`Form.placeFields` only). A key without an entry was placed
+   * while its values were not known, so its place is not proved. Written by
+   * {@link recordPlacement} where a key joins the composition; a key that is
+   * already there and arrives again keeps its entry.
+   */
+  readonly placement: Map<Key, Values>
+  /**
    * Section form only: the owner state a snapshot brought for a header the
    * store does not hold; any accepted read of the section drops it.
    */
@@ -308,6 +316,33 @@ export function ownDeclaredKeys(
   keys: Iterable<Key> = s.form.keys
 ): void {
   s.owned = diffOwn(ops, scope, s.form.object, s.owned, keys)
+}
+
+/**
+ * Records what a key that joins the composition now is placed by: `by` — the
+ * row of the answer that decided the place, the stored row when omitted. A slot
+ * without visible values, or a `by` of another pair than the slot, records
+ * nothing: only values of the pair the user sees are kept.
+ */
+export function recordPlacement(s: ReaderTarget, key: Key, by?: Values) {
+  const { object, placeFields } = s.form
+  const e = object.rows.get(key)
+  const shown = e === undefined ? undefined : visibleRow(e)
+  const values = by ?? shown
+  if (
+    e === undefined ||
+    shown === undefined ||
+    values === undefined ||
+    scopeOf(object.entry, values) !== e.scope
+  ) {
+    s.placement.delete(key)
+    return
+  }
+  // Лише поля місця, а не рядок: решта його значень тут не потрібна.
+  s.placement.set(
+    key,
+    Object.fromEntries(placeFields.map((name) => [name, values[name]]))
+  )
 }
 
 function setLayout(s: ReaderTarget, layout: readonly Key[]) {
@@ -785,6 +820,8 @@ async function readFull(
     s.window = undefined
     s.placed = new Set()
     setLayout(s, fullLayout(s, values))
+    s.placement.clear()
+    for (const key of s.layout) recordPlacement(s, key)
   }
 }
 
@@ -897,7 +934,13 @@ function writePage(
   if (replace) {
     cancelPages(s)
     s.placed = new Set()
+    s.placement.clear()
   }
+  // Ключ, що вже стояв у вікні, сюди не входить: його місце вирішила інша
+  // сторінка. Ключ, який відповідь несе двічі, стоїть за першою появою, тож її
+  // записано останньою.
+  for (const row of [...fresh].reverse())
+    recordPlacement(s, row.key, row.values)
   if (page.position !== "prepend") s.atEnd = page.end
   s.strategy = "window"
   s.truncated = false

@@ -26,6 +26,7 @@ import {
   ownsDeclaredKeys,
   readFormWrite,
   readGated,
+  recordPlacement,
   requireConfirmation,
   type GatedRead,
   type ReaderHost,
@@ -228,6 +229,7 @@ function forget(
       ) {
         s.layout = s.layout.filter((key) => !dropped.has(key))
         s.layoutSet = new Set(s.layout)
+        for (const key of dropped) s.placement.delete(key)
         if (s.window !== undefined) s.window = dropKeys(s.window, dropped)
       }
     }
@@ -567,7 +569,7 @@ function placeCreated(
       (s.form.spec.kind === "full" || s.form.spec.kind === "window") &&
       s.form.test(row.values)
   )
-  for (const s of views) placeFirst(ctx, scope, s, row.key)
+  for (const s of views) placeFirst(ctx, scope, s, row)
   if (views.length === 0) o.rows.disown(scope, row.key)
   else ctx.rowViews.touch(o.name, row.key)
 }
@@ -611,6 +613,7 @@ function judgeOwnRow(
     s.layoutSet = new Set(s.layout)
     if (s.window !== undefined) s.window = dropKeys(s.window, gone)
     s.placed = without(s.placed, gone)
+    s.placement.delete(rowKey)
     if (s.owned.has(rowKey)) {
       s.owned = without(s.owned, gone)
       ctx.ops.disown(scope, o, rowKey)
@@ -626,13 +629,19 @@ function judgeOwnRow(
  * понад межу) тримає склад сторінками: ключ лягає на початок першої, без
  * нового покоління, тож перечитування сторінок у польоті лишається чинним.
  */
-function placeFirst(ctx: WriterContext, scope: Scope, s: Subset, key: Key) {
+function placeFirst(
+  ctx: WriterContext,
+  scope: Scope,
+  s: Subset,
+  { key, values }: ServerRow
+) {
   if (!s.owned.has(key)) {
     ctx.ops.own(scope, s.form.object, key)
     s.owned = new Set([...s.owned, key])
   }
   if (s.layoutSet.has(key)) return
   s.placed = new Set([...s.placed, key])
+  recordPlacement(s, key, values)
   const window = s.window
   if (window === undefined) {
     s.layout = [key, ...s.layout]

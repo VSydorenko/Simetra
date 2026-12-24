@@ -1539,6 +1539,128 @@ describe("core model regressions", () => {
     }
   )
 
+  // Рядок складу зі зміненим полем сортування приходить у вигляд ще раз —
+  // догортанням, читанням за ключем чи власним записом, — а місця не міняє:
+  // ознаку мусить дати кожен шлях запису.
+  it.each([
+    {
+      why: "a scrolled page brings a changed row again, view 15 (#798)",
+      seed: 404881578,
+      profile: "scroll",
+      wide: true,
+      steps: [
+        { t: "race", group: 0, settle: "now" },
+        { t: "sub", v: 15 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "edit", k: 2, title: 1 },
+        { t: "page", w: 2, dir: "after" },
+        { t: "answer", pick: 0, how: "stale", at: 0 },
+      ],
+    },
+    {
+      why: "a scrolled page brings a changed row again, view 13 (#798)",
+      seed: 1795788320,
+      profile: "burial",
+      wide: true,
+      steps: [
+        { t: "sub", v: 13 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "sortEdit", org: false, k: 1, value: 4 },
+        { t: "page", w: 2, dir: "after" },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+      ],
+    },
+    {
+      why: "an own edit under a page in flight, view 11 (#1295)",
+      seed: 2003861963,
+      profile: "full",
+      wide: false,
+      steps: [
+        { t: "sub", v: 11 },
+        { t: "answer", pick: 0, how: "missing", at: 0 },
+        { t: "edit", k: 1, title: 3 },
+        { t: "page", w: 0, dir: "after" },
+        { t: "onMutation", pick: 0, what: "edit" },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "delete", k: 0 },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "rights", what: "narrow", object: 0, scope: 0 },
+        { t: "purgeScope", org: false, scope: 0 },
+        { t: "answer", pick: 0, how: "missing", at: 0 },
+        { t: "close", reason: "disposed" },
+        { t: "ownFirst", scope: 0 },
+      ],
+    },
+    {
+      why: "a move and a change of the sort field under a page in flight, view 15 (#798)",
+      seed: -1169574428,
+      profile: "scroll",
+      wide: true,
+      steps: [
+        { t: "sub", v: 15 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "edit", k: 0, title: 0 },
+        { t: "revalidate", org: false, visibleOnly: false },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "answer", pick: 0, how: "ok", at: 0 },
+        { t: "page", w: 2, dir: "after" },
+        { t: "sortEdit", org: false, k: 3, value: 0 },
+        { t: "follow", pick: 0 },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        {
+          t: "signal",
+          org: false,
+          k: 0,
+          op: "update",
+          ch: 0,
+          ver: 0,
+          change: false,
+        },
+        { t: "visible", v: 0, on: false },
+        { t: "purgeKey", org: false, k: 0 },
+        { t: "return", minAge: 1000 },
+        { t: "sub", v: 13 },
+        { t: "write", k: 1, lazy: true, base: 0, based: true, same: false },
+        { t: "move", k: 0 },
+        { t: "answer", pick: 2, how: "missing", at: 0 },
+      ],
+    },
+  ] satisfies {
+    why: string
+    seed: number
+    profile: Profile
+    wide: boolean
+    steps: Step[]
+  }[])(
+    "flags a row whose sort value left the one it was placed by: $why (seed $seed)",
+    async ({ seed, profile, wide, steps }) => {
+      await withJitter(seed, () =>
+        modelRun(
+          runModel(
+            steps,
+            false,
+            profile,
+            [],
+            true,
+            true,
+            true,
+            REVALIDATE_MS,
+            true,
+            { beforeWrite: false, ...(wide ? { wide: {} } : {}) }
+          )
+        )
+      )
+    }
+  )
+
   // #361: ТЧ власника тримала рядок, картку показано зі сховища, ТЧ відпущено,
   // рядок на сервері змінився без сигналу. Кроками, а не сидом: шлях сида
   // залежить від генератора.
