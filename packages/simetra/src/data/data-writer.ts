@@ -340,7 +340,7 @@ const inputOf = <T>(input: T, name?: ValueInput, refuse?: Refuse): T =>
  * `baseValues`, `creatorMember`, `payload`, the targets of `perform`) is
  * copied once here, on the public boundary, each field in full: neither a getter
  * nor a later change by the caller, also inside a `Json` value, changes a
- * queued edit or its base. A field that has no full copy is
+ * queued edit or its base. The copy is frozen, the object of the caller is not. A field that has no full copy is
  * `data.value-not-copyable`, thrown before the core sees the call. `index` is
  * the client catalog: the error names only what it declares.
  */
