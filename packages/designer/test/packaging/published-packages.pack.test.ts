@@ -751,6 +751,7 @@ describe("simetra/data", () => {
       "node:dns",
       "node:https",
       "node:net",
+      "node:util",
       "oidc-provider",
       "simetra/model",
       "simetra/server",

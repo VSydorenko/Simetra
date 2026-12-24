@@ -1,6 +1,7 @@
 // Захист шляхів сервера авторизації (спека П4-F §5.4, Р-1308-12): увесь тут,
 // а не в `withAgentOauth`, тож host, який кличе `AgentOauth.fetch` напряму,
 // має той самий захист.
+import { types } from "node:util"
 import { AGENT_MCP_PATH, isAgentOauthPath } from "./paths"
 
 type Handler = (request: Request) => Response | Promise<Response>
@@ -50,8 +51,9 @@ async function readWithinLimit(
   for (;;) {
     const { done, value } = await reader.read()
     if (done) return Buffer.concat(chunks, received)
-    // Тіло запиту — потік байтів, і межа лічиться в байтах куска
-    if (!(value instanceof Uint8Array)) {
+    // Тіло запиту — потік байтів, і межа лічиться в байтах куска. Тип, а не
+    // `instanceof`: байти з іншого realm мають інший конструктор
+    if (!types.isUint8Array(value)) {
       reader.cancel().catch(() => undefined)
       throw new TypeError(
         "the /token request body stream gave a chunk that is not a Uint8Array: a request body is a stream of bytes. Encode the chunks (TextEncoder) before the request reaches AgentOauth.fetch. (agent-oauth.token-body-not-bytes)"

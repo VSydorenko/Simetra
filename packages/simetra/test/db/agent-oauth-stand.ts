@@ -220,12 +220,15 @@ async function standOn(
         ...o,
       }),
     app: (provider, o = {}) => {
-      const core = agentOauthOver(provider, {
-        origin: ORIGIN,
-        pool,
-        keys,
-        verifySession: o.verifySession ?? verifySession,
-      })
+      const core = agentOauthOver(
+        provider,
+        {
+          origin: ORIGIN,
+          pool,
+          verifySession: o.verifySession ?? verifySession,
+        },
+        keys
+      )
       const api = core.interaction({
         requiresTenant: o.requiresTenant ?? false,
       })

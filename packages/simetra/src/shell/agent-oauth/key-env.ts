@@ -9,10 +9,10 @@ const SIGNING_KEY_VARIABLE = "SIMETRA_AGENT_OAUTH_SIGNING_KEY"
 const COOKIE_KEY_MIN_LENGTH = 32
 
 /**
- * Спільний початок двох відмов production без ключів: розбору оточення й
- * самого ядра. Кінець речення й код додає кожна з них.
+ * Одна відмова на два місця: розбір оточення без дозволу й ядро без `keys`.
+ * Що таке production, знає лише host, тож текст називає обидва виходи.
  */
-export const KEYS_REQUIRED = `${COOKIE_KEYS_VARIABLE} and ${SIGNING_KEY_VARIABLE} are required in production: keys made by the process are lost on restart and differ between instances. Set both variables`
+export const KEYS_REQUIRED = `${COOKIE_KEYS_VARIABLE} and ${SIGNING_KEY_VARIABLE} are required in production: keys made by the process are lost on restart and differ between instances. Set both variables and pass agentOauthKeys(process.env) as keys of createAgentOauth; in development only, agentOauthKeys(process.env, { processKeys: true }) allows keys made by the process. (agent-oauth.keys-required)`
 
 // Невідповідний `x` опублікував би ключ, яким жоден токен не перевіряється.
 // Перевірка синхронна: асинхронна відмова плагіна старту процес host-а не
@@ -107,23 +107,31 @@ function parseVariable(name: string, raw: string, form: string): unknown {
 /**
  * The keys of the authorization server from `SIMETRA_AGENT_OAUTH_COOKIE_KEYS`
  * and `SIMETRA_AGENT_OAUTH_SIGNING_KEY`: both variables or neither. Throws on a
- * bad value, on one variable without the other, and in production without
- * both; otherwise `undefined` without both. Production is judged by
- * `NODE_ENV` of `env`: a host whose bundler inlines `process.env.NODE_ENV`
- * passes that literal explicitly,
- * `{ ...process.env, NODE_ENV: process.env.NODE_ENV }`.
+ * bad value and on one variable without the other. Without both it throws too,
+ * unless the host allows keys made by the process with `processKeys: true`;
+ * then it returns `"process"`.
+ *
+ * Allow them in development only: after a restart the clients have to connect
+ * again, and two instances have different keys. Only the host knows what
+ * production is; this function does not read `NODE_ENV`.
+ *
+ * @example
+ * const keys = agentOauthKeys(process.env, {
+ *   processKeys: process.env.NODE_ENV !== "production",
+ * })
  */
 export function agentOauthKeys(
-  env: Readonly<Record<string, string | undefined>>
-): AgentOauthKeys | undefined {
+  env: Readonly<Record<string, string | undefined>>,
+  allow?: { processKeys: boolean }
+): AgentOauthKeys | "process" {
   const cookie = env[COOKIE_KEYS_VARIABLE]
   const signing = env[SIGNING_KEY_VARIABLE]
   const hasCookie = cookie !== undefined && cookie !== ""
   const hasSigning = signing !== undefined && signing !== ""
   if (!hasCookie && !hasSigning) {
-    if (env.NODE_ENV === "production")
-      throw new Error(`${KEYS_REQUIRED}. (agent-oauth.keys-required)`)
-    return undefined
+    // Рівно `true`: рядок "false" з оточення host-а істинний, а дозволом не є
+    if (allow?.processKeys === true) return "process"
+    throw new Error(KEYS_REQUIRED)
   }
   if (!hasCookie || !hasSigning) {
     throw new Error(

@@ -4,7 +4,7 @@
 import { createAgentOauth, type AgentOauth } from "simetra/shell/agent-oauth"
 import { verifySession } from "./auth"
 import { getAuthPool } from "./auth-db"
-import { appOrigin, hostAgentOauthKeys } from "./config"
+import { agentKeys, appOrigin } from "./config"
 import { journal } from "./journal"
 
 let instance: Promise<AgentOauth> | undefined
@@ -13,7 +13,7 @@ async function start(): Promise<AgentOauth> {
   return createAgentOauth({
     origin: appOrigin(),
     pool: getAuthPool(),
-    keys: hostAgentOauthKeys(),
+    keys: agentKeys(),
     verifySession,
     diagnostics: journal().sink,
   })

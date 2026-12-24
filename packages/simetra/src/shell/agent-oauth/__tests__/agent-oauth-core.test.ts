@@ -9,6 +9,7 @@ import {
   type AgentOauthPool,
 } from "../index"
 import { AGENT_MCP_PATH, AGENT_PRM_PATH } from "../paths"
+import { agentInputHashKey } from "../keys"
 import { createAgentOauthProvider } from "../provider"
 import { SWEEP_EVERY_MS } from "../store"
 import { eventsNamed, fullSink, testKeys } from "./support"
@@ -83,16 +84,8 @@ describe("host.agent-oauth-revoke", () => {
 })
 
 describe("createAgentOauth", () => {
-  it("refuses to start in production without keys", async () => {
-    vi.stubEnv("NODE_ENV", "production")
-    await expect(
-      createAgentOauth(options({ keys: undefined }))
-    ).rejects.toThrow(
-      "SIMETRA_AGENT_OAUTH_COOKIE_KEYS and SIMETRA_AGENT_OAUTH_SIGNING_KEY are required in production"
-    )
-    // Контроль: з ключами той самий старт проходить
-    await expect(createAgentOauth(options())).resolves.toBeDefined()
-  })
+  // Host без типів чи з приведенням: у контракті відсутніх ключів немає
+  const noKeys = undefined as unknown as AgentOauthKeys
 
   // Відмова старту (Р-1308-14): ні таймера, ні події ключів процесу, яку
   // лишило б створення `Provider`, ні запиту до бази
@@ -112,6 +105,62 @@ describe("createAgentOauth", () => {
     return error.message
   }
 
+  // Production визначає лише host (Р-1358-1): ядро не вгадує його з `NODE_ENV`
+  const NODE_ENVS = [undefined, "development", "production"]
+
+  it.each(NODE_ENVS)(
+    "refuses to start without keys under NODE_ENV %s",
+    async (nodeEnv) => {
+      vi.stubEnv("NODE_ENV", nodeEnv)
+      const message = await startRefusal({ keys: noKeys })
+      expect(message).toContain(
+        "SIMETRA_AGENT_OAUTH_COOKIE_KEYS and SIMETRA_AGENT_OAUTH_SIGNING_KEY are required in production"
+      )
+      expect(message).toContain("(agent-oauth.keys-required)")
+    }
+  )
+
+  // Ключі процесу — стан модуля: випадок бере свіжий екземпляр ядра
+  it.each(NODE_ENVS)(
+    "makes keys of the process once when the host allows it, under NODE_ENV %s",
+    async (nodeEnv) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+      vi.stubEnv("NODE_ENV", nodeEnv)
+      vi.resetModules()
+      const fresh = await import("../index")
+      const sink = fullSink()
+      const start = () =>
+        fresh.createAgentOauth(options({ keys: "process", diagnostics: sink }))
+      const first = await start()
+      const second = await start()
+      expect(first.inputHashKey()).toEqual(second.inputHashKey())
+      expect(eventsNamed(sink, "host.agent-oauth-ephemeral-keys")).toHaveLength(
+        1
+      )
+      const jwks = await first.fetch(new Request(`${ORIGIN}/jwks`))
+      expect(await jwks.json()).toMatchObject({
+        keys: [{ kty: "OKP", crv: "Ed25519" }],
+      })
+    }
+  )
+
+  // Свіжий екземпляр: ключі, які лишив інший випадок, сховали б подію
+  it("makes no keys of the process when the start is refused", async () => {
+    vi.resetModules()
+    expect(
+      await startRefusal({ origin: "https://app.test/", keys: "process" })
+    ).toContain("(agent-oauth.origin-invalid)")
+  })
+
+  it("reports no keys of the process when the host gave its own", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    vi.resetModules()
+    const fresh = await import("../index")
+    const sink = fullSink()
+    await fresh.createAgentOauth(options({ diagnostics: sink }))
+    expect(sink).not.toHaveBeenCalled()
+  })
+
   it.each([
     ["a trailing slash", "https://app.test/"],
     ["a path", "https://app.test/app"],
@@ -123,7 +172,7 @@ describe("createAgentOauth", () => {
     ["an empty string", ""],
     ["no value", undefined as unknown as string],
   ])("refuses to start with an origin that has %s", async (_n, origin) => {
-    expect(await startRefusal({ origin, keys: undefined })).toContain(
+    expect(await startRefusal({ origin, keys: noKeys })).toContain(
       "(agent-oauth.origin-invalid)"
     )
   })
@@ -161,6 +210,8 @@ describe("createAgentOauth", () => {
       "keys.signingKey",
     ],
     ["null for keys", () => null, "keys.cookieKeys"],
+    ["another string for keys", () => "Process", "keys.cookieKeys"],
+    ["true for keys", () => true, "keys.cookieKeys"],
   ])("refuses to start with %s", async (_n, broken, field) => {
     const message = await startRefusal({
       keys: broken(testKeys()) as AgentOauthKeys,
@@ -206,6 +257,15 @@ describe("createAgentOauth", () => {
     await vi.advanceTimersByTimeAsync(SWEEP_EVERY_MS)
     expect(query).toHaveBeenCalled()
     expect(eventsNamed(sink, "host.agent-oauth-sweep")).toHaveLength(1)
+  })
+
+  // Ключ хешу входу мусить іти від ключів host-а: сталий ключ дав би хеші,
+  // які може перебрати кожен, хто читає журнал
+  it("derives the input hash key from the keys of the host", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const keys = testKeys()
+    const core = await createAgentOauth(options({ keys }))
+    expect(core.inputHashKey()).toEqual(agentInputHashKey(keys))
   })
 
   it("calls verifySession on the object of the host", async () => {
