@@ -268,14 +268,14 @@ describe("the record of a service target", () => {
     expect(s.targetState.refreshedAt).toBe(250)
   })
 
-  it("a failure counts no pause and keeps the deadline", () => {
+  it("a failure is counted and keeps the deadline", () => {
     const s = version()
     settleTarget(s, flightAt(100), "applied", undefined, {})
     settleTarget(s, flightAt(250), "failed", { error: undefined }, {})
     expect(s.targetState).toMatchObject({
       refreshedAt: 100,
-      failures: 0,
-      failedAt: undefined,
+      failures: 1,
+      failedAt: 250,
     })
   })
 

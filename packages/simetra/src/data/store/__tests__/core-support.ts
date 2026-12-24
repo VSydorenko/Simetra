@@ -171,8 +171,8 @@ export function setup(
       : options.reverseRows === true
         ? {
             capabilities: fake.adapter.capabilities,
-            read: async (items) => {
-              const result = await fake.adapter.read(items)
+            read: async (items, readOptions) => {
+              const result = await fake.adapter.read(items, readOptions)
               return {
                 ...result,
                 items: result.items.map((item) =>

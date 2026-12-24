@@ -778,7 +778,8 @@ describe("scheduler: the composition requirement", () => {
   async function pageOverRequirement(
     options: { ageMs?: number; epochs?: boolean } = {}
   ) {
-    const h = build({ limits: { windowPage: 2 } })
+    // Сторінка летить довше за інтервал: межа часу читання тут не судиться.
+    const h = build({ limits: { windowPage: 2, readTimeoutMs: 10 * I } })
     if (options.epochs === true) h.fake.epoch = EA
     const { view } = await loadedTask(h, { kind: "window", object: TASK })
     if (options.epochs === true) {

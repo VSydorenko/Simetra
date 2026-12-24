@@ -107,6 +107,8 @@ function harness(scopes: readonly string[] = [S]) {
     rightsSnapshot: true,
     signals: transport,
     objects: [task, org, plain],
+    // Читання летить довше за такт: межа часу читання тут не судиться.
+    limits: { readTimeoutMs: 600_000 },
   })
   h.fake.rightsSnapshot = {
     userId: USER,
