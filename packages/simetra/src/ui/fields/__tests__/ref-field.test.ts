@@ -156,8 +156,13 @@ async function mount(options: Options = {}) {
         (input) => `${input.name}=${input.value};`
       ),
     ].join("\n")
+  const host: { setRowScope?: (next: RowScope | undefined) => void } = {}
   function Host() {
     const [value, setValue] = useState<unknown>(options.value ?? null)
+    const [rowScope, setRowScope] = useState(
+      "rowScope" in options ? options.rowScope : ROW_SCOPE
+    )
+    host.setRowScope = setRowScope
     return createElement(Field, {
       label: "Client",
       error: options.refused === true ? "Refused" : undefined,
@@ -166,7 +171,7 @@ async function mount(options: Options = {}) {
           ...control,
           attribute,
           value,
-          rowScope: "rowScope" in options ? options.rowScope : ROW_SCOPE,
+          rowScope,
           target: options.row,
           onChange: (next) => {
             changes.push(next)
@@ -203,6 +208,10 @@ async function mount(options: Options = {}) {
     changes,
     frames,
     input,
+    setRowScope: async (next: RowScope | undefined) => {
+      await act(async () => host.setRowScope!(next))
+      await flush()
+    },
     events: serverEvents(runtime),
     /** The `where` of every read of the target, in order. */
     reads: () =>
@@ -463,6 +472,34 @@ describe("RefField — the scope of the row", () => {
     await open(o)
     expect(o.reads()).toEqual([where])
     expect(offered()).toEqual(names)
+  })
+
+  it.each<[string, RowScope | undefined, string[]]>([
+    ["another scope", { kind: "org", value: S }, ["Selected"]],
+    ["a scope that became known", undefined, []],
+  ])("follows the row to %s under the open list", async (_, first, before) => {
+    const o = await mount({ seed: rows, rowScope: first })
+    await open(o)
+    expect(offered()).toEqual(before)
+    const frames = o.frames.length
+    await o.setRowScope(ROW_SCOPE)
+    // Рядків попереднього скоупу немає вже в коміті зі зміною.
+    expect(o.frames.length).toBeGreaterThan(frames)
+    for (const frame of o.frames.slice(frames)) {
+      expect(frame).not.toContain("Selected")
+    }
+    expect(offered()).toEqual(["Row"])
+  })
+
+  it("a target across scopes asks the right without the scope of the row", async () => {
+    // Права сіду — лише на `S`, а скоуп рядка інший: спитане під ним право
+    // відмовило б.
+    const o = await mount({
+      target: client({ rights: catalogRights() }),
+      attribute: reference({}, true),
+    })
+    await open(o)
+    expect(offered()).toEqual(["Alpha", "Alto", "Beta"])
   })
 
   it("an unknown scope of the row offers nothing and reads nothing", async () => {
