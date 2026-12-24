@@ -71,14 +71,14 @@ export function createPerform(context: PerformContext) {
       if (op === undefined)
         return settledMutation(nextMutationId(), {
           ok: true,
-          key: "key" in target ? target.key : undefined,
+          key: "new" in target ? undefined : target.key,
           rows: [undefined],
           writtenVersions: [undefined],
           versionEpoch: undefined,
         })
       // Операція T0 епохи не має — вона одна на запит `run`, тож пару номера
       // дає ціль.
-      const versionEpoch = "key" in target ? target.versionEpoch : undefined
+      const versionEpoch = "new" in target ? undefined : target.versionEpoch
       switch (op.action) {
         case "update":
           return context.overlay.update(name, op.id, need(op.values), {
@@ -86,13 +86,12 @@ export function createPerform(context: PerformContext) {
             versionEpoch,
           })
         case "create":
-          return context.overlay.create(
-            name,
-            need(op.values),
-            op.creatorMember === undefined
-              ? undefined
-              : { creatorMember: op.creatorMember }
-          )
+          return context.overlay.create(name, need(op.values), {
+            ...(op.id === undefined ? {} : { key: op.id }),
+            ...(op.creatorMember === undefined
+              ? {}
+              : { creatorMember: op.creatorMember }),
+          })
         case "markDeletion":
           return context.overlay.markDeletion(name, op.id, need(op.mark), {
             expectedVersion: need(op.expectedVersion),
@@ -106,7 +105,7 @@ export function createPerform(context: PerformContext) {
   function perform(
     object: ObjectName,
     action: string,
-    target: Row | { new: true; creatorMember?: Values },
+    target: Row | { new: true; key?: string; creatorMember?: Values },
     payload?: PerformPayload
   ): Mutation
   function perform(
@@ -138,7 +137,7 @@ export function createPerform(context: PerformContext) {
         ...(payload === undefined
           ? {}
           : { payload: payload as CommandPayload }),
-        ...("key" in t && performable === "markDeletion"
+        ...(!("new" in t) && performable === "markDeletion"
           ? { facts: factsOf(o, t.key) }
           : {}),
       })

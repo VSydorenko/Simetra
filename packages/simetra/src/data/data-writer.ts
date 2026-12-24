@@ -107,7 +107,9 @@ export interface DataWriter {
     options: UpdateOptions
   ): Mutation
   /**
-   * Creates one row. The writer generates its id (`crypto.randomUUID`);
+   * Creates one row. Its id is `options.key`, the same for every attempt to save
+   * the same new row, or one the writer generates (`crypto.randomUUID`): a second
+   * `create` without the key after an `unknown` outcome may give a second row.
    * `values` never carry the key. A scope kind root takes no id — the
    * server generates it. The host learns the id from the row `settled`
    * resolves with. The values go as given: `create`
@@ -130,6 +132,7 @@ export interface DataWriter {
    * let `create` write in either, `data.unknown-attribute` for a field the
    * object does not declare, `data.creator-member-not-taken` for
    * `creatorMember` on an object that is not a scope root with a creator,
+   * `data.create-key-invalid` and `data.create-key-busy` for `options.key`,
    * and before them `data.value-not-copyable` for a field of `values` or
    * `creatorMember` that has no full copy, as in {@link update};
    * `data.journal-full` settles failed without the transport.
@@ -164,7 +167,7 @@ export interface DataWriter {
   /**
    * Performs a standard action by name (`docs/architecture/client-write.md` «Пакет команди»):
    * `update` and `markDeletion` take a row `{ key, expectedVersion,
-   * versionEpoch? }` (the pair, as in the options of the method) or an array of rows, `create` takes `{ new: true, creatorMember? }`. The action
+   * versionEpoch? }` (the pair, as in the options of the method) or an array of rows, `create` takes `{ new: true, key?, creatorMember? }`. The action
    * goes to the method of the same name with the target and the payload
    * (`values` for `update` and `create`, `mark` for `markDeletion`); a payload
    * field the action does not take is ignored. A row target gives one

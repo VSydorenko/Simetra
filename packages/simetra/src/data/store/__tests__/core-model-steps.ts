@@ -363,8 +363,9 @@ export type Step =
   // через чергу ключа, обидві позначки.
   | { t: "mark"; k: number; mark: boolean; base: number }
   // Власний `create` (`create` — чужа вставка на сервері): скоуп і
-  // заголовок по обидва боки фільтра вигляду `title >= "m"`.
-  | { t: "own"; scope: number; high: boolean }
+  // заголовок по обидва боки фільтра вигляду `title >= "m"`. `again` — ключем
+  // останнього свого створення, доки воно не вдалося.
+  | { t: "own"; scope: number; high: boolean; again?: boolean }
   // Спрямований крок: непорожній завантажений `full` 5 (у
   // худорлявих профілях — вікно 11), власний `create`, який його фільтр
   // приймає, і відповідь `ok` на його `run` тим самим кроком: «першим»
@@ -861,11 +862,11 @@ export const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
   },
   {
     weight: 10,
-    arbitrary: fc.record({
-      t: one("own"),
-      scope: fc.nat(1),
-      high: fc.boolean(),
-    }),
+    // `again` — старший біт того самого числа, а не своє поле: зайвий вибір
+    // зсунув би решту послідовності, і закріплений сид губив би покриття.
+    arbitrary: fc
+      .record({ t: one("own"), scope: fc.nat(3), high: fc.boolean() })
+      .map(({ scope, ...s }) => ({ ...s, scope: scope % 2, again: scope > 1 })),
   },
   {
     weight: 4,

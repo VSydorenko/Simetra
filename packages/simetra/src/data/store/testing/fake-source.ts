@@ -880,7 +880,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     const id = op.id ?? crypto.randomUUID()
     const history = tableOf(op.object).get(id)
     if (history !== undefined && valueAt(history, clock) !== null)
-      throw new Error(`fake: row ${id} exists`)
+      // Як ядро запису: другого рядка ключ не дає.
+      throw new CommandFailure({ code: "command.conflict", reason: "exists" })
     const version = write(op.object, id, { ...op.values })
     return answerOf(op.object, id, version, "create", null)
   }

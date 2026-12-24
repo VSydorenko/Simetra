@@ -27,7 +27,10 @@ export interface EntityListRouteOptions {
    * of the server. The options are read once, at module level, so the condition
    * is constant. For one that depends on the user, write your own route: the
    * same `where` in `listQuery` of its loader and in `ListHost`, and the
-   * `staticData` of this one, without which `openList` does not find it.
+   * `staticData` of this one, without which `openList` does not find it. That
+   * `listQuery` takes `selectedScope` of the router context too: the host has
+   * it from `SelectedScopeProvider`, and a loader without it preloads another
+   * view.
    */
   where?: Filter
   orderBy?: OrderBy

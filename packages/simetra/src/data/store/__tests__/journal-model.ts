@@ -239,6 +239,10 @@ const emptyWriteCounters = () => ({
   /** Fields equal to their base a judged `noop` or `run` left out. */
   discarded: 0,
   secondRuns: 0,
+  /** An own `create` with the key of a settled one that gave no `ok`. */
+  createdAgain: 0,
+  /** The same over an attempt not settled yet: refused as a caller error. */
+  createBusy: 0,
   /** A cell judged equal to a base a refused edit handed over, not the caller's. */
   baseHanded: 0,
   /** A refused edit judged out of the journal since its settle: a newer one covers it. */
@@ -664,10 +668,11 @@ export function createWriteModel(deps: WriteModelDeps) {
   ): WriteCall => {
     syncErasable()
     if (given.action === "create") {
-      // Власний `create`: ключа ще немає — id дає ядро, модель
-      // бере його з `run`. Скоуп старту — поле скоупу значень (рядка у
-      // сховищі нема), як `startScope` ядра.
-      given = { ...given, key: `${NEW_KEY}${calls.length}` }
+      // Власний `create` без ключа викликача: id дає ядро, модель бере його
+      // з `run`. Скоуп старту — поле скоупу значень (рядка у сховищі нема),
+      // як `startScope` ядра.
+      if (given.key === "")
+        given = { ...given, key: `${NEW_KEY}${calls.length}` }
       attempt.key = given.key
       attempt.scope = attempt.startScope = createScope(given.values)
     }
@@ -716,6 +721,41 @@ export function createWriteModel(deps: WriteModelDeps) {
     calls.push(made)
     bases.calling(edit(made))
     return made
+  }
+
+  /**
+   * The key to create again with: the one of the last own `create`, unless it
+   * settled `ok`; `""` — no such call. While its attempt has not settled, `create` with it is a
+   * caller error that changes nothing (`client-write.md` «`create`»): judged
+   * here, then `undefined`.
+   */
+  const keyAgain = (create: (key: Key) => unknown): Key | undefined => {
+    const last = calls.filter((c) => c.action === "create").at(-1)
+    if (last === undefined || last.key.startsWith(NEW_KEY)) return ""
+    if (current(last).result?.ok === true || deps.closed()) return ""
+    const { key } = last
+    const own = calls.filter((c) => c.key === key).flatMap((c) => c.attempts)
+    if (own.every((a) => a.result !== undefined)) {
+      writeCounters.createdAgain++
+      return key
+    }
+    const was = ids()
+    let thrown: unknown
+    try {
+      create(key)
+    } catch (error) {
+      thrown = error
+    }
+    if (
+      !(thrown instanceof DataError) ||
+      thrown.code !== "data.create-key-busy" ||
+      ids() !== was
+    )
+      deps.violation(
+        `${key}: Ж4: a create over an unsettled attempt of the key is not data.create-key-busy`
+      )
+    writeCounters.createBusy++
+    return undefined
   }
 
   /** The start scope of an own `create`: the scope field of its values (the core's `startScope`). */
@@ -1662,13 +1702,17 @@ export function createWriteModel(deps: WriteModelDeps) {
       ownErased = new Set()
       return taken
     },
+    keyAgain,
     callsOf: (key: Key) => calls.filter((c) => c.key === key),
     /** The number of calls the model recorded. */
     callCount: () => calls.length,
-    /** The keys of own `create` calls the core already gave. */
-    ownKeys: () =>
-      calls
-        .filter((c) => c.action === "create" && !c.key.startsWith(NEW_KEY))
-        .map((c) => c.key),
+    /** The keys of own `create` calls the core already gave, each once. */
+    ownKeys: () => [
+      ...new Set(
+        calls
+          .filter((c) => c.action === "create" && !c.key.startsWith(NEW_KEY))
+          .map((c) => c.key)
+      ),
+    ],
   }
 }

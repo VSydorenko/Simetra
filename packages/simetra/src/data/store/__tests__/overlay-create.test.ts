@@ -26,6 +26,7 @@ import type {
   MutationResult,
   RowView,
   Values,
+  ViewHandle,
   ViewSpec,
 } from "../types"
 import {
@@ -763,6 +764,175 @@ describe("create with a client id (client-write.md «create»)", () => {
     expect(message).toContain(`${orgMember.kind}.${orgMember.name}`)
     expect(message).not.toContain("zzUnknown")
     for (const a of orgMember.attributes) expect(message).toContain(a.name)
+  })
+})
+
+describe("create with the caller's key (client-write.md «create»)", () => {
+  const K = "00000000-0000-4000-8000-00000000abcd"
+  const lost: CommandError = { code: "command.unavailable", fate: "unknown" }
+  const idsOf = (h: Harness) =>
+    h.port.requests.map((r) => (r.operation as { id: string }).id)
+  /** The keys of the server rows with the title, by a fresh read of the list. */
+  const titled = async (h: Harness, list: ViewHandle, title: string) => {
+    list.refresh()
+    await settle()
+    return keysIn(
+      list
+        .getSnapshot()
+        .rows.filter((r) => "values" in r && r.values.title === title)
+    )
+  }
+
+  it("a lost answer of a create that wrote: the second create with the key gives no second row and takes the unknown out", async () => {
+    const h = harness()
+    const [list] = await opened(h, [full()])
+    // Сервер записав, а відповідь загубилась.
+    h.port.transform = () => {
+      throw new CommandFailure(lost)
+    }
+    const first = h.core.create(TASK, { org: S, title: "new" }, { key: K })
+    expect((await value(first)).ok).toBe(false)
+    await settle()
+    expect(h.inspect.mutations()).toMatchObject([{ state: "unknown" }])
+    h.port.transform = undefined
+    const second = h.core.create(TASK, { org: S, title: "new" }, { key: K })
+    expect(await value(second)).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "exists" },
+    })
+    await settle()
+    expect(idsOf(h)).toEqual([K, K])
+    expect(await titled(h, list!.handle, "new")).toEqual([K])
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: second.id, state: "conflict" },
+    ])
+  })
+
+  it.each<[string, CommandError, string]>([
+    ["unknown", lost, "unknown"],
+    [
+      "refused with nothing written",
+      { code: "command.busy", fate: "not_applied" },
+      "failed",
+    ],
+  ])(
+    "a settled %s attempt gives way to a create of the key with other fields; a card of the key shows the row",
+    async (_, refusal, state) => {
+      const h = harness()
+      const [list, card] = await opened(h, [
+        full(),
+        { kind: "card", object: TASK, key: K },
+      ])
+      h.port.refuse = refusal
+      await value(
+        h.core.create(TASK, { org: S, title: "first", notes: "n" }, { key: K })
+      )
+      await settle()
+      expect(h.inspect.mutations()).toMatchObject([{ state }])
+      h.port.refuse = undefined
+      const again = h.core.create(TASK, { org: S, title: "second" }, { key: K })
+      expect(h.inspect.mutations()).toMatchObject([{ id: again.id }])
+      expect(await value(again)).toMatchObject({ ok: true, key: K })
+      await settle()
+      expect(h.inspect.mutations()).toEqual([])
+      expect(keysIn(list!.handle.getSnapshot().rows)[0]).toBe(K)
+      expect(card!.handle.getSnapshot().rows).toMatchObject([
+        { key: K, state: "synced", values: { title: "second" } },
+      ])
+      expect(await titled(h, list!.handle, "first")).toEqual([])
+      expect(await titled(h, list!.handle, "second")).toEqual([K])
+    }
+  )
+
+  it("an attempt of the key not settled yet, cancelled too, refuses the second create and sends nothing", async () => {
+    const h = harness()
+    h.fake.insert(TASK, taskValues(9, { ref: K }))
+    await opened(h, [{ kind: "card", object: TASK, key: K }])
+    // «Скасувати» спробу в дорозі пропонує лише слот `removed`: рядок зник, а
+    // його створюють знову.
+    h.fake.remove(TASK, K)
+    await h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    h.port.hold = true
+    const first = h.core.create(TASK, { org: S, title: "new" }, { key: K })
+    await settle()
+    const again = () =>
+      h.core.create(TASK, { org: S, title: "new" }, { key: K })
+    const busy = expect.objectContaining({ code: "data.create-key-busy" })
+    expect(again).toThrow(busy)
+    // Інший ключ не чекає.
+    expect(() =>
+      h.core.create(TASK, { org: S, title: "x" }, { key: key(77) })
+    ).not.toThrow()
+    const status: AnyMutationStatus = statusSourceOf(first)!.status()
+    status.cancel!()
+    await settle()
+    // Скасована спроба ще летить і може записати.
+    expect(again).toThrow(busy)
+    expect(idsOf(h)).toEqual([K, key(77)])
+    h.port.hold = false
+    h.port.release()
+    await value(first)
+    await settle()
+    expect(again).not.toThrow()
+  })
+
+  it("a create of the key called while the unknown one is re-read waits for that read and then runs", async () => {
+    const h = harness()
+    await opened(h, [full()])
+    h.port.refuse = lost
+    await value(h.core.create(TASK, { org: S, title: "a" }, { key: K }))
+    h.port.refuse = undefined
+    const again = h.core.create(TASK, { org: S, title: "b" }, { key: K })
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: again.id, state: "queued" },
+    ])
+    expect(await value(again)).toMatchObject({ ok: true, key: K })
+    expect(idsOf(h)).toEqual([K, K])
+  })
+
+  it("a journal at its limit takes the second create in the place of the first; a refusal keeps the first", async () => {
+    const h = harness({ limits: { journalMax: 1 } })
+    await opened(h, [full()])
+    h.port.refuse = lost
+    await value(h.core.create(TASK, { org: S, title: "a" }, { key: K }))
+    await settle()
+    const other = h.core.create(TASK, { org: S, title: "b" }, { key: key(77) })
+    expect(await value(other)).toMatchObject({
+      ok: false,
+      error: { code: "data.journal-full" },
+    })
+    expect(h.inspect.mutations()).toMatchObject([{ state: "unknown" }])
+    h.port.refuse = undefined
+    expect(
+      await value(h.core.create(TASK, { org: S, title: "a" }, { key: K }))
+    ).toMatchObject({ ok: true, key: K })
+  })
+
+  it.each([
+    ["not a UUID", TASK, "K1"],
+    ["not lowercase", TASK, K.toUpperCase()],
+    ["for a scope kind root", ORG, K],
+  ])("a key %s is a caller error", async (_, object, given) => {
+    const h = harness()
+    expect(() => h.core.create(object, {}, { key: given })).toThrow(
+      expect.objectContaining({ code: "data.create-key-invalid" })
+    )
+    await settle()
+    expect(h.port.requests).toEqual([])
+  })
+
+  it("perform takes the key in the target", async () => {
+    const h = harness()
+    await opened(h, [full()])
+    const made = createWriter(h.core, h.fake.index).perform(
+      TASK,
+      "create",
+      { new: true, key: K },
+      { values: { org: S, title: "new" } }
+    )
+    expect(await value(made)).toMatchObject({ ok: true, key: K })
+    expect(idsOf(h)).toEqual([K])
   })
 })
 
