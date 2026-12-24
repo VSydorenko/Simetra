@@ -104,6 +104,16 @@ export interface StandardColumnDef {
    * вмикає сам застосунок (`trackAuthor`).
    */
   onlyWithTarget?: true
+  /**
+   * The column is left out of list reads and loaded with a single row, so a
+   * large value does not travel with every list page.
+   */
+  load?: "lazy"
+  /**
+   * The byte limit of a command input value (UTF-8 bytes of its JSON wire
+   * form); without it the default of the value type applies.
+   */
+  maxBytes?: number
   title: LocalizedString
 }
 
@@ -736,6 +746,23 @@ export interface KindDefinition {
   codeForm?(obj: unknown): RoleCodeForm | undefined
   /** Колонки поза грантами ролі команд (Р-B2-3). */
   fixedColumns?(obj: unknown): RoleFixedColumns | undefined
+  /**
+   * Row owners the role fixes, replacing `ownership` of the file; `undefined`
+   * — the role fixes none.
+   */
+  roleOwnership?(obj: unknown): readonly RightsCarrier[] | undefined
+  /**
+   * The only extent forms a grant on the object may use, narrowing
+   * `rightsExtents` of the kind; `undefined` — the role does not narrow them.
+   */
+  roleExtents?(obj: unknown): readonly RightsExtentForm[] | undefined
+  /** Рядки закриті для запиту з `act`: агент їх не читає й не пише. */
+  closedToAct?(obj: unknown): boolean
+  /**
+   * The only top-level keys the object file may carry; `undefined` — every key
+   * of the kind schema.
+   */
+  allowedFileKeys?(obj: unknown): readonly string[] | undefined
   /** Читання опублікованих рядків гостем, користувачем і ролью команд (Р-B2-5). */
   publishedRead?(obj: unknown): RolePublishedRead | undefined
   /** Передвизначений рядок, який засіває apply (Р-B2-7). */

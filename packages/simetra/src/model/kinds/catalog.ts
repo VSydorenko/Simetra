@@ -1,5 +1,6 @@
 import {
   administerRightsAction,
+  type RightsExtentForm,
   markDeletionAction,
   noDeleteActions,
   publishAction,
@@ -9,6 +10,7 @@ import {
   unpublishingMarkDeletionAction,
 } from "./actions"
 import { catalogSchema, type Catalog } from "../schemas/catalog"
+import type { RightsCarrier } from "../schemas/rights"
 import { LANGUAGE_CODE_PATTERN } from "../schemas/language-code"
 import { NUMBERING_DEFAULTS } from "../schemas/numerator"
 import { parsePublicRead } from "../schemas/public-read"
@@ -59,15 +61,14 @@ function standardColumns(
   // вимикає код чи найменування, ієрархія й власники додають свої колонки.
   const columns: StandardColumnDef[] = [keyColumn(false)]
 
-  if (catalog.numbering !== false) {
+  const roleFacts =
+    catalog.role === undefined ? {} : CATALOG_ROLES[catalog.role]
+  if (catalog.numbering !== false && roleFacts.noCode !== true) {
     // Без ефективного нумератора колонки читають лише імена: тоді — власні
     // налаштування об'єкта.
     const settings =
       effective ?? ownNumbering(catalog.numbering, NUMBERING_DEFAULTS.Catalog)
-    const codeCheck =
-      catalog.role === undefined
-        ? undefined
-        : CATALOG_ROLES[catalog.role].codeForm?.check
+    const codeCheck = roleFacts.codeForm?.check
     columns.push({
       logicalName: "code",
       physicalName: "code",
@@ -96,8 +97,6 @@ function standardColumns(
     })
   }
 
-  const roleFacts =
-    catalog.role === undefined ? {} : CATALOG_ROLES[catalog.role]
   columns.push(
     roleFacts.notMarked === true
       ? { ...deletionMarkColumn(), check: "NOT deletion_mark" }
@@ -109,9 +108,7 @@ function standardColumns(
   }
   // Колонки ролі беремо з її опису, а не з перевірки імені ролі: опис ролі —
   // єдине місце фактів ролі (див. CATALOG_ROLES).
-  if (catalog.role !== undefined) {
-    columns.push(...(CATALOG_ROLES[catalog.role].columns?.(catalog) ?? []))
-  }
+  columns.push(...(roleFacts.columns?.(catalog) ?? []))
 
   if (catalog.hierarchyType !== "None") {
     columns.push({
@@ -158,7 +155,11 @@ function standardColumns(
     predefinedNameColumn(),
     versionColumn(),
     ...serviceDateColumns(),
-    ...(catalog.trackAuthor ? authorColumns() : [])
+    // Роль вмикає авторство сама: носій власності не залежить від того, що
+    // написано у файлі.
+    ...(catalog.trackAuthor || roleFacts.authorship === true
+      ? authorColumns()
+      : [])
   )
   return columns
 }
@@ -470,6 +471,55 @@ function languageColumns(): StandardColumnDef[] {
   ]
 }
 
+// Межа тіла особистого документа: тіло несе налаштування одного екрана.
+const PERSONAL_BODY_MAX_BYTES = 64 * 1024
+
+/**
+ * Колонки особистого документа (спека налаштувань інтерфейсу §5.7). CHECK тіла
+ * тримає рівність виду й цілу версію формату, тож сервер судить тіло, не
+ * читаючи рядка; `IS TRUE` — бо CHECK пропускає `NULL`. Приведення типу немає:
+ * воно кинуло б іншу помилку чи округлило б дріб.
+ */
+function personalVariantColumns(): StandardColumnDef[] {
+  return [
+    {
+      logicalName: "documentKind",
+      physicalName: "document_kind",
+      type: { type: "Text" },
+      notNull: true,
+      title: { uk: "Вид документа", en: "Document kind" },
+    },
+    {
+      // Ціль — id об'єкта чи звіту з метаданих, а не рядок таблиці: FK немає.
+      logicalName: "target",
+      physicalName: "target_id",
+      type: { type: "UUID" },
+      notNull: true,
+      title: { uk: "Ціль", en: "Target" },
+    },
+    {
+      logicalName: "sharing",
+      physicalName: "sharing",
+      type: { type: "Text" },
+      notNull: true,
+      default: "'personal'",
+      check: "sharing = 'personal'",
+      title: { uk: "Поширення", en: "Sharing" },
+    },
+    {
+      logicalName: "body",
+      physicalName: "body",
+      type: { type: "Json" },
+      notNull: true,
+      check:
+        "(body ->> 'kind' = document_kind AND jsonb_typeof(body -> 'format') = 'number' AND body ->> 'format' ~ '^[1-9][0-9]*$') IS TRUE",
+      load: "lazy",
+      maxBytes: PERSONAL_BODY_MAX_BYTES,
+      title: { uk: "Тіло", en: "Body" },
+    },
+  ]
+}
+
 /** Факти системної ролі довідника: що платформа виводить із ролі. */
 interface CatalogRoleDefinition {
   /**
@@ -523,6 +573,24 @@ interface CatalogRoleDefinition {
   languagesCatalog?: true
   /** Роль системного довідника прав. */
   rightsSystem?: RightsSystemCatalog
+  /**
+   * Колонки коду й нумерації немає: спільний лічильник показував би людині,
+   * скільки рядків створили інші.
+   */
+  noCode?: true
+  /** Колонки авторства є, хай що каже `trackAuthor` файлу. */
+  authorship?: true
+  /** Носії власності замість `ownership` файлу. */
+  ownership?: readonly RightsCarrier[]
+  /** Єдині обсяги гранту: перелік дозволеного, а не «все без `any`». */
+  extents?: readonly RightsExtentForm[]
+  /** Рядки закриті для запиту з `act`. */
+  closedToAct?: true
+  /**
+   * Дозволені ключі файлу: кожен інший — ще одні двері до чужого рядка чи до
+   * його існування, тож новий ключ виду відмовлений, доки його не внесено.
+   */
+  fileKeys?: readonly string[]
 }
 
 /** Ролі довідника — одне місце, звідки компілятор бере їхні факти. */
@@ -590,6 +658,35 @@ const CATALOG_ROLES: Record<
       ],
     },
   },
+  personalVariants: {
+    columns: personalVariantColumns,
+    requiredScope: "none",
+    noCode: true,
+    authorship: true,
+    ownership: ["createdBy"],
+    extents: ["own"],
+    closedToAct: true,
+    // `createdBy` тут немає: його пише платформа, а не роль команд.
+    fixedColumns: {
+      insert: [],
+      update: ["documentKind", "target", "sharing"],
+    },
+    fileKeys: [
+      "$schema",
+      "id",
+      "kind",
+      "name",
+      "physicalName",
+      "kindLabel",
+      "schema",
+      "role",
+      "scope",
+      "title",
+      "description",
+      // Перевизначає лише заголовки й описи стандартних реквізитів.
+      "standardAttributeOverrides",
+    ],
+  },
 }
 
 /** Опис ролі довідника; без ролі — порожній. */
@@ -600,7 +697,9 @@ function roleOf(obj: unknown): CatalogRoleDefinition {
 
 function numbering(obj: unknown): NumberingAssignment {
   const catalog = obj as Catalog
-  if (catalog.numbering === false) return { form: "none" }
+  if (catalog.numbering === false || roleOf(catalog).noCode === true) {
+    return { form: "none" }
+  }
   return catalog.numerator === undefined
     ? {
         form: "own",
@@ -675,6 +774,10 @@ export const catalogKind: KindDefinition = {
   requiredScope: (obj) => roleOf(obj).requiredScope,
   codeForm: (obj) => roleOf(obj).codeForm,
   fixedColumns: (obj) => roleOf(obj).fixedColumns,
+  roleOwnership: (obj) => roleOf(obj).ownership,
+  roleExtents: (obj) => roleOf(obj).extents,
+  closedToAct: (obj) => roleOf(obj).closedToAct === true,
+  allowedFileKeys: (obj) => roleOf(obj).fileKeys,
   publishedRead: (obj) => roleOf(obj).publishedRead,
   predefinedSeed: (obj) => roleOf(obj).predefinedSeed,
   languageState: (obj) => roleOf(obj).languageState,
