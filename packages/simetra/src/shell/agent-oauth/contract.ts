@@ -36,11 +36,18 @@ export interface AgentOauthOptions {
   /** The pool of the auth role: the schemas `agent_oauth` and `better_auth`. */
   pool: AgentOauthPool
   /**
-   * `undefined`: the core makes keys of the process and reports a warning
-   * event; in production it refuses to start.
+   * Take them from {@link agentOauthKeys}. `undefined`: the core makes keys of
+   * the process and reports a warning event; in production it refuses to start.
+   * The core judges production by `NODE_ENV` of the process,
+   * {@link agentOauthKeys} by `NODE_ENV` of the object it is given.
    */
   keys: AgentOauthKeys | undefined
-  /** The signed-in user of the request, or `null`. */
+  /**
+   * The signed-in user of the request, or `null`. `sub` is the `id` of the user
+   * in `better_auth`: a lower-case UUID, the same text the database returns.
+   * With another spelling (upper case) the consent succeeds, but every token of
+   * that grant is refused.
+   */
   verifySession(
     headers: Headers
   ): Promise<{ sub: string; is_anonymous: boolean } | null>
@@ -56,6 +63,7 @@ export interface AgentOauth {
    * to `origin`, client `X-Forwarded-*` and `Forwarded` are dropped,
    * `resource` on `/token` is checked before the library, 413 over the limit
    * of its body (56 KB). An error of the request body stream is thrown as is.
+   * The core does not limit the rate of requests: that is the duty of the host.
    */
   fetch(request: Request): Promise<Response>
   /**

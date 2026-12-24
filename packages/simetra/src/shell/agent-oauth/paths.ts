@@ -22,7 +22,10 @@ export function agentConnectUid(pathname: string): string | undefined {
   return /^\/agent\/connect\/([^/]+)$/.exec(pathname)?.[1]
 }
 
-/** Шляхи, які віддаються сервера авторизації (спека П4-F §5.4); решта йде в Start. */
+/**
+ * Шляхи сервера авторизації (спека П4-F §5.4). На решту `AgentOauth.fetch` дає
+ * 404; розводить запити між ядром і host-ом `withAgentOauth`.
+ */
 const AGENT_OAUTH_PATHS: readonly RegExp[] = [
   /^\/\.well-known\/oauth-authorization-server$/,
   /^\/authorize(\/[^/]+)?$/,
