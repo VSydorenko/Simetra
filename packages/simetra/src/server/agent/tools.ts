@@ -20,7 +20,7 @@ import {
   type AgentToolResult,
   type AgentToolSuccess,
 } from "./result"
-import { OPERATION_VERBS, type AgentVerb } from "./verbs"
+import { batchVerb, operationVerb, type AgentVerb } from "./verbs"
 import { AgentWriteRefused } from "./write-refusal"
 
 /** The default size limit of a result text: 20 000 tokens at about 2.2 characters. */
@@ -63,7 +63,9 @@ const WRITES: AgentToolAnnotations = {
 }
 
 // Уточнення — на вхідній схемі, тож `path` помилки веде до дії, яка не
-// пасує: пакет вужчий за ядро, де змішані пакети лишаються для designer.
+// пасує: пакет вужчий за ядро, де пакети кількох об'єктів лишаються для
+// designer. Інструмент обирає весь пакет, і текст відмови каже слати його
+// цілим: розбитий на два виклики, він уже не одна транзакція.
 function narrowedBatch(verb: AgentVerb) {
   return z
     .strictObject({ operations: batchSchema })
@@ -79,15 +81,20 @@ function narrowedBatch(verb: AgentVerb) {
             path: ["operations", i, "object"],
             message: `A batch changes one object; expected ${first.kind}.${first.name}`,
           })
-        if (OPERATION_VERBS[op.action] !== verb) {
-          const other = verb === "write" ? "remove" : "write"
+        if (verb === "write" && operationVerb(op) === "remove")
           ctx.addIssue({
             code: "custom",
             path: ["operations", i, "action"],
-            message: `The ${verb} tool does not run "${op.action}"; use the ${other} tool`,
+            message: `The write tool does not run "${op.action}". One such action makes the batch a remove batch: send the whole batch to the remove tool, do not split it`,
           })
-        }
       })
+      if (verb === "remove" && batchVerb(value.operations) === "write")
+        ctx.addIssue({
+          code: "custom",
+          path: ["operations", 0, "action"],
+          message:
+            "The batch marks or deletes nothing. The remove tool needs at least one markDeletion or delete: send the whole batch to the write tool",
+        })
     })
 }
 

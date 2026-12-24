@@ -1,4 +1,9 @@
-import { OBJECT_OPERATIONS, type ObjectOperation } from "simetra/model"
+import {
+  OBJECT_OPERATIONS,
+  type Batch,
+  type ObjectOperation,
+  type Operation,
+} from "simetra/model"
 
 /** The verb of an agent write tool. */
 export type AgentVerb = "write" | "remove"
@@ -27,6 +32,20 @@ export const OPERATION_VERBS: Readonly<Record<ObjectOperation, AgentVerb>> = {
   issuePrincipalKey: "write",
   revokePrincipalKey: "write",
 }
+
+/** The verb of one operation. */
+// Бере операцію, а не назву дії: дієслово запису регістра залежить від режиму
+// операції, а не лише від її дії.
+export const operationVerb = (op: Operation): AgentVerb =>
+  OPERATION_VERBS[op.action]
+
+/**
+ * The verb of a batch, by its strongest operation: `remove` when any
+ * operation is of `remove`, else `write`. One batch is one transaction, so
+ * the whole batch goes to one tool.
+ */
+export const batchVerb = (batch: Batch): AgentVerb =>
+  batch.some((op) => operationVerb(op) === "remove") ? "remove" : "write"
 
 // Провізію агентові не показують (спека принципалів §5.2): агентська сесія
 // її однаково не виконає (`act`), а «Користувачі» без інших операцій

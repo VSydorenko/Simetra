@@ -5,6 +5,7 @@ import {
   type Batch,
   type CommandResult,
   type ReadQuery,
+  type RuntimeCatalog,
   type SessionClaims,
   type WriteFate,
 } from "simetra/model"
@@ -30,6 +31,7 @@ import { expectWriteFate, WRITE_TOOLS } from "./agent-write-fate-support"
 import { fullSink, recordsOf } from "./diagnostics-support"
 import {
   CLIENT,
+  ORGANIZATION,
   RIGHTS,
   ROLE_ASSIGNMENT,
   TICKET,
@@ -37,7 +39,7 @@ import {
   session,
   setup,
 } from "./harness"
-import { ID, catalog } from "./fixtures"
+import { ID, catalog, rootCatalog } from "./fixtures"
 
 const claims = session as SessionClaims
 
@@ -90,6 +92,11 @@ const mark = (object: typeof CLIENT) =>
   }) as const
 const del = (object: typeof CLIENT) =>
   ({ action: "delete", object, id: ID, expectedVersion: 1 }) as const
+const unpost = (object: typeof CLIENT) =>
+  ({ action: "unpost", object, id: ID, expectedVersion: 1 }) as const
+/** Позначка без власної версії: її дає попередня операція пакета. */
+const markNext = (object: typeof CLIENT) =>
+  ({ action: "markDeletion", object, id: ID, mark: true }) as const
 const createOp = {
   action: "create",
   object: CLIENT,
@@ -109,12 +116,13 @@ function fake(
     read?: (query: ReadQuery) => unknown
     maxResultChars?: number
     rightsWrite?: boolean
+    catalog?: RuntimeCatalog
   } = {}
 ): Fake {
   const runs: Batch[] = []
   const reads: ReadQuery[] = []
   const runtime = {
-    catalog,
+    catalog: options.catalog ?? catalog,
     async run(_: SessionClaims, batch: Batch) {
       runs.push(batch)
       const out = options.run?.(batch) ?? {
@@ -228,13 +236,20 @@ describe("input narrowing (І-F3-5)", () => {
       [update(CLIENT), update(TICKET)],
       "operations.1.object",
     ],
-    ["remove", "write-дія", [mark(CLIENT), createOp], "operations.1.action"],
+    // #1245: інструмент обирає найсильніша дія пакета, тож `remove` без
+    // жодної дії видалення — не його пакет.
+    [
+      "remove",
+      "лише write-дії",
+      [update(CLIENT), createOp],
+      "operations.0.action",
+    ],
     // Публікація нічого не видаляє: вона — дієслово запису (Р-D1-11).
     [
       "remove",
-      "publish",
-      [mark(CLIENT), { ...del(CLIENT), action: "publish" }],
-      "operations.1.action",
+      "лише publish",
+      [{ ...del(CLIENT), action: "publish" }],
+      "operations.0.action",
     ],
     [
       "remove",
@@ -255,6 +270,29 @@ describe("input narrowing (І-F3-5)", () => {
       expect(f.runs).toEqual([])
     }
   )
+
+  // Текст веде до наступного кроку: без нього агент розбив би пакет на два
+  // виклики й лишив би документ непроведеним без позначки.
+  it("відмова називає інструмент для всього пакета", async () => {
+    const f = fake()
+    const strong = failed(
+      await f.tools.call(claims, "write", {
+        operations: [update(CLIENT), mark(CLIENT)],
+      })
+    )
+    expect(strong.message).toContain("whole batch to the remove tool")
+    const weak = failed(
+      await f.tools.call(claims, "remove", { operations: [update(CLIENT)] })
+    )
+    expect(weak.message).toContain("whole batch to the write tool")
+  })
+
+  it("remove виконує [unpost, markDeletion] одним пакетом у тому самому порядку (#1245)", async () => {
+    const f = fake()
+    const operations = [unpost(CLIENT), markNext(CLIENT)]
+    ok(await f.tools.call(claims, "remove", { operations }))
+    expect(f.runs).toEqual([operations])
+  })
 
   it("write пропускає publish і unpublish", async () => {
     const f = fake()
@@ -316,10 +354,25 @@ describe("rights guard through every verb (І-F3-1)", () => {
     ["remove", [mark(RIGHTS)]],
     ["remove", [del(ROLE_ASSIGNMENT)]],
     ["remove", [mark(ROLE_ASSIGNMENT)]],
-  ] as [string, Batch][])(
+    // Мішаний пакет `remove`: дія запису прав не перша, а перша сама
+    // дозволена (#1245).
+    [
+      "remove",
+      [mark(CLIENT), { action: "issueInvitation", object: CLIENT, id: ID }],
+    ],
+    [
+      "remove",
+      [
+        mark(ORGANIZATION),
+        { action: "create", object: ORGANIZATION, values: { code: "A" } },
+      ],
+      rootCatalog,
+    ],
+    ["remove", [mark(RIGHTS), update(RIGHTS)]],
+  ] as [string, Batch, RuntimeCatalog?][])(
     "%s без дозволу: відмова до run",
-    async (tool, batch) => {
-      const f = fake()
+    async (tool, batch, over) => {
+      const f = fake({ catalog: over })
       const r = failed(await f.tools.call(claims, tool, { operations: batch }))
       expect(r.code).toBe("catalog.rights-write-refused")
       expect(r.outcome).toBe("ask_user")
