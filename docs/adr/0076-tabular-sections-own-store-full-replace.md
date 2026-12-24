@@ -1,6 +1,6 @@
 # ADR-0076: ТЧ — окреме сховище; запис — повна заміна масивом з межею; дельта рядка лише на повній підмножині
 
-Status: accepted 2026-11-06
+Status: accepted 2026-11-06; частину про другу форму зміни — дельту рядка (`addLine`, `updateLine`, `removeLine`) — замінює [ADR-0209](0209-tabular-lines-only-full-array.md)
 Decided by: architect
 Spec: П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design.md` §6.2, §7.1 (Рд14, Рд27 у §2)
 Doc: [Читання даних](../architecture/data-read.md)
