@@ -155,6 +155,36 @@ export function plainCopy(value: unknown): { value: unknown } | undefined {
   }
 }
 
+// Приватне поле класу, а не символ: копія `{ ...values }` не заморожена, і тип
+// її приватного поля не переносить, тож мітки вона не має.
+declare class Frozen {
+  private readonly frozen: true
+}
+
+/**
+ * Values frozen at every level: only {@link frozenValues} gives this type, and
+ * a spread copy of such values loses it.
+ */
+export type FrozenValues = Readonly<Record<string, unknown>> & Frozen
+
+/**
+ * Freezes the values of a row at every level, in place: the caller owns them.
+ * An object already frozen is not entered: a row built over a held one costs
+ * only its new values, and whoever froze the object froze it at every level. Platform internal: every confirmed row and line
+ * the client store takes is built through it.
+ */
+export function frozenValues(values: Record<string, unknown>): FrozenValues {
+  // Стек, а не рекурсія: глибину значення `Json` задає відповідь.
+  const open: object[] = [values]
+  for (let next = open.pop(); next !== undefined; next = open.pop()) {
+    if (Object.isFrozen(next)) continue
+    Object.freeze(next)
+    for (const item of Object.values(next))
+      if (typeof item === "object" && item !== null) open.push(item as object)
+  }
+  return values as FrozenValues
+}
+
 /** Скаляр у форму `p_item`; `undefined` — значення не цього типу. */
 function scalar(attribute: CatalogEntryAttribute, value: unknown): unknown {
   if (value === null) return null

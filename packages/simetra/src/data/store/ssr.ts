@@ -1,4 +1,10 @@
-import { rightsValueSchema, type RightsSnapshot } from "simetra/model"
+import {
+  frozenValues,
+  plainCopy,
+  rightsValueSchema,
+  type FrozenValues,
+  type RightsSnapshot,
+} from "simetra/model"
 import { DataError, what, type What } from "../errors"
 import type { Defects } from "./defects"
 import { heldEpoch } from "./epoch"
@@ -370,6 +376,15 @@ export interface ParsedSnapshot {
   }[]
 }
 
+/**
+ * The values of a snapshot row as the store keeps them. The snapshot belongs
+ * to the application, so the store freezes a copy; `undefined` — no full copy.
+ */
+function ownValues(values: Record<string, unknown>): FrozenValues | undefined {
+  const copy = plainCopy(values)
+  return copy && frozenValues(copy.value as Record<string, unknown>)
+}
+
 function parseSlot(
   o: ObjectState,
   raw: unknown,
@@ -383,6 +398,8 @@ function parseSlot(
     const version = values[versionName]
     if (typeof key !== "string" || typeof version !== "number")
       return bad(what`a row without its key or version`)
+    const frozen = ownValues(values)
+    if (frozen === undefined) return bad(what`a row slot`)
     const own = extra.epoch === undefined ? epoch : extra.epoch
     if (!isEpoch(own)) return bad(what`a row epoch`)
     const lazy = extra.lazy ?? {}
@@ -400,7 +417,7 @@ function parseSlot(
     const restored: RestoredRow = {
       key,
       state: "row",
-      row: { key, version, versionEpoch: heldEpoch(own), values },
+      row: { key, version, versionEpoch: heldEpoch(own), values: frozen },
       scope: scopeOf(o.entry, values),
       version,
       versionEpoch: heldEpoch(own),
@@ -639,7 +656,9 @@ export function parseSnapshot(
         const key = isRecord(values) ? values[section.keyName] : undefined
         if (!isRecord(values) || typeof key !== "string")
           return bad(what`a section line`)
-        return { key, values }
+        const frozen = ownValues(values)
+        if (frozen === undefined) return bad(what`a section line`)
+        return Object.freeze({ key, values: frozen })
       })
       sections.push({
         object: o,
@@ -647,7 +666,7 @@ export function parseSnapshot(
         section: section.name,
         entry: {
           ...(raw.stale === true ? { staleEpoch: true as const } : {}),
-          lines,
+          lines: Object.freeze(lines),
           ownerVersion: raw.ownerVersion,
           versionEpoch: heldEpoch(raw.epoch),
           complete: raw.complete,

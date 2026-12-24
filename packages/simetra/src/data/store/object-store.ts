@@ -4,6 +4,7 @@ import {
   channelTopic,
   parseTopic,
   type CatalogEntry,
+  frozenValues,
 } from "simetra/model"
 import { NO_DEFECTS, type Defects } from "./defects"
 import { differentEpochs, effectiveEpoch, heldEpoch, keyId } from "./epoch"
@@ -37,7 +38,7 @@ export function mergeVersioned(
     key: current.key,
     version: incoming.version,
     versionEpoch: effectiveEpoch(incoming.versionEpoch, current.versionEpoch),
-    values: { ...current.values, ...incoming.values },
+    values: frozenValues({ ...current.values, ...incoming.values }),
   }
 }
 
@@ -902,7 +903,7 @@ export function createObjectStore(options: {
                   row.versionEpoch,
                   e.row?.versionEpoch
                 ),
-                values: { ...e.row?.values, ...row.values },
+                values: frozenValues({ ...e.row?.values, ...row.values }),
               }
             : undefined)
         if (merged === undefined)

@@ -1,5 +1,5 @@
 import { vi } from "vitest"
-import { channelTopic, type RightsSnapshot } from "simetra/model"
+import { frozenValues, channelTopic, type RightsSnapshot } from "simetra/model"
 import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
 import { visibleRow } from "../object-store"
@@ -88,7 +88,13 @@ export async function openWorld(
     lines: (at: number, scope: OwnerScope, version = 1) =>
       write((s) => {
         const read = [version, E, at, scope, "owner-section"] as const
-        sections.put(s, K1, "lines", [{ key: K1, values: { at } }], ...read)
+        sections.put(
+          s,
+          K1,
+          "lines",
+          [{ key: K1, values: frozenValues({ at }) }],
+          ...read
+        )
       }),
     drop: () =>
       write((s) => {

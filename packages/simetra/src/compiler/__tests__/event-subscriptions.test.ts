@@ -14,7 +14,9 @@ import {
 import {
   COUNT_COMMENT_FILE,
   COUNT_COMMENT_SQL_FILE,
+  ORG_SCOPE_KIND,
   PROJECT_FILE,
+  type Layer,
   periodicRegister,
   policyDomain,
   tenantOperator,
@@ -935,7 +937,6 @@ describe("EventSubscription", () => {
     // судить (доказ на базі — `command-grants.db.test.ts`).
     describe("and the record key of an independent register", () => {
       const PRICE = { kind: "InformationRegister", name: "SubjectPrice" }
-      const NOTE = { kind: "InformationRegister", name: "ReportNote" }
       const TASK = { kind: "Catalog", name: "TaskComment" }
       const keyFound = async (
         body: string,
@@ -1005,14 +1006,6 @@ describe("EventSubscription", () => {
         ).toEqual([])
       })
 
-      // Ознака — форма ядра з даних об'єкта, а не вид: підлеглий регістр пише
-      // проведення.
-      it("does not judge a subordinate register", async () => {
-        expect(
-          await keyFound("BEGIN NEW.org_id := NULL; RETURN NEW; END", [NOTE])
-        ).toEqual([])
-      })
-
       it("tells the mechanics of another source from the key", async () => {
         const both = [TASK, PRICE]
         expect(
@@ -1022,6 +1015,199 @@ describe("EventSubscription", () => {
           await keyFound("BEGIN NEW.period := now(); RETURN NEW; END", both)
         ).toEqual(refused("new.period"))
       })
+    })
+  })
+
+  // Рух обчислює лише запит рухів (ADR-0206).
+  describe("a register with a recorder", () => {
+    const HOURS = { kind: "AccumulationRegister", name: "TaskHours" }
+    const NOTE = { kind: "InformationRegister", name: "ReportNote" }
+    const PRICE = { kind: "InformationRegister", name: "SubjectPrice" }
+    const COMMENT = { kind: "Catalog", name: "TaskComment" }
+    const sourceFound = async (sources: unknown[], event = "beforeWrite") => {
+      const files = policyDomain(periodicRegister(), postingK3Layer(), {
+        [COUNT_COMMENT_FILE]: { event, sources },
+      })
+      return (await compile(await acceptDebt(files))).diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => [d.code, d.file, d.pointer, d.params])
+    }
+    const refused = (
+      [index, source]: readonly [number, string],
+      event: string
+    ) => [
+      "subscription.source-movements",
+      COUNT_COMMENT_FILE,
+      `/sources/${index}`,
+      { source, event },
+    ]
+
+    it.each([
+      [
+        "an accumulation register",
+        [HOURS],
+        [0, "AccumulationRegister.TaskHours"],
+      ],
+      [
+        "a subordinate information register",
+        [NOTE],
+        [0, "InformationRegister.ReportNote"],
+      ],
+      [
+        "one of several sources",
+        [COMMENT, HOURS, PRICE],
+        [1, "AccumulationRegister.TaskHours"],
+      ],
+    ] as const)(
+      "is no source of an event before the row: %s",
+      async (_, sources, at) => {
+        for (const event of ["beforeWrite", "beforeDelete"])
+          expect(await sourceFound([...sources], event)).toEqual([
+            refused(at, event),
+          ])
+      }
+    )
+
+    it("keeps the events after the row, and an independent register keeps all", async () => {
+      for (const event of ["onWrite", "onDelete"])
+        expect(await sourceFound([HOURS, NOTE], event)).toEqual([])
+      for (const event of ["beforeWrite", "beforeDelete"])
+        expect(await sourceFound([PRICE], event)).toEqual([])
+    })
+  })
+
+  // Скоуп рядка називає команда: `docs/architecture/write-core.md`.
+  describe("a beforeWrite handler and the scope", () => {
+    const COMMENT = { kind: "Catalog", name: "TaskComment" }
+    const TASK = { kind: "Document", name: "Task" }
+    const ROOT = { kind: "Catalog", name: "Organization" }
+    const USERS = { kind: "Catalog", name: "Users" }
+    const RATE = { kind: "Constant", name: "Rate" }
+    const scopeFound = async (
+      body: string,
+      sources: unknown[] = [COMMENT],
+      event = "beforeWrite",
+      layer: Layer = {}
+    ) => {
+      const files = policyDomain(layer, {
+        [COUNT_COMMENT_FILE]: { event, sources },
+      })
+      files.set(
+        COUNT_COMMENT_SQL_FILE,
+        `CREATE FUNCTION public.count_comment() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ ${body} $$;`
+      )
+      files.set(
+        "sql/public/routines.sql",
+        "CREATE PROCEDURE public.bump(INOUT v uuid) LANGUAGE plpgsql AS $$ BEGIN END $$;\n" +
+          "CREATE FUNCTION public.pick() RETURNS uuid LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT NULL::uuid $$;"
+      )
+      return (await compile(await acceptDebt(files))).diagnostics
+        .filter(
+          (d) => d.severity === "error" && d.code !== "sql.head-not-allowed"
+        )
+        .map((d) => [d.code, d.file, d.pointer, d.params?.problem])
+    }
+    const refused = (problem: string, code = "scope") => [
+      [
+        `subscription.handler-assigns-${code}`,
+        COUNT_COMMENT_FILE,
+        "/handler",
+        problem,
+      ],
+    ]
+
+    it.each([
+      ["a catalog", COMMENT, "org_id"],
+      ["a document", TASK, "org_id"],
+      ["the key of a scope root", ROOT, "id"],
+    ])("refuses to assign it in %s", async (_, source, column) => {
+      expect(
+        await scopeFound(`BEGIN NEW.${column} := NULL; RETURN NEW; END`, [
+          source,
+        ])
+      ).toEqual(refused(`new.${column}`))
+    })
+
+    it.each([
+      ["SELECT … INTO", "SELECT public.pick() INTO NEW.org_id;", "new.org_id"],
+      [
+        "one of several targets",
+        "SELECT 'x', NULL::uuid INTO NEW.description, NEW.org_id;",
+        "new.org_id",
+      ],
+      ["a quoted name", 'NEW."org_id" := NULL;', "new.org_id"],
+      ["a helper with INOUT", "CALL public.bump(NEW.org_id);", undefined],
+    ])("refuses %s", async (_, statement, problem) => {
+      const found = await scopeFound(`BEGIN ${statement} RETURN NEW; END`)
+      expect(found.map(([code]) => code)).toEqual([
+        "subscription.handler-assigns-scope",
+      ])
+      if (problem !== undefined) expect(found).toEqual(refused(problem))
+    })
+
+    // Підміну рядка називає механіка, а без неї (константа) — сам скоуп.
+    it("refuses to replace the row", async () => {
+      const body = "BEGIN NEW := OLD; RETURN NEW; END"
+      expect(await scopeFound(body)).toEqual(refused("new", "mechanics"))
+      expect(
+        await scopeFound(body, [RATE], "beforeWrite", {
+          "constants/Rate/Rate.meta.json": {
+            id: uuid(7990),
+            kind: "Constant",
+            name: "Rate",
+            physicalName: "rate_const",
+            kindLabel: "rate_const",
+            scope: "org",
+            type: "Integer",
+          },
+        })
+      ).toEqual(refused("new"))
+    })
+
+    // Глобальний корінь колонки скоупу не має: його ключ називає вид скоупу.
+    it("refuses the key of the users catalog as a scope root", async () => {
+      const own = "BEGIN NEW.id := NULL; RETURN NEW; END"
+      expect(await scopeFound(own, [USERS])).toEqual([])
+      expect(
+        await scopeFound(own, [USERS], "beforeWrite", {
+          [PROJECT_FILE]: {
+            scopeKinds: [
+              ORG_SCOPE_KIND,
+              {
+                id: uuid(7991),
+                name: "person",
+                physicalName: "person_id",
+                root: { object: USERS },
+                setFunction: { schema: "public", name: "my_person" },
+              },
+            ],
+          },
+        })
+      ).toEqual(refused("new.id"))
+    })
+
+    it("one source with a scope is enough", async () => {
+      expect(
+        await scopeFound("BEGIN NEW.org_id := NULL; RETURN NEW; END", [
+          USERS,
+          COMMENT,
+        ])
+      ).toEqual(refused("new.org_id"))
+    })
+
+    it("leaves an attribute, a read and an AFTER event alone", async () => {
+      expect(
+        await scopeFound(
+          "BEGIN IF NEW.org_id IS NULL THEN RAISE EXCEPTION 'x'; END IF; NEW.description := 'x'; RETURN NEW; END"
+        )
+      ).toEqual([])
+      expect(
+        await scopeFound(
+          "BEGIN NEW.org_id := NULL; RETURN NEW; END",
+          [COMMENT],
+          "onWrite"
+        )
+      ).toEqual([])
     })
   })
 
