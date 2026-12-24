@@ -109,6 +109,8 @@ describe("simetra", () => {
       "./server",
       "./server/signals",
       "./shell",
+      "./shell/agent-oauth",
+      "./shell/agent-oauth/schema.sql",
       "./shell/mcp",
       "./ui",
       "./ui/model",
@@ -144,6 +146,9 @@ describe("simetra", () => {
       "dist/ui/model/index.d.ts",
       "dist/shell/index.js",
       "dist/shell/index.d.ts",
+      "dist/shell/agent-oauth/index.js",
+      "dist/shell/agent-oauth/index.d.ts",
+      "dist/shell/agent-oauth/schema.sql",
       "dist/shell/mcp/index.js",
       "dist/shell/mcp/index.d.ts",
       "dist/eslint/index.js",
@@ -233,11 +238,15 @@ describe("simetra", () => {
     }
   })
 
-  it("declares react, react-dom, react-virtual, react-router, Base UI, Lucide, centrifuge, the MCP SDK and eslint as the only peers, all optional", async () => {
+  it("declares react, react-dom, react-virtual, react-router, Base UI, Lucide, centrifuge, the MCP SDK, oidc-provider, srvx and eslint as the only peers, all optional", async () => {
     const m = await readPackedManifest(tarballs.simetra)
     expect(m.peerDependencies).toEqual({
       // Точна версія (Р-F4-8): адаптер спирається на опції SDK саме 2.4.0
       "@modelcontextprotocol/server": "2.4.0",
+      // Точні версії: вхід `./shell/agent-oauth` спирається на внутрішню межу
+      // читання тіла й сховище саме цих версій
+      "oidc-provider": "9.12.2",
+      srvx: "1.0.8",
       "@base-ui/react": "^1.10.0",
       "lucide-react": "^1.94.0",
       centrifuge: "^5.8.0",
@@ -252,7 +261,7 @@ describe("simetra", () => {
       Object.values(
         m.peerDependenciesMeta as Record<string, { optional?: boolean }>
       ).map((v) => v.optional)
-    ).toEqual([true, true, true, true, true, true, true, true, true])
+    ).toEqual(Array(11).fill(true))
     expect(Object.keys(m.peerDependenciesMeta as object).sort()).toEqual(
       Object.keys(m.peerDependencies as object).sort()
     )

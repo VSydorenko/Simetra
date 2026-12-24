@@ -17,6 +17,7 @@ export default defineConfig({
     "ui/model/index": "src/ui/model/index.ts",
     "shell/index": "src/shell/index.ts",
     "shell/mcp/index": "src/shell/mcp/index.ts",
+    "shell/agent-oauth/index": "src/shell/agent-oauth/index.ts",
     // Не ярус: правила лінту для коду застосунку (спека інтерфейсу §5.12)
     "eslint/index": "src/eslint/index.ts",
   },
@@ -32,7 +33,12 @@ export default defineConfig({
   outDir: "dist",
   // Стилі T5 їдуть як є (ADR-0196). Обидва файли в одній теці, щоб
   // `@import "./theme.css"` резолвився і в `src`, і в `dist`
-  copy: [{ from: "src/ui/styles/*.css", to: "dist/ui" }],
+  copy: [
+    { from: "src/ui/styles/*.css", to: "dist/ui" },
+    // DDL сервера авторизації агентів: `db-setup` host-а читає файл звичайним
+    // `node`, тож це файл входу, а не константа TS
+    { from: "src/shell/agent-oauth/*.sql", to: "dist/shell/agent-oauth" },
+  ],
   outputOptions: {
     codeSplitting: {
       // Спільний чанк двох входів `simetra/data` і `simetra/data/react` — лише
@@ -53,6 +59,17 @@ export default defineConfig({
         {
           name: "channel-grant",
           test: /[\\/]src[\\/]server[\\/]signals[\\/]grant\.ts$/,
+        },
+        // Важкі модулі входу `simetra/shell/agent-oauth`: вхід бере їх лише
+        // динамічним `import()`, тож `oidc-provider` і `srvx` не вантажаться
+        // з самим входом. Без групи чанк ліг би в корінь `dist`; із
+        // залежностями групи туди пішли б і `paths`, і легкий вхід статично
+        // тягнув би `oidc-provider`. Тому модуль, що збігається з `test`,
+        // входу статично імпортувати не можна
+        {
+          name: "shell/agent-oauth/core",
+          test: /[\\/]src[\\/]shell[\\/]agent-oauth[\\/](?:core|provider|store|interaction|verify-token|safe-fetch|keys)\.ts$/,
+          includeDependenciesRecursively: false,
         },
       ],
     },
