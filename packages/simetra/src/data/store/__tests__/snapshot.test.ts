@@ -6,6 +6,7 @@ import {
   withRefs,
 } from "../snapshot"
 import type { FieldMutation, RowMutation, RowView } from "../types"
+import { gapMarked } from "./core-support"
 import { harness, K1, K2, row } from "./store-support"
 
 const EA = "a".repeat(64)
@@ -159,11 +160,13 @@ describe("computeRowView with an own mutation", () => {
     const h = stored()
     h.session.epochs.hold("c1")
     h.write((s) => h.store.markDisconnected(s, () => "c1"))
+    expect(gapMarked(h.store.get(K1))).toBe(true)
     expect(
       computeRowView(K1, h.store.get(K1)!, [], undefined, failed)
     ).toMatchObject({ state: "failed", stale: true })
     h.session.epochs.join("c1")
     h.write((s) => h.store.put(s, h.store.get(K1)!.row!, h.now(), false))
+    expect(gapMarked(h.store.get(K1))).toBe(false)
     const view = computeRowView(K1, h.store.get(K1)!, [], undefined, failed)
     expect(view).toMatchObject({ state: "failed", stale: false })
   })

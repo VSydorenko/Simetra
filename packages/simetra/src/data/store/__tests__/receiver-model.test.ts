@@ -24,6 +24,7 @@ import {
   S,
   interruptWithin,
   modelRun,
+  rowGapMarked,
   settle,
   settleRuns,
   setup,
@@ -53,17 +54,22 @@ import {
  * відтоді не було) робить усі правки без нагляду втраченими одразу. Без
  * запису — вікно активації (`realtime.md` «Свіжість після розриву», «Хвиля приєднання»): створення, правки й видалення без нагляду
  * не судяться, доки не осяде перша хвиля підписки (межа — час моделі й
- * події фейків, без стану ядра); після нього старе значення без `stale`
+ * події фейків, без стану ядра); після нього старе значення без позначки
  * дозволене, лише коли кожен вигляд, що його показує, має `staleComposition`,
  * а пропущене створення — лише вигляду з `staleComposition`.
- * Рядок без `stale`, показаний `synced`, має версію не нижчу за
+ * Рядок без позначки, показаний `synced`, має версію не нижчу за
  * кожну втрачену правку свого ключа й не показує втраченого видалення; повний
  * вигляд без `staleComposition` або показує втрачене створення, або має
  * `hasNewRows`.
  *
+ * Позначка рядка — напис `stale` або внутрішня позначка розриву в сховищі
+ * (`rowGapMarked`). Це єдиний виняток із «без стану ядра»: розрив публічний
+ * вигляд не показує, а суддя мусить бачити, що ядро про нього знає. Виняток
+ * зникає разом із позначкою (#1312).
+ *
  * Оракул живучості — після тиші, приєднання кожного утримуваного каналу й
  * успішних читань видимих виглядів жоден рядок (зокрема ціль `include`) і
- * жоден вигляд не лишається `stale` чи `staleComposition`.
+ * жоден вигляд не лишається з позначкою чи `staleComposition`.
  */
 
 const T = "00000000-0000-4000-8000-0000000000b2"
@@ -442,7 +448,7 @@ async function runOn(
   // правок і видалень — не діє, доки не осяде перша хвиля підписки. Межу
   // вікна модель бере з подій фейкового транспорту й сервера та свого
   // годинника, не зі стану ядра: дві ширини джитера після `onSubscribed` без
-  // затриманих читань. Після вікна старе значення без `stale` дозволене лише
+  // затриманих читань. Після вікна старе значення без позначки дозволене лише
   // невидимому вигляду з `needsRefresh` — видимий судиться повністю.
   // Затримані читання, на які сервер відповів рядками (крок `release` з `ok`).
   const landed = new Set<FakeRead>()
@@ -511,8 +517,10 @@ async function runOn(
             ),
           ]
     )
+  const gapped = (key: Key): boolean =>
+    [TASK, ORG].some((object) => rowGapMarked(h.core, object, key))
   const check = (at: string) => {
-    // Старе значення без `stale` після вікна активації дозволене, лише коли
+    // Старе значення без позначки після вікна активації дозволене, лише коли
     // кожен вигляд, що його показує, має `staleComposition` (`client-data.md` «Ціль і вимога»).
     const confirmedBy = new Map<Key, boolean>()
     for (const [v, handle] of handles.entries()) {
@@ -529,7 +537,8 @@ async function runOn(
       const snap = handle.getSnapshot()
       for (const row of shownOf(snap)) {
         if (!isValued(row)) continue
-        if (row.stale === true || row.state !== "synced") continue
+        if (row.stale === true || gapped(row.key) || row.state !== "synced")
+          continue
         const act = actLost.get(row.key)
         if (!excused(row.key) && act !== undefined && row.version < act)
           failWith(
@@ -808,7 +817,7 @@ async function runOn(
   }
 
   // Живучість: тиша, приєднання кожного утримуваного каналу, усі вигляди
-  // видимі й успішно перечитані — ні `stale`, ні `staleComposition`.
+  // видимі й успішно перечитані — ні позначки, ні `staleComposition`.
   h.fake.mode = "auto"
   h.fake.deliverAll()
   await settle()
@@ -870,6 +879,7 @@ async function runOn(
   const staleRow = (row: RowView): boolean =>
     isValued(row) &&
     (row.stale === true ||
+      gapped(row.key) ||
       Object.values(row.refs ?? {}).some((r) => r !== null && staleRow(r)))
   // Після тиші жодне читання не лишається в обліку (`realtime.md` «Свіжість після розриву»):
   // застряглий облік тримав би запис відпущеного каналу назавжди.
