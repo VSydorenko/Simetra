@@ -1,45 +1,56 @@
 import { hkdfSync } from "node:crypto"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { agentOauthKeys } from "../key-env"
 import { agentInputHashKey } from "../keys"
 import { eventsNamed, fullSink, testKeyEnv, testKeys } from "./support"
-
-afterEach(() => vi.unstubAllEnvs())
 
 describe("agentOauthKeys (Р-F4-1)", () => {
   const COOKIE = "SIMETRA_AGENT_OAUTH_COOKIE_KEYS"
   const SIGNING = "SIMETRA_AGENT_OAUTH_SIGNING_KEY"
 
-  it("throws in production without both variables", () => {
-    expect(() =>
-      agentOauthKeys({ NODE_ENV: "production", [SIGNING]: "" })
-    ).toThrow(`${COOKIE} and ${SIGNING} are required in production`)
+  // Дозвіл — рівно `true`: рядок з оточення host-а істинний, а дозволом не є
+  it.each<[string, { processKeys: boolean } | undefined]>([
+    ["no permission", undefined],
+    ["processKeys: false", { processKeys: false }],
+    ["a truthy string", { processKeys: "false" as unknown as boolean }],
+    ["a truthy number", { processKeys: 1 as unknown as boolean }],
+  ])("refuses to do without both variables with %s", (_name, allow) => {
+    for (const NODE_ENV of [undefined, "development", "production"])
+      expect(() => agentOauthKeys({ NODE_ENV, [SIGNING]: "" }, allow)).toThrow(
+        /^SIMETRA_AGENT_OAUTH_COOKIE_KEYS and SIMETRA_AGENT_OAUTH_SIGNING_KEY are required in production: .+ Set both variables .+ in development only, .+ processKeys: true .+ \(agent-oauth\.keys-required\)$/
+      )
   })
 
-  it("is undefined outside production without both variables", () => {
-    expect(agentOauthKeys({ NODE_ENV: "development" })).toBeUndefined()
+  it("gives the permission of the host without both variables, whatever NODE_ENV says", () => {
+    for (const NODE_ENV of [undefined, "development", "production"])
+      expect(
+        agentOauthKeys({ NODE_ENV, [COOKIE]: "" }, { processKeys: true })
+      ).toBe("process")
   })
 
   it("parses both variables", () => {
     const env = testKeyEnv()
     const jwk = JSON.parse(env.signingKey) as Record<string, string>
     expect(
-      agentOauthKeys({ [COOKIE]: env.cookieKeys, [SIGNING]: env.signingKey })
+      agentOauthKeys(
+        { [COOKIE]: env.cookieKeys, [SIGNING]: env.signingKey },
+        { processKeys: true }
+      )
     ).toEqual({
       cookieKeys: JSON.parse(env.cookieKeys),
       signingKey: { kty: "OKP", crv: "Ed25519", x: jwk.x, d: jwk.d },
     })
   })
 
-  it("refuses one variable without the other in any environment", () => {
+  it("refuses one variable without the other, also with the permission", () => {
     const env = testKeyEnv()
-    const NODE_ENV = "development"
-    expect(() =>
-      agentOauthKeys({ NODE_ENV, [COOKIE]: env.cookieKeys })
-    ).toThrow(/set together or not at all/)
-    expect(() =>
-      agentOauthKeys({ NODE_ENV, [SIGNING]: env.signingKey })
-    ).toThrow(/set together or not at all/)
+    const allow = { processKeys: true }
+    expect(() => agentOauthKeys({ [COOKIE]: env.cookieKeys }, allow)).toThrow(
+      /set together or not at all/
+    )
+    expect(() => agentOauthKeys({ [SIGNING]: env.signingKey }, allow)).toThrow(
+      /set together or not at all/
+    )
   })
 
   it.each([
@@ -56,18 +67,13 @@ describe("agentOauthKeys (Р-F4-1)", () => {
   // Початок тексту — що не так, кінець — код; між ними правило й виправлення
   it.each<[string, Record<string, string>, RegExp]>([
     [
-      "production without both variables",
-      { NODE_ENV: "production" },
-      /^\S+ and \S+ are required in production: .+ \(agent-oauth\.keys-required\)$/,
-    ],
-    [
-      "production without the signing key",
-      { NODE_ENV: "production", [COOKIE]: "[]" },
+      "the cookie keys without the signing key",
+      { [COOKIE]: "[]" },
       /must be set together or not at all: .+ Set SIMETRA_AGENT_OAUTH_SIGNING_KEY too.+ \(agent-oauth\.keys-required\)$/,
     ],
     [
-      "development without the cookie keys",
-      { NODE_ENV: "development", [SIGNING]: "{}" },
+      "the signing key without the cookie keys",
+      { [SIGNING]: "{}" },
       /must be set together or not at all: .+ Set SIMETRA_AGENT_OAUTH_COOKIE_KEYS too.+ \(agent-oauth\.keys-required\)$/,
     ],
     [
@@ -132,7 +138,7 @@ describe("agentOauthKeys (Р-F4-1)", () => {
 describe("agentInputHashKey", () => {
   it("is an HKDF subkey of the current cookie key with its own label", () => {
     const keys = testKeys()
-    const key = agentInputHashKey(keys, fullSink())
+    const key = agentInputHashKey(keys)
     expect(key.byteLength).toBe(32)
     expect(Buffer.from(key)).toEqual(
       Buffer.from(
@@ -158,44 +164,17 @@ describe("host.agent-oauth-ephemeral-keys", () => {
   beforeEach(() => void vi.resetModules())
 
   it("warns once per process and carries no key material", async () => {
-    const { providerKeys } = await import("../keys")
+    const { ephemeralKeys } = await import("../keys")
     const sink = fullSink()
-    const first = providerKeys(undefined, sink)
-    expect(providerKeys(undefined, sink)).toEqual(first)
+    const first = ephemeralKeys(sink)
+    expect(ephemeralKeys(sink)).toEqual(first)
     expect(eventsNamed(sink, NAME)).toMatchObject([
       { event: { severity: "warn" } },
     ])
     const written = JSON.stringify(sink.mock.calls)
-    for (const secret of [...first.cookieKeys, first.jwks.keys[0]!.d!]) {
+    for (const secret of [...first.cookieKeys, first.signingKey.d]) {
       expect(secret).not.toBe("")
       expect(written).not.toContain(secret)
     }
-  })
-
-  it("is silent with keys from the environment", async () => {
-    const { providerKeys } = await import("../keys")
-    const sink = fullSink()
-    providerKeys(testKeys(), sink)
-    expect(eventsNamed(sink, NAME)).toEqual([])
-  })
-
-  it("makes no keys in production, also after it made them", async () => {
-    const { providerKeys } = await import("../keys")
-    const sink = fullSink()
-    vi.stubEnv("NODE_ENV", "production")
-    expect(() => providerKeys(undefined, sink)).toThrow(
-      /agent-oauth\.keys-required/
-    )
-    // Порада веде до форми, яку бачить і збірка з підставленим літералом
-    expect(() => providerKeys(undefined, sink)).toThrow(
-      "agentOauthKeys({ ...process.env, NODE_ENV: process.env.NODE_ENV })"
-    )
-    expect(sink).not.toHaveBeenCalled()
-    vi.stubEnv("NODE_ENV", "development")
-    providerKeys(undefined, sink)
-    vi.stubEnv("NODE_ENV", "production")
-    expect(() => providerKeys(undefined, sink)).toThrow(
-      /agent-oauth\.keys-required/
-    )
   })
 })

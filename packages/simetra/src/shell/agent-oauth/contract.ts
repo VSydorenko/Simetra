@@ -36,12 +36,14 @@ export interface AgentOauthOptions {
   /** The pool of the auth role: the schemas `agent_oauth` and `better_auth`. */
   pool: AgentOauthPool
   /**
-   * Take them from {@link agentOauthKeys}. `undefined`: the core makes keys of
-   * the process and reports a warning event; in production it refuses to start.
-   * The core judges production by `NODE_ENV` of the process,
-   * {@link agentOauthKeys} by `NODE_ENV` of the object it is given.
+   * Take them from {@link agentOauthKeys}:
+   * `agentOauthKeys(process.env, { processKeys: process.env.NODE_ENV !== "production" })`.
+   * `"process"`: the host allows keys made by the process, for development
+   * only. The core then reports a warning event, and after a restart the
+   * clients have to connect again. The core never judges production by itself:
+   * without a value it refuses to start in any environment.
    */
-  keys: AgentOauthKeys | undefined
+  keys: AgentOauthKeys | "process"
   /**
    * The signed-in user of the request, or `null`. `sub` is the `id` of the user
    * in `better_auth`: a lower-case UUID, the same text the database returns.

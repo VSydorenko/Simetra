@@ -412,17 +412,17 @@ const claudeAi = readFileSync(
 
 /** `AgentOauth.fetch` над справжньою бібліотекою, складений як у робочому процесі. */
 function realMount(origin: string) {
-  const options: AgentOauthOptions = {
+  const keys = testKeys()
+  const options: Omit<AgentOauthOptions, "keys"> = {
     origin,
     pool: {} as never,
-    keys: testKeys(),
     verifySession: async () => null,
     diagnostics: fullSink(),
   }
   const provider = createAgentOauthProvider({
     origin,
     pool: options.pool,
-    keys: options.keys,
+    keys,
     diagnostics: fullSink(),
     adapter: emptyAdapter as never,
     fetch: (async () =>
@@ -430,7 +430,7 @@ function realMount(origin: string) {
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch,
   })
-  return agentOauthOver(provider, options).fetch
+  return agentOauthOver(provider, options, keys).fetch
 }
 
 describe("host pinning over the real library (architect ruling)", () => {
