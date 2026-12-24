@@ -1,4 +1,4 @@
-// Розбір ключів з оточення. Модуль легкий (без `oidc-provider`): host кличе
+// Розбір ключів з оточення й перевірка їхніх значень. Модуль легкий (без `oidc-provider`): host кличе
 // його на старті, до першого запиту агента
 import { createPrivateKey, createPublicKey } from "node:crypto"
 import type { AgentOauthKeys } from "./contract"
@@ -29,58 +29,73 @@ function keyPairMatches(x: string, d: string): boolean {
   }
 }
 
-// Повідомлення помилок не несуть значень зі змінної: там приватні ключі, а
-// текст помилки потрапляє в журнал процесу
-function parseCookieKeys(raw: string): string[] {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    throw new Error(`${COOKIE_KEYS_VARIABLE} is not valid JSON`)
-  }
+/** Як відмова називає місце ключів: змінні оточення чи поля `createAgentOauth`. */
+type KeyNames = Record<keyof AgentOauthKeys, string>
+
+const VARIABLES: KeyNames = {
+  cookieKeys: COOKIE_KEYS_VARIABLE,
+  signingKey: SIGNING_KEY_VARIABLE,
+}
+
+/** Поля опції `keys` фабрики для {@link checkedKeys}. */
+export const KEY_OPTIONS: KeyNames = {
+  cookieKeys: "keys.cookieKeys of createAgentOauth",
+  signingKey: "keys.signingKey of createAgentOauth",
+}
+
+/**
+ * Єдина перевірка значень ключів — для оточення й для фабрики (Р-1308-14).
+ * Текст відмови не несе значень: там приватні ключі, а текст помилки
+ * потрапляє в журнал процесу.
+ */
+export function checkedKeys(value: unknown, names: KeyNames): AgentOauthKeys {
+  const { cookieKeys, signingKey } = fieldsOf(value)
   if (
-    !Array.isArray(parsed) ||
-    parsed.length === 0 ||
-    !parsed.every(
+    !Array.isArray(cookieKeys) ||
+    cookieKeys.length === 0 ||
+    !cookieKeys.every(
       (k): k is string =>
         typeof k === "string" && k.length >= COOKIE_KEY_MIN_LENGTH
     )
   ) {
     throw new Error(
-      `${COOKIE_KEYS_VARIABLE} must be a non-empty JSON array of strings of at least ${COOKIE_KEY_MIN_LENGTH} characters`
+      `${names.cookieKeys} must be a non-empty array of strings of at least ${COOKIE_KEY_MIN_LENGTH} characters; make a key with randomBytes(32).toString("base64url") of node:crypto. (agent-oauth.keys-invalid)`
     )
   }
-  return parsed
-}
-
-function parseSigningKey(raw: string): AgentOauthKeys["signingKey"] {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    throw new Error(`${SIGNING_KEY_VARIABLE} is not valid JSON`)
-  }
-  const jwk = (
-    typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? parsed
-      : {}
-  ) as Record<string, unknown>
+  const { kty, crv, x, d } = fieldsOf(signingKey)
   if (
-    jwk.kty !== "OKP" ||
-    jwk.crv !== "Ed25519" ||
-    typeof jwk.x !== "string" ||
-    typeof jwk.d !== "string"
+    kty !== "OKP" ||
+    crv !== "Ed25519" ||
+    typeof x !== "string" ||
+    typeof d !== "string"
   ) {
     throw new Error(
-      `${SIGNING_KEY_VARIABLE} must be a private Ed25519 JWK (kty OKP, crv Ed25519, x and d)`
+      `${names.signingKey} must be a private Ed25519 JWK (kty OKP, crv Ed25519, x and d); ${MAKE_SIGNING_KEY}. (agent-oauth.keys-invalid)`
     )
   }
-  if (!keyPairMatches(jwk.x, jwk.d)) {
+  if (!keyPairMatches(x, d)) {
     throw new Error(
-      `${SIGNING_KEY_VARIABLE} is not an Ed25519 key pair (x must match d)`
+      `${names.signingKey} is not an Ed25519 key pair: x must match d; ${MAKE_SIGNING_KEY}. (agent-oauth.keys-invalid)`
     )
   }
-  return { kty: "OKP", crv: "Ed25519", x: jwk.x, d: jwk.d }
+  return { cookieKeys, signingKey: { kty, crv, x, d } }
+}
+
+const MAKE_SIGNING_KEY =
+  'export both from one key: generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }) of node:crypto'
+
+const fieldsOf = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : {}
+
+// Помилка `JSON.parse` цитує вхід, тож далі вона не йде
+function parseVariable(name: string, raw: string): unknown {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    throw new Error(`${name} is not valid JSON`)
+  }
 }
 
 /**
@@ -105,8 +120,11 @@ export function agentOauthKeys(
       `${COOKIE_KEYS_VARIABLE} and ${SIGNING_KEY_VARIABLE} must be set together or not at all`
     )
   }
-  return {
-    cookieKeys: parseCookieKeys(cookie),
-    signingKey: parseSigningKey(signing),
-  }
+  return checkedKeys(
+    {
+      cookieKeys: parseVariable(COOKIE_KEYS_VARIABLE, cookie),
+      signingKey: parseVariable(SIGNING_KEY_VARIABLE, signing),
+    },
+    VARIABLES
+  )
 }

@@ -80,7 +80,14 @@ function httpAllowed(origin: {
   return origin.secFetchSite === "same-origin"
 }
 
-function isCanonicalOrigin(value: string): boolean {
+/**
+ * Whether `value` is an origin in its canonical form, as `URL.origin` writes
+ * it: scheme, host in lower case and a port only when it is not the default
+ * one; no path, no trailing slash, no user info. The opaque origin `"null"`
+ * is not canonical. {@link checkRequestOrigin} refuses every HTTP request when
+ * its `expectedOrigin` is not canonical, so check the configured origin at start.
+ */
+export function isCanonicalOrigin(value: string): boolean {
   try {
     return new URL(value).origin === value
   } catch {

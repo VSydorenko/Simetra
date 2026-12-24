@@ -53,6 +53,21 @@ describe("agentOauthKeys (Р-F4-1)", () => {
     ).toThrow(COOKIE)
   })
 
+  it("names no cookie key in the refusal", () => {
+    const cookie = "cookie-key-of-31-characters-abc"
+    let message = ""
+    try {
+      agentOauthKeys({
+        [COOKIE]: JSON.stringify([cookie]),
+        [SIGNING]: testKeyEnv().signingKey,
+      })
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toContain("(agent-oauth.keys-invalid)")
+    expect(message).not.toContain(cookie)
+  })
+
   it("refuses a malformed or mismatched signing key without echoing key material", () => {
     const env = testKeyEnv()
     const other = testKeys().signingKey

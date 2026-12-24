@@ -4,10 +4,11 @@
 // (Р-1308-2).
 /// <reference path="./oidc-provider.d.ts" />
 import type Provider from "oidc-provider"
-import { defaultSink } from "simetra/server"
+import { defaultSink, isCanonicalOrigin } from "simetra/server"
 import { toFetchHandler } from "srvx/node"
 import type { AgentOauth, AgentOauthOptions } from "./contract"
 import { createAgentInteraction } from "./interaction"
+import { checkedKeys, KEY_OPTIONS } from "./key-env"
 import { agentInputHashKey, providerKeys } from "./keys"
 import { createAgentOauthProvider } from "./provider"
 import { guardedFetch } from "./request-guard"
@@ -40,8 +41,21 @@ export function agentOauthOver(
   }
 }
 
+// Хибне значення тут означало б сервер, який стартує й далі відмовляє на
+// кожному запиті: походження — видавець токенів і основа перевірки походження.
+// Лише відмова, без виправлення: ядро лишає опції host-а як є (Р-1308-14).
+// `keys: undefined` судить `providerKeys`
+function refuseBadOptions({ origin, keys }: AgentOauthOptions): void {
+  if (!isCanonicalOrigin(origin))
+    throw new Error(
+      "origin of createAgentOauth is not a canonical origin: it must be scheme, lower-case host and a non-default port, without a path, a trailing slash or user info, like https://app.example.com. Pass the value of new URL(address).origin. (agent-oauth.origin-invalid)"
+    )
+  if (keys !== undefined) checkedKeys(keys, KEY_OPTIONS)
+}
+
 /** Ядро процесу: `Provider` над сховищем пула й таймер прибирання за строком. */
 export function startAgentOauth(o: AgentOauthOptions): AgentOauth {
+  refuseBadOptions(o)
   const sink = o.diagnostics ?? defaultSink
   const { origin, pool, keys } = o
   const provider = createAgentOauthProvider({

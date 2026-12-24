@@ -1,6 +1,10 @@
 import { LIMIT_REASONS } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import { checkRequestOrigin, type RequestOrigin } from "../index"
+import {
+  checkRequestOrigin,
+  isCanonicalOrigin,
+  type RequestOrigin,
+} from "../index"
 
 const OWN = "https://app.example.com"
 const refusal = { code: "command.forbidden", reason: LIMIT_REASONS.origin }
@@ -189,5 +193,22 @@ describe("checkRequestOrigin: inProcess", () => {
     }
     expect(checkRequestOrigin({ inProcess: true }, raw)).toBeUndefined()
     expect(reads).toBe(1)
+  })
+})
+
+describe("isCanonicalOrigin", () => {
+  it.each<[string, boolean]>([
+    [OWN, true],
+    ["http://localhost:3000", true],
+    [`${OWN}/`, false],
+    [`${OWN}/app`, false],
+    [`${OWN}:443`, false],
+    ["https://App.example.com", false],
+    ["https://user@app.example.com", false],
+    ["app.example.com", false],
+    ["null", false],
+    ["", false],
+  ])("%j: %s", (value, canonical) => {
+    expect(isCanonicalOrigin(value)).toBe(canonical)
   })
 })

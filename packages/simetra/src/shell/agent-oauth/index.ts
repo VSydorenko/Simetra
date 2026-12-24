@@ -19,7 +19,9 @@ export { AGENT_MCP_PATH, isAgentEntryPath } from "./paths"
 
 /**
  * Creates the agent authorization server. Loads `oidc-provider` and `srvx`,
- * starts the sweep timer. Call once per process.
+ * starts the sweep timer. Call once per process. Rejects before it starts
+ * anything on an `origin` that is not canonical, on bad `keys`, and in
+ * production without `keys`.
  */
 export async function createAgentOauth(
   o: AgentOauthOptions

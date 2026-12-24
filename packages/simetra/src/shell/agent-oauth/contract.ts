@@ -28,7 +28,10 @@ export interface AgentOauthKeys {
 
 /** Options of {@link createAgentOauth}. */
 export interface AgentOauthOptions {
-  /** The canonical origin of the application, also the issuer. */
+  /**
+   * The canonical origin of the application (`isCanonicalOrigin` of
+   * `simetra/server`), also the issuer.
+   */
   origin: string
   /** The pool of the auth role: the schemas `agent_oauth` and `better_auth`. */
   pool: AgentOauthPool

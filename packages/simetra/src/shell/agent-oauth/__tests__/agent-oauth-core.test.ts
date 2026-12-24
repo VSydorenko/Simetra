@@ -4,6 +4,7 @@ import { createMcpEntry, type McpEntryOptions } from "simetra/shell/mcp"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   createAgentOauth,
+  type AgentOauthKeys,
   type AgentOauthOptions,
   type AgentOauthPool,
 } from "../index"
@@ -91,6 +92,93 @@ describe("createAgentOauth", () => {
     )
     // Контроль: з ключами той самий старт проходить
     await expect(createAgentOauth(options())).resolves.toBeDefined()
+  })
+
+  // Відмова старту (Р-1308-14): ні таймера, ні події ключів процесу, яку
+  // лишило б створення `Provider`, ні запиту до бази
+  async function startRefusal(over: Partial<AgentOauthOptions>) {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const { pool, query } = downPool()
+    const sink = fullSink()
+    const error = await createAgentOauth(
+      options({ pool, diagnostics: sink, ...over })
+    ).then(
+      () => new Error("started"),
+      (e: unknown) => e as Error
+    )
+    expect(vi.getTimerCount()).toBe(0)
+    expect(sink).not.toHaveBeenCalled()
+    expect(query).not.toHaveBeenCalled()
+    return error.message
+  }
+
+  it.each([
+    ["a trailing slash", "https://app.test/"],
+    ["a path", "https://app.test/app"],
+    ["a default port", "https://app.test:443"],
+    ["an upper-case host", "https://App.test"],
+    ["user info", "https://user:pass@app.test"],
+    ["no scheme", "app.test"],
+    ["an opaque origin", "null"],
+    ["an empty string", ""],
+    ["no value", undefined as unknown as string],
+  ])("refuses to start with an origin that has %s", async (_n, origin) => {
+    expect(await startRefusal({ origin, keys: undefined })).toContain(
+      "(agent-oauth.origin-invalid)"
+    )
+  })
+
+  it.each<[string, (keys: AgentOauthKeys) => unknown, string]>([
+    [
+      "no cookie keys",
+      (keys) => ({ ...keys, cookieKeys: [] }),
+      "keys.cookieKeys",
+    ],
+    [
+      "a short cookie key",
+      (keys) => ({ ...keys, cookieKeys: [...keys.cookieKeys, "short"] }),
+      "keys.cookieKeys",
+    ],
+    [
+      "a public signing key",
+      (keys) => ({
+        ...keys,
+        signingKey: { ...keys.signingKey, d: undefined },
+      }),
+      "keys.signingKey",
+    ],
+    [
+      "a signing key whose x is of another key",
+      (keys) => ({
+        ...keys,
+        signingKey: { ...keys.signingKey, x: testKeys().signingKey.x },
+      }),
+      "keys.signingKey",
+    ],
+    ["null for keys", () => null, "keys.cookieKeys"],
+  ])("refuses to start with %s", async (_n, broken, field) => {
+    const message = await startRefusal({
+      keys: broken(testKeys()) as AgentOauthKeys,
+    })
+    expect(message).toContain(field)
+    expect(message).toContain("(agent-oauth.keys-invalid)")
+  })
+
+  it("names no key value in the refusal", async () => {
+    const good = testKeys()
+    const cookie = "cookie-key-of-31-characters-abc"
+    expect(cookie).toHaveLength(31)
+    const short = await startRefusal({
+      keys: { ...good, cookieKeys: [cookie] },
+    })
+    expect(short).toContain("(agent-oauth.keys-invalid)")
+    expect(short).not.toContain(cookie)
+    const { x } = testKeys().signingKey
+    const mismatch = await startRefusal({
+      keys: { ...good, signingKey: { ...good.signingKey, x } },
+    })
+    expect(mismatch).toContain("(agent-oauth.keys-invalid)")
+    expect(mismatch).not.toContain(good.signingKey.d)
   })
 
   it("serves its paths pinned to the origin and starts the sweep timer", async () => {
