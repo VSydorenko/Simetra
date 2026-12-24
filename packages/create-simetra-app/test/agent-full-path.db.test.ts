@@ -13,7 +13,9 @@
 //    обробник Better Auth;
 // 5. `nitro/context` — `waitUntil` запиту.
 // Межа: зібраного сервера Nitro й справжніх екранів прогін не доводить, їх
-// покриває приймальний e2e (#392).
+// покриває приймальний e2e (#392). Повз HTTP ідуть дані самої людини
+// (`getRuntime()` під її сесією) й відкликання (`agentInteraction()`); корені
+// тенантів пише власник бази. Шлях агента — увесь через вхід.
 import { randomUUID } from "node:crypto"
 import {
   Client,
@@ -49,9 +51,11 @@ import {
 const CLIENT_ID = "https://agent.example/oauth/client.json"
 const REDIRECT_URI = "https://agent.example/callback"
 const DEAL = { kind: "Catalog", name: "Deal" } as const
+// Список згоди впорядковано за `id`: тенант гранту в ньому не перший, інакше
+// вибраний не відрізнити від першого
 const TENANTS = {
-  own: "11111111-1111-4111-8111-111111111111",
-  other: "22222222-2222-4222-8222-222222222222",
+  other: "11111111-1111-4111-8111-111111111111",
+  own: "22222222-2222-4222-8222-222222222222",
   foreign: "33333333-3333-4333-8333-333333333333",
 }
 
@@ -270,13 +274,10 @@ describe("the full path of an agent", () => {
     expect(shown.status).toBe(200)
     const view = (await shown.json()) as { csrf: string; tenants: unknown[] }
     expect(view).toMatchObject({ clientId: CLIENT_ID })
-    expect(view.tenants).toHaveLength(2)
-    expect(view.tenants).toEqual(
-      expect.arrayContaining([
-        { id: TENANTS.own, label: "own" },
-        { id: TENANTS.other, label: "other" },
-      ])
-    )
+    expect(view.tenants).toEqual([
+      { id: TENANTS.other, label: "other" },
+      { id: TENANTS.own, label: "own" },
+    ])
 
     // І-1: згода на свій тенант діє; у тій самій взаємодії чужий тенант, який
     // справді має свого учасника, гранту не дає й першого не чіпає

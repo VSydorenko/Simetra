@@ -162,11 +162,14 @@ export async function openHost(
     entry: server.fetch,
     deferred,
     close: async () => {
-      await Promise.allSettled(deferred)
+      const settled = await Promise.allSettled(deferred)
       spy.mockRestore()
       await Promise.all(
         [...pools].filter((pool) => !pool.ended).map((pool) => pool.end())
       )
+      // Після пулів: збій фонової роботи валить прогін, а не лишає з'єднання
+      const failed = settled.find((work) => work.status === "rejected")
+      if (failed !== undefined) throw failed.reason
     },
   }
 }
