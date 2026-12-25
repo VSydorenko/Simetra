@@ -1021,6 +1021,8 @@ export interface ReferenceRow {
   scope?: string
   /** Вид скоупу рядка: умова скоупу цілі — лише того самого виду. */
   scopeKindId?: string
+  /** Прийнята ціль невидима, і запиту до неї в умові немає (`actBranches`). */
+  hidden?: boolean
 }
 
 /**
@@ -1066,6 +1068,7 @@ export function referenceViolations(
     // `IS TRUE`: в аноніма `current_user_id()` — `NULL`, і `NOT (NULL OR
     // false)` дав би `NULL` — перевірка мовчки пропустила б посилання.
     const target = (id: string) => {
+      if (row.hidden && reference.adopted) return "false"
       const found = visible(
         reference.target,
         reference.targetKey,
@@ -1101,7 +1104,7 @@ export function referenceViolations(
     `(CASE ${label} ${reference.targets
       .map(
         (t) =>
-          `WHEN ${sqlLiteral(t.label)} THEN ${visible(t.table, t.key, id, true)}`
+          `WHEN ${sqlLiteral(t.label)} THEN ${row.hidden && t.adopted ? "false" : visible(t.table, t.key, id, true)}`
       )
       .join(" ")} ELSE true END)`
   const type = row.value(reference.typeColumn)
@@ -1140,6 +1143,28 @@ export function referenceViolations(
 }
 
 /**
+ * Оператори `checks` одного посилання. Коли серед цілей є прийнята таблиця, запит
+ * з `act` має власну гілку, де така ціль невидима
+ * (`docs/architecture/server-command.md` «Агент і прийняті таблиці»). Гілка, а не
+ * умова в тому самому виразі: вираз планується цілим, і вже планування може
+ * виконати функцію з політики таблиці.
+ */
+export function actBranches(
+  reference: CommandReference,
+  checks: (hidden: boolean) => string[]
+): string[] {
+  const targets = reference.form === "single" ? [reference] : reference.targets
+  if (!targets.some((t) => t.adopted)) return checks(false)
+  return [
+    `IF ${ACT_CLAIM_SQL} THEN`,
+    ...indent(checks(true)),
+    "ELSE",
+    ...indent(checks(false)),
+    "END IF;",
+  ]
+}
+
+/**
  * Перевірки посилань рядка (спека П4 §6.6): `IF <порушення> THEN <відмова>` на
  * кожну колонку. Одне джерело для гілки створення `save` і перевірки рядка
  * членства (спека П4 §6.13): умови однакові, різниться лише відмова.
@@ -1150,8 +1175,10 @@ export function referenceChecks(
   fail: (detail: string) => string
 ): string[] {
   return references.flatMap((reference) =>
-    referenceViolations(reference, row).flatMap(({ column, condition }) =>
-      ifThen(condition, [fail(sqlLiteral(column))])
+    actBranches(reference, (hidden) =>
+      referenceViolations(reference, { ...row, hidden }).flatMap(
+        ({ column, condition }) => ifThen(condition, [fail(sqlLiteral(column))])
+      )
     )
   )
 }
@@ -1859,17 +1886,20 @@ function sectionLines(
         ]
   const afterRows = `${owned} ${afterOf}`
   const references = section.references.flatMap((reference) =>
-    referenceViolations(reference, {
-      value: (c) => `n.${q(c)}`,
-      // Новий рядок (`o` — `NULL`) перевіряє кожне значення, наявний рядок
-      // цього власника — лише змінене проти збереженого.
-      old: (c) => `o.${q(c)}`,
-      ...(scope === undefined ? {} : { scope }),
-      ...(scopeKindId === undefined ? {} : { scopeKindId }),
-    }).flatMap(({ column, condition }) =>
-      ifThen(`EXISTS (SELECT 1 FROM ${afterRows} WHERE ${condition})`, [
-        invalid(detail(column)),
-      ])
+    actBranches(reference, (hidden) =>
+      referenceViolations(reference, {
+        hidden,
+        value: (c) => `n.${q(c)}`,
+        // Новий рядок (`o` — `NULL`) перевіряє кожне значення, наявний рядок
+        // цього власника — лише змінене проти збереженого.
+        old: (c) => `o.${q(c)}`,
+        ...(scope === undefined ? {} : { scope }),
+        ...(scopeKindId === undefined ? {} : { scopeKindId }),
+      }).flatMap(({ column, condition }) =>
+        ifThen(`EXISTS (SELECT 1 FROM ${afterRows} WHERE ${condition})`, [
+          invalid(detail(column)),
+        ])
+      )
     )
   )
   const insertColumns = [

@@ -40,6 +40,7 @@ import {
   volatilityProblem,
 } from "../sql/function-shape"
 import {
+  adoptedReaders,
   blockHeadKey,
   checkDomainChecks,
   checkHeads,
@@ -73,6 +74,8 @@ import { recordColumnsOf, transitionWrittenOf } from "../standard-column"
  * переліком (`docs/architecture/application-sql.md` «Голови»), виклики
  * згенерованих функцій, що пишуть, читання таблиць під RLS від імені власника,
  * викликачі задекларованих функцій і типові привілеї на функції.
+ * `adoptedReaders` — обробники, що читають прийняту таблицю: факт того самого
+ * судді голів, з якого контракт підписки бере запобіжник агента.
  */
 export function checkLinks(
   objects: readonly ParsedObject[],
@@ -86,7 +89,7 @@ export function checkLinks(
   rightsTables: ReadonlySet<string>,
   declared: readonly DeclaredFunction[],
   policies: PolicyFunctions
-): Diagnostic[] {
+): { diagnostics: Diagnostic[]; adoptedReaders: ReadonlySet<string> } {
   const scope = headScope(
     objects,
     references,
@@ -136,7 +139,7 @@ export function checkLinks(
     ),
   ]
   const queries = queryHeads(project)
-  return [
+  const diagnostics = [
     ...shells,
     // Голова з діагностикою підпису чи оболонки (`skip`) не судиться далі.
     ...checkHeadSettings(
@@ -179,6 +182,10 @@ export function checkLinks(
     ...checkRootCreatorSubscriptions(objects, references, project),
     ...checkInvitationSubscriptions(objects, references, project),
   ]
+  return {
+    diagnostics,
+    adoptedReaders: adoptedReaders(objects, project, physical.tables, scope),
+  }
 }
 
 /**

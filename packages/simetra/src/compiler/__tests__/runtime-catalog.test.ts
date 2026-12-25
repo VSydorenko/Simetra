@@ -72,6 +72,9 @@ import {
   writableRegister,
   writeRoles,
   type Layer,
+  adoptedReaderHandler,
+  catalog as catalogOf,
+  objects,
 } from "./fixtures/rights"
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import { postingK3Layer } from "./fixtures/posting-k3"
@@ -2138,5 +2141,82 @@ describe("buildRuntimeCatalog: conditional publicRead", () => {
     expect(bare.objects.map((o) => [o.name, o.kernelHash])).toEqual(
       sink.objects.map((o) => [o.name, o.kernelHash])
     )
+  })
+})
+
+/**
+ * Перелік запобіжників агента (`docs/architecture/server-command.md`
+ * «Помилки»): за ним T3 називає об'єкт відмови `handler-reads-adopted`.
+ */
+describe("buildRuntimeCatalog: agent guards", () => {
+  const reader = adoptedReaderHandler()
+  const guardedFiles = () =>
+    withSql(
+      policyDomain(postingK3Layer(), reader.layer, {
+        "catalogs/Twin/Twin.meta.json": catalogOf(uuid(9941), "Twin", "twin", {
+          // Та сама фізична назва, що в `TaskComment`, в іншій схемі
+          schema: "audit",
+          physicalName: "task_comment",
+        }),
+        "event-subscriptions/Reads/Reads.meta.json": {
+          id: uuid(9942),
+          kind: "EventSubscription",
+          name: "Reads",
+          physicalName: "reads",
+          sources: objects(
+            ["Catalog", "Twin"],
+            ["InformationRegister", "ReportNote"]
+          ),
+          event: "onWrite",
+          handler: { schema: "public", name: "count_comment" },
+        },
+      }),
+      reader
+    )
+
+  it("lists every guarded table, also of a register the catalog does not read", async () => {
+    const { model: m, diagnostics } = await compileRights(guardedFiles())
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const runtime = buildRuntimeCatalog(m!)
+    expect(runtime.agentGuards).toEqual([
+      {
+        table: { schema: "audit", name: "task_comment" },
+        object: { kind: "Catalog", name: "Twin" },
+      },
+      {
+        table: { schema: "public", name: "report_note" },
+        object: { kind: "InformationRegister", name: "ReportNote" },
+      },
+      {
+        table: { schema: "public", name: "task_comment" },
+        object: { kind: "Catalog", name: "TaskComment" },
+      },
+    ])
+    expect(runtime.registers!.map((r) => r.name)).not.toContain("ReportNote")
+    // Рівно ті таблиці, на яких стоїть тригер
+    expect(
+      m!.sqlUnits
+        .filter((u) => u.class === "trigger" && u.name.endsWith("agent_guard"))
+        .map((u) => u.identity)
+    ).toEqual([
+      "trigger:audit.task_comment.task_comment_simetra_agent_guard",
+      "trigger:public.report_note.report_note_simetra_agent_guard",
+      "trigger:public.task_comment.task_comment_simetra_agent_guard",
+    ])
+    expect(runtimeCatalogSchema.parse(runtime)).toEqual(runtime)
+
+    // Каталог клієнта переліку не несе, а його схема з ним не пройшла б
+    const client = buildClientCatalog(runtime, m!)
+    expect(client).not.toHaveProperty("agentGuards")
+    expect(
+      clientCatalogSchema.safeParse({
+        ...client,
+        agentGuards: runtime.agentGuards,
+      }).success
+    ).toBe(false)
+  })
+
+  it("a project without guards has no list", () => {
+    expect(catalog).not.toHaveProperty("agentGuards")
   })
 })

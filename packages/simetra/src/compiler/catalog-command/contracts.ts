@@ -50,7 +50,7 @@ import {
 } from "../standard-column"
 import { objectKey, type ParsedObject } from "../stages/files"
 import { handlerAssigns } from "../stages/links"
-import { fieldForeignKey, kindLabelOf } from "../stages/model"
+import { fieldForeignKey, isDeclaredTable, kindLabelOf } from "../stages/model"
 import { isHierarchical, type OwnerGraph } from "../stages/owner-closure"
 
 /** Мітки імен функцій ядра довідника: ім'я — `derived(<таблиця>, <мітка>)`. */
@@ -207,6 +207,8 @@ export type CommandReference =
        * дорівнює `current_user_id()`, видиме без права на них (спека П4 §6.6).
        */
       users?: true
+      /** Ціль — прийнята таблиця: запитові з `act` ядро її не читає (`actBranches`). */
+      adopted?: true
     }
   | {
       form: "pair"
@@ -219,6 +221,7 @@ export type CommandReference =
         table: ObjectTable
         key: string
         scopeColumn?: string
+        adopted?: true
       }[]
     }
 
@@ -637,10 +640,15 @@ function ownerReferences(
   ]
 }
 
+type Target = { target: PhysicalTable; targetKey: string }
+
+const adoptedOf = (object: ParsedObject): { adopted?: true } =>
+  isDeclaredTable(object) ? { adopted: true } : {}
+
 interface ReferenceResolver {
   single(
     ref: MetadataRef
-  ): { target: PhysicalTable; targetKey: string; users?: true } | undefined
+  ): (Target & { users?: true; adopted?: true }) | undefined
   pair(
     refs: readonly MetadataRef[]
   ): Extract<CommandReference, { form: "pair" }>["targets"]
@@ -683,6 +691,7 @@ export function referenceResolver(
           target: found.table,
           targetKey: found.key,
           ...(isUsers(found.object) ? { users: true as const } : {}),
+          ...adoptedOf(found.object),
         }
   }
   const pair = (refs: readonly MetadataRef[]) =>
@@ -698,6 +707,7 @@ export function referenceResolver(
           table: found.table,
           key: found.key,
           ...(scopeColumn === undefined ? {} : { scopeColumn }),
+          ...adoptedOf(found.object),
         },
       ]
     })

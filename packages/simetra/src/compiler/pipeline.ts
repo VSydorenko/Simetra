@@ -43,6 +43,7 @@ import {
   type FunctionExecuteSources,
   generatedGrantConflicts,
 } from "./function-execute"
+import { buildAdoptedUnits, checkAdoptedAccess } from "./adopted-layer"
 import { buildPresentation } from "./presentation"
 import { interfaceDiagnostics } from "./interface/checks"
 import { reportDiagnostics } from "./reports/checks"
@@ -412,6 +413,17 @@ export async function runStages(
           parse,
           plpgsql
         )),
+    // Прийнята таблиця без RLS, яку дістає сесія: межа агента на ній не діє.
+    // Привілеї — факти тих самих дослівних грантів, що й у правил вище.
+    ...(stage3 === undefined
+      ? []
+      : checkAdoptedAccess(
+          stage3.physical.tables,
+          kinds,
+          stage1.objects,
+          sql.units,
+          parse
+        )),
     // Дозвільний перелік операторів тіла і виклики функцій платформи
     // (`docs/architecture/application-sql.md` «Дозволені оператори тіла»,
     // «Виклики функцій платформи») знімка не потребують: стадія 5 після них
@@ -475,28 +487,29 @@ export async function runStages(
       parse
     ),
   ]
+  const links = checkLinks(
+    stage1.objects,
+    stage2.references,
+    stage1.project,
+    physical,
+    sql.units,
+    parse,
+    plpgsql,
+    validMembershipFunctions(
+      stage1.objects,
+      physical,
+      stage1.project,
+      integrity
+    ),
+    rightsCatalogTables(stage1.objects, physical),
+    declared,
+    policies
+  )
   const staged = sortDiagnostics([
     ...early,
     ...debt.stale,
     ...integrity,
-    ...checkLinks(
-      stage1.objects,
-      stage2.references,
-      stage1.project,
-      physical,
-      sql.units,
-      parse,
-      plpgsql,
-      validMembershipFunctions(
-        stage1.objects,
-        physical,
-        stage1.project,
-        integrity
-      ),
-      rightsCatalogTables(stage1.objects, physical),
-      declared,
-      policies
-    ),
+    ...links.diagnostics,
   ])
   if (blocks(staged)) return { ok: !hasErrors(staged), diagnostics: staged }
 
@@ -783,7 +796,8 @@ export async function runStages(
   const eventSubscriptions = eventSubscriptionContracts(
     stage1.objects,
     physical,
-    stage1.project
+    stage1.project,
+    links.adoptedReaders
   )
   const membership = membershipContracts(
     stage1.objects,
@@ -926,6 +940,7 @@ export async function runStages(
       module,
       parse
     ),
+    ...buildAdoptedUnits(physical.tables, kinds, module, parse),
     ...buildFunctionExecuteUnits(executeSources, module, parse),
     ...buildExternalSessionUnits(sql.units, module, parse),
     ...buildMechanicsUnits(

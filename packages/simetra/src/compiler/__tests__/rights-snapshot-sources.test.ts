@@ -548,8 +548,19 @@ describe("actor snapshot sources", () => {
 describe("snapshot exempt writers", () => {
   const API = PROVIDER_API_ROLES
   const WRITER_FILE = "sql/public/writer.sql"
+  // Гранти кейсів відкривають прийняті таблиці, а без RLS це вже інша помилка
+  // (`customTable.rls-off-reachable`): вона сховала б правило, яке тут судять.
+  const securedDomain = () =>
+    new Map(
+      [...adoptedSourcesDomain()].map(([file, text]) => [
+        file,
+        file.startsWith("custom-tables/")
+          ? JSON.stringify({ ...JSON.parse(text), rowLevelSecurity: "enabled" })
+          : text,
+      ])
+    )
   const writers = async (sql: string) => {
-    const files = adoptedSourcesDomain()
+    const files = securedDomain()
     files.set(WRITER_FILE, sql)
     const result = await compileRights(await acceptDebt(files))
     // Інша помилка зупинила б компіляцію раніше за правило — порожній
@@ -683,7 +694,7 @@ describe("snapshot exempt writers", () => {
   // `defaultPrivileges`): вона зупиняє компіляцію раніше за правило винятків
   // знімка, вхід так само відмовлено.
   it("refuses default privileges of the schema with the write for the command role by Rule 1", async () => {
-    const files = adoptedSourcesDomain()
+    const files = securedDomain()
     files.set(
       WRITER_FILE,
       "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT INSERT ON TABLES TO simetra_command;"

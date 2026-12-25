@@ -525,7 +525,7 @@ export async function completeAndCompile(
 /** Результат хвоста мутації разом із моделлю, з якої операція будує свій запис. */
 export interface CompiledCompletion {
   result: OperationResult
-  /** Лише коли результат компілюється без помилок. */
+  /** Коли результат компілюється; з `repair` — і з помилками лише класу ремонту. */
   model?: CompiledModel
 }
 
@@ -534,17 +534,19 @@ export interface CompiledCompletion {
  * боргу й компіляція вже доповненої теки. Борг рахується над доповненою
  * текою, як у `fixFiles`: без фізичних імен нового об'єкта стадія 3 не
  * будується, і перелік лишився б нерухомим. Модель повертається, бо запис
- * промоції читає фізичні імена результату.
+ * промоції читає фізичні імена результату. `repair` — як у `completeAndCompile`.
  */
 export async function narrowAndCompile(
   before: ReadonlyMap<string, string>,
   completed: CompletionResult,
-  o: CompletionOptions
+  o: CompletionOptions,
+  repair: readonly RepairKey[]
 ): Promise<CompiledCompletion> {
-  return compileCompletion(before, {
-    ...completed,
-    files: await narrowDebt(completed.files, o.schemaPath),
-  })
+  return compileCompletion(
+    before,
+    { ...completed, files: await narrowDebt(completed.files, o.schemaPath) },
+    repair
+  )
 }
 
 async function compileCompletion(

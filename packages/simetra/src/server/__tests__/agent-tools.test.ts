@@ -795,6 +795,39 @@ describe("errors (Р-F3-9)", () => {
     expect(r.outcome).toBe("fix_input")
   })
 
+  it("handler-reads-adopted has its own hint: the object, the rule and the way out", async () => {
+    const refused = async (reason: string) => {
+      const error = {
+        code: "command.forbidden" as const,
+        reason,
+        object: TICKET,
+        fate: "not_applied" as const,
+      }
+      const f = fake({ run: () => new CommandFailure(error) })
+      return failed(
+        await f.tools.call(claims, "write", { operations: [update(CLIENT)] })
+      )
+    }
+    const adopted = await refused("handler-reads-adopted")
+    expect(adopted.message).toBe(
+      `command.forbidden (handler-reads-adopted) at ${TICKET.kind}.${TICKET.name}`
+    )
+    expect(adopted.outcome).toBe("ask_user")
+    expect(adopted.hint).toContain("handler-reads-adopted")
+    expect(adopted.hint).toContain("adopted table")
+    // Решта причин лишає підказку коду
+    expect((await refused("no-right")).hint).toBe(
+      agentError("command.forbidden", "").hint
+    )
+    // Запис, що стоїть, підказку причини не бере: спершу перевірити
+    expect(
+      agentError("command.forbidden", "", {
+        error: { code: "command.forbidden", reason: "handler-reads-adopted" },
+        fate: "unknown",
+      }).hint
+    ).toBe(agentError("command.forbidden", "", { fate: "unknown" }).hint)
+  })
+
   // `shortage` відмови `ctx.reject` іде агенту в логічній формі, а
   // значення ключа `BigInt` — текстом, як у рядках успіху (`toJson`): інакше
   // `renderResult` кидав би на `JSON.stringify`.

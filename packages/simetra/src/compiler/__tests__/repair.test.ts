@@ -19,7 +19,12 @@ import {
 import { completeAndCompile } from "../operations/fix"
 import { compileInput } from "../operations/refuse"
 import { declaredPolicyFiles } from "./fixtures/policy-function"
-import { counterpartyMapping, promotionProject } from "./fixtures/promotion"
+import {
+  CATALOG_FILE,
+  COUNTERPARTY_FILE,
+  counterpartyMapping,
+  promotionProject,
+} from "./fixtures/promotion"
 import {
   acceptDebt,
   catalog,
@@ -118,25 +123,6 @@ describe("compile: repair mode", () => {
     expect(result.ok).toBe(false)
     expect(result.written).toBeUndefined()
     expect(keys(result)).toEqual([F_KEY])
-  })
-
-  it("promote on such a folder writes nothing", async () => {
-    const files = await acceptDebt(promotionProject({ module: false }))
-    files.set("sql/app/rpc.sql", definer("app.rpc"))
-    expect(keys(await compile(files))).toEqual([
-      ["sql.definer-caller-unchecked", "app", "rpc"],
-    ])
-    const result = await promoteObject(
-      files,
-      counterpartyMapping({ module: false }),
-      options()
-    )
-    expect(result.ok).toBe(false)
-    expect(result.written).toBeUndefined()
-    expect(result.changes).toEqual([])
-    expect(result.diagnostics.map((d) => d.code)).toContain(
-      "operation.input-invalid"
-    )
   })
 })
 
@@ -342,6 +328,126 @@ async function tail(before: Map<string, string>, after: Map<string, string>) {
   if (!input.ok) throw new Error("the input must be accepted")
   return completeAndCompile(before, after, options(), new Set(), input.accepted)
 }
+
+// Помилка класу в сусідній таблиці промоції не заважає; план такої теки не
+// приймає, доки помилка є.
+describe("promote on a folder with repair-class errors only", () => {
+  const OFF = "customTable.rls-off-reachable"
+  const GRANTS = "sql/app/grants.sql"
+  const read = (...tables: string[]) =>
+    tables
+      .map((t) => `GRANT SELECT ON TABLE app.${t} TO simetra_user;\n`)
+      .join("")
+  /** Тека промоції; `open` — таблиці без RLS, які читає роль запиту. */
+  async function folder(open: string[], extra: Record<string, string> = {}) {
+    const files = promotionProject({ module: false })
+    const table = JSON.parse(files.get(COUNTERPARTY_FILE)!) as object
+    if (open.includes("counterparties"))
+      files.set(
+        COUNTERPARTY_FILE,
+        JSON.stringify({ ...table, rowLevelSecurity: "off" })
+      )
+    files.set(GRANTS, read(...open))
+    for (const [path, text] of Object.entries(extra)) files.set(path, text)
+    return acceptDebt(files)
+  }
+  const promote = (
+    files: ReadonlyMap<string, string>,
+    conversions: Record<string, "platform"> = {}
+  ) => {
+    const input = counterpartyMapping({ module: false })
+    return promoteObject(
+      files,
+      { ...input, conversions: { ...input.conversions, ...conversions } },
+      options()
+    )
+  }
+  const GRANT = "grant:grant:table:app.counterparties:simetra_user:select"
+  const NEIGHBOURS = [
+    [OFF, "app", "counterparty_contacts"],
+    [OFF, "app", "invoices"],
+  ]
+
+  it.each([
+    [
+      "the promoted table loses its error, the neighbours keep theirs",
+      ["counterparties", "counterparty_contacts", "invoices"],
+      [[OFF, "app", "counterparties"], ...NEIGHBOURS],
+      { [GRANT]: "platform" as const },
+    ],
+    [
+      "a table without the error is promoted beside tables with it",
+      ["counterparty_contacts", "invoices"],
+      NEIGHBOURS,
+      {},
+    ],
+  ])("%s", async (_, open, before, conversions) => {
+    const files = await folder(open)
+    expect(keys(await compile(files)).sort()).toEqual(before)
+    const result = await promote(files, conversions)
+    expect(result.ok).toBe(false)
+    expect(result.written).toBe(true)
+    expect(result.record).toMatchObject({
+      kind: "Catalog",
+      tables: [{ from: "counterparties", to: "counterparty" }],
+    })
+    expect(keys(result).sort()).toEqual(NEIGHBOURS)
+    const after = applyChanges(files, result.changes)
+    expect(after.has(CATALOG_FILE)).toBe(true)
+    expect(after.has(COUNTERPARTY_FILE)).toBe(false)
+    // Без режиму ремонту — той самий перелік: план і застосування відмовлять
+    const compiled = await compile(after)
+    expect(compiled.model).toBeUndefined()
+    expect(keys(compiled).sort()).toEqual(NEIGHBOURS)
+  })
+
+  it("the last promotion of such a table leaves no errors", async () => {
+    const files = await folder(["counterparties"])
+    const result = await promote(files, { [GRANT]: "platform" })
+    expect(errors(result)).toEqual([])
+    expect(result.ok).toBe(true)
+    expect(result.written).toBeUndefined()
+  })
+
+  it("refuses an input with an error outside the class", async () => {
+    const files = await folder(["invoices"])
+    files.set(ITEM, JSON.stringify(catalog("Item", { bogus: true })))
+    const result = await promote(files)
+    expect(result.ok).toBe(false)
+    expect(result.written).toBeUndefined()
+    expect(result.changes).toEqual([])
+    expect(result.record).toBeUndefined()
+    expect(errors(result).map((d) => d.code)).toContain(
+      "operation.input-invalid"
+    )
+  })
+
+  // Функцію, яку кличе політика таблиці, судить помилка форми політики. Промоція
+  // знімає політику, і та сама функція стає відкритою без перевірки викликача
+  it("refuses a result with a new error of the class", async () => {
+    const files = await folder(["invoices"], {
+      "sql/app/helper.sql":
+        definer("app.helper") +
+        "GRANT EXECUTE ON FUNCTION app.helper() TO simetra_user;\n",
+      "sql/app/policy.sql":
+        "CREATE POLICY cp_read ON app.counterparties FOR SELECT TO simetra_user USING (app.helper() = 1);\n",
+    })
+    expect(keys(await compile(files)).sort()).toEqual([
+      [OFF, "app", "invoices"],
+      ["sql.policy-helper-correlated", "app", "helper"],
+    ])
+    const result = await promote(files, {
+      "policy:app.counterparties.cp_read": "platform",
+    })
+    expect(keys(result).sort()).toEqual([
+      [OFF, "app", "invoices"],
+      ["sql.definer-caller-unchecked", "app", "helper"],
+    ])
+    expect(result.ok).toBe(false)
+    expect(result.written).toBeUndefined()
+    expect(result.record).toBeUndefined()
+  })
+})
 
 // Інваріант 6: мутація не додає помилки класу.
 describe("the before/after rule", () => {

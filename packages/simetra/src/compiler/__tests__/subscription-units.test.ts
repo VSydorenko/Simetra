@@ -5,9 +5,13 @@ import { mechanicsTriggerName } from "../mechanics-units"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { withoutLocations } from "../sql/units"
 import {
+  COMMENT_COUNTER_FILE,
   COUNT_COMMENT_FILE,
+  COUNT_COMMENT_SQL_FILE,
   compileRights,
+  compiledPolicyDomain,
   policyDomain,
+  type Layer,
 } from "./fixtures/rights"
 import {
   buildSubscriptionUnits,
@@ -411,6 +415,286 @@ describe("subscriptions on a table with carrier copies", () => {
         COUNT_COMMENT_FILE,
         "/physicalName",
         { name: `${name}_insert` },
+      ],
+    ])
+  })
+})
+
+/**
+ * Запобіжник агента (`docs/architecture/application-sql.md` «Голови»): таблиця
+ * виду, чий обробник читає прийняту таблицю під RLS.
+ */
+describe("the agent guard of a handler that reads an adopted table", () => {
+  const RLS: Layer = {
+    [COMMENT_COUNTER_FILE]: { rowLevelSecurity: "enabled" },
+  }
+  const handler = (name: string, body: string) =>
+    `CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$ DECLARE v bigint; BEGIN ${body} RETURN NEW; END $f$;\n`
+  const COUNT = "SELECT count(*) INTO v FROM public.comment_counter;"
+  const view = (name: string, from: string) =>
+    `CREATE VIEW public.${name} WITH (security_invoker = true) AS SELECT * FROM public.${from};\n`
+  const query = (name: string, body: string) =>
+    `CREATE FUNCTION public.${name}() RETURNS bigint LANGUAGE sql STABLE SET search_path = '' AS $$ ${body} $$;\n`
+  const TRIGGER = (events: string, table = "task_comment") =>
+    `CREATE TRIGGER ${table}_simetra_agent_guard BEFORE ${events} ON public.${table} FOR EACH STATEMENT ` +
+    "WHEN (coalesce(nullif(current_setting('request.jwt.claims'::text, true), ''::text)::jsonb ? 'act'::text, false)) " +
+    "EXECUTE FUNCTION simetra.agent_guard();"
+
+  const guardUnits = async (
+    sql: Record<string, string>,
+    ...layers: Layer[]
+  ) => {
+    const result = await compiledPolicyDomain(sql, layers)
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    return result.model!.sqlUnits.filter((u) =>
+      u.identity.includes("agent_guard")
+    )
+  }
+  const triggersOf = async (...args: Parameters<typeof guardUnits>) =>
+    (await guardUnits(...args))
+      .filter((u) => u.class === "trigger")
+      .map((u) => u.tree)
+  const tree = (sql: string) => {
+    const parsed = parse(sql)
+    if (!parsed.ok) throw new Error(sql)
+    return withoutLocations(parsed.statements[0]!.stmt)
+  }
+
+  it.each([
+    ["directly", COUNT, ""],
+    [
+      "in a condition",
+      "IF EXISTS (SELECT 1 FROM public.comment_counter) THEN v := 1; END IF;",
+      "",
+    ],
+    [
+      "through a view",
+      "SELECT count(*) INTO v FROM public.w;",
+      view("w", "comment_counter"),
+    ],
+    [
+      "through a function",
+      "v := public.f();",
+      query("f", "SELECT count(*) FROM public.comment_counter"),
+    ],
+    [
+      "through a chain of functions and views",
+      "v := public.g();",
+      view("w", "comment_counter") +
+        view("w2", "w") +
+        query("f", "SELECT count(*) FROM public.w2") +
+        query("g", "SELECT public.f()"),
+    ],
+    [
+      "through a materialized view",
+      "SELECT count(*) INTO v FROM public.w;",
+      "CREATE MATERIALIZED VIEW public.w AS SELECT * FROM public.comment_counter;\n",
+    ],
+  ])(
+    "guards the kind table when the handler reads it %s",
+    async (_, body, extra) => {
+      expect(
+        await triggersOf(
+          {
+            [COUNT_COMMENT_SQL_FILE]: handler("count_comment", body),
+            ...(extra === "" ? {} : { "sql/public/extra.sql": extra }),
+          },
+          RLS
+        )
+      ).toEqual([tree(TRIGGER("INSERT OR UPDATE"))])
+    }
+  )
+
+  it.each([
+    ["the handler reads no table", handler("count_comment", "NULL;"), RLS],
+    [
+      "the handler reads only a kind table",
+      handler("count_comment", "SELECT count(*) INTO v FROM public.task;"),
+      RLS,
+    ],
+    [
+      "the adopted table has no RLS, so the boundary does not act on it",
+      handler("count_comment", COUNT),
+      {},
+    ],
+  ] as [string, string, Layer][])(
+    "has no guard when %s",
+    async (_, sql, layer) => {
+      expect(
+        await guardUnits({ [COUNT_COMMENT_SQL_FILE]: sql }, layer)
+      ).toEqual([])
+    }
+  )
+
+  it("forced RLS counts as enabled", async () => {
+    expect(
+      await triggersOf(
+        { [COUNT_COMMENT_SQL_FILE]: handler("count_comment", COUNT) },
+        { [COMMENT_COUNTER_FILE]: { rowLevelSecurity: "forced" } }
+      )
+    ).toHaveLength(1)
+  })
+
+  const sub = (
+    id: number,
+    name: string,
+    fn: string,
+    event: string,
+    source: Record<string, unknown> = { kind: "Catalog", name: "TaskComment" }
+  ): Layer => ({
+    [`event-subscriptions/${name}/${name}.meta.json`]: {
+      id: uuid(id),
+      kind: "EventSubscription",
+      name,
+      physicalName: fn,
+      sources: [source],
+      event,
+      handler: { schema: "public", name: fn },
+    },
+  })
+  const SQL = {
+    [COUNT_COMMENT_SQL_FILE]:
+      handler("count_comment", "NULL;") +
+      handler("reads", COUNT) +
+      handler("reads_too", COUNT),
+  }
+
+  it.each([
+    ["beforeWrite", "INSERT OR UPDATE"],
+    ["onWrite", "INSERT OR UPDATE"],
+    ["beforeDelete", "DELETE"],
+    ["onDelete", "DELETE"],
+  ])(
+    "%s guards %s, and a handler that reads nothing adds no event",
+    async (event, events) => {
+      expect(
+        await triggersOf(SQL, RLS, sub(9901, "Reads", "reads", event))
+      ).toEqual([tree(TRIGGER(events))])
+    }
+  )
+
+  it("several subscriptions on one table give one guard with the union of events", async () => {
+    expect(
+      await triggersOf(
+        SQL,
+        RLS,
+        sub(9901, "Reads", "reads", "onDelete"),
+        sub(9902, "ReadsToo", "reads_too", "beforeWrite")
+      )
+    ).toEqual([tree(TRIGGER("INSERT OR UPDATE OR DELETE"))])
+  })
+
+  it("an adopted table and a provider table as the source get no guard", async () => {
+    expect(
+      await guardUnits(
+        SQL,
+        RLS,
+        sub(9901, "Reads", "reads", "onWrite", {
+          kind: "CustomTable",
+          name: "CommentCounter",
+        }),
+        sub(9902, "ReadsToo", "reads_too", "onWrite", {
+          providerTable: "better_auth.user",
+        })
+      )
+    ).toEqual([])
+  })
+
+  it("the guard function refuses with the reason and names its table", async () => {
+    const units = await guardUnits(
+      { [COUNT_COMMENT_SQL_FILE]: handler("count_comment", COUNT) },
+      RLS
+    )
+    expect(
+      units.filter((u) => u.class === "function").map((u) => u.tree)
+    ).toEqual([
+      tree(
+        [
+          "CREATE OR REPLACE FUNCTION simetra.agent_guard()",
+          "RETURNS trigger",
+          "LANGUAGE plpgsql SECURITY INVOKER",
+          "SET search_path = ''",
+          "AS $$",
+          "BEGIN",
+          "  RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'command.forbidden', DETAIL = 'handler-reads-adopted', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;",
+          "  RETURN NULL;",
+          "END",
+          "$$;",
+        ].join("\n")
+      ),
+    ])
+    // Тригер не потребує `EXECUTE`: право не має ніхто
+    expect(units.filter((u) => u.class === "grant").map((u) => u.sql)).toEqual([
+      "REVOKE EXECUTE ON FUNCTION simetra.agent_guard() FROM PUBLIC;",
+      "REVOKE EXECUTE ON FUNCTION simetra.agent_guard() FROM simetra_anon;",
+      "REVOKE EXECUTE ON FUNCTION simetra.agent_guard() FROM simetra_user;",
+    ])
+  })
+
+  // Приведення до домену виконує його `CHECK`, а типів суддя голів не
+  // відстежує: такий домен робить читачем кожен обробник проєкту.
+  describe("a domain whose CHECK reads a table", () => {
+    const TWO = {
+      [COUNT_COMMENT_SQL_FILE]:
+        handler("count_comment", "NULL;") + handler("idle", "NULL;"),
+    }
+    const ON_TASK = sub(9901, "Idle", "idle", "beforeDelete", {
+      kind: "Document",
+      name: "Task",
+    })
+    const domain = (table: string) => ({
+      "sql/public/seen.sql":
+        `CREATE FUNCTION public.seen(p bigint) RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT p > 0 OR EXISTS (SELECT 1 FROM public.${table}) $$;\n` +
+        "CREATE DOMAIN public.seen_number AS bigint CHECK (public.seen(VALUE));\n",
+    })
+
+    it("guards the table of every handler, though no handler reads it", async () => {
+      expect(
+        await triggersOf({ ...TWO, ...domain("comment_counter") }, RLS, ON_TASK)
+      ).toEqual([
+        tree(TRIGGER("DELETE", "task")),
+        tree(TRIGGER("INSERT OR UPDATE")),
+      ])
+    })
+
+    it.each([
+      ["reads only a kind table", "region", RLS],
+      ["reads an adopted table without RLS", "comment_counter", {}],
+    ] as [string, string, Layer][])(
+      "guards nothing when it %s",
+      async (_, table, layer) => {
+        expect(
+          await guardUnits({ ...TWO, ...domain(table) }, layer, ON_TASK)
+        ).toEqual([])
+      }
+    )
+  })
+
+  it("a subscription may not take the name of the guard", async () => {
+    const taken = sub(9901, "Reads", "reads", "onWrite")
+    const [file] = Object.keys(taken)
+    const result = await compiledPolicyDomain(SQL, [
+      RLS,
+      {
+        [file!]: {
+          ...taken[file!],
+          physicalName: "task_comment_simetra_agent_guard",
+        },
+      },
+    ])
+    expect(
+      result.diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => [d.code, d.file, d.params])
+    ).toEqual([
+      [
+        "subscription.trigger-name-taken",
+        file,
+        {
+          name: "task_comment_simetra_agent_guard",
+          table: "public.task_comment",
+          holder: "the platform layer of TaskComment",
+        },
       ],
     ])
   })

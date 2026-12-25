@@ -469,6 +469,22 @@ describe("planLocks", () => {
     })
   })
 
+  it("of equal modes the implicit lock belongs to the first step", () => {
+    const taken = {
+      schema: "app",
+      name: "c",
+      mode: "shareRowExclusive",
+    } as const
+    const { implicitLocks } = planLocks({
+      footprint: [
+        { step: "d1", tables: [taken] },
+        { step: "s2", tables: [taken] },
+      ],
+      rights: all([tableKey("app", "c")], false),
+    })
+    expect(implicitLocks).toEqual([{ ...taken, step: "d1" }])
+  })
+
   it("locks nothing for a plan without locking steps", () => {
     const footprint = planFootprint(
       [engineStep("s1", "none", [t("app", "t")])],

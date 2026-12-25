@@ -149,6 +149,10 @@ model they call, by an allowlist (`sql.head-not-allowed`):
   configuration) with `SET` options of their `CREATE FUNCTION`; the hint of
   `sql.head-settings` lists the exact options (`fix` does not add them). A
   function they call sets none of these to another value.
+- **A policy only judges the row.** Keep no action (a write, a message to
+  another system) and no secret in a policy of a `CustomTable` or in a function
+  it calls: Postgres may evaluate the expression for a session that gets no
+  rows, and an error text can carry a value.
 - **A verbatim policy expression runs in the client's settings**, and so does
   what it reads: a view and a function that does not pin the settings itself.
   There `current_date`, `localtime` and a conversion to `date`, `time`,

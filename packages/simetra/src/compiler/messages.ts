@@ -5339,6 +5339,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Цю колонку виводить із search і нею володіє платформа, тож план заблоковано, доки індекс чи обмеження не виправлено. Побудуйте його над колонкою-джерелом "${p.field}" або приберіть і покладіться на префіксний індекс, який search виводить для поля.`,
     },
   },
+  "customTable.rls-off-reachable": {
+    en: (p) =>
+      `Table ${p.table} has rowLevelSecurity "off", and ${p.roles} can reach it`,
+    uk: (p) =>
+      `Таблиця ${p.table} має rowLevelSecurity "off", а ${p.roles} має до неї доступ`,
+    hint: {
+      en: (p) =>
+        `An agent session never reaches an adopted table, and the policy that closes it to agents works only with row-level security on. Fix every such table in the database, in one of two ways. To keep the access of everyone who has it now, run this transaction: ${p.fix} Policies already on the table start to act as well. Never enable row-level security without a policy: people lose every row of the table. If these roles do not need the table, revoke their privileges instead: ${p.revoke} Then run simetra introspect, simetra plan and simetra apply. Only after that apply can simetra promote turn the table into a kind, one table at a time.`,
+      uk: (p) =>
+        `Сесія агента не дістає прийнятої таблиці, а політика, що закриває її агентові, діє лише з увімкненою RLS. Виправте в базі кожну таку таблицю одним із двох способів. Щоб лишити доступ усім, хто має його зараз, виконайте цю транзакцію: ${p.fix} Наявні політики таблиці теж почнуть діяти. Не вмикайте RLS без політики: люди втратять усі рядки таблиці. Якщо таблиця цим ролям не потрібна, натомість відкличте їхні привілеї: ${p.revoke} Далі запустіть simetra introspect, simetra plan і simetra apply. Лише після цього застосування simetra promote може перенести таблицю у вид, по одній таблиці.`,
+    },
+  },
   "customTable.sql-form": {
     en: (p) =>
       p.expected === "type"

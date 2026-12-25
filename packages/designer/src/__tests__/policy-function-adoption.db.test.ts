@@ -15,6 +15,7 @@ import {
   options,
   useDatabaseToolsCleanup,
 } from "./database-tools.support"
+import { agentBoundary } from "./support/agent-boundary"
 import { withGroupRole } from "./support/db"
 
 /**
@@ -122,10 +123,13 @@ it.each<{
         ).toEqual([])
         const { diagnostics } = await compile(files)
         expect(errorsOf(diagnostics)).toEqual(expected(ext))
-        // Чиста тека описує базу як є: у звірці — лише установка платформи
+        // Чиста тека описує базу як є: у звірці — лише установка платформи й
+        // межа агента на таблиці з RLS
         if (expected(ext).length === 0) {
           const diff = await call("diff", {}, o)
-          await expectOnlyPlatformInstall(diff.data as DiffData, dir)
+          await expectOnlyPlatformInstall(diff.data as DiffData, dir, [
+            agentBoundary("app", "docs"),
+          ])
         }
       })
     })

@@ -91,7 +91,13 @@ describe("the boundary takes the target of a unit", () => {
   it("ADP IN SCHEMA app gives no diagnostic", async () => {
     expect(
       await outOfScope(
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO simetra_anon;\n"
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO simetra_anon;\n" +
+          "CREATE POLICY note_open ON app.note AS PERMISSIVE FOR ALL TO simetra_anon USING (true) WITH CHECK (true);\n",
+        {
+          "custom-tables/Note/Note.meta.json": customTable("Note", {
+            rowLevelSecurity: "enabled",
+          }),
+        }
       )
     ).toEqual([])
   })

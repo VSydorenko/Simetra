@@ -29,7 +29,7 @@ export const LAYER_FAMILIES: readonly string[] = [
 
 /**
  * Спільні об'єкти платформи поза установкою провайдера: функції тригерів
- * шару, перезасів нумерації й послідовність версій (гейт, п. 1а). Їхні
+ * шару, перезасів нумерації, запобіжник агента й послідовність версій (гейт, п. 1а). Їхні
  * одиниці й гранти на них — `platform`, хоч генератор і `kindBound`.
  */
 export const SHARED_PLATFORM_OBJECTS: readonly string[] = [
@@ -39,6 +39,7 @@ export const SHARED_PLATFORM_OBJECTS: readonly string[] = [
   "function:simetra.number_assign",
   "function:simetra.number_registry",
   "function:simetra.number_counter_reseed",
+  "function:simetra.agent_guard",
   "sequence:simetra.row_version",
 ]
 

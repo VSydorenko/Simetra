@@ -53,6 +53,11 @@ import {
   rightsSignalTriggerNames,
 } from "./rights/signal-names"
 import { postingNames } from "./posting-names"
+import {
+  AGENT_GUARD_FUNCTION,
+  agentGuardTriggerName,
+  renderAgentGuardFunction,
+} from "./subscription-units"
 import { totalsFunctionName, totalsTriggerNames } from "./totals-names"
 
 export type PlatformTriggerFamily =
@@ -71,6 +76,7 @@ export type PlatformTriggerFamily =
   | "numbering"
   | "totals"
   | "posted"
+  | "agentGuard"
 
 export interface PlatformTrigger {
   family: PlatformTriggerFamily
@@ -89,6 +95,7 @@ export interface PlatformTrigger {
     | "numbering"
     | "totals"
     | "posting"
+    | "platformLayer"
   /** Тригер оновлення, платформний лише з умовою змісту таблиці. */
   contentUpdate: boolean
 }
@@ -100,6 +107,7 @@ export const SHARED_TRIGGER_FUNCTIONS: readonly QualifiedName[] = [
   KEY_FUNCTION,
   NUMBER_ASSIGN_FUNCTION,
   NUMBER_REGISTRY_FUNCTION,
+  AGENT_GUARD_FUNCTION,
 ]
 
 /**
@@ -250,6 +258,14 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     // таблиць рухів) кличуть одну функцію таблиці
     entry("posted", "posting", posting.fn, posting.row),
     entry("posted", "posting", posting.fn, posting.truncate),
+    // Запобіжник агента (`docs/architecture/application-sql.md` «Голови»):
+    // спільна функція, один операторний тригер на таблицю
+    entry(
+      "agentGuard",
+      "platformLayer",
+      AGENT_GUARD_FUNCTION,
+      agentGuardTriggerName(table.name)
+    ),
   ]
 }
 
@@ -286,8 +302,8 @@ export function renderModelIndependentLayer(
 }
 
 /**
- * Спільні функції механіки, авторства й ключа з їхніми грантами: частина
- * шару, що не залежить ні від моделі, ні від таблиці, — еталон зворотної
+ * Спільні функції механіки, авторства, ключа, нумерації й запобіжника агента
+ * з їхніми грантами: частина шару, що не залежить ні від моделі, ні від таблиці, — еталон зворотної
  * генерації бере її й без жодного тригера.
  */
 export function renderSharedTriggerFunctions(parse: SqlParser): RenderedUnit[] {
@@ -296,5 +312,6 @@ export function renderSharedTriggerFunctions(parse: SqlParser): RenderedUnit[] {
     ...renderAuthorFunction(parse),
     ...renderKeyFunction(parse),
     ...renderNumberingFunctions(parse),
+    ...renderAgentGuardFunction(parse),
   ]
 }

@@ -126,11 +126,12 @@ export const errors = (r: ToolResult) =>
  * `diff` lists that install) — derived by `installObjects` from the compiled
  * empty project, without what the apply state owns. A new platform table or
  * unit changes the expected set by itself; an action or difference outside it
- * is red.
+ * is red. `gained` names what the platform adds to the adopted tables on top.
  */
 export async function expectOnlyPlatformInstall(
   data: DiffData,
-  dir: string
+  dir: string,
+  gained: readonly { action: string; identity: string }[] = []
 ): Promise<void> {
   const compiled = await compile(await readMetadataDir(dir))
   expect(compiled.diagnostics.filter((d) => d.severity === "error")).toEqual([])
@@ -141,9 +142,13 @@ export async function expectOnlyPlatformInstall(
   expect(data.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   expect(data.applyState).toBe("absent")
   expect(expected.objects.length).toBeGreaterThan(0)
-  expect(installMismatch(data, expected, await loadSqlParser())).toEqual({
-    foreignActions: [],
-    foreignDifferences: [],
+  const mismatch = installMismatch(data, expected, await loadSqlParser())
+  expect({
+    ...mismatch,
+    foreignActions: mismatch.foreignActions.map((a) => a.sql),
+  }).toEqual({
+    foreignActions: gained.map((g) => g.action),
+    foreignDifferences: gained.map((g) => `units.${g.identity}`),
     foreignGrants: [],
     unplanned: [],
     undifferenced: [],

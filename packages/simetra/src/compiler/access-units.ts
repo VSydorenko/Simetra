@@ -396,6 +396,26 @@ function must<T>(value: T | undefined): T {
  */
 export const ACT_CLOSED_USING = `(SELECT NOT ${ACT_CLAIM_SQL})`
 
+/**
+ * Політика, що закриває таблицю запитові з `act`: одна на всі команди, бо
+ * читання й запис закриває та сама умова, хай які права має людина, від імені
+ * якої йде запит. Оператор спільний для видів, закритих для `act`, і прийнятих
+ * таблиць; ролі називає той, хто знає, кому таблиця відкрита.
+ */
+export function actClosedPolicy(
+  table: QualifiedName,
+  roles: readonly string[]
+): string {
+  return policy(
+    accessPolicyNames(table).actClosed,
+    table,
+    "RESTRICTIVE",
+    "ALL",
+    roles,
+    { using: ACT_CLOSED_USING, check: ACT_CLOSED_USING }
+  )
+}
+
 /** Найдовша мітка політики прав у байтах: решта імені — таблиці. */
 const RIGHTS_LABEL_BYTES = 40
 /** Довгу мітку замінює її початок цієї довжини, `_` і 8 hex-знаків хешу. */
@@ -846,14 +866,7 @@ export function buildAccessUnits(
         )
       }
       if (contract.closedToAct === true) {
-        // Одна політика на всі команди: читання й запис закриває та сама
-        // умова, хай які права має людина, від імені якої йде запит.
-        policies.push(
-          policy(names.actClosed, table, "RESTRICTIVE", "ALL", bounded, {
-            using: ACT_CLOSED_USING,
-            check: ACT_CLOSED_USING,
-          })
-        )
+        policies.push(actClosedPolicy(table, bounded))
       }
       if (publicRead) {
         // Роль команд діє від імені користувача, якому ці рядки й так

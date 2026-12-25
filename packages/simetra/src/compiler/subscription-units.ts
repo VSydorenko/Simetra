@@ -1,12 +1,20 @@
 import {
+  COMMAND_CORE_ERRORS,
+  PLATFORM_SCHEMA,
+  isObjectTable,
   quoteIdent,
   type AttributeCase,
+  type ObjectTable,
   type PhysicalSnapshot,
   type SubscriptionEvent,
 } from "simetra/model"
-import type { EventSubscriptionContract } from "./contracts"
+import type { EventSubscriptionContract, QualifiedName } from "./contracts"
 import { compareStrings, diagnostic, type Diagnostic } from "./diagnostics"
-import { contentChangeCondition } from "./mechanics-units"
+import { contentChangeCondition, type RenderedUnit } from "./mechanics-units"
+import { dollarTag } from "./movement-functions"
+import { ACT_CLAIM_SQL } from "./platform/names"
+import { generatedTableFunctionName } from "./rights/generated-names"
+import { executeGrants } from "./sql/execute-grants"
 import { identityParts, qualifiedName } from "./sql/identity"
 import type { SqlParser } from "./sql/parse"
 import { generatedUnit, type SqlUnit } from "./sql/units"
@@ -20,6 +28,16 @@ const TIMING: Readonly<
   beforeDelete: { timing: "BEFORE", write: false },
   onDelete: { timing: "AFTER", write: false },
 }
+
+/** Одна функція запобіжника агента на проєкт: таблицю називає сам тригер. */
+export const AGENT_GUARD_FUNCTION: QualifiedName = {
+  schema: PLATFORM_SCHEMA,
+  name: "agent_guard",
+}
+
+/** Ім'я запобіжника на таблиці — одне, скільки б підписок його не вимагало. */
+export const agentGuardTriggerName = (table: string): string =>
+  generatedTableFunctionName(table, "simetra_agent_guard")
 
 type Source = EventSubscriptionContract["sources"][number]
 
@@ -85,7 +103,90 @@ export function buildSubscriptionUnits(
       }))
     })
   )
+  units.push(...agentGuardUnits(subscriptions, tables, module, parse))
   return units.sort((a, b) => compareStrings(a.identity, b.identity))
+}
+
+/** Події запобіжника в порядку його тексту. */
+const GUARD_EVENTS = ["INSERT", "UPDATE", "DELETE"] as const
+
+/**
+ * Запобіжники агента (`docs/architecture/application-sql.md` «Голови»): один на
+ * таблицю виду, чиї обробники читають прийняту таблицю, на об'єднання подій
+ * цих підписок. Тригер оператора, а не рядка: він іде раніше за всі рядкові й
+ * `NEW` не бачить, тож ні порядок імен, ні пропущений рядок, ні помилка самого
+ * обробника його не обходять (ADR-0208).
+ */
+function agentGuardUnits(
+  subscriptions: readonly EventSubscriptionContract[],
+  tables: ReadonlyMap<string, PhysicalSnapshot["tables"][number]>,
+  module: string,
+  parse: SqlParser
+): SqlUnit[] {
+  const guarded = new Map<ObjectTable, Set<string>>()
+  for (const { event, sources } of subscriptions) {
+    for (const source of sources) {
+      const table = tables.get(`${source.schema}.${source.table}`)
+      if (source.agentGuard !== true || !table || !isObjectTable(table))
+        continue
+      const events = guarded.get(table) ?? new Set()
+      for (const statement of subscriptionStatements(event))
+        events.add(statement)
+      guarded.set(table, events)
+    }
+  }
+  if (guarded.size === 0) return []
+  return [
+    ...renderAgentGuardFunction(parse).map((u) => ({ ...u, module })),
+    ...[...guarded].map(([table, events]): SqlUnit => ({
+      ...generatedUnit(
+        `CREATE TRIGGER ${quoteIdent(agentGuardTriggerName(table.name))} ` +
+          `BEFORE ${GUARD_EVENTS.filter((e) => events.has(e)).join(" OR ")} ` +
+          `ON ${quoteIdent(table.schema)}.${quoteIdent(table.name)} ` +
+          `FOR EACH STATEMENT WHEN (${ACT_CLAIM_SQL}) ` +
+          `EXECUTE FUNCTION ${AGENT_GUARD}();`,
+        table.schema,
+        parse
+      ),
+      ownerObjectId: table.origin.objectId,
+      module,
+      generator: "platformLayer",
+    })),
+  ]
+}
+
+const AGENT_GUARD = `${quoteIdent(AGENT_GUARD_FUNCTION.schema)}.${quoteIdent(AGENT_GUARD_FUNCTION.name)}`
+
+/**
+ * Спільна функція запобіжника з грантами: текст не залежить від моделі, тож
+ * його бере й еталон зворотної генерації. Відмова називає лише таблицю, на якій
+ * стоїть тригер: даних рядка тригер оператора не має. Права виконання не має
+ * ніхто — тригер його не потребує.
+ */
+export function renderAgentGuardFunction(parse: SqlParser): RenderedUnit[] {
+  const { errcode, message, handlerReadsAdopted } =
+    COMMAND_CORE_ERRORS.forbidden
+  const text = [
+    "BEGIN",
+    `  RAISE EXCEPTION USING ERRCODE = '${errcode}', MESSAGE = '${message}', DETAIL = '${handlerReadsAdopted}', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;`,
+    "  RETURN NULL;",
+    "END",
+  ].join("\n")
+  const tag = dollarTag(text)
+  const shared = (sql: string): RenderedUnit => ({
+    ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
+    generator: "platformLayer",
+  })
+  return [
+    shared(
+      `CREATE OR REPLACE FUNCTION ${AGENT_GUARD}()\n` +
+        `RETURNS trigger\n` +
+        `LANGUAGE plpgsql SECURITY INVOKER\n` +
+        `SET search_path = ''\n` +
+        `AS ${tag}\n${text}\n${tag};`
+    ),
+    ...executeGrants(`${AGENT_GUARD}()`, []).map(shared),
+  ]
 }
 
 /**

@@ -39,13 +39,22 @@ export type ErrorPhase =
 
 /**
  * The public error of a refusal inside a deletion-mark target phase: only
- * `code` and `reason`, and any `command.forbidden` is `subordinate`.
+ * `code` and `reason`, and any `command.forbidden` is `subordinate` — except
+ * `handler-reads-adopted`, which keeps its reason and object.
  */
 // Решта полів (об'єкт, шлях, поточна версія, нестача) описує підлеглий рядок:
 // клієнт узяв би їх за стан кореня, а без права на ціль не має їх бачити.
-export function targetError({ code, reason }: CommandError): CommandError {
+// Запобіжник агента називає факт метаданих, а не рядок, і йде після суду прав:
+// без права на ціль ядро відмовило б раніше.
+export function targetError({
+  code,
+  reason,
+  object,
+}: CommandError): CommandError {
   if (code === E.forbidden.message) {
-    return { code, reason: E.forbidden.subordinate }
+    return reason === E.forbidden.handlerReadsAdopted
+      ? { code, reason, ...(object === undefined ? {} : { object }) }
+      : { code, reason: E.forbidden.subordinate }
   }
   return reason === undefined ? { code } : { code, reason }
 }
@@ -333,6 +342,20 @@ export function mapDatabaseError(
   switch (code) {
     case E.forbidden.errcode:
       if (message === E.forbidden.message) {
+        if (detail === E.forbidden.handlerReadsAdopted) {
+          // Міняв агент, можливо, інший об'єкт, а таблиця може не мати запису
+          // ні в `objects`, ні в `registers`: назва — лише з переліку
+          // запобіжників. Немає запису — та сама відмова без назви.
+          const object = catalog.agentGuards?.find(
+            ({ table }) =>
+              table.schema === error.schema && table.name === error.table
+          )?.object
+          return {
+            code: "command.forbidden",
+            reason: detail,
+            ...(object === undefined ? {} : { object }),
+          }
+        }
         return detail !== undefined && FORBIDDEN_REASONS.includes(detail)
           ? {
               code: "command.forbidden",

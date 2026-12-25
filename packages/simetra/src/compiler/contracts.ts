@@ -63,6 +63,8 @@ import {
   type ModelStageResult,
 } from "./stages/model"
 import { usersCatalogOf } from "./stages/standard-targets"
+import { functionIdentity } from "./sql/identity"
+import { kindTables } from "./sql/kind-tables"
 import { isMovementQuery, type SqlUnit } from "./sql/units"
 import { findStyleFreeColumn, recordColumnsOf } from "./standard-column"
 import { objectKey, type ParsedObject } from "./stages/files"
@@ -351,7 +353,17 @@ export interface EventSubscriptionContract {
    * те саме логічне ім'я в різних джерелах може мати різні фізичні імена.
    * Порожньо — будь-який запис.
    */
-  sources: { schema: string; table: string; whenChanged: string[] }[]
+  sources: {
+    schema: string
+    table: string
+    whenChanged: string[]
+    /**
+     * Обробник читає прийняту таблицю, а джерело — таблиця виду: зміну
+     * агентом відмовляє запобіжник (`docs/architecture/application-sql.md`
+     * «Голови»). Є лише коли істина.
+     */
+    agentGuard?: true
+  }[]
   event: SubscriptionEvent
   handler: QualifiedName
   /**
@@ -1790,13 +1802,19 @@ export function subscriptionSourceTables(
 
 /**
  * Підписки моделі без помилок. Від одиниць не залежить: конвеєр рахує їх до
- * одиниць, бо обробникам потрібні згенеровані гранти.
+ * одиниць, бо обробникам потрібні згенеровані гранти. `adoptedReaders` —
+ * ідентичності обробників, що читають прийняту таблицю (`adoptedReaders`
+ * судді голів).
  */
 export function eventSubscriptionContracts(
   objects: readonly ParsedObject[],
   physical: PhysicalSnapshot,
-  project: Pick<Project, "defaultSchema">
+  project: Pick<Project, "defaultSchema">,
+  adoptedReaders: ReadonlySet<string>
 ): EventSubscriptionContract[] {
+  // Таблиця провайдера в знімку не стоїть, а прийняту агентові закриває її
+  // власна межа: запобіжник потрібен лише таблиці виду.
+  const kinds = kindTables(objects, physical.tables).qualified
   return objects
     .flatMap((object): EventSubscriptionContract[] => {
       const spec = KIND_REGISTRY[object.kind].subscription?.(object.data)
@@ -1811,6 +1829,13 @@ export function eventSubscriptionContracts(
         title?: LocalizedString
         description?: LocalizedString
       }
+      const handler = {
+        schema: spec.handler.schema ?? project.defaultSchema,
+        name: spec.handler.name,
+      }
+      const reads = adoptedReaders.has(
+        functionIdentity(handler.schema, handler.name, [])
+      )
       return [
         {
           subscriptionId: object.id ?? "",
@@ -1821,12 +1846,12 @@ export function eventSubscriptionContracts(
             whenChanged: (spec.whenChanged ?? []).flatMap((name) => [
               ...must(columns.get(name)),
             ]),
+            ...(reads && kinds.has(`${schema}.${table}`)
+              ? { agentGuard: true as const }
+              : {}),
           })),
           event: spec.event,
-          handler: {
-            schema: spec.handler.schema ?? project.defaultSchema,
-            name: spec.handler.name,
-          },
+          handler,
           ...(data.title === undefined ? {} : { title: data.title }),
           ...(data.description === undefined
             ? {}

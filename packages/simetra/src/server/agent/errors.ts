@@ -1,4 +1,5 @@
 import {
+  COMMAND_CORE_ERRORS,
   COMMAND_ERROR_CODES,
   POSTING_IN_PROGRESS,
   REOPEN_WITHOUT_POST,
@@ -157,6 +158,18 @@ const EXACT_HINTS: readonly {
   where: Pick<CommandError, "code" | "reason" | "operation">
   hint: string
 }[] = [
+  {
+    // Права користувача тут ні до чого: «попросіть дозвіл» послало б агента не
+    // туди
+    where: {
+      code: "command.forbidden",
+      reason: COMMAND_CORE_ERRORS.forbidden.handlerReadsAdopted,
+    },
+    hint:
+      "An event handler of the changed object, or of an object the change reaches (the error names it when it is known), reads an adopted table (CustomTable). " +
+      "An agent session does not see adopted tables, so it may not change such an object (handler-reads-adopted). " +
+      "Do not retry: ask the user to make this change in the application, or to have the developer move the adopted table to a kind.",
+  },
   {
     where: { code: "command.rejected", operation: "post" },
     hint: "Nothing was saved, because the document could not be posted: a rule of the application refused, its reason is in the error. Fix the input it names and resend. To save a posted document without posting it, send [unpost, update] in one call.",

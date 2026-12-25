@@ -63,6 +63,7 @@ import {
   scopeOf,
   useRoundTrip,
   withClient,
+  withoutGained,
   describeReferenceDomain,
   describeRecorderInvariant,
   withPlatformSequence,
@@ -117,15 +118,30 @@ describe("class fixtures survive the round trip", () => {
           )
           return
         }
-        const result = await roundTripOf(target, scope, project)
+        const { gained } = fixture
+        const result = await roundTripOf(
+          target,
+          scope,
+          project,
+          undefined,
+          undefined,
+          gained
+        )
+        const shadow = withoutGained(result.shadow, gained)
         // Властивість класу є в цілі (фікстура її створила) і в тіні
         expect(await classProperty(fixture, result.target)).toEqual(
           fixture.expected
         )
-        expect(await classProperty(fixture, result.shadow)).toEqual(
-          fixture.expected
+        expect(await classProperty(fixture, shadow)).toEqual(fixture.expected)
+        expect(shadow).toEqual(result.target)
+        if (gained === undefined) return
+        // Понад додане таблиці — лише установка платформи, якої чужа база не має
+        const install = await planSteps(target, await emptyOfProfile())
+        await applyAndConverge(target, result.model, (steps) =>
+          expect(steps.map((s) => s.sql).sort()).toEqual(
+            [...install.map((s) => s.sql), ...gained.actions].sort()
+          )
         )
-        expect(result.shadow).toEqual(result.target)
       })
     })
   }

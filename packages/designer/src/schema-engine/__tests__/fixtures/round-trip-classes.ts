@@ -11,6 +11,7 @@ import {
   type CatalogShape,
   type CatalogTable,
 } from "../../../../../simetra/test/support"
+import { agentBoundary } from "../../../__tests__/support/agent-boundary"
 
 /**
  * Незалежний оракул round-trip (спека П2 §9): форма `pg_catalog`, яку
@@ -245,6 +246,18 @@ export interface ClassFixture {
    * в цілі.
    */
   refused?: { code: string; schema: string; name?: string }[]
+  /** Що платформа законно додає прийнятій таблиці першим планом. */
+  gained?: Gain
+}
+
+/**
+ * Одиниці платформи, яких чужа база не мала: перший план після прийому створює
+ * рівно їх.
+ */
+export interface Gain {
+  actions: string[]
+  identities: string[]
+  policies: OracleShape["policies"]
 }
 
 /**
@@ -259,6 +272,16 @@ export function classFixtures(): ClassFixture[] {
   // `sub` сесії й форма, яку для нього віддає `pg_get_expr`, — спільний
   // помічник фікстур (форма `current_user_id()` платформи)
   const subject = claimSubject()
+  // Таблиці з грантами ролям API мають RLS: без неї прийом відмовив би, а без
+  // тіні кейс не довів би, що грант пережив round-trip
+  const gained = (table: string): Gain => {
+    const boundary = agentBoundary("app", table)
+    return {
+      actions: [boundary.action],
+      identities: [boundary.identity],
+      policies: [boundary.policy],
+    }
+  }
   return [
     {
       name: "expression and partial indexes",
@@ -523,6 +546,7 @@ export function classFixtures(): ClassFixture[] {
           },
         ],
       },
+      gained: gained("diary"),
     },
     {
       name: "grant on a table",
@@ -530,6 +554,7 @@ export function classFixtures(): ClassFixture[] {
       sql: `
       CREATE SCHEMA app;
       CREATE TABLE app.price (id uuid PRIMARY KEY, amount numeric);
+      ALTER TABLE app.price ENABLE ROW LEVEL SECURITY;
       GRANT SELECT ON app.price TO ${anon};
       GRANT SELECT, UPDATE (amount) ON app.price TO ${user};
     `,
@@ -544,6 +569,7 @@ export function classFixtures(): ClassFixture[] {
         table: [`${anon}=r/${owner}`],
         column: [`${user}=w/${owner}`],
       },
+      gained: gained("price"),
     },
     {
       name: "column grant after a table revoke",
@@ -552,12 +578,14 @@ export function classFixtures(): ClassFixture[] {
       CREATE SCHEMA app;
       ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT ALL ON TABLES TO ${anon};
       CREATE TABLE app.ledger (id uuid PRIMARY KEY, amount numeric);
+      ALTER TABLE app.ledger ENABLE ROW LEVEL SECURITY;
       REVOKE ALL ON app.ledger FROM ${anon};
       GRANT SELECT (amount) ON app.ledger TO ${anon};
     `,
       property: (shape) =>
         shape.acls.find((a) => a.object === "c:app.ledger.amount")?.acl,
       expected: [`${anon}=r/${owner}`],
+      gained: gained("ledger"),
     },
     {
       name: "comments",
@@ -832,6 +860,7 @@ export function classFixtures(): ClassFixture[] {
       CREATE SCHEMA app;
       ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT, INSERT ON TABLES TO ${anon};
       CREATE TABLE app.memo (id uuid PRIMARY KEY);
+      ALTER TABLE app.memo ENABLE ROW LEVEL SECURITY;
       REVOKE INSERT ON app.memo FROM ${anon};
       GRANT UPDATE ON app.memo TO ${anon};
     `,
@@ -840,6 +869,7 @@ export function classFixtures(): ClassFixture[] {
           .find((a) => a.object === "r:app.memo")
           ?.acl.filter((item) => item.startsWith(`${anon}=`)),
       expected: [`${anon}=rw/${owner}`],
+      gained: gained("memo"),
     },
   ]
 }

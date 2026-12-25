@@ -268,11 +268,12 @@ describe("normalizeError", () => {
     })
   })
 
-  it("keeps constraint, table and column", () => {
+  it("keeps constraint, schema, table and column", () => {
     expect(
       normalizeError({
         code: "23502",
         message: "null value",
+        schema: "public",
         table: "ticket",
         column: "code",
         constraint: "ticket_code_not_null",
@@ -281,6 +282,7 @@ describe("normalizeError", () => {
       code: "23502",
       message: "null value",
       constraint: "ticket_code_not_null",
+      schema: "public",
       table: "ticket",
       column: "code",
       connectionLost: false,

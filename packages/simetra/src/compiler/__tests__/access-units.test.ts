@@ -93,6 +93,7 @@ import {
 } from "./fixtures/posting-k3"
 import { readReferenceDomain } from "./fixtures/reference-domain"
 import {
+  acceptDebt,
   expectClean,
   STOCK_FILE,
   SALE_FILE,
@@ -373,6 +374,184 @@ const ROW_LITERALS: RightsCondition[] = [
   { kind: "rowLiteral", field: "published", value: true },
   { kind: "rowLiteral", field: "deletionMark", value: false },
 ]
+
+describe("adopted tables: the boundary of an agent session", () => {
+  // Літерал, а не `ACT_CLAIM_SQL`: зміна умови мусить бути видима
+  const CONDITION =
+    "((SELECT NOT coalesce(nullif(current_setting('request.jwt.claims'::text, true), ''::text)::jsonb ? 'act'::text, false)))"
+  const boundary = (table: string, name = `${table}_act_closed`) =>
+    `CREATE POLICY ${name} ON public.${table} AS RESTRICTIVE FOR ALL TO simetra_anon, simetra_command, simetra_user USING ${CONDITION} WITH CHECK ${CONDITION};`
+  const policiesOf = (model: CompiledModel) =>
+    model.sqlUnits.filter((u) => u.class === "policy" && u.schema === "public")
+  const table = (name: string, rowLevelSecurity: string, rest = {}) => ({
+    [`custom-tables/${name}/${name}.meta.json`]: customTable(name, {
+      rowLevelSecurity,
+      ...rest,
+    }),
+  })
+
+  it.each([
+    ["off", []],
+    ["enabled", [boundary("legacy")]],
+    ["forced", [boundary("legacy")]],
+  ])("row-level security %s", async (mode, expected) => {
+    // Проєкт без видів скоупу й без грантів: межа від них не залежить
+    const model = await compiled({
+      "project.meta.json": project(),
+      ...table("Legacy", mode),
+    })
+    expect(policiesOf(model).map((u) => u.sql)).toEqual(expected)
+  })
+
+  it("belongs to the adopted table, and a kind table has none", async () => {
+    const model = await compiled(
+      scoped({
+        "catalogs/Region/Region.meta.json": catalog("Region", { scope: "org" }),
+        ...table("Legacy", "enabled", { scope: "none" }),
+      })
+    )
+    const agent = policiesOf(model).filter((u) =>
+      u.sql.includes("? 'act'::text")
+    )
+    expect(agent.map((u) => u.sql)).toEqual([boundary("legacy")])
+    expect(agent[0]!.ownerObjectId).toBe(
+      model.objects.find((o) => o.name === "Legacy")!.id
+    )
+  })
+
+  it.each([
+    ["the text of the boundary", boundary("legacy")],
+    [
+      "another text",
+      "CREATE POLICY legacy_act_closed ON public.legacy FOR SELECT TO simetra_user USING (true);",
+    ],
+  ])("the author's policy of the same name is refused: %s", async (_, sql) => {
+    const { diagnostics } = await compile(
+      await acceptDebt(
+        metaFiles({
+          "project.meta.json": project(),
+          ...table("Legacy", "enabled"),
+          "sql/public/access.sql": sql,
+        })
+      )
+    )
+    expect(
+      diagnostics.map((d) => [d.code, d.file, d.params?.identity])
+    ).toEqual([
+      [
+        "sql.unit-duplicate",
+        "sql/public/access.sql",
+        "policy:public.legacy.legacy_act_closed",
+      ],
+    ])
+  })
+
+  it("a long table name is cut, not the label", async () => {
+    const name = "l".repeat(63)
+    const model = await compiled({
+      "project.meta.json": project(),
+      ...table("Legacy", "enabled", { physicalName: name }),
+    })
+    expect(policiesOf(model).map((u) => u.sql)).toEqual([
+      boundary(name, `${"l".repeat(52)}_act_closed`),
+    ])
+  })
+})
+
+describe("an adopted table without row-level security that a session reaches", () => {
+  const CODE = "customTable.rls-off-reachable"
+  const FILE = "custom-tables/Legacy/Legacy.meta.json"
+  const files = (sql: string, table: object = {}) =>
+    acceptDebt(
+      metaFiles({
+        "project.meta.json": project(),
+        [FILE]: customTable("Legacy", table as Record<string, unknown>),
+        "sql/public/access.sql": sql,
+      })
+    )
+  const found = async (sql: string, table: object = {}) =>
+    (await compile(await files(sql, table))).diagnostics
+  const ON = "ON TABLE public.legacy"
+  const ADP = "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT"
+
+  it.each([
+    ["a grant to the user", `GRANT SELECT ${ON} TO simetra_user;`],
+    ["a grant to the guest", `GRANT SELECT ${ON} TO simetra_anon;`],
+    ["a grant to the commands", `GRANT SELECT ${ON} TO simetra_command;`],
+    ["a grant to PUBLIC", `GRANT SELECT ${ON} TO PUBLIC;`],
+    ["a grant to write only", `GRANT DELETE ${ON} TO simetra_user;`],
+    ["a grant on a column", `GRANT SELECT (id) ${ON} TO simetra_user;`],
+    ["default privileges", `${ADP} SELECT ON TABLES TO simetra_user;`],
+    ["default privileges of PUBLIC", `${ADP} ALL ON TABLES TO PUBLIC;`],
+    [
+      "default privileges revoked only in part",
+      `${ADP} SELECT, INSERT ON TABLES TO simetra_user;\nREVOKE SELECT ${ON} FROM simetra_user;`,
+    ],
+    [
+      "default privileges revoked from another role",
+      `${ADP} SELECT ON TABLES TO simetra_user;\nREVOKE ALL ${ON} FROM simetra_anon;`,
+    ],
+    [
+      "default privileges that lose only the grant option",
+      `${ADP} SELECT ON TABLES TO simetra_user;\nREVOKE GRANT OPTION FOR SELECT ${ON} FROM simetra_user;`,
+    ],
+    [
+      "default privileges revoked only on a column",
+      `${ADP} SELECT ON TABLES TO simetra_user;\nREVOKE SELECT (id) ${ON} FROM simetra_user;`,
+    ],
+  ])("is refused: %s", async (_, sql) => {
+    const own = (await found(sql)).filter((d) => d.code === CODE)
+    expect(own).toMatchObject([
+      {
+        code: CODE,
+        severity: "error",
+        file: FILE,
+        pointer: "/rowLevelSecurity",
+      },
+    ])
+  })
+
+  it.each([
+    ["no privileges", "GRANT USAGE ON SCHEMA public TO simetra_user;"],
+    ["an external role only", `GRANT SELECT ${ON} TO app_writer;`],
+    [
+      "default privileges revoked by name",
+      `${ADP} SELECT, INSERT ON TABLES TO simetra_user;\nREVOKE SELECT, INSERT ${ON} FROM simetra_user;`,
+    ],
+    [
+      "default privileges of another schema",
+      "ALTER DEFAULT PRIVILEGES IN SCHEMA other GRANT SELECT ON TABLES TO simetra_user;",
+    ],
+    [
+      "default privileges on sequences",
+      `${ADP} SELECT ON SEQUENCES TO simetra_user;`,
+    ],
+  ])("is accepted: %s", async (_, sql) => {
+    expect((await found(sql)).map((d) => d.code)).not.toContain(CODE)
+  })
+
+  const fix = (to: string) =>
+    `BEGIN; ALTER TABLE public.legacy ENABLE ROW LEVEL SECURITY; CREATE POLICY legacy_access ON public.legacy AS PERMISSIVE FOR ALL TO ${to} USING (true) WITH CHECK (true); COMMIT;`
+
+  it("the transaction of the message names everyone with access", async () => {
+    const [refused] = await found(
+      `GRANT SELECT, INSERT ${ON} TO simetra_user, app_writer;\n`
+    )
+    expect(refused!.hint).toContain(` ${fix("app_writer, simetra_user")} `)
+    // Відкликання зовнішньої ролі не чіпає: агент через неї не ходить
+    expect(refused!.hint).toContain(
+      " REVOKE ALL ON TABLE public.legacy FROM simetra_user; "
+    )
+  })
+
+  it("PUBLIC stays a keyword in the transaction of the message", async () => {
+    const [refused] = await found(`GRANT SELECT ${ON} TO PUBLIC, simetra_user;`)
+    expect(refused!.params).toMatchObject({
+      fix: fix("PUBLIC"),
+      revoke: "REVOKE ALL ON TABLE public.legacy FROM PUBLIC, simetra_user;",
+    })
+  })
+})
 
 describe("publicReadConditions (Р-D1-3)", () => {
   it("gives the same logical row literals for a header and its section; only the render differs", () => {

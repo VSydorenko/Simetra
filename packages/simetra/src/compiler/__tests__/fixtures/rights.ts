@@ -1982,6 +1982,22 @@ export function ticketParentHandler(
 }
 
 /**
+ * Обробник `CountComment` (`onWrite` довідника `TaskComment`) читає прийняту
+ * `comment_counter` під RLS: `TaskComment` дістає запобіжник агента
+ * (`docs/architecture/application-sql.md` «Голови»). `body` — тіло обробника.
+ */
+export function adoptedReaderHandler(
+  body = "SELECT count(*) INTO v FROM public.comment_counter;"
+): HandlerFixture {
+  return {
+    layer: { [COMMENT_COUNTER_FILE]: { rowLevelSecurity: "enabled" } },
+    sql: {
+      [COUNT_COMMENT_SQL_FILE]: `CREATE FUNCTION public.count_comment() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$ DECLARE v bigint; BEGIN ${body} RETURN NEW; END $f$;`,
+    },
+  }
+}
+
+/**
  * Реквізит `moveTo` → `Ticket` і обробник `beforeWrite`, що переносить рядок
  * під `move_to` (присвоює `NEW.parent_id`), коли значення задане й інше:
  * зміна батька без ключа `parent_id` у команді

@@ -676,7 +676,10 @@ describe("checkDefinerReads: views", () => {
       expected: [],
     },
   ])("$name", async ({ sql, expected }) => {
-    const result = await compiled({ [RPC_FILE]: sql })
+    // Типові привілеї схеми `public` відкривають і прийняту таблицю фікстури
+    const result = await compiled({ [RPC_FILE]: sql }, [
+      { [COMMENT_COUNTER_FILE]: { rowLevelSecurity: "enabled" } },
+    ])
     expect(brief(result.diagnostics, ["sql.definer-reads-rls"])).toEqual(
       expected
     )

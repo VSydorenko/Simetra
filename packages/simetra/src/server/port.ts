@@ -130,6 +130,7 @@ export interface DatabaseError {
   detail?: string
   hint?: string
   constraint?: string
+  schema?: string
   table?: string
   column?: string
   /**
@@ -189,6 +190,7 @@ export function normalizeError(
     detail: text("detail"),
     hint: text("hint"),
     constraint: text("constraint"),
+    schema: text("schema"),
     table: text("table"),
     column: text("column"),
   }

@@ -409,6 +409,12 @@ export const runtimeCatalog = (
     },
   ],
   rightsSets: [{ id: RIGHTS_SET_ID, name: "Sales" }],
+  agentGuards: [
+    {
+      table: { schema: "public", name: "client" },
+      object: { kind: "Catalog", name: "Client" },
+    },
+  ],
   // Документа-реєстратора каталог не має, а параметр `recorder` вимагає цілей
   // реєстратора серед об'єктів каталогу: `balance` — лише на момент.
   registers: [

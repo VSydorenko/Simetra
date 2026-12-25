@@ -391,7 +391,9 @@ describe.concurrent("promotion lifecycle", () => {
         migrator,
         `create schema if not exists app;
          alter default privileges for role "${session!.role}" in schema app grant select, insert on tables to ${USER};
-         create table app.things (id uuid primary key, title text not null, is_deleted boolean not null default false);`
+         create table app.things (id uuid primary key, title text not null, is_deleted boolean not null default false);
+         alter table app.things enable row level security;
+         create policy things_open on app.things as permissive for all to ${USER} using (true) with check (true);`
       )
       const [holds] = await query<{ writes: boolean }>(
         migrator,
@@ -428,6 +430,7 @@ describe.concurrent("promotion lifecycle", () => {
             title: { to: "standard", name: "description" },
             isDeleted: { to: "standard", name: "deletionMark" },
           },
+          conversions: { "policy:app.things.things_open": "platform" },
         },
         options(dir, migrator)
       )
@@ -561,49 +564,56 @@ describe.concurrent("promotion lifecycle", () => {
       expect(data.permissionItems).toEqual([
         {
           token: "access:app.item",
-          summary: byCodeUnits([
-            `extra grant:grant:table:app.item:${USER}:select`,
-            command("item", "insert(code),update(code)"),
-            command("item", "insert(description),update(description)"),
-            command("item", "insert(group_id),update(group_id)"),
-            command("item", "insert(id)"),
-            command("item", "select"),
-            command("item", "update(deletion_mark)"),
-          ]).concat(
-            byCodeUnits([
-              ...widened("column app.item.code", "INSERT", "UPDATE"),
-              ...widened("column app.item.deletion_mark", "UPDATE"),
-              ...widened("column app.item.description", "INSERT", "UPDATE"),
-              ...widened("column app.item.group_id", "INSERT", "UPDATE"),
-              ...widened("column app.item.id", "INSERT"),
-              ...widened("relation app.item", "SELECT"),
-              `grants SELECT on relation app.item to ${USER}`,
-            ])
-          ),
+          summary: [
+            // Межа агента зникає разом із прийнятою таблицею
+            "missing policy:app.item.items_act_closed",
+            ...byCodeUnits([
+              `extra grant:grant:table:app.item:${USER}:select`,
+              command("item", "insert(code),update(code)"),
+              command("item", "insert(description),update(description)"),
+              command("item", "insert(group_id),update(group_id)"),
+              command("item", "insert(id)"),
+              command("item", "select"),
+              command("item", "update(deletion_mark)"),
+            ]).concat(
+              byCodeUnits([
+                ...widened("column app.item.code", "INSERT", "UPDATE"),
+                ...widened("column app.item.deletion_mark", "UPDATE"),
+                ...widened("column app.item.description", "INSERT", "UPDATE"),
+                ...widened("column app.item.group_id", "INSERT", "UPDATE"),
+                ...widened("column app.item.id", "INSERT"),
+                ...widened("relation app.item", "SELECT"),
+                `grants SELECT on relation app.item to ${USER}`,
+              ])
+            ),
+          ],
         },
         {
           token: "access:app.item_lines",
-          summary: byCodeUnits([
-            `extra grant:grant:table:app.item_lines:${USER}:select`,
-            command("item_lines", "delete,select"),
-            command("item_lines", "insert(id)"),
-            command("item_lines", "insert(line_number),update(line_number)"),
-            command("item_lines", "insert(parent_id)"),
-            command("item_lines", "insert(qty),update(qty)"),
-          ]).concat(
-            byCodeUnits([
-              ...widened("column app.item_lines.id", "INSERT"),
-              ...widened(
-                "column app.item_lines.line_number",
-                "INSERT",
-                "UPDATE"
-              ),
-              ...widened("column app.item_lines.parent_id", "INSERT"),
-              ...widened("column app.item_lines.qty", "INSERT", "UPDATE"),
-              ...widened("relation app.item_lines", "DELETE", "SELECT"),
-              `grants SELECT on relation app.item_lines to ${USER}`,
-            ])
-          ),
+          summary: [
+            "missing policy:app.item_lines.item_lines_act_closed",
+            ...byCodeUnits([
+              `extra grant:grant:table:app.item_lines:${USER}:select`,
+              command("item_lines", "delete,select"),
+              command("item_lines", "insert(id)"),
+              command("item_lines", "insert(line_number),update(line_number)"),
+              command("item_lines", "insert(parent_id)"),
+              command("item_lines", "insert(qty),update(qty)"),
+            ]).concat(
+              byCodeUnits([
+                ...widened("column app.item_lines.id", "INSERT"),
+                ...widened(
+                  "column app.item_lines.line_number",
+                  "INSERT",
+                  "UPDATE"
+                ),
+                ...widened("column app.item_lines.parent_id", "INSERT"),
+                ...widened("column app.item_lines.qty", "INSERT", "UPDATE"),
+                ...widened("relation app.item_lines", "DELETE", "SELECT"),
+                `grants SELECT on relation app.item_lines to ${USER}`,
+              ])
+            ),
+          ],
         },
         {
           token: "delete:app.item.item_group_id_fkey",

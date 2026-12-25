@@ -332,6 +332,10 @@ function plannedTarget(
   return declared ? { attribute: target.name } : undefined
 }
 
+/** Результат, який обгортка запише: чистий або прийнятий у режимі `repair`. */
+const accepts = (result: OperationResult) =>
+  result.ok || result.written === true
+
 /**
  * Промоція прийнятої таблиці у вид 1С (спека промоції §4, §7.1): чисто
  * файлова мутація. Файл виду заміняє файли `CustomTable` основної таблиці й
@@ -345,10 +349,11 @@ export async function promoteObject(
   input: PromoteInput,
   o: CompletionOptions
 ): Promise<PromoteResult> {
-  // 1. Вхід і чиста модель.
+  // 1. Вхід і модель. Режим `repair` — як у `create`: помилка класу ремонту в
+  // сусідньому об'єкті файловій мутації не заважає. План таку теку не приймає.
   const supplied = suppliedId(files, input)
   if (supplied !== undefined) return supplied
-  const clean = await compileInput(files)
+  const clean = await compileInput(files, { repair: true })
   if (!clean.ok) return clean.result
   const { model } = clean
   const style = model.project.naming.attributeCase
@@ -651,7 +656,7 @@ export async function promoteObject(
   const names = await physicalNames(completed.files)
   // Без знімка переписувати нема за чим: причину називає компіляція.
   if (names === undefined) {
-    return (await narrowAndCompile(files, completed, o)).result
+    return (await narrowAndCompile(files, completed, o, clean.accepted)).result
   }
   const objects = new Map(subjects.map((s) => [s.subject, s.objects]))
   // Запис несе і класи входу, і ті, що `promote` записав сам
@@ -686,8 +691,13 @@ export async function promoteObject(
   // Знімок теки з помилкою пізнішої стадії може не дати фактів: причину називає
   // компіляція. Розбіжність на чистій теці — помилка самої операції.
   if (!derived.ok) {
-    const { result } = await narrowAndCompile(files, completed, o)
-    if (!result.ok) return result
+    const { result } = await narrowAndCompile(
+      files,
+      completed,
+      o,
+      clean.accepted
+    )
+    if (!accepts(result)) return result
     throw new Error(`promotion facts: ${derived.detail}`)
   }
   const { facts } = derived
@@ -738,8 +748,8 @@ export async function promoteObject(
   // 8a. Звуження боргу й єдина компіляція: вона судить переписані тексти, і
   // функції-запити в модулі виду — як голови (спека промоції §9.4). Порушення
   // Правила 3 там — відмова промоції.
-  const compiled = await narrowAndCompile(files, completed, o)
-  if (!compiled.result.ok || compiled.model === undefined) {
+  const compiled = await narrowAndCompile(files, completed, o, clean.accepted)
+  if (!accepts(compiled.result) || compiled.model === undefined) {
     return compiled.result
   }
   // Клас `property` чесний лише за еквівалентного відтворення видом; перевірка

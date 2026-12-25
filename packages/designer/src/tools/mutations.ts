@@ -59,6 +59,7 @@ async function applyPromotion(
   const { record } = result
   return {
     ok: result.ok,
+    ...(result.written === true ? { written: true as const } : {}),
     changes: result.changes,
     diagnostics: result.diagnostics,
     ...(record === undefined
@@ -147,7 +148,7 @@ export const promoteTool = defineTool<
 >({
   name: "promote",
   description:
-    "Promote an adopted CustomTable (with its tabular-section tables) into a Catalog, a Document without movements or an independent InformationRegister from a complete one-off mapping; ids carry over, names become canonical, dependent function bodies are rewritten. Writes only when the result compiles; returns the promotion record for the database plan.",
+    "Promote an adopted CustomTable (with its tabular-section tables) into a Catalog, a Document without movements or an independent InformationRegister from a complete one-off mapping; ids carry over, names become canonical, dependent function bodies are rewritten. Writes when the result compiles without errors, or when its only errors are repair-class errors the directory already had (then ok is false and written is true); returns the promotion record for the database plan.",
   input: promoteInput,
   files: "write",
   database: "none",

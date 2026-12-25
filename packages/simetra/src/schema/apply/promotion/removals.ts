@@ -1,5 +1,7 @@
 import type { Node } from "libpg-query"
 import {
+  adoptedLayer,
+  platformRecogniser,
   unitSubjectKeys,
   type ConversionClass,
   type PromotionObject,
@@ -638,10 +640,61 @@ const sameSet = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((x) => b.includes(x))
 
 /**
+ * Розбір, у якому таблиця `u` має нове ім'я: після наміру одиниця копії
+ * висить на новій таблиці, а власне ім'я тримає від старої, тож еталон,
+ * відрендерений за старою таблицею, має ту саму форму лише в цьому розборі.
+ */
+function withNewTable(parse: SqlParser, u: UnitTable): SqlParser {
+  const rewrite = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(rewrite)
+    if (typeof value !== "object" || value === null) return value
+    const node = Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, rewrite(v)])
+    )
+    return node.schemaname === u.schema && node.relname === u.old
+      ? { ...node, relname: u.name }
+      : node
+  }
+  return (text) => {
+    const result = parse(text)
+    if (!result.ok) return result
+    return {
+      ok: true,
+      statements: result.statements.map((s) => ({
+        ...s,
+        stmt: rewrite(s.stmt) as Node,
+      })),
+    }
+  }
+}
+
+/**
+ * Чи одиницю копії поклала на прийняту таблицю платформа (`adoptedLayer`):
+ * промоція знімає такі одиниці сама, і класу в записі вони не мають. Збіг —
+ * ідентичність і весь оператор: авторська одиниця з тим самим іменем чи тією
+ * самою умовою лишається видаленням.
+ */
+function platformUnits(
+  clone: CatalogModel,
+  parse: SqlParser,
+  unitTables: readonly UnitTable[]
+): (unit: CatalogUnit) => boolean {
+  const own = unitTables.flatMap((u) => {
+    const table = findTable(clone, u.schema, u.name)
+    if (table === undefined) return []
+    const renamed = withNewTable(parse, u)
+    const units = adoptedLayer({ ...table, name: u.old }, renamed)
+    return [platformRecogniser({ tables: [], units }, renamed)]
+  })
+  return (unit) => own.some((platform) => platform.unit(unit))
+}
+
+/**
  * Одиниці копії, яких бажаний стан не має чи має з іншим текстом, і які
  * висять на таблиці одиниці. Одиниця покрита, коли клас має кожен її ключ на
  * таблиці одиниці: грант на основну таблицю й ТЧ — обидва. Одиниці без
- * цілі на таблиці одиниці (функції) класифікатор не стосується.
+ * цілі на таблиці одиниці (функції) класифікатор не стосується, як і шару
+ * платформи на прийнятій таблиці.
  */
 function unitRemovals(
   record: PromotionRecord,
@@ -653,6 +706,7 @@ function unitRemovals(
 ): Removal[] {
   const wanted = new Map(desired.units.map((u) => [u.identity, u]))
   const onUnit = new Set(unitTables.map((t) => tableKey(t.schema, t.name)))
+  const platform = platformUnits(clone, parse, unitTables)
   return [...clone.units]
     .sort((a, b) =>
       a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0
@@ -660,6 +714,7 @@ function unitRemovals(
     .flatMap((unit): Removal[] => {
       const same = wanted.get(unit.identity)
       if (same !== undefined && same.sql === unit.sql) return []
+      if (platform(unit)) return []
       const keys = unitKeysInOldNames(unit, parse, names).filter((k) =>
         onUnit.has(tableKey(k.key.schema, k.newTable))
       )

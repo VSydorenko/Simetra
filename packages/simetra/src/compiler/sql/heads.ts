@@ -43,6 +43,7 @@ import {
 import { splitAssignment } from "./rewrite/plpgsql-body"
 import { statementTargets } from "./unit-target"
 import { functionIdentity, qualifiedName, unitIdentity } from "./identity"
+import { kindTables } from "./kind-tables"
 import {
   attributeNames,
   callableAsAttribute,
@@ -1161,6 +1162,29 @@ interface DomainTree {
   }[]
 }
 
+/** Судження `CHECK` кожного домену моделі, що їх має. */
+function domainJudgements(
+  units: readonly VerbatimUnit[],
+  scope: HeadScope
+): { unit: VerbatimUnit; label: string; judgement: HeadJudgement }[] {
+  return units.flatMap((unit) => {
+    if (unit.class !== "domain") return []
+    const domain = (unit.tree as { CreateDomainStmt?: DomainTree })
+      .CreateDomainStmt
+    const checks = (domain?.constraints ?? []).flatMap((c) =>
+      c.Constraint?.contype === "CONSTR_CHECK" &&
+      c.Constraint.raw_expr !== undefined
+        ? [c.Constraint.raw_expr]
+        : []
+    )
+    if (checks.length === 0) return []
+    const label = labelOf(unit)
+    return [
+      { unit, label, judgement: judgeQuery(checks, scope, [label], true) },
+    ]
+  })
+}
+
 /**
  * CHECK кожного домену моделі (`docs/architecture/application-sql.md`
  * «Голови»), борг теж: голова виконує його, коли приводить значення до домену
@@ -1173,19 +1197,7 @@ export function checkDomainChecks(
   scope: HeadScope
 ): Diagnostic[] {
   const found: Diagnostic[] = []
-  for (const unit of units) {
-    if (unit.class !== "domain") continue
-    const domain = (unit.tree as { CreateDomainStmt?: DomainTree })
-      .CreateDomainStmt
-    const checks = (domain?.constraints ?? []).flatMap((c) =>
-      c.Constraint?.contype === "CONSTR_CHECK" &&
-      c.Constraint.raw_expr !== undefined
-        ? [c.Constraint.raw_expr]
-        : []
-    )
-    if (checks.length === 0) continue
-    const label = `${unit.schema}.${unit.name}`
-    const judgement = judgeQuery(checks, scope, [label], true)
+  for (const { unit, label, judgement } of domainJudgements(units, scope)) {
     for (const finding of judgement.findings) {
       found.push(
         diagnostic("sql.domain-check-not-allowed", unit.file, "", {
@@ -1338,6 +1350,46 @@ function handlersOf(
     handlers.set(identity, (handlers.get(identity) ?? false) || provider)
   }
   return handlers
+}
+
+/**
+ * Обробники підписок, що читають прийняту таблицю прямо чи транзитивно
+ * (`docs/architecture/application-sql.md` «Голови»): таку заборону агент обійшов
+ * би, бо сесії з `act` ця таблиця порожня. Рахується таблиця з увімкненою RLS:
+ * без неї межа агента не діє, і обробник бачить ті самі рядки. `CHECK` домену
+ * виконує приведення в тілі, а типів суддя не відстежує, тож домен, що читає
+ * таку таблицю, робить читачем кожен обробник.
+ */
+export function adoptedReaders(
+  objects: readonly ParsedObject[],
+  project: Project,
+  tables: readonly PhysicalTable[],
+  scope: HeadScope
+): ReadonlySet<string> {
+  const declared = kindTables(objects, tables).declaredTables
+  const adopted = new Set(
+    [...scope.readable].flatMap(([key, table]) =>
+      table.rowLevelSecurity !== "off" &&
+      declared?.has(`${table.schema}.${table.name}`) === true
+        ? [key]
+        : []
+    )
+  )
+  if (adopted.size === 0) return new Set()
+  const reads = ({ relations }: HeadJudgement) =>
+    relations.some((r) => adopted.has(r.relation))
+  const handlers = handlersOf(objects, project)
+  if (domainJudgements(scope.units, scope).some((d) => reads(d.judgement)))
+    return new Set(handlers.keys())
+  return new Set(
+    scope.units.flatMap((unit) =>
+      unit.class === "function" &&
+      handlers.has(unit.identity) &&
+      reads(judgeHandler(unit, scope))
+        ? [unit.identity]
+        : []
+    )
+  )
 }
 
 /**

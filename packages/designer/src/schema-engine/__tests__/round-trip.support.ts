@@ -67,6 +67,7 @@ import {
   classFixtures,
   readOracle,
   type ClassFixture,
+  type Gain,
   type OracleShape,
 } from "./fixtures/round-trip-classes"
 import { LAYER_FAMILIES } from "./fixtures/adoption-fate-literal"
@@ -296,6 +297,9 @@ const NO_LOSS = (scope: EngineScope): Loss => ({
   functions: [],
   identities: [],
 })
+
+/** Більшість класів прийом не доповнює: перший план порожній. */
+const NO_GAIN: Gain = { actions: [], identities: [], policies: [] }
 
 /** Відмова прийому — помилка класу ремонту з її ключем `{ code, schema, name }` (Р7). */
 export interface Refusal {
@@ -533,7 +537,8 @@ export async function roundTripOf(
   extractScope: EngineScope,
   project: Project,
   existing: ReadonlyMap<string, string> = new Map(),
-  loss: Loss = NO_LOSS(extractScope)
+  loss: Loss = NO_LOSS(extractScope),
+  gain: Gain = NO_GAIN
 ): Promise<RoundTrip> {
   await withPlatformSequence(target)
   const { extracted, facts } = await extractWithFacts(target, extractScope)
@@ -558,7 +563,7 @@ export async function roundTripOf(
     []
   )
 
-  return compiledTrip(target, extracted, reversed.files, loss)
+  return compiledTrip(target, extracted, reversed.files, loss, gain)
 }
 
 /**
@@ -569,7 +574,8 @@ async function compiledTrip(
   target: DbConnection,
   extracted: Extracted,
   files: ReadonlyMap<string, string>,
-  loss: Loss
+  loss: Loss,
+  gain: Gain
 ): Promise<RoundTrip> {
   const compiled = await compile(files)
   expect(errors(compiled.diagnostics)).toEqual([])
@@ -592,7 +598,7 @@ async function compiledTrip(
   ).toEqual([])
   if (comparison.status !== "compared") throw new Error("shadow failed")
   // Спершу — що саме не порожнє, а не голе `false`. Різниця — рівно втрачена
-  // механіка, нічого понад неї
+  // механіка й додане платформою, нічого понад них
   expect({
     actions: comparison.plan.actions.map((a) => a.sql).sort(),
     differences: [...comparison.differences].sort((a, b) =>
@@ -603,17 +609,25 @@ async function compiledTrip(
     actions: [
       ...loss.triggers.map(dropTrigger),
       ...loss.functions.map(dropFunction),
+      ...gain.actions,
     ].sort(),
-    differences: loss.identities
-      .map((identity) => ({
+    differences: [
+      ...loss.identities.map((identity) => ({
         detail: "absent in second model",
         kind: "missing",
         path: `units.${identity}`,
-      }))
-      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+      })),
+      ...gain.identities.map((identity) => ({
+        detail: "absent in first model",
+        kind: "extra",
+        path: `units.${identity}`,
+      })),
+    ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
     errors: [],
   })
-  expect(comparison.empty).toBe(loss.triggers.length === 0)
+  expect(comparison.empty).toBe(
+    loss.triggers.length === 0 && gain.actions.length === 0
+  )
 
   const schemas = [...scope.schemas]
   const oracle = await engine.withDesiredShadow(
@@ -831,6 +845,18 @@ export async function classProperty(
     acls: shape.acls.filter((a) => !aclOf(a.object)),
     ownedBy: shape.ownedBy.filter((o) => !relations.has(o.sequence)),
   })
+}
+
+/** Оракул без політик, які додала платформа: рівно їх, форма звірена. */
+export function withoutGained(
+  shape: OracleShape,
+  { policies }: Gain = NO_GAIN
+): OracleShape {
+  const added = new Set(policies.map((p) => `${p.table} ${p.name}`))
+  const isAdded = (p: { table: string; name: string }) =>
+    added.has(`${p.table} ${p.name}`)
+  expect(shape.policies.filter(isAdded)).toEqual(policies)
+  return { ...shape, policies: shape.policies.filter((p) => !isAdded(p)) }
 }
 
 /** Тригери, функції та їхні ACL оракула без втраченої механіки. */
