@@ -113,8 +113,12 @@ export interface ReceiverContext {
    * confirmed since `since`»: a register has no keys to read by.
    */
   requireResults(registers: ReadonlySet<ObjectName>, since: number): void
-  /** The server refused a channel that was held: the right to these registers is lost. */
-  registersLost(registers: ReadonlySet<ObjectName>): void
+  /**
+   * The server refused a channel that was held: the right to these registers
+   * is lost. `fn` writes the rest of the refusal in the same `commit`, so a
+   * view hears of it once.
+   */
+  refuse(registers: ReadonlySet<ObjectName>, fn: (writer: Writer) => void): void
   /**
    * The core's `requestVersion` (a refusal without a channel,
    * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»).
@@ -616,24 +620,19 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const scoped =
       topic.kind === "rights" &&
       !(topic.scopeKindId === ZERO_UUID && topic.scope === ZERO_UUID)
-    ctx.commit((w) => {
+    // Глобальний канал чи користувача регістрів сам не прибирає: рядки судить
+    // знімок, який читається одразу.
+    const lost = scoped
+      ? registers.filter((t) => t.scopeKind === topic.scopeKindId)
+      : []
+    ctx.refuse(new Set(lost.map((t) => t.name)), (w) => {
       if (scoped)
         for (const entry of ctx.index.byId.values())
           if (entry.scopeKindId === topic.scopeKindId)
             w.purge(`${entry.kind}.${entry.name}`, { scope: topic.scope })
       w.releaseChannel(channel)
-    }, token)
-    // Глобальний канал чи користувача регістрів сам не прибирає: рядки судить
-    // знімок, який читається одразу.
-    if (scoped)
-      ctx.registersLost(
-        new Set(
-          registers
-            .filter((t) => t.scopeKind === topic.scopeKindId)
-            .map((t) => t.name)
-        )
-      )
-    else ctx.requestVersion()
+    })
+    if (!scoped) ctx.requestVersion()
     ctx.requireRights({ jitter: false, refreshTokens: false })
     guarded(() => slot.off?.())
   }
@@ -671,12 +670,11 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     // з ними як свіжими. Відписка — після `purge`: її виняток не лишає рядків.
     const channel = error.channel
     const pair = pairOf(channel)
-    ctx.commit((w) => {
+    const register = registerOf(channel)
+    ctx.refuse(new Set(register === undefined ? [] : [register]), (w) => {
       if (pair !== undefined) w.purge(pair.object, { scope: pair.scope })
       w.releaseChannel(channel)
-    }, token)
-    const register = registerOf(channel)
-    if (register !== undefined) ctx.registersLost(new Set([register]))
+    })
     guarded(() => slot.off?.())
   }
 

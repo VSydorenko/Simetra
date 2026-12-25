@@ -988,6 +988,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
                 sent.request = request
               },
               hold(held) {
+                // Регістр застарів, поки летіли цілі: його рядків уже не
+                // показують, а втрата права такий вигляд минає.
+                if (ctx.isStale(s.result.register)) return false
                 // Поки летіло, людина перейшла на іншу сторінку: цю вже не
                 // просять, а бажану прочитає хвіст чи ця вимога.
                 if (held.offset !== s.offset) {
@@ -2114,24 +2117,43 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     s.included = new Map()
   }
 
+  // Перехід, що летить чи збійнув: бажана сторінка — не показана. Незавершений
+  // перехід завжди один.
+  const turning = (s: ResultView): "next" | "previous" | undefined =>
+    s.held === undefined || s.offset === s.held.offset
+      ? undefined
+      : s.offset > s.held.offset
+        ? "next"
+        : "previous"
+
+  /** Бажаною знову стає показана сторінка. */
+  function cancelTurn(s: ResultView) {
+    const turn = turning(s)
+    if (turn === undefined) return
+    if (turn === "next") s.back.pop()
+    else s.back.push(s.offset)
+    s.offset = s.held!.offset
+  }
+
   // Дія людини: інша сторінка — те саме завантаження з іншим місцем. Показана
-  // лишається, доки не прийде нова.
+  // лишається, доки не прийде нова. Та сама дія повторює збійний перехід,
+  // протилежна — скасовує незавершений.
   function turnPage(s: ResultView, to: "next" | "previous") {
     const { held } = s
     if (!s.alive || held === undefined) return
-    if (to === "next") {
-      // Бажана вже інша: летить або збійнула.
-      if (s.offset !== held.offset) {
-        if (s.targetState.flight === undefined) load(s, USER_LOAD)
-        return
+    const turn = turning(s)
+    if (turn === to && s.targetState.flight !== undefined) return
+    if (turn !== undefined && turn !== to) cancelTurn(s)
+    else if (turn === undefined) {
+      if (to === "next") {
+        if (!resultSnapshotOf(s).hasNext) return
+        s.back.push(held.offset)
+        s.offset = nextOffset(held)
+      } else {
+        const before = s.back.pop()
+        if (before === undefined) return
+        s.offset = before
       }
-      if (!resultSnapshotOf(s).hasNext) return
-      s.back.push(held.offset)
-      s.offset = nextOffset(held)
-    } else {
-      const before = s.back.pop()
-      if (before === undefined) return
-      s.offset = before
     }
     load(s, USER_LOAD)
   }
@@ -2157,7 +2179,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       },
       refresh() {
         const s = heldResult(form)
-        if (s !== undefined && s.alive) load(s, USER_LOAD)
+        if (s === undefined || !s.alive) return
+        // Людина оновлює те, що бачить, а не сторінку, яка не прийшла.
+        if (s.targetState.flight === undefined) cancelTurn(s)
+        load(s, USER_LOAD)
       },
       nextPage() {
         const s = heldResult(form)

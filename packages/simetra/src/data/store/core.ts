@@ -1681,17 +1681,29 @@ export function createCore(options: {
   }
 
   // Відмова каналу, який клієнт тримав: право на ці регістри зникло ще до
-  // нового знімка.
-  function registersLost(registers: ReadonlySet<ObjectName>) {
-    if (registers.size === 0) return
-    const loss: RightsLoss = { registers, since: session.epochs.next() }
-    losses.record(loss)
+  // нового знімка. `fn` — решта відмови, тим самим `commit`.
+  function refuse(
+    registers: ReadonlySet<ObjectName>,
+    fn: (writer: Writer) => void
+  ) {
+    const loss: RightsLoss | undefined =
+      registers.size === 0
+        ? undefined
+        : { registers, since: session.epochs.next() }
+    if (loss !== undefined) losses.record(loss)
     const written = session.commit(
-      (scope) => registry.loseResults(scope, loss, false),
+      (scope) => {
+        try {
+          if (loss !== undefined) registry.loseResults(scope, loss, false)
+          fn(createWriter(writerContext, scope))
+        } finally {
+          ops.sweep(scope)
+        }
+      },
       session.token(),
       "rights"
     )
-    if (written) tellLoss(loss)
+    if (written && loss !== undefined) tellLoss(loss)
   }
 
   // Скоупи виду об'єкта з цих знімків.
@@ -2845,7 +2857,7 @@ export function createCore(options: {
         notifyRights()
       },
       requireResults,
-      registersLost,
+      refuse,
       requestVersion: () => core.requestVersion(),
       connectionRefused,
       liveUpdatesChanged: notifyLiveUpdates,

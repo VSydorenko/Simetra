@@ -5,11 +5,8 @@ import { renderToString } from "react-dom/server"
 import type { SourceAdapter } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
-  OBJECT_ID,
   RECORDER_ID,
   catalogEntry,
-  catalogEntryAttribute,
-  catalogEntryRegister,
 } from "../../../model/runtime/__tests__/entries"
 import { SUBJECT, clientCatalog, ok } from "../../__tests__/support"
 import { createRuntimeHolder } from "../../runtime/holder"
@@ -21,7 +18,12 @@ import {
   seed,
   settle,
 } from "../../store/__tests__/core-support"
-import { STOCK, hours, movement } from "../../store/__tests__/result-support"
+import {
+  STOCK,
+  hours,
+  movement,
+  named,
+} from "../../store/__tests__/result-support"
 import { createFakeSource } from "../../store/testing/fake-source"
 import {
   DataRuntimeProvider,
@@ -40,20 +42,6 @@ const objects = [
     ...{ id: RECORDER_ID, kind: "Document", name: "Doc", kindLabel: "doc" },
   }),
 ]
-const base = catalogEntryRegister()
-const stock = catalogEntryRegister({
-  movements: {
-    ...base.movements!,
-    columns: [
-      ...base.movements!.columns,
-      catalogEntryAttribute({
-        ...{ name: "task", column: "task_id", type: "Ref", required: false },
-        ref: { object: OBJECT_ID, constraint: "stock_task_id_fkey" },
-      }),
-    ],
-  },
-})
-
 const runtimes: DataRuntime[] = []
 afterEach(() => {
   cleanup()
@@ -62,7 +50,7 @@ afterEach(() => {
 const flush = () => act(async () => void (await settle()))
 
 function setup() {
-  const fake = createFakeSource({ objects, registers: [stock] })
+  const fake = createFakeSource({ objects, registers: [named] })
   fake.setRegisterRows(
     STOCK,
     "movements",
@@ -70,7 +58,7 @@ function setup() {
   )
   seed(fake, 1, 2)
   const runtime = createDataRuntime({
-    catalog: { ...clientCatalog(), objects, registers: [stock] },
+    catalog: { ...clientCatalog(), objects, registers: [named] },
     transport: async (body) => {
       if (body.request.type !== "read") return ok(null)
       return ok(

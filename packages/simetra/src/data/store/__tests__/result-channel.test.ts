@@ -8,13 +8,14 @@ import { coreInternals } from "../core"
 import type { RightsLoss } from "../rights-loss"
 import { resultViews } from "../subsets"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import { S, registerReads, settle } from "./core-support"
+import { S, key, registerReads, seed, settle } from "./core-support"
 import {
   STOCK,
   harness,
   hours,
   movement,
   movements,
+  named,
   rightsOf,
   stock,
   stockRow,
@@ -67,7 +68,7 @@ async function opened({ rights }: Options = {}) {
   // Відмову каналу фейк дає лише його тримачам: цей слухач чує все.
   const errors: Parameters<SignalTransport["subscribe"]>[2][] = []
   const h = harness({
-    registers: [stock, spent],
+    registers: [named, spent],
     signals: {
       ...transport,
       subscribe: (channels, onSignal, onError) => {
@@ -221,6 +222,23 @@ describe("a refused channel", () => {
     h.fake.deliverAll()
     await settle()
     expect(h.one.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
+  })
+
+  it("of the rights of a scope is one notification for a result that names a row of the scope", async () => {
+    const h = await opened()
+    seed(h.fake, 1, 1)
+    h.fake.setRegisterRows(STOCK, "movements", [
+      { ...movement(1, "10"), task: key(1) },
+    ])
+    const handle = h.core.result(movements({ include: ["task"] }))
+    const { seen } = watchResult(handle)
+    await settle()
+    expect(handle.getSnapshot().rows[0]!.refs.task).toMatchObject({
+      values: { title: "t1" },
+    })
+    seen.length = 0
+    h.transport.fail({ kind: "auth", channel: RIGHTS })
+    expect(seen).toMatchObject([{ status: "loading", rows: [] }])
   })
 
   it("drops the answer that was in flight over the refusal", async () => {

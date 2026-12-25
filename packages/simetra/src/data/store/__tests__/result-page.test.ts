@@ -1,10 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { READ_OFFSET_MAX } from "simetra/model"
-import {
-  OBJECT_ID,
-  catalogEntryAttribute,
-  catalogEntryRegister,
-} from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
 import { resultSnapshot, type ResultSpec } from "../result-view"
 import { resultViews } from "../subsets"
@@ -27,6 +22,7 @@ import {
   loseRows,
   movement,
   movements,
+  named,
   rightsOf,
   stockRow,
   watchResult,
@@ -48,20 +44,6 @@ const advance = async (ms: number) => {
   await settle()
 }
 
-const base = catalogEntryRegister()
-/** Той самий регістр, чиї рухи ще називають задачу. */
-const named = catalogEntryRegister({
-  movements: {
-    ...base.movements!,
-    columns: [
-      ...base.movements!.columns,
-      catalogEntryAttribute({
-        ...{ name: "task", column: "task_id", type: "Ref", required: false },
-        ref: { object: OBJECT_ID, constraint: "stock_task_id_fkey" },
-      }),
-    ],
-  },
-})
 const rowsOf = (count: number) =>
   Array.from({ length: count }, (_, i) => ({
     ...movement(i + 1, String(i + 1)),
@@ -195,6 +177,44 @@ describe("a page of a result", () => {
     await turn(() => handle.refresh())
     expect(handle.getSnapshot().status).toBe("refreshing")
     expect(handle.getSnapshot().rows).toBe(rows)
+  })
+
+  it("after a failed turn back the same step repeats it and the other one cancels it", async () => {
+    const { fake, handle } = await opened({}, 7)
+    await turn(() => handle.nextPage())
+    await turn(() => handle.nextPage())
+    expect(handle.getSnapshot().offset).toBe(4)
+    const fail = async () => {
+      fake.hold = ofRegister
+      await turn(() => handle.previousPage())
+      fake.take().fail("command.unavailable")
+      await settle()
+      fake.hold = undefined
+      expect(handle.getSnapshot()).toMatchObject({ status: "error", offset: 4 })
+    }
+    await fail()
+    await turn(() => handle.nextPage())
+    expect(handle.getSnapshot()).toMatchObject({ status: "ready", offset: 4 })
+    await fail()
+    await turn(() => handle.previousPage())
+    expect(handle.getSnapshot()).toMatchObject({ status: "ready", offset: 2 })
+    await turn(() => handle.previousPage())
+    expect(handle.getSnapshot()).toMatchObject({ status: "ready", offset: 0 })
+  })
+
+  it("a refresh after a failed turn reads the page on the screen", async () => {
+    const { fake, handle } = await opened()
+    fake.hold = ofRegister
+    await turn(() => handle.nextPage())
+    fake.take().fail("command.unavailable")
+    await settle()
+    fake.hold = undefined
+    await turn(() => handle.refresh())
+    expect(handle.getSnapshot()).toMatchObject({ status: "ready", offset: 0 })
+    await turn(() => handle.nextPage())
+    expect(handle.getSnapshot()).toMatchObject({ status: "ready", offset: 2 })
+    await turn(() => handle.previousPage())
+    expect(handle.getSnapshot()).toMatchObject({ status: "ready", offset: 0 })
   })
 
   it("a page that failed leaves the shown one, and the next try reads it", async () => {
@@ -366,6 +386,30 @@ describe("the names of the targets", () => {
     await settle()
     expect(handle.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
     expect(registerReads(h.fake, STOCK)).toHaveLength(2)
+    expect(h.inspect.violations()).toEqual([])
+  })
+
+  it("a register marked stale while the targets still fly shows no page", async () => {
+    const h = harness({ registers: [named] })
+    h.fake.setRegisterRows(STOCK, "movements", rowsOf(2))
+    seed(h.fake, 1, 2)
+    h.fake.hold = (read) => read.object === TASK
+    const handle = h.core.result(movements({ include: ["task"], limit: 2 }))
+    const { seen } = watchResult(handle)
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    h.fake.registerHashes[named.id] = "f".repeat(64)
+    h.core.requestVersion()
+    await settle()
+    expect(handle.getSnapshot()).toMatchObject({ isStale: true, rows: [] })
+    seen.length = 0
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    const [view] = resultViews(coreInternals(h.core).registry)
+    expect(view!.held).toBeUndefined()
+    expect(seen.flatMap(hours)).toEqual([])
+    expect(handle.getSnapshot()).toMatchObject({ isStale: true, rows: [] })
     expect(h.inspect.violations()).toEqual([])
   })
 
