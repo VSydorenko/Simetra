@@ -6,6 +6,7 @@ import {
   type ElementTarget,
 } from "simetra/compiler"
 import { SUM_MAX } from "simetra/model"
+import { reportFieldKey } from "../reports/checks"
 import { buildRuntimeCatalog, registerDescriptions } from "../runtime-catalog"
 import { REPORT_FILE, stockReportFiles } from "./fixtures/stock-report"
 import { uuid } from "./helpers"
@@ -258,6 +259,33 @@ describe("report checks", () => {
     ).toEqual([at("report.field-type", "/fields/1/from/stock")])
   })
 
+  // Два поля з одним ключем дали б у групуванні одну колонку двічі; назви
+  // полів різні, тож їх не рятують ні ім'я, ні підписи.
+  it("a second field with the same from is refused at the second", async () => {
+    expect(
+      await refusals((r) => {
+        r.fields.push({
+          id: uuid(700_031),
+          name: "again",
+          title: { en: "Another title" },
+          description: { en: "Another description" },
+          from: { stock: "product" },
+        } as Report["fields"][number])
+      })
+    ).toEqual([at("report.duplicate", "/fields/3/from")])
+  })
+
+  // Шлях через реквізит і кілька джерел компілятор поки не приймає, тож
+  // ключ судиться сам.
+  it("the key of a field is its whole from, whatever the order of sources", () => {
+    const key = (from: Record<string, string | string[]>) =>
+      reportFieldKey({ from })
+    expect(key({ a: "x", b: "y" })).toBe(key({ b: "y", a: "x" }))
+    expect(key({ a: "x", b: "y" })).not.toBe(key({ a: "x", b: "z" }))
+    expect(key({ a: "x" })).not.toBe(key({ a: ["x"] }))
+    expect(key({ a: ["x", "y"] })).not.toBe(key({ a: ["y", "x"] }))
+  })
+
   it("each measure of a cycle is named", async () => {
     expect(
       await refusals((r) => {
@@ -396,5 +424,91 @@ describe("operations over a report the checks refuse", () => {
         expect.objectContaining({ code, file: REPORT_FILE })
       )
     }
+  })
+})
+
+describe("the scale of a derived measure", () => {
+  /** Похідні після `raw` — агрегата над `cost`, що має лише `precision` чи нічого. */
+  const scaleRefusals = async (
+    derived: Record<string, { formula: string; scale?: number }>,
+    precision?: number
+  ) => {
+    const names = Object.keys(derived)
+    const { diagnostics } = await compile(
+      files(
+        (r) => {
+          const raw = {
+            ...r.measures[0],
+            id: uuid(700_040),
+            name: "raw",
+            resource: "cost",
+            value: "receipt",
+          }
+          r.measures.splice(
+            3,
+            r.measures.length,
+            raw,
+            ...names.map((name, i) => ({
+              id: uuid(700_050 + i),
+              name,
+              ...derived[name],
+            }))
+          )
+          for (const variant of r.variants) {
+            variant.measures = ["raw"]
+            variant.order = []
+          }
+        },
+        (register) => {
+          const cost = register.resources.find((x) => x.name === "cost")!
+          cost.type = "Numeric"
+          if (precision !== undefined) cost.precision = precision
+        }
+      )
+    )
+    return diagnostics
+      .filter((d) => d.severity === "error")
+      .map(({ code, pointer, params }) => {
+        const [, , index, member] = pointer.split("/")
+        return [code, names[Number(index) - 4], member, params?.component]
+      })
+  }
+
+  it("a measure over a resource without a scale demands it, also through a nested one", async () => {
+    const derived = {
+      up: { formula: "raw * 2" },
+      nested: { formula: "opening + up" },
+      own: { formula: "raw * 2", scale: 2 },
+      // Складник зі своїм масштабом.
+      above: { formula: "own + opening" },
+      other: { formula: "opening * 2" },
+    }
+    const refused = (name: string) => [
+      "report.formula-scale",
+      name,
+      "formula",
+      "raw",
+    ]
+    expect(await scaleRefusals(derived)).toEqual([
+      refused("up"),
+      refused("nested"),
+    ])
+    // Сама точність — це масштаб нуль.
+    expect(await scaleRefusals(derived, 12)).toEqual([])
+  })
+
+  it("a division over such a resource is refused once, as a division", async () => {
+    expect(
+      await scaleRefusals({ ratio: { formula: "raw / opening" } })
+    ).toEqual([["report.formula-scale", "ratio", "formula", undefined]])
+  })
+
+  it("30 decimal places are the limit", async () => {
+    const scale = (value: number) =>
+      scaleRefusals({ up: { formula: "raw * 2", scale: value } })
+    expect(await scale(30)).toEqual([])
+    expect(await scale(31)).toEqual([
+      ["report.formula-scale", "up", "scale", undefined],
+    ])
   })
 })

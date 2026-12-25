@@ -42,6 +42,23 @@ const formulaSchema: z.ZodType<CatalogReportFormula> = z.lazy(() =>
   ])
 )
 
+/** Показники, які формула називає; повтор імені — повтор у переліку. */
+export function formulaMeasures(formula: CatalogReportFormula): string[] {
+  switch (formula.type) {
+    case "number":
+      return []
+    case "name":
+      return [formula.elementId]
+    case "unary":
+      return formulaMeasures(formula.operand)
+    case "binary":
+      return [
+        ...formulaMeasures(formula.left),
+        ...formulaMeasures(formula.right),
+      ]
+  }
+}
+
 const elementShape = {
   id: z.guid(),
   name: z.string(),

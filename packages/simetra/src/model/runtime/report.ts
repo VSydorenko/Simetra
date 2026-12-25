@@ -13,6 +13,15 @@ import {
   filterWithinLimits,
 } from "./read"
 
+/**
+ * Rows of one report result, the totals of every level among them; past it the
+ * report is refused with `too-many-groups`, never cut.
+ */
+export const REPORT_ROWS_MAX = 10_000
+
+/** Decimal places a derived measure may declare in `scale`. */
+export const REPORT_SCALE_MAX = 30
+
 type Path = (string | number)[]
 
 /** Кожне значення — один раз: відмова на кожному повторі, за шляхом `at(i)`. */
@@ -67,6 +76,40 @@ function unknownOperators(tree: unknown, at: Path): Path[] {
   // Вузол без `op` — не лист із хибним оператором: його судить форма дерева.
   if ("op" in node && !known.includes(node.op)) nested.push([...at, "op"])
   return nested
+}
+
+/** Показники, з яких рахуються `ids`, разом із ними самими. */
+export function measureClosure(
+  ids: readonly string[],
+  componentsOf: (id: string) => readonly string[]
+): Set<string> {
+  const seen = new Set<string>()
+  const queue = [...ids]
+  while (queue.length > 0) {
+    const id = queue.pop()!
+    if (seen.has(id)) continue
+    seen.add(id)
+    queue.push(...componentsOf(id))
+  }
+  return seen
+}
+
+/**
+ * Межа різних агрегатів разом зі складниками формул (спека звітів §5.3): одне
+ * правило для компілятора й запиту. `aggregateOf` — трійка «джерело, ресурс,
+ * значення»; похідний і невідомий показник її не мають.
+ */
+export function withinAggregateLimit(
+  ids: readonly string[],
+  componentsOf: (id: string) => readonly string[],
+  aggregateOf: (id: string) => readonly string[] | undefined
+): boolean {
+  const aggregates = new Set<string>()
+  for (const id of measureClosure(ids, componentsOf)) {
+    const aggregate = aggregateOf(id)
+    if (aggregate !== undefined) aggregates.add(JSON.stringify(aggregate))
+  }
+  return aggregates.size <= SUM_MAX
 }
 
 /**

@@ -1,11 +1,13 @@
 import {
   EXPRESSION_WORDS,
   KIND_REGISTRY,
-  SUM_MAX,
+  REPORT_FORMULA_FORMS,
   attributeGroupable,
   filterCollator,
+  measureClosure,
   parseExpression,
   walkExpr,
+  withinAggregateLimit,
   type Expr,
   type FieldDescriptor,
   type FilterCollator,
@@ -70,6 +72,18 @@ function isNumber(expr: Expr): boolean {
   return !named
 }
 
+/** Чи ділить формула; нерозібрану судить {@link formulaDiagnostics}. */
+function divides(formula: string): boolean {
+  const parsed = parseExpression(formula, REPORT_FORMULA_FORMS)
+  let found = false
+  if (parsed.ok) {
+    walkExpr(parsed.expr, (node) => {
+      if (node.type === "binary" && node.op === "/") found = true
+    })
+  }
+  return found
+}
+
 function formulaDiagnostics(file: string, report: Report): Diagnostic[] {
   const formulas = KIND_REGISTRY[report.kind].formulas?.(report) ?? []
   return formulas.flatMap(({ pointer, text, forms }): Diagnostic[] => {
@@ -86,10 +100,8 @@ function formulaDiagnostics(file: string, report: Report): Diagnostic[] {
           ]
     }
     const found: Diagnostic[] = []
-    let divides = false
     walkExpr(parsed.expr, (node) => {
       if (node.type !== "binary") return
-      if (node.op === "/") divides = true
       // Місце: добуток цілком або нульовий дільник.
       const refused =
         node.op === "*" && !isNumber(node.left) && !isNumber(node.right)
@@ -106,7 +118,11 @@ function formulaDiagnostics(file: string, report: Report): Diagnostic[] {
       }
     })
     const measure = report.measures[Number(pointer.split("/")[2])]!
-    if (divides && "formula" in measure && measure.scale === undefined) {
+    if (
+      "formula" in measure &&
+      measure.scale === undefined &&
+      divides(measure.formula)
+    ) {
       found.push(diagnostic("report.formula-scale", file, pointer))
     }
     return found
@@ -121,22 +137,6 @@ function componentsOf(report: Report, targets: Targets) {
       targets(`/measures/${i}/formula`, "report.formulaMeasure"),
     ])
   )
-}
-
-/** Показники, з яких рахуються `ids`, разом із ними самими. */
-function closureOf(
-  ids: readonly string[],
-  components: ReadonlyMap<string, readonly string[]>
-): Set<string> {
-  const seen = new Set<string>()
-  const queue = [...ids]
-  while (queue.length > 0) {
-    const id = queue.pop()!
-    if (seen.has(id)) continue
-    seen.add(id)
-    queue.push(...(components.get(id) ?? []))
-  }
-  return seen
 }
 
 function measureDiagnostics(
@@ -154,7 +154,11 @@ function measureDiagnostics(
         })
       )
     }
-    if (closureOf(components.get(measure.id!)!, components).has(measure.id!)) {
+    const closure = measureClosure(
+      components.get(measure.id!)!,
+      (id) => components.get(id) ?? []
+    )
+    if (closure.has(measure.id!)) {
       found.push(
         diagnostic("report.formula-cycle", file, `/measures/${i}/formula`, {
           name: measure.name,
@@ -162,6 +166,47 @@ function measureDiagnostics(
       )
     }
     return found
+  })
+}
+
+/**
+ * Похідний без `scale` бере найбільший масштаб складників, тож складник без
+ * оголошеного масштабу не дає йому жодного. Складник зі своїм `scale` масштаб
+ * має, і глибше нього не йдуть. Формула з діленням має власну відмову.
+ */
+function componentScaleDiagnostics(
+  file: string,
+  report: Report,
+  targets: Targets,
+  components: ReadonlyMap<string, readonly string[]>,
+  register: RuntimeRegister
+): Diagnostic[] {
+  const scaled = new Set(
+    report.measures.flatMap((m) =>
+      "formula" in m && m.scale !== undefined ? [m.id!] : []
+    )
+  )
+  const unscaled = report.measures.filter((measure, i) => {
+    if ("formula" in measure) return false
+    const [resource] = targets(`/measures/${i}/resource`, "report.resource")
+    const field = register.fields.find((f) => f.id === resource)!
+    // `numeric(p)` без масштабу для Postgres — `numeric(p, 0)`.
+    return field.type === "Numeric" && field.precision === undefined
+  })
+  return report.measures.flatMap((measure, i) => {
+    if (!("formula" in measure) || scaled.has(measure.id!)) return []
+    if (divides(measure.formula)) return []
+    const closure = measureClosure([measure.id!], (id) =>
+      scaled.has(id) ? [] : (components.get(id) ?? [])
+    )
+    const component = unscaled.find((m) => closure.has(m.id!))
+    return component === undefined
+      ? []
+      : [
+          diagnostic("report.formula-scale", file, `/measures/${i}/formula`, {
+            component: component.name,
+          }),
+        ]
   })
 }
 
@@ -184,21 +229,55 @@ function aggregateLimitDiagnostics(
         targets(`${at}/order/${i}/by`, "report.order")
       ),
     ]
-    const aggregates = new Set(
-      [...closureOf(named, components)].flatMap((id) => {
+    const within = withinAggregateLimit(
+      named,
+      (id) => components.get(id) ?? [],
+      (id) => {
         const measure = byId.get(id)
         return measure === undefined || "formula" in measure
-          ? []
-          : [JSON.stringify([measure.source, measure.resource, measure.value])]
-      })
+          ? undefined
+          : [measure.source, measure.resource, measure.value]
+      }
     )
-    return aggregates.size <= SUM_MAX
+    return within
       ? []
       : [
           diagnostic("report.limits", file, `${at}/measures`, {
             field: "aggregates",
           }),
         ]
+  })
+}
+
+/**
+ * Ключ поля — усе, що визначає, за чим воно групує; назви й описи не входять.
+ * Р8 додає сюди одиницю періоду.
+ */
+export function reportFieldKey(field: {
+  from: Record<string, string | string[]>
+}): string {
+  // Порядок джерел у `from` — справа автора, не зміст ключа.
+  return JSON.stringify(
+    Object.entries(field.from).sort(([a], [b]) => (a < b ? -1 : 1))
+  )
+}
+
+/** Два поля з одним ключем дали б одну колонку групування двічі. */
+function duplicateFieldDiagnostics(file: string, report: Report): Diagnostic[] {
+  const first = new Map<string, string>()
+  return report.fields.flatMap((field, i) => {
+    const key = reportFieldKey(field)
+    const earlier = first.get(key)
+    if (earlier === undefined) {
+      first.set(key, field.name)
+      return []
+    }
+    return [
+      diagnostic("report.duplicate", file, `/fields/${i}/from`, {
+        name: field.name,
+        first: earlier,
+      }),
+    ]
   })
 }
 
@@ -282,6 +361,7 @@ function reportOf(
     ...formulaDiagnostics(file, report),
     ...measureDiagnostics(file, report, components),
     ...aggregateLimitDiagnostics(file, report, targets, components),
+    ...duplicateFieldDiagnostics(file, report),
   ]
 
   const [sourceId] = targets("/sources/0/object", "report.source")
@@ -325,6 +405,7 @@ function reportOf(
     throw new Error(`internal: no description of register ${source.name}`)
   }
   found.push(
+    ...componentScaleDiagnostics(file, report, targets, components, register),
     ...fieldDiagnostics(
       object,
       report,
