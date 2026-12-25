@@ -99,6 +99,8 @@ export type DefectFlag =
   | "scheduler-keeps-timer-on-suspend"
   /** The scheduler plans and fires its tick on a hidden tab. */
   | "scheduler-fires-hidden"
+  /** A failed system re-read is repeated at once, with no end. */
+  | "failure-repeats-at-once"
   /** Every plan of the scheduler adds a timer; the previous one stays. */
   | "scheduler-timer-per-object"
   /** The due time of a view ignores its failures: no pause after a failed read. */

@@ -4,6 +4,7 @@ import {
   COMMAND_ERROR_CODES,
   RETRYABLE_CODES,
   type Batch,
+  type CommandError,
   type CommandResult,
   type ReadQuery,
   type RuntimeCatalog,
@@ -954,6 +955,75 @@ describe("write fate", () => {
     )
     expect(r.outcome).toBe("retry")
     expect(r.fate).toBeUndefined()
+  })
+
+  // Код сам не каже, що робити: рядок таблиці обирає `reason` чи `operation`.
+  it.each<[CommandError, RegExp[]]>([
+    [
+      { code: "command.rejected", reason: "shortage", operation: "post" },
+      [/could not be posted/, /reason is in the error/, /\[unpost, update\]/],
+    ],
+    [
+      { code: "command.forbidden", reason: "no-right", operation: "post" },
+      [
+        /Nothing was saved: the right `post` .* is missing/,
+        /Posting a document needs it/,
+        /update of a posted document .* needs update, unpost and post/,
+        /Ask the user to get the permission/,
+      ],
+    ],
+    [
+      { code: "command.forbidden", reason: "no-right", operation: "unpost" },
+      [
+        /Nothing was saved: the right `unpost` .* is missing/,
+        /Unposting a document needs it/,
+        /marking a posted document for deletion needs it too/,
+        /update of a posted document needs update, unpost and post/,
+        /Ask the user to get the permission/,
+      ],
+    ],
+    [
+      { code: "command.invalid", reason: "reopen-without-post" },
+      [/\[unpost, update\]/, /\[unpost, update, markDeletion\]/],
+    ],
+    [
+      { code: "command.invalid", reason: "posting-in-progress" },
+      [/its own posting event/, /beforeWrite/, /movement query/],
+    ],
+  ])("проведення: точна підказка %j", async (error, parts) => {
+    const r = await writeFailing({ ...error, fate: "not_applied" })
+    for (const part of parts) expect(r.hint).toMatch(part)
+    expect(r.outcome).toBe(AGENT_OUTCOMES[error.code])
+  })
+
+  it.each<[CommandError, CommandError]>([
+    [
+      { code: "command.rejected", reason: "post", operation: "unpost" },
+      { code: "command.rejected" },
+    ],
+    [
+      { code: "command.forbidden", operation: "update" },
+      { code: "command.forbidden" },
+    ],
+    [
+      { code: "command.invalid", reason: "posted", operation: "post" },
+      { code: "command.invalid" },
+    ],
+  ])("підказка %j — загальна підказка коду", async (error, plain) => {
+    const [exact, common] = [
+      await writeFailing({ ...error, fate: "not_applied" }),
+      await writeFailing({ ...plain, fate: "not_applied" }),
+    ]
+    expect(exact.hint).toBe(common.hint)
+  })
+
+  it("підказка проведення не перекриває `verify`", async () => {
+    const r = await writeFailing({
+      code: "command.rejected",
+      operation: "post",
+      fate: "unknown",
+    })
+    expect(r.hint).toMatch(/may or may not have been saved/)
   })
 
   it.each(["command.unavailable", "command.internal"] as const)(

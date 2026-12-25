@@ -98,6 +98,16 @@ describe("O3 self-check", () => {
       expect(lastBound(i)).toBe(500 + REJOIN_JITTER_MS)
     })
 
+    it("a pause of discarded re-reads moves the bound to its end and no further", () => {
+      const paused = { ...view(), pausedUntil: 5_000 }
+      const i = { ...joined(500), views: [paused] }
+      expect(viewBound(paused, i)).toBe(5_000)
+      expect(checkpoints(i)).toEqual([5_000])
+      const o3 = createO3()
+      expect(o3.step({ ...i, now: 4_999 })).toBeUndefined()
+      expect(o3.step({ ...i, now: 5_000 })).toMatch(/past its bound 5000/)
+    })
+
     it("is red when the wave did not read: the row stays old at the join bound", () => {
       const i = joined(500)
       const o3 = createO3()

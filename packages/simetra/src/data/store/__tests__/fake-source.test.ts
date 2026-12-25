@@ -604,6 +604,50 @@ describe("fake server: the shared scenarios of posting batches", () => {
   it.each(RUN_SCENARIOS)("$name", (scenario) =>
     judgeScenario(stand(), scenario)
   )
+
+  // Однаковий id іншого документа — інший ключ, як у носія версій T3.
+  it("a later unpost of another object under the same id does not refuse the update", async () => {
+    const other = {
+      ...report,
+      id: "00000000-0000-4000-8000-0000000000f1",
+      name: "Other",
+      table: { ...report.table, name: "other" },
+    }
+    const both = catalogIndex([report, other])
+    const fake = createFakeSource({ objects: [report, other], epoch: "1" })
+    const OTHER: MetadataRef = { kind: "Document", name: "Other" }
+    const values = { ref: key(1), org: S, title: "old", posted: true }
+    const first = fake.insert(REPORT, values)
+    const second = fake.insert(OTHER, values)
+    const batch = [
+      {
+        action: "update",
+        object: REPORT,
+        id: key(1),
+        expectedVersion: first,
+        values: { title: "new" },
+      },
+      {
+        action: "unpost",
+        object: OTHER,
+        id: key(1),
+        expectedVersion: second,
+      },
+    ].map((op) => {
+      const mapped = operationToWire(both, op as Operation)
+      if (!mapped.ok) throw new Error("fixture: operation does not map")
+      return mapped.value
+    })
+    await fake.server.run({
+      batch,
+      kernels: { [report.id]: report.kernelHash, [other.id]: other.kernelHash },
+    })
+    expect(fake.row(REPORT, key(1))!.values).toMatchObject({
+      title: "new",
+      posted: true,
+    })
+    expect(fake.row(OTHER, key(1))!.values).toMatchObject({ posted: false })
+  })
 })
 
 describe("fake server: create (P4 spec §6.13)", () => {

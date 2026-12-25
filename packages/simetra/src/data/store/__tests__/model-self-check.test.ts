@@ -94,6 +94,7 @@ const DEFECTS: readonly DefectFlag[] = [
   "hydrated-row-not-reread",
   "marker-lifts-newer-mark",
   "scheduler-fires-hidden",
+  "failure-repeats-at-once",
   "scheduler-timer-per-object",
   "scheduler-no-pause",
   "scheduler-no-reschedule",
@@ -164,6 +165,7 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // О4: такт на прихованій вкладці шле запит у вікні спокою раніше за наявну
   // перевірку планувальника (вона лишається запасною).
   "scheduler-fires-hidden": /a read in the idle window/,
+  "failure-repeats-at-once": /repeats follow one another on a hidden tab/,
   "scheduler-timer-per-object": /scheduler timers \d+ > 1/,
   // Збійне перше завантаження (рядок 18) без паузи не має строку: його
   // ловить межа О3, а не перевірка планувальника.
@@ -243,6 +245,20 @@ const SELF_CHECK_EXAMPLES: Partial<
       { t: "time", ms: 5000 },
       { t: "page", w: 0, dir: "after" },
       { t: "answer", pick: 0, how: "ok", at: 0 },
+    ],
+    false,
+    "full",
+  ],
+  // Вкладку приховано, явне перечитування висить: кожна межа часу читання осаджує
+  // його збоєм, і повтор іде знову — двічі поспіль без жодної дії.
+  "failure-repeats-at-once": [
+    [
+      { t: "sub", v: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "suspend" },
+      { t: "revalidate", org: false, visibleOnly: false },
+      ...Array.from({ length: 13 }, (): Step => ({ t: "time", ms: 5000 })),
     ],
     false,
     "full",
