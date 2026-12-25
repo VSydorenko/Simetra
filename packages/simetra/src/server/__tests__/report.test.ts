@@ -310,6 +310,22 @@ describe("prepareReport: refusals before the database", () => {
     expect(run(settings(change()))).toEqual(refusal(path))
   })
 
+  // Для ISO це дата, а Postgres року 0 не має.
+  it.each(["from", "to"])("refuses the year 0000 in `%s`", (bound) => {
+    const period = {
+      from: "2026-01-01",
+      to: "2026-01-31",
+      [bound]: "0000-01-01",
+    }
+    expect(run(settings({ period }))).toEqual(
+      refusal(`settings.period.${bound}`)
+    )
+    const first = { ...period, [bound]: "0001-01-01" }
+    expect(resolved(run(settings({ period: first }))).settings.period).toEqual(
+      first
+    )
+  })
+
   it("refuses a field that takes nothing from the source", () => {
     const catalog = structuredClone(compiled)
     reportOf(catalog).fields.find((f) => f.name === "item")!.from[0]!.source =

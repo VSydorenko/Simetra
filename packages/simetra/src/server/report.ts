@@ -6,6 +6,7 @@ import {
   fieldInfoOfColumns,
   filterCollator,
   formulaMeasures,
+  isDate,
   measureClosure,
   reportSettingsSchema,
   withinAggregateLimit,
@@ -33,6 +34,11 @@ import { decidingIssue } from "./read"
  */
 
 type ReportSource = RuntimeReport["sources"][number]
+type ReportMeasure = RuntimeReport["measures"][number]
+
+/** Показники, які показник називає у формулі; агрегат не називає жодного. */
+export const componentsOf = (measure: ReportMeasure): string[] =>
+  "formula" in measure ? formulaMeasures(measure.formula) : []
 
 /** A request resolved against the catalog. */
 export interface ResolvedReport {
@@ -157,6 +163,15 @@ function resolve(
   if (!report.variants.some((v) => v.id === settings.variant)) {
     invalid("settings.variant")
   }
+  // Рік 0000 — дата для ISO, а для Postgres помилка: без звірки він відмовив
+  // би внутрішньою помилкою вже в транзакції.
+  const { period } = settings
+  if (!("named" in period)) {
+    for (const bound of ["from", "to"] as const) {
+      const date = period[bound]
+      if (date !== null && !isDate(date)) invalid(`settings.period.${bound}`)
+    }
+  }
   // Джерело одне до Р4б; регістр і функцію гарантує схема каталогу.
   const source = report.sources[0]!
   const register = catalog.registers!.find((r) => r.id === source.register)!
@@ -193,18 +208,15 @@ function resolve(
   })
 
   const named = [...settings.measures, ...ordered]
-  const componentsOf = (id: string): string[] => {
-    const measure = measures.get(id)!
-    return "formula" in measure ? formulaMeasures(measure.formula) : []
-  }
-  const within = withinAggregateLimit(named, componentsOf, (id) => {
+  const components = (id: string) => componentsOf(measures.get(id)!)
+  const within = withinAggregateLimit(named, components, (id) => {
     const measure = measures.get(id)!
     return "formula" in measure
       ? undefined
       : [measure.source, measure.resource, measure.value]
   })
   if (!within) invalid("settings.measures")
-  const needed = measureClosure(named, componentsOf)
+  const needed = measureClosure(named, components)
 
   const columns = fieldInfoOfColumns(table.columns)
   const fields: FieldInfo = new Map(
