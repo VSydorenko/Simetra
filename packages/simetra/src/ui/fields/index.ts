@@ -9,6 +9,7 @@ export {
   FieldEditor,
   FieldView,
   HostFieldEditor,
+  HostFieldView,
   RefView,
   isEditableType,
   isLongText,
@@ -17,5 +18,6 @@ export {
   type FieldEditorProps,
   type FieldViewProps,
 } from "./field"
+export { includedTarget, useRefsReading } from "./ref-label"
 export { refPresentation } from "./ref-presentation"
 export { rowScopeOf, type RowScope } from "./ref-search"

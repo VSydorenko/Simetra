@@ -8,13 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
-import {
-  useCan,
-  useRow,
-  useRows,
-  type CanAnswer,
-  type RowView,
-} from "simetra/data/react"
+import { useCan, useRow, useRows, type CanAnswer } from "simetra/data/react"
 import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex } from "../catalog"
@@ -22,6 +16,7 @@ import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
 import { Combobox, ComboboxList, ComboboxStatus } from "../primitives/combobox"
 import type { FieldControl } from "../primitives/field"
+import { refLabel, type HostTarget } from "./ref-label"
 import { refPresentation } from "./ref-presentation"
 import {
   pickableTarget,
@@ -30,13 +25,6 @@ import {
   type RefQuery,
   type RowScope,
 } from "./ref-search"
-
-/**
- * The target of the value as its host knows it: {@link RefFieldProps.target},
- * or `"reading"` — the host's own read of it is still on the way, so the field
- * shows no key and reads nothing itself.
- */
-export type HostTarget = RowView | null | "reading"
 
 /** Пауза в наборі, після якої текст іде в умову запиту. */
 const TYPING_PAUSE_MS = 250
@@ -47,6 +35,7 @@ export interface RefFieldProps extends FieldControl {
   onChange(value: string | null): void
   disabled?: boolean
   rowScope?: RowScope | null
+  /** Under `"reading"` the field shows no key and reads nothing itself. */
   target?: HostTarget
   /** What stands in place of the field when the target cannot be picked. */
   shown: ReactNode
@@ -161,10 +150,9 @@ export function useRefLabel(
       right === "awaiting-snapshot" ||
       (card.status === "loading" && card.row === undefined))
   const label =
-    key === null || reading
+    key === null
       ? ""
-      : // Видаленого рядка представлення не має, а порожнім поле не буває.
-        refPresentation(given ?? card.row ?? null, entry) || key
+      : refLabel(key, reading ? "reading" : (given ?? card.row ?? null), entry)
   return { key, label, right }
 }
 
