@@ -6,6 +6,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
 import { rmSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 import pg from "pg"
 import {
@@ -20,7 +21,6 @@ import {
   identityGrantSql,
   POSTGRES_AUTH_SCHEMAS,
 } from "../../../simetra/src/schema/apply/postgres-cluster"
-import { runDbSetup } from "../../template/scripts/db-setup-steps.mjs"
 import type { FileStorageConfig } from "simetra/server"
 
 const exec = promisify(execFile)
@@ -131,7 +131,8 @@ export function authSchemaSql(authRole: string): string[] {
  * `CONNECT` і схеми ролі auth (`authSchemaSql`) до міграції та гранти власнику на таблицю
  * ідентичності після неї (`identityGrantSql`). `created` — одразу після
  * `CREATE DATABASE`: демо ставить на базу мітку власності до будь-якого
- * іншого кроку.
+ * іншого кроку. `root` — застосунок, чиї метадані й кроки беруться: типово сам
+ * шаблон.
  */
 export async function prepareDatabase(o: {
   database: string
@@ -141,7 +142,13 @@ export async function prepareDatabase(o: {
   origin: string
   secret: string
   created?: (client: pg.Client) => Promise<void>
+  root?: string
 }): Promise<void> {
+  const root = o.root ?? TEMPLATE
+  // Кроки бази рахують шляхи від власного файлу, тож беруться з самого `root`
+  const { runDbSetup } = (await import(
+    pathToFileURL(join(root, "scripts/db-setup-steps.mjs")).href
+  )) as typeof import("../../template/scripts/db-setup-steps.mjs")
   const owner = PROVIDER_OWNER_ROLES
   const [authRole] = PROVIDER_LOGIN_ROLES
   const template = PROVIDER_SHADOW_TEMPLATES
@@ -181,8 +188,8 @@ export async function prepareDatabase(o: {
       })
     },
   })
-  // Файл плану лежить у `template/plans` (git-ignored): підготовка його не лишає
-  if (applied !== undefined) rmSync(resolve(TEMPLATE, applied), { force: true })
+  // Файл плану лежить у `plans` застосунку (git-ignored): підготовка його не лишає
+  if (applied !== undefined) rmSync(resolve(root, applied), { force: true })
   await withClient(superuser, (client) =>
     client.query(
       `ALTER DATABASE "${o.database}" SET simetra.environment = 'development'`
@@ -307,17 +314,19 @@ export interface ServerRun {
 
 /**
  * Сервер збірки `.output/server/index.mjs` з оточенням лише `env` (+ `PATH`).
- * `echo` — дублювати вивід у власний процес (демо), а не лише збирати.
+ * `echo` — дублювати вивід у власний процес (демо), а не лише збирати; `root` —
+ * застосунок зі збіркою, типово сам шаблон.
  */
 export function startServer(
   env: Record<string, string | undefined>,
-  o: { echo?: boolean } = {}
+  o: { echo?: boolean; root?: string } = {}
 ): ServerRun {
+  const root = o.root ?? TEMPLATE
   const child = spawn(
     process.execPath,
-    [join(TEMPLATE, ".output/server/index.mjs")],
+    [join(root, ".output/server/index.mjs")],
     {
-      cwd: TEMPLATE,
+      cwd: root,
       env: { PATH: process.env.PATH, ...env } as NodeJS.ProcessEnv,
       stdio: ["ignore", "pipe", "pipe"],
     }

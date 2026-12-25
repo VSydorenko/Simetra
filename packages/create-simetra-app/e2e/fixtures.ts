@@ -13,7 +13,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import pg from "pg"
 import { betterAuth } from "better-auth"
-import type { SessionClaims } from "simetra/model"
+import type { RuntimeCatalog, SessionClaims } from "simetra/model"
 import {
   createCommandRuntime,
   fromPgPool,
@@ -23,7 +23,6 @@ import {
 import { reportPageErrors } from "./browser"
 import { authOptions } from "../template/src/server/auth"
 import type { AuthSettings } from "../template/src/server/config"
-import runtimeCatalog from "../template/generated/runtime-catalog.json" with { type: "json" }
 import {
   TEMPLATE,
   appDsns,
@@ -69,6 +68,8 @@ import {
   testStack,
 } from "../../simetra/test/db/profile"
 import { cookieHeader, send } from "./http"
+import { momentTemplate } from "./moment-overlay"
+import { removeCopies, viteBuild } from "./template-copy"
 
 export { TEMPLATE }
 
@@ -159,16 +160,17 @@ function freePort(): Promise<number> {
  * Збірка шаблону: цільова ноги `build` матриці; поки є лише production. Режим
  * Vite — `e2e` (`build:e2e`): production-збірка, від якої відмінний лише
  * `#mail` (умова `simetra-e2e`): він веде на файловий транспорт, тож лист коду
- * входу читає скринька тесту.
+ * входу читає скринька тесту. `root` — застосунок: шаблон чи його накладка.
  */
-async function build(kind: string): Promise<void> {
+async function build(kind: string, root: string): Promise<void> {
   if (kind !== "production")
     throw new Error(`the e2e build "${kind}" is not supported yet (#210)`)
-  await buildTemplate("e2e")
+  if (root === TEMPLATE) await buildTemplate("e2e")
+  else await viteBuild(root, {}, "e2e")
 }
 
 /** Id Server Function з маніфесту збірки `e2e`: `<sha256>` за іменем експорту. */
-function functionIds(): Record<string, string> {
+function functionIds(root: string): Record<string, string> {
   const ids: Record<string, string> = {}
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -183,7 +185,7 @@ function functionIds(): Record<string, string> {
       }
     }
   }
-  walk(join(TEMPLATE, ".output/server"))
+  walk(join(root, ".output/server"))
   return ids
 }
 
@@ -215,8 +217,14 @@ async function bringUp(
   buildKind: string,
   withSignals: boolean,
   withFiles: boolean,
+  withMoment: boolean,
   cleanups: Array<() => Promise<void>>
 ): Promise<App> {
+  cleanups.push(removeCopies)
+  const root = withMoment ? await momentTemplate() : TEMPLATE
+  const runtimeCatalog = JSON.parse(
+    readFileSync(join(root, RUNTIME_CATALOG), "utf8")
+  ) as RuntimeCatalog
   const database = testDatabaseName("e2e")
   // Роль cluster-wide, але пароль і ім'я — стека: `roles` лише знаходить їх
   cleanups.push(() => dropDatabase(database))
@@ -244,6 +252,7 @@ async function bringUp(
     dsns,
     origin,
     secret,
+    root,
   })
   const query = <T extends pg.QueryResultRow>(
     sql: string,
@@ -391,8 +400,8 @@ async function bringUp(
     fileStorage = { ...s3ConfigOf(stack), bucket }
   }
 
-  await build(buildKind)
-  const ids = functionIds()
+  await build(buildKind, root)
+  const ids = functionIds(root)
   const serverEnv = appServerEnv({
     dsns,
     origin,
@@ -415,7 +424,8 @@ async function bringUp(
     )
     if (code !== 0) throw new Error(`simetra files-bind exited with ${code}`)
   }
-  const server = startServer(serverEnv)
+  const start: App["start"] = (env) => startServer(env, { root })
+  const server = start(serverEnv)
   cleanups.push(() => stopServer(server))
   await waitReady(`${origin}/`, server)
 
@@ -491,7 +501,7 @@ async function bringUp(
     adminUrl: dsns.SIMETRA_SUPERUSER_DATABASE_URL!,
     query,
     serverOutput: server.output,
-    start: startServer,
+    start,
     freePort,
   }
 }
@@ -607,7 +617,7 @@ function recordFailure(error: unknown): void {
 
 export const test = base.extend<
   object,
-  { app: App; signals: boolean; files: boolean }
+  { app: App; signals: boolean; files: boolean; moment: boolean }
 >({
   // Опція воркера: `test.use({ signals: true })` у файлі дає окремий воркер
   // (і окрему базу, сервер, Centrifugo) лише для цієї специфікації
@@ -615,6 +625,8 @@ export const test = base.extend<
   // Так само `test.use({ files: true })`: бакет прогону один на тег, тож
   // сховище має рівно один воркер — `files.spec`
   files: [false, { scope: "worker", option: true }],
+  // `test.use({ moment: true })`: застосунок — накладка з реквізитом `DateTime`
+  moment: [false, { scope: "worker", option: true }],
   browser: [
     async ({ browser }, use) => {
       reportPageErrors(browser)
@@ -623,7 +635,7 @@ export const test = base.extend<
     { scope: "worker" },
   ],
   app: [
-    async ({ signals, files }, use, workerInfo) => {
+    async ({ signals, files, moment }, use, workerInfo) => {
       const earlier = knownFailure()
       if (earlier !== undefined)
         throw new Error(`the e2e setup failed earlier in this run:\n${earlier}`)
@@ -633,7 +645,7 @@ export const test = base.extend<
         const kind = String(workerInfo.project.metadata.build)
         let app: App
         try {
-          app = await bringUp(kind, signals, files, cleanups)
+          app = await bringUp(kind, signals, files, moment, cleanups)
         } catch (error) {
           recordFailure(error)
           throw error
