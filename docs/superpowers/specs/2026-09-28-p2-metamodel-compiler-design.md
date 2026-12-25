@@ -460,7 +460,7 @@ restrict (фізично `NO ACTION`, як усі `Ref` — спека пром�
 визначення довідника ролі, за яким B3 і B4 знаходять «Мови». Роль дає
 платформні реквізити `state` і `isPrimary`, які пише лише платформа; рядок не
 видаляють і не позначають на видалення. Невідповідність фактам ролі — відмова
-компілятора, а не тихе перевизначення: `languages.catalog-duplicate`,
+компілятора, а не тихе перевизначення: `catalog.role-duplicate`,
 `languages.scope-not-none`, `languages.code-form`,
 `languages.description-required`, `languages.public-read` (читання опублікованих
 рядків дає сама роль, а `publicRead` відкрив би гостю `draft`),
