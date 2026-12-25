@@ -618,7 +618,13 @@ export async function runPosting(steps: readonly PostingStep[]) {
       if (current(c).result === undefined)
         flag(`call ${c.seq}: still unsettled after the drain`)
     if (violations.length > 0) throw new Error(violations.join("\n"))
+    // Оракул O1 — після кожного прогону: його `afterEach` судив би всі прогони
+    // разом і тримав би їхні ядра в пам'яті до кінця пошуку.
+    await settle()
+    const reads = h.reads.finish()
+    if (reads.length > 0) throw new Error(`O1: ${reads.join("\n")}`)
   } finally {
+    h.reads.stop()
     h.core.close("disposed")
   }
 }
