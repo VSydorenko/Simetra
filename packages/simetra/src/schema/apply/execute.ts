@@ -32,6 +32,7 @@ import {
   neutralizeDefaultPrivileges,
   restoreDefaultPrivileges,
 } from "./default-privileges"
+import { foreignExecute, foreignExecuteDiagnostic } from "./foreign-execute"
 import { checkOwnerAttributes } from "./owner-gate"
 import {
   blindWarning,
@@ -747,6 +748,18 @@ export function timedTransaction(
  */
 type Mark = (phase: RehearsalPhase, step?: string) => void
 
+/** Відмова за переписом `EXECUTE` (спека `2026-12-25-sql-origin-design.md` §5.1). */
+async function refuseForeignExecute(
+  tx: ApplyTransaction,
+  plan: ExecutablePlan
+): Promise<void> {
+  const refusal = foreignExecuteDiagnostic(
+    await foreignExecute(tx, plan.scope.schemas),
+    "error"
+  )
+  if (refusal !== undefined) throw new AttemptStop("refused", [refusal])
+}
+
 /**
  * Одна спроба — оператори по черзі (спека промоції §7.2); номери фаз — у коментарях
  * нижче, порядок блоків — спека промоції §7.2 «Порядок транзакції».
@@ -793,6 +806,8 @@ async function runAttempt(
     // застосуванням) — відмова до першого кроку, у ledger нічого
     const ownerGate = await checkOwnerAttributes(tx)
     if (ownerGate !== undefined) throw new AttemptStop("refused", [ownerGate])
+    // До замірів і кроків даних: вони вже виконують SQL плану
+    await refuseForeignExecute(tx, plan)
   }
 
   // 1a. План побудовано для своєї ролі: від неї залежать замки (право на
@@ -1167,6 +1182,13 @@ async function runAttempt(
   if (o.mode === "rehearse") {
     phase("proof")
     await proveWithEngine(tx, plan, o.rehearsal, ownersDiffer, parse)
+  }
+
+  // 18а. Той самий перепис після всіх змін: функцію міг відкрити чи створити
+  // сам крок. Копія доказу чужих об'єктів цілі не має
+  if (o.mode !== "proof") {
+    phase("targetChecks")
+    await refuseForeignExecute(tx, plan)
   }
 
   // 19. Стан у тій самій транзакції. Marker отримує повний відбиток

@@ -118,6 +118,7 @@ import {
   type ImplicitLock,
   type TableLock,
 } from "./locks"
+import { foreignExecute, foreignExecuteDiagnostic } from "./foreign-execute"
 import { checkOwnerAttributes } from "./owner-gate"
 import { checkRoles } from "./platform-roles"
 import {
@@ -1002,6 +1003,15 @@ export async function buildPlan(
   const markerScope =
     state.status === "applied" ? state.marker.scope : undefined
   const scope = planScope(desired.scope, markerScope)
+
+  // 1б. Перепис `EXECUTE` (спека `2026-12-25-sql-origin-design.md` §5.1) — до
+  // першого запиту, що обчислює SQL теки чи запису промоції на цілі: відкат не
+  // скасовує дій функції поза транзакцією
+  const reachable = await dbs.reader.transaction(o.target, "rollback", (tx) =>
+    foreignExecute(tx, scope.schemas)
+  )
+  const foreignGate = foreignExecuteDiagnostic(reachable, "error")
+  if (foreignGate !== undefined) return refused([foreignGate])
 
   // 1а. Ролі, яким бажаний SQL дає гранти (платформні й зовнішні), — на цілі
   // до будь-якої тіні й до гілки промоції (спека designer

@@ -500,7 +500,7 @@ describe("buildPlan", () => {
                   ? localeAnswer(sql)
                   : sql.includes("AS bypassrls")
                     ? [{ bypassrls: true, superuser: false }]
-                    : sql.includes("pg_auth_members")
+                    : sql.includes("pg_auth_members") && !isCensus(sql)
                       ? [role(PLATFORM_ROLES.signalConsumer)]
                       : sql.includes("rolname AS name")
                         ? ((params?.[0] ?? []) as string[]).map((name) => ({
@@ -1145,6 +1145,9 @@ class ReachedLockRights extends Error {}
 /** Фейкова ціль дійшла до читання «сліпих» функцій (`readBlindFunctions`). */
 class ReachedBlindFunctions extends Error {}
 
+/** Перепис `EXECUTE`: фейкова ціль функцій поза текою не має. */
+const isCensus = (sql: string): boolean => sql.includes("function_rows AS (")
+
 /** Відповідь фейкової цілі на звірку мови сортування; `undefined` — інший запит. */
 function localeAnswer(
   sql: string,
@@ -1235,6 +1238,7 @@ async function fakeTarget(
     o.queries?.push(sql)
     const locale = localeAnswer(sql, o.locale)
     if (locale !== undefined) return locale
+    if (isCensus(sql)) return []
     if (sql.includes("pg_database"))
       return [{ major: 17, encoding: "UTF8", collate: "C", ctype: "C" }]
     if (sql.includes("server_version_num"))

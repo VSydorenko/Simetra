@@ -351,6 +351,8 @@ const SESSION = { search_path: '"$user", public', check_function_bodies: "on" }
 
 /** Мітка оператора для журналу: що саме виконав раннер. */
 function labelOf(sql: string): string | undefined {
+  // Перепис `EXECUTE` — першим: він називає й каталоги інших міток
+  if (sql.includes("function_rows AS (")) return "census"
   // Набір перевидання (фаза 12a) — до сліпих функцій: обидва запити
   // друкують `regprocedure`
   if (sql.includes("pg_get_functiondef(p.oid) AS definition"))
@@ -481,6 +483,8 @@ function fakeDb(script: Script = {}) {
         ): Promise<R[]> => {
           const label = labelOf(sql)
           if (label !== undefined) {
+            // Точка збереження каталожного шляху тут — частина перепису
+            if (label === "census") log.pop()
             log.push(label)
             params[label] = p
           }
@@ -671,6 +675,8 @@ describe("executePlan", () => {
       "server-version",
       // Власник без BYPASSRLS — відмова до будь-якого кроку
       "owner-gate",
+      // Функції поза текою — до замірів і кроків
+      "census",
       "role",
       "timeouts",
       "state",
@@ -713,6 +719,8 @@ describe("executePlan", () => {
       "fingerprint",
       "invalid",
       "fingerprint",
+      // 18а. Той самий перепис після змін, до стану
+      "census",
       "marker",
       "ledger",
       "COMMIT",
@@ -846,6 +854,8 @@ describe("executePlan", () => {
       "try-lock",
       "server-version",
       "owner-gate",
+      // Функції поза текою — до замірів і кроків
+      "census",
       "role",
       "ROLLBACK",
     ])
@@ -3741,6 +3751,7 @@ describe("executePlan", () => {
       "fingerprint",
       // Фаза 18: повний доказ двигуна — лише репетиція, після відбитка
       "extract",
+      "census",
       "marker",
       "ledger",
       "held-locks",
