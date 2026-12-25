@@ -100,6 +100,7 @@ and does not save until it is corrected.
 | Field | What to show |
 | --- | --- |
 | `lines` | the lines in this order; `key` names a line, `values` holds it by logical names |
+| `edited` | the entered lines are not saved yet: leaving the form would lose them |
 | `blocked` | why no line can be edited now; disable the inputs and show `lines.<reason>` |
 | `lineErrors` | the refusals of your parser: `lineErrors[key]?.[attribute]`, beside the cell |
 | `error` | the refusal of the server, above the section: it names no line |
@@ -118,6 +119,10 @@ The reason is one for every section of the record. While there is one, a `change
 call with any change of lines applies nothing, not even its header fields, and
 answers the reason for each change.
 
+Show `reread` ("Read again") whenever the state has it, at any `stage`. When the
+save succeeded but the read of its lines failed, `blocked` stays `"saving"`, also
+at `stage: "existing"`, and without the button the user cannot ask for them again.
+
 Ask `isUnknownValue(line.values, name)` from `simetra/data` before you show an
 empty cell. `true` means that the server sent a value this version of the
 application does not know, such as a new enumeration label: show `value.unknown`.
@@ -130,15 +135,16 @@ Resolve every text with `resolveText(key, { locale })`, a refusal with
 
 The state tells what is offered: an action that is `undefined` is not available.
 
-- `stage: "checking"`: the document may be on the server and is being read. Offer
-  `reread` when the state has it.
+- `stage: "checking"`: the document may be on the server and is being read.
 - `stage: "new"` with an error: the document is not there. A save repeats the
   attempt with the same keys: one document, every line once.
-- `state: "conflict"`: the document is there, and the user changed something after
-  the attempt. For each section with `server`, `{ read: false }` means that the
-  server lines are still being read; otherwise show `server.lines` and
-  `server.differences` (`enteredOnly`, `serverOnly`, `changed`, `reordered`). A
-  difference with `serverUnknown` is an unknown value, not an empty one.
+- `state: "conflict"`: the document is there, and the server row differs from what
+  the form holds: the user changed something after the attempt, `beforeWrite`
+  changed what a repeated attempt had sent, or someone else changed the row. For
+  each section with `server`, `{ read: false }` means that the server lines are
+  still being read; otherwise show `server.lines` and `server.differences`
+  (`enteredOnly`, `serverOnly`, `changed`, `reordered`). A difference with
+  `serverUnknown` is an unknown value, not an empty one.
 
 While the entered lines differ, `transfer` is not available and `cancel`, "Take
 server version", drops them. Say so before the user presses it:

@@ -241,7 +241,8 @@ export interface FormState extends Pick<
   readonly acknowledge: (() => boolean) | undefined
   /**
    * «Read again»: the read after an attempt did not succeed. `checking` — of
-   * the row; `existing` — of the lines, which are locked until they are read.
+   * the row or its lines; `existing` — of the lines, which stay locked
+   * (`saving`) until they are read. Offer it at any stage that has it.
    */
   readonly reread: (() => boolean) | undefined
 }
