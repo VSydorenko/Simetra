@@ -1344,8 +1344,8 @@ describe("useCardDraft — перечитування і відмова стан
     expect(storeAhead(o.c)).toBeNull()
     expect(button(o.c, "action.refreshCard")).toBeUndefined()
     gate.failing = false
-    // Новіша шапка приходить на одне читання раніше, ніж картка знімає збій:
-    // його знімає перечитування ключа, яке йде слідом.
+    // Нову шапку може принести читання ТЧ, а збій знімає власне перечитування
+    // шапки, яке йде окремо: сама новіша шапка ще не кінець.
     await act(() =>
       vi.waitFor(() => {
         expect(storeAhead(o.c)).not.toBeNull()
