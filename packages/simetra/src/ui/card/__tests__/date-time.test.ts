@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent } from "@testing-library/react"
 import { createElement } from "react"
 import { afterEach, beforeAll, describe, expect, it } from "vitest"
+import { en } from "simetra/ui/model"
 import type { DataRuntime } from "../../../data/runtime/runtime"
 import { stubDialog } from "../../__tests__/dialog-stub"
 import { useProcessZone } from "../../fields/__tests__/zone.support"
@@ -59,5 +60,107 @@ describe("показ моменту в хостах", () => {
         o.c.querySelector('[data-row-key] [data-field="at"]')?.textContent
       ).toBe("2026-12-31 23:30")
     })
+  })
+})
+
+describe("поле дати в картці", () => {
+  const type = (o: Awaited<ReturnType<typeof openMoment>>, value: string) =>
+    act(() => void fireEvent.change(o.input(), { target: { value } }))
+  // Недописане знає лише справжній браузер: у jsdom його ставить тест.
+  const partial = (input: HTMLInputElement) =>
+    Object.defineProperty(input, "validity", { value: { badInput: true } })
+  const canSave = (o: Awaited<ReturnType<typeof openMoment>>) =>
+    o.button("action.save")!.getAttribute("aria-disabled") !== "true"
+
+  it("«31 грудня, 23:30» іде моментом поясу проєкту", async () => {
+    const o = await openMoment(CardHost, null, runtimes)
+    type(o, "2026-12-31T23:30")
+    await o.press("action.save")
+    expect(o.writes()).toEqual([NEW_YEAR_EVE])
+    expect(o.input().value).toBe("2026-12-31T23:30")
+  })
+
+  it("недописана дата нічого не пише; відмова переживає розмонтування поля, «Скасувати» її знімає", async () => {
+    const o = await openMoment(CardHost, NEW_YEAR_EVE, runtimes)
+    partial(o.input())
+    type(o, "")
+    expect(o.refusal()).toBe(en["value.dateUnfinished"])
+    expect(o.input().value).toBe("")
+    expect(canSave(o)).toBe(false)
+    await o.press("action.save")
+    expect(o.writes()).toEqual([])
+
+    await act(() => o.events.rightsNarrowed({ hold: true }))
+    await o.flush()
+    expect(o.input()).toBeNull()
+    await act(() => o.events.release())
+    await o.flush()
+    expect(o.input().value).toBe("2026-12-31T23:30")
+    expect(o.refusal()).toBe(en["value.dateUnfinished"])
+    expect(canSave(o)).toBe(false)
+
+    await o.press("action.cancel")
+    expect(o.refusal()).toBeNull()
+    expect(o.input().value).toBe("2026-12-31T23:30")
+    expect(o.writes()).toEqual([])
+  })
+
+  it("«Скасувати» прибирає недописане, коли поле не розмонтовували", async () => {
+    const o = await openMoment(CardHost, NEW_YEAR_EVE, runtimes)
+    partial(o.input())
+    type(o, "")
+    await o.press("action.cancel")
+    expect(o.input().value).toBe("2026-12-31T23:30")
+    expect(o.refusal()).toBeNull()
+  })
+
+  it("порожнє поле, дописане частково: Ctrl із фокусом у полі вже закриває збереження решти", async () => {
+    const o = await openMoment(CardHost, null, runtimes)
+    const title = o.c.querySelector('input[data-field="title"]')!
+    act(() => void fireEvent.change(title, { target: { value: "mine" } }))
+    expect(canSave(o)).toBe(true)
+    partial(o.input())
+    act(
+      () => void fireEvent.keyDown(o.input(), { key: "Control", ctrlKey: true })
+    )
+    expect(o.refusal()).toBe(en["value.dateUnfinished"])
+    expect(canSave(o)).toBe(false)
+  })
+
+  it("неіснуючий час: причина біля поля, запису немає, текст переживає розмонтування", async () => {
+    const o = await openMoment(CardHost, NEW_YEAR_EVE, runtimes)
+    type(o, "2026-03-29T03:30")
+    expect(o.refusal()).toBe(en["value.timeNonexistent"])
+    expect(canSave(o)).toBe(false)
+    await act(() => o.events.rightsNarrowed({ hold: true }))
+    await o.flush()
+    await act(() => o.events.release())
+    await o.flush()
+    expect(o.input().value).toBe("2026-03-29T03:30")
+    expect(o.refusal()).toBe(en["value.timeNonexistent"])
+    type(o, "2026-03-29T04:30")
+    expect(o.refusal()).toBeNull()
+    await o.press("action.save")
+    expect(o.writes()).toEqual(["2026-03-29T01:30:00Z"])
+  })
+
+  it("«Взяти серверне», а тоді той самий час — новий момент цілим", async () => {
+    const o = await openMoment(
+      CardHost,
+      "2026-07-15T10:00:07.120456Z",
+      runtimes
+    )
+    type(o, "2026-08-15T13:00")
+    await o.foreign({ at: "2026-07-15T10:00:07.120999Z" })
+    await o.press("action.save")
+    await o.press("action.takeServer")
+    expect(o.input().value).toBe("2026-07-15T13:00:07.12")
+    type(o, "2026-08-15T13:00")
+    type(o, "2026-07-15T13:00:07.12")
+    await o.press("action.save")
+    expect(o.writes()).toEqual([
+      "2026-08-15T10:00:00Z",
+      "2026-07-15T10:00:07.120999Z",
+    ])
   })
 })
