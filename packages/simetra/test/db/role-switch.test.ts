@@ -115,6 +115,12 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
     within: ["loginSettingSql"],
   },
   {
+    file: "packages/simetra/src/schema/apply/foreign-execute.ts",
+    reason:
+      "the REVOKE the refusal prints for a grant by another role than the owner: the text is never executed by the platform",
+    within: ["revokeSql"],
+  },
+  {
     file: "packages/designer/src/schema-engine/apply-database.ts",
     reason: "ApplyDatabase.statement runs without a start role (ПГ-2a)",
   },
@@ -160,6 +166,7 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
     "packages/simetra/src/compiler/__tests__/mechanics-units.test.ts",
     "packages/simetra/src/compiler/__tests__/fixtures/platform-catalog-forms.ts",
     "packages/simetra/src/schema/apply/__tests__/execute.test.ts",
+    "packages/simetra/src/schema/apply/__tests__/foreign-execute.test.ts",
     "packages/simetra/src/schema/apply/__tests__/platform-roles.test.ts",
     "packages/simetra/src/schema/apply/__tests__/postgres-cluster.test.ts",
     "packages/simetra/src/schema/apply/__tests__/state.test.ts",

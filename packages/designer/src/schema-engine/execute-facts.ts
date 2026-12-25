@@ -1,10 +1,12 @@
 import type pg from "pg"
 import { PLATFORM_ROLES, PROVIDER_API_ROLES } from "simetra/model"
-import type {
-  EngineScope,
-  ExecuteCrossCheckFailure,
-  ExecuteFacts,
-  FunctionExecuteFact,
+import {
+  reachingGrantsSql,
+  roleReachSql,
+  type EngineScope,
+  type ExecuteCrossCheckFailure,
+  type ExecuteFacts,
+  type FunctionExecuteFact,
 } from "simetra/schema"
 
 /**
@@ -21,12 +23,13 @@ export function profileRoles(): string[] {
  * `$1` — схеми межі, `$2` — ролі профілю.
  *
  * Виведення — лише з рядків каталогу, прочитаних `SELECT` у знімку
- * транзакції (`pg_proc`, `pg_namespace`, `pg_roles`, `pg_auth_members`):
+ * транзакції (`pg_proc`, `pg_namespace`, `pg_roles`, `pg_auth_members`,
+ * `pg_database`):
  * функції каталожного кешу (`has_*_privilege`, `to_regrole`, `pg_get_userbyid`)
  * бачать свіжіший стан, ніж знімок `REPEATABLE READ`. Межа виведення — ролі
  * профілю як кандидати у викликачі, а не вся семантика Postgres: `PUBLIC`,
  * власник (запис типового ACL), суперкористувач і членство з `inherit_option`
- * (рекурсивно). `has_function_privilege` і `has_schema_privilege` лишаються
+ * чи неявне в `pg_database_owner` (рекурсивно, `roleReachSql`). `has_function_privilege` і `has_schema_privilege` лишаються
  * звіркою семантики виведення (`observed*`); зміни стану між знімком і
  * свіжим каталогом ловить відбиток прав (`FINGERPRINT_SQL`).
  *
@@ -38,12 +41,7 @@ with recursive roles as (
   select r.name, x.oid, coalesce(x.rolsuper, false) as superuser
   from unnest($2::text[]) as r(name)
   left join pg_roles x on x.rolname = r.name
-), reach(role_name, oid) as (
-  select name, oid from roles where oid is not null
-  union
-  select reach.role_name, m.roleid
-  from reach join pg_auth_members m on m.member = reach.oid and m.inherit_option
-), scoped as (
+), ${roleReachSql("roles")}, scoped as (
   select p.oid, n.oid as nsp, n.nspname, p.proname, p.proowner,
          coalesce(p.proacl, acldefault('f', p.proowner)) as facl,
          coalesce(n.nspacl, acldefault('n', n.nspowner)) as nacl
@@ -71,18 +69,12 @@ select
   ), '[]'::jsonb) as acl,
   coalesce((
     select jsonb_object_agg(r.name,
-      r.superuser or exists (
-        select 1 from aclexplode(s.facl) a
-        where a.privilege_type = 'EXECUTE'
-          and (a.grantee = 0 or a.grantee in (select oid from reach where role_name = r.name))))
+      r.superuser or exists (${reachingGrantsSql({ acl: "s.facl", privilege: "EXECUTE", role: "r.oid" })}))
     from roles r where r.oid is not null
   ), '{}'::jsonb) as "executeByRole",
   coalesce((
     select jsonb_object_agg(r.name,
-      r.superuser or exists (
-        select 1 from aclexplode(s.nacl) a
-        where a.privilege_type = 'USAGE'
-          and (a.grantee = 0 or a.grantee in (select oid from reach where role_name = r.name))))
+      r.superuser or exists (${reachingGrantsSql({ acl: "s.nacl", privilege: "USAGE", role: "r.oid" })}))
     from roles r where r.oid is not null
   ), '{}'::jsonb) as "schemaUsageByRole",
   coalesce((
