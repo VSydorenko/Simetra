@@ -1625,7 +1625,8 @@ export function createOverlay(deps: {
 
   /**
    * The cells of the entry against one row (`client-write.md` «`update`: база — клітинки й
-   * версія»): `diverged` — a cell not equal to the row; `checked` — every
+   * версія»): `diverged` — a cell not equal to the row,
+   * or a value of the row the catalog does not know; `checked` — every
    * cell compared (a field the row lacks, or that `fresh` refuses, checks
    * nothing); the version and its epoch are the row's only when every cell is
    * checked, else the mutation's own.
@@ -1655,7 +1656,10 @@ export function createOverlay(deps: {
     let checked = 0
     for (const [field, cell] of entry.cells) {
       if (!Object.hasOwn(row.values, field) || !fresh(field)) continue
-      if (!equalValue(row.values[field], cell))
+      const value = row.values[field]
+      // Невідоме каталогу (`undefined`) не дорівнює нічому, навіть такій самій
+      // клітинці: за нею може стояти інше чуже значення.
+      if (value === undefined || !equalValue(value, cell))
         return { ...caller, diverged: true }
       checked++
     }

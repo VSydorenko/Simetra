@@ -787,11 +787,12 @@ describe("catalog command core", () => {
   it("fields: previousVersion is the locked version after a foreign change of another field", async () => {
     const read = await versionOf("K1")
     const client = tx.client()
+    const watcher = randomUUID()
     await client.query("SAVEPOINT foreign_change")
     try {
       await client.query(
         `UPDATE public.${TICKET_TABLE} SET watchers = ARRAY[$2]::uuid[] WHERE id = $1`,
-        [key("K1"), randomUUID()]
+        [key("K1"), watcher]
       )
       const locked = await versionOf("K1")
       expect(locked).not.toBe(read)
@@ -807,6 +808,12 @@ describe("catalog command core", () => {
       expect((result as { row: { version: string } }).row.version).not.toBe(
         locked
       )
+      // Поле поза командою лишається чужим: його значення клієнт міг не знати.
+      const { rows } = await client.query(
+        `SELECT watchers = ARRAY[$2]::uuid[] AS kept FROM public.${TICKET_TABLE} WHERE id = $1`,
+        [key("K1"), watcher]
+      )
+      expect(rows).toEqual([{ kept: true }])
     } finally {
       await client.query("ROLLBACK TO SAVEPOINT foreign_change")
     }

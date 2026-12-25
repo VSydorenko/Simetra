@@ -73,7 +73,9 @@ export interface CardSnapshot {
    * The same answer for one field, the one fact that says whether the field
    * may be edited: `"stale-field"` for a field older than the row and for a
    * lazy field not read yet (absent from `row.values`; {@link writable}
-   * ignores it). The function is stable for one snapshot.
+   * ignores it); `"stale-client"` for a field whose value the loaded catalog
+   * does not know (an own `undefined` in `row.values`): only a reload of the
+   * page makes it editable, the other fields are not affected. The function is stable for one snapshot.
    */
   fieldWritable(field: string): WritableAnswer
   /** `writable === "ok"`. */

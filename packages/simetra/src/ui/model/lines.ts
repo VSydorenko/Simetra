@@ -53,7 +53,7 @@ export interface LinesComparison {
   readonly reordered: boolean
 }
 
-/** Значення поля; `undefined` — рядок його не несе. */
+/** Значення поля; `undefined` — рядок його не несе чи каталог його не знає. */
 // Лише власне поле: ім'я реквізиту може збігтися з полем прототипу.
 const valueOf = (line: Line, name: string): unknown =>
   Object.hasOwn(line, name) ? line[name] : undefined
@@ -118,8 +118,8 @@ export function compareLines(
       const { name } = attribute
       const x = valueOf(a, name) ?? null
       const y = valueOf(b, name)
-      // Декодер викинув значення, якого каталог клієнта не знає (`wire.ts`,
-      // `ABSENT`); справжній NULL приходить як `null`.
+      // Декодер дає `undefined` значенню, якого каталог клієнта не знає
+      // (`wire.ts::decodeInto`); справжній NULL приходить як `null`.
       if (y === undefined) return [{ name, entered: x, serverUnknown: true }]
       return sameFieldValue(attribute, x, y)
         ? []
