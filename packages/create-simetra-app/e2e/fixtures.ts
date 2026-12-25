@@ -29,6 +29,7 @@ import {
   appServerEnv,
   buildTemplate,
   prepareDatabase,
+  simetraOf,
   startServer,
   stopServer,
   waitReady,
@@ -55,7 +56,6 @@ import {
 import { s3ConfigOf, s3Of, type S3ClientLike } from "../../simetra/test/db/s3"
 import { INSTANCE_MARKER_KEY } from "simetra/server"
 import { RUNTIME_CATALOG } from "../template/scripts/db-setup-steps.mjs"
-import { runSimetra } from "../template/scripts/run-process.mjs"
 import {
   runObjectPatterns,
   runTag,
@@ -319,7 +319,7 @@ async function bringUp(
     ],
   }
   const seeded = await seedStand(
-    databasePorts({ dsns, origin, secret, runtime }),
+    databasePorts({ dsns, origin, secret, runtime, root }),
     spec
   )
   const users = {} as App["users"]
@@ -417,6 +417,7 @@ async function bringUp(
     // Перша прив'язка — командою оператора `simetra files-bind`, як після
     // `db:setup`: без неї завантаження дають `no-binding`. Причину відмови
     // команда друкує сама, як оператору
+    const runSimetra = await simetraOf(root)
     const code = await runSimetra(
       ["files-bind", RUNTIME_CATALOG],
       serverEnv.SIMETRA_RUNTIME_DATABASE_URL ?? "",

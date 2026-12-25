@@ -122,6 +122,17 @@ export function authSchemaSql(authRole: string): string[] {
 }
 
 /**
+ * `runSimetra` самого `root`: команда стартує з його теки, тож відносні шляхи
+ * (метадані, каталог рантайму) ведуть у цей застосунок, а не в шаблон.
+ */
+export async function simetraOf(root: string) {
+  const { runSimetra } = (await import(
+    pathToFileURL(join(root, "scripts/run-process.mjs")).href
+  )) as typeof import("../../template/scripts/run-process.mjs")
+  return runSimetra
+}
+
+/**
  * База розробника тим самим `runDbSetup`, що й `scripts/db-setup.mjs`
  * (міграція Better Auth, `plan`, `apply --yes`), і ознака
  * `simetra.environment = 'development'` рівня бази. Крок `simetra roles`
