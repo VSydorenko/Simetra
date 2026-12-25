@@ -348,9 +348,9 @@ CREATE POLICY invoices_insert ON app.invoices FOR INSERT TO simetra_user
 - **Policies that protect nothing.** Check yourself: a table with policies has
   `ENABLE ROW LEVEL SECURITY` (else Postgres ignores them), and no write check is
   always true (`WITH CHECK (true)` accepts a row of any tenant).
-- **Pinned agents.** A scope pin does not narrow a verbatim policy. Narrow the
-  function yourself, with one more conjunct:
-  `AND m.team_id IN (SELECT simetra.rights_scope_set('<scope kind id>'::uuid))`.
+- **Agents.** A session with the `act` claim neither reads nor writes the rows of
+  an adopted table, whatever your policies say. To give agents access, move the
+  table to a kind (`promote`).
 
 **Moving functions.** `introspect` writes the folder even when a policy helper
 is not a policy function yet. Put its `CREATE FUNCTION <schema>.f()` into
