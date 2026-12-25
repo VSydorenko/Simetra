@@ -350,11 +350,13 @@ export async function runModel(
 }
 
 /**
- * Хвіст і повтори за польотом, що осів: крок часу осаджує політ межею часу
+ * Читання, які пускає осідання польоту: крок часу осаджує політ межею часу
  * читання, і вони йдуть тим самим кроком. Планувальник їх не починає, а на
  * прихованій вкладці їх допускає сам шлюз (`sync/admission.ts`, рядки 1 і 13).
  */
-const AFTER_FLIGHT: ReadonlySet<string> = new Set(["R15", "R16", "R17"])
+const AFTER_FLIGHT: ReadonlySet<string> = new Set([
+  ...["R10", "R12", "R15", "R16", "R17"],
+])
 /** Кроки, які людина й застосунок не роблять: ланцюг повторів вони не починають. */
 const NO_ACTION: ReadonlySet<Step["t"]> = new Set(["time", "due", "answer"])
 
@@ -5036,11 +5038,13 @@ export async function runModelOn(
         // кроку зараховано названому сигналом (бюджет приймача).
         if (bySignal(sub, false)) continue
         // Читання, яке запустив планувальник (чи `resume()`).
-        if (s.t !== "resume" && hiddenAtStart && !core.visible)
-          for (const a of ownAttempts.slice(attemptsAtStart)) {
+        if (s.t !== "resume" && hiddenAtStart && !core.visible) {
+          const inStep = ownAttempts.slice(attemptsAtStart)
+          const settled = inStep.some((a) => a.phase === "settled")
+          for (const a of inStep) {
             if (a.phase !== "started" || a.kind !== "reread") continue
             if (a.target.id !== sub.targetId) continue
-            if (!AFTER_FLIGHT.has(a.site))
+            if (!settled || !AFTER_FLIGHT.has(a.site))
               fail(label, "a read started by the scheduler on a hidden tab")
             // Одне читання, що стояло за польотом, — законне; наступне без нової
             // дії — ланцюг, який на прихованій вкладці не скінчиться ніколи.
@@ -5048,6 +5052,7 @@ export async function runModelOn(
               fail(label, "repeats follow one another on a hidden tab")
             hiddenTails.add(sub.targetId)
           }
+        }
         if (s.t !== "resume" && exhaustedAtStart.has(sub))
           fail(label, "a read started by the scheduler after the discard limit")
         const was = dueAtStart.get(sub)!

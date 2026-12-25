@@ -407,6 +407,50 @@ describe("core model regressions", () => {
     )
   })
 
+  it("holders of hidden values re-read after a flight timed out on a hidden tab are not reads of the scheduler", async () => {
+    // Сид 748179930, широкі вигляди: політ, що осів, пустив читання R10.
+    const steps: Step[] = [
+      { t: "slow", v: 0 },
+      { t: "churn", v: 0, scroll: true },
+      { t: "rights", what: "narrow", object: 0, scope: 0 },
+      { t: "suspend" },
+      { t: "time", ms: 5000 },
+      { t: "onMutation", pick: 0, what: "edit" },
+      { t: "sub", v: 15 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "edit", k: 0, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "refresh", v: 0, showNew: false },
+      { t: "churn", v: 0, scroll: true },
+      { t: "time", ms: 5000 },
+    ]
+    await withJitter(748179930, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
   // Ж3 й І-поле (сид 489014929, #1442): рядок зник, і стерту відмову покрила
   // новіша правка. `run` іншого ключа прийшов у тому самому кроці, і обидва
   // судді звіряли журнал раніше, ніж датували стирання.
