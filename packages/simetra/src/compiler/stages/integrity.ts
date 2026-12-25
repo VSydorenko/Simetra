@@ -2372,6 +2372,9 @@ function checkPosting(
         if (!parsed.ok) return undefined
         let valid = true
         walkExpr(parsed.expr, (node) => {
+          if (node.type === "name") {
+            throw new Error("internal: bare name in a movement expression")
+          }
           const code =
             fromDocument && node.type === "field" && node.base === "row"
               ? "posting.row-in-document-source"

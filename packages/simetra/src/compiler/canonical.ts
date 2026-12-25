@@ -487,6 +487,8 @@ function canonicalExpr(expr: Expr, resolve: Resolve): unknown {
         left: canonicalExpr(expr.left, resolve),
         right: canonicalExpr(expr.right, resolve),
       }
+    case "name":
+      throw new Error("internal: bare name in a movement expression")
     default:
       // Літерали: усе, крім позицій.
       return Object.fromEntries(

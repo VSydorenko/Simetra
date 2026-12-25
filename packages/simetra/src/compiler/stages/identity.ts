@@ -2049,7 +2049,9 @@ function resolveMovements(
       if (!parsed.ok) return
       const pointer = toPointer([...base.split("/").slice(1), ...path])
       walkExpr(parsed.expr, (node) => {
-        if (node.type === "field") {
+        if (node.type === "name") {
+          throw new Error("internal: bare name in a movement expression")
+        } else if (node.type === "field") {
           const inRow = node.base === "row"
           resolveField(
             inRow

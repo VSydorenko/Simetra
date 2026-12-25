@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { parseExpression, walkExpr, type Expr } from "../posting"
+import { parseExpression, walkExpr, type Expr, type ExprForm } from "../posting"
 
 function ok(text: string): Expr {
   const result = parseExpression(text)
@@ -175,5 +175,66 @@ describe("walkExpr", () => {
       "number",
       "sum",
     ])
+  })
+})
+
+describe("parseExpression with names allowed", () => {
+  const forms: ReadonlySet<ExprForm> = new Set([
+    "name",
+    "number",
+    "arithmetic",
+    "negation",
+  ])
+  const parse = (text: string) => parseExpression(text, forms)
+
+  it("parses bare names with arithmetic", () => {
+    expect(parse("-(closing - opening) / opening * 100")).toMatchObject({
+      ok: true,
+      expr: { type: "binary", op: "*" },
+    })
+  })
+
+  it("name carries its own span inside parentheses", () => {
+    const text = "1 + ( Closing )"
+    const result = parse(text)
+    if (!result.ok) throw new Error(result.message)
+    const spans: string[] = []
+    walkExpr(result.expr, (node) => {
+      if (node.type === "name") {
+        spans.push(text.slice(node.nameSpan.start, node.nameSpan.end))
+        expect(node.name).toBe("Closing")
+      }
+    })
+    expect(spans).toEqual(["Closing"])
+  })
+
+  it.each([
+    ["a + doc.x", 4],
+    ["row.x", 0],
+    ["a + sum(goods.amount)", 4],
+    ["count(goods)", 0],
+    ["a = b", 2],
+    ["a <= 1", 2],
+    ["a and b", 2],
+    ["a or b", 2],
+    ["not a", 0],
+    ["a * 't'", 4],
+    ["a + null", 4],
+    ["True", 0],
+    ["a + or", 4],
+    ["-not", 1],
+  ])("rejects %s at offset %i", (text, offset) => {
+    expect(parse(text)).toMatchObject({ ok: false, offset })
+  })
+})
+
+describe("parseExpression without names", () => {
+  it("rejects a bare name with its place", () => {
+    expect(parseExpression("1 + closing")).toEqual({
+      ok: false,
+      offset: 4,
+      message:
+        'Unknown identifier "closing"; expected doc.<field>, row.<field>, sum(...) or count(...)',
+    })
   })
 })

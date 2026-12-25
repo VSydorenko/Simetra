@@ -538,6 +538,8 @@ class ExpressionTranslator {
       case "sum":
       case "count":
         return resolve(expr)[0]!
+      case "name":
+        throw new Error("internal: bare name in a movement expression")
       case "number":
         return expr.value
       case "string":

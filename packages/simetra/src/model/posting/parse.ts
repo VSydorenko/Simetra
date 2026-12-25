@@ -1,4 +1,4 @@
-import type { BinaryOp, Expr, ParseResult, Span } from "./ast"
+import type { BinaryOp, Expr, ExprForm, ParseResult, Span } from "./ast"
 
 type TokenKind = "ident" | "number" | "string" | "op" | "eof"
 
@@ -28,6 +28,21 @@ const COMPARISON_OPS: ReadonlySet<string> = new Set([
   "<=",
   ">",
   ">=",
+])
+
+/** Форми конструктора рухів — типові: голого імені в ньому немає. */
+const MOVEMENT_FORMS: ReadonlySet<ExprForm> = new Set([
+  "field",
+  "sum",
+  "count",
+  "number",
+  "string",
+  "boolean",
+  "null",
+  "arithmetic",
+  "negation",
+  "comparison",
+  "logic",
 ])
 
 const IDENT_START = /[A-Za-z_]/
@@ -105,7 +120,10 @@ function tokenize(text: string): Token[] {
 class Parser {
   private pos = 0
 
-  constructor(private readonly tokens: Token[]) {}
+  constructor(
+    private readonly tokens: Token[],
+    private readonly forms: ReadonlySet<ExprForm>
+  ) {}
 
   private get current(): Token {
     return this.tokens[this.pos] as Token
@@ -135,6 +153,15 @@ class Parser {
     const token = this.current
     throw new ParseError(
       `Expected ${expected}, found ${this.describe(token)}`,
+      token.start
+    )
+  }
+
+  /** Відмова на токені, що вводить форму, — до розбору її аргументів. */
+  private allow(form: ExprForm, token: Token): void {
+    if (this.forms.has(form)) return
+    throw new ParseError(
+      `"${token.text}" is not allowed in this expression`,
       token.start
     )
   }
@@ -169,7 +196,7 @@ class Parser {
   private parseOr(): Expr {
     let left = this.parseAnd()
     while (this.isKeyword("or")) {
-      this.advance()
+      this.allow("logic", this.advance())
       left = this.binary("or", left, this.parseAnd())
     }
     return left
@@ -178,7 +205,7 @@ class Parser {
   private parseAnd(): Expr {
     let left = this.parseNot()
     while (this.isKeyword("and")) {
-      this.advance()
+      this.allow("logic", this.advance())
       left = this.binary("and", left, this.parseNot())
     }
     return left
@@ -187,6 +214,7 @@ class Parser {
   private parseNot(): Expr {
     if (this.isKeyword("not")) {
       const op = this.advance()
+      this.allow("logic", op)
       const operand = this.parseNot()
       return {
         type: "unary",
@@ -203,7 +231,7 @@ class Parser {
     const left = this.parseAdditive()
     const token = this.current
     if (token.kind === "op" && COMPARISON_OPS.has(token.text)) {
-      this.advance()
+      this.allow("comparison", this.advance())
       return this.binary(token.text as BinaryOp, left, this.parseAdditive())
     }
     return left
@@ -212,7 +240,9 @@ class Parser {
   private parseAdditive(): Expr {
     let left = this.parseMultiplicative()
     while (this.isOp("+") || this.isOp("-")) {
-      const op = this.advance().text as BinaryOp
+      const token = this.advance()
+      this.allow("arithmetic", token)
+      const op = token.text as BinaryOp
       left = this.binary(op, left, this.parseMultiplicative())
     }
     return left
@@ -221,7 +251,9 @@ class Parser {
   private parseMultiplicative(): Expr {
     let left = this.parseUnary()
     while (this.isOp("*") || this.isOp("/")) {
-      const op = this.advance().text as BinaryOp
+      const token = this.advance()
+      this.allow("arithmetic", token)
+      const op = token.text as BinaryOp
       left = this.binary(op, left, this.parseUnary())
     }
     return left
@@ -230,6 +262,7 @@ class Parser {
   private parseUnary(): Expr {
     if (this.isOp("-")) {
       const op = this.advance()
+      this.allow("negation", op)
       const operand = this.parseUnary()
       return {
         type: "unary",
@@ -245,7 +278,7 @@ class Parser {
   private parsePrimary(): Expr {
     const token = this.current
     if (token.kind === "number") {
-      this.advance()
+      this.allow("number", this.advance())
       return {
         type: "number",
         value: token.text,
@@ -254,7 +287,7 @@ class Parser {
       }
     }
     if (token.kind === "string") {
-      this.advance()
+      this.allow("string", this.advance())
       return {
         type: "string",
         value: token.value ?? "",
@@ -276,7 +309,7 @@ class Parser {
   private parseWord(token: Token): Expr {
     const word = token.text.toLowerCase()
     if (word === "true" || word === "false") {
-      this.advance()
+      this.allow("boolean", this.advance())
       return {
         type: "boolean",
         value: word === "true",
@@ -285,11 +318,11 @@ class Parser {
       }
     }
     if (word === "null") {
-      this.advance()
+      this.allow("null", this.advance())
       return { type: "null", start: token.start, end: token.end }
     }
     if (word === "sum") {
-      this.advance()
+      this.allow("sum", this.advance())
       this.expectOp("(")
       const section = this.expectIdent("a tabular section name")
       this.expectOp(".")
@@ -306,7 +339,7 @@ class Parser {
       }
     }
     if (word === "count") {
-      this.advance()
+      this.allow("count", this.advance())
       this.expectOp("(")
       const section = this.expectIdent("a tabular section name")
       const close = this.expectOp(")")
@@ -320,7 +353,7 @@ class Parser {
     }
     // doc/row — ключові слова, тож регістр не важить; імена реквізитів і ТЧ чутливі.
     if (word === "doc" || word === "row") {
-      this.advance()
+      this.allow("field", this.advance())
       this.expectOp(".")
       const name = this.expectIdent("a field name")
       return {
@@ -330,6 +363,20 @@ class Parser {
         fieldSpan: spanOf(name),
         start: token.start,
         end: name.end,
+      }
+    }
+    if (this.forms.has("name")) {
+      // Слова граматики не стають іменами за жодного набору форм.
+      if (word === "and" || word === "or" || word === "not") {
+        return this.fail("an expression")
+      }
+      this.advance()
+      return {
+        type: "name",
+        name: token.text,
+        nameSpan: spanOf(token),
+        start: token.start,
+        end: token.end,
       }
     }
     throw new ParseError(
@@ -343,10 +390,16 @@ function spanOf(token: Token): Span {
   return { start: token.start, end: token.end }
 }
 
-/** Розбирає вираз конструктора рухів; помилка несе зміщення в `text`. */
-export function parseExpression(text: string): ParseResult {
+/**
+ * Розбирає вираз; помилка несе зміщення в `text`. `forms` — що дозволяє
+ * споживач; без нього це вираз конструктора рухів.
+ */
+export function parseExpression(
+  text: string,
+  forms: ReadonlySet<ExprForm> = MOVEMENT_FORMS
+): ParseResult {
   try {
-    return { ok: true, expr: new Parser(tokenize(text)).parse() }
+    return { ok: true, expr: new Parser(tokenize(text), forms).parse() }
   } catch (error) {
     if (error instanceof ParseError) {
       return { ok: false, message: error.message, offset: error.offset }
