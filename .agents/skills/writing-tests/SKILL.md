@@ -37,6 +37,11 @@ touch it (§ 6).
   known-limitation line in its spec, not a test. The oracle is the spec,
   never "what `main` does now": a refactor proves itself with the existing
   behaviour tests, without a characterization copy of the old behaviour.
+- **A plan lists its checks before code**, one row each: rule — harm when it
+  breaks — the one cheapest level that sees it. A test outside the list needs a
+  reason, also when a reviewer asks for it. Rights, the database and data loss
+  get full rigor; a screen gets one browser pass and a few tests per unit.
+  Existing tests are cut only in files the task touches.
 - Run a mutation with `run-tests <level> --mutate … --filter …` (or
   `--mutations <file.json>`): it mutates, runs and puts the file back, and its
   `next:` line is the PR-table row. The implementer mutates in its task
@@ -112,6 +117,10 @@ only where neither can state the rule.
 - it has a positive control: files scanned > 0 and targets found > 0;
 - it derives its inventory (entries, anchors, helpers) from the code; a
   hand-written list holds only exceptions, each with its reason;
+- a table that repeats a fact of another owner is built from that owner's
+  output, and its oracle reads an independent source (the compiled model), with
+  positive and negative cases; exceptions are checked for equality with the
+  full set, or come from a registry fact;
 - a header comment states its guarantee boundary and threat model: it catches
   an accidental regression, not a deliberate bypass written in this repo, so a
   bypass built on purpose in a scratch file is not a major finding;

@@ -80,7 +80,9 @@ machine's sessions — never facts that already live in specs or skills.
 - **agent-kit** — the owner's plugin, installed per machine; its plugin map
   lists every stage → skill, agent, script; the project profile is
   `.agents/kit.profile.json`. The project has no agents or commands of its
-  own; a kit gap goes to agent-kit through `/agent-kit:retro`, run by the owner.
+  own; a kit gap becomes an issue with the label `pattern` in
+  `VSydorenko/agent-kit` at once (form: skill `agent-kit:retro`, reference
+  "contribute").
 - **A new slash command** carries its guarantees in frontmatter, not prose:
   `disallowed-tools: Edit Write NotebookEdit` (no code),
   `disable-model-invocation: true` (human-only), `model: sonnet` (mechanics),
