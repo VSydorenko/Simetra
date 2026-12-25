@@ -19,6 +19,7 @@ import type {
   CatalogEntry,
   CatalogEntrySection,
   CatalogIndex,
+  CommandError,
 } from "simetra/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
@@ -39,7 +40,11 @@ import {
 import {
   draftOwner,
   isTabularTooLarge,
+  type CardDraftState,
+  type FormController,
+  type FormState,
   type MessageKey,
+  type ShownRow,
 } from "simetra/ui/model"
 import { useExitQuestion } from "../exit-question"
 import { useTexts } from "../messages"
@@ -53,12 +58,7 @@ import { RefusalText } from "../refusal"
 import { useReturnFocus } from "../return-focus"
 import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
-import {
-  useCardDraft,
-  type CardDraft,
-  type CardDraftState,
-  type ShownRow,
-} from "./use-card-draft"
+import { useCardForm } from "./use-card-form"
 import { ExitDialog } from "./exit-dialog"
 
 export interface CardHostProps {
@@ -93,7 +93,7 @@ function Text(props: { messageKey: MessageKey }) {
 
 // Ліниве поле без ключа ще не прочитане: порожній редактор показав би
 // значення, якого ніхто не бачив (#1157). Прочитане `null` — значення.
-const isUnread = ({ attribute, name }: FieldColumn, draft: CardDraft) =>
+const isUnread = ({ attribute, name }: FieldColumn, draft: FormState) =>
   attribute.load === "lazy" && !Object.hasOwn(draft.values, name)
 
 // Поле має редактор лише за правом атрибута й відповіддю ядра на це поле
@@ -102,7 +102,7 @@ const isUnread = ({ attribute, name }: FieldColumn, draft: CardDraft) =>
 const hasEditor = (
   column: FieldColumn,
   card: UseRowResult,
-  draft: CardDraft,
+  draft: FormState,
   catalog: CatalogIndex
 ) =>
   column.attribute.update &&
@@ -115,12 +115,15 @@ function Field(props: {
   column: FieldColumn
   shown: ShownRow
   card: UseRowResult
-  draft: CardDraft
+  draft: FormState
+  /** Takes the input of the field, or says on the card that it was not taken. */
+  onInput(field: string, value: unknown, error?: CommandError): void
   rowScope: RowScope | null | undefined
   /** The card was read at least once: a target it lacks now is not on the way. */
   wasRead: boolean
 }): ReactElement {
-  const { object, column, shown, card, draft, rowScope, wasRead } = props
+  const { object, column, shown, card, draft, onInput, rowScope, wasRead } =
+    props
   const { attribute, name } = column
   const { title } = useTexts()
   const unread = isUnread(column, draft)
@@ -189,7 +192,7 @@ function Field(props: {
                   value,
                   rowScope,
                   target,
-                  onChange: (next, codec) => draft.setValue(name, next, codec),
+                  onChange: (next, codec) => onInput(name, next, codec),
                 })
               )
           : box(createElement(RefView, { attribute, value, rowScope, target })),
@@ -355,10 +358,16 @@ function Section(props: {
   )
 }
 
+/** What the buttons do in this frame; `undefined` — the form does not offer it. */
+type CardActs = Pick<FormState, "cancel" | "transfer" | "dismiss" | "retry"> & {
+  readonly save: () => void
+}
+
 interface ItemProps {
   object: string
   card: UseRowResult
-  draft: CardDraft
+  draft: FormState
+  acts: CardActs
 }
 
 const item = (messageKey: MessageKey, props: ButtonProps) =>
@@ -369,35 +378,36 @@ const item = (messageKey: MessageKey, props: ButtonProps) =>
 const ITEMS = {
   // Несумісний клієнт (`docs/architecture/client-data.md` «Звірка сумісності й
   // контракт сесії») не пише: вимогу оновити застосунок каже стан хоста.
-  save: ({ card, draft }: ItemProps) =>
+  save: ({ card, draft, acts }: ItemProps) =>
     card.isStale
       ? null
       : item("action.save", {
           variant: "primary",
           busy: draft.state === "saving",
-          onClick: draft.save,
+          onClick: acts.save,
           disabled: !draft.canSave,
         }),
   // «Повторити» — лише `retry` ядра, без умови редагованості (ЗП-1).
   // Чернетка дає її лише без правок: правки шле «Зберегти» (ЗП-2).
-  retry: ({ draft }: ItemProps) =>
-    draft.canRetry ? item("action.retry", { onClick: draft.retry }) : null,
-  cancel: ({ draft }: ItemProps) =>
-    draft.canCancel
-      ? item("action.cancel", { variant: "ghost", onClick: draft.cancel })
+  retry: ({ acts }: ItemProps) =>
+    acts.retry ? item("action.retry", { onClick: acts.retry }) : null,
+  cancel: ({ acts }: ItemProps) =>
+    acts.cancel
+      ? item("action.cancel", { variant: "ghost", onClick: acts.cancel })
       : null,
   // «Взяти серверне» — те саме скидання чернетки й мутації, що й
   // «Скасувати»: поля повертаються до серверного рядка. Перечитування не
   // чекає: доти поля на мить показують стару базу.
-  takeServer: ({ draft }: ItemProps) =>
-    item("action.takeServer", { onClick: draft.cancel }),
-  overwrite: ({ draft }: ItemProps) =>
-    item("action.overwrite", {
-      onClick: draft.overwrite,
-      disabled: !draft.canOverwrite,
+  takeServer: ({ acts }: ItemProps) =>
+    item("action.takeServer", { onClick: acts.cancel }),
+  // Нічого не пише: правки переходять на показаний серверний рядок (ЗП-3).
+  transfer: ({ acts }: ItemProps) =>
+    item("action.transfer", {
+      onClick: acts.transfer,
+      disabled: acts.transfer === undefined,
     }),
-  dismiss: ({ draft }: ItemProps) =>
-    item("action.dismiss", { onClick: draft.dismiss }),
+  dismiss: ({ acts }: ItemProps) =>
+    item("action.dismiss", { onClick: acts.dismiss }),
   // Рядка більше немає: лишається тільки піти. Чернетку вже скинуто, тож
   // сторож виходу не питає.
   openList: ({ object }: ItemProps) => {
@@ -430,7 +440,7 @@ export const CARD_STATES = {
   failed: { label: "failed", items: ["save", "retry", "cancel"] },
   conflict: {
     unreadKey: "state.refreshing",
-    items: ["save", "takeServer", "overwrite"],
+    items: ["save", "takeServer", "transfer"],
   },
   unknown: { label: "unknown", items: ["save", "dismiss"] },
   purged: { items: [] },
@@ -440,7 +450,7 @@ export const CARD_STATES = {
 function Actions(
   props: ItemProps & { actionsRef: RefObject<HTMLDivElement | null> }
 ) {
-  const { object, card, draft, actionsRef } = props
+  const { object, card, draft, acts, actionsRef } = props
   // `removed` — стан рядка, а не чернетки: її `purged` ділить із винятком
   // безпеки, чию дію дає смуга стану.
   const { items }: CardStateEntry =
@@ -456,7 +466,7 @@ function Actions(
       className: "simetra-card__actions",
     },
     items.map((name) =>
-      createElement(ITEMS[name], { key: name, object, card, draft })
+      createElement(ITEMS[name], { key: name, object, card, draft, acts })
     )
   )
 }
@@ -469,12 +479,14 @@ function Status(
   props: Pick<ItemProps, "card" | "draft"> & {
     entry: CatalogEntry
     /** The refusal of the write that no field shows. */
-    refusal: CardDraft["error"]
+    refusal: FormState["error"]
     /** The title of the field it is about, when the card shows the field. */
     refusalField: string | undefined
+    /** The last input was not taken. */
+    inputLost: boolean
   }
 ): ReactElement {
-  const { card, draft, entry, refusal, refusalField } = props
+  const { card, draft, entry, refusal, refusalField, inputLost } = props
   const { row } = card
   const { shown } = draft
   const state: CardStateEntry = CARD_STATES[draft.state]
@@ -543,22 +555,23 @@ function Status(
         : null,
       // Рядок новіший за базу правки: база не рухається, тож збереження дасть
       // `conflict`.
-      draft.storeAhead ? hint("store-ahead", "state.storeAhead") : null
+      draft.storeAhead ? hint("store-ahead", "state.storeAhead") : null,
+      inputLost ? hint("input-lost", "state.inputLost") : null
     ),
   })
 }
 
 /**
  * Puts the focus on the first field with a refusal after a refused save
- * (visual language spec §5.10). Returns the draft whose writes the user starts.
+ * (visual language spec §5.10). Returns what the user's write calls first.
  */
 function useRefusalFocus(
-  draft: CardDraft,
+  draft: FormState,
   root: RefObject<HTMLElement | null>,
   actions: RefObject<HTMLElement | null>,
   /** The first field with a refusal, when the write was refused by a field. */
   refused: string | undefined
-): CardDraft {
+): () => void {
   // Лише запис, який почала людина в цій картці: відмова з журналу чи запису
   // поза карткою фокуса не рухає.
   const asked = useRef(false)
@@ -584,15 +597,36 @@ function useRefusalFocus(
       ?.querySelector<HTMLElement>("[data-field]")
       ?.focus()
   })
-  const ask = (write: () => void) => () => {
+  return () => {
     asked.current = true
-    write()
   }
+}
+
+/** The actions of the frame: each answers the input the form did not take. */
+function cardActs(
+  draft: FormState,
+  form: FormController,
+  asked: () => void,
+  answered: () => void
+): CardActs {
+  const act = (run: (() => boolean) | undefined, before?: () => void) =>
+    run === undefined
+      ? undefined
+      : () => {
+          before?.()
+          answered()
+          return run()
+        }
   return {
-    ...draft,
-    save: ask(draft.save),
-    overwrite: ask(draft.overwrite),
-    retry: ask(draft.retry),
+    save: () => {
+      asked()
+      answered()
+      form.save()
+    },
+    retry: act(draft.retry, asked),
+    cancel: act(draft.cancel),
+    transfer: act(draft.transfer),
+    dismiss: act(draft.dismiss),
   }
 }
 
@@ -622,9 +656,9 @@ function CardBody(props: CardHostProps): ReactElement {
   const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
   const fields = useMemo(() => cardFields(entry), [entry])
   const card = useRow({ object, id, ...query })
-  const draft = useCardDraft({ object, id, card })
+  const { state: draft, form } = useCardForm({ object, id, ...query })
   const question = useExitQuestion({
-    atRisk: draft.atRisk,
+    atRisk: form.atRisk,
     closed: () => card.now().purged,
   })
   const { title } = useTexts()
@@ -634,6 +668,14 @@ function CardBody(props: CardHostProps): ReactElement {
   const rowScope = rowScopeOf(entry, id, draft.values)
   const [wasRead, setWasRead] = useState(false)
   if (!wasRead && card.status === "ready") setWasRead(true)
+  // Відмову вводу людина мусить побачити: поле на той час уже показує інше.
+  const [inputLost, setInputLost] = useState(false)
+  const onInput = (field: string, value: unknown, error?: CommandError) => {
+    const [answer] = draft.change([
+      { field, value, ...(error === undefined ? {} : { error }) },
+    ])
+    setInputLost(answer !== "ok")
+  }
   const { error, fieldErrors } = draft
   const refusedFields = fields.filter(
     (column) =>
@@ -654,7 +696,7 @@ function CardBody(props: CardHostProps): ReactElement {
   const actions = useRef<HTMLDivElement | null>(null)
   // Дія чи відкритий вибір зникли — фокус лишається в картці.
   const onFocus = useReturnFocus(() => () => [root.current])
-  const written = useRefusalFocus(
+  const asked = useRefusalFocus(
     draft,
     root,
     actions,
@@ -702,6 +744,7 @@ function CardBody(props: CardHostProps): ReactElement {
         draft,
         entry,
         refusal: atField ? undefined : error,
+        inputLost,
         refusalField:
           refusedView &&
           title(
@@ -713,7 +756,8 @@ function CardBody(props: CardHostProps): ReactElement {
       createElement(Actions, {
         object,
         card,
-        draft: written,
+        draft,
+        acts: cardActs(draft, form, asked, () => setInputLost(false)),
         actionsRef: actions,
       })
     ),
@@ -737,6 +781,7 @@ function CardBody(props: CardHostProps): ReactElement {
               shown,
               card,
               draft,
+              onInput,
               rowScope,
               wasRead,
             })

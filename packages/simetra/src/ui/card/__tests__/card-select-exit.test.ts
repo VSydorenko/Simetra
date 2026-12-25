@@ -39,14 +39,35 @@ import { CardHost } from "../card-host"
  */
 
 // `purged` над живим рядком: вигляд закрито, а рядок ще в знімку. Ядро такої
-// відповіді `useRow` не дає, тож статус підмінено; решта відповіді справжня.
+// відповіді не дає, тож статус підмінено в кадрі картки й у читачі форми; решта
+// відповіді справжня.
 const patch = vi.hoisted(() => ({
   current: {} as Partial<{ status: "purged"; reason: "signed-out" }>,
 }))
 vi.mock("simetra/data/react", async (original) => {
   const actual = await original<typeof import("simetra/data/react")>()
+  type Reader = ReturnType<typeof actual.useCardReader>
+  const patched = (reader: Reader): Reader => {
+    let last: {
+      from: unknown
+      by: unknown
+      to: ReturnType<Reader["getSnapshot"]>
+    }
+    return {
+      ...reader,
+      // Незмінений знімок — той самий об'єкт, як у справжнього читача.
+      getSnapshot() {
+        const from = reader.getSnapshot()
+        if (last?.from !== from || last.by !== patch.current)
+          last = { from, by: patch.current, to: { ...from, ...patch.current } }
+        return last.to
+      },
+    }
+  }
   return {
     ...actual,
+    useCardReader: (input: Parameters<typeof actual.useCardReader>[0]) =>
+      patched(actual.useCardReader(input)),
     useRow: (input: Parameters<typeof actual.useRow>[0]): UseRowResult => ({
       ...actual.useRow(input),
       ...patch.current,

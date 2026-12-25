@@ -189,6 +189,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
     platformVersion: PLATFORM_VERSION,
     snapshotHash: model.hash,
     sortLanguage: sortLanguageOf(model.project),
+    timezone: model.project.timezone,
     ...(hasRightsFunctions(model.contracts)
       ? { rightsSnapshot: true as const, ...adoptedFactsOf(model) }
       : {}),

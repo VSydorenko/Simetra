@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { MutationStatus, RowMutation, RowView } from "simetra/data"
-import { createDraftStore, type DraftFacts } from "../draft"
+import type { DraftFacts } from "../draft"
+import { draftSteps } from "./draft-steps"
 import {
   atRisk,
   exitAnswer,
@@ -92,24 +93,13 @@ function rowWith(name: RowName, state?: "hidden" | "removed"): RowView {
 type Edits = "no edits" | "edits" | "edits sent" | "edits after sent"
 
 function draftWith(edits: Edits) {
-  const store = createDraftStore()
+  const store = draftSteps()
   if (edits === "no edits") return store
-  store.edit({
-    field: "title",
-    value: "mine",
-    version: 5,
-    versionEpoch: undefined,
-    writable: "ok",
-  })
-  if (edits !== "edits") store.sent()
-  if (edits === "edits after sent")
-    store.edit({
-      field: "title",
-      value: "later",
-      version: 5,
-      versionEpoch: undefined,
-      writable: "ok",
-    })
+  const edit = (value: string) =>
+    store.apply({ type: "edit", field: "title", value, base: { version: 5 } })
+  edit("mine")
+  if (edits !== "edits") store.apply({ type: "sent" })
+  if (edits === "edits after sent") edit("later")
   return store
 }
 

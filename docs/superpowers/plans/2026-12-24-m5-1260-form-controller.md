@@ -58,9 +58,9 @@
 | Дає | Кому | Форма |
 | --- | --- | --- |
 | читач картки `cardReader` (T4, `simetra/data`) | `useRow`, контролер, чужий екран | вхід — рантайм, об'єкт, ключ, ТЧ: один читач — один рантайм; знімок — ті самі факти, що в `UseRowResult` |
-| `createFormController` (T5, `simetra/ui/model`) | картка, #476, UI-11, UI-14, ЖЦ-6б, ЖЦ-9 | ціль `{ key }` або `{ new: true }` зі скоупом; `getState`, `subscribe`, `change(зміни[])`, `save`, `transfer`, `takeServer`, `cancel`, `dismiss`, `atRisk`, `dispose` |
+| `createFormController` (T5, `simetra/ui/model`) | картка, #476, UI-11, UI-14, ЖЦ-6б, ЖЦ-9 | порти читання й запису; ціль нового запису `{ new: true }` зі скоупом — частина Д. На контролері — теперішнє: `getState`, `subscribe`, `save`, `atRisk`. У стані — дії з баченого: `change(зміни[])`, `cancel` («скасувати» й «взяти серверне» — одна дія), `transfer`, `dismiss`, `retry`; недоступна — `undefined`, зі старого стану — `false`. Виняток — `change`: старий стан введення приймає, база — версія, яку він показував. `dispose` немає: читача тримає підписник |
 | порт запису `FormWriter` (тип T5) | хост | `update(values, база)` і `create(key, values)`, обидва повертають `Mutation` T4; `defaults()` — початкові значення нового запису з `DataWriter.defaults` |
-| порт читання `FormReader` (тип T5) | хост, тест без рантайму | підмножина читача картки |
+| порт читання `FormReader` (тип T5) | хост, тест без рантайму | `getSnapshot`, `subscribe`, `now` читача картки; `reread` додає частина Д |
 | основа чернетки (`ui/model/basis.ts`) | UI-3в, контролер | внутрішня `valueShow` — заборона показу прихованого; публічні: `draftOwner(runtime, object, id)` — тотожність власника, тип `ShowFacts`; вхід сторожа виходу — наявний `ExitFacts`. У частині Г власника тримає контролер: експорт `draftOwner`, який тоді нікому не потрібен, прибрати |
 
 Бере: `create` з ключем (#1246), `mutationStatus` і `onMutationStatus`, `rowNewerThanBase`, `writer.defaults`, `scopeFieldOf` (T0), вибраний скоуп (#1214).
@@ -142,7 +142,7 @@
 
 ### Задача 5. Контролер наявного рядка (частина Г)
 
-`ui/model/` — `createFormController`; `use-card-draft.ts` лишається тонким хуком: порти, `useSyncExternalStore`, `dispose`; StrictMode монтує хук двічі, і чернетка це переживає. Рядки таблиці «Дія | Правило» §5.9 без `fill` і `check`, Р-1260-5, -7, -9, -13. `update` без змінених полів завершується `ok` без `run`: такий успіх бази не рухає. `packages/create-simetra-app/template` і скіли споживача — звірити вживання `createDraftStore`.
+`ui/model/` — `createFormController`; `use-card-draft.ts` лишається тонким хуком: порти й `useSyncExternalStore`; StrictMode монтує хук двічі, і чернетка це переживає. Рядки таблиці «Дія | Правило» §5.9 без `fill` і `check`, Р-1260-5, -7, -9, -13. `update` без змінених полів завершується `ok` без `run`: такий успіх бази не рухає. `packages/create-simetra-app/template` і скіли споживача — звірити вживання `createDraftStore`.
 Готово: табличні тести без React; інваріанти про перенесення, `purged`, `hidden`, два контролери. Один набір — `describe.each` над двома драйверами без пропусків; екран-фікстура бере лише `simetra/ui/model` і `simetra/data`, без `useCardDraft`; спільний оракул — `run` на дроті й рядок сервера. Після 4. Вага risky (втрата правок). `--filter ui/model/__tests__`, `--filter card-host.test`, `--filter ui/__tests__/index.test`.
 
 ### Задача 6. Новий запис (частина Д)
