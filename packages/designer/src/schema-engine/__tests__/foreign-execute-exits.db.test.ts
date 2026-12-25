@@ -204,6 +204,9 @@ const EXITS: Exit[] = [
     name: "a superuser owns a table of the folder: give it to the owner",
     because: "SUPERUSER",
     setup: `${closed()} ALTER TABLE app.notes OWNER TO CURRENT_USER;`,
+    // Застосовував він же: власникові чужу таблицю спершу назвав би
+    // `plan.owner-mismatch`
+    applier: "superuser",
     words: `ALTER TABLE app.notes OWNER TO ${SESSION_OWNER}`,
   },
   {

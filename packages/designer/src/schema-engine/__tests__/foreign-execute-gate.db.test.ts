@@ -30,6 +30,7 @@ import {
   planned,
   planPromotion,
   promoted,
+  SESSION_OWNER,
   STRANGER,
   useBuildPlanRoles,
   type Json,
@@ -164,6 +165,25 @@ describe("plan", () => {
     )
     expect(errors(value)).toEqual([CODE])
     expect(hits).toEqual([])
+  })
+
+  // Чужий власник об'єкта межі сам стає суб'єктом перепису: порада міняти
+  // власника функції була б не про ту ваду
+  it("names a foreign owner in the boundary before the function, and then the function", async () => {
+    const model = await compiled({ [NOTES]: notes() })
+    await inTarget(EMPTY, async (url) => {
+      await establish(url, model)
+      await query(
+        asSuperuser(url),
+        `${OPEN} alter table app.notes owner to ${STRANGER};`
+      )
+      expect(errors(await plan(url, model))).toEqual(["plan.owner-mismatch"])
+      await query(
+        asSuperuser(url),
+        `alter table app.notes owner to ${SESSION_OWNER}`
+      )
+      expect(errors(await plan(url, model))).toEqual([CODE])
+    })
   })
 
   it("refuses a trigger added past the folder, with EXECUTE on its function closed", async () => {

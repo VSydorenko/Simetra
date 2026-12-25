@@ -29,6 +29,7 @@ import {
   type RehearsalReport,
 } from "simetra/schema"
 import type { DefaultPrivilege } from "../default-privileges"
+import type { ForeignExecuteRow } from "../foreign-execute"
 import { RAISE_SYNCHRONOUS_COMMIT_SQL } from "../settings"
 import {
   localize,
@@ -221,6 +222,8 @@ interface Script {
   invalid?: string[]
   locked?: boolean
   role?: string
+  /** Рядки перепису `EXECUTE`; типово порожній. */
+  census?: ForeignExecuteRow[]
   /** Помилка оператора з міткою `label` у спробі `attempt`. */
   fail?: (label: string, attempt: number) => Error | undefined
   /** Версія сервера цілі; типово Postgres 17. */
@@ -439,6 +442,7 @@ function dataRows(
   script: Script
 ): Record<string, unknown>[] | undefined {
   const computed = script.computed ?? 3
+  if (label === "census") return (script.census ?? []).map((row) => ({ row }))
   if (label === "reissue-set") return script.reissue ?? REISSUED
   if (label === "replication-role")
     return [{ role: script.replicationRole ?? "origin" }]
@@ -675,9 +679,9 @@ describe("executePlan", () => {
       "server-version",
       // Власник без BYPASSRLS — відмова до будь-якого кроку
       "owner-gate",
+      "role",
       // Функції поза текою — до замірів і кроків
       "census",
-      "role",
       "timeouts",
       "state",
       // 4e. Факти сервера, голова ledger
@@ -854,8 +858,6 @@ describe("executePlan", () => {
       "try-lock",
       "server-version",
       "owner-gate",
-      // Функції поза текою — до замірів і кроків
-      "census",
       "role",
       "ROLLBACK",
     ])
@@ -864,6 +866,43 @@ describe("executePlan", () => {
     expect(
       await executePlan(proof.db, target, plan, { ...options, mode: "proof" })
     ).toMatchObject({ status: "committed" })
+  })
+
+  // Роль сесії сама є суб'єктом перепису: для чужої ролі його порада хибна
+  it("names a wrong role before a function outside the folder, and then the function", async () => {
+    const census: ForeignExecuteRow[] = [
+      {
+        kind: "function",
+        function: "ops.f()",
+        owner: "boss",
+        definer: false,
+        subject: "simetra_command",
+        source: "public",
+        via: null,
+        grantor: "boss",
+      },
+    ]
+    for (const [role, code, last] of [
+      ["someone_else", "apply.role-mismatch", ["role"]],
+      [undefined, "plan.foreign-function-executable", ["role", "census"]],
+    ] as const) {
+      const { db, log } = fakeDb({ census, role })
+      expect(
+        await executePlan(db, target, plan, {
+          ...options,
+          mode: "rehearse",
+          rehearsal: stubRehearsal,
+        })
+      ).toMatchObject({ status: "refused", diagnostics: [{ code }] })
+      expect(log).toEqual([
+        "BEGIN",
+        "try-lock",
+        "server-version",
+        "owner-gate",
+        ...last,
+        "ROLLBACK",
+      ])
+    }
   })
 
   it("refuses another server", async () => {

@@ -500,13 +500,15 @@ describe("buildPlan", () => {
                   ? localeAnswer(sql)
                   : sql.includes("AS bypassrls")
                     ? [{ bypassrls: true, superuser: false }]
-                    : sql.includes("pg_auth_members") && !isCensus(sql)
-                      ? [role(PLATFORM_ROLES.signalConsumer)]
-                      : sql.includes("rolname AS name")
-                        ? ((params?.[0] ?? []) as string[]).map((name) => ({
-                            name,
-                          }))
-                        : []) as unknown as R[],
+                    : sql === "SELECT current_user AS session"
+                      ? [{ session: "simetra_owner" }]
+                      : sql.includes("pg_auth_members") && !isCensus(sql)
+                        ? [role(PLATFORM_ROLES.signalConsumer)]
+                        : sql.includes("rolname AS name")
+                          ? ((params?.[0] ?? []) as string[]).map((name) => ({
+                              name,
+                            }))
+                          : []) as unknown as R[],
             extract: () => Promise.reject(new Error("no extract expected")),
           }),
       }

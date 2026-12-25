@@ -806,8 +806,6 @@ async function runAttempt(
     // застосуванням) — відмова до першого кроку, у ledger нічого
     const ownerGate = await checkOwnerAttributes(tx)
     if (ownerGate !== undefined) throw new AttemptStop("refused", [ownerGate])
-    // До замірів і кроків даних: вони вже виконують SQL плану
-    await refuseForeignExecute(tx, plan)
   }
 
   // 1a. План побудовано для своєї ролі: від неї залежать замки (право на
@@ -822,6 +820,14 @@ async function runAttempt(
       plan: plan.role,
       current: who.role,
     })
+
+  // 1б. Перепис `EXECUTE` — до замірів і кроків даних: вони вже виконують SQL
+  // плану. Після звірки ролі, бо роль сесії сама є суб'єктом: для чужої ролі
+  // порада була б не про ту ваду
+  if (o.mode !== "proof") {
+    phase("targetChecks")
+    await refuseForeignExecute(tx, plan)
+  }
 
   // 2. `SET LOCAL` параметрів не приймає; `set_config(…, true)` — те саме
   // в межах транзакції, тож за пулером тайм-аут не осяде на чужому backend
