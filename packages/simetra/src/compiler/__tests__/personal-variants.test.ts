@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
-import { catalogSchema, grantEntrySchema } from "simetra/model"
+import { z } from "zod"
+import {
+  KIND_REGISTRY,
+  catalogSchema,
+  grantEntrySchema,
+  projectSchema,
+  sqlFunctionsFileSchema,
+} from "simetra/model"
 import { expandedProjection } from "../rights/functions"
 import {
   COMMENT_FILE,
   EVERYONE_ID,
   GRANT_FILE,
+  ORG_SCOPE_KIND,
   PROJECT_FILE,
   ROLE_FILE,
   SET_FILE,
@@ -150,6 +158,7 @@ describe("personalVariants role: rights facts", () => {
           kind: "Catalog",
           name: "PersonalVariants",
           feature: "role personalVariants",
+          role: "personalVariants",
         },
       },
     ])
@@ -260,6 +269,14 @@ const variantRef = refAttribute(6510, "variant", "variant_id", VARIANTS)
 const HANDLER_SQL =
   "CREATE FUNCTION app.watch() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN RETURN NEW; END $$;"
 
+const externalFk = (schema: string) => ({
+  name: "role_grant_variant_fk",
+  columns: ["projectId"],
+  references: {
+    external: { schema, table: "personal_variants", columns: ["id"] },
+  },
+})
+
 /** Посилання інших метаданих на довідник: роль в індексі, шар, файл, місце. */
 const REFERENCES: [role: string, layer: Layer, file: string, at: string][] = [
   [
@@ -324,6 +341,47 @@ const REFERENCES: [role: string, layer: Layer, file: string, at: string][] = [
     },
     GRANT_FILE,
     "/foreignKeys/0/references/object",
+  ],
+  [
+    // FK за фізичним іменем: схема довідника — типова схема проєкту.
+    "external",
+    { [GRANT_FILE]: grantTable({ foreignKeys: [externalFk("public")] }) },
+    GRANT_FILE,
+    "/foreignKeys/0/references/external",
+  ],
+  [
+    "external",
+    {
+      [FILE]: { schema: "app" },
+      [GRANT_FILE]: grantTable({ foreignKeys: [externalFk("app")] }),
+    },
+    GRANT_FILE,
+    "/foreignKeys/0/references/external",
+  ],
+  [
+    "external",
+    {
+      [PROJECT_FILE]: {
+        scopeKinds: [
+          ORG_SCOPE_KIND,
+          {
+            id: uuid(6530),
+            name: "person",
+            physicalName: "person_id",
+            root: {
+              external: {
+                schema: "public",
+                table: "personal_variants",
+                column: "id",
+              },
+            },
+            setFunction: { name: "person_ids" },
+          },
+        ],
+      },
+    },
+    PROJECT_FILE,
+    "/scopeKinds/1/root/external",
   ],
   [
     "scopeKind.root",
@@ -483,6 +541,103 @@ describe("personalVariants role: references", () => {
       },
     })
     expect(errors(result)).toEqual([])
+  })
+
+  it("accepts a table of the same name in another schema", async () => {
+    const result = await compileVariants({
+      [GRANT_FILE]: grantTable({ foreignKeys: [externalFk("legacy")] }),
+    })
+    expect(paramsOf(result, "catalog.role-reference")).toEqual([])
+    expect(errors(result)).toEqual([])
+  })
+
+  it("refuses a rights check declared for an SQL function", async () => {
+    const compileChecked = (
+      object: { kind: string; name: string },
+      label: string
+    ) => {
+      const files = withRoles({
+        [FILE]: variants(),
+        [EVERYONE_FILE]: { grants: [own(...REQUIRED)] },
+      })
+      files.set(
+        "sql/public/fns.sql",
+        `CREATE FUNCTION public.f(p_row uuid) RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$BEGIN PERFORM simetra.rights_require('read', '${label}', p_row); END$$;`
+      )
+      files.set(
+        "sql/public/fns.functions.json",
+        JSON.stringify({
+          functions: [
+            {
+              id: uuid(6531),
+              function: { schema: "public", name: "f" },
+              callers: ["user"],
+              check: { action: "read", object, row: "p_row" },
+            },
+          ],
+        })
+      )
+      return compileRights(files)
+    }
+    expect(
+      paramsOf(
+        await compileChecked(VARIANTS, "personal_variants"),
+        "catalog.role-reference"
+      )
+    ).toEqual([
+      {
+        file: "sql/public/fns.functions.json",
+        pointer: "/functions/0/check/object",
+        params: {
+          name: "PersonalVariants",
+          role: "personalVariants",
+          reference: "function.check",
+          pointer: "/functions/0/check/object",
+        },
+      },
+    ])
+    const other = await compileChecked(
+      { kind: "Document", name: "Task" },
+      "task"
+    )
+    expect(errors(other)).toEqual([])
+  })
+
+  /**
+   * Опис схем: де метадані називають таблицю фізично (`schema` і `table`
+   * поруч) і де файл поза індексом посилань називає об'єкт. Нове місце
+   * червоніє тут, доки його не внесено до суду й до переліку.
+   */
+  it("knows every place of the schemas that names a table physically", () => {
+    const places = new Set<string>()
+    const walk = (node: unknown, at: string) => {
+      if (Array.isArray(node)) return node.forEach((item) => walk(item, at))
+      if (typeof node !== "object" || node === null) return
+      const { properties, ...rest } = node as {
+        properties?: Record<string, unknown>
+      }
+      if (properties?.schema !== undefined && properties.table !== undefined)
+        places.add(at)
+      for (const [key, value] of Object.entries(properties ?? {}))
+        walk(value, `${at}/${key}`)
+      for (const value of Object.values(rest)) walk(value, at)
+    }
+    const schemas = {
+      project: projectSchema,
+      functions: sqlFunctionsFileSchema,
+      ...Object.fromEntries(
+        Object.entries(KIND_REGISTRY).map(([kind, def]) => [kind, def.schema])
+      ),
+    }
+    for (const [name, schema] of Object.entries(schemas))
+      walk(
+        z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }),
+        name
+      )
+    expect([...places].sort()).toEqual([
+      "CustomTable/foreignKeys/references/external",
+      "project/scopeKinds/root/external",
+    ])
   })
 
   it("lets selfSignUpAccepted accept the mandatory grant", async () => {

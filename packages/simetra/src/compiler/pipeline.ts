@@ -459,7 +459,8 @@ export async function runStages(
       { ...stage3, physical },
       stage1.project,
       sql.units,
-      numberings
+      numberings,
+      stage1.functionsFiles
     ),
     ...checkDeclaredExpressions(
       stage1.objects,

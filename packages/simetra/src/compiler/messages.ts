@@ -3352,8 +3352,10 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.kind} "${p.name}" має ${p.feature}, що посилається на довідник користувачів, але жоден довідник не має ролі users`,
     hint: {
-      en: "Add a catalog with role users, or remove the field.",
-      uk: "Додайте довідник із роллю users або приберіть поле.",
+      en: (p) =>
+        `Add a catalog with role users, or remove ${p.role === undefined ? "the field" : "this catalog or its role"}.`,
+      uk: (p) =>
+        `Додайте довідник із роллю users або приберіть ${p.role === undefined ? "поле" : "цей довідник чи його role"}.`,
     },
   },
 

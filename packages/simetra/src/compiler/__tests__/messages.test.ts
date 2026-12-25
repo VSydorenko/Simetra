@@ -2129,6 +2129,32 @@ describe("messages catalog", () => {
     }
   )
 
+  it.each([
+    {
+      params: { feature: "trackAuthor" },
+      en: "or remove the field.",
+      uk: "або приберіть поле.",
+    },
+    {
+      params: { feature: "role personalVariants", role: "personalVariants" },
+      en: "or remove this catalog or its role.",
+      uk: "або приберіть цей довідник чи його role.",
+    },
+  ])(
+    "users.catalog-missing names the fix of $params.feature",
+    ({ params, en, uk }) => {
+      const d = diagnostic("users.catalog-missing", "x.meta.json", "", {
+        kind: "Catalog",
+        name: "X",
+        ...(params as DiagnosticParams),
+      })
+      expect(d.hint).toBe(`Add a catalog with role users, ${en}`)
+      expect(localize(d, "uk").hint).toBe(
+        `Додайте довідник із роллю users ${uk}`
+      )
+    }
+  )
+
   it("rights.role-grant-missing gives the ready entry and names deny", () => {
     const entry = '{"grant":{}}'
     const d = diagnostic("rights.role-grant-missing", "x.meta.json", "/role", {

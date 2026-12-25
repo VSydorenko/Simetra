@@ -85,7 +85,12 @@ import { textCalls } from "../sql/dependencies"
 import { qualifiedName } from "../sql/identity"
 import type { SqlParser } from "../sql/parse"
 import { pgNamespaceKeys, type VerbatimUnit } from "../sql/units"
-import { PROJECT_FILE, objectKey, type ParsedObject } from "./files"
+import {
+  PROJECT_FILE,
+  objectKey,
+  type ParsedFunctionsFile,
+  type ParsedObject,
+} from "./files"
 import { hasRootForeignKey, rootReferences } from "./scope-root"
 import { registerTargetError, type ResolvedReference } from "./identity"
 import {
@@ -164,7 +169,8 @@ export function checkIntegrity(
   model: ModelStageResult,
   project: Project,
   sqlUnits: readonly VerbatimUnit[],
-  numberings: EffectiveNumberings
+  numberings: EffectiveNumberings,
+  functionsFiles: readonly ParsedFunctionsFile[]
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = []
   const style = project.naming.attributeCase
@@ -280,7 +286,17 @@ export function checkIntegrity(
   diagnostics.push(
     ...checkLanguagesCatalogs(objects, project, model, numberings)
   )
-  diagnostics.push(...checkClosedCatalogs(objects, references, byId))
+  diagnostics.push(
+    ...checkClosedCatalogs(
+      objects,
+      references,
+      byId,
+      byKey,
+      model.physical.tables,
+      project,
+      functionsFiles
+    )
+  )
   diagnostics.push(...checkNumbering(objects, references, numberings))
   diagnostics.push(...checkAuthorTracking(objects))
   diagnostics.push(...checkMembership(objects, scopeKinds))
@@ -533,8 +549,8 @@ function checkLanguagesCatalogs(
 /**
  * Ролі посилань, яким дозволено назвати довідник із закритим файлом: грант,
  * його прийняття в самореєстрації й пункт підсистеми лише називають об'єкт.
- * Перелік дозволеного, а не
- * забороненого: нова роль посилання відмовлена, доки її тут немає.
+ * Перелік дозволеного, а не забороненого: нова роль посилання відмовлена, доки
+ * її тут немає.
  */
 const CLOSED_CATALOG_REFERENCES: ReadonlySet<ReferenceRole> =
   new Set<ReferenceRole>([
@@ -546,11 +562,17 @@ const CLOSED_CATALOG_REFERENCES: ReadonlySet<ReferenceRole> =
 /**
  * Довідники, чию форму задає роль (спека налаштувань інтерфейсу §5.7):
  * щонайбільше один на роль, і посилань інших метаданих, крім дозволених, немає.
+ * Індекс посилань тримає лише імена об'єктів у файлах об'єктів і проєкту, тож
+ * окремо судяться таблиця за фізичним іменем і перевірка декларації функції.
  */
 function checkClosedCatalogs(
   objects: readonly ParsedObject[],
   references: readonly ResolvedReference[],
-  byId: ReadonlyMap<string, ParsedObject>
+  byId: ReadonlyMap<string, ParsedObject>,
+  byKey: ReadonlyMap<string, ParsedObject>,
+  tables: readonly PhysicalTable[],
+  project: Project,
+  functionsFiles: readonly ParsedFunctionsFile[]
 ): Diagnostic[] {
   const found: Diagnostic[] = []
   const roleOf = (object: ParsedObject) =>
@@ -575,25 +597,85 @@ function checkClosedCatalogs(
       })
     )
   }
-  for (const { from, to, role } of references) {
-    const target = byId.get(to.id)
+  const refuse = (
+    target: ParsedObject | undefined,
+    reference: string,
+    file: string,
+    pointer: string
+  ) => {
     if (
       target === undefined ||
-      CLOSED_CATALOG_REFERENCES.has(role) ||
       KIND_REGISTRY[target.kind].allowedFileKeys?.(target.data) === undefined
     ) {
-      continue
+      return
     }
     found.push(
-      diagnostic("catalog.role-reference", from.file, from.pointer, {
+      diagnostic("catalog.role-reference", file, pointer, {
         name: target.name,
         role: roleOf(target),
-        reference: role,
-        pointer: from.pointer,
+        reference,
+        pointer,
       })
     )
   }
+  for (const { from, to, role } of references) {
+    if (CLOSED_CATALOG_REFERENCES.has(role)) continue
+    refuse(byId.get(to.id), role, from.file, from.pointer)
+  }
+  // Знімок уже підставив типову схему проєкту й має всі таблиці об'єкта.
+  const owners = new Map(
+    tables.flatMap(({ schema, name, origin }) =>
+      isObjectOrigin(origin)
+        ? [[qualifiedName(schema, name), byId.get(origin.objectId)] as const]
+        : []
+    )
+  )
+  for (const { file, data } of [
+    { file: PROJECT_FILE, data: project as unknown },
+    ...objects,
+  ]) {
+    for (const { pointer, schema, table } of physicalTableNames(data)) {
+      refuse(
+        owners.get(qualifiedName(schema, table)),
+        "external",
+        file,
+        pointer
+      )
+    }
+  }
+  for (const { file, functions } of functionsFiles) {
+    functions.forEach(({ check }, index) => {
+      if (check === undefined) return
+      refuse(
+        byKey.get(objectKey(check.object.kind, check.object.name)),
+        "function.check",
+        file,
+        `/functions/${index}/check/object`
+      )
+    })
+  }
   return found
+}
+
+/**
+ * Місця файлу, що називають таблицю фізично: пара рядків `schema` і `table`
+ * поруч. Шукає за формою, а не за переліком полів, тож нове поле такої форми
+ * судиться без зміни цього коду.
+ */
+function physicalTableNames(
+  value: unknown,
+  path: readonly (string | number)[] = []
+): { pointer: string; schema: string; table: string }[] {
+  if (typeof value !== "object" || value === null) return []
+  const { schema, table } = value as { schema?: unknown; table?: unknown }
+  return [
+    ...(typeof schema === "string" && typeof table === "string"
+      ? [{ pointer: toPointer(path), schema, table }]
+      : []),
+    ...Object.entries(value).flatMap(([key, child]) =>
+      physicalTableNames(child, [...path, key])
+    ),
+  ]
 }
 
 /**
@@ -626,6 +708,7 @@ function checkAuthorTracking(objects: readonly ParsedObject[]): Diagnostic[] {
           kind: object.kind,
           name: object.name,
           feature: own ? "trackAuthor" : `role ${role}`,
+          ...(own || role === undefined ? {} : { role }),
         }
       )
     })
