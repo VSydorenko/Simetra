@@ -175,13 +175,17 @@ export interface CatalogFacts {
 }
 
 /**
- * Хеш форми результату: джерела, колонки полів і показників, дерева формул,
- * `onlyBy` і масштаб. Назви, підписи й варіанти не входять: варіант — лише
- * пропозиція налаштувань, застосовані вертаються в результаті.
+ * Хеш форми результату: джерела, колонки полів і показників, ресурси регістра
+ * під показниками, дерева формул, `onlyBy` і масштаб формули. Ресурс входить
+ * окремо від колонки: колонка підсумку не має `precision` і `scale`, а за
+ * масштабом ресурсу типово округлюється формула. Назви, підписи й варіанти не
+ * входять: варіант — лише пропозиція налаштувань, застосовані вертаються в
+ * результаті.
  */
 function reportReadHashOf(
   report: Omit<RuntimeReport, "readHash">,
-  columnOf: (source: string, column: string) => unknown
+  columnOf: (source: string, column: string) => unknown,
+  resourceOf: (source: string, resource: string) => unknown
 ): string {
   const byId = <T extends { id: string }>(list: readonly T[]) =>
     [...list].sort((a, b) => compareStrings(a.id, b.id))
@@ -212,6 +216,7 @@ function reportReadHashOf(
               id: m.id,
               source: m.source,
               shape: columnOf(m.source, m.column),
+              resource: resourceOf(m.source, m.resource),
               ...present(
                 "onlyBy",
                 m.onlyBy && [...m.onlyBy].sort(compareStrings)
@@ -362,10 +367,16 @@ function reportOf(
   }
   return {
     ...described,
-    readHash: reportReadHashOf(described, (source, column) =>
-      facts.shapeOf(
-        known(sourceOf(source).table.columns.find((c) => c.column === column))
-      )
+    readHash: reportReadHashOf(
+      described,
+      (source, column) =>
+        facts.shapeOf(
+          known(sourceOf(source).table.columns.find((c) => c.column === column))
+        ),
+      (source, resource) =>
+        facts.shapeOf(
+          known(sourceOf(source).register.fields.find((f) => f.id === resource))
+        )
     ),
   }
 }

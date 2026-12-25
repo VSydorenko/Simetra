@@ -284,6 +284,19 @@ describe("readHash of a report", () => {
     expect(widened).not.toBe(await hashOf({ report: onSku }))
   })
 
+  // Колонка підсумку цих чисел не має, а типове округлення формули — від них.
+  it.each<[string, Json]>([
+    ["scale", { scale: 2 }],
+    ["precision", { precision: 12 }],
+  ])("changes with the %s of a resource", async (_, change) => {
+    const changed = await hashOf({
+      stock: (s) => {
+        Object.assign(s.resources[0]!, change)
+      },
+    })
+    expect(changed).not.toBe(report.readHash)
+  })
+
   it.each<[string, Change]>([
     [
       "titles",
