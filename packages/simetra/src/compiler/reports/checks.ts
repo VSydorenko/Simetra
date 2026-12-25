@@ -219,8 +219,8 @@ function fieldDiagnostics(
   const source = report.sources[0]!.name
   report.fields.forEach((field, i) => {
     const at = `/fields/${i}/from`
-    const from = field.from[source]
-    if (from === undefined) {
+    // Імена джерел дає автор: `toString` без власного ключа взяв би прототип.
+    if (!Object.hasOwn(field.from, source)) {
       found.push(
         diagnostic("report.field-unknown", object.file, at, { source })
       )
@@ -234,7 +234,9 @@ function fieldDiagnostics(
         ? register.movements!.columns.find((c) => c.name === scope?.name)
         : register.fields.find((f) => f.id === target)
     if (attribute === undefined) {
-      throw new Error(`internal: no field ${String(from)} in ${register.name}`)
+      throw new Error(
+        `internal: no field ${String(field.from[source])} in ${register.name}`
+      )
     }
     described.set(field.name, { type: attribute.type, attribute })
     if (!attributeGroupable(attribute)) {

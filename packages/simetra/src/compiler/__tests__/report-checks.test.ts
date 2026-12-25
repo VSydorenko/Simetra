@@ -22,7 +22,7 @@ type Item = Record<string, unknown>
 /** Ширший за фікстуру вигляд: кейс пише те, чого в ній немає. */
 interface Report {
   scope?: string
-  sources: { object: { kind: string; name: string } }[]
+  sources: { name: string; object: { kind: string; name: string } }[]
   fields: { from: Record<string, string> }[]
   measures: Item[]
   variants: { measures: string[]; order: Item[]; filters: Item[] }[]
@@ -108,6 +108,22 @@ describe("report checks", () => {
       },
       "report.field-unknown",
       "/fields/1/from",
+    ],
+    [
+      "the same when the source is named like a member of every object",
+      (r) => {
+        r.sources[0]!.name = "toString"
+        r.fields = r.fields.map((f) => ({
+          ...f,
+          from: { toString: f.from.stock! },
+        }))
+        r.fields[0]!.from = {}
+        for (const measure of r.measures) {
+          if ("source" in measure) measure.source = "toString"
+        }
+      },
+      "report.field-unknown",
+      "/fields/0/from",
     ],
     [
       "a value the register does not have",
