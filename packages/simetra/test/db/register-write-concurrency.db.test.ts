@@ -670,3 +670,167 @@ describe("record set kernel: concurrent sessions", () => {
     }
   })
 })
+
+/**
+ * Тепла сесія: ядро вже виконувалось у цьому з'єднанні, а потім інша сесія
+ * закомітила обмін двох колонок місцями. План зі старою формою рядка клав би
+ * значення не у свої колонки чи читав би їх порожніми, і чуже посилання пройшло
+ * б без перевірки. `price` і `comment` несуть цифри, тож обмін не видала б
+ * помилка приведення. Кожен випадок має свою сесію: застаріла форма живе до
+ * кінця з'єднання. Останній у файлі, бо комітить `ALTER` у теговану базу.
+ * `ALTER` у тій самій транзакції тут не перевіряється (#678).
+ */
+describe("record set kernel: a warm session after a column reorder", () => {
+  type Swap = readonly [string, string]
+  const order = async (client: pg.Client, names: Swap) =>
+    (
+      await client.query<{ name: string; type: string }>(
+        "SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type FROM pg_attribute a WHERE a.attrelid = $1::regclass AND a.attname = ANY ($2) ORDER BY a.attnum",
+        [`public.${TABLE}`, names]
+      )
+    ).rows
+
+  /** Міняє дві колонки місцями; `DROP` знімає їхні гранти, тож їх повертає. */
+  const reorder = async (client: pg.Client, names: Swap) => {
+    const columns = await order(client, names)
+    const extras = async () =>
+      (
+        await client.query<{ sql: string }>(
+          "SELECT format('ALTER TABLE %s ADD CONSTRAINT %I %s', c.conrelid::regclass, c.conname, pg_get_constraintdef(c.oid)) AS sql FROM pg_constraint c WHERE c.conrelid = $1::regclass AND c.contype <> 'n' UNION ALL SELECT pg_get_indexdef(i.indexrelid) FROM pg_index i WHERE i.indrelid = $1::regclass AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid) UNION ALL SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t WHERE t.tgrelid = $1::regclass AND NOT t.tgisinternal",
+          [`public.${TABLE}`]
+        )
+      ).rows.map((r) => r.sql)
+    const had = await extras()
+    const { rows: grants } = await client.query<{ sql: string }>(
+      `SELECT format('GRANT %s (%I) ON public.${TABLE} TO %s', x.privilege_type, a.attname, x.grantee::regrole) AS sql FROM pg_attribute a CROSS JOIN aclexplode(a.attacl) x WHERE a.attrelid = $1::regclass AND a.attname = ANY ($2)`,
+      [`public.${TABLE}`, names]
+    )
+    const reversed = [...columns].reverse()
+    await client.query(
+      `ALTER TABLE public.${TABLE} ${columns.map((c) => `DROP COLUMN ${c.name}`).join(", ")}`
+    )
+    await client.query(
+      `ALTER TABLE public.${TABLE} ${reversed.map((c) => `ADD COLUMN ${c.name} ${c.type}`).join(", ")}`
+    )
+    for (const { sql } of grants) await client.query(sql)
+    const kept = new Set(await extras())
+    const lost = had.filter((sql) => !kept.has(sql))
+    for (const sql of lost) await client.query(sql)
+    expect(await order(client, names)).toEqual(reversed)
+  }
+
+  /** Кожна гілка запису за новий день: відповіді викликів і рядки дня. */
+  const exercise = async (client: pg.Client) => {
+    const { period } = newDay()
+    const r1 = { region_id: ids.r1 }
+    const outcomes: Outcome[] = []
+    const run = async (user: string, write: WriteCall) => {
+      await client.query("SAVEPOINT warm")
+      const outcome = await call(client, user, write)
+      if (outcome !== "done") await client.query("ROLLBACK TO SAVEPOINT warm")
+      outcomes.push(outcome)
+    }
+    await run("w", merge(period, [{ ...r1, price: 3, comment: "7" }]))
+    await run(
+      "w",
+      merge(
+        period,
+        [
+          { ...r1, price: 4 },
+          { price: 5, comment: "6" },
+        ],
+        [{ ...r1, price: 3 }]
+      )
+    )
+    await run("w", {
+      ...merge(period, [
+        { ...r1, price: 9, comment: "9" },
+        {
+          region_id: ids.r2,
+          subject_type: "region",
+          subject_id: ids.r1,
+          price: 8,
+          comment: "2",
+          project_id: ids.PA,
+          about_type: "project",
+          about_id: ids.PA,
+        },
+      ]),
+      mode: "keepExisting",
+    })
+    // `n` змінює лише свій регіон r1.
+    await run("n", merge(period, [{ region_id: ids.r2, price: 1 }]))
+    await run("n", merge(period, [{ ...r1, comment: "1" }]))
+    await run(
+      "w",
+      merge(period, [{ ...r1, about_type: "project", about_id: ids.PB }])
+    )
+    await run("w", merge(period, [{ ...r1, project_id: ids.PB }]))
+    const { rows } = await client.query<{ row: Fields }>(
+      `SELECT to_jsonb(s.*) - 'period' AS row FROM public.${TABLE} s WHERE s.period = ${STORED} ORDER BY s.price`,
+      [period]
+    )
+    return { outcomes, rows: rows.map((r) => r.row) }
+  }
+  const expected = () => {
+    const empty = {
+      org_id: ids.A,
+      region_id: null,
+      subject_type: null,
+      subject_id: null,
+      project_id: null,
+      about_type: null,
+      about_id: null,
+    }
+    return {
+      outcomes: [
+        "done",
+        "done",
+        "done",
+        NO_RIGHT,
+        "done",
+        "22023 command.invalid records.0.about_id",
+        "22023 command.invalid records.0.project_id",
+      ],
+      rows: [
+        { ...empty, region_id: ids.r1, price: 4, comment: "1" },
+        { ...empty, price: 5, comment: "6" },
+        {
+          org_id: ids.A,
+          region_id: ids.r2,
+          subject_type: "region",
+          subject_id: ids.r1,
+          price: 8,
+          comment: "2",
+          project_id: ids.PA,
+          about_type: "project",
+          about_id: ids.PA,
+        },
+      ],
+    }
+  }
+
+  it.each<[string, Swap]>([
+    ["fields", ["price", "comment"]],
+    ["a reference", ["about_type", "about_id"]],
+  ])("%s", async (_, swap) => {
+    const client = await db.connect()
+    try {
+      await client.query("BEGIN")
+      expect(await exercise(client)).toEqual(expected())
+      await client.query("COMMIT")
+      await setup.query("BEGIN")
+      try {
+        await reorder(setup, swap)
+        await setup.query("COMMIT")
+      } finally {
+        await setup.query("ROLLBACK")
+      }
+      await client.query("BEGIN")
+      expect(await exercise(client)).toEqual(expected())
+    } finally {
+      await client.query("ROLLBACK")
+      await client.end()
+    }
+  })
+})

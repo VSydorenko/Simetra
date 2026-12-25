@@ -298,10 +298,12 @@ function writeFunction(
    * Масив рядками: `n` — номер, `o` — запис. Елемент за індексом (`v[i]`)
    * Postgres шукає від початку масиву, тож набір ішов би за квадратом. Номер дає
    * `row_number`, а не `WITH ORDINALITY`: його колонка `ordinality` збіглася б
-   * з однойменним полем застосунку.
+   * з однойменним полем застосунку. Умова `NOT EXISTS` завжди істинна, але
+   * називає таблицю: без таблиці в операторі її зміна не скидає плану, і тепла
+   * сесія читала б поля запису за старою формою.
    */
   const numbered = (array: RecordArray | ChangeArray) =>
-    `(SELECT (row_number() OVER ())::int AS n, u.*::${t} AS o FROM unnest(${local(array)}) AS u)`
+    `(SELECT (row_number() OVER ())::int AS n, u.*::${t} AS o FROM unnest(${local(array)}) AS u WHERE NOT EXISTS (SELECT 1 FROM ${t} WHERE false))`
 
   /** Повтор ключа: порожній вимір дорівнює порожньому, як в обмеженні бази. */
   const repeatedKey = (place: string, array: RecordArray) => {
