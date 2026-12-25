@@ -27,6 +27,7 @@ export {
 } from "./text"
 export {
   createFormController,
+  type FormAction,
   type FormAnswer,
   type FormBase,
   type FormChange,

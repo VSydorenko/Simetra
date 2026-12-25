@@ -8,6 +8,7 @@ import {
 import { createFormController, type FormController } from "simetra/ui/model"
 import {
   OBJECTS,
+  POSTING_OBJECTS,
   TASK,
   key,
   seed,
@@ -40,12 +41,24 @@ function formOf(runtime: DataRuntime): FormController {
   const writer = writerOf(runtime)
   return createFormController({
     reader: cardReader(runtime, { object: TASK, id: K }),
-    writer: { update: (values, base) => writer.update(TASK, K, values, base) },
+    writer: {
+      update: (values, base) => writer.update(TASK, K, values, base),
+      posting: {
+        post: (values, base) =>
+          writer.perform(
+            TASK,
+            "post",
+            { key: K, ...base },
+            values && { values }
+          ),
+        unpost: (base) => writer.perform(TASK, "unpost", { key: K, ...base }),
+      },
+    },
   })
 }
 
-async function opened(forms = 1) {
-  const objects = OBJECTS.map((o) => ({ ...o, rights: catalogRights() }))
+async function opened(forms = 1, catalog = OBJECTS) {
+  const objects = catalog.map((o) => ({ ...o, rights: catalogRights() }))
   const fake = createFakeSource({ objects, epoch: EPOCH })
   seed(fake, 1, 1)
   const made = createTestRuntime({ fake, catalog: testCatalog(objects) })
@@ -175,4 +188,97 @@ describe("контролер форми над ядром", () => {
     })
     expect(o.form.atRisk()).toBe("nothing")
   })
+})
+
+/** Документ, що проводиться: `posted` — стан на сервері. */
+async function openedDocument(posted: boolean) {
+  const o = await opened(1, POSTING_OBJECTS)
+  await o.events.foreignChange(TASK, K, { posted, deletionMark: false })
+  await settle()
+  expect(o.form.getState().posted).toBe(posted)
+  const sent = () =>
+    o.wire.calls.flatMap(({ request }) => {
+      if (request.type !== "run") return []
+      const { batch, operation } = request
+      return [(batch ?? [operation]).map(({ action }) => action)]
+    })
+  return { ...o, sent }
+}
+
+describe("проведення збереженого документа", () => {
+  it.each([
+    { act: "post", posted: false, typed: false, sent: ["post"] },
+    { act: "post", posted: false, typed: true, sent: ["update", "post"] },
+    { act: "unpost", posted: true, typed: false, sent: ["unpost"] },
+    { act: "save", posted: true, typed: true, sent: ["update"] },
+  ] as const)(
+    "подвійний натиск «$act», правки: $typed — один run $sent",
+    async ({ act, posted, typed, sent }) => {
+      const o = await openedDocument(posted)
+      if (typed) type(o.form, "title", "mine")
+      const state = o.form.getState()
+      const press = () =>
+        act === "save" ? o.form.save() : (state[act]?.() ?? false)
+      expect([press(), press()]).toEqual([true, false])
+      const flying = o.form.getState()
+      expect([flying.action, flying.post, flying.unpost]).toEqual([
+        act,
+        undefined,
+        undefined,
+      ])
+      expect(o.form.save()).toBe(false)
+      await settle()
+      expect(o.sent()).toEqual([sent])
+      expect(o.server()).toMatchObject({
+        title: typed ? "mine" : "t1",
+        posted: act !== "unpost",
+      })
+      expect(o.form.getState()).toMatchObject({
+        state: "idle",
+        posted: act !== "unpost",
+        edited: new Set(),
+      })
+    }
+  )
+
+  it.each([
+    { act: "post", posted: false, fate: "refused", state: "failed" },
+    { act: "save", posted: true, fate: "refused", state: "failed" },
+    { act: "post", posted: false, fate: "unknown", state: "unknown" },
+  ] as const)(
+    "введене лишається: «$act», наслідок $fate",
+    async ({ act, posted, fate, state }) => {
+      const o = await openedDocument(posted)
+      type(o.form, "title", "mine")
+      if (fate === "refused") o.fake.postingRefuses = true
+      else o.fake.afterWrite = "unknown"
+      if (act === "save") o.form.save()
+      else o.form.getState().post!()
+      await settle()
+      const now = o.form.getState()
+      expect(now).toMatchObject({ state, values: { title: "mine" } })
+      expect([...now.edited]).toEqual(["title"])
+      // Відмова не пише нічого; невідомий наслідок показує рядок сервера.
+      expect(now.posted).toBe(fate === "unknown" || posted)
+      if (fate === "refused")
+        expect(o.server()).toMatchObject({ title: "t1", posted })
+    }
+  )
+
+  it.each([
+    { act: "post", posted: false },
+    { act: "unpost", posted: true },
+  ] as const)(
+    "«$act» без правок, відповідь загублено: перечитаний рядок — успіх без помилки",
+    async ({ act, posted }) => {
+      const o = await openedDocument(posted)
+      o.fake.afterWrite = "unknown"
+      o.form.getState()[act]!()
+      await settle()
+      const now = o.form.getState()
+      expect(now).toMatchObject({ state: "idle", posted: !posted })
+      expect(now.error).toBeUndefined()
+      expect(now.shown).not.toHaveProperty("mutation")
+    }
+  )
 })

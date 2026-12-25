@@ -800,6 +800,12 @@ export function newRecord(ports: NewRecordPorts): FormController {
       serverUnknown: NONE,
       leftOut: [],
       acknowledge: undefined,
+      action: status === undefined ? undefined : "save",
+      // Проводить документ лише форма прочитаного рядка (#775).
+      posted: undefined,
+      postBlocked: undefined,
+      post: undefined,
+      unpost: undefined,
       reread:
         // Прочитане, а форма ще тут: рядок схований чи рядків ТЧ немає —
         // наслідку це не каже, і людина може спитати ще раз.

@@ -33,6 +33,7 @@ import {
 import { atRisk, type ExitRisk } from "./exit"
 import { compareLines, type Line, type LinesComparison } from "./lines"
 import { newRecord, type NewRecordPorts } from "./new-record"
+import { postingFacts } from "./posting"
 
 /** What a form reads: a `cardReader` of `simetra/data` for the same row. */
 export type FormReader = Pick<CardReader, "getSnapshot" | "subscribe" | "now">
@@ -50,7 +51,24 @@ export interface FormBase {
  */
 export interface FormWriter {
   update(values: Readonly<Record<string, unknown>>, base: FormBase): Mutation
+  /**
+   * Only for an object with posting: `perform` of a data writer with the
+   * actions `post` and `unpost` over the row of `base`. `values` are those of
+   * the header, saved and posted in one transaction; `undefined` — nothing is
+   * edited, the row is posted as it is. Without the group the form offers
+   * neither action.
+   */
+  readonly posting?: {
+    post(
+      values: Readonly<Record<string, unknown>> | undefined,
+      base: FormBase
+    ): Mutation
+    unpost(base: FormBase): Mutation
+  }
 }
+
+/** What an attempt of a form does. */
+export type FormAction = "save" | "post" | "unpost"
 
 /**
  * Why no line of the tabular sections may be edited now, the first reason of
@@ -265,6 +283,23 @@ export interface FormState extends Pick<
    * (`saving`) until they are read. Offer it at any stage that has it.
    */
   readonly reread: (() => boolean) | undefined
+  /** What the own attempt in flight or its refusal is about. */
+  readonly action: FormAction | undefined
+  /**
+   * The server row is posted. `undefined` — the object has no posting, or no
+   * row is shown. Never ahead of the server: an own attempt does not change it.
+   */
+  readonly posted: boolean | undefined
+  /** The document is marked for deletion, which keeps {@link post} away: say so. */
+  readonly postBlocked: "deletion-marked" | undefined
+  /**
+   * «Post»: with edits it saves and posts them in one transaction, so what is
+   * posted is always what the user sees. A posted document has none: `save`
+   * posts it again.
+   */
+  readonly post: (() => boolean) | undefined
+  /** «Undo posting»; only without edits. */
+  readonly unpost: (() => boolean) | undefined
 }
 
 /**
@@ -334,6 +369,21 @@ interface UnreadLines {
   readonly over?: DraftBase
 }
 
+/** The last attempt of the form, by reference: its state belongs to the data core. */
+interface OwnAttempt {
+  readonly mutation: Mutation
+  readonly action: FormAction
+  /** It carried what the user entered. */
+  readonly carries: boolean
+}
+
+/** What an attempt writes; `undefined` — nothing is edited. Only the header yet (#1385). */
+const contentOf = (draft: Draft) =>
+  hasEdits(draft) ? draftValues(draft) : undefined
+
+const sameBase = (a: DraftBase | undefined, b: DraftBase): boolean =>
+  a?.version === b.version && a.versionEpoch === b.versionEpoch
+
 /** Whether every tabular section is read in the shown version of the row. */
 export const linesRead = (
   sections: readonly CatalogEntrySection[],
@@ -367,10 +417,10 @@ export function existingForm(
   let { draft, clash, unread } = seed
   let leftOut: readonly LeftOut[] = []
   // Лише посилання на власну спробу: її стан і дії дає журнал ядра.
-  let own: Mutation | undefined
+  let own: OwnAttempt | undefined
   const listeners = new Set<() => void>()
 
-  const statusNow = () => own && mutationStatus(own)
+  const statusNow = () => own && mutationStatus(own.mutation)
   const factsOf = (
     snapshot: ReturnType<FormReader["getSnapshot"]>,
     status: MutationStatus | undefined
@@ -455,10 +505,13 @@ export function existingForm(
     unwatch =
       own === undefined || release === undefined
         ? undefined
-        : onMutationStatus(own, emit)
+        : onMutationStatus(own.mutation, () => {
+            settleUnknown()
+            emit()
+          })
   }
-  function hold(mutation: Mutation | undefined) {
-    own = mutation
+  function hold(attempt: OwnAttempt | undefined) {
+    own = attempt
     watch()
   }
   // Значення чернетки належать рядку, якого людина вже не бачить: скидання — до
@@ -469,6 +522,22 @@ export function existingForm(
     if (unread !== undefined && Object.keys(unread.sent).length > 0)
       unread = { ...unread, sent: {} }
     if (own !== undefined || hasEdits(draft) || leftOut.length > 0) drop()
+  }
+
+  /*
+   * Наслідок спроби без правок невідомий: судить рядок, який ядро перечитало
+   * після неї. Став таким, якого просили, — успіх: губити тут нічого. З правками
+   * такого судження немає: `posted` не доводить, що записано саме введене.
+   */
+  function settleUnknown() {
+    if (own === undefined || own.carries || own.action === "save") return
+    const status = statusNow()
+    if (status?.state !== "unknown") return
+    const { row } = valueShow(factsOf(reader.getSnapshot(), undefined))
+    if (postingFacts(row?.values).posted !== (own.action === "post")) return
+    // Зняття відмови сповіщає слухачів: спробу відпускаємо раніше.
+    hold(undefined)
+    status.dismiss()
   }
 
   /*
@@ -584,6 +653,14 @@ export function existingForm(
           }
         : undefined
     const { dismiss, retry } = actions
+    const { posted, marked } = postingFacts(shown?.values)
+    const posts = writer.posting !== undefined && posted !== undefined
+    // Дія без правок іде від показаної версії, з правками — від бази чернетки.
+    const free =
+      !hasEdits(draft) &&
+      (view.state === "idle" || view.state === "failed") &&
+      snapshot.editable &&
+      seen !== undefined
 
     const state: FormState = Object.freeze({
       stage: "existing",
@@ -616,7 +693,8 @@ export function existingForm(
       transfer: transfer && consent(transfer),
       dismiss: dismiss && consent(dismiss),
       retry:
-        view.canRetry && retry !== undefined
+        // Власну дію повторює її ж кнопка.
+        view.canRetry && status === undefined && retry !== undefined
           ? consent(() => retry() !== undefined)
           : undefined,
       notTransferable:
@@ -640,6 +718,17 @@ export function existingForm(
               void reader.reread?.()
               return true
             })
+          : undefined,
+      action: status === undefined ? undefined : own?.action,
+      posted: posts ? posted : undefined,
+      postBlocked: posts && !posted && marked ? "deletion-marked" : undefined,
+      post:
+        posts && !posted && !marked && (free || view.canSave)
+          ? consent(() => send("post", seen))
+          : undefined,
+      unpost:
+        posts && posted && free
+          ? consent(() => send("unpost", seen))
           : undefined,
     })
     return state
@@ -703,9 +792,11 @@ export function existingForm(
       apply({ type: "rebase", base: seen })
   }
 
-  function send() {
-    const { base } = draft
-    if (base === undefined) return
+  /** The attempt of every action: what it carries, its refusal and success are one. */
+  function send(action: FormAction, seen?: DraftBase): boolean {
+    const values = contentOf(draft)
+    const base = values === undefined ? seen : draft.base
+    if (base === undefined) return false
     leftOut = []
     const refused = statusNow()
     hold(undefined)
@@ -715,16 +806,18 @@ export function existingForm(
       refused.cancel()
     const { version: expectedVersion, ...epoch } = base
     apply({ type: "sent" })
-    const { generation, sent, base: sentBase } = draft
-    const mutation = writer.update(draftValues(draft), {
-      expectedVersion,
-      ...epoch,
-    })
-    hold(mutation)
+    const { generation, sent } = draft
+    const mutation = run(action, values, { expectedVersion, ...epoch })
+    const attempt = { mutation, action, carries: values !== undefined }
+    hold(attempt)
     void mutation.settled.then((result) => {
       // Відмову з її діями показує журнал; успіх — бухгалтерія чернетки.
       if (!result.ok) {
-        if (own === mutation) transition(() => apply({ type: "refused" }))
+        if (own === attempt)
+          transition(() => {
+            apply({ type: "refused" })
+            settleUnknown()
+          })
         return
       }
       transition(() => {
@@ -735,16 +828,27 @@ export function existingForm(
           type: "confirmed",
           generation,
           sent,
-          base:
-            draft.base === sentBase
-              ? draftBase(result.writtenVersions.at(-1), result.versionEpoch)
-              : undefined,
+          base: sameBase(draft.base, base)
+            ? draftBase(result.writtenVersions.at(-1), result.versionEpoch)
+            : undefined,
         })
-        if (own === mutation) hold(undefined)
+        if (own === attempt) hold(undefined)
         unread = { sent: unread?.sent ?? {}, over: base }
         lookAtLines()
       })
     })
+    return true
+  }
+
+  function run(
+    action: FormAction,
+    values: ReturnType<typeof contentOf>,
+    base: FormBase
+  ): Mutation {
+    const { posting } = writer
+    if (action === "save") return writer.update(values ?? {}, base)
+    if (posting === undefined) throw new Error("form: no posting in the ports")
+    return action === "post" ? posting.post(values, base) : posting.unpost(base)
   }
 
   lookAtLines()
@@ -757,10 +861,12 @@ export function existingForm(
         release = reader.subscribe(() => {
           dropPurged()
           lookAtLines()
+          settleUnknown()
           emit()
         })
         dropPurged()
         lookAtLines()
+        settleUnknown()
         watch()
         heard = getState()
       }
@@ -774,8 +880,7 @@ export function existingForm(
     },
     save() {
       if (!getState().canSave) return false
-      transition(send)
-      return true
+      return transition(() => send("save"))
     },
     atRisk() {
       const own = statusNow()

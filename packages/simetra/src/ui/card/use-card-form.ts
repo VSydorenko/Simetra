@@ -6,6 +6,7 @@ import {
   type FormController,
   type FormState,
 } from "simetra/ui/model"
+import { useCatalogEntry } from "../catalog"
 
 export interface CardForm {
   /**
@@ -30,6 +31,7 @@ export function useCardForm(input: CardInput): CardForm {
   const { object, id } = input
   const reader = useCardReader(input)
   const writer = useWriter()
+  const posts = useCatalogEntry(object).operationFacts?.post !== undefined
   // `useState`, а не `useMemo`: скинутий кеш стер би введене. Порти першого
   // кадру чинні весь час життя: інший рантайм чи рядок — інший екземпляр.
   const [form] = useState(() =>
@@ -37,6 +39,21 @@ export function useCardForm(input: CardInput): CardForm {
       reader,
       writer: {
         update: (values, base) => writer.update(object, id, values, base),
+        ...(posts
+          ? {
+              posting: {
+                post: (values, base) =>
+                  writer.perform(
+                    object,
+                    "post",
+                    { key: id, ...base },
+                    values && { values }
+                  ),
+                unpost: (base) =>
+                  writer.perform(object, "unpost", { key: id, ...base }),
+              },
+            }
+          : {}),
       },
     })
   )
