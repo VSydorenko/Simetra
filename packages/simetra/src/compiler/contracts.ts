@@ -196,7 +196,7 @@ export interface VirtualTableContract {
 
 /** Міра ресурсу в обчислюваній колонці віртуальної таблиці. */
 export type ResourceMeasure =
-  "opening" | "receipt" | "expense" | "closing" | "net"
+  "opening" | "receipt" | "expense" | "closing" | "turnover"
 
 export interface VirtualTableColumn {
   name: string
@@ -209,7 +209,7 @@ export interface VirtualTableColumn {
   /**
    * Заповнене в обчислюваних колонок ресурсу: `balance` — `closing`,
    * `balanceAndTurnovers` — `opening`/`receipt`/`expense`/`closing`,
-   * `turnovers` — `net`. Колонки носія скоупу й вимірів і кожна колонка
+   * `turnovers` — `turnover`. Колонки носія скоупу й вимірів і кожна колонка
    * `sliceLast` (вона віддає записи, а не міри) джерела не мають:
    * вони збігаються з власними колонками регістра, а `origin.elementId`
    * відображає їх однозначно. П3
@@ -2137,7 +2137,7 @@ function registerContract(
     ],
     turnovers: () => [
       ...[...carrier, ...dimensions].map(column),
-      ...resources.map((r) => measured(r, "net")),
+      ...resources.map((r) => measured(r, "turnover")),
     ],
     // Зріз віддає самі записи: ресурс — значення, а не міра. Ключ стоїть
     // першим, як у решти, тож період — після вимірів.

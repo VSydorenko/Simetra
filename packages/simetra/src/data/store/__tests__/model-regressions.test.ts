@@ -68,6 +68,24 @@ const withJitter = async (jitter: Jitter, replay: () => Promise<unknown>) => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // О2 (сид 469694644, #1431): сторінка вікна без рядка власника знімала вимогу
+  // «ціль відстала від шапки» ТЧ, бо вікно тримає ключ власника.
+  it("a page without the header keeps the header requirement of a section", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 11 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "hideSection", state: "held", then: "none", evict: false },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "page", w: 0, dir: "after" },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+    ]
+    await withJitter(469694644, () =>
+      modelRun(
+        runModel(steps, false, "full", [], true, false, false, REVALIDATE_MS)
+      )
+    )
+  })
+
   // Ж4 (сид 1208104117, #1427): перечитування ключа стояло в черзі обмежувача за
   // читаннями прокрутки. Крок спинявся, не відповівши на всі свої читання, і
   // модель бачила вільний слот, якого черга ще не взяла: ключ здавався вільним.
