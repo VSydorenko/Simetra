@@ -11,6 +11,7 @@ import {
   emptyPostingCounters,
   postingCounters,
   runPosting,
+  type PostingStep,
 } from "./posting-model"
 
 const RUNS = 300
@@ -44,3 +45,27 @@ it(
   },
   BUDGET_MS
 )
+
+// Сид 267223966: одна відповідь принесла рядок ключа карткою (власне
+// перечитування, версія викликача) і списком (новіша версія, проведення
+// скасовано). Ядро складає за власним перечитуванням, модель судила за сусіднім.
+it("a package is judged over the re-read of its key, not over a list beside it", async () => {
+  const update: PostingStep = {
+    ...{ t: "call", action: "update", k: 1, fields: 0 },
+    ...{ version: "server", mark: false },
+  }
+  const foreign: PostingStep = { t: "foreign", k: 1, posts: false }
+  await modelRun(
+    runPosting([
+      update,
+      { t: "reads", hold: true },
+      foreign,
+      { t: "answer", pick: 0, how: "ok" },
+      update,
+      { t: "time", ms: 6_000 },
+      { t: "read", pick: 0 },
+      { t: "read", pick: 0 },
+      { ...foreign, posts: true },
+    ])
+  )
+})

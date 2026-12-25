@@ -186,15 +186,20 @@ export async function runPosting(steps: readonly PostingStep[]) {
   const held: Held[] = []
   const calls: Call[] = []
   const seen = new Map<Key, Seen>()
+  // Рядки ключа, прочитані за поточний крок: одна відповідь може принести той
+  // самий ключ карткою й списком різних версій, а ядро складає за рядком власного
+  // перечитування, не за сусіднім.
+  const read = new Map<Key, Seen[]>()
   const violations: string[] = []
   const flag = (message: string) => violations.push(message)
   let made = 0
   let holding = false
 
-  const deliver = (row: unknown) => {
+  const deliver = (row: unknown, byRead = false) => {
     const { id, version, posted } = row as Record<string, unknown>
     if (typeof id !== "string" || typeof posted !== "boolean") return
     const at = Number(version)
+    if (byRead) read.set(id, [...(read.get(id) ?? []), { version: at, posted }])
     // Старіша відповідь новішої не заступає: сховище тримає новішу версію.
     if ((seen.get(id)?.version ?? 0) <= at)
       seen.set(id, { version: at, posted })
@@ -254,19 +259,26 @@ export async function runPosting(steps: readonly PostingStep[]) {
   // після кроку, а рядок, над яким його складено, — у мить надходження.
   const arrived: (Pick<Held, "request" | "resolve" | "reject"> & {
     readonly over: Seen | undefined
+    readonly beside: readonly Seen[]
   })[] = []
   const arrive: ServerPort["run"] = (request) => {
     const first = (request.batch ?? [request.operation])[0]!
-    const over = "id" in first ? seen.get(first.id!) : undefined
+    const id = "id" in first ? first.id! : ""
+    const over = seen.get(id)
+    const beside = [...(read.get(id) ?? [])]
     return new Promise((resolve, reject) =>
-      arrived.push({ request, resolve, reject, over })
+      arrived.push({ request, resolve, reject, over, beside })
     )
   }
 
   const bind = () => {
     for (const run of arrived.splice(0)) bindOne(run)
   }
-  const bindOne = ({ over, ...run }: (typeof arrived)[number]) => {
+  const bindOne = ({
+    over: last,
+    beside,
+    ...run
+  }: (typeof arrived)[number]) => {
     const wires = run.request.batch ?? [run.request.operation]
     const id = "id" in wires[0]! ? wires[0].id : undefined
     const call = calls.find((c) => c.key === id && stateOf(c) === "pending")
@@ -287,6 +299,13 @@ export async function runPosting(steps: readonly PostingStep[]) {
         : {}),
       ...("mark" in wire ? { mark: wire.mark } : {}),
     }))
+    // Останній рядок або сусідній того самого ходу, за яким склад сходиться.
+    const over =
+      beside.find(
+        (row) =>
+          row.version >= call.sends &&
+          JSON.stringify(got) === JSON.stringify(expected(call, row))
+      ) ?? last
     // Склад за рядком, старішим за версію викликача, — за станом, якого вже
     // немає: спершу перечитування.
     if (call.action === "update" && (over?.version ?? 0) < call.sends)
@@ -306,7 +325,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
   h.fake.onAnswer((answer) => {
     for (const { response } of answer.reads)
       if (response !== undefined && "rows" in response)
-        for (const row of response.rows as unknown[]) deliver(row)
+        for (const row of response.rows as unknown[]) deliver(row, true)
   })
   KEYS.forEach((_, i) =>
     h.fake.insert(
@@ -507,6 +526,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
   }
 
   const run = async (s: PostingStep) => {
+    read.clear()
     switch (s.t) {
       case "call": {
         const id = KEYS[s.k]!
@@ -609,6 +629,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
     // Злив: жодна мутація не лишається в черзі чи в польоті.
     holding = false
     for (let i = 0; i < 4 * calls.length + 4; i++) {
+      read.clear()
       h.fake.deliverAll()
       // Рядок уже в ядрі, коли відповідь запису пускає наступний: інакше
       // модель бачила б його раніше за ядро.
