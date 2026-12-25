@@ -36,8 +36,6 @@ const ALLOWED: Record<string, string[]> = {
   "simetra/src/server/read-filter.ts": ["Integer"],
   // `bigint` у запиті стає цілим текстом форми передачі.
   "simetra/src/model/runtime/mapping.ts": ["BigInt"],
-  // Типовий `include` списку — колонки-посилання на один об'єкт.
-  "simetra/src/ui/list/list-host.ts": ["Ref"],
   // Спосіб порівняння значень, а не дозволені оператори: групи «наявність»
   // тут немає.
   "simetra/src/model/runtime/filter-evaluator.ts": [

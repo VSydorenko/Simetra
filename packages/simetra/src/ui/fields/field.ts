@@ -9,16 +9,19 @@ import {
   encodeItemValue,
   type CatalogEntry,
   type CatalogEntryAttribute,
+  type CatalogIndex,
   type CommandError,
 } from "simetra/model"
+import { useCatalogIndex } from "../catalog"
 import { useTexts } from "../messages"
 import type { FieldControl } from "../primitives/field"
 import { TextArea, TextInput } from "../primitives/input"
+import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
-import { RefField } from "./ref-field"
+import { RefField, useRefLabel, type HostTarget } from "./ref-field"
 import { refPresentation } from "./ref-presentation"
-import type { RowScope } from "./ref-search"
+import { pickableTarget, type RowScope } from "./ref-search"
 
 /** How a logical type is shown and edited in the slice (P4-D spec §5.3). */
 type FieldKind =
@@ -74,12 +77,26 @@ export function isLongText(attribute: CatalogEntryAttribute): boolean {
   return fieldKind(attribute) === "longText"
 }
 
-/** Whether the slice can edit the attribute at all; the rest is read-only. */
-export function isEditableType(attribute: CatalogEntryAttribute): boolean {
+// Чи редагує зріз сам тип; чи вибирають ціль посилання, видно лише з каталогу.
+function editableType(attribute: CatalogEntryAttribute): boolean {
   const kind = fieldKind(attribute)
-  // Чи можна вибирати саму ціль, знає лише каталог: це судить поле посилання.
   if (kind === "object") return attribute.ref !== undefined
   return kind !== "uuid" && kind !== "unsupported"
+}
+
+/**
+ * Whether the attribute has an editor in the slice: its type is editable, and
+ * the target of a reference can be picked in `catalog`. The rest is read-only.
+ */
+export function isEditableType(
+  attribute: CatalogEntryAttribute,
+  catalog: CatalogIndex
+): boolean {
+  return (
+    editableType(attribute) &&
+    (fieldKind(attribute) !== "object" ||
+      pickableTarget(attribute, catalog) !== undefined)
+  )
 }
 
 /**
@@ -129,6 +146,47 @@ export function FieldView({
     { "data-field": attribute.name, "data-type": attribute.type },
     text
   )
+}
+
+type RefViewProps = Pick<FieldViewProps, "attribute" | "value"> &
+  Pick<HostEditorProps, "rowScope" | "target">
+
+// Стан «ціль ще читається» знає лише хост цього шару: публічний контракт
+// `FieldEditor` його не несе.
+type HostEditorProps = Omit<FieldEditorProps, "target"> & {
+  target?: HostTarget
+}
+
+/**
+ * {@link FieldView} inside a host with `CatalogProvider` and
+ * `DataRuntimeProvider`: a reference to one object shows the presentation of
+ * its target, not the key.
+ */
+export function RefView(props: RefViewProps): ReactElement {
+  const { attribute, value } = props
+  const catalog = useCatalogIndex()
+  const entry =
+    fieldKind(attribute) === "object" && attribute.ref !== undefined
+      ? catalog.byId.get(attribute.ref.object)
+      : undefined
+  return entry?.presentation === undefined ||
+    typeof value !== "string" ||
+    value === ""
+    ? createElement(FieldView, { attribute, value })
+    : createElement(RefLabel, { ...props, entry })
+}
+
+function RefLabel({
+  entry,
+  attribute,
+  value,
+  rowScope,
+  target,
+}: RefViewProps & { entry: CatalogEntry }): ReactElement {
+  const { label } = useRefLabel(entry, attribute, value, rowScope, target)
+  return label === ""
+    ? createElement(Skeleton, { lines: 1 })
+    : createElement(FieldView, { attribute, value: label })
 }
 
 /**
@@ -207,7 +265,11 @@ function read(kind: FieldKind, event: ChangeEvent<HTMLInputElement>): unknown {
  * above it. Validation is the T0 codec `encodeItemValue`, the same as
  * the core uses.
  */
-export function FieldEditor({
+export const FieldEditor: (props: FieldEditorProps) => ReactNode =
+  HostFieldEditor
+
+/** {@link FieldEditor} for a host that reads the targets with its rows. */
+export function HostFieldEditor({
   attribute,
   value,
   onChange,
@@ -215,10 +277,12 @@ export function FieldEditor({
   rowScope,
   target,
   ...control
-}: FieldEditorProps): ReactNode {
+}: HostEditorProps): ReactNode {
   const { message } = useTexts()
   const kind = fieldKind(attribute)
-  if (!isEditableType(attribute)) {
+  // Посилання без цілі, яку вибирають, показує саме поле посилання: лише йому
+  // потрібен `CatalogProvider`.
+  if (!editableType(attribute)) {
     return createElement(FieldView, { attribute, value })
   }
   const emit = (next: unknown) => {
