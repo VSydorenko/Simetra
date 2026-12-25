@@ -1,6 +1,7 @@
 export { VirtualList, type VirtualListProps } from "./list/virtual-list"
 export { ListHost, listQuery, type ListHostProps } from "./list/list-host"
 export { CardHost, cardQuery, type CardHostProps } from "./card/card-host"
+export { NewCardHost, type NewCardHostProps } from "./card/new-card-host"
 export { CatalogProvider, useCatalogEntry } from "./catalog"
 export { MessagesProvider } from "./messages"
 export { SelectedScopeProvider, type SelectedScope } from "./selected-scope"

@@ -16,6 +16,8 @@ import {
   sessionOf,
   type RecordedStatement,
 } from "./support/db"
+import { withObserver } from "./command-sessions.support"
+import { waitForLock } from "../../../simetra/test/support"
 import {
   heldLogin,
   objectOf,
@@ -67,7 +69,7 @@ type Modules = Record<string, ObjectModule<object>>
 const rt = (modules: Modules = {}, database?: CommandDatabase) =>
   runtime(env, database ?? fromPgPool(env.direct), { objectModules: modules })
 const report = () => objectOf(env, REPORT)
-const as = (name: "w" | "c") => sessionOf(env.users[name]!)
+const as = (name: "w" | "c" | "m" | "u") => sessionOf(env.users[name]!)
 const versionOf = (row: Record<string, unknown>) =>
   row[report().versionName] as number
 const lineKey = () =>
@@ -128,6 +130,19 @@ const op = (
     action,
     object: REPORT,
     id: d.id,
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+  }) as Operation
+
+const markOp = (
+  d: Pick<Doc, "id">,
+  expectedVersion?: number,
+  mark = true
+): Operation =>
+  ({
+    action: "markDeletion",
+    object: REPORT,
+    id: d.id,
+    mark,
     ...(expectedVersion === undefined ? {} : { expectedVersion }),
   }) as Operation
 
@@ -476,9 +491,10 @@ function probingAfterReopen(
 describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-23)", () => {
   // Повна відмова: причина й змаплена нестача з повним ключем `balance`
   // (рядки звітів кейсів `grade` не задають).
-  const shortage = (x: string) => ({
+  const shortage = (x: string, operation: "post" | "unpost") => ({
     code: "command.rejected",
     reason: "shortage",
+    operation,
     shortage: {
       register: HOURS,
       resource: "hours",
@@ -500,7 +516,7 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
         op("post", receipt),
       ])
     )
-    expect(refusal).toEqual({ ...shortage(x), fate: "not_applied" })
+    expect(refusal).toEqual({ ...shortage(x, "post"), fate: "not_applied" })
     expect(await stateOf(receipt.id)).toMatchObject({
       header: { posted: true },
       movements: [{ region_id: x, hours: "10.00" }],
@@ -517,7 +533,7 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
       await commandRefusal(
         commands.run(as("c"), op("unpost", receipt, receipt.version))
       )
-    ).toEqual({ ...shortage(x), fate: "not_applied" })
+    ).toEqual({ ...shortage(x, "unpost"), fate: "not_applied" })
     expect(calls.undoPosting).toBe(1)
     expect((await stateOf(receipt.id)).header).toMatchObject({ posted: true })
     expect(await sumOf("task_hours", x)).toBe("2.00")
@@ -556,33 +572,17 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
 })
 
 describe("unpost with markDeletion and the guard of a posted document (К3-12, К3-18, К3-35)", () => {
-  it("К3-18: [unpost, markDeletion] deletes the movements, lowers the totals, runs undoPosting once; markDeletion alone of a posted document is posted", async () => {
+  it("К3-18: [unpost, markDeletion] deletes the movements, lowers the totals, runs undoPosting once", async () => {
     const x = await region()
     const d = await posted([line("5", x)])
     expect(await sumOf("task_hours_totals", x)).toBe("5.00")
     const { calls, modules } = spy()
-    const commands = await rt(modules)
-    expect(
-      await commandRefusal(
-        commands.run(as("c"), {
-          action: "markDeletion",
-          object: REPORT,
-          id: d.id,
-          expectedVersion: d.version,
-          mark: true,
-        } as Operation)
-      )
-    ).toMatchObject({ code: "command.invalid", reason: "posted" })
-    expect((await stateOf(d.id)).movements).toHaveLength(1)
-
-    await commands.run(as("c"), [
-      op("unpost", d, d.version),
-      {
-        action: "markDeletion",
-        object: REPORT,
-        id: d.id,
-        mark: true,
-      } as Operation,
+    const done = await (
+      await rt(modules)
+    ).run(as("c"), [op("unpost", d, d.version), markOp(d)])
+    expect(done.changes.map((c) => c.operation)).toEqual([
+      "unpost",
+      "markDeletion",
     ])
     expect(calls.undoPosting).toBe(1)
     expect(await stateOf(d.id)).toMatchObject({
@@ -650,6 +650,260 @@ describe("unpost with markDeletion and the guard of a posted document (К3-12, �
       updateOp(e, [{ ...e.lines[0]!, spent: "2" }], e.version)
     )
     expect((await stateOf(e.id)).lines).toMatchObject([{ spent: "2.0000" }])
+  })
+})
+
+// Правило 1С: позначка проведеного сама скасовує проведення
+// (`docs/architecture/posting.md` «Операції й пакет»). DB, бо рухи, підсумки,
+// права й проведеність під замком судить база.
+describe("markDeletion of a posted document unposts it itself (#1409)", () => {
+  /** Проведений звіт на 5 годин над власним `Region`. */
+  async function given() {
+    const x = await region()
+    const d = await posted([line("5", x)])
+    expect(await sumOf("task_hours_totals", x)).toBe("5.00")
+    const snapshot = async () => ({
+      ...(await stateOf(d.id)),
+      totals: await sumOf("task_hours_totals", x),
+      version: await storedVersion(d.id),
+    })
+    const before = await snapshot()
+    expect(before).toMatchObject({
+      header: { posted: true, deletion_mark: false },
+      movements: [{ region_id: x, hours: "5.00" }],
+    })
+    return { x, d, before, snapshot }
+  }
+  const GONE = {
+    header: { posted: false, deletion_mark: true },
+    movements: [],
+    totals: "0",
+  }
+
+  it("one operation: the movements are gone, the totals lowered, undoPosting ran once; unmarking does not post again", async () => {
+    const { d, snapshot } = await given()
+    const { calls, modules } = spy()
+    const commands = await rt(modules)
+    const done = await commands.run(as("c"), markOp(d, d.version))
+    const after = await snapshot()
+    expect(after).toMatchObject(GONE)
+    expect(calls).toEqual({ posting: 0, undoPosting: 1 })
+    expect(done.operations).toHaveLength(1)
+    const { row, previousVersion, writtenVersion } = done.operations[0]!
+    expect(previousVersion).toBe(d.version)
+    expect(writtenVersion).toBe(after.version)
+    // Обидва стани — в одному рядку відповіді, однієї версії
+    expect(row).toMatchObject({
+      posted: false,
+      deletionMark: true,
+      [report().versionName]: writtenVersion,
+    })
+    expect(done.changes).toMatchObject([
+      { id: d.id, version: writtenVersion, operation: "markDeletion" },
+    ])
+    expect(done.changes).toHaveLength(1)
+
+    await commands.run(as("c"), markOp(d, writtenVersion!, false))
+    expect(await snapshot()).toMatchObject({
+      ...GONE,
+      header: { posted: false, deletion_mark: false },
+    })
+    expect(calls).toEqual({ posting: 0, undoPosting: 1 })
+  })
+
+  it("mark false of a posted document is refused by the kernel and leaves the posting alone", async () => {
+    const { d, before, snapshot } = await given()
+    const { calls, modules } = spy()
+    expect(
+      await commandRefusal(
+        (await rt(modules)).run(as("c"), markOp(d, d.version, false))
+      )
+    ).toMatchObject({ code: "command.invalid", reason: "posted" })
+    expect(calls.undoPosting).toBe(0)
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it.each([
+    ["markDeletion without unpost", "m", "unpost"],
+    ["unpost without markDeletion", "u", "markDeletion"],
+  ] as const)(
+    "a user with %s is forbidden, nothing changes",
+    async (_, user, operation) => {
+      const { d, before, snapshot } = await given()
+      const { calls, modules } = spy()
+      const commands = await rt(modules)
+      expect(
+        await commandRefusal(commands.run(as(user), markOp(d, d.version)))
+      ).toEqual({
+        code: "command.forbidden",
+        reason: "no-right",
+        operation,
+        fate: "not_applied",
+      })
+      expect(calls.undoPosting).toBe(0)
+      expect(await snapshot()).toEqual(before)
+      // Контроль: наявне право діє — бракує саме другого
+      if (user === "m") {
+        const e = await draft([line("1", null)])
+        await commands.run(as("m"), markOp(e, e.version))
+        expect((await stateOf(e.id)).header).toMatchObject({
+          deletion_mark: true,
+        })
+      } else {
+        await commands.run(as("u"), op("unpost", d, d.version))
+        expect((await stateOf(d.id)).header).toMatchObject({ posted: false })
+      }
+    }
+  )
+
+  it("a rejection in undoPosting leaves the document posted and unmarked", async () => {
+    const { d, before, snapshot } = await given()
+    const commands = await rt({
+      "Document.TaskReport": {
+        undoPosting: ({ ctx }) => ctx.reject("period-closed"),
+      },
+    })
+    expect(
+      await commandRefusal(commands.run(as("c"), markOp(d, d.version)))
+    ).toEqual({
+      code: "command.rejected",
+      reason: "period-closed",
+      operation: "unpost",
+      fate: "not_applied",
+    })
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it("an unposted document is marked without undoPosting", async () => {
+    const d = await draft([line("1", null)])
+    const { calls, modules } = spy()
+    const done = await (await rt(modules)).run(as("c"), markOp(d, d.version))
+    expect(calls.undoPosting).toBe(0)
+    expect(done.operations).toMatchObject([
+      { previousVersion: d.version, writtenVersion: await storedVersion(d.id) },
+    ])
+    expect((await stateOf(d.id)).header).toEqual({
+      posted: false,
+      deletion_mark: true,
+    })
+  })
+
+  it("a stale version is a conflict, nothing changes", async () => {
+    const { d, before, snapshot } = await given()
+    const { calls, modules } = spy()
+    expect(
+      await commandRefusal(
+        (await rt(modules)).run(as("c"), markOp(d, d.version - 1))
+      )
+    ).toMatchObject({
+      code: "command.conflict",
+      reason: "version",
+      currentVersion: d.version,
+    })
+    expect(calls.undoPosting).toBe(0)
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it("ctx.run in an event of another document follows the same rule and the same rights", async () => {
+    const { d, before, snapshot } = await given()
+    let undone = 0
+    const nested = async (outer: Doc) =>
+      rt({
+        "Document.TaskReport": {
+          onWrite: async ({ ctx }) => {
+            if (ctx.id === outer.id)
+              await ctx.run(markOp(d, d.version) as never)
+          },
+          undoPosting: () => {
+            undone++
+          },
+        },
+      })
+    const first = await draft([line("1", null)])
+    expect(
+      await commandRefusal(
+        (await nested(first)).run(as("m"), markOp(first, first.version))
+      )
+    ).toMatchObject({
+      code: "command.forbidden",
+      reason: "no-right",
+      operation: "unpost",
+    })
+    expect(await snapshot()).toEqual(before)
+    expect(await storedVersion(first.id)).toBe(first.version)
+
+    const done = await (
+      await nested(first)
+    ).run(as("c"), markOp(first, first.version))
+    expect(undone).toBe(1)
+    expect(await snapshot()).toMatchObject(GONE)
+    expect(done.changes.map((c) => [c.id, c.operation])).toEqual([
+      [first.id, "markDeletion"],
+      [d.id, "markDeletion"],
+    ])
+  })
+
+  // Версію майбутнього проведення тут знає лише тест: зі старою версією замок
+  // дав би `conflict` і не показав би, звідки береться проведеність.
+  it("posted is judged under the lock: a document posted while the mark waits for the row is unposted", async () => {
+    const x = await region()
+    const d = await draft([line("5", x)])
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let reached: (version: number) => void
+    const uncommitted = new Promise<number>((resolve) => {
+      reached = resolve
+    })
+    const posting = (
+      await rt({
+        "Document.TaskReport": {
+          posting: async ({ row }) => {
+            reached(versionOf(row as Record<string, unknown>))
+            await gate
+          },
+        },
+      })
+    ).run(as("c"), op("post", d, d.version))
+    const { calls, modules } = spy()
+    let waiting: Promise<unknown> | undefined
+    try {
+      const version = await Promise.race([
+        uncommitted,
+        posting.then(() => Promise.reject(new Error("posting never ran"))),
+      ])
+      expect((await stateOf(d.id)).header).toMatchObject({ posted: false })
+      let pid = 0
+      const inner = fromPgPool(env.direct)
+      const commands = await rt(modules, {
+        async connect() {
+          const client = await inner.connect()
+          const { rows } = await client.query(
+            "SELECT pg_backend_pid() AS pid",
+            []
+          )
+          pid = Number(rows[0]!.pid)
+          return client
+        },
+      })
+      waiting = commands.run(as("c"), markOp(d, version))
+      waiting.catch(() => {})
+      await withObserver(async (observer) => {
+        while (pid === 0) await new Promise((next) => setImmediate(next))
+        await waitForLock(observer, pid)
+      })
+    } finally {
+      release()
+      await Promise.allSettled([posting, waiting])
+    }
+    await posting
+    await waiting
+    expect(calls.undoPosting).toBe(1)
+    expect({
+      ...(await stateOf(d.id)),
+      totals: await sumOf("task_hours_totals", x),
+    }).toMatchObject(GONE)
   })
 })
 

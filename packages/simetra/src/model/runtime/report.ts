@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { metadataRefSchema } from "../schemas/metadata-ref"
+import { periodSelectionSchema } from "./period-selection"
 import {
   FILTER_DEPTH_MAX,
   FILTER_NODES_MAX,
@@ -17,34 +18,6 @@ import {
  * report is refused with `too-many-groups`, never cut.
  */
 export const REPORT_ROWS_MAX = 10_000
-
-/** Periods a report may name; they are resolved from the transaction time. */
-export const REPORT_NAMED_PERIODS = [
-  "today",
-  "yesterday",
-  "thisMonth",
-  "previousMonth",
-  "thisQuarter",
-  "previousQuarter",
-  "thisYear",
-  "previousYear",
-] as const
-
-const reportPeriodSchema = z.union(
-  [
-    z.strictObject({ named: z.enum(REPORT_NAMED_PERIODS) }),
-    z.strictObject({
-      from: z.iso.date().nullable(),
-      to: z.iso.date().nullable(),
-    }),
-  ],
-  {
-    error: `A period is { "named": <one of ${REPORT_NAMED_PERIODS.join(", ")}> } or { "from", "to" }: dates YYYY-MM-DD, both included, null is an open bound.`,
-  }
-)
-
-/** The period of a report: a named one or a range of dates. */
-export type ReportPeriod = z.infer<typeof reportPeriodSchema>
 
 type Path = (string | number)[]
 
@@ -236,7 +209,7 @@ export function reportBodyShape(ref: z.ZodType<string>) {
     })
 
   return {
-    period: reportPeriodSchema,
+    period: periodSelectionSchema,
     rows,
     measures,
     filters: filters.optional(),

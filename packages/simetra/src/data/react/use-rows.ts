@@ -9,6 +9,7 @@ import type {
   ViewSnapshot,
 } from "../store/types"
 import { useCoreSource } from "./provider"
+import { viewKey } from "./view-key"
 import { useViews } from "./views"
 
 export interface UseRowsInput {
@@ -74,13 +75,6 @@ function toResult(
     refresh: handle ? () => handle.refresh() : noop,
     showNew: handle ? () => handle.showNew() : noop,
   }
-}
-
-// `bigint` і його цілий текст — один ключ, як і одна форма вигляду.
-function viewKey(object: string, parts: readonly unknown[]): string {
-  return JSON.stringify([object, ...parts], (_, v: unknown) =>
-    typeof v === "bigint" ? String(v) : v
-  )
 }
 
 /**

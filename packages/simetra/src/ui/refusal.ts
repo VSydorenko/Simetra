@@ -1,5 +1,6 @@
 import { createElement, useState } from "react"
 import { consequenceText } from "simetra/ui/model"
+import { dateRefusalText } from "./fields/date-time"
 import { useTexts } from "./messages"
 import { Button } from "./primitives/button"
 
@@ -13,7 +14,8 @@ export function RefusalText(props: {
   error: Parameters<typeof consequenceText>[0]
 }) {
   const { key, params } = consequenceText(props.error)
-  return useTexts().message(key, params)
+  // Відмову вводу дає саме поле: порад команди вона не потребує.
+  return useTexts().message(dateRefusalText(props.error) ?? key, params)
 }
 
 /**

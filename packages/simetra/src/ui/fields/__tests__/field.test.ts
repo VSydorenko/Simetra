@@ -3,15 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createElement } from "react"
 import type { RowView } from "simetra/data/react"
 import type { CatalogEntryAttribute } from "simetra/model"
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   catalogEntry,
   catalogEntryAttribute,
@@ -33,8 +25,14 @@ const PAIR = {
 }
 const NUMERIC = { type: "Numeric" as const, precision: 12, scale: 2 }
 
-const shown = (attribute: CatalogEntryAttribute, value: unknown) => {
-  const { container } = render(createElement(FieldView, { attribute, value }))
+const shown = (
+  attribute: CatalogEntryAttribute,
+  value: unknown,
+  unknown?: boolean
+) => {
+  const { container } = render(
+    createElement(FieldView, { attribute, value, unknown })
+  )
   return container.textContent
 }
 
@@ -56,12 +54,6 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
     ["Boolean ні", { type: "Boolean" }, false, "No"],
     ["Date", { type: "Date" }, "2026-01-31", "2026-01-31"],
     [
-      "DateTime",
-      { type: "DateTime" },
-      "2026-01-31T10:00:00Z",
-      "2026-01-31T10:00:00Z",
-    ],
-    [
       "Ref на перерахування — мітка",
       { type: "Ref", enumValues: ENUM },
       "Closed",
@@ -80,6 +72,32 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
     ["null — порожньо", { type: "String" }, null, ""],
   ])("%s", (_, overrides, value, expected) => {
     expect(shown(attr(overrides), value)).toBe(expected)
+  })
+
+  // Одна гілка для кожного типу й незалежно від обов'язковості: порожнє місце
+  // сказало б, що значення немає (#1467).
+  it.each<[string, Partial<CatalogEntryAttribute>]>([
+    ["перерахування", { type: "Ref", enumValues: ENUM, required: false }],
+    ["обов'язкове", { type: "Ref", enumValues: ENUM, required: true }],
+    ["масив", { type: "Ref", enumValues: ENUM, array: true }],
+    ["пара", { type: "Ref", pair: PAIR }],
+  ])("невідоме каталогу значення названо: %s", (_, overrides) => {
+    expect(shown(attr(overrides), undefined, true)).toBe(
+      "Unknown to this version, reload the page"
+    )
+  })
+
+  // Саме значення не каже, чи поле прочитано: новий запис теж дає `undefined`.
+  it("`undefined` без ознаки — порожньо: у показі й у полі без редактора", () => {
+    expect(shown(attr({ type: "Ref", enumValues: ENUM }), undefined)).toBe("")
+    const { container } = render(
+      createElement(FieldEditor, {
+        attribute: attr({ type: "UUID" }),
+        value: undefined,
+        onChange: () => {},
+      })
+    )
+    expect(container.textContent).toBe("")
   })
 
   it("Ref на об'єкт показує представлення цілі", () => {
@@ -168,7 +186,6 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     ["Numeric", NUMERIC, "INPUT", "text"],
     ["Boolean", { type: "Boolean" }, "INPUT", "checkbox"],
     ["Date", { type: "Date" }, "INPUT", "date"],
-    ["DateTime", { type: "DateTime" }, "INPUT", "datetime-local"],
     ["перерахування", { type: "Ref", enumValues: ENUM }, "BUTTON", ""],
   ])("%s редагується", (_, overrides, tag, type) => {
     const { container } = edit(attr(overrides))
@@ -308,37 +325,5 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     expect(numeric({ type: "Integer" })).toBe(true)
     expect(numeric(NUMERIC)).toBe(true)
     expect(numeric({ type: "String" })).toBe(false)
-  })
-
-  it("DateTime: локальний запис стає моментом зі зсувом, який приймає кодек", () => {
-    const { container, onChange } = edit(attr({ type: "DateTime" }))
-    fireEvent.change(control(container)!, {
-      target: { value: "2026-01-31T10:00" },
-    })
-    const [value, error] = onChange.mock.calls[0]!
-    expect(value).toMatch(/Z$/)
-    expect(error).toBeUndefined()
-  })
-
-  describe("DateTime у фіксованому поясі", () => {
-    const zone = process.env.TZ
-    beforeAll(() => {
-      process.env.TZ = "Europe/Kyiv"
-    })
-    afterAll(() => {
-      if (zone === undefined) delete process.env.TZ
-      else process.env.TZ = zone
-    })
-
-    it("наявне значення з секундами й мілісекундами показується повністю, правка хвилин їх не губить", () => {
-      const { container, onChange } = edit(
-        attr({ type: "DateTime" }),
-        "2026-07-15T10:00:07.123Z"
-      )
-      const input = control(container)!
-      expect(input.value).toBe("2026-07-15T13:00:07.123")
-      fireEvent.change(input, { target: { value: "2026-07-15T13:05:07.123" } })
-      expect(onChange).toHaveBeenCalledWith("2026-07-15T10:05:07.123Z")
-    })
   })
 })

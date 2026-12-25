@@ -90,6 +90,7 @@ type Phase =
   | { readonly stage: "existing"; readonly form: ExistingForm }
   | {
       readonly stage: "final"
+      readonly created: boolean
       readonly key?: string
       /** The runtime was closed or the access withdrawn: nothing is shown. */
       readonly purged?: true
@@ -254,7 +255,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
     apply({ type: "reset" })
     under = {}
     hold(undefined)
-    enterPhase({ stage: "final", purged: true })
+    enterPhase({ stage: "final", created: false, purged: true })
   }
 
   /** A close drops the own refusal out of the journal: the form ends with it. */
@@ -301,7 +302,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         // Читати рядок не можна: послані значення тепер — чужі дані.
         under = {}
         forget()
-        enterPhase({ stage: "final", key })
+        enterPhase({ stage: "final", created: true, key })
       })
       return
     }
@@ -363,11 +364,12 @@ export function newRecord(ports: NewRecordPorts): FormController {
     })) {
       // Різницю й у полі, якого вже не записати, людина мусить побачити.
       if (field === carrier) continue
-      // Поле, якого рядок не несе, — невідоме, а не порожнє: воно різне.
+      // Поле не прочитане чи невідоме каталогу (`undefined`) — не порожнє: різне.
       const attribute = attributes.get(field)
       if (
         attribute !== undefined &&
         Object.hasOwn(row, field) &&
+        row[field] !== undefined &&
         sameFieldValue(attribute, row[field], value)
       )
         continue
@@ -421,7 +423,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
           return wrote(undefined, { generation, sent, values })
         if (status.state === "unknown") {
           unsure = true
-          if (key === undefined) return enterPhase({ stage: "final" })
+          if (key === undefined)
+            return enterPhase({ stage: "final", created: false })
         }
         const exists = "reason" in error && error.reason === "exists"
         if (key !== undefined && (unsure || exists)) check(false)
@@ -461,7 +464,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
     if (known === undefined) {
       under = values
       forget()
-      return enterPhase({ stage: "final" })
+      return enterPhase({ stage: "final", created: true })
     }
     under = values
     check(true, known)
@@ -539,6 +542,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         : undefined
     const state: FormState = Object.freeze({
       stage: now.stage satisfies FormStage,
+      created: now.stage !== "new" && now.created,
       key:
         now.stage === "checking"
           ? now.created

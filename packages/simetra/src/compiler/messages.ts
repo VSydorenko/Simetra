@@ -3537,16 +3537,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
 
   // --- Стадія 4: цілісність ---
-  "users.catalog-duplicate": {
-    en: (p) =>
-      `Catalog "${p.name}" is a second users catalog: "${p.firstFile}" already has role users`,
-    uk: (p) =>
-      `Довідник "${p.name}" — другий довідник користувачів: "${p.firstFile}" уже має роль users`,
-    hint: {
-      en: "A project has one users catalog, the one the platform layer provisions accounts into: remove role from the other one.",
-      uk: "У проєкті один довідник користувачів — той, у який платформний шар провізує облікові записи: приберіть role з іншого.",
-    },
-  },
   "users.scope-not-none": {
     en: (p) => `Users catalog "${p.name}" must have scope "none"`,
     uk: (p) => `Довідник користувачів "${p.name}" мусить мати scope "none"`,
@@ -3592,8 +3582,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Довідник "${p.name}" — другий із роллю ${p.role}: її вже має "${p.firstFile}"`,
     hint: {
-      en: "A project has at most one catalog with this role: one catalog holds the rows of every kind of document. Delete this catalog, or remove its role.",
-      uk: "У проєкті щонайбільше один довідник із цією роллю: він тримає рядки всіх видів документів. Видаліть цей довідник або приберіть його role.",
+      en: "A project has at most one catalog with this role: the platform works with one. Delete this catalog, or remove its role.",
+      uk: "У проєкті щонайбільше один довідник із цією роллю: платформа працює з одним. Видаліть цей довідник або приберіть його role.",
     },
   },
   "catalog.role-file-key": {
@@ -3623,16 +3613,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
 
-  "languages.catalog-duplicate": {
-    en: (p) =>
-      `Catalog "${p.name}" is a second languages catalog: "${p.firstFile}" already has role languages`,
-    uk: (p) =>
-      `Довідник "${p.name}" — другий довідник мов: "${p.firstFile}" уже має роль languages`,
-    hint: {
-      en: "A project has one languages catalog: remove role from the other one.",
-      uk: "У проєкті один довідник мов: приберіть role з іншого.",
-    },
-  },
   "languages.scope-not-none": {
     en: (p) => `Languages catalog "${p.name}" must have scope "none"`,
     uk: (p) => `Довідник мов "${p.name}" мусить мати scope "none"`,

@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react"
+import { useCallback, useMemo, useSyncExternalStore } from "react"
 import {
   cardStore,
   type CardActions,
@@ -6,6 +6,7 @@ import {
   type CardReader,
   type CardSnapshot,
 } from "../card-reader"
+import type { CloseReason } from "../store/types"
 import { useCoreSource } from "./provider"
 
 export type { CardSection } from "../card-reader"
@@ -45,6 +46,30 @@ export function useCardReader(input: UseRowInput): CardReader {
       JSON.stringify([object, id, tabularSections ?? [], include ?? []]),
     ]
   )
+}
+
+/** What {@link useCardReaders} gives. */
+export interface CardReaders {
+  /** Opens a card by its key; `undefined` — there is no live runtime. */
+  readonly open: ((input: CardInput) => CardReader) | undefined
+  /** Why there is none; `undefined` while there was no runtime yet. */
+  readonly reason: CloseReason | undefined
+}
+
+/**
+ * Opens cards whose key is known later, such as that of a new record: nothing is
+ * read before the reader is subscribed. Beside a `useRow` of the same input the
+ * reader has the same views. The function is stable for one runtime.
+ */
+export function useCardReaders(): CardReaders {
+  const source = useCoreSource()
+  const { core } = source
+  const reason = core === undefined ? source.reason : undefined
+  const open = useCallback(
+    (input: CardInput) => cardStore(core, undefined, input),
+    [core]
+  )
+  return { open: core === undefined ? undefined : open, reason }
 }
 
 /** One card: the header row and the requested tabular sections. */

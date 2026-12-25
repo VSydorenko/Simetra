@@ -108,6 +108,28 @@ describe("users catalog role", () => {
     )
   })
 
+  it("refuses a second catalog with the role and names the first file", async () => {
+    const first = "catalogs/Staff/Staff.meta.json"
+    const { diagnostics } = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        [USERS_FILE]: usersCatalog(),
+        [first]: catalog("Staff", { role: "users" }),
+      })
+    )
+    expect(
+      diagnostics.map((d) => [d.code, d.file, d.pointer, d.severity, d.params])
+    ).toEqual([
+      [
+        "catalog.role-duplicate",
+        USERS_FILE,
+        "/role",
+        "error",
+        { name: "Users", role: "users", firstFile: first },
+      ],
+    ])
+  })
+
   const own = (overrides: Record<string, unknown>) =>
     usersCatalog({
       attributes: [
@@ -116,15 +138,6 @@ describe("users catalog role", () => {
     })
 
   it.each<[string, Record<string, unknown>, string, string, string?]>([
-    [
-      "two users catalogs",
-      {
-        "catalogs/Staff/Staff.meta.json": catalog("Staff", { role: "users" }),
-        [USERS_FILE]: usersCatalog(),
-      },
-      "users.catalog-duplicate",
-      `${USERS_FILE} /role`,
-    ],
     [
       "scoped users catalog",
       {

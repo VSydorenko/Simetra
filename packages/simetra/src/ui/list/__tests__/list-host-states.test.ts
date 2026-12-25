@@ -96,6 +96,7 @@ async function open(count = 3) {
   const nav = {
     openCard: vi.fn(),
     openList: vi.fn(),
+    newCard: () => undefined,
     useExitGuard: () => {},
   }
   const frames: string[] = []

@@ -207,6 +207,7 @@ describe("mark propagation through run", () => {
         expect(await refusal(mark())).toStrictEqual({
           code: "command.forbidden",
           reason: "subordinate",
+          operation: "markDeletion",
           fate: "not_applied",
         })
         expect(await t.stored()).toEqual(before)

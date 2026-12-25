@@ -149,7 +149,12 @@ async function opened() {
   })
   cleanups.push(() => runtime.dispose())
   const holder = createRuntimeHolder(runtime)
-  const adapter = { openCard() {}, openList() {}, useExitGuard() {} }
+  const adapter = {
+    openCard() {},
+    openList() {},
+    newCard: () => undefined,
+    useExitGuard() {},
+  }
   const frames: string[] = []
   // Новий елемент щоразу: той самий React не перемалював би.
   const tree = () =>

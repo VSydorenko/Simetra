@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   dateInZone,
   momentToZonedTime,
+  periodDates,
   qualifiedDayStartFrom,
 } from "simetra/model"
 import { withRollback } from "./connection"
@@ -93,6 +94,10 @@ describe("day expressions in the project time zone", () => {
           momentToZonedTime(instant, zone).local.slice(0, 10),
           `${zone} ${instant}`
         ).toBe(rows[0]!.date)
+        expect(
+          periodDates({ named: "today" }, zone, instant),
+          `today: ${zone} ${instant}`
+        ).toEqual({ from: rows[0]!.date, to: rows[0]!.date })
       }
     })
   })

@@ -156,6 +156,7 @@ function navigation() {
   const adapter = {
     openCard: vi.fn<(object: string, key: string) => void>(),
     openList: vi.fn(),
+    newCard: () => undefined,
     useExitGuard: () => {},
   }
   return adapter satisfies NavigationAdapter

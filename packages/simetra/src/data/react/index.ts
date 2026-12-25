@@ -1,12 +1,20 @@
 export { DataRuntimeProvider } from "./provider"
 export {
   useCardReader,
+  useCardReaders,
   useRow,
+  type CardReaders,
   type CardSection,
   type UseRowInput,
   type UseRowResult,
 } from "./use-row"
 export { useRows, type UseRowsInput, type UseRowsResult } from "./use-rows"
+export {
+  useResult,
+  type UseResultInput,
+  type UseResultResult,
+} from "./use-result"
+export type { ResultRow } from "../store/result-view"
 export { useMutation } from "./use-mutation"
 export { useWriter } from "./use-writer"
 export { useCan } from "./use-can"
