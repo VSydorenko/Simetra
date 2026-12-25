@@ -586,6 +586,149 @@
     flex: none;
   }
 
+  /* Відбір: рядок стоїть завжди, тож перша мітка рядків не рухає */
+  .simetra-filter {
+    display: grid;
+    gap: calc(var(--spacing) * 2);
+    padding: 0 var(--spacing-page-x) calc(var(--spacing) * 2);
+  }
+
+  .simetra-filter__row,
+  .simetra-condition__chosen {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--spacing) * 1.5);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .simetra-chip {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    max-width: 100%;
+    height: calc(var(--spacing) * 5);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-sm);
+    color: var(--color-text);
+    font-size: var(--text-xs);
+  }
+
+  .simetra-popover__text,
+  .simetra-chip__remove,
+  .simetra-sort {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .simetra-chip__text {
+    overflow: hidden;
+    padding-inline: calc(var(--spacing) * 1.5);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Назва посилання ще читається: скелетон в один рядок мітки */
+  .simetra-chip__text .simetra-skeleton {
+    display: inline-grid;
+    width: calc(var(--spacing) * 16);
+    vertical-align: middle;
+  }
+
+  .simetra-chip__remove {
+    flex: none;
+    justify-content: center;
+    width: calc(var(--spacing) * 5);
+    color: var(--color-text-secondary);
+  }
+
+  /* Зона натиску 24 px (спека візуальної мови §5.10), а мітка — 20 */
+  .simetra-popover__text::before,
+  .simetra-chip__remove::before {
+    position: absolute;
+    inset: calc(var(--spacing) * -0.75) 0;
+    content: "";
+  }
+
+  .simetra-popover__text:hover,
+  .simetra-chip__remove:hover {
+    background: var(--color-surface-hover);
+  }
+
+  .simetra-popover__text:focus-visible,
+  .simetra-chip__remove:focus-visible,
+  .simetra-sort:focus-visible {
+    outline: var(--outline-focus);
+    outline-offset: -2px;
+  }
+
+  .simetra-popover {
+    box-sizing: border-box;
+    width: calc(var(--spacing) * 90);
+    max-width: var(--available-width);
+    max-height: var(--available-height);
+    overflow-y: auto;
+    padding: calc(var(--spacing) * 3);
+    border-radius: var(--radius-xl);
+    outline: 1px solid transparent;
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: var(--shadow-popover);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+  }
+
+  .simetra-condition,
+  .simetra-condition__items {
+    display: grid;
+    gap: calc(var(--spacing) * 3);
+  }
+
+  .simetra-condition > .simetra-button {
+    justify-self: start;
+  }
+
+  .simetra-condition__range {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: calc(var(--spacing) * 3);
+  }
+
+  .simetra-sort {
+    gap: var(--spacing);
+    max-width: 100%;
+  }
+
+  .simetra-sort__title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .simetra-sort__glyph {
+    flex: none;
+    width: 1em;
+    height: 1em;
+    line-height: 1;
+  }
+
+  /* Число стоїть праворуч, тож місце стрілки — ліворуч від назви */
+  .simetra-list__cell[data-numeric] > .simetra-sort {
+    flex-direction: row-reverse;
+  }
+
   .simetra-list__grid {
     border-top: 1px solid var(--color-line);
   }

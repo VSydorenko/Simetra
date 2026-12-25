@@ -11,7 +11,13 @@ import {
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import { isUnknownValue } from "simetra/data"
-import type { CatalogEntry, CatalogIndex, Filter, OrderBy } from "simetra/model"
+import {
+  fieldOrderable,
+  type CatalogEntry,
+  type CatalogIndex,
+  type Filter,
+  type OrderBy,
+} from "simetra/model"
 import { useTimeZone, useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   HostFieldView,
@@ -41,10 +47,14 @@ import { viewMarkers } from "../view-markers"
 import { CreateButton } from "./create-button"
 import {
   readListAddress,
+  writeListAddress,
   type ListAddress,
   type ListSearch,
+  type ListSelection,
 } from "./list-address"
+import { FilterBar } from "./filter-bar"
 import { SelectionPanel } from "./selection-panel"
+import { SortButton, ariaSort, directionOf, nextSort } from "./sort-button"
 import { StateCell } from "./state-cell"
 import { VirtualList } from "./virtual-list"
 
@@ -317,9 +327,9 @@ export function ListHost(props: ListHostProps): ReactElement {
   const selectedScope = useSelectedScope()
   const timezone = useTimeZone()
   // Вбудований список адреси не має: відбір живе разом із ним.
-  const [ownSearch] = useState<ListSearch>({})
+  const [ownSearch, setOwnSearch] = useState<ListSearch>({})
   const search = props.onSearch === undefined ? ownSearch : props.search
-  const { query } = useMemo(
+  const { query, address } = useMemo(
     () =>
       resolveList(entry, catalog, {
         where: props.where,
@@ -356,6 +366,32 @@ export function ListHost(props: ListHostProps): ReactElement {
     latest.current = view
   })
   const onRange = useMemo(() => edgeLoader(() => latest.current), [])
+
+  const go = (selection: ListSelection, options: { replace: boolean }) => {
+    const next = writeListAddress(selection)
+    if (props.onSearch === undefined) setOwnSearch(next)
+    else props.onSearch(next, options)
+  }
+  const { sort } = address
+  // Новий запис історії: «Назад» скасовує відбір. Сортування — заміна: три
+  // натиски на заголовок не коштують трьох «Назад».
+  const onFilter = (filter: ListSelection["filter"]) =>
+    go({ ...(sort === undefined ? {} : { sort }), filter }, { replace: false })
+  // Одна назва колонки для заголовка, мітки, форми й відкинутого з адреси.
+  const titleOf = ({ name, attribute }: FieldColumn) =>
+    title(`catalog.${object}.${name}`, attribute.title, name)
+  const scopeKind = entry.scopeKindName
+  const scopeValue =
+    scopeKind !== undefined && Object.hasOwn(selectedScope, scopeKind)
+      ? selectedScope[scopeKind]
+      : undefined
+  const rowScope = useMemo(
+    () =>
+      scopeKind === undefined || scopeValue === undefined
+        ? null
+        : { kind: scopeKind, value: scopeValue },
+    [scopeKind, scopeValue]
+  )
 
   const openCard = useCallback(
     (key: string) => navigation.openCard(object, key),
@@ -418,7 +454,19 @@ export function ListHost(props: ListHostProps): ReactElement {
             createElement(
               "div",
               { role: "gridcell" },
-              createElement(EmptyState, { title: message("state.emptyList") })
+              createElement(
+                EmptyState,
+                address.filter.size === 0
+                  ? { title: message("state.emptyList") }
+                  : {
+                      title: message("state.emptyFiltered"),
+                      action: createElement(
+                        Button,
+                        { onClick: () => onFilter(new Map()) },
+                        message("action.resetFilter")
+                      ),
+                    }
+              )
             )
           )
         : createElement(VirtualList, {
@@ -459,6 +507,15 @@ export function ListHost(props: ListHostProps): ReactElement {
       { id: titleId, className: "simetra-list__title" },
       title(`catalog.${object}`, entry.title, entry.name)
     ),
+    createElement(FilterBar, {
+      columns,
+      titleOf,
+      filter: address.filter,
+      rowScope,
+      onFilter,
+      dropped: address.dropped,
+      onForget: () => go(address, { replace: true }),
+    }),
     createElement(SelectionPanel, {
       view,
       problemRows: rows.filter(isProblem).length,
@@ -486,22 +543,39 @@ export function ListHost(props: ListHostProps): ReactElement {
       createElement(
         "div",
         { role: "row", "aria-rowindex": 1, className: "simetra-list__head" },
-        ...columns.map((column) =>
-          createElement(
+        ...columns.map((column) => {
+          const direction = directionOf(query.orderBy, column.name)
+          return createElement(
             "span",
             {
               key: column.name,
               role: "columnheader",
               className: "simetra-list__cell",
               "data-numeric": isNumeric(column.attribute) ? "" : undefined,
+              "aria-sort": ariaSort(direction),
             },
-            title(
-              `catalog.${object}.${column.name}`,
-              column.attribute.title,
-              column.name
-            )
+            fieldOrderable(column.attribute)
+              ? createElement(SortButton, {
+                  title: titleOf(column),
+                  direction,
+                  onSort: () => {
+                    const next = nextSort(
+                      column.name,
+                      sort,
+                      props.orderBy ?? []
+                    )
+                    go(
+                      {
+                        ...(next === undefined ? {} : { sort: next }),
+                        filter: address.filter,
+                      },
+                      { replace: true }
+                    )
+                  },
+                })
+              : titleOf(column)
           )
-        ),
+        }),
         createElement("span", {
           role: "columnheader",
           className: "simetra-list__state",
