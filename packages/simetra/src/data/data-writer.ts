@@ -1,4 +1,9 @@
-import { plainCopy, type CatalogIndex } from "simetra/model"
+import {
+  isPlainObject,
+  plainCopy,
+  sectionLineFields,
+  type CatalogIndex,
+} from "simetra/model"
 import { DataError, ident, knownField, what } from "./errors"
 import { runtimeHandleOf } from "./runtime/handle"
 import type { DataRuntime } from "./runtime/runtime"
@@ -172,8 +177,10 @@ export interface DataWriter {
    * `update`) or an array of rows, `create` takes `{ new: true, key?,
    * creatorMember? }`, `post` also `{ new: true, key }`: take the key once per
    * new row, so a repeat after a lost answer gives no second document.
-   * `values` go to `update`, `create` and `post`, `mark` to `markDeletion`; a
-   * payload field the action does not take is ignored. A row target gives one
+   * `values` go to `update`, `create` and `post`, `tabularSections` to a new
+   * row of `create` and `post`, `mark` to `markDeletion`; `values` or `mark`
+   * the action does not take is ignored, as are `tabularSections` by
+   * `markDeletion` and `unpost`. A row target gives one
    * {@link Mutation}, an array gives `readonly Mutation[]` in the order of the
    * targets, each an independent mutation of its own key; an empty array gives
    * `[]`. No bases are taken: `update`, `post` and `unpost` send the version of
@@ -182,6 +189,15 @@ export interface DataWriter {
    * `baseValues`. Every target of a selection is validated before the first
    * mutation starts, so a synchronous error never leaves half of a selection
    * running.
+   *
+   * `tabularSections` is a section name to its whole array of lines in the
+   * shown order, saved in the same `run` as the row; a line carries its key and
+   * the attributes the write takes, by logical names. A section left out is not
+   * written, an empty array means no lines. Take the key of a line once, as the
+   * key of the row: a repeat then gives no second line. The lines are part of
+   * the mutation: `retry` sends them as they were at the call, and what erases
+   * the values erases them. An `ok` puts no line in the store: read the section
+   * for them.
    *
    * `post` with `values` saves and posts in one transaction; a refusal of
    * either writes nothing. An `update` of a posted row of an object with
@@ -205,11 +221,18 @@ export interface DataWriter {
    * form, `post` of a new row without `key` included
    * (`data.perform-target-mismatch`), `markDeletion` without a boolean
    * `mark` (`data.perform-mark-required`), a payload that is neither an
-   * object nor `undefined` (`data.perform-payload-invalid`), and `tabularSections` in
-   * `update`, `create` or `post` until #806 (`data.perform-tabular-sections-pending`).
+   * object nor `undefined` or whose `tabularSections` is not an object of
+   * arrays of lines (`data.perform-payload-invalid`), and `tabularSections` in
+   * `update` or in `post` of an existing row (`data.perform-tabular-sections-pending`)
+   * or in `create` of a scope kind root (`data.perform-root-tabular-sections`).
+   * Of the lines themselves: a section the object does not declare
+   * (`data.unknown-section`), a line whose key is absent, is not a
+   * lowercase UUID or repeats in its section (`data.line-key-invalid`),
+   * a line with a field the write does not take, its number and its owner
+   * included (`data.unknown-attribute`).
    * The codes of `values` and of the target are those of {@link update} and
    * {@link create}.
-   * A field of `values` or `creatorMember` that has no full copy is
+   * A field of `values`, `creatorMember` or a line that has no full copy is
    * `data.value-not-copyable`, as in {@link update}, before every other code.
    * `DataError` `data.version-required` for an `expectedVersion` that is not
    * a safe integer of at least 1 or a `versionEpoch` that is not an epoch; it is thrown before the `noop` decision.
@@ -240,8 +263,9 @@ export interface DataWriter {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v)
 
-type ValueInput = "values" | "baseValues" | "creatorMember"
-type Refuse = (input: ValueInput, field?: string) => DataError
+type ValueInput = "values" | "baseValues" | "creatorMember" | "tabularSections"
+/** `section` — the tabular section of the line or of the array without a copy. */
+type Refuse = (input: ValueInput, field?: string, section?: string) => DataError
 
 /**
  * Повна копія запису значень або помилка викликача. Примітив і `null` на
@@ -281,6 +305,44 @@ function fieldsOf<T>(input: T, name?: ValueInput, refuse?: Refuse): T {
   return out as T
 }
 
+/**
+ * Повна копія рядків ТЧ, заморожена на кожному рівні; рядок копіює
+ * {@link valuesOf}. Примітив на місці запису, масиву чи рядка судить ядро;
+ * `Map` чи екземпляр класу на місці запису — теж: копія їхніх власних полів
+ * мовчки втратила б рядки.
+ */
+function linesOf(sections: unknown, refuse: Refuse): unknown {
+  if (Object(sections) !== sections) return sections
+  if (!isRecord(sections)) throw refuse("tabularSections")
+  if (!isPlainObject(sections)) return sections
+  const copyOf = (name: string): unknown => {
+    const inLine: Refuse = (input, field) => refuse(input, field, name)
+    const lines = sections[name]
+    if (Object(lines) !== lines) return lines
+    if (!Array.isArray(lines)) throw inLine("tabularSections")
+    // `Array.from` проходить і дірки: `map` лишив би їх у копії непоміченими.
+    return Object.freeze(
+      Array.from(lines, (line: unknown) =>
+        Object.freeze(valuesOf(line, "tabularSections", inLine))
+      )
+    )
+  }
+  return Object.freeze(
+    Object.fromEntries(
+      Object.keys(sections).map((name) => {
+        try {
+          return [name, copyOf(name)]
+        } catch (error) {
+          // Кинув геттер самої ТЧ чи рядка: копії немає.
+          throw error instanceof DataError
+            ? error
+            : refuse("tabularSections", undefined, name)
+        }
+      })
+    )
+  )
+}
+
 /** Знімок цілі чи `payload` дії `perform`: хибний вид лишається, його відхиляє ядро. */
 const inputOf = <T>(input: T, name?: ValueInput, refuse?: Refuse): T =>
   isRecord(input) ? fieldsOf(input, name, refuse) : input
@@ -288,7 +350,7 @@ const inputOf = <T>(input: T, name?: ValueInput, refuse?: Refuse): T =>
 /**
  * Builds the writer of a core; `createDataRuntime` calls it once and keeps
  * the writer in the runtime handle. The input of the caller (`values`,
- * `baseValues`, `creatorMember`, `payload`, the targets of `perform`) is
+ * `baseValues`, `creatorMember`, `tabularSections`, `payload`, the targets of `perform`) is
  * copied once here, on the public boundary, each field in full: neither a getter
  * nor a later change by the caller, also inside a `Json` value, changes a
  * queued edit or its base. The copy is frozen, the object of the caller is not. A field that has no full copy is
@@ -308,7 +370,7 @@ export function createWriter(
 
   const refusing =
     (action: "update" | "create" | "perform", object: ObjectName): Refuse =>
-    (input, field) => {
+    (input, field, section) => {
       const entry = index.byRef.get(object)
       const membership = entry?.creatorMembership
       const owner =
@@ -321,11 +383,26 @@ export function createWriter(
         entry === undefined
           ? what`an object outside the catalog`
           : what`${ident(`${entry.kind}.${entry.name}`)}`
+      const known = entry?.tabularSections.find((s) => s.name === section)
+      const at =
+        section === undefined
+          ? what`${ident(input)}`
+          : known === undefined
+            ? what`a section outside the object in ${ident(input)}`
+            : what`${ident(input)}.${ident(known.name)}`
+      const fields =
+        section === undefined
+          ? (owner?.attributes ?? [])
+          : known === undefined
+            ? []
+            : sectionLineFields(known)
       return new DataError(
         "data.value-not-copyable",
-        field === undefined
-          ? what`${ident(action)} on ${on}: ${ident(input)} is not a plain object of fields`
-          : what`${ident(action)} on ${on}: ${ident(input)} has no full copy of ${knownField(owner?.attributes ?? [], field)}`
+        field !== undefined
+          ? what`${ident(action)} on ${on}: ${at} has no full copy of ${knownField(fields, field)}`
+          : section === undefined
+            ? what`${ident(action)} on ${on}: ${at} is not a plain object of fields`
+            : what`${ident(action)} on ${on}: ${at} is not an array of lines, each a plain object of fields`
       )
     }
 
@@ -356,6 +433,13 @@ export function createWriter(
       payload?: PerformPayload
     ) => {
       const refuse = refusing("perform", object)
+      // Геттер `payload` прочитано раз, у знімку `inputOf`.
+      const payloadOf = (given: PerformPayload | undefined) => {
+        const copy = inputOf(given, "values", refuse)
+        return isRecord(copy) && "tabularSections" in copy
+          ? { ...copy, tabularSections: linesOf(copy.tabularSections, refuse) }
+          : copy
+      }
       const targetOf = <T>(one: T) => inputOf(one, "creatorMember", refuse)
       return perform(
         object,
@@ -366,7 +450,7 @@ export function createWriter(
         // Позначка й скасування проведення полів не беруть: зайве поле `payload` ігнорується, не судиться.
         action === "markDeletion" || action === "unpost"
           ? inputOf(payload)
-          : inputOf(payload, "values", refuse)
+          : (payloadOf(payload) as PerformPayload | undefined)
       )
     }) as DataWriter["perform"],
     defaults: (object) => core.defaults(object),

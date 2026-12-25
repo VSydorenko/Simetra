@@ -136,7 +136,7 @@ export const DATA_ERROR_TEXT = {
   "data.unknown-section": {
     channel: "caller",
     rule: "A tabular section is one of the sections of its object.",
-    fix: "Pass the name of a section the object declares: in the ViewSpec of a section view, or in tabularSections of useRow.",
+    fix: "Pass the name of a section the object declares: in the ViewSpec of a section view, in tabularSections of useRow, or in tabularSections of the perform payload.",
   },
   "data.view-spec-invalid": {
     channel: "caller",
@@ -145,8 +145,8 @@ export const DATA_ERROR_TEXT = {
   },
   "data.unknown-attribute": {
     channel: "caller",
-    rule: "A field in values is an attribute the object declares.",
-    fix: "Name only the attributes the object declares in the values of update and create.",
+    rule: "A field in values is an attribute the object declares; a line of tabularSections carries only its key and the attributes of its section that the write takes.",
+    fix: "Name only the attributes the object declares in the values of update and create; drop every other field from a line, its number (the place in the array) and its owner included.",
   },
   "data.include-not-ref": {
     channel: "caller",
@@ -165,7 +165,7 @@ export const DATA_ERROR_TEXT = {
   },
   "data.value-not-copyable": {
     channel: "caller",
-    rule: "The data writer keeps a full copy of values, baseValues and creatorMember, taken at the call, so each of their fields is plain data.",
+    rule: "The data writer keeps a full copy of values, baseValues, creatorMember and tabularSections, taken at the call, so each of their fields is plain data.",
     fix: "Pass in the field primitives, arrays and plain objects of them (a Date as its ISO string); at no depth a class instance, a function, a symbol, a cycle, an array with holes or a getter that throws.",
   },
   "data.creator-member-not-taken": {
@@ -270,13 +270,23 @@ export const DATA_ERROR_TEXT = {
   },
   "data.perform-payload-invalid": {
     channel: "caller",
-    rule: "The payload of perform is an object or undefined.",
-    fix: "Pass payload { values } or { mark }, or omit it; not null, a string or an array.",
+    rule: "The payload of perform is an object or undefined, and tabularSections in it is a plain object of arrays of lines.",
+    fix: "Pass payload { values }, { values, tabularSections: { <section>: [{ <key>, <attribute> }] } } or { mark }, or omit it; not null, a string or an array.",
   },
   "data.perform-tabular-sections-pending": {
     channel: "caller",
-    rule: "perform does not take tabularSections yet.",
-    fix: "Drop tabularSections from the payload; write the lines on the server, as tabularSections of a create or update operation of the command runtime (simetra/server).",
+    rule: "perform takes tabularSections only for a new row: in create, and in post of { new: true, key }.",
+    fix: "Drop tabularSections from the payload of update and of post of an existing row; write its lines on the server, as tabularSections of an update operation of the command runtime (simetra/server).",
+  },
+  "data.perform-root-tabular-sections": {
+    channel: "caller",
+    rule: "A new scope kind root takes no lines: the server creates it from its values and creatorMember only.",
+    fix: "Drop tabularSections from the payload of this create; write the lines after it settles, on the server, as tabularSections of an update operation of the command runtime (simetra/server).",
+  },
+  "data.line-key-invalid": {
+    channel: "caller",
+    rule: "Every line of tabularSections carries its key, a lowercase UUID that no other line of its section has, the same one in every attempt to save the line.",
+    fix: "Take the key once per new line from crypto.randomUUID(), keep it with the line and pass it under the key name of the section.",
   },
 } as const satisfies Readonly<Record<string, ErrorText>>
 

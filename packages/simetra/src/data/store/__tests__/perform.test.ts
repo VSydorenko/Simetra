@@ -6,6 +6,8 @@ import type { ServerPort } from "../source"
 import type { Mutation, RowView } from "../types"
 import {
   OBJECTS,
+  ORG,
+  ROOT_OBJECTS,
   S,
   TASK,
   key,
@@ -163,26 +165,43 @@ describe("perform: caller errors", () => {
     t.unsubscribe()
   })
 
-  it("tabularSections in update and create is a DataError, not in markDeletion", async () => {
+  it("tabularSections over an existing row is a DataError, not in markDeletion", async () => {
     const t = await opened()
-    const payload = { values: {}, tabularSections: {}, mark: true }
-    for (const [action, target] of [
-      ["update", t.target(1)],
-      ["create", { new: true as const }],
-    ] as const) {
-      const error = failure(() =>
-        t.h.core.perform(TASK, action, target, payload)
-      )
-      expect(error).toBeInstanceOf(DataError)
-      expect(error).toMatchObject({
-        code: "data.perform-tabular-sections-pending",
-      })
-    }
+    const payload = { values: {}, tabularSections: { lines: [] }, mark: true }
+    const error = failure(() =>
+      t.h.core.perform(TASK, "update", t.target(1), payload)
+    )
+    expect(error).toBeInstanceOf(DataError)
+    expect(error).toMatchObject({
+      code: "data.perform-tabular-sections-pending",
+    })
     expect(t.runs).toHaveLength(0)
     const m = t.h.core.perform(TASK, "markDeletion", t.target(1), payload)
     expect((await m.settled).ok).toBe(true)
     t.unsubscribe()
   })
+
+  it.each([
+    [TASK, { other: [] }, "data.unknown-section"],
+    [TASK, { lines: [{ qty: 1 }] }, "data.line-key-invalid"],
+    [TASK, { lines: [{ ref: key(9), no: 1 }] }, "data.unknown-attribute"],
+    [TASK, { lines: "all" }, "data.perform-payload-invalid"],
+    [ORG, { lines: [] }, "data.perform-root-tabular-sections"],
+  ])(
+    "lines of a new %s, %j: a DataError before the journal",
+    async (object, tabularSections, code) => {
+      const h = setup({ objects: ROOT_OBJECTS })
+      const error = failure(() =>
+        h.core.perform(object, "create", { new: true }, {
+          values: {},
+          tabularSections,
+        } as never)
+      )
+      expect(error).toBeInstanceOf(DataError)
+      expect(error).toMatchObject({ code })
+      expect(h.inspect.mutations()).toEqual([])
+    }
+  )
 
   it.each([
     ["create over an empty selection", "create", [], {}],
@@ -390,6 +409,37 @@ describe("perform: dispatch", () => {
     await settle()
     expect(t.runs).toHaveLength(1)
     expect(t.rows()).toHaveLength(4)
+    t.unsubscribe()
+  })
+
+  it("create sends the lines in the same run; the server keeps them with the row", async () => {
+    const t = await opened()
+    const lines = [
+      { ref: key(12), qty: 2, comment: "b" },
+      { ref: key(11), qty: 1 },
+    ]
+    const m = t.h.core.perform(
+      TASK,
+      "create",
+      { new: true, key: key(9) },
+      { values: { org: S, title: "new" }, tabularSections: { lines } }
+    )
+    expect((await m.settled).ok).toBe(true)
+    expect(t.runs).toHaveLength(1)
+    // Фізичні колонки рядка в порядку показу; іншого в рядку немає.
+    expect(t.runs[0]).toMatchObject({
+      operation: {
+        action: "create",
+        id: key(9),
+        tabularSections: {
+          [task.tabularSections[0]!.id]: [
+            { id: key(12), qty: 2, comment: "b" },
+            { id: key(11), qty: 1 },
+          ],
+        },
+      },
+    })
+    expect(t.h.fake.linesOf(TASK, key(9), "lines")).toEqual(lines)
     t.unsubscribe()
   })
 
