@@ -249,6 +249,15 @@ describe("a stale register", () => {
 })
 
 describe("a closed core", () => {
+  it("tells the subscriber that the rows are gone", async () => {
+    const { core, seen } = await opened()
+    seen.length = 0
+    core.close("connection-refused")
+    expect(seen).toMatchObject([
+      { status: "purged", reason: "connection-refused", rows: [] },
+    ])
+  })
+
   it("writes no answer into the view", async () => {
     const { core, fake, handle } = await opened()
     const [view] = resultViews(coreInternals(core).registry)

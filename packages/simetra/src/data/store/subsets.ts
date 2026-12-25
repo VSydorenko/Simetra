@@ -2063,6 +2063,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     const found = heldResult(form)
     if (found !== undefined) return found
     makeRoom(form)
+    // Звільнення сповіщає слухачів, а слухач міг відкрити цю саму форму.
+    const opened = heldResult(form)
+    if (opened !== undefined) return opened
     const s: ResultView = {
       ...newHeld(),
       result: form,
@@ -2078,7 +2081,14 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     return s
   }
 
+  // Один знімок закриття на ядро: React вимагає сталого знімка.
+  let closedView: ResultSnapshot | undefined
+  const closedOf = (reason: ResultSnapshot["reason"]) =>
+    (closedView ??= closedResult(reason))
+
   function resultSnapshotOf(s: ResultView): ResultSnapshot {
+    const closed = ctx.closedSnapshot()
+    if (closed !== undefined) return closedOf(closed.reason)
     if (!snapshotFresh(s) || s.snapshot === undefined) {
       s.snapshot = resultSnapshot(
         s,
@@ -2158,15 +2168,12 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     load(s, USER_LOAD)
   }
 
-  // Один знімок закриття на ядро: React вимагає сталого знімка.
-  let closedView: ResultSnapshot | undefined
   const resultHandles = new Map<string, ResultHandle>()
   function makeResultHandle(form: ResultForm): ResultHandle {
     return {
       getSnapshot() {
         const closed = ctx.closedSnapshot()
-        if (closed !== undefined)
-          return (closedView ??= closedResult(closed.reason))
+        if (closed !== undefined) return closedOf(closed.reason)
         const s = heldResult(form)
         return s === undefined ? RESULT_LOADING : resultSnapshotOf(s)
       },

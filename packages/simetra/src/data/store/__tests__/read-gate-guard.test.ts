@@ -964,6 +964,7 @@ const PLACES: readonly Group[] = [
       "subsets.ts::createRegistry.resultSnapshotOf staleObjects via RegistryContext.isStale",
       "subsets.ts::createRegistry.load.attempt.reading.hold staleObjects via RegistryContext.isStale",
       "subsets.ts::createRegistry.computeSnapshot closed",
+      "subsets.ts::createRegistry.resultSnapshotOf closed",
     ],
   },
   {

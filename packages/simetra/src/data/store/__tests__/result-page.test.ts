@@ -413,6 +413,32 @@ describe("the names of the targets", () => {
     expect(h.inspect.violations()).toEqual([])
   })
 
+  it("a listener that opens the form while room is made for it gets the same view", async () => {
+    const h = harness({ registers: [named], limits: { viewsMax: 2 } })
+    h.fake.setRegisterRows(STOCK, "movements", rowsOf(2))
+    const form = movements({ include: ["task"], limit: 2 })
+    const first = h.core.result(movements({ include: ["task"], limit: 1 }))
+    let opens = false
+    first.subscribe(() => {
+      if (opens) h.core.result(form).subscribe(() => {})
+      opens = false
+    })
+    await settle()
+    // Рядок цілі тримає лише картка, а вигляд його показує.
+    seed(h.fake, 1, 1)
+    const { unsubscribe } = watch(h.core.view(card(1)))
+    await settle()
+    expect(titles({ handle: first })).toEqual(["t1"])
+    unsubscribe()
+    const before = registerReads(h.fake, STOCK).length
+    opens = true
+    watchResult(h.core.result(form))
+    expect(opens).toBe(false)
+    await settle()
+    expect(registerReads(h.fake, STOCK)).toHaveLength(before + 1)
+    expect(h.inspect.violations()).toEqual([])
+  })
+
   it("of the request that brought the first snapshot stay with their page", async () => {
     const h = harness({ registers: [named] })
     h.fake.setRegisterRows(STOCK, "movements", rowsOf(2))
