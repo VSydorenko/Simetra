@@ -54,6 +54,14 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "RefusalText",
     "SelectedScope",
     "SelectedScopeProvider",
+    "SettingsBodyBase",
+    "SettingsDocument",
+    "SettingsDocumentActions",
+    "SettingsDocumentBase",
+    "SettingsDocumentList",
+    "SettingsDocumentResult",
+    "SettingsDocuments",
+    "SettingsDocumentsProps",
     "TextField",
     "TextFieldProps",
     "VirtualList",
@@ -68,5 +76,7 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "useCatalogEntry",
     "useExitQuestion",
     "useNavigation",
+    "useSettingsDocument",
+    "useSettingsDocumentActions",
   ])
 })
