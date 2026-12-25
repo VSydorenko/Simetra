@@ -126,10 +126,7 @@ const element = (of: object) => ({
   ...of,
 })
 const accepts = (of: object) => attributeSchema.safeParse(element(of)).success
-/**
- * Типи, чий масив схема приймає з порожнім типовим. Масиву поліморфних
- * посилань тут немає: кодек не бере жодного його значення, і порожнього теж.
- */
+/** Типи, чий масив схема приймає з порожнім типовим. */
 const ARRAYS: readonly Case[] = LOGICAL_TYPES.map((type) => ({
   type,
   ...parameters(type),
@@ -138,7 +135,21 @@ const ARRAYS: readonly Case[] = LOGICAL_TYPES.map((type) => ({
 }))
   .filter(accepts)
   .map((of) => ({ of, sql: "'{}'", stored: [] }))
-const CASES = [...SCALARS, ...ARRAYS]
+/** Форма не дає: кодек не бере жодного масиву пар, типове ставить база. */
+const NOT_GIVEN: Case = {
+  of: {
+    type: "Ref",
+    array: true,
+    allowedTypes: [
+      { kind: "Catalog", name: "Region" },
+      { kind: "Catalog", name: "TaskComment" },
+    ],
+    defaultValue: { empty: true },
+  },
+  sql: "'{}'",
+  stored: undefined,
+}
+const CASES = [...SCALARS, ...ARRAYS, NOT_GIVEN]
 
 const attributes = (from: number, prefix: string) =>
   CASES.map(({ of }, i) => ({
@@ -213,14 +224,24 @@ describe("a default value of the form against the DEFAULT of the column", () => 
     expect(
       model.physical.tables
         .find((t) => t.name === table)!
-        .columns.find((c) => c.name === column)!.default
+        .columns.find((c) => c.name === column || c.name === `${column}_id`)!
+        .default
     ).toBe(sql)
     const owner =
       table === "project"
         ? entry
         : entry.tabularSections.find((s) => s.name === "lines")!
     const attribute = owner.attributes.find((a) => a.name === name)!
-    const value = attributeDefaults(owner.attributes)[name]
+    const defaults = attributeDefaults(owner.attributes)
+    if (stored === undefined) {
+      expect(attribute).toMatchObject({
+        insert: true,
+        defaultValue: { empty: true },
+      })
+      expect(defaults).not.toHaveProperty(name)
+      return
+    }
+    const value = defaults[name]
     expect(encodeItemValue(attribute, value, name, "attribute")).toHaveProperty(
       "value"
     )

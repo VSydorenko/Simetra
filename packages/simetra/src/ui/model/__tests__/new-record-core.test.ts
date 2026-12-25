@@ -935,6 +935,42 @@ describe("типові значення нового рядка", () => {
     }
   )
 
+  it("масив поліморфних посилань із порожнім типовим: на дріт не йде, запис проходить", async () => {
+    const watched = catalogEntryAttribute({
+      name: "watched",
+      column: "watched_id",
+      type: "Ref",
+      array: true,
+      required: false,
+      pair: task.attributes.find((a) => a.name === "subject")!.pair!,
+      defaultValue: { empty: true },
+    })
+    watched.pair = { ...watched.pair!, typeColumn: "watched_type" }
+    const [qty] = catalogEntrySection().attributes
+    const o = await opened(TASK, {
+      ...task,
+      attributes: [...task.attributes, watched],
+      tabularSections: [
+        catalogEntrySection({
+          attributes: [{ ...qty!, required: false, defaultValue: 3 }, watched],
+        }),
+      ],
+    })
+    type(o.form, "title", "first")
+    o.form.getState().change([{ section: "lines", type: "add" }])
+    const { key: id } = linesOf(o.form).lines.at(-1)!
+    await o.save()
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "idle",
+    })
+    expect(o.runs()).toHaveLength(1)
+    expect(o.runs()[0]!.values).toStrictEqual({ org_id: S, title: "first" })
+    expect(o.sent()).toStrictEqual([[{ id, qty: 3 }]])
+    // Фейк ставить NULL: масиву пар, який поставила б база, не бере й декодер.
+    expect(o.rows()).toHaveLength(1)
+  })
+
   it("`null` у `add` перекриває типове й на дроті: база свого не ставить", async () => {
     const o = await opened(TASK, document, DEFAULTS)
     type(o.form, "title", "first")
