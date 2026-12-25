@@ -343,6 +343,7 @@ describe("derived measures and scales", () => {
     "long",
     "ratio",
     "mixed",
+    "used",
   ]
 
   // Мутації — у звіті задачі: згорнути формулу з рядків; округлити складник;
@@ -353,6 +354,7 @@ describe("derived measures and scales", () => {
     const at = "2025-02-01T10:00:00Z"
     await move(env.owner, org, [
       { period: at, good: g1, amount: "1", units: 3, pieces: "0.750" },
+      { period: at, good: g1, type: "Expense", units: 1 },
       // Дільник нуль: `undefined` тут, а підсумок має значення.
       { period: at, good: g2, amount: "2", units: 0, pieces: "0" },
     ])
@@ -371,6 +373,7 @@ describe("derived measures and scales", () => {
         long,
         "0.13",
         "0.00",
+        "0.33",
       ],
       [g2]: [
         "2.00",
@@ -380,6 +383,7 @@ describe("derived measures and scales", () => {
         "?undefined",
         "?undefined",
         "2.010",
+        "?undefined",
         "?undefined",
         "?undefined",
         "?undefined",
@@ -397,6 +401,7 @@ describe("derived measures and scales", () => {
         `1.${"0".repeat(30)}`,
         "0.13",
         "0.00",
+        "0.33",
       ],
     })
   })
@@ -435,6 +440,7 @@ describe("derived measures and scales", () => {
         "?notApplicable",
         "?notApplicable",
         "0.000",
+        "?undefined",
         "?undefined",
         "?undefined",
         "?undefined",

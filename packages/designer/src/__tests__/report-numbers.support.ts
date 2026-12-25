@@ -79,6 +79,7 @@ const report = {
     aggregate(51_023, "closing", "amount", "closing"),
     aggregate(51_024, "units", "units", "receipt"),
     aggregate(51_025, "weight", "weight", "receipt"),
+    aggregate(51_037, "spent", "units", "expense"),
     aggregate(51_026, "pieces", "pieces", "receipt", ["good"]),
     derived(51_027, "delta", "closing - opening"),
     derived(51_028, "third", "receipt / units", 1),
@@ -92,6 +93,8 @@ const report = {
     // Завжди 1/8: на межі округлення, а кожна частка окремо — нескінченна.
     derived(51_035, "ratio", "(receipt / units) / (receipt * 8 / units)", 2),
     derived(51_036, "mixed", "receipt / units - 1 / (units / receipt)", 2),
+    // Обидва складники цілі.
+    derived(51_038, "used", "spent / units", 2),
   ],
   variants: [
     {
