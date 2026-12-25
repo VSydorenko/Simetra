@@ -63,3 +63,20 @@ export function cardFields(
 ): FieldColumn[] {
   return columnsOf(entry, () => true)
 }
+
+/** A `Ref` column that points to objects of one catalog entry. */
+export const isObjectRef = (attribute: CatalogEntryAttribute): boolean =>
+  attribute.type === "Ref" &&
+  attribute.ref !== undefined &&
+  attribute.enumValues === undefined &&
+  attribute.pair === undefined
+
+/**
+ * The `include` of a read: the `Ref` columns whose targets come with the rows.
+ * One choice for the list and the card.
+ */
+export function refInclude(columns: readonly FieldColumn[]): string[] {
+  return columns
+    .filter((column) => isObjectRef(column.attribute))
+    .map((column) => column.name)
+}

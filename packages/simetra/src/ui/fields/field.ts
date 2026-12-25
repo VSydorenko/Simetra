@@ -12,12 +12,14 @@ import {
   type CatalogIndex,
   type CommandError,
 } from "simetra/model"
+import { useCatalogIndex } from "../catalog"
 import { useTexts } from "../messages"
 import type { FieldControl } from "../primitives/field"
 import { TextArea, TextInput } from "../primitives/input"
+import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
-import { RefField } from "./ref-field"
+import { RefField, useRefLabel, type HostTarget } from "./ref-field"
 import { refPresentation } from "./ref-presentation"
 import { pickableTarget, type RowScope } from "./ref-search"
 
@@ -146,6 +148,47 @@ export function FieldView({
   )
 }
 
+type RefViewProps = Pick<FieldViewProps, "attribute" | "value"> &
+  Pick<HostEditorProps, "rowScope" | "target">
+
+// Стан «ціль ще читається» знає лише хост цього шару: публічний контракт
+// `FieldEditor` його не несе.
+type HostEditorProps = Omit<FieldEditorProps, "target"> & {
+  target?: HostTarget
+}
+
+/**
+ * {@link FieldView} inside a host with `CatalogProvider` and
+ * `DataRuntimeProvider`: a reference to one object shows the presentation of
+ * its target, not the key.
+ */
+export function RefView(props: RefViewProps): ReactElement {
+  const { attribute, value } = props
+  const catalog = useCatalogIndex()
+  const entry =
+    fieldKind(attribute) === "object" && attribute.ref !== undefined
+      ? catalog.byId.get(attribute.ref.object)
+      : undefined
+  return entry?.presentation === undefined ||
+    typeof value !== "string" ||
+    value === ""
+    ? createElement(FieldView, { attribute, value })
+    : createElement(RefLabel, { ...props, entry })
+}
+
+function RefLabel({
+  entry,
+  attribute,
+  value,
+  rowScope,
+  target,
+}: RefViewProps & { entry: CatalogEntry }): ReactElement {
+  const { label } = useRefLabel(entry, attribute, value, rowScope, target)
+  return label === ""
+    ? createElement(Skeleton, { lines: 1 })
+    : createElement(FieldView, { attribute, value: label })
+}
+
 /**
  * `id` and the `aria-*` properties go to the control itself. A `<label for>`
  * names it; name an enumeration through `aria-labelledby` instead, because a
@@ -222,7 +265,11 @@ function read(kind: FieldKind, event: ChangeEvent<HTMLInputElement>): unknown {
  * above it. Validation is the T0 codec `encodeItemValue`, the same as
  * the core uses.
  */
-export function FieldEditor({
+export const FieldEditor: (props: FieldEditorProps) => ReactNode =
+  HostFieldEditor
+
+/** {@link FieldEditor} for a host that reads the targets with its rows. */
+export function HostFieldEditor({
   attribute,
   value,
   onChange,
@@ -230,7 +277,7 @@ export function FieldEditor({
   rowScope,
   target,
   ...control
-}: FieldEditorProps): ReactNode {
+}: HostEditorProps): ReactNode {
   const { message } = useTexts()
   const kind = fieldKind(attribute)
   // Посилання без цілі, яку вибирають, показує саме поле посилання: лише йому

@@ -15,6 +15,8 @@ import {
   FieldView,
   headerColumns,
   isNumeric,
+  isObjectRef,
+  refInclude,
   type FieldColumn,
 } from "../fields"
 import type { MessageKey } from "simetra/ui/model"
@@ -52,12 +54,6 @@ export interface ListHostProps {
   include?: readonly string[]
 }
 
-const isObjectRef = (column: FieldColumn) =>
-  column.attribute.type === "Ref" &&
-  column.attribute.ref !== undefined &&
-  column.attribute.enumValues === undefined &&
-  column.attribute.pair === undefined
-
 /**
  * The read of a list: the selected scope and the condition of the application
  * together, sort order and `include`. One function for the host and the route loader (P4-D spec §6), so
@@ -70,11 +66,7 @@ export function listQuery(
     selectedScope?: SelectedScope
   } = {}
 ): { where?: Filter; orderBy: OrderBy; include?: readonly string[] } {
-  const include =
-    options.include ??
-    headerColumns(entry)
-      .filter(isObjectRef)
-      .map((column) => column.name)
+  const include = options.include ?? refInclude(headerColumns(entry))
   const scope = selectedScopeFilter(entry, options.selectedScope ?? {})
   const where =
     scope === undefined || options.where === undefined
@@ -202,7 +194,7 @@ export function ListRow(props: ListRowProps): ReactElement {
     ...props.columns.map((column) => {
       const ref = column.attribute.ref
       const entry =
-        ref !== undefined && isObjectRef(column)
+        ref !== undefined && isObjectRef(column.attribute)
           ? props.catalog.byId.get(ref.object)
           : undefined
       return createElement(

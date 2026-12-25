@@ -6,13 +6,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { failedWrite } from "../../data/__tests__/support"
 import { createRuntimeHolder } from "../../data/runtime/holder"
 import {
+  OBJECTS,
   ORG,
   S,
   TASK,
   key,
+  seed,
   settle,
+  task as taskEntry,
 } from "../../data/store/__tests__/core-support"
+import { createFakeSource } from "../../data/store/testing/fake-source"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../data/store/testing/test-runtime"
+import {
+  catalogEntry,
+  catalogEntryAttribute,
+} from "../../model/runtime/__tests__/entries"
 import { pressEscape, stubDialog } from "../../ui/__tests__/dialog-stub"
+import { simetraApp } from "../app"
 import { entityCardRoute, entityListRoute } from "../routes"
 import { browserHistory, harness, memoryRouter, route } from "./support"
 
@@ -842,5 +855,69 @@ describe("сторож виходу на справжньому роутері",
     expect(question(o)).toBeNull()
     expect(rollback).not.toHaveBeenCalled()
     rollback.mockRestore()
+  })
+})
+
+describe("entityCardRoute — targets of the references", () => {
+  it("preloads the include of the host: no second read of the header", async () => {
+    const clientId = "00000000-0000-4000-8000-000000000301"
+    const client = catalogEntry({
+      id: clientId,
+      name: "Client",
+      kindLabel: "client",
+      table: { schema: "public", name: "client" },
+      tabularSections: [],
+    })
+    const objects = [
+      {
+        ...taskEntry,
+        attributes: [
+          ...taskEntry.attributes,
+          catalogEntryAttribute({
+            id: "00000000-0000-4000-8000-000000000320",
+            name: "client",
+            column: "client_id",
+            type: "Ref",
+            required: false,
+            maxLength: undefined,
+            ref: { object: clientId, constraint: "task_client_id_fkey" },
+          }),
+        ],
+      },
+      ...OBJECTS.slice(1),
+      client,
+    ]
+    const catalog = testCatalog(objects)
+    const app = simetraApp(catalog)
+    const fake = createFakeSource({ objects })
+    seed(fake, 1, 1)
+    const { runtime } = createTestRuntime({
+      fake,
+      catalog,
+      create: (options) => app.createRuntime(options),
+    })
+    const preload = vi.spyOn(runtime, "preload")
+    const { router, element } = memoryRouter({
+      app,
+      data: createRuntimeHolder(runtime),
+      initial: `/tasks/${key(1)}`,
+      routes: (root) => [
+        route(root, "/tasks/$id", entityCardRoute(app.object(task))),
+      ],
+    })
+    await router.load()
+    await flush()
+    expect(preload.mock.calls[0]![0]).toEqual({
+      kind: "card",
+      object: TASK,
+      key: key(1),
+      include: ["client"],
+    })
+    const loaded = fake.log.length
+    expect(loaded).toBeGreaterThan(0)
+    render(element)
+    await flush()
+    // Хост підписався на той самий вигляд: читань сервера не більшає.
+    expect(fake.log).toHaveLength(loaded)
   })
 })

@@ -88,7 +88,7 @@ export function entityListRoute(
 export function entityCardRoute(entity: EntityDescriptor) {
   // Той самий `cardQuery`, що в `CardHost`: loader гріє саме ті вигляди
   // (шапка й кожна ТЧ), на які підпишеться `useRow` хоста.
-  const { tabularSections } = cardQuery(entryOf(entity))
+  const { tabularSections, include } = cardQuery(entryOf(entity))
   const object = entity.ref
   return {
     loader: async ({
@@ -102,7 +102,12 @@ export function entityCardRoute(entity: EntityDescriptor) {
       if (runtime === undefined) return
       const id = params.id
       await Promise.all([
-        runtime.preload({ kind: "card", object, key: id }),
+        runtime.preload({
+          kind: "card",
+          object,
+          key: id,
+          ...(include === undefined ? {} : { include }),
+        }),
         ...tabularSections.map((section) =>
           runtime.preload({ kind: "section", object, owner: id, section })
         ),

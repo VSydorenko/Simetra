@@ -21,15 +21,19 @@ import type {
 } from "simetra/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
-  FieldEditor,
   FieldView,
+  HostFieldEditor,
+  RefView,
   cardFields,
   isEditableType,
   isLongText,
   isNumeric,
   labelBy,
+  refInclude,
   refPresentation,
+  rowScopeOf,
   type FieldColumn,
+  type RowScope,
 } from "../fields"
 import {
   draftOwner,
@@ -64,14 +68,19 @@ export interface CardHostProps {
 }
 
 /**
- * The read of a card: every tabular section of the object. One function for
- * the host and the route loader (P4-D spec §6), so the views a loader
+ * The read of a card: every tabular section of the object and the targets of
+ * the header references. One function for the host and the route loader (P4-D spec §6), so the views a loader
  * preloads are the views the host subscribes to.
  */
 export function cardQuery(entry: CatalogEntry): {
   tabularSections: readonly string[]
+  include?: readonly string[]
 } {
-  return { tabularSections: entry.tabularSections.map((s) => s.name) }
+  const include = refInclude(cardFields(entry))
+  return {
+    tabularSections: entry.tabularSections.map((s) => s.name),
+    ...(include.length === 0 ? {} : { include }),
+  }
 }
 
 function Text(props: { messageKey: MessageKey }) {
@@ -103,8 +112,9 @@ function Field(props: {
   shown: ShownRow
   card: UseRowResult
   draft: CardDraft
+  rowScope: RowScope | null | undefined
 }): ReactElement {
-  const { object, column, shown, card, draft } = props
+  const { object, column, shown, card, draft, rowScope } = props
   const { attribute, name } = column
   const { title } = useTexts()
   const unread = isUnread(column, draft)
@@ -113,6 +123,16 @@ function Field(props: {
   // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон.
   const error = editable ? draft.fieldErrors[name] : undefined
   const long = isLongText(attribute)
+  // Ціль читається разом із рядком; щойно вибраний ключ поле читає саме.
+  // Перечитування ядра несе рядок раніше за цілі, тож `null` під ним — ще не
+  // «немає». Воно говорить лише про показане значення, а не про правку.
+  const known = shown.refs?.[name]
+  const target =
+    known === null &&
+    (card.status === "loading" || card.status === "refreshing") &&
+    value === shown.values[name]
+      ? "reading"
+      : known
   // Найменша висота слота однакова для контрола, показу й скелетона: зміна
   // редагованості чи дочитування не рухає сусідів. Довге значення в показі
   // переноситься: інакше картку лише для читання не прочитати до кінця.
@@ -156,14 +176,16 @@ function Field(props: {
         : editable
           ? (control) =>
               box(
-                createElement(FieldEditor, {
+                createElement(HostFieldEditor, {
                   ...control,
                   attribute,
                   value,
+                  rowScope,
+                  target,
                   onChange: (next, codec) => draft.setValue(name, next, codec),
                 })
               )
-          : box(createElement(FieldView, { attribute, value })),
+          : box(createElement(RefView, { attribute, value, rowScope, target })),
     }),
     shown.staleFields.includes(name)
       ? createElement(
@@ -191,9 +213,12 @@ function Field(props: {
             : createElement(
                 "span",
                 { "data-server": name },
-                createElement(FieldView, {
+                createElement(RefView, {
                   attribute,
                   value: shown.values[name],
+                  rowScope,
+                  // Під правкою `target` про значення з сервера не говорить.
+                  target: known,
                 })
               )
         )
@@ -599,6 +624,7 @@ function CardBody(props: CardHostProps): ReactElement {
   const headingId = useId()
   const row = card.row
   const shown = draft.shown
+  const rowScope = rowScopeOf(entry, id, draft.values)
   const { error, fieldErrors } = draft
   const refusedFields = fields.filter(
     (column) =>
@@ -702,6 +728,7 @@ function CardBody(props: CardHostProps): ReactElement {
               shown,
               card,
               draft,
+              rowScope,
             })
           )
         ),

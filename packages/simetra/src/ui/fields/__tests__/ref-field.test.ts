@@ -279,6 +279,19 @@ describe("RefField — the chosen value", () => {
     expect(o.reads()).toEqual([])
   })
 
+  it("shows no key while the row is being read", async () => {
+    const o = await mount({
+      value: key(3),
+      target: client(UNSCOPED),
+      mode: "manual",
+    })
+    expect(o.reads()).toHaveLength(1)
+    expect(o.input.value).toBe("")
+    await act(async () => o.fake.deliverAll())
+    await flush()
+    expect(o.input.value).toBe("Beta")
+  })
+
   it("takes the label from the row the host gives and reads nothing", async () => {
     const row: RowView = {
       key: key(3),
