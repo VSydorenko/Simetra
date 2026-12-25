@@ -946,8 +946,15 @@
   }
 
   /* Значення, що різниться з правкою лише переносами, має це показати */
-  .simetra-card__server > [data-server] {
+  .simetra-card__server > [data-server],
+  .simetra-card__server > [data-left-value] {
     white-space: pre-wrap;
+  }
+
+  /* Скоуп нового запису стоїть під назвою, у полях сторінки */
+  .simetra-card__scope {
+    margin: 0 var(--spacing-page-x) calc(var(--spacing) * 2);
+    font-size: var(--text-sm);
   }
 
   .simetra-card__server-label {

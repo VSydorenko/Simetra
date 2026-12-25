@@ -149,6 +149,7 @@ async function opened(
   const nav: NavigationAdapter = {
     openCard: vi.fn(),
     openList: vi.fn(),
+    newCard: () => undefined,
     useExitGuard: (guard) => {
       const asks = guard.unload()
       blocks.push(asks)

@@ -34,6 +34,7 @@ function opened(first: ExitRisk, closed?: () => boolean) {
   const adapter: NavigationAdapter = {
     openCard: () => {},
     openList: () => {},
+    newCard: () => undefined,
     useExitGuard: (guard) => void guards.add(guard),
   }
   const { result, rerender, unmount } = renderHook(
@@ -135,6 +136,7 @@ describe("useExitQuestion — перехід", () => {
     const adapter: NavigationAdapter = {
       openCard: () => {},
       openList: () => {},
+      newCard: () => undefined,
       useExitGuard: (guard) => void guards.add(guard),
     }
     // Ризик замкнено в кадрі: перша функція завжди каже `nothing`.
@@ -156,6 +158,7 @@ describe("useExitQuestion — перехід", () => {
     const adapter: NavigationAdapter = {
       openCard: () => {},
       openList: () => {},
+      newCard: () => undefined,
       useExitGuard: (next) => void (guard = next),
     }
     const rendered: ExitRisk[] = []

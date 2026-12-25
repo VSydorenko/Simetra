@@ -1,7 +1,9 @@
 export { DataRuntimeProvider } from "./provider"
 export {
   useCardReader,
+  useCardReaders,
   useRow,
+  type CardReaders,
   type CardSection,
   type UseRowInput,
   type UseRowResult,
