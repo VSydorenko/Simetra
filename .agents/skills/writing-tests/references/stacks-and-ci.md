@@ -65,6 +65,12 @@ ADR-0124. This file holds the operating details.
   name back and remove `.env.dev`, `plans/` and the built image. Before you
   call a behaviour a defect, look for it in
   `packages/create-simetra-app/template/docs/`.
+- A full CI run happens once per task. A draft PR gets the short set: the jobs
+  outside `ci.fullJobs` of `.agents/kit.profile.json`. `pr-gate land` marks the
+  accepted PR ready, and that starts the full run. A push to `main` repeats it
+  only when its tree differs from the tree the PR run proved. A block that
+  changes SQL, rights or the schema engine therefore runs its narrow DB tests
+  locally before hand-off.
 - CI (`.github/workflows/ci.yml`) runs the same four gates plus
   `pnpm metadata:check`, a `db` matrix on the postgres stack (each shard starts
   its own stack: base-state pgTAP through the Vitest runner with `simetra`, then
@@ -85,7 +91,7 @@ ADR-0124. This file holds the operating details.
   and the tests that read `docs/` — those live in `*.docs.test.ts` files and run
   with `pnpm test:docs`; a docs-only push on top of a green full run of the
   same PR against the same base skips the heavy jobs too (the `Changes` job
-  prints the reason); a push to `main` runs every job. It
+  prints the reason). It
   does not run the anchor check — run it yourself whenever you edit docs or skills,
   or rename or move a file. Releases and npm publishing —
   `docs/architecture/release.md`.
@@ -111,10 +117,10 @@ The demo database is removed with `pnpm demo:drop`. Versions live in
   seed of an issue, `CORE_MODEL_RUNS=<n>` sets the runs of every property in
   any mode; time budgets grow with the runs (`budgetFor`).
 - The search runs in `.github/workflows/model-search.yml`: daily on `main` and
-  by hand on a branch. It blocks nothing. A counterexample on `main` makes an
-  issue with the seed, the path and the steps
+  by hand on a branch. It blocks nothing, and no PR needs it before hand-off.
+  A counterexample on `main` makes an issue with the seed, the path and the steps
   (`scripts/model-search/report.mts`); the same message of the same property in
-  an open issue is a known finding: only a log line with the number of that
+  an open issue, or in one closed as not planned, is a known finding: only a log line with the number of that
   issue, no comment; its new seed is in `Summary` and the artifact. On a branch, and for a red run without
   a counterexample, only the run is red; its `Summary` job tells a finding from
   a search the time limit cut and from another failure. A new
@@ -127,11 +133,3 @@ The demo database is removed with `pnpm demo:drop`. Versions live in
   the steps may pass by the defect. The
   case must be red on the code before the fix; a replay that stays green under
   the mutation of its rule is removed, because it only looks like protection.
-- A PR that changes `packages/simetra/src/data/**` has a long run of its head
-  commit before hand-off with no new finding beyond the known issues:
-  `gh workflow run model-search.yml --ref <branch>`, with the link in the PR
-  description. The branch must contain the workflow file. To compare, take the
-  marker (`<!-- model-search:… -->`) of each finding from the `Summary` job and
-  look for it in the bodies of the open `bug` issues (`gh issue list --label bug
-  --state open --limit 1000 --json number,body`). A known finding makes no
-  second issue, and the run stays red.

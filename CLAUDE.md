@@ -37,17 +37,22 @@
 ## Session roles
 <!-- kit-onboard: keep -->
 
-Two architect levels (skill `agent-kit:architect`, "Two levels"):
+@docs/GOALS.md
 
-- **`chief-architect`** — the chief architect. It approves and merges every PR
-  itself (`AGENTS.md` § "Git discipline"). A line lead or an executor never
-  runs `pr-gate land`, even where a kit skill says so.
-- **Line leads** — `lead-database` (metadata, rights, database updates, table
-  migration), `lead-server` (documents, registers, object events, agent
-  entrance), `lead-app` (client data, forms, lists, look). A lead is the task
-  architect (`AGENTS.md`) of its line.
-- A task runs in its own session, which the owner starts and may enter; a lead
-  does not run it as its own subagent.
+Two architect levels (skill `agent-kit:architect`, reference "two-levels"):
+
+- **`chief-architect`** leads the goals above and answers for them to the owner:
+  splits a goal into blocks, writes the briefs, decides the forks, accepts and
+  merges every PR (`AGENTS.md` § "Git discipline"), starts and closes the
+  sessions. It merges no PR outside the goals without the owner's word; a red
+  `main` is the exception.
+- **Line leads** have a zone, never a goal or a queue: `lead-database`
+  (metadata, rights, database updates, table migration), `lead-server`
+  (documents, registers, object events, agent entrance), `lead-app` (client
+  data, forms, lists, look). A lead gives requirements for its part before the
+  plan and checks that its part of the PR is complete.
+- A block runs in its own session, not as a subagent of an architect; the owner
+  may enter any session.
 
 ## Commits
 

@@ -100,8 +100,9 @@
   },
   "ci": {
     "workflow": ".github/workflows/ci.yml",
+    "fullJobs": ["test", "db", "packaging", "windows-init", "host-template"],
     "docsOnly": {
-      "skipJobs": ["db", "packaging", "windows-init", "host-template"],
+      "skipJobs": ["test", "db", "packaging", "windows-init", "host-template"],
       "docs": ["docs/**", "**/*.md", ".claude/skills/**"]
     }
   },
