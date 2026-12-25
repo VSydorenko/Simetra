@@ -328,6 +328,10 @@ export function checkIdentity(
           diagnostic("scope.declaration-missing", object.file, "", {
             kind: object.kind,
             name: object.name,
+            // Звіт скоупом обирає читачів, а не місце рядків.
+            ...(KIND_REGISTRY[object.kind].report === true
+              ? { choice: "readers" }
+              : {}),
           })
         )
       }

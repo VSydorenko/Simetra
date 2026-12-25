@@ -152,6 +152,7 @@ export const reportKind: KindDefinition = {
   schema: reportSchema,
   keyOrder: keyOrderOf(reportSchema),
   scope: "required",
+  report: true,
   kindLabel: true,
   // Елементи без колонок і фізичної мітки: у даних їх називає `id`.
   idElementFields: ["sources", "fields", "measures", "variants"],

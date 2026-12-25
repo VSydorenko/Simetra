@@ -1,0 +1,356 @@
+import {
+  EXPRESSION_WORDS,
+  KIND_REGISTRY,
+  SUM_MAX,
+  attributeGroupable,
+  filterCollator,
+  parseExpression,
+  walkExpr,
+  type Expr,
+  type FieldDescriptor,
+  type FilterCollator,
+  type ReferenceRole,
+  type Report,
+  type RuntimeRegister,
+} from "simetra/model"
+import type { CompiledModel, CompiledScopeKind, SourceObject } from "../compile"
+import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
+import { conditionProblems } from "../interface/condition-checks"
+import { registerDescriptions } from "../runtime-catalog"
+
+// Перевірки оголошення звіту (спека звітів §5.1, §5.2). Межі форми бачить
+// схема T0, невідомі імена — стадія 2; тут те, що вимагає регістра-джерела чи
+// дерева формули. Імена тут не шукають удруге: що на що посилається, каже
+// індекс посилань. Суддя йде після каталогу рантайму, бо поля регістра й умови
+// відбору судяться тими самими описами, що й читання.
+
+/** Id цілі посилання з `pointer`; формула має кілька посилань в одному місці. */
+type Targets = (pointer: string, role: ReferenceRole) => string[]
+
+function targetsOf(model: CompiledModel, file: string): Targets {
+  const found = new Map<string, string[]>()
+  for (const { from, to, role } of model.references) {
+    if (from.file !== file) continue
+    const key = `${role} ${from.pointer}`
+    found.set(key, [...(found.get(key) ?? []), to.id])
+  }
+  return (pointer, role) => found.get(`${role} ${pointer}`) ?? []
+}
+
+/** Значення регістра — міри його віртуальної таблиці за період (§5.1). */
+function measureValuesOf(
+  model: CompiledModel,
+  registerId: string
+): string[] | undefined {
+  const contract = model.contracts.registers.find(
+    (r) => r.registerId === registerId
+  )
+  const table =
+    contract?.virtualTables.find((t) => t.kind === "balanceAndTurnovers") ??
+    contract?.virtualTables.find((t) => t.kind === "turnovers")
+  if (table === undefined) return undefined
+  return [
+    ...new Set(
+      table.columns.flatMap((c) =>
+        c.source === undefined ? [] : [c.source.measure]
+      )
+    ),
+  ]
+}
+
+/** Дільник, записаний нулем: судить текст літерала, чисел JS не рахує. */
+function isLiteralZero(expr: Expr): boolean {
+  if (expr.type === "unary") return isLiteralZero(expr.operand)
+  return expr.type === "number" && /^0+(\.0+)?$/.test(expr.value)
+}
+
+/** Число — піддерево без жодного показника. */
+function isNumber(expr: Expr): boolean {
+  let named = false
+  walkExpr(expr, (node) => {
+    if (node.type === "name") named = true
+  })
+  return !named
+}
+
+function formulaDiagnostics(file: string, report: Report): Diagnostic[] {
+  const formulas = KIND_REGISTRY[report.kind].formulas?.(report) ?? []
+  return formulas.flatMap(({ pointer, text, forms }): Diagnostic[] => {
+    const parsed = parseExpression(text, forms)
+    if (!parsed.ok) {
+      const { offset, message } = parsed
+      return parsed.reason === "form"
+        ? [diagnostic("report.formula-operation", file, pointer, { offset })]
+        : [
+            diagnostic("report.formula-syntax", file, pointer, {
+              offset,
+              detail: message,
+            }),
+          ]
+    }
+    const found: Diagnostic[] = []
+    let divides = false
+    walkExpr(parsed.expr, (node) => {
+      if (node.type !== "binary") return
+      if (node.op === "/") divides = true
+      // Місце: добуток цілком або нульовий дільник.
+      const refused =
+        node.op === "*" && !isNumber(node.left) && !isNumber(node.right)
+          ? node
+          : node.op === "/" && isLiteralZero(node.right)
+            ? node.right
+            : undefined
+      if (refused !== undefined) {
+        found.push(
+          diagnostic("report.formula-operation", file, pointer, {
+            offset: refused.start,
+          })
+        )
+      }
+    })
+    const measure = report.measures[Number(pointer.split("/")[2])]!
+    if (divides && "formula" in measure && measure.scale === undefined) {
+      found.push(diagnostic("report.formula-scale", file, pointer))
+    }
+    return found
+  })
+}
+
+/** Складники кожного показника за id: порожньо в агрегата. */
+function componentsOf(report: Report, targets: Targets) {
+  return new Map(
+    report.measures.map((measure, i) => [
+      measure.id!,
+      targets(`/measures/${i}/formula`, "report.formulaMeasure"),
+    ])
+  )
+}
+
+/** Показники, з яких рахуються `ids`, разом із ними самими. */
+function closureOf(
+  ids: readonly string[],
+  components: ReadonlyMap<string, readonly string[]>
+): Set<string> {
+  const seen = new Set<string>()
+  const queue = [...ids]
+  while (queue.length > 0) {
+    const id = queue.pop()!
+    if (seen.has(id)) continue
+    seen.add(id)
+    queue.push(...(components.get(id) ?? []))
+  }
+  return seen
+}
+
+function measureDiagnostics(
+  file: string,
+  report: Report,
+  components: ReadonlyMap<string, readonly string[]>
+): Diagnostic[] {
+  return report.measures.flatMap((measure, i) => {
+    const found: Diagnostic[] = []
+    if (EXPRESSION_WORDS.has(measure.name.toLowerCase())) {
+      found.push(
+        diagnostic("report.name-reserved", file, `/measures/${i}/name`, {
+          name: measure.name,
+          words: [...EXPRESSION_WORDS].join(", "),
+        })
+      )
+    }
+    if (closureOf(components.get(measure.id!)!, components).has(measure.id!)) {
+      found.push(
+        diagnostic("report.formula-cycle", file, `/measures/${i}/formula`, {
+          name: measure.name,
+        })
+      )
+    }
+    return found
+  })
+}
+
+/** Межа різних агрегатів варіанта разом зі складниками формул (§5.3). */
+function aggregateLimitDiagnostics(
+  file: string,
+  report: Report,
+  targets: Targets,
+  components: ReadonlyMap<string, readonly string[]>
+): Diagnostic[] {
+  const byId = new Map(report.measures.map((m) => [m.id!, m]))
+  return report.variants.flatMap((variant, v) => {
+    const at = `/variants/${v}`
+    const named = [
+      ...variant.measures.flatMap((_, i) =>
+        targets(`${at}/measures/${i}`, "report.variantMeasure")
+      ),
+      // Порядок за показником поза `measures` теж вимагає його агрегата.
+      ...(variant.order ?? []).flatMap((_, i) =>
+        targets(`${at}/order/${i}/by`, "report.order")
+      ),
+    ]
+    const aggregates = new Set(
+      [...closureOf(named, components)].flatMap((id) => {
+        const measure = byId.get(id)
+        return measure === undefined || "formula" in measure
+          ? []
+          : [JSON.stringify([measure.source, measure.resource, measure.value])]
+      })
+    )
+    return aggregates.size <= SUM_MAX
+      ? []
+      : [
+          diagnostic("report.limits", file, `${at}/measures`, {
+            field: "aggregates",
+          }),
+        ]
+  })
+}
+
+/**
+ * Поля звіту над регістром-джерелом і відбори варіантів над цими полями: лист
+ * називає поле, а судить його опис виміру чи носія скоупу.
+ */
+function fieldDiagnostics(
+  object: SourceObject,
+  report: Report,
+  targets: Targets,
+  register: RuntimeRegister,
+  scope: CompiledScopeKind | undefined,
+  collator: FilterCollator
+): Diagnostic[] {
+  const found: Diagnostic[] = []
+  const described = new Map<string, FieldDescriptor>()
+  const source = report.sources[0]!.name
+  report.fields.forEach((field, i) => {
+    const at = `/fields/${i}/from`
+    const from = field.from[source]
+    if (from === undefined) {
+      found.push(
+        diagnostic("report.field-unknown", object.file, at, { source })
+      )
+      return
+    }
+    const pointer = toPointer(["fields", i, "from", source])
+    const [target] = targets(pointer, "report.dimension")
+    // Вимір каталог називає id, носій скоупу — видом скоупу.
+    const attribute =
+      target === scope?.id
+        ? register.movements!.columns.find((c) => c.name === scope?.name)
+        : register.fields.find((f) => f.id === target)
+    if (attribute === undefined) {
+      throw new Error(`internal: no field ${String(from)} in ${register.name}`)
+    }
+    described.set(field.name, { type: attribute.type, attribute })
+    if (!attributeGroupable(attribute)) {
+      found.push(
+        diagnostic("report.field-type", object.file, pointer, {
+          name: attribute.name,
+          type:
+            attribute.array === true ? `${attribute.type}[]` : attribute.type,
+        })
+      )
+    }
+  })
+  // Без опису кожного поля лист нема чим судити: відмова на полі вже є.
+  if (described.size !== report.fields.length) return found
+  report.variants.forEach((variant, v) => {
+    variant.filters?.forEach(({ where }, i) => {
+      found.push(
+        ...conditionProblems(
+          object,
+          described,
+          collator,
+          where,
+          `/variants/${v}/filters/${i}/where`
+        )
+      )
+    })
+  })
+  return found
+}
+
+function reportOf(
+  model: CompiledModel,
+  object: SourceObject,
+  registers: ReadonlyMap<string, RuntimeRegister>,
+  collator: FilterCollator
+): Diagnostic[] {
+  const report = object.data as Report
+  const { file } = object
+  const targets = targetsOf(model, file)
+  const components = componentsOf(report, targets)
+  const found = [
+    ...formulaDiagnostics(file, report),
+    ...measureDiagnostics(file, report, components),
+    ...aggregateLimitDiagnostics(file, report, targets, components),
+  ]
+
+  const [sourceId] = targets("/sources/0/object", "report.source")
+  const source = model.objects.find((o) => o.id === sourceId)!
+  const values = measureValuesOf(model, source.id)
+  if (values === undefined) {
+    found.push(
+      diagnostic("report.source-kind", file, "/sources/0/object", {
+        kind: source.kind,
+        name: source.name,
+      })
+    )
+    return found
+  }
+  const scopeKind = (id: string) => model.scopeKinds.find((k) => k.id === id)!
+  if (
+    object.scopeKindId !== undefined &&
+    source.scopeKindId !== undefined &&
+    object.scopeKindId !== source.scopeKindId
+  ) {
+    found.push(
+      diagnostic("report.source-scope", file, "/sources/0/object", {
+        name: source.name,
+        scope: scopeKind(object.scopeKindId).name,
+        sourceScope: scopeKind(source.scopeKindId).name,
+      })
+    )
+  }
+  report.measures.forEach((measure, i) => {
+    if ("formula" in measure || values.includes(measure.value)) return
+    found.push(
+      diagnostic("report.measure-value", file, `/measures/${i}/value`, {
+        name: source.name,
+        value: measure.value,
+        values: values.join(", "),
+      })
+    )
+  })
+  const register = registers.get(source.id)
+  if (register === undefined) {
+    throw new Error(`internal: no description of register ${source.name}`)
+  }
+  found.push(
+    ...fieldDiagnostics(
+      object,
+      report,
+      targets,
+      register,
+      source.scopeKindId === undefined
+        ? undefined
+        : scopeKind(source.scopeKindId),
+      collator
+    )
+  )
+  return found
+}
+
+/** Діагностики оголошень звітів. */
+export function reportDiagnostics(
+  model: CompiledModel,
+  sortLanguage: string
+): Diagnostic[] {
+  const reports = model.objects.filter(
+    (object) => KIND_REGISTRY[object.kind].report === true
+  )
+  if (reports.length === 0) return []
+  const registers = new Map(registerDescriptions(model).map((r) => [r.id, r]))
+  const collator = filterCollator(sortLanguage)
+  return reports.flatMap((object) =>
+    reportOf(model, object, registers, collator)
+  )
+}

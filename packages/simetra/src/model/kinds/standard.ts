@@ -765,6 +765,12 @@ export interface KindDefinition {
    */
   formulas?(obj: unknown): FoundFormula[]
   /**
+   * The object is a report over register sources: it has no table, the report
+   * checks of the compiler judge its declaration, and its `scope` chooses who
+   * reads it rather than where its rows live.
+   */
+  report?: true
+  /**
    * Посилання на іменовані елементи проєкту за логічним іменем (`access`):
    * стадія 2 резолвить їх у id елемента, тож перейменування виміру бачить
    * індекс. Невідоме ім'я звітує правило поля (`rights.*`).

@@ -137,18 +137,20 @@ function rightsDeclarationsOf(
 }
 
 /**
- * Каталог рантайму (`docs/architecture/metadata-pipeline.md` «Каталог
- * рантайму») — проєкція скомпільованої моделі: лише об'єкти з контрактом ядра
- * команд (`CompiledModel.catalogCommands`), у порядку `model.objects`. Поля —
- * тим самим обходом `entityFields`, що й тип сутності кодогену, тож рядок
- * рантайму й тип `defineObjectModule<Entity>` не розходяться; прапорці
- * `insert`/`update` — з ключів `p_item` контракту, тобто з гранту ролі команд.
+ * Записи всіх регістрів із джерелом читання, і тих, що клієнтського запису не
+ * мають (жоден реєстратор не є записом каталогу): перевірки звіту судять поля
+ * регістра-джерела тим самим описом, що й читання.
  */
-export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
-  const contracts = new Map(model.catalogCommands.map((c) => [c.objectId, c]))
+export function registerDescriptions(
+  model: CompiledModel
+): readonly RuntimeRegister[] {
+  return registersOf(model, factsOf(model), () => true).registers ?? []
+}
+
+function factsOf(model: CompiledModel): Facts {
   const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
   const byId = new Map(model.objects.map((o) => [o.id, o]))
-  const facts: Facts = {
+  return {
     model,
     checkColumns: new Map(
       model.checkColumns.map((c) => [checkKey(c.table, c.check), c.columns])
@@ -184,6 +186,20 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
         : table
     },
   }
+}
+
+/**
+ * Каталог рантайму (`docs/architecture/metadata-pipeline.md` «Каталог
+ * рантайму») — проєкція скомпільованої моделі: лише об'єкти з контрактом ядра
+ * команд (`CompiledModel.catalogCommands`), у порядку `model.objects`. Поля —
+ * тим самим обходом `entityFields`, що й тип сутності кодогену, тож рядок
+ * рантайму й тип `defineObjectModule<Entity>` не розходяться; прапорці
+ * `insert`/`update` — з ключів `p_item` контракту, тобто з гранту ролі команд.
+ */
+export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
+  const contracts = new Map(model.catalogCommands.map((c) => [c.objectId, c]))
+  const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
+  const facts = factsOf(model)
   return {
     format: 1,
     platformVersion: PLATFORM_VERSION,

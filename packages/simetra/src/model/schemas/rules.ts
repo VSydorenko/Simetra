@@ -50,6 +50,7 @@ export const SCHEMA_RULES = [
   "debt.not-canonical",
   "declarations.not-canonical",
   "condition.value-invalid",
+  "condition.operator-unknown",
   "condition.limits",
   "form.nesting",
   "form.limits",

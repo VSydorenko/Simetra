@@ -3,6 +3,7 @@ import { metadataRefSchema } from "../schemas/metadata-ref"
 import {
   FILTER_DEPTH_MAX,
   FILTER_NODES_MAX,
+  FILTER_OPERATORS,
   GROUP_BY_MAX,
   ORDER_BY_MAX,
   SUM_MAX,
@@ -76,6 +77,25 @@ function refineLimit(
   }
 }
 
+/** Місця невідомих операторів дерева; `tree` уже в межах глибини й вузлів. */
+function unknownOperators(tree: unknown, at: Path): Path[] {
+  if (typeof tree !== "object" || tree === null) return []
+  const node = tree as Record<string, unknown>
+  const nested = (["and", "or"] as const).flatMap((key) => {
+    const children = node[key]
+    return Array.isArray(children)
+      ? children.flatMap((child, i) => unknownOperators(child, [...at, key, i]))
+      : []
+  })
+  if ("not" in node) {
+    nested.push(...unknownOperators(node.not, [...at, "not"]))
+  }
+  const known: readonly unknown[] = FILTER_OPERATORS
+  // Вузол без `op` — не лист із хибним оператором: його судить форма дерева.
+  if ("op" in node && !known.includes(node.op)) nested.push([...at, "op"])
+  return nested
+}
+
 /**
  * The body that a declared variant and the settings of a request share; they
  * differ only in what names a field or a measure (`ref`): a name or an `id`.
@@ -140,6 +160,19 @@ export function reportBodyShape(ref: z.ZodType<string>) {
           code: "custom",
           message: `filters exceed ${FILTER_DEPTH_MAX} levels or ${FILTER_NODES_MAX} nodes together`,
           params: { rule: "condition.limits" },
+        })
+      } else {
+        // Суворий union листа на невідомому операторі дає «Invalid input» на
+        // корені `where`; відмова тут називає сам лист.
+        trees.forEach((tree, i) => {
+          for (const path of unknownOperators(tree, [i, "where"])) {
+            ctx.addIssue({
+              code: "custom",
+              path,
+              message: "unknown operator of a condition",
+              params: { rule: "condition.operator-unknown" },
+            })
+          }
         })
       }
       return value
