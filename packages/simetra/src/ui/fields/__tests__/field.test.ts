@@ -16,7 +16,7 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
-import { FieldEditor, FieldView } from "../field"
+import { FieldEditor, FieldView, HostFieldView } from "../field"
 
 afterEach(cleanup)
 
@@ -101,6 +101,42 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
       })
     )
     expect(container.textContent).toBe("Acme")
+  })
+
+  const entry = catalogEntry({ presentation: { attribute: "description" } })
+  const closed = { key: "k", values: {} }
+  it.each<[string, RowView | null, string]>([
+    ["рядка немає", null, "k"],
+    [
+      "рядок видалено",
+      { ...closed, state: "removed" } as unknown as RowView,
+      "k",
+    ],
+    [
+      "рядок схований",
+      { ...closed, state: "hidden" } as unknown as RowView,
+      "k",
+    ],
+  ])("Ref на об'єкт, %s — ключ", (_, row, expected) => {
+    const { container } = render(
+      createElement(FieldView, {
+        attribute: attr({ type: "Ref" }),
+        value: "k",
+        target: { row, entry },
+      })
+    )
+    expect(container.textContent).toBe(expected)
+  })
+
+  it("Ref на об'єкт, ціль ще читається — нічого", () => {
+    const { container } = render(
+      createElement(HostFieldView, {
+        attribute: attr({ type: "Ref" }),
+        value: "k",
+        target: { row: "reading", entry },
+      })
+    )
+    expect(container.textContent).toBe("")
   })
 })
 

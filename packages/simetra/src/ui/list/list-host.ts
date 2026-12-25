@@ -12,11 +12,13 @@ import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import type { CatalogEntry, CatalogIndex, Filter, OrderBy } from "simetra/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
-  FieldView,
+  HostFieldView,
   headerColumns,
+  includedTarget,
   isNumeric,
   isObjectRef,
   refInclude,
+  useRefsReading,
   type FieldColumn,
 } from "../fields"
 import type { MessageKey } from "simetra/ui/model"
@@ -111,6 +113,8 @@ export interface ListRowProps {
   index: number
   columns: readonly FieldColumn[]
   catalog: CatalogIndex
+  /** The targets of the view are not read yet: see `useRefsReading`. */
+  refsReading?: boolean
   onOpen(key: string): void
   /** «Remove» of a `removed` row. */
   onRemove(): void
@@ -195,7 +199,10 @@ export function ListRow(props: ListRowProps): ReactElement {
     ...props.columns.map((column) => {
       const ref = column.attribute.ref
       // Колонка поза `include` цілі не несе, а список сам її не читає: ключ.
-      const target = row.refs?.[column.name]
+      const target = includedTarget(
+        row.refs?.[column.name],
+        props.refsReading === true
+      )
       const entry =
         ref !== undefined && isObjectRef(column.attribute)
           ? props.catalog.byId.get(ref.object)
@@ -208,7 +215,7 @@ export function ListRow(props: ListRowProps): ReactElement {
           className: "simetra-list__cell",
           "data-numeric": isNumeric(column.attribute) ? "" : undefined,
         },
-        createElement(FieldView, {
+        createElement(HostFieldView, {
           attribute: column.attribute,
           value: row.values[column.name],
           target:
@@ -272,6 +279,11 @@ export function ListHost(props: ListHostProps): ReactElement {
     [entry, catalog, props.where, props.orderBy, props.include, selectedScope]
   )
   const view = useRows({ object, ...query })
+  // Хост той самий для іншої умови чи `include`: це інше читання.
+  const refsReading = useRefsReading(
+    view.status,
+    listKey(object, query) + String(query.include)
+  )
 
   // Колбек сталий, а вигляд читається з посилання: інакше кожен новий знімок
   // перезапускав би ефект діапазону й дочитування.
@@ -366,6 +378,7 @@ export function ListHost(props: ListHostProps): ReactElement {
                 index,
                 columns,
                 catalog,
+                refsReading,
                 onOpen: openCard,
                 onRemove: view.refresh,
                 outdated: view.isStale,
