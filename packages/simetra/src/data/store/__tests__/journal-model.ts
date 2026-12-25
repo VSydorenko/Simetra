@@ -993,7 +993,10 @@ export function createWriteModel(deps: WriteModelDeps) {
     // `run` приходить посеред кроку: стирання, яке ядро вже зробило, датується
     // до звірки журналу, інакше стерту відмову модель вважала б загубленою.
     deps.dateErasures()
-    const decoded = operationFromWire(deps.index, request.operation)
+    const decoded = operationFromWire(
+      deps.index,
+      (request.batch ?? [request.operation])[0]!
+    )
     const operation = decoded.ok ? decoded.value : undefined
     const key =
       operation !== undefined && "id" in operation ? operation.id : undefined

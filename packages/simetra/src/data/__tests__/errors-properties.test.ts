@@ -34,6 +34,7 @@ import {
   OBJECTS,
   ROOT_OBJECTS,
   ORG,
+  POSTING_OBJECTS,
   isCard,
   mutationOf,
   taskValues,
@@ -1142,6 +1143,36 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
       delivery: "thrown",
       run: (p) =>
         performOn("read", { key: p.key("rowKey"), expectedVersion: 1 })(),
+    },
+    {
+      site: "store/perform.ts",
+      channels: ["rowKey"],
+      delivery: "thrown",
+      run: (p) =>
+        performOn("post", { key: p.key("rowKey"), expectedVersion: 1 })(),
+    },
+  ],
+  "data.key-busy": [
+    {
+      site: "store/overlay.ts",
+      channels: ["rowKey", "values"],
+      delivery: "settled",
+      run: async (p) => {
+        const h = harness({}, { objects: POSTING_OBJECTS })
+        await mounted(h)
+        h.port.hold = true
+        const key = p.key("rowKey")
+        const row = { key, expectedVersion: 1 }
+        h.core.update(TASK, key, { title: "a" }, { expectedVersion: 1 })
+        const values = { title: p.text("values") }
+        const refused = h.core.perform(TASK, "post", row, { values })
+        try {
+          return await settledError(refused)
+        } finally {
+          h.port.release()
+          await settle()
+        }
+      },
     },
   ],
   "data.perform-target-mismatch": [
