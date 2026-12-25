@@ -12,10 +12,9 @@ import {
   type PhysicalColumn,
   type PhysicalSnapshot,
   TOUCHED_KEYS_SETTING,
-  ZERO_UUID,
   virtualTableSource,
 } from "simetra/model"
-import { registerChannelAccess } from "./access-units"
+import { registerChannelAccess, registerInvalidate } from "./access-units"
 import type { CatalogCommandContract } from "./catalog-command/contracts"
 import { rightsCheck } from "./catalog-command/rights-check"
 import {
@@ -56,8 +55,6 @@ import {
 import { balanceCheckName } from "./posting-names"
 import { COMMAND_FUNCTIONS } from "./rights/command-units"
 import { definerTrigger } from "./rights/definer"
-import { uuidLiteral } from "./rights/functions"
-import { SIGNAL_FUNCTIONS } from "./signal/names"
 import type { CreationNode } from "./sql/dependencies"
 import { executeGrants } from "./sql/execute-grants"
 import { functionIdentity } from "./sql/identity"
@@ -733,12 +730,10 @@ function movementFunction(
     ...registers.flatMap((r) => {
       const access = signalled.get(r)
       if (access === undefined) return []
-      const [kind, scope] =
-        access.scope === undefined
-          ? [uuidLiteral(ZERO_UUID), uuidLiteral(ZERO_UUID)]
-          : [uuidLiteral(access.scope.scopeKindId), documentCarrier(contract)]
       return ifThen(`${changedOf(r)} > 0`, [
-        `PERFORM ${qualified(SIGNAL_FUNCTIONS.invalidate)}(${uuidLiteral(r.register.registerId)}, ${kind}, ${scope});`,
+        registerInvalidate(r.register.registerId, access.scope, () =>
+          documentCarrier(contract)
+        ),
       ])
     }),
   ]

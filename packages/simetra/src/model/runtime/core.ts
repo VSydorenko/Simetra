@@ -29,6 +29,13 @@ export const COMMAND_CORE_ERRORS = {
     languageState: "language-state",
     // Перелік цілей позначки: їх більше, ніж лишилося фаз транзакції.
     subordinatesTooMany: "subordinates-too-many",
+    // Ядро набору записів: сам аргумент і префікс протоколу
+    // `filter.<колонка>`, `records.<i>[.<колонка>]`, `expected.<i>[.<колонка>]`
+    // (`i` — з нуля, у порядку входу).
+    filter: "filter",
+    records: "records",
+    expected: "expected",
+    mode: "mode",
   },
   // Провізія нової ідентичності до наявного недійсного користувача (спека
   // користувачів §5): `errcode` класу платформи, який визнає `sqlstateOf`.
@@ -62,6 +69,16 @@ export const COMMAND_CORE_ERRORS = {
     // Підлеглий рядок позначки невидимий чи без права. Окремо від `no-right`:
     // право на корінь є, а про ціль відмова каже лише, що вона існує.
     subordinate: "subordinate",
+    // Ядро набору записів: право звірено, а DML запису не торкнувся — його
+    // пропустив обробник підписки, або мить тому запис замінили чи право на
+    // нього відкликали. Хто кличе, має перечитати запис і повторити.
+    skipped: "skipped",
+  },
+  // Паралельна зміна запису регістра між читанням і `DML` ядра: оболонка
+  // команди повторює всю транзакцію за кодом, `MESSAGE` лише називає місце.
+  recordSetRace: {
+    errcode: "40001",
+    message: "register-write.race",
   },
   // Видача запрошення (спека запрошень §4): рядок учасника вже не очікує —
   // користувач заповнений чи рядок позначено. Свій `MESSAGE` під `P0001`:
@@ -215,6 +232,15 @@ export const PRINCIPAL_KEY_ISOLATION_ERROR = {
 export const BALANCE_CHECK_ISOLATION_ERROR = {
   errcode: "0A000",
   message: "balance-check.isolation",
+} as const
+
+/**
+ * Ядро набору записів регістра відмовляє поза `READ COMMITTED`: заміна після
+ * замка набору мусить бачити закомічене попередньою.
+ */
+export const REGISTER_WRITE_ISOLATION_ERROR = {
+  errcode: "0A000",
+  message: "register-write.isolation",
 } as const
 
 /**
