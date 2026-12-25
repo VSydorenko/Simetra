@@ -164,7 +164,7 @@ export const RUN_SCENARIOS: readonly RunScenario[] = [
     name: "[update] of a posted document",
     given: "posted",
     batch: [update],
-    expected: { refusal: invalid("reopen-without-post") },
+    expected: { state: "posted", value: "new" },
   },
   {
     name: "[markDeletion] of a posted document",

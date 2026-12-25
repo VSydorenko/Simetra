@@ -571,6 +571,21 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
   })
 })
 
+/** Відмова `update` документа, чия подія `posting` ще триває. */
+const IN_PROGRESS = {
+  fate: "not_applied",
+  code: "command.invalid",
+  reason: "posting-in-progress",
+  object: REPORT,
+}
+/** Скільки разів рантайм звертався до ядра замка `update` документа `id`. */
+const locksOf = (statements: readonly RecordedStatement[], id: string) => {
+  const lock = report().operations!.update!.lock!.function.name
+  return statements.filter(
+    (s) => s.text.includes(`"${lock}"(`) && s.params[0] === id
+  ).length
+}
+
 describe("unpost with markDeletion and the guard of a posted document (К3-12, К3-18, К3-35)", () => {
   it("К3-18: [unpost, markDeletion] deletes the movements, lowers the totals, runs undoPosting once", async () => {
     const x = await region()
@@ -616,15 +631,9 @@ describe("unpost with markDeletion and the guard of a posted document (К3-12, �
         )
       ).run(as("w"), op("post", d, d.version))
     )
-    // Спека §5.11 К3-12: вкладений `update` свого проведеного документа —
-    // рання відмова §5.3 (`ctx.run` не бере пакета, `post` слідом немислимий)
-    // до повторного відкриття
-    expect(refusal).toMatchObject({
-      code: "command.invalid",
-      reason: "reopen-without-post",
-    })
-    const reopen = report().operations!.unpost!.reopen!.function.name
-    expect(rec.statements.some((s) => s.text.includes(reopen))).toBe(false)
+    expect(refusal).toEqual(IN_PROGRESS)
+    // Подія біжить усередині операції `post`, тож замка `update` немає зовсім
+    expect(locksOf(rec.statements, d.id)).toBe(0)
     expect(await stateOf(d.id)).toMatchObject({
       header: { posted: false },
       movements: [],
@@ -956,15 +965,15 @@ describe("the reopen without post (К3-24)", () => {
   const failed = (statements: RecordedStatement[]) =>
     statements.find((s) => s.failed !== undefined)
 
-  it("an early refusal: [update] of a posted document never reaches the reopen call", async () => {
+  it("an early refusal: [update, unpost] of a posted document never reaches the reopen call", async () => {
     const x = await region()
     const d = await posted([line("1", x)])
     const rec = recordingDatabase(fromPgPool(env.direct))
     const refusal = await commandRefusal(
-      (await rt({}, rec.database)).run(
-        as("c"),
-        updateOp(d, [d.lines[0]!], d.version)
-      )
+      (await rt({}, rec.database)).run(as("c"), [
+        updateOp(d, [d.lines[0]!], d.version),
+        op("unpost", d),
+      ])
     )
     expect(refusal).toEqual({
       fate: "not_applied",

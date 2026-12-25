@@ -209,9 +209,9 @@ describe("lock and reopen phases of a document update", () => {
     expect(contexts).toEqual(["update", "unpost", "update", "post"])
   })
 
-  it("refuses a posted row without a later post before reopening", async () => {
+  it("refuses a posted row with a later unpost before reopening", async () => {
     const w = world({ version: 10, posted: true })
-    const { db, result } = await run(w, upd())
+    const { db, result } = await run(w, [upd(), act("unpost")])
     expect(await failureOf(result)).toEqual({
       fate: "not_applied",
       code: "command.invalid",
@@ -222,13 +222,12 @@ describe("lock and reopen phases of a document update", () => {
     expect(kernelParams(db, "reopen")).toEqual([])
   })
 
-  it("does not reopen a post of another key as the later post", async () => {
+  it("does not take an unpost of another key as the later one", async () => {
     const w = world({ version: 10, posted: true })
-    const other = { ...act("post", 3), id: OTHER }
+    const other = { ...act("unpost", 13), id: OTHER }
     const { result } = await run(w, [upd(), other])
-    expect(await failureOf(result)).toMatchObject({
-      reason: "reopen-without-post",
-    })
+    await result
+    expect(w.log).toEqual(["lock", "reopen", "save", "post", "unpost"])
   })
 
   it("skips the version check in the lock only for a by-fields update", async () => {
