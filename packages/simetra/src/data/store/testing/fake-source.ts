@@ -968,12 +968,13 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     judgeChain(ops)
     // Версія, яку лишила остання операція над ключем (носій версій T3).
     const chain = new Map<string, number>()
+    // Документи, відкриті цим запуском, які він має ще провести.
+    const owed = new Set<string>()
     const answers = ops.map((op, at) => {
       const answer = runOne(op, {
         chain,
-        postFollows: ops
-          .slice(at + 1)
-          .some((o) => o.action === "post" && "id" in op && o.id === op.id),
+        owed,
+        reposting: repostingOf(ops.slice(at + 1).filter((o) => o.id === op.id)),
       })
       const { id, version } = answer.changes[0]!
       chain.set(`${op.object.kind}.${op.object.name}:${id}`, version)
@@ -997,6 +998,21 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       changes: answers.flatMap((a) => a.changes),
       epoch: fake.epoch,
     }
+  }
+
+  /**
+   * Хто проводить проведений документ після `update`, за пізнішими операціями
+   * того самого ключа: правило сервера («Операції й пакет» проведення).
+   */
+  const repostingOf = (later: readonly Operation[]) => {
+    const next = later.find(
+      (op) =>
+        op.action === "post" ||
+        op.action === "unpost" ||
+        (op.action === "markDeletion" && op.mark)
+    )
+    if (next !== undefined) return next.action === "post" ? "client" : "refused"
+    return later.some((op) => op.action === "update") ? "later" : "now"
   }
 
   const hasOwnVersion = (op: Operation) =>
@@ -1114,8 +1130,13 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     op: ReturnType<typeof decodeRun>,
     {
       chain,
-      postFollows,
-    }: { chain: ReadonlyMap<string, number>; postFollows: boolean }
+      owed,
+      reposting,
+    }: {
+      chain: ReadonlyMap<string, number>
+      owed: Set<string>
+      reposting: ReturnType<typeof repostingOf>
+    }
   ) => {
     const entry = entryOf(op.object)
     if (op.action === "create") return runCreate(op)
@@ -1184,12 +1205,18 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       })
       return answerOf(op.object, op.id, marked, "markDeletion", currentVersion)
     }
-    if (posted && !postFollows) throw invalid(REOPEN_WITHOUT_POST, op.object)
+    if (posted && reposting === "refused")
+      throw invalid(REOPEN_WITHOUT_POST, op.object)
+    const key = `${nameOf(entry)}:${op.id}`
+    if (posted && reposting !== "client") owed.add(key)
+    const reposts = reposting === "now" && owed.delete(key)
+    if (reposts) judgeHook()
     const version = write(op.object, op.id, {
       ...current,
       ...op.values,
-      // Повторне відкриття: проводить знову `post` далі в пакеті.
+      // Повторне відкриття: проводить знову ця операція або пізніша в пакеті.
       ...(posted ? { [column]: false } : {}),
+      ...(reposts ? { [column]: true } : {}),
     })
     writeSections(op.object, op.id, version, op.tabularSections)
     return answerOf(

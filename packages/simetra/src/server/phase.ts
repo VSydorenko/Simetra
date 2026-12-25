@@ -11,6 +11,7 @@ import {
   metadataRefSchema,
   operationSchema,
   type ActRefusedAction,
+  type Change,
   type CommandContext,
   type CommandError,
   type ErrorPathKind,
@@ -26,6 +27,7 @@ import {
   CommandFailure,
   INTEGER_TEXT,
   PRINCIPAL_KEY_KINDS,
+  POSTING_IN_PROGRESS,
   REOPEN_WITHOUT_POST,
 } from "simetra/model"
 import { decodeCoreRow as decodeCore } from "./decode"
@@ -36,7 +38,14 @@ import {
   momentOf,
   targetOf as balanceTargetOf,
 } from "./balance-check"
-import { callHook, hookError, inTarget, type HookPhase } from "./hook-context"
+import {
+  callHook,
+  hookError,
+  inPosting,
+  inTarget,
+  isPosting,
+  type HookPhase,
+} from "./hook-context"
 import { z } from "zod"
 import {
   decidingIssue,
@@ -82,9 +91,21 @@ export type PreparedOperation = Operation & {
    * обчислює лише `prepareInput`.
    */
   reconciliation: Reconciliation
-  /** Чи є далі в пакеті `post` того самого ключа (рання відмова повторного відкриття). */
-  postFollows: boolean
+  /** Хто проводить документ після `update`; є лише в `update`. */
+  reposting?: Reposting
 }
+
+/**
+ * Хто знову проводить проведений документ після `update` — факт пакета
+ * (`docs/architecture/posting.md` «Операції й пакет»):
+ *
+ * - `client` — далі в пакеті є `post` цього ключа;
+ * - `refused` — далі `unpost` чи позначка видалення: вони судили б уже відкритий
+ *   документ, тож операція відмовляє до відкриття;
+ * - `later` — сервер, але після пізнішого `update` цього ключа;
+ * - `now` — сервер, одразу після запису.
+ */
+export type Reposting = "client" | "refused" | "later" | "now"
 
 /**
  * Створення кореня виду скоупу (спека П4 §6.13); `membership` — довідник
@@ -426,7 +447,6 @@ export function prepareInput(
           ?.beforeWrite === undefined
           ? "fields"
           : "version",
-      postFollows: false,
     }
     keys.push(keyOf(prepared))
     if (inChain(prepared.action)) {
@@ -446,11 +466,28 @@ export function prepareInput(
     return prepared
   })
   prepared.forEach((op, i) => {
-    op.postFollows = prepared.some(
-      (later, j) => j > i && later.action === "post" && keys[j] === keys[i]
+    if (op.action !== "update") return
+    op.reposting = repostingOf(
+      prepared.filter((_, j) => j > i && keys[j] === keys[i])
     )
   })
   return prepared
+}
+
+/**
+ * {@link Reposting} за пізнішими операціями того самого ключа. Вирішує перша, що
+ * змінює проведення; зняття позначки його не чіпає, тож іде нарівні з
+ * відсутньою операцією.
+ */
+function repostingOf(later: readonly Operation[]): Reposting {
+  const next = later.find(
+    (op) =>
+      op.action === "post" ||
+      op.action === "unpost" ||
+      (op.action === "markDeletion" && op.mark)
+  )
+  if (next !== undefined) return next.action === "post" ? "client" : "refused"
+  return later.some((op) => op.action === "update") ? "later" : "now"
 }
 
 /**
@@ -983,7 +1020,6 @@ async function runTargetPhases(
       id: key,
       mark: op.mark,
       reconciliation: "version",
-      postFollows: false,
     }
     // Номер фази `runPhase` бере синхронно на вході, тож це він і є.
     await inTarget({ object: target.id, phase: tx.phases }, () =>
@@ -1048,6 +1084,15 @@ export async function runPhase(
   if (op.action === "post" || op.action === "unpost") {
     return runPostingPhase(tx, found, op, ov!, ordinal)
   }
+  // До замка: `update` перепровів би документ зсередини його ж проведення.
+  // `object` — явно: відмова без шляху, `withObject` його не додав би.
+  if (op.action === "update" && isPosting(tx, keyOf(op))) {
+    tx.abort({
+      code: "command.invalid",
+      reason: POSTING_IN_PROGRESS,
+      object: refOf(object),
+    })
+  }
   const step = lockStepOf(object, op)
   const locked =
     step === undefined
@@ -1092,7 +1137,7 @@ export async function runPhase(
     chain.platformChanged(op, saved!.previousVersion, written)
   }
   if (merged) await tx.invalidate(object, row.scope, writePhase(object, op))
-  recordChange(tx, object, op, row)
+  const change = recordChange(tx, object, op, row)
   await onWrite(tx, phase, module, row.row)
   if (op.action === "markDeletion" && role === "operation") {
     await runTargetPhases(tx, found, op, chain)
@@ -1102,6 +1147,13 @@ export async function runPhase(
   // повторного відкриття.
   const previousVersion =
     locked ?? (saved === undefined ? version : saved.previousVersion)
+  if (op.reposting === "now" && ov!.takeOwedPosting()) {
+    const reposted = await repost(tx, found, op, ov!, ordinal)
+    // Операція одна, тож і запис один: місце в порядку — від збереження, а
+    // версія — та, яку лишило проведення.
+    change.version = reposted.writtenVersion!
+    return { ...reposted, previousVersion }
+  }
   return {
     row: row.row,
     previousVersion,
@@ -1201,18 +1253,22 @@ async function runLockPhases(
   return lockedVersion
 }
 
-/** Фаза `unpost` як крок іншої операції над тим самим рядком. */
-const unpostOf = (op: PreparedOperation): PreparedOperation => ({
-  action: "unpost",
+/** Фаза проведення як крок іншої операції над тим самим рядком. */
+const stepOf = (
+  op: PreparedOperation,
+  action: "post" | "unpost"
+): PreparedOperation => ({
+  action,
   object: op.object,
   id: op.id,
   reconciliation: "version",
-  postFollows: false,
 })
 
 /**
- * Повторне відкриття для `update`: без `post` далі в пакеті — рання відмова,
- * інакше контекст `unpost` і `reopen` без події, рухи лишаються.
+ * Повторне відкриття для `update`: контекст `unpost` і `reopen` без події, рухи
+ * лишаються до проведення. Коли проводить сервер, це борг запуску. Операція
+ * далі в пакеті, що скасувала б проведення, — рання відмова: ядро вже не
+ * впізнало б проведеного документа, і рухи лишились би.
  */
 async function reopenPosted(
   tx: TransactionHandle,
@@ -1220,7 +1276,7 @@ async function reopenPosted(
   op: PreparedOperation,
   ov: OpVersion
 ): Promise<void> {
-  if (!op.postFollows) {
+  if (op.reposting === "refused") {
     // `object` — явно: відмова без шляху, `withObject` його не додав би.
     tx.abort({
       code: "command.invalid",
@@ -1235,11 +1291,35 @@ async function reopenPosted(
   const reopened = await kernelPhase(
     tx,
     { object, target: reopen },
-    unpostOf(op),
+    stepOf(op, "unpost"),
     version,
     object.signal
   )
   ov.record(reopened.row[object.versionName] as number)
+  if (op.reposting !== "client") ov.owePosting()
+}
+
+/**
+ * Проведення після `update` проведеного документа: та сама фаза, що й в операції
+ * `post`, — право, рухи, `posting`. Версію дає носій після збереження.
+ */
+async function repost(
+  tx: TransactionHandle,
+  { object }: Target,
+  op: PreparedOperation,
+  ov: OpVersion,
+  ordinal: number
+): Promise<PhaseResult> {
+  const target = object.operations?.post
+  if (target === undefined) tx.abort(withObject(invalid(), object))
+  return runPostingPhase(
+    tx,
+    { object, target },
+    stepOf(op, "post"),
+    ov,
+    ordinal,
+    "step"
+  )
 }
 
 /**
@@ -1259,7 +1339,7 @@ async function unpostPosted(
   await runPostingPhase(
     tx,
     { object, target },
-    unpostOf(op),
+    stepOf(op, "unpost"),
     ov,
     ordinal,
     "step"
@@ -1334,9 +1414,11 @@ async function runPostingPhase(
       ...phaseOf(tx, object, op, ordinal),
       balances: balancesOf(tx, found, op),
     }
-    await callHook(tx, phase, (ctx) =>
-      hook({ ctx, row: structuredClone(decoded.row) })
-    )
+    const run = () =>
+      callHook(tx, phase, (ctx) =>
+        hook({ ctx, row: structuredClone(decoded.row) })
+      )
+    await (event === "posting" ? inPosting(keyOf(op), run) : run())
   }
   return {
     row: decoded.row,
@@ -1381,7 +1463,6 @@ async function runRootPhase(
       id: op.memberId,
       values: op.creatorMember ?? {},
       reconciliation: "version",
-      postFollows: false,
     }
     const memberModule = moduleOf(tx, membership, memberOp)
     const memberPhase = phaseOf(tx, membership, memberOp, ordinal)
@@ -1756,8 +1837,8 @@ function recordChange(
   { row, scope }: { row: Record<string, unknown>; scope: unknown },
   // Операція зміни, коли вона не дія фази: провізія змінює рядок як `update`.
   operation: ObjectOperation = op.action
-): void {
-  tx.changes.push({
+): Change {
+  const change: Change = {
     object: { kind: object.kind, name: object.name },
     ...(object.scopeKindId === undefined
       ? {}
@@ -1766,5 +1847,7 @@ function recordChange(
     id: row[object.keyName] as string,
     version: row[object.versionName] as number,
     operation,
-  })
+  }
+  tx.changes.push(change)
+  return change
 }

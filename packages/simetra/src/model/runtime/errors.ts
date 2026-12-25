@@ -93,13 +93,26 @@ export const LIMIT_REASONS = {
 } as const
 
 /**
- * The `reason` of `command.invalid` when an `update` of a posted document has no
- * `post` of the same document later in its batch
- * (`docs/architecture/posting.md` «Операції й пакет»): send `[update, post]`.
+ * The `reason` of `command.invalid` when a posted document would be left
+ * reopened: movements without a posted header. An `update` of a posted document
+ * reopens it and posts it again, so a later `unpost` or `markDeletion` of the
+ * same document in the batch contradicts it. Unpost first: send
+ * `[unpost, update]`, or `[unpost, update, markDeletion]` for the mark
+ * (`docs/architecture/posting.md` «Операції й пакет»).
  */
 // Одна стала для трьох: рання відмова T3, мапінг `23503` відкладеного FK
 // реєстратора й фейк сервера T4.
 export const REOPEN_WITHOUT_POST = "reopen-without-post"
+
+/**
+ * The `reason` of `command.invalid` when `ctx.run` sends an `update` of a
+ * document whose `posting` event is still running, directly or through another
+ * document. The update would post the document again from inside its own
+ * posting. Change the row in `beforeWrite` instead, or write the movements by
+ * the movement query of the document, not from its own event
+ * (`docs/architecture/posting.md` «Події й читання для контролю»).
+ */
+export const POSTING_IN_PROGRESS = "posting-in-progress"
 
 /**
  * `reason` values a `command.invalid` carries for a value its attribute's
@@ -232,7 +245,8 @@ interface CommandErrorFields {
   object?: MetadataRef
   /**
    * The operation of the phase that refused, not of the command: marking a
-   * posted document runs an `unpost` phase first. A refused right of a write
+   * posted document runs an `unpost` phase first, and an `update` of one runs
+   * `unpost` before its own phase and `post` after it. A refused right of a write
    * and `ctx.reject` of a hook carry it.
    */
   operation?: ObjectOperation

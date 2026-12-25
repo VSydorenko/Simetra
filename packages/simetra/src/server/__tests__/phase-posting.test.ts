@@ -708,7 +708,6 @@ describe("checkTabularRows without a version", () => {
     const op = {
       ...upd({ tabularSections: { lines: [{ ref: OTHER, qty: 1 }] } }, null),
       reconciliation: "version",
-      postFollows: false,
     } as PreparedOperation
     const found = { object: doc, target: operations.update! }
     await expect(

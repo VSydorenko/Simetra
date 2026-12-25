@@ -99,7 +99,8 @@ export const runOperationResultSchema = <Row extends z.ZodType>(row: Row) =>
      */
     previousVersion: z.int().nullable(),
     /**
-     * The version the own phase of the operation left on the row. It is taken
+     * The version the own phase of the operation left on the row; for an
+     * `update` that posted the document again, the version the posting left. It is taken
      * before `onWrite` and the posting events: a hook that writes the same row
      * does not change it. The next command that sends it gets
      * `command.conflict` when it is judged by version; an `update` judged by
