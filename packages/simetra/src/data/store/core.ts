@@ -164,6 +164,7 @@ import {
 } from "./writer"
 import {
   DEFAULT_CORE_LIMITS,
+  isUnknownValue,
   type ActiveView,
   type CloseReason,
   type CoreLimits,
@@ -384,7 +385,10 @@ export interface CoreSession {
    * `stale-field` (`field` given: it is in the row's `staleFields`, or it is a
    * lazy field the row does not hold yet — a read `null` is held; without it:
    * any field is stale, an unread one does not count: a list never reads
-   * lazy fields); `needs-refresh` (a live card view of the key or
+   * lazy fields); `stale-client` again (`field` given: the server sent a
+   * value of it the client catalog does not know — an own key with
+   * `undefined`; this field only, the answer for the row stays);
+   * `needs-refresh` (a live card view of the key or
    * section view of the owner has `needsRefresh`); `section-incomplete` (a
    * section view of the owner shows a version other than the confirmed header
    * version). The judge reads the live views
@@ -3392,6 +3396,10 @@ export function createCore(options: {
             (o.lazyFields.includes(field) && !Object.hasOwn(row.values, field))
       )
         return "stale-field"
+      // Прислане, але невідоме каталогу значення показати нема як: правка
+      // затерла б те, чого людина не бачила. Лише це поле, не рядок.
+      if (field !== undefined && isUnknownValue(row.values, field))
+        return "stale-client"
       // Вигляди ключа: картки ключа й розділи власника з наявного списку
       // тримачів; нового індексу чи полів знімка немає.
       const snapshots = held

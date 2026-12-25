@@ -9,6 +9,7 @@ import {
   type ReactElement,
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
+import { isUnknownValue } from "simetra/data"
 import type { CatalogEntry, CatalogIndex, Filter, OrderBy } from "simetra/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
@@ -218,6 +219,7 @@ export function ListRow(props: ListRowProps): ReactElement {
         createElement(HostFieldView, {
           attribute: column.attribute,
           value: row.values[column.name],
+          unknown: isUnknownValue(row.values, column.name),
           target:
             entry === undefined || target === undefined
               ? undefined

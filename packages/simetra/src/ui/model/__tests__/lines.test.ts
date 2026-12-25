@@ -5,6 +5,7 @@ import {
   type CatalogEntryAttribute,
   type CatalogEntrySection,
 } from "simetra/model"
+import { isUnknownValue } from "simetra/data"
 import { compareLines, type Line } from "../lines"
 
 const attr = (
@@ -146,7 +147,7 @@ const decoded = (wire: Record<string, unknown>): Line => {
   return (row.tabularSections as Record<string, Line[]>)[SECTION.name]![0]!
 }
 
-// Декодер викидає значення, якого каталог клієнта не знає: видати його за
+// Декодер дає `undefined` значенню, якого каталог клієнта не знає: видати його за
 // `null` — мовчки затерти чужу зміну.
 describe("compareLines: невідоме значення серверного рядка", () => {
   const unknown = (name: string, entered: unknown) => ({
@@ -176,7 +177,7 @@ describe("compareLines: невідоме значення серверного �
     ],
   ])("%s — різне за будь-якого введеного", (_, name, wire, value) => {
     const server = decoded(wire)
-    expect(Object.hasOwn(server, name)).toBe(false)
+    expect(isUnknownValue(server, name)).toBe(true)
     const cases: [Line, unknown][] = [
       [line(A), null],
       [without(line(A), name), null],

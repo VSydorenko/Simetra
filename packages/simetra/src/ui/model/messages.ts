@@ -55,6 +55,7 @@ export const en = {
     "The date you entered is not finished, so it was not taken. If the field shows a whole date, that is the previous value. Finish the date or clear the field.",
   "value.timeNonexistent":
     "There is no such time: the clock was set forward and skipped it. Enter another time.",
+  "value.unknown": "Unknown to this version, reload the page",
   "app.updateRequired": "An app update is required",
   "app.liveUpdatesLost":
     "Live updates are temporarily unavailable. Changes by others will appear with a delay; you can still save.",
@@ -155,6 +156,7 @@ export const uk: Record<MessageKey, string> = {
     "Введену дату не дописано, тож її не прийнято. Якщо в полі повна дата, це попереднє значення. Допишіть дату або очистьте поле.",
   "value.timeNonexistent":
     "Такого часу немає: годинник перевели вперед, і він його пропустив. Введіть інший час.",
+  "value.unknown": "Невідоме цій версії, оновіть сторінку",
   "app.updateRequired": "Потрібне оновлення застосунку",
   "app.liveUpdatesLost":
     "Оновлення наживо тимчасово недоступні. Чужі зміни з'являться із затримкою, зберігати можна.",

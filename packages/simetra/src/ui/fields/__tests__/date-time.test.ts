@@ -7,6 +7,7 @@ import type { CatalogEntryAttribute, CommandError } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
 import { FieldEditor, FieldView } from "../field"
+import { en } from "../../model/messages"
 import { inZone, useProcessZone } from "./zone.support"
 
 useProcessZone("America/New_York")
@@ -39,6 +40,21 @@ describe("показ DateTime у поясі проєкту", () => {
     )
     expect(container.textContent).toBe(expected)
   })
+})
+
+describe("DateTime, якого ця версія не знає", () => {
+  // Значення такого поля сховище не показує: без тексту це порожня дата.
+  it.each([null, undefined, "2026-12-31T21:30:00Z"])(
+    "value %s: the text says it is unknown, not an empty or a stale date",
+    (value) => {
+      const { container } = render(
+        inZone(
+          createElement(FieldView, { attribute: AT, value, unknown: true })
+        )
+      )
+      expect(container.textContent).toBe(en["value.unknown"])
+    }
+  )
 })
 
 describe("DateTime без CatalogProvider", () => {
