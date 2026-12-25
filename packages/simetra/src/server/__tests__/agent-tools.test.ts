@@ -965,11 +965,22 @@ describe("write fate", () => {
     ],
     [
       { code: "command.forbidden", reason: "no-right", operation: "post" },
-      [/may not post/, /update, unpost and post/],
+      [
+        /Nothing was saved: the right `post` .* is missing/,
+        /Posting a document needs it/,
+        /update of a posted document .* needs update, unpost and post/,
+        /Ask the user to get the permission/,
+      ],
     ],
     [
       { code: "command.forbidden", reason: "no-right", operation: "unpost" },
-      [/may not unpost/, /update, unpost and post/],
+      [
+        /Nothing was saved: the right `unpost` .* is missing/,
+        /Unposting a document needs it/,
+        /marking a posted document for deletion needs it too/,
+        /update of a posted document needs update, unpost and post/,
+        /Ask the user to get the permission/,
+      ],
     ],
     [
       { code: "command.invalid", reason: "reopen-without-post" },

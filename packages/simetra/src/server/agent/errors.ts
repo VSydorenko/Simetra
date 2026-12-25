@@ -163,11 +163,11 @@ const EXACT_HINTS: readonly {
   },
   {
     where: { code: "command.forbidden", operation: "post" },
-    hint: "Nothing was saved: the current user may not post this document. A change of a posted document posts it again, so it needs three rights: update, unpost and post. Ask the user to get the permission.",
+    hint: "Nothing was saved: the right `post` on this document is missing. Posting a document needs it, and an update of a posted document posts it again, so that update needs update, unpost and post. Ask the user to get the permission.",
   },
   {
     where: { code: "command.forbidden", operation: "unpost" },
-    hint: "Nothing was saved: the current user may not unpost this document. A change of a posted document reopens it and posts it again, so it needs three rights: update, unpost and post. Ask the user to get the permission.",
+    hint: "Nothing was saved: the right `unpost` on this document is missing. Unposting a document needs it, marking a posted document for deletion needs it too, and an update of a posted document needs update, unpost and post. Ask the user to get the permission.",
   },
   {
     where: { code: "command.invalid", reason: REOPEN_WITHOUT_POST },
