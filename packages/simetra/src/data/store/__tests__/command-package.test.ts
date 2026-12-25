@@ -190,6 +190,8 @@ describe("command package: DataErrors", () => {
     ["an array of sections", [], "data.perform-payload-invalid"],
     ["one line, no array", { lines: line }, "data.perform-payload-invalid"],
     ["a null line", { lines: [line, null] }, "data.perform-payload-invalid"],
+    // eslint-disable-next-line no-sparse-arrays
+    ["a hole", { lines: [line, , line] }, "data.perform-payload-invalid"],
     ["an unknown section", { other: [] }, "data.unknown-section"],
     [
       "a line without its key",

@@ -383,14 +383,15 @@ function checkLines(
         what`${on}: tabularSections name a section the object does not declare; sections: ${namesOf(entry.tabularSections)}`
       )
     const at = what`${on}: tabularSections.${ident(section.name)}`
-    if (!Array.isArray(lines) || !lines.every(isRecord))
+    // `Array.from` бачить і дірку масиву, яку `every` обминув би.
+    if (!Array.isArray(lines) || !Array.from(lines).every(isRecord))
       throw new DataError(
         "data.perform-payload-invalid",
         what`${at} is not an array of lines, each a plain object`
       )
     const fields = sectionLineFields(section)
     const taken = new Set(fields.map((f) => f.name))
-    for (const line of lines) {
+    for (const line of lines as readonly Values[]) {
       const key = Object.hasOwn(line, section.keyName)
         ? line[section.keyName]
         : undefined

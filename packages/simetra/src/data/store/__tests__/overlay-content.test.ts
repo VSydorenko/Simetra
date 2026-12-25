@@ -223,6 +223,22 @@ describe("a repeat of a create neither doubles nor loses lines", () => {
         batch: first!.batch,
       })
       expect(linesIn(h)).toEqual(LINES)
+      // Рядки несе лише створення, і пакет проведення йде весь.
+      const sent = (batch ?? [operation!]).map((op) => [
+        op.action,
+        "tabularSections" in op,
+      ])
+      expect(sent).toEqual(
+        action === "post"
+          ? [
+              ["create", true],
+              ["post", false],
+            ]
+          : [["create", true]]
+      )
+      expect(h.fake.row(TASK, K)!.values.posted === true).toBe(
+        action === "post"
+      )
     }
   )
 
