@@ -1,0 +1,425 @@
+import pg from "pg"
+import { describe, expect, it } from "vitest"
+import {
+  PLATFORM_ROLES,
+  PROVIDER_API_ROLES,
+  PROVIDER_LOGIN_ROLES,
+  PROVIDER_OWNER_ROLES,
+  quoteIdent,
+} from "simetra/model"
+import {
+  foreignExecute,
+  foreignExecuteDiagnostic,
+  type ApplyTransaction,
+  type ForeignExecuteRow,
+  type ForeignFunctionRow,
+} from "simetra/schema"
+import {
+  asSessionLogin,
+  rollbackDatabase,
+  testDatabaseName,
+  testRoleName,
+  testSuperuserUrl,
+  withRollback,
+} from "./connection"
+
+/**
+ * Перепис `EXECUTE` (спека `2026-12-25-sql-origin-design.md` §5.1). DB-рівень:
+ * дієве право, членства й функції, які Postgres кличе без звірки, бачить лише
+ * сервер. Об'єкти створює суперкористувач стеку (ролі, члени розширень,
+ * функції `internal`) у відкатній транзакції, а перепис читає роль без
+ * `SUPERUSER`: інакше кожна функція мала б рядок суперкористувача.
+ */
+
+const OWNER = PROVIDER_OWNER_ROLES
+/** Літерал, а не `SUBJECT_ROLES` коду: перелік суб'єктів і є предмет тесту. */
+const CLUSTER_SUBJECTS = [
+  "simetra_anon",
+  "simetra_auth",
+  "simetra_command",
+  "simetra_files",
+  "simetra_signal_consumer",
+  "simetra_user",
+]
+
+const SETUP = `
+  CREATE SCHEMA fx_app;
+  CREATE SCHEMA fx_ops;
+  GRANT USAGE ON SCHEMA fx_app, fx_ops TO PUBLIC;
+`
+/** Функція поза текою, закрита для всіх, крім власника. */
+const closed = (name: string, owner: string, extra = ""): string => `
+  CREATE FUNCTION fx_ops.${name}() RETURNS integer LANGUAGE sql ${extra} AS 'SELECT 1';
+  REVOKE EXECUTE ON FUNCTION fx_ops.${name}() FROM PUBLIC;
+  ALTER FUNCTION fx_ops.${name}() OWNER TO ${owner};`
+
+const txOf = (client: pg.Client): Promise<ApplyTransaction> =>
+  rollbackDatabase(client).transaction({ url: "" }, "rollback", (tx) =>
+    Promise.resolve(tx)
+  )
+
+/** Перепис від ролі `applier`; лише рядки об'єктів цього тесту. */
+const census = (
+  client: pg.Client,
+  applier: string = OWNER
+): Promise<ForeignExecuteRow[]> =>
+  asSessionLogin(client, applier, async () =>
+    foreignExecute(await txOf(client), ["fx_app"])
+  )
+
+const facts = (rows: readonly ForeignExecuteRow[]) =>
+  rows
+    .filter((r): r is ForeignFunctionRow => r.kind === "function")
+    .map((r) => [r.function, r.subject, r.source, r.via])
+
+/** Виконує `fn` суперкористувачем з ролями `labels`; роль без прав і членств. */
+const scenario = (
+  labels: readonly string[],
+  fn: (client: pg.Client, roles: string[]) => Promise<void>
+): Promise<void> =>
+  withRollback(async (client) => {
+    const roles = labels.map((l) => testRoleName(l))
+    for (const role of roles) await client.query(`CREATE ROLE ${role} NOLOGIN`)
+    await client.query(SETUP)
+    await fn(client, roles)
+  }, testSuperuserUrl())
+
+describe("subjects of the census", () => {
+  it("counts the platform, request and provider login roles, the owners and the role that applies", () =>
+    scenario(
+      ["t", "v", "f", "agg", "platform", "applier", "stranger", "ext"],
+      async (client, [t, v, f, agg, platform, applier, stranger, ext]) => {
+        expect(
+          [
+            ...Object.values(PLATFORM_ROLES),
+            ...Object.values(PROVIDER_API_ROLES),
+            ...PROVIDER_LOGIN_ROLES,
+          ].sort()
+        ).toEqual(CLUSTER_SUBJECTS)
+        await client.query(`
+          ${closed("probe", stranger!)}
+          GRANT EXECUTE ON FUNCTION fx_ops.probe() TO PUBLIC;
+          -- Схему платформи перепис додає сам: виклик її не називає
+          CREATE SCHEMA simetra;
+          CREATE FUNCTION simetra.f() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+          ALTER FUNCTION simetra.f() OWNER TO ${platform};
+          CREATE TABLE fx_app.t (id integer);
+          CREATE VIEW fx_app.v AS SELECT 1 AS x;
+          CREATE FUNCTION fx_app.f() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+          CREATE AGGREGATE fx_app.agg(integer) (SFUNC = int4pl, STYPE = integer);
+          CREATE TABLE fx_app.ext_t (id integer);
+          CREATE FUNCTION fx_app.ext_f() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+          ALTER TABLE fx_app.t OWNER TO ${t};
+          ALTER VIEW fx_app.v OWNER TO ${v};
+          ALTER FUNCTION fx_app.f() OWNER TO ${f};
+          ALTER AGGREGATE fx_app.agg(integer) OWNER TO ${agg};
+          ALTER TABLE fx_app.ext_t OWNER TO ${ext};
+          ALTER FUNCTION fx_app.ext_f() OWNER TO ${ext};
+          ALTER EXTENSION plpgsql ADD TABLE fx_app.ext_t;
+          ALTER EXTENSION plpgsql ADD FUNCTION fx_app.ext_f();`)
+        const rows = facts(await census(client, applier))
+        expect(rows.map(([, subject]) => subject).sort()).toEqual(
+          [...CLUSTER_SUBJECTS, t, v, f, agg, platform, applier].sort()
+        )
+        expect(new Set(rows.map(([, , source]) => source))).toEqual(
+          new Set(["public"])
+        )
+      }
+    ))
+})
+
+describe("sources of the right", () => {
+  it("names each source, and a membership without INHERIT gives none", () =>
+    scenario(
+      ["stranger", "applier", "group", "middle", "switched"],
+      async (client, [stranger, applier, group, middle, switched]) => {
+        await client.query(`
+          GRANT ${group} TO ${middle} WITH INHERIT TRUE;
+          GRANT ${middle} TO ${applier} WITH INHERIT TRUE;
+          GRANT ${switched} TO ${applier} WITH INHERIT FALSE, SET TRUE;
+          ${["grant", "member", "switched", "own", "none"].map((n) => closed(`by_${n}`, n === "own" ? applier! : stranger!)).join("")}
+          GRANT EXECUTE ON FUNCTION fx_ops.by_grant() TO ${applier};
+          GRANT EXECUTE ON FUNCTION fx_ops.by_member() TO ${group};
+          GRANT EXECUTE ON FUNCTION fx_ops.by_switched() TO ${switched};`)
+        expect(facts(await census(client, applier))).toEqual([
+          ["fx_ops.by_grant()", applier, "grant", null],
+          ["fx_ops.by_member()", applier, "membership", middle],
+          ["fx_ops.by_own()", applier, "owner", null],
+        ])
+      }
+    ))
+
+  it("reports every source of one subject", () =>
+    scenario(["stranger", "applier"], async (client, [stranger, applier]) => {
+      await client.query(`
+        ${closed("both", stranger!)}
+        GRANT EXECUTE ON FUNCTION fx_ops.both() TO PUBLIC, ${applier};`)
+      const rows = facts(await census(client, applier))
+      expect(
+        rows.filter(([, subject]) => subject === applier).map((r) => r[2])
+      ).toEqual(["grant", "public"])
+    }))
+
+  it("follows the implicit membership of the database owner, also through a role", () =>
+    scenario(["stranger", "applier"], async (client, [stranger, applier]) => {
+      const { rows: db } = await client.query<{ owner: string }>(
+        `SELECT o.rolname AS owner FROM pg_catalog.pg_database d
+         JOIN pg_catalog.pg_roles o ON o.oid = d.datdba
+         WHERE d.datname = pg_catalog.current_database()`
+      )
+      expect(db[0]!.owner).toBe(OWNER)
+      await client.query(`
+        GRANT ${OWNER} TO ${applier} WITH INHERIT TRUE;
+        ${closed("by_dbo", stranger!)}
+        GRANT EXECUTE ON FUNCTION fx_ops.by_dbo() TO pg_database_owner;`)
+      for (const role of [OWNER, applier!])
+        expect(facts(await census(client, role))).toEqual([
+          ["fx_ops.by_dbo()", role, "pg_database_owner", null],
+        ])
+    }))
+
+  it("counts a superuser without a grant", () =>
+    scenario(["stranger", "su"], async (client, [stranger, su]) => {
+      await client.query(`
+        ALTER ROLE ${su} SUPERUSER;
+        CREATE TABLE fx_app.t (id integer);
+        ALTER TABLE fx_app.t OWNER TO ${su};
+        ${closed("shut", stranger!)}`)
+      expect(facts(await census(client))).toEqual([
+        ["fx_ops.shut()", su, "superuser", null],
+      ])
+    }))
+
+  // Виведення читає знімок, а `has_function_privilege` — свіжий каталог, тож
+  // стару мить тримає `REPEATABLE READ`: так розходяться обидва боки звірки
+  it.each([
+    ["only the server sees the right", "GRANT"],
+    ["only the derivation sees the right", "REVOKE"],
+  ])("refuses a disagreement: %s", async (name, change) => {
+    const database = testDatabaseName("census")
+    const applier = testRoleName("applier")
+    const admin = new pg.Client({ connectionString: testSuperuserUrl() })
+    await admin.connect()
+    const url = new URL(testSuperuserUrl())
+    url.pathname = `/${database}`
+    const other = new pg.Client({ connectionString: url.toString() })
+    const reader = new pg.Client({ connectionString: url.toString() })
+    try {
+      await admin.query(
+        `CREATE DATABASE ${quoteIdent(database)} TEMPLATE template0`
+      )
+      await admin.query(`CREATE ROLE ${applier} NOLOGIN`)
+      await other.connect()
+      await reader.connect()
+      const grant = `GRANT EXECUTE ON FUNCTION fx_ops.probe() TO ${applier}`
+      await other.query(`${SETUP} ${closed("probe", "CURRENT_USER")}
+        ${change === "GRANT" ? "" : grant}`)
+      await reader.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+      await reader.query("SELECT FROM pg_catalog.pg_proc LIMIT 1")
+      await other.query(
+        change === "GRANT"
+          ? grant
+          : `REVOKE EXECUTE ON FUNCTION fx_ops.probe() FROM ${applier}`
+      )
+      expect(facts(await census(reader, applier))).toEqual([
+        ["fx_ops.probe()", applier, "underived", null],
+      ])
+    } finally {
+      await reader.end()
+      await other.end()
+      await admin.query(
+        `DROP DATABASE IF EXISTS ${quoteIdent(database)} WITH (FORCE)`
+      )
+      await admin.query(`DROP ROLE IF EXISTS ${applier}`)
+      await admin.end()
+    }
+  })
+})
+
+describe("functions outside the folder", () => {
+  it("counts every kind of function; a member of an extension and the inside of a range are not outside", () =>
+    scenario(["stranger", "applier"], async (client, [stranger, applier]) => {
+      await client.query(`
+        CREATE FUNCTION fx_ops.plain(p numeric) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+        CREATE PROCEDURE fx_ops."Proc"(p integer) LANGUAGE sql AS 'SELECT 1';
+        CREATE AGGREGATE fx_ops.agg(integer) (SFUNC = int4pl, STYPE = integer);
+        CREATE FUNCTION fx_ops.win() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number';
+        CREATE FUNCTION fx_ops.ext() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+        ALTER EXTENSION plpgsql ADD FUNCTION fx_ops.ext();
+        CREATE TYPE fx_ops.rng AS RANGE (SUBTYPE = integer);
+        CREATE FUNCTION fx_app.inside() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+        ALTER FUNCTION fx_app.inside() OWNER TO ${stranger};
+        ALTER ROUTINE fx_ops.plain(numeric) OWNER TO ${stranger};
+        ALTER ROUTINE fx_ops."Proc"(integer) OWNER TO ${stranger};
+        ALTER ROUTINE fx_ops.agg(integer) OWNER TO ${stranger};
+        ALTER ROUTINE fx_ops.win() OWNER TO ${stranger};`)
+      const rows = await census(client, applier)
+      expect([...new Set(facts(rows).map((r) => r[0]))]).toEqual([
+        'fx_ops."Proc"(integer)',
+        "fx_ops.agg(integer)",
+        "fx_ops.plain(numeric)",
+        "fx_ops.win()",
+      ])
+      expect(rows.filter((r) => r.kind !== "function")).toEqual([])
+    }))
+})
+
+/** Функція, що лишає слід, який відкат не стирає, — `NOTICE`. */
+const loud = (name: string, args: string, returns: string, body: string) => `
+  CREATE FUNCTION fx_ops.${name}(${args}) RETURNS ${returns} LANGUAGE plpgsql IMMUTABLE
+    AS $f$ BEGIN RAISE NOTICE 'hit:${name}'; RETURN ${body}; END $f$;
+  REVOKE EXECUTE ON FUNCTION fx_ops.${name}(${args}) FROM PUBLIC;`
+
+/** Імена функцій, що виконались під час `sql` від ролі `role`. */
+async function hits(client: pg.Client, role: string, sql: string) {
+  const seen = new Set<string>()
+  const listen = (m: { message?: string }) => {
+    if (m.message?.startsWith("hit:")) seen.add(m.message.slice(4))
+  }
+  client.on("notice", listen)
+  // Планувальник кличе функцію до звірки права, тож далі запит може впасти
+  await asSessionLogin(client, role, () => client.query(sql)).catch(() => {})
+  client.off("notice", listen)
+  return [...seen]
+}
+
+const cannotExecute = async (client: pg.Client, role: string, fn: string) =>
+  expect(
+    (
+      await client.query(
+        "SELECT pg_catalog.has_function_privilege($1, $2, 'EXECUTE') AS can",
+        [role, fn]
+      )
+    ).rows
+  ).toEqual([{ can: false }])
+
+const calls = (rows: readonly ForeignExecuteRow[]) =>
+  rows.flatMap((r) => (r.kind === "function" ? [] : [[r.object, r.function]]))
+
+describe("functions Postgres calls without a check of EXECUTE", () => {
+  it("refuses a range by subtype_diff and by canonical; subtype_diff runs without EXECUTE", () =>
+    scenario(["applier"], async (client, [applier]) => {
+      await client.query(`
+        ${loud("diff", "a integer, b integer", "double precision", "a - b")}
+        CREATE TYPE fx_ops.rng AS RANGE (SUBTYPE = integer, SUBTYPE_DIFF = fx_ops.diff);
+        CREATE TYPE fx_ops.fine AS RANGE (SUBTYPE = integer, SUBTYPE_DIFF = pg_catalog.int4range_subdiff);
+        CREATE TYPE fx_ops.canon;
+        CREATE FUNCTION fx_ops.canonical(fx_ops.canon) RETURNS fx_ops.canon
+          LANGUAGE internal IMMUTABLE STRICT AS 'int4range_canonical';
+        REVOKE EXECUTE ON FUNCTION fx_ops.canonical(fx_ops.canon) FROM PUBLIC;
+        CREATE TYPE fx_ops.canon AS RANGE (SUBTYPE = integer, CANONICAL = fx_ops.canonical);
+        CREATE TABLE fx_app.item (r fx_ops.rng);
+        INSERT INTO fx_app.item SELECT fx_ops.rng(g, g + 2) FROM generate_series(1, 500) g;
+        ALTER TABLE fx_app.item OWNER TO ${applier};`)
+      await cannotExecute(client, applier!, "fx_ops.diff(integer,integer)")
+      expect(await hits(client, applier!, "ANALYZE fx_app.item")).toEqual([
+        "diff",
+      ])
+      const rows = await census(client, applier)
+      expect(calls(rows)).toEqual([
+        ["fx_ops.canon", "fx_ops.canonical(fx_ops.canon)"],
+        ["fx_ops.rng", "fx_ops.diff(integer,integer)"],
+      ])
+      expect(facts(rows)).toEqual([])
+    }))
+
+  it.each([
+    ["its function", "FUNCTION = fx_ops.f, RESTRICT = eqsel", "f"],
+    [
+      "its function with JOIN only",
+      "FUNCTION = fx_ops.f, JOIN = eqjoinsel",
+      "",
+    ],
+    [
+      "the function of its commutator",
+      "FUNCTION = pg_catalog.int4gt, RESTRICT = scalargtsel, COMMUTATOR = OPERATOR(fx_ops.<<<)",
+      "f",
+    ],
+    [
+      "the function of its negator",
+      "FUNCTION = pg_catalog.int4ne, RESTRICT = neqsel, NEGATOR = OPERATOR(fx_ops.<<<)",
+      "f",
+    ],
+  ])("refuses an operator with an estimator by %s", (name, form, ran) =>
+    scenario(["applier"], async (client, [applier]) => {
+      await client.query(`
+        ${loud("f", "a integer, b integer", "boolean", "a = b")}
+        CREATE OPERATOR fx_ops.<<< (LEFTARG = integer, RIGHTARG = integer, FUNCTION = fx_ops.f);
+        CREATE OPERATOR fx_ops.=== (LEFTARG = integer, RIGHTARG = integer, ${form});
+        CREATE TABLE fx_app.item AS SELECT 1 AS x FROM generate_series(1, 500);
+        ANALYZE fx_app.item;
+        ALTER TABLE fx_app.item OWNER TO ${applier};`)
+      await cannotExecute(client, applier!, "fx_ops.f(integer,integer)")
+      expect(
+        await hits(
+          client,
+          applier!,
+          `SELECT count(*) FROM fx_app.item WHERE ${name.includes("commutator") ? "1 OPERATOR(fx_ops.===) x" : "x OPERATOR(fx_ops.===) 1"}`
+        )
+      ).toEqual(ran === "" ? [] : [ran])
+      const rows = await census(client, applier)
+      // Оператор без функції оцінки судить рядок «функція»
+      expect(calls(rows)).toEqual([
+        ["fx_ops.===(integer,integer)", "fx_ops.f(integer,integer)"],
+      ])
+      const hint = foreignExecuteDiagnostic(rows, "error")!.params!.operators
+      await client.query(String(hint))
+      expect(calls(await census(client, applier))).toEqual([])
+    })
+  )
+
+  it.each([
+    ["RESTRICT", "eqsel", "internal, oid, internal, integer"],
+    ["JOIN", "eqjoinsel", "internal, oid, internal, smallint, internal"],
+  ])("refuses an operator by its %s estimator", (slot, builtin, args) =>
+    scenario(["applier"], async (client, [applier]) => {
+      await client.query(`
+        CREATE FUNCTION fx_ops.est(${args}) RETURNS double precision
+          LANGUAGE internal STABLE STRICT AS '${builtin}';
+        REVOKE EXECUTE ON FUNCTION fx_ops.est(${args}) FROM PUBLIC;
+        CREATE OPERATOR fx_ops.=== (LEFTARG = integer, RIGHTARG = integer,
+          FUNCTION = pg_catalog.int4eq, ${slot} = fx_ops.est);`)
+      const rows = calls(await census(client, applier))
+      expect(rows.map(([object]) => object)).toEqual([
+        "fx_ops.===(integer,integer)",
+      ])
+    })
+  )
+})
+
+describe("the commands of the refusal", () => {
+  it("empty the census when they are run", () =>
+    scenario(
+      ["stranger", "applier", "group", "grantor", "fresh"],
+      async (client, [stranger, applier, group, grantor, fresh]) => {
+        await client.query(`
+          GRANT ${group} TO ${applier} WITH INHERIT TRUE;
+          ${["grant", "member", "own", "dbo", "dbo_own"].map((n) => closed(`by_${n}`, n === "own" ? applier! : n === "dbo_own" ? "pg_database_owner" : stranger!)).join("")}
+          CREATE PROCEDURE fx_ops.proc() LANGUAGE sql AS 'SELECT 1';
+          CREATE AGGREGATE fx_ops.agg(integer) (SFUNC = int4pl, STYPE = integer);
+          ALTER ROUTINE fx_ops.proc() OWNER TO ${stranger};
+          ALTER ROUTINE fx_ops.agg(integer) OWNER TO ${applier};
+          GRANT EXECUTE ON FUNCTION fx_ops.by_member() TO ${group};
+          GRANT EXECUTE ON FUNCTION fx_ops.by_dbo() TO pg_database_owner;
+          GRANT EXECUTE ON FUNCTION fx_ops.by_grant() TO ${grantor} WITH GRANT OPTION;`)
+        await asSessionLogin(client, grantor!, () =>
+          client.query(
+            `GRANT EXECUTE ON FUNCTION fx_ops.by_grant() TO ${applier}`
+          )
+        )
+        const { params } = foreignExecuteDiagnostic(
+          await census(client, applier),
+          "error"
+        )!
+        for (const key of ["public", "grants", "memberships", "owners"]) {
+          expect(params![key], key).not.toBe("")
+          await client.query(
+            String(params![key])
+              .replaceAll("<role of that program>", stranger!)
+              .replaceAll("<new owner>", fresh!)
+          )
+        }
+        expect(await census(client, applier)).toEqual([])
+      }
+    ))
+})

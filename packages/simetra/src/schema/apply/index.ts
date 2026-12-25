@@ -33,6 +33,14 @@ export {
 export { readServerFacts, type ServerFacts } from "./server"
 export { checkOwnerAttributes, ownerRefusal } from "./owner-gate"
 export { reachingGrantsSql, roleReachSql } from "./execute-right"
+export {
+  foreignExecute,
+  foreignExecuteDiagnostic,
+  type ExecuteSource,
+  type ForeignCallRow,
+  type ForeignExecuteRow,
+  type ForeignFunctionRow,
+} from "./foreign-execute"
 export { DEVELOPMENT_DATABASE_SQL } from "./development-database"
 export { tableKey } from "./table-key"
 export {

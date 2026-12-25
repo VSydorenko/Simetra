@@ -16,6 +16,67 @@ import { outlivesAdvice } from "./sql/builtin-exclusions"
 import { pinnedSettingsClause } from "./sql/head-settings"
 import type { HeadConstruct } from "./sql/query-shape"
 
+/**
+ * Виходи `plan.foreign-function-executable` за параметром групи, у порядку
+ * порад; після тексту йде значення параметра — готові команди чи назви.
+ */
+const FOREIGN_EXECUTE_EXITS: readonly {
+  param: string
+  en: string
+  uk: string
+}[] = [
+  {
+    param: "public",
+    en: "For a right through PUBLIC, first grant it to the role of the program that needs the function, then revoke it",
+    uk: "Право через PUBLIC: спершу дайте його ролі програми, якій функція потрібна, потім відкличте",
+  },
+  {
+    param: "grants",
+    en: "For a right through a grant, revoke that grant",
+    uk: "Право через грант: відкличте саме його",
+  },
+  {
+    param: "memberships",
+    en: "For a right through a membership, revoke that membership, as its grantor or a superuser",
+    uk: "Право через членство: відкличте саме його, від того, хто його дав, або від суперкористувача",
+  },
+  {
+    param: "owners",
+    en: "Where the role owns the function, a superuser gives it another owner: not a role listed above, without SUPERUSER and BYPASSRLS; do not make a listed role a member of it. Do not revoke EXECUTE from the owner, or it can no longer replace its function",
+    uk: "Роль володіє функцією: суперкористувач передає її іншому власнику — не ролі з переліку вище, без SUPERUSER і BYPASSRLS; членства в ньому ролям із переліку не давайте. У власника EXECUTE не відкликайте, бо він не зможе замінити свою функцію",
+  },
+  {
+    param: "definers",
+    en: "These functions are SECURITY DEFINER: with a new owner they run with the rights of that owner",
+    uk: "Ці функції — SECURITY DEFINER: з новим власником вони йдуть із його правами",
+  },
+  {
+    param: "superusers",
+    en: "A superuser can execute everything, and REVOKE does not change that. Apply as a role without SUPERUSER and make it the owner of the objects of the folder instead of",
+    uk: "Суперкористувач виконує все, і REVOKE цього не змінює. Застосовуйте роллю без SUPERUSER і зробіть її власником об'єктів теки замість",
+  },
+  {
+    param: "underived",
+    en: "The platform could not tell where the right comes from. Move these functions into the folder and report it, this is a defect of the platform",
+    uk: "Платформа не вивела, звідки взялося право. Перенесіть ці функції в теку й повідомте про це, це вада платформи",
+  },
+  {
+    param: "ranges",
+    en: "Recreate these ranges without SUBTYPE_DIFF and CANONICAL, or with built-in functions there",
+    uk: "Створіть ці діапазони заново без SUBTYPE_DIFF і CANONICAL або зі вбудованими функціями",
+  },
+  {
+    param: "operators",
+    en: "Remove the estimators of these operators, as the owner of the operator or a superuser",
+    uk: "Зніміть в операторів функції оцінки, від власника оператора чи суперкористувача",
+  },
+]
+
+const foreignExecuteExits = (p: DiagnosticParams, locale: "en" | "uk") =>
+  FOREIGN_EXECUTE_EXITS.filter((exit) => p[exit.param] !== "").map(
+    (exit) => `${exit[locale]}:\n${p[exit.param]}`
+  )
+
 /** Опції `SET` налаштувань сесії, які фіксує корінь голови, — з одного джерела. */
 const PINNED_SETTINGS = pinnedSettingsClause()
 
@@ -6486,6 +6547,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Nothing was planned or written. Connect as your own migrator login: a role of the application with BYPASSRLS that no provider service uses.",
       uk: "Нічого не сплановано й не записано. Підключіться власним входом мігратора: роллю застосунку з BYPASSRLS, якою не користується жоден сервіс провайдера.",
+    },
+  },
+  "plan.foreign-function-executable": {
+    en: (p) =>
+      `SQL of the folder can reach ${p.count} object(s) of the database that are not in the folder:\n${p.objects}`,
+    uk: (p) =>
+      `SQL теки дістається об'єктів бази, яких немає в теці (${p.count}):\n${p.objects}`,
+    hint: {
+      en: (p) =>
+        [
+          "No role that runs SQL of the folder may execute a function outside it, and no range or operator may call one unchecked. Another program may depend on these objects, so the platform changed nothing: pick a way out for each and run the command again. Any function can be moved into the folder. The owner of the database removes a function nobody needs. Run a command on a function as its owner, or as a superuser where it has SET ROLE or the owner is another role.",
+          ...foreignExecuteExits(p, "en"),
+        ].join("\n"),
+      uk: (p) =>
+        [
+          "Жодна роль, під якою йде SQL теки, не може виконувати функцію поза текою, а діапазон чи оператор — кликати її без звірки. Від цих об'єктів може залежати інша програма, тож платформа нічого не змінила: оберіть вихід для кожного й повторіть команду. Будь-яку функцію можна перенести в теку. Непотрібну функцію видаляє власник бази. Команду над функцією виконуйте від її власника, а де є SET ROLE чи власник інший — від суперкористувача.",
+          ...foreignExecuteExits(p, "uk"),
+        ].join("\n"),
     },
   },
   "plan.identity-table-missing": {

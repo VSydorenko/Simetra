@@ -426,6 +426,7 @@ export const COMPILER_RULES = [
   "plan.policy-function-reachable",
   "plan.owner-not-bypassrls",
   "plan.owner-provider-login",
+  "plan.foreign-function-executable",
   "plan.identity-table-missing",
   "plan.identity-trigger-locked",
   "plan.storage-added",
