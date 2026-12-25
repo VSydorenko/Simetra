@@ -43,6 +43,7 @@ const OWN = {
   enteredOnly: "Only in your lines",
   serverOnly: "Only on the server",
   reordered: "The order differs",
+  unsaved: "Not saved yet",
 } as const
 
 export interface OwnDocumentProps {
@@ -228,7 +229,7 @@ export function OwnDocumentScreen(props: OwnDocumentProps) {
 
   const table = (section: CatalogEntrySection, shown: FormSection) => {
     const { name, keyName } = section
-    const { lines, blocked, lineErrors, error, server } = shown
+    const { lines, edited, blocked, lineErrors, error, server } = shown
     const written = new Set(sectionLineFields(section).map((f) => f.name))
     const columns = section.attributes.filter(
       (a) => a.name !== keyName && written.has(a.name)
@@ -265,6 +266,9 @@ export function OwnDocumentScreen(props: OwnDocumentProps) {
       "section",
       { key: name, "data-section": name },
       createElement("h2", null, titleOf(section)),
+      edited
+        ? createElement("p", { "data-section-edited": "" }, OWN.unsaved)
+        : null,
       error === undefined
         ? null
         : createElement("p", { "data-section-error": "" }, refusal(error)),

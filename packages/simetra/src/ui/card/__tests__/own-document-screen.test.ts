@@ -146,6 +146,21 @@ async function opened({
           '[data-cell], [data-do="addLine"], [data-do="removeLine"]'
         ),
       ].every((control) => control.hasAttribute("disabled")),
+    /** Екран каже, що рядки ще не збережено. */
+    unsaved: () => find("[data-section-edited]") !== null,
+    /** Кожне читання рядків, яке почала дія, падає; далі сервер відповідає. */
+    async failLines(run: () => Promise<void>) {
+      fake.hold = isSection
+      await run()
+      let failed = 0
+      while (fake.pending.length > 0) {
+        fake.take(isSection).fail("command.unavailable")
+        failed++
+        await flush()
+      }
+      expect(failed).toBeGreaterThan(0)
+      fake.hold = undefined
+    },
     /** Відповідає на читання, які тримав сервер. */
     async release() {
       fake.hold = undefined
@@ -319,6 +334,53 @@ describe("власний екран: чому рядків не можна пр�
     await o.release()
     expectBlocked(o, "existing")
     expect(o.server.lines()).toMatchObject([{ ref: id, qty: 1 }])
+  })
+
+  it("saving, коли рядки створеного документа не прочитались: послане на екрані, вихід — «Прочитати ще раз»", async () => {
+    const o = await opened()
+    o.title("first")
+    const id = await o.add("1")
+    expect(o.unsaved()).toBe(true)
+    o.server.hook((lines) => lines.map((line) => ({ ...line, qty: 10 })))
+    await o.failLines(() => o.press("save"))
+    expect(o.server.lines()).toMatchObject([{ ref: id, qty: 10 }])
+    expect(o.stage()).toEqual(["checking", "idle"])
+    expectBlocked(o, "saving")
+    // Послане — лише показ: незбереженим воно вже не є.
+    expect(o.shown()).toEqual([[id, "1"]])
+    expect(o.unsaved()).toBe(false)
+
+    await o.press("reread")
+    expect(o.stage()).toEqual(["existing", "idle"])
+    expectBlocked(o, "existing")
+    expect(o.shown()).toEqual([[id, "10"]])
+    expect(o.offers("reread")).toBe(false)
+  })
+
+  it("saving у прочитаному документі: запис шапки вдався, а рядки не прочитались — вихід той самий", async () => {
+    const o = await opened()
+    o.title("first")
+    const id = await o.add("1")
+    await o.press("save")
+    expect(o.stage()).toEqual(["existing", "idle"])
+    expect(o.offers("reread")).toBe(false)
+
+    // Хук запису шапки змінив і рядки.
+    o.server.hook(() => [{ id, qty: 10 }])
+    o.title("second")
+    await o.failLines(() => o.press("save"))
+    expect(o.server.rows()).toMatchObject([{ values: { title: "second" } }])
+    expect(o.server.lines()).toMatchObject([{ ref: id, qty: 10 }])
+    expect(o.stage()).toEqual(["existing", "idle"])
+    expectBlocked(o, "saving")
+    expect(o.value("title")).toBe("second")
+    expect(o.shown()).toEqual([[id, "1"]])
+
+    await o.press("reread")
+    expect(o.stage()).toEqual(["existing", "idle"])
+    expectBlocked(o, "existing")
+    expect(o.shown()).toEqual([[id, "10"]])
+    expect(o.offers("reread")).toBe(false)
   })
 
   it("root: новий корінь скоупу рядків не приймає", async () => {
