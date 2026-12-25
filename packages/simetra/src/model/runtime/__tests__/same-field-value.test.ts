@@ -1,16 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { sameFieldValue } from "simetra/model"
-import type { CatalogEntryAttribute } from "../catalog"
+import type { CatalogEntryAttribute, RuntimeAttribute } from "../catalog"
 import { compileFilter, fieldInfoOf, filterCollator } from "../filter-evaluator"
 import { filterOperatorRefusal } from "../filter-operators"
-import {
-  FILTER_VALUES,
-  PROJECT,
-  REGION,
-  U1,
-  U2,
-  filterObject,
-} from "./filter-fixture"
+import type { Filter } from "../read"
+import { encodeItemValue } from "../values"
+import { PROJECT, REGION, U1, U2, filterObject } from "./filter-fixture"
 
 const field = (name: string): CatalogEntryAttribute =>
   filterObject.attributes.find((a) => a.name === name)!
@@ -45,6 +40,18 @@ const throwing = (): unknown => ({
     throw new Error("getter")
   },
 })
+
+/** Пара, чий `id` читається лише раз: кодек її приймає, далі — виняток. */
+const readOnce = (): unknown => {
+  let reads = 0
+  return {
+    type: PROJECT,
+    get id() {
+      if (reads++ > 0) throw new Error("second read")
+      return U1
+    },
+  }
+}
 
 type Case = [string, CatalogEntryAttribute, unknown, unknown, boolean]
 
@@ -148,6 +155,7 @@ const CASES: Case[] = [
   ["масив той самий", field("tags"), [1, 2], [1, 2], true],
   ["масиви порожні", field("tags"), [], [], true],
   ["масив: інші елементи", field("tags"), [1, 2], [3, 4], false],
+  ["масив: інший лише останній", field("tags"), [1, 2], [1, 3], false],
   ["масив: порядок", field("tags"), [1, 2], [2, 1], false],
   ["масив: довжина", field("tags"), [1, 2], [1, 2, 3], false],
   ["масив: null-елементи", field("tags"), [null, 1], [null, 1], true],
@@ -232,35 +240,54 @@ describe("sameFieldValue", () => {
     expect(sameFieldValue(attribute, b, a)).toBe(same)
   })
 
+  it("виняток після кодека — різні", () => {
+    expect(sameFieldValue(field("subject"), readOnce(), readOnce())).toBe(false)
+  })
+
   it("покриває кожен тип фікстури", () => {
     const covered = new Set(CASES.map(([, a]) => a.type))
     for (const { type } of filterObject.attributes)
       expect(covered).toContain(type)
   })
 
-  // Одне правило з фільтром: `eq` фільтра й рівність дають ту саму відповідь.
-  it.each(
-    Object.entries(FILTER_VALUES).filter(([name]) =>
-      filterObject.attributes.some(
-        (a) => a.name === name && filterOperatorRefusal(a, "eq") === undefined
+  // Одне правило з фільтром: на значеннях, які приймає кодек, `eq` фільтра дає
+  // ту саму відповідь таблиці.
+  const shared = CASES.filter(
+    ([, attribute, a, b]) =>
+      filterObject.attributes.includes(attribute as RuntimeAttribute) &&
+      filterOperatorRefusal(attribute, "eq") === undefined &&
+      [a, b].every(
+        (value) =>
+          (value ?? null) !== null &&
+          !("error" in encodeItemValue(attribute, value, "", "structural"))
       )
-    )
-  )("%s: та сама відповідь, що в `eq` фільтра", (name, values) => {
-    const info = fieldInfoOf(filterObject)
-    const collator = filterCollator("en-US")
-    expect(values.length).toBeGreaterThan(0)
-    for (const value of values) {
-      const eq = compileFilter(
-        { attribute: name, op: "eq", value },
-        info,
-        collator
+  )
+
+  it.each(shared)("`eq` фільтра так само: %s", (_, attribute, a, b, same) => {
+    const eq = (value: unknown) =>
+      compileFilter(
+        { attribute: attribute.name, op: "eq", value } as Filter,
+        fieldInfoOf(filterObject),
+        filterCollator("en-US")
       )
-      for (const row of values)
-        expect([row, value, sameFieldValue(field(name), row, value)]).toEqual([
-          row,
-          value,
-          eq({ [name]: row }),
-        ])
-    }
+    expect(eq(b)({ [attribute.name]: a })).toBe(same)
+    expect(eq(a)({ [attribute.name]: b })).toBe(same)
+  })
+
+  it("таблиця з фільтром не порожня", () => {
+    const types = new Set(shared.map(([, a]) => a.type))
+    expect([...types].sort()).toEqual([
+      "BigInt",
+      "Boolean",
+      "Date",
+      "DateTime",
+      "Integer",
+      "Numeric",
+      "Ref",
+      "SmallInt",
+      "String",
+      "Text",
+      "UUID",
+    ])
   })
 })

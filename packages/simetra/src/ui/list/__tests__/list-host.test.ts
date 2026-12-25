@@ -47,6 +47,12 @@ import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
 import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
 import { stubDialog } from "../../__tests__/dialog-stub"
+import {
+  CLIENT,
+  CLIENT_ID,
+  client,
+  reference,
+} from "../../__tests__/ref-targets"
 import { installStyles } from "../../__tests__/stylesheet"
 import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import { ListHost, ListRow, edgeLoader, type ListHostProps } from "../list-host"
@@ -1279,5 +1285,165 @@ describe("межі include списку", () => {
     expect(cell("assignee")).toBe(key(8))
     // Список цілей сам не читає.
     expect(harness.events.viewRequests(CLIENT)).toHaveLength(0)
+  })
+})
+
+describe("колонка-посилання без рядка цілі", () => {
+  const withClient = {
+    ...task,
+    rights: catalogRights(),
+    attributes: [...task.attributes, reference("client", CLIENT_ID)],
+  }
+  const objects = [withClient, ...OBJECTS.slice(1), client()]
+
+  const cell = (c: HTMLElement, n: number) =>
+    rowOf(c, n)?.querySelector('[data-field="client"]')?.textContent
+
+  // `seen` — тексти комірки `watched` у кожному закоміченому кадрі.
+  function opened(value: string, watched = 1) {
+    const harness = makeRuntime({ objects })
+    const { fake, runtime, catalog } = harness
+    fake.epoch = "e".repeat(64)
+    fake.insert(CLIENT, { ref: key(11), org: S, title: "Alpha" })
+    fake.insert(TASK, taskValues(1, { client: value }))
+    const holder = createRuntimeHolder(runtime)
+    const seen: (string | undefined)[] = []
+    const list = (where?: ListHostProps["where"]) =>
+      createElement(
+        CatalogProvider,
+        { catalog },
+        createElement(
+          NavigationProvider,
+          { adapter: navigation() },
+          createElement(
+            DataRuntimeProvider,
+            { holder },
+            createElement(
+              Profiler,
+              {
+                id: "list",
+                onRender: () => seen.push(cell(document.body, watched)),
+              },
+              createElement(ListHost, { object: TASK, where })
+            )
+          )
+        )
+      )
+    return { ...harness, seen, list }
+  }
+
+  // Власний рядок лягає у список, чиє читання ще в дорозі, раніше за ціль.
+  async function createOwn(o: ReturnType<typeof opened>, target = key(11)) {
+    await act(async () => {
+      void writerOf(o.runtime).create(
+        TASK,
+        { org: S, title: "own", client: target },
+        { key: key(500) }
+      )
+    })
+    await flush()
+  }
+  const viewState = (c: HTMLElement) =>
+    c.querySelector('[data-region="list"]')!.getAttribute("data-view-state")
+
+  it("ціль ще читається — ключа немає в жодному кадрі", async () => {
+    const o = opened(key(11), 500)
+    // Прочитаний рядок поруч: ядро вже знає епоху версій бази.
+    const off = cardReader(o.runtime, { object: TASK, id: key(1) }).subscribe(
+      () => {}
+    )
+    await flush()
+    o.fake.hold = (read) => read.query !== undefined
+    const { container } = render(o.list())
+    await flush()
+    await createOwn(o)
+    // Стан досягнуто: рядок показано, а цілі ще немає.
+    expect(viewState(container)).toBe("refreshing")
+    expect(cell(container, 500)).toBe("")
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    expect(cell(container, 500)).toBe("Alpha")
+    expect(o.seen).not.toContain(key(11))
+    off()
+  })
+
+  it("інша умова над тим самим хостом — нове перше читання", async () => {
+    const o = opened(key(11), 500)
+    o.fake.insert(CLIENT, { ref: key(12), org: S, title: "Beta" })
+    const { container, rerender } = render(o.list())
+    await flush()
+    expect(cell(container, 1)).toBe("Alpha")
+    // Цілі власного рядка попередній список не читав.
+    o.fake.hold = (read) => read.query !== undefined
+    rerender(o.list({ attribute: "title", op: "eq", value: "own" }))
+    await flush()
+    await createOwn(o, key(12))
+    expect(viewState(container)).toBe("refreshing")
+    expect(cell(container, 500)).toBe("")
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    expect(cell(container, 500)).toBe("Beta")
+    expect(o.seen).not.toContain(key(12))
+  })
+
+  it("рядка цілі немає — ключ, і перечитування списку його не гасить", async () => {
+    const o = opened(key(19))
+    const { container } = render(o.list())
+    await flush()
+    expect(cell(container, 1)).toBe(key(19))
+    await act(() => o.events.refreshNeeded(TASK, key(1)))
+    const before = o.seen.length
+    o.fake.hold = () => true
+    fireEvent.click(button(panel(container), text("action.refreshList"))!)
+    expect(viewState(container)).toBe("refreshing")
+    o.fake.hold = undefined
+    act(() => o.fake.deliverAll())
+    await flush()
+    const frames = o.seen.slice(before)
+    expect(frames.length).toBeGreaterThan(0)
+    expect(new Set(frames)).toEqual(new Set([key(19)]))
+  })
+
+  it("ціль видалено — ключ", async () => {
+    const o = opened(key(11))
+    const { container } = render(o.list())
+    await flush()
+    expect(cell(container, 1)).toBe("Alpha")
+    await act(async () => {
+      await o.events.rowRemoved(CLIENT, key(11))
+      await o.events.refreshNeeded(TASK, key(1))
+    })
+    fireEvent.click(button(panel(container), text("action.refreshList"))!)
+    await flush()
+    expect(cell(container, 1)).toBe(key(11))
+  })
+
+  it("ціль схована — ключ", () => {
+    const row = {
+      key: key(1),
+      version: 1,
+      values: { client: key(11) },
+      state: "synced",
+      stale: false,
+      staleFields: [],
+      fields: {},
+      refs: { client: { key: key(11), state: "hidden", values: {} } },
+    } as unknown as RowView
+    const { catalog } = makeRuntime({ objects })
+    const { container } = render(
+      createElement(ListRow, {
+        row,
+        index: 0,
+        columns: headerColumns(withClient),
+        catalog: catalogIndex(catalog.objects),
+        onOpen: () => {},
+        onRemove: () => {},
+      })
+    )
+    expect(container.querySelector('[data-field="client"]')!.textContent).toBe(
+      key(11)
+    )
   })
 })

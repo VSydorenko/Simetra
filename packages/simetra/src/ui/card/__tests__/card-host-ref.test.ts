@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createElement, Profiler } from "react"
 import { afterEach, describe, expect, it } from "vitest"
 import { DataRuntimeProvider } from "simetra/data/react"
-import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
+import type { CatalogEntry } from "simetra/model"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
   OBJECTS,
@@ -25,6 +25,13 @@ import {
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { stubDialog } from "../../__tests__/dialog-stub"
+import {
+  CLIENT,
+  CLIENT_ID,
+  client,
+  reference,
+  target,
+} from "../../__tests__/ref-targets"
 import { CatalogProvider } from "../../catalog"
 import { NavigationProvider } from "../../navigation"
 import { CardHost } from "../card-host"
@@ -36,49 +43,13 @@ import { CardHost } from "../card-host"
 
 stubDialog()
 
-const CLIENT = "Catalog.Client"
 const CONTRACT = "Document.Contract"
 const INVOICE = "Document.Invoice"
-const CLIENT_ID = "00000000-0000-4000-8000-000000000301"
 const CONTRACT_ID = "00000000-0000-4000-8000-000000000302"
 const INVOICE_ID = "00000000-0000-4000-8000-000000000303"
 const OTHER = "00000000-0000-4000-8000-0000000000b2"
 const EPOCH = "e".repeat(64)
 
-const UNSCOPED = {
-  scopeKindId: undefined,
-  scopeKindName: undefined,
-  scopeColumn: undefined,
-}
-const target = (
-  id: string,
-  kind: "Catalog" | "Document",
-  name: string,
-  attribute: CatalogEntryAttribute,
-  overrides: Partial<CatalogEntry> = {}
-): CatalogEntry =>
-  catalogEntry({
-    id,
-    kind,
-    name,
-    kindLabel: name.toLowerCase(),
-    table: { schema: "public", name: name.toLowerCase() },
-    rights: catalogRights(),
-    presentation: { attribute: attribute.name },
-    tabularSections: [],
-    attributes: [task.attributes[0]!, attribute],
-    ...UNSCOPED,
-    ...overrides,
-  })
-
-const client = (overrides: Partial<CatalogEntry> = {}) =>
-  target(
-    CLIENT_ID,
-    "Catalog",
-    "Client",
-    catalogEntryAttribute({ name: "title", column: "title" }),
-    overrides
-  )
 const contract = target(
   CONTRACT_ID,
   "Document",
@@ -96,22 +67,6 @@ const invoice = target(
     maxLength: undefined,
   })
 )
-
-const reference = (
-  name: string,
-  object: string,
-  overrides: Partial<CatalogEntryAttribute> = {}
-) =>
-  catalogEntryAttribute({
-    id: `00000000-0000-4000-8000-0000000004${object.slice(-2)}`,
-    name,
-    column: `${name}_id`,
-    type: "Ref",
-    required: false,
-    maxLength: undefined,
-    ref: { object, constraint: `task_${name}_id_fkey` },
-    ...overrides,
-  })
 
 interface Options {
   client?: CatalogEntry
@@ -390,7 +345,11 @@ const manyReferences = (update: boolean) => ({
     ),
   ],
 })
-const manyValues = Object.fromEntries(MANY.map((name) => [name, key(11)]))
+// Сімнадцяте — понад `include`, і ціль у нього своя: інакше поле взяло б рядок,
+// уже прочитаний разом із карткою, і нічого не читало б саме.
+const manyValues = Object.fromEntries(
+  MANY.map((name, i) => [name, key(i < 16 ? 11 : 12)])
+)
 
 describe("CardHost — межі include", () => {
   it("a reference whose target is not in the client catalog: the card renders", async () => {
@@ -415,7 +374,7 @@ describe("CardHost — межі include", () => {
   ])(
     "%s: more references than one read includes — the card reads, the field reads the rest",
     async (_, update) => {
-      await opened({
+      const o = await opened({
         task: manyReferences(update),
         values: manyValues,
       })
@@ -423,7 +382,10 @@ describe("CardHost — межі include", () => {
       expect(document.body.textContent).not.toContain("not accepted")
       const label = (name: string) =>
         update ? combobox(name).value : shown(name)
-      expect(MANY.map(label)).toEqual(MANY.map(() => "Alpha"))
+      expect(MANY.map(label)).toEqual(
+        MANY.map((_, i) => (i < 16 ? "Alpha" : "Beta"))
+      )
+      for (const frame of o.frames) expect(frame).not.toContain(key(12))
     }
   )
 })

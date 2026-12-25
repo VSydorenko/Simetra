@@ -49,9 +49,17 @@ export function kindOf(field: {
     case "Json":
     case "RichText":
       return "json"
-    default:
-      // Решта з порядком чи рівністю — рядки фіксованої форми, де порядок
-      // кодових одиниць — порядок бази.
+    // Без `default`: новий тип мусить зупинити `tsc`, а не мовчки порівнятись
+    // без регістру.
+    case "UUID":
+    case "Ref":
+    case "Date":
+    case "Bytes":
+    case "Key":
+    case "Parent":
+    case "LineNumber":
+    case "Raw":
+      // Рядки фіксованої форми, де порядок кодових одиниць — порядок бази.
       return "lexical"
   }
 }
