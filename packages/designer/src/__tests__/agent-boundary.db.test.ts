@@ -6,6 +6,11 @@ import {
   type Operation,
   type SessionClaims,
 } from "simetra/model"
+import {
+  adoptedLayer,
+  loadSqlParser,
+  platformRecogniser,
+} from "simetra/compiler"
 import { createAgentCore, fromPgPool, type AgentCore } from "simetra/server"
 import {
   ROLE_FILE,
@@ -13,6 +18,7 @@ import {
   grant,
   objects,
   policyDomain,
+  refAttribute,
   role,
   type Layer,
 } from "../../../simetra/src/compiler/__tests__/fixtures/rights"
@@ -21,7 +27,8 @@ import {
   uuid,
 } from "../../../simetra/src/compiler/__tests__/helpers"
 import { profileLayer } from "../../../simetra/test/support"
-import { queryAs } from "../../../simetra/test/db/connection"
+import { commandAs, queryAs } from "../../../simetra/test/db/connection"
+import { extractDesired } from "../schema-engine/__tests__/engine-extract.support"
 import {
   committed,
   seedMember,
@@ -37,14 +44,16 @@ import {
 
 /**
  * Межа агента на прийнятій таблиці (`docs/architecture/rights.md` «Act-as і
- * закріплення»): домен, чий `CHECK` читає таку таблицю, і план запиту людини.
+ * закріплення»): домен, чий `CHECK` читає таку таблицю, план запиту людини,
+ * політика автора, що кличе функцію теки, і відповідь входу агента.
  * Модель окрема від `agent-guard.db.test.ts`: такий домен робить читачем
  * кожен обробник, тож контролів без запобіжника там не лишилось би. DB-рівень:
- * `CHECK` домену й план запиту рахує Postgres.
+ * `CHECK` домену, план запиту й порядок умов політик рахує Postgres.
  */
 
 const WRITER = uuid(9800)
 const ENTRY = { kind: "Catalog", name: "Entry" } as const
+const LINK = { kind: "Catalog", name: "Link" } as const
 
 const column = (id: number, name: string, type: string, rest = {}) => ({
   id: uuid(id),
@@ -73,6 +82,21 @@ const layer: Layer = {
     column(9822, "owner", "UUID"),
     column(9823, "label", "String", { length: 200 }),
   ]),
+  "custom-tables/Traced/Traced.meta.json": adopted(9850, "Traced", []),
+  "custom-tables/Loud/Loud.meta.json": adopted(9855, "Loud", []),
+  "catalogs/Link/Link.meta.json": catalog(uuid(9860), "Link", "link", {
+    numbering: { autonumber: false },
+    attributes: [
+      refAttribute(9861, "quiet", "quiet_id", {
+        kind: "CustomTable",
+        name: "Bench",
+      }),
+      refAttribute(9862, "loud", "loud_id", {
+        kind: "CustomTable",
+        name: "Loud",
+      }),
+    ],
+  }),
   "catalogs/Entry/Entry.meta.json": catalog(uuid(9830), "Entry", "entry", {
     numbering: { autonumber: false },
     attributes: [column(9831, "number", "Integer")],
@@ -91,7 +115,13 @@ const layer: Layer = {
     "ProbeWriter",
     { scopeKind: "org" },
     {
-      grants: [grant(objects(["Catalog", "Entry"]), ["read", "create"], "any")],
+      grants: [
+        grant(
+          objects(["Catalog", "Entry"], ["Catalog", "Link"]),
+          ["read", "create"],
+          "any"
+        ),
+      ],
     }
   ),
 }
@@ -112,10 +142,20 @@ CREATE DOMAIN public.allowed_number AS bigint CHECK (public.is_allowed(VALUE));
 CREATE FUNCTION public.checked() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ DECLARE v public.allowed_number; BEGIN v := NEW.number; RETURN NEW; END $$;
 `
 
+/** Функції політик, що беруть колонку рядка: одна лишає слід, друга падає. */
+const JUDGES = `
+CREATE FUNCTION public.traced_row(p uuid) RETURNS boolean LANGUAGE plpgsql STABLE SET search_path = '' AS $$ BEGIN RAISE NOTICE 'judged'; RETURN true; END $$;
+CREATE POLICY traced_read ON public.traced AS PERMISSIVE FOR SELECT TO ${ROLES} USING (public.traced_row(id));
+CREATE FUNCTION public.loud_row(p uuid) RETURNS boolean LANGUAGE plpgsql STABLE SET search_path = '' AS $$ BEGIN RAISE EXCEPTION 'the value is %', p; END $$;
+CREATE POLICY loud_read ON public.loud AS PERMISSIVE FOR SELECT TO ${ROLES} USING (public.loud_row(id));
+GRANT SELECT ON TABLE public.traced, public.loud TO ${ROLES};
+`
+
 const files = () => {
   const out = policyDomain(profileLayer(), layer)
   out.set("sql/public/adopted.sql", open("allowed") + open("bench"))
   out.set("sql/public/domain.sql", DOMAIN)
+  out.set("sql/public/judges.sql", JUDGES)
   return acceptDebt(out)
 }
 
@@ -133,6 +173,10 @@ const target = heldTarget(
       await owner.query(
         "INSERT INTO public.allowed (id, number) VALUES (gen_random_uuid(), 7)"
       )
+      for (const table of ["traced", "loud"])
+        await owner.query(
+          `INSERT INTO public.${table} (id) VALUES (gen_random_uuid())`
+        )
       await owner.query(
         "INSERT INTO public.bench (id, owner, label) SELECT gen_random_uuid(), CASE WHEN g % 100 = 0 THEN $1::uuid ELSE gen_random_uuid() END, md5(g::text) FROM generate_series(1, 20000) g",
         [user]
@@ -359,4 +403,213 @@ describe("the plan of a user over an adopted table", () => {
     expect(scans(free)).toEqual(byLabel)
     expect(scans(bounded)).toEqual(["Seq Scan on bench"])
   })
+})
+
+it("the catalog prints the boundary as the compiler writes it", async () => {
+  const parse = await loadSqlParser()
+  const [layer] = adoptedLayer(
+    { schema: "app", name: "doc", rowLevelSecurity: "enabled" },
+    parse
+  )
+  const { model } = await extractDesired(
+    `CREATE SCHEMA app; CREATE TABLE app.doc (id uuid PRIMARY KEY); ALTER TABLE app.doc ENABLE ROW LEVEL SECURITY; ${layer!.sql}`,
+    { schemas: ["app"] }
+  )
+  const live = model.units.filter((u) => u.class === "policy")
+  expect(live.map((u) => u.identity)).toEqual(["policy:app.doc.doc_act_closed"])
+  // Дерево оператора цілком, без правила нормалізації
+  const known = platformRecogniser({ tables: [], units: [layer!] }, parse)
+  expect(known.unit(live[0]!)).toBe(true)
+  expect(
+    known.unit({
+      ...live[0]!,
+      sql: "CREATE POLICY doc_act_closed ON app.doc FOR SELECT USING (true)",
+    })
+  ).toBe(false)
+})
+
+describe("an author's policy over a column of the row", () => {
+  /** Рядки читання й сліди функції: повідомлення сервера відкат не стирає. */
+  async function read(role: "command" | "user", session: SessionClaims) {
+    let judged = 0
+    const listen = (notice: { message?: string }) => {
+      if (notice.message === "judged") judged++
+    }
+    const sql = "SELECT id FROM public.traced"
+    env.owner.on("notice", listen)
+    await env.owner.query("BEGIN")
+    try {
+      const result =
+        role === "user"
+          ? await queryAs(env.owner, "user", session, sql)
+          : await commandAs(env.owner, session, undefined, sql)
+      if (!("rows" in result)) throw new Error(`read refused: ${result.code}`)
+      return { rows: result.rows.length, judged }
+    } finally {
+      await env.owner.query("ROLLBACK")
+      env.owner.off("notice", listen)
+    }
+  }
+
+  it.each(["command", "user"] as const)(
+    "a read under the role %s runs it for a person, not for the agent",
+    async (role) => {
+      expect(await read(role, human())).toEqual({ rows: 1, judged: 1 })
+      expect(await read(role, agent())).toEqual({ rows: 0, judged: 0 })
+    }
+  )
+
+  it("its error does not change the refusal of a reference for the agent", async () => {
+    const answer = async (
+      session: SessionClaims,
+      attribute: string,
+      table: string
+    ) => {
+      const { rows } = await env.owner.query<{ id: string }>(
+        `SELECT id FROM public.${table} LIMIT 1`
+      )
+      records.length = 0
+      const operation = {
+        action: "create",
+        object: LINK,
+        id: randomUUID(),
+        values: { org: env.users.org, [attribute]: rows[0]!.id },
+      } as unknown as Operation
+      const error = await core.execute(session, [operation]).then(
+        () => "done",
+        (e: unknown) => {
+          if (e instanceof CommandFailure) return e.error
+          throw e
+        }
+      )
+      const events = records
+        .map(({ event }) => event)
+        .filter((e) => e.name === "runtime.database-error")
+      return { error, events, key: rows[0]!.id }
+    }
+    const refused = (path: string) => ({
+      code: "command.invalid",
+      path,
+      pathKind: "attribute",
+      object: LINK,
+      fate: "not_applied",
+    })
+    const quiet = await answer(agent(), "quiet", "bench")
+    const loud = await answer(agent(), "loud", "loud")
+    expect([quiet.error, quiet.events]).toEqual([refused("quiet"), []])
+    expect([loud.error, loud.events]).toEqual([refused("loud"), []])
+    // Людині функція справді падає: відповідь і подія значення не несуть
+    const person = await answer(human(), "loud", "loud")
+    expect(person.error).toEqual({
+      code: "command.internal",
+      fate: "not_applied",
+    })
+    expect(person.events).toMatchObject([{ database: { sqlstate: "P0001" } }])
+    expect(JSON.stringify(person.events)).not.toContain(person.key)
+  })
+})
+
+describe("the agent entrance answers for an adopted table as for an unknown object", () => {
+  const ADOPTED = { kind: "CustomTable", name: "Bench" }
+  const UNKNOWN = { kind: "Catalog", name: "Nowhere" }
+
+  const refusalOf = (call: () => unknown) =>
+    Promise.resolve()
+      .then(call)
+      .then(
+        () => "done",
+        (error: unknown) => {
+          if (error instanceof CommandFailure) return error.error
+          throw error
+        }
+      )
+
+  it.each([
+    [
+      "read",
+      (object: object) => core.read(agent(), { object, limit: 10 } as never),
+      { code: "command.invalid", path: "object", pathKind: "structural" },
+    ],
+    [
+      "write",
+      (object: object) =>
+        core.execute(agent(), [
+          {
+            action: "create",
+            object,
+            id: randomUUID(),
+            values: { label: "x" },
+          } as unknown as Operation,
+        ]),
+      {
+        code: "command.invalid",
+        path: "0.object",
+        pathKind: "structural",
+        fate: "not_applied",
+      },
+    ],
+    [
+      "ctx.read of a hook",
+      async (object: object) => {
+        const hooked = await runtime(env, fromPgPool(env.direct), {
+          objectModules: {
+            "Catalog.Link": {
+              async beforeWrite({ ctx, draft }) {
+                await ctx.read({ object, limit: 10 } as never)
+                return draft
+              },
+            },
+          },
+        })
+        await createAgentCore({ runtime: hooked }).execute(agent(), [
+          {
+            action: "create",
+            object: LINK,
+            id: randomUUID(),
+            values: { org: env.users.org },
+          } as unknown as Operation,
+        ])
+      },
+      {
+        code: "command.invalid",
+        path: "object",
+        pathKind: "structural",
+        fate: "not_applied",
+      },
+    ],
+  ])("%s", async (_, call, expected) => {
+    expect(await refusalOf(() => call(UNKNOWN))).toEqual(expected)
+    expect(await refusalOf(() => call(ADOPTED))).toEqual(expected)
+  })
+})
+
+it("a direct INSERT names the policy that refused it, whoever wrote it", async () => {
+  const insert = async (session: SessionClaims, setup: readonly string[]) => {
+    await env.owner.query("BEGIN")
+    try {
+      for (const sql of setup) await env.owner.query(sql)
+      const result = await commandAs(
+        env.owner,
+        session,
+        undefined,
+        "INSERT INTO public.bench (id) VALUES (gen_random_uuid())"
+      )
+      return "rows" in result ? "done" : [result.code, result.message]
+    } finally {
+      await env.owner.query("ROLLBACK")
+    }
+  }
+  const GRANT = `GRANT INSERT ON TABLE public.bench TO ${ROLES}`
+  const refused = (policy: string) => [
+    "42501",
+    `new row violates row-level security policy "${policy}" for table "bench"`,
+  ]
+  expect(await insert(human(), [GRANT])).toBe("done")
+  expect(await insert(agent(), [GRANT])).toEqual(refused("bench_act_closed"))
+  expect(
+    await insert(human(), [
+      GRANT,
+      `CREATE POLICY bench_check ON public.bench AS RESTRICTIVE FOR INSERT TO ${ROLES} WITH CHECK (false)`,
+    ])
+  ).toEqual(refused("bench_check"))
 })
