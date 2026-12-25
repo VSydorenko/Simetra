@@ -1062,6 +1062,16 @@ const resultColumns = (
     { name: column },
   ])
 
+/**
+ * The scopes a server read of a source is narrowed to: `column` of the source,
+ * from the catalog, and the ids from the database. The condition stands beside
+ * the filter of the request, never inside it; no ids give no rows.
+ */
+export interface SourceNarrowing {
+  column: string
+  ids: readonly string[]
+}
+
 /** `FROM` і `WHERE` джерела регістра та його колонки. */
 interface RegisterSelection {
   from: string
@@ -1079,7 +1089,11 @@ interface RegisterSelection {
 function registerSelection(
   catalog: RuntimeCatalog,
   register: RuntimeRegister,
-  { source, where: filter }: Pick<RegisterReadQuery, "source" | "where">,
+  {
+    source,
+    where: filter,
+    narrow,
+  }: Pick<RegisterReadQuery, "source" | "where"> & { narrow?: SourceNarrowing },
   bind: ReturnType<typeof binder>["bind"]
 ): RegisterSelection | { error: CommandError } {
   const table = registerSource(register, source)
@@ -1105,12 +1119,20 @@ function registerSelection(
   }
   const { columns, key } = table
   const filterColumns = attributeColumns(columns)
-  let where = ""
+  const conditions: string[] = []
   if (filter !== undefined) {
     const rendered = renderFilter(filter, filterColumns, bind, "where")
     if ("error" in rendered) return rendered
-    where = ` WHERE ${rendered.sql}`
+    conditions.push(rendered.sql)
   }
+  if (narrow !== undefined) {
+    // Готовий масив, а не підзапит: `IN (SELECT …)` дає ті самі рядки, але в
+    // тіло функції не переноситься, і база читає всі скоупи (ADR-0212).
+    const ids = bind(`{${narrow.ids.join(",")}}`, `${KEY_CAST}[]`)
+    conditions.push(`t.${ident(narrow.column)} = ANY (${ids})`)
+  }
+  const where =
+    conditions.length === 0 ? "" : ` WHERE ${conditions.join(" AND ")}`
   return { from, where, columns, filterColumns, key }
 }
 
@@ -1643,12 +1665,13 @@ export type RegisterLevelsQuery = Extract<
   RegisterReadQuery,
   { groupBy: unknown }
 > &
-  GroupLevels
+  GroupLevels & { narrow?: SourceNarrowing }
 
 /**
  * The groups plan of a register source with several levels in one statement:
  * the same selection and the same rules of `groupBy` and `sum` as a read, run
- * by {@link executeLevels}. Only the server calls it: a request has no levels.
+ * by {@link executeLevels}. Only the server calls it: a request has neither
+ * levels nor `narrow`.
  * Throws on a level outside `groupBy`, a repeated level and a `groupBy`
  * attribute no level has.
  */

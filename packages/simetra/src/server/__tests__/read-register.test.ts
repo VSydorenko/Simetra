@@ -744,6 +744,30 @@ describe("groups of a register with levels", () => {
     ).toEqual(read.plan.statement)
   })
 
+  it.each([
+    ["scopes", [ID, OTHER], `{${ID},${OTHER}}`],
+    // Порожній перелік — жодного рядка, а не «без звуження».
+    ["no scopes", [], "{}"],
+  ])("narrows to %s beside the filter, in one array", (_, ids, value) => {
+    const narrow = { column: "org_id", ids }
+    const where: RegisterLevelsQuery["where"] = {
+      or: [
+        { attribute: "item", op: "eq", value: OTHER },
+        { attribute: "item", op: "isNull" },
+      ],
+    }
+    const { text, params } = planOf({ narrow, where }).plan.statement
+    expect(text).toContain(
+      ` WHERE (t."item_id" = $1::uuid OR t."item_id" IS NULL) AND t."org_id" = ANY ($2::uuid[]) GROUP BY`
+    )
+    expect(params).toEqual([OTHER, value, "4"])
+    const alone = planOf({ narrow, where: undefined }).plan.statement
+    expect(alone.text).toContain(
+      ` WHERE t."org_id" = ANY ($1::uuid[]) GROUP BY`
+    )
+    expect(alone.params).toEqual([value, "4"])
+  })
+
   it("the key of a row holds the attributes of its level: a null there is a value", async () => {
     const pair = { recorder_type: "doc", recorder_id: ID }
     expect(
@@ -824,6 +848,7 @@ describe("groups of a register with levels", () => {
   it.each([
     ["levels", { levels: query.levels }],
     ["a bound", { max: 3 }],
+    ["a narrowing", { narrow: { column: "org_id", ids: [ID] } }],
   ])("a request cannot name %s", (_, extra) => {
     const { register, source, groupBy } = query
     const request = { register, source, groupBy }

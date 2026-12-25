@@ -111,3 +111,11 @@ export const RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME = "rights_client_snapshot"
  * generates it, T3 reads it for `workspaces`.
  */
 export const RIGHTS_MY_SCOPES_FUNCTION_NAME = "rights_my_scopes"
+
+/**
+ * The functions of rights facts a report is judged by
+ * (`docs/architecture/rights.md` «Функції прав»): T1 generates them, T3 calls.
+ */
+export const RIGHTS_MINE_FUNCTION_NAME = "rights_mine"
+export const RIGHTS_ANY_FUNCTION_NAME = "rights_any"
+export const HAS_RIGHT_FUNCTION_NAME = "has_right"

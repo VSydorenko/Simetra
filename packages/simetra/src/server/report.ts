@@ -14,6 +14,7 @@ import {
   type Filter,
   type FilterCondition,
   type MetadataKind,
+  type MetadataRef,
   type ReportSettings,
   type RuntimeCatalog,
   type RuntimeRegister,
@@ -72,6 +73,12 @@ const reportKind = (): MetadataKind =>
   (Object.keys(KIND_REGISTRY) as MetadataKind[]).find(
     (kind) => KIND_REGISTRY[kind].report === true
   )!
+
+/** The reference of a report, as an error names it. */
+export const reportRef = ({ name }: RuntimeReport): MetadataRef => ({
+  kind: reportKind(),
+  name,
+})
 
 const requestSchema = z.strictObject({
   report: z.guid(),
@@ -257,10 +264,7 @@ export function prepareReport(
       error:
         report === undefined || error.error.path === undefined
           ? error.error
-          : {
-              ...error.error,
-              object: { kind: reportKind(), name: report.name },
-            },
+          : { ...error.error, object: reportRef(report) },
     }
   }
 }
