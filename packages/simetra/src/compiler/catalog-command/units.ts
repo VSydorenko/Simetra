@@ -2510,7 +2510,7 @@ function postingColumns(contract: CatalogCommandContract, parts: CoreParts) {
 }
 
 /**
- * Умова порожнього значення реквізиту рядка ТЧ — та сама, що в CHECK шапки
+ * Умова порожнього значення реквізиту шапки чи рядка ТЧ — та сама, що в CHECK шапки
  * (`requiredOnPostExpression`): будь-яка колонка `NULL`, а скалярний рядок
  * ще й з самих пробільних символів.
  */
