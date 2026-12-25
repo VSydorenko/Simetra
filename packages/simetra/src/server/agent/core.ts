@@ -174,14 +174,16 @@ export function createAgentCore(options: AgentCoreOptions): AgentCore {
       return toJson(result)
     },
     async execute(session, batch) {
-      const closed = Array.isArray(batch)
-        ? batch.findIndex((op) => namesClosed(runtime.catalog, op))
-        : -1
-      if (closed !== -1) throw unknownObjectFailure(closed)
       const refusal = agentWriteRefusal(runtime.catalog, batch, {
         rightsWrite,
       })
       if (refusal !== undefined) throw new AgentWriteRefused(refusal.object)
+      // Після запобіжника: він судить дію раніше за каталог, тож на невідоме
+      // ім'я відповідає сам, і закритий об'єкт мусить дістати те саме.
+      const closed = Array.isArray(batch)
+        ? batch.findIndex((op) => namesClosed(runtime.catalog, op))
+        : -1
+      if (closed !== -1) throw unknownObjectFailure(closed)
       const result: CommandResult = await runtime.run(session, batch)
       // `run` повернув значення: запис стоїть, тож виняток далі — `applied`
       // (спека журналу «Сервер» §5.3), інакше агент повторив би пакет і дав

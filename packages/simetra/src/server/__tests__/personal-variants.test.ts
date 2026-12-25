@@ -21,7 +21,11 @@ import {
   grant,
   withRoles,
 } from "../../compiler/__tests__/fixtures/rights"
-import { createAgentCore, AgentUnknownObject } from "../agent"
+import {
+  createAgentCore,
+  AgentUnknownObject,
+  AgentWriteRefused,
+} from "../agent"
 import { mapDatabaseError } from "../errors"
 import { encodeItem } from "../values"
 import { ID } from "./fixtures"
@@ -214,6 +218,19 @@ describe("the agent does not see an object closed to act", () => {
       unknownObject
     )
     expect(calls).toEqual([])
+  })
+
+  // Охоронець прав судить дію раніше за каталог, тож і відповідь на закритий
+  // об'єкт мусить бути його, а не «невідомий».
+  it("leaves an action the rights guard refuses to the guard", async () => {
+    const issue = {
+      action: "issueInvitation",
+      object: REF,
+      id: ID,
+    } as unknown as Operation
+    await expect(agent().execute(session, [issue])).rejects.toThrow(
+      AgentWriteRefused
+    )
   })
 
   it("refuses a batch with it in any place before the runtime", async () => {
