@@ -20,6 +20,77 @@ import { outlivesAdvice } from "./sql/builtin-exclusions"
 import { pinnedSettingsClause } from "./sql/head-settings"
 import type { HeadConstruct } from "./sql/query-shape"
 
+/**
+ * Виходи `plan.foreign-function-executable` за параметром групи, у порядку
+ * порад; після тексту йде значення параметра — готові команди чи назви.
+ */
+const FOREIGN_EXECUTE_EXITS: readonly {
+  param: string
+  en: string
+  uk: string
+}[] = [
+  {
+    param: "public",
+    en: "For a right through PUBLIC, first grant it to the role of the program that needs the function, then revoke it",
+    uk: "Право через PUBLIC: спершу дайте його ролі програми, якій функція потрібна, потім відкличте",
+  },
+  {
+    param: "grants",
+    en: "For a right through a grant, revoke that grant. If Postgres answers that dependent privileges exist, the role passed the right on: first grant EXECUTE, as the owner of the function, to every role that got the right from it, also through another role, but not to a role listed above; then run the REVOKE with CASCADE",
+    uk: "Право через грант: відкличте саме його. Якщо Postgres відповідає dependent privileges exist, роль передала право далі: спершу від власника функції дайте EXECUTE кожній ролі, що дістала право від неї, також через іншу роль, крім ролей із переліку вище; потім виконайте REVOKE з CASCADE",
+  },
+  {
+    param: "memberships",
+    en: "For a right through a membership, revoke its INHERIT option, as its grantor or a superuser; the membership itself stays",
+    uk: "Право через членство: зніміть з нього успадкування (INHERIT), від того, хто його дав, або від суперкористувача; саме членство лишається",
+  },
+  {
+    param: "owners",
+    en: "Where the role owns the function, a superuser gives it another owner: not a role listed above, without SUPERUSER and BYPASSRLS; do not make a listed role a member of it. Do not revoke EXECUTE from the owner, or it can no longer replace its function",
+    uk: "Роль володіє функцією: суперкористувач передає її іншому власнику — не ролі з переліку вище, без SUPERUSER і BYPASSRLS; членства в ньому ролям із переліку не давайте. У власника EXECUTE не відкликайте, бо він не зможе замінити свою функцію",
+  },
+  {
+    param: "definers",
+    en: "These functions are SECURITY DEFINER: with a new owner they run with the rights of that owner",
+    uk: "Ці функції — SECURITY DEFINER: з новим власником вони йдуть із його правами",
+  },
+  {
+    param: "superusers",
+    en: "A superuser can execute everything, and REVOKE does not change that. Apply as a role without SUPERUSER and make it the owner of the objects of the folder instead of",
+    uk: "Суперкористувач виконує все, і REVOKE цього не змінює. Застосовуйте роллю без SUPERUSER і зробіть її власником об'єктів теки замість",
+  },
+  {
+    param: "underived",
+    en: "The platform could not tell where the right comes from. Move the functions the compiler accepts into the folder and report it, this is a defect of the platform",
+    uk: "Платформа не вивела, звідки взялося право. Перенесіть у теку функції, які приймає компілятор, і повідомте про це, це вада платформи",
+  },
+  {
+    param: "ranges",
+    en: "Recreate these ranges without SUBTYPE_DIFF and CANONICAL, or with built-in functions there",
+    uk: "Створіть ці діапазони заново без SUBTYPE_DIFF і CANONICAL або зі вбудованими функціями",
+  },
+  {
+    param: "operators",
+    en: "Remove the estimators of these operators, as the owner of the operator or a superuser",
+    uk: "Зніміть в операторів функції оцінки, від власника оператора чи суперкористувача",
+  },
+  {
+    param: "casts",
+    en: "Drop these casts, as the owner of one of the two types or a superuser, without CASCADE: it would drop objects of other programs. A program or an object that uses the cast must first call the function by name; the function stays. Where both types are outside the folder and a conversion through text is enough, create the cast again WITH INOUT in the same transaction. To move the function into the folder is not enough: the platform does not manage casts, so plan refuses one with a type or a function of the folder",
+    uk: "Видаліть ці приведення, від власника одного з двох типів або суперкористувача, без CASCADE: воно видалило б об'єкти інших програм. Програму чи об'єкт, що використовує приведення, спершу переведіть на виклик функції за назвою; сама функція лишається. Де обидва типи поза текою й досить перетворення через текст, створіть приведення знову WITH INOUT у тій самій транзакції. Перенести функцію в теку не досить: приведень платформа не веде, тож plan відмовляє приведенню з типом чи функцією теки",
+  },
+  {
+    param: "manual",
+    en: "A name above has a control character, shown as \\uXXXX, so no command is printed for these objects. Write it by hand, with the real name: revoke EXECUTE (for PUBLIC, first grant it to the role of the program that needs the function) or the INHERIT option of the membership, give the function another owner, set RESTRICT and JOIN of the operator to NONE, or drop the cast",
+    uk: "Назва вище має керівний символ, показаний як \\uXXXX, тож готової команди для цих об'єктів немає. Складіть її вручну зі справжньою назвою: відкличте EXECUTE (для PUBLIC спершу дайте його ролі програми, якій функція потрібна) чи успадкування членства, передайте функцію іншому власнику, поставте RESTRICT і JOIN оператора в NONE або видаліть приведення",
+  },
+]
+
+const foreignExecuteExits = (p: DiagnosticParams, locale: "en" | "uk") =>
+  FOREIGN_EXECUTE_EXITS.filter((exit) => p[exit.param] !== "").map(
+    (exit) => `${exit[locale]}:\n${p[exit.param]}`
+  )
+
 /** Опції `SET` налаштувань сесії, які фіксує корінь голови, — з одного джерела. */
 const PINNED_SETTINGS = pinnedSettingsClause()
 
@@ -6239,8 +6310,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.count} функцій не можна перевірити після кроків (інша процедурна мова, немає EXECUTE для ролі застосування або plpgsql_check їх пропускає): ${p.functions}`,
     hint: {
-      en: "The check does not see these function bodies: review them by hand against the plan's changes.",
-      uk: "Перевірка не бачить тіл цих функцій: перегляньте їх вручну проти змін плану.",
+      en: "The check does not see these function bodies: review them by hand against the plan's changes. Do not grant EXECUTE on a function outside the folder for the sake of this check: plan would refuse it with plan.foreign-function-executable.",
+      uk: "Перевірка не бачить тіл цих функцій: перегляньте їх вручну проти змін плану. Функції поза текою не повертайте EXECUTE заради цієї перевірки: plan відмовить кодом plan.foreign-function-executable.",
     },
   },
   "apply.deferred-constraint-failed": {
@@ -6752,6 +6823,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Nothing was planned or written. Connect as your own migrator login: a role of the application with BYPASSRLS that no provider service uses.",
       uk: "Нічого не сплановано й не записано. Підключіться власним входом мігратора: роллю застосунку з BYPASSRLS, якою не користується жоден сервіс провайдера.",
+    },
+  },
+  "plan.foreign-function-executable": {
+    en: (p) =>
+      `SQL of the folder can reach ${p.count} object(s) of the database that are not in the folder:\n${p.objects}`,
+    uk: (p) =>
+      `SQL теки дістається об'єктів бази, яких немає в теці (${p.count}):\n${p.objects}`,
+    hint: {
+      en: (p) =>
+        [
+          "No role that runs SQL of the folder, except an external one, may execute a function outside it, and no range, operator or cast may call one unchecked. Another program may depend on these objects, so the platform changed nothing: pick a way out for each and run the command again. A function that the compiler accepts (LANGUAGE sql or plpgsql, only allowed statements in the body) can be moved into the folder. A function nobody needs is removed by its owner, the owner of its schema or a superuser. Run a command on a function as its owner, or as a superuser where it has SET ROLE or the owner is another role.",
+          ...foreignExecuteExits(p, "en"),
+        ].join("\n"),
+      uk: (p) =>
+        [
+          "Жодна роль, під якою йде SQL теки, крім зовнішньої, не може виконувати функцію поза текою, а діапазон, оператор чи приведення — кликати її без звірки. Від цих об'єктів може залежати інша програма, тож платформа нічого не змінила: оберіть вихід для кожного й повторіть команду. У теку можна перенести функцію, яку приймає компілятор (мова sql або plpgsql, у тілі лише дозволені оператори). Непотрібну функцію видаляє її власник, власник її схеми або суперкористувач. Команду над функцією виконуйте від її власника, а де є SET ROLE чи власник інший — від суперкористувача.",
+          ...foreignExecuteExits(p, "uk"),
+        ].join("\n"),
     },
   },
   "plan.identity-table-missing": {

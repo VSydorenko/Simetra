@@ -171,11 +171,8 @@ function NoForm(props: {
 }
 
 /** Nothing is left to save, to answer or to tell: the card may be replaced. */
-const isSettled = ({ stage, state, edited, leftOut }: FormState) =>
-  stage === "existing" &&
-  state === "idle" &&
-  edited.size === 0 &&
-  leftOut.length === 0
+const isSettled = ({ stage, state, unsent, leftOut }: FormState) =>
+  stage === "existing" && state === "idle" && !unsent && leftOut.length === 0
 
 function NewCard(props: {
   object: string
@@ -195,9 +192,9 @@ function NewCard(props: {
   const card = useRow({ object, id: state.key ?? null, ...query })
 
   // Порожня форма йде за вибором; у зміненої скоуп лишається той, який людина
-  // бачила, коли вводила.
+  // бачила, коли вводила. `unsent`, а не `edited`: друге рядків ТЧ не рахує.
   const untouched =
-    state.stage === "new" && state.state === "idle" && state.edited.size === 0
+    state.stage === "new" && state.state === "idle" && !state.unsent
   useLayoutEffect(() => {
     if (untouched && selected !== scope) onReopen(selected)
   }, [untouched, selected, scope, onReopen])

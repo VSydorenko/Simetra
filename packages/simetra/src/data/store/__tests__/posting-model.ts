@@ -144,7 +144,9 @@ export const emptyPostingCounters = () => ({
   "post over an unsettled mutation": 0,
   "retry of a post over an unsettled mutation": 0,
   "a create with lines": 0,
-  "a repeat of a create with lines": 0,
+  // Обидва шляхи повтору: той самий вміст новим викликом і дія журналу.
+  "a create with lines called again": 0,
+  "a create with lines retried": 0,
   "a refusal covered by another action": 0,
 })
 export const postingCounters = emptyPostingCounters()
@@ -213,8 +215,8 @@ export async function runPosting(steps: readonly PostingStep[]) {
   const read = new Map<Key, Seen[]>()
   const violations: string[] = []
   const flag = (message: string) => violations.push(message)
-  /** Ключі, чиє створення з рядками вже йшло на дріт. */
-  const sentLines = new Set<Key>()
+  /** Виклики, чиє створення з рядками вже йшло на дріт. */
+  const sentLines = new Set<Call>()
   let made = 0
   let holding = false
 
@@ -325,9 +327,10 @@ export async function runPosting(steps: readonly PostingStep[]) {
       )
     if (call.lines === undefined) return
     postingCounters["a create with lines"]++
-    if (sentLines.has(call.key))
-      postingCounters["a repeat of a create with lines"]++
-    sentLines.add(call.key)
+    if (sentLines.has(call)) postingCounters["a create with lines retried"]++
+    else if ([...sentLines].some((c) => c.key === call.key))
+      postingCounters["a create with lines called again"]++
+    sentLines.add(call)
   }
 
   const bind = () => {

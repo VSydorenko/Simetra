@@ -17,6 +17,7 @@ import {
 } from "simetra/schema"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { runTool, type CliArgs } from "../cli/command"
+import { renderResult } from "../cli/render"
 import { databaseResource } from "../io/database"
 import { readMetadataDir } from "../io/metadata-dir"
 import { createMcpServer } from "../mcp/server"
@@ -153,6 +154,44 @@ describe("introspect", () => {
       expect(again.written).toBe(false)
       expect(await snapshotOf(dir)).toEqual(before)
     })
+  })
+
+  // Відмовляє `plan`; тут — лише попередження, і готові команди з його підказки
+  // мають дійти кожним виводом. Межа тут — `app`, тож функція поза нею
+  it("introspect warns about a function outside the scope that everyone can execute and writes the folder", async () => {
+    await inTarget(
+      `${SHOP}
+       CREATE SCHEMA ops;
+       CREATE FUNCTION ops.f() RETURNS integer LANGUAGE sql AS 'SELECT 1';`,
+      ["app"],
+      async (url) => {
+        const dir = await freshProject()
+        const env = { [ENV]: url }
+        const r = await call("introspect", introspectInput, options(dir, env))
+        expect(r).toMatchObject({ ok: true, written: true })
+        expect(existsSync(join(dir, "project.meta.json"))).toBe(true)
+        const command = "REVOKE EXECUTE ON ROUTINE ops.f() FROM PUBLIC;"
+        expect(
+          r.diagnostics
+            .filter((d) => d.code === "plan.foreign-function-executable")
+            .map((d) => [d.severity, d.hint?.split("\n").includes(command)])
+        ).toEqual([["warning", true]])
+        for (const format of ["text", "json"] as const)
+          expect(
+            renderResult(toolByName("introspect")!, r, {
+              dir,
+              locale: "uk",
+              format,
+            }).stdout,
+            format
+          ).toContain(command)
+        const mcp = await (
+          await connectMcp(dir, env)
+        ).callTool({ name: "introspect", arguments: {} })
+        expect(JSON.stringify(mcp.structuredContent)).toContain(command)
+        expect(JSON.stringify(mcp.content)).toContain(command)
+      }
+    )
   })
 
   it("introspect with errors writes nothing", async () => {

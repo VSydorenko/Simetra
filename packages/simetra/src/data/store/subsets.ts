@@ -1660,16 +1660,34 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     return s === undefined || isResult(s) ? undefined : s
   }
 
-  /** Місце для нового вигляду: межа утриманих форм — одна на всі види (П16). */
-  function makeRoom(form: Form | ResultForm) {
-    if (subsets.size < limits.viewsMax) return
-    const spare = [...subsets.values()].find((x) => x.listeners.size === 0)
-    if (spare === undefined)
-      throw new DataError(
-        "data.views-limit",
-        what`A form of ${ident("object" in form ? form.object.name : form.register)} needs a new subset, but ${count(limits.viewsMax)} forms are held`
-      )
-    release(spare)
+  /**
+   * Єдине місце, що кладе вигляд у реєстр: межа утриманих форм — одна на всі
+   * види (П16). Звільнення місця сповіщає слухачів, а слухач міг відкрити
+   * вигляд, тож після кожного звільнення форму й місце питаємо знову. Другий
+   * вигляд цієї форми заступив би першого в реєстрі, а той лишився б з
+   * підписниками, але без жодного сповіщення.
+   */
+  function register<S extends HeldTarget>(
+    form: Form | ResultForm,
+    held: () => S | undefined,
+    create: () => S
+  ): S {
+    let opened = held()
+    while (opened === undefined && subsets.size >= limits.viewsMax) {
+      const spare = [...subsets.values()].find((x) => x.listeners.size === 0)
+      if (spare === undefined)
+        throw new DataError(
+          "data.views-limit",
+          what`A form of ${ident("object" in form ? form.object.name : form.register)} needs a new subset, but ${count(limits.viewsMax)} forms are held`
+        )
+      release(spare)
+      opened = held()
+    }
+    if (opened !== undefined) return opened
+    const s = create()
+    subsets.set(form.specKey, s)
+    ctx.touchSubscriptions()
+    return s
   }
 
   const newHeld = (): HeldView => ({
@@ -1702,43 +1720,43 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     if (found !== undefined && !(found.purged && found.listeners.size === 0))
       return found
     if (found !== undefined) release(found)
-    makeRoom(form)
-    const s: Subset = {
-      ...newHeld(),
+    return register<Subset>(
       form,
-      owned: new Set(),
-      included: new Map(),
-      layout: form.spec.kind === "card" ? [form.spec.key] : [],
-      layoutSet: new Set(form.spec.kind === "card" ? [form.spec.key] : []),
-      needsRefresh: false,
-      hasNewRows: false,
-      strategy:
-        form.spec.kind === "full"
-          ? "full"
-          : form.spec.kind === "window"
-            ? "window"
-            : undefined,
-      truncated: false,
-      atEnd: form.spec.kind === "full",
-      window: form.spec.kind === "window" ? EMPTY_WINDOW : undefined,
-      paging: new Map(),
-      placement: new Map(),
-      // Знімок без утримання — той самий LOADING: перша підписка не дає
-      // зайвого кадру з рівним знімком.
-      snapshot: form.spec.kind === "card" ? undefined : LOADING,
-      refViews: new Map(),
-      checkQueued: false,
-      checkHeld: false,
-      purged: false,
-      hydrated: false,
-      errorOfPage: false,
-      headerState: undefined,
-      hydratedConfirmed: undefined,
-      answerRejected: false,
-    }
-    subsets.set(form.specKey, s)
-    ctx.touchSubscriptions()
-    return s
+      () => heldOf(form),
+      () => ({
+        ...newHeld(),
+        form,
+        owned: new Set(),
+        included: new Map(),
+        layout: form.spec.kind === "card" ? [form.spec.key] : [],
+        layoutSet: new Set(form.spec.kind === "card" ? [form.spec.key] : []),
+        needsRefresh: false,
+        hasNewRows: false,
+        strategy:
+          form.spec.kind === "full"
+            ? "full"
+            : form.spec.kind === "window"
+              ? "window"
+              : undefined,
+        truncated: false,
+        atEnd: form.spec.kind === "full",
+        window: form.spec.kind === "window" ? EMPTY_WINDOW : undefined,
+        paging: new Map(),
+        placement: new Map(),
+        // Знімок без утримання — той самий LOADING: перша підписка не дає
+        // зайвого кадру з рівним знімком.
+        snapshot: form.spec.kind === "card" ? undefined : LOADING,
+        refViews: new Map(),
+        checkQueued: false,
+        checkHeld: false,
+        purged: false,
+        hydrated: false,
+        errorOfPage: false,
+        headerState: undefined,
+        hydratedConfirmed: undefined,
+        answerRejected: false,
+      })
+    )
   }
 
   // ------------------------------------------------------------ знімки
@@ -2060,25 +2078,20 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   function acquireResult(form: ResultForm): ResultView {
-    const found = heldResult(form)
-    if (found !== undefined) return found
-    makeRoom(form)
-    // Звільнення сповіщає слухачів, а слухач міг відкрити цю саму форму.
-    const opened = heldResult(form)
-    if (opened !== undefined) return opened
-    const s: ResultView = {
-      ...newHeld(),
-      result: form,
-      offset: 0,
-      back: [],
-      included: new Map(),
-      answerRejected: false,
-      held: undefined,
-      snapshot: RESULT_LOADING,
-    }
-    subsets.set(form.specKey, s)
-    ctx.touchSubscriptions()
-    return s
+    return register(
+      form,
+      () => heldResult(form),
+      () => ({
+        ...newHeld(),
+        result: form,
+        offset: 0,
+        back: [],
+        included: new Map(),
+        answerRejected: false,
+        held: undefined,
+        snapshot: RESULT_LOADING,
+      })
+    )
   }
 
   // Один знімок закриття на ядро: React вимагає сталого знімка.

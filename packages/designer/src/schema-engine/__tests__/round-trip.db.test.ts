@@ -65,6 +65,7 @@ import {
   withClient,
   describeReferenceDomain,
   describeRecorderInvariant,
+  withPlatformSequence,
 } from "./round-trip.support"
 
 /**
@@ -384,7 +385,9 @@ describe("adoption from scratch with named scope set functions", () => {
   // корінь, таблиць не має) — так само для `app.user_ids`. План проти бази
   // після них не порожній, і це правильно: промоція чужої бази у види скоупу
   // ставить установку платформи (вона — з плану порожнього проєкту профілю на
-  // тій самій базі, не перелік тут), одиниці закріплення (Р-F1-3:
+  // чистій базі з тим самим доповненням, не перелік тут: функції чужої бази
+  // поза межею порожнього проєкту, і перепис `EXECUTE` такий план спинив би),
+  // одиниці закріплення (Р-F1-3:
   // `current_pin()`, закрита обгортка `rights_scope_set(uuid)` з грантами) і
   // відкликає `EXECUTE` на функції множини, який роль запиту мала в чужій базі
   // (§5.1: він лише власнику; `USAGE` схеми — дослівний грант автора, тож
@@ -463,9 +466,11 @@ describe("adoption from scratch with named scope set functions", () => {
       ).toEqual([])
       const compiled = await compile(repaired)
       expect(errors(compiled.diagnostics)).toEqual([])
-      const install = (await planSteps(target, await emptyOfProfile())).map(
-        stepKey
-      )
+      const empty = await emptyOfProfile()
+      const install = await inTarget("SELECT 1;", scope, async (clean) => {
+        await withPlatformSequence(clean)
+        return (await planSteps(clean, empty)).map(stepKey)
+      })
       const command = PLATFORM_ROLES.command
       const anon = testRoleFor("anonymous")
       const userRole = testRoleFor("user")

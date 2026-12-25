@@ -54,6 +54,10 @@ T0 ділить ролі за тим, що з ними можна робити:
   кожної ролі: зі спільним переліком `simetra_signals` у ролі команд пройшла б
   звірку, і витік її DSN дав би роль команд.
 
+`PLATFORM_ROLES`, `PROVIDER_API_ROLES` і `PROVIDER_LOGIN_ROLES` — суб'єкти
+перепису `EXECUTE`: [SQL
+застосунку](application-sql.md) «Функції поза текою: перепис `EXECUTE`».
+
 Що саме дозволено ролям із правами: `simetra_command` — [Права](rights.md)
 «Політики запису й ядро команди»; `simetra_files` — [SQL
 застосунку](application-sql.md) «Привілеї й типові привілеї»;

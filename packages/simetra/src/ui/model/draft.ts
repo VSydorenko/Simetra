@@ -8,6 +8,8 @@ import {
 } from "simetra/data"
 import type { CommandError } from "simetra/model"
 import { valueShow, type ShowFacts, type ShownRow } from "./basis"
+import type { Line } from "./lines"
+import { isTabularTooLarge } from "./outcomes"
 
 /**
  * The state of a card draft (P4-D spec §5.2, `docs/architecture/page-hosts.md` «Чернетка картки»): `saving` while
@@ -35,6 +37,47 @@ export interface DraftField {
 }
 
 /**
+ * One line of an edited tabular section, named by its key. A `SectionLine` of
+ * a card fits as it is; an entered line is not one, because its values are not
+ * frozen server values.
+ */
+export interface DraftLine {
+  readonly key: string
+  readonly values: Line
+}
+
+/**
+ * One edited tabular section: a single value of the draft with a single
+ * revision. An empty array is an edit too: the user removed every line.
+ */
+export interface DraftSection {
+  /** Every line in the shown order. */
+  readonly lines: readonly DraftLine[]
+  /** The revision of the last edit of any of its lines or of their order. */
+  readonly revision: number
+  /** The codec refusals by line key and attribute; a line without one is absent. */
+  readonly errors: Readonly<
+    Record<string, Readonly<Record<string, CommandError>>>
+  >
+}
+
+/** One edit of the lines of a section; a line is named by its key, never by its place. */
+export type LineEdit =
+  | {
+      readonly type: "cell"
+      readonly rowId: string
+      readonly attribute: string
+      readonly value: unknown
+      /** The codec refusal of the input, if any. */
+      readonly error?: CommandError
+    }
+  /** A new last line; the caller gives its key. */
+  | { readonly type: "add"; readonly line: DraftLine }
+  | { readonly type: "remove"; readonly rowId: string }
+  /** A new order: a line it does not name stays, after the named ones. */
+  | { readonly type: "order"; readonly rowIds: readonly string[] }
+
+/**
  * The base of a draft: a confirmed row version with the row version epoch it
  * belongs to; no epoch — the row has none. A number is comparable only within
  * its epoch, so the two are kept, moved and sent together.
@@ -47,6 +90,11 @@ export interface DraftBase {
 /** The whole state of a draft: immutable, the only place its edits live. */
 export interface Draft {
   readonly fields: Readonly<Record<string, DraftField>>
+  /**
+   * The edited tabular sections. Apart from {@link fields}: a section may have
+   * the name of a field.
+   */
+  readonly sections: Readonly<Record<string, DraftSection>>
   /** The confirmed version the draft is based on; `undefined` without edits. */
   readonly base: DraftBase | undefined
   /** The revision counter: every edit is a new revision. */
@@ -73,6 +121,23 @@ export type DraftEvent =
       /** The confirmed row version the user sees: the base of a new draft. */
       readonly base: DraftBase | undefined
     }
+  | {
+      readonly type: "lines"
+      readonly section: string
+      readonly edit: LineEdit
+      /**
+       * The lines the user sees: what the edit is made over while the draft
+       * does not hold the section yet; not read once it does.
+       */
+      readonly lines: readonly DraftLine[]
+      /** As in `edit`. */
+      readonly base: DraftBase | undefined
+    }
+  /** Holds a section as edited whatever the server has: the user has to see that they differ. */
+  | ({ readonly type: "section"; readonly section: string } & Pick<
+      DraftSection,
+      "lines" | "errors"
+    >)
   /** An attempt leaves with every edit made so far. */
   | { readonly type: "sent" }
   /** The last attempt was refused, and the user can see it from now on. */
@@ -113,12 +178,108 @@ export const draftBase = (
 /** An empty draft of `generation`. */
 export const freshDraft = (generation: number): Draft => ({
   fields: {},
+  sections: {},
   base: undefined,
   revision: 0,
   sent: 0,
   refused: undefined,
   generation,
 })
+
+interface Revised {
+  readonly revision: number
+}
+
+/** Правки, зроблені після ревізії `revision`: одне правило для полів і ТЧ. */
+const editedAfter = <T extends Revised>(
+  edits: Readonly<Record<string, T>>,
+  revision: number
+): Record<string, T> =>
+  Object.fromEntries(
+    Object.entries(edits).filter(([, edit]) => edit.revision > revision)
+  )
+
+/** The draft holds an edit of a field or of a section made after `revision`; by default — any. */
+export const hasEdits = (
+  { fields, sections }: Pick<Draft, "fields" | "sections">,
+  revision = 0
+): boolean =>
+  [...Object.values(fields), ...Object.values(sections)].some(
+    (edit) => edit.revision > revision
+  )
+
+/** База є лише в чернетки з правками. */
+const withBase = (draft: Draft, base: DraftBase | undefined): Draft => ({
+  ...draft,
+  base: hasEdits(draft) ? base : undefined,
+})
+
+// Лише власне поле: ім'я ТЧ чи реквізиту може збігтися з полем прототипу.
+export const entryOf = <T>(map: Readonly<Record<string, T>>, name: string) =>
+  Object.hasOwn(map, name) ? map[name] : undefined
+
+const without = <T>(
+  map: Readonly<Record<string, T>>,
+  name: string
+): Record<string, T> =>
+  Object.fromEntries(Object.entries(map).filter(([key]) => key !== name))
+
+type LinesOf = Pick<DraftSection, "lines" | "errors">
+
+/** ТЧ після правки; той самий об'єкт, коли правка нічого не міняє. */
+function editLines(section: LinesOf, edit: LineEdit): LinesOf {
+  const { lines, errors } = section
+  const has = (key: string) => lines.some((line) => line.key === key)
+  switch (edit.type) {
+    case "cell": {
+      const { rowId, attribute, value, error } = edit
+      // Рядок уже видалено: правка з запізненням його не повертає.
+      if (!has(rowId)) return section
+      const ofLine = {
+        ...without(entryOf(errors, rowId) ?? {}, attribute),
+        ...(error === undefined ? {} : { [attribute]: error }),
+      }
+      const others = without(errors, rowId)
+      return {
+        lines: lines.map((line) =>
+          line.key === rowId
+            ? { key: rowId, values: { ...line.values, [attribute]: value } }
+            : line
+        ),
+        errors:
+          Object.keys(ofLine).length === 0
+            ? others
+            : { ...others, [rowId]: ofLine },
+      }
+    }
+    case "add": {
+      const { key, values } = edit.line
+      // Повтор того самого додавання не сміє стерти вже введене в рядок.
+      if (has(key)) return section
+      return { lines: [...lines, { key, values: { ...values } }], errors }
+    }
+    case "remove": {
+      const { rowId } = edit
+      if (!has(rowId)) return section
+      return {
+        lines: lines.filter((line) => line.key !== rowId),
+        errors: without(errors, rowId),
+      }
+    }
+    case "order": {
+      const place = new Map<string, number>()
+      for (const rowId of edit.rowIds)
+        if (!place.has(rowId)) place.set(rowId, place.size)
+      // Сортування, а не збирання за списком: рядка воно не загубить, хоч що
+      // названо, а неназвані лишає після названих у їхньому порядку.
+      const placeOf = ({ key }: DraftLine) => place.get(key) ?? place.size
+      const ordered = [...lines].sort((a, b) => placeOf(a) - placeOf(b))
+      return ordered.every((line, i) => line === lines[i])
+        ? section
+        : { lines: ordered, errors }
+    }
+  }
+}
 
 /** The draft after `event`; the same object when the event changes nothing. */
 export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
@@ -141,21 +302,48 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
         },
       }
     }
+    case "lines": {
+      const held = entryOf(draft.sections, event.section)
+      // Показані рядки — основа лише першої правки: далі ТЧ живе в чернетці, і
+      // рядки старішого стану затерли б уведене.
+      const before: LinesOf = held ?? { lines: event.lines, errors: {} }
+      const after = editLines(before, event.edit)
+      if (after === before) return draft
+      const revision = draft.revision + 1
+      return {
+        ...draft,
+        base: draft.base ?? event.base,
+        revision,
+        sections: {
+          ...draft.sections,
+          [event.section]: { ...after, revision },
+        },
+      }
+    }
+    case "section": {
+      const revision = draft.revision + 1
+      const { section, lines, errors } = event
+      return {
+        ...draft,
+        revision,
+        sections: { ...draft.sections, [section]: { lines, errors, revision } },
+      }
+    }
     case "sent":
       return { ...draft, sent: draft.revision, refused: undefined }
     case "refused":
       return { ...draft, refused: draft.revision }
     case "confirmed": {
       if (event.generation !== draft.generation) return draft
-      // Успіх ревізії A: поля, змінені після A, лишаються над новою базою.
-      const kept = Object.entries(draft.fields).filter(
-        ([, field]) => field.revision > event.sent
+      // Успіх ревізії A: усе, змінене після A, лишається над новою базою.
+      return withBase(
+        {
+          ...draft,
+          fields: editedAfter(draft.fields, event.sent),
+          sections: editedAfter(draft.sections, event.sent),
+        },
+        event.base ?? draft.base
       )
-      return {
-        ...draft,
-        fields: Object.fromEntries(kept),
-        base: kept.length === 0 ? undefined : (event.base ?? draft.base),
-      }
     }
     case "rebase": {
       const { base, drop } = event
@@ -164,18 +352,14 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
           ([name]) => drop?.has(name) !== true
         )
       )
-      return {
-        ...draft,
-        fields,
-        base: Object.keys(fields).length === 0 ? undefined : base,
-      }
+      return withBase({ ...draft, fields }, base)
     }
     case "reset":
       return freshDraft(draft.generation + 1)
   }
 }
 
-/** The values an attempt sends: every edited field. */
+/** The header values an attempt sends: every edited field. */
 export function draftValues(draft: Draft): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(draft.fields).map(([name, field]) => [name, field.value])
@@ -215,6 +399,8 @@ export interface DraftFacts extends ShowFacts {
    * until the user accepts the row.
    */
   readonly clash?: boolean
+  /** The names a refusal of the server may give, where they are known. */
+  readonly names?: ObjectNames
 }
 
 /** The actions the core gives on the mutation a draft shows; no values of the row. */
@@ -260,16 +446,29 @@ export interface DraftView {
   /** The fields the draft holds. */
   readonly edited: ReadonlySet<string>
   /**
+   * The edited tabular sections, with the codec refusals of their cells; empty
+   * without {@link shown}, and the draft keeps them. A section that is not here
+   * is not edited: show its server lines.
+   */
+  readonly sections: Readonly<Record<string, DraftSection>>
+  /**
    * Refusals per field: a T0 codec refusal of the input, or `command.invalid`
    * with a `path` from the server.
    */
   readonly fieldErrors: Readonly<Record<string, CommandError>>
+  /** The refusals of the server about a tabular section, by its name. */
+  readonly sectionErrors: Readonly<Record<string, CardWriteError>>
   /**
-   * The refusal of the last save, when it has one; none once the field it is
-   * about was edited after the refusal came.
+   * The refusal of the last save, when it has one; none once the field or the
+   * section it is about was edited after the refusal came. For a section
+   * `path` is its name alone: the server may have reordered the lines, so a
+   * line number would name another line.
    */
   readonly error?: CardWriteError
-  /** «Save» is allowed now. */
+  /**
+   * «Save» is allowed now. Never while {@link sections} holds one: an update
+   * carries no lines, and its success would drop them silently.
+   */
   readonly canSave: boolean
   /**
    * The shown row is newer than {@link base} (a higher version, or another
@@ -333,40 +532,83 @@ function mutationActions(mutation: ShownMutation | undefined): DraftActions {
   }
 }
 
+/** The names of an object that the path of a refusal may begin with. */
+export interface ObjectNames {
+  readonly sections: ReadonlySet<string>
+  readonly fields: ReadonlySet<string>
+}
+
+const NO_NAMES: ObjectNames = { sections: new Set(), fields: new Set() }
+
+/*
+ * ТЧ, про яку відмова. ТЧ може мати ім'я реквізиту: тоді голий шлях — про поле,
+ * хіба що причина буває лише в ТЧ. Структурний шлях веде до ТЧ лише з номером
+ * рядка: інакше це голова конверта з тим самим іменем.
+ */
+function sectionAt(
+  failure: CardWriteError | undefined,
+  names: ObjectNames
+): string | undefined {
+  if (failure === undefined || !("path" in failure)) return undefined
+  const [head = "", next] = failure.path?.split(".") ?? []
+  const named =
+    failure.pathKind === "attribute"
+      ? next !== undefined ||
+        !names.fields.has(head) ||
+        isTabularTooLarge(failure)
+      : failure.pathKind === "structural" && /^\d+$/.test(next ?? "")
+  return named && names.sections.has(head) ? head : undefined
+}
+
 /** What to say about the values of `draft` after the refusal `failure`. */
 export function problemsOf(
   draft: Draft,
-  failure: CardWriteError | undefined
+  failure: CardWriteError | undefined,
+  names: ObjectNames = NO_NAMES
 ): {
   readonly fieldErrors: Readonly<Record<string, CommandError>>
+  readonly sectionErrors: Readonly<Record<string, CardWriteError>>
   readonly error: CardWriteError | undefined
-  /** An entered value the codec refused: nothing can be sent. */
+  /** An entered value of a field or of a line the codec refused: nothing can be sent. */
   readonly codec: boolean
 } {
   const codecErrors: Record<string, CommandError> = {}
   for (const [name, { error }] of Object.entries(draft.fields))
     if (error !== undefined) codecErrors[name] = error
-  const codec = Object.keys(codecErrors).length > 0
+  const codec =
+    Object.keys(codecErrors).length > 0 ||
+    Object.values(draft.sections).some(
+      ({ errors }) => Object.keys(errors).length > 0
+    )
+  const { refused } = draft
+  const none = { fieldErrors: codecErrors, sectionErrors: {}, codec }
+  const section = sectionAt(failure, names)
+  if (failure !== undefined && section !== undefined) {
+    const { revision = 0 } = entryOf(draft.sections, section) ?? {}
+    if (refused !== undefined && revision > refused)
+      return { ...none, error: undefined }
+    const error = { ...failure, path: section } as CardWriteError
+    return { ...none, sectionErrors: { [section]: error }, error }
+  }
   // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
   if (failure?.code !== "command.invalid" || failure.pathKind !== "attribute")
-    return { fieldErrors: codecErrors, error: failure, codec }
+    return { ...none, error: failure }
   // Знімає проблему лише правка після приходу відмови: набране, доки запис
   // летів, на неї не відповідає, і без показу людина не знала б причини.
   const { path } = failure
-  const { refused } = draft
   if (refused !== undefined && (draft.fields[path]?.revision ?? 0) > refused)
-    return { fieldErrors: codecErrors, error: undefined, codec }
+    return { ...none, error: undefined }
   return {
+    ...none,
     fieldErrors: { [path]: failure, ...codecErrors },
     error: failure,
-    codec,
   }
 }
 
 /** The view of `draft` over `facts`; every value it gives comes through {@link DraftView.shown}. */
 export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   const { row, editable, own } = facts
-  const edits = Object.keys(draft.fields).length > 0
+  const edits = hasEdits(draft)
   const mutation = shownMutation(own, row, edits)
   const attempt = facts.clash === true ? "conflict" : mutationState(mutation)
   const actions = mutationActions(mutation)
@@ -378,24 +620,24 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
 
   const failure: CardWriteError | undefined =
     mutation !== undefined && "error" in mutation ? mutation.error : undefined
-  const problems = problemsOf(draft, failure)
+  const problems = problemsOf(draft, failure, facts.names)
   const state: CardDraftState = show.state === "shown" ? attempt : show.state
 
   const edited = new Set(purged ? [] : Object.keys(draft.fields))
-  const dirty = edited.size > 0
   const { base } = draft
   // Правки несе лише власна спроба в дорозі й лише до посланої ревізії:
   // чужий запис рядка й спроба, що осіла відмовою, їх не несуть.
   const carried = mutationState(own) === "saving" ? draft.sent : 0
-  const unsent =
-    !purged &&
-    Object.values(draft.fields).some(({ revision }) => revision > carried)
+  const unsent = !purged && hasEdits(draft, carried)
   // Охорона кожного нового запису чернетки. `editable` уже несе `removed`,
   // `hidden`, застарілий рядок і несумісний клієнт; кодек лишається фактом
   // самої чернетки.
   const canWrite = editable && !problems.codec
+  // Рядків `update` не несе: успіх самої шапки прибрав би їх мовчки (#1385).
+  const linesEdited = Object.keys(draft.sections).length > 0
   const canSave =
-    dirty &&
+    edits &&
+    !linesEdited &&
     (state === "idle" || state === "failed") &&
     canWrite &&
     base !== undefined
@@ -415,7 +657,9 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
     values:
       shown === undefined ? {} : { ...shown.values, ...draftValues(draft) },
     edited,
+    sections: shown === undefined ? {} : draft.sections,
     fieldErrors: shown === undefined ? {} : problems.fieldErrors,
+    sectionErrors: shown === undefined ? {} : problems.sectionErrors,
     ...(shown === undefined || problems.error === undefined
       ? {}
       : { error: problems.error }),
@@ -423,7 +667,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
     // У `saving` версію міг підняти власний запис; `conflict` каже це сам.
     storeAhead: newer && state !== "conflict" && state !== "saving",
     serverRead,
-    canRetry: state === "failed" && !dirty && actions.retry !== undefined,
+    canRetry: state === "failed" && !edits && actions.retry !== undefined,
     // Наслідок `unknown` невідомий: скидання викинуло б правки, яких на
     // сервері може не бути. Судить спроба, а не `state`: на `hidden` вона та сама.
     canCancel:
