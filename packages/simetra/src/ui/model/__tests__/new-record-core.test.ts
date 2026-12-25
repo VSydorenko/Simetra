@@ -665,6 +665,51 @@ describe("рядки ТЧ нового запису", () => {
     expect(o.lines()).toMatchObject([{ ref: id }])
   })
 
+  it("збій лише читання рядків: форма чекає з «Прочитати ще раз», введене ціле, далі — суд", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    const id = add(o.form, 1)
+    o.loseAnswer()
+    o.fake.hold = isCard
+    await o.save()
+    expect(o.form.getState().change([cell(id, 5)])).toEqual(["ok"])
+    o.fake.hold = isSection
+    let failed = 0
+    for (let i = 0; i < 9 && o.form.getState().reread === undefined; i++) {
+      for (const read of [...o.fake.pending])
+        if (isSection(read)) {
+          o.fake.take(isSection).fail("command.unavailable")
+          failed++
+        } else o.fake.take(isCard).answer()
+      await settle()
+    }
+    expect(failed).toBeGreaterThan(0)
+    expect(o.form.getState()).toMatchObject({
+      stage: "checking",
+      state: "unknown",
+      canSave: false,
+    })
+    expect(shownLines(o.form)).toEqual([[id, 5]])
+    expect(o.form.atRisk()).toBe("unsaved")
+    o.fake.hold = undefined
+    expect(o.form.getState().reread?.()).toBe(true)
+    await settle()
+    while (o.fake.pending.length > 0) {
+      o.fake.deliverAll()
+      await settle()
+    }
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "conflict",
+    })
+    expect(shownLines(o.form)).toEqual([[id, 5]])
+    expect(linesOf(o.form).server).toMatchObject({
+      read: true,
+      lines: [{ key: id, values: { qty: 1 } }],
+    })
+    expect(o.runs()).toHaveLength(1)
+  })
+
   it("різниться лише шапка, рядки рівні: перенести можна, рядків запис не несе", async () => {
     const o = await opened()
     type(o.form, "title", "first")

@@ -280,6 +280,20 @@ describe("рядки після першої спроби", () => {
     expect(o.form.getState().reread).toBeUndefined()
   })
 
+  it("запис шапки, доки рядків не прочитано: послані лишаються на екрані", async () => {
+    const o = sent()
+    await o.writer.attempts[0]!.succeed(1)
+    await o.read("read", card([], { complete: false }))
+    type(o.form, "notes", "later")
+    o.form.save()
+    await o.writer.attempts[1]!.succeed(2)
+    o.reader.show(card([], { complete: false, version: 2 }))
+    expect(linesOf(o.form)).toMatchObject({ blocked: "saving", edited: false })
+    expect(shown(o.form)).toEqual([[o.id, 1]])
+    o.reader.show(card([server(o.id, 8)], { version: 2 }))
+    expect(shown(o.form)).toEqual([[o.id, 8]])
+  })
+
   it("екран пішов, рядки прочитано, екран повернувся: заборону знято й у тому самому знімку", async () => {
     const o = sent()
     await o.writer.attempts[0]!.succeed(1)
