@@ -132,6 +132,11 @@ export type DraftEvent =
       /** As in `edit`. */
       readonly base: DraftBase | undefined
     }
+  /** Holds a section as edited whatever the server has: the user has to see that they differ. */
+  | ({ readonly type: "section"; readonly section: string } & Pick<
+      DraftSection,
+      "lines" | "errors"
+    >)
   /** An attempt leaves with every edit made so far. */
   | { readonly type: "sent" }
   /** The last attempt was refused, and the user can see it from now on. */
@@ -209,7 +214,7 @@ const withBase = (draft: Draft, base: DraftBase | undefined): Draft => ({
 })
 
 // Лише власне поле: ім'я ТЧ чи реквізиту може збігтися з полем прототипу.
-const entryOf = <T>(map: Readonly<Record<string, T>>, name: string) =>
+export const entryOf = <T>(map: Readonly<Record<string, T>>, name: string) =>
   Object.hasOwn(map, name) ? map[name] : undefined
 
 const without = <T>(
@@ -314,6 +319,15 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
         },
       }
     }
+    case "section": {
+      const revision = draft.revision + 1
+      const { section, lines, errors } = event
+      return {
+        ...draft,
+        revision,
+        sections: { ...draft.sections, [section]: { lines, errors, revision } },
+      }
+    }
     case "sent":
       return { ...draft, sent: draft.revision, refused: undefined }
     case "refused":
@@ -384,6 +398,8 @@ export interface DraftFacts extends ShowFacts {
    * until the user accepts the row.
    */
   readonly clash?: boolean
+  /** The tabular sections of the object, where they are known. */
+  readonly sectionNames?: ReadonlySet<string>
 }
 
 /** The actions the core gives on the mutation a draft shows; no values of the row. */
@@ -439,9 +455,13 @@ export interface DraftView {
    * with a `path` from the server.
    */
   readonly fieldErrors: Readonly<Record<string, CommandError>>
+  /** The refusals of the server about a tabular section, by its name. */
+  readonly sectionErrors: Readonly<Record<string, CardWriteError>>
   /**
-   * The refusal of the last save, when it has one; none once the field it is
-   * about was edited after the refusal came.
+   * The refusal of the last save, when it has one; none once the field or the
+   * section it is about was edited after the refusal came. For a section
+   * `path` is its name alone: the server may have reordered the lines, so a
+   * line number would name another line.
    */
   readonly error?: CardWriteError
   /**
@@ -511,12 +531,33 @@ function mutationActions(mutation: ShownMutation | undefined): DraftActions {
   }
 }
 
+const NO_NAMES: ReadonlySet<string> = new Set()
+
+/*
+ * ТЧ, про яку відмова. Судить каталог ТЧ, а не збіг із полем: ТЧ може мати
+ * ім'я стандартного реквізиту. Структурний шлях веде до ТЧ лише з номером
+ * рядка: інакше це голова конверта з тим самим іменем.
+ */
+function sectionAt(
+  failure: CardWriteError | undefined,
+  sectionNames: ReadonlySet<string>
+): string | undefined {
+  if (failure === undefined || !("path" in failure)) return undefined
+  const [head = "", line = ""] = failure.path?.split(".") ?? []
+  const named =
+    failure.pathKind === "attribute" ||
+    (failure.pathKind === "structural" && /^\d+$/.test(line))
+  return named && sectionNames.has(head) ? head : undefined
+}
+
 /** What to say about the values of `draft` after the refusal `failure`. */
 export function problemsOf(
   draft: Draft,
-  failure: CardWriteError | undefined
+  failure: CardWriteError | undefined,
+  sectionNames: ReadonlySet<string> = NO_NAMES
 ): {
   readonly fieldErrors: Readonly<Record<string, CommandError>>
+  readonly sectionErrors: Readonly<Record<string, CardWriteError>>
   readonly error: CardWriteError | undefined
   /** An entered value of a field or of a line the codec refused: nothing can be sent. */
   readonly codec: boolean
@@ -529,19 +570,28 @@ export function problemsOf(
     Object.values(draft.sections).some(
       ({ errors }) => Object.keys(errors).length > 0
     )
+  const { refused } = draft
+  const none = { fieldErrors: codecErrors, sectionErrors: {}, codec }
+  const section = sectionAt(failure, sectionNames)
+  if (failure !== undefined && section !== undefined) {
+    const { revision = 0 } = entryOf(draft.sections, section) ?? {}
+    if (refused !== undefined && revision > refused)
+      return { ...none, error: undefined }
+    const error = { ...failure, path: section } as CardWriteError
+    return { ...none, sectionErrors: { [section]: error }, error }
+  }
   // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
   if (failure?.code !== "command.invalid" || failure.pathKind !== "attribute")
-    return { fieldErrors: codecErrors, error: failure, codec }
+    return { ...none, error: failure }
   // Знімає проблему лише правка після приходу відмови: набране, доки запис
   // летів, на неї не відповідає, і без показу людина не знала б причини.
   const { path } = failure
-  const { refused } = draft
   if (refused !== undefined && (draft.fields[path]?.revision ?? 0) > refused)
-    return { fieldErrors: codecErrors, error: undefined, codec }
+    return { ...none, error: undefined }
   return {
+    ...none,
     fieldErrors: { [path]: failure, ...codecErrors },
     error: failure,
-    codec,
   }
 }
 
@@ -560,7 +610,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
 
   const failure: CardWriteError | undefined =
     mutation !== undefined && "error" in mutation ? mutation.error : undefined
-  const problems = problemsOf(draft, failure)
+  const problems = problemsOf(draft, failure, facts.sectionNames)
   const state: CardDraftState = show.state === "shown" ? attempt : show.state
 
   const edited = new Set(purged ? [] : Object.keys(draft.fields))
@@ -599,6 +649,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
     edited,
     sections: shown === undefined ? {} : draft.sections,
     fieldErrors: shown === undefined ? {} : problems.fieldErrors,
+    sectionErrors: shown === undefined ? {} : problems.sectionErrors,
     ...(shown === undefined || problems.error === undefined
       ? {}
       : { error: problems.error }),

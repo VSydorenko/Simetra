@@ -127,6 +127,7 @@ const NOTHING = {
   sections: {},
   base: undefined,
   fieldErrors: {},
+  sectionErrors: {},
   error: undefined,
   canSave: false,
   storeAhead: false,
@@ -785,20 +786,23 @@ describe("рядки ТЧ у чернетці", () => {
     expect(errors()).toEqual({})
   })
 
-  it("ім'я з прототипу — звичайне ім'я ТЧ, рядка й реквізиту", () => {
-    const store = draftSteps()
-    const named = "constructor"
-    editLines(
-      store,
-      { ...cell(named, "x", codec), attribute: named },
-      { section: named, lines: [line(named)] }
-    )
-    expect(store.now().sections[named]).toEqual({
-      lines: [{ key: named, values: { ref: named, qty: 1, [named]: "x" } }],
-      errors: { [named]: { [named]: codec } },
-      revision: 1,
-    })
-  })
+  it.each(["constructor", "__proto__"])(
+    "ім'я з прототипу %s — звичайне ім'я ТЧ, рядка й реквізиту",
+    (named) => {
+      const store = draftSteps()
+      editLines(
+        store,
+        { ...cell(named, "x", codec), attribute: named },
+        { section: named, lines: [line(named)] }
+      )
+      expect(Object.keys(store.now().sections)).toEqual([named])
+      expect(store.now().sections[named]).toEqual({
+        lines: [{ key: named, values: { ref: named, qty: 1, [named]: "x" } }],
+        errors: { [named]: { [named]: codec } },
+        revision: 1,
+      })
+    }
+  )
 
   it("вхідне не змінено, а його пізніша зміна чернетки не міняє", () => {
     const lines = SHOWN.map((l) => ({ ...l, values: { ...l.values } }))
