@@ -163,6 +163,17 @@ describe("O2 self-check", () => {
       expect(at(0, true, 200)).toBeUndefined()
       return { at, left: at(500, false) }
     }
+    // Строк, який ядро й далі показує, тримає й без підписника.
+    const shown = createO2()
+    const still = {
+      states: [state(section, { requirements: behind, due: 200 })],
+      ...{ revalidateMs: 100, holderPresent: () => false },
+      ...{ holderVisible: () => false, leftAt: () => 100 },
+    }
+    expect(shown.step(input({ ...still, now: 0 }))).toBeUndefined()
+    expect(shown.step(input({ ...still, now: 500 }))).toMatch(
+      /no read by its deadline/
+    )
     expect(run(200).left).toMatch(/no read by its deadline/)
     expect(run(300).left).toMatch(/no read by its deadline/)
     const { at, left } = run(100)

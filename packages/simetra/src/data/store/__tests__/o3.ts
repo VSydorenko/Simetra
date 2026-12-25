@@ -60,7 +60,7 @@ export interface O3View {
   readonly state: O3State
   /** Розбіжність показу з правдою сервера; `undefined` — збігається. Викликається лише в оцінці. */
   readonly truth: () => string | undefined
-  /** Кінець паузи перечитування за словом ядра (`sync()`), якщо вона є. */
+  /** Кінець паузи перечитування за рахунком моделі, якщо вона є. */
   readonly pausedUntil?: number | undefined
 }
 

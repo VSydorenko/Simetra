@@ -369,6 +369,44 @@ describe("core model regressions", () => {
     await withJitter(1391551301, () => modelRun(runModel(back, true, "scroll")))
   })
 
+  // Планувальник (сиди 1637095554 і 1150051401, #1371): крок часу перейшов межу
+  // часу читання, політ осів, і за ним пішло те, що чекало: повтор після `purge`
+  // чи хвіст явного `revalidate`. Суддя приписував ці читання планувальнику.
+  it("a repeat after a flight timed out on a hidden tab is not a read of the scheduler", async () => {
+    const steps: Step[] = [
+      { t: "hide", org: false, k: 0 },
+      { t: "churn", v: 0, scroll: true },
+      { t: "churn", v: 0, scroll: true },
+      { t: "suspend" },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "time", ms: 5000 },
+      { t: "time", ms: 5000 },
+    ]
+    await withJitter(1637095554, () => modelRun(runModel(steps, true, "full")))
+  })
+
+  it("a tail after a flight timed out on a hidden tab is not a read of the scheduler", async () => {
+    const steps: Step[] = [
+      { t: "race", group: 0, settle: "now" },
+      { t: "time", ms: 5000 },
+      { t: "suspend" },
+      { t: "churn", v: 0, scroll: true },
+      { t: "churn", v: 0, scroll: true },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "update", k: 0, lazy: false, base: 0 },
+      { t: "unsub", v: 0, release: false },
+      { t: "time", ms: 500 },
+      { t: "time", ms: 5000 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "race", group: 0, settle: "now" },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+    ]
+    await withJitter(1150051401, () =>
+      modelRun(runModel(steps, true, "full", [], true, true))
+    )
+  })
+
   // Ж3 й І-поле (сид 489014929, #1442): рядок зник, і стерту відмову покрила
   // новіша правка. `run` іншого ключа прийшов у тому самому кроці, і обидва
   // судді звіряли журнал раніше, ніж датували стирання.

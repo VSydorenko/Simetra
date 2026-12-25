@@ -349,6 +349,15 @@ export async function runModel(
   if (timers !== 0) fail("end", `${timers} timers after close`)
 }
 
+/**
+ * Хвіст і повтори за польотом, що осів: крок часу осаджує політ межею часу
+ * читання, і вони йдуть тим самим кроком. Планувальник їх не починає, а на
+ * прихованій вкладці їх допускає сам шлюз (`sync/admission.ts`, рядки 1 і 13).
+ */
+const AFTER_FLIGHT: ReadonlySet<string> = new Set(["R15", "R16", "R17"])
+/** Кроки, які людина й застосунок не роблять: ланцюг повторів вони не починають. */
+const NO_ACTION: ReadonlySet<Step["t"]> = new Set(["time", "due", "answer"])
+
 export async function runModelOn(
   steps: readonly Step[],
   preloaded: boolean,
@@ -547,6 +556,8 @@ export async function runModelOn(
   // Спроби лише цього ядра: друге ядро (перегідратація) нумерує цілі з нуля, і
   // його спроби не підтверджують вимог першого.
   const ownAttempts: AttemptEvent[] = []
+  // Вигляди, які на прихованій вкладці вже прочитали за осілим польотом.
+  const hiddenTails = new Set<number>()
   const ownNumbers = new Set<number>()
   let joinMark: number | undefined
   const ownEventList: StampedEvent[] = []
@@ -3533,6 +3544,8 @@ export async function runModelOn(
     const schedulerStep = s.t === "time" || s.t === "due" || s.t === "resume"
     const tickStep = schedulerStep || s.t === "exhaust"
     const readsAtStart = new Map<Subset, number>()
+    const attemptsAtStart = ownAttempts.length
+    if (!NO_ACTION.has(s.t)) hiddenTails.clear()
     // Вигляди в стані межі відкинутих (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): планувальник їх не читає.
     const exhaustedAtStart = new Set<Subset>()
     const dueAtStart = new Map<Subset, DueFacts>()
@@ -5024,7 +5037,17 @@ export async function runModelOn(
         if (bySignal(sub, false)) continue
         // Читання, яке запустив планувальник (чи `resume()`).
         if (s.t !== "resume" && hiddenAtStart && !core.visible)
-          fail(label, "a read started by the scheduler on a hidden tab")
+          for (const a of ownAttempts.slice(attemptsAtStart)) {
+            if (a.phase !== "started" || a.kind !== "reread") continue
+            if (a.target.id !== sub.targetId) continue
+            if (!AFTER_FLIGHT.has(a.site))
+              fail(label, "a read started by the scheduler on a hidden tab")
+            // Одне читання, що стояло за польотом, — законне; наступне без нової
+            // дії — ланцюг, який на прихованій вкладці не скінчиться ніколи.
+            if (hiddenTails.has(sub.targetId))
+              fail(label, "repeats follow one another on a hidden tab")
+            hiddenTails.add(sub.targetId)
+          }
         if (s.t !== "resume" && exhaustedAtStart.has(sub))
           fail(label, "a read started by the scheduler after the discard limit")
         const was = dueAtStart.get(sub)!
@@ -5186,7 +5209,7 @@ export async function runModelOn(
     if (!core.visible) core.resume()
     const phaseStart = clock
     const o3 = createO3()
-    const pausedUntil = new Map<number, number>()
+    const o3Paused = new Map<number, number>()
     const views = (): O3View[] =>
       SPECS.flatMap((spec, v): O3View[] => {
         const sub = internals.registry.find(spec)
@@ -5219,7 +5242,7 @@ export async function runModelOn(
             id: sub.targetId,
             objects,
             state,
-            pausedUntil: pausedUntil.get(sub.targetId),
+            pausedUntil: o3Paused.get(sub.targetId),
             truth: () => {
               o3Reach(spec, snap)
               return o3Truth(v)
@@ -5273,10 +5296,12 @@ export async function runModelOn(
     await settle("o3 start")
     if (closed !== undefined) return
     // Пауза після відкинутих перечитувань, у якій вигляд увійшов у фазу: її кінець
-    // каже саме ядро. База вже чинна, тож нової паузи не буде: пізнішу О3 не прощає.
-    for (const [view, state] of syncedViews())
-      if (state.deferral === "paused" && state.due !== undefined)
-        pausedUntil.set(view, state.due)
+    // рахує модель (`trackDiscardPauses`), а не строк, який показує ядро. База вже
+    // чинна, тож нової паузи не буде: пізнішу О3 не прощає.
+    for (const view of syncedViews().keys()) {
+      const until = pausedUntil(view)
+      if (until !== undefined) o3Paused.set(view, until)
+    }
     judge()
     const end = o3LastBound(input())
     for (const at of o3Checkpoints(input())) {

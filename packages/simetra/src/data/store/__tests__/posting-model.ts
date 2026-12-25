@@ -358,7 +358,8 @@ export async function runPosting(steps: readonly PostingStep[]) {
         : {}),
       ...("mark" in wire ? { mark: wire.mark } : {}),
     }))
-    // Останній рядок або сусідній того самого ходу, за яким склад сходиться.
+    // Останній рядок або сусідній того самого ходу, за яким склад сходиться:
+    // єдине місце, де досить доставленого рядка, а не застосованого.
     const over =
       beside.find(
         (row) =>
@@ -720,6 +721,20 @@ export async function runPosting(steps: readonly PostingStep[]) {
       if (current(c).result === undefined)
         flag(`call ${c.seq}: still unsettled after the drain`)
     if (violations.length > 0) throw new Error(violations.join("\n"))
+    // Пакет судять за рядком, який ядро застосувало, тож відкинуту ним новішу
+    // відповідь склад не видасть: сховище звіряємо з сервером окремо.
+    for (const card of cards) card.refresh()
+    await settle()
+    h.fake.deliverAll()
+    await settle()
+    for (const id of KEYS.slice(0, VIEWED)) {
+      const mine = applied(id)
+      const { version, values } = h.fake.row(TASK, id)!
+      if (mine?.version !== version || mine.posted !== values.posted)
+        throw new Error(
+          `${id}: the store holds ${JSON.stringify(mine)}, the server ${version} ${String(values.posted)}`
+        )
+    }
     // Оракул O1 — після кожного прогону: його `afterEach` судив би всі прогони
     // разом і тримав би їхні ядра в пам'яті до кінця пошуку.
     await settle()
