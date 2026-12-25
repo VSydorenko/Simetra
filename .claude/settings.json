@@ -72,5 +72,8 @@
     "upstash-redis-js": "off",
     "mastra": "off",
     "tiptap": "off"
+  },
+  "worktree": {
+    "bgIsolation": "none"
   }
 }

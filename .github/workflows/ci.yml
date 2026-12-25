@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Чернетка PR дістає короткий набір; `ready_for_review` запускає повний
+  # (важкі jobs — `ci.fullJobs` у `.agents/kit.profile.json`)
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -23,8 +26,10 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      full: ${{ steps.classify.outputs.full }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,13 +40,57 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          MARKER: Full run (base ${{ github.base_ref }})
+          MARKER: Full run (base ${{ github.base_ref }}
+          DRAFT: ${{ github.event.pull_request.draft }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          proven_tree() {
+            local rows head runs id state mark
+            [ "${GITHUB_RUN_ATTEMPT:-}" = 1 ] || { why="this is a re-run of all jobs"; return 1; }
+            [[ ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ ]] || { why="the event names no commit"; return 1; }
+            tree=$(git rev-parse --verify --quiet "$GITHUB_SHA^{tree}") || { why="cannot read the tree of this commit"; return 1; }
+            [[ $tree =~ ^[0-9a-f]{40}$ ]] || { why="cannot read the tree of this commit"; return 1; }
+            rows=$(gh api -X GET "repos/{owner}/{repo}/commits/$GITHUB_SHA/pulls" -f per_page=100 \
+              --jq '.[] | select(.merged_at != null and .merge_commit_sha == env.GITHUB_SHA and .base.ref == env.GITHUB_REF_NAME) | "\(.number) \(.head.sha)"') \
+              || { why="cannot read the PR of this commit"; return 1; }
+            [[ $rows =~ ^([0-9]+)\ ([0-9a-f]{40})$ ]] || { why="GitHub names no single merged PR for this commit"; return 1; }
+            number=${BASH_REMATCH[1]}
+            head=${BASH_REMATCH[2]}
+            runs=$(gh api -X GET "repos/{owner}/{repo}/actions/workflows/"ci.yml/runs \
+              -f "head_sha=$head" -f event=pull_request -f per_page=20 \
+              --jq '.workflow_runs | sort_by(-.run_number)[] | "\(.id) \(.status) \(.conclusion)"') \
+              || { why="cannot list the runs of #$number"; return 1; }
+            while read -r id state; do
+              [[ $id =~ ^[0-9]+$ ]] || { why="no full run of #$number on its last commit"; return 1; }
+              mark=$(TREE=$tree gh api -X GET "repos/{owner}/{repo}/actions/runs/$id/jobs" -f per_page=100 \
+                --jq '.jobs[] | select(.name == "Changes") | .steps[] | select(.name | startswith("Full run (base ")) | "\(.conclusion) \(.name | endswith(", tree " + env.TREE + ")"))"') \
+                || { why="cannot read the jobs of run $id"; return 1; }
+              case "$state/$mark" in
+                "completed success/success true") run=$id; return 0 ;;
+                *"/success true") why="the full run $id of #$number is not green"; return 1 ;;
+                *"/success false") why="the full run $id of #$number does not name this tree"; return 1 ;;
+                "completed "*/|"completed "*"/skipped "*) ;; # важкі jobs не йшли: шукаємо далі
+                *) why="run $id of #$number has not said yet whether it is full"; return 1 ;;
+              esac
+            done <<< "$runs"
+            why="no full run of #$number on its last commit"
+            return 1
+          }
           if [ "$EVENT" != "pull_request" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            full=true
+            why=
+            if [ "$EVENT" = push ]; then
+              if proven_tree; then
+                full=false
+                echo "full-run: not repeated: run $run of #$number is a green full run on the same tree $tree"
+              else
+                echo "full-run: full run: $why"
+              fi
+            fi
+            echo "full=$full" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           docs=('^docs/.*$' '^(.*/)?[^/]*\.md$' '^\.claude/skills/.*$')
@@ -80,7 +129,7 @@ jobs:
               if [ "$rc" -eq 1 ]; then continue; fi
               [ "$rc" -eq 0 ] || { why="git does not know the run commit $sha"; return 1; }
               marker=$(gh api -X GET "repos/{owner}/{repo}/actions/runs/$id/jobs" -f per_page=100 \
-                --jq '.jobs[] | select(.name == "Changes") | .steps[] | select(.name == env.MARKER) | .conclusion') \
+                --jq '.jobs[] | select(.name == "Changes") | .steps[] | select(.name == env.MARKER + ")" or (.name | startswith(env.MARKER + ", "))) | .conclusion') \
                 || { why="cannot read the jobs of run $id"; return 1; }
               case "$state/$marker" in
                 "completed success/success") baseline=$sha; return 0 ;;
@@ -116,10 +165,21 @@ jobs:
           else
             rule="full run, the PR has code: $why"
           fi
+          full=$code
+          mark=
+          if [ "${DRAFT:-}" = true ]; then
+            full=false
+            mark=", draft"
+            if [ "$code" = true ]; then rule="short run, the PR is a draft: the heavy jobs run after it is marked ready"; fi
+          elif [ "$full" = true ]; then
+            # Дерево злиття, яке перевіряють jobs: його шукає push у базу. Не прочитати — прогін повний, але дерева не доводить.
+            tree=$(git rev-parse --verify --quiet "${GITHUB_SHA:-}^{tree}") || tree=
+            if [[ $tree =~ ^[0-9a-f]{40}$ ]]; then mark=", tree $tree"; fi
+          fi
           echo "docs-only: $rule"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-      - name: Full run (base ${{ github.base_ref }})
-        if: steps.classify.outputs.code == 'true'
+          printf 'code=%s\nfull=%s\nmark=%s\n' "$code" "$full" "$mark" >> "$GITHUB_OUTPUT"
+      - name: Full run (base ${{ github.base_ref }}${{ steps.classify.outputs.mark }})
+        if: steps.classify.outputs.full == 'true'
         run: echo "The heavy jobs run on this commit; a later docs-only push is compared with it."
   # <<< agent-kit: docs-only
 
@@ -127,8 +187,7 @@ jobs:
     name: Checks
     needs: changes
     runs-on: ubuntu-latest
-    # Модельні тести T4 мають бюджети 300/600 с, крок Test іде 15–18 хв: межа із запасом
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Версію pnpm бере з поля packageManager у package.json
@@ -151,18 +210,37 @@ jobs:
       - name: Typecheck
         if: needs.changes.outputs.code != 'false'
         run: pnpm typecheck
-      - name: Test
-        if: needs.changes.outputs.code != 'false'
-        run: pnpm test
       # PR лише з документацією: замість повного набору — тести, що читають
       # `docs/` (`*.docs.test.ts`), бо зміна спеки може розійтися з кодом,
-      # який вони звіряють; повний `Test` їх і так містить (#265)
+      # який вони звіряють; повний job `test` їх і так містить (#265)
       - name: Docs tests
         if: needs.changes.outputs.code == 'false'
         run: pnpm test:docs
       - name: Metadata check
         if: needs.changes.outputs.code != 'false'
         run: pnpm metadata:check
+
+  # Повний набір unit-тестів — найдовший крок, тож окремо від швидких перевірок:
+  # чернетка PR його не чекає
+  test:
+    needs: changes
+    if: needs.changes.outputs.full != 'false' # agent-kit: docs-only
+    name: Unit tests
+    runs-on: ubuntu-latest
+    # Модельні тести T4 мають бюджети 300/600 с, прогін іде 15–18 хв: межа із запасом
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Версію pnpm бере з поля packageManager у package.json
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Test
+        run: pnpm test
 
   # DB-тести (проєкт db) йдуть проти стека postgres: Postgres, Garage (Centrifugo
   # у стеку немає: стенди доставки й demo беруть власний контейнер).
@@ -171,7 +249,7 @@ jobs:
   # pg-delta). Локально `pnpm test:db:pg` лишається одним послідовним прогоном.
   db:
     needs: changes
-    if: needs.changes.outputs.code != 'false' # agent-kit: docs-only
+    if: needs.changes.outputs.full != 'false' # agent-kit: docs-only
     name: Database (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -214,7 +292,7 @@ jobs:
   # піднімає стек postgres тими самими кроками, що job `db`
   packaging:
     needs: changes
-    if: needs.changes.outputs.code != 'false' # agent-kit: docs-only
+    if: needs.changes.outputs.full != 'false' # agent-kit: docs-only
     name: Packaging
     runs-on: ubuntu-latest
     # Понад колишні 20 хв — збірка образу стека, його старт і сценарій входу
@@ -243,7 +321,7 @@ jobs:
   # потребує, тож інші job-и на `windows-latest` не переносяться (#193).
   windows-init:
     needs: changes
-    if: needs.changes.outputs.code != 'false' # agent-kit: docs-only
+    if: needs.changes.outputs.full != 'false' # agent-kit: docs-only
     name: Init on Windows
     runs-on: windows-latest
     timeout-minutes: 20
@@ -269,7 +347,7 @@ jobs:
   # немає.
   host-template:
     needs: changes
-    if: needs.changes.outputs.code != 'false' # agent-kit: docs-only
+    if: needs.changes.outputs.full != 'false' # agent-kit: docs-only
     name: Host template (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
