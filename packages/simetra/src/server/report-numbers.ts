@@ -41,6 +41,7 @@ export type ReportNumbers = Pick<ReportResult, "columns" | "rows">
 
 type Measure = RuntimeReport["measures"][number]
 type Aggregate = Extract<Measure, { column: string }>
+type Derived = Exclude<Measure, Aggregate>
 type SourceColumn = ResolvedReport["table"]["columns"][number]
 
 const measureOf = ({ measures }: ResolvedReport, id: string): Measure =>
@@ -53,39 +54,38 @@ const attributeOf = ({ table }: ResolvedReport, { column }: Aggregate) =>
 const resourceOf = ({ register }: ResolvedReport, { resource }: Aggregate) =>
   register.fields.find((field) => field.id === resource)!
 
-const greatest = (scales: readonly (number | undefined)[]) =>
-  scales.reduce<number | undefined>(
-    (max, scale) =>
-      max === undefined || scale === undefined
-        ? undefined
-        : Math.max(max, scale),
-    0
-  )
+/** Масштаб ресурсу; `undefined` — не оголошено. */
+function resourceScale(
+  resolved: ResolvedReport,
+  measure: Aggregate
+): number | undefined {
+  const { type, precision, scale } = resourceOf(resolved, measure)
+  // `numeric(p)` без масштабу для Postgres — `numeric(p, 0)`.
+  return type === "Numeric" && precision === undefined
+    ? undefined
+    : (scale ?? 0)
+}
 
 /**
- * Масштаб показника; `undefined` — ресурс його не оголосив, і число лишається
- * таким, як порахувала база. Похідний без свого `scale` бере найбільший
- * масштаб складників і чисел формули (спека §5.2).
+ * Масштаб похідного: свій або найбільший серед складників і чисел формули
+ * (спека §5.2). Складника без масштабу тут немає: таку формулу без `scale`
+ * відхиляє компілятор (`report.formula-scale`).
  */
-function scaleOf(resolved: ResolvedReport, id: string): number | undefined {
-  const measure = measureOf(resolved, id)
-  if (!("formula" in measure)) {
-    const { type, precision, scale } = resourceOf(resolved, measure)
-    // `numeric(p)` без масштабу для Postgres — `numeric(p, 0)`.
-    return type === "Numeric" && precision === undefined
-      ? undefined
-      : (scale ?? 0)
-  }
-  const scaleIn = (node: CatalogReportFormula): number | undefined => {
+function derivedScale(resolved: ResolvedReport, measure: Derived): number {
+  const scaleIn = (node: CatalogReportFormula): number => {
     switch (node.type) {
       case "number":
         return node.value.split(".")[1]?.length ?? 0
-      case "name":
-        return scaleOf(resolved, node.elementId)
+      case "name": {
+        const component = measureOf(resolved, node.elementId)
+        return "formula" in component
+          ? derivedScale(resolved, component)
+          : resourceScale(resolved, component)!
+      }
       case "unary":
         return scaleIn(node.operand)
       case "binary":
-        return greatest([scaleIn(node.left), scaleIn(node.right)])
+        return Math.max(scaleIn(node.left), scaleIn(node.right))
     }
   }
   return measure.scale ?? scaleIn(measure.formula)
@@ -93,6 +93,10 @@ function scaleOf(resolved: ResolvedReport, id: string): number | undefined {
 
 /** Знаки частки понад масштаб показника: база інакше лишає їх близько 16. */
 const QUOTIENT_GUARD = 20
+
+// Нуль — того самого типу, що й складники: точного оператора `numeric` з цілим
+// `pg_catalog` не має, тож узявся б підкладений у `public`.
+const ZERO = "0::pg_catalog.numeric"
 
 /**
  * Дріб: чисельник і знаменник, якого без ділення немає. Частка в Postgres —
@@ -144,7 +148,7 @@ function fractionOf(
           case "/":
             return {
               over: times(left.over, right.under),
-              ...under(left.under, `NULLIF(${right.over}, 0)`),
+              ...under(left.under, `NULLIF(${right.over}, ${ZERO})`),
             }
           default:
             return {
@@ -174,26 +178,36 @@ const cellAttribute = (id: string): RuntimeAttribute => ({
   update: false,
 })
 
-/** Значення клітинок: одне округлення, зовні. */
+/** Вираз клітинки: одне округлення, зовні. */
+function cellSql(
+  resolved: ResolvedReport,
+  id: string,
+  ...[sumOf, bind]: Parameters<GroupValues>
+): string {
+  const measure = measureOf(resolved, id)
+  const { over, under } = fractionOf(resolved, id, sumOf, bind)
+  if (!("formula" in measure)) {
+    // Ресурс без оголошеного масштабу — число, як порахувала база.
+    const scale = resourceScale(resolved, measure)
+    return scale === undefined ? over : `pg_catalog.round(${over}, ${scale})`
+  }
+  const scale = derivedScale(resolved, measure)
+  if (under === undefined) return `pg_catalog.round(${over}, ${scale})`
+  // Доданок-нуль лише подовжує дріб діленого: масштаб частки в Postgres не
+  // менший за масштаб операндів. Частка все ж округлена двічі — на цих знаках
+  // і до `scale`: остання цифра хибна, коли точне значення ближче до половини,
+  // ніж запас (відоме обмеження, спека звітів).
+  const zero = `pg_catalog.round(${ZERO}, ${scale + QUOTIENT_GUARD})`
+  return `pg_catalog.round((${over} + ${zero}) / ${under}, ${scale})`
+}
+
 const valuesOf =
   (resolved: ResolvedReport): GroupValues =>
   (sumOf, bind) =>
-    resolved.settings.measures.map((id) => {
-      const scale = scaleOf(resolved, id)
-      const { over, under } = fractionOf(resolved, id, sumOf, bind)
-      const digits = (scale ?? 0) + QUOTIENT_GUARD
-      // Доданок-нуль лише подовжує дріб діленого: масштаб частки в Postgres
-      // не менший за масштаб операндів.
-      const value =
-        under === undefined
-          ? over
-          : `(${over} + pg_catalog.round(0::numeric, ${digits})) / ${under}`
-      return {
-        attribute: cellAttribute(id),
-        sql:
-          scale === undefined ? value : `pg_catalog.round(${value}, ${scale})`,
-      }
-    })
+    resolved.settings.measures.map((id) => ({
+      attribute: cellAttribute(id),
+      sql: cellSql(resolved, id, sumOf, bind),
+    }))
 
 /** Рівні блока рядків: початки переліку груп, від усіх до жодної. */
 const levelsOf = (attributes: readonly string[]) =>

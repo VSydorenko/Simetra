@@ -406,6 +406,51 @@ describe("derived measures and scales", () => {
     })
   })
 
+  it("4: a quotient as a factor and as a divisor keeps its denominator", async () => {
+    const { org, session } = await tenant()
+    const [g1, g2] = [await newGood(), await newGood()]
+    const at = "2025-02-01T10:00:00Z"
+    await move(env.owner, org, [
+      { period: at, good: g1, amount: "1", units: 8 },
+      { period: at, good: g1, type: "Expense", units: 2 },
+      // `spent` нуль, `units` ні: дільник дільника.
+      { period: at, good: g2, amount: "3", units: 8 },
+    ])
+    expect(
+      await table(session, {
+        groups: ["good"],
+        measures: ["percent", "inverse"],
+      })
+    ).toEqual({
+      [g1]: ["25.0", "0.25"],
+      [g2]: ["0.0", "?undefined"],
+      "": ["12.5", "0.50"],
+    })
+  })
+
+  it("4: a measure of two fields has a value only on a level with both", async () => {
+    const { org, session } = await tenant()
+    const good = await newGood()
+    await move(env.owner, org, [
+      {
+        period: "2025-02-01T10:00:00Z",
+        good,
+        batch: 1,
+        units: 2,
+        pieces: "0.5",
+      },
+    ])
+    const no = ["?notApplicable", "?notApplicable"]
+    const both = ["0.500", "2.500"]
+    const measures = ["exact", "both"]
+    expect(
+      await table(session, { groups: ["good", "batch"], measures })
+    ).toEqual({ [`${good}/1`]: both, [good]: no, "": no })
+    expect(
+      await table(session, { groups: ["batch", "good"], measures })
+    ).toEqual({ [`1/${good}`]: both, "1": no, "": no })
+  })
+
   it("4: a level outside onlyBy wins over a division by zero", async () => {
     const { org, session } = await tenant()
     await move(env.owner, org, [

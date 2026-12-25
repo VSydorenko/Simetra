@@ -95,6 +95,12 @@ const report = {
     derived(51_036, "mixed", "receipt / units - 1 / (units / receipt)", 2),
     // Обидва складники цілі.
     derived(51_038, "used", "spent / units", 2),
+    derived(51_039, "percent", "100 * (spent / units)", 1),
+    derived(51_041, "inverse", "receipt / (units / spent)", 2),
+    // Потрібні два поля: оголошені разом і зібрані зі складників.
+    aggregate(51_042, "exact", "pieces", "receipt", ["good", "batch"]),
+    aggregate(51_043, "perBatch", "units", "receipt", ["batch"]),
+    derived(51_044, "both", "pieces + perBatch"),
   ],
   variants: [
     {

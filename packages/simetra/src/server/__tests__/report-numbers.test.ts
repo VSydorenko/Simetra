@@ -125,7 +125,7 @@ describe("reportNumbers", () => {
         `'${opening}', (pg_catalog.round(g.s0::numeric, 3))::text, ` +
         `'${closing}', (pg_catalog.round(g.s1::numeric, 3))::text, ` +
         // (closing - opening) / -opening * 100, масштаб 2 і запас частки 20.
-        `'${growth}', (pg_catalog.round((((g.s1::numeric - g.s0::numeric) * $5::numeric) + pg_catalog.round(0::numeric, 22)) / NULLIF((- g.s0::numeric), 0), 2))::text` +
+        `'${growth}', (pg_catalog.round((((g.s1::numeric - g.s0::numeric) * $5::numeric) + pg_catalog.round(0::pg_catalog.numeric, 22)) / NULLIF((- g.s0::numeric), 0::pg_catalog.numeric), 2))::text` +
         `)::text AS sum`
     )
     expect(inner).toContain(
