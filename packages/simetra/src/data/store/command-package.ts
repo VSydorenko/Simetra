@@ -1,15 +1,19 @@
 import {
   STANDARD_ACTIONS,
+  TOPIC_UUID_PATTERN,
+  isPlainObject,
   markDeletionAction,
   postAction,
+  sectionLineFields,
   type CatalogEntry,
+  type CatalogEntrySection,
   type MetadataRef,
   type Operation,
   type StandardAction,
 } from "simetra/model"
-import { DataError, ident, what } from "../errors"
+import { DataError, ident, namesOf, what, type What } from "../errors"
 import { isVersionEpoch } from "./epoch"
-import type { Values } from "./types"
+import type { SectionLines, Values } from "./types"
 
 // Приватний для модуля символ бренду: пакет команди може зробити лише
 // `commandPackage` нижче. Джерело ядра бере лише `CommandPackage`, тож шляху до
@@ -80,7 +84,7 @@ export type CommandTarget =
 /** The payload fields the package reads (the rest is ignored). */
 export interface CommandPayload {
   readonly values?: Values
-  readonly tabularSections?: unknown
+  readonly tabularSections?: SectionLines
   readonly mark?: unknown
 }
 
@@ -173,9 +177,11 @@ export const markOf = (payload: CommandPayload): boolean => {
  * The checks of one call, made once for the whole call (also for an empty
  * selection): the form of the target (a selection only for a row action, each
  * element a row), the payload (an object or `undefined`), the direction of
- * the mark and the unsupported `tabularSections`. Throws a `DataError` (`data.perform-<case>`).
+ * the mark and the `tabularSections`: only a new row takes them, and their
+ * names and keys are judged here, before the journal. Throws a `DataError`.
  */
 export function checkCall(
+  entry: CatalogEntry,
   action: PerformableAction,
   target: unknown,
   rawPayload?: unknown
@@ -205,7 +211,14 @@ export function checkCall(
     )
   if (action === "markDeletion") markOf(payload)
   // `unpost` значень не бере, тож і рядків ТЧ не відмовляє.
-  else if (action !== "unpost") refuseTabular(action, payload)
+  else if (action !== "unpost" && payload.tabularSections !== undefined) {
+    if (!isRecord(target) || !("new" in target))
+      throw new DataError(
+        "data.perform-tabular-sections-pending",
+        what`perform of ${ident(action)} on an existing row got tabularSections in the payload`
+      )
+    checkLines(entry, action, payload.tabularSections)
+  }
 }
 
 /**
@@ -271,6 +284,8 @@ export interface WriterCommand {
   readonly values: Values
   readonly expectedValues?: Values
   readonly creatorMember?: Values | undefined
+  /** The lines of a new row; they go in its `create`, one array per section. */
+  readonly tabularSections?: SectionLines | undefined
   readonly mark?: boolean | undefined
   /** The confirmed values of the target; required when {@link readsRow}. */
   readonly row?: Values | undefined
@@ -285,12 +300,15 @@ export interface WriterCommand {
 export function commandPackage(command: WriterCommand): CommandPackage {
   const { action, object, expectedVersion, values } = command
   if (expectedVersion === undefined) {
-    const { id, creatorMember } = command
+    const { id, creatorMember, tabularSections } = command
     const create: Operation = {
       action: "create",
       object,
       ...(id === undefined ? {} : { id }),
       values,
+      ...(tabularSections === undefined
+        ? {}
+        : { tabularSections: tabularSections as Record<string, Values[]> }),
       ...(creatorMember === undefined ? {} : { creatorMember }),
     }
     return action === "post"
@@ -335,15 +353,90 @@ const need = <T>(value: T | undefined): T => {
   return value
 }
 
-function refuseTabular(
+const ROW_KEY = new RegExp(`^${TOPIC_UUID_PATTERN}$`)
+
+/**
+ * A key the caller may give to a new row or line: a lowercase UUID. The same
+ * UUID in upper case would be another row for the client than the one the
+ * server returns.
+ */
+export const isRowKey = (value: unknown): value is string =>
+  typeof value === "string" && ROW_KEY.test(value)
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/**
+ * The caller errors of the lines of a new row. A line is judged by
+ * `sectionLineFields`, the list the server checks it by: the mapper to the wire
+ * also takes the owner and the line number, which the server refuses.
+ */
+// Текст не несе ні номера рядка, ні ключа, ні чужого імені: помилку показує хост.
+function checkLines(
+  entry: CatalogEntry,
   action: PerformableAction,
-  payload: CommandPayload
+  sections: unknown
 ): void {
-  if (payload.tabularSections !== undefined)
+  const on = what`perform of ${ident(action)} on ${ident(`${entry.kind}.${entry.name}`)}`
+  if (entry.rootCreate === true)
     throw new DataError(
-      "data.perform-tabular-sections-pending",
-      what`perform of ${ident(action)} got tabularSections in the payload`
+      "data.perform-root-tabular-sections",
+      what`${on}, a new scope kind root, got tabularSections in the payload`
     )
+  // Екземпляр класу чи `Map` не має власних полів ТЧ: без цієї відмови
+  // документ створився б мовчки без рядків.
+  if (!isPlainObject(sections))
+    throw new DataError(
+      "data.perform-payload-invalid",
+      what`${on}: tabularSections is not an object of arrays of lines`
+    )
+  for (const [name, lines] of Object.entries(sections)) {
+    const section = entry.tabularSections.find((s) => s.name === name)
+    if (section === undefined)
+      throw new DataError(
+        "data.unknown-section",
+        what`${on}: tabularSections name a section the object does not declare; sections: ${namesOf(entry.tabularSections)}`
+      )
+    const at = what`${on}: tabularSections.${ident(section.name)}`
+    // `Array.from` бачить і дірку масиву, яку `every` обминув би.
+    if (!Array.isArray(lines) || !Array.from(lines).every(isRecord))
+      throw new DataError(
+        "data.perform-payload-invalid",
+        what`${at} is not an array of lines, each a plain object`
+      )
+    const fields = sectionLineFields(section)
+    const taken = new Set(fields.map((f) => f.name))
+    const keys = new Set<string>()
+    for (const line of lines as readonly Values[]) {
+      const problem = keyProblem(section, line, keys)
+      if (problem !== undefined)
+        throw new DataError("data.line-key-invalid", what`${at} has ${problem}`)
+      if (Object.keys(line).some((field) => !taken.has(field)))
+        throw new DataError(
+          "data.unknown-attribute",
+          what`${at} has a line with a field the write does not take; fields: ${namesOf(fields)}`
+        )
+    }
+  }
+}
+
+/** What is wrong with the key of a line; a good key joins `keys` of its section. */
+function keyProblem(
+  section: CatalogEntrySection,
+  line: Values,
+  keys: Set<string>
+): What | undefined {
+  const name = ident(section.keyName)
+  const key = Object.hasOwn(line, section.keyName)
+    ? line[section.keyName]
+    : undefined
+  if (key === undefined || key === null)
+    return what`a line without its key ${name}`
+  if (!isRowKey(key))
+    return what`a line whose key ${name} is not a lowercase UUID`
+  if (keys.has(key)) return what`two lines with one key ${name}`
+  keys.add(key)
+  return undefined
 }
 
 const seal = (operations: Operation[]): CommandPackage =>

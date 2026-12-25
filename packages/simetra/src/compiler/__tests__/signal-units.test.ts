@@ -146,16 +146,16 @@ describe("signal authorization units", () => {
     )
   })
 
-  it("the shape rule refuses every register channel, an independent information register too, before the invalidate branch and keeps it out of the key (регістри «Сигнал»)", () => {
+  it("the shape rule refuses the channel of a register without a write kernel before the invalidate branch (регістри «Сигнал»)", () => {
     const lines = functionSql(SIGNAL_FUNCTIONS.payloadAllowed.name).split("\n")
     const parsed = lines.findIndex((l) =>
       l.startsWith("  v_parts := regexp_match(p_payload ->> 'channel', ")
     )
     const refusal = lines.indexOf(
-      `  IF v_parts[3]::uuid IN ('${MEMBER_REGION_ID}'::uuid, '${TASK_HOURS_ID}'::uuid) THEN`
+      `  IF v_parts[3]::uuid IN ('${TASK_HOURS_ID}'::uuid) THEN`
     )
     expect(lines.slice(refusal, refusal + 3)).toEqual([
-      `  IF v_parts[3]::uuid IN ('${MEMBER_REGION_ID}'::uuid, '${TASK_HOURS_ID}'::uuid) THEN`,
+      `  IF v_parts[3]::uuid IN ('${TASK_HOURS_ID}'::uuid) THEN`,
       "    RETURN false;",
       "  END IF;",
     ])
@@ -166,6 +166,36 @@ describe("signal authorization units", () => {
     const key = lines.find((l) => l.startsWith("  v_key := CASE"))
     expect(key).not.toContain(TASK_HOURS_ID)
     expect(key).not.toContain(MEMBER_REGION_ID)
+  })
+
+  it("the shape rule opens the channel of a register with a write kernel only to its own command context (регістри «Сигнал»)", () => {
+    const lines = functionSql(SIGNAL_FUNCTIONS.payloadAllowed.name).split("\n")
+    const label = lines.findIndex((l) => l.startsWith("  v_register := "))
+    expect(lines.slice(label, label + 7)).toEqual([
+      `  v_register := CASE v_parts[3]::uuid WHEN '${MEMBER_REGION_ID}'::uuid THEN 'member_region' END;`,
+      "  IF v_register IS NOT NULL THEN",
+      "    IF (v_data ->> 'op') <> 'invalidate' OR NOT EXISTS (SELECT 1 FROM simetra.command_current() AS c WHERE c.object = v_register AND c.action IN ('write', 'append')) THEN",
+      "      RETURN false;",
+      "    END IF;",
+      "  END IF;",
+      "  IF (v_data ->> 'op') = 'invalidate' THEN",
+    ])
+  })
+
+  // Тіла plpgsql граф не читає: без ребра функція могла б з'явитися раніше.
+  it("the shape rule requires the topic oracle and the command context", () => {
+    const unit = signalUnits().find((u) =>
+      u.identity.startsWith("function:simetra.signal_payload_allowed(")
+    )!
+    expect(unit.requires).toEqual(
+      expect.arrayContaining([
+        {
+          type: "unit",
+          identity: "function:simetra.signal_topic_allowed(text,bool)",
+        },
+        { type: "unit", identity: "function:simetra.command_current()" },
+      ])
+    )
   })
 
   // Ключ скоупленого одинака — одна колонка `uuid`, як у сигнального об'єкта:
@@ -209,11 +239,11 @@ describe("signal authorization units", () => {
       ).toHaveLength(1)
     })
 
-    it("is refused by the shape rule and has no key column there", () => {
+    it("is a register for the shape rule and has no key column there", () => {
       const payload = lines(SIGNAL_FUNCTIONS.payloadAllowed.name)
       expect(
-        payload.find((l) => l.startsWith("  IF v_parts[3]::uuid IN ("))
-      ).toContain(`'${ORG_BANNER_ID}'::uuid`)
+        payload.find((l) => l.startsWith("  v_register := CASE"))
+      ).toContain(`WHEN '${ORG_BANNER_ID}'::uuid THEN 'org_banner'`)
       expect(
         payload.find((l) => l.startsWith("  v_key := CASE"))
       ).not.toContain(ORG_BANNER_ID)
@@ -301,6 +331,7 @@ describe("signal authorization units", () => {
             : a
         ),
       },
+      registerWrites: [],
       physical: open.physical,
       module: open.project.name,
       units: open.sqlUnits.filter((u) => u.generator !== "signal"),

@@ -158,6 +158,12 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
     },
   },
   {
+    // Лише перевірка цілі посилання під RLS ролі команд.
+    reader:
+      "catalogCommand:function:public.<table>_write(jsonb,jsonb,jsonb,text)",
+    verdicts: { serviceLevel: { class: "writeJudged" } },
+  },
+  {
     reader: "effects:function:public.<membership>_simetra_effects()",
     verdicts: { serviceLevel: { class: "writeJudged" } },
   },
