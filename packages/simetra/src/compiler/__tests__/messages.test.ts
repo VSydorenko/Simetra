@@ -76,7 +76,7 @@ describe("messages catalog", () => {
     }
   )
 
-  it("plan.foreign-function-executable shows only the ways out the census needs and never DROP", () => {
+  it("plan.foreign-function-executable shows only the ways out the census needs, without DROP", () => {
     const params = {
       count: 1,
       objects: "FUNCTION ops.f() OWNER boss: app (GRANT)",
@@ -89,6 +89,7 @@ describe("messages catalog", () => {
       underived: "",
       ranges: "",
       operators: "",
+      casts: "",
       manual: "",
     }
     for (const locale of ["en", "uk"] as const) {
@@ -114,21 +115,27 @@ describe("messages catalog", () => {
       "underived",
       "ranges",
       "operators",
+      "casts",
       "manual",
     ]
     const params = {
       count: 1,
       objects: "",
       ...Object.fromEntries(groups.map((group) => [group, `<${group}>`])),
+      casts: "DROP CAST (ops.a AS ops.b);",
     }
     for (const locale of ["en", "uk"] as const) {
       const { hint } = localize(
         { code: "plan.foreign-function-executable", params },
         locale
       )
+      const lines = hint!.split("\n")
       for (const group of groups)
-        expect(hint?.split("\n"), locale).toContain(`<${group}>`)
-      expect(hint).not.toContain("DROP")
+        expect(lines, locale).toContain(params[group as "casts"])
+      // Готова команда видалення — лише для приведення: функцію видаляють словами
+      expect(lines.filter((line) => line.includes("DROP"))).toEqual([
+        params.casts,
+      ])
     }
   })
 

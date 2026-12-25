@@ -36,10 +36,11 @@ export interface ForeignFunctionRow {
   grantor: string | null
 }
 
-/** A range or an operator whose function Postgres calls without a check. */
+/** A range, an operator or a cast: Postgres may call its function unchecked. */
 export interface ForeignCallRow {
-  kind: "range" | "operator"
+  kind: "range" | "operator" | "cast"
   object: string
+  /** For a cast, the owner of a type: a cast has none, and that role may drop it. */
   owner: string
   function: string
 }
@@ -72,6 +73,8 @@ const roleSql = (oid: string): string =>
  * - Функції діапазону й оператора судяться без суб'єктів: Postgres кличе їх,
  *   не звіряючи `EXECUTE`. Пара оператора — бо планувальник підставляє її
  *   функцію замість його власної.
+ * - Функцію приведення судимо без суб'єктів, бо Postgres не всюди звіряє її
+ *   `EXECUTE`. Власник — того з типів, що не вбудований.
  * - Функцію тимчасової схеми, і чужої сесії теж, рахуємо навмисно: прямий виклик
  *   спиняє `USAGE`, але вже розібраний вираз його не звіряє, а `EXECUTE` звіряє.
  */
@@ -136,11 +139,20 @@ WITH RECURSIVE nsp AS (
   LEFT JOIN pg_catalog.pg_operator n ON n.oid = o.oprnegate
   JOIN outside f ON f.oid IN (o.oprrest, o.oprjoin, o.oprcode, c.oprcode, n.oprcode)
   WHERE o.oprrest <> 0 OR o.oprjoin <> 0
+), cast_rows AS (
+  SELECT 'cast' AS kind,
+         pg_catalog.format('(%s AS %s)', s.oid::pg_catalog.regtype, t.oid::pg_catalog.regtype) AS object,
+         ${roleSql("CASE WHEN s.typnamespace = 'pg_catalog'::pg_catalog.regnamespace THEN t.typowner ELSE s.typowner END")} AS owner,
+         f.name AS function
+  FROM pg_catalog.pg_cast c JOIN outside f ON f.oid = c.castfunc
+  JOIN pg_catalog.pg_type s ON s.oid = c.castsource
+  JOIN pg_catalog.pg_type t ON t.oid = c.casttarget
 )
 SELECT x.row FROM (
   SELECT pg_catalog.to_jsonb(q) AS row FROM function_rows q
   UNION ALL SELECT pg_catalog.to_jsonb(q) FROM range_rows q
   UNION ALL SELECT pg_catalog.to_jsonb(q) FROM operator_rows q
+  UNION ALL SELECT pg_catalog.to_jsonb(q) FROM cast_rows q
 ) x
 ORDER BY coalesce(x.row->>'object', x.row->>'function') COLLATE "C", x.row::text COLLATE "C"`
 
@@ -239,7 +251,7 @@ export function foreignExecuteDiagnostic(
   const commanded = (r: ForeignExecuteRow) =>
     r.kind === "function"
       ? r.source !== "superuser" && r.source !== "underived"
-      : r.kind === "operator"
+      : r.kind !== "range"
   return applyDiagnostic("plan.foreign-function-executable", severity, {
     count: objects.size,
     objects: block(
@@ -278,6 +290,7 @@ export function foreignExecuteDiagnostic(
         (o) => `ALTER OPERATOR ${o} SET (RESTRICT = NONE, JOIN = NONE);`
       )
     ),
+    casts: block(objectsOf("cast").map((o) => `DROP CAST ${o};`)),
     manual: block(
       shown
         .filter((r, i) => commanded(r) && !ready.includes(rows[i]!))

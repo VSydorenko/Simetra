@@ -428,6 +428,62 @@ describe("functions Postgres calls without a check of EXECUTE", () => {
       ])
     })
   )
+
+  /** Тип поза текою, що належить `owner`, і функція його приведення до числа. */
+  const level = (owner: string) => `
+    CREATE TYPE fx_ops.lvl AS ENUM ('a');
+    ${loud("lvl_int", "l fx_ops.lvl", "integer", "1")}
+    CREATE CAST (fx_ops.lvl AS integer) WITH FUNCTION fx_ops.lvl_int(fx_ops.lvl) AS IMPLICIT;
+    ALTER TYPE fx_ops.lvl OWNER TO ${owner};`
+
+  it("refuses a cast by its function, with EXECUTE closed to every role", () =>
+    scenario(["stranger", "applier"], async (client, [stranger, applier]) => {
+      await client.query(`
+        ${level(stranger!)}
+        ${loud("int_lvl", "i integer", "fx_ops.lvl", "'a'::fx_ops.lvl")}
+        CREATE CAST (integer AS fx_ops.lvl) WITH FUNCTION fx_ops.int_lvl(integer);
+        -- Без функції, з функцією теки й розширення рядка немає
+        CREATE CAST (fx_ops.lvl AS varchar) WITH INOUT;
+        CREATE FUNCTION fx_app.lvl_big(fx_ops.lvl) RETURNS bigint LANGUAGE sql AS 'SELECT 1::bigint';
+        ALTER FUNCTION fx_app.lvl_big(fx_ops.lvl) OWNER TO ${applier};
+        CREATE CAST (fx_ops.lvl AS bigint) WITH FUNCTION fx_app.lvl_big(fx_ops.lvl);
+        CREATE FUNCTION fx_ops.ext(fx_ops.lvl) RETURNS smallint LANGUAGE sql AS 'SELECT 1::smallint';
+        ALTER EXTENSION plpgsql ADD FUNCTION fx_ops.ext(fx_ops.lvl);
+        CREATE CAST (fx_ops.lvl AS smallint) WITH FUNCTION fx_ops.ext(fx_ops.lvl);`)
+      // Власник — того з типів, що не вбудований: він приведення й видаляє
+      expect(await census(client, applier)).toEqual([
+        {
+          kind: "cast",
+          object: "(fx_ops.lvl AS integer)",
+          owner: stranger,
+          function: "fx_ops.lvl_int(fx_ops.lvl)",
+        },
+        {
+          kind: "cast",
+          object: "(integer AS fx_ops.lvl)",
+          owner: stranger,
+          function: "fx_ops.int_lvl(integer)",
+        },
+      ])
+    }))
+
+  it("refuses the cast of a foreign key whose parent is outside and not owned by a subject", () =>
+    scenario(["stranger", "applier"], async (client, [stranger, applier]) => {
+      await client.query(`
+        ${level(stranger!)}
+        CREATE TABLE fx_ops.parent (id integer PRIMARY KEY);
+        CREATE TABLE fx_app.child (l fx_ops.lvl REFERENCES fx_ops.parent (id));
+        ALTER TABLE fx_ops.parent OWNER TO ${stranger};
+        ALTER TABLE fx_app.child OWNER TO ${applier};`)
+      const rows = await census(client, applier)
+      expect(facts(rows)).toEqual([])
+      expect(calls(rows)).toEqual([
+        ["(fx_ops.lvl AS integer)", "fx_ops.lvl_int(fx_ops.lvl)"],
+      ])
+      expect(foreignExecuteDiagnostic(rows, "error")!.params!.casts).toBe(
+        "DROP CAST (fx_ops.lvl AS integer);"
+      )
+    }))
 })
 
 describe("the commands of the refusal", () => {

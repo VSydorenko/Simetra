@@ -71,9 +71,14 @@ const FOREIGN_EXECUTE_EXITS: readonly {
     uk: "Зніміть в операторів функції оцінки, від власника оператора чи суперкористувача",
   },
   {
+    param: "casts",
+    en: "If no other program uses these casts, drop them, as the owner of one of the two types or a superuser. To move the function into the folder is not enough: the platform does not manage casts, so plan refuses one that calls a function of the folder",
+    uk: "Якщо жодна інша програма цих приведень не використовує, видаліть їх, від власника одного з двох типів або суперкористувача. Перенести функцію в теку не досить: приведень платформа не веде, тож plan відмовляє тому, що кличе функцію теки",
+  },
+  {
     param: "manual",
-    en: "A name above has a control character, shown as \\uXXXX, so no command is printed for these objects. Write it by hand, with the real name: revoke EXECUTE (for PUBLIC, first grant it to the role of the program that needs the function) or the membership, give the function another owner, or set RESTRICT and JOIN of the operator to NONE",
-    uk: "Назва вище має керівний символ, показаний як \\uXXXX, тож готової команди для цих об'єктів немає. Складіть її вручну зі справжньою назвою: відкличте EXECUTE (для PUBLIC спершу дайте його ролі програми, якій функція потрібна) чи членство, передайте функцію іншому власнику або поставте RESTRICT і JOIN оператора в NONE",
+    en: "A name above has a control character, shown as \\uXXXX, so no command is printed for these objects. Write it by hand, with the real name: revoke EXECUTE (for PUBLIC, first grant it to the role of the program that needs the function) or the membership, give the function another owner, set RESTRICT and JOIN of the operator to NONE, or drop the cast",
+    uk: "Назва вище має керівний символ, показаний як \\uXXXX, тож готової команди для цих об'єктів немає. Складіть її вручну зі справжньою назвою: відкличте EXECUTE (для PUBLIC спершу дайте його ролі програми, якій функція потрібна) чи членство, передайте функцію іншому власнику, поставте RESTRICT і JOIN оператора в NONE або видаліть приведення",
   },
 ]
 
@@ -6625,12 +6630,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: (p) =>
         [
-          "No role that runs SQL of the folder, except an external one, may execute a function outside it, and no range or operator may call one unchecked. Another program may depend on these objects, so the platform changed nothing: pick a way out for each and run the command again. A function that the compiler accepts (LANGUAGE sql or plpgsql, only allowed statements in the body) can be moved into the folder. A function nobody needs is removed by its owner, the owner of its schema or a superuser. Run a command on a function as its owner, or as a superuser where it has SET ROLE or the owner is another role.",
+          "No role that runs SQL of the folder, except an external one, may execute a function outside it, and no range, operator or cast may call one unchecked. Another program may depend on these objects, so the platform changed nothing: pick a way out for each and run the command again. A function that the compiler accepts (LANGUAGE sql or plpgsql, only allowed statements in the body) can be moved into the folder. A function nobody needs is removed by its owner, the owner of its schema or a superuser. Run a command on a function as its owner, or as a superuser where it has SET ROLE or the owner is another role.",
           ...foreignExecuteExits(p, "en"),
         ].join("\n"),
       uk: (p) =>
         [
-          "Жодна роль, під якою йде SQL теки, крім зовнішньої, не може виконувати функцію поза текою, а діапазон чи оператор — кликати її без звірки. Від цих об'єктів може залежати інша програма, тож платформа нічого не змінила: оберіть вихід для кожного й повторіть команду. У теку можна перенести функцію, яку приймає компілятор (мова sql або plpgsql, у тілі лише дозволені оператори). Непотрібну функцію видаляє її власник, власник її схеми або суперкористувач. Команду над функцією виконуйте від її власника, а де є SET ROLE чи власник інший — від суперкористувача.",
+          "Жодна роль, під якою йде SQL теки, крім зовнішньої, не може виконувати функцію поза текою, а діапазон, оператор чи приведення — кликати її без звірки. Від цих об'єктів може залежати інша програма, тож платформа нічого не змінила: оберіть вихід для кожного й повторіть команду. У теку можна перенести функцію, яку приймає компілятор (мова sql або plpgsql, у тілі лише дозволені оператори). Непотрібну функцію видаляє її власник, власник її схеми або суперкористувач. Команду над функцією виконуйте від її власника, а де є SET ROLE чи власник інший — від суперкористувача.",
           ...foreignExecuteExits(p, "uk"),
         ].join("\n"),
     },

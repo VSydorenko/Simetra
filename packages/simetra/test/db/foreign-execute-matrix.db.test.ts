@@ -20,9 +20,10 @@ import {
 /**
  * Матриця рядка «функція» перепису `EXECUTE` (спека
  * `2026-12-25-sql-origin-design.md` §5.1): місце × спосіб × суб'єкт. Доводить
- * інваріант «порожній перепис — функція поза текою не виконується» і контроль
+ * інваріант «без рядка „функція“ функція поза текою не виконується» і контроль
  * до нього: з правом суб'єкта вона виконується в кожній клітинці. Самі рядки
- * перепису, діапазон і оператор з функцією оцінки — `foreign-execute.db.test.ts`.
+ * перепису, діапазон, приведення й оператор з функцією оцінки —
+ * `foreign-execute.db.test.ts`.
  *
  * DB-рівень: де Postgres звіряє `EXECUTE`, знає лише сервер. База одна на
  * файл, і стани різняться тільки грантом. Кожен виклик — нова сесія: інакше
@@ -219,6 +220,8 @@ const SINGLE: Record<string, Cell> = {
     run: "SELECT app.by_fin(1)",
     runs: "fin",
   },
+  // Клітинки з приведенням тримає ще й рядок `cast`, незалежно від сервера: він
+  // суб'єктів не має, тож у переписі стоїть і тоді, коли `EXECUTE` закрито
   "cast in a foreign key, insert": {
     right: "owner",
     build: `CREATE TABLE app.parent (id integer PRIMARY KEY); INSERT INTO app.parent VALUES (1);
@@ -250,6 +253,12 @@ const CELLS: Record<string, Cell> = {
   ),
   ...SINGLE,
 }
+
+/** Рядки приведень `OUTSIDE`: від `EXECUTE` вони не залежать. */
+const CASTS = [
+  ["cast", "(ops.lvl AS integer)", "ops.lvl_int(ops.lvl)"],
+  ["cast", "(ops.lvl AS json)", "ops.lvl_json(ops.lvl)"],
+]
 
 const database = testDatabaseName("matrix")
 
@@ -370,7 +379,9 @@ describe("the census against the calls Postgres makes", () => {
         (tx) => foreignExecute(tx, ["app"])
       )
       return rows.map((r) =>
-        r.kind === "function" ? [r.function, r.subject, r.source] : r
+        r.kind === "function"
+          ? [r.function, r.subject, r.source]
+          : [r.kind, r.object, r.function]
       )
     } finally {
       await client.end()
@@ -378,26 +389,27 @@ describe("the census against the calls Postgres makes", () => {
   }
 
   it.each(SUBJECTS)(
-    "%s: a function runs in every cell with the right and in none with an empty census",
+    "%s: a function runs in every cell with the right and in none without a function row",
     async (subject) => {
       await admin.query(
         `GRANT EXECUTE ON ALL ROUTINES IN SCHEMA ops TO ${subject}`
       )
-      expect(await census()).toEqual(
-        [
+      expect(await census()).toEqual([
+        ...CASTS,
+        ...[
           "ops.eq(integer,integer)",
           "ops.fin(integer)",
           "ops.hit(integer)",
           "ops.lvl_int(ops.lvl)",
           "ops.lvl_json(ops.lvl)",
           "ops.step(integer,integer)",
-        ].map((f) => [f, subject, "grant"])
-      )
+        ].map((f) => [f, subject, "grant"]),
+      ])
       const open = await runCells(subject)
       await admin.query(
         `REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA ops FROM ${subject}`
       )
-      expect(await census()).toEqual([])
+      expect(await census()).toEqual(CASTS)
       const closed = await runCells(subject)
 
       // Неможливі клітинки: роль, що застосовує, має `BYPASSRLS`, тож політики

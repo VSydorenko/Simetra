@@ -65,6 +65,7 @@ const GRANTOR = testRoleName("exits_grantor")
 
 const OPS = quoteIdent('Ops."x"')
 const FN = quoteIdent(`Do.It's "now"`)
+const LVL = quoteIdent(`Lvl.It's "now"`)
 /** Тезка функції поза текою на шляху сесії, що виконує команди. */
 const DECOY = "decoy"
 
@@ -91,7 +92,10 @@ beforeAll(async () => {
      GRANT USAGE ON SCHEMA ${DECOY} TO PUBLIC;
      ${closed(STRANGER, `${DECOY}.${FN}`)}
      CREATE OPERATOR ${DECOY}.=== (LEFTARG = integer, RIGHTARG = integer, FUNCTION = pg_catalog.int4eq);
-     ALTER OPERATOR ${DECOY}.=== (integer, integer) OWNER TO ${STRANGER};`
+     ALTER OPERATOR ${DECOY}.=== (integer, integer) OWNER TO ${STRANGER};
+     CREATE TYPE ${DECOY}.${LVL} AS ENUM ('a');
+     CREATE CAST (${DECOY}.${LVL} AS integer) WITH INOUT;
+     ALTER TYPE ${DECOY}.${LVL} OWNER TO ${STRANGER};`
   )
 }, 120_000)
 
@@ -242,9 +246,21 @@ const EXITS: Exit[] = [
       ALTER OPERATOR ${OPS}.=== (integer, integer) OWNER TO ${STRANGER};`,
     as: STRANGER,
   },
+  {
+    name: "a cast: the owner of its type drops it",
+    because: "CAST",
+    setup: `CREATE TYPE ${OPS}.${LVL} AS ENUM ('a');
+      CREATE FUNCTION ${OPS}.${FN}(${OPS}.${LVL}) RETURNS integer
+        LANGUAGE sql IMMUTABLE AS 'SELECT 1';
+      REVOKE EXECUTE ON FUNCTION ${OPS}.${FN}(${OPS}.${LVL}) FROM PUBLIC;
+      ALTER FUNCTION ${OPS}.${FN}(${OPS}.${LVL}) OWNER TO ${STRANGER};
+      CREATE CAST (${OPS}.${LVL} AS integer) WITH FUNCTION ${OPS}.${FN}(${OPS}.${LVL});
+      ALTER TYPE ${OPS}.${LVL} OWNER TO ${STRANGER};`,
+    as: STRANGER,
+  },
 ]
 
-/** Вид об'єкта для діапазону й оператора, джерела права — для функції. */
+/** Вид об'єкта для діапазону, оператора й приведення, джерела права — для функції. */
 const reasons = (objects: string): string[] => [
   ...new Set(
     objects
@@ -336,6 +352,38 @@ describe("every way out leads to a plan that passes", () => {
       expect((await plan(ownerLoginOf(url), moved)).status).toBe("planned")
     } finally {
       await query(ownerLoginOf(url), "DROP SCHEMA ops CASCADE")
+    }
+  })
+
+  // Двигун приведень не веде, тож «перенести в теку» виходом для них не є
+  it("a cast is still refused with its function in the folder, until it is dropped", async () => {
+    const definition =
+      "CREATE FUNCTION ops.f(d date) RETURNS integer LANGUAGE sql IMMUTABLE SET search_path = '' AS 'SELECT 1';"
+    const moved = await compiled({
+      [NOTES]: notes(),
+      "sql/ops/f.sql": definition,
+    })
+    await query(
+      ownerLoginOf(url),
+      `CREATE SCHEMA ops; ${definition} REVOKE EXECUTE ON FUNCTION ops.f(date) FROM PUBLIC;`
+    )
+    await query(
+      asSuperuser(url),
+      "CREATE CAST (date AS integer) WITH FUNCTION ops.f(date)"
+    )
+    try {
+      expect(
+        reasons(
+          String(params(await plan(ownerLoginOf(url), model), CODE)[0]!.objects)
+        )
+      ).toContain("CAST")
+      expect(errors(await plan(ownerLoginOf(url), moved))).toEqual([
+        "engine.unmodeled-class",
+      ])
+      await query(asSuperuser(url), "DROP CAST (date AS integer)")
+      expect((await plan(ownerLoginOf(url), moved)).status).toBe("planned")
+    } finally {
+      await query(asSuperuser(url), "DROP SCHEMA ops CASCADE")
     }
   })
 })

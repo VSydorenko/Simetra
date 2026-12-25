@@ -27,6 +27,7 @@ const EMPTY = {
   underived: "",
   ranges: "",
   operators: "",
+  casts: "",
   manual: "",
 }
 
@@ -115,6 +116,16 @@ describe("foreignExecuteDiagnostic", () => {
           "ALTER OPERATOR ops.=(integer,integer) SET (RESTRICT = NONE, JOIN = NONE);",
       },
     ],
+    [
+      "a cast",
+      {
+        kind: "cast",
+        object: "(ops.lvl AS integer)",
+        owner: "boss",
+        function: "ops.f(ops.lvl)",
+      },
+      { casts: "DROP CAST (ops.lvl AS integer);" },
+    ],
   ])("groups the way out of %s", (_name, row, expected) => {
     expect(paramsOf(row)).toMatchObject({ ...EMPTY, ...expected })
   })
@@ -134,6 +145,16 @@ describe("foreignExecuteDiagnostic", () => {
       "an operator",
       "operators",
       { kind: "operator", object: '"a\nb".=', owner: "boss", function: "f()" },
+    ],
+    [
+      "a cast",
+      "casts",
+      {
+        kind: "cast",
+        object: '("a\nb" AS integer)',
+        owner: "boss",
+        function: "f()",
+      },
     ],
   ])(
     "prints no command for a control character in the name of %s",
