@@ -400,7 +400,10 @@ export function existingForm(
     hold(mutation)
     void mutation.settled.then((result) => {
       // Відмову з її діями показує журнал; успіх — бухгалтерія чернетки.
-      if (!result.ok) return
+      if (!result.ok) {
+        if (own === mutation) transition(() => apply({ type: "refused" }))
+        return
+      }
       transition(() => {
         // База — версія й епоха власного запису, а не показаного рядка: той міг
         // уже нести чужу зміну (#1150, #1176). Базу, яку під час запису

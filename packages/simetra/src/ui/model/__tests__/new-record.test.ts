@@ -463,6 +463,29 @@ describe("наслідок невідомий", () => {
   })
 })
 
+describe("відмова поля", () => {
+  it("набране під час створення проблеми не ховає; пізніша правка знімає", async () => {
+    const o = opened()
+    const problem: CommandError = {
+      code: "command.invalid",
+      path: "title",
+      pathKind: "attribute",
+      fate: "not_applied",
+    }
+    type(o.form, "title", "bad")
+    o.form.save()
+    type(o.form, "title", "still typing")
+    await o.writer.attempts[0]!.refuse("failed", problem)
+    expect(o.form.getState()).toMatchObject({
+      stage: "new",
+      error: problem,
+      fieldErrors: { title: problem },
+    })
+    type(o.form, "title", "good")
+    expect(o.form.getState().error).toBeUndefined()
+  })
+})
+
 describe("відмова до сервера", () => {
   it.each([
     ["refused", new DataError("data.journal-full", what`full`)],

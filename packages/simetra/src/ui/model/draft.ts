@@ -53,6 +53,11 @@ export interface Draft {
   readonly revision: number
   /** The revision the last attempt was sent with. */
   readonly sent: number
+  /**
+   * The revision the draft had when the refusal of the last attempt came;
+   * `undefined` — none came yet. An edit made before it did not answer it.
+   */
+  readonly refused: number | undefined
   /** The generation of the draft: an answer to an attempt of an older one is ignored. */
   readonly generation: number
 }
@@ -70,6 +75,8 @@ export type DraftEvent =
     }
   /** An attempt leaves with every edit made so far. */
   | { readonly type: "sent" }
+  /** The last attempt was refused, and the user can see it from now on. */
+  | { readonly type: "refused" }
   /** An attempt succeeded: {@link Draft.generation} and {@link Draft.sent} as they were when it left. */
   | {
       readonly type: "confirmed"
@@ -104,6 +111,7 @@ export const freshDraft = (generation: number): Draft => ({
   base: undefined,
   revision: 0,
   sent: 0,
+  refused: undefined,
   generation,
 })
 
@@ -129,7 +137,9 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
       }
     }
     case "sent":
-      return { ...draft, sent: draft.revision }
+      return { ...draft, sent: draft.revision, refused: undefined }
+    case "refused":
+      return { ...draft, refused: draft.revision }
     case "confirmed": {
       if (event.generation !== draft.generation) return draft
       // Успіх ревізії A: поля, змінені після A, лишаються над новою базою.
@@ -240,7 +250,7 @@ export interface DraftView {
   readonly fieldErrors: Readonly<Record<string, CommandError>>
   /**
    * The refusal of the last save, when it has one; none once the field it is
-   * about was edited after that save.
+   * about was edited after the refusal came.
    */
   readonly error?: CardWriteError
   /** «Save» is allowed now. */
@@ -324,9 +334,11 @@ export function problemsOf(
   // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
   if (failure?.code !== "command.invalid" || failure.pathKind !== "attribute")
     return { fieldErrors: codecErrors, error: failure, codec }
-  // Правка після спроби знімає проблему поля з показу: сервер судив не її.
+  // Знімає проблему лише правка після приходу відмови: набране, доки запис
+  // летів, на неї не відповідає, і без показу людина не знала б причини.
   const { path } = failure
-  if ((draft.fields[path]?.revision ?? 0) > draft.sent)
+  const { refused } = draft
+  if (refused !== undefined && (draft.fields[path]?.revision ?? 0) > refused)
     return { fieldErrors: codecErrors, error: undefined, codec }
   return {
     fieldErrors: { [path]: failure, ...codecErrors },

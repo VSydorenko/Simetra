@@ -333,6 +333,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
           )
           return wrote(result.key, { generation, sent, values })
         }
+        apply({ type: "refused" })
         const status = mutationStatus(mutation)
         const { error } = result
         const fate = "fate" in error ? error.fate : undefined
