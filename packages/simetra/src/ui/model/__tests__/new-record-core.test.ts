@@ -373,6 +373,28 @@ describe("невідомий наслідок", () => {
   })
 })
 
+describe("закриття рантайму", () => {
+  it("після відмови: введене зникає в самому сповіщенні про закриття", async () => {
+    const o = await opened()
+    type(o.form, "title", "secret")
+    o.refuse({ code: "command.busy", fate: "not_applied" })
+    await o.save()
+    o.runtime.dispose()
+    expect(o.heard.at(-1)).toBe("final/purged")
+    expect(o.form.getState()).toMatchObject({ values: {}, canSave: false })
+  })
+
+  it("під час запису: теж", async () => {
+    const o = await opened()
+    type(o.form, "title", "secret")
+    o.wire.hold = true
+    o.form.save()
+    o.runtime.dispose()
+    await settle()
+    expect(o.form.getState()).toMatchObject({ state: "purged", values: {} })
+  })
+})
+
 describe("корінь скоупу", () => {
   it("ключ дає сервер: після успіху форма працює з ним", async () => {
     const o = await opened(ORG)

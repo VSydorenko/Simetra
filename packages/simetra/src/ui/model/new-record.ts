@@ -13,7 +13,6 @@ import {
   problemsOf,
   reduceDraft,
   type CardDraftState,
-  type Draft,
   type DraftBase,
   type DraftEvent,
 } from "./draft"
@@ -25,6 +24,7 @@ import {
   type FormChange,
   type FormController,
   type FormReader,
+  type FormSeed,
   type FormStage,
   type FormState,
   type FormWriter,
@@ -125,6 +125,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
   // Якась спроба могла записати рядок, і доказу протилежного немає.
   let unsure = false
   let attempts = 0
+  /** The fields any attempt carried. */
+  const everSent = new Set<string>()
   /** The version the own create left; the base of the edits made after it. */
   let created: DraftBase | undefined
   const listeners = new Set<() => void>()
@@ -183,7 +185,10 @@ export function newRecord(ports: NewRecordPorts): FormController {
     unwatch =
       own === undefined || listeners.size === 0
         ? undefined
-        : onMutationStatus(own, emit)
+        : onMutationStatus(own, () => {
+            closed()
+            emit()
+          })
     const next =
       phase.stage === "existing"
         ? listeners.size > 0
@@ -194,13 +199,28 @@ export function newRecord(ports: NewRecordPorts): FormController {
           ? phase.reader
           : undefined
     if (next === held) return
+    let after: (() => void) | undefined
+    try {
+      after = next?.subscribe(() => {
+        look()
+        emit()
+      })
+    } catch (error) {
+      // Місця для вигляду картки немає: читання не вдалось, і людина може
+      // просити його ще раз. Помилку наявного рядка дістає викликач.
+      if (phase.stage !== "checking" || !isViewsLimit(error)) throw error
+      return
+    }
     held = next
-    const before = release
-    release = next?.subscribe(() => {
-      look()
-      emit()
-    })
-    before?.()
+    release?.()
+    release = after
+    // Без підписника картка могла застаріти: старе «прочитано» вже не доказ.
+    if (
+      next === undefined &&
+      phase.stage === "checking" &&
+      phase.read === "answered"
+    )
+      phase = { ...phase, read: "failed" }
   }
   function enterPhase(next: Phase) {
     phase = next
@@ -228,18 +248,28 @@ export function newRecord(ports: NewRecordPorts): FormController {
     enterPhase({ stage: "final", purged: true })
   }
 
+  /** A close drops the own refusal out of the journal: the form ends with it. */
+  function closed() {
+    const status = statusNow()
+    if (
+      (status?.state === "refused" || status?.state === "dropped") &&
+      status.error.code.startsWith("command.")
+    )
+      transition(purge)
+  }
+
   async function read(from: Omit<Phase & { stage: "checking" }, "read">) {
     const reading = { ...from, read: "reading" } as const
     enterPhase(reading)
-    const answer = await from.reader.reread()
+    const answer =
+      held === from.reader ? await from.reader.reread() : "not-read"
     if (phase !== reading) return
     transition(() => {
       if (answer === "closed") return purge()
-      enterPhase({
-        ...from,
-        read: answer === "read" ? "answered" : "failed",
-      })
+      // Судимо, доки картку ще тримає сама перевірка, і лише тоді відпускаємо.
+      phase = { ...from, read: answer === "read" ? "answered" : "failed" }
       look()
+      follow()
     })
   }
 
@@ -269,6 +299,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
       ? {
           draft,
           clash: created === undefined && Object.keys(draft.fields).length > 0,
+          fixed: new Set<string>(),
         }
       : found("values" in row ? row.values : {})
     transition(() => {
@@ -281,20 +312,29 @@ export function newRecord(ports: NewRecordPorts): FormController {
   }
 
   /** The edits over a row that an attempt of unknown fate may have written. */
-  function found(row: Values): { draft: Draft; clash: boolean } {
+  function found(row: Values): FormSeed {
     const later = Object.values(draft.fields).some(
       ({ revision }) => revision > draft.sent
     )
     // Єдина спроба, і чернетка від неї не змінилась: рядок — її.
     if (attempts === 1 && !later)
-      return { draft: freshDraft(draft.generation + 1), clash: false }
+      return {
+        draft: freshDraft(draft.generation + 1),
+        clash: false,
+        fixed: new Set(),
+      }
     let next = freshDraft(draft.generation + 1)
+    const fixed = new Set<string>()
     for (const [field, value] of Object.entries({
+      // Послане раніше, а тепер прибране: людина лишила поле порожнім.
+      ...Object.fromEntries([...everSent].map((name) => [name, null])),
       ...initial,
       ...draftValues(draft),
     })) {
-      if (!updatable.has(field) || field === carrier) continue
+      if (field === carrier) continue
       if (Object.hasOwn(row, field) && same(row[field], value)) continue
+      // Такого поля вже не записати, але різницю людина мусить побачити.
+      if (!updatable.has(field)) fixed.add(field)
       const error = draft.fields[field]?.error
       next = reduceDraft(next, {
         type: "edit",
@@ -304,7 +344,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         base: undefined,
       })
     }
-    return { draft: next, clash: Object.keys(next.fields).length > 0 }
+    return { draft: next, clash: Object.keys(next.fields).length > 0, fixed }
   }
 
   function send() {
@@ -317,6 +357,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
     const values = { ...initial, ...draftValues(draft) }
     const mutation = writer.create(key, values)
     attempts++
+    for (const field of Object.keys(values)) everSent.add(field)
     judged = false
     hold(mutation)
     void mutation.settled.then((result) => {
@@ -337,12 +378,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
         const status = mutationStatus(mutation)
         const { error } = result
         const fate = "fate" in error ? error.fate : undefined
-        // Рантайм закрито: відмова поза журналом із кодом сервера.
-        if (
-          (status.state === "refused" || status.state === "dropped") &&
-          error.code.startsWith("command.")
-        )
-          return purge()
+        closed()
+        if (own !== mutation) return
         if (fate === "applied")
           return wrote(undefined, { generation, sent, values })
         if (status.state === "unknown") {
@@ -385,7 +422,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
     apply({ type: "confirmed", generation, sent, base: created })
     const known = key ?? answered
     if (known === undefined) {
-      under = {}
+      under = values
       forget()
       return enterPhase({ stage: "final" })
     }
@@ -518,6 +555,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
       if (first) {
         follow()
         look()
+        closed()
         heard = getState()
       }
       return () => {
@@ -553,6 +591,9 @@ function shownState(
     return "failed"
   return attempt
 }
+
+const isViewsLimit = (error: unknown) =>
+  error instanceof Error && "code" in error && error.code === "data.views-limit"
 
 /** Whether two values of a field are written the same. */
 const same = (a: unknown, b: unknown) =>

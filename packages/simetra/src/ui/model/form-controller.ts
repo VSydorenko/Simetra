@@ -159,15 +159,22 @@ export interface ExistingForm extends FormController {
   ): readonly FormAnswer[]
 }
 
+/** What the form of an existing row starts with. */
+export interface FormSeed {
+  readonly draft: Draft
+  /** The edits differ from the row, and no base says who is newer. */
+  readonly clash: boolean
+  /** The edits no update may write: shown as a difference, then dropped. */
+  readonly fixed: ReadonlySet<string>
+}
+
 /** The form of an existing row; `seed` — the edits it starts with. */
 export function existingForm(
   ports: { readonly reader: FormReader; readonly writer: FormWriter },
-  seed: { readonly draft: Draft; readonly clash: boolean } = {
-    draft: freshDraft(0),
-    clash: false,
-  }
+  seed: FormSeed = { draft: freshDraft(0), clash: false, fixed: new Set() }
 ): ExistingForm {
   const { reader, writer } = ports
+  const { fixed } = seed
   let { draft, clash } = seed
   // Лише посилання на власну спробу: її стан і дії дає журнал ядра.
   let own: Mutation | undefined
@@ -290,7 +297,7 @@ export function existingForm(
             // Розбіжність без відмови в журналі знімати нічого.
             if (!clash && actions.cancel?.() !== true) return false
             clash = false
-            apply({ type: "rebase", base: seen })
+            apply({ type: "rebase", base: seen, drop: fixed })
             hold(undefined)
             return true
           }
@@ -338,6 +345,7 @@ export function existingForm(
         // Ядро судить рядок сховища, а не цей вигляд: закритому вигляду воно
         // може відповісти `ok`, хоча приймати правку нікуди.
         if (show !== "shown") return unseen(now.fieldWritable(field))
+        if (held && fixed.has(field)) return "fixed"
         if (!held) {
           const answer = now.fieldWritable(field)
           if (answer !== "ok") return answer

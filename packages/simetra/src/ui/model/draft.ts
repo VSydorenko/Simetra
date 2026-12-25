@@ -86,7 +86,12 @@ export type DraftEvent =
       readonly base: DraftBase | undefined
     }
   /** «Transfer my changes»: the user accepted the shown server row as the new base. */
-  | { readonly type: "rebase"; readonly base: DraftBase }
+  | {
+      readonly type: "rebase"
+      readonly base: DraftBase
+      /** The fields nothing can write any more: the user saw their difference. */
+      readonly drop?: ReadonlySet<string>
+    }
   /** Drops every edit and starts a new generation. */
   | { readonly type: "reset" }
 
@@ -152,8 +157,19 @@ export function reduceDraft(draft: Draft, event: DraftEvent): Draft {
         base: kept.length === 0 ? undefined : (event.base ?? draft.base),
       }
     }
-    case "rebase":
-      return { ...draft, base: event.base }
+    case "rebase": {
+      const { base, drop } = event
+      const fields = Object.fromEntries(
+        Object.entries(draft.fields).filter(
+          ([name]) => drop?.has(name) !== true
+        )
+      )
+      return {
+        ...draft,
+        fields,
+        base: Object.keys(fields).length === 0 ? undefined : base,
+      }
+    }
     case "reset":
       return freshDraft(draft.generation + 1)
   }
