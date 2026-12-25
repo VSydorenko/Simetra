@@ -5,16 +5,11 @@ import {
   type Mutation,
   type MutationResult,
 } from "simetra/data"
-import {
-  sameFieldValue,
-  type DocumentBody,
-  type DocumentBodySchemas,
-} from "simetra/model"
+import type { DocumentBody, DocumentBodySchemas } from "simetra/model"
 import {
   bodyIsRead,
-  isDocumentOf,
+  foundDocument,
   judgeBody,
-  nameOf,
   versionPairOf,
   type DocumentFields,
   type SettingsBodyBase,
@@ -206,26 +201,11 @@ export function documentActions(ports: ActionPorts): SettingsDocumentActions {
         // Рядка немає — спроба нічого не записала. Повтор один: далі вирішує
         // людина.
         if (row === "absent") return repeat ? attempt(moved, false) : result
-        if (!isDocumentOf(row, fields, kind, target)) return TAKEN
+        const found = foundDocument(row, fields, { kind, target, values })
+        if (found === "taken") return TAKEN
         const base = { ...versionPairOf(row), bodySeen: true } as const
-        const changed = Object.fromEntries(
-          [
-            [nameField, nameOf(row, fields)] as const,
-            [bodyField, row.values[bodyField.name]] as const,
-          ].flatMap(([field, stored]) =>
-            sameFieldValue(field, stored, values[field.name])
-              ? []
-              : [[field.name, values[field.name]]]
-          )
-        )
-        if (Object.keys(changed).length === 0) return { ok: true, base }
-        // Рядок, якого після створення хтось торкався, — уже не лише наша
-        // спроба: оновлення поверх нього стерло б чужий запис.
-        if (row.values[fields.createdAt] !== row.values[fields.updatedAt])
-          return TAKEN
-        return write(moved, base, (at) =>
-          writer.update(object, key, changed, at)
-        )
+        if (found === "same") return { ok: true, base }
+        return write(moved, base, (at) => writer.update(object, key, found, at))
       }
       return inTurn(key, (moved) => attempt(moved, true))
     },

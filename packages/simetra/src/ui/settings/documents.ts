@@ -2,6 +2,7 @@ import type { CardSnapshot, DataError, RowView } from "simetra/data"
 import {
   encodeAttributeValue,
   judgeDocumentBody,
+  sameFieldValue,
   standardElementId,
   type CatalogEntryAttribute,
   type CatalogIndex,
@@ -294,4 +295,34 @@ export function judgeBody(
       fate: "not_applied",
     },
   }
+}
+
+/**
+ * What the row under the key of a create means when an attempt of unknown fate
+ * may have written it: `same` — it is the document as it was sent; the fields
+ * to update — it is an earlier attempt, and the later input wins; `taken` — it
+ * is another or a deleted document, or somebody has written it since.
+ */
+export function foundDocument(
+  row: RowView,
+  fields: DocumentFields,
+  sent: {
+    readonly kind: string
+    readonly target: string
+    readonly values: Readonly<Record<string, unknown>>
+  }
+): "same" | "taken" | Readonly<Record<string, unknown>> {
+  if (!isDocumentOf(row, fields, sent.kind, sent.target)) return "taken"
+  const changed = [fields.name, fields.body].filter(
+    (field) =>
+      !sameFieldValue(field, row.values[field.name], sent.values[field.name])
+  )
+  if (changed.length === 0) return "same"
+  // Рядок, якого після створення хтось торкався, — уже не лише наша спроба:
+  // оновлення поверх нього стерло б чужий запис.
+  if (row.values[fields.createdAt] !== row.values[fields.updatedAt])
+    return "taken"
+  return Object.fromEntries(
+    changed.map(({ name }) => [name, sent.values[name]])
+  )
 }

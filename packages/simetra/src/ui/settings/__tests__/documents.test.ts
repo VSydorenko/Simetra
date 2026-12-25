@@ -9,6 +9,8 @@ import {
 import {
   documentFields,
   documentItems,
+  documentsQuery,
+  foundDocument,
   judgeBody,
   openedDocument,
   type DocumentFields,
@@ -101,6 +103,52 @@ describe("documentItems", () => {
     ["removed", { key: KEY, state: "removed" }],
   ])("leaves out a row %s", (_, one) => {
     expect(documentItems([one], fields, "note", TARGET)).toEqual([])
+  })
+})
+
+describe("documentsQuery", () => {
+  it("asks for the latest changed first", () => {
+    expect(documentsQuery(fields, "note", TARGET).orderBy).toEqual([
+      { attribute: "updatedAt", direction: "desc" },
+    ])
+  })
+})
+
+describe("foundDocument", () => {
+  const untouched = { createdAt: "t1", updatedAt: "t1" }
+  const touched = { createdAt: "t1", updatedAt: "t2" }
+  const body = note("sent")
+
+  it.each<[string, Record<string, unknown>, unknown]>([
+    ["the same content", { body, ...untouched }, "same"],
+    ["the same content written again since", { body, ...touched }, "same"],
+    [
+      "an earlier body of an own attempt",
+      { body: note("earlier"), ...untouched },
+      { body },
+    ],
+    [
+      "an earlier name of an own attempt",
+      { body, description: "Earlier", ...untouched },
+      { description: "First" },
+    ],
+    ["another body, written since", { body: note("x"), ...touched }, "taken"],
+    [
+      "another name, written since",
+      { body, description: "x", ...touched },
+      "taken",
+    ],
+    ["deleted", { body, deletionMark: true, ...touched }, "taken"],
+    ["of another kind", { body, documentKind: "other", ...untouched }, "taken"],
+    ["of another target", { body, target: KEY, ...untouched }, "taken"],
+  ])("a row %s", (_, values, expected) => {
+    expect(
+      foundDocument(row(values), fields, {
+        kind: "note",
+        target: TARGET,
+        values: { description: "First", body },
+      })
+    ).toEqual(expected)
   })
 })
 

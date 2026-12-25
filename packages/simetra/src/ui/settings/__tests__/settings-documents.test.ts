@@ -567,6 +567,17 @@ describe("creating a document", () => {
     ).toMatchObject({ ok: true })
   })
 
+  // Епоху версій клієнт дістає лише читанням: без неї бази немає звідки взяти.
+  it("before anything was read there is no base: the document is opened for it", async () => {
+    const o = await mount({ listed: false })
+    expect(await create(o, "one")).toEqual({ ok: true, base: undefined })
+    await o.open(8)
+    const { base } = o.ready()
+    expect(
+      await o.run((a) => a.save({ id: key(8), base, body: note("two") }))
+    ).toMatchObject({ ok: true })
+  })
+
   it("a lost answer: the document is found by its key, without another write", async () => {
     const o = await mount()
     o.fake.afterWrite = "lost"
