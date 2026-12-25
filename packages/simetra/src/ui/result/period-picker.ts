@@ -36,6 +36,7 @@ export interface PeriodPickerProps {
 
 type Bound = "from" | "to"
 const BOUNDS: readonly Bound[] = ["from", "to"]
+const BOUND_LABELS = { from: "period.start", to: "period.end" } as const
 
 /** Обидві видимі межі: віддаються лише разом. */
 interface Draft extends PeriodDates {
@@ -128,7 +129,7 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
         : dateRefusalText({ code: "command.invalid", reason })
     return createElement(Field, {
       key: name,
-      label: message(`period.${name}`),
+      label: message(BOUND_LABELS[name]),
       ...(refusal === undefined ? {} : { error: message(refusal) }),
       children: (control: FieldControl) =>
         createElement(DateField, {

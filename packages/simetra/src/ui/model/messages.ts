@@ -94,8 +94,8 @@ export const en = {
   "result.atLimit":
     "There are more rows, but the pages end here. Narrow the filter to see the rest.",
   "period.dates": "Dates",
-  "period.from": "From",
-  "period.to": "To",
+  "period.start": "From",
+  "period.end": "To",
   "period.today": "Today",
   "period.yesterday": "Yesterday",
   "period.thisMonth": "This month",
@@ -242,8 +242,8 @@ export const uk: Record<MessageKey, string> = {
   "result.atLimit":
     "Рядки ще є, але сторінки тут закінчуються. Звузьте відбір, щоб побачити решту.",
   "period.dates": "Дати",
-  "period.from": "Від",
-  "period.to": "До",
+  "period.start": "Від",
+  "period.end": "До",
   "period.today": "Сьогодні",
   "period.yesterday": "Учора",
   "period.thisMonth": "Цей місяць",
