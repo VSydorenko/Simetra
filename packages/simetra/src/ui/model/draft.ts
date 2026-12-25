@@ -9,6 +9,7 @@ import {
 import type { CommandError } from "simetra/model"
 import { valueShow, type ShowFacts, type ShownRow } from "./basis"
 import type { Line } from "./lines"
+import { isTabularTooLarge } from "./outcomes"
 
 /**
  * The state of a card draft (P4-D spec §5.2, `docs/architecture/page-hosts.md` «Чернетка картки»): `saving` while
@@ -398,8 +399,8 @@ export interface DraftFacts extends ShowFacts {
    * until the user accepts the row.
    */
   readonly clash?: boolean
-  /** The tabular sections of the object, where they are known. */
-  readonly sectionNames?: ReadonlySet<string>
+  /** The names a refusal of the server may give, where they are known. */
+  readonly names?: ObjectNames
 }
 
 /** The actions the core gives on the mutation a draft shows; no values of the row. */
@@ -531,30 +532,39 @@ function mutationActions(mutation: ShownMutation | undefined): DraftActions {
   }
 }
 
-const NO_NAMES: ReadonlySet<string> = new Set()
+/** The names of an object that the path of a refusal may begin with. */
+export interface ObjectNames {
+  readonly sections: ReadonlySet<string>
+  readonly fields: ReadonlySet<string>
+}
+
+const NO_NAMES: ObjectNames = { sections: new Set(), fields: new Set() }
 
 /*
- * ТЧ, про яку відмова. Судить каталог ТЧ, а не збіг із полем: ТЧ може мати
- * ім'я стандартного реквізиту. Структурний шлях веде до ТЧ лише з номером
+ * ТЧ, про яку відмова. ТЧ може мати ім'я реквізиту: тоді голий шлях — про поле,
+ * хіба що причина буває лише в ТЧ. Структурний шлях веде до ТЧ лише з номером
  * рядка: інакше це голова конверта з тим самим іменем.
  */
 function sectionAt(
   failure: CardWriteError | undefined,
-  sectionNames: ReadonlySet<string>
+  names: ObjectNames
 ): string | undefined {
   if (failure === undefined || !("path" in failure)) return undefined
-  const [head = "", line = ""] = failure.path?.split(".") ?? []
+  const [head = "", next] = failure.path?.split(".") ?? []
   const named =
-    failure.pathKind === "attribute" ||
-    (failure.pathKind === "structural" && /^\d+$/.test(line))
-  return named && sectionNames.has(head) ? head : undefined
+    failure.pathKind === "attribute"
+      ? next !== undefined ||
+        !names.fields.has(head) ||
+        isTabularTooLarge(failure)
+      : failure.pathKind === "structural" && /^\d+$/.test(next ?? "")
+  return named && names.sections.has(head) ? head : undefined
 }
 
 /** What to say about the values of `draft` after the refusal `failure`. */
 export function problemsOf(
   draft: Draft,
   failure: CardWriteError | undefined,
-  sectionNames: ReadonlySet<string> = NO_NAMES
+  names: ObjectNames = NO_NAMES
 ): {
   readonly fieldErrors: Readonly<Record<string, CommandError>>
   readonly sectionErrors: Readonly<Record<string, CardWriteError>>
@@ -572,7 +582,7 @@ export function problemsOf(
     )
   const { refused } = draft
   const none = { fieldErrors: codecErrors, sectionErrors: {}, codec }
-  const section = sectionAt(failure, sectionNames)
+  const section = sectionAt(failure, names)
   if (failure !== undefined && section !== undefined) {
     const { revision = 0 } = entryOf(draft.sections, section) ?? {}
     if (refused !== undefined && revision > refused)
@@ -610,7 +620,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
 
   const failure: CardWriteError | undefined =
     mutation !== undefined && "error" in mutation ? mutation.error : undefined
-  const problems = problemsOf(draft, failure, facts.sectionNames)
+  const problems = problemsOf(draft, failure, facts.names)
   const state: CardDraftState = show.state === "shown" ? attempt : show.state
 
   const edited = new Set(purged ? [] : Object.keys(draft.fields))

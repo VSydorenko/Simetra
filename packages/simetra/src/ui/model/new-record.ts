@@ -24,6 +24,7 @@ import {
   type CardDraftState,
   type DraftBase,
   type DraftEvent,
+  type ObjectNames,
 } from "./draft"
 import { atRisk } from "./exit"
 import {
@@ -147,7 +148,11 @@ export function newRecord(ports: NewRecordPorts): FormController {
 
   const attributes = new Map(entry.attributes.map((a) => [a.name, a]))
   const sections = entry.tabularSections
-  const sectionNames = new Set(sections.map(({ name }) => name))
+  const names: ObjectNames = {
+    sections: new Set(sections.map(({ name }) => name)),
+    fields: new Set([entry.keyName, entry.versionName, ...attributes.keys()]),
+  }
+  const catalog = { sections, names }
 
   let phase: Phase = { stage: "new" }
   let draft = freshDraft(0)
@@ -344,7 +349,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
             draft,
             clash: created === undefined && hasEdits(draft),
             fixed,
-            sections,
+            ...catalog,
             unread: { sent: under.lines },
           }
         : found("values" in row ? row.values : {}, snapshot)
@@ -386,7 +391,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         draft: freshDraft(draft.generation + 1),
         clash: false,
         fixed,
-        sections,
+        ...catalog,
         unread: { sent: draftLines() },
       }
     if (!linesRead(sections, snapshot)) return undefined
@@ -439,7 +444,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
       draft: next,
       clash: hasEdits(next),
       fixed,
-      sections,
+      ...catalog,
       unread: undefined,
     }
   }
@@ -594,14 +599,14 @@ export function newRecord(ports: NewRecordPorts): FormController {
   function checkSections(changes: readonly FormChange[]) {
     if (
       changes.every(
-        (c) => c.section === undefined || sectionNames.has(c.section)
+        (c) => c.section === undefined || names.sections.has(c.section)
       )
     )
       return
     throw new TypeError(
       `FormState.change: a change names a tabular section "${entry.kind}.${entry.name}" does not declare. ` +
         "A form edits only the sections of its object. " +
-        `Pass one of ${[...sectionNames].join(", ") || "none (the object has no sections)"} as section. (ui.form-section-unknown)`
+        `Pass one of ${[...names.sections].join(", ") || "none (the object has no sections)"} as section. (ui.form-section-unknown)`
     )
   }
 
@@ -651,7 +656,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
       judged && status !== undefined && "error" in status
         ? status.error
         : undefined,
-      sectionNames
+      names
     )
     const unsent = hasEdits(draft, attempt === "saving" ? draft.sent : 0)
     const blocked = linesBlock()

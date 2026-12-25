@@ -462,6 +462,7 @@ describe("проблеми рядків", () => {
 
   it.each([
     ["рядок", invalid("lines.0.qty")],
+    ["ТЧ цілою", invalid("lines")],
     ["структурний шлях рядка", invalid("lines.0.qty", "structural")],
     ["велика ТЧ", { ...invalid("lines"), reason: "tabular-too-large" }],
   ])("відмова сервера (%s) стоїть над ТЧ без номера", async (_, error) => {
@@ -481,18 +482,32 @@ describe("проблеми рядків", () => {
     expect(o.form.getState().error).toBeUndefined()
   })
 
-  it("куди поставити відмову, вирішує каталог ТЧ, а не ім'я поля", async () => {
-    const o = opened(
-      catalogEntry({
-        tabularSections: [catalogEntrySection({ name: "title" })],
-      })
-    )
-    type(o.form, "title", "sent")
-    o.form.save()
-    await o.writer.attempts[0]!.refuse("failed", invalid("title.3.qty"))
-    expect(linesOf(o.form, "title").error).toMatchObject({ path: "title" })
-    expect(o.form.getState().fieldErrors).toEqual({})
-  })
+  it.each([
+    ["голий шлях", invalid("title"), "поле"],
+    ["рядок", invalid("title.3.qty"), "ТЧ"],
+    ["велика ТЧ", { ...invalid("title"), reason: "tabular-too-large" }, "ТЧ"],
+  ])(
+    "ТЧ з іменем поля, %s: відмова стоїть на своєму місці",
+    async (_, error, where) => {
+      const o = opened(
+        catalogEntry({
+          tabularSections: [catalogEntrySection({ name: "title" })],
+        })
+      )
+      type(o.form, "title", "sent")
+      o.form.save()
+      await o.writer.attempts[0]!.refuse("failed", error)
+      const about = { ...error, path: "title" }
+      const onField = where === "поле"
+      expect(linesOf(o.form, "title").error).toEqual(
+        onField ? undefined : about
+      )
+      expect(o.form.getState().fieldErrors).toEqual(
+        onField ? { title: about } : {}
+      )
+      expect(o.form.getState().error).toEqual(about)
+    }
+  )
 })
 
 /** Друга спроба після загубленої: знайдений рядок порівнюють із чернеткою. */

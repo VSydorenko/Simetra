@@ -27,6 +27,7 @@ import {
   type DraftSection,
   type DraftView,
   type LineEdit,
+  type ObjectNames,
 } from "./draft"
 import { atRisk, type ExitRisk } from "./exit"
 import { compareLines, type LinesComparison } from "./lines"
@@ -292,6 +293,7 @@ export interface FormSeed {
   readonly fixed: ReadonlySet<string>
   /** The tabular sections of the object. */
   readonly sections: readonly CatalogEntrySection[]
+  readonly names?: ObjectNames
   /** The lines the write left are not read yet. */
   readonly unread: UnreadLines | undefined
 }
@@ -339,8 +341,7 @@ export function existingForm(
   }
 ): ExistingForm {
   const { reader, writer } = ports
-  const { fixed, sections } = seed
-  const sectionNames = new Set(sections.map(({ name }) => name))
+  const { fixed, sections, names } = seed
   let { draft, clash, unread } = seed
   let leftOut: readonly LeftOut[] = []
   // Лише посилання на власну спробу: її стан і дії дає журнал ядра.
@@ -357,7 +358,7 @@ export function existingForm(
     editable: snapshot.editable,
     own: status,
     clash,
-    sectionNames,
+    ...(names === undefined ? {} : { names }),
   })
 
   let last:
