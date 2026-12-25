@@ -1,11 +1,12 @@
 import {
   EXPRESSION_WORDS,
   KIND_REGISTRY,
-  SUM_MAX,
   attributeGroupable,
   filterCollator,
+  measureClosure,
   parseExpression,
   walkExpr,
+  withinAggregateLimit,
   type Expr,
   type FieldDescriptor,
   type FilterCollator,
@@ -123,22 +124,6 @@ function componentsOf(report: Report, targets: Targets) {
   )
 }
 
-/** Показники, з яких рахуються `ids`, разом із ними самими. */
-function closureOf(
-  ids: readonly string[],
-  components: ReadonlyMap<string, readonly string[]>
-): Set<string> {
-  const seen = new Set<string>()
-  const queue = [...ids]
-  while (queue.length > 0) {
-    const id = queue.pop()!
-    if (seen.has(id)) continue
-    seen.add(id)
-    queue.push(...(components.get(id) ?? []))
-  }
-  return seen
-}
-
 function measureDiagnostics(
   file: string,
   report: Report,
@@ -154,7 +139,11 @@ function measureDiagnostics(
         })
       )
     }
-    if (closureOf(components.get(measure.id!)!, components).has(measure.id!)) {
+    const closure = measureClosure(
+      components.get(measure.id!)!,
+      (id) => components.get(id) ?? []
+    )
+    if (closure.has(measure.id!)) {
       found.push(
         diagnostic("report.formula-cycle", file, `/measures/${i}/formula`, {
           name: measure.name,
@@ -184,15 +173,17 @@ function aggregateLimitDiagnostics(
         targets(`${at}/order/${i}/by`, "report.order")
       ),
     ]
-    const aggregates = new Set(
-      [...closureOf(named, components)].flatMap((id) => {
+    const within = withinAggregateLimit(
+      named,
+      (id) => components.get(id) ?? [],
+      (id) => {
         const measure = byId.get(id)
         return measure === undefined || "formula" in measure
-          ? []
-          : [JSON.stringify([measure.source, measure.resource, measure.value])]
-      })
+          ? undefined
+          : [measure.source, measure.resource, measure.value]
+      }
     )
-    return aggregates.size <= SUM_MAX
+    return within
       ? []
       : [
           diagnostic("report.limits", file, `${at}/measures`, {

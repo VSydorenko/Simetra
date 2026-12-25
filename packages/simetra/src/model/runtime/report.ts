@@ -96,6 +96,40 @@ function unknownOperators(tree: unknown, at: Path): Path[] {
   return nested
 }
 
+/** Показники, з яких рахуються `ids`, разом із ними самими. */
+export function measureClosure(
+  ids: readonly string[],
+  componentsOf: (id: string) => readonly string[]
+): Set<string> {
+  const seen = new Set<string>()
+  const queue = [...ids]
+  while (queue.length > 0) {
+    const id = queue.pop()!
+    if (seen.has(id)) continue
+    seen.add(id)
+    queue.push(...componentsOf(id))
+  }
+  return seen
+}
+
+/**
+ * Межа різних агрегатів разом зі складниками формул (спека звітів §5.3): одне
+ * правило для компілятора й запиту. `aggregateOf` — трійка «джерело, ресурс,
+ * значення»; похідний і невідомий показник її не мають.
+ */
+export function withinAggregateLimit(
+  ids: readonly string[],
+  componentsOf: (id: string) => readonly string[],
+  aggregateOf: (id: string) => readonly string[] | undefined
+): boolean {
+  const aggregates = new Set<string>()
+  for (const id of measureClosure(ids, componentsOf)) {
+    const aggregate = aggregateOf(id)
+    if (aggregate !== undefined) aggregates.add(JSON.stringify(aggregate))
+  }
+  return aggregates.size <= SUM_MAX
+}
+
 /**
  * The body that a declared variant and the settings of a request share; they
  * differ only in what names a field or a measure (`ref`): a name or an `id`.
