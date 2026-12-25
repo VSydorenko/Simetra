@@ -178,8 +178,9 @@ export interface DataWriter {
    * creatorMember? }`, `post` also `{ new: true, key }`: take the key once per
    * new row, so a repeat after a lost answer gives no second document.
    * `values` go to `update`, `create` and `post`, `tabularSections` to a new
-   * row of `create` and `post`, `mark` to `markDeletion`; a payload field the
-   * action does not take is ignored. A row target gives one
+   * row of `create` and `post`, `mark` to `markDeletion`; `values` or `mark`
+   * the action does not take is ignored, as are `tabularSections` by
+   * `markDeletion` and `unpost`. A row target gives one
    * {@link Mutation}, an array gives `readonly Mutation[]` in the order of the
    * targets, each an independent mutation of its own key; an empty array gives
    * `[]`. No bases are taken: `update`, `post` and `unpost` send the version of

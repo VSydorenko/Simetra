@@ -1016,8 +1016,9 @@ export type PerformTarget =
 export type SectionLines = Readonly<Record<string, readonly Values[]>>
 
 /**
- * The payload of `DataWriter.perform`; a field the action does not take is
- * ignored.
+ * The payload of `DataWriter.perform`. `values` or `mark` the action does not
+ * take is ignored; `tabularSections` over an existing row is refused by
+ * `update` and `post` and ignored by `markDeletion` and `unpost`.
  */
 export interface PerformPayload {
   readonly values?: Values
