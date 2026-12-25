@@ -9,7 +9,7 @@ import {
   sessionClaimsSchema,
   type SessionClaims,
 } from "simetra/model"
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { describeObject, summarizeObject } from "../agent/describe"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { inChain } from "../batch-version"
@@ -35,6 +35,16 @@ import {
   setup,
   type Override,
 } from "./harness"
+
+// Часу немає, доки тест його не просуне: `statement_timeout` налаштування —
+// залишок бюджету, і пауза машини інакше міняла б параметр у точному переліку
+// операторів.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["performance"] })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 /**
  * Операції ключів принципала в T3 (спека ключів §5.3): агент їх не бачить і
