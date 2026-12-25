@@ -8,7 +8,9 @@ import {
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
-import { coreInternals } from "../core"
+import { catalogEntryRegister } from "../../../model/runtime/__tests__/entries"
+import { coreInternals, type CoreSession } from "../core"
+import type { ResultSpec } from "../result-view"
 import { createRowViews } from "../snapshot"
 import { DEFAULT_CORE_LIMITS, type ViewSpec } from "../types"
 import {
@@ -369,6 +371,67 @@ describe("view registry and holds", () => {
     await settle()
     expect(fake.log).toHaveLength(reads)
     expect(inspect.violations()).toEqual([])
+  })
+
+  describe("a listener that opens a view while room is made for another", () => {
+    /** Межу вичерпано: місце дає вигляд, чий рядок показує `first`. */
+    async function crowded() {
+      const h = setup({
+        limits: { viewsMax: 2 },
+        registers: [catalogEntryRegister()],
+      })
+      const { core, fake } = h
+      fake.insert(TASK, taskValues(1, { org: key(9) }))
+      const first = core.view({ kind: "full", object: TASK, include: ["org"] })
+      let nested: (() => void) | undefined
+      first.subscribe(() => {
+        const open = nested
+        nested = undefined
+        open?.()
+      })
+      await settle()
+      fake.insert(ORG, { ref: key(9) })
+      const org = watch(core.view({ kind: "card", object: ORG, key: key(9) }))
+      await settle()
+      org.unsubscribe()
+      return {
+        ...h,
+        whileMaking: (open: () => void) => (nested = open),
+        ran: () => nested === undefined,
+      }
+    }
+    const stock: ResultSpec = {
+      ...{ kind: "result", object: "AccumulationRegister.Stock" },
+      ...{ source: "movements", limit: 5 },
+    }
+
+    it.each([
+      ["an object", (core: CoreSession) => core.view(card(1))],
+      ["a register", (core: CoreSession) => core.result(stock)],
+    ])("gets the same view of %s", async (_name, viewOf) => {
+      const { core, inspect, whileMaking, ran } = await crowded()
+      whileMaking(() => viewOf(core).subscribe(() => {}))
+      viewOf(core).subscribe(() => {})
+      expect(ran()).toBe(true)
+      await settle()
+      const reads = inspect
+        .sync()
+        .filter(({ target }) => target.kind !== "service")
+      expect(reads).toHaveLength(2)
+      expect(inspect.violations()).toEqual([])
+      expect([...coreInternals(core).registry.held()]).toHaveLength(2)
+      expect(inspect.serviceSizes().releaseTimers).toBe(0)
+    })
+
+    it("does not go over the limit with another view", async () => {
+      const { core, inspect, whileMaking, ran } = await crowded()
+      whileMaking(() => core.view(card(2)).subscribe(() => {}))
+      expect(codeOf(() => core.view(card(1)).subscribe(() => {}))).toBe(
+        "data.views-limit"
+      )
+      expect(ran()).toBe(true)
+      expect(inspect.violations()).toEqual([])
+    })
   })
 
   it("attaches a new handle after memo eviction to the same subset", async () => {

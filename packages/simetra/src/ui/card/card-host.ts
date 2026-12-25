@@ -470,6 +470,30 @@ interface ItemProps {
 const item = (messageKey: MessageKey, props: ButtonProps) =>
   createElement(Button, props, createElement(Text, { messageKey }))
 
+/**
+ * Why the changes cannot be transferred, and the sections whose entered lines
+ * «Take server version» would drop: said before the user chooses.
+ */
+function TransferBlocked(props: {
+  object: string
+  sections: FormState["transferBlockedBy"]
+}): ReactElement {
+  const { object, sections } = props
+  const { message, title } = useTexts()
+  const names = useCatalogEntry(object)
+    .tabularSections.filter(({ name }) => sections.has(name))
+    .map((s) => title(`catalog.${object}.${s.name}`, s.title, s.name))
+  return createElement(
+    Notice,
+    { tone: "warning" },
+    createElement(
+      "span",
+      { "data-hint": "transfer-blocked" },
+      `${message("lines.transferBlocked")} ${names.join(", ")}`
+    )
+  )
+}
+
 // Дії картки. Умови поза станом чернетки (`isStale`, `canX`) — тут; який стан
 // що показує, каже `CARD_STATES`.
 const ITEMS = {
@@ -587,6 +611,12 @@ function Actions(
       "data-region": "card-actions",
       className: "simetra-card__actions",
     },
+    draft.transferBlockedBy.size === 0
+      ? null
+      : createElement(TransferBlocked, {
+          object,
+          sections: draft.transferBlockedBy,
+        }),
     items.map((name) =>
       createElement(ITEMS[name], { key: name, object, card, draft, acts })
     )

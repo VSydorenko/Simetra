@@ -3,6 +3,7 @@ import {
   compile,
   diagnostic,
   loadSqlParser,
+  localize,
   type CompiledModel,
   type Diagnostic,
   identityParts,
@@ -27,6 +28,8 @@ import {
   desiredForApply,
   engineScope,
   folderReference,
+  foreignExecute,
+  foreignExecuteDiagnostic,
   readApplyState,
   readShadowEnvironment,
   reverseGenerate,
@@ -66,20 +69,25 @@ export function required(
 /**
  * Діагностика двигуна у формі компілятора: без файлу (стосується бази, не
  * теки), з параметрами, з яких звіт будує текст потрібною мовою. Ідентичність
- * об'єкта й код двигуна — у параметрах, щоб JSON-вивід їх ніс.
+ * об'єкта й код двигуна — у параметрах, щоб JSON-вивід їх ніс. Підказка — тут,
+ * як у `diagnostic()`: структурований вивід MCP віддає діагностику як є, а
+ * готові команди відмови лежать саме в ній.
  */
 export function fromEngine(d: EngineDiagnostic): Diagnostic {
+  const params = {
+    ...(d.object === undefined ? {} : { object: d.object }),
+    ...(d.engineCode === undefined ? {} : { engineCode: d.engineCode }),
+    ...d.params,
+  }
+  const { hint } = localize({ code: d.code, params }, "en")
   return {
     code: d.code,
     severity: d.severity,
     file: "",
     pointer: "",
     message: d.message,
-    params: {
-      ...(d.object === undefined ? {} : { object: d.object }),
-      ...(d.engineCode === undefined ? {} : { engineCode: d.engineCode }),
-      ...d.params,
-    },
+    ...(hint === undefined ? {} : { hint }),
+    params,
   }
 }
 
@@ -202,6 +210,11 @@ export const introspectTool = defineTool({
         if (state.status === "corrupt") return { state }
         return {
           state,
+          // Перепис `EXECUTE` — власною транзакцією, а не у знімку extract: право,
+          // змінене після знімка, дало б хибний рядок «не виведено»
+          reachable: await reader.transaction(db.target, "rollback", (tx) =>
+            foreignExecute(tx, scope.schemas)
+          ),
           // Факти `EXECUTE` — з тим самим знімком, що й extract (спека декларацій функцій §5.5)
           ...(await engine.extractWithExecuteFacts(db.target, scope)),
           // Еталон наявної теки — форма каталогу її тіні (одна тінь на
@@ -224,10 +237,13 @@ export const introspectTool = defineTool({
         changes: [],
         diagnostics: [fromEngine(read.value.state.diagnostic)],
       }
-    const { state, extracted, facts, reference } = read.value
+    const { state, reachable, extracted, facts, reference } = read.value
+    // Лише попередження: тека пишеться, а відмовить `plan`
+    const foreignGate = foreignExecuteDiagnostic(reachable, "warning")
     const extractDiagnostics = [
       ...extracted.diagnostics,
       ...reference.diagnostics,
+      ...(foreignGate === undefined ? [] : [foreignGate]),
     ].map(fromEngine)
     // Невиражене в extract (EXCLUDE, чужий власник) — уже втрата: генератор
     // не побачить того, чого немає в моделі, тож запис зупиняє і воно

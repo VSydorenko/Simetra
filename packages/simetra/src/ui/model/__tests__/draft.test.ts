@@ -3,7 +3,14 @@ import { describe, expect, it } from "vitest"
 import type { CommandError } from "simetra/model"
 import { DataError, what } from "../../../data/errors"
 import type { ShownRow } from "../basis"
-import { draftBase, draftValues, type DraftFacts } from "../draft"
+import {
+  draftBase,
+  draftValues,
+  problemsOf,
+  type DraftFacts,
+  type DraftLine,
+  type LineEdit,
+} from "../draft"
 import { createFormController } from "simetra/ui/model"
 import { draftSteps, type DraftSteps } from "./draft-steps"
 import {
@@ -117,8 +124,10 @@ function refusedDraft() {
 const NOTHING = {
   shown: undefined,
   values: {},
+  sections: {},
   base: undefined,
   fieldErrors: {},
+  sectionErrors: {},
   error: undefined,
   canSave: false,
   storeAhead: false,
@@ -556,6 +565,447 @@ describe("база чернетки — номер і епоха", () => {
       state: "conflict",
       storeAhead: false,
       serverRead: newer,
+    })
+  })
+})
+
+const A = "00000000-0000-4000-8000-00000000000a"
+const B = "00000000-0000-4000-8000-00000000000b"
+const C = "00000000-0000-4000-8000-00000000000c"
+const D = "00000000-0000-4000-8000-00000000000d"
+const line = (key: string, qty: unknown = 1): DraftLine => ({
+  key,
+  values: { ref: key, qty },
+})
+/** The lines the user sees before any edit. */
+const SHOWN = [line(A), line(B), line(C)]
+const codec = invalid("qty")
+
+const cell = (rowId: string, value: unknown, error?: CommandError) =>
+  ({
+    type: "cell",
+    rowId,
+    attribute: "qty",
+    value,
+    ...(error === undefined ? {} : { error }),
+  }) satisfies LineEdit
+
+const editLines = (
+  store: DraftSteps,
+  edit: LineEdit,
+  { section = "lines", lines = SHOWN, version = 5 } = {}
+) =>
+  store.apply({
+    type: "lines",
+    section,
+    edit,
+    lines,
+    base: { version },
+  })
+
+/** The lines of the draft as `[key, qty]`; `undefined` — the section is not edited. */
+const heldLines = (store: DraftSteps, section = "lines") => {
+  const { sections } = store.now()
+  return Object.hasOwn(sections, section)
+    ? sections[section]!.lines.map(({ key, values }) => [key, values.qty])
+    : undefined
+}
+
+describe("рядки ТЧ у чернетці", () => {
+  // Кожна правка над ще не зміненою ТЧ (A, B, C) і над зміненою (B = 7).
+  const EDITS: [
+    string,
+    LineEdit,
+    (readonly [string, unknown])[],
+    (readonly [string, unknown])[],
+  ][] = [
+    [
+      "клітинка",
+      cell(A, 9),
+      [
+        [A, 9],
+        [B, 1],
+        [C, 1],
+      ],
+      [
+        [A, 9],
+        [B, 7],
+        [C, 1],
+      ],
+    ],
+    [
+      "новий рядок",
+      { type: "add", line: line(D, 4) },
+      [
+        [A, 1],
+        [B, 1],
+        [C, 1],
+        [D, 4],
+      ],
+      [
+        [A, 1],
+        [B, 7],
+        [C, 1],
+        [D, 4],
+      ],
+    ],
+    [
+      "видалений рядок",
+      { type: "remove", rowId: A },
+      [
+        [B, 1],
+        [C, 1],
+      ],
+      [
+        [B, 7],
+        [C, 1],
+      ],
+    ],
+    [
+      "новий порядок",
+      { type: "order", rowIds: [C, A, B] },
+      [
+        [C, 1],
+        [A, 1],
+        [B, 1],
+      ],
+      [
+        [C, 1],
+        [A, 1],
+        [B, 7],
+      ],
+    ],
+  ]
+
+  describe.each(EDITS)("%s", (_, change, overShown, overEdited) => {
+    it("ТЧ ще не змінена: основа — показані рядки, база — бачена версія", () => {
+      const store = draftSteps()
+      expect(heldLines(store)).toBeUndefined()
+      editLines(store, change)
+      expect(heldLines(store)).toEqual(overShown)
+      expect(store.now()).toMatchObject({ base: { version: 5 }, fields: {} })
+      // Спроба несе всю правку, і успіх прибирає її з базою.
+      send(store)(6)
+      expect(heldLines(store)).toBeUndefined()
+      expect(store.now().base).toBeUndefined()
+    })
+
+    it("змінена до посилання: основа — чернетка, а не показані рядки", () => {
+      const store = draftSteps()
+      editLines(store, cell(B, 7))
+      editLines(store, change, { version: 9 })
+      expect(heldLines(store)).toEqual(overEdited)
+      expect(store.now().base).toEqual({ version: 5 })
+      send(store)(6)
+      expect(heldLines(store)).toBeUndefined()
+    })
+
+    it("змінена після посилання: успіх лишає всю ТЧ над новою базою", () => {
+      const store = draftSteps()
+      editLines(store, cell(B, 7))
+      const answer = send(store)
+      const { sent } = store.now()
+      editLines(store, change)
+      expect(store.now().sections.lines!.revision).toBeGreaterThan(sent)
+      answer(6)
+      expect(heldLines(store)).toEqual(overEdited)
+      expect(store.now().base).toEqual({ version: 6 })
+    })
+  })
+
+  it.each<[string, LineEdit]>([
+    ["клітинка невідомого рядка", cell(D, 9)],
+    ["клітинка невідомого рядка з відмовою кодека", cell(D, "x", codec)],
+    ["видалення невідомого рядка", { type: "remove", rowId: D }],
+    ["новий рядок із наявним ключем", { type: "add", line: line(B, 99) }],
+    ["той самий порядок", { type: "order", rowIds: [A, B, C] }],
+    ["порядок лише з невідомих", { type: "order", rowIds: [D] }],
+  ])("%s нічого не міняє", (_, change) => {
+    const untouched = draftSteps()
+    const empty = untouched.now()
+    editLines(untouched, change)
+    expect(untouched.now()).toBe(empty)
+
+    const store = draftSteps()
+    editLines(store, cell(B, 7))
+    const before = store.now()
+    editLines(store, change)
+    expect(store.now()).toBe(before)
+  })
+
+  it("порядок зі старого стану рядка не губить", () => {
+    const store = draftSteps()
+    editLines(store, { type: "add", line: line(D) })
+    // A названо двічі, невідомий рядок пропущено, B і D не названо.
+    const gone = "00000000-0000-4000-8000-0000000000ff"
+    editLines(store, { type: "order", rowIds: [C, gone, A, C, A] })
+    expect(heldLines(store)?.map(([key]) => key)).toEqual([C, A, B, D])
+  })
+
+  it("видалено останній рядок — ТЧ змінена, і порожня", () => {
+    const store = draftSteps()
+    editLines(store, { type: "remove", rowId: A }, { lines: [line(A)] })
+    expect(heldLines(store)).toEqual([])
+    expect(store.view(factsOver(rowAt(5)))).toMatchObject({
+      unsent: true,
+      canCancel: true,
+      sections: { lines: { lines: [] } },
+    })
+    // Показані рядки видаленого не повертають.
+    editLines(store, cell(A, 3))
+    expect(heldLines(store)).toEqual([])
+  })
+
+  it("клітинка, повернута до початкового значення, лишається правкою", () => {
+    const store = draftSteps()
+    editLines(store, cell(A, 1))
+    expect(heldLines(store)).toEqual(SHOWN.map((l) => [l.key, l.values.qty]))
+  })
+
+  it("помилки: виправлення знімає лише свою, видалений рядок забирає свої", () => {
+    const store = draftSteps()
+    const errors = () => store.now().sections.lines!.errors
+    const note = (rowId: string, error?: CommandError) =>
+      editLines(store, { ...cell(rowId, "x", error), attribute: "note" })
+    editLines(store, cell(A, "x", codec))
+    note(A, codec)
+    editLines(store, cell(B, "x", codec))
+    expect(errors()).toEqual({
+      [A]: { qty: codec, note: codec },
+      [B]: { qty: codec },
+    })
+    editLines(store, cell(A, 2))
+    expect(errors()).toEqual({ [A]: { note: codec }, [B]: { qty: codec } })
+    // Інша правка рядків помилок не знімає.
+    editLines(store, { type: "order", rowIds: [B] })
+    editLines(store, { type: "add", line: line(D) })
+    expect(errors()).toEqual({ [A]: { note: codec }, [B]: { qty: codec } })
+    editLines(store, { type: "remove", rowId: B })
+    expect(errors()).toEqual({ [A]: { note: codec } })
+    note(A)
+    expect(errors()).toEqual({})
+  })
+
+  it.each(["constructor", "__proto__"])(
+    "ім'я з прототипу %s — звичайне ім'я ТЧ, рядка й реквізиту",
+    (named) => {
+      const store = draftSteps()
+      editLines(
+        store,
+        { ...cell(named, "x", codec), attribute: named },
+        { section: named, lines: [line(named)] }
+      )
+      expect(Object.keys(store.now().sections)).toEqual([named])
+      expect(store.now().sections[named]).toEqual({
+        lines: [{ key: named, values: { ref: named, qty: 1, [named]: "x" } }],
+        errors: { [named]: { [named]: codec } },
+        revision: 1,
+      })
+    }
+  )
+
+  it("вхідне не змінено, а його пізніша зміна чернетки не міняє", () => {
+    const lines = SHOWN.map((l) => ({ ...l, values: { ...l.values } }))
+    const added = { key: D, values: { ref: D, qty: 4 } }
+    const rowIds = [D, C]
+    const store = draftSteps()
+    editLines(store, { type: "add", line: added }, { lines })
+    editLines(store, { type: "order", rowIds }, { lines })
+    editLines(store, cell(A, 2), { lines })
+    expect(lines).toEqual(SHOWN)
+    expect(added).toEqual({ key: D, values: { ref: D, qty: 4 } })
+    expect(rowIds).toEqual([D, C])
+    const now = [
+      [D, 4],
+      [C, 1],
+      [A, 2],
+      [B, 1],
+    ]
+    expect(heldLines(store)).toEqual(now)
+    lines.length = 0
+    rowIds.reverse()
+    added.values.qty = 5
+    expect(heldLines(store)).toEqual(now)
+  })
+})
+
+describe("поля й ТЧ — одне правило переходів", () => {
+  /** A field and a section of the same name, one of them edited after the send. */
+  function sameName(later: "field" | "section") {
+    const store = draftSteps()
+    edit(store, "date", "2026-01-01", 5)
+    editLines(store, cell(A, 7), { section: "date" })
+    const answer = send(store)
+    if (later === "field") edit(store, "date", "2026-02-02", 5)
+    else editLines(store, cell(A, 8), { section: "date" })
+    const { fields, sections, sent } = store.now()
+    // Стан досягнуто: обидва є, і посилання між ними.
+    expect([
+      fields.date!.revision > sent,
+      sections.date!.revision > sent,
+    ]).toEqual([later === "field", later === "section"])
+    return { store, answer }
+  }
+
+  it("однойменні поле й ТЧ підтверджуються кожне за своєю ревізією", () => {
+    const field = sameName("field")
+    field.answer(6)
+    expect(draftValues(field.store.now())).toEqual({ date: "2026-02-02" })
+    expect(heldLines(field.store, "date")).toBeUndefined()
+    expect(field.store.now().base).toEqual({ version: 6 })
+
+    const section = sameName("section")
+    section.answer(6)
+    expect(draftValues(section.store.now())).toEqual({})
+    expect(heldLines(section.store, "date")?.[0]).toEqual([A, 8])
+    expect(section.store.now().base).toEqual({ version: 6 })
+  })
+
+  it("відповідь на спробу до скидання рядків нової чернетки не чіпає", () => {
+    const store = draftSteps()
+    editLines(store, cell(A, 7))
+    editLines(store, cell(A, 8))
+    const answer = send(store)
+    store.apply({ type: "reset" })
+    expect(store.now().sections).toEqual({})
+    editLines(store, cell(B, 9))
+    const fresh = store.now()
+    answer(6)
+    expect(store.now()).toBe(fresh)
+  })
+
+  it("rebase рядків не прибирає; drop — лише поле, і база лишається за ТЧ", () => {
+    const store = draftSteps()
+    edit(store, "date", "2026-01-01", 5)
+    editLines(store, cell(A, 7), { section: "date" })
+    const { sections } = store.now()
+    store.apply({
+      type: "rebase",
+      base: { version: 6 },
+      drop: new Set(["date"]),
+    })
+    expect(store.now()).toMatchObject({ fields: {}, base: { version: 6 } })
+    expect(store.now().sections).toEqual(sections)
+  })
+
+  it("друга ТЧ і поле першу не чіпають", () => {
+    const store = draftSteps()
+    editLines(store, cell(A, 7))
+    editLines(store, { type: "remove", rowId: A }, { section: "other" })
+    edit(store, "title", "mine", 5)
+    expect(heldLines(store)?.[0]).toEqual([A, 7])
+    expect(heldLines(store, "other")?.map(([key]) => key)).toEqual([B, C])
+    expect(store.now().revision).toBe(3)
+  })
+})
+
+describe("вигляд чернетки зі зміненою ТЧ", () => {
+  function withLines(error?: CommandError) {
+    const store = draftSteps()
+    editLines(store, cell(A, 7, error))
+    return store
+  }
+
+  it("ТЧ — окремо від шапки, з помилками клітинок", () => {
+    const row = rowAt(5)
+    const view = withLines(codec).view(factsOver(row))
+    expect(view).toMatchObject({
+      state: "idle",
+      unsent: true,
+      canCancel: true,
+      base: { version: 5 },
+      values: row.values,
+      edited: new Set(),
+      fieldErrors: {},
+    })
+    expect(Object.keys(view.sections)).toEqual(["lines"])
+    expect(view.sections.lines).toMatchObject({
+      lines: [line(A, 7), line(B), line(C)],
+      errors: { [A]: { qty: codec } },
+    })
+  })
+
+  it("наявний документ: доки ТЧ змінена, шапки не зберегти", () => {
+    const store = draftSteps()
+    edit(store, "title", "mine", 5)
+    const facts = factsOver(rowAt(5))
+    expect(store.view(facts).canSave).toBe(true)
+    editLines(store, cell(A, 7))
+    expect(store.view(facts).canSave).toBe(false)
+    expect(withLines().view(facts).canSave).toBe(false)
+    // Рядки пішли — шапка знову зберігається.
+    editLines(store, { type: "remove", rowId: A })
+    const answer = send(store)
+    edit(store, "title", "later", 5)
+    answer(6)
+    expect(store.view(factsOver(rowAt(6))).canSave).toBe(true)
+  })
+
+  // Новий запис бере `codec` звідси, повз `draftView`.
+  it("помилка кодека клітинки забороняє збереження, доки її не виправлено", () => {
+    const store = withLines(codec)
+    expect(problemsOf(store.now(), undefined)).toMatchObject({
+      codec: true,
+      fieldErrors: {},
+    })
+    editLines(store, cell(A, 7))
+    expect(problemsOf(store.now(), undefined).codec).toBe(false)
+  })
+
+  it("правка однойменної ТЧ відмови поля не знімає", () => {
+    const store = draftSteps()
+    edit(store, "title", "mine", 5)
+    store.apply({ type: "sent" })
+    store.apply({ type: "refused" })
+    editLines(store, cell(A, 7), { section: "title" })
+    expect(
+      store.view(factsOver(rowAt(5), { own: failedAt("title") })).fieldErrors
+    ).toEqual({ title: invalid("title") })
+  })
+
+  it("правки рядків — власна робота: відмова рядка не показана, «Повторити» немає", () => {
+    const facts = factsOver(rowRefused())
+    expect(draftSteps().view(facts)).toMatchObject({
+      state: "failed",
+      canRetry: true,
+    })
+    expect(withLines().view(facts)).toMatchObject({
+      state: "idle",
+      canRetry: false,
+      canCancel: true,
+    })
+    // Власна відмова із `retry`: нову спробу дає лише збереження.
+    expect(
+      withLines().view(factsOver(rowAt(5), { own: OWN.retryable }))
+    ).toMatchObject({ state: "failed", canRetry: false })
+  })
+
+  it("hidden не показує ТЧ і не стирає її", () => {
+    const store = withLines(codec)
+    const held = store.now()
+    const view = store.view(factsOver({ key: KEY, state: "hidden" }))
+    expect(view).toEqual({
+      ...NOTHING,
+      state: "hidden",
+      unsent: true,
+      edited: new Set(),
+      canCancel: true,
+      actions: {},
+    })
+    expect(store.now()).toBe(held)
+    expect(store.view(factsOver(rowAt(5))).sections).toEqual(held.sections)
+  })
+
+  it.each<[string, DraftFacts]>([
+    ["purged над живим рядком", factsOver(rowAt(5), { purged: true })],
+    ["removed", factsOver({ key: KEY, state: "removed" })],
+  ])("%s ТЧ не показує", (_, facts) => {
+    expect(withLines(codec).view(facts)).toEqual({
+      ...NOTHING,
+      state: "purged",
+      unsent: false,
+      edited: new Set(),
+      actions: {},
     })
   })
 })

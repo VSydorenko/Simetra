@@ -33,6 +33,12 @@ export const en = {
   "card.new": "new record",
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
+  "lines.root": "Save the new record first: it takes no lines before that.",
+  "lines.saving":
+    "The lines are being saved. They can be edited after the saved ones are read.",
+  "lines.existing": "The lines of a saved record cannot be edited here yet.",
+  "lines.transferBlocked":
+    "Your changes cannot be transferred: you have also changed the lines. “Take server version” will replace your lines with the server ones in:",
   "ref.noMatches": "Nothing found",
   "ref.failed": "Could not load the matches",
   "ref.denied": "No right to read the list of choices",
@@ -148,6 +154,12 @@ export const uk: Record<MessageKey, string> = {
   "card.new": "новий запис",
   "state.problemRows": "Рядки з проблемою",
   "state.copied": "Скопійовано",
+  "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
+  "lines.saving":
+    "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",
+  "lines.existing": "Рядки збереженого запису тут ще не можна правити.",
+  "lines.transferBlocked":
+    "Перенести зміни не можна: ви змінили й рядки. «Взяти серверне» замінить ваші рядки серверними в:",
   "ref.noMatches": "Нічого не знайдено",
   "ref.failed": "Не вдалося завантажити збіги",
   "ref.denied": "Немає права читати перелік для вибору",

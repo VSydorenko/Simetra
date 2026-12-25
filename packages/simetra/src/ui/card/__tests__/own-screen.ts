@@ -21,10 +21,20 @@ export function openOwnNewScreen(
   return screenOf(
     createFormController({
       target: { new: true, entry, scope },
-      open: (id) => cardReader(runtime, { object, id }),
+      open: (id) =>
+        cardReader(runtime, {
+          object,
+          id,
+          tabularSections: entry.tabularSections.map(({ name }) => name),
+        }),
       writer: {
-        create: (key, values) =>
-          writer.create(object, values, key === undefined ? {} : { key }),
+        create: (key, content) =>
+          writer.perform(
+            object,
+            "create",
+            { new: true, ...(key === undefined ? {} : { key }) },
+            content
+          ),
         update: (key, values, base) => writer.update(object, key, values, base),
         defaults: () => writer.defaults(object),
       },
