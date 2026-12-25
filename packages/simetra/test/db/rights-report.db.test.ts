@@ -167,7 +167,9 @@ describe("the right to use a report", () => {
       )
     }
     const joined = new Set(ASSIGNED.map(([user, org]) => `${user}@${org}`))
-    for (const member of [...joined, "target@A"]) {
+    // `all` у B — учасник без ролі: `rights_who` у B його не називає, хоч
+    // `use` в A він має.
+    for (const member of [...joined, "target@A", "all@B"]) {
       const [user, org] = member.split("@")
       await join(user!, org!)
     }
