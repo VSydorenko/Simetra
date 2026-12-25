@@ -192,6 +192,16 @@ function invalidOf(
       ? { code: "command.invalid", path: MEMBER, pathKind: "structural" }
       : { code: "command.invalid", path, pathKind: "creatorMember" }
   }
+  // Версію формату тіла судить тригер ролі: лише він бачить збережений рядок.
+  if (detail === E.invalid.formatOlder && object.documentBody !== undefined) {
+    return {
+      code: "command.invalid",
+      path: object.documentBody.attribute,
+      pathKind: "attribute",
+      reason: detail,
+      detail: "format",
+    }
+  }
   const [main, ...sections] = tablesOf(object)
   const column = pathOf(main, detail)
   if (column !== undefined) {
@@ -324,7 +334,15 @@ export function mapDatabaseError(
     case E.forbidden.errcode:
       if (message === E.forbidden.message) {
         return detail !== undefined && FORBIDDEN_REASONS.includes(detail)
-          ? { code: "command.forbidden", reason: detail }
+          ? {
+              code: "command.forbidden",
+              reason: detail,
+              // Дія фази, а не команди: одна операція може пройти фази різних
+              // прав (позначка проведеного — ще й `unpost`).
+              ...(phase?.kind === "write"
+                ? { operation: phase.operation }
+                : {}),
+            }
           : INTERNAL
       }
       return rlsOf(catalog, phase, error.table)

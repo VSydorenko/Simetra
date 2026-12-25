@@ -79,7 +79,9 @@ const claims = session as SessionClaims
 // 45764 символи → бюджет 48 053 (45764 × 1,05). Регістри в `describe` (ключ
 // входу `register` і опис відповіді, #1155) і перелік операцій, що передають
 // версію: до — 45764, після — 46910 символів → бюджет 49 256 (46910 × 1,05).
-const AGENT_TOOLS_BUDGET = 49_256
+// Опис `remove` без прикладу з двох операцій (#1409): -38 символи → бюджет
+// 49 256 − 38 = 49218.
+const AGENT_TOOLS_BUDGET = 49_218
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -223,6 +225,15 @@ describe("descriptors", () => {
     for (const name of ["write", "remove"])
       for (const action of ACT_REFUSED_ACTIONS)
         expect(textOf(name)).not.toContain(action)
+  })
+
+  // Позначка проведеного — одна операція (#1409): опис не вчить додавати `unpost`.
+  it("remove називає скасування проведення й право на нього, без пакета з двох операцій", () => {
+    const { description } = tools.find((t) => t.name === "remove")!
+    expect(description).toContain("needs the right to unpost")
+    expect(description).toContain("does not post it again")
+    expect(description).toContain("sent whole in one call")
+    expect(description).not.toContain("action: 'unpost'")
   })
 
   it("правило версії — одне визначення в схемі входу write і remove", () => {

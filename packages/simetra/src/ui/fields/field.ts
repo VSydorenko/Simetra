@@ -19,6 +19,12 @@ import { TextArea, TextInput } from "../primitives/input"
 import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
+import {
+  DateField,
+  DateTimeField,
+  DateTimeText,
+  type DateReason,
+} from "./date-time"
 import { RefField, useRefLabel } from "./ref-field"
 import { refLabel, type HostTarget } from "./ref-label"
 import { pickableTarget, type RowScope } from "./ref-search"
@@ -112,6 +118,13 @@ export interface FieldViewProps {
   /** A logical value of the row, as the store holds it. */
   value: unknown
   /**
+   * The client catalog does not know the value (`isUnknownValue` of
+   * `simetra/data` over the values of the row): a text says so instead of the
+   * value. Without it `undefined` shows as empty, because the value alone does
+   * not tell a field the row does not have.
+   */
+  unknown?: boolean
+  /**
    * The target of a `Ref` to an object: its row (from `refs`) and catalog entry.
    * A missing, hidden or removed row (`null` or its state) shows the key.
    */
@@ -124,19 +137,28 @@ type HostViewProps = Omit<FieldViewProps, "target"> & {
   target?: { row: HostTarget; entry: CatalogEntry }
 }
 
-/** Shows a value by the logical type of its attribute, without styling. */
+/**
+ * Shows a value by the logical type of its attribute, without styling. A
+ * `DateTime` is shown in the time zone of the project and needs
+ * `CatalogProvider` above it.
+ */
 export const FieldView: (props: FieldViewProps) => ReactElement = HostFieldView
 
 /** {@link FieldView} for a host that reads the targets with its rows. */
 export function HostFieldView({
   attribute,
   value,
+  unknown,
   target,
 }: HostViewProps): ReactElement {
   const { message } = useTexts()
   const kind = fieldKind(attribute)
-  let text: string
-  if (kind === "unsupported") text = message("value.notInSlice")
+  let text: ReactNode
+  // Першим: «порожньо» чи «не показується» сховали б, що треба оновити сторінку.
+  if (unknown === true) text = message("value.unknown")
+  else if (kind === "unsupported") text = message("value.notInSlice")
+  // До порожнього: без провайдера падає й поле, у якому значення ще немає.
+  else if (kind === "dateTime") text = createElement(DateTimeText, { value })
   else if (value === null || value === undefined) text = ""
   else if (kind === "boolean")
     text = message(value === true ? "value.yes" : "value.no")
@@ -160,7 +182,7 @@ export function HostFieldView({
   )
 }
 
-type RefViewProps = Pick<FieldViewProps, "attribute" | "value"> &
+type RefViewProps = Pick<FieldViewProps, "attribute" | "value" | "unknown"> &
   Pick<HostEditorProps, "rowScope" | "target">
 
 // Стан «ціль ще читається» знає лише хост цього шару: публічний контракт
@@ -175,7 +197,7 @@ type HostEditorProps = Omit<FieldEditorProps, "target"> & {
  * its target, not the key.
  */
 export function RefView(props: RefViewProps): ReactElement {
-  const { attribute, value } = props
+  const { attribute, value, unknown } = props
   const catalog = useCatalogIndex()
   const entry =
     fieldKind(attribute) === "object" && attribute.ref !== undefined
@@ -184,7 +206,7 @@ export function RefView(props: RefViewProps): ReactElement {
   return entry?.presentation === undefined ||
     typeof value !== "string" ||
     value === ""
-    ? createElement(FieldView, { attribute, value })
+    ? createElement(FieldView, { attribute, value, unknown })
     : createElement(RefLabel, { ...props, entry })
 }
 
@@ -211,9 +233,14 @@ export interface FieldEditorProps extends FieldControl {
   attribute: CatalogEntryAttribute
   value: unknown
   /**
-   * Called with the logical value read from the input. `error` is the T0 codec
-   * refusal (`command.invalid`); the value is then the raw text, so the input
-   * keeps what the user typed.
+   * Called with the logical value read from the input. `error` is a refusal
+   * (`command.invalid`): of the T0 codec, or of a time the clock of the project
+   * skipped (`reason` `time-nonexistent`); the value is then the raw text, so
+   * the input keeps what the user typed. A date the user has not finished
+   * (`reason` `date-unfinished`) has no text: the value is then the one before
+   * it. Keep the refusal and pass `aria-invalid` while it stands: a value with a
+   * refusal is not to be saved, and `aria-invalid` gone tells the input that the
+   * host dropped the edit.
    */
   onChange(value: unknown, error?: CommandError): void
   disabled?: boolean
@@ -233,29 +260,6 @@ export interface FieldEditorProps extends FieldControl {
 
 const INTEGER_INPUT = /^-?\d+$/
 
-const pad = (n: number, width = 2) => String(n).padStart(width, "0")
-
-// `datetime-local` не має поясу, а кодек вимагає зсув: значення читається в
-// поясі користувача й іде як момент (ISO UTC); назад — локальний запис моменту
-// з секундами й мілісекундами, щоб правка не губила збережену точність.
-function toLocalInput(value: unknown): string {
-  if (value === null || value === undefined) return ""
-  if (typeof value !== "string") return String(value)
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  const ms = date.getMilliseconds()
-  return (
-    `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}` +
-    (ms === 0 ? "" : `.${pad(ms, 3)}`)
-  )
-}
-
-function fromLocalInput(text: string): string {
-  const date = new Date(text)
-  return Number.isNaN(date.getTime()) ? text : date.toISOString()
-}
-
 // Порожнє поле — `null`: так значення «не задано» пише й команда.
 function read(kind: FieldKind, event: ChangeEvent<HTMLInputElement>): unknown {
   const target = event.target
@@ -266,7 +270,6 @@ function read(kind: FieldKind, event: ChangeEvent<HTMLInputElement>): unknown {
   if (kind === "integer" && INTEGER_INPUT.test(target.value)) {
     return Number(target.value)
   }
-  if (kind === "dateTime") return fromLocalInput(target.value)
   return target.value
 }
 
@@ -274,7 +277,8 @@ function read(kind: FieldKind, event: ChangeEvent<HTMLInputElement>): unknown {
  * Edits a value by the logical type; types the slice does not edit render
  * {@link FieldView}. A reference to one object with a text presentation is
  * picked by typing and needs `CatalogProvider` and `DataRuntimeProvider`
- * above it. Validation is the T0 codec `encodeItemValue`, the same as
+ * above it. A `DateTime` is entered in the time zone of the project and needs
+ * `CatalogProvider`. Validation is the T0 codec `encodeItemValue`, the same as
  * the core uses.
  */
 export const FieldEditor: (props: FieldEditorProps) => ReactNode =
@@ -352,20 +356,28 @@ export function HostFieldEditor({
         emptyLabel: message("value.notSelected"),
         onChange: emit,
       })
+    case "date":
+    case "dateTime":
+      return createElement(kind === "date" ? DateField : DateTimeField, {
+        ...common,
+        value,
+        onChange: (next: unknown, reason?: DateReason) =>
+          reason === undefined
+            ? emit(next)
+            : onChange(next, {
+                code: "command.invalid",
+                reason,
+                path: attribute.name,
+                pathKind: "attribute",
+              }),
+      })
     default:
       return createElement(TextInput, {
         ...common,
         numeric: isNumeric(attribute),
-        type:
-          kind === "date"
-            ? "date"
-            : kind === "dateTime"
-              ? "datetime-local"
-              : "text",
-        // Секунди не губляться: `step` за замовчуванням ховав би їх у списку.
-        ...(kind === "dateTime" ? { step: "any" } : {}),
+        type: "text",
         // `maxLength` перевіряє кодек: атрибут input обрізав би вставку мовчки.
-        value: kind === "dateTime" ? toLocalInput(value) : text,
+        value: text,
         onChange: (e: ChangeEvent<HTMLInputElement>) => emit(read(kind, e)),
       })
   }

@@ -8,6 +8,7 @@ Contents:
 - Rights declarations
 - Rights sets and roles
 - Adopted membership and assignment sources
+- Personal documents (`personalVariants`)
 - Who reads what
 - Who writes what
 - Generated privileges
@@ -390,6 +391,77 @@ key in such a table through `sourceKeys`.
 - **Deleting a member.** A member of an adopted membership referenced by
   platform role assignments cannot be deleted until those assignments are
   removed (foreign key violation `23503`).
+
+## Personal documents (`personalVariants`)
+
+A catalog with `"role": "personalVariants"` keeps the documents each user owns
+alone, such as the default list variant of a screen. An application declares
+the catalog and one grant; the platform derives columns, policies and checks.
+The project needs a users catalog, and holds at most one catalog of this role.
+
+```json
+{
+  "id": "<uuid>",
+  "kind": "Catalog",
+  "name": "PersonalVariants",
+  "physicalName": "personal_variants",
+  "kindLabel": "personal_variants",
+  "scope": "none",
+  "role": "personalVariants"
+}
+```
+
+The file takes only `$schema`, `id`, `kind`, `name`, `physicalName`,
+`kindLabel`, `schema`, `role`, `scope` (always `"none"`), `title`,
+`description` and `standardAttributeOverrides` (titles and descriptions);
+another key is `catalog.role-file-key`. No other metadata refers to the
+catalog except a grant, `selfSignUpAccepted` and a subsystem
+(`catalog.role-reference`).
+
+A role assigned on `everyUser` must grant all of `read`, `create`, `update` and
+`markDeletion` with extent `own` (several such roles may grant them together);
+otherwise the compiler reports `rights.role-grant-missing` with the entry to
+add, and no `deny` may remove them. Add `delete` when users may erase their
+rows for good.
+
+```json
+{
+  "id": "<uuid>",
+  "kind": "Role",
+  "name": "PersonalVariantOwner",
+  "assignedOn": "everyUser",
+  "grants": [
+    {
+      "grant": {
+        "objects": [{ "kind": "Catalog", "name": "PersonalVariants" }],
+        "actions": ["read", "create", "update", "markDeletion"],
+        "extent": "own"
+      }
+    }
+  ]
+}
+```
+
+- The only extent is `own`, and the owner is the author (`createdBy`).
+  `grantAll` with `any` grants nothing here, `fullAccess` gives the user's own
+  rows only, a wider explicit grant is `rights.extent-unsupported`.
+- A request with the `act` claim (an agent) cannot read or write the object,
+  and agent tools do not list it.
+- With open self sign-up the grant is named by the `project.self-sign-up`
+  warning, like other `everyUser` grants.
+- Attributes: `documentKind`, `target` (the id of an object or report) and
+  `sharing` (only `"personal"`, the default) are set on create and never
+  change; `description` is the name; `body` is JSON up to 64 KB.
+- `body` is `{ "kind": <documentKind>, "format": <number>, … }`, judged by the
+  server against the strict schema of that kind and format (for
+  `defaultVariant`, format 1: `{ "kind": "defaultVariant", "format": 1,
+  "variant": "<variant id>" }`). Refusals are `command.invalid` on `body` with
+  `reason` `body-shape` or `format-unknown` (`detail` names the place inside the
+  body), `format-older` when the new format is lower than the stored one, and
+  `too-large`. A `kind` that differs from `documentKind`, or a `create` without
+  `body`, is `command.constraint`.
+- Changes do not send realtime signals: another tab or device sees them when it
+  reads again.
 
 ## System rights catalogs
 

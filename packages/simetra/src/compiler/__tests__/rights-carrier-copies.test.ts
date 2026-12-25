@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { makeObjectName, type PhysicalTable } from "simetra/model"
 import type { CompileResult } from "simetra/compiler"
+import { tableRights } from "../contracts"
 import { expectClean, uuid } from "./helpers"
 import {
   ATTACHMENTS_TABLE,
@@ -95,7 +96,7 @@ describe("carrier copies in the physical snapshot", () => {
         foreignKey: false,
       },
     ])
-    const rights = result.model!.contracts.rights
+    const rights = tableRights(result.model!.contracts.rights)
     const commentRights = rights.find((c) => c.table.name === COMMENT_TABLE)!
     expect(commentRights.ownership[0]!.value).toBe(PATH_COPY)
     const task = rights.find((c) => c.objectId === TASK_ID)!

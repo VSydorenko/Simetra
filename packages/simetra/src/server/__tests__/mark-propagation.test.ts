@@ -610,7 +610,11 @@ describe("a refusal of the list", () => {
     [
       "a target without the right",
       FORBIDDEN("subordinate"),
-      { code: "command.forbidden", reason: "subordinate" },
+      {
+        code: "command.forbidden",
+        reason: "subordinate",
+        operation: "markDeletion",
+      },
     ],
     [
       "more targets than the limit",
@@ -922,6 +926,7 @@ describe("a refusal inside a target phase", () => {
     expect(await failureOf(runtime.run(session, mark()))).toStrictEqual({
       code: "command.rejected",
       reason: "party.closed",
+      operation: "markDeletion",
       path: "code",
       pathKind: "attribute",
       object: PARTY,
@@ -943,6 +948,7 @@ describe("a refusal inside a target phase", () => {
     ).toStrictEqual({
       code: "command.rejected",
       reason: "client.closed",
+      operation: "markDeletion",
       path: "code",
       pathKind: "attribute",
       object: CLIENT,

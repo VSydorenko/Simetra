@@ -80,9 +80,16 @@ function reachable(index: CatalogIndex, object: string): ReadonlySet<string> {
   const seen = new Set<string>()
   const queue = [object]
   while (queue.length > 0) {
-    const entry = index.byRef.get(queue.pop()!)
-    if (entry === undefined) continue
-    for (const attribute of entry.attributes) {
+    const name = queue.pop()!
+    const register = index.registerByRef.get(name)
+    const attributes =
+      index.byRef.get(name)?.attributes ??
+      [
+        register?.records,
+        register?.movements,
+        ...(register?.virtualTables ?? []),
+      ].flatMap((table) => table?.columns ?? [])
+    for (const attribute of attributes) {
       const targets = [
         ...(attribute.ref === undefined
           ? []

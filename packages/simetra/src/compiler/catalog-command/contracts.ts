@@ -30,6 +30,8 @@ import {
   type EventSubscriptionContract,
   type QualifiedName,
   type RightsContract,
+  tableRights,
+  type TableRightsContract,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { carrierLinks, type CarrierLink } from "../rights/carrier-units"
@@ -130,8 +132,8 @@ export interface CatalogCommandContract {
   marking?: CatalogMarking
   /**
    * Оболонка проведення документа (`docs/architecture/posting.md` «Ядра
-   * проведення»): ядра `post`, `unpost`, `lock`, `reopen` і функції рухів, які
-   * кличуть перші два, та ТЧ з обов'язковими при проведенні реквізитами. Ті
+   * проведення»): ядра `post`, `unpost`, `lock`, `reopen`, `markLock` і функції
+   * рухів, які кличуть перші два, та ТЧ з обов'язковими при проведенні реквізитами. Ті
    * самі факти, що й `PostingContract`: контракт будується вже після SQL, а
    * ядро — до нього.
    */
@@ -244,7 +246,9 @@ export function catalogCommandContracts(input: {
 }): CatalogCommandContract[] {
   const { physical, attributeCase: style } = input
   const objectsById = new Map(input.objects.map((o) => [o.id ?? "", o]))
-  const rightsById = new Map(input.rights.map((r) => [r.objectId, r]))
+  const rightsById = new Map(
+    tableRights(input.rights).map((r) => [r.objectId, r])
+  )
   const accessByTable = new Map(input.access.map((a) => [tableKey(a.table), a]))
   const links = carrierLinks(physical)
   const reference = referenceResolver(input.objects, physical)
@@ -473,7 +477,7 @@ function markingOf(
  * функція — одна дія, а гілки створення `save` кореня не має.
  */
 function actionsOf(
-  rights: RightsContract,
+  rights: TableRightsContract,
   facts: { provisioned: boolean; root: boolean; deletable: boolean }
 ): CatalogCommandContract["actions"] | undefined {
   const present = new Set<string>(rights.actions.map((a) => a.action))

@@ -2079,6 +2079,99 @@ describe("messages catalog", () => {
     }
   )
 
+  it("rights.extent-unsupported names the extents a catalog role fixes", () => {
+    const d = diagnostic("rights.extent-unsupported", "roles/R.meta.json", "", {
+      object: "PersonalVariants",
+      extent: "any",
+      roleExtents: "own",
+    })
+    expect(d.message).toBe(
+      'PersonalVariants has no extent "any": its catalog role fixes the extents to own'
+    )
+    expect(d.hint).toBe("Set extent of the entry to own.")
+    const uk = localize(d, "uk")
+    expect(uk.message).toBe(
+      'PersonalVariants не має обсягу "any": роль довідника задає обсяги own'
+    )
+    expect(uk.hint).toBe("Задайте extent запису: own.")
+  })
+
+  it.each<
+    Record<"en" | "fix" | "ukFix", string> & { params: DiagnosticParams }
+  >([
+    {
+      params: { key: "access" },
+      en: 'cannot have "access"',
+      fix: 'Remove "access", even with an empty value',
+      ukFix: 'Приберіть "access", навіть із порожнім значенням',
+    },
+    {
+      params: { key: "scope", expected: "none" },
+      en: 'must have scope "none"',
+      fix: 'Set scope to "none"',
+      ukFix: 'Задайте scope "none"',
+    },
+  ])(
+    "catalog.role-file-key names the fix of $params.key",
+    ({ params, en, fix, ukFix }) => {
+      const d = diagnostic("catalog.role-file-key", "x.meta.json", "", {
+        name: "PersonalVariants",
+        role: "personalVariants",
+        allowed: "id, name",
+        ...params,
+      })
+      expect(d.message).toBe(
+        `Catalog "PersonalVariants" with role personalVariants ${en}`
+      )
+      expect(d.hint).toContain("allows only the keys id, name")
+      expect(d.hint).toContain(fix)
+      expect(localize(d, "uk").hint).toContain(ukFix)
+    }
+  )
+
+  it.each([
+    {
+      params: { feature: "trackAuthor" },
+      en: "or remove the field.",
+      uk: "або приберіть поле.",
+    },
+    {
+      params: { feature: "role personalVariants", role: "personalVariants" },
+      en: "or remove this catalog or its role.",
+      uk: "або приберіть цей довідник чи його role.",
+    },
+  ])(
+    "users.catalog-missing names the fix of $params.feature",
+    ({ params, en, uk }) => {
+      const d = diagnostic("users.catalog-missing", "x.meta.json", "", {
+        kind: "Catalog",
+        name: "X",
+        ...(params as DiagnosticParams),
+      })
+      expect(d.hint).toBe(`Add a catalog with role users, ${en}`)
+      expect(localize(d, "uk").hint).toBe(
+        `Додайте довідник із роллю users ${uk}`
+      )
+    }
+  )
+
+  it("rights.role-grant-missing gives the ready entry and names deny", () => {
+    const entry = '{"grant":{}}'
+    const d = diagnostic("rights.role-grant-missing", "x.meta.json", "/role", {
+      object: "PersonalVariants",
+      role: "personalVariants",
+      actions: "read, create",
+      extent: "own",
+      entry,
+    })
+    expect(d.message).toContain("read, create with extent own")
+    for (const hint of [d.hint, localize(d, "uk").hint]) {
+      expect(hint).toContain(entry)
+      expect(hint).toContain("deny")
+      expect(hint).toContain("everyUser")
+    }
+  })
+
   it.each<{ params: Record<string, string>; en: string }>([
     {
       params: { form: "set", setting: "statement_timeout" },

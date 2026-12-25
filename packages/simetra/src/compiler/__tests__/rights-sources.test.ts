@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { completeFiles } from "simetra/compiler"
+import { tableRights } from "../contracts"
 import {
   GRANT_FILE,
   PROJECT_FILE,
@@ -513,7 +514,9 @@ describe("adopted sources", () => {
     const model = await compiled(
       owned({ membershipSources: [membersSource()] })
     )
-    const task = model.contracts.rights.find((r) => r.table.name === "task")!
+    const task = tableRights(model.contracts.rights).find(
+      (r) => r.table.name === "task"
+    )!
     expect(task.ownership).toEqual([
       {
         column: "assignee_id",

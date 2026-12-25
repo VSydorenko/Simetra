@@ -81,7 +81,8 @@
                         "Role",
                         "Numerator",
                         "InterfaceComponent",
-                        "Subsystem"
+                        "Subsystem",
+                        "Report"
                       ],
                       "description": "Kind of the referenced metadata object."
                     },
@@ -190,7 +191,8 @@
               "Role",
               "Numerator",
               "InterfaceComponent",
-              "Subsystem"
+              "Subsystem",
+              "Report"
             ],
             "description": "Kind of the referenced metadata object."
           },
@@ -290,7 +292,8 @@
                                 "Role",
                                 "Numerator",
                                 "InterfaceComponent",
-                                "Subsystem"
+                                "Subsystem",
+                                "Report"
                               ],
                               "description": "Kind of the referenced metadata object."
                             },
@@ -326,7 +329,8 @@
                               "publish",
                               "unpublish",
                               "acceptInvitation",
-                              "provisionPrincipal"
+                              "provisionPrincipal",
+                              "use"
                             ],
                             "description": "Standard action word; selects every object of the role level that has it."
                           }
@@ -421,7 +425,8 @@
                                 "Role",
                                 "Numerator",
                                 "InterfaceComponent",
-                                "Subsystem"
+                                "Subsystem",
+                                "Report"
                               ],
                               "description": "Kind of the referenced metadata object."
                             },
@@ -457,7 +462,8 @@
                               "publish",
                               "unpublish",
                               "acceptInvitation",
-                              "provisionPrincipal"
+                              "provisionPrincipal",
+                              "use"
                             ],
                             "description": "Standard action word; selects every object of the role level that has it."
                           }

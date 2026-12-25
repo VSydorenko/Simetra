@@ -9,12 +9,13 @@ import {
 import {
   qualified,
   type QualifiedName,
-  type RightsContract,
+  type TableRightsContract,
   type UsersContract,
 } from "../contracts"
 import { rightsCheck } from "../catalog-command/rights-check"
 import { CURRENT_USER } from "../membership-functions"
 import { dollarTag } from "../movement-functions"
+import { ACT_CLAIM_SQL } from "../platform/names"
 import { sqlLiteral } from "../stages/model"
 import { SNAPSHOT_TABLES } from "./actor-snapshot"
 import { COMMAND_FUNCTIONS } from "./command-units"
@@ -28,7 +29,6 @@ import {
   rightsSnapshotLines,
   type RightsFactContracts,
 } from "./guard-units"
-import { ACT_CLAIM_SQL } from "./invitation-put-units"
 import {
   PRINCIPAL_PENDING_KIND,
   PRINCIPAL_PROVISION_FUNCTION,
@@ -68,7 +68,7 @@ export interface PrincipalProvisionKind {
     deletion?: string
   }
   member: {
-    rights: RightsContract
+    rights: TableRightsContract
     main: ObjectTable
     updateAction: string
   }

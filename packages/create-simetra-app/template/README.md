@@ -35,7 +35,8 @@ node scripts/strip-demo.mjs
 
 Run it once: a second run refuses, so it never overwrites your files. The script removes the demo metadata, the routes, `scripts/seed.mjs` and the
 `seed` script, writes an empty `src/demo-config.ts`, then regenerates the
-catalogs and the route tree. Add your own metadata and routes afterwards, and
+catalogs and the route tree. The `PersonalVariants` catalog and its role
+`PersonalVariantOwner` are not demo objects and stay. Add your own metadata and routes afterwards, and
 fill `src/demo-config.ts` when you need residency or header links. An object is
 visible in the catalogs only when some role reads it, so declare a role together
 with your first catalog.

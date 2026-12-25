@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
+import { tableRights } from "../contracts"
 import { USER_KINDS, type PhysicalTable } from "simetra/model"
 import {
   expectClean,
@@ -107,6 +108,28 @@ describe("users catalog role", () => {
     )
   })
 
+  it("refuses a second catalog with the role and names the first file", async () => {
+    const first = "catalogs/Staff/Staff.meta.json"
+    const { diagnostics } = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        [USERS_FILE]: usersCatalog(),
+        [first]: catalog("Staff", { role: "users" }),
+      })
+    )
+    expect(
+      diagnostics.map((d) => [d.code, d.file, d.pointer, d.severity, d.params])
+    ).toEqual([
+      [
+        "catalog.role-duplicate",
+        USERS_FILE,
+        "/role",
+        "error",
+        { name: "Users", role: "users", firstFile: first },
+      ],
+    ])
+  })
+
   const own = (overrides: Record<string, unknown>) =>
     usersCatalog({
       attributes: [
@@ -115,15 +138,6 @@ describe("users catalog role", () => {
     })
 
   it.each<[string, Record<string, unknown>, string, string, string?]>([
-    [
-      "two users catalogs",
-      {
-        "catalogs/Staff/Staff.meta.json": catalog("Staff", { role: "users" }),
-        [USERS_FILE]: usersCatalog(),
-      },
-      "users.catalog-duplicate",
-      `${USERS_FILE} /role`,
-    ],
     [
       "scoped users catalog",
       {
@@ -422,7 +436,9 @@ describe("trackAuthor", () => {
     const names = tableOf(model.physical, "sale").columns.map((c) => c.name)
     expect(names).toContain("posted_at")
     expect(names).not.toContain("posted_by_id")
-    const sale = model.contracts.rights.find((c) => c.table.name === "sale")!
+    const sale = tableRights(model.contracts.rights).find(
+      (c) => c.table.name === "sale"
+    )!
     for (const name of ["post", "unpost"]) {
       expect(
         sale.actions.find((a) => a.action === name)!.effects.header

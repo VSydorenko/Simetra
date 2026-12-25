@@ -27,11 +27,19 @@ export {
 } from "./text"
 export {
   createFormController,
+  type FormAnswer,
   type FormBase,
   type FormChange,
   type FormController,
   type FormReader,
+  type FormStage,
   type FormState,
   type FormWriter,
+  type LeftOut,
 } from "./form-controller"
+export type {
+  NewRecordPorts,
+  NewRecordTarget,
+  NewRecordWriter,
+} from "./new-record"
 export type { CardDraftState, CardWriteError, DraftBase } from "./draft"

@@ -10,11 +10,13 @@ import {
   type RuntimeRegister,
   type RuntimeSection,
 } from "../catalog"
+import { runtimeReportSchema, type RuntimeReport } from "../catalog-report"
 import {
   ATTRIBUTE_COMPATIBILITY_RULES,
   OBJECT_COMPATIBILITY_RULES,
   REGISTER_TABLE_COMPATIBILITY_RULES,
   REGISTER_COMPATIBILITY_RULES,
+  REPORT_COMPATIBILITY_RULES,
   SECTION_COMPATIBILITY_RULES,
   VIRTUAL_TABLE_COMPATIBILITY_RULES,
   judgeCatalogCompatibility,
@@ -808,6 +810,7 @@ describe("nested rules cover every schema key", () => {
     ["section", runtimeSectionSchema.shape, SECTION_COMPATIBILITY_RULES],
     ["attribute", runtimeAttributeSchema.shape, ATTRIBUTE_COMPATIBILITY_RULES],
     ["register", runtimeRegisterSchema.shape, REGISTER_COMPATIBILITY_RULES],
+    ["report", runtimeReportSchema.shape, REPORT_COMPATIBILITY_RULES],
     [
       "movements",
       runtimeRegisterSchema.shape.movements.unwrap().shape,
@@ -900,6 +903,8 @@ const OBJECT_CHANGES: {
   rights: { rights: catalogRights() },
   membership: { membership: { userColumn: "user_id" } },
   numbering: { numbering: { attribute: "title" } },
+  role: { role: "users" },
+  documentBody: { documentBody: { attribute: "title" } },
   operations: { operations: {} },
 }
 
@@ -1015,6 +1020,106 @@ const VIRTUAL_TABLE_CHANGES: {
   key: { key: [] },
 }
 
+const REPORT_ID = "00000000-0000-4000-8000-000000000301"
+const REPORT_SOURCE_ID = "00000000-0000-4000-8000-000000000302"
+
+const report: RuntimeReport = {
+  id: REPORT_ID,
+  name: "StockFlow",
+  kindLabel: "stock_flow",
+  sources: [
+    {
+      id: REPORT_SOURCE_ID,
+      name: "stock",
+      register: REGISTER_ID,
+      virtualTable: "balanceAndTurnovers",
+    },
+  ],
+  fields: [],
+  measures: [],
+  variants: [],
+  readHash: "0".repeat(64),
+}
+
+const withReports = (...reports: RuntimeReport[]) => runtimeCatalog({ reports })
+
+const REPORT_CHANGES: {
+  [K in EqualKeys<typeof REPORT_COMPATIBILITY_RULES>]: Partial<RuntimeReport>
+} = {
+  id: { id: OTHER_ID },
+  name: { name: "Flow" },
+  kindLabel: { kindLabel: "flow" },
+  scopeKind: { scopeKind: OTHER_ID },
+  sources: { sources: [{ ...report.sources[0]!, publicRead: true }] },
+}
+
+describe("reports section", () => {
+  const compatible = { status: "compatible" }
+
+  it.each<[string, RuntimeCatalog, RuntimeCatalog]>([
+    ["the same report", withReports(report), withReports(report)],
+    ["a report added by the database", base, withReports(report)],
+    [
+      "titles and variants the database does not know",
+      withReports(report),
+      withReports({
+        ...report,
+        title: { en: "Flow" },
+        variants: [
+          {
+            id: OTHER_ID,
+            name: "main",
+            period: { named: "today" },
+            rows: [{ groups: [] }],
+            measures: [OTHER_ID],
+          },
+        ],
+      }),
+    ],
+    [
+      "a changed declaration the database does not hold",
+      withReports(report),
+      withReports({
+        ...report,
+        readHash: "1".repeat(64),
+        fields: [
+          {
+            id: OTHER_ID,
+            name: "item",
+            from: [
+              { source: REPORT_SOURCE_ID, attribute: "item", column: "item" },
+            ],
+          },
+        ],
+        measures: [
+          {
+            id: OTHER_ID,
+            name: "twice",
+            formula: { type: "number", value: "2" },
+          },
+        ],
+      }),
+    ],
+  ])("passes %s", (_, host, applied) => {
+    expect(judgeCatalogCompatibility(host, applied)).toEqual(compatible)
+  })
+
+  it("refuses a report the applied catalog no longer has", () => {
+    expect(judgeCatalogCompatibility(withReports(report), base)).toEqual(
+      incompatible("reports", REPORT_ID)
+    )
+  })
+
+  it.each(keysOf(REPORT_CHANGES))("refuses another %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        withReports(report),
+        withReports({ ...report, ...REPORT_CHANGES[key] })
+      )
+    ).toEqual(incompatible("reports", REPORT_ID))
+  })
+})
+
 // Кожне правило «рівність» закріплене випадком: правило «не судиться» на будь-
 // якому ключі робить його випадок зеленим, тобто тест червоним.
 describe("every equal rule judges its field", () => {
@@ -1031,6 +1136,7 @@ describe("every equal rule judges its field", () => {
     ["section", SECTION_COMPATIBILITY_RULES, SECTION_CHANGES],
     ["attribute", ATTRIBUTE_COMPATIBILITY_RULES, ATTRIBUTE_CHANGES],
     ["register", REGISTER_COMPATIBILITY_RULES, REGISTER_CHANGES],
+    ["report", REPORT_COMPATIBILITY_RULES, REPORT_CHANGES],
     ["movements", REGISTER_TABLE_COMPATIBILITY_RULES, MOVEMENTS_CHANGES],
     ["virtual table", VIRTUAL_TABLE_COMPATIBILITY_RULES, VIRTUAL_TABLE_CHANGES],
   ])("every equal %s key has a change", (_, rules, changes) => {

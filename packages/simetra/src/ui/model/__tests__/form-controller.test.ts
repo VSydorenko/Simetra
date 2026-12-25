@@ -333,6 +333,31 @@ describe("проблема поля", () => {
   })
 })
 
+describe("проблема поля, яке правили під час запису", () => {
+  it("набране до приходу відмови її не ховає; знімає лише пізніша правка", async () => {
+    const { writer, form } = opened()
+    const problem: CommandError = {
+      code: "command.invalid",
+      path: "title",
+      pathKind: "attribute",
+      fate: "not_applied",
+    }
+    type(form, "title", "bad")
+    form.save()
+    type(form, "title", "still typing")
+    await writer.attempts[0]!.refuse("failed", problem)
+    expect(form.getState()).toMatchObject({
+      state: "failed",
+      error: problem,
+      fieldErrors: { title: problem },
+      values: { title: "still typing" },
+    })
+    type(form, "title", "good")
+    expect(form.getState().error).toBeUndefined()
+    expect(form.getState().fieldErrors).toEqual({})
+  })
+})
+
 describe("дії згоди", () => {
   it("перенесення: база — показаний рядок, правки цілі, нічого не послано, одне сповіщення", async () => {
     const { writer, form, heard } = await conflicted()

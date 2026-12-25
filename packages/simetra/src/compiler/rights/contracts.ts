@@ -30,6 +30,7 @@ import {
   type RightsExtent,
   type RightsProjectionRow,
   type RoleContract,
+  type TableRightsContract,
 } from "../contracts"
 import { compareStrings, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
@@ -124,12 +125,61 @@ export function rightsContracts(
     .sort((a, b) => compareStrings(a.objectId, b.objectId))
 }
 
+/**
+ * Контракт об'єкта виду без сховища (спека звітів §6): мітка, скоуп і дії.
+ * Рядків немає, тож немає й носіїв, переходів, контейнера та ефектів.
+ */
+function tablelessContract(
+  object: ParsedObject,
+  references: readonly ResolvedReference[]
+): RightsContract {
+  const actions = KIND_REGISTRY[object.kind].actions(object.data)
+  const closed = closeRequires(
+    actions.map((a) => ({ name: a.name, requires: actionRequires(a) }))
+  )
+  const scopeKindId = scopeKindOf(object, references)
+  const extents = supportedExtents(object, references)
+  return {
+    objectId: must(object.id),
+    kindLabel: must(kindLabelOf(object)),
+    ...(scopeKindId === undefined ? {} : { scopeKindId }),
+    actions: actions.map((a) => ({
+      action: a.name,
+      name: a.name,
+      requires: [...must(closed.get(a.name))],
+      effects: { dml: [], header: [], tabularSections: false },
+      natural: [],
+      extents,
+    })),
+    transitions: [],
+    ownership: [],
+    access: [],
+  }
+}
+
 function rightsContract(
   object: ParsedObject,
   ctx: CarrierContext,
   bindings: ModelStageResult["bindings"],
   targets: PlatformActionTargets
 ): RightsContract {
+  // За реєстром, а не за відсутністю таблиці: втрачена таблиця виду зі
+  // сховищем лишається внутрішньою помилкою.
+  return KIND_REGISTRY[object.kind].materializes === "none"
+    ? tablelessContract(object, ctx.references)
+    : storedContract(object, ctx, bindings, targets)
+}
+
+/**
+ * Контракт об'єкта зі сховищем. Тип результату вимагає таблицю: контракт без
+ * неї `tableRights` мовчки викинув би, і об'єкт лишився б без політик.
+ */
+function storedContract(
+  object: ParsedObject,
+  ctx: CarrierContext,
+  bindings: ModelStageResult["bindings"],
+  targets: PlatformActionTargets
+): TableRightsContract {
   const { references, physical } = ctx
   const def = KIND_REGISTRY[object.kind]
   const objectId = must(object.id)

@@ -1173,6 +1173,8 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "запис власної мутації (`core.commit`) прибирає рядки без власника сам; це не осідання читання",
   "core.ts::hydrate sweep":
     "гідратація знімка `ssr.ts` — знімок, не відповідь читання",
+  "core.ts::refuse sweep":
+    "відмова каналу прибирає рядки пари й результати регістрів — не відповідь читання",
   "core.ts::replaceRights sweep":
     "заміна знімка прав — не відповідь читання виду",
   "core.ts::staleClient sweep":

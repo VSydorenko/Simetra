@@ -117,7 +117,12 @@ async function opened() {
   })
   cleanups.push(() => runtime.dispose())
   const holder = createRuntimeHolder(runtime)
-  const adapter = { openCard() {}, openList() {}, useExitGuard() {} }
+  const adapter = {
+    openCard() {},
+    openList() {},
+    newCard: () => undefined,
+    useExitGuard() {},
+  }
   const frames: string[] = []
   const view = render(
     createElement(

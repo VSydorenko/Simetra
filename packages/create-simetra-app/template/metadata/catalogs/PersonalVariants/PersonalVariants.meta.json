@@ -1,0 +1,13 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/catalogs.schema.json",
+  "id": "b1746806-80e0-46ee-b321-d63aff891ec0",
+  "kind": "Catalog",
+  "name": "PersonalVariants",
+  "physicalName": "personal_variants",
+  "kindLabel": "personal_variants",
+  "scope": "none",
+  "title": {
+    "en": "Personal variants"
+  },
+  "role": "personalVariants"
+}

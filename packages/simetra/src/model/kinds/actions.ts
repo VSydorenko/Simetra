@@ -14,6 +14,7 @@ export const STANDARD_ACTIONS = [
   "unpublish",
   "acceptInvitation",
   "provisionPrincipal",
+  "use",
 ] as const
 
 /** A word of the platform's standard action vocabulary. */
@@ -119,6 +120,15 @@ const NO_EFFECTS: ActionEffects = {
 
 export const readAction: KindAction = {
   name: "read",
+  requires: [],
+  effects: NO_EFFECTS,
+}
+
+// Без `read` у вимогах: право на звіт не дає даних, а рядки обмежує RLS джерел
+// (спека звітів §6).
+/** Using an object that has no rows of its own (a report). */
+export const useAction: KindAction = {
+  name: "use",
   requires: [],
   effects: NO_EFFECTS,
 }
