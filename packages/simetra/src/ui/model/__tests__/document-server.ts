@@ -7,7 +7,7 @@ import type { createTestRuntime } from "../../../data/store/testing/test-runtime
 
 /*
  * Сервер нового запису з ТЧ `lines` для тестів форми над справжнім ядром:
- * заповнює колонки, яких запис не дав, виконує `beforeWrite` над рядками й
+ * заповнює колонки, яких запис не дав (`DEFAULT` або NULL), виконує `beforeWrite` над рядками й
  * губить запит чи відповідь. Оракул — записи на дроті й рядки фейка.
  */
 
@@ -30,11 +30,13 @@ export const LOST: CommandError = {
 export function documentServer(
   { fake, wire }: Pick<ReturnType<typeof createTestRuntime>, "fake" | "wire">,
   /** Логічне ім'я об'єкта, який створює форма. */
-  object: string
+  object: string,
+  /** `DEFAULT` колонок ТЧ: літерали тесту, а не правило клієнта. */
+  lineDefaults: Line = {}
 ) {
   const entry = fake.index.byRef.get(object)!
   const section = entry.tabularSections.find(({ id }) => id === SECTION_ID)
-  // Колонка, якої запис не дав, у базі — NULL, а не відсутня.
+  // Колонка без `DEFAULT`, якої запис не дав, у базі — NULL, а не відсутня.
   const empty = (attributes: readonly CatalogEntryAttribute[] = []) =>
     Object.fromEntries(
       attributes.flatMap(({ column, pair }) => [
@@ -42,6 +44,8 @@ export function documentServer(
         ...(pair === undefined ? [] : [[pair.typeColumn, null]]),
       ])
     )
+  // Фейк, як сервер, відмовляє рядку з колонкою поза правом вставки.
+  const lineEmpty = empty(section?.attributes.filter((a) => a.insert))
   const served = fake.server.run.bind(fake.server)
   type Run = typeof fake.server.run
   let written = 0
@@ -51,7 +55,11 @@ export function documentServer(
     const { operation } = request as unknown as { operation: WrittenOperation }
     const lines = beforeWrite(
       operation.tabularSections?.[SECTION_ID] ?? []
-    ).map((line) => ({ ...empty(section?.attributes), ...line }))
+    ).map((line) => ({
+      ...lineEmpty,
+      ...lineDefaults,
+      ...line,
+    }))
     const value = await served({
       ...request,
       operation:

@@ -17,5 +17,7 @@
     "test",
     "vitest.config.ts",
     "vitest.build.config.ts"
-  ]
+  ],
+  // Файли у формі шаблону: їхні імпорти сходяться лише в його копії
+  "exclude": ["e2e/document-overlay"]
 }

@@ -7,10 +7,13 @@ import {
   type PerformPayload,
 } from "simetra/data"
 import {
+  attributeDefaults,
+  plainCopy,
   sameFieldValue,
   scopeFieldOf,
   sectionLineFields,
   type CatalogEntry,
+  type CatalogEntrySection,
 } from "simetra/model"
 import {
   draftBase,
@@ -24,6 +27,7 @@ import {
   type CardDraftState,
   type DraftBase,
   type DraftEvent,
+  type LineEdit,
   type ObjectNames,
 } from "./draft"
 import { atRisk } from "./exit"
@@ -45,7 +49,7 @@ import {
   type LinesBlock,
   type LinesBySection,
 } from "./form-controller"
-import { compareLines } from "./lines"
+import { compareLines, type Line } from "./lines"
 
 type Values = Readonly<Record<string, unknown>>
 
@@ -128,6 +132,37 @@ type Phase =
       /** The runtime was closed or the access withdrawn: nothing is shown. */
       readonly purged?: true
     }
+
+/** Реквізити рядка, які пише вставка: ключ рядка дає форма. */
+const lineAttributes = (section: CatalogEntrySection): ReadonlySet<string> =>
+  new Set(
+    sectionLineFields(section)
+      .map((f) => f.name)
+      .filter((name) => name !== section.keyName)
+  )
+
+/** Значення нового рядка; `undefined` — серед даних є поле, якого запис не бере. */
+function newLineValues(
+  section: CatalogEntrySection,
+  key: string,
+  given: Line = {}
+): Line | undefined {
+  const taken = lineAttributes(section)
+  const entries = Object.entries(given)
+  if (entries.some(([name]) => !taken.has(name))) return undefined
+  return {
+    [section.keyName]: key,
+    // Без типових їх поставила б база, і після втраченої відповіді рядок
+    // хибно різнився б від серверного.
+    ...attributeDefaults(section.attributes.filter((a) => taken.has(a.name))),
+    ...Object.fromEntries(
+      entries
+        .filter(([, value]) => value !== undefined)
+        // Значення без копії лишається як дане: його відхилить запис.
+        .map(([name, value]) => [name, (plainCopy(value) ?? { value }).value])
+    ),
+  }
+}
 
 /** The form of a new record; once the row is read it is the form of that row. */
 export function newRecord(ports: NewRecordPorts): FormController {
@@ -607,22 +642,22 @@ export function newRecord(ports: NewRecordPorts): FormController {
   function changeLines({ section: name, ...edit }: FormLineChange): FormAnswer {
     const section = sections.find((s) => s.name === name)!
     if (edit.type === "cell") {
-      const taken = sectionLineFields(section).some(
-        (f) => f.name === edit.attribute && f.name !== section.keyName
-      )
-      if (!taken) return "fixed"
+      if (!lineAttributes(section).has(edit.attribute)) return "fixed"
       const lines = entryOf(draft.sections, name)?.lines ?? []
       if (!lines.some((line) => line.key === edit.rowId)) return "stale-row"
     }
-    const key = edit.type === "add" ? crypto.randomUUID() : ""
+    let made: LineEdit
+    if (edit.type === "add") {
+      // Ключ — на все життя рядка: повтор збереження шле той самий.
+      const key = crypto.randomUUID()
+      const values = newLineValues(section, key, edit.values)
+      if (values === undefined) return "fixed"
+      made = { type: "add", line: { key, values } }
+    } else made = edit
     apply({
       type: "lines",
       section: name,
-      edit:
-        edit.type === "add"
-          ? // Ключ — на все життя рядка: повтор збереження шле той самий.
-            { type: "add", line: { key, values: { [section.keyName]: key } } }
-          : edit,
+      edit: made,
       // Поки запис новий, рядки є лише в чернетці.
       lines: [],
       base: undefined,

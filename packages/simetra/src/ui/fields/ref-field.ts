@@ -37,6 +37,8 @@ export interface RefFieldProps extends FieldControl {
   rowScope?: RowScope | null
   /** Under `"reading"` the field shows no key and reads nothing itself. */
   target?: HostTarget
+  /** The name of the control in a form; the attribute name without it. */
+  name?: string
   /** What stands in place of the field when the target cannot be picked. */
   shown: ReactNode
 }
@@ -57,6 +59,7 @@ function RefPicker({
   disabled,
   rowScope,
   target,
+  name = attribute.name,
   ...control
 }: Omit<RefFieldProps, "shown"> & { entry: CatalogEntry }): ReactElement {
   const { key, label, right } = useRefLabel(
@@ -74,7 +77,7 @@ function RefPicker({
   return createElement(Combobox, {
     ...control,
     inputRef: input,
-    name: attribute.name,
+    name,
     "data-field": attribute.name,
     disabled,
     value: key,
@@ -136,12 +139,13 @@ export function useRefLabel(
   // Підпис — лише з живого рядка: власної копії поле не тримає, бо вона
   // пережила б втрату доступу.
   const given =
-    target !== "reading" && target != null && target.key === key
-      ? target
-      : undefined
+    typeof target === "object" && target?.key === key ? target : undefined
   const card = useRow({
     object,
-    id: given === undefined && readable && target !== "reading" ? key : null,
+    id:
+      given === undefined && readable && typeof target !== "string"
+        ? key
+        : null,
   })
   // Поки ціль читається, ключа людині не видно.
   const reading =

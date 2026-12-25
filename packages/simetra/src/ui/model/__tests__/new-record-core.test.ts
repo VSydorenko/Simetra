@@ -22,7 +22,11 @@ import {
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
 import { CommandFailure } from "../../../model/runtime"
-import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import {
+  catalogEntryAttribute,
+  catalogEntrySection,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
 import { LOST, documentServer } from "./document-server"
 
 // Новий запис над справжнім ядром; порти — лише з публічного входу
@@ -37,13 +41,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function opened(object = TASK, instead?: CatalogEntry) {
+async function opened(
+  object = TASK,
+  instead?: CatalogEntry,
+  lineDefaults?: Record<string, unknown>
+) {
   // Рядок кореня видно лише за правами на нього; тут їх не судимо.
-  const objects = ROOT_OBJECTS.map((o) =>
-    o.name === "Organization"
-      ? (instead ?? o)
-      : { ...o, rights: catalogRights() }
-  )
+  const objects = ROOT_OBJECTS.map((given) => {
+    const o = instead?.name === given.name ? instead : given
+    return o.name === "Organization" ? o : { ...o, rights: catalogRights() }
+  })
   const fake = createFakeSource({ objects, epoch: EPOCH })
   seed(fake, 1, 1)
   const made = createTestRuntime({ fake, catalog: testCatalog(objects) })
@@ -84,7 +91,7 @@ async function opened(object = TASK, instead?: CatalogEntry) {
     })
   )
   await settle()
-  const server = documentServer(made, object)
+  const server = documentServer(made, object, lineDefaults)
   return {
     fake,
     form,
@@ -372,6 +379,21 @@ const shownLines = (form: FormController) =>
   linesOf(form).lines.map(({ key: id, values }) => [id, values.qty])
 const HOOKED = { id: key(77), qty: 7 }
 
+/** Відповідь на перше збереження втрачено; `then` — доки рядок читається. */
+async function lost(o: Awaited<ReturnType<typeof opened>>, then: () => void) {
+  o.loseAnswer()
+  o.fake.hold = isCard
+  await o.save()
+  expect(o.form.getState().stage).toBe("checking")
+  then()
+  o.fake.hold = undefined
+  while (o.fake.pending.length > 0) {
+    o.fake.deliverAll()
+    await settle()
+  }
+  expect(o.runs()).toHaveLength(1)
+}
+
 describe("рядки ТЧ нового запису", () => {
   it("документ і рядки йдуть одним записом; далі рядки — серверні й лише для читання", async () => {
     const o = await opened()
@@ -654,21 +676,6 @@ describe("рядки ТЧ нового запису", () => {
     expect(o.lines()).toMatchObject([{ ref: id, qty: 1 }])
   })
 
-  /** Відповідь на перше збереження втрачено; `then` — доки рядок читається. */
-  async function lost(o: Awaited<ReturnType<typeof opened>>, then: () => void) {
-    o.loseAnswer()
-    o.fake.hold = isCard
-    await o.save()
-    expect(o.form.getState().stage).toBe("checking")
-    then()
-    o.fake.hold = undefined
-    while (o.fake.pending.length > 0) {
-      o.fake.deliverAll()
-      await settle()
-    }
-    expect(o.runs()).toHaveLength(1)
-  }
-
   it("ТЧ, якої людина не торкалась: рядок хука видно, перенести шапку можна, на сервері він цілий", async () => {
     const o = await opened()
     type(o.form, "title", "first")
@@ -795,6 +802,186 @@ describe("рядки ТЧ нового запису", () => {
       expect(o.form.getState().sections).toEqual({})
     }
   )
+})
+
+describe("типові значення нового рядка", () => {
+  const [qty, comment] = catalogEntrySection().attributes
+  // `DEFAULT` бази — літерали: правило клієнта тут під судом.
+  const DEFAULTS = { qty: 3, comment: null, tags: [] }
+  const document = {
+    ...task,
+    tabularSections: [
+      catalogEntrySection({
+        attributes: [
+          // Реквізит із `DEFAULT` каталог обов'язковим не називає.
+          { ...qty!, required: false, defaultValue: 3 },
+          comment!,
+          catalogEntryAttribute({
+            name: "tags",
+            column: "tags",
+            required: false,
+            array: true,
+            defaultValue: { empty: true },
+          }),
+          // Пише лише сервер: права вставки немає.
+          catalogEntryAttribute({
+            name: "rank",
+            column: "rank",
+            type: "Integer",
+            required: false,
+            insert: false,
+            update: false,
+            defaultValue: 5,
+          }),
+        ],
+      }),
+    ],
+  }
+  async function withLine() {
+    const o = await opened(TASK, document, DEFAULTS)
+    type(o.form, "title", "first")
+    expect(
+      o.form.getState().change([{ section: "lines", type: "add" }])
+    ).toEqual(["ok"])
+    return { ...o, id: linesOf(o.form).lines.at(-1)!.key }
+  }
+
+  it("літерал і `empty` видно до збереження, і їх несе дріт; реквізиту без права вставки немає ніде", async () => {
+    const o = await withLine()
+    expect(linesOf(o.form).lines).toStrictEqual([
+      { key: o.id, values: { ref: o.id, qty: 3, tags: [] } },
+    ])
+    await o.save()
+    expect(o.sent()).toStrictEqual([[{ id: o.id, qty: 3, tags: [] }]])
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "idle",
+    })
+    expect(o.lines()).toMatchObject([{ ref: o.id, qty: 3, tags: [] }])
+  })
+
+  it("після втраченої відповіді й правки шапки рядок із типовими різниці не дає", async () => {
+    const o = await withLine()
+    o.loseAnswer()
+    o.fake.hold = isCard
+    await o.save()
+    expect(o.form.getState().stage).toBe("checking")
+    type(o.form, "title", "second")
+    o.fake.hold = undefined
+    while (o.fake.pending.length > 0) {
+      o.fake.deliverAll()
+      await settle()
+    }
+    // Рядки прочитано, і порівнювати було що.
+    expect(o.lines()).toMatchObject([{ ref: o.id, qty: 3, tags: [] }])
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "conflict",
+      edited: new Set(["title"]),
+      transferBlockedBy: new Set(),
+    })
+    expect(linesOf(o.form)).toMatchObject({ edited: false, server: undefined })
+    expect(o.form.getState().transfer).toBeDefined()
+  })
+
+  it.each(["відповідь дійшла", "відповідь загублено, шапку змінено"])(
+    "числове типове `Numeric` і `BigInt` у шапці й рядку зберігається без правок і різниці не дає: %s",
+    async (name) => {
+      const numbers = [
+        catalogEntryAttribute({
+          name: "price",
+          column: "price",
+          type: "Numeric",
+          precision: 20,
+          scale: 10,
+          required: false,
+          defaultValue: 1e-7,
+        }),
+        catalogEntryAttribute({
+          name: "count",
+          column: "count",
+          type: "BigInt",
+          required: false,
+          defaultValue: 3,
+        }),
+      ]
+      const o = await opened(TASK, {
+        ...task,
+        attributes: [...task.attributes, ...numbers],
+        tabularSections: [catalogEntrySection({ attributes: numbers })],
+      })
+      type(o.form, "title", "first")
+      o.form.getState().change([{ section: "lines", type: "add" }])
+      const { key: id } = linesOf(o.form).lines.at(-1)!
+      // База віддає `numeric` із масштабом колонки.
+      o.hook((lines) => lines.map((l) => ({ ...l, price: "0.0000001000" })))
+      if (name === "відповідь дійшла") await o.save()
+      else await lost(o, () => type(o.form, "title", "second"))
+      const sent = { price: "0.0000001", count: "3" }
+      expect(o.runs()).toMatchObject([{ values: sent }])
+      expect(o.sent()).toStrictEqual([[{ id, ...sent }]])
+      expect(o.form.getState()).toMatchObject({
+        stage: "existing",
+        ...(name === "відповідь дійшла"
+          ? { state: "idle", edited: new Set() }
+          : { state: "conflict", edited: new Set(["title"]) }),
+        transferBlockedBy: new Set(),
+      })
+      expect(linesOf(o.form)).toMatchObject({
+        edited: false,
+        server: undefined,
+        lines: [{ key: id, values: { price: "0.0000001000", count: 3n } }],
+      })
+    }
+  )
+
+  it("масив поліморфних посилань із порожнім типовим: на дріт не йде, запис проходить", async () => {
+    const watched = catalogEntryAttribute({
+      name: "watched",
+      column: "watched_id",
+      type: "Ref",
+      array: true,
+      required: false,
+      pair: task.attributes.find((a) => a.name === "subject")!.pair!,
+      defaultValue: { empty: true },
+    })
+    watched.pair = { ...watched.pair!, typeColumn: "watched_type" }
+    const [qty] = catalogEntrySection().attributes
+    const o = await opened(TASK, {
+      ...task,
+      attributes: [...task.attributes, watched],
+      tabularSections: [
+        catalogEntrySection({
+          attributes: [{ ...qty!, required: false, defaultValue: 3 }, watched],
+        }),
+      ],
+    })
+    type(o.form, "title", "first")
+    o.form.getState().change([{ section: "lines", type: "add" }])
+    const { key: id } = linesOf(o.form).lines.at(-1)!
+    await o.save()
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "idle",
+    })
+    expect(o.runs()).toHaveLength(1)
+    expect(o.runs()[0]!.values).toStrictEqual({ org_id: S, title: "first" })
+    expect(o.sent()).toStrictEqual([[{ id, qty: 3 }]])
+    // Фейк ставить NULL: масиву пар, який поставила б база, не бере й декодер.
+    expect(o.rows()).toHaveLength(1)
+  })
+
+  it("`null` у `add` перекриває типове й на дроті: база свого не ставить", async () => {
+    const o = await opened(TASK, document, DEFAULTS)
+    type(o.form, "title", "first")
+    o.form
+      .getState()
+      .change([{ section: "lines", type: "add", values: { qty: null } }])
+    const { key: id } = linesOf(o.form).lines.at(-1)!
+    await o.save()
+    expect(o.sent()).toStrictEqual([[{ id, qty: null, tags: [] }]])
+    expect(o.lines()).toMatchObject([{ ref: id, qty: null }])
+  })
 })
 
 describe("закриття рантайму", () => {

@@ -9,6 +9,8 @@ import {
   filterCollator,
   type SignalTransport,
   type VersionValue,
+  attributeDefaults,
+  headerWriteFields,
 } from "simetra/model"
 import type { DefectFlag } from "./defects"
 import { keyId, pairId, type Epochs, type PairBarrier } from "./epoch"
@@ -307,7 +309,8 @@ export interface CoreSession {
    * The initial values of a new row (`docs/architecture/client-write.md`, `create`): the
    * literals and `empty` of the attributes' `defaultValue`, and the
    * attributes whose owner carrier is the user, filled with the `userId` of
-   * the rights snapshot (not without a snapshot). `fill` stays the
+   * the rights snapshot (not without a snapshot); only the fields a `create`
+   * writes. `fill` stays the
    * database's. `DataError` `data.unknown-object` for a name outside the catalog.
    */
   defaults(object: ObjectName): Values
@@ -4073,22 +4076,22 @@ export function coreInternals(session: CoreSession): CoreInternals {
 
 /**
  * Початкові значення нового рядка (`docs/architecture/client-write.md`,
- * абзац «`create`»): літерал і `empty` з
- * `defaultValue`, носій власника «користувач» — `userId` знімка прав. `fill`
- * у клієнтський каталог не йде: його рахує база на вставці.
+ * абзац «`create`»): типові значення реквізитів (`attributeDefaults`, одне
+ * правило з рядком ТЧ) і носій власника «користувач» — `userId` знімка прав.
+ * Лише поля, які `create` бере: автора (`createdBy`) ставить сервер, і запис
+ * із ним відмовив би.
  */
 function defaultsOf(entry: CatalogEntry, userId: string | null): Values {
-  const values: Record<string, unknown> = {}
-  for (const attribute of entry.attributes) {
-    const value = attribute.defaultValue
-    if (value === undefined) continue
-    values[attribute.name] =
-      typeof value !== "object" ? value : value.empty === "object" ? {} : []
-  }
+  const written = new Set(
+    headerWriteFields(entry, "create").map(({ name }) => name)
+  )
+  const values = attributeDefaults(
+    entry.attributes.filter(({ name }) => written.has(name))
+  )
   for (const { owner, carrier } of entry.rights?.ownership ?? []) {
     if (userId === null || !("users" in owner) || !("attribute" in carrier))
       continue
-    values[carrier.attribute] = userId
+    if (written.has(carrier.attribute)) values[carrier.attribute] = userId
   }
   return values
 }

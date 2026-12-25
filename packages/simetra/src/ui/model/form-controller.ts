@@ -31,7 +31,7 @@ import {
   type ObjectNames,
 } from "./draft"
 import { atRisk, type ExitRisk } from "./exit"
-import { compareLines, type LinesComparison } from "./lines"
+import { compareLines, type Line, type LinesComparison } from "./lines"
 import { newRecord, type NewRecordPorts } from "./new-record"
 
 /** What a form reads: a `cardReader` of `simetra/data` for the same row. */
@@ -103,13 +103,24 @@ export interface FormFieldChange {
  * One change of the lines of a tabular section: it has `section` and never
  * `field`, which tells it from a {@link FormFieldChange}. A line is named by
  * its key.
- * `add` appends an empty line, and the form gives its key: it is the last line
- * of the section in the next state.
+ * `add` appends a line, and the form gives its key: it is the last line of the
+ * section in the next state. The line starts with the `defaultValue` of its
+ * attributes, as the header of a new record does, and `values` go over them:
+ * also `null`, while `undefined` is a value not given. The form keeps its own
+ * copy of `values`. With the line key or an attribute no write takes in
+ * `values` the answer is `"fixed"`, and no line is added.
  */
 export type FormLineChange = {
   readonly section: string
   readonly field?: undefined
-} & (Exclude<LineEdit, { readonly type: "add" }> | { readonly type: "add" })
+} & (
+  | Exclude<LineEdit, { readonly type: "add" }>
+  | {
+      readonly type: "add"
+      /** What the line starts with, by attribute name. */
+      readonly values?: Line
+    }
+)
 
 /** One change of a form: a header field, or the lines of a section. */
 export type FormChange = FormFieldChange | FormLineChange

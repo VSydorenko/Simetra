@@ -2050,6 +2050,16 @@ describe("buildRuntimeCatalog: conditional publicRead", () => {
     return found!
   }
 
+  // Без нього форма не дала б новому рядку типового значення.
+  it("defaultValue of a tabular section attribute reaches the client catalog", () => {
+    const [barcodes] = buildClientCatalog(sink, sinkModel).objects.find(
+      (o) => o.name === "Item"
+    )!.tabularSections
+    expect(
+      barcodes!.attributes.find((a) => a.name === "barcodeNote")
+    ).toMatchObject({ insert: true, defaultValue: "none" })
+  })
+
   it.each(["Partner", "Item"])(
     "%s: the role is publicReadPublished, there is no publicRead",
     (name) => {

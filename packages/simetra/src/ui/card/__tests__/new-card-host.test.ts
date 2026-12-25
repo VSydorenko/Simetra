@@ -1,21 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render } from "@testing-library/react"
-import { createElement, StrictMode } from "react"
-import { afterEach, describe, expect, it, vi } from "vitest"
-import { writerOf, type DataRuntime } from "simetra/data"
-import { DataRuntimeProvider } from "simetra/data/react"
-import type { CatalogEntry, CommandError, RightsSnapshot } from "simetra/model"
-import { en, type FormController, type MessageKey } from "simetra/ui/model"
+import { act, cleanup, fireEvent } from "@testing-library/react"
+import { describe, expect, it, vi } from "vitest"
+import { writerOf } from "simetra/data"
+import { en } from "simetra/ui/model"
 import { failedWrite } from "../../../data/__tests__/support"
-import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
-  OBJECTS,
   S,
   TASK,
   isCard,
-  key,
   org,
-  seed,
   settle,
   task,
 } from "../../../data/store/__tests__/core-support"
@@ -25,212 +18,58 @@ import {
   readRow,
   snapshotOf,
 } from "../../../data/store/__tests__/rights-support"
-import { createFakeSource } from "../../../data/store/testing/fake-source"
-import {
-  createTestRuntime,
-  testCatalog,
-} from "../../../data/store/testing/test-runtime"
 import { CommandFailure } from "../../../model/runtime"
-import { catalogRights } from "../../../model/runtime/__tests__/entries"
-import { CatalogProvider } from "../../catalog"
-import { MessagesProvider } from "../../messages"
-import { NavigationProvider, type ExitGuard } from "../../navigation"
-import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
-import { documentServer } from "../../model/__tests__/document-server"
+import {
+  catalogEntryAttribute,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
 import { stubDialog } from "../../__tests__/dialog-stub"
-import { NewCardHost } from "../new-card-host"
+import {
+  CREATE_RIGHTS,
+  LOST,
+  REPLACE,
+  click,
+  flush,
+  opened,
+  save,
+  type,
+  type Opened,
+} from "./new-card.support"
 
 // Екран нового запису над справжнім ядром. Правила форми судять тести
 // контролера; тут — що бачить людина, у який скоуп іде запис і коли міняється
 // адреса. Оракул запису — `run` на дроті й рядок сервера.
 
-const CREATE_RIGHTS = catalogRights({
-  actions: [
-    { action: "read", extents: [{ form: "any" }] },
-    { action: "create", extents: [{ form: "any" }] },
-  ],
-})
-const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
-
-// Хук справжній: тест лише бере його контролер, бо полів для рядків ТЧ на
-// екрані ще немає.
-let form: FormController | undefined
-vi.mock("../use-new-card-form", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../use-new-card-form")>()
-  return {
-    useNewCardForm: (input: Parameters<typeof real.useNewCardForm>[0]) => {
-      const made = real.useNewCardForm(input)
-      form = made.form
-      return made
-    },
-  }
-})
-
 stubDialog()
 
-const REPLACE = {
-  replace: true,
-  still: expect.any(Function) as () => boolean,
-}
-const runtimes: DataRuntime[] = []
-afterEach(() => {
-  cleanup()
-  for (const runtime of runtimes.splice(0)) runtime.dispose()
-  vi.restoreAllMocks()
-})
-const flush = () => act(async () => void (await settle()))
-
-async function opened(
-  options: {
-    entry?: Partial<CatalogEntry>
-    scope?: SelectedScope
-    object?: string
-    strict?: boolean
-    /** Знімок прав людини; без нього прав не судимо. */
-    rights?: RightsSnapshot
-    /** Читання прав стоїть, доки тест його не відпустить. */
-    holdRights?: boolean
-  } = {}
-) {
-  const { rights } = options
-  const objects = OBJECTS.map((plain) => ({
-    ...plain,
-    ...(rights === undefined ? {} : { rights: CREATE_RIGHTS }),
-  })).map((o) =>
-    o.id === task.id
-      ? { ...o, ...options.entry }
-      : { ...o, rootCreate: true as const }
-  )
-  const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
-  seed(fake, 1, 1)
-  if (rights !== undefined) grant(fake, rights)
-  if (options.holdRights === true) fake.holdRights = true
-  const catalog = testCatalog(objects)
-  const made = createTestRuntime({ fake, catalog })
-  runtimes.push(made.runtime)
-  const server = documentServer(made, TASK)
-  const { run } = fake.server
-  // Людина прийшла зі списку: епоху версій сесія вже знає.
-  const release = made.runtime.preload({
-    kind: "card",
-    object: TASK,
-    key: key(1),
-  })
-  await settle()
-  void release
-  const holder = createRuntimeHolder(made.runtime)
-  const openCard = vi.fn()
-  const openList = vi.fn()
-  const guards: ExitGuard[] = []
-  const tree = (scope: SelectedScope) => {
-    const body = createElement(
-      MessagesProvider,
-      { locale: "en" },
-      createElement(
-        CatalogProvider,
-        { catalog },
-        createElement(
-          SelectedScopeProvider,
-          { value: scope },
-          createElement(
-            NavigationProvider,
-            {
-              adapter: {
-                openCard,
-                openList,
-                newCard: () => undefined,
-                useExitGuard: (guard: ExitGuard) => void guards.push(guard),
-              },
-            },
-            createElement(
-              DataRuntimeProvider,
-              { holder },
-              createElement(NewCardHost, { object: options.object ?? TASK })
-            )
-          )
-        )
-      )
-    )
-    return options.strict ? createElement(StrictMode, null, body) : body
-  }
-  const view = render(tree(options.scope ?? { org: S }))
-  await flush()
-  const c = view.container
-  const button = (k: MessageKey) =>
-    [...c.querySelectorAll("button")].find((b) => b.textContent === en[k])
-  return {
-    c,
-    fake,
-    holder,
-    runtime: made.runtime,
-    /** Ще один живий рантайм того самого сервера: інший користувач. */
-    another: () => {
-      const next = createTestRuntime({ fake, catalog })
-      runtimes.push(next.runtime)
-      return next.runtime
-    },
-    /** Скоуп, назву якого видно над полями. */
-    shownScope: () =>
-      c.querySelector<HTMLElement>('[data-region="card-scope"]')?.dataset.scope,
-    wire: made.wire,
-    server,
-    form: () => form!,
-    openCard,
-    openList,
-    run,
-    button,
-    enabled: (k: MessageKey) =>
-      button(k) !== undefined &&
-      button(k)!.getAttribute("aria-disabled") !== "true",
-    input: (name: string) =>
-      c.querySelector<HTMLInputElement>(`[data-field="${name}"]`),
-    slots: () =>
-      [...c.querySelectorAll<HTMLElement>("[data-field-slot]")].map(
-        (slot) => slot.dataset.fieldSlot
-      ),
-    stage: () =>
-      c.querySelector<HTMLElement>('[data-region="card"]')!.dataset.stage,
-    status: () => c.querySelector('[data-status="status"]')?.textContent,
-    leaves: () => guards.at(-1)!.inApp(() => {}, "link"),
-    select: async (scope: SelectedScope) => {
-      view.rerender(tree(scope))
-      await flush()
-    },
-    loseAnswer: () =>
-      vi.spyOn(fake.server, "run").mockImplementationOnce(async (request) => {
-        await run(request)
-        throw new CommandFailure(LOST)
-      }),
-    rightsChanged: async () => {
-      made.runtime.resume()
-      await settle()
-    },
-    runs: () =>
-      made.wire.calls.flatMap(({ request }) =>
-        request.type === "run"
-          ? [
-              request.operation as {
-                action: string
-                id: string
-                values: Record<string, unknown>
-              },
-            ]
-          : []
-      ),
-  }
-}
-type Opened = Awaited<ReturnType<typeof opened>>
-
-const type = (o: Opened, name: string, value: string) =>
-  act(() => void fireEvent.change(o.input(name)!, { target: { value } }))
-const click = (o: Opened, k: MessageKey) =>
-  act(() => void fireEvent.click(o.button(k)!))
-const save = async (o: Opened) => {
-  click(o, "action.save")
-  await flush()
-}
-
 describe("NewCardHost — створення", () => {
+  it("автора ставить сервер (`createdBy`): запис зберігається й поля не несе", async () => {
+    const o = await opened({
+      rights: snapshotOf([readRow(S), readRow(S, { action: "create" })]),
+      entry: {
+        attributes: [
+          ...task.attributes,
+          catalogEntryAttribute({
+            ...{ name: "createdBy", column: "created_by_id", type: "UUID" },
+            ...{ required: false, insert: false, update: false },
+          }),
+        ],
+        rights: catalogRights({
+          actions: CREATE_RIGHTS.actions,
+          ownership: [
+            { carrier: { attribute: "createdBy" }, owner: { users: true } },
+          ],
+        }),
+      },
+    })
+    type(o, "title", "first")
+    await save(o)
+    expect(o.runs().map(({ values }) => values)).toEqual([
+      { org_id: S, title: "first" },
+    ])
+    expect(o.openCard).toHaveBeenCalledTimes(1)
+  })
+
   it.each([false, true])(
     "ввести, зберегти: один запис у вибраному скоупі, адреса — картка з ключем (StrictMode: %s)",
     async (strict) => {
@@ -345,16 +184,9 @@ describe("NewCardHost — порт створення", () => {
 describe("NewCardHost — у чернетці лише рядки ТЧ", () => {
   it("вибраний скоуп змінили: рядок лишається й пишеться зі своїм скоупом", async () => {
     const o = await opened()
-    act(() => {
-      const added = o
-        .form()
-        .getState()
-        .change([{ section: "lines", type: "add" }])
-      expect(added).toEqual(["ok"])
-    })
-    const { edited, sections } = o.form().getState()
-    expect(edited.size).toBe(0)
-    const { key: line } = sections.lines!.lines[0]!
+    act(() => o.c.querySelector<HTMLElement>('[data-do="addLine"]')!.click())
+    const line =
+      o.c.querySelector<HTMLElement>("[data-line-key]")!.dataset.lineKey
     act(() => expect(o.leaves()).toBe("stay"))
     await o.select({ org: T })
     expect(o.shownScope()).toBe(S)
@@ -528,16 +360,6 @@ describe("NewCardHost — склад і скоуп", () => {
     })
     expect(o.slots()).not.toContain("title")
     expect(o.slots()).toContain("notes")
-  })
-
-  it("об'єкт із табличною частиною: на її місці сказано, що рядки ще не вводяться", async () => {
-    const o = await opened()
-    expect(task.tabularSections.length).toBeGreaterThan(0)
-    expect(
-      [...o.c.querySelectorAll('[data-section-state="new"]')].map(
-        (place) => place.textContent
-      )
-    ).toEqual(task.tabularSections.map(() => en["state.linesLater"]))
   })
 
   it("скоуп не вибрано: форми немає, сказано, що вибрати; вибір відкриває її", async () => {
