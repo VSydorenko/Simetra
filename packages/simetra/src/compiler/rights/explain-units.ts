@@ -6,6 +6,7 @@ import {
   type ObjectTable,
 } from "simetra/model"
 import {
+  ACT_CLOSED_USING,
   accessPolicyNames,
   publishedReadUsing,
   rightsPolicyLabel,
@@ -369,6 +370,18 @@ function explainRows(
           : call(F.visibleUsers),
         row(must(contracts.users).keyColumn)
       ),
+      roles: NO_ROLES,
+    })
+  }
+  if (access.closedToAct === true) {
+    // Умова — про запит, а не про користувача: для `p_user` і для викликача
+    // вона та сама, тож запит з `act` пояснення рядка не дістає.
+    rows.push({
+      policy: names.actClosed,
+      kind: "restrictive",
+      extent: null,
+      hasRight: "TRUE",
+      carrierMatch: ACT_CLOSED_USING,
       roles: NO_ROLES,
     })
   }

@@ -17,7 +17,7 @@ import {
   type RightsContract,
 } from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
-import { CURRENT_PIN } from "../platform/names"
+import { ACT_CLAIM_SQL, CURRENT_PIN } from "../platform/names"
 import { dollarTag } from "../movement-functions"
 import { sqlLiteral } from "../stages/model"
 import { SNAPSHOT_TABLES, inputColumns } from "./actor-snapshot"
@@ -33,7 +33,6 @@ import {
   userCoverageRows,
 } from "./guard-units"
 import {
-  ACT_CLAIM_SQL,
   issueSetLocks,
   issueSetSql,
   type InvitationPutKind,

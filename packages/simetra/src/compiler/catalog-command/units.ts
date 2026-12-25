@@ -29,7 +29,7 @@ import { compareStrings } from "../diagnostics"
 import { hierarchyLockSql } from "../hierarchy-units"
 import { LOCALS, ifThen, indent, local } from "../plpgsql-text"
 import { CURRENT_USER } from "../membership-functions"
-import { CURRENT_PIN } from "../platform/names"
+import { ACT_CLAIM_SQL, CURRENT_PIN } from "../platform/names"
 import { isSignalObject, tenantBoundary } from "../access-units"
 import { dollarTag } from "../movement-functions"
 import {
@@ -1179,6 +1179,12 @@ interface CoreParts {
   ownScopeKind: string | undefined
   authors: string[]
   updatedBy: string | undefined
+  /**
+   * Відмова запиту з `act` на вході ядра закритого об'єкта — перший оператор:
+   * до розбору входу й до замка, тож відповідь не залежить ні від входу, ні
+   * від рядка. Незакритий об'єкт — нічого.
+   */
+  closedToAct: readonly string[]
   /** Контекст фази (спека П4 §6.6): `root` — вираз id рядка функції. */
   context: (action: string, root: string) => string[]
   lock: string
@@ -1250,6 +1256,10 @@ function coreParts(
     ownScopeKind,
     authors: authors.map((a) => a.column),
     updatedBy: authors.find((a) => a.def.logicalName === "updatedBy")?.column,
+    closedToAct:
+      facts.access?.closedToAct === true
+        ? ifThen(ACT_CLAIM_SQL, [noRight])
+        : [],
     context: (action, root) => contextGuard(label, action, root),
     lock: `PERFORM ${hierarchyLockSql(table)};`,
     copyRead,
@@ -1434,6 +1444,7 @@ function saveFunction(
       "v_tabular jsonb;",
     ],
     [
+      ...parts.closedToAct,
       ...saveInputLines(contract),
       ...expectedInputLines(contract),
       `IF ${EXPECTED_VERSION} IS NULL THEN`,
@@ -2212,6 +2223,7 @@ function markDeletionFunction(
     ...(parts.updatedBy === undefined ? [] : [q(parts.updatedBy)]),
   ])
   const statements = [
+    ...parts.closedToAct,
     ...ifThen(`${MARK} IS NULL`, [invalid(sqlLiteral(E.invalid.mark))]),
     ...(target
       ? []
@@ -2609,7 +2621,8 @@ function lockFunction(
 }
 
 /**
- * `<t>_delete` — «Призначення» і довідник членства виду з запрошеннями
+ * `<t>_delete` — «Призначення», довідник членства виду з запрошеннями й
+ * довідник, чия роль дозволяє стирати рядки (факт `erasable`)
  * (спека П4 §6.6): призначення не має посилань на себе, а учасник, що очікує,
  * — лише призначення, які пакет видаляє раніше, тож обидва видаляються
  * фізично. Рядок членства з користувачем відхиляє тригер ефектів (спека
@@ -2631,6 +2644,7 @@ function deleteFunction(
       ? ""
       : `, ${sqlLiteral(scopeColumn)}, v_old.${q(scopeColumn)}`
   const statements = [
+    ...parts.closedToAct,
     // Без версії `lockedOld` дав би `conflict`: вхід без версії — помилка
     // виклику, як у позначці видалення, а не конфлікт.
     ...ifThen(`${EXPECTED_VERSION} IS NULL`, [
