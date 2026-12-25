@@ -12,7 +12,8 @@ import { createCoreSource, createReadLimiter } from "../source"
 import { createCore, inspectCore } from "../core"
 import { createFakeSource } from "../testing/fake-source"
 import { DEFAULT_CORE_LIMITS, type ViewSnapshot, type ViewSpec } from "../types"
-import { DISCARD_PAUSE_MS } from "../session"
+import { DISCARD_PAUSE_MS, DISCARDS_MAX } from "../session"
+import { EPOCH_UNAVAILABLE, failView } from "../subsets"
 import { derivedInputChanged } from "../sync/target-state"
 import { reversedOrder } from "../window"
 import {
@@ -1237,6 +1238,90 @@ describe("a page over a window whose own read did not succeed", () => {
     expect(handle.getSnapshot()).toMatchObject({
       status: "error",
       error: { code: "command.busy" },
+    })
+  })
+
+  // Межу відкинутих ставить сесія, і після неї сторінка вже не застосується:
+  // тут справжній шлях доводить, чия помилка стоїть, а наступний випадок — що
+  // такої помилки успіх сторінки не знімає.
+  it.each([
+    ["refresh", "before the answer"],
+    ["refresh", "by the answer"],
+    ["re-read", "before the answer"],
+    ["re-read", "by the answer"],
+  ] as const)(
+    "after a failed page the discard limit of a %s, reached %s, is an error of the view",
+    async (how, reached) => {
+      const { core, fake, inspect } = setup({
+        epoch: EB,
+        limits: { windowPage: 2, revalidateIntervalMs: 10_000_000 },
+      })
+      const pass = (e: string) =>
+        core.commit(
+          (w) =>
+            void w.apply(TASK, { rows: [], absent: [] }, core.readEpoch(), e),
+          core.token()
+        )
+      pass(EA)
+      pass(EB)
+      seed(fake, 1, 6)
+      const handle = core.view(win)
+      watch(handle)
+      await settle()
+      fake.mode = "manual"
+      handle.loadAfter()
+      await settle()
+      fake.take().fail("command.busy")
+      await settle()
+      expect(handle.getSnapshot()).toMatchObject({
+        status: "error",
+        error: { code: "command.busy" },
+      })
+      expect(subsetOf(core).errorOfPage).toBe(true)
+
+      // Прохід рахує лише відповідь на читання, що стартувало після
+      // попереднього: останнім проходом є або ця відповідь, або чужий прохід.
+      for (let i = 1; i < DISCARDS_MAX; i++) pass(EA)
+      if (how === "refresh") handle.refresh()
+      else void core.revalidate(TASK, { visibleOnly: true }).catch(() => {})
+      await settle()
+      expect(fake.pending.length).toBeGreaterThan(0)
+      if (reached === "before the answer") pass(EA)
+      expect(inspect.versionEpochs().unavailable).toBe(
+        reached === "before the answer"
+      )
+      fake.epoch = EA
+      fake.deliverAll()
+      await settle()
+      expect(inspect.versionEpochs().unavailable).toBe(true)
+      expect(handle.getSnapshot()).toMatchObject({
+        status: "error",
+        error: { code: "command.unavailable" },
+      })
+      expect(subsetOf(core).errorOfPage).toBe(false)
+    }
+  )
+
+  it("a failed page, then the discard limit: a successful page keeps the error", async () => {
+    const { core, fake } = setup({ limits: { windowPage: 2 } })
+    seed(fake, 1, 6)
+    const handle = core.view(win)
+    watch(handle)
+    await settle()
+    fake.mode = "manual"
+    handle.loadAfter()
+    await settle()
+    fake.take().fail("command.busy")
+    await settle()
+    failView(subsetOf(core), EPOCH_UNAVAILABLE, "view")
+    handle.loadAfter()
+    await settle()
+    fake.take().answer()
+    await settle()
+    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 4))
+    expect(handle.getSnapshot()).toMatchObject({
+      status: "error",
+      error: { code: "command.unavailable" },
     })
   })
 })
