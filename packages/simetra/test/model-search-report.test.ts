@@ -42,7 +42,7 @@ if (broken && args.join(" ").includes(broken)) {
 if (args[1] === "list") console.log(JSON.stringify(state.issues))
 if (args[1] === "create") {
   const number = state.issues.length + 1
-  state.issues.push({ number, title: option("--title"), label: option("--label"), body: body() })
+  state.issues.push({ number, title: option("--title"), label: option("--label"), body: body(), state: "OPEN", stateReason: "" })
   console.log("https://github.test/issues/" + number)
 }
 writeFileSync(file, JSON.stringify(state))
@@ -136,6 +136,18 @@ describe("the issue of a search finding", () => {
       "issue create",
       "issue list",
     ])
+  })
+
+  it.each([
+    ["NOT_PLANNED", 1, "reviewed and declined: stays known"],
+    ["COMPLETED", 2, "fixed: the defect came back"],
+  ])("closed as %s leaves %i issue(s): %s", (stateReason, count) => {
+    run(FINDING)
+    const closed = state()
+    Object.assign(closed.issues[0]!, { state: "CLOSED", stateReason })
+    writeFileSync(join(root, "state.json"), JSON.stringify(closed))
+    expect(run(AGAIN).status).toBe(0)
+    expect(state().issues).toHaveLength(count)
   })
 
   it("another property makes a second issue, in one run too", () => {

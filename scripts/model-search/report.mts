@@ -208,12 +208,23 @@ function report(findings: readonly Finding[]): void {
   const run = `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`
   // Перелік, а не пошук GitHub: індекс пошуку відстає, і друга знахідка
   // створила б другу issue. Без переліку issue не створює ніхто.
-  const known = JSON.parse(
-    gh([
-      ...["issue", "list", "--state", "open", "--label", "bug"],
-      ...["--limit", "1000", "--json", "number,body"],
-    ])
-  ) as { number: number; body: string }[]
+  // Закрита як «не плануємо» — теж відома: її вже розглянули. Закрита як
+  // виправлена — ні: та сама знахідка тоді означає, що вада повернулась.
+  const known = (
+    JSON.parse(
+      gh([
+        ...["issue", "list", "--state", "all", "--label", "bug"],
+        ...["--limit", "5000", "--json", "number,body,state,stateReason"],
+      ])
+    ) as {
+      number: number
+      body: string
+      state: string
+      stateReason: string | null
+    }[]
+  ).filter(
+    (issue) => issue.state === "OPEN" || issue.stateReason === "NOT_PLANNED"
+  )
   const dir = mkdtempSync(join(tmpdir(), "model-search-"))
   try {
     for (const finding of findings)
