@@ -530,6 +530,8 @@ describe("who forms the report", () => {
     const [{ org }, other] = [await tenant(), await tenant()]
     await move(env.owner, org, [{ period: at, amount: "1" }])
     await move(env.owner, other.org, [{ period: at, amount: "10" }])
+    // Членства в чужому тенанті службовий користувач мати не може: відмовляє
+    // правило членства на записі (`service-users.db.test.ts`).
     const service = async (roles: string[]) => {
       const member = randomUUID()
       let user = ""

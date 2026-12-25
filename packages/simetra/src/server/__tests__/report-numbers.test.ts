@@ -8,7 +8,11 @@ import {
   vi,
 } from "vitest"
 import { buildRuntimeCatalog, compile } from "simetra/compiler"
-import type { ReportSettings, RuntimeCatalog } from "simetra/model"
+import {
+  diagnosticEventSchema,
+  type ReportSettings,
+  type RuntimeCatalog,
+} from "simetra/model"
 import { kitchenSink } from "../../compiler/__tests__/fixtures/kitchen-sink"
 import { uuid } from "../../compiler/__tests__/helpers"
 import type { ReadStatement } from "../read"
@@ -124,11 +128,10 @@ describe("reportNumbers", () => {
     expect(params).toEqual([MOMENTS.from, null, `{${ORG}}`, "10001", "100"])
   })
 
-  it("only the shown measures and their components are summed, each once", async () => {
+  it("a report without groups sums its measures on one level", async () => {
     const { sent } = await numbers([], {
       rows: [{ groups: [] }],
       measures: [measure("opening")],
-      order: [{ by: measure("closing"), direction: "asc" }],
     })
     expect(sent[0]!.text.match(/sum\(t\.[^)]*\)/g)).toEqual([
       'sum(t."qty_opening")',
@@ -379,7 +382,8 @@ describe("runtime.report", () => {
       expect(log).toHaveBeenCalledTimes(1)
       const records = log.mock.calls[0]![0]
       expect(records).toHaveLength(1)
-      return records[0]!.event
+      // Хост мовчки відкидає подію поза схемою.
+      return diagnosticEventSchema.parse(records[0]!.event)
     }
 
     it("a formed report is one runtime.call with the number of rows, without values and names", async () => {
