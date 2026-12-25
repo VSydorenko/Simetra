@@ -1,6 +1,7 @@
 import {
   CommandFailure,
   READ_LIMIT_MAX,
+  READ_OFFSET_MAX,
   compileFilter,
   fieldInfoOfColumns,
   frozenValues,
@@ -17,10 +18,31 @@ import {
 import { DataError, what, type DataStateCode } from "../errors"
 import type { CommandError } from "simetra/model"
 import { canonical } from "./forms"
-import { readGated, type GatedRead, type ReaderHost } from "./readers"
+import {
+  completeIncluded,
+  includeKeys,
+  includeSteps,
+  refsOf,
+  type IncludeStep,
+  type Included,
+} from "./include"
+import {
+  applyIncluded,
+  readGated,
+  type GatedRead,
+  type IncludeOwner,
+  type ReaderHost,
+} from "./readers"
 import { requestOf, type RegisterPageQuery } from "./source"
 import type { Flight } from "./sync/flight"
-import type { CloseReason, ObjectName, Values } from "./types"
+import type {
+  CloseReason,
+  GenerationToken,
+  Key,
+  ObjectName,
+  RowView,
+  Values,
+} from "./types"
 
 /*
  * Вигляд результату (ADR-0185): відповідь на один запит регістра, яка живе у
@@ -38,6 +60,8 @@ export interface ResultSpec {
   readonly source: RegisterPageQuery["source"]
   readonly where?: Filter
   readonly orderBy?: OrderBy
+  /** Columns of a single-target `Ref` whose rows come as `refs`. */
+  readonly include?: readonly string[]
   readonly limit: number
 }
 
@@ -48,6 +72,7 @@ export interface ResultForm {
   /** The register name: the target of every read of the view. */
   readonly register: ObjectName
   readonly query: RegisterPageQuery
+  readonly include: readonly IncludeStep[]
   /** The key string of a row: the key columns of the source, by their attributes. */
   readonly keyOf: (values: Values) => string
 }
@@ -56,6 +81,8 @@ export interface ResultForm {
 export interface ResultRow {
   readonly key: string
   readonly values: Values
+  /** The rows of the `include` targets; `null` — empty or not visible. */
+  readonly refs: Readonly<Record<string, RowView | null>>
 }
 
 export interface ResultSnapshot {
@@ -63,13 +90,23 @@ export interface ResultSnapshot {
   readonly error?: CommandError | DataError<DataStateCode>
   readonly reason?: CloseReason | "access-changed"
   readonly rows: readonly ResultRow[]
+  /** The place of the shown page. */
+  readonly offset: number
+  /** There is a row after the page, and it can be read. */
+  readonly hasNext: boolean
+  readonly hasPrevious: boolean
+  /** The next page would start past `READ_OFFSET_MAX`. */
+  readonly atOffsetLimit: boolean
   /** As `ViewSnapshot.isStale`, for the register. */
   readonly isStale?: true
 }
 
 /** The rows a view holds, with the read that brought them. */
 export interface HeldResult {
-  readonly rows: readonly ResultRow[]
+  readonly rows: readonly Omit<ResultRow, "refs">[]
+  readonly offset: number
+  /** A row after the page exists: one more came, or the budget cut the answer. */
+  readonly more: boolean
   /** The start epoch of the read, by which a loss of the right judges them. */
   readonly start: number
   /** The request that answered: the first rights snapshot spares its own. */
@@ -123,6 +160,11 @@ export function resultFormOf(
       fieldInfoOfColumns(source.columns),
       ctx.filterCollator
     )
+  const include = includeSteps(
+    { kind: entry.kind, name: entry.name, attributes: source.columns },
+    ctx.index,
+    spec.include
+  )
   const keys = [
     ...new Set(
       source.key.map((column) => {
@@ -144,73 +186,152 @@ export function resultFormOf(
       spec.source,
       spec.where ?? null,
       spec.orderBy ?? [],
+      include.map((step) => step.attribute).sort(),
       spec.limit,
     ]),
     register: spec.object,
     query,
+    include,
     keyOf: (values) => canonical(keys.map((name) => values[name] ?? null)),
   }
 }
 
-/** What a read of a result gives the settle of its load. */
-export interface ResultRead extends GatedRead {
-  /** The request that answered: the first rights snapshot spares its own. */
-  readonly request: number | undefined
+/** What a read of a page tells its view. */
+export interface ResultReader {
+  /**
+   * The page answered in this request: from here on the answer can be judged by
+   * the first rights snapshot, though the targets of `include` still fly.
+   */
+  answered(request: number | undefined): void
+  /** Inside the `commit`: takes the page, whole; `false` — nobody wants it now. */
+  hold(result: HeldResult): boolean
+  /** The view, which owns the rows of the targets. */
+  readonly owner: IncludeOwner
 }
 
-/** Reads the page of a result; `write` puts it into the view, whole. */
-export async function readResult(
+/** Reads one page of a result and the targets its rows refer to. */
+export function readResult(
   ctx: ReaderHost,
   form: ResultForm,
-  start: number,
-  hold: (result: HeldResult) => void,
+  { start, offset }: Pick<HeldResult, "start" | "offset">,
+  token: GenerationToken,
+  view: ResultReader,
   flight: Flight
-): Promise<ResultRead> {
-  let request: number | undefined
-  const read = await readGated(
+): Promise<GatedRead> {
+  const { limit } = form.query
+  return readGated(
     ctx,
-    async ({ source }) => {
+    async (bound) => {
+      const { source, limits } = bound
       const { items } = await source.read([
-        { type: "result", query: form.query },
+        // Зайвий рядок не показано: він лише каже, що далі щось є.
+        { type: "result", query: { ...form.query, offset, limit: limit + 1 } },
       ])
       const item = items[0]!
       if (!item.ok) throw new CommandFailure(item.error)
       if (!("rows" in item))
         throw new CommandFailure({ code: "command.internal" })
-      request = requestOf(item)
+      const request = requestOf(item)
+      view.answered(request)
+      const raw = item.rows.rows
       const rows = Object.freeze(
-        item.rows.rows.map((raw): ResultRow => {
-          const values = frozenValues(raw)
-          return Object.freeze({ key: form.keyOf(values), values })
+        raw.slice(0, limit).map((values) => {
+          const frozen = frozenValues(values)
+          return Object.freeze({ key: form.keyOf(frozen), values: frozen })
         })
       )
-      return () => hold({ rows, start, request })
+      const more = raw.length > limit || item.rows.more === true
+      const wanted = includeKeys(
+        form.include,
+        rows.map((row) => row.values)
+      )
+      const included = token.valid
+        ? await completeIncluded(
+            source,
+            form.include,
+            wanted,
+            new Map(),
+            limits.keysPerRequest
+          )
+        : new Map()
+      return (scope) => {
+        if (view.hold({ rows, offset, more, start, request }))
+          applyIncluded(bound, scope, view.owner, included, start)
+      }
     },
     flight
   )
-  return { ...read, request }
 }
 
-/** The snapshot of a held view; `stale` — the register is marked stale-client. */
+/** The offset after the page: a page the budget cut goes on from its last row. */
+export const nextOffset = (held: HeldResult): number =>
+  held.offset + held.rows.length
+
+const NOWHERE = {
+  offset: 0,
+  hasNext: false,
+  hasPrevious: false,
+  atOffsetLimit: false,
+} as const
+
+function placeOf(held: HeldResult) {
+  const beyond = nextOffset(held) > READ_OFFSET_MAX
+  return {
+    offset: held.offset,
+    hasNext: held.more && !beyond,
+    hasPrevious: held.offset > 0,
+    atOffsetLimit: held.more && beyond,
+  }
+}
+
+/**
+ * The snapshot of a held view; `stale` — the register is marked stale-client.
+ * Equal to `prev` in everything — `prev` itself: a change of a target row no
+ * row of the page shows is no change of the view.
+ */
 export function resultSnapshot(
   s: {
     readonly status: Exclude<ResultSnapshot["status"], "purged">
     readonly error: CommandError | DataError<DataStateCode> | undefined
     readonly held: HeldResult | undefined
+    readonly result: ResultForm
   },
-  stale: boolean
+  stale: boolean,
+  viewOf: (object: ObjectName, key: Key) => RowView | undefined,
+  prev: ResultSnapshot | undefined
 ): ResultSnapshot {
-  return Object.freeze({
+  const { held, result } = s
+  const before = new Map(prev?.rows.map((row) => [row.key, row]))
+  const rows = (held?.rows ?? []).map(({ key, values }): ResultRow => {
+    const refs = refsOf(result.include, values, viewOf)
+    const was = before.get(key)
+    return was !== undefined &&
+      was.values === values &&
+      Object.keys(refs).every((name) => was.refs[name] === refs[name])
+      ? was
+      : Object.freeze({ key, values, refs: Object.freeze(refs) })
+  })
+  const sameRows =
+    prev !== undefined &&
+    prev.rows.length === rows.length &&
+    rows.every((row, i) => row === prev.rows[i])
+  const next: ResultSnapshot = {
     status: s.status,
     ...(s.error === undefined ? {} : { error: s.error }),
-    rows: s.held?.rows ?? NO_ROWS,
+    rows: sameRows ? prev.rows : Object.freeze(rows),
+    ...(held === undefined ? NOWHERE : placeOf(held)),
     ...(stale ? { isStale: true as const } : {}),
-  })
+  }
+  const names = Object.keys({ ...prev, ...next }) as (keyof ResultSnapshot)[]
+  return prev !== undefined && names.every((name) => prev[name] === next[name])
+    ? prev
+    : Object.freeze(next)
 }
 
 export const RESULT_LOADING: ResultSnapshot = Object.freeze({
   status: "loading",
   rows: NO_ROWS,
+  ...NOWHERE,
 })
 
 /** The snapshot after the close, with its reason. */
@@ -221,4 +342,5 @@ export const closedResult = (
     status: "purged",
     ...(reason === undefined ? {} : { reason }),
     rows: NO_ROWS,
+    ...NOWHERE,
   })

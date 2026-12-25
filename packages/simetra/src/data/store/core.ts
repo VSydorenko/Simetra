@@ -1625,7 +1625,7 @@ export function createCore(options: {
       session.commit(
         (scope) => {
           try {
-            if (results) registry.loseResults(loss, prev === undefined)
+            if (results) registry.loseResults(scope, loss, prev === undefined)
             const writer = createWriter(writerContext, scope)
             for (const { object, scope: pair } of judged)
               writer.purge(object, { scope: pair }, { rights: true })
@@ -1687,7 +1687,7 @@ export function createCore(options: {
     const loss: RightsLoss = { registers, since: session.epochs.next() }
     losses.record(loss)
     const written = session.commit(
-      () => registry.loseResults(loss, false),
+      (scope) => registry.loseResults(scope, loss, false),
       session.token(),
       "rights"
     )
@@ -2198,6 +2198,15 @@ export function createCore(options: {
         requirement: "value-hidden",
         site: "R10",
       }).catch((error: unknown) => log({ kind: "listener-failed", error }))
+    // Результат, що тримає сховану ціль, системного перечитування не має: йому
+    // — та сама вимога, а невидимий прочитає, коли його відкриють.
+    for (const s of resultViews(registry)) {
+      const held = [...hiddenNow].some(([name, keys]) =>
+        [...keys].some((key) => s.included.get(name)?.has(key) === true)
+      )
+      // Читає такт, замовлений цим `commit`.
+      if (held) requireConfirmation(s, session.epochs.now())
+    }
     const notify = registry.afterCommit(closing)
     // Ревізії й кеш `RowView` — лише для рядків, що є в сховищі.
     rowViews.settle(
@@ -2877,6 +2886,7 @@ export function createCore(options: {
     // Частини, що вже стоять у черзі збирача й обмежувача, не підуть: їх
     // відмовляє той самий предикат шлюзу на скиданні й на старті задачі.
     // Власник із рядками ТЧ може не мати шапки в сховищі (`disown`).
+    if (index.registerByRef.has(name)) registry.clearResults(scope, name)
     const o = objects.get(name)
     if (o !== undefined)
       createWriter(writerContext, scope).hide(name, [
@@ -4005,6 +4015,10 @@ export function createCore(options: {
           for (const key of keys) hold(objectOf(name), key, by)
         }
       }
+      for (const s of resultViews(registry))
+        for (const [name, keys] of s.included)
+          for (const key of keys)
+            hold(objectOf(name), key, `view ${s.result.specKey}`)
       if (held > limits.viewsMax)
         out.push(`views: ${held} > ${limits.viewsMax}`)
       for (const o of objects.values()) {

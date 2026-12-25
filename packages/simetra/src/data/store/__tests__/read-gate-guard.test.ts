@@ -926,6 +926,7 @@ const PLACES: readonly Group[] = [
     reason:
       "(i) Токен продовження польоту: параметр читання (сторінки, `include`, повтори), токен покоління вигляду §5.4 спеки ядра, що живе в польоті (`token` польоту); продовження причину й ціль бере з рядка, що його почав (§5.3)",
     sites: [
+      "result-view.ts::readResult token",
       "readers.ts::fetchFull token",
       "readers.ts::fetchFullAgain token",
       "readers.ts::readFull token",

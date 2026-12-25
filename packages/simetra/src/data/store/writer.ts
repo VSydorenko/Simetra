@@ -54,6 +54,7 @@ import {
   viewDueAt,
   type Subset,
   type SubsetRegistry,
+  resultViews,
   type ResultView,
 } from "./subsets"
 import {
@@ -204,6 +205,14 @@ function forget(
   dropped: ReadonlySet<Key>,
   purged: ReadonlySet<Key>
 ) {
+  // Результат тримає лише цілі `include`. Відповідь, що летить, рядка
+  // прибраної пари не поверне (надгробок), тож читати вдруге нічого.
+  for (const s of resultViews(ctx.registry)) {
+    const included = s.included.get(o.name)
+    if (included === undefined) continue
+    s.included.set(o.name, without(included, dropped))
+    s.targetState = derivedInputChanged(s.targetState, "affected")
+  }
   for (const s of ctx.registry.subsets()) {
     const spec = s.form.spec
     const own = s.form.object === o

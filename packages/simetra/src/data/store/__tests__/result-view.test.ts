@@ -226,6 +226,8 @@ describe("a closed core", () => {
       status: "purged",
       reason: "signed-out",
       rows: [],
+      ...{ offset: 0, hasNext: false, hasPrevious: false },
+      atOffsetLimit: false,
     })
   })
 })
