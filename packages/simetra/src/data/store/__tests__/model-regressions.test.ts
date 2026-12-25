@@ -126,6 +126,42 @@ describe("core model regressions", () => {
     )
   })
 
+  // Ж3 й І-поле (сид 489014929, #1442): рядок зник, і стерту відмову покрила
+  // новіша правка. `run` іншого ключа прийшов у тому самому кроці, і обидва
+  // судді звіряли журнал раніше, ніж датували стирання.
+  it("a refusal erased and covered in the step of a run of another key is not lost", async () => {
+    const steps: Step[] = [
+      { t: "mark", k: 2, mark: false, base: 0 },
+      { t: "sub", v: 1 },
+      { t: "run", pick: 0, how: "conflict", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "write", k: 2, lazy: false, base: 0, based: true, same: false },
+      { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
+      { t: "follow", pick: 0 },
+      { t: "time", ms: 5000 },
+      { t: "access", which: 2 },
+      { t: "move", k: 0 },
+      { t: "page", w: 2, dir: "after" },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+    ]
+    await withJitter(489014929, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
   // О2 (сид 618982177, #1437): перше читання вікна збійнуло, власне створення
   // лягло в нього, і успіх сторінки зробив вигляд готовим без базового
   // читання: далі його не читав уже ніхто.

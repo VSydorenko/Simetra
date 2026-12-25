@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ReactElement,
   type RefObject,
 } from "react"
@@ -21,17 +22,20 @@ import type {
 } from "simetra/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
-  FieldEditor,
   FieldView,
+  HostFieldEditor,
+  RefView,
   cardFields,
   isEditableType,
   isLongText,
   isNumeric,
   labelBy,
+  refInclude,
   refPresentation,
+  rowScopeOf,
   type FieldColumn,
+  type RowScope,
 } from "../fields"
-import { pickableTarget } from "../fields/ref-search"
 import {
   draftOwner,
   isTabularTooLarge,
@@ -65,14 +69,22 @@ export interface CardHostProps {
 }
 
 /**
- * The read of a card: every tabular section of the object. One function for
- * the host and the route loader (P4-D spec §6), so the views a loader
+ * The read of a card: every tabular section of the object and the targets of
+ * the header references. One function for the host and the route loader (P4-D spec §6), so the views a loader
  * preloads are the views the host subscribes to.
  */
-export function cardQuery(entry: CatalogEntry): {
+export function cardQuery(
+  entry: CatalogEntry,
+  catalog: CatalogIndex
+): {
   tabularSections: readonly string[]
+  include?: readonly string[]
 } {
-  return { tabularSections: entry.tabularSections.map((s) => s.name) }
+  const include = refInclude(cardFields(entry), catalog)
+  return {
+    tabularSections: entry.tabularSections.map((s) => s.name),
+    ...(include.length === 0 ? {} : { include }),
+  }
 }
 
 function Text(props: { messageKey: MessageKey }) {
@@ -95,10 +107,7 @@ const hasEditor = (
 ) =>
   column.attribute.update &&
   (card.fieldWritable(column.name) === "ok" || draft.edited.has(column.name)) &&
-  isEditableType(column.attribute) &&
-  // Посилання, ціль якого не вибирають, поле лише показує.
-  (column.attribute.ref === undefined ||
-    pickableTarget(column.attribute, catalog) !== undefined) &&
+  isEditableType(column.attribute, catalog) &&
   !isUnread(column, draft)
 
 function Field(props: {
@@ -107,8 +116,11 @@ function Field(props: {
   shown: ShownRow
   card: UseRowResult
   draft: CardDraft
+  rowScope: RowScope | null | undefined
+  /** The card was read at least once: a target it lacks now is not on the way. */
+  wasRead: boolean
 }): ReactElement {
-  const { object, column, shown, card, draft } = props
+  const { object, column, shown, card, draft, rowScope, wasRead } = props
   const { attribute, name } = column
   const { title } = useTexts()
   const unread = isUnread(column, draft)
@@ -117,6 +129,17 @@ function Field(props: {
   // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон.
   const error = editable ? draft.fieldErrors[name] : undefined
   const long = isLongText(attribute)
+  // Ціль читається разом із рядком; щойно вибраний ключ поле читає саме.
+  // Перше читання картки несе рядок раніше за цілі, тож `null` під ним — ще не
+  // «немає». Пізніші перечитування його не гасять: ключ відсутньої цілі
+  // блимав би на кожному збереженні.
+  const known = shown.refs?.[name]
+  const target =
+    known === null &&
+    !wasRead &&
+    (card.status === "loading" || card.status === "refreshing")
+      ? "reading"
+      : known
   // Найменша висота слота однакова для контрола, показу й скелетона: зміна
   // редагованості чи дочитування не рухає сусідів. Довге значення в показі
   // переноситься: інакше картку лише для читання не прочитати до кінця.
@@ -160,14 +183,16 @@ function Field(props: {
         : editable
           ? (control) =>
               box(
-                createElement(FieldEditor, {
+                createElement(HostFieldEditor, {
                   ...control,
                   attribute,
                   value,
+                  rowScope,
+                  target,
                   onChange: (next, codec) => draft.setValue(name, next, codec),
                 })
               )
-          : box(createElement(FieldView, { attribute, value })),
+          : box(createElement(RefView, { attribute, value, rowScope, target })),
     }),
     shown.staleFields.includes(name)
       ? createElement(
@@ -195,9 +220,12 @@ function Field(props: {
             : createElement(
                 "span",
                 { "data-server": name },
-                createElement(FieldView, {
+                createElement(RefView, {
                   attribute,
                   value: shown.values[name],
+                  rowScope,
+                  // Рядок цілі з іншим ключем поле відкидає саме.
+                  target,
                 })
               )
         )
@@ -590,9 +618,9 @@ export function CardHost(props: CardHostProps): ReactElement {
 function CardBody(props: CardHostProps): ReactElement {
   const { object, id } = props
   const entry = useCatalogEntry(object)
-  const query = useMemo(() => cardQuery(entry), [entry])
-  const fields = useMemo(() => cardFields(entry), [entry])
   const catalog = useCatalogIndex()
+  const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
+  const fields = useMemo(() => cardFields(entry), [entry])
   const card = useRow({ object, id, ...query })
   const draft = useCardDraft({ object, id, card })
   const question = useExitQuestion({
@@ -603,6 +631,9 @@ function CardBody(props: CardHostProps): ReactElement {
   const headingId = useId()
   const row = card.row
   const shown = draft.shown
+  const rowScope = rowScopeOf(entry, id, draft.values)
+  const [wasRead, setWasRead] = useState(false)
+  if (!wasRead && card.status === "ready") setWasRead(true)
   const { error, fieldErrors } = draft
   const refusedFields = fields.filter(
     (column) =>
@@ -706,6 +737,8 @@ function CardBody(props: CardHostProps): ReactElement {
               shown,
               card,
               draft,
+              rowScope,
+              wasRead,
             })
           )
         ),
