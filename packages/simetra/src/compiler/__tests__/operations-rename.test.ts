@@ -493,8 +493,8 @@ function nameAt(
   if (ref.span !== undefined) {
     return (node as string).slice(ref.span.start, ref.span.end)
   }
-  // Ключ `fields` руху: ім'я — сам останній сегмент.
-  if (ref.role === "posting.registerField") return segments.at(-1)!
+  // Ім'я — ключ: сам останній сегмент.
+  if (KEY_ROLES.has(ref.role)) return segments.at(-1)!
   return typeof node === "string" ? node : String((node as Json).name)
 }
 
@@ -551,13 +551,19 @@ const CASCADE_FIXTURES: [string, () => Map<string, string>][] = [
 const renameable = (references: readonly ResolvedReference[]) =>
   references.filter((r) => !r.to.id.includes("#"))
 
-/** Форма місця з погляду тесту (ключ — поле регістра в `fields` руху). */
+/** Ролі, де ім'я цілі — ключ: поле регістра в `fields` руху й джерело в `from`. */
+const KEY_ROLES: ReadonlySet<string> = new Set([
+  "posting.registerField",
+  "report.fieldSource",
+])
+
+/** Форма місця з погляду тесту. */
 const formOf = (r: ResolvedReference) =>
   r.span !== undefined
     ? "token"
     : r.line !== undefined
       ? "marker"
-      : r.role === "posting.registerField"
+      : KEY_ROLES.has(r.role)
         ? "key"
         : "value"
 

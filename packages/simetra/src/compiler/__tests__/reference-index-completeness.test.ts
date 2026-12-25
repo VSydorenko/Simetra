@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { compile, type ResolvedReference } from "simetra/compiler"
 import {
   KIND_REGISTRY,
+  REPORT_FORMULA_FORMS,
   STANDARD_ACTIONS,
   parseExpression,
   walkExpr,
@@ -9,6 +10,7 @@ import {
 } from "simetra/model"
 import { readReferenceDomain } from "./fixtures/reference-domain"
 import { kitchenSink } from "./fixtures/kitchen-sink"
+import { REPORT_FILE, stockReportFiles } from "./fixtures/stock-report"
 import { catalog, metaFiles, project, uuid } from "./helpers"
 
 /**
@@ -101,6 +103,11 @@ const NOT_REFERENCES: {
     reason:
       "стандартна дія — слово платформи, а не посилання на елемент метаданих; кастомні дії — посилання й винятку не мають",
   },
+  {
+    matches: (path) => path.at(-1) === "value" && path.at(-3) === "measures",
+    reason:
+      "`value` показника звіту — величина віртуальної таблиці (`opening`, `closing`), слово платформи; показник зазвичай так само й названо",
+  },
 ]
 /** Поля з виразами конструктора: їх розбирає парсер T0, а не порівняння рядка. */
 const EXPRESSION_FIELDS = new Set(["condition", "movementType", "period"])
@@ -143,9 +150,10 @@ function logicalNames(files: ReadonlyMap<string, unknown>): {
 function expressionCandidates(
   file: string,
   pointer: string,
-  text: string
+  text: string,
+  forms?: Parameters<typeof parseExpression>[1]
 ): Candidate[] {
-  const parsed = parseExpression(text)
+  const parsed = parseExpression(text, forms)
   if (!parsed.ok) throw new Error(`unparsable fixture expression ${text}`)
   const found: Candidate[] = []
   const token = (span: { start: number; end: number }) =>
@@ -163,6 +171,7 @@ function expressionCandidates(
       token(node.fieldSpan)
     }
     if (node.type === "count") token(node.sectionSpan)
+    if (node.type === "name") token(node.nameSpan)
   })
   return found
 }
@@ -193,6 +202,32 @@ function candidates(files: ReadonlyMap<string, string>): Candidate[] {
         }
         if (path.at(-2) === "fields" && path.includes("movements")) {
           found.push(...expressionCandidates(file, toPointer(path), value))
+          return
+        }
+        if (key === "formula") {
+          found.push(
+            ...expressionCandidates(
+              file,
+              toPointer(path),
+              value,
+              REPORT_FORMULA_FORMS
+            )
+          )
+          return
+        }
+        // `from` поля звіту: ключ і значення — імена на одному pointer, тож
+        // значення — токен на весь рядок.
+        if (path.at(-2) === "from" && path.at(-4) === "fields") {
+          found.push(
+            { file, pointer: toPointer(path), name: String(key), form: "key" },
+            {
+              file,
+              pointer: toPointer(path),
+              name: value,
+              form: "token",
+              span: { start: 0, end: value.length },
+            }
+          )
           return
         }
         if (!all.has(value)) return
@@ -290,6 +325,7 @@ function missing(
 const FIXTURES: [string, () => Map<string, string>][] = [
   ["reference domain", readReferenceDomain],
   ["kitchen sink", kitchenSink],
+  ["stock report", stockReportFiles],
 ]
 
 describe("reference index completeness", () => {
@@ -356,6 +392,22 @@ describe("reference index completeness", () => {
         form: "token",
       }),
     ])
+  })
+
+  it("the guard sees every dropped name of a report", async () => {
+    const files = stockReportFiles()
+    const { references } = (await compile(files)).model!
+    const own = references.filter((r) => r.from.file === REPORT_FILE)
+    expect(own.length).toBeGreaterThan(0)
+    for (const dropped of own) {
+      expect(
+        missing(
+          files,
+          references.filter((r) => r !== dropped)
+        ).map((c) => c.pointer),
+        `${dropped.role} ${dropped.from.pointer}`
+      ).toEqual([dropped.from.pointer])
+    }
   })
 
   it("the guard sees a custom action named like another kind's standard action", async () => {

@@ -38,7 +38,9 @@ import {
   type AccessContract,
   type QualifiedName,
   type RegisterContract,
+  tableRights,
   type RightsContract,
+  type TableRightsContract,
 } from "./contracts"
 import { compareStrings } from "./diagnostics"
 import { ifThen, indent, local, readCommittedOnly } from "./plpgsql-text"
@@ -96,7 +98,7 @@ export function registerWriteContracts(input: {
   attributeCase: AttributeCase
 }): RegisterWriteContract[] {
   const objects = new Map(input.objects.map((o) => [o.id ?? "", o]))
-  const rights = new Map(input.rights.map((r) => [r.objectId, r]))
+  const rights = new Map(tableRights(input.rights).map((r) => [r.objectId, r]))
   const channels = new Map(
     input.registers.map((r) => [
       r.registerId,
@@ -206,7 +208,7 @@ export function buildRegisterWriteUnits(input: {
   parse: SqlParser
   plpgsql: PlpgsqlParser
 }): SqlUnit[] {
-  const rights = new Map(input.rights.map((r) => [r.objectId, r]))
+  const rights = new Map(tableRights(input.rights).map((r) => [r.objectId, r]))
   return input.writes.flatMap((contract) => {
     const sql = writeFunction(
       contract,
@@ -236,7 +238,7 @@ type ChangeArray = "v_deletes" | "v_updates" | "v_inserts"
 
 function writeFunction(
   contract: RegisterWriteContract,
-  rights: RightsContract,
+  rights: TableRightsContract,
   timezone: string
 ): string {
   const { table, key, fields, carrier, period, references } = contract

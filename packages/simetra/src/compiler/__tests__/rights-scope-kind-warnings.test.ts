@@ -11,6 +11,7 @@ import {
   without,
   withRoles,
 } from "./fixtures/rights"
+import { teamReport } from "./fixtures/rights-report"
 import { uuid } from "./helpers"
 
 const TASK = objects(["Document", "Task"])
@@ -87,6 +88,18 @@ describe("rights.scope-kind-unread", () => {
       name: "a kind with only adopted tables",
       files: withRoles(teamScopeKind(), inTeam("CustomTable")),
       expected: [],
+    },
+    {
+      // Рядків звіт не має, тож попереджати нема про що.
+      name: "a kind with only a report",
+      files: withRoles(teamScopeKind(), teamReport()),
+      expected: [],
+    },
+    {
+      // Звіт не ховає непрочитаного документа того самого виду.
+      name: "a kind with a report and an unread document",
+      files: withRoles(teamScopeKind(), teamReport(), inTeam("Document")),
+      expected: [["/scopeKinds/1", "team"]],
     },
     {
       name: "read@any on Task",

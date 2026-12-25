@@ -20,7 +20,8 @@ import {
   type AccessContract,
   type Contracts,
   type QualifiedName,
-  type RightsContract,
+  type TableRightsContract,
+  tableRights,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { dollarTag } from "../movement-functions"
@@ -73,7 +74,7 @@ interface StorageObject {
   keyColumn: string
   /** Колонка скоупу й вид скоупу; нескоуплений — немає (облік під `ZERO_UUID`). */
   scope?: NonNullable<AccessContract["scope"]>
-  rights?: RightsContract
+  rights?: TableRightsContract
 }
 
 export interface StorageInput {
@@ -92,7 +93,9 @@ export interface StorageInput {
 
 function storageObjects(input: StorageInput): StorageObject[] {
   const { contracts, physical } = input
-  const rightsById = new Map(contracts.rights.map((r) => [r.objectId, r]))
+  const rightsById = new Map(
+    tableRights(contracts.rights).map((r) => [r.objectId, r])
+  )
   return input.objects
     .flatMap((object): StorageObject[] => {
       const storage = storageOf(object)

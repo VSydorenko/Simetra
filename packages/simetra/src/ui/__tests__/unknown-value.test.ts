@@ -75,6 +75,7 @@ async function mount(
           adapter: {
             openCard: vi.fn(),
             openList: vi.fn(),
+            newCard: () => undefined,
             useExitGuard: () => {},
           },
         },

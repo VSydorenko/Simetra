@@ -37,6 +37,7 @@ import {
 } from "../selected-scope"
 import { LIST_HEIGHT } from "./geometry"
 import { viewMarkers } from "../view-markers"
+import { CreateButton } from "./create-button"
 import { SelectionPanel } from "./selection-panel"
 import { StateCell } from "./state-cell"
 import { VirtualList } from "./virtual-list"
@@ -403,6 +404,7 @@ export function ListHost(props: ListHostProps): ReactElement {
     createElement(SelectionPanel, {
       view,
       problemRows: rows.filter(isProblem).length,
+      create: createElement(CreateButton, { object, entry }),
     }),
     createElement(
       "div",

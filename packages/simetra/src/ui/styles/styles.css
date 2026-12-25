@@ -197,6 +197,25 @@
   }
 
   /*
+   * Пояс і зсув стоять у рядку контрола: пояс видно лише після монтування, і
+   * поява його тексту не рухає сусідніх полів.
+   */
+  .simetra-date-time {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+    min-width: 0;
+  }
+
+  .simetra-date-time__zone {
+    flex: none;
+    max-width: 40%;
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+
+  /*
    * Перемикач. Сам елемент — зона натиску 34×24, доріжку й бігунок малюють
    * псевдоелементи. Положення бігунка каже стан і без кольору.
    */
@@ -946,8 +965,15 @@
   }
 
   /* Значення, що різниться з правкою лише переносами, має це показати */
-  .simetra-card__server > [data-server] {
+  .simetra-card__server > [data-server],
+  .simetra-card__server > [data-left-value] {
     white-space: pre-wrap;
+  }
+
+  /* Скоуп нового запису стоїть під назвою, у полях сторінки */
+  .simetra-card__scope {
+    margin: 0 var(--spacing-page-x) calc(var(--spacing) * 2);
+    font-size: var(--text-sm);
   }
 
   .simetra-card__server-label {

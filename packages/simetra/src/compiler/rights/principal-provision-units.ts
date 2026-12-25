@@ -9,7 +9,7 @@ import {
 import {
   qualified,
   type QualifiedName,
-  type RightsContract,
+  type TableRightsContract,
   type UsersContract,
 } from "../contracts"
 import { rightsCheck } from "../catalog-command/rights-check"
@@ -68,7 +68,7 @@ export interface PrincipalProvisionKind {
     deletion?: string
   }
   member: {
-    rights: RightsContract
+    rights: TableRightsContract
     main: ObjectTable
     updateAction: string
   }

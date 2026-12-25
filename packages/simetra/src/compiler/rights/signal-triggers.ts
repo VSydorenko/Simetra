@@ -10,7 +10,12 @@ import {
   type PhysicalSnapshot,
   type PhysicalTable,
 } from "simetra/model"
-import { qualified, type Contracts, type QualifiedName } from "../contracts"
+import {
+  qualified,
+  tableRights,
+  type Contracts,
+  type QualifiedName,
+} from "../contracts"
 import { compareStrings } from "../diagnostics"
 import type { CreationNode } from "../sql/dependencies"
 import { executeGrants } from "../sql/execute-grants"
@@ -290,7 +295,7 @@ function shapesOf(table: ObjectTable, input: RightsSignalInput): Shape[] {
       }),
     })
   }
-  for (const contract of contracts.rights.filter(
+  for (const contract of tableRights(contracts.rights).filter(
     (r) => r.container === true && same(r.table)
   )) {
     shapes.push(containerShape(table, contract.scopeKindId, input))
