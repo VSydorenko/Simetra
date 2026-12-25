@@ -1,5 +1,7 @@
 import {
   COMMAND_ERROR_CODES,
+  POSTING_IN_PROGRESS,
+  REOPEN_WITHOUT_POST,
   RETRYABLE_CODES,
   type CommandError,
   type CommandFailure,
@@ -147,6 +149,45 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
     "The result is too large for one answer. Narrow the request: fewer fields, tabular sections or a smaller limit; for groups, a narrower `where` or fewer `groupBy` attributes.",
 }
 
+/**
+ * Hints of a refusal the code alone does not explain; the first row whose
+ * `where` fields all match the error wins, otherwise the hint of the code.
+ */
+const EXACT_HINTS: readonly {
+  where: Pick<CommandError, "code" | "reason" | "operation">
+  hint: string
+}[] = [
+  {
+    where: { code: "command.rejected", operation: "post" },
+    hint: "Nothing was saved, because the document could not be posted: a rule of the application refused, its reason is in the error. Fix the input it names and resend. To save a posted document without posting it, send [unpost, update] in one call.",
+  },
+  {
+    where: { code: "command.forbidden", operation: "post" },
+    hint: "Nothing was saved: the current user may not post this document. A change of a posted document posts it again, so it needs three rights: update, unpost and post. Ask the user to get the permission.",
+  },
+  {
+    where: { code: "command.forbidden", operation: "unpost" },
+    hint: "Nothing was saved: the current user may not unpost this document. A change of a posted document reopens it and posts it again, so it needs three rights: update, unpost and post. Ask the user to get the permission.",
+  },
+  {
+    where: { code: "command.invalid", reason: REOPEN_WITHOUT_POST },
+    hint: "Nothing was saved: an update of a posted document posts it again, so no unpost or markDeletion of it may follow in the same call. Send [unpost, update], or [unpost, update, markDeletion] to mark it.",
+  },
+  {
+    where: { code: "command.invalid", reason: POSTING_IN_PROGRESS },
+    hint: "Nothing was saved: application code tried to update a document from its own posting event, and no change of the input fixes that. Ask the user to have the code change the row in beforeWrite, or write the movements by the movement query of the document.",
+  },
+]
+
+/** The hint of an error whose write did not happen, or of a read. */
+const hintOf = (code: AgentErrorCode, error: CommandError | undefined) =>
+  EXACT_HINTS.find(
+    ({ where }) =>
+      where.code === code &&
+      (where.reason === undefined || where.reason === error?.reason) &&
+      (where.operation === undefined || where.operation === error?.operation)
+  )?.hint ?? HINTS[code]
+
 // Підказки `verify` (спека журналу §5.3): що сталося, правило, точний крок і
 // код для оператора. `requestId` у тексті підказки не вигадуємо: його агент
 // бере з відповіді виклику.
@@ -220,7 +261,7 @@ export function agentError(
         ? appliedHint(code)
         : fate === "unknown"
           ? unknownHint(code)
-          : HINTS[code],
+          : hintOf(code, extra.error),
     outcome: outcomeOf(code, fate),
     ...(fate === undefined ? {} : { fate }),
     ...(extra.path === undefined ? {} : { path: extra.path }),
