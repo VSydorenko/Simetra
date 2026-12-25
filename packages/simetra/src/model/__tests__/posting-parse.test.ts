@@ -226,6 +226,32 @@ describe("parseExpression with names allowed", () => {
   ])("rejects %s at offset %i", (text, offset) => {
     expect(parse(text)).toMatchObject({ ok: false, offset })
   })
+
+  it.each([
+    ["a = b", "form"],
+    ["row.x", "form"],
+    ["a + null", "form"],
+    ["a +", "syntax"],
+    ["(a", "syntax"],
+    ["a + 'x", "syntax"],
+    ["a ? b", "syntax"],
+    ["a + or", "syntax"],
+  ])("says why %s is rejected: %s", (text, reason) => {
+    expect(parse(text)).toMatchObject({ ok: false, reason })
+  })
+
+  it.each<[string, ExprForm, string, number]>([
+    ["a number", "number", "a + 1", 4],
+    ["arithmetic", "arithmetic", "a + b", 2],
+    ["a negation", "negation", "-a", 0],
+  ])("without its form rejects %s", (_, form, text, offset) => {
+    const narrowed = new Set([...forms].filter((f) => f !== form))
+    expect(parseExpression(text, narrowed)).toMatchObject({
+      ok: false,
+      reason: "form",
+      offset,
+    })
+  })
 })
 
 describe("parseExpression without names", () => {
@@ -233,6 +259,7 @@ describe("parseExpression without names", () => {
     expect(parseExpression("1 + closing")).toEqual({
       ok: false,
       offset: 4,
+      reason: "form",
       message:
         'Unknown identifier "closing"; expected doc.<field>, row.<field>, sum(...) or count(...)',
     })

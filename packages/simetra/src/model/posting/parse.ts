@@ -12,10 +12,29 @@ interface Token {
   end: number
 }
 
+/**
+ * Words of the grammar, read without regard to case: a name equal to one of
+ * them cannot be written in a formula.
+ */
+export const EXPRESSION_WORDS: ReadonlySet<string> = new Set([
+  "sum",
+  "count",
+  "doc",
+  "row",
+  "true",
+  "false",
+  "null",
+  "and",
+  "or",
+  "not",
+])
+
 class ParseError extends Error {
   constructor(
     message: string,
-    readonly offset: number
+    readonly offset: number,
+    // Причину знає лише місце відмови: тексти однакові за виглядом.
+    readonly reason: "syntax" | "form" = "syntax"
   ) {
     super(message)
   }
@@ -162,7 +181,8 @@ class Parser {
     if (this.forms.has(form)) return
     throw new ParseError(
       `"${token.text}" is not allowed in this expression`,
-      token.start
+      token.start,
+      "form"
     )
   }
 
@@ -381,7 +401,8 @@ class Parser {
     }
     throw new ParseError(
       `Unknown identifier "${token.text}"; expected doc.<field>, row.<field>, sum(...) or count(...)`,
-      token.start
+      token.start,
+      "form"
     )
   }
 }
@@ -402,7 +423,8 @@ export function parseExpression(
     return { ok: true, expr: new Parser(tokenize(text), forms).parse() }
   } catch (error) {
     if (error instanceof ParseError) {
-      return { ok: false, message: error.message, offset: error.offset }
+      const { message, offset, reason } = error
+      return { ok: false, message, offset, reason }
     }
     throw error
   }

@@ -83,4 +83,11 @@ export type Expr =
     }
 
 export type ParseResult =
-  { ok: true; expr: Expr } | { ok: false; message: string; offset: number }
+  | { ok: true; expr: Expr }
+  | {
+      ok: false
+      message: string
+      offset: number
+      /** `form`: the grammar reads it, the consumer of the parse does not allow it. */
+      reason: "syntax" | "form"
+    }
