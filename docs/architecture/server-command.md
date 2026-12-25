@@ -151,8 +151,9 @@ fullTabularArrays?, versionEpoch? })` (`packages/simetra/src/server/runtime.ts`)
   `expectedValues` профілем не судяться: їх порівнюють, а не пишуть;
 - тіло особистого документа (реквізит `documentBody` каталогу) має відповідати
   строгій схемі свого `kind` і `format` з реєстру T0 `DOCUMENT_BODY_SCHEMAS`
-  (`packages/simetra/src/model/runtime/document-bodies.ts`); `reason` —
-  `body-shape` чи `format-unknown`, `detail` — місце в тілі. Суд іде після
+  (`packages/simetra/src/model/runtime/document-bodies.ts`); `path` —
+  завжди реквізит тіла (`body`), `reason` — `body-shape` чи `format-unknown`,
+  `detail` — місце в тілі. Суд іде після
   кодування реквізитів, тож помилки типу й `maxBytes` мають перевагу; судиться
   і чернетка після `beforeWrite`;
 - `id` рядка обов'язковий, крім `create` кореня скоупу, де його дає T3
