@@ -29,7 +29,7 @@ bodies and fire deferred constraints; an invalid constraint or index that the
 desired state does not have is refused. An `apply.function-check-blind` warning lists
 functions the check cannot see (another language, no `EXECUTE` for the role, a
 trigger function without a trigger): nothing proved their bodies, so review
-them by hand.
+them by hand. The warning is expected for a function outside the folder whose `EXECUTE` you closed after a `plan.foreign-function-executable` refusal: do not grant it back for this check, `plan` would refuse.
 
 Global default privileges of the applying role (`ALTER DEFAULT PRIVILEGES`
 without `IN SCHEMA`) do not reach the objects of a plan: `apply` sets them to

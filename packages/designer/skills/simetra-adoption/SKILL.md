@@ -46,7 +46,7 @@ After a platform upgrade regenerate the catalogs (`pnpm generate` of the templat
    `extensions`) are not introspected, and naming the platform's own schema `simetra` is refused. The project file is never rewritten: a `--project-name` or
    `--attribute-case` that differs from it is an error, not a silent override.
 2. **Preview.** Run `introspect` with `--dry-run` (MCP: `dryRun: true`) and read
-   the diagnostics.
+   the diagnostics. For `plan.foreign-function-executable` (a function outside the folder) read `references/functions-outside-folder.md`.
 3. **Unrepresentable objects are reported, not worked around.** When anything
    cannot be represented (an `EXCLUDE` constraint, an owner other than the
    session role, …), `introspect` writes nothing and the diagnostics name the

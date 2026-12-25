@@ -149,11 +149,17 @@ describe.concurrent("buildPlan", () => {
       role: "users",
       scope: "none",
     })
-    /** Тригер на `better_auth."user"` з функцією `fn` і тілом `body`. */
+    /**
+     * Тригер на `better_auth."user"` з функцією `fn` і тілом `body`. Функція
+     * закрита й належить сторонній ролі, як вимагає перепис `EXECUTE`: тригер
+     * працює й без права на неї. Власника міняє лише суперкористувач.
+     */
     const external = (name: string, fn: string, body: string) =>
       `create function ${fn}() returns trigger ${body};
        create trigger ${name} after insert on better_auth."user"
-         for each row execute function ${fn}();`
+         for each row execute function ${fn}();
+       revoke execute on function ${fn}() from public;
+       alter function ${fn}() owner to ${STRANGER};`
     const PLPGSQL = "language plpgsql as $$ begin return new; end $$"
     const triggers = async (url: string) =>
       (
@@ -167,42 +173,51 @@ describe.concurrent("buildPlan", () => {
 
     it("plans and applies around a trigger whose function lies outside the boundary", async () => {
       const model = await compiled({ [USERS]: users })
-      await inTarget(
-        `create schema private;
-         ${external("on_new_user", "private.on_new_user", PLPGSQL)}`,
-        async (url) => {
-          const outcome = await plan(url, model)
-          const artifact = planned(outcome)
-          expect(
-            artifact.steps.filter((s) => /on_new_user|private/.test(s.sql))
-          ).toEqual([])
-          await applyArtifact(url, artifact, model)
-          expect(await triggers(url)).toContain(
-            "on_new_user → private.on_new_user"
-          )
-        }
-      )
+      await inTarget(EMPTY, async (url) => {
+        await query(
+          asSuperuser(url),
+          `create schema private;
+           ${external("on_new_user", "private.on_new_user", PLPGSQL)}`
+        )
+        const outcome = await plan(url, model)
+        const artifact = planned(outcome)
+        expect(
+          artifact.steps.filter((s) => /on_new_user|private/.test(s.sql))
+        ).toEqual([])
+        // Функцію без `EXECUTE` перевірка тіл не бачить і каже про це
+        await applyArtifact(url, artifact, model, [
+          expect.objectContaining({
+            code: "apply.function-check-blind",
+            severity: "warning",
+            params: { count: 1, functions: "private.on_new_user()" },
+          }),
+        ])
+        expect(await triggers(url)).toContain(
+          "on_new_user → private.on_new_user"
+        )
+      })
     })
 
     it("refuses a generated name taken by a trigger the boundary does not see", async () => {
       // Функція у схемі провайдера: базова політика тригер виключає, засів
       // переносить, і без кодованої відмови тінь упала б «already exists»
       const model = await compiled({ [USERS]: users })
-      await inTarget(
-        external("simetra_provision_user", "better_auth.foreign_fn", PLPGSQL),
-        async (url) => {
-          const outcome = await plan(url, model)
-          expect(errors(outcome)).toEqual(["plan.provider-trigger-taken"])
-          expect(
-            outcome.diagnostics.find(
-              (d) => d.code === "plan.provider-trigger-taken"
-            )?.params
-          ).toEqual({
-            trigger: "simetra_provision_user",
-            table: "better_auth.user",
-          })
-        }
-      )
+      await inTarget(EMPTY, async (url) => {
+        await query(
+          asSuperuser(url),
+          external("simetra_provision_user", "better_auth.foreign_fn", PLPGSQL)
+        )
+        const outcome = await plan(url, model)
+        expect(errors(outcome)).toEqual(["plan.provider-trigger-taken"])
+        expect(
+          outcome.diagnostics.find(
+            (d) => d.code === "plan.provider-trigger-taken"
+          )?.params
+        ).toEqual({
+          trigger: "simetra_provision_user",
+          table: "better_auth.user",
+        })
+      })
     })
 
     it("keeps the external trigger out of drift after an apply", async () => {
@@ -211,7 +226,7 @@ describe.concurrent("buildPlan", () => {
       await inTarget(EMPTY, async (url) => {
         await establish(url, model)
         await query(
-          url,
+          asSuperuser(url),
           `create schema private;
            ${external("on_new_user", "private.on_new_user", PLPGSQL)}`
         )
