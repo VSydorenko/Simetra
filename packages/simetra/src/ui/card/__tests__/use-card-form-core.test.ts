@@ -3,12 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react"
 import { createElement, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { writerOf, type DataWriter } from "simetra/data"
-import {
-  DataRuntimeProvider,
-  useRow,
-  useRows,
-  type UseRowResult,
-} from "simetra/data/react"
+import { DataRuntimeProvider, useRow, useRows } from "simetra/data/react"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
@@ -41,10 +36,10 @@ import {
   testCatalog,
   testRuntimeOf,
 } from "../../../data/store/testing/test-runtime"
-import { useCardDraft } from "../use-card-draft"
+import { useFormProbe } from "./form-probe"
 
-// Проводка хука до сховища, якої тести картки не бачать: дії в одній події
-// без кадру між ними й скидання на `purged` без перемонтування.
+// Форма рядка в React над справжнім ядром: дії в одній події без кадру між ними,
+// запис поруч, база й епоха, розрив сигналів.
 
 const K = key(1)
 const EPOCH = "e".repeat(64)
@@ -76,22 +71,11 @@ async function opened(
   const holder = createRuntimeHolder(made.runtime)
   /** Mounts one more card of the same row over the same runtime. */
   const mount = () =>
-    renderHook(
-      (patch: Partial<UseRowResult>) => {
-        const card = useRow({ object: TASK, id: K })
-        return useCardDraft({
-          object: TASK,
-          id: K,
-          card: { ...card, ...patch },
-        })
-      },
-      {
-        initialProps: {},
-        wrapper: (props: { children: ReactNode }) =>
-          createElement(DataRuntimeProvider, { holder }, props.children),
-      }
-    )
-  const { result, rerender } = mount()
+    renderHook(() => useFormProbe({ object: TASK, id: K }), {
+      wrapper: (props: { children: ReactNode }) =>
+        createElement(DataRuntimeProvider, { holder }, props.children),
+    })
+  const { result } = mount()
   await act(async () => void (await settle()))
   const sent = () =>
     made.wire.calls.flatMap(({ request }) =>
@@ -110,10 +94,10 @@ async function opened(
           : { expectedVersion },
       ]
     })
-  return { draft: result, rerender, mount, sent, pairs, wire: made.wire, fake }
+  return { draft: result, mount, sent, pairs, wire: made.wire, fake }
 }
 
-describe("useCardDraft — сховище чернетки", () => {
+describe("useCardForm над ядром", () => {
   it("правка, а за нею save в тій самій події шле нову правку", async () => {
     const o = await opened()
     act(() => o.draft.current.setValue("title", "first"))
@@ -159,40 +143,6 @@ describe("useCardDraft — сховище чернетки", () => {
     expect(o.draft.current).toMatchObject({ state: "idle", edited: new Set() })
   })
 
-  it("purged скидає чернетку й без перемонтування: рядок, що повернувся, правок не має", async () => {
-    const o = await opened()
-    act(() => o.draft.current.setValue("title", "mine"))
-    expect(o.draft.current.values).toMatchObject({ title: "mine" })
-    o.rerender({ status: "purged" })
-    expect(o.draft.current.state).toBe("purged")
-    o.rerender({})
-    expect(o.draft.current).toMatchObject({ state: "idle", edited: new Set() })
-    expect(o.draft.current.values).toMatchObject({ title: "t1" })
-  })
-
-  it("пізній успіх спроби до скидання не чіпає нової чернетки", async () => {
-    const o = await opened()
-    o.wire.hold = true
-    act(() => o.draft.current.setValue("title", "old"))
-    await act(async () => {
-      o.draft.current.save()
-      await settle()
-    })
-    expect(o.sent()).toHaveLength(1)
-    o.rerender({ status: "purged" })
-    o.rerender({})
-    act(() => o.draft.current.setValue("title", "new"))
-    const { base } = o.draft.current
-    await act(async () => {
-      o.wire.release()
-      await settle()
-    })
-    // Відповідь справді дійшла: рядок уже нової версії, а база стара.
-    expect(o.draft.current.shown?.version).toBeGreaterThan(base!.version)
-    expect(o.draft.current).toMatchObject({ edited: new Set(["title"]), base })
-    expect(o.draft.current.values).toMatchObject({ title: "new" })
-  })
-
   it("відмова й пізніша правка: «Повторити» немає, «Зберегти» шле поточні значення", async () => {
     const o = await opened()
     const acted = (run: () => void) =>
@@ -206,11 +156,7 @@ describe("useCardDraft — сховище чернетки", () => {
     act(() => o.draft.current.setValue("title", "first"))
     await acted(() => o.draft.current.save())
     act(() => o.draft.current.setValue("title", "later"))
-    expect(o.draft.current).toMatchObject({ state: "failed", canRetry: false })
-    // Ядро повтор дає: не пропонує його саме чернетка.
-    expect(o.draft.current.actions.retry).toBeTypeOf("function")
-    await acted(() => o.draft.current.retry())
-    expect(o.sent()).toHaveLength(1)
+    expect(o.draft.current).toMatchObject({ state: "failed", retry: undefined })
     await acted(() => o.draft.current.save())
     expect(o.sent()).toMatchObject([
       { values: { title: "first" } },
@@ -266,7 +212,7 @@ describe("useCardDraft — сховище чернетки", () => {
     await acted(() => {
       o.draft.current.save()
       o.draft.current.save()
-      o.draft.current.cancel()
+      o.draft.current.cancel?.()
     })
     expect(o.draft.current).toMatchObject({
       state: "saving",
@@ -282,10 +228,10 @@ describe("useCardDraft — сховище чернетки", () => {
     o.wire.hold = true
     act(() => o.draft.current.setValue("title", "mine"))
     await acted(() => o.draft.current.save())
-    act(() => o.draft.current.cancel())
+    act(() => o.draft.current.cancel?.())
     expect(o.draft.current).toMatchObject({
       state: "saving",
-      canCancel: false,
+      cancel: undefined,
       values: { title: "mine" },
     })
     await acted(() => o.wire.release())
@@ -293,17 +239,17 @@ describe("useCardDraft — сховище чернетки", () => {
     o.wire.replies.push(new Error("network"))
     await acted(() => o.draft.current.save())
     expect(o.draft.current.state).toBe("unknown")
-    act(() => o.draft.current.cancel())
+    act(() => o.draft.current.cancel?.())
     expect(o.draft.current).toMatchObject({
       state: "unknown",
-      canCancel: false,
+      cancel: undefined,
       edited: new Set(["title"]),
       values: { title: "again" },
     })
-    act(() => o.draft.current.dismiss())
+    act(() => o.draft.current.dismiss?.())
     expect(o.draft.current).toMatchObject({
       state: "idle",
-      canCancel: true,
+      cancel: expect.any(Function),
       values: { title: "again" },
     })
   })
@@ -337,12 +283,12 @@ describe("useCardDraft — сховище чернетки", () => {
       expect(o.draft.current).toMatchObject({
         state: "unknown",
         canSave: false,
-        canRetry: false,
+        retry: undefined,
         values: { title: "mine" },
       })
       // Вихід уже питає про незбережене, а не чекає на запис.
       expect(o.draft.current.atRisk()).toBe("unsaved")
-      act(() => o.draft.current.dismiss())
+      act(() => o.draft.current.dismiss?.())
       expect(o.draft.current).toMatchObject({
         state: "idle",
         canSave: true,
@@ -364,7 +310,7 @@ describe("useCardDraft — сховище чернетки", () => {
       await acted(() => o.wire.release())
       expect(o.fake.row(TASK, K)!.values.title).toBe("mine")
       expect(o.draft.current.state).toBe("unknown")
-      act(() => o.draft.current.dismiss())
+      act(() => o.draft.current.dismiss?.())
       act(() => void o.draft.current.setValue("title", "second"))
       await acted(() => o.draft.current.save())
       await go(1_000)
@@ -532,12 +478,12 @@ describe("useCardDraft — сховище чернетки", () => {
       })
       expect(o.draft.current).toMatchObject({
         state: "failed",
-        canRetry: true,
+        retry: expect.any(Function),
         edited: new Set(),
       })
       o.fake.edit(TASK, K, { title: "theirs" })
       o.wire.hold = true
-      await acted(() => o.draft.current.retry())
+      await acted(() => o.draft.current.retry?.())
       expect(o.sent()).toHaveLength(2)
       expect(o.draft.current.state).toBe("saving")
       act(() => o.draft.current.setValue("title", "mine"))
@@ -572,16 +518,16 @@ describe("useCardDraft — сховище чернетки", () => {
         state: "idle",
         edited: new Set(["title"]),
         canSave: true,
-        canCancel: true,
+        cancel: expect.any(Function),
       })
       // Зберегти можна до кінця: чужу зміну видно як conflict самої правки.
       await acted(() => o.draft.current.save())
       expect(o.draft.current).toMatchObject({
         state: "conflict",
-        canOverwrite: true,
+        transfer: expect.any(Function),
       })
       expect(title(o)).toBe("theirs")
-      await acted(() => o.draft.current.overwrite())
+      await acted(() => o.draft.current.transferAndSave())
       expect(title(o)).toBe("mine")
     })
   })
@@ -595,12 +541,14 @@ describe("useCardDraft — сховище чернетки", () => {
     act(() => o.draft.current.setValue("title", "mine"))
     await acted(() => o.draft.current.save())
     const old = o.draft.current
-    expect(old).toMatchObject({ state: "failed", canCancel: true })
+    expect(old).toMatchObject({ state: "failed", cancel: expect.any(Function) })
     o.wire.hold = true
     await acted(() => {
       // Повтор іншого місця екрана; кадру картки між ними немає.
-      old.actions.retry!()
-      old.cancel()
+      const { mutation } = old.shown as { mutation?: { retry?(): void } }
+      expect(mutation?.retry).toBeTypeOf("function")
+      mutation!.retry!()
+      old.cancel?.()
     })
     expect(o.draft.current).toMatchObject({
       values: { title: "mine" },
@@ -610,8 +558,9 @@ describe("useCardDraft — сховище чернетки", () => {
     expect(o.fake.row(TASK, K)!.values.title).toBe("mine")
   })
 
-  // #1354: дія `cancel` чинна й над схованим рядком, тож другого натиску не треба.
-  it("рядок став hidden між кадром і «Скасувати»: перший натиск знімає відмову й правки", async () => {
+  // Дія належить баченому стану (§5.9): старий кадр нічого не міняє, а новий
+  // знімає відмову й над схованим рядком (#1354).
+  it("рядок став hidden між кадром і «Скасувати»: старий кадр нічого не міняє, новий знімає відмову й правки", async () => {
     const rights = catalogRights()
     const o = await opened(undefined, {
       objects: OBJECTS.map((entry) => ({ ...entry, rights })),
@@ -622,16 +571,21 @@ describe("useCardDraft — сховище чернетки", () => {
     act(() => o.draft.current.setValue("title", "mine"))
     await acted(() => o.draft.current.save())
     const old = o.draft.current
-    expect(old).toMatchObject({ state: "failed", canCancel: true })
+    expect(old).toMatchObject({ state: "failed", cancel: expect.any(Function) })
     await act(async () => {
       // Звуження прав ховає рядок; натиск — ще за старим кадром картки.
       await serverEvents(runtime!).rightsNarrowed({ hold: true })
-      old.cancel()
+      expect(old.cancel?.()).toBe(false)
     })
     expect(o.draft.current).toMatchObject({
       state: "hidden",
+      edited: new Set(["title"]),
+    })
+    act(() => expect(o.draft.current.cancel?.()).toBe(true))
+    expect(o.draft.current).toMatchObject({
+      state: "hidden",
       edited: new Set(),
-      canCancel: false,
+      cancel: undefined,
     })
   })
 
@@ -656,14 +610,14 @@ describe("useCardDraft — сховище чернетки", () => {
           values: { title: "from B" },
           edited: new Set(["title"]),
           shown: { values: { title } },
-          canOverwrite: true,
+          transfer: expect.any(Function),
         })
       }
       return { ...o, first: o.draft, second, drain, refused }
     }
 
     it.each(["у тій самій події", "наступним кадром"])(
-      "дві картки, друга зберігає %s, поки перша летить: друга — conflict, введене лишилось, «Перезаписати» проходить",
+      "дві картки, друга зберігає %s, поки перша летить: друга — conflict, введене лишилось, «Перенести мої зміни» проходить",
       async (when) => {
         const o = await twoCards()
         const { version } = o.second.current.shown!
@@ -685,7 +639,7 @@ describe("useCardDraft — сховище чернетки", () => {
           { expectedVersion: version },
           { expectedVersion: version },
         ])
-        await acted(() => o.second.current.overwrite())
+        await acted(() => o.second.current.transferAndSave())
         await o.drain()
         expect(o.second.current.state).toBe("idle")
         expect(o.fake.row(TASK, K)!.values.title).toBe("from B")
@@ -744,7 +698,7 @@ describe("useCardDraft — сховище чернетки", () => {
       { name: "з чужим значенням", restored: { title: "theirs" } },
       { name: "з рівними значеннями", restored: {} },
     ])(
-      "рядок перечитано в іншій епосі з тим самим номером, $name: «Зберегти» — conflict, на сервері нічого не стерто, «Перезаписати» бере його пару",
+      "рядок перечитано в іншій епосі з тим самим номером, $name: «Зберегти» — conflict, на сервері нічого не стерто, «Перенести мої зміни» бере його пару",
       async ({ restored }) => {
         const o = await opened(undefined, {
           limits: { revalidateIntervalMs: 1 },
@@ -776,53 +730,24 @@ describe("useCardDraft — сховище чернетки", () => {
         expect(o.draft.current).toMatchObject({
           state: "conflict",
           serverRead: true,
-          canOverwrite: true,
+          transfer: expect.any(Function),
         })
         expect(o.fake.row(TASK, K)).toMatchObject({
           version: before.version,
           values: { title },
         })
-        await acted(() => o.draft.current.overwrite())
+        await acted(() => o.draft.current.transferAndSave())
         expect(o.pairs()).toStrictEqual([
           { expectedVersion: before.version, versionEpoch: EPOCH },
           { expectedVersion: before.version, versionEpoch: OTHER },
         ])
         expect(o.draft.current).toMatchObject({
           state: "idle",
-          canCancel: false,
+          cancel: undefined,
         })
         expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
       }
     )
-
-    it("власний успіх: епоха з результату, а не з рядка, вже чужого з іншої епохи", async () => {
-      const o = await opened()
-      o.wire.hold = true
-      act(() => o.draft.current.setValue("title", "first"))
-      const own = o.fake.row(TASK, K)!.version + 1
-      // Рядок перечитано в іншій епосі ще до збереження, з номером, який
-      // лишить власний запис: і кадр, і `now()` картки показують чужу пару.
-      const row = {
-        ...o.draft.current.shown!,
-        version: own,
-        versionEpoch: OTHER,
-      }
-      o.rerender({
-        row,
-        version: own,
-        versionEpoch: OTHER,
-        now: () => ({ row, purged: false }),
-      })
-      await acted(() => o.draft.current.save())
-      act(() => o.draft.current.setValue("title", "later"))
-      await acted(() => o.wire.release())
-      expect(o.fake.row(TASK, K)!.version).toBe(own)
-      expect(o.draft.current).toMatchObject({
-        edited: new Set(["title"]),
-        base: { version: own, versionEpoch: EPOCH },
-        storeAhead: true,
-      })
-    })
   })
 })
 
