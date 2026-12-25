@@ -8,6 +8,7 @@ import {
   S,
   TASK,
   isCard,
+  mutationOf,
   key,
   readsOf,
   settle,
@@ -348,7 +349,7 @@ describe("post over an own mutation that has not settled", () => {
     })
     const after = shown(rowOf(t.card))
     expect(after.fields.title).toBeUndefined()
-    expect(after.mutation).toBeUndefined()
+    expect(mutationOf(after)).toBeUndefined()
   })
 
   it("an attempt cancelled in flight still holds a new post back: its run may write", async () => {
