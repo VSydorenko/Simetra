@@ -73,11 +73,11 @@ describe("an answer replaces the result whole", () => {
     expect(reads(h)).toBe(2)
   })
 
-  it("a virtual table: an Integer measure is a bigint, a Numeric one a string, the key is the grouping", async () => {
+  it("a virtual table: a wide measure is a bigint, a Numeric one a string, the key is the grouping", async () => {
     const [org, sum] = stock.virtualTables[0]!.columns
     const pieces: typeof sum = {
       ...sum!,
-      ...{ name: "pieces", column: "pieces", type: "Integer" },
+      ...{ name: "pieces", column: "pieces", type: "BigInt" },
     }
     const h = harness({
       registers: [
@@ -100,6 +100,7 @@ describe("an answer replaces the result whole", () => {
     )
     watchResult(handle)
     await settle()
+    expect(handle.getSnapshot().error).toBeUndefined()
     const [row] = handle.getSnapshot().rows
     expect(row!.values).toEqual({ org: S, hours: "1.50", pieces: big })
     write(big + 1n)
