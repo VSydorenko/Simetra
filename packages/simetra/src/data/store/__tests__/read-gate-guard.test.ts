@@ -826,12 +826,16 @@ const PLACES: readonly Group[] = [
       "overlay.ts::createOverlay.judge staleObjects via createOverlay.isStale",
       "overlay.ts::createOverlay.judge token",
       "subsets.ts::createRegistry.view isClosed",
-      "subsets.ts::createRegistry.makeHandle.subscribe isClosed ×2",
+      "subsets.ts::createRegistry.makeHandle.subscribe isClosed",
+      "subsets.ts::createRegistry.makeResultHandle.subscribe isClosed",
+      // Відписка однієї підписки: закрите ядро звільнення не планує.
+      "subsets.ts::createRegistry.hold isClosed",
       "overlay.ts::createOverlay.refusedNew closed",
       // Обгортка публічного знімка закриття для `view` і `subscribe`.
       "subsets.ts::createRegistry.isClosed closed",
       "subsets.ts::createRegistry.closedHandle.getSnapshot closed",
       "subsets.ts::createRegistry.makeHandle.getSnapshot closed",
+      "subsets.ts::createRegistry.makeResultHandle.getSnapshot closed",
     ],
   },
   {
@@ -952,6 +956,7 @@ const PLACES: readonly Group[] = [
       "readers.ts::applyIncluded staleObjects via ReaderContextBase.isStale",
       "subsets.ts::createRegistry.computeSnapshot gate.tabHidden via RegistryContext.tabHidden",
       "subsets.ts::createRegistry.computeSnapshot staleObjects via RegistryContext.isStale",
+      "subsets.ts::createRegistry.resultSnapshotOf staleObjects via RegistryContext.isStale",
       "subsets.ts::createRegistry.computeSnapshot closed",
     ],
   },

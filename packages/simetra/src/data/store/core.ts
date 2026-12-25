@@ -2485,7 +2485,6 @@ export function createCore(options: {
 
   // Строк, якого шлюз зараз не допускає, таймера не ставить, як і в об'єктів.
   const resultTimer = (s: ResultView, minAgeMs?: number) =>
-    gate.staleObject(s.result.register) ||
     !timerReads(INTERVAL, keysOf(s.result.register), "R2")
       ? undefined
       : resultDue(writerContext, s, minAgeMs)

@@ -46,6 +46,7 @@ import {
 } from "./source"
 import {
   EPOCH_UNAVAILABLE,
+  failView,
   required,
   requirementHold,
   requirementPending,
@@ -1727,8 +1728,7 @@ export async function revalidateViews(
     discarded: ({ s, flight, verdict }) => {
       requireConfirmation(s, required(flight.epoch, "its start epoch"))
       if (session.versions.unavailable()) {
-        s.status = "error"
-        s.error = EPOCH_UNAVAILABLE
+        failView(s, EPOCH_UNAVAILABLE, "view")
       } else verdict.discarded = true
     },
     apply: (e, scope) => required(e.read, "its answer").write(scope, e.report),
@@ -1793,8 +1793,7 @@ export async function revalidateViews(
       () => {
         for (const { s } of discarded) {
           if (!s.alive || s.purged) continue
-          s.status = "error"
-          s.error = EPOCH_UNAVAILABLE
+          failView(s, EPOCH_UNAVAILABLE, "view")
           s.targetState = derivedInputChanged(s.targetState, "registry-flag")
         }
       },

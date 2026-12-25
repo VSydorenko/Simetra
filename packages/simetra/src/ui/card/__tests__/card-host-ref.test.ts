@@ -1,0 +1,429 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { createElement, Profiler } from "react"
+import { afterEach, describe, expect, it } from "vitest"
+import { DataRuntimeProvider } from "simetra/data/react"
+import type { CatalogEntry, CatalogEntryAttribute } from "simetra/model"
+import { createRuntimeHolder } from "../../../data/runtime/holder"
+import {
+  OBJECTS,
+  S,
+  TASK,
+  key,
+  settle,
+  task,
+  taskValues,
+} from "../../../data/store/__tests__/core-support"
+import { createFakeSource } from "../../../data/store/testing/fake-source"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
+import {
+  catalogEntry,
+  catalogEntryAttribute,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
+import { stubDialog } from "../../__tests__/dialog-stub"
+import { CatalogProvider } from "../../catalog"
+import { NavigationProvider } from "../../navigation"
+import { CardHost } from "../card-host"
+
+/*
+ * Поле посилання в картці: ціль читається разом із рядком, людині видно
+ * представлення, а не ключ, і пошук цілі звужено скоупом рядка.
+ */
+
+stubDialog()
+
+const CLIENT = "Catalog.Client"
+const CONTRACT = "Document.Contract"
+const INVOICE = "Document.Invoice"
+const CLIENT_ID = "00000000-0000-4000-8000-000000000301"
+const CONTRACT_ID = "00000000-0000-4000-8000-000000000302"
+const INVOICE_ID = "00000000-0000-4000-8000-000000000303"
+const OTHER = "00000000-0000-4000-8000-0000000000b2"
+const EPOCH = "e".repeat(64)
+
+const UNSCOPED = {
+  scopeKindId: undefined,
+  scopeKindName: undefined,
+  scopeColumn: undefined,
+}
+const target = (
+  id: string,
+  kind: "Catalog" | "Document",
+  name: string,
+  attribute: CatalogEntryAttribute,
+  overrides: Partial<CatalogEntry> = {}
+): CatalogEntry =>
+  catalogEntry({
+    id,
+    kind,
+    name,
+    kindLabel: name.toLowerCase(),
+    table: { schema: "public", name: name.toLowerCase() },
+    rights: catalogRights(),
+    presentation: { attribute: attribute.name },
+    tabularSections: [],
+    attributes: [task.attributes[0]!, attribute],
+    ...UNSCOPED,
+    ...overrides,
+  })
+
+const client = (overrides: Partial<CatalogEntry> = {}) =>
+  target(
+    CLIENT_ID,
+    "Catalog",
+    "Client",
+    catalogEntryAttribute({ name: "title", column: "title" }),
+    overrides
+  )
+const contract = target(
+  CONTRACT_ID,
+  "Document",
+  "Contract",
+  catalogEntryAttribute({ name: "number", column: "number" })
+)
+const invoice = target(
+  INVOICE_ID,
+  "Document",
+  "Invoice",
+  catalogEntryAttribute({
+    name: "number",
+    column: "number",
+    type: "Integer",
+    maxLength: undefined,
+  })
+)
+
+const reference = (
+  name: string,
+  object: string,
+  overrides: Partial<CatalogEntryAttribute> = {}
+) =>
+  catalogEntryAttribute({
+    id: `00000000-0000-4000-8000-0000000004${object.slice(-2)}`,
+    name,
+    column: `${name}_id`,
+    type: "Ref",
+    required: false,
+    maxLength: undefined,
+    ref: { object, constraint: `task_${name}_id_fkey` },
+    ...overrides,
+  })
+
+interface Options {
+  client?: CatalogEntry
+  task?: Partial<CatalogEntry>
+  update?: boolean
+  values?: Record<string, unknown>
+}
+
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  cleanup()
+  for (const undo of cleanups.splice(0)) undo()
+})
+
+const flush = () => act(async () => void (await settle(1_000)))
+
+async function opened(options: Options = {}) {
+  const update = options.update ?? true
+  const card = catalogEntry({
+    rights: catalogRights(),
+    attributes: [
+      ...task.attributes,
+      reference("client", CLIENT_ID, { update }),
+      reference("contract", CONTRACT_ID, { update }),
+      // Ліниве посилання: картка читає й показує його, тож і ціль — із нею.
+      reference("invoice", INVOICE_ID, { update, load: "lazy" }),
+    ],
+    ...options.task,
+  })
+  const targets = [options.client ?? client(), contract, invoice]
+  const objects = [card, ...OBJECTS.slice(1), ...targets]
+  const fake = createFakeSource({ objects, epoch: EPOCH })
+  fake.insert(CLIENT, { ref: key(11), org: S, title: "Alpha" })
+  fake.insert(CLIENT, { ref: key(12), org: S, title: "Beta" })
+  fake.insert(CLIENT, { ref: key(13), org: OTHER, title: "Foreign" })
+  fake.insert(CONTRACT, { ref: key(14), number: "INV-7" })
+  fake.insert(CONTRACT, { ref: key(15), number: "INV-8" })
+  fake.insert(INVOICE, { ref: key(16), number: 42 })
+  fake.insert(
+    TASK,
+    taskValues(1, {
+      client: key(11),
+      contract: key(14),
+      invoice: key(16),
+      ...options.values,
+    })
+  )
+  const { runtime, catalog } = createTestRuntime({
+    fake,
+    catalog: testCatalog(objects),
+  })
+  cleanups.push(() => runtime.dispose())
+  const holder = createRuntimeHolder(runtime)
+  const adapter = { openCard() {}, openList() {}, useExitGuard() {} }
+  // Текст картки й набране в полях кожного закоміченого кадру; прихований
+  // input поля несе ключ для форми, людині його не видно.
+  const frames: string[] = []
+  const snapshot = () =>
+    [
+      document.body.textContent,
+      ...[
+        ...document.body.querySelectorAll<HTMLInputElement>(
+          'input[role="combobox"]'
+        ),
+      ].map((i) => i.value),
+    ].join("\n")
+  render(
+    createElement(
+      CatalogProvider,
+      { catalog },
+      createElement(
+        NavigationProvider,
+        { adapter },
+        createElement(
+          DataRuntimeProvider,
+          { holder },
+          createElement(
+            Profiler,
+            { id: "card", onRender: () => frames.push(snapshot()) },
+            createElement(CardHost, { object: TASK, id: key(1) })
+          )
+        )
+      )
+    )
+  )
+  await flush()
+  return {
+    fake,
+    frames,
+    snapshot,
+    /** The reads of a target object: its name, `id` and `where`. */
+    targetReads: () =>
+      fake.log.flatMap((read) =>
+        read.query === undefined || read.query.object.name === task.name
+          ? []
+          : [read.query]
+      ),
+  }
+}
+
+const combobox = (name: string) =>
+  screen.getByRole<HTMLInputElement>("combobox", { name })
+const shown = (name: string) =>
+  document.querySelector(
+    `[data-field-slot="${name}"] .simetra-card__value span[data-field]`
+  )?.textContent
+const open = async (name: string) => {
+  const input = combobox(name)
+  act(() => input.focus())
+  await act(async () => void fireEvent.keyDown(input, { key: "ArrowDown" }))
+  await flush()
+  return input
+}
+const offered = () =>
+  screen.queryAllByRole("option").map((option) => option.textContent)
+const listStatus = () =>
+  document
+    .querySelector(".simetra-combobox__status")!
+    .textContent!.replace("\u2060", "")
+const whereOf = (query: object) => ("where" in query ? query.where : undefined)
+
+describe("CardHost — ціль посилання разом із рядком", () => {
+  it("labels come with the card read: no view of a target of its own", async () => {
+    const o = await opened()
+    expect(combobox("client").value).toBe("Alpha")
+    expect(combobox("contract").value).toBe("INV-7")
+    // Числовий номер вибором не знаходять: лише показ.
+    expect(shown("invoice")).toBe("42")
+    expect(screen.queryByRole("combobox", { name: "invoice" })).toBeNull()
+    expect(o.targetReads()).toEqual([])
+    for (const frame of o.frames) expect(frame).not.toContain(key(11))
+  })
+
+  it("a read-only reference shows the presentation, not the key", async () => {
+    const o = await opened({ update: false })
+    for (const name of ["client", "contract", "invoice"]) {
+      expect(screen.queryByRole("combobox", { name })).toBeNull()
+    }
+    expect(["client", "contract", "invoice"].map(shown)).toEqual([
+      "Alpha",
+      "INV-7",
+      "42",
+    ])
+    expect(o.targetReads()).toEqual([])
+  })
+
+  it.each([
+    ["editable", true],
+    ["read-only", false],
+  ])("%s: a target that is not there shows the key", async (_, update) => {
+    await opened({ update, values: { client: key(19) } })
+    expect(update ? combobox("client").value : shown("client")).toBe(key(19))
+  })
+
+  it("a document with a text number is found by typing the number", async () => {
+    await opened()
+    const input = await open("contract")
+    await act(
+      async () =>
+        void fireEvent.input(input, {
+          target: { value: "INV-8" },
+          inputType: "insertText",
+        })
+    )
+    await act(() => new Promise((done) => setTimeout(done, 300)))
+    await flush()
+    expect(offered()).toEqual(["INV-8"])
+  })
+
+  it("the server value beside an edit is a presentation too", async () => {
+    const o = await opened()
+    await open("client")
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("option", { name: "Beta" }))
+    )
+    await flush()
+    o.fake.edit(TASK, key(1), { client: key(13) })
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    )
+    await flush()
+    expect(document.querySelector('[data-server="client"]')!.textContent).toBe(
+      "Foreign"
+    )
+    expect(combobox("client").value).toBe("Beta")
+  })
+
+  it("a target that is not there keeps its key through a save", async () => {
+    const o = await opened({ values: { client: key(19) } })
+    const before = o.frames.length
+    await act(
+      async () =>
+        void fireEvent.change(
+          document.querySelector('input[data-field="title"]')!,
+          { target: { value: "other" } }
+        )
+    )
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    )
+    await flush()
+    const frames = [...o.frames.slice(before), o.snapshot()]
+    expect(o.fake.row(TASK, key(1))!.values.title).toBe("other")
+    for (const frame of frames) expect(frame).toContain(key(19))
+  })
+
+  it("a chosen and saved target never shows its key", async () => {
+    const o = await opened()
+    await open("client")
+    const before = o.frames.length
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("option", { name: "Beta" }))
+    )
+    await flush()
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    )
+    await flush()
+    expect(o.fake.row(TASK, key(1))!.values.client).toBe(key(12))
+    expect(combobox("client").value).toBe("Beta")
+    const frames = [...o.frames.slice(before), o.snapshot()]
+    expect(frames.length).toBeGreaterThan(1)
+    for (const frame of frames) expect(frame).not.toContain(key(12))
+  })
+})
+
+describe("CardHost — скоуп рядка в пошуку цілі", () => {
+  // Ціль того самого виду скоупу, що й рядок картки.
+  const scoped = client({
+    scopeKindId: task.scopeKindId,
+    scopeKindName: task.scopeKindName,
+    scopeColumn: task.scopeColumn,
+  })
+
+  it("narrows the target by the scope of the row of the card", async () => {
+    const o = await opened({ client: scoped })
+    await open("client")
+    expect(o.targetReads().map(whereOf)).toEqual([
+      { attribute: "org", op: "eq", value: S },
+    ])
+    expect(offered()).toEqual(["Alpha", "Beta"])
+  })
+
+  it("an unknown scope of the row reads no target and says why", async () => {
+    const o = await opened({
+      client: scoped,
+      task: { scopeKindName: undefined },
+    })
+    await open("client")
+    expect(offered()).toEqual([])
+    expect(listStatus()).toBe(
+      "The scope of this row is not known yet, so no matches are offered"
+    )
+    expect(o.targetReads()).toEqual([])
+  })
+})
+
+// Понад межу `include` одного читання: сімнадцять посилань на клієнта.
+const MANY = Array.from(
+  { length: 17 },
+  (_, i) => `r${String(i + 1).padStart(2, "0")}`
+)
+const manyReferences = (update: boolean) => ({
+  attributes: [
+    ...task.attributes,
+    ...MANY.map((name, i) =>
+      reference(name, CLIENT_ID, {
+        id: `00000000-0000-4000-8000-0000000005${String(i).padStart(2, "0")}`,
+        update,
+      })
+    ),
+  ],
+})
+const manyValues = Object.fromEntries(MANY.map((name) => [name, key(11)]))
+
+describe("CardHost — межі include", () => {
+  it("a reference whose target is not in the client catalog: the card renders", async () => {
+    await opened({
+      task: {
+        attributes: [
+          ...task.attributes,
+          reference("client", CLIENT_ID),
+          reference("assignee", "00000000-0000-4000-8000-000000000399"),
+        ],
+      },
+      values: { assignee: key(19) },
+    })
+    expect(combobox("client").value).toBe("Alpha")
+    // Ціль без контракту: показ ключа, як і раніше.
+    expect(shown("assignee")).toBe(key(19))
+  })
+
+  it.each([
+    ["editable", true],
+    ["read-only", false],
+  ])(
+    "%s: more references than one read includes — the card reads, the field reads the rest",
+    async (_, update) => {
+      await opened({
+        task: manyReferences(update),
+        values: manyValues,
+      })
+      // Відхилене читання шапки лишає картку з відмовою й «Повторити».
+      expect(document.body.textContent).not.toContain("not accepted")
+      const label = (name: string) =>
+        update ? combobox(name).value : shown(name)
+      expect(MANY.map(label)).toEqual(MANY.map(() => "Alpha"))
+    }
+  )
+})

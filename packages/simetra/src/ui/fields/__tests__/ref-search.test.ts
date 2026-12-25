@@ -10,6 +10,7 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
+import { isEditableType } from "../field"
 import {
   pickableTarget,
   refQuery,
@@ -299,5 +300,12 @@ describe("pickableTarget", () => {
     ["ліниве представлення", plain, presenting({ load: "lazy" })],
   ])("не вибирають: %s", (_, attribute, entry) => {
     expect(pickableTarget(attribute, index(entry))).toBeUndefined()
+  })
+
+  // Одна відповідь «чи є редактор»: її бере картка й клітинка табличної частини.
+  it("редактор посилання — лише коли його ціль вибирають", () => {
+    expect(isEditableType(plain, index(same))).toBe(true)
+    const unshown = index(target({ presentation: undefined }))
+    expect(isEditableType(plain, unshown)).toBe(false)
   })
 })
