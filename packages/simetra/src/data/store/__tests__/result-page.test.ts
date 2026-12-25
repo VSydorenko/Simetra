@@ -172,6 +172,31 @@ describe("a page of a result", () => {
     expect(fake.pending).toHaveLength(0)
   })
 
+  it("a page the user left before it came is never shown", async () => {
+    const { fake, handle, seen } = await opened()
+    const { rows } = handle.getSnapshot()
+    fake.hold = ofRegister
+    await turn(() => handle.nextPage())
+    await turn(() => handle.previousPage())
+    seen.length = 0
+    fake.take().answer()
+    await settle()
+    expect(seen.every((x) => x.offset === 0 && x.rows === rows)).toBe(true)
+    fake.take().answer()
+    await settle()
+    expect(handle.getSnapshot()).toMatchObject({ status: "ready", offset: 0 })
+    expect(fake.pending).toHaveLength(0)
+  })
+
+  it("the rows stay the same objects while a read is in flight", async () => {
+    const { fake, handle } = await opened()
+    const { rows } = handle.getSnapshot()
+    fake.hold = ofRegister
+    await turn(() => handle.refresh())
+    expect(handle.getSnapshot().status).toBe("refreshing")
+    expect(handle.getSnapshot().rows).toBe(rows)
+  })
+
   it("a page that failed leaves the shown one, and the next try reads it", async () => {
     const { fake, handle } = await opened()
     fake.hold = ofRegister
@@ -330,6 +355,8 @@ describe("the names of the targets", () => {
     const targets = h.fake.take()
     h.fake.rightsError = undefined
     await loseRows(h.core, h.fake)
+    // Втрату свого права політ не чекає: нове читання вже пішло.
+    expect(registerReads(h.fake, STOCK)).toHaveLength(first ? 1 : 2)
     seen.length = 0
     targets.answer()
     await settle()

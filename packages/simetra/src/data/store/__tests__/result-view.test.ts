@@ -13,6 +13,7 @@ import {
   movement,
   movements,
   recorder,
+  stock,
   watchResult,
 } from "./result-support"
 
@@ -70,6 +71,43 @@ describe("an answer replaces the result whole", () => {
       hours: "11",
     })
     expect(reads(h)).toBe(2)
+  })
+
+  it("a virtual table: an Integer measure is a bigint, a Numeric one a string, the key is the grouping", async () => {
+    const [org, sum] = stock.virtualTables[0]!.columns
+    const pieces: typeof sum = {
+      ...sum!,
+      ...{ name: "pieces", column: "pieces", type: "Integer" },
+    }
+    const h = harness({
+      registers: [
+        {
+          ...stock,
+          virtualTables: [
+            { ...stock.virtualTables[0]!, columns: [org!, sum!, pieces] },
+          ],
+        },
+      ],
+    })
+    const big = 9_007_199_254_740_993n
+    const write = (pieces: bigint) =>
+      h.fake.setRegisterRows(STOCK, "balance", [
+        { org: S, hours: "1.50", pieces },
+      ])
+    write(big)
+    const handle = h.core.result(
+      movements({ source: { virtualTable: "balance" } })
+    )
+    watchResult(handle)
+    await settle()
+    const [row] = handle.getSnapshot().rows
+    expect(row!.values).toEqual({ org: S, hours: "1.50", pieces: big })
+    write(big + 1n)
+    handle.refresh()
+    await settle()
+    const [again] = handle.getSnapshot().rows
+    expect(again!.values.pieces).toBe(big + 1n)
+    expect(again!.key).toBe(row!.key)
   })
 
   it("keeps the rows after a failure and reads again after the pause", async () => {
