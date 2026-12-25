@@ -566,9 +566,10 @@ describe("kind module: closed forms only", () => {
           [WARNING, "setStatement", "role"],
         ],
         [
+          // Ім'я може виявитися й `simetra.*`: статично цього не видно.
           "set_config with a non-literal name",
           debtBody("PERFORM set_config(v_name, 'x', true);"),
-          [WARNING, "nonLiteral", undefined],
+          [ERROR, "nonLiteral", undefined],
         ],
         [
           "set_config on the claims",

@@ -269,6 +269,9 @@ export function expandRole(
     if (supports(contract, "own"))
       add(contract, action, "own", sources, origin, explicit)
     for (const { dimensionId } of contract.access) {
+      // Мапінг виміру ще не обсяг: роль довідника може його не підтримувати, і
+      // зайвий рядок пережив би `deny X@any`.
+      if (!supports(contract, { dimensionId })) continue
       if (!actionAllowsExtent(contract, action, { dimensionId })) continue
       add(contract, action, { dimensionId }, sources, origin, explicit)
     }

@@ -194,15 +194,15 @@ The diagnostic names the head, the chain from the head to the construct, and
   `PgEnum`, or of a shared `sql/` file, that is listed in `sql-debt.json`
   (a function in the closed shell, a subscription handler and a scope set
   function are never debt) — the rule is split by setting. A write to
-  `simetra.*` or `session_replication_role`, `RESET ALL` and a write to
-  `pg_settings` stay errors (`sql.command-context-write`, marked
+  `simetra.*` or `session_replication_role`, `RESET ALL`, a write to
+  `pg_settings` and a `set_config` whose name is not a literal stay errors (`sql.command-context-write`, marked
   `unit: debt`). A write to the role or the request claims is a warning
   (`sql.debt-session-write`): it may stay while the unit is debt, because
   code inside a command calls only query functions, which have no such write.
   Converting the unit into a closed-shell function turns that warning into
-  the error above, so remove the named statement when you convert the unit;
-  write a `set_config` name as a literal, because a name built at run time
-  counts as a write.
+  the error above, so remove the named statement when you convert the unit.
+  Write every `set_config` name as a literal: a name built at run time can name
+  `simetra.*`, so it is an error in debt too.
 
 ## Other paths into a command
 
