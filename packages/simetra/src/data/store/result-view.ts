@@ -49,10 +49,14 @@ export interface ResultForm {
   readonly register: ObjectName
   readonly query: RegisterPageQuery
   /** The key string of a row: the key columns of the source, by their attributes. */
-  readonly keyOf: (values: Values) => string
+  /** `at` — the place in the answer: it tells keys with an unknown value apart. */
+  readonly keyOf: (values: Values, at: number) => string
 }
 
-/** One row of a result: stable by `key` over re-reads, never edited. */
+/**
+ * One row of a result: stable by `key` over re-reads, never edited. The key of
+ * a row with an unknown value in a key column also holds its place.
+ */
 export interface ResultRow {
   readonly key: string
   readonly values: Values
@@ -148,7 +152,12 @@ export function resultFormOf(
     ]),
     register: spec.object,
     query,
-    keyOf: (values) => canonical(keys.map((name) => values[name] ?? null)),
+    keyOf(values, at) {
+      const key = keys.map((name) => values[name])
+      // Невідоме каталогу (`undefined`) не порожнє й не дорівнює іншому
+      // невідомому: без місця такі рядки мали б один ключ.
+      return canonical(key.includes(undefined) ? [...key, { at }] : key)
+    },
   }
 }
 
@@ -179,9 +188,9 @@ export async function readResult(
         throw new CommandFailure({ code: "command.internal" })
       request = requestOf(item)
       const rows = Object.freeze(
-        item.rows.rows.map((raw): ResultRow => {
+        item.rows.rows.map((raw, at): ResultRow => {
           const values = frozenValues(raw)
-          return Object.freeze({ key: form.keyOf(values), values })
+          return Object.freeze({ key: form.keyOf(values, at), values })
         })
       )
       return () => hold({ rows, start, request })
