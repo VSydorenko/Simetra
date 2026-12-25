@@ -177,6 +177,9 @@ describe("personal settings documents over the real server", () => {
     const [mine, foreign] = [tab(env.user), tab(env.other)]
     const { key, base } = await make(mine, "one")
     expect(await foreign.read(key)).toEqual({ state: "absent" })
+    // Права в неї ті самі, тож відмовляє саме чужий рядок.
+    const own = await make(foreign, "theirs")
+    expect((await ready(foreign, own.key)).body).toEqual(body("theirs"))
     // Версію рядка чужа людина знати не мала б; навіть із нею запису немає.
     for (const result of [
       await foreign.actions.save({ id: key, base, body: body("theirs") }),
@@ -189,7 +192,10 @@ describe("personal settings documents over the real server", () => {
         body: body("theirs"),
       }),
     ])
-      expect(result).toMatchObject({ ok: false })
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: "command.forbidden", reason: "no-right" },
+      })
     expect(await ready(mine, key)).toMatchObject({
       name: "Mine",
       body: body("one"),
