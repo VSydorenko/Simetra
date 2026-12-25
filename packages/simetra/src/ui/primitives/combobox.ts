@@ -68,6 +68,9 @@ export function Combobox(props: ComboboxProps): ReactElement {
   // Base UI тримає підсвітку на місці, а не на пункті: зміна переліку мовчки
   // віддає її сусідові, тож клавіша бере лише те, що підсвітила людина.
   const pointed = useRef<string | undefined>(undefined)
+  // Підсвітку від стрілки, що відкрила перелік, Base UI називає `none`, хоч
+  // її викликала людина.
+  const opening = useRef(false)
   return createElement(
     BaseCombobox.Root<string>,
     {
@@ -90,12 +93,15 @@ export function Combobox(props: ComboboxProps): ReactElement {
         }
         // Підсвічене в минулому відкритті — не вибір у наступному.
         if (!next) pointed.current = undefined
+        opening.current = next && details.reason === "list-navigation"
         onOpenChange(next)
       },
       name,
       disabled,
       onItemHighlighted: (item, details) => {
-        if (details.reason !== "none") pointed.current = item
+        if (details.reason === "none" && !opening.current) return
+        pointed.current = item
+        opening.current = false
       },
       onInputValueChange: (next, details) => {
         // Base UI шле сюди й підпис вибраного; набраним є лише набране.

@@ -15,10 +15,15 @@ const ITEMS = [
 /** The primitive with its state held outside, as a field holds it. */
 function mount(initial: string | null = "a", accept = true) {
   const onChoose = vi.fn()
-  const list: { set?: (next: typeof ITEMS) => void } = {}
+  const list: {
+    set?: (next: typeof ITEMS) => void
+    retext?: (next: string) => void
+  } = {}
   function Host() {
     const [items, setItems] = useState(ITEMS)
     list.set = setItems
+    const [suffix, setSuffix] = useState("")
+    list.retext = setSuffix
     const [value, setValue] = useState(initial)
     const [open, setOpen] = useState(false)
     const [typed, setTyped] = useState<string | null>(null)
@@ -32,7 +37,7 @@ function mount(initial: string | null = "a", accept = true) {
           "aria-labelledby": "l",
           name: "f",
           value,
-          text: typed ?? label,
+          text: typed ?? label + suffix,
           open,
           onOpenChange: (next) => {
             setOpen(next)
@@ -62,6 +67,8 @@ function mount(initial: string | null = "a", accept = true) {
     onChoose,
     input: input as HTMLInputElement,
     setItems: (next: typeof ITEMS) => act(async () => list.set!(next)),
+    /** The text of the field changes by itself, as a re-read label does. */
+    retext: (next: string) => act(async () => list.retext!(next)),
   }
 }
 
@@ -139,6 +146,22 @@ describe("Combobox", () => {
     await key(input, "Escape")
     await key(input, "ArrowDown")
     await setItems([ITEMS[1]!, ITEMS[0]!])
+    await key(input, "Enter")
+    expect(onChoose).not.toHaveBeenCalled()
+  })
+
+  it("Enter takes the row the opening arrow highlighted", async () => {
+    const { input, onChoose } = mount(null)
+    await key(input, "ArrowDown")
+    await key(input, "Enter")
+    expect(onChoose.mock.calls).toEqual([["a"]])
+  })
+
+  it("only that first highlight is the user's: a row that takes its place is not", async () => {
+    const { input, onChoose, setItems, retext } = mount(null)
+    await key(input, "ArrowDown")
+    await setItems([{ value: "n", label: "New" }, ...ITEMS])
+    await retext("!")
     await key(input, "Enter")
     expect(onChoose).not.toHaveBeenCalled()
   })
