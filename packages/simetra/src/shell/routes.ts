@@ -101,15 +101,18 @@ export function entityListRoute(
       const search = useSearch({ strict: false }) as ListSearch
       const navigate = useNavigate()
       const onSearch = useCallback(
-        (next: ListSearch, { replace }: { replace: boolean }) =>
+        (
+          change: (latest: ListSearch) => ListSearch,
+          { replace }: { replace: boolean }
+        ) =>
           void navigate({
             to: ".",
-            search: (all: object) => ({
+            search: (all: ListSearch) => ({
               // Параметри застосунку лишаються; `undefined` з адреси зникає.
               ...all,
               sort: undefined,
               filter: undefined,
-              ...next,
+              ...change(listSearch(all)),
             }),
             replace,
           } as never),

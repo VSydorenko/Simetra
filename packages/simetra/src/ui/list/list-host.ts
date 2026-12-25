@@ -72,11 +72,15 @@ export interface ListHostProps {
   orderBy?: OrderBy
   /**
    * The filter and the sort of the page address, for a list that is the page.
-   * Without `onSearch` the list keeps them itself.
+   * Without `onSearch` the list keeps them itself. `onSearch` gets a change of
+   * the latest address, which may be ahead of `search` while the rows are read.
    */
   search?: ListSearch
   /** `replace` — in the place of the current history entry. */
-  onSearch?(search: ListSearch, options: { replace: boolean }): void
+  onSearch?(
+    change: (latest: ListSearch) => ListSearch,
+    options: { replace: boolean }
+  ): void
   /** `Ref` attributes whose targets come with the rows; by default every single-target `Ref` column. */
   include?: readonly string[]
 }
@@ -367,16 +371,41 @@ export function ListHost(props: ListHostProps): ReactElement {
   })
   const onRange = useMemo(() => edgeLoader(() => latest.current), [])
 
-  const go = (selection: ListSelection, options: { replace: boolean }) => {
-    const next = writeListAddress(selection)
-    if (props.onSearch === undefined) setOwnSearch(next)
-    else props.onSearch(next, options)
+  // Наступний відбір — від останньої адреси, а не від показаної: доки рядки
+  // їдуть, екран ще тримає попередню, і друга дія скасувала б першу.
+  const go = (
+    change: (latest: ListSelection) => ListSelection,
+    options: { replace: boolean }
+  ) => {
+    const update = (latest: ListSearch) =>
+      writeListAddress(
+        change(
+          resolveList(entry, catalog, {
+            where: props.where,
+            selectedScope,
+            address: { search: latest, timezone },
+          }).address
+        )
+      )
+    if (props.onSearch === undefined) setOwnSearch(update)
+    else props.onSearch(update, options)
   }
-  const { sort } = address
   // Новий запис історії: «Назад» скасовує відбір. Сортування — заміна: три
   // натиски на заголовок не коштують трьох «Назад».
-  const onFilter = (filter: ListSelection["filter"]) =>
-    go({ ...(sort === undefined ? {} : { sort }), filter }, { replace: false })
+  const onFilter = (
+    change: (filter: ListSelection["filter"]) => ListSelection["filter"]
+  ) =>
+    go((latest) => ({ ...latest, filter: change(latest.filter) }), {
+      replace: false,
+    })
+  const onSort = (name: string) =>
+    go(
+      ({ sort, filter }) => ({
+        sort: nextSort(name, sort, props.orderBy ?? []),
+        filter,
+      }),
+      { replace: true }
+    )
   // Одна назва колонки для заголовка, мітки, форми й відкинутого з адреси.
   const titleOf = ({ name, attribute }: FieldColumn) =>
     title(`catalog.${object}.${name}`, attribute.title, name)
@@ -462,7 +491,7 @@ export function ListHost(props: ListHostProps): ReactElement {
                       title: message("state.emptyFiltered"),
                       action: createElement(
                         Button,
-                        { onClick: () => onFilter(new Map()) },
+                        { onClick: () => onFilter(() => new Map()) },
                         message("action.resetFilter")
                       ),
                     }
@@ -514,7 +543,7 @@ export function ListHost(props: ListHostProps): ReactElement {
       rowScope,
       onFilter,
       dropped: address.dropped,
-      onForget: () => go(address, { replace: true }),
+      onForget: () => go((latest) => latest, { replace: true }),
     }),
     createElement(SelectionPanel, {
       view,
@@ -558,20 +587,7 @@ export function ListHost(props: ListHostProps): ReactElement {
               ? createElement(SortButton, {
                   title: titleOf(column),
                   direction,
-                  onSort: () => {
-                    const next = nextSort(
-                      column.name,
-                      sort,
-                      props.orderBy ?? []
-                    )
-                    go(
-                      {
-                        ...(next === undefined ? {} : { sort: next }),
-                        filter: address.filter,
-                      },
-                      { replace: true }
-                    )
-                  },
+                  onSort: () => onSort(column.name),
                 })
               : titleOf(column)
           )

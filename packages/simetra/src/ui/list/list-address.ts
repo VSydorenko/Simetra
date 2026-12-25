@@ -53,7 +53,7 @@ export interface ListSort {
 
 /** What of the address is in force. */
 export interface ListSelection {
-  readonly sort?: ListSort
+  readonly sort?: ListSort | undefined
   readonly filter: ReadonlyMap<string, ListCondition>
 }
 

@@ -11,6 +11,8 @@ import {
   S,
   TASK,
   key,
+  org,
+  rankedTask,
   seed,
   settle,
   task as taskEntry,
@@ -319,6 +321,33 @@ describe("routerNavigation", () => {
       expect(router.state.location.pathname).toBe("/tasks")
     )
     expect(navigation.list(ORG)).toBeUndefined()
+  })
+
+  // Рядки після першої дії ще їдуть, тож екран тримає попередню адресу: друга
+  // дія від показаного вернула б щойно знятий відбір.
+  it("two filters taken off in a row are both gone", async () => {
+    const { app, holder } = harness({ objects: [rankedTask, org] })
+    const filter = { title: { eq: "t2" }, rank: { empty: true } }
+    const { router, element } = memoryRouter({
+      app,
+      data: holder,
+      initial: `/tasks?filter=${encodeURIComponent(JSON.stringify(filter))}`,
+      routes: (root) => [
+        route(root, "/tasks", entityListRoute(app.object(task))),
+      ],
+    })
+    await router.load()
+    const { container } = render(element)
+    await flush()
+    const remove = [
+      ...container.querySelectorAll<HTMLElement>(".simetra-chip__remove"),
+    ]
+    expect(remove).toHaveLength(2)
+    await act(async () => {
+      for (const button of remove) button.click()
+    })
+    await flush()
+    expect(router.state.location.href).toBe("/tasks")
   })
 
   it("the way back to the list keeps its address, through a new record too", async () => {

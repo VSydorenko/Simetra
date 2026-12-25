@@ -11,13 +11,16 @@ import { ConditionForm, useEditableKinds } from "./condition-form"
 import { ConditionText } from "./condition-text"
 import type { ListCondition } from "./list-address"
 
+type Conditions = ReadonlyMap<string, ListCondition>
+
 export interface FilterBarProps {
   columns: readonly FieldColumn[]
   titleOf(column: FieldColumn): string
-  filter: ReadonlyMap<string, ListCondition>
+  filter: Conditions
   /** The scope a reference is picked in; `null` — in any. */
   rowScope: RowScope | null
-  onFilter(filter: ReadonlyMap<string, ListCondition>): void
+  /** Gets a change of the filter in force, never a filter of its own. */
+  onFilter(change: (filter: Conditions) => Conditions): void
   /** Names from the address that are not in force. */
   dropped: readonly string[]
   /** Takes them out of the address. */
@@ -53,9 +56,9 @@ export function FilterBar(props: FilterBarProps): ReactElement {
     ]
   })
   const apply = (name: string, condition: ListCondition) =>
-    onFilter(new Map(filter).set(name, condition))
+    onFilter((latest) => new Map(latest).set(name, condition))
   const remove = (name: string) =>
-    onFilter(new Map([...filter].filter(([one]) => one !== name)))
+    onFilter((latest) => new Map([...latest].filter(([one]) => one !== name)))
   const byName = (name: string) => columns.find((one) => one.name === name)
 
   return createElement(
@@ -130,7 +133,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       filter.size > 1
         ? createElement(
             Button,
-            { variant: "ghost", onClick: () => onFilter(new Map()) },
+            { variant: "ghost", onClick: () => onFilter(() => new Map()) },
             message("action.resetFilter")
           )
         : null

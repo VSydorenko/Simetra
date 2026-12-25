@@ -5,10 +5,15 @@ import {
   useState,
   type ChangeEvent,
   type FormEvent,
+  type KeyboardEvent,
   type ReactElement,
   type ReactNode,
 } from "react"
-import { periodDates, type PeriodSelection } from "simetra/model"
+import {
+  periodDates,
+  type CommandError,
+  type PeriodSelection,
+} from "simetra/model"
 import type { MessageKey } from "simetra/ui/model"
 import { useCatalogIndex, useTimeZone } from "../catalog"
 import {
@@ -17,6 +22,7 @@ import {
   isObjectRef,
   type FieldColumn,
 } from "../fields"
+import { dateRefusalText } from "../fields/date-time"
 import { fieldKind } from "../fields/kind"
 import { pickableTarget, type RowScope } from "../fields/ref-search"
 import { useTexts } from "../messages"
@@ -155,6 +161,11 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
     draftOf(single && filter.get(single.name))
   )
   const [refusal, setRefusal] = useState<MessageKey>()
+  // Недописана дата віддає попереднє значення разом із відмовою: без неї форма
+  // мовчки застосувала б старе.
+  const [refused, setRefused] = useState<ReadonlyMap<string, CommandError>>(
+    new Map()
+  )
   // Період віддає дати на виході з поля; доки набране не віддано, застосовувати
   // нічого: причину показує сам період.
   const periodReady = useRef(true)
@@ -174,6 +185,9 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
     event.stopPropagation()
     if (column === undefined || chosen === undefined) return
     if (chosen === "range" && isDay(column) && !periodReady.current) return
+    const [error] = refused.values()
+    if (error !== undefined)
+      return setRefusal(dateRefusalText(error) ?? "filter.refused")
     const condition = conditionOf(column, chosen, draft, timezone)
     if (condition === undefined) return setRefusal("filter.noValue")
     // Той самий суддя, що й адреси: застосоване не відпаде.
@@ -221,6 +235,7 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
               setColumn(next)
               setKind(undefined)
               periodReady.current = true
+              setRefused(new Map())
               change(draftOf(next && filter.get(next.name)))
             },
           })
@@ -243,6 +258,7 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
                     value: chosen,
                     onChange: (next) => {
                       setRefusal(undefined)
+                      setRefused(new Map())
                       setKind(kinds.find((one) => one === next))
                     },
                   })
@@ -257,6 +273,14 @@ export function ConditionForm(props: ConditionFormProps): ReactElement {
             draft,
             rowScope,
             change,
+            refused,
+            onRefused: (editor: string, error?: CommandError) =>
+              setRefused((current) => {
+                const next = new Map(current)
+                if (error === undefined) next.delete(editor)
+                else next.set(editor, error)
+                return next
+              }),
             onReady: (ready: boolean) => {
               periodReady.current = ready
             },
@@ -286,6 +310,8 @@ function ConditionValue(props: {
   draft: Draft
   rowScope: RowScope | null
   change(part: Partial<Draft>): void
+  refused: ReadonlyMap<string, CommandError>
+  onRefused(editor: string, error?: CommandError): void
   onReady(ready: boolean): void
 }): ReactNode {
   const { column, title, kind, draft, rowScope, change } = props
@@ -307,15 +333,30 @@ function ConditionValue(props: {
           attribute,
           value,
           rowScope,
-          // Відмову каже суддя всієї умови в мить «Застосувати».
-          onChange: (next) => onChange(next),
+          "aria-invalid": props.refused.has(label) || undefined,
+          onChange: (next, error) => {
+            props.onRefused(label, error)
+            onChange(next)
+          },
         }),
     })
   if (kind === "empty") return null
   if (kind === "in") {
     return createElement(
       "div",
-      { className: "simetra-condition__items" },
+      {
+        className: "simetra-condition__items",
+        // Набране, але не вибране: `Enter` не застосовує форми без нього.
+        onKeyDown: (event: KeyboardEvent) => {
+          const { target } = event
+          if (
+            event.key === "Enter" &&
+            target instanceof HTMLInputElement &&
+            target.value !== ""
+          )
+            event.preventDefault()
+        },
+      },
       draft.items.length === 0
         ? null
         : createElement(
