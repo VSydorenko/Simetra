@@ -25,8 +25,16 @@ export interface ExitGuard {
  * `object` — логічне ім'я об'єкта, `key` — ключ рядка.
  */
 export interface NavigationAdapter {
-  /** Opens the card of the row `key` of `object`. */
-  openCard(object: string, key: string): void
+  /**
+   * Opens the card of the row `key` of `object`; `replace` — in the place of
+   * the current history entry, so «Back» does not return to it.
+   */
+  openCard(object: string, key: string, options?: { replace?: boolean }): void
+  /**
+   * What opens the card of a new record of `object`; `undefined` — the
+   * application has no such route, so no host offers to create one.
+   */
+  newCard(object: string): (() => void) | undefined
   /** Opens the list of `object`. */
   openList(object: string): void
   /**

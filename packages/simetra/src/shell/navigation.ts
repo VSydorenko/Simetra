@@ -12,7 +12,7 @@ type RouteLike = {
 // момент перевірки типів), а тут шлях — рядок, знайдений за `staticData`.
 function go(
   router: AnyRouter,
-  options: { to: string; params?: Record<string, string> }
+  options: { to: string; params?: Record<string, string>; replace?: boolean }
 ): void {
   void router.navigate(options as never)
 }
@@ -21,7 +21,7 @@ function go(
 // (спека П4-D §6): шукаємо в дереві роутера за `staticData`.
 function findRoute(
   router: AnyRouter,
-  field: "simetraCard" | "simetraList",
+  field: "simetraCard" | "simetraList" | "simetraNew",
   object: string
 ): RouteLike | undefined {
   return (Object.values(router.routesById) as RouteLike[]).find((route) => {
@@ -67,16 +67,21 @@ function blockExits(router: AnyRouter, guard: ExitGuard): () => void {
 /**
  * The navigation adapter of T5 over TanStack Router (P4-D spec §6). The card
  * route is the one with `staticData.simetraCard` of the object, the list
- * route the one with `simetraList`; the path comes from the app's route tree.
+ * route the one with `simetraList`, the route of a new record the one with
+ * `simetraNew`; the path comes from the app's route tree.
  */
 export function routerNavigation(router: AnyRouter): NavigationAdapter {
   return {
-    openCard(object, key) {
+    openCard(object, key, { replace = false } = {}) {
       const route = findRoute(router, "simetraCard", object)
       if (route === undefined) {
         throw new Error(`routerNavigation: no card route for ${object}`)
       }
-      go(router, { to: route.fullPath, params: { id: key } })
+      go(router, { to: route.fullPath, params: { id: key }, replace })
+    },
+    newCard(object) {
+      const route = findRoute(router, "simetraNew", object)
+      return route && (() => go(router, { to: route.fullPath }))
     },
     openList(object) {
       const route = findRoute(router, "simetraList", object)

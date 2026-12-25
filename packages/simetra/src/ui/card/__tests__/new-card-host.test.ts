@@ -1,0 +1,420 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import { createElement, StrictMode } from "react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import type { DataRuntime } from "simetra/data"
+import { DataRuntimeProvider } from "simetra/data/react"
+import type { CatalogEntry, CommandError } from "simetra/model"
+import { en, type MessageKey } from "simetra/ui/model"
+import { failedWrite } from "../../../data/__tests__/support"
+import { createRuntimeHolder } from "../../../data/runtime/holder"
+import {
+  OBJECTS,
+  S,
+  TASK,
+  isCard,
+  key,
+  org,
+  seed,
+  settle,
+  task,
+} from "../../../data/store/__tests__/core-support"
+import { T } from "../../../data/store/__tests__/rights-support"
+import { createFakeSource } from "../../../data/store/testing/fake-source"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
+import { CommandFailure } from "../../../model/runtime"
+import { CatalogProvider } from "../../catalog"
+import { MessagesProvider } from "../../messages"
+import { NavigationProvider, type ExitGuard } from "../../navigation"
+import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
+import { stubDialog } from "../../__tests__/dialog-stub"
+import { NewCardHost } from "../new-card-host"
+
+// Екран нового запису над справжнім ядром. Правила форми судять тести
+// контролера; тут — що бачить людина, у який скоуп іде запис і коли міняється
+// адреса. Оракул запису — `run` на дроті й рядок сервера.
+
+const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
+
+stubDialog()
+
+const runtimes: DataRuntime[] = []
+afterEach(() => {
+  cleanup()
+  for (const runtime of runtimes.splice(0)) runtime.dispose()
+  vi.restoreAllMocks()
+})
+const flush = () => act(async () => void (await settle()))
+
+async function opened(
+  options: {
+    entry?: Partial<CatalogEntry>
+    scope?: SelectedScope
+    object?: string
+    strict?: boolean
+  } = {}
+) {
+  const objects = OBJECTS.map((o) =>
+    o === task
+      ? { ...o, ...options.entry }
+      : { ...o, rootCreate: true as const }
+  )
+  const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
+  seed(fake, 1, 1)
+  const served = fake.server.run.bind(fake.server)
+  // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
+  const run: typeof served = (request) => {
+    const { operation } = request as unknown as {
+      operation: { object: string; values: object }
+    }
+    return served(
+      operation.object === task.id
+        ? ({
+            ...request,
+            operation: {
+              ...operation,
+              values: { notes: null, ...operation.values },
+            },
+          } as unknown as typeof request)
+        : request
+    )
+  }
+  fake.server.run = run
+  const catalog = testCatalog(objects)
+  const made = createTestRuntime({ fake, catalog })
+  runtimes.push(made.runtime)
+  // Людина прийшла зі списку: епоху версій сесія вже знає.
+  const release = made.runtime.preload({
+    kind: "card",
+    object: TASK,
+    key: key(1),
+  })
+  await settle()
+  void release
+  const holder = createRuntimeHolder(made.runtime)
+  const openCard = vi.fn()
+  const openList = vi.fn()
+  const guards: ExitGuard[] = []
+  const tree = (scope: SelectedScope) => {
+    const body = createElement(
+      MessagesProvider,
+      { locale: "en" },
+      createElement(
+        CatalogProvider,
+        { catalog },
+        createElement(
+          SelectedScopeProvider,
+          { value: scope },
+          createElement(
+            NavigationProvider,
+            {
+              adapter: {
+                openCard,
+                openList,
+                newCard: () => undefined,
+                useExitGuard: (guard: ExitGuard) => void guards.push(guard),
+              },
+            },
+            createElement(
+              DataRuntimeProvider,
+              { holder },
+              createElement(NewCardHost, { object: options.object ?? TASK })
+            )
+          )
+        )
+      )
+    )
+    return options.strict ? createElement(StrictMode, null, body) : body
+  }
+  const view = render(tree(options.scope ?? { org: S }))
+  await flush()
+  const c = view.container
+  const button = (k: MessageKey) =>
+    [...c.querySelectorAll("button")].find((b) => b.textContent === en[k])
+  return {
+    c,
+    fake,
+    holder,
+    wire: made.wire,
+    openCard,
+    openList,
+    run,
+    button,
+    enabled: (k: MessageKey) =>
+      button(k) !== undefined &&
+      button(k)!.getAttribute("aria-disabled") !== "true",
+    input: (name: string) =>
+      c.querySelector<HTMLInputElement>(`[data-field="${name}"]`),
+    slots: () =>
+      [...c.querySelectorAll<HTMLElement>("[data-field-slot]")].map(
+        (slot) => slot.dataset.fieldSlot
+      ),
+    stage: () =>
+      c.querySelector<HTMLElement>('[data-region="card"]')!.dataset.stage,
+    status: () => c.querySelector('[data-status="status"]')?.textContent,
+    leaves: () => guards.at(-1)!.inApp(() => {}, "link"),
+    select: async (scope: SelectedScope) => {
+      view.rerender(tree(scope))
+      await flush()
+    },
+    loseAnswer: () =>
+      vi.spyOn(fake.server, "run").mockImplementationOnce(async (request) => {
+        await run(request)
+        throw new CommandFailure(LOST)
+      }),
+    runs: () =>
+      made.wire.calls.flatMap(({ request }) =>
+        request.type === "run"
+          ? [
+              request.operation as {
+                action: string
+                id: string
+                values: Record<string, unknown>
+              },
+            ]
+          : []
+      ),
+  }
+}
+type Opened = Awaited<ReturnType<typeof opened>>
+
+const type = (o: Opened, name: string, value: string) =>
+  act(() => void fireEvent.change(o.input(name)!, { target: { value } }))
+const click = (o: Opened, k: MessageKey) =>
+  act(() => void fireEvent.click(o.button(k)!))
+const save = async (o: Opened) => {
+  click(o, "action.save")
+  await flush()
+}
+
+describe("NewCardHost — створення", () => {
+  it.each([false, true])(
+    "ввести, зберегти: один запис у вибраному скоупі, адреса — картка з ключем (StrictMode: %s)",
+    async (strict) => {
+      const o = await opened({ strict })
+      expect(o.stage()).toBe("new")
+      expect(o.leaves()).toBe("leave")
+      expect(o.c.querySelector('[data-region="card-scope"]')).not.toBeNull()
+      // Носій скоупу — не поле форми.
+      expect(o.slots()).not.toContain("org")
+      type(o, "title", "first")
+      expect(o.leaves()).toBe("stay")
+      await save(o)
+      expect(o.runs()).toMatchObject([
+        { action: "create", values: { org_id: S, title: "first" } },
+      ])
+      const { id } = o.runs()[0]!
+      expect(o.fake.row(TASK, id)!.values).toMatchObject({ title: "first" })
+      expect(o.openCard).toHaveBeenCalledTimes(1)
+      expect(o.openCard).toHaveBeenCalledWith(TASK, id, { replace: true })
+    }
+  )
+
+  it("подвійне «Зберегти» — один запис", async () => {
+    const o = await opened()
+    type(o, "title", "first")
+    act(() => {
+      fireEvent.click(o.button("action.save")!)
+      fireEvent.click(o.button("action.save")!)
+    })
+    await flush()
+    expect(o.runs()).toHaveLength(1)
+  })
+
+  it("набране під час збереження лишається; адреса чекає другого збереження", async () => {
+    const o = await opened()
+    type(o, "title", "first")
+    o.wire.hold = true
+    click(o, "action.save")
+    type(o, "title", "second")
+    await flush()
+    act(() => o.wire.release())
+    await flush()
+    expect(o.input("title")!.value).toBe("second")
+    expect(o.openCard).not.toHaveBeenCalled()
+    expect(o.leaves()).toBe("stay")
+    await save(o)
+    expect(o.runs().map(({ action }) => action)).toEqual(["create", "update"])
+    expect(o.fake.row(TASK, o.runs()[0]!.id)!.values).toMatchObject({
+      title: "second",
+    })
+    expect(o.openCard).toHaveBeenCalledTimes(1)
+  })
+
+  it("відмова поля: введене на місці, причина під полем; повтор іде з тим самим ключем", async () => {
+    const o = await opened()
+    type(o, "title", "bad")
+    o.wire.replies.push(
+      failedWrite({
+        code: "command.invalid",
+        path: "title",
+        pathKind: "attribute",
+        fate: "not_applied",
+      })
+    )
+    await save(o)
+    expect(o.input("title")!.value).toBe("bad")
+    expect(
+      o.c.querySelector('[data-field-slot="title"] [data-field-error]')
+    ).not.toBeNull()
+    type(o, "title", "good")
+    await save(o)
+    const [a, b] = o.runs()
+    expect(b!.id).toBe(a!.id)
+    expect(o.fake.row(TASK, a!.id)!.values).toMatchObject({ title: "good" })
+  })
+})
+
+describe("NewCardHost — наслідок невідомий", () => {
+  it("відповідь загублено: рядок знайдено, запис один", async () => {
+    const o = await opened()
+    type(o, "title", "first")
+    o.loseAnswer()
+    await save(o)
+    expect(o.runs()).toHaveLength(1)
+    expect(o.openCard).toHaveBeenCalledWith(TASK, o.runs()[0]!.id, {
+      replace: true,
+    })
+  })
+
+  it("доки читання не вдалось: введене видно, зберегти не можна, є «Прочитати ще раз»; вихід питає", async () => {
+    const o = await opened()
+    type(o, "title", "first")
+    o.loseAnswer()
+    o.fake.hold = isCard
+    await save(o)
+    expect(o.stage()).toBe("checking")
+    expect(o.input("title")!.value).toBe("first")
+    expect(o.button("action.save")).toBeUndefined()
+    expect(o.leaves()).toBe("stay")
+    for (let i = 0; i < 5 && o.button("action.reread") === undefined; i++) {
+      if (o.fake.pending.length > 0)
+        act(() => o.fake.take(isCard).fail("command.unavailable"))
+      await flush()
+    }
+    o.fake.hold = undefined
+    click(o, "action.reread")
+    await flush()
+    expect(o.runs()).toHaveLength(1)
+    expect(o.openCard).toHaveBeenCalledTimes(1)
+  })
+
+  it("чернетку змінено: конфлікт із серверним значенням, «Перенести» нічого не пише", async () => {
+    const o = await opened()
+    type(o, "title", "first")
+    o.loseAnswer()
+    o.wire.hold = true
+    click(o, "action.save")
+    type(o, "title", "second")
+    await flush()
+    act(() => o.wire.release())
+    await flush()
+    expect(o.input("title")!.value).toBe("second")
+    expect(o.c.querySelector('[data-server="title"]')!.textContent).toBe(
+      "first"
+    )
+    expect(o.openCard).not.toHaveBeenCalled()
+    click(o, "action.transfer")
+    await flush()
+    expect(o.runs()).toHaveLength(1)
+    await save(o)
+    expect(o.runs()).toHaveLength(2)
+    expect(o.openCard).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("NewCardHost — поле лише для створення", () => {
+  /** `title` пише лише створення; рядок знайдено після другої спроби. */
+  async function differs() {
+    const o = await opened({
+      entry: {
+        attributes: task.attributes.map((a) =>
+          a.name === "title" ? { ...a, update: false } : a
+        ),
+      },
+    })
+    type(o, "title", "A")
+    // Перша спроба ще в дорозі: відповіді немає, рядка теж.
+    let late = async () => {}
+    vi.spyOn(o.fake.server, "run").mockImplementationOnce(async (request) => {
+      late = async () => void (await o.run(request))
+      throw new CommandFailure(LOST)
+    })
+    await save(o)
+    expect(o.stage()).toBe("new")
+    await late()
+    type(o, "title", "B")
+    await save(o)
+    return o
+  }
+
+  it("до «Перенести» сказано, що поле не перенесеться; після — що не записано; адреса чекає «Зрозуміло»", async () => {
+    const o = await differs()
+    expect(
+      o.c.querySelector('[data-hint="not-transferable"]')!.textContent
+    ).toBe(en["state.notTransferable"])
+    click(o, "action.transfer")
+    await flush()
+    const left = o.c.querySelector('[data-left-out="title"]')!.textContent
+    expect(left).toContain("B")
+    expect(left).toContain("A")
+    expect(o.openCard).not.toHaveBeenCalled()
+    expect(o.leaves()).toBe("leave")
+    click(o, "action.acknowledge")
+    await flush()
+    expect(o.openCard).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("NewCardHost — склад і скоуп", () => {
+  it("реквізиту без права створення не показано", async () => {
+    const o = await opened({
+      entry: {
+        attributes: task.attributes.map((a) =>
+          a.name === "title" ? { ...a, insert: false } : a
+        ),
+      },
+    })
+    expect(o.slots()).not.toContain("title")
+    expect(o.slots()).toContain("notes")
+  })
+
+  it("скоуп не вибрано: форми немає, сказано, що вибрати; вибір відкриває її", async () => {
+    const o = await opened({ scope: {} })
+    expect(o.c.querySelector('[data-hint="scope-missing"]')!.textContent).toBe(
+      `${en["state.chooseScope"]}: ${org.name}`
+    )
+    expect(o.input("title")).toBeNull()
+    await o.select({ org: S })
+    type(o, "title", "first")
+    await save(o)
+    expect(o.runs()[0]!.values).toMatchObject({ org_id: S })
+  })
+
+  it("вибраний скоуп змінили: змінена форма пише у свій, порожня — у новий", async () => {
+    const edited = await opened()
+    type(edited, "title", "mine")
+    await edited.select({ org: T })
+    expect(edited.input("title")!.value).toBe("mine")
+    await save(edited)
+    expect(edited.runs()[0]!.values).toMatchObject({ org_id: S })
+
+    const empty = await opened()
+    await empty.select({ org: T })
+    type(empty, "title", "mine")
+    await save(empty)
+    expect(empty.runs()[0]!.values).toMatchObject({ org_id: T })
+  })
+
+  it("рантайм закрито: введеного на екрані немає", async () => {
+    const o = await opened()
+    type(o, "title", "secret")
+    act(() => o.holder.replace(undefined, "signed-out"))
+    await flush()
+    expect(o.c.innerHTML).not.toContain("secret")
+    expect(o.input("title")).toBeNull()
+  })
+})

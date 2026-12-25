@@ -107,6 +107,7 @@ const cardScreen: Open = (runtime, catalog) => {
             adapter: {
               openCard: vi.fn(),
               openList: vi.fn(),
+              newCard: () => undefined,
               useExitGuard: () => {},
             },
           },

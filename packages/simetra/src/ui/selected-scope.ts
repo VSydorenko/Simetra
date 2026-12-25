@@ -91,3 +91,33 @@ export function selectedScopeFilter(
   if (scopeFieldOf(entry) === entry.keyName) return undefined
   return scopeKeyCondition(entry, selected[kind]!)
 }
+
+/** Where a new record of an object goes. */
+export interface NewRecordScope {
+  /** The selected scope; `undefined` — not selected, or the object has none. */
+  readonly scope: string | undefined
+  /** The object to choose a row of first, when a scope is needed but none is selected. */
+  readonly missing: CatalogEntry | undefined
+}
+
+/**
+ * The scope a new record of `entry` would get now. A scope kind root and an
+ * object without a scope need none.
+ */
+export function useNewRecordScope(entry: CatalogEntry): NewRecordScope {
+  const selected = useSelectedScope()
+  const { byRef } = useCatalogIndex()
+  return useMemo(() => {
+    const { scopeKindId, scopeKindName: kind } = entry
+    if (scopeKindId === undefined || scopeFieldOf(entry) === entry.keyName)
+      return { scope: undefined, missing: undefined }
+    const scope = kind === undefined ? undefined : selected[kind]
+    if (scope !== undefined) return { scope, missing: undefined }
+    const root = [...byRef.values()].find(
+      (one) =>
+        one.scopeKindId === scopeKindId && scopeFieldOf(one) === one.keyName
+    )
+    // Кореня немає в каталозі клієнта: називаємо сам об'єкт, а не мовчимо.
+    return { scope: undefined, missing: root ?? entry }
+  }, [entry, selected, byRef])
+}
