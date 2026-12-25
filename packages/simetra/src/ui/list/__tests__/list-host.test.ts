@@ -35,6 +35,8 @@ import { createFakeSource } from "../../../data/store/testing/fake-source"
 import { writerOf } from "simetra/data"
 import { DataRuntimeProvider, type RowView } from "simetra/data/react"
 import {
+  catalogEntryAttribute,
+  catalogEntry,
   ORGANIZATION_ID,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
@@ -1144,5 +1146,89 @@ describe("edgeLoader", () => {
     expect(view.loadBefore).toHaveBeenCalledOnce()
     expect(view.loadAfter).not.toHaveBeenCalled()
     expect(view.setVisibleRange).toHaveBeenCalled()
+  })
+})
+
+describe("межі include списку", () => {
+  const CLIENT = "Catalog.Client"
+  const clientId = "00000000-0000-4000-8000-000000000301"
+  const client = catalogEntry({
+    id: clientId,
+    name: "Client",
+    kindLabel: "client",
+    table: { schema: "public", name: "client" },
+    presentation: { attribute: "title" },
+    tabularSections: [],
+  })
+  const reference = (name: string, id: string, object = clientId) =>
+    catalogEntryAttribute({
+      id,
+      name,
+      column: `${name}_id`,
+      type: "Ref",
+      required: false,
+      maxLength: undefined,
+      ref: { object, constraint: `task_${name}_id_fkey` },
+    })
+  const many = Array.from(
+    { length: 17 },
+    (_, i) => `r${String(i + 1).padStart(2, "0")}`
+  )
+
+  it("17 посилань і ціль поза каталогом: список читається, решта — ключ, вигляду цілей немає", async () => {
+    const entry = {
+      ...task,
+      attributes: [
+        ...task.attributes,
+        reference(
+          "assignee",
+          "00000000-0000-4000-8000-000000000320",
+          "00000000-0000-4000-8000-000000000399"
+        ),
+        ...many.map((name, i) =>
+          reference(
+            name,
+            `00000000-0000-4000-8000-0000000005${String(i).padStart(2, "0")}`
+          )
+        ),
+      ],
+    }
+    const objects = [entry, ...OBJECTS.slice(1), client]
+    const harness = makeRuntime({ objects })
+    harness.fake.insert(CLIENT, {
+      ref: key(9),
+      org: S,
+      title: "Alpha",
+      notes: "",
+    })
+    // Ціль сімнадцятої колонки не приносить ніхто інший, тож будь-який вигляд
+    // цілі мусив би її прочитати: читання рахують вигляди без доступу до ядра.
+    harness.fake.insert(CLIENT, {
+      ref: key(7),
+      org: S,
+      title: "Beta",
+      notes: "",
+    })
+    seed(harness.fake, 1, 1)
+    harness.fake.edit(TASK, key(1), {
+      assignee: key(8),
+      ...Object.fromEntries(many.map((name) => [name, key(9)])),
+      r17: key(7),
+    })
+    const view = mount(
+      createRuntimeHolder(harness.runtime),
+      harness.catalog,
+      navigation()
+    )
+    await flush()
+    const columns = headerColumns(entry).map((c) => c.name)
+    const cells = rowOf(view.container, 1).querySelectorAll('[role="gridcell"]')
+    const cell = (name: string) => cells[columns.indexOf(name)]!.textContent
+    expect(cell("r01")).toBe("Alpha")
+    expect(cell("r16")).toBe("Alpha")
+    expect(cell("r17")).toBe(key(7))
+    expect(cell("assignee")).toBe(key(8))
+    // Список цілей сам не читає.
+    expect(harness.events.viewRequests(CLIENT)).toHaveLength(0)
   })
 })

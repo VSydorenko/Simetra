@@ -373,3 +373,57 @@ describe("CardHost — скоуп рядка в пошуку цілі", () => {
     expect(o.targetReads()).toEqual([])
   })
 })
+
+// Понад межу `include` одного читання: сімнадцять посилань на клієнта.
+const MANY = Array.from(
+  { length: 17 },
+  (_, i) => `r${String(i + 1).padStart(2, "0")}`
+)
+const manyReferences = (update: boolean) => ({
+  attributes: [
+    ...task.attributes,
+    ...MANY.map((name, i) =>
+      reference(name, CLIENT_ID, {
+        id: `00000000-0000-4000-8000-0000000005${String(i).padStart(2, "0")}`,
+        update,
+      })
+    ),
+  ],
+})
+const manyValues = Object.fromEntries(MANY.map((name) => [name, key(11)]))
+
+describe("CardHost — межі include", () => {
+  it("a reference whose target is not in the client catalog: the card renders", async () => {
+    await opened({
+      task: {
+        attributes: [
+          ...task.attributes,
+          reference("client", CLIENT_ID),
+          reference("assignee", "00000000-0000-4000-8000-000000000399"),
+        ],
+      },
+      values: { assignee: key(19) },
+    })
+    expect(combobox("client").value).toBe("Alpha")
+    // Ціль без контракту: показ ключа, як і раніше.
+    expect(shown("assignee")).toBe(key(19))
+  })
+
+  it.each([
+    ["editable", true],
+    ["read-only", false],
+  ])(
+    "%s: more references than one read includes — the card reads, the field reads the rest",
+    async (_, update) => {
+      await opened({
+        task: manyReferences(update),
+        values: manyValues,
+      })
+      // Відхилене читання шапки лишає картку з відмовою й «Повторити».
+      expect(document.body.textContent).not.toContain("not accepted")
+      const label = (name: string) =>
+        update ? combobox(name).value : shown(name)
+      expect(MANY.map(label)).toEqual(MANY.map(() => "Alpha"))
+    }
+  )
+})

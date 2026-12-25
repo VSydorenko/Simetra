@@ -73,11 +73,14 @@ export interface CardHostProps {
  * the header references. One function for the host and the route loader (P4-D spec §6), so the views a loader
  * preloads are the views the host subscribes to.
  */
-export function cardQuery(entry: CatalogEntry): {
+export function cardQuery(
+  entry: CatalogEntry,
+  catalog: CatalogIndex
+): {
   tabularSections: readonly string[]
   include?: readonly string[]
 } {
-  const include = refInclude(cardFields(entry))
+  const include = refInclude(cardFields(entry), catalog)
   return {
     tabularSections: entry.tabularSections.map((s) => s.name),
     ...(include.length === 0 ? {} : { include }),
@@ -615,9 +618,9 @@ export function CardHost(props: CardHostProps): ReactElement {
 function CardBody(props: CardHostProps): ReactElement {
   const { object, id } = props
   const entry = useCatalogEntry(object)
-  const query = useMemo(() => cardQuery(entry), [entry])
-  const fields = useMemo(() => cardFields(entry), [entry])
   const catalog = useCatalogIndex()
+  const query = useMemo(() => cardQuery(entry, catalog), [entry, catalog])
+  const fields = useMemo(() => cardFields(entry), [entry])
   const card = useRow({ object, id, ...query })
   const draft = useCardDraft({ object, id, card })
   const question = useExitQuestion({

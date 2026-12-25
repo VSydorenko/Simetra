@@ -859,65 +859,93 @@ describe("сторож виходу на справжньому роутері",
 })
 
 describe("entityCardRoute — targets of the references", () => {
-  it("preloads the include of the host: no second read of the header", async () => {
-    const clientId = "00000000-0000-4000-8000-000000000301"
-    const client = catalogEntry({
-      id: clientId,
-      name: "Client",
-      kindLabel: "client",
-      table: { schema: "public", name: "client" },
-      tabularSections: [],
-    })
-    const objects = [
-      {
-        ...taskEntry,
-        attributes: [
-          ...taskEntry.attributes,
-          catalogEntryAttribute({
-            id: "00000000-0000-4000-8000-000000000320",
-            name: "client",
-            column: "client_id",
-            type: "Ref",
-            required: false,
-            maxLength: undefined,
-            ref: { object: clientId, constraint: "task_client_id_fkey" },
-          }),
+  const many = Array.from(
+    { length: 17 },
+    (_, i) => `r${String(i + 1).padStart(2, "0")}`
+  )
+  it.each<[string, string[], string[]]>([
+    ["one reference", [], ["client"]],
+    ["a target outside the catalog", ["assignee"], ["client"]],
+    ["more references than one read", many, ["client", ...many.slice(0, 15)]],
+  ])(
+    "%s: preloads the include of the host, no second read of the header",
+    async (_, extra, included) => {
+      const clientId = "00000000-0000-4000-8000-000000000301"
+      const client = catalogEntry({
+        id: clientId,
+        name: "Client",
+        kindLabel: "client",
+        table: { schema: "public", name: "client" },
+        tabularSections: [],
+      })
+      const objects = [
+        {
+          ...taskEntry,
+          attributes: [
+            ...taskEntry.attributes,
+            catalogEntryAttribute({
+              id: "00000000-0000-4000-8000-000000000320",
+              name: "client",
+              column: "client_id",
+              type: "Ref",
+              required: false,
+              maxLength: undefined,
+              ref: { object: clientId, constraint: "task_client_id_fkey" },
+            }),
+            ...extra.map((name, i) =>
+              catalogEntryAttribute({
+                id: `00000000-0000-4000-8000-0000000005${String(i).padStart(2, "0")}`,
+                name,
+                column: `${name}_id`,
+                type: "Ref",
+                required: false,
+                maxLength: undefined,
+                ref: {
+                  object:
+                    name === "assignee"
+                      ? "00000000-0000-4000-8000-000000000399"
+                      : clientId,
+                  constraint: `task_${name}_id_fkey`,
+                },
+              })
+            ),
+          ],
+        },
+        ...OBJECTS.slice(1),
+        client,
+      ]
+      const catalog = testCatalog(objects)
+      const app = simetraApp(catalog)
+      const fake = createFakeSource({ objects })
+      seed(fake, 1, 1)
+      const { runtime } = createTestRuntime({
+        fake,
+        catalog,
+        create: (options) => app.createRuntime(options),
+      })
+      const preload = vi.spyOn(runtime, "preload")
+      const { router, element } = memoryRouter({
+        app,
+        data: createRuntimeHolder(runtime),
+        initial: `/tasks/${key(1)}`,
+        routes: (root) => [
+          route(root, "/tasks/$id", entityCardRoute(app.object(task))),
         ],
-      },
-      ...OBJECTS.slice(1),
-      client,
-    ]
-    const catalog = testCatalog(objects)
-    const app = simetraApp(catalog)
-    const fake = createFakeSource({ objects })
-    seed(fake, 1, 1)
-    const { runtime } = createTestRuntime({
-      fake,
-      catalog,
-      create: (options) => app.createRuntime(options),
-    })
-    const preload = vi.spyOn(runtime, "preload")
-    const { router, element } = memoryRouter({
-      app,
-      data: createRuntimeHolder(runtime),
-      initial: `/tasks/${key(1)}`,
-      routes: (root) => [
-        route(root, "/tasks/$id", entityCardRoute(app.object(task))),
-      ],
-    })
-    await router.load()
-    await flush()
-    expect(preload.mock.calls[0]![0]).toEqual({
-      kind: "card",
-      object: TASK,
-      key: key(1),
-      include: ["client"],
-    })
-    const loaded = fake.log.length
-    expect(loaded).toBeGreaterThan(0)
-    render(element)
-    await flush()
-    // Хост підписався на той самий вигляд: читань сервера не більшає.
-    expect(fake.log).toHaveLength(loaded)
-  })
+      })
+      await router.load()
+      await flush()
+      expect(preload.mock.calls[0]![0]).toEqual({
+        kind: "card",
+        object: TASK,
+        key: key(1),
+        include: included,
+      })
+      const loaded = fake.log.length
+      expect(loaded).toBeGreaterThan(0)
+      render(element)
+      await flush()
+      // Хост підписався на той самий вигляд: читань сервера не більшає.
+      expect(fake.log).toHaveLength(loaded)
+    }
+  )
 })

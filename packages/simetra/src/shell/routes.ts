@@ -26,7 +26,8 @@ export interface EntityListRouteOptions {
    * narrows what is shown and protects nothing: access is held by the policies
    * of the server. The options are read once, at module level, so the condition
    * is constant. For one that depends on the user, write your own route: the
-   * same `where` in `listQuery` of its loader and in `ListHost`, and the
+   * same `where` in `listQuery` of its loader (it takes
+   * `catalogIndex(catalog.objects)`) and in `ListHost`, and the
    * `staticData` of this one, without which `openList` does not find it. That
    * `listQuery` takes `selectedScope` of the router context too: the host has
    * it from `SelectedScopeProvider`, and a loader without it preloads another
@@ -48,7 +49,7 @@ export function entityListRoute(
   options: EntityListRouteOptions = {}
 ) {
   // Дескриптор звіряється на рівні модуля: хибний маршрут падає на імпорті.
-  const entry = entryOf(entity)
+  const { entry, catalog } = entryOf(entity)
   return {
     loader: async ({
       context,
@@ -65,7 +66,7 @@ export function entityListRoute(
         // Той самий `listQuery`, що в `ListHost`, тож loader гріє саме той
         // вигляд, на який підпишеться хост. Будується тут: вибраний скоуп
         // змінюється під час роботи.
-        ...listQuery(entry, {
+        ...listQuery(entry, catalog, {
           ...options,
           selectedScope: context.selectedScope,
         }),
@@ -88,7 +89,8 @@ export function entityListRoute(
 export function entityCardRoute(entity: EntityDescriptor) {
   // Той самий `cardQuery`, що в `CardHost`: loader гріє саме ті вигляди
   // (шапка й кожна ТЧ), на які підпишеться `useRow` хоста.
-  const { tabularSections, include } = cardQuery(entryOf(entity))
+  const { entry, catalog } = entryOf(entity)
+  const { tabularSections, include } = cardQuery(entry, catalog)
   const object = entity.ref
   return {
     loader: async ({
