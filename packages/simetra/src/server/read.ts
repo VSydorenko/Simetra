@@ -551,13 +551,26 @@ function binder() {
 type GroupsQuery = Extract<ServerReadQuery, { groupBy: unknown }>
 
 /**
+ * Values computed over the sums of one row: a SQL expression and the attribute
+ * that names it in the answer and gives the type of its text. `sumOf` gives the
+ * aggregate of an attribute in `sum`, zero without rows; `bind` takes a value as
+ * a parameter.
+ */
+export type GroupValues = (
+  sumOf: (attribute: string) => string,
+  bind: ReturnType<typeof binder>["bind"]
+) => readonly { attribute: RuntimeAttribute; sql: string }[]
+
+/**
  * The levels of a groups plan, given by the server and never by a request: each
  * is a subset of the names in `groupBy`, the empty one is the grand total.
  * `max` bounds the rows of all levels together; past it the read is refused.
+ * With `values` a row carries them instead of the sums.
  */
 export interface GroupLevels {
   levels: readonly (readonly string[])[]
   max: number
+  values?: GroupValues
 }
 
 /** Рівень плану: ключі, за якими він згортає, і його число `GROUPING(…)`. */
@@ -638,6 +651,9 @@ function groupLevels(
  * дві колонки. Межа — на один рядок більша за `max`: зайвий рядок каже, що межу
  * перейдено. Кілька рівнів рахує той самий оператор через `GROUPING SETS`, і
  * рівень рядка каже `GROUPING(…)`: `NULL` ключа — це й порожнє значення.
+ * Значення над сумами (`values`) рахує зовнішній `SELECT`: там агрегати вже
+ * згорнуто на рівні рядка, тож вираз пише кожен з них один раз, а не сумує
+ * рядки знову.
  */
 function groupsPlan(
   query: Pick<GroupsQuery, "groupBy" | "sum">,
@@ -645,7 +661,7 @@ function groupsPlan(
   where: string,
   columns: ReadonlyMap<string, FilterColumn>,
   { params, bind }: ReturnType<typeof binder>,
-  { levels: names, max }: GroupLevels = {
+  { levels: names, max, values }: GroupLevels = {
     levels: [query.groupBy.map(({ attribute }) => attribute)],
     max: READ_GROUPS_MAX,
   }
@@ -668,14 +684,22 @@ function groupsPlan(
     keys.length === 0
       ? "'{}'"
       : `${jsonbBuildObject(attributePairs(keys, "t"))}::text`
+  const sumText = (pairs: readonly string[]) =>
+    pairs.length === 0 ? "" : `, ${jsonbBuildObject([...pairs])}::text AS sum`
+  // Голі агрегати — для зовнішнього `SELECT`. Порожня вибірка має нуль уже тут:
+  // `NULL` значення тоді означає лише власну невизначеність виразу.
   const sum =
-    sums.length === 0
-      ? ""
-      : `, ${jsonbBuildObject(
+    values === undefined
+      ? sumText(
           sums.map(
             ({ column }) => `${literal(column)}, sum(t.${ident(column)})::text`
           )
-        )}::text AS sum`
+        )
+      : sums
+          .map(
+            ({ column }, i) => `, coalesce(sum(t.${ident(column)}), 0) AS s${i}`
+          )
+          .join("")
   const levels = groupLevels(keys, names)
   const columnList = (attributes: readonly RuntimeAttribute[]) =>
     attributes
@@ -697,7 +721,31 @@ function groupsPlan(
   }
   const limit = bind(String(max + 1))
   const text = `SELECT ${key} AS key, count(*) AS n${sum}${level} FROM ${from}${where}${groupBy} LIMIT ${limit}`
-  return { statement: { text, params }, groups: { keys, sums, levels, max } }
+  if (values === undefined) {
+    return { statement: { text, params }, groups: { keys, sums, levels, max } }
+  }
+  const computed = values((name) => {
+    const index = sums.findIndex((attribute) => attribute.name === name)
+    if (index === -1) throw new Error("a value reads an attribute outside sum")
+    return `g.s${index}`
+  }, bind)
+  const outer = sumText(
+    computed.map(
+      ({ attribute, sql }) => `${literal(attribute.column)}, (${sql})::text`
+    )
+  )
+  return {
+    statement: {
+      text: `SELECT g.key, g.n${level === "" ? "" : ", g.level"}${outer} FROM (${text}) g`,
+      params,
+    },
+    groups: {
+      keys,
+      sums: computed.map(({ attribute }) => attribute),
+      levels,
+      max,
+    },
+  }
 }
 
 /** `groupBy` читання: план груп з одним рівнем — самим ключем. */
@@ -1351,7 +1399,8 @@ function groupsResult(
 /**
  * One row of a groups plan with levels. `level` names the attributes the row
  * is grouped by, in the order of `groupBy`; `key` holds exactly them, so a
- * `null` there is an empty value. Sums are decimal text, `null` without values.
+ * `null` there is an empty value. Sums are decimal text, `null` without values;
+ * with `values` of {@link GroupLevels} they stand here instead, by their names.
  */
 export interface LevelGroup {
   level: readonly string[]
