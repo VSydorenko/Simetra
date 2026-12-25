@@ -403,6 +403,9 @@ function registersOf(
         header: false,
         // Регістр не має обов'язковості при проведенні: вона лише в документа.
         requiredOnPost: new Set(),
+        overrides: model.presentation.objects.find(
+          (p) => p.objectId === object.id
+        )?.standardAttributes,
       },
       facts
     )
