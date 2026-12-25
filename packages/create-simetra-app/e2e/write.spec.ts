@@ -340,6 +340,74 @@ test.describe("scenario 6: server refusal command.invalid with a path", () => {
   })
 })
 
+// Вибір посилання (спека моделі інтерфейсу §5.10, UI-10а): клавіатура й миша,
+// широке й вузьке вікно. `Country` — спільні рядки засіву, читає їх кожен.
+test.describe("reference field of the card", () => {
+  const ROW = "B-only 1"
+
+  const countryOf = async (app: App, id: string) => {
+    const [row] = await app.query<{ description: string | null }>(
+      "SELECT c.description FROM app.client k LEFT JOIN app.country c ON c.id = k.country_id WHERE k.id = $1",
+      [id]
+    )
+    return row?.description ?? null
+  }
+
+  /** «Зберегти», запис у базі й те саме значення після перезавантаження. */
+  async function saveAndReload(
+    app: App,
+    page: Page,
+    id: string,
+    country: string
+  ) {
+    await page.getByRole("button", { name: SAVE }).click()
+    await expect.poll(() => countryOf(app, id)).toBe(country)
+    await page.reload()
+    await page.waitForSelector("html[data-hydrated]")
+    await expect(editor(page, "country")).toHaveValue(country)
+  }
+
+  /** Набір і перелік збігів; перелік не ширший за вікно. */
+  async function typeCountry(page: Page, text: string) {
+    await editor(page, "country").fill(text)
+    const option = page.getByRole("option", { name: text, exact: true })
+    await expect(option).toBeVisible()
+    const box = await page.getByRole("listbox").boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.x).toBeGreaterThanOrEqual(0)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+    return option
+  }
+
+  for (const [name, viewport] of [
+    ["a wide window", { width: 1280, height: 720 }],
+    ["a phone", { width: 390, height: 844 }],
+  ] as const)
+    test(`keyboard, then mouse, in ${name}`, async ({ app, browser }) => {
+      const { id } = await rowOfB(app, ROW)
+      const { context, page } = await openCard(app, browser, id, ROW)
+      try {
+        await page.setViewportSize(viewport)
+        await typeCountry(page, "Country 249")
+        await page.keyboard.press("ArrowDown")
+        await page.keyboard.press("Enter")
+        await expect(editor(page, "country")).toHaveValue("Country 249")
+        await saveAndReload(app, page, id, "Country 249")
+
+        const option = await typeCountry(page, "Country 248")
+        await option.click()
+        await expect(editor(page, "country")).toHaveValue("Country 248")
+        await saveAndReload(app, page, id, "Country 248")
+      } finally {
+        await context.close()
+        await app.query(
+          "UPDATE app.client SET country_id = NULL WHERE id = $1",
+          [id]
+        )
+      }
+    })
+})
+
 // Сторож виходу (спека моделі інтерфейсу §5.3). Порядок `popstate`, відкоту
 // зупиненого «Назад» і відповіді сервера доводить лише справжній браузер.
 test.describe("exit guard of the card", () => {
