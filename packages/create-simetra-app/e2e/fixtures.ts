@@ -68,6 +68,7 @@ import {
   testStack,
 } from "../../simetra/test/db/profile"
 import { cookieHeader, send } from "./http"
+import { documentTemplate } from "./document-overlay"
 import { momentTemplate } from "./moment-overlay"
 import { removeCopies, viteBuild } from "./template-copy"
 
@@ -217,11 +218,11 @@ async function bringUp(
   buildKind: string,
   withSignals: boolean,
   withFiles: boolean,
-  withMoment: boolean,
+  overlay: (() => Promise<string>) | undefined,
   cleanups: Array<() => Promise<void>>
 ): Promise<App> {
   cleanups.push(removeCopies)
-  const root = withMoment ? await momentTemplate() : TEMPLATE
+  const root = overlay === undefined ? TEMPLATE : await overlay()
   const runtimeCatalog = JSON.parse(
     readFileSync(join(root, RUNTIME_CATALOG), "utf8")
   ) as RuntimeCatalog
@@ -618,7 +619,13 @@ function recordFailure(error: unknown): void {
 
 export const test = base.extend<
   object,
-  { app: App; signals: boolean; files: boolean; moment: boolean }
+  {
+    app: App
+    signals: boolean
+    files: boolean
+    moment: boolean
+    document: boolean
+  }
 >({
   // Опція воркера: `test.use({ signals: true })` у файлі дає окремий воркер
   // (і окрему базу, сервер, Centrifugo) лише для цієї специфікації
@@ -628,6 +635,8 @@ export const test = base.extend<
   files: [false, { scope: "worker", option: true }],
   // `test.use({ moment: true })`: застосунок — накладка з реквізитом `DateTime`
   moment: [false, { scope: "worker", option: true }],
+  // `test.use({ document: true })`: застосунок — накладка з документом `Order`
+  document: [false, { scope: "worker", option: true }],
   browser: [
     async ({ browser }, use) => {
       reportPageErrors(browser)
@@ -636,7 +645,7 @@ export const test = base.extend<
     { scope: "worker" },
   ],
   app: [
-    async ({ signals, files, moment }, use, workerInfo) => {
+    async ({ signals, files, moment, document }, use, workerInfo) => {
       const earlier = knownFailure()
       if (earlier !== undefined)
         throw new Error(`the e2e setup failed earlier in this run:\n${earlier}`)
@@ -646,7 +655,12 @@ export const test = base.extend<
         const kind = String(workerInfo.project.metadata.build)
         let app: App
         try {
-          app = await bringUp(kind, signals, files, moment, cleanups)
+          const overlay = document
+            ? () => documentTemplate()
+            : moment
+              ? momentTemplate
+              : undefined
+          app = await bringUp(kind, signals, files, overlay, cleanups)
         } catch (error) {
           recordFailure(error)
           throw error

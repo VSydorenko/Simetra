@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/roles.schema.json",
+  "id": "e0838ba6-7bef-42c2-b73e-f9a46ce150e3",
+  "kind": "Role",
+  "name": "OrderOwner",
+  "assignedOn": "everyUser",
+  "grants": [
+    {
+      "grant": {
+        "objects": [
+          {
+            "kind": "Document",
+            "name": "Order"
+          }
+        ],
+        "actions": [
+          "read",
+          "create",
+          "update"
+        ],
+        "extent": "own"
+      }
+    }
+  ]
+}

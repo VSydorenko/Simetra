@@ -20,3 +20,4 @@ packages/create-simetra-app/template/generated/
 packages/create-simetra-app/template/src/routeTree.gen.ts
 # Метадані шаблону — канонічна форма formatMetaFile, як і в examples
 packages/create-simetra-app/template/metadata/
+packages/create-simetra-app/e2e/document-overlay/metadata/
