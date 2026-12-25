@@ -21,6 +21,7 @@ import {
 import { CatalogProvider } from "../../catalog"
 import type { SettingsDocumentActions } from "../actions"
 import type { SettingsDocument } from "../documents"
+import { DefaultVariant, type DefaultVariantChoice } from "../default-variant"
 import {
   BodySchemasContext,
   SettingsDocuments,
@@ -104,7 +105,18 @@ interface Options {
   listed?: boolean
   seed?: number
   without?: true
+  /** Замість переліку й документа — типовий варіант цілі. */
+  chosen?: true
 }
+
+/** Документ типового варіанта: значення рядка поверх засіву. */
+export const chosen = (
+  variant: string,
+  extra: Record<string, unknown> = {}
+) => ({
+  documentKind: "defaultVariant",
+  body: { kind: "defaultVariant", format: 1, variant, ...extra },
+})
 
 export async function mount(options: Options = {}) {
   const { role, ...ordinary } = entry
@@ -135,6 +147,9 @@ export async function mount(options: Options = {}) {
     list?: SettingsDocumentList
     doc?: SettingsDocument
     actions?: SettingsDocumentActions
+    /** Дії другого екземпляра: черги з першим він не ділить. */
+    others?: SettingsDocumentActions
+    choice?: DefaultVariantChoice
     states: string[]
   } = { states: [] }
   const host: {
@@ -150,7 +165,16 @@ export async function mount(options: Options = {}) {
     seen.doc = useSettingsDocument({ kind: NOTE, id })
     seen.states.push(seen.doc.state)
     seen.actions = useSettingsDocumentActions()
+    seen.others = useSettingsDocumentActions()
     if (!listed) return null
+    if (options.chosen === true)
+      return createElement(DefaultVariant, {
+        target: TARGET,
+        children: (choice) => {
+          seen.choice = choice
+          return null
+        },
+      })
     return createElement(SettingsDocuments, {
       kind: NOTE,
       target: TARGET,
@@ -208,6 +232,33 @@ export async function mount(options: Options = {}) {
         await settle(1_000)
       })
       return result!
+    },
+    /**
+     * Дія типового варіанта: вона чекає кадру React, а в одному `act` кадр
+     * стоїть до його кінця.
+     */
+    choose: async <T>(
+      call: (choice: DefaultVariantChoice & { available: true }) => Promise<T>
+    ): Promise<T> => {
+      const { choice } = seen
+      if (choice?.available !== true) throw new Error("no choice to make")
+      let done: { value: T } | undefined
+      const pending = call(choice).then((value) => (done = { value }))
+      for (let i = 0; i < 2_000 && done === undefined; i++)
+        await act(async () => void (await settle(50)))
+      if (done === undefined) throw new Error("the action never settled")
+      await pending
+      await flush()
+      return done.value
+    },
+    /** Кличе `before` перед записом із номером `n` (від нуля). */
+    beforeRun: (before: (n: number) => void) => {
+      const serve = fake.server.run
+      let n = 0
+      fake.server.run = (request) => {
+        before(n++)
+        return serve(request)
+      }
     },
     refresh: async () => {
       await act(async () => {

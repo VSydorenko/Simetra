@@ -56,4 +56,9 @@ export type {
   SettingsDocumentActions,
   SettingsDocumentResult,
 } from "./settings/actions"
+export {
+  DefaultVariant,
+  type DefaultVariantChoice,
+  type DefaultVariantProps,
+} from "./settings/default-variant"
 export { UnreadableText } from "./settings/unreadable-text"

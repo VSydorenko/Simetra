@@ -38,9 +38,29 @@ export const BodySchemasContext = createContext<DocumentBodySchemas>(
   DOCUMENT_BODY_SCHEMAS
 )
 
-function useDocumentFields(): DocumentFields | undefined {
+export function useDocumentFields(): DocumentFields | undefined {
   const catalog = useCatalogIndex()
   return useMemo(() => documentFields(catalog), [catalog])
+}
+
+/** The rows of one kind and target, read anew every time they are shown. */
+export function useDocumentRows(
+  fields: DocumentFields,
+  kind: DocumentKind,
+  target: string
+): UseRowsResult {
+  const result = useRows({
+    object: fields.object,
+    ...documentsQuery(fields, kind, target),
+    residency: "window",
+  })
+  // Вигляд, який ще утримано, монтування саме не перечитує, а сигналів об'єкт
+  // не має. Перше читання вже в дорозі — друге поруч із ним зайве.
+  useEffect(() => {
+    if (result.status !== "loading") result.refresh()
+    // `refresh` новий на кожен знімок: залежність від нього читала б без кінця.
+  }, [fields, kind, target])
+  return result
 }
 
 /** The documents of one kind and target, the latest changed first. */
@@ -123,17 +143,7 @@ function Listed({
   target,
   children,
 }: SettingsDocumentsProps & { fields: DocumentFields }): ReactElement {
-  const result = useRows({
-    object: fields.object,
-    ...documentsQuery(fields, kind, target),
-    residency: "window",
-  })
-  // Вигляд, який ще утримано, монтування саме не перечитує, а сигналів об'єкт
-  // не має. Перше читання вже в дорозі — друге поруч із ним зайве.
-  useEffect(() => {
-    if (result.status !== "loading") result.refresh()
-    // `refresh` новий на кожен знімок: залежність від нього читала б без кінця.
-  }, [fields, kind, target])
+  const result = useDocumentRows(fields, kind, target)
   const { status, error, isStale } = result
   return children({
     available: true,

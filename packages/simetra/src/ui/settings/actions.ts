@@ -1,6 +1,8 @@
 import {
   mutationStatus,
+  type CardInput,
   type CardReader,
+  type CardSnapshot,
   type DataWriter,
   type Mutation,
   type MutationResult,
@@ -73,13 +75,14 @@ export interface SettingsDocumentActions {
   }): Promise<SettingsDocumentResult>
 }
 
+export type OpenCard = (input: CardInput) => CardReader
+
 /** What the actions work through: the writer and the card reader of T4. */
 export interface ActionPorts {
   readonly fields: DocumentFields
   readonly schemas: DocumentBodySchemas
   readonly writer: DataWriter
-  readonly open:
-    ((input: { object: string; id: string }) => CardReader) | undefined
+  readonly open: OpenCard | undefined
 }
 
 /** The actions of one document: the last one and where the bases moved. */
@@ -95,7 +98,7 @@ const pairKey = ({ version, versionEpoch }: VersionPair) =>
 const noop = () => {}
 
 /** `conflict` без відповіді сервера: документ за ключем уже не той. */
-const TAKEN = {
+export const TAKEN = {
   ok: false,
   error: { code: "command.conflict", fate: "not_applied" },
 } as const
@@ -151,26 +154,13 @@ export function documentActions(ports: ActionPorts): SettingsDocumentActions {
 
   /** The row of the key as the server has it now. */
   async function readBack(key: string) {
-    const reader = open?.({ object, id: key })
-    if (reader === undefined) return "not-read"
-    let release: () => void
-    try {
-      release = reader.subscribe(noop)
-    } catch {
-      // Місця для вигляду немає: наслідок створення лишається невідомим.
-      return "not-read"
-    }
-    try {
-      if ((await reader.reread()) !== "read") return "not-read"
-      const card = reader.getSnapshot()
-      const { row } = card
-      if (row === undefined || row.state === "removed") return "absent"
-      return row.state === "hidden" || !bodyIsRead(card, fields)
-        ? "not-read"
-        : row
-    } finally {
-      release()
-    }
+    const { read, card } = await readCard(open, { object, id: key })
+    if (!read || card === undefined) return "not-read"
+    const { row } = card
+    if (row === undefined || row.state === "removed") return "absent"
+    return row.state === "hidden" || !bodyIsRead(card, fields)
+      ? "not-read"
+      : row
   }
 
   return {
@@ -243,6 +233,31 @@ export function documentActions(ports: ActionPorts): SettingsDocumentActions {
         // дістане `conflict`, а не зникне разом із документом.
         return result.ok ? { ok: true, base: undefined } : result
       }),
+  }
+}
+
+/**
+ * Reads the document anew: only with `read` the card says what the server has
+ * now. No card at all — there is no runtime or no place for one more view.
+ */
+export async function readCard(
+  open: OpenCard | undefined,
+  input: CardInput
+): Promise<{ readonly read: boolean; readonly card?: CardSnapshot }> {
+  const reader = open?.(input)
+  if (reader === undefined) return { read: false }
+  let release: () => void
+  try {
+    release = reader.subscribe(noop)
+  } catch {
+    // Місця для вигляду немає: про документ нічого не відомо.
+    return { read: false }
+  }
+  try {
+    const read = (await reader.reread()) === "read"
+    return { read, card: reader.getSnapshot() }
+  } finally {
+    release()
   }
 }
 
