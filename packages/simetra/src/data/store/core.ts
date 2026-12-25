@@ -9,6 +9,7 @@ import {
   filterCollator,
   type SignalTransport,
   type VersionValue,
+  attributeDefaults,
 } from "simetra/model"
 import type { DefectFlag } from "./defects"
 import { keyId, pairId, type Epochs, type PairBarrier } from "./epoch"
@@ -4071,18 +4072,11 @@ export function coreInternals(session: CoreSession): CoreInternals {
 
 /**
  * Початкові значення нового рядка (`docs/architecture/client-write.md`,
- * абзац «`create`»): літерал і `empty` з
- * `defaultValue`, носій власника «користувач» — `userId` знімка прав. `fill`
- * у клієнтський каталог не йде: його рахує база на вставці.
+ * абзац «`create`»): типові значення реквізитів (`attributeDefaults`, одне
+ * правило з рядком ТЧ) і носій власника «користувач» — `userId` знімка прав.
  */
 function defaultsOf(entry: CatalogEntry, userId: string | null): Values {
-  const values: Record<string, unknown> = {}
-  for (const attribute of entry.attributes) {
-    const value = attribute.defaultValue
-    if (value === undefined) continue
-    values[attribute.name] =
-      typeof value !== "object" ? value : value.empty === "object" ? {} : []
-  }
+  const values = attributeDefaults(entry.attributes)
   for (const { owner, carrier } of entry.rights?.ownership ?? []) {
     if (userId === null || !("users" in owner) || !("attribute" in carrier))
       continue
