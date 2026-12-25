@@ -112,7 +112,7 @@ describe("perform: caller errors", () => {
       "data.perform-unknown-action",
     ],
     [
-      "a standard action the writer does not perform",
+      "post of an object without posting",
       TASK,
       "post",
       "data.perform-not-performable",
@@ -276,10 +276,7 @@ describe("perform: caller errors", () => {
           t.h.core.perform(TASK, action, t.target(1), { values: {} })
         ) as Error
       ).message
-    expect(message("post")).toContain(
-      "post and unpost have no writer entry yet"
-    )
-    expect(message("post")).not.toContain("К6a")
+    expect(message("post")).toContain(`post, which ${TASK} does not have`)
     const unknown = message("frobnicate")
     for (const name of ["update", "create", "markDeletion"])
       expect(unknown).toMatch(new RegExp(`performs only [^.]*\\b${name}\\b`))

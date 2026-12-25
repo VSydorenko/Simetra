@@ -6,7 +6,6 @@ import {
   type CatalogEntry,
   type CatalogIndex,
   type CommandError,
-  type Operation,
   type WriteFate,
   frozenValues,
   TOPIC_UUID_PATTERN,
@@ -28,8 +27,18 @@ import {
   isClosedError,
   nextMutationId,
 } from "./closed-mutation"
+import {
+  commandPackage,
+  readsRow,
+  type PerformableAction,
+} from "./command-package"
 import { NO_DEFECTS, type Defects } from "./defects"
-import { heldEpoch, isVersionEpoch, markedSince } from "./epoch"
+import {
+  differentEpochs,
+  heldEpoch,
+  isVersionEpoch,
+  markedSince,
+} from "./epoch"
 import {
   outside,
   outsideStatus,
@@ -88,6 +97,8 @@ interface Base {
   readonly version: number
   /** The version epoch `version` belongs to; `null` — not known. */
   readonly epoch: string | null
+  /** Підтверджені значення рядка, не старішого за версію викликача; `undefined` — такого немає. */
+  readonly row?: Values
 }
 
 /*
@@ -130,8 +141,8 @@ export interface UpdateOptions {
    * nothing is checked before the attempt, and it sends `expectedVersion` as
    * given: behind an own write of the same key still in flight it settles
    * `conflict`, even over other fields. To send it after that write, wait for
-   * its `settled` and take the pair `writtenVersions[0]` and `versionEpoch`
-   * of the result, or give `baseValues` (`client-write.md` «Черга ключа
+   * its `settled` and take the pair of the last element of `writtenVersions`
+   * and `versionEpoch` of the result, or give `baseValues` (`client-write.md` «Черга ключа
    * запису й доказ бази»).
    */
   readonly baseValues?: Values
@@ -197,12 +208,17 @@ export interface Overlay {
    * `dismiss` or `retry`, the row stays): a view whose filter refuses it drops the row without a
    * re-read, one that still accepts it keeps it in place. A changed sort field
    * shows in `needsRefresh` of the view as soon as the row shows it.
+   *
+   * `performed` — the call is an `update` of `perform`: over an object with
+   * reopening its package posts a posted row again, so the row is read first
+   * when it is not confirmed (`client-write.md` «Пакет команди»).
    */
   update(
     object: ObjectName,
     key: Key,
     values: Values,
-    options: UpdateOptions
+    options: UpdateOptions,
+    performed?: boolean
   ): Mutation
   /**
    * Starts a `create` with the `await` policy (`docs/architecture/client-write.md`): the id is
@@ -243,6 +259,24 @@ export interface Overlay {
     mark: boolean,
     options: MarkDeletionOptions
   ): Mutation
+  /**
+   * Starts a `post` of a row, with its new `values` in the same package or
+   * without any (`client-write.md` «Пакет команди»). The caller errors are those
+   * of {@link update}. While another own mutation of the key has not settled the
+   * call settles `refused` with `data.key-busy`, the journal unchanged: after
+   * its refusal the server would post the row without what the user has just
+   * entered. A `retry` of a refused `post` follows the same rule.
+   */
+  post(
+    object: ObjectName,
+    key: Key,
+    values: Values,
+    options: MarkDeletionOptions
+  ): Mutation
+  /** Creates a row and posts it in one package; otherwise as {@link create}. */
+  postNew(object: ObjectName, values: Values, options: CreateOptions): Mutation
+  /** Starts an `unpost`: by id and version, through the key queue. */
+  unpost(object: ObjectName, key: Key, options: MarkDeletionOptions): Mutation
   /** The mutation a row view of the entry shows (`createRowViews`). */
   mutationOf(object: ObjectName, key: Key, e: RowEntry): OwnMutation | undefined
   /** Inside a `commit`: a purge or `removed` erased the fields of the key queue. */
@@ -306,6 +340,8 @@ interface Attempt {
    * спроби»), never set without it; `null` — not known, nothing is sent.
    */
   epoch: string | null
+  /** Підтверджений рядок, над яким складено пакет ({@link readsRow}). */
+  row: Values | undefined
   /** The one retry of the version path was taken (`client-write.md` «Конфлікт»). */
   rebased: boolean
   token: GenerationToken
@@ -320,14 +356,14 @@ interface Attempt {
   /** What `settled` resolved with: the status reads it synchronously. */
   result: MutationResult | undefined
   /**
-   * The versions around its committed `run`, as the server answered: under
-   * the row lock before it and the one its own phase left, `null` — none;
-   * `undefined` — no `ok` answer.
+   * The versions around its committed `run`, as the server answered: the one
+   * under the row lock before its first operation, and the one each operation
+   * left, `null` — none; `undefined` — no `ok` answer.
    */
   written:
     | {
         readonly before: number | null
-        readonly after: number | null
+        readonly after: readonly (number | null)[]
         readonly epoch: string
       }
     | undefined
@@ -417,7 +453,11 @@ interface JournalEntry {
    * reaches the wire, the store or a re-read (its id comes from the answer).
    */
   readonly key: Key
-  readonly action: "update" | "create" | "markDeletion"
+  readonly action: PerformableAction
+  /** Команда створює рядок: `create` чи `post` нового рядка. */
+  readonly creates: boolean
+  /** Склад пакета залежить від підтвердженого рядка ({@link readsRow}). */
+  readonly overRow: boolean
   /** The mark of a `markDeletion`; `undefined` for the other actions. */
   readonly mark: boolean | undefined
   /** A `create` of a scope kind root: no id is sent (P4 spec §6.13). */
@@ -467,17 +507,23 @@ interface JournalEntry {
  */
 type EntrySpec = Pick<
   JournalEntry,
-  "object" | "key" | "action" | "root" | "values" | "expectedVersion"
+  | "object"
+  | "key"
+  | "action"
+  | "creates"
+  | "root"
+  | "values"
+  | "expectedVersion"
 > &
   Partial<
     Pick<
       JournalEntry,
-      "mark" | "creatorMember" | "based" | "cells" | "callEpoch"
+      "overRow" | "mark" | "creatorMember" | "based" | "cells" | "callEpoch"
     >
   >
 
 /** What a mutation needs to cover a refusal, in the journal or before it. */
-type Covering = Pick<EntrySpec, "action" | "values" | "based">
+type Covering = Pick<EntrySpec, "action" | "creates" | "values" | "based">
 
 /** The actions each journal state gives, over all row variants. */
 interface StateActions {
@@ -766,23 +812,43 @@ export function createOverlay(deps: {
   }
   /**
    * «Що покрито» (`client-write.md` «`update`: база — клітинки й версія»): a
-   * refusal is covered by a mutation of the same action that carries
-   * all its fields, one with a base only by an edit with a base; an erased one
-   * by any mutation. A `create` is covered by any `create` of its key: the row
-   * is one, and its author gives it whole. The caller gives a newer mutation.
+   * refusal is covered by a mutation that writes the same way
+   * ({@link sameWrite}) and carries all its fields, one with a base only by an
+   * edit with a base; an erased one by any mutation. A refused creation is
+   * covered by any creation of its key: the row is one, and its author gives it
+   * whole. The caller gives a newer mutation.
    */
   const covers = (newer: Covering, refused: JournalEntry) =>
     refused.error !== undefined &&
     (refused.values === undefined ||
       // Позначка не має полів: без звірки дії вона порожньо «покривала» б
       // кожен `update`, і навпаки.
-      (refused.action === newer.action &&
+      (sameWrite(newer, refused) &&
         // Мутація без бази не доводить, що людина бачила відмовлене значення.
         (!refused.based || newer.based === true) &&
-        (refused.action === "create" ||
+        (refused.creates ||
           Object.keys(refused.values).every((f) =>
             Object.hasOwn(newer.values ?? {}, f)
           ))))
+  /**
+   * Чи пишуть обидві мутації рядок однаково: та сама дія або збереження й `post`
+   * з полями — після відмови проведення людина виправляє поля й лише зберігає.
+   * `unknown` проведення збереження не вирішує: воно не каже, чи проведено
+   * документ.
+   */
+  const sameWrite = (newer: Covering, refused: JournalEntry): boolean => {
+    if (newer.creates || refused.creates)
+      return newer.creates && refused.creates
+    if (newer.action === refused.action) return true
+    if (newer.action === "post") return refused.action === "update"
+    return (
+      newer.action === "update" &&
+      refused.action === "post" &&
+      refused.state !== "unknown" &&
+      // Без полів відмова лише про проведення: збереження її не вирішує.
+      Object.keys(refused.values ?? {}).length > 0
+    )
+  }
   // Спроби, чий `settled` ще не розв'язано, — і ті, що вже поза журналом
   // (скасовані в польоті), і ті, що чекають черги: закриття розв'язує всі.
   const unsettled = new Set<Attempt>()
@@ -878,10 +944,9 @@ export function createOverlay(deps: {
    * answer; a scope field left to the column `DEFAULT` is unknown too).
    */
   function startScope(
-    entry: Pick<JournalEntry, "object" | "key" | "action" | "root" | "values">
+    entry: Pick<JournalEntry, "object" | "key" | "creates" | "root" | "values">
   ): string | null | undefined {
-    if (entry.action !== "create")
-      return objectOf(entry.object).rows.get(entry.key)?.scope
+    if (!entry.creates) return objectOf(entry.object).rows.get(entry.key)?.scope
     const o = objectOf(entry.object)
     const field = scopeFieldOf(o.entry)
     if (field === undefined) return null
@@ -890,7 +955,7 @@ export function createOverlay(deps: {
   }
 
   function newAttempt(
-    entry: Pick<JournalEntry, "object" | "key" | "action" | "root" | "values">
+    entry: Pick<JournalEntry, "object" | "key" | "creates" | "root" | "values">
   ): Attempt {
     let resolve!: (result: MutationResult) => void
     const settled = new Promise<MutationResult>((r) => (resolve = r))
@@ -903,6 +968,7 @@ export function createOverlay(deps: {
       live: true,
       version: 0,
       epoch: null,
+      row: undefined,
       rebased: false,
       token: session.childToken(() => attempt.live),
       entry: undefined,
@@ -928,7 +994,7 @@ export function createOverlay(deps: {
                 writtenVersions: result.writtenVersions,
                 // Епоха без номера — не пара: невідомі вони лише разом.
                 versionEpoch:
-                  result.writtenVersions[0] === undefined
+                  result.writtenVersions.at(-1) === undefined
                     ? undefined
                     : attempt.written?.epoch,
               }
@@ -967,6 +1033,28 @@ export function createOverlay(deps: {
       error: new DataError("data.journal-full", text),
     })
 
+  /**
+   * `post` за власною мутацією ключа, що ще не осіла: `refused`, без `run` і без
+   * зміни журналу — для нового `post` і для `retry` відмовленого; `undefined` —
+   * такої мутації немає чи дія інша.
+   */
+  // Після відмови попередника версія рядка та сама, і сервер провів би документ
+  // без щойно введеного; після його `ok` версія викликача однаково застаріла.
+  const postBusy = (
+    action: PerformableAction,
+    object: ObjectName,
+    key: Key
+  ): Mutation | undefined =>
+    action === "post" && unsettledKey(object, key)
+      ? settledMutation(nextMutationId(), {
+          ok: false,
+          error: new DataError(
+            "data.key-busy",
+            what`post on ${ident(objectOf(object).name)} was refused: an earlier mutation of the row has not settled`
+          ),
+        })
+      : undefined
+
   /** The erasure error: names the action and object of the entry, never its key. */
   const erasedError = (action: Ident, object: Ident) =>
     new DataError(
@@ -975,15 +1063,28 @@ export function createOverlay(deps: {
     )
 
   /**
-   * The `writtenVersions` of a committed attempt: `undefined` where the
-   * server gave none or answered in another epoch than the current one —
-   * its version compares with no row of the session.
+   * The `writtenVersions` of a committed attempt, per operation: `undefined`
+   * where the server gave none or answered in another epoch than the current
+   * one — its version compares with no row of the session.
    */
   // Епоху судить мить осідання: перед ним може стояти перечитування.
-  const writtenBy = ({ written }: Attempt): readonly [number | undefined] => [
-    epochProves(written?.epoch, session.versions.current())
-      ? (written?.after ?? undefined)
-      : undefined,
+  const writtenBy = ({ written }: Attempt): readonly (number | undefined)[] => {
+    const proves = epochProves(written?.epoch, session.versions.current())
+    return (written?.after ?? [null]).map((after) =>
+      proves ? (after ?? undefined) : undefined
+    )
+  }
+
+  /**
+   * `rows` закоміченої спроби, з яких відомий лише останній, — по елементу на
+   * операцію: перечитування показує рядок після всього пакета.
+   */
+  const lastRow = (
+    { written }: Attempt,
+    row?: ServerRow
+  ): readonly (ServerRow | undefined)[] => [
+    ...(written?.after ?? [null]).slice(1).map(() => undefined),
+    row,
   ]
 
   /**
@@ -1000,7 +1101,7 @@ export function createOverlay(deps: {
         attempt.written !== undefined
           ? {
               ok: true,
-              rows: [undefined],
+              rows: lastRow(attempt),
               writtenVersions: writtenBy(attempt),
             }
           : {
@@ -1040,7 +1141,7 @@ export function createOverlay(deps: {
    * version it is; else the session's.
    */
   function callEpochOf(
-    action: "update" | "markDeletion",
+    action: PerformableAction,
     o: ObjectState,
     key: Key,
     options: UpdateOptions | MarkDeletionOptions
@@ -1065,12 +1166,15 @@ export function createOverlay(deps: {
    * with the previous one.
    */
   function admitNew(spec: EntrySpec): Mutation {
+    const busy = postBusy(spec.action, spec.object, spec.key)
+    if (busy !== undefined) return busy
     const admitted = judge(spec.object, spec.key, { fresh: spec })
     const refusal = refusedNew(admitted, ident(spec.action), ident(spec.object))
     if (refusal !== undefined) return refusal
     const queued = admitted.answer === "queue"
     const attempt = newAttempt(spec)
     const entry: JournalEntry = {
+      overRow: false,
       mark: undefined,
       creatorMember: undefined,
       based: false,
@@ -1208,7 +1312,7 @@ export function createOverlay(deps: {
    * that shows the server a value its author has not seen.
    */
   function moveVersions(entry: JournalEntry, attempt: Attempt) {
-    const [after] = writtenBy(attempt)
+    const after = writtenBy(attempt).at(-1)
     if (after === undefined) return
     let newer = false
     for (const next of queueOf(entry.object, entry.key)?.entries ?? []) {
@@ -1485,7 +1589,15 @@ export function createOverlay(deps: {
       version: entry.expectedVersion,
       epoch: entry.callEpoch,
     }
-    if (row === undefined || entry.cells.size === 0) return caller
+    if (row === undefined) return caller
+    // Рядок, старіший за версію викликача, — стан, якого вже немає: пакет за ним
+    // провів би документ, проведення якого тим часом скасовано. Номери різних
+    // епох не порівнянні, тож їх судить сервер: він відмовить за епохою.
+    if (entry.cells.size === 0)
+      return row.version < entry.expectedVersion &&
+        !differentEpochs(row.versionEpoch, entry.callEpoch)
+        ? caller
+        : { ...caller, row: row.values }
     let checked = 0
     for (const [field, cell] of entry.cells) {
       if (!Object.hasOwn(row.values, field) || !fresh(field)) continue
@@ -1499,8 +1611,13 @@ export function createOverlay(deps: {
       checked: true,
       version: row.version,
       epoch: row.versionEpoch ?? null,
+      row: row.values,
     }
   }
+
+  /** Чи бракує спробі підтвердженого рядка для клітинок або для складу пакета. */
+  const unread = (entry: JournalEntry, base: Base): boolean =>
+    !base.checked || (entry.overRow && base.row === undefined)
 
   /**
    * The base of an attempt against the confirmed row of the store
@@ -1579,40 +1696,6 @@ export function createOverlay(deps: {
 
   function send(entry: JournalEntry, attempt: Attempt, admitted: WriteAnswer) {
     const o = objectOf(entry.object)
-    const values = entry.values ?? {}
-    // Дріт (ADR-0096): `expectedValues` — клітинки рівно полів `values`
-    // (`baseValues` покривають кожне поле, інакше `update` кидає).
-    const expected = entry.based
-      ? { expectedValues: Object.fromEntries(entry.cells) }
-      : {}
-    // Локальний ключ слота кореня на дріт не йде: id кореня дає T3.
-    const operation = (): Operation =>
-      entry.action === "create"
-        ? {
-            action: "create",
-            object: o.ref,
-            ...(entry.root ? {} : { id: entry.key }),
-            values,
-            ...(entry.creatorMember === undefined
-              ? {}
-              : { creatorMember: entry.creatorMember }),
-          }
-        : entry.action === "markDeletion"
-          ? {
-              action: "markDeletion",
-              object: o.ref,
-              id: entry.key,
-              expectedVersion: attempt.version,
-              mark: entry.mark!,
-            }
-          : {
-              action: "update",
-              object: o.ref,
-              id: entry.key,
-              expectedVersion: attempt.version,
-              values,
-              ...expected,
-            }
     // Позначений об'єкт запису не приймає (ядро даних «Звірка сумісності й
     // контракт сесії»): відмова без транспорту, і без `onStaleClient` —
     // відповіді сервера не було.
@@ -1641,7 +1724,25 @@ export function createOverlay(deps: {
     // не може сказати `not_applied` (`docs/architecture/client-write.md` «Помилки»).
     attempt.sent = true
     attempt.answered = undefined
-    source.run({ operation: operation(), epoch: attempt.epoch }).then(
+    // Склад — тут, за рядком старту спроби, тож власні записи, яких вона
+    // чекала, вже враховано.
+    const command = commandPackage({
+      action: entry.action,
+      object: o.ref,
+      // Локальний ключ слота кореня на дріт не йде: id кореня дає T3.
+      id: entry.root ? undefined : entry.key,
+      expectedVersion: entry.creates ? undefined : attempt.version,
+      values: entry.values ?? {},
+      // Дріт (ADR-0096): `expectedValues` — клітинки рівно полів `values`
+      // (`baseValues` покривають кожне поле, інакше `update` кидає).
+      ...(entry.based
+        ? { expectedValues: Object.fromEntries(entry.cells) }
+        : {}),
+      creatorMember: entry.creatorMember,
+      mark: entry.mark,
+      row: attempt.row,
+    })
+    source.run({ package: command, epoch: attempt.epoch }).then(
       (result) => {
         attempt.answered = result.ok ? "applied" : fateOf(result.error)
         onResult(entry, attempt, result)
@@ -1667,17 +1768,22 @@ export function createOverlay(deps: {
     result: CoreRunResult,
     local = false
   ) {
-    const row = result.ok ? result.operations[0]!.row : undefined
     // unreachable: `null` дають лише операції без рядка, видимого клієнту
     // (`ROWLESS_OPERATIONS`), а журнал їх не будує.
-    if (row === null)
-      throw new Error("unreachable: the journal runs no rowless operation")
+    const rows = (result.ok ? result.operations : []).map(({ row }) => {
+      if (row === null)
+        throw new Error("unreachable: the journal runs no rowless operation")
+      return row
+    })
+    // У сховище йде лише рядок останньої операції: проміжного стану пакета
+    // вигляд не показує.
+    const row = rows.at(-1)
     // Ключ кореня — з відповіді, на кожному шляху осідання `ok` нижче.
     if (entry.root && result.ok) attempt.key = rootKeyOf(entry, result)
     if (result.ok)
       attempt.written = {
         before: result.operations[0]!.previousVersion,
-        after: result.operations[0]!.writtenVersion,
+        after: result.operations.map(({ writtenVersion }) => writtenVersion),
         epoch: result.epoch,
       }
     else attempt.refusal = result.error
@@ -1691,13 +1797,13 @@ export function createOverlay(deps: {
       fail(entry, attempt, result.error, local)
       return
     }
-    if (entry.action === "create") {
+    if (entry.creates) {
       const ran = commit((writer) => {
         const shown = settleCreate(writer, entry, attempt, result, row)
         // Запис рядка й зняття мутації — одне сповіщення (`client-write.md` «Спроба й write-back»).
         settle(entry, attempt, {
           kind: "ok",
-          rows: [shown],
+          rows: shown === undefined ? lastRow(attempt) : rows,
           writtenVersions: writtenBy(attempt),
         })
         release(entry, attempt)
@@ -1714,18 +1820,18 @@ export function createOverlay(deps: {
     let separate = false
     // Перечитування ключа без власника нічого не пише (`client-write.md` «Спроба й write-back»), тож
     // без значень з відповіді (немає `row` чи інша епоха) він осідає з
-    // `rows: [undefined]` без читання.
-    const unread = () => {
+    // `rows` без рядків без читання.
+    const withoutRow = () => {
       settle(entry, attempt, {
         kind: "ok",
-        rows: [undefined],
+        rows: lastRow(attempt),
         writtenVersions: writtenBy(attempt),
       })
       release(entry, attempt)
     }
     if (row === undefined) {
       if (!owned()) {
-        if (!commit(unread, tokenOf(attempt))) withdraw(entry, attempt)
+        if (!commit(withoutRow, tokenOf(attempt))) withdraw(entry, attempt)
         return
       }
       form = lazy ? "card" : "list"
@@ -1745,7 +1851,7 @@ export function createOverlay(deps: {
         )
         if (skipped.length > 0) {
           if (owned()) form = lazy ? "card" : "list"
-          else unread()
+          else withoutRow()
           return
         }
         if (defects.has("settle-separate-commit")) {
@@ -1757,7 +1863,7 @@ export function createOverlay(deps: {
         // ньому ж стартує наступна мутація ключа — з уже записаною базою.
         settle(entry, attempt, {
           kind: "ok",
-          rows: [marked(entry, attempt) ? undefined : row],
+          rows: marked(entry, attempt) ? lastRow(attempt) : rows,
           writtenVersions: writtenBy(attempt),
           confirmed: row.values,
         })
@@ -1771,7 +1877,7 @@ export function createOverlay(deps: {
         commit(() => {
           settle(entry, attempt, {
             kind: "ok",
-            rows: [marked(entry, attempt) ? undefined : row],
+            rows: marked(entry, attempt) ? lastRow(attempt) : rows,
             writtenVersions: writtenBy(attempt),
           })
           release(entry, attempt)
@@ -1780,10 +1886,10 @@ export function createOverlay(deps: {
       }
       if (form === undefined) return
     }
-    // unreachable: сюди доходять лише `update` і `markDeletion`, а `null`
+    // unreachable: сюди доходять лише дії над наявним рядком, а `null`
     // «після» дріт (`wireRunResultFor`) приймає лише для дій
     // `ACTIONS_WITHOUT_WRITTEN_VERSION`.
-    const version = row?.version ?? result.operations[0]!.writtenVersion
+    const version = row?.version ?? result.operations.at(-1)!.writtenVersion
     if (version === null)
       throw new Error("unreachable: the run left no written version")
     reread(entry, attempt, form, { version, epoch: result.epoch })
@@ -1815,7 +1921,7 @@ export function createOverlay(deps: {
             : undefined
         settle(entry, attempt, {
           kind: "ok",
-          rows: [row],
+          rows: lastRow(attempt, row),
           writtenVersions: writtenBy(attempt),
           // Рядок перечитування підтверджує власний запис так само, як рядок
           // `run` (`client-data.md` «Стани рядка й правило стабільності», «Суд власного запису — одна точка»): суд — по спорожнінні черги.
@@ -2015,14 +2121,13 @@ export function createOverlay(deps: {
     // Ключ створення з id клієнта перечитується, хоч рядка в сховищі й
     // немає (`client-write.md` «Помилки»); ключ слота кореня — лише адреса в журналі: id кореня
     // невідомий, тож перечитувати нічого.
-    const rereads =
-      policy.reread && !entry.root && (owned || entry.action === "create")
+    const rereads = policy.reread && !entry.root && (owned || entry.creates)
     // Позначку `stale-client` наступник черги мусить побачити на своєму
     // старті (відмова без транспорту), тож ключ звільняється після неї.
     const marks = policy.stale && !local
     const { state } = policy
     const ran = commit((writer) => {
-      if (entry.action === "create") settleCreate(writer, entry, attempt)
+      if (entry.creates) settleCreate(writer, entry, attempt)
       settle(entry, attempt, { kind: "refused", state, error })
       // Без перечитування підтвердження наступник стартує в цьому ж `commit`.
       if (!rereads && !marks) release(entry, attempt)
@@ -2078,7 +2183,8 @@ export function createOverlay(deps: {
     // застаріла; рядок не підтверджено — немає, прихований, з позначкою епохи
     // чи новішої версії, іншої епохи чи поточна невідома) — спершу
     // перечитування ключа формою картки й звірка з його відповіддю.
-    if (admitted.answer === "start" && entry.based && !base.checked) {
+    // Те саме, коли від рядка залежить склад пакета.
+    if (admitted.answer === "start" && unread(entry, base)) {
       entry.state = "pending"
       queue.busy = attempt
       changed(entry)
@@ -2118,7 +2224,7 @@ export function createOverlay(deps: {
           return
         }
         const base = answered(entry, outcome)
-        if (!base.diverged && !base.checked) {
+        if (!base.diverged && unread(entry, base)) {
           settle(entry, attempt, {
             kind: "refused",
             state: "failed",
@@ -2160,6 +2266,7 @@ export function createOverlay(deps: {
     }
     attempt.version = base.version
     attempt.epoch = base.epoch
+    attempt.row = entry.overRow ? base.row : undefined
     entry.state = "pending"
     queueFor(entry.object, entry.key).busy = attempt
     changed(entry)
@@ -2444,6 +2551,10 @@ export function createOverlay(deps: {
   function retry(entry: JournalEntry, attempt: Attempt): Mutation | undefined {
     const admitted = judge(entry.object, entry.key, {})
     if (admitted.answer === "refuse") return undefined
+    // Власна відмова осіла, тож сама себе зайнятою не робить. Запис лишається з
+    // діями: коли та мутація осяде, «Повторити» подіє.
+    const busy = postBusy(entry.action, entry.object, entry.key)
+    if (busy !== undefined) return busy
     const next = newAttempt(entry)
     next.entry = entry
     commit(() => {
@@ -2513,186 +2624,235 @@ export function createOverlay(deps: {
       )
   }
 
-  return {
-    update(object, key, values, options) {
-      const o = objectOf(object)
-      const on = ident(o.name)
-      const expectedVersion = (options as Partial<UpdateOptions> | undefined)
-        ?.expectedVersion
-      if (
-        typeof expectedVersion !== "number" ||
-        !Number.isSafeInteger(expectedVersion) ||
-        expectedVersion < 1
+  /**
+   * Мутація наявного рядка: `update` або `post`, з полями чи без них. Поля пише
+   * `update` пакета, тож помилки викликача в них — помилки `update`.
+   */
+  function save(
+    action: "update" | "post",
+    object: ObjectName,
+    key: Key,
+    values: Values,
+    options: UpdateOptions,
+    performed: boolean
+  ): Mutation {
+    const o = objectOf(object)
+    const on = ident(o.name)
+    const expectedVersion = (options as Partial<UpdateOptions> | undefined)
+      ?.expectedVersion
+    if (
+      typeof expectedVersion !== "number" ||
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 1
+    )
+      throw new DataError(
+        "data.version-required",
+        what`${ident(action)} on ${on} has no valid expectedVersion`
       )
-        throw new DataError(
-          "data.version-required",
-          what`update on ${on} has no valid expectedVersion`
-        )
-      const callEpoch = callEpochOf("update", o, key, options)
-      // Ім'я поза каталогом — дефект викликача: синхронно, до журналу й
-      // транспорту, а не відмовою `settled`. Значення, що не кодується, —
-      // відмова `command.invalid` з `path` (`client-write.md` «Помилки»), її дає спроба.
-      const mapped = operationToWire(index, {
-        action: "update",
-        object: o.ref,
-        id: key,
-        expectedVersion,
-        values,
-      })
-      if (!mapped.ok && "unknown" in mapped)
-        throw unknownAttribute("update", on, o.entry.attributes)
-      refuseUnwritable("update", on, o.entry, values)
-      const baseValues = (options as Partial<UpdateOptions>).baseValues
-      const based = baseValues !== undefined
-      // Поле без клітинки не звірити й не покласти в `expectedValues`: така
-      // база — помилка викликача, до журналу й транспорту.
-      if (based && !baseCovers(values, baseValues))
-        throw new DataError(
-          "data.base-values-incomplete",
-          what`update on ${on}: baseValues do not cover every field of values; pass a plain object: field → the value the user saw in it`
-        )
-      // Поле, рівне базі, — не правка: воно не йде за будь-якого стану черги,
-      // а попередник чи відмова того самого поля лишається зі своїм
-      // значенням (`client-write.md` «`update`: база — клітинки й версія»).
-      const sent: Values = Object.freeze(
-        based
-          ? Object.fromEntries(
-              Object.entries(values).filter(
-                ([f, value]) => !equalsBase(o, f, value, baseValues[f])
-              )
+    const callEpoch = callEpochOf(action, o, key, options)
+    // Ім'я поза каталогом — дефект викликача: синхронно, до журналу й
+    // транспорту, а не відмовою `settled`. Значення, що не кодується, —
+    // відмова `command.invalid` з `path` (`client-write.md` «Помилки»), її дає спроба.
+    const mapped = operationToWire(index, {
+      action: "update",
+      object: o.ref,
+      id: key,
+      expectedVersion,
+      values,
+    })
+    if (!mapped.ok && "unknown" in mapped)
+      throw unknownAttribute("update", on, o.entry.attributes)
+    refuseUnwritable("update", on, o.entry, values)
+    const baseValues = (options as Partial<UpdateOptions>).baseValues
+    const based = baseValues !== undefined
+    // Поле без клітинки не звірити й не покласти в `expectedValues`: така
+    // база — помилка викликача, до журналу й транспорту.
+    if (based && !baseCovers(values, baseValues))
+      throw new DataError(
+        "data.base-values-incomplete",
+        what`update on ${on}: baseValues do not cover every field of values; pass a plain object: field → the value the user saw in it`
+      )
+    // Поле, рівне базі, — не правка: воно не йде за будь-якого стану черги,
+    // а попередник чи відмова того самого поля лишається зі своїм
+    // значенням (`client-write.md` «`update`: база — клітинки й версія»).
+    const sent: Values = Object.freeze(
+      based
+        ? Object.fromEntries(
+            Object.entries(values).filter(
+              ([f, value]) => !equalsBase(o, f, value, baseValues[f])
             )
-          : { ...values }
-      )
-      // Слати нічого: до допуску, тож ні закрите ядро, ні повний журнал не
-      // відмовляють у тому, чого людина не міняла.
-      if (based && Object.keys(sent).length === 0)
-        return settledMutation(nextMutationId(), {
-          ok: true,
-          key,
-          rows: [undefined],
-          writtenVersions: [undefined],
-          versionEpoch: undefined,
-        })
-      // Стан запису — не помилка викликача: та сама форма відмови, що й від
-      // сервера (`settled` з `failed`), без журналу й транспорту.
-      return admitNew({
-        object,
+          )
+        : { ...values }
+    )
+    // Слати нічого: до допуску, тож ні закрите ядро, ні повний журнал не
+    // відмовляють у тому, чого людина не міняла.
+    if (based && Object.keys(sent).length === 0)
+      return settledMutation(nextMutationId(), {
+        ok: true,
         key,
-        action: "update",
-        root: false,
-        values: sent,
-        based,
-        cells: cellsOf(sent, baseValues),
-        expectedVersion,
-        callEpoch,
+        rows: [undefined],
+        writtenVersions: [undefined],
+        versionEpoch: undefined,
       })
-    },
+    // Стан запису — не помилка викликача: та сама форма відмови, що й від
+    // сервера (`settled` з `failed`), без журналу й транспорту.
+    return admitNew({
+      object,
+      key,
+      action,
+      creates: false,
+      overRow: performed && readsRow(o.entry, action),
+      root: false,
+      values: sent,
+      based,
+      cells: cellsOf(sent, baseValues),
+      expectedVersion,
+      callEpoch,
+    })
+  }
 
-    create(object, values, options) {
-      const o = objectOf(object)
-      const on = ident(o.name)
-      // Ознака кореня з власним ядром створення — з каталогу.
-      const root = o.entry.rootCreate === true
-      const creatorMember = (options as Partial<CreateOptions> | undefined)
-        ?.creatorMember
-      // `creatorMember` поза коренем з творцем — помилка викликача (`client-write.md`, «`create`»).
-      if (
-        creatorMember !== undefined &&
-        o.entry.creatorMembership === undefined
+  /** Мутація, що створює рядок: `create` або `post` нового рядка. */
+  function insert(
+    action: "create" | "post",
+    object: ObjectName,
+    values: Values,
+    options?: CreateOptions
+  ): Mutation {
+    const o = objectOf(object)
+    const on = ident(o.name)
+    // Ознака кореня з власним ядром створення — з каталогу.
+    const root = o.entry.rootCreate === true
+    const creatorMember = (options as Partial<CreateOptions> | undefined)
+      ?.creatorMember
+    // `creatorMember` поза коренем з творцем — помилка викликача (`client-write.md`, «`create`»).
+    if (creatorMember !== undefined && o.entry.creatorMembership === undefined)
+      throw new DataError(
+        "data.creator-member-not-taken",
+        what`create on ${on}: the object takes no creatorMember`
       )
-        throw new DataError(
-          "data.creator-member-not-taken",
-          what`create on ${on}: the object takes no creatorMember`
-        )
-      const given = (options as Partial<CreateOptions> | undefined)?.key
-      // Інший регістр того самого UUID був би для клієнта іншим рядком, ніж
-      // той, що віддасть сервер.
-      if (
-        given !== undefined &&
-        (root || typeof given !== "string" || !ROW_KEY.test(given))
+    const given = (options as Partial<CreateOptions> | undefined)?.key
+    // Інший регістр того самого UUID був би для клієнта іншим рядком, ніж
+    // той, що віддасть сервер.
+    if (
+      given !== undefined &&
+      (root || typeof given !== "string" || !ROW_KEY.test(given))
+    )
+      throw new DataError(
+        "data.create-key-invalid",
+        root
+          ? what`create on ${on} got a key, and the object is a scope kind root`
+          : what`create on ${on} got a key that is not a lowercase UUID`
       )
-        throw new DataError(
-          "data.create-key-invalid",
-          root
-            ? what`create on ${on} got a key, and the object is a scope kind root`
-            : what`create on ${on} got a key that is not a lowercase UUID`
-        )
-      // Без ключа викликача id генерує writer; у кореня — лише ключ слота
-      // журналу, на дріт не йде.
-      const key = given ?? crypto.randomUUID()
-      // Не черга: друга спроба після успіху першої лише дістала б `exists`, а
-      // викликач мав би дві мутації одного рядка.
-      if (given !== undefined && unsettledKey(object, key))
-        throw new DataError(
-          "data.create-key-busy",
-          what`create on ${on} got a key whose earlier mutation has not settled`
-        )
-      const mapped = operationToWire(index, {
-        action: "create",
-        object: o.ref,
-        ...(root ? {} : { id: key }),
-        values,
-        ...(creatorMember === undefined ? {} : { creatorMember }),
-      })
-      // Запис членства творця T3 звіряє з грантом вставки довідника членства
-      // так само, як `values` (`operationFits`): те саме правило.
-      const membership =
-        o.entry.creatorMembership === undefined
+    // Без ключа викликача id генерує writer; у кореня — лише ключ слота
+    // журналу, на дріт не йде.
+    const key = given ?? crypto.randomUUID()
+    // Не черга: друга спроба після успіху першої лише дістала б `exists`, а
+    // викликач мав би дві мутації одного рядка.
+    if (given !== undefined && unsettledKey(object, key))
+      throw new DataError(
+        "data.create-key-busy",
+        what`create on ${on} got a key whose earlier mutation has not settled`
+      )
+    const mapped = operationToWire(index, {
+      action: "create",
+      object: o.ref,
+      ...(root ? {} : { id: key }),
+      values,
+      ...(creatorMember === undefined ? {} : { creatorMember }),
+    })
+    // Запис членства творця T3 звіряє з грантом вставки довідника членства
+    // так само, як `values` (`operationFits`): те саме правило.
+    const membership =
+      o.entry.creatorMembership === undefined
+        ? undefined
+        : index.byId.get(o.entry.creatorMembership)
+    if (!mapped.ok && "unknown" in mapped)
+      // Невідоме ім'я всередині `creatorMember` — з довідника членства,
+      // тож текст називає його, а не `values` кореня.
+      throw unknownAttribute(
+        "create",
+        on,
+        o.entry.attributes,
+        mapped.unknown.object === o.entry.creatorMembership
+          ? membership
+          : undefined
+      )
+    refuseUnwritable("create", on, o.entry, values)
+    if (creatorMember !== undefined && membership !== undefined)
+      refuseUnwritable("create", on, membership, creatorMember, "creatorMember")
+    const sent = Object.freeze({ ...values })
+    // У черзі чекає лише створення ключа, який ще перечитують після
+    // `unknown`: відмова осіла, а місце ключа зайняте.
+    return admitNew({
+      object,
+      key,
+      action,
+      creates: true,
+      root,
+      values: sent,
+      creatorMember:
+        creatorMember === undefined
           ? undefined
-          : index.byId.get(o.entry.creatorMembership)
-      if (!mapped.ok && "unknown" in mapped)
-        // Невідоме ім'я всередині `creatorMember` — з довідника членства,
-        // тож текст називає його, а не `values` кореня.
-        throw unknownAttribute(
-          "create",
-          on,
-          o.entry.attributes,
-          mapped.unknown.object === o.entry.creatorMembership
-            ? membership
-            : undefined
-        )
-      refuseUnwritable("create", on, o.entry, values)
-      if (creatorMember !== undefined && membership !== undefined)
-        refuseUnwritable(
-          "create",
-          on,
-          membership,
-          creatorMember,
-          "creatorMember"
-        )
-      const sent = Object.freeze({ ...values })
-      // У черзі чекає лише створення ключа, який ще перечитують після
-      // `unknown`: відмова осіла, а місце ключа зайняте.
+          : Object.freeze({ ...creatorMember }),
+      // Версії в рядка ще немає: `create` її не шле.
+      expectedVersion: 0,
+    })
+  }
+
+  /** `expectedVersion` виклику, який судить лише версія. */
+  function versionOf(
+    action: "markDeletion" | "unpost",
+    on: Ident,
+    options: MarkDeletionOptions
+  ): number {
+    const expectedVersion = (
+      options as Partial<MarkDeletionOptions> | undefined
+    )?.expectedVersion
+    if (
+      typeof expectedVersion !== "number" ||
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 1
+    )
+      throw new DataError(
+        "data.version-required",
+        what`${ident(action)} on ${on} has no valid expectedVersion`
+      )
+    return expectedVersion
+  }
+
+  return {
+    update: (object, key, values, options, performed = false) =>
+      save("update", object, key, values, options, performed),
+
+    create: (object, values, options) =>
+      insert("create", object, values, options),
+
+    post: (object, key, values, options) =>
+      save("post", object, key, values, options, false),
+
+    postNew: (object, values, options) =>
+      insert("post", object, values, options),
+
+    unpost(object, key, options) {
+      const o = objectOf(object)
+      const expectedVersion = versionOf("unpost", ident(o.name), options)
       return admitNew({
         object,
         key,
-        action: "create",
-        root,
-        values: sent,
-        creatorMember:
-          creatorMember === undefined
-            ? undefined
-            : Object.freeze({ ...creatorMember }),
-        // Версії в рядка ще немає: `create` її не шле.
-        expectedVersion: 0,
+        action: "unpost",
+        creates: false,
+        root: false,
+        // Полів дія не несе, як і позначка.
+        values: Object.freeze({}),
+        expectedVersion,
+        callEpoch: callEpochOf("unpost", o, key, options),
       })
     },
 
     markDeletion(object, key, mark, options) {
       const o = objectOf(object)
       const on = ident(o.name)
-      const expectedVersion = (
-        options as Partial<MarkDeletionOptions> | undefined
-      )?.expectedVersion
-      if (
-        typeof expectedVersion !== "number" ||
-        !Number.isSafeInteger(expectedVersion) ||
-        expectedVersion < 1
-      )
-        throw new DataError(
-          "data.version-required",
-          what`markDeletion on ${on} has no valid expectedVersion`
-        )
+      const expectedVersion = versionOf("markDeletion", on, options)
       const callEpoch = callEpochOf("markDeletion", o, key, options)
       const mapped = operationToWire(index, {
         action: "markDeletion",
@@ -2710,6 +2870,7 @@ export function createOverlay(deps: {
         object,
         key,
         action: "markDeletion",
+        creates: false,
         root: false,
         values: sent,
         mark,

@@ -33,13 +33,17 @@ export function useCardReader(input: UseRowInput): CardReader {
   const source = useCoreSource()
   const { core } = source
   const reason = core === undefined ? source.reason : undefined
-  const { object, id, tabularSections } = input
+  const { object, id, tabularSections, include } = input
   return useMemo(
     // Хендли ядра мемоізовані за формою, тож повторне створення сховища
     // (StrictMode, відкинутий `useMemo`) нового вигляду й запиту не дає.
-    () => cardStore(core, reason, { object, id, tabularSections }),
-    // Вхід — за значенням: масив ТЧ на кожному кадрі новий.
-    [core, reason, JSON.stringify([object, id, tabularSections ?? []])]
+    () => cardStore(core, reason, { object, id, tabularSections, include }),
+    // Вхід — за значенням: масиви ТЧ і `include` на кожному кадрі нові.
+    [
+      core,
+      reason,
+      JSON.stringify([object, id, tabularSections ?? [], include ?? []]),
+    ]
   )
 }
 

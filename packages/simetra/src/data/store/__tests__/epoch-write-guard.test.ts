@@ -52,7 +52,7 @@ const ALLOWED: Record<string, string> = {
     "builds the incoming row",
   // Елемент `operations` результату `run` — відповідь, а не стан: рядок із
   // нього в сховище пише `writeBack` за правилом епох.
-  "source.ts ran row-value return.operations.row":
+  "source.ts decodeRun row-value ran.push().row":
     "an element of the run answer, not a state write",
   // Запит `run` несе епоху номера на дріт, а не в сховище.
   "source.ts request row-spread server.run()": "the epoch of the request",
@@ -102,21 +102,17 @@ const ALLOWED: Record<string, string> = {
   // Локальна мапа рядків відповіді, не стан: у сховище вони йдуть через `put`.
   "writer.ts readFullAgain row-value got.set": "a local map of answer rows",
   // Ціль `perform` — вхід викликача на шляху до журналу, а не рядок сховища.
-  "perform.ts  epoch-shorthand context.overlay.update().versionEpoch":
-    "passes the caller's epoch to the journal",
-  "perform.ts  epoch-shorthand context.overlay.markDeletion().versionEpoch":
-    "passes the caller's epoch to the journal",
-  "perform.ts build row-value commandPackage().target":
-    "passes the caller's target to its package",
   // `MutationResult` — відповідь хосту: епоху версій власного запису він
   // називає, а в сховище її пише `writeBack` за правилом епох.
   "overlay.ts resolve row-value attempt.result":
     "the result of a mutation, not state",
   "overlay.ts resolve epoch-property attempt.result.versionEpoch":
     "the epoch the run answered in",
-  "perform.ts  epoch-property settledMutation().versionEpoch":
+  "perform.ts run epoch-shorthand pair.versionEpoch":
+    "passes the caller's epoch to the journal",
+  "perform.ts run epoch-property settledMutation().versionEpoch":
     "a local noop wrote nothing",
-  "overlay.ts update epoch-property settledMutation().versionEpoch":
+  "overlay.ts save epoch-property settledMutation().versionEpoch":
     "a local noop wrote nothing",
   "mutation-status.ts build row-value return.result":
     "the result of a mutation, not state",

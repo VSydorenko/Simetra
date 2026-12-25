@@ -87,7 +87,7 @@ export interface DataWriter {
    * with `expectedVersion` as given: called while an own write of the key is
    * in flight, the update settles `conflict` after that write settles `ok`,
    * even over other fields. Wait for its `settled` and pass
-   * `writtenVersions[0]` with `versionEpoch` of the result, or give
+   * the last of `writtenVersions` with `versionEpoch` of the result, or give
    * `baseValues`.
    *
    * The confirmed row of the own write (its `run` answer or the
@@ -166,17 +166,31 @@ export interface DataWriter {
   ): Mutation
   /**
    * Performs a standard action by name (`docs/architecture/client-write.md` «Пакет команди»):
-   * `update` and `markDeletion` take a row `{ key, expectedVersion,
-   * versionEpoch? }` (the pair, as in the options of the method) or an array of rows, `create` takes `{ new: true, key?, creatorMember? }`. The action
-   * goes to the method of the same name with the target and the payload
-   * (`values` for `update` and `create`, `mark` for `markDeletion`); a payload
-   * field the action does not take is ignored. A row target gives one
+   * one call is one mutation per row, sent as one `run` in one transaction.
+   * `update`, `markDeletion`, `post` and `unpost` take a row `{ key,
+   * expectedVersion, versionEpoch? }` (the pair, as in the options of
+   * `update`) or an array of rows, `create` takes `{ new: true, key?,
+   * creatorMember? }`, `post` also `{ new: true, key }`: take the key once per
+   * new row, so a repeat after a lost answer gives no second document.
+   * `values` go to `update`, `create` and `post`, `mark` to `markDeletion`; a
+   * payload field the action does not take is ignored. A row target gives one
    * {@link Mutation}, an array gives `readonly Mutation[]` in the order of the
    * targets, each an independent mutation of its own key; an empty array gives
-   * `[]`. `update` takes no bases, so it sends the version of the target as
-   * given: behind an own write of the key still in flight it settles
-   * `conflict`, as {@link update} without `baseValues`. Every target of a selection is validated before the first mutation
-   * starts, so a synchronous error never leaves half of a selection running.
+   * `[]`. No bases are taken: `update`, `post` and `unpost` send the version of
+   * the target as given, so behind an own write of the key still in flight an
+   * `update` or an `unpost` settles `conflict`, as {@link update} without
+   * `baseValues`. Every target of a selection is validated before the first
+   * mutation starts, so a synchronous error never leaves half of a selection
+   * running.
+   *
+   * `post` with `values` saves and posts in one transaction; a refusal of
+   * either writes nothing. An `update` of a posted row of an object with
+   * reopening posts it again in the same package; without a confirmed row it
+   * first re-reads the key and settles `failed` (`command.unavailable`) when
+   * there is none. While another own mutation of the row has not settled, `post`
+   * (and `retry` of a refused one) settles `refused` with `data.key-busy`,
+   * without the journal and the transport: await its `settled` and post again.
+   *
    * `markDeletion` settles `{ ok: true, key, rows: [undefined] }` (`key` of
    * the target) locally, without the transport, only when the row is
    * confirmed, already has the requested mark and the key has no own
@@ -184,13 +198,17 @@ export interface DataWriter {
    * caller error, as a `DataError` with a stable code: an object
    * outside the catalog (`data.unknown-object`), a name that is not a
    * standard action (`data.perform-unknown-action`; custom actions arrive
-   * with #816), a standard action the writer does not perform
+   * with #816), a standard action the writer does not perform, or `post` and
+   * `unpost` of an object without posting
    * (`data.perform-not-performable`), `delete` until #208
    * (`data.perform-delete-pending`), an action given a target of the wrong
-   * form (`data.perform-target-mismatch`), `markDeletion` without a boolean
+   * form, `post` of a new row without `key` included
+   * (`data.perform-target-mismatch`), `markDeletion` without a boolean
    * `mark` (`data.perform-mark-required`), a payload that is neither an
    * object nor `undefined` (`data.perform-payload-invalid`), and `tabularSections` in
-   * `update` or `create` until #806 (`data.perform-tabular-sections-pending`).
+   * `update`, `create` or `post` until #806 (`data.perform-tabular-sections-pending`).
+   * The codes of `values` and of the target are those of {@link update} and
+   * {@link create}.
    * A field of `values` or `creatorMember` that has no full copy is
    * `data.value-not-copyable`, as in {@link update}, before every other code.
    * `DataError` `data.version-required` for an `expectedVersion` that is not
@@ -345,8 +363,8 @@ export function createWriter(
         Array.isArray(target)
           ? (target.map((one) => targetOf(one)) as PerformTarget)
           : targetOf(target),
-        // Позначка полів не бере: зайве поле `payload` ігнорується, не судиться.
-        action === "markDeletion"
+        // Позначка й скасування проведення полів не беруть: зайве поле `payload` ігнорується, не судиться.
+        action === "markDeletion" || action === "unpost"
           ? inputOf(payload)
           : inputOf(payload, "values", refuse)
       )
