@@ -142,11 +142,14 @@ export function HostFieldView({
   const text: ReactNode =
     kind === "object" && target !== undefined && isFilled(value) && !unknown
       ? refLabel(String(value), target.row, target.entry)
-      : createElement(kind === "dateTime" ? ZonedValueText : ValueText, {
-          attribute,
-          value,
-          unknown,
-        })
+      : createElement(
+          kind === "dateTime" && unknown !== true ? ZonedValueText : ValueText,
+          {
+            attribute,
+            value,
+            unknown,
+          }
+        )
   return createElement(
     "span",
     { "data-field": attribute.name, "data-type": attribute.type },

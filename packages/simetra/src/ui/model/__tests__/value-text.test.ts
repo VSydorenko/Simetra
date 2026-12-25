@@ -89,6 +89,9 @@ describe("parseNumber", () => {
     ["en", "1,234", "1234"],
     // Не 15 і не 1234,5: число не здогадується.
     ["en", "1,5", undefined],
+    ["en", "0,125", undefined],
+    ["en", "-0,125", undefined],
+    ["uk", "0 125", undefined],
     ["en", "1,23,456", undefined],
     ["en", "1e3", undefined],
   ])("%s «%s» → %s", (locale, typed, value) => {

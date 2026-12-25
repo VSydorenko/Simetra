@@ -157,7 +157,8 @@ export function numberText(
  * the digits of the value; `undefined` — the text is not a number of the
  * language.
  */
-// Розряди — лише по три цифри: «1,5» англійською — помилка, а не 15.
+// Розряди — лише по три цифри й не від нуля: «1,5» і «0,125» англійською —
+// десяткова кома, тобто помилка, а не 15 і не 125.
 export function parseNumber(
   text: string,
   { locale }: Pick<TextOptions, "locale">
@@ -166,7 +167,7 @@ export function parseNumber(
   if (NUMBER.test(trimmed)) return trimmed
   const { groupInput, decimal } = formatOf(locale)
   const written = new RegExp(
-    `^(-?)(\\d+|\\d{1,3}(?:${groupInput}\\d{3})+)(?:[.${decimal}](\\d+))?$`
+    `^(-?)(\\d+|[1-9]\\d{0,2}(?:${groupInput}\\d{3})+)(?:[.${decimal}](\\d+))?$`
   )
   const [, sign, whole, fraction] = written.exec(trimmed) ?? []
   if (whole === undefined) return undefined

@@ -82,6 +82,7 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
     ["обов'язкове", { type: "Ref", enumValues: ENUM, required: true }],
     ["масив", { type: "Ref", enumValues: ENUM, array: true }],
     ["пара", { type: "Ref", pair: PAIR }],
+    ["дата з часом без провайдера", { type: "DateTime" }],
   ])("невідоме каталогу значення названо: %s", (_, overrides) => {
     expect(shown(attr(overrides), undefined, true)).toBe(
       "Unknown to this version, reload the page"
