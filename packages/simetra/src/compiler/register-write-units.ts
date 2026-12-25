@@ -10,6 +10,7 @@ import {
   type PhysicalColumn,
   type PhysicalSnapshot,
 } from "simetra/model"
+import { registerChannelAccess, registerInvalidate } from "./access-units"
 import {
   RECORD_SET_LABELS,
   referenceResolver,
@@ -36,6 +37,7 @@ import {
   writesByCommandContract,
   type AccessContract,
   type QualifiedName,
+  type RegisterContract,
   type RightsContract,
 } from "./contracts"
 import { compareStrings } from "./diagnostics"
@@ -43,8 +45,6 @@ import { ifThen, indent, local, readCommittedOnly } from "./plpgsql-text"
 import { recordMoment } from "./record-period"
 import { uuidLiteral } from "./rights/functions"
 import { renderCondition, rowFreeGrants } from "./rights/predicates"
-import { must } from "./rights/references"
-import { SIGNAL_FUNCTIONS } from "./signal/names"
 import { executeGrants } from "./sql/execute-grants"
 import type { SqlParser } from "./sql/parse"
 import type { PlpgsqlParser } from "./sql/plpgsql"
@@ -68,6 +68,8 @@ export interface RegisterWriteContract {
   function: QualifiedName
   /** Регістр з файлу: його періодичність обрізає момент запису. */
   register: ParsedObject
+  /** Скоуп каналу змін регістра (`registerChannelAccess`). */
+  channelScope: AccessContract["scope"]
   /** Носій скоупу; немає — регістр нескоуплений. */
   carrier?: PhysicalColumn
   period?: PhysicalColumn
@@ -87,6 +89,7 @@ export interface RegisterWriteContract {
  */
 export function registerWriteContracts(input: {
   access: readonly AccessContract[]
+  registers: readonly RegisterContract[]
   rights: readonly RightsContract[]
   physical: PhysicalSnapshot
   objects: readonly ParsedObject[]
@@ -94,6 +97,12 @@ export function registerWriteContracts(input: {
 }): RegisterWriteContract[] {
   const objects = new Map(input.objects.map((o) => [o.id ?? "", o]))
   const rights = new Map(input.rights.map((r) => [r.objectId, r]))
+  const channels = new Map(
+    input.registers.map((r) => [
+      r.registerId,
+      registerChannelAccess(input.access, r),
+    ])
+  )
   const reference = referenceResolver(input.objects, input.physical)
   return input.access
     .flatMap((access): RegisterWriteContract[] => {
@@ -112,6 +121,9 @@ export function registerWriteContracts(input: {
         !writesByCommandContract(right)
       )
         return []
+      const channel = channels.get(access.objectId)
+      if (channel === undefined)
+        throw new Error(`internal: no channel access on ${table.name}`)
       const { carrier, period, key, fields } = recordColumnsOf(
         register,
         table,
@@ -125,6 +137,7 @@ export function registerWriteContracts(input: {
           table,
           function: derived(table, RECORD_SET_LABELS.write),
           register,
+          channelScope: channel.scope,
           ...(carrier[0] === undefined ? {} : { carrier: carrier[0] }),
           ...(period[0] === undefined ? {} : { period: period[0] }),
           key,
@@ -665,19 +678,16 @@ function writeFunction(
     "END IF;",
   ]
 
-  const [signalKind, signalScope] =
-    carrier === undefined
-      ? [uuidLiteral(ZERO_UUID), uuidLiteral(ZERO_UUID)]
-      : [
-          uuidLiteral(must(carrier.origin.scopeKindId)),
-          `v_filter.${q(carrier.name)}`,
-        ]
   // `keepExisting` шле сигнал завжди: інакше сигнал видавав би зайнятий ключ
   // тому, хто читає вужчий обсяг.
   const signal = ifThen(
     `${MODE} = 'keepExisting' OR v_deleted + cardinality(v_updated) + v_inserted > 0`,
     [
-      `PERFORM ${relation(SIGNAL_FUNCTIONS.invalidate)}(${uuidLiteral(contract.objectId)}, ${signalKind}, ${signalScope});`,
+      registerInvalidate(
+        contract.objectId,
+        contract.channelScope,
+        (scope) => `v_filter.${q(scope.carrier)}`
+      ),
     ]
   )
 

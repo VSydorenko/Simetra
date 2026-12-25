@@ -1162,6 +1162,7 @@ export async function runStages(
   const registerWrites = rightsFunctions
     ? registerWriteContracts({
         access,
+        registers: registerUnitsInput.registers,
         rights,
         physical,
         objects: stage1.objects,
