@@ -40,7 +40,11 @@ import type {
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
 import { referenceResolver } from "./catalog-command/contracts"
-import type { VirtualTableColumn, VirtualTableContract } from "./contracts"
+import {
+  tableRights,
+  type VirtualTableColumn,
+  type VirtualTableContract,
+} from "./contracts"
 import { measureLogicalName } from "./measure-names"
 import type {
   CarrierContract,
@@ -826,7 +830,9 @@ function rightsOf(
 ): Pick<RuntimeObject, "rights"> {
   const { model } = facts
   const { contracts, objects } = model
-  const contract = contracts.rights.find((r) => r.objectId === objectId)
+  const contract = tableRights(contracts.rights).find(
+    (r) => r.objectId === objectId
+  )
   if (contract === undefined) return {}
   const main = command.table
   const carrierOf = (carrier: CarrierContract): CatalogRightsCarrier => {

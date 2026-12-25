@@ -43,6 +43,8 @@ import {
   type QualifiedName,
   type RegisterContract,
   type RightsContract,
+  tableRights,
+  type TableRightsContract,
 } from "./contracts"
 import { compareStrings } from "./diagnostics"
 import { mechanicsStandardNames } from "./mechanics-units"
@@ -504,7 +506,7 @@ export function buildMovementFunctionUnits(
     const { posting } = contract
     if (posting === undefined) continue
     const rights = must(
-      input.rights.find((r) => r.objectId === contract.objectId)
+      tableRights(input.rights).find((r) => r.objectId === contract.objectId)
     )
     const registers = movementRegisters(contract, input)
     const unit = (
@@ -663,7 +665,7 @@ export function movementRegisters(
 
 function movementFunction(
   contract: CatalogCommandContract,
-  rights: RightsContract,
+  rights: TableRightsContract,
   registers: readonly MovementRegister[],
   fn: QualifiedName,
   post: boolean,
@@ -836,7 +838,7 @@ function materialise(registers: readonly MovementRegister[]): string[] {
  */
 export function balanceCheckFunction(
   contract: CatalogCommandContract,
-  rights: RightsContract,
+  rights: TableRightsContract,
   r: MovementRegister,
   input: MovementFunctionsInput
 ): { fn: QualifiedName; sql: string } | undefined {

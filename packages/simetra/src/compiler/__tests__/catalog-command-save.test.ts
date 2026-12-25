@@ -2,6 +2,7 @@ import { objectTable } from "simetra/model"
 import { parsePlPgSQLSync } from "@libpg-query/parser"
 import { beforeAll, describe, expect, it } from "vitest"
 import type { CompileResult, CompiledModel } from "simetra/compiler"
+import { tableRights } from "../contracts"
 import {
   catalogCommandContracts,
   type CatalogCommandContract,
@@ -109,7 +110,7 @@ const at = (shape: Shape, type: string, sql: string, from = 0) =>
 const ifAt = (shape: Shape, condition: string, from = 0) =>
   at(shape, "if", `SELECT ${condition}`, from)
 const rightsOf = (model: CompiledModel, table: string) =>
-  model.contracts.rights.find(
+  tableRights(model.contracts.rights).find(
     (r) => r.objectId === contractOf(model, table).objectId
   )!
 const mainOf = (model: CompiledModel, table: string) =>

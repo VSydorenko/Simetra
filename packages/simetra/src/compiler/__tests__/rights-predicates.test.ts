@@ -2,7 +2,7 @@ import { objectTable } from "simetra/model"
 import { beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
 import { compile } from "simetra/compiler"
-import { mainTableOf, type ProjectionExtent } from "../contracts"
+import { tableRights, mainTableOf, type ProjectionExtent } from "../contracts"
 import {
   COMMAND_ACTION,
   renderCondition,
@@ -80,7 +80,9 @@ function predicatesOf(
   action: string | typeof COMMAND_ACTION,
   dml: PredicateDml = "select"
 ): RightsPredicate[] {
-  const contract = model.contracts.rights.find((c) => c.objectId === objectId)!
+  const contract = tableRights(model.contracts.rights).find(
+    (c) => c.objectId === objectId
+  )!
   const main = mainTableOf(model.physical, objectId)!
   return rightsPredicates(contract, action, main, main, dml)
 }
@@ -204,7 +206,7 @@ describe("rights predicates", () => {
       const model = await compiled(files())
       let checked = 0
       const shapes = new Set<string>()
-      for (const contract of model.contracts.rights) {
+      for (const contract of tableRights(model.contracts.rights)) {
         const main = mainTableOf(model.physical, contract.objectId)!
         const tables = model.contracts.access
           .filter((a) => a.rights?.objectId === contract.objectId)
@@ -287,7 +289,7 @@ describe("rights predicates", () => {
     for (const action of ["update", COMMAND_ACTION] as const)
       expect(predicatesOf(model, PROJECT_ID, action).filter(held)).toEqual([])
     expect(predicatesOf(model, TASK_ID, "read").filter(held)).toEqual([])
-    const project = model.contracts.rights.find(
+    const project = tableRights(model.contracts.rights).find(
       (c) => c.objectId === PROJECT_ID
     )!
     const main = mainTableOf(model.physical, PROJECT_ID)!
@@ -512,7 +514,7 @@ describe("rights predicates", () => {
   // вимір і прив'язка до контейнера.
   it("a via carrier gives its predicate on the path copy", async () => {
     const model = await compiled(viaCarriers())
-    const comment = model.contracts.rights.find(
+    const comment = tableRights(model.contracts.rights).find(
       (c) => c.objectId === COMMENT_ID
     )!
     expect(comment.ownership[0]!.via).toBeDefined()
@@ -561,7 +563,9 @@ describe("root insert is boolean", () => {
     action: string | typeof COMMAND_ACTION,
     dml: PredicateDml
   ) => {
-    const contract = model.contracts.rights.find((c) => c.kindLabel === label)!
+    const contract = tableRights(model.contracts.rights).find(
+      (c) => c.kindLabel === label
+    )!
     expect(contract.root).toBe(true)
     const main = mainTableOf(model.physical, contract.objectId)!
     return rightsPredicates(contract, action, main, main, dml)
@@ -641,7 +645,7 @@ describe("root insert is boolean", () => {
   )
 
   it("a section of the root keeps the column form for insert", () => {
-    const contract = model.contracts.rights.find(
+    const contract = tableRights(model.contracts.rights).find(
       (c) => c.kindLabel === "organization"
     )!
     const main = mainTableOf(model.physical, contract.objectId)!

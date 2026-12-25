@@ -14,7 +14,7 @@ import {
   type AccessContract,
   type Contracts,
   type QualifiedName,
-  type RightsContract,
+  type TableRightsContract,
 } from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
 import { CURRENT_PIN } from "../platform/names"
@@ -87,7 +87,7 @@ const ISSUER_REASON = "issuer"
 export interface InvitationAcceptKind extends InvitationPutKind {
   member: {
     access: AccessContract
-    rights: RightsContract
+    rights: TableRightsContract
     main: ObjectTable
     updateAction: string
   }

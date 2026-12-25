@@ -621,6 +621,19 @@ export interface RightsContract {
   system?: RightsSystemCatalog
 }
 
+/** Контракт прав об'єкта з таблицею. */
+export type TableRightsContract = RightsContract & { table: QualifiedName }
+
+/**
+ * Контракти об'єктів з таблицею — єдине місце звуження: політики, тригери,
+ * ядра команд і сигнали беруть перелік звідси, а не перевіряють таблицю самі.
+ */
+export function tableRights(
+  rights: readonly RightsContract[]
+): TableRightsContract[] {
+  return rights.filter((c): c is TableRightsContract => c.table !== undefined)
+}
+
 /**
  * Вимір доступу проєкту (`docs/architecture/rights.md`
  * «Обсяг: власність, контейнер, вимір»): довідник значень і джерело значень

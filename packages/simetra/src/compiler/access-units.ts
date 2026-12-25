@@ -34,6 +34,8 @@ import {
   type RegisterContract,
   type RightsContract,
   type UsersContract,
+  tableRights,
+  type TableRightsContract,
 } from "./contracts"
 import { compareStrings } from "./diagnostics"
 import {
@@ -731,7 +733,9 @@ export function buildAccessUnits(
   const rightsOn = hasRightsFunctions(contracts)
   const visibleUsers = hasVisibleUsers(contracts)
   const sessionUser = hasSessionUser(contracts)
-  const rightsById = new Map(contracts.rights.map((c) => [c.objectId, c]))
+  const rightsById = new Map(
+    tableRights(contracts.rights).map((c) => [c.objectId, c])
+  )
   const policyLabel = rightsPolicyLabel(contracts)
   return access
     .flatMap((contract) => {
@@ -932,7 +936,7 @@ const DML_COMMAND = {
  * — лише коренева родина в булевій формі права створення.
  */
 function writePolicies(
-  rights: RightsContract,
+  rights: TableRightsContract,
   table: ObjectTable,
   main: ObjectTable,
   names: ReturnType<typeof accessPolicyNames>,

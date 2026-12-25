@@ -384,11 +384,11 @@ export function hasUuidInParameter(unit: VerbatimUnit, name: string): boolean {
 }
 
 /** Контракт прав об'єкта, який називає `check`; одна пошукова функція для судді й `guardOf`. */
-export function checkedContract(
+export function checkedContract<C extends RightsContract>(
   check: NonNullable<SqlFunctionDeclaration["check"]>,
   objects: readonly ParsedObject[],
-  rights: readonly RightsContract[]
-): RightsContract | undefined {
+  rights: readonly C[]
+): C | undefined {
   const object = objects.find(
     (o) => o.kind === check.object.kind && o.name === check.object.name
   )

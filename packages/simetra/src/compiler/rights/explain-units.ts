@@ -19,7 +19,8 @@ import {
   type Contracts,
   type ProjectionExtent,
   type QualifiedName,
-  type RightsContract,
+  type TableRightsContract,
+  tableRights,
 } from "../contracts"
 import { CURRENT_USER, closedFunction } from "../membership-functions"
 import { executeGrants } from "../sql/execute-grants"
@@ -165,7 +166,9 @@ function explainBody(
   contracts: ExplainContracts,
   physical: PhysicalSnapshot
 ): string {
-  const rightsById = new Map(contracts.rights.map((c) => [c.objectId, c]))
+  const rightsById = new Map(
+    tableRights(contracts.rights).map((c) => [c.objectId, c])
+  )
   const context: BranchContext = {
     contracts,
     label: rightsPolicyLabel(contracts),
@@ -223,7 +226,7 @@ function explainBody(
 
 interface BranchContext {
   contracts: ExplainContracts
-  label: (predicate: RightsPredicate, contract: RightsContract) => string
+  label: (predicate: RightsPredicate, contract: TableRightsContract) => string
   visibleUsers: boolean
   /** Чи є `current_user_id()` (`hasSessionUser`): від нього залежить `publicRead`. */
   sessionUser: boolean
@@ -238,7 +241,7 @@ interface BranchContext {
  */
 function branch(
   access: AccessContract,
-  rights: RightsContract | undefined,
+  rights: TableRightsContract | undefined,
   kindLabel: string,
   main: ObjectTable,
   key: string,
@@ -320,7 +323,7 @@ function visibility(
 /** Рядки пояснення основної таблиці для користувача `subject`. */
 function explainRows(
   access: AccessContract,
-  rights: RightsContract | undefined,
+  rights: TableRightsContract | undefined,
   main: ObjectTable,
   { contracts, label, visibleUsers, sessionUser }: BranchContext,
   subject: Subject
@@ -454,7 +457,7 @@ export type SubjectRowContracts = Pick<
 export function subjectUpdatesRow(
   contracts: SubjectRowContracts,
   access: AccessContract,
-  rights: RightsContract,
+  rights: TableRightsContract,
   main: ObjectTable,
   action: string,
   user: string,
@@ -522,7 +525,7 @@ function publicReadMatch(
  */
 function predicateRow(
   predicate: RightsPredicate,
-  rights: RightsContract,
+  rights: TableRightsContract,
   policy: string,
   dimensions: ReadonlyMap<string, ExplainContracts["accessDimensions"][number]>,
   subject: Subject
@@ -536,7 +539,7 @@ function predicateRow(
 /** Рядок предиката без імені політики: предикат дії `action`. */
 function predicateMatch(
   predicate: RightsPredicate,
-  rights: RightsContract,
+  rights: TableRightsContract,
   dimensions: ReadonlyMap<string, ExplainContracts["accessDimensions"][number]>,
   subject: Subject,
   action: string
@@ -606,7 +609,7 @@ const isGrant = (condition: PredicateCondition) =>
 function grantFilter(
   predicate: RightsPredicate,
   grant: PredicateCondition,
-  rights: RightsContract,
+  rights: TableRightsContract,
   action: string
 ): string {
   const { inner, container } = extentOf(predicate)

@@ -19,11 +19,12 @@ import {
   type ChangeSignal,
 } from "simetra/model"
 import type { CompiledScopeKind } from "../compile"
-import type {
-  AccessContract,
-  Contracts,
-  QualifiedName,
-  RightsContract,
+import {
+  tableRights,
+  type AccessContract,
+  type Contracts,
+  type QualifiedName,
+  type TableRightsContract,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { hierarchyLockSql } from "../hierarchy-units"
@@ -239,7 +240,9 @@ export function buildCatalogCommandUnits(
 ): SqlUnit[] {
   const { contracts, parse } = input
   if (!hasRightsFunctions(contracts)) return []
-  const rightsById = new Map(contracts.rights.map((r) => [r.objectId, r]))
+  const rightsById = new Map(
+    tableRights(contracts.rights).map((r) => [r.objectId, r])
+  )
   const accessByTable = new Map(
     contracts.access.map((a) => [relation(a.table), a])
   )
@@ -745,7 +748,7 @@ function principalKinds(
     "contracts" | "scopeKinds" | "attributeCase"
   >,
   byObject: ReadonlyMap<string, CatalogCommandContract>,
-  rightsById: ReadonlyMap<string, RightsContract>
+  rightsById: ReadonlyMap<string, TableRightsContract>
 ): { member: CatalogCommandContract; facts: PrincipalProvisionKind }[] {
   const { contracts } = input
   return input.scopeKinds.flatMap((kind) => {
@@ -804,7 +807,7 @@ function principalKinds(
  */
 function principalGlobalOf(
   contracts: CatalogCommandInput["contracts"],
-  rightsById: ReadonlyMap<string, RightsContract>
+  rightsById: ReadonlyMap<string, TableRightsContract>
 ): PrincipalProvisionGlobal | undefined {
   const users =
     contracts.users === undefined
@@ -833,7 +836,7 @@ function principalGlobalOf(
  */
 function principalKeyLevels(
   contracts: CatalogCommandInput["contracts"],
-  rightsById: ReadonlyMap<string, RightsContract>
+  rightsById: ReadonlyMap<string, TableRightsContract>
 ): PrincipalKeyInput["levels"] {
   return contracts.rightsCatalogs.map((catalog) => {
     const assignmentsLabel = rightsById.get(
@@ -904,7 +907,7 @@ export function bodyRequires(
 }
 
 interface CoreFacts {
-  rights: RightsContract
+  rights: TableRightsContract
   access: AccessContract | undefined
   attributeCase: AttributeCase
   authorLink: (link: CarrierLink) => boolean
