@@ -72,8 +72,8 @@ const FOREIGN_EXECUTE_EXITS: readonly {
   },
   {
     param: "manual",
-    en: "A name above has a control character, shown as \\uXXXX, so no command is printed for these objects. Write it by hand, with the real name: revoke EXECUTE or the membership, give the function another owner, or set RESTRICT and JOIN of the operator to NONE",
-    uk: "Назва вище має керівний символ, показаний як \\uXXXX, тож готової команди для цих об'єктів немає. Складіть її вручну зі справжньою назвою: відкличте EXECUTE чи членство, передайте функцію іншому власнику або поставте RESTRICT і JOIN оператора в NONE",
+    en: "A name above has a control character, shown as \\uXXXX, so no command is printed for these objects. Write it by hand, with the real name: revoke EXECUTE (for PUBLIC, first grant it to the role of the program that needs the function) or the membership, give the function another owner, or set RESTRICT and JOIN of the operator to NONE",
+    uk: "Назва вище має керівний символ, показаний як \\uXXXX, тож готової команди для цих об'єктів немає. Складіть її вручну зі справжньою назвою: відкличте EXECUTE (для PUBLIC спершу дайте його ролі програми, якій функція потрібна) чи членство, передайте функцію іншому власнику або поставте RESTRICT і JOIN оператора в NONE",
   },
 ]
 

@@ -229,10 +229,17 @@ export function foreignExecuteDiagnostic(
   // Функцію самої `pg_database_owner` власник бази має як власник: `REVOKE` у
   // неї забрав би право й замінювати функцію
   const byDatabaseOwner = of("pg_database_owner")
-  const owned = [
-    ...of("owner"),
-    ...byDatabaseOwner.filter((r) => r.owner === "pg_database_owner"),
+  const owned = (from = ready) => [
+    ...of("owner", from),
+    ...of("pg_database_owner", from).filter(
+      (r) => r.owner === "pg_database_owner"
+    ),
   ]
+  /** Група рядка друкує команду, а не лише назви. */
+  const commanded = (r: ForeignExecuteRow) =>
+    r.kind === "function"
+      ? r.source !== "superuser" && r.source !== "underived"
+      : r.kind === "operator"
   return applyDiagnostic("plan.foreign-function-executable", severity, {
     count: objects.size,
     objects: block(
@@ -256,9 +263,13 @@ export function foreignExecuteDiagnostic(
       )
     ),
     owners: block(
-      owned.map((r) => `ALTER ROUTINE ${r.function} OWNER TO <new owner>;`)
+      owned().map((r) => `ALTER ROUTINE ${r.function} OWNER TO <new owner>;`)
     ),
-    definers: block(owned.filter((r) => r.definer).map((r) => r.function)),
+    definers: block(
+      owned(shown)
+        .filter((r) => r.definer)
+        .map((r) => r.function)
+    ),
     superusers: block(of("superuser", shown).map((r) => r.subject)),
     underived: block(of("underived", shown).map((r) => r.function)),
     ranges: block(objectsOf("range", shown)),
@@ -269,7 +280,7 @@ export function foreignExecuteDiagnostic(
     ),
     manual: block(
       shown
-        .filter((_, i) => !ready.includes(rows[i]!))
+        .filter((r, i) => commanded(r) && !ready.includes(rows[i]!))
         .map((r) => (r.kind === "function" ? r.function : r.object))
     ),
   })

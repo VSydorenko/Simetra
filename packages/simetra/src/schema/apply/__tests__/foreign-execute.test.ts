@@ -159,6 +159,23 @@ describe("foreignExecuteDiagnostic", () => {
     )
     for (const group of ["superusers", "underived", "ranges"])
       expect(params[group], group).toBe('"a\\u000ab"')
+    // Команди ці групи не мають і для звичайної назви, тож складати нічого
+    expect(params.manual).toBe("")
+  })
+
+  it("warns about a definer function whose name has a control character", () => {
+    const name = '"a\nb"'
+    for (const over of [
+      { source: "owner" },
+      { source: "pg_database_owner", owner: "pg_database_owner" },
+    ] as const)
+      expect(
+        paramsOf(fn({ ...over, function: name, definer: true }))
+      ).toMatchObject({
+        owners: "",
+        definers: '"a\\u000ab"',
+        manual: '"a\\u000ab"',
+      })
   })
 
   it("puts one object on one line and one command once for many subjects", () => {
