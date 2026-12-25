@@ -618,6 +618,32 @@ describe("complete of a section view over a hydration", () => {
         await settle()
       },
     ],
+    // Шапка підтверджена, тож `false` тримає лише позначка самих рядків.
+    [
+      "the header is confirmed, the lines are marked by an epoch switch",
+      false,
+      false,
+      async ({ core, fake }) => {
+        fake.epoch = OTHER
+        await core.preload(section(1), { ttlMs: 600_000 })
+        fake.epoch = EPOCH
+        const header = core.view(card(1))
+        watch(header)
+        await settle()
+        header.refresh()
+        core.view(section(1)).refresh()
+        await settle()
+        fake.epoch = null
+        core.view(section(1)).refresh()
+        await settle()
+        fake.epoch = EPOCH
+        header.refresh()
+        await settle()
+        const { objects, sections } = core.dehydrate()
+        expect(objects[TASK]!.slots).toHaveLength(1)
+        expect(sections[TASK]).toMatchObject([{ stale: true }])
+      },
+    ],
   ]
 
   it.each(cases)(
@@ -636,7 +662,6 @@ describe("complete of a section view over a hydration", () => {
     async (_, _server, _client, act) => {
       const { fake, next } = await pages(act)
       fake.hold = undefined
-      watch(next.core.view(card(1)))
       watch(next.core.view(section(1)))
       next.core.endHydration()
       await settle()
