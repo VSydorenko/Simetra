@@ -53,6 +53,10 @@ const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
 
 stubDialog()
 
+const REPLACE = {
+  replace: true,
+  still: expect.any(Function) as () => boolean,
+}
 const runtimes: DataRuntime[] = []
 afterEach(() => {
   cleanup()
@@ -244,7 +248,7 @@ describe("NewCardHost — створення", () => {
       const { id } = o.runs()[0]!
       expect(o.fake.row(TASK, id)!.values).toMatchObject({ title: "first" })
       expect(o.openCard).toHaveBeenCalledTimes(1)
-      expect(o.openCard).toHaveBeenCalledWith(TASK, id, { replace: true })
+      expect(o.openCard).toHaveBeenCalledWith(TASK, id, REPLACE)
     }
   )
 
@@ -303,16 +307,65 @@ describe("NewCardHost — створення", () => {
   })
 })
 
+describe("NewCardHost — доки картка запису вантажиться", () => {
+  it("набране в цей час лишає форму на місці; після збереження перехід питають знову", async () => {
+    const o = await opened()
+    type(o, "title", "first")
+    await save(o)
+    const still = () =>
+      (o.openCard.mock.lastCall![2] as { still(): boolean }).still()
+    expect(still()).toBe(true)
+    const early = (o.openCard.mock.lastCall![2] as { still(): boolean }).still
+    type(o, "title", "second")
+    expect(early()).toBe(false)
+    await save(o)
+    expect(o.openCard).toHaveBeenCalledTimes(2)
+    expect(still()).toBe(true)
+    // Людина пішла сама: пізнє завантаження її не повертає.
+    cleanup()
+    expect(still()).toBe(false)
+  })
+})
+
 describe("NewCardHost — наслідок невідомий", () => {
+  it("порожню форму збережено, скоуп змінено під час польоту: повтор іде з тим самим ключем", async () => {
+    const o = await opened()
+    vi.spyOn(o.fake.server, "run").mockImplementationOnce(async () => {
+      throw new CommandFailure(LOST)
+    })
+    o.wire.hold = true
+    click(o, "action.save")
+    await o.select({ org: T })
+    act(() => o.wire.release())
+    await flush()
+    expect(o.stage()).toBe("new")
+    await save(o)
+    expect(o.runs()).toHaveLength(2)
+    expect(new Set(o.runs().map(({ id }) => id)).size).toBe(1)
+  })
+
+  it("корінь скоупу: наслідок сказано і після «Скасувати показ», зберегти вдруге не можна", async () => {
+    const o = await opened({ object: "Catalog.Organization", scope: {} })
+    o.loseAnswer()
+    await save(o)
+    expect(o.stage()).toBe("final")
+    expect(o.leaves()).toBe("stay")
+    expect(o.c.textContent).toContain(en["outcome.fateUnknown"])
+    click(o, "action.dismiss")
+    expect(o.status()).toBe(en["outcome.fateUnknown"])
+    expect(o.button("action.save")).toBeUndefined()
+    expect(o.button("action.openList")).toBeDefined()
+    expect(o.leaves()).toBe("leave")
+    expect(o.runs()).toHaveLength(1)
+  })
+
   it("відповідь загублено: рядок знайдено, запис один", async () => {
     const o = await opened()
     type(o, "title", "first")
     o.loseAnswer()
     await save(o)
     expect(o.runs()).toHaveLength(1)
-    expect(o.openCard).toHaveBeenCalledWith(TASK, o.runs()[0]!.id, {
-      replace: true,
-    })
+    expect(o.openCard).toHaveBeenCalledWith(TASK, o.runs()[0]!.id, REPLACE)
   })
 
   it("доки читання не вдалось: введене видно, зберегти не можна, є «Прочитати ще раз»; вихід питає", async () => {

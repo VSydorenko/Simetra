@@ -63,6 +63,7 @@ import { viewMarkers } from "../view-markers"
 import { stateMessageKey, type DisplayState } from "../list/state-cell"
 import { useCardForm } from "./use-card-form"
 import { ExitDialog } from "./exit-dialog"
+import { takeFocus } from "./focus-handover"
 
 export interface CardHostProps {
   /** Logical object name `"<kind>.<name>"`. */
@@ -595,8 +596,11 @@ function newRecordKey(draft: FormState): MessageKey | undefined {
   if (draft.state === "saving") return "state.pending"
   if (draft.stage === "new")
     return draft.state === "failed" ? "state.failed" : undefined
-  if (draft.stage === "final")
-    return draft.created ? "state.createdUnseen" : undefined
+  if (draft.stage === "final") {
+    if (draft.created) return "state.createdUnseen"
+    // Доки відмову не знято, те саме каже вона сама.
+    return draft.error === undefined ? "outcome.fateUnknown" : undefined
+  }
   if (!draft.created) return "state.unknown"
   return draft.reread === undefined ? "state.created" : "state.createdUnread"
 }
@@ -811,6 +815,8 @@ export function CardScreen(props: {
   form: FormController
   /** What stands under the heading: the scope of a new record. */
   scope?: ReactElement
+  /** Gets the element of the card. */
+  place?: RefObject<HTMLDivElement | null>
 }): ReactElement {
   const { object, id, card, draft, form } = props
   const entry = useCatalogEntry(object)
@@ -863,7 +869,12 @@ export function CardScreen(props: {
       ? undefined
       : fields.find(({ name }) => fieldErrors[name] === error)
 
-  const root = useRef<HTMLDivElement | null>(null)
+  const ownRoot = useRef<HTMLDivElement | null>(null)
+  const root = props.place ?? ownRoot
+  useLayoutEffect(() => {
+    // Картка стала на місце форми свого запису: фокус — туди, де він був.
+    if (id !== undefined && !creating) takeFocus(object, id, root.current)
+  }, [object, id, creating, root])
   const actions = useRef<HTMLDivElement | null>(null)
   // Дія чи відкритий вибір зникли — фокус лишається в картці.
   const onFocus = useReturnFocus(() => () => [root.current])

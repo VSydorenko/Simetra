@@ -4,6 +4,7 @@ import {
   useId,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
 } from "react"
@@ -15,7 +16,7 @@ import {
   type CardReaders,
 } from "simetra/data/react"
 import { scopeFieldOf, type CatalogEntry } from "simetra/model"
-import { draftOwner } from "simetra/ui/model"
+import { draftOwner, type FormState } from "simetra/ui/model"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import { RefView, rowScopeOf } from "../fields"
 import { useTexts } from "../messages"
@@ -26,6 +27,7 @@ import { Skeleton } from "../primitives/skeleton"
 import { RefusalText } from "../refusal"
 import { useNewRecordScope } from "../selected-scope"
 import { CardScreen, cardQuery } from "./card-host"
+import { leaveFocus } from "./focus-handover"
 import { useNewCardForm } from "./use-new-card-form"
 
 export interface NewCardHostProps {
@@ -168,6 +170,13 @@ function NoForm(props: {
   )
 }
 
+/** Nothing is left to save, to answer or to tell: the card may be replaced. */
+const isSettled = ({ stage, state, edited, leftOut }: FormState) =>
+  stage === "existing" &&
+  state === "idle" &&
+  edited.size === 0 &&
+  leftOut.length === 0
+
 function NewCard(props: {
   object: string
   entry: CatalogEntry
@@ -195,15 +204,25 @@ function NewCard(props: {
 
   // Адреса запису — лише коли втрачати нічого: картка за нею монтується наново.
   const { key } = state
-  const settled =
-    state.stage === "existing" &&
-    state.state === "idle" &&
-    state.edited.size === 0 &&
-    state.leftOut.length === 0
+  const settled = isSettled(state)
+  const place = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
-    if (settled && key !== undefined)
-      navigation.openCard(object, key, { replace: true })
-  }, [settled, key, navigation, object])
+    if (!settled || key === undefined) return
+    let mounted = true
+    navigation.openCard(object, key, {
+      replace: true,
+      // Картка вантажиться, а форма ще жива: людина могла набирати далі або
+      // піти сама.
+      still: () => {
+        if (!mounted || !isSettled(form.getState())) return false
+        leaveFocus(object, key, place.current)
+        return true
+      },
+    })
+    return () => {
+      mounted = false
+    }
+  }, [settled, key, navigation, object, form])
 
   return createElement(CardScreen, {
     object,
@@ -211,6 +230,7 @@ function NewCard(props: {
     card,
     draft: state,
     form,
+    place,
     ...(scope === undefined
       ? {}
       : { scope: createElement(ScopeLine, { object, entry, scope }) }),

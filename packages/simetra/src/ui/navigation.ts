@@ -20,6 +20,17 @@ export interface ExitGuard {
   unload(): boolean
 }
 
+/** How {@link NavigationAdapter.openCard} opens the card. */
+export interface OpenCardOptions {
+  replace?: boolean
+  /**
+   * For a move the user did not start: the card is loaded first, the screen
+   * stays in use meanwhile, and the move happens only if this still says `true`
+   * right before it.
+   */
+  still?(): boolean
+}
+
 /**
  * Шов між T5 і маршрутизатором: T5 не знає TanStack Router, адаптер дає T6.
  * `object` — логічне ім'я об'єкта, `key` — ключ рядка.
@@ -29,7 +40,7 @@ export interface NavigationAdapter {
    * Opens the card of the row `key` of `object`; `replace` — in the place of
    * the current history entry, so «Back» does not return to it.
    */
-  openCard(object: string, key: string, options?: { replace?: boolean }): void
+  openCard(object: string, key: string, options?: OpenCardOptions): void
   /**
    * What opens the card of a new record of `object`; `undefined` — the
    * application has no such route, so no host offers to create one.

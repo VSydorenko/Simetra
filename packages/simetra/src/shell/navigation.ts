@@ -72,16 +72,33 @@ function blockExits(router: AnyRouter, guard: ExitGuard): () => void {
  */
 export function routerNavigation(router: AnyRouter): NavigationAdapter {
   return {
-    openCard(object, key, { replace = false } = {}) {
+    openCard(object, key, { replace = false, still } = {}) {
       const route = findRoute(router, "simetraCard", object)
       if (route === undefined) {
         throw new Error(`routerNavigation: no card route for ${object}`)
       }
-      go(router, { to: route.fullPath, params: { id: key }, replace })
+      const to = { to: route.fullPath, params: { id: key }, replace }
+      if (still === undefined) return go(router, to)
+      // Спершу код і дані картки: після зміни адреси стара форма ще стояла б у
+      // DOM, доки вони їдуть, і набране в ній зникло б без питання. Збій
+      // завантаження покаже сам перехід.
+      void router
+        .preloadRoute(to as never)
+        .catch(() => undefined)
+        .then(() => {
+          if (still()) go(router, to)
+        })
     },
     newCard(object) {
       const route = findRoute(router, "simetraNew", object)
-      return route && (() => go(router, { to: route.fullPath }))
+      if (route === undefined) return undefined
+      if (findRoute(router, "simetraCard", object) === undefined)
+        throw new Error(
+          `routerNavigation: ${object} has a route of a new record but no card route. ` +
+            "A saved record opens in its card, so an application gives both. " +
+            "Add a route with entityCardRoute of the object, or remove the one with entityNewRoute. (shell.card-route-missing)"
+        )
+      return () => go(router, { to: route.fullPath })
     },
     openList(object) {
       const route = findRoute(router, "simetraList", object)

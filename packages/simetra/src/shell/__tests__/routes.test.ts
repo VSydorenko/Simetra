@@ -952,7 +952,7 @@ describe("entityCardRoute — targets of the references", () => {
 
 describe("entityNewRoute", () => {
   /** Список, новий запис і картка над історією вікна. */
-  async function opened(withNew = true) {
+  async function opened(withNew = true, withCard = true) {
     const { app, fake, runtime, wire, holder } = harness({ create: true })
     // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
     const served = fake.server.run.bind(fake.server)
@@ -974,7 +974,9 @@ describe("entityNewRoute", () => {
       routes: (root) => [
         route(root, "/tasks", entityListRoute(entity)),
         ...(withNew ? [route(root, "/tasks/new", entityNewRoute(entity))] : []),
-        route(root, "/tasks/$id", entityCardRoute(entity)),
+        ...(withCard
+          ? [route(root, "/tasks/$id", entityCardRoute(entity))]
+          : []),
       ],
     })
     await router.load()
@@ -1006,6 +1008,7 @@ describe("entityNewRoute", () => {
     fireEvent.change(o.container.querySelector('[data-field="title"]')!, {
       target: { value: "first" },
     })
+    o.container.querySelector<HTMLElement>('[data-field="title"]')!.focus()
     act(() => void fireEvent.click(o.button(/^Save$/)!))
     await flush()
     await flush()
@@ -1016,6 +1019,10 @@ describe("entityNewRoute", () => {
     expect(
       o.container.querySelector<HTMLInputElement>('[data-field="title"]')!.value
     ).toBe("first")
+    // Фокус стояв у полі форми — стоїть у тому самому полі картки.
+    expect(document.activeElement).toBe(
+      o.container.querySelector('[data-field="title"]')
+    )
     await act(async () => {
       o.history.back()
       await new Promise((go) => setTimeout(go, 50))
@@ -1023,5 +1030,46 @@ describe("entityNewRoute", () => {
     await flush()
     expect(o.at().pathname).toBe("/tasks")
     o.history.destroy()
+  })
+
+  it("a value typed while the saved card loads stays: the form leaves only after the next save", async () => {
+    const o = await opened()
+    act(() => void fireEvent.click(o.button(/^Create$/)!))
+    await flush()
+    const title = () =>
+      o.container.querySelector<HTMLInputElement>('[data-field="title"]')!
+    fireEvent.change(title(), { target: { value: "first" } })
+    // Картка запису їде довго.
+    let arrive = () => {}
+    const preload = o.runtime.preload.bind(o.runtime)
+    const loading = new Promise<void>((resolve) => (arrive = resolve))
+    const held = vi
+      .spyOn(o.runtime, "preload")
+      .mockImplementation(async (spec) => {
+        await loading
+        return preload(spec)
+      })
+    act(() => void fireEvent.click(o.button(/^Save$/)!))
+    await flush()
+    expect(held).toHaveBeenCalled()
+    expect(o.at().pathname).toBe("/tasks/new")
+    fireEvent.change(title(), { target: { value: "second" } })
+    arrive()
+    await flush()
+    await flush()
+    expect(o.at().pathname).toBe("/tasks/new")
+    expect(title().value).toBe("second")
+    act(() => void fireEvent.click(o.button(/^Save$/)!))
+    await flush()
+    await flush()
+    expect(o.at().pathname).toMatch(/^\/tasks\/[0-9a-f-]{36}$/)
+    expect(title().value).toBe("second")
+    o.history.destroy()
+  })
+
+  it("a route of a new record without a card route names the missing route at once, not after the save", async () => {
+    vi.spyOn(console, "error").mockReturnValue()
+    const { container } = await opened(true, false)
+    expect(container.textContent).toContain("shell.card-route-missing")
   })
 })
