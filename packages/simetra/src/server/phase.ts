@@ -1052,7 +1052,7 @@ export async function runPhase(
   const locked =
     step === undefined
       ? undefined
-      : await runLockStep(tx, found, step, op, ov!, ordinal)
+      : await runLockPhases(tx, found, step, op, ov!, ordinal)
   const next = ov === undefined ? chain.own(op) : ov.next()
   if (!fullTabularArrays) await checkTabularRows(tx, found, op, next)
   // `create` версії не має, навіть коли ключ уже є в носії пакета.
@@ -1175,7 +1175,7 @@ function lockStepOf(
  * звіряє), дальший крок — з результату замка. Повертає версію рядка під
  * замком — «до» операції.
  */
-async function runLockStep(
+async function runLockPhases(
   tx: TransactionHandle,
   found: Target,
   { lock, whenPosted }: LockStep,
