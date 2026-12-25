@@ -28,7 +28,7 @@ The template ships the demo catalogs `Client` and `Country`, the warehouse
 sample (see "Try the warehouse sample"), their roles, their routes and a seed
 script. The host code does not name them: everything it knows about them is in
 `src/demo-config.ts` (the residency of objects, the page after sign-in, the
-links of the header) and `src/server/object-modules.ts` (the posting code).
+links of the header) and `src/server/object-modules.ts` (the map of object modules).
 
 ```bash
 node scripts/strip-demo.mjs
@@ -134,11 +134,26 @@ products and no stock: stock comes only from a posted receipt.
 
 1. Sign in as a user with `Administrator` or `WarehouseKeeper`.
 2. Open "Goods receipts", create a receipt with a date and a line, and save it.
-3. Post it with the `post` command. The standard card has no post button yet.
+3. Post it from the server code of the application, for example in a server
+   function; `test/warehouse.db.test.ts` runs the same commands:
+
+   ```ts
+   const runtime = await getRuntime() // src/server/runtime.ts
+   await runtime.run(claims, {
+     action: "post",
+     object: { kind: "Document", name: "GoodsReceipt" },
+     id,
+     expectedVersion,
+   })
+   ```
+
+   `simetra data-command` cannot post it: the tool does not run object modules,
+   so it refuses the object with the reason `object-module`.
 4. Create and post a goods issue the same way.
 
 Posting writes the movements that `posting.movements` of the document declares.
-`src/server/object-modules.ts` then reads the balance and refuses with
+The modules next to the documents (`GoodsReceipt.module.ts`, `GoodsIssue.module.ts`)
+then read the balance and refuse with
 `command.rejected`, `reason` `stock-shortage` and the product in `shortage`, when
 an issue takes more than there is or an undone receipt is already issued.
 

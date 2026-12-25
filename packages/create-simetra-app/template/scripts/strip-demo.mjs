@@ -31,6 +31,7 @@ const DEMO_PATHS = [
   "src/routes/products",
   "src/routes/goods-receipts",
   "src/routes/goods-issues",
+  "src/server/stock-shortage.ts",
   "scripts/seed.mjs",
 ]
 
@@ -50,8 +51,9 @@ export const NAV_LINKS: readonly { to: string; label: string }[] = []
 export const EMPTY_OBJECT_MODULES = `import type { ObjectModule } from "simetra/model"
 
 /**
- * Object modules of the application by the key "<Kind>.<Name>"; type one with
- * defineObjectModule and the entity types of generated/entities.d.ts.
+ * Object modules of the application by the key "<Kind>.<Name>". Write a module
+ * next to the metadata of its object (<Name>.module.ts) with defineObjectModule
+ * and the entity types of generated/entities.d.ts, then add it here.
  */
 export const objectModules: Readonly<Record<string, ObjectModule<object>>> = {}
 `

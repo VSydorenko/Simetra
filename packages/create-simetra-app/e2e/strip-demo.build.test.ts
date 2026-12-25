@@ -54,6 +54,7 @@ describe("template without the demo objects", () => {
       "src/routes/products",
       "src/routes/goods-receipts",
       "src/routes/goods-issues",
+      "src/server/stock-shortage.ts",
       "scripts/seed.mjs",
     ])
       expect(await exists(join(dir, gone)), gone).toBe(false)

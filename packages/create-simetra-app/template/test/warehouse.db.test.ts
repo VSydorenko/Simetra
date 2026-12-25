@@ -136,6 +136,31 @@ describe("warehouse sample", () => {
     ])
   }, 60_000)
 
+  it("refuses to save a posted receipt below what is already issued", async () => {
+    const item = await product()
+    const receipt = await posted(RECEIPT, item, "3")
+    await posted(ISSUE, item, "2")
+    const [line] = await query(
+      "SELECT l.id, d.version::int FROM app.goods_receipt_lines l JOIN app.goods_receipt d ON d.id = l.parent_id WHERE d.id = $1",
+      [receipt]
+    )
+    await expect(
+      keeper.run({
+        action: "update",
+        object: RECEIPT,
+        id: receipt,
+        expectedVersion: line.version,
+        tabularSections: {
+          lines: [{ ref: line.id, product: item, quantity: "1" }],
+        },
+      })
+    ).rejects.toMatchObject(shortageOf(item))
+    expect(await movementsOf(item)).toEqual([
+      { movement_type: "Expense", quantity: 2 },
+      { movement_type: "Receipt", quantity: 3 },
+    ])
+  }, 60_000)
+
   it("refuses to undo a receipt whose goods are already issued", async () => {
     const item = await product()
     const receipt = await posted(RECEIPT, item, "3")
