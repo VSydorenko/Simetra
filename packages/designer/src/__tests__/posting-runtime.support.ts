@@ -37,15 +37,20 @@ import {
   reportNoteBlock,
 } from "../../../simetra/src/compiler/__tests__/fixtures/posting-k3"
 import { profileLayer, signUp } from "../../../simetra/test/support"
-import { seedRuntimeActor, seedUnderMaintenance } from "./support/db"
+import {
+  seedMember,
+  seedRuntimeActor,
+  seedUnderMaintenance,
+} from "./support/db"
 import { heldTarget, runtime, type Env } from "./tenant-creation.support"
 
 /**
  * Спільне для DB-кейсів рантайму проведення: фікстура проведення
  * плюс тестовий документ `Entry` з регістром залишків `LedgerBal`
  * (вимір кожного типу, що має пройти `ctx.balances` без втрат), ціль із
- * закоміченою моделлю й два актори одного тенанта: `w` проводить і править
- * (без `unpost`), `c` ще й скасовує проведення. Усе тестове — тут, а не у
+ * закоміченою моделлю й актори одного тенанта: `w` проводить і править
+ * (без `unpost`), `c` ще й скасовує проведення та позначає, `m` лише позначає
+ * (без `unpost`), `u` — як `c`, але без позначки. Усе тестове — тут, а не у
  * спільній фікстурі проведення: її дефолти бережуть інші тести.
  */
 
@@ -224,7 +229,7 @@ export async function postingRuntimeFiles(
 
 /**
  * Ціль моделі рантайму проведення: `heldTarget` з дозволеною діагностикою
- * `rights.scope-kind-unread` (вид `crew` фікстури проведення) і двома акторами
+ * `rights.scope-kind-unread` (вид `crew` фікстури проведення) і акторами
  * тенанта; тенант — `users.org`. `layers` — доповнення одного файлу тестів.
  */
 export const heldPostingTarget = (...layers: Layer[]) =>
@@ -256,7 +261,15 @@ export const heldPostingTarget = (...layers: Layer[]) =>
             [randomUUID(), w.org, member, archetype]
           )
       })
-      return { w: w.user, c, org: w.org }
+      const only = async (...archetypes: string[]) =>
+        (await seedMember(owner, [w.org], archetypes)).user
+      return {
+        w: w.user,
+        c,
+        m: await only(REPORT_MARKER_ID, REGION_READER_ID),
+        u: await only(REPORT_CONTROLLER_ID, REGION_READER_ID),
+        org: w.org,
+      }
     },
     ["rights.scope-kind-unread"]
   )

@@ -988,6 +988,14 @@ function operationsOf(
             ...(functions.markTargets === undefined
               ? {}
               : { targets: functions.markTargets }),
+            ...(contract.posting === undefined
+              ? {}
+              : {
+                  lock: target(
+                    contract.posting.functions.markLock,
+                    actions.markDeletion
+                  ),
+                }),
           },
         }),
     ...(functions.delete === undefined || actions.delete === undefined

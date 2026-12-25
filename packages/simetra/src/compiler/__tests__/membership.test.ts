@@ -554,6 +554,7 @@ describe("scope pin in the tenant boundary (Р-F1-3, Р-F1-4)", () => {
         "SELECT f.value",
         "FROM app.org_ids() AS f(value)",
         `WHERE rights_scope_set.p_scope_kind = '${uuid(80)}'::uuid`,
+        "  AND f.value IS NOT NULL",
         `  AND (${PIN} IS NULL OR f.value = ${PIN})`,
         "$simetra$;",
       ].join("\n")
@@ -671,6 +672,7 @@ describe("scope pin in the tenant boundary (Р-F1-3, Р-F1-4)", () => {
         "SELECT f.value",
         "FROM public.org_ids() AS f(value)",
         `WHERE rights_scope_set_live.p_scope_kind = '${ORG_KIND_ID}'::uuid`,
+        "  AND f.value IS NOT NULL",
         `  AND (${PIN} IS NULL OR f.value = ${PIN})`,
         "$simetra$;",
       ].join("\n")

@@ -592,8 +592,13 @@ export const runtimeOperationsSchema = z.strictObject({
     .optional(),
   // `targets` — функція переліку підлеглих рядків, чию позначку ще треба
   // змінити; лише в довідника, що має підлеглі. Без поля позначка не поширюється.
+  // `lock` — ядро фази замка документа з рухами: під ним судять, чи скасовувати
+  // проведення.
   markDeletion: runtimeCommandTargetSchema
-    .extend({ targets: qualifiedNameSchema.optional() })
+    .extend({
+      targets: qualifiedNameSchema.optional(),
+      lock: runtimeCommandTargetSchema.optional(),
+    })
     .optional(),
   delete: runtimeCommandTargetSchema.optional(),
   // Лише в об'єкта з умовним `publicRead` (Р-D1-11).

@@ -656,6 +656,7 @@ export function commandsCases(
         fate: "not_applied",
         code: "command.forbidden",
         reason: "no-right",
+        operation: "update",
       })
       const failed = statements.filter((s) => s.failed !== undefined)
       expect(failed).toHaveLength(1)
@@ -887,6 +888,7 @@ export function commandsCases(
         fate: "not_applied",
         code: "command.forbidden",
         reason: "no-right",
+        operation: "update",
       })
       expect(await rowOf(TICKET_TABLE, away.ticket)).toMatchObject({
         description: "",

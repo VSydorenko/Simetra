@@ -10,7 +10,7 @@ Spec: П4-B `23821e1c7:docs/superpowers/specs/2026-11-05-p4-b-client-data-design
 власну ([модель інтерфейсу](../superpowers/specs/2026-11-26-ui-model-design.md)
 §5.1). Записувач T4 мав лише окремі методи (`update`, `create`,
 `markDeletion`), а проведення додає `post`, `unpost` і пакети `[update,
-post]`, `[create, post]`, `[unpost, markDeletion]` (`docs/architecture/posting.md`
+post]`, `[create, post]` (`docs/architecture/posting.md`
 «Операції й пакет»), власні дії — `customAction` (#816). Модуль команд T5,
 що розгалужується за методами записувача, змінювався б з кожною новою дією.
 Склад пакета залежить від стану рядка (проведений документ) і фактів об'єкта
@@ -56,6 +56,6 @@ post]`, `[create, post]`, `[unpost, markDeletion]` (`docs/architecture/posting.m
 блок К6a ([П4-C](../superpowers/specs/2026-12-05-p4-c-posting-design.md) §3).
 Не додавати публічного `batch(ops)` і не збирати масив операцій поза
 функцією пакета: це закриває правило форми (П4-B §7.1 «Пакет команди»).
-Грубий `useCan` не бачить права `unpost`, потрібного пакетам `[unpost,
-markDeletion]` і `[update, post]` над проведеним документом; точне —
+Грубий `useCan` не бачить права `unpost`, потрібного позначці видалення й пакету
+`[update, post]` над проведеним документом; точне —
 рядковий обчислювач #589.

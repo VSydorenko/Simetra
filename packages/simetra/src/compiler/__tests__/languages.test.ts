@@ -40,19 +40,29 @@ describe("languages catalog role refusals (Р-B2-2)", () => {
     expect(result.diagnostics).toEqual([])
   })
 
+  it("refuses a second catalog with the role and names the first file", async () => {
+    const other = "catalogs/Other/Other.meta.json"
+    const { diagnostics } = await compile(
+      metaFiles(
+        base({
+          [other]: catalog("Other", { role: "languages", numbering: FORM }),
+        })
+      )
+    )
+    expect(
+      diagnostics.map((d) => [d.code, d.file, d.pointer, d.severity, d.params])
+    ).toEqual([
+      [
+        "catalog.role-duplicate",
+        other,
+        "/role",
+        "error",
+        { name: "Other", role: "languages", firstFile: FILE },
+      ],
+    ])
+  })
+
   it.each<[string, Record<string, unknown>, string, string, string]>([
-    [
-      "a second languages catalog",
-      base({
-        "catalogs/Other/Other.meta.json": catalog("Other", {
-          role: "languages",
-          numbering: { numberLength: 12, autonumber: false },
-        }),
-      }),
-      "languages.catalog-duplicate",
-      "catalogs/Other/Other.meta.json",
-      "/role",
-    ],
     [
       "a scoped catalog",
       base({
