@@ -49,6 +49,7 @@ Mechanisms touched: [Читання даних](../../architecture/data-read.md)
 | `runtime.report(session, request)` | API T3 | Р1 | Р2, Р7, інструмент агента | §5.4 |
 | головний реквізит виду | реєстр видів | Р1 | каталог, пошук, список, картка, #1381 | §5.5 |
 | початок дня й «сьогодні» в поясі проєкту | вираз SQL, `period.ts` | Р1 | віртуальні таблиці, Р4б | §5.4 |
+| вибраний період і його дати | тип і функція T0, `period-selection.ts` | #1486 | Р1–Р3, #1378 | §5.4 |
 | дія `use` | реєстр видів | Р1 | Р2 (підказка меню) | §6 |
 | частина запиту клієнта й `useReport` | дріт, API T4 | Р2 | Р3, Р7, застосунок | §5.6 |
 | таблиця результату T5 | компонент T5 | Р2 | #775, #1378 | §5.6 |
@@ -212,9 +213,10 @@ Mechanisms touched: [Читання даних](../../architecture/data-read.md)
 ніколи за часом: `opening` — на початок, `closing` — на кінець періоду звіту. До
 Р8 звіт із залишком і групою за періодом — відмова.
 
-**Період.** Межу дня й «сьогодні» рахує база в поясі проєкту, виразом
+**Період.** Межу дня рахує база в поясі проєкту, виразом
 власника `packages/simetra/src/model/physical/period.ts`: `from` — початок дня, `to` —
-остання мікросекунда дня. `named` розкривається від часу транзакції. Моменти
+остання мікросекунда дня. `named` розкриває в дати `periodDates` (T0,
+`packages/simetra/src/model/runtime/period-selection.ts`) від часу транзакції; SQL для назв немає. Моменти
 входять у зліпок.
 
 **Відбори** ставляться над функцією віртуальної таблиці, до згортання, тож
@@ -394,7 +396,7 @@ interface ReportApplied {
     operations: ReportVariantOperation[]
   }
   type ReportVariantOperation =
-    | { op: "period"; period: ReportPeriod }
+    | { op: "period"; period: PeriodSelection }
     | { op: "order"; order: ReportOrder[] }
     | { op: "hide"; target: string } // показник, група чи відбір
     | { op: "move"; target: string; after?: string } // показник чи група
