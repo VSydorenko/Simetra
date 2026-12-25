@@ -327,9 +327,8 @@ system rights catalogs and tenant creation: a scope root whose creator gets a
 `rootCreator` role, with `creatorMember`; `references/people-and-rights.md` §
 "Personal documents (`personalVariants`)").
 
-Whether a screen offers an action — `useCan` and its four answers (`allowed`, `denied`,
-`awaiting-snapshot`, `server-decides`):
-`references/people-and-rights.md` § "Rights in the client: `useCan`".
+Whether a screen offers an action — `useCan` and its answers (`allowed`, `denied`, `awaiting-snapshot`,
+`server-decides`): `references/people-and-rights.md` § "Rights in the client: `useCan`".
 Your own form instead of the standard card, with lines: `references/own-form.md`.
 
 ```json simetra:add

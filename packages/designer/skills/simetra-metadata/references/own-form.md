@@ -37,12 +37,12 @@ export function openNewDocument(
         tabularSections: entry.tabularSections.map(({ name }) => name),
       }),
     writer: {
-      create: (key, values, tabularSections) =>
+      create: (key, content) =>
         writer.perform(
           object,
           "create",
           { new: true, ...(key === undefined ? {} : { key }) },
-          { values, tabularSections }
+          content
         ),
       update: (key, values, base) => writer.update(object, key, values, base),
       defaults: () => writer.defaults(object),
@@ -55,7 +55,8 @@ export function openNewDocument(
   root of a scope kind, take no `scope`.
 - `open` must name every tabular section of the object. A reader that leaves one
   out is an error, `ui.new-record-section-not-read`.
-- Pass `tabularSections` of `create` on as it is, `undefined` too.
+- Pass `content` of `create` to `perform` unchanged: it holds the header values
+  and the lines. Do not call `writer.create` here, it takes no lines.
 
 In React open the form once with `useState(() => openNewDocument(…))` and read it
 with `useSyncExternalStore(form.subscribe, form.getState, form.getState)`. Another
