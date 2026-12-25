@@ -381,19 +381,10 @@ function checkUsersCatalogs(
   model: ModelStageResult
 ): Diagnostic[] {
   const found: Diagnostic[] = []
-  const first = usersCatalogOf(objects)
   for (const object of objects) {
     const data = object.data as Catalog
     if (data.role !== "users") continue
     const name = object.name
-    if (object !== first) {
-      found.push(
-        diagnostic("users.catalog-duplicate", object.file, "/role", {
-          name,
-          firstFile: first!.file,
-        })
-      )
-    }
     if (data.scope !== undefined && data.scope !== NO_SCOPE) {
       found.push(
         diagnostic("users.scope-not-none", object.file, "/scope", { name })
@@ -444,14 +435,6 @@ function checkLanguagesCatalogs(
     const { name, file } = object
     const def = KIND_REGISTRY[object.kind]
     const data = object.data as Catalog
-    if (object !== first) {
-      found.push(
-        diagnostic("languages.catalog-duplicate", file, "/role", {
-          name,
-          firstFile: first!.file,
-        })
-      )
-    }
     if (
       def.requiredScope?.(object.data) === "none" &&
       data.scope !== undefined &&
@@ -560,8 +543,9 @@ const CLOSED_CATALOG_REFERENCES: ReadonlySet<ReferenceRole> =
   ])
 
 /**
- * Довідники, чию форму задає роль (спека налаштувань інтерфейсу §5.7):
- * щонайбільше один на роль, і посилань інших метаданих, крім дозволених, немає.
+ * Факти ролі довідника: з `oncePerProject` — щонайбільше один на роль, а на
+ * довідник, чию форму задає роль (спека налаштувань інтерфейсу §5.7), посилань
+ * інших метаданих, крім дозволених, немає.
  * Індекс посилань тримає лише імена об'єктів у файлах об'єктів і проєкту, тож
  * окремо судяться таблиця за фізичним іменем і перевірка декларації функції.
  */
@@ -2544,6 +2528,9 @@ function checkPosting(
         if (!parsed.ok) return undefined
         let valid = true
         walkExpr(parsed.expr, (node) => {
+          if (node.type === "name") {
+            throw new Error("internal: bare name in a movement expression")
+          }
           const code =
             fromDocument && node.type === "field" && node.base === "row"
               ? "posting.row-in-document-source"

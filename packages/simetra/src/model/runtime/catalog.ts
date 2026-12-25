@@ -14,6 +14,7 @@ import {
   isStandardCommandOperation,
   type StandardCommandOperation,
 } from "./operation"
+import { reportIssues, runtimeReportSchema } from "./catalog-report"
 import { VIRTUAL_TABLE_KINDS, type RegisterReadQuery } from "./read"
 import { sameValue } from "./same-value"
 
@@ -592,8 +593,13 @@ export const runtimeOperationsSchema = z.strictObject({
     .optional(),
   // `targets` — функція переліку підлеглих рядків, чию позначку ще треба
   // змінити; лише в довідника, що має підлеглі. Без поля позначка не поширюється.
+  // `lock` — ядро фази замка документа з рухами: під ним судять, чи скасовувати
+  // проведення.
   markDeletion: runtimeCommandTargetSchema
-    .extend({ targets: qualifiedNameSchema.optional() })
+    .extend({
+      targets: qualifiedNameSchema.optional(),
+      lock: runtimeCommandTargetSchema.optional(),
+    })
     .optional(),
   delete: runtimeCommandTargetSchema.optional(),
   // Лише в об'єкта з умовним `publicRead` (Р-D1-11).
@@ -919,10 +925,13 @@ export const runtimeCatalogSchema = z
     rightsSets: z.array(catalogRightsSetSchema).optional(),
     /** Серверний розділ: регістри для читання залишку. */
     registers: z.array(runtimeRegisterSchema).optional(),
+    /** Немає в проєкті без звітів. */
+    reports: z.array(runtimeReportSchema).optional(),
     objects: z.array(runtimeObjectSchema),
   })
   .superRefine((catalog, ctx) => {
     registerIssues(catalog.registers ?? [], catalog.objects, ctx, ["registers"])
+    reportIssues(catalog.reports ?? [], catalog.registers ?? [], ctx)
     // Довідник членства кореня — об'єкт цього каталогу з фактами членства:
     // інакше T3 не мав би, за чим перевірити `creatorMember`.
     catalog.objects.forEach((object, index) => {

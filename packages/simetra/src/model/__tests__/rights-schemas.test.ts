@@ -76,11 +76,14 @@ describe("custom actions", () => {
     for (const kind of METADATA_KINDS) {
       const def = KIND_REGISTRY[kind]
       const shape = (def.schema as z.ZodObject).shape
-      expect("customActions" in shape, kind).toBe(def.rightsExtents.length > 0)
+      // Контракт без таблиці (звіт) має лише дію виду: кастомна дія — право на
+      // операцію над рядком, а рядків там немає (спека звітів §6).
+      const custom = def.rightsExtents.length > 0 && def.materializes !== "none"
+      expect("customActions" in shape, kind).toBe(custom)
       expect(
         def.idElementFields?.includes("customActions") === true,
         kind
-      ).toBe(def.rightsExtents.length > 0)
+      ).toBe(custom)
     }
   })
 })

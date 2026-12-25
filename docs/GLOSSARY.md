@@ -727,7 +727,7 @@
 **Команда CLI** — підкоманда бінарника `simetra` (`compile`, `introspect`, `init`).
 *Avoid:* «команда» без уточнення (це запис через `runCommand`)
 
-**Операція** — вхід T0 з полем `action` (`create`, `update`, `markDeletion`).
+**Операція** — вхід T0 з полем `action` (`create`, `update`, `markDeletion`, `post`, `unpost` та інші — `operationSchema`).
 
 **`runCommand`** — єдиний вхід T3 на запис: claims → `SET LOCAL ROLE simetra_command` → фази → COMMIT.
 *See:* ADR-0024
@@ -1150,7 +1150,7 @@
 **Хост сторінки** — компонент T5 стандартного екрана (`ListHost`, `CardHost`, пікер, діалог), вигляд якому дає `simetra/ui/styles.css`; завжди з уточненням.
 *Avoid:* «хост» без уточнення
 
-**Маршрут з одного рядка** — `entityListRoute` / `entityCardRoute` T6: сторінка як один рядок з параметрами.
+**Маршрут з одного рядка** — `entityListRoute` / `entityCardRoute` / `entityNewRoute` T6: сторінка як один рядок з параметрами.
 
 **Адаптер навігації** — інтерфейс T5 `NavigationAdapter`; реалізація на TanStack Router — у T6.
 *See:* ADR-0010

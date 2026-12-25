@@ -123,6 +123,7 @@ type Phase =
   | { readonly stage: "existing"; readonly form: ExistingForm }
   | {
       readonly stage: "final"
+      readonly created: boolean
       readonly key?: string
       /** The runtime was closed or the access withdrawn: nothing is shown. */
       readonly purged?: true
@@ -297,7 +298,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
     apply({ type: "reset" })
     under = NOTHING
     hold(undefined)
-    enterPhase({ stage: "final", purged: true })
+    enterPhase({ stage: "final", created: false, purged: true })
   }
 
   /** A close drops the own refusal out of the journal: the form ends with it. */
@@ -344,7 +345,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         // Читати рядок не можна: послані значення тепер — чужі дані.
         under = NOTHING
         forget()
-        enterPhase({ stage: "final", key })
+        enterPhase({ stage: "final", created: true, key })
       })
       return
     }
@@ -525,7 +526,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
           return wrote(undefined, { generation, sent, values, lines })
         if (status.state === "unknown") {
           unsure = true
-          if (key === undefined) return enterPhase({ stage: "final" })
+          if (key === undefined)
+            return enterPhase({ stage: "final", created: false })
         }
         const exists = "reason" in error && error.reason === "exists"
         if (key !== undefined && (unsure || exists)) check(false)
@@ -568,7 +570,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
     under = { values, lines }
     if (known === undefined) {
       forget()
-      return enterPhase({ stage: "final" })
+      return enterPhase({ stage: "final", created: true })
     }
     check(true, known)
   }
@@ -712,6 +714,7 @@ export function newRecord(ports: NewRecordPorts): FormController {
         : undefined
     const state: FormState = Object.freeze({
       stage: now.stage satisfies FormStage,
+      created: now.stage !== "new" && now.created,
       key:
         now.stage === "checking"
           ? now.created

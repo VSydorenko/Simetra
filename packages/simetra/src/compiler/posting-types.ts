@@ -117,6 +117,8 @@ function inferNode(
       return { kind: "numeric", integer: true }
     case "field":
       return ctx.typeOf(expr)
+    case "name":
+      throw new Error("internal: bare name in a movement expression")
     case "sum": {
       // sum() додає числа: над булевим чи текстом SQL упаде або порахує не
       // те, хоч би поле, куди ляже результат, мало той самий тип.

@@ -81,7 +81,9 @@ export interface HookContext {
    */
   read<Q extends ServerReadQuery>(query: Q): Promise<ReadResultOf<Q>>
   /**
-   * Refuses the command with `command.rejected`, `reason` = `code`. `shortage`
+   * Refuses the command with `command.rejected`, `reason` = `code`,
+   * `operation` = the operation of the phase of this hook (`unpost` in
+   * `undoPosting`, also when a deletion mark starts it). `shortage`
    * names the register key and resource that fell short
    * (`docs/architecture/posting.md` «Події й читання для контролю»). T3 checks
    * it against the catalog: a register the document moves with a `balance`

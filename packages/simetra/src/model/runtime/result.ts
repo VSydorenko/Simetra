@@ -92,8 +92,8 @@ export const runOperationResultSchema = <Row extends z.ZodType>(row: Row) =>
      * The version the row had before the operation: the version under the lock
      * of its first phase, so a foreign change between the client's read and an
      * `update` by fields shows here. In a batch it is the version the earlier
-     * operation of the same row left; reopening a posted document does not
-     * change it. `null` for an action without a version before it
+     * operation of the same row left; reopening a posted document or
+     * unposting it for a deletion mark does not change it. `null` for an action without a version before it
      * (`ACTIONS_WITHOUT_PREVIOUS_VERSION`). It is only in the result: not in
      * `changes`, signals or hook arguments.
      */

@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import type { CompileResult, CompiledModel } from "simetra/compiler"
+import { tableRights } from "../contracts"
 import { objectTable, type Dml } from "simetra/model"
 import { rightsCheck } from "../catalog-command/rights-check"
 import { HIERARCHY_LOCK_SPACE } from "../hierarchy-units"
@@ -76,7 +77,7 @@ const ifAt = (shape: Shape, condition: string, from = 0) =>
 const mainOf = (model: CompiledModel, table: string) =>
   objectTable(model.physical.tables.find((t) => t.name === table)!)
 const rightsOf = (model: CompiledModel, table: string) =>
-  model.contracts.rights.find(
+  tableRights(model.contracts.rights).find(
     (r) => r.objectId === mainOf(model, table).origin.objectId
   )!
 const context = (action: string, label: string) =>

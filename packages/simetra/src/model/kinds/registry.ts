@@ -21,6 +21,7 @@ import { interfaceComponentKind } from "./interface-component"
 import { informationRegisterKind } from "./information-register"
 import { numeratorKind } from "./numerator"
 import { pgEnumKind } from "./pg-enum"
+import { reportKind } from "./report"
 import { rightsSetKind } from "./rights-set"
 import { roleKind } from "./role"
 import type { KindDefinition } from "./standard"
@@ -82,6 +83,7 @@ export {
   tabularParentColumn,
   versionColumn,
   type FoundElementReference,
+  type FoundFormula,
   type FoundProjectReference,
   type FoundReference,
   type IdentifiedElement,
@@ -120,6 +122,7 @@ export const KIND_REGISTRY: Readonly<Record<MetadataKind, KindDefinition>> = {
   Numerator: numeratorKind,
   InterfaceComponent: interfaceComponentKind,
   Subsystem: subsystemKind,
+  Report: reportKind,
 }
 
 const KINDS_BY_DIR = new Map(

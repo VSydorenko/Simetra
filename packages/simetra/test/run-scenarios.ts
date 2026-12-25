@@ -170,7 +170,14 @@ export const RUN_SCENARIOS: readonly RunScenario[] = [
     name: "[markDeletion] of a posted document",
     given: "posted",
     batch: [{ ...mark, ...own }],
-    expected: { refusal: invalid("posted") },
+    expected: { state: "marked", value: "old" },
+  },
+  {
+    name: "[markDeletion] of a posted document after a foreign change",
+    given: "posted",
+    foreign: true,
+    batch: [{ ...mark, ...own }],
+    expected: { refusal: VERSION },
   },
   {
     name: "[markDeletion] with mark false of a posted document",
@@ -219,6 +226,14 @@ export const RUN_SCENARIOS: readonly RunScenario[] = [
     given: "posted",
     hookRefuses: true,
     batch: [unpost, mark],
+    expected: { refusal: SHORTAGE },
+  },
+
+  {
+    name: "[markDeletion] of a posted document the hook refuses",
+    given: "posted",
+    hookRefuses: true,
+    batch: [{ ...mark, ...own }],
     expected: { refusal: SHORTAGE },
   },
 

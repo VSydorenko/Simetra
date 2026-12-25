@@ -3,6 +3,7 @@ export type { SimetraRouterContext } from "./context"
 export {
   entityCardRoute,
   entityListRoute,
+  entityNewRoute,
   type EntityListRouteOptions,
 } from "./routes"
 export { routerNavigation } from "./navigation"

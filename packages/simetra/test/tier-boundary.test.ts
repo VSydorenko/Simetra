@@ -1094,6 +1094,59 @@ describe("tier zones", () => {
     })
   })
 
+  describe("T5 local dates", () => {
+    const local = async (code: string, file: string) =>
+      (await byRule("no-restricted-syntax", code, file)).filter((m) =>
+        m.includes("t5.local-date")
+      )
+    const read = (expression: string) =>
+      `export const f = (at: any) => ${expression}\n`
+
+    it.each([
+      "at.getHours()",
+      "at.getFullYear()",
+      "at.getMonth()",
+      "at.getDate()",
+      "at.getDay()",
+      "at.getMilliseconds()",
+      "at.getTimezoneOffset()",
+      "at.setHours(0, 0)",
+      "at.toLocaleString()",
+      "at.toLocaleDateString('uk')",
+      "at.toLocaleTimeString()",
+      "at.toDateString()",
+      "at.toTimeString()",
+      "at?.getMinutes()",
+      'at["getSeconds"]()',
+      "(({ getHours }) => getHours)(at)",
+    ])("refuses %s", async (expression) => {
+      for (const file of [
+        "src/ui/__fixture.ts",
+        "src/ui/fields/__fixture.tsx",
+        "src/ui/model/__fixture.ts",
+      ]) {
+        const msgs = await local(read(expression), file)
+        expect(msgs, file).toHaveLength(1)
+        for (const part of ["Rule: ", "Fix: ", "momentToZonedTime"])
+          expect(msgs[0]).toContain(part)
+      }
+      expect(
+        await local(read(expression), "src/ui/__tests__/__fixture.ts")
+      ).toEqual([])
+    })
+
+    it.each([
+      "at.getUTCHours()",
+      "at.getTime()",
+      "at.toISOString()",
+      "Date.now() - at",
+      "at.getDataset()",
+      "({ getHours: at })",
+    ])("allows %s", async (expression) => {
+      expect(await local(read(expression), "src/ui/__fixture.ts")).toEqual([])
+    })
+  })
+
   // Вхід `simetra/ui/model` — модулі форми без React: хости беруть його лише
   // пакетним шляхом, а з T4 він не дістає записувача.
   describe("T5 model zone", () => {

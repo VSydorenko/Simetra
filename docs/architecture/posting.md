@@ -34,7 +34,7 @@
 Дріт має `post` і `unpost` без значень (`operationSchema`,
 `packages/simetra/src/model/runtime/operation.ts`; варіанти позиційні, новий —
 лише в кінець). «Записати й провести» — пакет `[update, post]` чи `[create,
-post]`; позначка проведеного — `[unpost, markDeletion]`.
+post]`; позначка проведеного — одна операція `markDeletion`.
 
 **Версія в пакеті** (`packages/simetra/src/server/batch-version.ts`): один носій
 на `run` (`Chain`) — мапа «ключ → {версія, `verified`}»; фази беруть версію через
@@ -74,7 +74,13 @@ post]`; позначка проведеного — `[unpost, markDeletion]`.
 відмова `reopen-without-post`; інакше `<doc>_reopen` під контекстом `unpost`
 знімає ознаку без події, рухи лишає. Тож зміна проведеного вимагає права
 `unpost`, а `posting` перепроведення бачить ключі старих і нових рухів.
-Межі пакета й `ctx.run` рахують операції, а не фази замка й відкриття.
+**Позначка проведеного** ([ADR-0215](../adr/0215-deletion-mark-unposts.md)): `markDeletion` з `mark: true`
+починається ядром `<doc>_mark_lock` з контекстом `markDeletion`. Проведений рядок під
+замком проходить звичайну фазу `unpost` (`runPostingPhase`) — право `unpost`, рухи,
+`undoPosting`, — а далі фазу позначки. `mark: false` замка не бере й проведення не
+чіпає. Операція одна: одна відповідь і один запис набору змін; версію кожної фази дає
+носій, «до» — версія під замком.
+Межі пакета й `ctx.run` рахують операції, а не фази замка, відкриття й скасування.
 Пакет клієнта складає функція пакета записувача T4 за тими самими фактами
 об'єкта: `update` через `perform` над проведеним рядком об'єкта з повторним
 відкриттям доповнюється `post` ([запис даних клієнта](client-write.md) «Пакет
@@ -82,7 +88,7 @@ post]`; позначка проведеного — `[unpost, markDeletion]`.
 
 ## Ядра проведення
 
-`<doc>_post`, `<doc>_unpost`, `<doc>_reopen`, `<doc>_lock` (`postingKernels`,
+`<doc>_post`, `<doc>_unpost`, `<doc>_reopen`, `<doc>_lock`, `<doc>_mark_lock` (`postingKernels`,
 `packages/simetra/src/compiler/catalog-command/units.ts`) — на частинах
 [ядра запису](write-core.md): контекст, замок під RLS, версія (без неї — лише `lock` операції
 за полями), право тими самими предикатами. `post` бере `FOR UPDATE`,
@@ -189,7 +195,8 @@ post]`; позначка проведеного — `[unpost, markDeletion]`.
   каскаду; стан шапки читається з `FOR KEY SHARE`;
 - `TRUNCATE` шапки, ТЧ і таблиць рухів відхиляє `BEFORE TRUNCATE`-тригер.
 
-Порушення — `document.posted` → `command.invalid` `reason: "posted"`. Режиму
+Порушення — `document.posted` → `command.invalid` `reason: "posted"`; ту саму відмову
+дає ядро позначки на `mark: false` проведеного й на виклик повз T3. Режиму
 імпорту немає: запис повз `runCommand` пише непроведену шапку, ТЧ і рухи,
 потім ставить `posted = true` під контекстом команди `post` з коренем документа.
 
