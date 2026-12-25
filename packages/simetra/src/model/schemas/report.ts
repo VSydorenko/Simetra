@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { ExprForm } from "../posting"
-import { reportBodyShape } from "../runtime/report"
+import { REPORT_SCALE_MAX, reportBodyShape } from "../runtime/report"
 import {
   elementNameSchema,
   metadataIdSchema,
@@ -87,10 +87,24 @@ export const reportDerivedMeasureSchema = z.strictObject({
   formula: z.string().min(1).meta({
     description: "Arithmetic over the names of measures of this report.",
   }),
-  scale: z.int().nonnegative().optional().meta({
-    description:
-      "Decimal places of the result; required for a formula with a division.",
-  }),
+  // Частка в Postgres має щонайбільше 1 000 точних знаків, а кожна клітинка
+  // несе їх усі: без межі відповідь росла б, а цифри в кінці були б хибні.
+  scale: z
+    .int()
+    .nonnegative()
+    .superRefine((scale, ctx) => {
+      if (scale > REPORT_SCALE_MAX) {
+        ctx.addIssue({
+          code: "custom",
+          message: `scale of a measure is at most ${REPORT_SCALE_MAX}`,
+          params: { rule: "report.formula-scale" },
+        })
+      }
+    })
+    .optional()
+    .meta({
+      description: `Decimal places of the result, at most ${REPORT_SCALE_MAX}; required for a formula with a division or with a measure over a resource without a declared scale.`,
+    }),
 })
 
 export const reportMeasureSchema = z.union(

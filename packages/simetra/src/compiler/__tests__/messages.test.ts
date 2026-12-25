@@ -2660,3 +2660,14 @@ describe("introspect.definer-* codes", () => {
     expect(MESSAGES[code].hint, code).toBeDefined()
   })
 })
+
+describe("report.formula-scale", () => {
+  it.each(["en", "uk"] as const)("%s tells its three causes apart", (l) => {
+    const entry = MESSAGES["report.formula-scale"]
+    const limit = entry[l]({ field: "scale" })
+    const component = entry[l]({ component: "raw" })
+    expect(limit).toContain("30")
+    expect(component).toContain('"raw"')
+    expect(new Set([limit, component, entry[l]({})]).size).toBe(3)
+  })
+})

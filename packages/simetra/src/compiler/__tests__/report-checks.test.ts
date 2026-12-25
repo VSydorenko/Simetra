@@ -426,3 +426,89 @@ describe("operations over a report the checks refuse", () => {
     }
   })
 })
+
+describe("the scale of a derived measure", () => {
+  /** Похідні після `raw` — агрегата над `cost`, що має лише `precision` чи нічого. */
+  const scaleRefusals = async (
+    derived: Record<string, { formula: string; scale?: number }>,
+    precision?: number
+  ) => {
+    const names = Object.keys(derived)
+    const { diagnostics } = await compile(
+      files(
+        (r) => {
+          const raw = {
+            ...r.measures[0],
+            id: uuid(700_040),
+            name: "raw",
+            resource: "cost",
+            value: "receipt",
+          }
+          r.measures.splice(
+            3,
+            r.measures.length,
+            raw,
+            ...names.map((name, i) => ({
+              id: uuid(700_050 + i),
+              name,
+              ...derived[name],
+            }))
+          )
+          for (const variant of r.variants) {
+            variant.measures = ["raw"]
+            variant.order = []
+          }
+        },
+        (register) => {
+          const cost = register.resources.find((x) => x.name === "cost")!
+          cost.type = "Numeric"
+          if (precision !== undefined) cost.precision = precision
+        }
+      )
+    )
+    return diagnostics
+      .filter((d) => d.severity === "error")
+      .map(({ code, pointer, params }) => {
+        const [, , index, member] = pointer.split("/")
+        return [code, names[Number(index) - 4], member, params?.component]
+      })
+  }
+
+  it("a measure over a resource without a scale demands it, also through a nested one", async () => {
+    const derived = {
+      up: { formula: "raw * 2" },
+      nested: { formula: "opening + up" },
+      own: { formula: "raw * 2", scale: 2 },
+      // Складник зі своїм масштабом.
+      above: { formula: "own + opening" },
+      other: { formula: "opening * 2" },
+    }
+    const refused = (name: string) => [
+      "report.formula-scale",
+      name,
+      "formula",
+      "raw",
+    ]
+    expect(await scaleRefusals(derived)).toEqual([
+      refused("up"),
+      refused("nested"),
+    ])
+    // Сама точність — це масштаб нуль.
+    expect(await scaleRefusals(derived, 12)).toEqual([])
+  })
+
+  it("a division over such a resource is refused once, as a division", async () => {
+    expect(
+      await scaleRefusals({ ratio: { formula: "raw / opening" } })
+    ).toEqual([["report.formula-scale", "ratio", "formula", undefined]])
+  })
+
+  it("30 decimal places are the limit", async () => {
+    const scale = (value: number) =>
+      scaleRefusals({ up: { formula: "raw * 2", scale: value } })
+    expect(await scale(30)).toEqual([])
+    expect(await scale(31)).toEqual([
+      ["report.formula-scale", "up", "scale", undefined],
+    ])
+  })
+})

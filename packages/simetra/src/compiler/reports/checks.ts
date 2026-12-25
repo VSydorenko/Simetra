@@ -1,6 +1,7 @@
 import {
   EXPRESSION_WORDS,
   KIND_REGISTRY,
+  REPORT_FORMULA_FORMS,
   attributeGroupable,
   filterCollator,
   measureClosure,
@@ -71,6 +72,18 @@ function isNumber(expr: Expr): boolean {
   return !named
 }
 
+/** Чи ділить формула; нерозібрану судить {@link formulaDiagnostics}. */
+function divides(formula: string): boolean {
+  const parsed = parseExpression(formula, REPORT_FORMULA_FORMS)
+  let found = false
+  if (parsed.ok) {
+    walkExpr(parsed.expr, (node) => {
+      if (node.type === "binary" && node.op === "/") found = true
+    })
+  }
+  return found
+}
+
 function formulaDiagnostics(file: string, report: Report): Diagnostic[] {
   const formulas = KIND_REGISTRY[report.kind].formulas?.(report) ?? []
   return formulas.flatMap(({ pointer, text, forms }): Diagnostic[] => {
@@ -87,10 +100,8 @@ function formulaDiagnostics(file: string, report: Report): Diagnostic[] {
           ]
     }
     const found: Diagnostic[] = []
-    let divides = false
     walkExpr(parsed.expr, (node) => {
       if (node.type !== "binary") return
-      if (node.op === "/") divides = true
       // Місце: добуток цілком або нульовий дільник.
       const refused =
         node.op === "*" && !isNumber(node.left) && !isNumber(node.right)
@@ -107,7 +118,11 @@ function formulaDiagnostics(file: string, report: Report): Diagnostic[] {
       }
     })
     const measure = report.measures[Number(pointer.split("/")[2])]!
-    if (divides && "formula" in measure && measure.scale === undefined) {
+    if (
+      "formula" in measure &&
+      measure.scale === undefined &&
+      divides(measure.formula)
+    ) {
       found.push(diagnostic("report.formula-scale", file, pointer))
     }
     return found
@@ -151,6 +166,47 @@ function measureDiagnostics(
       )
     }
     return found
+  })
+}
+
+/**
+ * Похідний без `scale` бере найбільший масштаб складників, тож складник без
+ * оголошеного масштабу не дає йому жодного. Складник зі своїм `scale` масштаб
+ * має, і глибше нього не йдуть. Формула з діленням має власну відмову.
+ */
+function componentScaleDiagnostics(
+  file: string,
+  report: Report,
+  targets: Targets,
+  components: ReadonlyMap<string, readonly string[]>,
+  register: RuntimeRegister
+): Diagnostic[] {
+  const scaled = new Set(
+    report.measures.flatMap((m) =>
+      "formula" in m && m.scale !== undefined ? [m.id!] : []
+    )
+  )
+  const unscaled = report.measures.filter((measure, i) => {
+    if ("formula" in measure) return false
+    const [resource] = targets(`/measures/${i}/resource`, "report.resource")
+    const field = register.fields.find((f) => f.id === resource)!
+    // `numeric(p)` без масштабу для Postgres — `numeric(p, 0)`.
+    return field.type === "Numeric" && field.precision === undefined
+  })
+  return report.measures.flatMap((measure, i) => {
+    if (!("formula" in measure) || scaled.has(measure.id!)) return []
+    if (divides(measure.formula)) return []
+    const closure = measureClosure([measure.id!], (id) =>
+      scaled.has(id) ? [] : (components.get(id) ?? [])
+    )
+    const component = unscaled.find((m) => closure.has(m.id!))
+    return component === undefined
+      ? []
+      : [
+          diagnostic("report.formula-scale", file, `/measures/${i}/formula`, {
+            component: component.name,
+          }),
+        ]
   })
 }
 
@@ -349,6 +405,7 @@ function reportOf(
     throw new Error(`internal: no description of register ${source.name}`)
   }
   found.push(
+    ...componentScaleDiagnostics(file, report, targets, components, register),
     ...fieldDiagnostics(
       object,
       report,

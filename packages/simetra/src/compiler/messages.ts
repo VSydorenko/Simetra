@@ -2,6 +2,7 @@ import {
   FILTER_OPERATORS,
   GROUP_BY_MAX,
   ORDER_BY_MAX,
+  REPORT_SCALE_MAX,
   SUM_MAX,
   OPERATOR_REASONS,
   PLATFORM_SCHEMA,
@@ -1603,11 +1604,32 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.formula-scale": {
-    en: () => "A formula with a division has no scale",
-    uk: () => "Формула з діленням не має scale",
+    // `field` дає лише схема T0 (межа), `component` — лише складник.
+    en: (p) =>
+      p.field !== undefined
+        ? `The scale of a measure is over ${REPORT_SCALE_MAX}`
+        : p.component === undefined
+          ? "A formula with a division has no scale"
+          : `The formula has no scale, and the resource of its measure "${p.component}" declares none`,
+    uk: (p) =>
+      p.field !== undefined
+        ? `Масштаб показника більший за ${REPORT_SCALE_MAX}`
+        : p.component === undefined
+          ? "Формула з діленням не має scale"
+          : `Формула не має scale, а ресурс її показника "${p.component}" масштабу не оголошує`,
     hint: {
-      en: 'A quotient has no decimal places of its own: add "scale" to the measure, for example "scale": 4.',
-      uk: 'Частка не має власного числа знаків: додайте показнику "scale", наприклад "scale": 4.',
+      en: (p) =>
+        p.field !== undefined
+          ? `A measure shows at most ${REPORT_SCALE_MAX} decimal places: set "scale" to ${REPORT_SCALE_MAX} or less.`
+          : p.component === undefined
+            ? 'A quotient has no decimal places of its own: add "scale" to the measure, for example "scale": 4.'
+            : 'Without "scale" a formula takes the largest scale of its measures, so each must have one: add "scale" to this measure, for example "scale": 4, or "precision" and "scale" to the resource.',
+      uk: (p) =>
+        p.field !== undefined
+          ? `Показник має щонайбільше ${REPORT_SCALE_MAX} знаків після коми: задайте "scale" не більший за ${REPORT_SCALE_MAX}.`
+          : p.component === undefined
+            ? 'Частка не має власного числа знаків: додайте показнику "scale", наприклад "scale": 4.'
+            : 'Без "scale" формула бере найбільший масштаб своїх показників, тож його мусить мати кожен: додайте "scale" цьому показнику, наприклад "scale": 4, або "precision" і "scale" ресурсу.',
     },
   },
   "report.source-count": {

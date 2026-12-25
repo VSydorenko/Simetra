@@ -19,6 +19,9 @@ import {
  */
 export const REPORT_ROWS_MAX = 10_000
 
+/** Decimal places a derived measure may declare in `scale`. */
+export const REPORT_SCALE_MAX = 30
+
 type Path = (string | number)[]
 
 /** Кожне значення — один раз: відмова на кожному повторі, за шляхом `at(i)`. */

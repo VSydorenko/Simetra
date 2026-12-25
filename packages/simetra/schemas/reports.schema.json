@@ -336,7 +336,7 @@
                 "description": "Arithmetic over the names of measures of this report."
               },
               "scale": {
-                "description": "Decimal places of the result; required for a formula with a division.",
+                "description": "Decimal places of the result, at most 30; required for a formula with a division or with a measure over a resource without a declared scale.",
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
