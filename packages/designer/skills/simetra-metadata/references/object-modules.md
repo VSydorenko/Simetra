@@ -48,7 +48,10 @@ export const client = defineObjectModule<Catalogs.Client>({
 - `ctx.additionalProperties` is shared by the hooks of one phase only.
 - `ctx.run(operation)` runs a phase of another object in the same
   transaction, with its own rights check and hooks, and returns the written
-  row in the same shape as `onWrite` sees it; `ctx.read(query)` reads in
+  row in the same shape as `onWrite` sees it; when a tabular section the
+  operation named is absent from the row of an `update` that posted the
+  document again, a hook changed the row after the save: read the row again,
+  never send a full array built from the old lines. `ctx.read(query)` reads in
   that transaction. It takes the query of `data-read` and returns `{ rows }`,
   `{ count, capped? }` or `{ groups }`, e.g.
   `ctx.read({ object, where: { attribute: "code", op: "eq", value }, limit: 1 })`.
