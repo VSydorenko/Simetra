@@ -43,6 +43,7 @@ import {
 import { createFakeSignalTransport } from "../store/testing/fake-signal-transport"
 import { createFakeSource, type FakeSource } from "../store/testing/fake-source"
 import { isPermit } from "../store/sync/flight"
+import { resultViews } from "../store/subsets"
 import type { ViewSpec } from "../store/types"
 import {
   OBJECT_ID,
@@ -1715,7 +1716,11 @@ describe("the stale mark of a register (client-command-batch §5.5)", () => {
           (item) =>
             (item as { query?: { register?: unknown } }).query?.register === id
         ).length
-    return { fake, core, send, calls, replies, onStaleClient, page, sentOf }
+    const dispose = () => runtime.dispose()
+    return {
+      ...{ fake, core, send, calls, replies, onStaleClient, page, sentOf },
+      dispose,
+    }
   }
   type Harness = ReturnType<typeof overRegisters>
 
@@ -1760,6 +1765,41 @@ describe("the stale mark of a register (client-command-batch §5.5)", () => {
     expect(error).toMatchObject({ code: "command.stale-client" })
     await settle()
   }
+
+  it.each([
+    ["the view of the register alone loses its rows", false],
+    ["a runtime closed in the callback writes no answer into a view", true],
+  ])("a refused read of a result: %s", async (_name, closes) => {
+    const h = overRegisters()
+    const [one, other] = [STOCK, HOURS].map((object) => {
+      const handle = h.core.result({
+        ...{ kind: "result", object, limit: 5 },
+        source: { virtualTable: "balance" },
+      })
+      handle.subscribe(() => {})
+      return handle
+    })
+    await settle()
+    expect(one!.getSnapshot().rows).toHaveLength(1)
+    expect(other!.getSnapshot().rows).toHaveLength(1)
+    const views = resultViews(coreInternals(h.core).registry)
+    if (closes) h.onStaleClient.mockImplementation(() => h.dispose())
+    h.replies.push(ok({ epoch: null, items: [refusedPart(stock.id)] }))
+    one!.refresh()
+    await settle()
+    expect(h.onStaleClient.mock.calls).toEqual([[STOCK]])
+    if (closes) {
+      expect(views.map((s) => s.held)).toEqual([undefined, undefined])
+      return
+    }
+    expect(one!.getSnapshot()).toMatchObject({ isStale: true, rows: [] })
+    expect(other!.getSnapshot().rows).toHaveLength(1)
+    expect(other!.getSnapshot().isStale).toBeUndefined()
+    const sent = h.sentOf(stock.id)
+    one!.refresh()
+    await settle()
+    expect(h.sentOf(stock.id)).toBe(sent)
+  })
 
   it.each<[string, (h: Harness) => Promise<void>]>([
     [

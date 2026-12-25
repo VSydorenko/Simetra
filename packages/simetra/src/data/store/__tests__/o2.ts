@@ -247,14 +247,14 @@ export function assertEvaluated(count: number, where: string): void {
 }
 
 export const targetKey = (target: SyncTarget): string =>
-  target.kind === "view"
+  "id" in target
     ? `view:${target.id}`
     : target.kind === "row"
       ? `row:${target.object}\u0000${target.key}`
       : `service:${target.service}`
 
 const describe = (target: SyncTarget): string =>
-  target.kind === "view"
+  "id" in target
     ? `view ${target.id} of ${target.object}`
     : target.kind === "row"
       ? `row ${target.key} of ${target.object}`
@@ -263,7 +263,7 @@ const describe = (target: SyncTarget): string =>
 /** Подія читання називає ціль: вигляд і сторінка — за ідентифікатором. */
 export function eventNames(event: StampedEvent, target: SyncTarget): boolean {
   const named = event.target
-  if (target.kind === "view")
+  if ("id" in target)
     return (
       (named.kind === "view" || named.kind === "page") && named.id === target.id
     )
