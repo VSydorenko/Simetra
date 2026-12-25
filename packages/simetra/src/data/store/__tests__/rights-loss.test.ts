@@ -321,6 +321,18 @@ describe("the exception of a created root", () => {
   })
 })
 
+it("a listener without a view keeps the snapshot fresh until it leaves", async () => {
+  const h = harness()
+  await grantFirst(h)
+  const before = h.fake.rightsReads.length
+  const leave = h.core.rightsLosses.subscribe(() => {})
+  await vi.advanceTimersByTimeAsync(61_000)
+  expect(h.fake.rightsReads.length).toBe(before + 1)
+  leave()
+  await vi.advanceTimersByTimeAsync(300_000)
+  expect(h.fake.rightsReads.length).toBe(before + 1)
+})
+
 it("a listener that fails does not stop the others", async () => {
   const { h, core, fake } = await opened()
   h.core.rightsLosses.subscribe(() => {
