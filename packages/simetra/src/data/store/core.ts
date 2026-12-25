@@ -130,6 +130,7 @@ import {
   type SubsetRegistry,
   isResult,
   resultViews,
+  resultsOf,
   targetName,
   type HeldTarget,
   type ResultHandle,
@@ -1651,11 +1652,7 @@ export function createCore(options: {
     // Завантаження тримачів у польоті перезапускаються (П12): їхня відповідь
     // рахує рядки старих прав.
     if (loads.length > 0) invalidateLoads(loads, at)
-    if (loss !== undefined) {
-      losses.notify(loss)
-      // Видимі читають зараз; решту — коли їх відкриють чи покажуть вкладку.
-      for (const s of resultViews(registry)) readRequirement(s)
-    }
+    if (loss !== undefined) tellLoss(loss)
     if (prev === undefined) {
       firstRights = {
         appliedEpoch: next.appliedEpoch,
@@ -1674,6 +1671,27 @@ export function createCore(options: {
     // `buryNarrowed` (`PairBarrier.exempts`).
     for (const o of reopened)
       session.epochs.buryObject(o.name, prev.appliedEpoch)
+  }
+
+  // Після `commit`, що прибрав рядки: споживачі чують втрату, видимі результати
+  // читають зараз, решта — коли їх відкриють чи покажуть вкладку.
+  function tellLoss(loss: RightsLoss) {
+    losses.notify(loss)
+    for (const s of resultViews(registry)) readRequirement(s)
+  }
+
+  // Відмова каналу, який клієнт тримав: право на ці регістри зникло ще до
+  // нового знімка.
+  function registersLost(registers: ReadonlySet<ObjectName>) {
+    if (registers.size === 0) return
+    const loss: RightsLoss = { registers, since: session.epochs.next() }
+    losses.record(loss)
+    const written = session.commit(
+      () => registry.loseResults(loss, false),
+      session.token(),
+      "rights"
+    )
+    if (written) tellLoss(loss)
   }
 
   // Скоупи виду об'єкта з цих знімків.
@@ -2316,6 +2334,7 @@ export function createCore(options: {
     core.requestVersion()
     core.requestRights()
     const marked: ObjectName[] = []
+    const results = new Set<ObjectName>()
     let reads = 0
     let readViews = 0
     for (const object of fired.objects) {
@@ -2325,6 +2344,15 @@ export function createCore(options: {
       // хвилі в `markStale` не можна: `sync()` до спрацювання показує вимогу
       // приєднання, як на `main`.
       if (staleObjects.has(object)) continue
+      if (index.registerByRef.has(object)) {
+        results.add(object)
+        const shown = resultsOf(registry, object).filter((s) =>
+          isVisible(s.targetState)
+        )
+        if (shown.length > 0) reads++
+        readViews += shown.length
+        continue
+      }
       const views = activeViews(writerContext, object)
       marked.push(object)
       if (views.some((v) => v.visible)) {
@@ -2350,6 +2378,20 @@ export function createCore(options: {
         for (const object of marked)
           w.markViews(object, { unconfirmedSince: since })
       }, token)
+    if (results.size > 0) requireResults(results, since)
+  }
+
+  // Подія стосується всього регістра: кожному його вигляду — вимога, а коли
+  // читати, вирішує її строк (`docs/architecture/realtime.md` «Обробка пачки об'єкта»).
+  function requireResults(registers: ReadonlySet<ObjectName>, since: number) {
+    session.commit(
+      () => {
+        for (const s of resultViews(registry))
+          if (registers.has(s.result.register)) requireConfirmation(s, since)
+      },
+      session.token(),
+      "results"
+    )
   }
 
   // Рантайм чи ядро закривається, коли транспорт відмовив назавжди (`final`).
@@ -2793,6 +2835,8 @@ export function createCore(options: {
         )
         notifyRights()
       },
+      requireResults,
+      registersLost,
       requestVersion: () => core.requestVersion(),
       connectionRefused,
       liveUpdatesChanged: notifyLiveUpdates,

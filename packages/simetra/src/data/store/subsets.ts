@@ -227,6 +227,13 @@ export const resultViews = (
   registry: Pick<SubsetRegistry, "held">
 ): ResultView[] => [...registry.held()].filter(isResult)
 
+/** The result views of one register. */
+export const resultsOf = (
+  registry: Pick<SubsetRegistry, "held">,
+  register: ObjectName
+): ResultView[] =>
+  resultViews(registry).filter((s) => s.result.register === register)
+
 /** A held view of an object. */
 export interface Subset extends ReaderTarget, HeldView {
   readonly form: Form

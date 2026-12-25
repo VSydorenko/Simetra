@@ -907,7 +907,7 @@ const PLACES: readonly Group[] = [
       "core.ts::createCore.fireWave token",
       "core.ts::createCore.fireWave staleObjects",
       "core.ts::createCore.onFlush staleObjects",
-      "receiver.ts::createReceiver.run gate.tabHidden via ReceiverContext.tabHidden",
+      "receiver.ts::createReceiver.run gate.tabHidden via ReceiverContext.tabHidden ×2",
       "receiver.ts::createReceiver.run staleObjects via ReaderContextBase.isStale",
       "subsets.ts::settleTarget gate.tabHidden via settleTarget.tabHidden",
     ],
