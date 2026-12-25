@@ -86,6 +86,14 @@ export const runOperationResultSchema = <Row extends z.ZodType>(row: Row) =>
      * (`ISSUE_ROW_SCHEMAS`, told apart by the operation's position), or `null`
      * for an operation without a row visible to its actor
      * (`isRowlessOperation`).
+     *
+     * In the process (`run`, `ctx.run`) a catalog row also has the tabular
+     * sections the operation wrote, under `tabularSections`; over the wire it
+     * has none. An `update` that posted the document again answers the header
+     * after the posting. When a tabular section the operation named is absent
+     * from that answer, a hook changed the row after the save: read the row
+     * again, and never send a full array built from the old lines, because it
+     * would overwrite the change of the hook.
      */
     row: row.nullable(),
     /**
@@ -99,9 +107,11 @@ export const runOperationResultSchema = <Row extends z.ZodType>(row: Row) =>
      */
     previousVersion: z.int().nullable(),
     /**
-     * The version the own phase of the operation left on the row. It is taken
-     * before `onWrite` and the posting events: a hook that writes the same row
-     * does not change it. The next command that sends it gets
+     * The version the own phase of the operation left on the row, taken before
+     * `onWrite` and the posting events. For an `update` that posted the
+     * document again it is the version the posting left: taken after `onWrite`,
+     * whose changes of the same row it includes, and before the event
+     * `posting`. A hook that writes the same row later does not change it. The next command that sends it gets
      * `command.conflict` when it is judged by version; an `update` judged by
      * fields gets it only when the hook changed those fields. The value of the
      * hook stays either way. `null` for an action that leaves no row with a

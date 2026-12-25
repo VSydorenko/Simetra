@@ -43,6 +43,7 @@ export interface RunScenario {
 const post = { action: "post" } as const
 const own = { own: true } as const
 const update = { action: "update", ...own } as const
+const again = { action: "update" } as const
 const unpost = { action: "unpost", ...own } as const
 const mark = { action: "markDeletion", mark: true } as const
 const unmark = { action: "markDeletion", mark: false } as const
@@ -164,7 +165,82 @@ export const RUN_SCENARIOS: readonly RunScenario[] = [
     name: "[update] of a posted document",
     given: "posted",
     batch: [update],
+    expected: { state: "posted", value: "new" },
+  },
+  {
+    name: "[update] of a posted document judged by its base",
+    given: "posted",
+    batch: [{ ...update, base: "old" }],
+    expected: { state: "posted", value: "new" },
+  },
+  {
+    name: "[update] of a posted document after a foreign change",
+    given: "posted",
+    foreign: true,
+    batch: [update],
+    expected: { refusal: VERSION },
+  },
+  {
+    name: "[update] of a draft stays a draft",
+    given: "draft",
+    batch: [update],
+    expected: { state: "draft", value: "new" },
+  },
+  {
+    name: "[update, update] of a posted document: the last one posts",
+    given: "posted",
+    batch: [update, again],
+    expected: { state: "posted", value: "new" },
+  },
+  {
+    name: "[update, update] of a draft stays a draft",
+    given: "draft",
+    batch: [update, again],
+    expected: { state: "draft", value: "new" },
+  },
+  {
+    name: "[update, post, update] of a posted document",
+    given: "posted",
+    batch: [update, post, again],
+    expected: { state: "posted", value: "new" },
+  },
+  {
+    name: "[update, unpost] of a posted document",
+    given: "posted",
+    batch: [update, { action: "unpost" }],
     expected: { refusal: invalid("reopen-without-post") },
+  },
+  {
+    name: "[update, markDeletion] of a posted document",
+    given: "posted",
+    batch: [update, mark],
+    expected: { refusal: invalid("reopen-without-post") },
+  },
+  {
+    // Зняття позначки нікого не проводить і не скасовує: `update` уже провів
+    // документ знову, і проведеному відмовляє ядро позначки.
+    name: "[update, markDeletion mark:false] of a posted document",
+    given: "posted",
+    batch: [update, unmark],
+    expected: { refusal: invalid("posted") },
+  },
+  {
+    name: "[update, markDeletion] of a draft",
+    given: "draft",
+    batch: [update, mark],
+    expected: { state: "marked", value: "new" },
+  },
+  {
+    name: "[unpost, update] of a posted document",
+    given: "posted",
+    batch: [unpost, again],
+    expected: { state: "draft", value: "new" },
+  },
+  {
+    name: "[unpost, update, markDeletion] of a posted document",
+    given: "posted",
+    batch: [unpost, again, mark],
+    expected: { state: "marked", value: "new" },
   },
   {
     name: "[markDeletion] of a posted document",
@@ -234,6 +310,14 @@ export const RUN_SCENARIOS: readonly RunScenario[] = [
     given: "posted",
     hookRefuses: true,
     batch: [{ ...mark, ...own }],
+    expected: { refusal: SHORTAGE },
+  },
+
+  {
+    name: "[update] of a posted document the hook refuses",
+    given: "posted",
+    hookRefuses: true,
+    batch: [update],
     expected: { refusal: SHORTAGE },
   },
 
