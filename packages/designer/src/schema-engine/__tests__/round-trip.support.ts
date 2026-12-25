@@ -361,7 +361,7 @@ export async function extractWithFacts(
  * як втрачену чи збережену одиницю. Ціль, розгорнута з бажаного стану, outbox
  * уже має — тоді його не створюємо вдруге; шар проєкту ідемпотентний.
  */
-const withPlatformSequence = (target: DbConnection) =>
+export const withPlatformSequence = (target: DbConnection) =>
   withClient(target, async (c) => {
     await c.query("CREATE SCHEMA IF NOT EXISTS simetra")
     await c.query(
