@@ -669,6 +669,8 @@ describe.concurrent("buildPlan", () => {
         return promoted(files, mapping)
       }
       const contacts = { schema: "app", name: "counterparty_contacts" }
+      const DROP_BOUNDARY =
+        'DROP POLICY "counterparty_contacts_act_closed" ON "app"."counterparty_contacts"'
 
       it("plans a repaired table under the explicit lock of its engine steps", async () => {
         // Таблиця ТЧ уже має канонічні імена, тож намір її не займає. Таблиці,
@@ -677,8 +679,9 @@ describe.concurrent("buildPlan", () => {
         // промоції дістає тригери незмінності ключа
         // (`docs/architecture/rights-administration.md`
         // «Ролі, дельти й рядки членства») під тим самим SHARE ROW EXCLUSIVE.
-        // Тож `artifact.locks` замок кроку даних не виокремлює — його доводить
-        // `implicitLocks` без права на явний LOCK.
+        // Тож `artifact.locks` замок кроку даних не виокремлює. Найсильніший
+        // замок бере зняття межі агента прийнятої таблиці: `DROP POLICY` —
+        // ACCESS EXCLUSIVE.
         const artifact = planned(await planPromotion(await repairedContacts()))
         const touching = artifact.steps.filter((s) =>
           s.lockedTables.some((t) => t.name === contacts.name)
@@ -690,8 +693,7 @@ describe.concurrent("buildPlan", () => {
         // вставці. Тригери незмінності ключа
         // (`docs/architecture/rights-administration.md` «Ролі, дельти й рядки
         // членства») нові для кожної таблиці виду, тож двигун бере той самий
-        // замок; неявний замок нижче все одно належить кроку даних. Гранти
-        // двигун видає за іменем одержувача: порядок блоків залежить від імені
+        // замок. Гранти двигун видає за іменем одержувача: порядок блоків залежить від імені
         // ролі API профілю, тож блоки впорядковано так само
         const grantsByGrantee = (
           [
@@ -722,6 +724,7 @@ describe.concurrent("buildPlan", () => {
           .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
           .flatMap(([, sqls]) => sqls.map((sql) => ["engine", "none", sql]))
         expect(touching.map((s) => [s.origin, s.lockClass, s.sql])).toEqual([
+          ["engine", "accessExclusive", DROP_BOUNDARY],
           [
             "engine",
             "shareRowExclusive",
@@ -739,12 +742,13 @@ describe.concurrent("buildPlan", () => {
         )
         expect(artifact.locks).toContainEqual({
           ...contacts,
-          mode: "shareRowExclusive",
+          mode: "accessExclusive",
         })
       })
 
-      it("the implicit lock of a repaired table belongs to the data step", async () => {
-        // Без права на явний LOCK замок бере сам крок — і це крок даних
+      it("the implicit lock of a repaired table belongs to the step that drops the boundary", async () => {
+        // Без права на явний LOCK замок бере сам крок: найсильніший — зняття межі
+        // агента, хоч крок даних займає таблицю раніше слабшим режимом
         const p = await repairedContacts()
         const reader: ApplyDatabase = {
           statement: (target, sql) => dbs.reader.statement(target, sql),
@@ -767,8 +771,9 @@ describe.concurrent("buildPlan", () => {
             ),
         }
         const implicit = planned(await planPromotion(p, { reader }))
+        const drop = implicit.steps.find((s) => s.sql === DROP_BOUNDARY)
         expect(implicit.implicitLocks).toEqual([
-          { ...contacts, mode: "shareRowExclusive", step: "d1" },
+          { ...contacts, mode: "accessExclusive", step: drop!.id },
         ])
       })
 

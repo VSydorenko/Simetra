@@ -436,6 +436,122 @@ describe("classifyRemovals", () => {
     ])
   })
 
+  describe("the agent boundary of the adopted table", () => {
+    const OPEN =
+      "( SELECT (NOT COALESCE(((NULLIF(current_setting('request.jwt.claims'::text, true), ''::text))::jsonb ? 'act'::text), false)))"
+    const ROLES = "simetra_anon, simetra_command, simetra_user"
+    /** Політика у формі, яку друкує каталог. */
+    const policy = (
+      on: string,
+      name: string,
+      over: { roles?: string; open?: string } = {}
+    ) => {
+      const { roles = ROLES, open = OPEN } = over
+      return unit(
+        "policy",
+        `policy:app.${on}.${name}`,
+        name,
+        `CREATE POLICY ${name} ON app.${on} AS RESTRICTIVE FOR ALL TO ${roles} USING (${open}) WITH CHECK (${open})`
+      )
+    }
+    const removalsOf = (
+      to: string,
+      units: CatalogUnit[],
+      o: {
+        mode?: CatalogTable["rowLevelSecurity"]
+        desired?: CatalogUnit[]
+      } = {}
+    ) => {
+      const target = table(to, { rowLevelSecurity: o.mode ?? "enabled" })
+      return classify(
+        record({
+          tables: [{ id: OBJECT_ID, schema: "app", from: "items", to }],
+        }),
+        model([target], units),
+        model([target], o.desired),
+        intent({ tables: to === "items" ? [] : [[to, "items"]] })
+      )
+    }
+    const uncovered = (to: string, u: CatalogUnit) => [
+      {
+        path: `units.${u.identity}`,
+        kind: "missing",
+        covered: null,
+        tables: [{ schema: "app", name: to }],
+      },
+    ]
+
+    // Перейменування таблиці імені політики не міняє
+    it.each(["items", "catalog_items"])(
+      "needs no class on the table %s",
+      (to) => {
+        expect(removalsOf(to, [policy(to, "items_act_closed")])).toEqual([])
+      }
+    )
+
+    it("needs no class when the kind puts its own policy under the same name", () => {
+      const own = policy("items", "items_act_closed", { roles: "simetra_user" })
+      expect(
+        removalsOf("items", [policy("items", "items_act_closed")], {
+          desired: [own],
+        })
+      ).toEqual([])
+    })
+
+    it.each([
+      ["another body", "items_act_closed", { open: "true" }],
+      ["other roles", "items_act_closed", { roles: "simetra_user" }],
+      ["another name", "items_closed", {}],
+    ])("an author's policy with %s needs a class", (_, name, over) => {
+      for (const to of ["items", "catalog_items"]) {
+        const own = policy(to, name, over)
+        expect(removalsOf(to, [own])).toEqual(uncovered(to, own))
+      }
+    })
+
+    it("the name of the renamed table is not the boundary's", () => {
+      const own = policy("catalog_items", "catalog_items_act_closed")
+      expect(removalsOf("catalog_items", [own])).toEqual(
+        uncovered("catalog_items", own)
+      )
+    })
+
+    it("a table without RLS has no boundary", () => {
+      const own = policy("items", "items_act_closed")
+      expect(removalsOf("items", [own], { mode: "off" })).toEqual(
+        uncovered("items", own)
+      )
+    })
+
+    it("tells the boundaries apart when two tables swap names", () => {
+      const swapped = (units: CatalogUnit[]) =>
+        classify(
+          record({
+            tables: [
+              { id: OBJECT_ID, schema: "app", from: "items", to: "lines" },
+              { id: ATTRIBUTE_ID, schema: "app", from: "lines", to: "items" },
+            ],
+          }),
+          model([table("items"), table("lines")], units),
+          model([table("items"), table("lines")]),
+          intent({
+            tables: [
+              ["lines", "items"],
+              ["items", "lines"],
+            ],
+          })
+        )
+      expect(
+        swapped([
+          policy("lines", "items_act_closed"),
+          policy("items", "lines_act_closed"),
+        ])
+      ).toEqual([])
+      const own = policy("items", "items_act_closed")
+      expect(swapped([own])).toEqual(uncovered("items", own))
+    })
+  })
+
   it("covers a dropped retired column through its temporary name", () => {
     // Бажана таблиця має свій `code`, тож намір відвів вилучений `code` на
     // тимчасове ім'я: на копії він уже `simetra_retired_1`

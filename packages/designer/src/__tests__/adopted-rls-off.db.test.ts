@@ -267,17 +267,57 @@ describe("a freshly adopted database with several such tables", () => {
     const done = await apply(dir, url, await planned(dir, url))
     expect(errors(done), JSON.stringify(done.diagnostics)).toEqual([])
     expect((done.data as ApplyData).status).toBe("committed")
+    return dir
   }
 
   it("the transaction of the message keeps the access of people and closes the tables to the agent", async () => {
     await inTarget(ADOPTED, scope, async (url) => {
       const before = await access(url, human)
       expect(reads(before)).toEqual(granted)
-      await repaired(url, "fix")
+      const dir = await repaired(url, "fix")
       expect(await access(url, human)).toEqual(before)
       expect(reads(await access(url, agent))).toEqual(
         granted.map((answer) => (answer === DENIED ? DENIED : 0))
       )
+
+      // Після застосування таблиця переноситься у вид
+      const conversions = Object.fromEntries(
+        (
+          await query<{ policyname: string }>(
+            url,
+            "SELECT policyname FROM pg_policies WHERE schemaname = 'app' AND tablename = 'pages' AND policyname <> 'pages_act_closed'"
+          )
+        ).map((p) => [`policy:app.pages.${p.policyname}`, "removed"])
+      )
+      expect(Object.keys(conversions)).toHaveLength(1)
+      const promoted = await call(
+        "promote",
+        promoteInput.parse({
+          target: { name: "Pages" },
+          into: {
+            kind: "Catalog",
+            name: "Page",
+            data: { numbering: false, publicRead: "authenticated" },
+          },
+          columns: {
+            id: { to: "standard", name: "ref" },
+            body: { to: "standard", name: "description" },
+          },
+          conversions,
+        }),
+        options(dir, url)
+      )
+      expect(errors(promoted), JSON.stringify(promoted.diagnostics)).toEqual([])
+      const data = await planned(dir, url)
+      expect(data.promotion?.tables).toEqual([
+        { schema: "app", from: "pages", to: "page" },
+      ])
+      await withCopy(templateOf(url), async (copy) => {
+        const rehearsed = await apply(dir, copy, data, { rehearse: true })
+        expect(errors(rehearsed)).toEqual([])
+      })
+      expect(errors(await apply(dir, url, data))).toEqual([])
+      expect(await rowsAs(url, USER, agent, "SELECT 1 FROM app.page")).toBe(2)
     })
   })
 
