@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { truncatedPeriodExpression } from "simetra/model"
+import {
+  dateInZone,
+  qualifiedDayStartFrom,
+  truncatedPeriodExpression,
+} from "simetra/model"
 
 describe("truncatedPeriodExpression", () => {
   it("truncates in project timezone", () => {
@@ -17,6 +21,20 @@ describe("truncatedPeriodExpression", () => {
   it("escapes quote in timezone", () => {
     expect(truncatedPeriodExpression("period", "year", "A'B")).toBe(
       "date_trunc('year', (period AT TIME ZONE 'A''B'))::date"
+    )
+  })
+})
+
+describe("day expressions", () => {
+  it("builds the schema-qualified start of a date in the zone", () => {
+    expect(qualifiedDayStartFrom("$1", "'Europe/Kyiv'")).toBe(
+      "(($1)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv')"
+    )
+  })
+
+  it("builds the date of an instant in the zone", () => {
+    expect(dateInZone("now()", "'Europe/Kyiv'")).toBe(
+      "(now() AT TIME ZONE 'Europe/Kyiv')::date"
     )
   })
 })

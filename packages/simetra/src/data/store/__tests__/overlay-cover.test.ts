@@ -617,7 +617,7 @@ it("a command between a refused undefined and the edit that covers it takes no b
   })
   const sent = t.h.port.requests
     .map((r) => r.operation)
-    .find((op) => op.action === "update" && op.values?.title === "c")
+    .find((op) => op?.action === "update" && op.values?.title === "c")
   expect(sent).toMatchObject({ expectedVersion: 1 })
   expect(t.h.fake.row(TASK, K)).toMatchObject({
     version: 2,

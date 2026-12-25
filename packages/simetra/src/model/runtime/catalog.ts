@@ -724,8 +724,9 @@ export const catalogEntrySchema = z.strictObject({
   rights: catalogRightsSchema.optional(),
   /**
    * The attribute that represents the object in a `Ref` text (its logical
-   * name): the main presentation, derived from the kind registry's standard
-   * columns; absent when the kind gives none (P4-D spec §5.3).
+   * name): the main attribute of the kind registry (catalog:
+   * `mainPresentation`; document: `number`); absent when the object has none
+   * (reports spec §5.5).
    */
   presentation: z.strictObject({ attribute: z.string() }).optional(),
   /**

@@ -111,6 +111,7 @@ const FIELDS = {
       "checkQueued",
       "checkHeld",
       "hydrated",
+      "errorOfPage",
     ],
   },
 } as const

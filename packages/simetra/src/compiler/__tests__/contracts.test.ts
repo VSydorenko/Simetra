@@ -637,7 +637,7 @@ describe("posting and register contracts", () => {
           {
             name: "qty",
             type: "numeric",
-            source: { resourceId: expect.any(String), measure: "net" },
+            source: { resourceId: expect.any(String), measure: "turnover" },
           },
         ],
       },
@@ -946,8 +946,8 @@ describe("posting and register contracts", () => {
       )
     )
     expect(sourced(sales, "turnovers")).toEqual([
-      ["amount", { resourceId: salesAmountId, measure: "net" }],
-      ["qty", { resourceId: salesQtyId, measure: "net" }],
+      ["amount", { resourceId: salesAmountId, measure: "turnover" }],
+      ["qty", { resourceId: salesQtyId, measure: "turnover" }],
     ])
   })
 
