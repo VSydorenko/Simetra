@@ -15,8 +15,8 @@ Adoption is a one-time onboarding: the database already exists, and the
 metadata is derived from it. `introspect` reads the database into metadata;
 `diff` compares the database with the metadata through a throwaway shadow
 database. Neither ever writes to the database. Run the CLI from the project root
-as `pnpm exec simetra …`; every command defaults to `./metadata`. The same tools
-are served by `simetra mcp` with the same input.
+as `pnpm exec simetra …`; every command defaults to `./metadata`. The same tools are served by `simetra mcp` with the same input.
+After a platform upgrade regenerate the catalogs (`pnpm generate` of the template) and apply the schema (`simetra plan`, `simetra apply`): a catalog without the project `timezone` is refused.
 
 ## The connection
 

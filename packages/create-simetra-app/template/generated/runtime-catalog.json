@@ -3,6 +3,7 @@
   "platformVersion": "0.2.0",
   "snapshotHash": "a37f5887fa6e0daebc9fea030d196a074f8f5234f34798f30f4ed63b0ff8b010",
   "sortLanguage": "en-US",
+  "timezone": "UTC",
   "rightsSnapshot": true,
   "selfSignUp": true,
   "scopeKinds": false,

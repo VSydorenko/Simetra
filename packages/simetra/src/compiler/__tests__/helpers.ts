@@ -131,6 +131,7 @@ export function project(overrides: Record<string, unknown> = {}) {
 export const STUB_RUNTIME_CATALOG: RuntimeCatalog = {
   format: 1,
   sortLanguage: "en-US",
+  timezone: "UTC",
   platformVersion: PLATFORM_VERSION,
   snapshotHash: "stub",
   scopeKinds: false,
