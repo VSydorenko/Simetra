@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import type { CatalogEntryAttribute, CatalogEntrySection } from "simetra/model"
+import {
+  decodeRow,
+  type CatalogEntry,
+  type CatalogEntryAttribute,
+  type CatalogEntrySection,
+} from "simetra/model"
 import { compareLines, type Line } from "../lines"
 
 const attr = (
@@ -15,6 +20,11 @@ const attr = (
   update: true,
   ...extra,
 })
+
+const STATES = [
+  { name: "open", label: "o" },
+  { name: "closed", label: "c" },
+]
 
 const SECTION: CatalogEntrySection = {
   id: "00000000-0000-4000-8000-000000000301",
@@ -35,6 +45,16 @@ const SECTION: CatalogEntrySection = {
     attr("total", "Numeric", { precision: 15, scale: 2, insert: false }),
     // Ім'я, яке є і в прототипі кожного об'єкта.
     attr("constructor", "Text"),
+    attr("status", "Ref", { enumValues: STATES }),
+    attr("states", "Ref", { enumValues: STATES, array: true }),
+    attr("subject", "Ref", {
+      pair: {
+        typeColumn: "subject_type",
+        targets: [
+          { object: { kind: "Catalog", name: "Project" }, label: "project" },
+        ],
+      },
+    }),
   ],
 }
 
@@ -44,13 +64,21 @@ const C = "cccccccc-0000-4000-8000-000000000003"
 const ITEM = "dddddddd-0000-4000-8000-000000000004"
 const OTHER = "eeeeeeee-0000-4000-8000-000000000005"
 
+/** Рядок з усіма полями запису: таким його дає читання ТЧ. */
 const line = (rowId: string, values: Line = {}): Line => ({
   rowId,
   item: ITEM,
   quantity: "10",
   note: "n",
+  constructor: null,
+  status: null,
+  states: null,
+  subject: null,
   ...values,
 })
+
+const without = (from: Line, name: string): Line =>
+  Object.fromEntries(Object.entries(from).filter(([key]) => key !== name))
 
 const compare = (
   entered: readonly Line[] | undefined,
@@ -71,12 +99,6 @@ describe("compareLines: рівні", () => {
     ["обидві порожні", [], []],
     ["порожня проти відсутньої", [], undefined],
     ["обидві відсутні", undefined, undefined],
-    ["відсутнє поле й null", [{ rowId: A }], [{ rowId: A, note: null }]],
-    [
-      "undefined і null",
-      [line(A, { note: undefined })],
-      [line(A, { note: null })],
-    ],
     ["значення після кодека", [line(A)], [line(A, { quantity: "10.0000" })]],
     ["ключ без регістру", [line(A)], [line(A.toUpperCase())]],
     [
@@ -87,6 +109,101 @@ describe("compareLines: рівні", () => {
   ])("%s", (_, a, b) => {
     expect(compare(a, b)).toEqual(SAME)
     expect(compare(b, a)).toEqual(SAME)
+  })
+
+  it.each<[string, Line]>([
+    ["відсутні в уведеному", { rowId: A }],
+    ["undefined в уведеному", { rowId: A, note: undefined, status: undefined }],
+  ])("%s проти null сервера", (_, entered) => {
+    const server = line(A, { item: null, quantity: null, note: null })
+    expect(compare([entered], [server])).toEqual(SAME)
+  })
+})
+
+/** Рядок ТЧ, як його віддає справжній декодер рядка картки. */
+const decoded = (wire: Record<string, unknown>): Line => {
+  const entry = {
+    key: "id",
+    keyName: "ref",
+    versionColumn: "version",
+    versionName: "version",
+    attributes: [],
+    tabularSections: [SECTION],
+  } as unknown as CatalogEntry
+  const raw = {
+    id: A,
+    item: ITEM,
+    quantity: "10.0000",
+    note: "n",
+    constructor: null,
+    status: null,
+    states: null,
+    subject_type: null,
+    subject: null,
+    ...wire,
+  }
+  const row = decodeRow(entry, { tabularSections: { [SECTION.id]: [raw] } })
+  return (row.tabularSections as Record<string, Line[]>)[SECTION.name]![0]!
+}
+
+// Декодер викидає значення, якого каталог клієнта не знає: видати його за
+// `null` — мовчки затерти чужу зміну.
+describe("compareLines: невідоме значення серверного рядка", () => {
+  const unknown = (name: string, entered: unknown) => ({
+    fields: [{ name, entered, serverUnknown: true }],
+  })
+
+  it("справжній NULL — не невідоме", () => {
+    expect(compare([line(A)], [decoded({})])).toEqual(SAME)
+    expect(compare([{ ...line(A), status: undefined }], [decoded({})])).toEqual(
+      SAME
+    )
+  })
+
+  it.each<[string, string, Record<string, unknown>, unknown]>([
+    ["нова мітка перерахування", "status", { status: "archived" }, "open"],
+    [
+      "масив із новою міткою",
+      "states",
+      { states: ["o", "archived"] },
+      ["open"],
+    ],
+    [
+      "новий тип пари",
+      "subject",
+      { subject_type: "region", subject: ITEM },
+      { type: "Catalog.Project", id: ITEM },
+    ],
+  ])("%s — різне за будь-якого введеного", (_, name, wire, value) => {
+    const server = decoded(wire)
+    expect(Object.hasOwn(server, name)).toBe(false)
+    const cases: [Line, unknown][] = [
+      [line(A), null],
+      [without(line(A), name), null],
+      [line(A, { [name]: value }), value],
+    ]
+    for (const [entered, shown] of cases) {
+      const got = compare([entered], [server])
+      expect(got).toMatchObject({ equal: false, reordered: false })
+      expect(got.changed).toStrictEqual([
+        { entered, server, ...unknown(name, shown) },
+      ])
+    }
+  })
+
+  it("undefined власним полем серверного рядка — теж невідоме", () => {
+    const server = line(A, { note: undefined })
+    const entered = line(A, { note: null })
+    expect(compare([entered], [server]).changed).toStrictEqual([
+      { entered, server, ...unknown("note", null) },
+    ])
+  })
+
+  it("поле з іменем із прототипу без власного значення — невідоме", () => {
+    const server = without(line(A), "constructor")
+    expect(compare([line(A)], [server]).changed).toStrictEqual([
+      { entered: line(A), server, ...unknown("constructor", null) },
+    ])
   })
 })
 
@@ -118,6 +235,9 @@ describe("compareLines: різні", () => {
     ["quantity", "10", "10.0001"],
     ["note", "n", "N"],
     ["constructor", "x", null],
+    ["status", "open", "closed"],
+    ["states", ["open"], ["closed"]],
+    ["subject", { type: "Catalog.Project", id: ITEM }, null],
   ])("змінений реквізит %s — ім'я й обидва значення", (name, mine, theirs) => {
     const entered = line(A, { [name]: mine })
     const server = line(A, { [name]: theirs })
@@ -130,8 +250,8 @@ describe("compareLines: різні", () => {
     })
   })
 
-  it("відсутнє поле проти значення показано як null", () => {
-    const entered = { rowId: A, item: ITEM, quantity: "10" }
+  it("відсутнє введене поле проти значення показано як null", () => {
+    const entered = without(line(A), "note")
     expect(compare([entered], [line(A)]).changed).toEqual([
       {
         entered,

@@ -14,12 +14,20 @@ import {
 /** A line of a tabular section by logical names, with the line key. */
 export type Line = Readonly<Record<string, unknown>>
 
-/** One attribute that differs in a line; a missing value is `null`. */
-export interface LineFieldChange {
+/**
+ * One attribute that differs in a line. A value missing from the entered line
+ * is `null`. A value missing from the server line is not: the client dropped a
+ * value its catalog does not know (a new enumeration value or pair target), so
+ * there is no `server`, and `serverUnknown` says so. Reloading the page, which
+ * brings the new catalog, fixes it.
+ */
+export type LineFieldChange = {
   readonly name: string
   readonly entered: unknown
-  readonly server: unknown
-}
+} & (
+  | { readonly server: unknown; readonly serverUnknown?: undefined }
+  | { readonly server?: undefined; readonly serverUnknown: true }
+)
 
 /** A line both sides have, with the attributes that differ. */
 export interface LineChange {
@@ -45,9 +53,10 @@ export interface LinesComparison {
   readonly reordered: boolean
 }
 
+/** Значення поля; `undefined` — рядок його не несе. */
 // Лише власне поле: ім'я реквізиту може збігтися з полем прототипу.
 const valueOf = (line: Line, name: string): unknown =>
-  Object.hasOwn(line, name) ? (line[name] ?? null) : null
+  Object.hasOwn(line, name) ? line[name] : undefined
 
 /** Ключ рядка без регістру; `undefined` — рядка ключем не назвати. */
 function keyOf(section: CatalogEntrySection, line: Line): string | undefined {
@@ -77,7 +86,9 @@ function byKey(
 /**
  * Compares the entered lines of a tabular section with the server ones by the
  * line key: only the fields of `sectionLineFields`, each by `sameFieldValue`.
- * An absent section is an empty one.
+ * An absent section is an empty one. The sides are not interchangeable: a field
+ * missing from an entered line is `null`, one missing from a server line is
+ * unknown and always differs.
  */
 export function compareLines(
   section: CatalogEntrySection,
@@ -105,8 +116,11 @@ export function compareLines(
     const b = theirs.get(key)!
     const fields = attributes.flatMap((attribute): LineFieldChange[] => {
       const { name } = attribute
-      const x = valueOf(a, name)
+      const x = valueOf(a, name) ?? null
       const y = valueOf(b, name)
+      // Декодер викинув значення, якого каталог клієнта не знає (`wire.ts`,
+      // `ABSENT`); справжній NULL приходить як `null`.
+      if (y === undefined) return [{ name, entered: x, serverUnknown: true }]
       return sameFieldValue(attribute, x, y)
         ? []
         : [{ name, entered: x, server: y }]
