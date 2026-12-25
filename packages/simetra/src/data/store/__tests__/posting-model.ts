@@ -29,8 +29,9 @@ import { cardOf, rowOf, withoutRows } from "./overlay-harness"
 /*
  * Модель команд проведення (спека пакета команди §5.2, §5.3): `perform` над
  * справжнім ядром і фейковим сервером, `run` і читання в руках кроків. Склад
- * пакета модель рахує сама — за останньою відповіддю про ключ, яку ядро
- * дістало до старту спроби; функції пакета вона не кличе, інакше судила б ядро
+ * пакета модель рахує сама, за самим викликом: від рядка він не залежить, бо
+ * проведений документ сервер проводить знову сам (ADR-0216). Функції пакета
+ * вона не кличе, інакше судила б ядро
  * його ж кодом. Стан сервера дає лише фейк.
  */
 
@@ -128,15 +129,10 @@ export const emptyPostingCounters = () => ({
   "[update, post] by post": 0,
   "[create, post]": 0,
   "[post]": 0,
-  "[update, post] by update": 0,
   "[update]": 0,
   "[unpost]": 0,
   "[markDeletion]": 0,
-  // Склад на старті інший, ніж у мить виклику, в обидва боки.
-  "posted while it waited": 0,
-  "unposted while it waited": 0,
-  "read before the package": 0,
-  "the row behind the server": 0,
+  "a save of a posted row": 0,
   "the second operation refused": 0,
   "a package of two unknown": 0,
   "run after its deadline": 0,
@@ -168,8 +164,6 @@ interface Call {
   readonly mark: boolean
   /** Версія, яку шле виклик; позначку рухають власні записи, яких вона чекала. */
   sends: number
-  /** Стан «проведено», який модель бачила в мить виклику. */
-  readonly posted: boolean | undefined
   readonly attempts: Attempt[]
   acted: boolean
 }
@@ -209,10 +203,6 @@ export async function runPosting(steps: readonly PostingStep[]) {
   const held: Held[] = []
   const calls: Call[] = []
   const seen = new Map<Key, Seen>()
-  // Рядки ключа, прочитані за поточний крок: одна відповідь може принести той
-  // самий ключ карткою й списком різних версій, а ядро складає за рядком власного
-  // перечитування, не за сусіднім.
-  const read = new Map<Key, Seen[]>()
   const violations: string[] = []
   const flag = (message: string) => violations.push(message)
   /** Виклики, чиє створення з рядками вже йшло на дріт. */
@@ -220,21 +210,17 @@ export async function runPosting(steps: readonly PostingStep[]) {
   let made = 0
   let holding = false
 
-  const deliver = (row: unknown, byRead = false) => {
+  const deliver = (row: unknown) => {
     const { id, version, posted } = row as Record<string, unknown>
     if (typeof id !== "string" || typeof posted !== "boolean") return
     const at = Number(version)
-    if (byRead) read.set(id, [...(read.get(id) ?? []), { version: at, posted }])
     // Старіша відповідь новішої не заступає: сховище тримає новішу версію.
     if ((seen.get(id)?.version ?? 0) <= at)
       seen.set(id, { version: at, posted })
   }
 
-  /** Операції, які мусить нести дріт виклику, що стартує над рядком `over`. */
-  const expected = (
-    call: Call,
-    over: Seen | undefined
-  ): Record<string, unknown>[] => {
+  /** Операції, які мусить нести дріт виклику. */
+  const expected = (call: Call): Record<string, unknown>[] => {
     const { key: id, values } = call
     const post = { action: "post", id }
     const version = { expectedVersion: call.sends }
@@ -248,10 +234,6 @@ export async function runPosting(steps: readonly PostingStep[]) {
         return empty
           ? [{ ...post, ...version }]
           : [{ action: "update", id, ...version }, post]
-      case "update":
-        return over?.posted === true
-          ? [{ action: "update", id, ...version }, post]
-          : [{ action: "update", id, ...version }]
       case "markDeletion":
         return [{ action: "markDeletion", id, ...version, mark: call.mark }]
       default:
@@ -259,7 +241,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
     }
   }
 
-  const count = (call: Call, operations: number, over: Seen | undefined) => {
+  const count = (call: Call, operations: number) => {
     const c = postingCounters
     if (call.creates) {
       if (operations === 2) c["[create, post]"]++
@@ -268,23 +250,13 @@ export async function runPosting(steps: readonly PostingStep[]) {
     else if (call.action === "unpost") c["[unpost]"]++
     else if (call.action === "markDeletion") c["[markDeletion]"]++
     else {
-      c[operations === 2 ? "[update, post] by update" : "[update]"]++
-      if (call.posted === false && operations === 2)
-        c["posted while it waited"]++
-      if (call.posted === true && operations === 1)
-        c["unposted while it waited"]++
-      if (call.key === KEYS[VIEWED]) c["read before the package"]++
-      const row = h.fake.row(TASK, call.key)
-      if (row !== undefined && row.version > (over?.version ?? 0))
-        c["the row behind the server"]++
+      c["[update]"]++
+      if (h.fake.row(TASK, call.key)?.values.posted === true)
+        c["a save of a posted row"]++
     }
   }
 
-  /**
-   * Рядок, який ядро справді застосувало: доставлену відповідь воно могло й
-   * відкинути, а пакет складає за своїм рядком. Ключа без власника сховище не
-   * тримає — тоді судить остання відповідь.
-   */
+  /** Рядок, який ядро справді застосувало: доставлену відповідь воно могло й відкинути. */
   const applied = (id: Key): Seen | undefined => {
     const entry = coreInternals(h.core).objects.get(TASK)?.rows.get(id)
     const posted = entry?.row?.values.posted
@@ -294,20 +266,10 @@ export async function runPosting(steps: readonly PostingStep[]) {
   }
 
   // `run` іде ще всередині виклику, до повернення мутації: його прив'язують
-  // після кроку, а рядок, над яким його складено, — у мить надходження.
-  const arrived: (Pick<Held, "request" | "resolve" | "reject"> & {
-    readonly over: Seen | undefined
-    readonly beside: readonly Seen[]
-  })[] = []
-  const arrive: ServerPort["run"] = (request) => {
-    const first = (request.batch ?? [request.operation])[0]!
-    const id = "id" in first ? first.id! : ""
-    const over = applied(id) ?? seen.get(id)
-    const beside = [...(read.get(id) ?? [])]
-    return new Promise((resolve, reject) =>
-      arrived.push({ request, resolve, reject, over, beside })
-    )
-  }
+  // після кроку.
+  const arrived: Pick<Held, "request" | "resolve" | "reject">[] = []
+  const arrive: ServerPort["run"] = (request) =>
+    new Promise((resolve, reject) => arrived.push({ request, resolve, reject }))
 
   /** Кожна спроба створення шле рядки виклику, з тими самими ключами. */
   const judgeLines = (call: Call, request: Request) => {
@@ -336,11 +298,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
   const bind = () => {
     for (const run of arrived.splice(0)) bindOne(run)
   }
-  const bindOne = ({
-    over: last,
-    beside,
-    ...run
-  }: (typeof arrived)[number]) => {
+  const bindOne = (run: (typeof arrived)[number]) => {
     const wires = run.request.batch ?? [run.request.operation]
     const id = "id" in wires[0]! ? wires[0].id : undefined
     const call = calls.find((c) => c.key === id && stateOf(c) === "pending")
@@ -361,23 +319,11 @@ export async function runPosting(steps: readonly PostingStep[]) {
         : {}),
       ...("mark" in wire ? { mark: wire.mark } : {}),
     }))
-    // Останній рядок або сусідній того самого ходу, за яким склад сходиться:
-    // єдине місце, де досить доставленого рядка, а не застосованого.
-    const over =
-      beside.find(
-        (row) =>
-          row.version >= call.sends &&
-          JSON.stringify(got) === JSON.stringify(expected(call, row))
-      ) ?? last
-    // Склад за рядком, старішим за версію викликача, — за станом, якого вже
-    // немає: спершу перечитування.
-    if (call.action === "update" && (over?.version ?? 0) < call.sends)
-      flag(`${at}: composed over version ${over?.version}, sends ${call.sends}`)
-    const want = expected(call, over)
+    const want = expected(call)
     if (JSON.stringify(got) !== JSON.stringify(want))
       flag(`${at}: sent ${JSON.stringify(got)}, not ${JSON.stringify(want)}`)
     judgeLines(call, run.request)
-    count(call, wires.length, over)
+    count(call, wires.length)
     held.push({ ...run, call, attempt })
   }
 
@@ -389,7 +335,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
   h.fake.onAnswer((answer) => {
     for (const { response } of answer.reads)
       if (response !== undefined && "rows" in response)
-        for (const row of response.rows as unknown[]) deliver(row, true)
+        for (const row of response.rows as unknown[]) deliver(row)
   })
   KEYS.forEach((_, i) =>
     h.fake.insert(
@@ -452,7 +398,6 @@ export async function runPosting(steps: readonly PostingStep[]) {
     const record: Call = {
       ...{ seq: ++made, key: id, action, creates, values, lines, mark },
       sends: expectedVersion,
-      posted: seen.get(id)?.posted,
       attempts: [],
       acted: false,
     }
@@ -604,7 +549,6 @@ export async function runPosting(steps: readonly PostingStep[]) {
   }
 
   const run = async (s: PostingStep) => {
-    read.clear()
     switch (s.t) {
       case "call": {
         const id = KEYS[s.k]!
@@ -710,7 +654,6 @@ export async function runPosting(steps: readonly PostingStep[]) {
     // Злив: жодна мутація не лишається в черзі чи в польоті.
     holding = false
     for (let i = 0; i < 4 * calls.length + 4; i++) {
-      read.clear()
       h.fake.deliverAll()
       // Рядок уже в ядрі, коли відповідь запису пускає наступний: інакше
       // модель бачила б його раніше за ядро.
@@ -724,8 +667,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
       if (current(c).result === undefined)
         flag(`call ${c.seq}: still unsettled after the drain`)
     if (violations.length > 0) throw new Error(violations.join("\n"))
-    // Пакет судять за рядком, який ядро застосувало, тож відкинуту ним новішу
-    // відповідь склад не видасть: сховище звіряємо з сервером окремо.
+    // Склад пакета про рядок сховища не каже: його звіряємо з сервером окремо.
     for (const card of cards) card.refresh()
     await settle()
     h.fake.deliverAll()
