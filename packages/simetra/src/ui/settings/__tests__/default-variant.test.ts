@@ -7,9 +7,7 @@ import {
   key,
   settle,
 } from "../../../data/store/__tests__/core-support"
-import { runtimeHandleOf } from "../../../data/runtime/handle"
-import { staleKernel } from "../../../data/store/testing/server-transport"
-import { VARIANTS_ID } from "../../../compiler/__tests__/fixtures/personal-variants"
+import { serverEvents } from "../../../data/store/testing/server-events"
 import { OBJECT } from "./documents.support"
 import {
   OTHER,
@@ -305,11 +303,7 @@ describe("clearing the default variant", () => {
   // Перелік несумісного об'єкта не читається, тож порожній він нічого не каже.
   it("a build the server no longer accepts is refused, not told there is nothing to clear", async () => {
     const o = await mount()
-    staleKernel(o.fake, VARIANTS_ID)
-    await act(async () => {
-      runtimeHandleOf(o.runtime).core!.requestVersion()
-      await settle(1_000)
-    })
+    await act(() => serverEvents(o.runtime).kernelChanged(OBJECT))
     expect(current(o)).toMatchObject({ state: "failed" })
     expect(await o.choose((c) => c.clear())).toMatchObject({
       ok: false,
