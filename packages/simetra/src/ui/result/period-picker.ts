@@ -1,0 +1,214 @@
+import {
+  createElement,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react"
+import {
+  NAMED_PERIODS,
+  type PeriodDates,
+  type PeriodSelection,
+} from "simetra/model"
+import {
+  DateField,
+  dateRefusalText,
+  type DateReason,
+} from "../fields/date-time"
+import { useTexts } from "../messages"
+import { Field, labelIdOf, type FieldControl } from "../primitives/field"
+import { Select } from "../primitives/select"
+
+export interface PeriodPickerProps {
+  /** The accessible name of the period. */
+  readonly label: string
+  readonly value: PeriodSelection
+  /**
+   * The dates a named period stands for. They show beside the name, so a person
+   * sees a wrong day of a wrong clock.
+   */
+  readonly resolved?: PeriodDates
+  /** A date is given when the field is left or on Enter, never on a key. */
+  onChange(value: PeriodSelection): void
+  readonly disabled?: boolean
+}
+
+type Bound = "from" | "to"
+const BOUNDS: readonly Bound[] = ["from", "to"]
+const BOUND_LABELS = { from: "period.start", to: "period.end" } as const
+
+/** Обидві видимі межі: віддаються лише разом. */
+interface Draft extends PeriodDates {
+  readonly unfinished: Partial<Record<Bound, DateReason>>
+  /** Людина дала межі, які ще не віддано. */
+  readonly touched: boolean
+}
+
+const NO_DATES: PeriodDates = { from: null, to: null }
+
+const draftOf = (value: PeriodSelection, resolved?: PeriodDates): Draft => ({
+  ...("named" in value ? (resolved ?? NO_DATES) : value),
+  unfinished: {},
+  touched: false,
+})
+
+const keyOf = (value: PeriodSelection) =>
+  "named" in value ? value.named : JSON.stringify([value.from, value.to])
+
+const isReversed = ({ from, to }: PeriodDates) =>
+  // Дати одного запису: порядок тексту — порядок днів.
+  from !== null && to !== null && from > to
+
+/**
+ * The choice of a period: a name, or two dates with both days included; an empty
+ * date is an open bound. It gives dates and names, never moments: what day a
+ * name stands for depends on the time zone of the project, so the host tells it
+ * with `resolved`.
+ */
+export function PeriodPicker(props: PeriodPickerProps): ReactElement {
+  const { value, resolved, disabled } = props
+  const { message } = useTexts()
+  const id = useId()
+  const [given, setGiven] = useState(keyOf(value))
+  /** Людина вибрала «Дати», а першої дати ще не дала. */
+  const [dates, setDates] = useState(!("named" in value))
+  const [draft, setDraft] = useState(() => draftOf(value, resolved))
+  const [reversed, setReversed] = useState(false)
+  // Подія виходу з поля йде тим самим ходом, що й остання зміна дати, раніше за
+  // рендер: межі читаються звідси, а не зі стану.
+  const latest = useRef(draft)
+  // Не в рендері: рендер, який React відкинув, забрав би набране.
+  useLayoutEffect(() => {
+    latest.current = draft
+  }, [draft])
+  const keep = (next: Draft) => {
+    latest.current = next
+    setDraft(next)
+  }
+  // Лише інше значення: рівний об'єкт нового рендеру набраного не чіпає.
+  if (keyOf(value) !== given) {
+    setGiven(keyOf(value))
+    setDates(!("named" in value))
+    setReversed(false)
+    setDraft(draftOf(value, resolved))
+  }
+
+  const commit = () => {
+    const { from, to, unfinished, touched } = latest.current
+    if (!touched || BOUNDS.some((bound) => unfinished[bound] !== undefined))
+      return
+    const wrong = isReversed({ from, to })
+    setReversed(wrong)
+    if (wrong) return
+    keep({ ...latest.current, touched: false })
+    if (keyOf({ from, to }) !== keyOf(value)) props.onChange({ from, to })
+  }
+
+  const choose = (name: string | null) => {
+    const named = NAMED_PERIODS.find((period) => period === name)
+    setReversed(false)
+    if (named !== undefined) {
+      setDates(false)
+      if (keyOf(value) !== named) props.onChange({ named })
+      return
+    }
+    setDates(true)
+    const next = draftOf(value, resolved)
+    keep(next)
+    // Ті самі дні, лише датами. Без них порожні межі означали б «за весь час»,
+    // тож період міняє вже перша дата.
+    if ("named" in value && resolved !== undefined)
+      props.onChange({ from: resolved.from, to: resolved.to })
+  }
+
+  const errorId = `${id}-error`
+  const bound = (name: Bound) => {
+    const reason = draft.unfinished[name]
+    const refusal =
+      reason === undefined
+        ? undefined
+        : dateRefusalText({ code: "command.invalid", reason })
+    return createElement(Field, {
+      key: name,
+      label: message(BOUND_LABELS[name]),
+      ...(refusal === undefined ? {} : { error: message(refusal) }),
+      children: (control: FieldControl) =>
+        createElement(DateField, {
+          ...control,
+          ...(reversed
+            ? { "aria-invalid": true, "aria-describedby": errorId }
+            : {}),
+          disabled,
+          value: draft[name],
+          onChange: (next, unfinished) => {
+            // Попередня відмова була про інші межі.
+            setReversed(false)
+            const rest = { ...latest.current.unfinished }
+            delete rest[name]
+            keep({
+              ...latest.current,
+              [name]: next === null ? null : String(next),
+              unfinished:
+                unfinished === undefined
+                  ? rest
+                  : { ...rest, [name]: unfinished },
+              touched: true,
+            })
+          },
+        }),
+    })
+  }
+
+  return createElement(
+    "div",
+    {
+      role: "group",
+      "aria-label": props.label,
+      className: "simetra-period",
+    },
+    createElement(Field, {
+      label: props.label,
+      labelBy: "id",
+      children: (control: FieldControl) =>
+        createElement(Select, {
+          ...control,
+          "aria-labelledby": labelIdOf(control.id!),
+          options: NAMED_PERIODS.map((name) => ({
+            value: name,
+            label: message(`period.${name}`),
+          })),
+          value: dates || !("named" in value) ? null : value.named,
+          emptyLabel: message("period.dates"),
+          onChange: choose,
+          ...(disabled === undefined ? {} : { disabled }),
+        }),
+    }),
+    dates
+      ? createElement(
+          "div",
+          {
+            className: "simetra-period__dates",
+            onBlur: commit,
+            onKeyDown: (event: KeyboardEvent) => {
+              if (event.key === "Enter") commit()
+            },
+          },
+          BOUNDS.map(bound)
+        )
+      : resolved === undefined
+        ? null
+        : createElement(
+            "span",
+            { className: "simetra-period__resolved" },
+            `${resolved.from ?? "…"} – ${resolved.to ?? "…"}`
+          ),
+    // Регіон стоїть завжди: диктор каже зміну наявного, а не новий.
+    createElement(
+      "div",
+      { id: errorId, role: "status", className: "simetra-period__error" },
+      dates && reversed ? message("value.periodReversed") : null
+    )
+  )
+}

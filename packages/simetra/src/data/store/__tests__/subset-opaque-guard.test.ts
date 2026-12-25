@@ -78,13 +78,7 @@ const FIELDS = {
     // Запис цілі: усі поля свіжості — в ньому.
     // `placement` — значення, за якими ядро судить місце ключа: оракул моделі
     // виводить їх зі своєї історії, а не з полів ядра.
-    forbidden: [
-      "paging",
-      "placement",
-      "targetState",
-      "answerRejected",
-      "hydratedConfirmed",
-    ],
+    forbidden: ["paging", "placement", "targetState", "answerRejected"],
   },
   Subset: {
     allowed: [

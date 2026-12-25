@@ -19,7 +19,7 @@ import {
   type RowEntry,
 } from "./object-store"
 import type { StoreOps } from "./readers"
-import { sectionConfirmed, type SectionEntry } from "./section-store"
+import type { SectionEntry } from "./section-store"
 import type { Scope, Session } from "./session"
 import type { AdoptedView, Subset, SubsetRegistry } from "./subsets"
 import {
@@ -223,12 +223,7 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
     })
 
   const subsets: SubsetSnapshot[] = []
-  const headers: {
-    at: number
-    o: ObjectState
-    owner: Key
-    section: string
-  }[] = []
+  const headers: { at: number; o: ObjectState; owner: Key }[] = []
   const sections: Record<ObjectName, SectionSnapshot[]> = {}
   for (const s of ready) {
     const { spec } = s.form
@@ -260,12 +255,7 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
           ...(entry.staleEpoch === true ? { stale: true as const } : {}),
         })
       }
-      headers.push({
-        at: subsets.length,
-        o,
-        owner: spec.owner,
-        section: spec.section,
-      })
+      headers.push({ at: subsets.length, o, owner: spec.owner })
       subsets.push({ spec })
       continue
     }
@@ -311,31 +301,18 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
   }
 
   // Шапка, яку тримає не готовий вигляд, у знімок не йде: вигляд ТЧ несе
-  // лише її стан, без значень, щоб `ownerState` збігався з серверним. Суд
-  // рядків проти шапки вигляд несе завжди: сам клієнт його не повторить — без
-  // шапки чи поточної епохи версій, якої мішаний знімок не дає.
-  for (const { at, o, owner, section } of headers) {
+  // лише її стан, без значень, щоб `ownerState` збігався з серверним.
+  for (const { at, o, owner } of headers) {
     const e = o.rows.get(owner)
-    if (e === undefined) continue
+    if (e === undefined || placed.get(o.name)?.has(owner) === true) continue
     subsets[at] = {
       ...subsets[at]!,
-      ...(placed.get(o.name)?.has(owner) === true
-        ? {}
-        : {
-            ownerState:
-              e.removed !== undefined
-                ? ("removed" as const)
-                : hidesValues(e) || rowOutdated(e)
-                  ? ("stale" as const)
-                  : ("synced" as const),
-          }),
-      ...(sectionConfirmed(
-        e,
-        o.sections.get(owner, section),
-        ctx.session.versions.current()
-      )
-        ? { linesConfirmed: true as const }
-        : {}),
+      ownerState:
+        e.removed !== undefined
+          ? "removed"
+          : hidesValues(e) || rowOutdated(e)
+            ? "stale"
+            : "synced",
     }
   }
 
@@ -685,16 +662,10 @@ export function parseSnapshot(
       (spec.kind !== "section" || !ownerStates.includes(sub.ownerState))
     )
       return bad(what`an owner state`)
-    if (
-      sub.linesConfirmed !== undefined &&
-      (spec.kind !== "section" || sub.linesConfirmed !== true)
-    )
-      return bad(what`a confirmation of lines`)
     parsedSubsets.push({
       form,
       state: {
         ownerState: sub.ownerState,
-        linesConfirmed: sub.linesConfirmed === true,
         layout,
         unshown,
         misplaced,

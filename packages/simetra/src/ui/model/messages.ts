@@ -33,6 +33,10 @@ export const en = {
   "card.new": "new record",
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
+  "state.documentNewer":
+    "A newer version of the app saved this document. Reload the page.",
+  "state.documentDamaged":
+    "The document is damaged and cannot be shown. You can rename or delete it.",
   "lines.root": "Save the new record first: it takes no lines before that.",
   "lines.saving":
     "The lines are being saved. They can be edited after the saved ones are read.",
@@ -75,6 +79,35 @@ export const en = {
   "value.timeNonexistent":
     "There is no such time: the clock was set forward and skipped it. Enter another time.",
   "value.unknown": "Unknown to this version, reload the page",
+  "value.empty": "empty",
+  "value.hiddenRef": "unavailable record",
+  "value.missing.undefined": "not defined",
+  "value.missing.notApplicable": "not applicable",
+  "value.missing.unavailable": "no access",
+  "value.missing.none": "no data",
+  "value.periodReversed":
+    "The period starts after it ends, so it was not taken. Correct one of the dates.",
+  "result.total": "Total",
+  "result.empty": "Nothing found",
+  "result.previous":
+    "This is the previous result. Refresh it to see the new one.",
+  "result.expand": "Expand",
+  "result.collapse": "Collapse",
+  "result.back": "Back",
+  "result.next": "Next",
+  "result.atLimit":
+    "There are more rows, but the pages end here. Narrow the filter to see the rest.",
+  "period.dates": "Dates",
+  "period.start": "From",
+  "period.end": "To",
+  "period.today": "Today",
+  "period.yesterday": "Yesterday",
+  "period.thisMonth": "This month",
+  "period.previousMonth": "Previous month",
+  "period.thisQuarter": "This quarter",
+  "period.previousQuarter": "Previous quarter",
+  "period.thisYear": "This year",
+  "period.previousYear": "Previous year",
   "app.updateRequired": "An app update is required",
   "app.liveUpdatesLost":
     "Live updates are temporarily unavailable. Changes by others will appear with a delay; you can still save.",
@@ -154,6 +187,10 @@ export const uk: Record<MessageKey, string> = {
   "card.new": "новий запис",
   "state.problemRows": "Рядки з проблемою",
   "state.copied": "Скопійовано",
+  "state.documentNewer":
+    "Цей документ збережено новішою версією застосунку. Оновіть сторінку.",
+  "state.documentDamaged":
+    "Документ пошкоджено: показати його не можна. Його можна перейменувати чи видалити.",
   "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
   "lines.saving":
     "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",
@@ -195,6 +232,34 @@ export const uk: Record<MessageKey, string> = {
   "value.timeNonexistent":
     "Такого часу немає: годинник перевели вперед, і він його пропустив. Введіть інший час.",
   "value.unknown": "Невідоме цій версії, оновіть сторінку",
+  "value.empty": "порожньо",
+  "value.hiddenRef": "недоступний запис",
+  "value.missing.undefined": "не визначено",
+  "value.missing.notApplicable": "не застосовно",
+  "value.missing.unavailable": "немає доступу",
+  "value.missing.none": "немає даних",
+  "value.periodReversed":
+    "Початок періоду пізніший за кінець, тож період не прийнято. Виправте одну з дат.",
+  "result.total": "Разом",
+  "result.empty": "Нічого не знайдено",
+  "result.previous": "Це попередній результат. Оновіть, щоб побачити новий.",
+  "result.expand": "Розгорнути",
+  "result.collapse": "Згорнути",
+  "result.back": "Назад",
+  "result.next": "Далі",
+  "result.atLimit":
+    "Рядки ще є, але сторінки тут закінчуються. Звузьте відбір, щоб побачити решту.",
+  "period.dates": "Дати",
+  "period.start": "Від",
+  "period.end": "До",
+  "period.today": "Сьогодні",
+  "period.yesterday": "Учора",
+  "period.thisMonth": "Цей місяць",
+  "period.previousMonth": "Минулий місяць",
+  "period.thisQuarter": "Цей квартал",
+  "period.previousQuarter": "Минулий квартал",
+  "period.thisYear": "Цей рік",
+  "period.previousYear": "Минулий рік",
   "app.updateRequired": "Потрібне оновлення застосунку",
   "app.liveUpdatesLost":
     "Оновлення наживо тимчасово недоступні. Чужі зміни з'являться із затримкою, зберігати можна.",

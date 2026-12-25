@@ -40,9 +40,10 @@ export interface CardSection {
    * card shows: only then may a full array of the section be built from
    * {@link lines}. `false` also while the lines shown are older than the
    * header (a write or a change raised its version and the re-read has not
-   * landed) and while a newer header version is known. Until the end of a
-   * hydration it is what the server frame showed; from then on, with no header
-   * in the store, `false` until the re-read lands.
+   * landed), while a newer header version is known and while the store holds
+   * no header. In the first frame after a hydration it can be `false` where the
+   * server frame had `true`, never the other way; the re-read that follows
+   * the hydration makes it `true`.
    */
   readonly complete: boolean
   readonly ownerState: RowState
@@ -121,9 +122,11 @@ export interface CardReader extends CardActions {
    */
   subscribe(listener: () => void): () => void
   /**
-   * Reads the card anew and says what came of it; always settles, never
-   * rejects. `read` — an answer to a read started after this call is applied
-   * to every view of the card, and nothing waits for a confirmation: only then
+   * Reads the card anew and says what came of it; never rejects. While the
+   * server does not answer, it settles only when `limits.readTimeoutMs` is
+   * below `limits.revalidateIntervalMs`, and after several read limits.
+   * `read` — an answer to a read started after this call is applied to every
+   * view of the card, and nothing waits for a confirmation: only then
    * a missing or `removed` row means the server shows none (`hidden` never
    * does). `not-read` — a failure, a discarded or refused read, a view nobody
    * holds: it says nothing about the row. `read` does not promise that nothing newer is known: a

@@ -104,6 +104,22 @@ export class Chain {
    */
   private readonly changes = new Map<string, PlatformChange>()
 
+  /**
+   * Документи, які цей запуск відкрив повторно й ще має провести. Борг — тут, а
+   * не в рядку: після відкриття `posted` уже `false`, як у чернетки.
+   */
+  private readonly owed = new Set<string>()
+
+  /** `update` відкрив проведений документ: проведення за запуском. */
+  owePosting(key: string): void {
+    this.owed.add(key)
+  }
+
+  /** Чи винен запуск проведення документа; борг цим погашено. */
+  takeOwedPosting(key: string): boolean {
+    return this.owed.delete(key)
+  }
+
   /** Остання версія ключа в цьому запуску. */
   get(key: string): Readonly<ChainEntry> | undefined {
     return this.entries.get(key)
@@ -184,5 +200,15 @@ export class OpVersion {
   record(version: number): void {
     this.chain.record(this.key, { version, verified: this.verified })
     this.moved = true
+  }
+
+  /** Операція відкрила проведений документ: провести його має цей запуск. */
+  owePosting(): void {
+    this.chain.owePosting(this.key)
+  }
+
+  /** Чи винен запуск проведення; `true` дістає одна операція. */
+  takeOwedPosting(): boolean {
+    return this.chain.takeOwedPosting(this.key)
   }
 }

@@ -1,6 +1,8 @@
 import {
   COMMAND_CORE_ERRORS,
   COMMAND_ERROR_CODES,
+  POSTING_IN_PROGRESS,
+  REOPEN_WITHOUT_POST,
   RETRYABLE_CODES,
   type CommandError,
   type CommandFailure,
@@ -149,18 +151,55 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
 }
 
 /**
- * Причини `command.forbidden`, для яких підказка коду хибна: права користувача
- * тут ні до чого, тож «попросіть дозвіл» послало б агента не туди. Лише цей
- * код: причину `command.rejected` дає застосунок, і збіг слова нічого не каже.
+ * Hints of a refusal the code alone does not explain; the first row whose
+ * `where` fields all match the error wins, otherwise the hint of the code.
  */
-const FORBIDDEN_HINTS: ReadonlyMap<string, string> = new Map([
-  [
-    COMMAND_CORE_ERRORS.forbidden.handlerReadsAdopted,
-    "An event handler of the changed object, or of an object the change reaches (the error names it when it is known), reads an adopted table (CustomTable). " +
+const EXACT_HINTS: readonly {
+  where: Pick<CommandError, "code" | "reason" | "operation">
+  hint: string
+}[] = [
+  {
+    // Права користувача тут ні до чого: «попросіть дозвіл» послало б агента не
+    // туди
+    where: {
+      code: "command.forbidden",
+      reason: COMMAND_CORE_ERRORS.forbidden.handlerReadsAdopted,
+    },
+    hint:
+      "An event handler of the changed object, or of an object the change reaches (the error names it when it is known), reads an adopted table (CustomTable). " +
       "An agent session does not see adopted tables, so it may not change such an object (handler-reads-adopted). " +
       "Do not retry: ask the user to make this change in the application, or to have the developer move the adopted table to a kind.",
-  ],
-])
+  },
+  {
+    where: { code: "command.rejected", operation: "post" },
+    hint: "Nothing was saved, because the document could not be posted: a rule of the application refused, its reason is in the error. Fix the input it names and resend. To save a posted document without posting it, send [unpost, update] in one call.",
+  },
+  {
+    where: { code: "command.forbidden", operation: "post" },
+    hint: "Nothing was saved: the right `post` on this document is missing. Posting a document needs it, and an update of a posted document posts it again, so that update needs update, unpost and post. Ask the user to get the permission.",
+  },
+  {
+    where: { code: "command.forbidden", operation: "unpost" },
+    hint: "Nothing was saved: the right `unpost` on this document is missing. Unposting a document needs it, marking a posted document for deletion needs it too, and an update of a posted document needs update, unpost and post. Ask the user to get the permission.",
+  },
+  {
+    where: { code: "command.invalid", reason: REOPEN_WITHOUT_POST },
+    hint: "Nothing was saved: an update of a posted document posts it again, so no unpost or markDeletion of it may follow in the same call. Send [unpost, update], or [unpost, update, markDeletion] to mark it.",
+  },
+  {
+    where: { code: "command.invalid", reason: POSTING_IN_PROGRESS },
+    hint: "Nothing was saved: application code tried to update a document from its own posting event, and no change of the input fixes that. Ask the user to have the code change the row in beforeWrite, or write the movements by the movement query of the document.",
+  },
+]
+
+/** The hint of an error whose write did not happen, or of a read. */
+const hintOf = (code: AgentErrorCode, error: CommandError | undefined) =>
+  EXACT_HINTS.find(
+    ({ where }) =>
+      where.code === code &&
+      (where.reason === undefined || where.reason === error?.reason) &&
+      (where.operation === undefined || where.operation === error?.operation)
+  )?.hint ?? HINTS[code]
 
 // Підказки `verify` (спека журналу §5.3): що сталося, правило, точний крок і
 // код для оператора. `requestId` у тексті підказки не вигадуємо: його агент
@@ -235,9 +274,7 @@ export function agentError(
         ? appliedHint(code)
         : fate === "unknown"
           ? unknownHint(code)
-          : ((code === "command.forbidden"
-              ? FORBIDDEN_HINTS.get(extra.error?.reason ?? "")
-              : undefined) ?? HINTS[code]),
+          : hintOf(code, extra.error),
     outcome: outcomeOf(code, fate),
     ...(fate === undefined ? {} : { fate }),
     ...(extra.path === undefined ? {} : { path: extra.path }),

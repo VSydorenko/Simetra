@@ -2,10 +2,7 @@
 // теми застосунку, висота рядка від `--spacing-row`, «менше руху» й телефон.
 // Суб'єкт A бачить усі рядки засіву; довідник
 // `Country` читається цілком, тож далека прокрутка не чекає дочитування.
-import { createRequire } from "node:module"
-import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { pathToFileURL } from "node:url"
 import type { Browser, Locator, Page } from "@playwright/test"
 import {
   contextWithCookie,
@@ -14,7 +11,8 @@ import {
   settle,
   watchDataFn,
 } from "./browser"
-import { test, expect, TEMPLATE, type App } from "./fixtures"
+import { test, expect, type App } from "./fixtures"
+import { pageScript } from "./page-script"
 import { compileCss, PLATFORM } from "./theme-tailwind-css"
 
 const DESKTOP = { width: 1280, height: 720 }
@@ -329,8 +327,7 @@ test("a density change outside React keeps the first visible row in place", asyn
 
 /*
  * Два `VirtualList` на одній сторінці: маршрути шаблону мають по одному
- * списку, а демо ради тесту не росте. Вхід — віртуальний модуль, який бандлить
- * `vite` шаблону з його ж `react`.
+ * списку, а демо ради тесту не росте.
  */
 const TWO_LISTS = `
 import { createElement } from "react"
@@ -353,52 +350,13 @@ for (const id of ["short", "tall"])
   )
 `
 
-interface Vite {
-  build(config: object): Promise<unknown>
-}
-
-async function twoListsScript(): Promise<string> {
-  const require = createRequire(join(TEMPLATE, "package.json"))
-  const home = (name: string) =>
-    dirname(require.resolve(`${name}/package.json`))
-  const vite = (await import(
-    pathToFileURL(join(home("vite"), "dist/node/index.js")).href
-  )) as Vite
-  const entry = "virtual:two-lists"
-  const built = (await vite.build({
-    configFile: false,
-    root: TEMPLATE,
-    logLevel: "silent",
-    define: { "process.env.NODE_ENV": '"production"' },
-    resolve: {
-      alias: { react: home("react"), "react-dom": home("react-dom") },
-    },
-    plugins: [
-      {
-        name: "two-lists",
-        // `lib.entry` Vite розв'язує як шлях від `root`
-        resolveId: (id: string) =>
-          id.endsWith(entry) ? `\0${entry}` : undefined,
-        load: (id: string) => (id === `\0${entry}` ? TWO_LISTS : undefined),
-      },
-    ],
-    build: {
-      write: false,
-      lib: { entry, formats: ["iife"], name: "TwoLists" },
-    },
-  })) as Array<{ output: Array<{ type: string; code?: string }> }>
-  const chunk = built[0]?.output.find((item) => item.type === "chunk")
-  if (chunk?.code === undefined) throw new Error("the entry built no script")
-  return chunk.code
-}
-
 test("two lists on one page keep their own row heights", async ({ page }) => {
   await page.setContent(
     `<style>${await compileCss(PLATFORM)}</style>` +
       `<div id="short" style="--spacing-row: 30px"></div>` +
       `<div id="tall" style="--spacing-row: 56px"></div>`
   )
-  await page.addScriptTag({ content: await twoListsScript() })
+  await page.addScriptTag({ content: await pageScript(TWO_LISTS) })
   for (const [id, height] of [
     ["short", 30],
     ["tall", 56],

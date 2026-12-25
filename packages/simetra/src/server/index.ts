@@ -16,6 +16,7 @@ export {
   type ReadPartOutcome,
   type ReadPartsOptions,
   type ReadPartsResult,
+  type ReportRequest,
   type Workspace,
 } from "./runtime"
 export { createDataHandler } from "./data-handler"

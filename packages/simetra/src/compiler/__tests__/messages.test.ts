@@ -1027,9 +1027,12 @@ describe("messages catalog", () => {
     expect(entry.en(params)).toBe(
       'Document "Invoice" posts movements and has saveMode "autosave"'
     )
-    for (const locale of ["en", "uk"] as const) {
+    for (const [locale, rule] of [
+      ["en", "posts it again"],
+      ["uk", "перепроводить"],
+    ] as const) {
       const hint = entry.hint?.[locale]
-      expect(hint, locale).toContain("reopen-without-post")
+      expect(hint, locale).toContain(rule)
       expect(hint, locale).toContain('saveMode: "explicit"')
     }
   })
@@ -2658,5 +2661,16 @@ describe("introspect.definer-* codes", () => {
     expect(d.severity).toBe(severity)
     expect(isRepairError(d)).toBe(false)
     expect(MESSAGES[code].hint, code).toBeDefined()
+  })
+})
+
+describe("report.formula-scale", () => {
+  it.each(["en", "uk"] as const)("%s tells its three causes apart", (l) => {
+    const entry = MESSAGES["report.formula-scale"]
+    const limit = entry[l]({ field: "scale" })
+    const component = entry[l]({ component: "raw" })
+    expect(limit).toContain("30")
+    expect(component).toContain('"raw"')
+    expect(new Set([limit, component, entry[l]({})]).size).toBe(3)
   })
 })

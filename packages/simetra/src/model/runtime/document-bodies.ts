@@ -22,9 +22,19 @@ export type DocumentBodySchemas = Readonly<
 >
 
 /** The body schemas of the platform. */
-export const DOCUMENT_BODY_SCHEMAS: DocumentBodySchemas = {
+export const DOCUMENT_BODY_SCHEMAS = {
   defaultVariant: { 1: defaultVariantBodySchema },
-}
+} satisfies DocumentBodySchemas
+
+/** A document kind the platform has a body schema for. */
+export type DocumentKind = keyof typeof DOCUMENT_BODY_SCHEMAS
+
+/** The body of a document of kind `K`, in any format the registry has. */
+export type DocumentBody<K extends DocumentKind = DocumentKind> = {
+  [I in K]: z.infer<
+    (typeof DOCUMENT_BODY_SCHEMAS)[I][keyof (typeof DOCUMENT_BODY_SCHEMAS)[I]]
+  >
+}[K]
 
 /** Why a document body is refused. */
 export type DocumentBodyRefusal = "body-shape" | "format-unknown"

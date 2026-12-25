@@ -64,6 +64,7 @@ export const SCHEMA_RULES = [
   "report.rows-count",
   "report.variant-empty",
   "report.path-length",
+  "report.formula-scale",
   "report.limits",
   "report.duplicate",
 ] as const

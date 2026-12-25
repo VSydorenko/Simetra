@@ -99,7 +99,6 @@ export const COMPILER_RULES = [
   "report.formula-syntax",
   "report.formula-operation",
   "report.formula-cycle",
-  "report.formula-scale",
   "form.element-duplicate",
   "form.standard-section-column",
   "form.required-missing",

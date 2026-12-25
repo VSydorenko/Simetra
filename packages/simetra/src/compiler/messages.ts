@@ -2,6 +2,7 @@ import {
   FILTER_OPERATORS,
   GROUP_BY_MAX,
   ORDER_BY_MAX,
+  REPORT_SCALE_MAX,
   SUM_MAX,
   OPERATOR_REASONS,
   PLATFORM_SCHEMA,
@@ -1397,8 +1398,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `${p.kind} "${p.object}" posts movements and has saveMode "autosave"`,
     uk: (p) => `${p.kind} "${p.object}" проводиться й має saveMode "autosave"`,
     hint: {
-      en: 'Editing a posted row needs post in the same batch (else reopen-without-post), but autosave sends each field as its own update. Set saveMode: "explicit" on the object.',
-      uk: 'Правка проведеного рядка потребує post у тій самій пачці (інакше reopen-without-post), а autosave надсилає кожне поле окремим update. Задайте в об\'єкта saveMode: "explicit".',
+      en: 'An update of a posted document posts it again, and autosave sends each field as its own update: every field would run the whole posting. Set saveMode: "explicit" on the object.',
+      uk: 'Зміна проведеного документа перепроводить його, а autosave надсилає кожне поле окремим update: кожне поле запускало б усе проведення. Задайте в об\'єкта saveMode: "explicit".',
     },
   },
   "type.max-bytes-type": {
@@ -1603,11 +1604,32 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.formula-scale": {
-    en: () => "A formula with a division has no scale",
-    uk: () => "Формула з діленням не має scale",
+    // `field` дає лише схема T0 (межа), `component` — лише складник.
+    en: (p) =>
+      p.field !== undefined
+        ? `The scale of a measure is over ${REPORT_SCALE_MAX}`
+        : p.component === undefined
+          ? "A formula with a division has no scale"
+          : `The formula has no scale, and the resource of its measure "${p.component}" declares none`,
+    uk: (p) =>
+      p.field !== undefined
+        ? `Масштаб показника більший за ${REPORT_SCALE_MAX}`
+        : p.component === undefined
+          ? "Формула з діленням не має scale"
+          : `Формула не має scale, а ресурс її показника "${p.component}" масштабу не оголошує`,
     hint: {
-      en: 'A quotient has no decimal places of its own: add "scale" to the measure, for example "scale": 4.',
-      uk: 'Частка не має власного числа знаків: додайте показнику "scale", наприклад "scale": 4.',
+      en: (p) =>
+        p.field !== undefined
+          ? `A measure shows at most ${REPORT_SCALE_MAX} decimal places: set "scale" to ${REPORT_SCALE_MAX} or less.`
+          : p.component === undefined
+            ? 'A quotient has no decimal places of its own: add "scale" to the measure, for example "scale": 4.'
+            : 'Without "scale" a formula takes the largest scale of its measures, so each must have one: add "scale" to this measure, for example "scale": 4, or "precision" and "scale" to the resource.',
+      uk: (p) =>
+        p.field !== undefined
+          ? `Показник має щонайбільше ${REPORT_SCALE_MAX} знаків після коми: задайте "scale" не більший за ${REPORT_SCALE_MAX}.`
+          : p.component === undefined
+            ? 'Частка не має власного числа знаків: додайте показнику "scale", наприклад "scale": 4.'
+            : 'Без "scale" формула бере найбільший масштаб своїх показників, тож його мусить мати кожен: додайте "scale" цьому показнику, наприклад "scale": 4, або "precision" і "scale" ресурсу.',
     },
   },
   "report.source-count": {
@@ -1660,11 +1682,23 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.duplicate": {
-    en: (p) => `"${p.name ?? "?"}" is repeated in the variant`,
-    uk: (p) => `"${p.name ?? "?"}" повторюється у варіанті`,
+    en: (p) =>
+      p.first === undefined
+        ? `"${p.name ?? "?"}" is repeated in the variant`
+        : `Field "${p.name}" takes the same from as field "${p.first}"`,
+    uk: (p) =>
+      p.first === undefined
+        ? `"${p.name ?? "?"}" повторюється у варіанті`
+        : `Поле "${p.name}" бере той самий from, що й поле "${p.first}"`,
     hint: {
-      en: "Measures, group fields and order members are each listed once: remove the repeated entry.",
-      uk: "Показники, поля груп і члени order називають по одному разу: приберіть повторний запис.",
+      en: (p) =>
+        p.first === undefined
+          ? "Measures, group fields and order members are each listed once: remove the repeated entry."
+          : `Each field of a report has its own from: keep one field, "${p.first}", remove "${p.name}" and name "${p.first}" wherever it was used.`,
+      uk: (p) =>
+        p.first === undefined
+          ? "Показники, поля груп і члени order називають по одному разу: приберіть повторний запис."
+          : `Кожне поле звіту має власний from: лишіть одне поле, "${p.first}", приберіть "${p.name}" і називайте "${p.first}" всюди, де було воно.`,
     },
   },
   "form.nesting": {

@@ -4,7 +4,7 @@ import {
   channelTopic,
   type SessionClaims,
 } from "simetra/model"
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { shapesOf } from "./diagnostics-support"
 import { isChannelGrant } from "../signals/grant"
 import { failureOf } from "./fake-database"
@@ -21,6 +21,16 @@ import {
   setup,
   type Override,
 } from "./harness"
+
+// Часу немає, доки тест його не просуне: `statement_timeout` налаштування —
+// залишок бюджету, і пауза машини інакше міняла б параметр у точному переліку
+// операторів.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["performance"] })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 /**
  * `runtime.authorizeChannels` на порт-фейку (`docs/architecture/realtime.md`

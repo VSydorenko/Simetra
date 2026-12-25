@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { DataRequest, MetadataRef, Operation } from "simetra/model"
 import { buildClientCatalog } from "simetra/compiler"
-import { createDataRuntime, writerOf } from "simetra/data"
+import { cardReader, createDataRuntime, writerOf } from "simetra/data"
 import {
   createDataHandler,
   fromPgPool,
@@ -323,6 +323,71 @@ describe("a lost answer of a posting command of the client", () => {
     })
     expect(runs).toHaveLength(2)
     expect(await stored()).toEqual(once)
+    data.dispose()
+  })
+})
+
+// Картка шле лише `update` (`writer.update`): перепроводить сервер.
+describe("a card save of a posted document (#1449)", () => {
+  it("open, change, save: one update on the wire, new movements; the next save takes the version of the answer", async () => {
+    const { data, writer, runs } = client("c")
+    const { id, hours } = await draft()
+    await commands.run(sessionOf(env.users.c!), {
+      action: "post",
+      object: REPORT,
+      id,
+      expectedVersion: await versionOf("task_report", id),
+    })
+    const note = () =>
+      text(
+        "SELECT coalesce(string_agg(split_part(note, ':', 1), ','), '-') AS v FROM public.report_note WHERE recorder_id = $1",
+        id
+      )
+    expect(await note()).toBe("-")
+
+    const card = cardReader(data, { object: "Document.TaskReport", id })
+    const release = card.subscribe(() => {})
+    const opened = await vi.waitFor(() => {
+      const { row } = card.getSnapshot()
+      expect(row).toMatchObject({ values: { posted: true, text: null } })
+      if (row === undefined || !("version" in row))
+        throw new Error("the card shows no row")
+      return row
+    })
+    const first = await writer.update(
+      "Document.TaskReport",
+      id,
+      { text: "one" },
+      { expectedVersion: opened.version, baseValues: { text: null } }
+    ).settled
+    expect(first).toMatchObject({ ok: true })
+    expect(await note()).toBe("one")
+    if (!first.ok) return
+    expect(first.writtenVersions).toEqual([await versionOf("task_report", id)])
+
+    const second = await writer.update(
+      "Document.TaskReport",
+      id,
+      { text: "two" },
+      {
+        expectedVersion: first.writtenVersions[0]!,
+        versionEpoch: first.versionEpoch,
+      }
+    ).settled
+    expect(second).toMatchObject({ ok: true })
+    expect(await note()).toBe("two")
+    expect(await hours()).toEqual(["1:10.00", "10.00"])
+    // Склад дроту: `post` клієнт не додавав
+    expect(runs.map((run) => run.batch ?? [run.operation])).toMatchObject([
+      [{ action: "update" }],
+      [{ action: "update" }],
+    ])
+    await vi.waitFor(() =>
+      expect(card.getSnapshot().row).toMatchObject({
+        values: { posted: true, text: "two" },
+      })
+    )
+    release()
     data.dispose()
   })
 })

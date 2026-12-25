@@ -330,6 +330,7 @@ export const checkedRuntime = (
     })
     return result
   },
+  report: (...args) => runtime.report(...args),
   rightsSnapshot: (session) => runtime.rightsSnapshot(session),
   authorizeChannels: (session, channels) =>
     runtime.authorizeChannels(session, channels),

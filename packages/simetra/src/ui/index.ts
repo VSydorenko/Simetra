@@ -1,4 +1,20 @@
-export { VirtualList, type VirtualListProps } from "./list/virtual-list"
+export {
+  VirtualList,
+  type VirtualListProps,
+  type VirtualListRow,
+} from "./list/virtual-list"
+export { ResultTable } from "./result/result-table"
+export type {
+  MissingReason,
+  ResultCell,
+  ResultColumn,
+  ResultPaging,
+  ResultTableProps,
+  ResultTableRow,
+  ResultTableState,
+  ResultTarget,
+} from "./result/types"
+export { PeriodPicker, type PeriodPickerProps } from "./result/period-picker"
 export { ListHost, listQuery, type ListHostProps } from "./list/list-host"
 export { CardHost, cardQuery, type CardHostProps } from "./card/card-host"
 export { NewCardHost, type NewCardHostProps } from "./card/new-card-host"
@@ -40,3 +56,25 @@ export {
   type InterfaceCodeNames,
   type InterfaceCodeRegistrations,
 } from "./registry"
+export {
+  SettingsDocuments,
+  useSettingsDocument,
+  useSettingsDocumentActions,
+  type SettingsDocumentList,
+  type SettingsDocumentsProps,
+} from "./settings/settings-documents"
+export type {
+  SettingsBodyBase,
+  SettingsDocument,
+  SettingsDocumentBase,
+} from "./settings/documents"
+export type {
+  SettingsDocumentActions,
+  SettingsDocumentResult,
+} from "./settings/actions"
+export {
+  DefaultVariant,
+  type DefaultVariantChoice,
+  type DefaultVariantProps,
+} from "./settings/default-variant"
+export { UnreadableText } from "./settings/unreadable-text"

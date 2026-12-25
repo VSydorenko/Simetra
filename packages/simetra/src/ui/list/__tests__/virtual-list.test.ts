@@ -102,6 +102,42 @@ const slotKeys = (c: HTMLElement) =>
   )
 
 describe("VirtualList", () => {
+  it("keeps a header in the scroll area above the rows and takes any rows with a key", () => {
+    const rows = Array.from({ length: 100 }, (_, i) => ({
+      key: `r${i}`,
+      text: `t${i}`,
+    }))
+    const { container } = render(
+      createElement(VirtualList<(typeof rows)[number]>, {
+        rows,
+        height: VIEW,
+        renderRow: (row) => createElement("span", null, row.text),
+        header: createElement("b", null, "head"),
+        focusable: true,
+      })
+    )
+    const area = container.querySelector("[data-scroll]")!
+    expect(area.getAttribute("tabindex")).toBe("0")
+    expect([...area.children].map((e) => e.className)).toEqual([
+      "simetra-virtual__header",
+      "simetra-virtual__rows",
+    ])
+    expect(area.firstElementChild!.textContent).toBe("head")
+    expect(slotKeys(container)[0]).toBe("r0")
+    expect(area.querySelector("[data-row-key=r0]")!.textContent).toBe("t0")
+  })
+
+  it("without a header the scroll area holds the rows only and is no Tab stop", () => {
+    const { container } = render(
+      createElement(VirtualList, props(makeRows(100)))
+    )
+    const area = container.querySelector("[data-scroll]")!
+    expect(area.getAttribute("tabindex")).toBe("-1")
+    expect([...area.children].map((e) => e.className)).toEqual([
+      "simetra-virtual__rows",
+    ])
+  })
+
   it("renders the visible rows with overscan and keys slots by row key", () => {
     const { container } = render(
       createElement(VirtualList, props(makeRows(100)))
