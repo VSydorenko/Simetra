@@ -1,5 +1,14 @@
 import { uuid } from "../helpers"
-import { ANNOUNCEMENT_FILE, type Layer } from "./rights"
+import {
+  ANNOUNCEMENT_FILE,
+  ROLE_FILE,
+  deny,
+  grant,
+  grantAll,
+  objects,
+  role,
+  type Layer,
+} from "./rights"
 
 const ref = (kind: string, name: string) => ({ kind, name })
 
@@ -70,6 +79,61 @@ export const rightsReports = (): Layer => ({
     HOURS
   ),
 })
+
+export const HOURS_REPORT = objects(["Report", "HoursReport"])
+export const PLATFORM_REPORT = objects(["Report", "PlatformReport"])
+
+export const REPORT_USER_ID = uuid(50_870)
+export const REPORT_ALL_ID = uuid(50_871)
+export const REPORT_DENIED_ID = uuid(50_872)
+export const REPORT_READER_ID = uuid(50_873)
+export const REPORT_SELECTOR_ID = uuid(50_874)
+export const PLATFORM_USER_ID = uuid(50_875)
+export const PLATFORM_ALL_ID = uuid(50_876)
+
+/**
+ * Ролі поверх `rightsReports()`: кожна форма гранту, що дає `use`, і поруч ті,
+ * що давати його не сміють. Роль без `use` має інше живе право, тож порожня
+ * відповідь про звіт — не наслідок ролі, яка не діє.
+ */
+export function reportRoles(): Layer {
+  const org = { scopeKind: "org" }
+  const roles: [string, string, unknown, unknown[]][] = [
+    [REPORT_USER_ID, "ReportUser", org, [grant(HOURS_REPORT, ["use"], "any")]],
+    [REPORT_ALL_ID, "ReportAll", org, [grantAll("any")]],
+    [
+      REPORT_DENIED_ID,
+      "ReportDenied",
+      org,
+      [grantAll("any"), deny(HOURS_REPORT, ["use"])],
+    ],
+    [
+      REPORT_READER_ID,
+      "ReportReader",
+      org,
+      [grant({ withAction: "read" }, ["read", "use"], "any")],
+    ],
+    [
+      REPORT_SELECTOR_ID,
+      "ReportSelector",
+      org,
+      [grant({ withAction: "use" }, ["read", "use"], "any")],
+    ],
+    [
+      PLATFORM_USER_ID,
+      "PlatformUser",
+      "global",
+      [grant(PLATFORM_REPORT, ["use"], "any")],
+    ],
+    [PLATFORM_ALL_ID, "PlatformAll", "global", [grantAll("any")]],
+  ]
+  return Object.fromEntries(
+    roles.map(([id, name, assignedOn, grants]) => [
+      ROLE_FILE(name),
+      role(id, name, assignedOn, { grants }),
+    ])
+  )
+}
 
 /** Єдиний об'єкт виду скоупу `team` — звіт над нескоупленим регістром. */
 export const teamReport = (): Layer => ({

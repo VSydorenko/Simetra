@@ -1998,7 +1998,8 @@
                   "publish",
                   "unpublish",
                   "acceptInvitation",
-                  "provisionPrincipal"
+                  "provisionPrincipal",
+                  "use"
                 ]
               },
               "mark": {

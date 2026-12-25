@@ -4,6 +4,7 @@ import {
   reportSchema,
   type Report,
 } from "../schemas/report"
+import { useAction } from "./actions"
 import { conditionLeaves } from "./presentation"
 import { rightsDeclarationFacts } from "./rights-set"
 import {
@@ -143,7 +144,7 @@ function elementReferences(obj: unknown): FoundElementReference[] {
 /**
  * Звіт — вид без сховища (спека звітів §5.1): факти «без таблиці» спільні з
  * деклараціями прав, але скоуп обов'язковий і є мітка виду, за якою тримаються
- * гранти. Дію `use` додає наступна задача блоку.
+ * гранти. Дія одна — `use` (§6).
  */
 export const reportKind: KindDefinition = {
   ...rightsDeclarationFacts,
@@ -152,6 +153,7 @@ export const reportKind: KindDefinition = {
   schema: reportSchema,
   keyOrder: keyOrderOf(reportSchema),
   scope: "required",
+  actions: () => [useAction],
   // Рядків звіт не має, тож власності й виміру доступу — теж (§6).
   rightsExtents: ["any"],
   report: true,
