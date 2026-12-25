@@ -491,9 +491,10 @@ function probingAfterReopen(
 describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-23)", () => {
   // Повна відмова: причина й змаплена нестача з повним ключем `balance`
   // (рядки звітів кейсів `grade` не задають).
-  const shortage = (x: string) => ({
+  const shortage = (x: string, operation: "post" | "unpost") => ({
     code: "command.rejected",
     reason: "shortage",
+    operation,
     shortage: {
       register: HOURS,
       resource: "hours",
@@ -515,7 +516,7 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
         op("post", receipt),
       ])
     )
-    expect(refusal).toEqual({ ...shortage(x), fate: "not_applied" })
+    expect(refusal).toEqual({ ...shortage(x, "post"), fate: "not_applied" })
     expect(await stateOf(receipt.id)).toMatchObject({
       header: { posted: true },
       movements: [{ region_id: x, hours: "10.00" }],
@@ -532,7 +533,7 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
       await commandRefusal(
         commands.run(as("c"), op("unpost", receipt, receipt.version))
       )
-    ).toEqual({ ...shortage(x), fate: "not_applied" })
+    ).toEqual({ ...shortage(x, "unpost"), fate: "not_applied" })
     expect(calls.undoPosting).toBe(1)
     expect((await stateOf(receipt.id)).header).toMatchObject({ posted: true })
     expect(await sumOf("task_hours", x)).toBe("2.00")

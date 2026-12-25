@@ -1071,8 +1071,11 @@ describe("hook failures", () => {
       fate: "not_applied",
       code: "command.rejected",
       reason: "busy",
+      operation: "create",
     })
-    expect(later).toEqual([{ code: "command.rejected", reason: "busy" }])
+    expect(later).toEqual([
+      { code: "command.rejected", reason: "busy", operation: "create" },
+    ])
     expect(db.calls).toEqual(CLOSED)
     expect(action).not.toHaveBeenCalled()
   })
@@ -1100,6 +1103,7 @@ describe("hook failures", () => {
       fate: "not_applied",
       code: "command.rejected",
       reason: "busy",
+      operation: "create",
     })
     // Фаза з перехопленою відмовою не йде далі: `beforeWrite` op2 не викликано.
     expect(before).toEqual([ID])
@@ -1128,6 +1132,7 @@ describe("hook failures", () => {
       fate: "not_applied",
       code: "command.rejected",
       reason: "busy",
+      operation: "create",
     })
     expect(log).not.toHaveBeenCalled()
   })
@@ -1261,6 +1266,7 @@ describe("hook failures", () => {
         fate: "not_applied",
         code: "command.rejected",
         reason: "nope",
+        operation: "create",
         path: "code",
         pathKind: "attribute",
         object: RIGHTS,

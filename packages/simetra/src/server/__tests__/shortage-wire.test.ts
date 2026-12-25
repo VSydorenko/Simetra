@@ -140,6 +140,7 @@ describe("shortage through the data handler", () => {
       fate: "not_applied",
       code: "command.rejected",
       reason: "not-enough-hours",
+      operation: "post",
       shortage: {
         register: TASK_HOURS,
         resource: "hours_spent",
@@ -155,6 +156,7 @@ describe("shortage through the data handler", () => {
     ).toEqual({
       code: "command.rejected",
       reason: "not-enough-hours",
+      operation: "post",
       fate: "not_applied",
       shortage,
     })
@@ -223,6 +225,7 @@ describe("shortage of a register with a pair dimension", () => {
       fate: "not_applied",
       code: "command.rejected",
       reason: "not-enough-hours",
+      operation: "post",
       shortage: {
         register: TASK_HOURS,
         resource: "hours_spent",
@@ -244,6 +247,7 @@ describe("shortage of a register with a pair dimension", () => {
     ).toEqual({
       code: "command.rejected",
       reason: "not-enough-hours",
+      operation: "post",
       fate: "not_applied",
       shortage: pairShortage,
     })
