@@ -88,6 +88,10 @@ test("the same date in the server HTML, after hydration, after a save and a relo
     const html = await server.newPage()
     await html.goto(app.origin + card(id))
     await expect(due(html)).toHaveValue("2026-12-31T23:30")
+    // Пояс браузера сервер не знає: назву додає лише клієнт
+    await expect(html.locator("[data-field-slot=dueAt]")).not.toContainText(
+      PROJECT_ZONE
+    )
     await html.goto(`${app.origin}/clients`)
     await expect(cell(html, id)).toHaveText("2026-12-31 23:30")
 
