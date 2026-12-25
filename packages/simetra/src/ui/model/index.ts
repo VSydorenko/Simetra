@@ -31,15 +31,33 @@ export {
   type FormBase,
   type FormChange,
   type FormController,
+  type FormFieldChange,
+  type FormLineChange,
   type FormReader,
+  type FormSection,
   type FormStage,
   type FormState,
   type FormWriter,
   type LeftOut,
+  type LinesBlock,
+  type ServerLines,
 } from "./form-controller"
 export type {
+  NewRecordContent,
   NewRecordPorts,
   NewRecordTarget,
   NewRecordWriter,
 } from "./new-record"
-export type { CardDraftState, CardWriteError, DraftBase } from "./draft"
+export type {
+  CardDraftState,
+  CardWriteError,
+  DraftBase,
+  DraftLine,
+} from "./draft"
+// Сама `compareLines` лишається внутрішньою: відмінності вже несе стан форми.
+export type {
+  Line,
+  LineChange,
+  LineFieldChange,
+  LinesComparison,
+} from "./lines"

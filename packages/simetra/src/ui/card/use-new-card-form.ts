@@ -26,8 +26,13 @@ export function useNewCardForm(input: {
       target: { new: true, entry, ...(scope === undefined ? {} : { scope }) },
       open: (id) => open({ object, id, ...query }),
       writer: {
-        create: (key, values) =>
-          writer.create(object, values, key === undefined ? {} : { key }),
+        create: (key, content) =>
+          writer.perform(
+            object,
+            "create",
+            { new: true, ...(key === undefined ? {} : { key }) },
+            content
+          ),
         update: (key, values, base) => writer.update(object, key, values, base),
         defaults: () => writer.defaults(object),
       },
