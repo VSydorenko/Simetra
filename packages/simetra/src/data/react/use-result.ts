@@ -1,11 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react"
 import type { Filter, MetadataRef, OrderBy } from "simetra/model"
-import {
-  RESULT_LOADING,
-  closedResult,
-  type ResultSnapshot,
-  type ResultSpec,
-} from "../store/result-view"
+import type { ResultSnapshot, ResultSpec } from "../store/result-view"
 import type { ResultHandle } from "../store/subsets"
 import type { CloseReason } from "../store/types"
 import { viewKey } from "./view-key"
@@ -37,9 +32,17 @@ export interface UseResultResult extends Omit<ResultSnapshot, "isStale"> {
 
 const noop = () => {}
 
-// Без ядра читати нічим: `loading` до першого, `purged` з причиною після.
+// Без ядра читати нічим: `loading` до першого, `purged` з причиною після. Свій
+// знімок, а не з `store/result-view.ts`: значення звідти втягло б ядро сховища у
+// вхід `simetra/data/react`.
 function withoutCore(reason: CloseReason | undefined): ResultHandle {
-  const snapshot = reason === undefined ? RESULT_LOADING : closedResult(reason)
+  const snapshot: ResultSnapshot = {
+    ...(reason === undefined
+      ? { status: "loading" }
+      : { status: "purged", reason }),
+    ...{ rows: [], offset: 0, hasNext: false, hasPrevious: false },
+    atOffsetLimit: false,
+  }
   return {
     getSnapshot: () => snapshot,
     subscribe: () => noop,
