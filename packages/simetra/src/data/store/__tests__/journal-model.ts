@@ -466,6 +466,8 @@ export function createWriteModel(deps: WriteModelDeps) {
       // Осідання — мить передачі. Стирання в тому ж кроці — до нього: стерту
       // відмову покрила саме ця мутація, доки ще стояла в журналі.
       deps.dateErasures()
+      // Разом зі стиранням, якого в журналі ядра вже не видно.
+      syncErasable()
       syncReplaced()
       judgeSettled(attempt, result, at)
       noteReread(attempt, result)
@@ -1527,6 +1529,9 @@ export function createWriteModel(deps: WriteModelDeps) {
     )
   }
 
+  /** Ключі, чийого рядка не мала відповідь цього кроку ({@link mayErase}). */
+  const answeredNoRow = new Set<Key>()
+
   /**
    * A repeated answer «no row» for a `removed` slot erases the whole key
    * queue (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»); which answer reached the store — a discarded one too — the
@@ -1549,8 +1554,17 @@ export function createWriteModel(deps: WriteModelDeps) {
           // Стерту відмову покриває новіша: у журналі ядра її вже немає.
           (inCore.has(current(c).id) || erasedNow(c) || refusedInJournal(c))
       )
+      // Стерта відмова могла вийти з журналу разом із новішою, що її покрила:
+      // сліду в журналі ядра тоді немає. Доказ — сама відповідь без рядка ключа
+      // за цей крок, а не зникнення відмови: без відповіді воно лишається вадою.
+      const gone = (c: WriteCall) =>
+        answeredNoRow.has(key) &&
+        refusedInJournal(c) &&
+        !inCore.has(current(c).id) &&
+        calls.some((n) => n.key === key && n.seq > c.seq)
       const hit = episode.filter(
-        (c) => inCore.get(current(c).id)?.erased === true || erasedNow(c)
+        (c) =>
+          inCore.get(current(c).id)?.erased === true || erasedNow(c) || gone(c)
       )
       if (hit.length === 0) continue
       writeCounters.removedErasures++
@@ -1568,12 +1582,14 @@ export function createWriteModel(deps: WriteModelDeps) {
 
   /** The slot is no longer `removed`: its episode is over, erasure is strict again. */
   const endErasable = () => {
+    answeredNoRow.clear()
     for (const c of calls)
       if (c.erasable && !deps.removed(c.key)) c.erasable = false
   }
 
   /** The key is `removed` in the store: its queue may be erased again (`erasable`). */
-  const mayErase = (key: Key) => {
+  const mayErase = (key: Key, noRow: boolean) => {
+    if (noRow) answeredNoRow.add(key)
     for (const c of calls) if (c.key === key && withFields(c)) c.erasable = true
   }
 

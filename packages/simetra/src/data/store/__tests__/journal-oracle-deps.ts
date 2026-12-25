@@ -164,7 +164,8 @@ export function journalWriteModel(
         // Запис ключа, чий слот уже `removed`, ядро стирає одразу: модель
         // мітить його, як виклики ключа на перевірці (`mayErase`), поки він
         // ще неосілий.
-        if (taskRows().get(c.key)?.removed !== undefined) writes.mayErase(c.key)
+        if (taskRows().get(c.key)?.removed !== undefined)
+          writes.mayErase(c.key, false)
       },
       act: (snap, what, source) => {
         const c = made.get(snap.call)
