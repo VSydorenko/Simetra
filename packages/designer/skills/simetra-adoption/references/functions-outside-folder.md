@@ -11,8 +11,7 @@ The code is `plan.foreign-function-executable`. `introspect` reports it as a
 warning and still writes the folder; `plan` and `apply` refuse. The diagnostic
 lists every object, the role and the source of its right, and prints the
 commands. The platform changes nothing itself: another program may depend on
-the right, so take the list to the owner of the database before you run a
-command.
+the right.
 
 | Case | Way out |
 | --- | --- |

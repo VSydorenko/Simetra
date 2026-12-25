@@ -55,7 +55,7 @@ T0 ділить ролі за тим, що з ними можна робити:
   звірку, і витік її DSN дав би роль команд.
 
 `PLATFORM_ROLES`, `PROVIDER_API_ROLES` і `PROVIDER_LOGIN_ROLES` — суб'єкти
-перепису `EXECUTE`, ролі входу платформи ними не є: [SQL
+перепису `EXECUTE`: [SQL
 застосунку](application-sql.md) «Функції поза текою: перепис `EXECUTE`».
 
 Що саме дозволено ролям із правами: `simetra_command` — [Права](rights.md)
