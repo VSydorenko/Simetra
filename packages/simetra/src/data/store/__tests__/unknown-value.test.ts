@@ -393,6 +393,32 @@ describe("a write over a base the client no longer knows", () => {
   })
 })
 
+describe("an unknown value survives the commands of an old client", () => {
+  it.each([
+    ["markDeletion", { posted: false }, { mark: true }, { deletionMark: true }],
+    ["post", { posted: false }, {}, { posted: true }],
+    ["unpost", { posted: true }, {}, { posted: false }],
+  ] as const)("%s", async (action, before, payload, after) => {
+    const { fake, core, port } = setup()
+    fake.edit(TASK, K, { ...UNKNOWN, ...before })
+    const card = core.view(CARD)
+    watch(card)
+    await settle()
+    for (const field of FIELDS) expectUnknown(valuesOf(card), field)
+    const m = core.perform(
+      TASK,
+      action,
+      { key: K, expectedVersion: versionOf(card) },
+      payload
+    )
+    expect(await m.settled).toMatchObject({ ok: true })
+    await settle()
+    expect(port.runs).toBe(1)
+    expect(fake.row(TASK, K)!.values).toMatchObject({ ...UNKNOWN, ...after })
+    for (const field of FIELDS) expectUnknown(valuesOf(card), field)
+  })
+})
+
 describe("an unknown value in the SSR snapshot", () => {
   /** What the browser gets: the snapshot goes through JSON, as through HTML. */
   const through = (snapshot: CoreSnapshot): CoreSnapshot =>
@@ -406,7 +432,7 @@ describe("an unknown value in the SSR snapshot", () => {
       { ref: key(902), status: "Open", lineNumber: 2 },
     ])
     fake.edit(ORG, S, without(UNKNOWN, "stage"))
-    fake.edit(TASK, K, UNKNOWN)
+    fake.edit(TASK, K, { ...UNKNOWN, constructor: "Fresh" })
     for (const spec of [WITH_ORG, LIST, LINES]) watch(core.view(spec))
     await settle()
     return { ...made, snapshot: through(core.dehydrate()) }
@@ -420,7 +446,7 @@ describe("an unknown value in the SSR snapshot", () => {
     const { core } = coreOver(fake, OLD_OBJECTS)
     core.hydrate(snapshot)
     const card = core.view(WITH_ORG)
-    for (const field of FIELDS) {
+    for (const field of [...FIELDS, "constructor"]) {
       expectUnknown(valuesOf(card), field)
       expect(core.writable(TASK, K, field)).toBe("stale-client")
     }

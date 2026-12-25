@@ -48,8 +48,11 @@ export interface ResultForm {
   /** The register name: the target of every read of the view. */
   readonly register: ObjectName
   readonly query: RegisterPageQuery
-  /** The key string of a row: the key columns of the source, by their attributes. */
-  /** `at` — the place in the answer: it tells keys with an unknown value apart. */
+  /**
+   * The key string of a row: the key columns of the source, by their
+   * attributes. `at` — the place in the answer: it tells keys with an unknown
+   * value apart.
+   */
   readonly keyOf: (values: Values, at: number) => string
 }
 

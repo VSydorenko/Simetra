@@ -3,7 +3,7 @@ import {
   catalogEntryAttribute,
   catalogEntrySection,
 } from "../../../model/runtime/__tests__/entries"
-import { S, key, org, task } from "./core-support"
+import { S, key, org, postedTask, task } from "./core-support"
 
 /*
  * Два каталоги одного застосунку (#1467): сервер уже знає нові мітку й тип
@@ -14,6 +14,11 @@ import { S, key, org, task } from "./core-support"
 const OPEN = { name: "Open", label: "open" }
 const CLOSED = { name: "Closed", label: "closed" }
 const NEW = { name: "Fresh", label: "fresh" }
+
+/** The state columns of a posted object. */
+const FLAGS = postedTask.attributes.filter((a) =>
+  ["posted", "deletionMark"].includes(a.name)
+)
 
 const attributes = (newer: boolean): CatalogEntryAttribute[] => {
   const enumValues = newer ? [OPEN, CLOSED, NEW] : [OPEN, CLOSED]
@@ -57,11 +62,14 @@ const objectsOf = (newer: boolean): CatalogEntry[] => {
   const names = new Set(known.map((a) => a.name))
   return [
     {
-      ...task,
+      ...postedTask,
       attributes: [
         ...task.attributes.filter((a) => !names.has(a.name)),
         ...known,
         { ...status, name: "stage", column: "stage", load: "lazy" as const },
+        // Ім'я з прототипу: успадковане `constructor` — не прислане значення.
+        { ...status, name: "constructor", column: "constructor_status" },
+        ...FLAGS,
       ],
       tabularSections: [catalogEntrySection({ attributes: [status] })],
     },
@@ -100,5 +108,8 @@ export const knownTask = (n: number) => ({
   org: S,
   title: `t${n}`,
   notes: `body ${n}`,
+  constructor: "Open",
+  posted: false,
+  deletionMark: false,
   ...KNOWN,
 })

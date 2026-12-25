@@ -435,14 +435,23 @@ function ownValues(
 ): FrozenValues | undefined {
   const copy = plainCopy(values)?.value as Record<string, unknown> | undefined
   if (copy === undefined || !Array.isArray(unknown)) return undefined
-  const restored: Record<string, unknown> = { ...copy }
   for (const name of unknown as unknown[]) {
-    const known = attributes.some((a) => a.name === name)
-    // Перелік не сміє стерти прислане: ключ, версію чи значення.
-    if (!known || restored[name as string] !== undefined) return undefined
-    restored[name as string] = undefined
+    const attribute = attributes.find((a) => a.name === name)
+    // Перелік не сміє стерти прислане: ключ, версію чи значення. Лише власне
+    // поле: реквізит може зватись `constructor`.
+    if (
+      attribute === undefined ||
+      (Object.hasOwn(copy, attribute.name) &&
+        copy[attribute.name] !== undefined)
+    )
+      return undefined
   }
-  return frozenValues(restored)
+  return frozenValues({
+    ...copy,
+    ...Object.fromEntries(
+      (unknown as string[]).map((name) => [name, undefined])
+    ),
+  })
 }
 
 function parseSlot(

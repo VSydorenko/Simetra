@@ -386,7 +386,7 @@ export function decodeRow(
   options: { strict?: boolean } = {}
 ): LogicalRow {
   // Сервер читає рядок своєї ж бази: невідома мітка там — дефект моделі, а
-  // не новіша модель, тож мовчки губити поле не можна (В9 — лише клієнт).
+  // не новіша модель, тож позначити її невідомою не можна (В9 — лише клієнт).
   const strict = options.strict === true
   if (!isPlainObject(raw)) throw new WireDecodeError(entry.key)
   const out = new Map<string, unknown>()
