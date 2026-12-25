@@ -10,6 +10,7 @@ import {
   type SignalTransport,
   type VersionValue,
   attributeDefaults,
+  headerWriteFields,
 } from "simetra/model"
 import type { DefectFlag } from "./defects"
 import { keyId, pairId, type Epochs, type PairBarrier } from "./epoch"
@@ -4074,13 +4075,20 @@ export function coreInternals(session: CoreSession): CoreInternals {
  * Початкові значення нового рядка (`docs/architecture/client-write.md`,
  * абзац «`create`»): типові значення реквізитів (`attributeDefaults`, одне
  * правило з рядком ТЧ) і носій власника «користувач» — `userId` знімка прав.
+ * Лише поля, які `create` бере: автора (`createdBy`) ставить сервер, і запис
+ * із ним відмовив би.
  */
 function defaultsOf(entry: CatalogEntry, userId: string | null): Values {
-  const values = attributeDefaults(entry.attributes)
+  const written = new Set(
+    headerWriteFields(entry, "create").map(({ name }) => name)
+  )
+  const values = attributeDefaults(
+    entry.attributes.filter(({ name }) => written.has(name))
+  )
   for (const { owner, carrier } of entry.rights?.ownership ?? []) {
     if (userId === null || !("users" in owner) || !("attribute" in carrier))
       continue
-    values[carrier.attribute] = userId
+    if (written.has(carrier.attribute)) values[carrier.attribute] = userId
   }
   return values
 }

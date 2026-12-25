@@ -19,8 +19,13 @@ import {
   snapshotOf,
 } from "../../../data/store/__tests__/rights-support"
 import { CommandFailure } from "../../../model/runtime"
+import {
+  catalogEntryAttribute,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
 import { stubDialog } from "../../__tests__/dialog-stub"
 import {
+  CREATE_RIGHTS,
   LOST,
   REPLACE,
   click,
@@ -38,6 +43,33 @@ import {
 stubDialog()
 
 describe("NewCardHost — створення", () => {
+  it("автора ставить сервер (`createdBy`): запис зберігається й поля не несе", async () => {
+    const o = await opened({
+      rights: snapshotOf([readRow(S), readRow(S, { action: "create" })]),
+      entry: {
+        attributes: [
+          ...task.attributes,
+          catalogEntryAttribute({
+            ...{ name: "createdBy", column: "created_by_id", type: "UUID" },
+            ...{ required: false, insert: false, update: false },
+          }),
+        ],
+        rights: catalogRights({
+          actions: CREATE_RIGHTS.actions,
+          ownership: [
+            { carrier: { attribute: "createdBy" }, owner: { users: true } },
+          ],
+        }),
+      },
+    })
+    type(o, "title", "first")
+    await save(o)
+    expect(o.runs().map(({ values }) => values)).toEqual([
+      { org_id: S, title: "first" },
+    ])
+    expect(o.openCard).toHaveBeenCalledTimes(1)
+  })
+
   it.each([false, true])(
     "ввести, зберегти: один запис у вибраному скоупі, адреса — картка з ключем (StrictMode: %s)",
     async (strict) => {

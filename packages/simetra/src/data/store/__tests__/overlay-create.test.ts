@@ -1179,6 +1179,45 @@ describe("defaults (client-write.md «create»)", () => {
     expect(writer.defaults(TASK)).not.toBe(writer.defaults(TASK))
   })
 
+  it("gives no field the create does not write: neither the author the server fills nor a literal", async () => {
+    const byServer = { required: false, insert: false, update: false }
+    const h = setup({
+      rightsSnapshot: true,
+      epoch: EPOCH,
+      objects: [
+        {
+          ...taskR,
+          attributes: [
+            ...taskR.attributes,
+            catalogEntryAttribute({
+              ...{ name: "createdBy", column: "created_by_id", type: "UUID" },
+              ...byServer,
+            }),
+            catalogEntryAttribute({
+              ...{ name: "total", column: "total", type: "Integer" },
+              ...{ ...byServer, defaultValue: 7 },
+            }),
+            catalogEntryAttribute({ name: "author", column: "author_id" }),
+          ],
+          rights: catalogRights({
+            ownership: ["createdBy", "author"].map((attribute) => ({
+              carrier: { attribute },
+              owner: { users: true },
+            })),
+          }),
+        },
+        org,
+      ],
+    })
+    grant(h.fake, snapshotOf([S]))
+    h.core.requestRights()
+    await settle()
+    // Другий носій доводить, що знімок прав уже є.
+    expect(createWriter(h.core, h.fake.index).defaults(TASK)).toEqual({
+      author: USER,
+    })
+  })
+
   it("leaves the user carrier empty without a rights snapshot", () => {
     const h = withCatalog()
     expect(
