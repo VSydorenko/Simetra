@@ -192,6 +192,16 @@ function invalidOf(
       ? { code: "command.invalid", path: MEMBER, pathKind: "structural" }
       : { code: "command.invalid", path, pathKind: "creatorMember" }
   }
+  // Версію формату тіла судить тригер ролі: лише він бачить збережений рядок.
+  if (detail === E.invalid.formatOlder && object.documentBody !== undefined) {
+    return {
+      code: "command.invalid",
+      path: object.documentBody.attribute,
+      pathKind: "attribute",
+      reason: detail,
+      detail: "format",
+    }
+  }
   const [main, ...sections] = tablesOf(object)
   const column = pathOf(main, detail)
   if (column !== undefined) {

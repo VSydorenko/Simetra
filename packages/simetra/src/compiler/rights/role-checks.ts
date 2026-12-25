@@ -275,6 +275,53 @@ function rootOwnedByAuthor(
 }
 
 /**
+ * Грант, якого вимагає роль довідника (спека налаштувань інтерфейсу §5.7), а
+ * ролі рівня «кожен користувач» разом не дають. Рахує проєкцію, а не записи
+ * файлів: вона вже після `deny`, і дію може дати набір чи `grantAll`.
+ */
+export function missingRoleGrants(
+  contracts: Pick<Contracts, "roles" | "rightsProjection">,
+  objects: readonly ParsedObject[]
+): Diagnostic[] {
+  const everyUser = new Set(
+    contracts.roles
+      .filter((role) => role.assignedOn.level === "everyUser")
+      .map((role) => role.roleId)
+  )
+  return objects.flatMap((object) => {
+    const needed = KIND_REGISTRY[object.kind].roleEveryUserGrant?.(object.data)
+    if (needed === undefined) return []
+    const missing = needed.actions.filter(
+      (action) =>
+        !contracts.rightsProjection.some(
+          (row) =>
+            everyUser.has(row.roleId) &&
+            row.objectId === object.id &&
+            row.action === action &&
+            row.extent === needed.extent
+        )
+    )
+    if (missing.length === 0) return []
+    const entry = {
+      grant: {
+        objects: [{ kind: object.kind, name: object.name }],
+        actions: missing,
+        extent: needed.extent,
+      },
+    }
+    return [
+      diagnostic("rights.role-grant-missing", object.file, "/role", {
+        object: object.name,
+        role: String((object.data as Catalog).role),
+        actions: missing.join(", "),
+        extent: needed.extent,
+        entry: JSON.stringify(entry),
+      }),
+    ]
+  })
+}
+
+/**
  * Попередження на творця кореня без `fullAccess` і без `administerRights` на
  * довідниках прав свого рівня (`docs/architecture/rights-administration.md`
  * «Модель виду: творець чи оператор»): творець не зможе призначити роль нікому
@@ -508,9 +555,11 @@ function checkGrants(ctx: RightsCheckContext): Diagnostic[] {
       for (const target of targets) {
         const extents = supportedExtents(target, ctx.references)
         if (supportsExtent(extents, compiled)) continue
+        const fixed = KIND_REGISTRY[target.kind].roleExtents?.(target.data)
         report("rights.extent-unsupported", `${at}/extent`, {
           object: target.name,
           extent: typeof extent === "string" ? extent : extent.dimension,
+          ...(fixed === undefined ? {} : { roleExtents: fixed.join(", ") }),
         })
       }
     }

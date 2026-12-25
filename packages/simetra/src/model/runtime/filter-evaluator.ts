@@ -1,8 +1,4 @@
-import {
-  UUID_TEXT,
-  compareDecimals,
-  normalDateTime,
-} from "../schemas/value-type"
+import { UUID_TEXT } from "../schemas/value-type"
 import type { CatalogEntry, CatalogEntryAttribute } from "./catalog"
 import { CommandFailure, type CommandError } from "./errors"
 import {
@@ -18,6 +14,7 @@ import {
   type FilterCondition,
   type OrderBy,
 } from "./read"
+import { canonical, compareForms, kindOf, type Kind } from "./same-field-value"
 import { encodeItemValue, encodePair } from "./values"
 
 /*
@@ -89,72 +86,7 @@ export function filterCollator(sortLanguage: string): FilterCollator {
 
 // ---------------------------------------------------------------- значення
 
-/** Як порівнюються значення поля. */
-type Kind =
-  | "text"
-  | "name"
-  | "number"
-  | "bigint"
-  | "decimal"
-  | "boolean"
-  | "moment"
-  | "lexical"
-  | "pair"
-
-function kindOf(field: FieldDescriptor): Kind {
-  if (field.attribute?.enumValues !== undefined) return "name"
-  if (field.attribute?.pair !== undefined) return "pair"
-  switch (field.type) {
-    case "String":
-    case "Text":
-      return "text"
-    case "Integer":
-    case "SmallInt":
-    case "Version":
-      return "number"
-    case "BigInt":
-      return "bigint"
-    case "Numeric":
-      return "decimal"
-    case "Boolean":
-      return "boolean"
-    case "DateTime":
-      return "moment"
-    default:
-      // Решта з порядком чи рівністю — рядки фіксованої форми, де порядок
-      // кодових одиниць — порядок бази.
-      return "lexical"
-  }
-}
-
-interface Pair {
-  readonly type: string
-  readonly id: string
-}
-
 const isNullish = (value: unknown) => value === null || value === undefined
-
-/**
- * Канонічна форма значення для порівняння: регістр UUID база не розрізняє,
- * момент — UTC фіксованої ширини. Перерахування й пара лишаються логічними
- * значеннями: мітки бази обчислювач не читає.
- */
-function canonical(kind: Kind, value: unknown): unknown {
-  switch (kind) {
-    case "pair": {
-      const { type, id } = value as Pair
-      return { type, id: id.toLowerCase() }
-    }
-    case "bigint":
-      return BigInt(value as string | bigint)
-    case "moment":
-      return normalDateTime(value as string) ?? value
-    case "lexical":
-      return (value as string).toLowerCase()
-    default:
-      return value
-  }
-}
 
 const utf8 = new TextEncoder()
 
@@ -175,8 +107,6 @@ function compareText(collator: FilterCollator, a: string, b: string): number {
   return x.length - y.length
 }
 
-const sign = (n: number) => (n < 0 ? -1 : n > 0 ? 1 : 0)
-
 /** Порівняння двох канонічних не-NULL значень одного поля. */
 function compareValues(
   kind: Kind,
@@ -184,27 +114,9 @@ function compareValues(
   b: unknown,
   collator: FilterCollator
 ): number {
-  switch (kind) {
-    case "text":
-      return compareText(collator, a as string, b as string)
-    case "number":
-      return sign((a as number) - (b as number))
-    case "decimal":
-      return compareDecimals(a as string, b as string)
-    case "boolean":
-      return Number(a) - Number(b)
-    case "pair": {
-      // Пара й ім'я перерахування — лише рівність: порядку таблиця не дає.
-      const x = a as Pair
-      const y = b as Pair
-      return x.type === y.type && x.id === y.id ? 0 : 1
-    }
-    default: {
-      const x = a as string | bigint
-      const y = b as string | bigint
-      return x < y ? -1 : x > y ? 1 : 0
-    }
-  }
+  return kind === "text"
+    ? compareText(collator, a as string, b as string)
+    : compareForms(kind, a, b)
 }
 
 // ---------------------------------------------------------------- відмови

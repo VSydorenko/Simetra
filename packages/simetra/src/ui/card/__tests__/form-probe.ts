@@ -1,11 +1,11 @@
 import type { CommandError } from "simetra/model"
-import type { ExitRisk, FormState } from "simetra/ui/model"
-import type { CardInput, WritableAnswer } from "simetra/data"
+import type { ExitRisk, FormAnswer, FormState } from "simetra/ui/model"
+import type { CardInput } from "simetra/data"
 import { useCardForm } from "../use-card-form"
 
 /** The state of one frame with the calls a screen makes from it. */
 export interface FormProbe extends FormState {
-  setValue(field: string, value: unknown, error?: CommandError): WritableAnswer
+  setValue(field: string, value: unknown, error?: CommandError): FormAnswer
   save(): boolean
   atRisk(): ExitRisk
   /** «Перенести мої зміни», а за ним «Зберегти». */

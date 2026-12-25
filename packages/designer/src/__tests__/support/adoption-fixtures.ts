@@ -2,12 +2,20 @@ import { platformTriggers, type CompiledModel } from "simetra/compiler"
 import { isObjectTable } from "simetra/model"
 import { POLICY_SHELL } from "../../../../simetra/src/compiler/__tests__/fixtures/policy-function"
 import {
+  VARIANTS,
+  VARIANTS_FILE,
+  personalVariants,
+} from "../../../../simetra/src/compiler/__tests__/fixtures/personal-variants"
+import {
   INVITATIONS,
+  ROLE_FILE,
   adminRoles,
   catalog as rightsCatalog,
   commandCoreLayer,
+  grant,
   languagesLayer,
   policyDomain,
+  role,
   rootCreationDomain,
   writeRoles,
 } from "../../../../simetra/src/compiler/__tests__/fixtures/rights"
@@ -29,6 +37,16 @@ import {
 const STORAGE = { maxBytes: 1024, mediaTypes: ["image/png"] }
 const ATTACHMENT_FILE = "catalogs/Attachment/Attachment.meta.json"
 
+/** The personal documents catalog with its mandatory `everyUser` grant. */
+const personalVariantsLayer = () => ({
+  [VARIANTS_FILE]: personalVariants(),
+  [ROLE_FILE("VariantOwner")]: role(uuid(9991), "VariantOwner", "everyUser", {
+    grants: [
+      grant([VARIANTS], ["read", "create", "update", "markDeletion"], "own"),
+    ],
+  }),
+})
+
 /** Rights, root creation and storage in one folder. */
 export const rightsStorageFolder = () =>
   policyDomain(
@@ -36,6 +54,7 @@ export const rightsStorageFolder = () =>
     adminRoles(),
     commandCoreLayer(),
     languagesLayer(),
+    personalVariantsLayer(),
     INVITATIONS,
     profileLayer(),
     {

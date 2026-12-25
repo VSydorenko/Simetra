@@ -70,6 +70,7 @@ import { carrierColumn } from "./rights/predicates"
 import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
 import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
+import { findStandardColumn } from "./standard-column"
 
 /** Рівень ролі контракту як його бачить каталог (спека «Споживач поза монорепо» §5.4). */
 function catalogLevel(level: CompiledRoleLevel): CatalogRole["level"] {
@@ -673,6 +674,7 @@ function runtimeObject(
     facts
   )
   const numbering = numberingOf(table, facts)
+  const documentBody = documentBodyOf(object, table, header, facts)
   // Той самий UUID, що в ядра кореня: клієнт мапить `creatorMember`
   // записом довідника членства без `operations` (В8).
   const creatorMembership = operations.create?.root?.membership
@@ -708,6 +710,8 @@ function runtimeObject(
           ),
           scopeColumn: scope.name,
         }),
+    ...present("role", KIND_REGISTRY[object.kind].catalogRole?.(object.data)),
+    ...(documentBody === undefined ? {} : { documentBody }),
     ...(membership === undefined
       ? {}
       : { membership: { userColumn: membership.userColumn } }),
@@ -783,6 +787,37 @@ function runtimeObject(
     kernelHash: kernelHashOf(operations),
     operations,
     constraints: constraints(table, facts, numbering),
+  }
+}
+
+/**
+ * Реквізит тіла за фактом ролі: ту саму колонку судить тригер версії формату
+ * (`body-format-units.ts`).
+ */
+function documentBodyOf(
+  object: SourceObject,
+  table: PhysicalTable,
+  header: readonly RuntimeAttribute[],
+  facts: Facts
+): RuntimeObject["documentBody"] {
+  const kind = KIND_REGISTRY[object.kind]
+  const fact = kind.bodyFormat?.(object.data)
+  if (fact === undefined) return undefined
+  const def = must(
+    kind
+      .standardColumns(object.data, undefined)
+      .find((d) => d.logicalName === fact.bodyColumn),
+    fact.bodyColumn
+  )
+  const column = must(
+    findStandardColumn(table, def, facts.model.project.naming.attributeCase),
+    fact.bodyColumn
+  )
+  return {
+    attribute: must(
+      header.find((a) => a.column === column.name),
+      column.name
+    ).name,
   }
 }
 
@@ -1140,24 +1175,26 @@ function attributes(
         ? facts.enumValues(value.ref)
         : undefined
     // Ефективна лінивість — лише реквізиту шапки: явний `load` чи типове за
-    // типом (`Bytes`, `RichText` — великі значення, Р-B7-10). Стандартні
-    // атрибути (ключ, версія, скоуп) лінивими не бувають.
+    // типом (`Bytes`, `RichText` — великі значення, Р-B7-10). Стандартний
+    // атрибут лінивий лише коли так каже його визначення (тіло особистого
+    // документа).
     const load = field.element?.load
     const lazy =
       keys.header &&
-      field.element !== undefined &&
-      (load === "lazy" ||
-        (load === undefined &&
-          (value?.type === "Bytes" || value?.type === "RichText")))
-    // Межа входу — і стандартному атрибуту: його `Text` теж пише команда, а
-    // явної межі стандартному не задати, тож діє типова за типом (П1).
+      (field.standard?.load === "lazy" ||
+        (field.element !== undefined &&
+          (load === "lazy" ||
+            (load === undefined &&
+              (value?.type === "Bytes" || value?.type === "RichText")))))
+    // Межа входу — і стандартному атрибуту: його `Text` теж пише команда.
+    // Без явної межі визначення діє типова за типом (П1).
     const maxBytes =
       value === undefined
         ? undefined
         : effectiveMaxBytes({
             type: value.type,
             array: value.array,
-            maxBytes: field.element?.maxBytes,
+            maxBytes: field.standard?.maxBytes ?? field.element?.maxBytes,
           })
     // `fill` лишається базі: клієнту йде лише літерал чи `empty`.
     const declared = field.standard?.defaultValue ?? field.element?.defaultValue

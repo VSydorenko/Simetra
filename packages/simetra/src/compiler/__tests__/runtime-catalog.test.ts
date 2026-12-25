@@ -715,6 +715,7 @@ describe("signalObject", () => {
     ["a single uuid key without boundaries", true, [], true],
     ["a key that is not a single uuid column", false, [], false],
     ["the Users boundary", true, ["users"], false],
+    ["the boundary of own rows", true, ["own"], false],
     ["the tenant and the Users boundaries", true, ["tenant", "users"], false],
   ])("%s", (_, keyIsSingleUuid, boundaries, expected) => {
     expect(signalObject(keyIsSingleUuid, boundaries)).toBe(expected)

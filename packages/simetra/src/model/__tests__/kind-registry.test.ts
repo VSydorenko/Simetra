@@ -2,6 +2,7 @@ import { describe, it, expect, expectTypeOf } from "vitest"
 import { z } from "zod"
 import {
   KIND_REGISTRY,
+  effectiveSearch,
   expectsKindLabel,
   kindByDir,
   postsMovements,
@@ -1356,5 +1357,139 @@ describe("presentation fact", () => {
     expect(
       METADATA_KINDS.some((kind) => KIND_REGISTRY[kind].presentation === true)
     ).toBe(true)
+  })
+})
+
+describe("catalog role personalVariants", () => {
+  const def = KIND_REGISTRY.Catalog
+  const variants = catalogSchema.parse({
+    kind: "Catalog",
+    name: "PersonalVariants",
+    role: "personalVariants",
+  })
+  const plain = catalogSchema.parse({ kind: "Catalog", name: "Plain" })
+  const columns = def.standardColumns(variants, undefined)
+
+  it("has no code, has authorship without trackAuthor, and places its columns after the deletion mark", () => {
+    expect(columns.map((c) => c.logicalName)).toEqual([
+      "ref",
+      "description",
+      "deletionMark",
+      "documentKind",
+      "target",
+      "sharing",
+      "body",
+      "predefinedName",
+      "version",
+      "createdAt",
+      "updatedAt",
+      "createdBy",
+      "updatedBy",
+    ])
+    expect(def.numbering!(variants)).toEqual({ form: "none" })
+  })
+
+  it("describes the columns of a personal document", () => {
+    expect(column(columns, "documentKind")).toMatchObject({
+      physicalName: "document_kind",
+      type: { type: "Text" },
+      notNull: true,
+    })
+    expect(column(columns, "target")).toMatchObject({
+      physicalName: "target_id",
+      type: { type: "UUID" },
+      notNull: true,
+    })
+    expect(column(columns, "target")!.ref).toBeUndefined()
+    expect(column(columns, "sharing")).toMatchObject({
+      physicalName: "sharing",
+      type: { type: "Text" },
+      notNull: true,
+      defaultValue: "personal",
+      check: "sharing = 'personal'",
+    })
+    expect(column(columns, "body")).toMatchObject({
+      physicalName: "body",
+      type: { type: "Json" },
+      notNull: true,
+      load: "lazy",
+      maxBytes: 65536,
+      check:
+        "(jsonb_typeof(body -> 'kind') = 'string' AND body ->> 'kind' = document_kind AND jsonb_typeof(body -> 'format') = 'number' AND body ->> 'format' ~ '^[1-9][0-9]*$') IS TRUE",
+    })
+  })
+
+  it("gives the role facts through registry fields and a plain catalog none", () => {
+    expect(def.requiredScope!(variants)).toBe("none")
+    expect(def.fixedColumns!(variants)).toEqual({
+      insert: [],
+      update: ["documentKind", "target", "sharing"],
+    })
+    expect(def.roleOwnership!(variants)).toEqual(["createdBy"])
+    expect(def.roleExtents!(variants)).toEqual(["own"])
+    expect(def.closedToAct!(variants)).toBe(true)
+    expect(def.erasable!(variants)).toBe(true)
+    expect(def.bodyFormat!(variants)).toEqual({
+      bodyColumn: "body",
+      formatKey: "format",
+    })
+    expect(def.roleOncePerProject!(variants)).toBe(true)
+    expect(def.roleEveryUserGrant!(variants)).toEqual({
+      actions: ["read", "create", "update", "markDeletion"],
+      extent: "own",
+    })
+    expect(def.allowedFileKeys!(variants)).toEqual([
+      "$schema",
+      "id",
+      "kind",
+      "name",
+      "physicalName",
+      "kindLabel",
+      "schema",
+      "role",
+      "scope",
+      "title",
+      "description",
+      "standardAttributeOverrides",
+    ])
+    for (const fact of [
+      def.roleOwnership,
+      def.roleExtents,
+      def.allowedFileKeys,
+      def.roleEveryUserGrant,
+      def.bodyFormat,
+    ]) {
+      expect(fact!(plain)).toBeUndefined()
+    }
+    expect(def.closedToAct!(plain)).toBe(false)
+    expect(def.erasable!(plain)).toBe(false)
+    expect(def.roleOncePerProject!(plain)).toBe(false)
+  })
+
+  it("has a main attribute but no search, unlike a plain catalog", () => {
+    expect(def.mainAttribute!(variants)).toBe("description")
+    expect(effectiveSearch("Catalog", variants)).toBeUndefined()
+    expect(effectiveSearch("Catalog", plain)).toEqual({
+      fields: ["description"],
+      mode: "contains",
+    })
+  })
+
+  it("keeps the standard record actions of a catalog", () => {
+    expect(def.actions(variants).map((a) => a.name)).toEqual([
+      "read",
+      "create",
+      "update",
+      "markDeletion",
+      "delete",
+    ])
+  })
+
+  it("keeps the code and the unauthored columns of a plain catalog", () => {
+    const names = def
+      .standardColumns(plain, undefined)
+      .map((c) => c.logicalName)
+    expect(names).toContain("code")
+    expect(names).not.toContain("createdBy")
   })
 })

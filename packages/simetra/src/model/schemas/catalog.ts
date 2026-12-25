@@ -31,6 +31,18 @@ import {
 /** Default `mainPresentation` of a catalog: the standard attribute that represents an item. */
 export const DEFAULT_MAIN_PRESENTATION = "Description"
 
+/** The system roles of a catalog. */
+export const catalogRoleNameSchema = z.enum([
+  "users",
+  "rightsRoles",
+  "roleAssignments",
+  "languages",
+  "personalVariants",
+])
+
+/** The system role of a catalog. */
+export type CatalogRoleName = z.infer<typeof catalogRoleNameSchema>
+
 /** Довідник. */
 export const catalogSchema = z
   .strictObject({
@@ -49,13 +61,10 @@ export const catalogSchema = z
     // поточний користувач, авторство) знаходить «Користувачів» за нею, а
     // функції прав — «Ролі» й «Призначення ролей» свого рівня, тож
     // перейменування довідника їх не ламає.
-    role: z
-      .enum(["users", "rightsRoles", "roleAssignments", "languages"])
-      .optional()
-      .meta({
-        description:
-          "System role of the catalog: users marks the users catalog that the platform layer provisions and references (at most one per project, unscoped); rightsRoles and roleAssignments mark the custom roles and role assignments catalogs of a rights level, the level being the catalog's own scope (at most one per role and level); languages marks the catalog of data languages (unscoped, at most one per project, a code of the form language[-Script][-REGION]).",
-      }),
+    role: catalogRoleNameSchema.optional().meta({
+      description:
+        "System role of the catalog: users marks the users catalog that the platform layer provisions and references (at most one per project, unscoped); rightsRoles and roleAssignments mark the custom roles and role assignments catalogs of a rights level, the level being the catalog's own scope (at most one per role and level); languages marks the catalog of data languages (unscoped, at most one per project, a code of the form language[-Script][-REGION]); personalVariants marks the catalog of personal interface documents (unscoped, no code, rows are visible to their author only; only header keys, kindLabel, role, scope none and standardAttributeOverrides are allowed).",
+    }),
 
     numerator: metadataRefSchema.optional().meta({
       description: "Shared numerator of the code; excludes numbering.",
