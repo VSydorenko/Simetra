@@ -3117,11 +3117,14 @@ export async function runModelOn(
           ? undefined
           : {
               ownerVersion: snap.section.ownerVersion,
-              complete: snap.section.complete,
               lines: snap.section.lines,
               ownerState: snap.section.ownerState,
             },
     })
+    // Повноту рядків клієнт судить сам і може її ще не знати; `true` там, де
+    // старе ядро її заперечило, — масив зі старих рядків.
+    if (to.section?.complete === true && a.section?.complete !== true)
+      fail(label, `${where}: section complete false → true`)
     const was = view(a)
     const now = view(to)
     for (const field of Object.keys(was) as (keyof typeof was)[]) {
