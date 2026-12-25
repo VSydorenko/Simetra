@@ -1290,8 +1290,18 @@ export function createWriteModel(deps: WriteModelDeps) {
       )
   }
 
+  /**
+   * Датує стирання й витіснення, які сталися до дії людини в тому самому кроці:
+   * дія забирає новішу відмову, що їх пояснює.
+   */
+  const dateExits = () => {
+    syncErasable()
+    syncReplaced()
+  }
+
   /** The user cancelled the call (`client-data.md` «Стани рядка й правило стабільності», «Дії мутації в рядку»). */
   const cancel = (made: WriteCall) => {
+    dateExits()
     bases.acted(edit(made))
     made.cancelled = true
     if (current(made).result === undefined) current(made).cancelled = true
@@ -1299,6 +1309,7 @@ export function createWriteModel(deps: WriteModelDeps) {
 
   /** «Скасувати показ» of `unknown`. */
   const dismiss = (made: WriteCall) => {
+    dateExits()
     bases.acted(edit(made))
     made.dismissed = true
     if (current(made).result === undefined) current(made).cancelled = true

@@ -134,6 +134,56 @@ describe("O2 self-check", () => {
     ).toMatch(/promised, but no flight/)
   })
 
+  // Пішов до строку — читати нема для кого, доки хтось не повернеться; пішов
+  // після строку — читання вже пропущено за людини.
+  it("a view left before its deadline owes a read after the return, one left later is red", () => {
+    const behind = [{ kind: "target-behind-header" } as const]
+    const section: SyncTarget = {
+      ...{ kind: "view", object: OBJECT, id: 1 },
+      spec: { kind: "section", object: OBJECT, owner: "k", section: "lines" },
+    }
+    const run = (leftAt: number | undefined) => {
+      const o2 = createO2()
+      const at = (now: number, here: boolean, due?: number) =>
+        o2.step(
+          input({
+            now,
+            states: [
+              state(section, {
+                requirements: behind,
+                ...(due === undefined ? {} : { due }),
+              }),
+            ],
+            revalidateMs: 100,
+            holderPresent: () => here,
+            holderVisible: () => here,
+            leftAt: () => (here ? undefined : leftAt),
+          })
+        )
+      expect(at(0, true, 200)).toBeUndefined()
+      return { at, left: at(500, false) }
+    }
+    // Строк, який ядро й далі показує, тримає й без підписника.
+    const shown = createO2()
+    const still = {
+      states: [state(section, { requirements: behind, due: 200 })],
+      ...{ revalidateMs: 100, holderPresent: () => false },
+      ...{ holderVisible: () => false, leftAt: () => 100 },
+    }
+    expect(shown.step(input({ ...still, now: 0 }))).toBeUndefined()
+    expect(shown.step(input({ ...still, now: 500 }))).toMatch(
+      /no read by its deadline/
+    )
+    expect(run(200).left).toMatch(/no read by its deadline/)
+    expect(run(300).left).toMatch(/no read by its deadline/)
+    const { at, left } = run(100)
+    expect(left).toBeUndefined()
+    // Доки нікого немає, читання не винне; після повернення має межу.
+    expect(at(5_000, false)).toBeUndefined()
+    expect(at(6_000, true)).toBeUndefined()
+    expect(at(6_101, true)).toMatch(/no promise/)
+  })
+
   it("a pause is a debt, not an excuse: it needs a deadline and a read by it", () => {
     const paused = (due?: number) => [
       state(view(1), {
@@ -775,21 +825,31 @@ describe("O2 self-check", () => {
 
     // Видимий вигляд інших ключів того самого об'єкта рядка не читає: межа
     // тримача для такого рядка не лічиться.
-    it.each<[string, ViewSpec, boolean]>([
+    it.each<[string, ViewSpec, boolean, boolean?]>([
       ["keys of it", { kind: "keys", object: OBJECT, keys: ["k"] }, true],
       ["other keys", { kind: "keys", object: OBJECT, keys: ["x"] }, false],
       ["its card", { kind: "card", object: OBJECT, key: "k" }, true],
       ["another card", { kind: "card", object: OBJECT, key: "x" }, false],
-      ["the full list", { kind: "full", object: OBJECT }, true],
+      ["a full list that shows it", { kind: "full", object: OBJECT }, true],
+      [
+        "a full list without it",
+        { kind: "full", object: OBJECT },
+        false,
+        false,
+      ],
+      ["a window without it", { kind: "window", object: OBJECT }, false, false],
     ])(
       "a row without a promise beside a visible view of %s",
-      (_, spec, holds) => {
+      (_, spec, holds, shows = true) => {
         const row: SyncTarget = { kind: "row", object: OBJECT, key: "k" }
         const states = [
           state({ kind: "view", object: OBJECT, spec, id: 1 }),
           state(row, { requirements: [{ kind: "version-epoch-switched" }] }),
         ]
-        const seen = { states, holderVisible: () => true, revalidateMs: 100 }
+        const seen = {
+          ...{ states, holderVisible: () => true, revalidateMs: 100 },
+          viewShows: () => shows,
+        }
         const o2 = createO2()
         expect(o2.step(input({ ...seen, now: 0 }))).toBeUndefined()
         const late = o2.step(input({ ...seen, now: 201 }))

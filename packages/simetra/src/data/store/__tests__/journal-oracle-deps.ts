@@ -132,6 +132,9 @@ export function journalWriteModel(
     const erasures = queueErasures({
       fake: facts.fake,
       slots: taskRows,
+      applies: () =>
+        !rereadDeps(facts).staleClient() &&
+        !inspect.versionEpochs().unavailable,
       queues: writes,
     })
 
