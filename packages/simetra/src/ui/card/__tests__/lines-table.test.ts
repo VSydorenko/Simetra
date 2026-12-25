@@ -624,6 +624,7 @@ const pressEnter = (init: KeyboardEventInit = {}) =>
     const free = fireEvent.keyDown(at, { key: "Enter", ...init })
     if (free && at.tagName === "BUTTON") fireEvent.click(at, { detail: 0 })
   })
+const said = (o: Opened) => o.c.querySelector("[data-said]")
 
 describe("таблиця рядків — клавіатура", () => {
   it("весь шлях без миші: шапка, три рядки, перестановка, видалення, збереження", async () => {
@@ -937,5 +938,57 @@ describe("таблиця рядків — фокус під час збереж�
     takeFocus(TASK, id, card)
     expect(active()).toBe(card)
     card.remove()
+  })
+})
+
+describe("таблиця рядків — диктор", () => {
+  it("додано, пересунуто, видалено — з новим номером, у ввічливому регіоні, що вже стоїть", async () => {
+    const o = await open()
+    const region = o.c.querySelector(
+      '.simetra-card__section [aria-live="polite"].simetra-hidden-text'
+    )!
+    expect(region.textContent).toBe("")
+    const told = (text: string) => {
+      expect(region.textContent).toBe(text)
+      expect(region.contains(said(o))).toBe(true)
+    }
+    o.press("addLine")
+    told("Added line 1")
+    o.press("addLine")
+    o.press("addLine")
+    told("Added line 3")
+    o.press("lineUp", 2)
+    told("Moved, now line 2")
+    o.press("lineDown", 0)
+    told("Moved, now line 2")
+    o.press("removeLine", 2)
+    told("Removed line 3")
+  })
+
+  it("однакове підряд — новий вузол, а набір у клітинці його не міняє", async () => {
+    const o = await open()
+    for (const qty of ["1", "2", "3"]) o.add(qty)
+    o.press("removeLine", 0)
+    const first = said(o)!
+    expect(first.textContent).toBe("Removed line 1")
+    o.enter(0, "qty", "9")
+    expect(said(o)).toBe(first)
+    o.press("removeLine", 0)
+    expect(said(o)!.textContent).toBe("Removed line 1")
+    expect(said(o)).not.toBe(first)
+  })
+
+  it("дію, якої форма вже не взяла, не оголошено", async () => {
+    const o = await open()
+    o.add("1")
+    const add = o.c.querySelector('[data-do="addLine"]')!
+    o.wire.hold = true
+    act(() => {
+      fireEvent.click(o.button("action.save")!)
+      fireEvent.click(add)
+    })
+    expect(o.rows()).toHaveLength(1)
+    expect(said(o)!.textContent).toBe("Added line 1")
+    expect(o.text('[data-hint="input-lost"]')).toBe(en["state.inputLost"])
   })
 })

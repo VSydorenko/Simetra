@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type KeyboardEvent,
   type ReactElement,
 } from "react"
@@ -333,15 +334,25 @@ export function LinesTable(props: {
     }
   })
 
+  // Номер — нове місце рядка; `turn` дає новий вузол: однакове двічі підряд
+  // диктор інакше промовчав би.
+  const [said, setSaid] = useState<{
+    what: MessageKey
+    line: number
+    turn: number
+  }>()
+
   const acts = useMemo<LineActs & { add(): void }>(() => {
     const edit = (one: LineEditOf) =>
       now.current.change([{ section: now.current.name, ...one }])
-    const done = (spot: Spot | "added") => {
+    const done = (what: MessageKey, line: number, spot: Spot | "added") => {
       next.current = spot
+      setSaid((before) => ({ what, line, turn: (before?.turn ?? 0) + 1 }))
     }
     return {
       add() {
-        if (edit({ type: "add" })) done("added")
+        const { length } = now.current.lines
+        if (edit({ type: "add" })) done("lines.added", length + 1, "added")
       },
       enter(rowId, attribute, value, refused) {
         edit({
@@ -358,7 +369,7 @@ export function LinesTable(props: {
         rowIds.splice(from, 1)
         rowIds.splice(from + by, 0, rowId)
         if (edit({ type: "order", rowIds }))
-          done({
+          done("lines.moved", from + by + 1, {
             rowId,
             by: "do",
             name: by === -1 ? "lineUp" : "lineDown",
@@ -373,6 +384,8 @@ export function LinesTable(props: {
         const from = focused === null ? undefined : spotOf(focused)
         if (edit({ type: "remove", rowId }))
           done(
+            "lines.removed",
+            at + 1,
             neighbour === undefined
               ? ADD
               : {
@@ -426,6 +439,17 @@ export function LinesTable(props: {
             "span",
             { "data-blocked": blocked },
             message(`lines.${blocked}`)
+          )
+    ),
+    createElement(
+      "div",
+      { "aria-live": "polite", className: "simetra-hidden-text" },
+      said === undefined
+        ? null
+        : createElement(
+            "span",
+            { key: said.turn, "data-said": said.what },
+            `${message(said.what)} ${said.line}`
           )
     ),
     createElement(

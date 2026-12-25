@@ -37,6 +37,9 @@ export const en = {
     "The lines are being saved. They can be edited after the saved ones are read.",
   "lines.existing": "The lines of a saved record cannot be edited here yet.",
   "lines.refused": "The reason stands above the table:",
+  "lines.added": "Added line",
+  "lines.removed": "Removed line",
+  "lines.moved": "Moved, now line",
   "lines.transferBlocked":
     "Your changes cannot be transferred: you have also changed the lines. “Take server version” will replace your lines with the server ones in:",
   "ref.noMatches": "Nothing found",
@@ -162,6 +165,9 @@ export const uk: Record<MessageKey, string> = {
     "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",
   "lines.existing": "Рядки збереженого запису тут ще не можна правити.",
   "lines.refused": "Причину сказано над таблицею:",
+  "lines.added": "Додано рядок",
+  "lines.removed": "Видалено рядок",
+  "lines.moved": "Пересунуто, тепер рядок",
   "lines.transferBlocked":
     "Перенести зміни не можна: ви змінили й рядки. «Взяти серверне» замінить ваші рядки серверними в:",
   "ref.noMatches": "Нічого не знайдено",
