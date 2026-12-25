@@ -156,15 +156,17 @@ export function defaultVariantActions(ports: DefaultVariantPorts): {
         // Поверх нечитаного не пишемо: новий документ новіший, тож діє він.
       }
     }
-    return answerOf(
-      await actions.create({
-        key: crypto.randomUUID(),
-        target,
-        // Назву людина не бачить, а реквізит обов'язковий.
-        name: DEFAULT_KIND,
-        body,
-      })
-    )
+    const created = await actions.create({
+      key: crypto.randomUUID(),
+      target,
+      // Назву людина не бачить, а реквізит обов'язковий.
+      name: DEFAULT_KIND,
+      body,
+    })
+    // Документ, знайдений за ключем після втраченої відповіді, показує лише
+    // нове читання. Його збій записаного не скасовує.
+    if (created.ok) await list().catch(() => {})
+    return answerOf(created)
   }
 
   async function clearAll(): Promise<DefaultVariantAnswer> {

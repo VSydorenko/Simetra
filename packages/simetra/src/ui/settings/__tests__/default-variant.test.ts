@@ -135,6 +135,27 @@ describe("setting the default variant", () => {
     expect(writes(o)).toEqual(["create"])
   })
 
+  // Документ, знайдений за ключем після втраченої відповіді, у перелік сам не
+  // потрапляє.
+  it("a lost answer of the creation: the variant is shown as the default one", async () => {
+    const o = await mount()
+    o.fake.afterWrite = "lost"
+    expect(await o.choose((c) => c.set("a"))).toEqual({ ok: true })
+    expect(writes(o)).toEqual(["create"])
+    expect(current(o)).toEqual(ready("a"))
+  })
+
+  it("a list that cannot be read after the creation is no refusal of it", async () => {
+    const o = await mount()
+    o.beforeRun(() => (o.fake.hold = isPage))
+    const pending = o.choose((c) => c.set("a"))
+    await held(o)
+    o.fake.hold = undefined
+    o.fake.take().fail("command.forbidden")
+    expect(await pending).toEqual({ ok: true })
+    expect(writes(o)).toEqual(["create"])
+  })
+
   it("changes the one in force and leaves the others alone", async () => {
     const o = await withDefaults([1, chosen("old")], [2, chosen("b")])
     const other = o.stored(1)

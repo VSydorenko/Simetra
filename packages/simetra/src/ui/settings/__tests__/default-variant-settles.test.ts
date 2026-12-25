@@ -177,6 +177,19 @@ describe("an action over the default variant always settles", () => {
     }
   )
 
+  it("the list never comes after a creation: the creation is told", async () => {
+    const o = await mountPort({ chosen: true, seed: 0 })
+    o.beforeRun(() => (o.fake.hold = isPage))
+    const action = start(o, { set: "b" })
+    await pass(READ_TIMEOUT_MS - 1_000)
+    expect(o.fake.pending).toHaveLength(1)
+    expect(action.answer()).toBeUndefined()
+    expect(await action.within(2_000)).toEqual(OK)
+    expect(o.runs()).toHaveLength(1)
+    o.fake.hold = undefined
+    expect(await start(o, "clear").within(1_000)).toEqual(OK)
+  })
+
   // Читання документа, що не дочекалось відповіді, ядро повторює, доки пауза
   // збоїв не переросте межу читання: чотири межі, а не одна.
   it.each([
