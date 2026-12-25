@@ -62,9 +62,7 @@ async function opened(object = TASK) {
     writer: {
       create: (id, values) =>
         writer.create(object, values, id === undefined ? {} : { key: id }),
-      update: () => {
-        throw new Error("unexpected update of a row with no key")
-      },
+      update: (id, values, base) => writer.update(object, id, values, base),
       defaults: () => writer.defaults(object),
     },
   })
@@ -178,6 +176,28 @@ describe("новий запис", () => {
       edited: new Set(),
     })
     expect(o.form.atRisk()).toBe("nothing")
+  })
+
+  it("створити, змінити, зберегти: другий запис править той самий рядок від його версії", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    await o.save()
+    const { version } = o.rows()[0]!
+    type(o.form, "title", "second")
+    await o.save()
+    expect(o.runs()).toHaveLength(2)
+    expect(o.runs()[1]).toMatchObject({
+      action: "update",
+      id: o.runs()[0]!.id,
+      expectedVersion: version,
+      values: { title: "second" },
+    })
+    expect(o.rows()).toHaveLength(1)
+    expect(o.rows()[0]!.values).toMatchObject({ title: "second" })
+    expect(o.form.getState()).toMatchObject({
+      state: "idle",
+      edited: new Set(),
+    })
   })
 
   it("подвійне «Зберегти» шле один запис; правка під час польоту лишається правкою", async () => {

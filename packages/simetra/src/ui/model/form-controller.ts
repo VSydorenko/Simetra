@@ -58,6 +58,15 @@ export type FormAnswer = WritableAnswer | "fixed"
  */
 export type FormStage = "new" | "checking" | "existing" | "final"
 
+/** An entered value «Transfer my changes» could not take along. */
+export interface LeftOut {
+  readonly field: string
+  /** What the user entered. */
+  readonly value: unknown
+  /** The server value at the moment of the consent. */
+  readonly server: unknown
+}
+
 /** One entered value. */
 export interface FormChange {
   readonly field: string
@@ -107,7 +116,8 @@ export interface FormState extends Pick<
   /**
    * «Transfer my changes»: `conflict` only. The shown server row becomes the
    * base of the edits; nothing is written, {@link FormController.save} does
-   * it. Not available until the server value of every edited field is read in
+   * it. The fields of {@link notTransferable} do not go along: say so before
+   * the user presses it, and show {@link leftOut} after. Not available until the server value of every edited field is read in
    * this version. Show both values of each field of `edited`: the server one
    * is in `shown.values`, the entered one in `values`.
    */
@@ -119,6 +129,25 @@ export interface FormState extends Pick<
    * has none: a save sends the current values.
    */
   readonly retry: (() => boolean) | undefined
+  /**
+   * The edited fields {@link transfer} leaves behind: only a create may write
+   * them, and the row exists already.
+   */
+  readonly notTransferable: ReadonlySet<string>
+  /**
+   * The edited fields whose server value this version of the application does
+   * not know, such as a new label of an enumeration; only while
+   * {@link serverRead}. Say that instead of an empty value: {@link transfer} is
+   * not available, only a reload of the page shows the value.
+   */
+  readonly serverUnknown: ReadonlySet<string>
+  /**
+   * What the last {@link transfer} left behind; kept until the next save, a
+   * cancel or {@link acknowledge}, empty while the row is `hidden`.
+   */
+  readonly leftOut: readonly LeftOut[]
+  /** «Got it»: drops {@link leftOut}. */
+  readonly acknowledge: (() => boolean) | undefined
   /** «Read again»: `checking`, when the read of the row did not succeed. */
   readonly reread: (() => boolean) | undefined
 }
@@ -179,6 +208,7 @@ export function existingForm(
   const { reader, writer } = ports
   const { fixed } = seed
   let { draft, clash } = seed
+  let leftOut: readonly LeftOut[] = []
   // Лише посилання на власну спробу: її стан і дії дає журнал ядра.
   let own: Mutation | undefined
   const listeners = new Set<() => void>()
@@ -199,6 +229,7 @@ export function existingForm(
     | {
         readonly draft: Draft
         readonly clash: boolean
+        readonly leftOut: readonly LeftOut[]
         readonly snapshot: ReturnType<FormReader["getSnapshot"]>
         readonly status: MutationStatus | undefined
         readonly state: FormState
@@ -211,12 +242,14 @@ export function existingForm(
       last === undefined ||
       last.draft !== draft ||
       last.clash !== clash ||
+      last.leftOut !== leftOut ||
       last.snapshot !== snapshot ||
       last.status !== status
     )
       last = {
         draft,
         clash,
+        leftOut,
         snapshot,
         status,
         state: stateOf(snapshot, status),
@@ -250,6 +283,7 @@ export function existingForm(
   function drop() {
     apply({ type: "reset" })
     clash = false
+    leftOut = []
     hold(undefined)
   }
 
@@ -271,7 +305,12 @@ export function existingForm(
   function dropPurged() {
     const { state } = valueShow(factsOf(reader.getSnapshot(), undefined))
     if (state !== "purged") return
-    if (own !== undefined || Object.keys(draft.fields).length > 0) drop()
+    if (
+      own !== undefined ||
+      Object.keys(draft.fields).length > 0 ||
+      leftOut.length > 0
+    )
+      drop()
   }
 
   function stateOf(
@@ -291,8 +330,23 @@ export function existingForm(
       drop()
       return true
     }
+    const notTransferable = new Set(
+      [...view.edited].filter((field) => fixed.has(field))
+    )
+    // Поле, якого рядок не несе, хоча ядро дає його писати: декодер викинув
+    // значення, якого ця версія застосунку не знає.
+    const serverUnknown = new Set(
+      [...view.edited].filter(
+        (field) =>
+          view.serverRead &&
+          shown !== undefined &&
+          !Object.hasOwn(shown.values, field) &&
+          snapshot.fieldWritable(field) === "ok"
+      )
+    )
     const transfer =
       view.serverRead &&
+      serverUnknown.size === 0 &&
       view.edited.size > 0 &&
       seen !== undefined &&
       [...view.edited].every((field) => snapshot.fieldWritable(field) === "ok")
@@ -300,6 +354,11 @@ export function existingForm(
             // Розбіжність без відмови в журналі знімати нічого.
             if (!clash && actions.cancel?.() !== true) return false
             clash = false
+            leftOut = [...notTransferable].map((field) => ({
+              field,
+              value: view.values[field],
+              server: shown?.values[field],
+            }))
             apply({ type: "rebase", base: seen, drop: fixed })
             hold(undefined)
             return true
@@ -330,6 +389,17 @@ export function existingForm(
         view.canRetry && retry !== undefined
           ? consent(() => retry() !== undefined)
           : undefined,
+      notTransferable:
+        shown === undefined ? new Set<string>() : notTransferable,
+      serverUnknown,
+      leftOut: shown === undefined ? [] : leftOut,
+      acknowledge:
+        shown === undefined || leftOut.length === 0
+          ? undefined
+          : consent(() => {
+              leftOut = []
+              return true
+            }),
       reread: undefined,
     })
     return state
@@ -395,6 +465,7 @@ export function existingForm(
   function send() {
     const { base } = draft
     if (base === undefined) return
+    leftOut = []
     const refused = statusNow()
     hold(undefined)
     // Покриття ядра знімає лише відмову, усі поля якої несе нова спроба, тож
@@ -469,10 +540,15 @@ export function existingForm(
   }
 }
 
-/**
- * A controller with no edits: of an existing row over its `reader`, or of a new
- * record, see {@link NewRecordPorts}.
- */
+/** A controller of an existing row with no edits, over its `reader`. */
+export function createFormController(ports: {
+  readonly reader: FormReader
+  readonly writer: FormWriter
+}): FormController
+/** A controller of a new record, see {@link NewRecordPorts}. */
+export function createFormController(ports: NewRecordPorts): FormController
+// Дві сигнатури, а не об'єднання: порти запису різняться кількістю аргументів,
+// і викликач інакше мусив би сам писати їхні типи.
 export function createFormController(
   ports:
     | { readonly reader: FormReader; readonly writer: FormWriter }

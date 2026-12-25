@@ -12,7 +12,10 @@ import {
   type FormStage,
 } from "simetra/ui/model"
 import { DataError, what } from "../../../data/errors"
-import { catalogEntry } from "../../../model/runtime/__tests__/entries"
+import {
+  catalogEntry,
+  catalogEntryAttribute,
+} from "../../../model/runtime/__tests__/entries"
 import {
   HIDDEN,
   PURGED,
@@ -37,14 +40,20 @@ function opened(entry: CatalogEntry = catalogEntry()) {
   const answers: ((answer: RereadAnswer) => void)[] = []
   const writer = fakeWriter()
   const keys: (string | undefined)[] = []
+  /** Ключ кожного запису наявного рядка. */
+  const updated: string[] = []
   const form = createFormController({
     target: { new: true, entry, scope: SCOPE },
     open: () => ({
       ...reader,
-      reread: () => new Promise((resolve) => void answers.push(resolve)),
+      reread: () =>
+        new Promise<RereadAnswer>((resolve) => void answers.push(resolve)),
     }),
     writer: {
-      update: (values, base) => writer.update(values, base),
+      update(key, values, base) {
+        updated.push(key)
+        return writer.update({ ...values }, base)
+      },
       create(key, values): Mutation {
         keys.push(key)
         return writer.update({ ...values }, { expectedVersion: 0 })
@@ -61,7 +70,7 @@ function opened(entry: CatalogEntry = catalogEntry()) {
     await Promise.resolve()
     await Promise.resolve()
   }
-  return { reader, writer, form, keys, states, answers, read, release }
+  return { reader, writer, form, keys, updated, states, answers, read, release }
 }
 type Opened = ReturnType<typeof opened>
 
@@ -393,6 +402,10 @@ describe("наслідок невідомий", () => {
       values: {},
       canSave: false,
     })
+    // Відсутністю рядка це не є, але спитати ще раз людина може.
+    expect(o.form.getState().reread).toBeDefined()
+    // Правок після спроби немає, а вихід усе одно питає: запис міг створитись.
+    expect(o.form.getState().unsent || o.form.atRisk() === "unsaved").toBe(true)
     o.reader.show(EMPTY)
     expect(o.form.getState()).toMatchObject({
       stage: "new",
@@ -462,6 +475,19 @@ describe("наслідок невідомий", () => {
     await o.read("read", EMPTY)
     expect(o.form.getState()).toMatchObject({ stage: "final", canSave: false })
     expect(o.form.save()).toBe(false)
+  })
+})
+
+describe("вихід, доки наслідок невідомий", () => {
+  it("питає й без жодної правки: запис міг створитись", async () => {
+    const o = opened()
+    o.form.save()
+    await o.writer.attempts[0]!.refuse("unknown", LOST)
+    expect(o.form.getState()).toMatchObject({
+      stage: "checking",
+      edited: new Set(),
+    })
+    expect(o.form.atRisk()).toBe("unsaved")
   })
 })
 
@@ -577,13 +603,24 @@ describe("знайдений рядок: різниця, якої вже не з
     expect(o.form.getState().change([{ field: "title", value: "C" }])).toEqual([
       "fixed",
     ])
+    // До натискання форма вже каже, чого не візьме.
+    expect(o.form.getState().notTransferable).toEqual(new Set(["title"]))
+    expect(o.form.getState().leftOut).toEqual([])
+    expect(o.form.getState().acknowledge).toBeUndefined()
     expect(o.form.getState().transfer?.()).toBe(true)
-    expect(o.form.getState().edited).toEqual(new Set(["notes"]))
+    expect(o.form.getState()).toMatchObject({
+      edited: new Set(["notes"]),
+      notTransferable: new Set(),
+      leftOut: [{ field: "title", value: "B", server: "A" }],
+    })
     expect(o.form.getState().change([{ field: "title", value: "x" }])).toEqual([
       "fixed",
     ])
     o.form.save()
     expect(o.writer.attempts[2]!.values).toEqual({ notes: "mine" })
+    expect(o.updated).toEqual([o.keys[0]])
+    // Нове «Зберегти» знімає повідомлення.
+    expect(o.form.getState().leftOut).toEqual([])
   })
 
   it("різниться лише воно: теж конфлікт, а після згоди форма чиста", async () => {
@@ -597,6 +634,133 @@ describe("знайдений рядок: різниця, якої вже не з
       base: undefined,
       canSave: false,
     })
+  })
+
+  it("чого не взято, видно до «Зрозуміло»; hidden ховає, purged стирає, виходу не затримує", async () => {
+    const o = opened(createOnly())
+    await twice(o, () => type(o.form, "title", "B"), row({ title: "A" }))
+    o.form.getState().transfer!()
+    const left = [{ field: "title", value: "B", server: "A" }]
+    expect(o.form.getState().leftOut).toEqual(left)
+    expect(o.form.atRisk()).toBe("nothing")
+    o.reader.show(snapshot(HIDDEN))
+    expect(o.form.getState()).toMatchObject({
+      leftOut: [],
+      acknowledge: undefined,
+    })
+    o.reader.show(row({ title: "newer" }, 2))
+    // Серверне значення — на мить згоди, а не теперішнє.
+    const seen = o.form.getState()
+    expect(seen.leftOut).toEqual(left)
+    expect(seen.acknowledge?.()).toBe(true)
+    expect(seen.acknowledge?.()).toBe(false)
+    expect(o.form.getState().leftOut).toEqual([])
+
+    const p = opened(createOnly())
+    await twice(p, () => type(p.form, "title", "B"), row({ title: "A" }))
+    p.form.getState().transfer!()
+    p.reader.show(PURGED)
+    p.reader.show(row({ title: "A" }))
+    expect(p.form.getState().leftOut).toEqual([])
+  })
+
+  it("значення, якого рядок не несе, — невідоме: конфлікт, перенести не можна", async () => {
+    const o = opened()
+    await twice(
+      o,
+      () => type(o.form, "notes", null),
+      snapshot(live(1, { title: "A", org: SCOPE }))
+    )
+    // Обох полів декодер не віддав: і введене «порожньо» — не те саме.
+    expect(o.form.getState()).toMatchObject({
+      state: "conflict",
+      edited: new Set(["status", "notes"]),
+      serverUnknown: new Set(["status", "notes"]),
+      transfer: undefined,
+    })
+    expect(o.form.getState().cancel?.()).toBe(true)
+    expect(o.form.getState().serverUnknown).toEqual(new Set())
+  })
+
+  /*
+   * Рядок сервера несе інший запис того самого значення, а `bigint` ще й не
+   * має JSON. Різним лишається лише те, що людина справді змінила.
+   */
+  it.each([
+    ["BigInt", "5", 5n],
+    ["Numeric", "10", "10.00"],
+    ["DateTime", "2026-12-25T10:00:00.000Z", "2026-12-25T10:00:00.000000Z"],
+  ])(
+    "%s того самого значення не різниться: з пізнішою правкою і з другою спробою",
+    async (kind, entered, stored) => {
+      const entry = catalogEntry()
+      const typed = () => ({
+        ...entry,
+        attributes: entry.attributes.map((a) =>
+          a.name === "title"
+            ? catalogEntryAttribute({
+                name: "title",
+                column: "title",
+                type: kind as "BigInt",
+                update: true,
+                ...(kind === "Numeric" ? { precision: 12, scale: 2 } : {}),
+              })
+            : a
+        ),
+      })
+      const later = opened(typed())
+      type(later.form, "title", entered)
+      later.form.save()
+      type(later.form, "notes", "later")
+      await later.writer.attempts[0]!.refuse("unknown", LOST)
+      await later.read("read", row({ title: stored, notes: null }))
+      expect(later.form.getState()).toMatchObject({
+        stage: "existing",
+        state: "conflict",
+        edited: new Set(["notes"]),
+      })
+
+      const again = opened(typed())
+      type(again.form, "title", entered)
+      again.form.save()
+      await again.writer.attempts[0]!.refuse("unknown", LOST)
+      await again.read("read", EMPTY)
+      again.form.save()
+      await again.writer.attempts[1]!.refuse("conflict", EXISTS)
+      await again.read("read", row({ title: stored }))
+      expect(again.form.getState()).toMatchObject({
+        stage: "existing",
+        state: "idle",
+        edited: new Set(),
+      })
+    }
+  )
+
+  it("дефект порівняння не замикає форми: виняток іде далі, а читання можна повторити", async () => {
+    const o = await lost()
+    type(o.form, "notes", "later")
+    await o.read("not-read")
+    o.form.getState().reread!()
+    const broken = {
+      ...live(1),
+      get values(): never {
+        throw new Error("defect")
+      },
+    } as unknown as RowView
+    const thrown: unknown[] = []
+    const onReject = (reason: unknown) => void thrown.push(reason)
+    process.on("unhandledRejection", onReject)
+    await o.read("read", snapshot(broken))
+    await new Promise((go) => setTimeout(go, 0))
+    process.off("unhandledRejection", onReject)
+    expect(thrown).toMatchObject([{ message: "defect" }])
+    expect(o.form.getState()).toMatchObject({
+      stage: "checking",
+      values: { title: "sent", notes: "later" },
+    })
+    expect(o.form.getState().reread?.()).toBe(true)
+    await o.read("read", snapshot(live(1)))
+    expect(o.form.getState().stage).toBe("existing")
   })
 
   it("послане першою спробою, а потім скасоване: різницю видно", async () => {
@@ -846,7 +1010,7 @@ describe("підписники", () => {
           throw new Error("not opened")
         },
         writer: {
-          update: writer.update,
+          update: (_, values, base) => writer.update({ ...values }, base),
           create: () => {
             throw new Error("not sent")
           },

@@ -4,7 +4,7 @@ import {
   type CardReader,
   type Mutation,
 } from "simetra/data"
-import { scopeFieldOf, type CatalogEntry } from "simetra/model"
+import { sameFieldValue, scopeFieldOf, type CatalogEntry } from "simetra/model"
 import {
   draftBase,
   draftValues,
@@ -21,13 +21,13 @@ import {
   existingForm,
   type ExistingForm,
   type FormAnswer,
+  type FormBase,
   type FormChange,
   type FormController,
   type FormReader,
   type FormSeed,
   type FormStage,
   type FormState,
-  type FormWriter,
 } from "./form-controller"
 
 type Values = Readonly<Record<string, unknown>>
@@ -47,7 +47,12 @@ export interface NewRecordTarget {
 }
 
 /** How the form of a new record writes. */
-export interface NewRecordWriter extends FormWriter {
+export interface NewRecordWriter {
+  /**
+   * `update` of a data writer for the row of `key`, as an existing row does: the
+   * form goes on with the row once it is read.
+   */
+  update(key: string, values: Values, base: FormBase): Mutation
   /**
    * `create` of a data writer; `key` goes as `options.key`, `undefined` only for
    * a scope kind root, whose key the server gives.
@@ -115,6 +120,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
     ...entry.attributes.filter((a) => !a.update).map((a) => a.name),
     ...(carrier === undefined ? [] : [carrier]),
   ])
+
+  const attributes = new Map(entry.attributes.map((a) => [a.name, a]))
 
   let phase: Phase = { stage: "new" }
   let draft = freshDraft(0)
@@ -270,8 +277,11 @@ export function newRecord(ports: NewRecordPorts): FormController {
       if (answer === "closed") return purge()
       // Судимо, доки картку ще тримає сама перевірка, і лише тоді відпускаємо.
       phase = { ...from, read: answer === "read" ? "answered" : "failed" }
-      look()
-      follow()
+      try {
+        look()
+      } finally {
+        follow()
+      }
     })
   }
 
@@ -297,17 +307,35 @@ export function newRecord(ports: NewRecordPorts): FormController {
     }
     // Схований рядок не каже, чи він від цієї чернетки: чекаємо значень.
     if (!phase.created && row.state === "hidden") return
-    const seed = phase.created
-      ? {
-          draft,
-          clash: created === undefined && Object.keys(draft.fields).length > 0,
-          fixed,
-        }
-      : found("values" in row ? row.values : {})
+    let seed: FormSeed
+    try {
+      seed = phase.created
+        ? {
+            draft,
+            clash:
+              created === undefined && Object.keys(draft.fields).length > 0,
+            fixed,
+          }
+        : found("values" in row ? row.values : {})
+    } catch (error) {
+      // Дефект порівняння не сміє замкнути форму: людина лишається з «Прочитати
+      // ще раз», а сам виняток іде далі, до журналу.
+      phase = { ...phase, read: "failed" }
+      emit()
+      throw error
+    }
     transition(() => {
       enterPhase({
         stage: "existing",
-        form: existingForm({ reader, writer }, seed),
+        form: existingForm(
+          {
+            reader,
+            writer: {
+              update: (values, base) => writer.update(key, values, base),
+            },
+          },
+          seed
+        ),
       })
       forget()
     })
@@ -335,7 +363,14 @@ export function newRecord(ports: NewRecordPorts): FormController {
     })) {
       // Різницю й у полі, якого вже не записати, людина мусить побачити.
       if (field === carrier) continue
-      if (Object.hasOwn(row, field) && same(row[field], value)) continue
+      // Поле, якого рядок не несе, — невідоме, а не порожнє: воно різне.
+      const attribute = attributes.get(field)
+      if (
+        attribute !== undefined &&
+        Object.hasOwn(row, field) &&
+        sameFieldValue(attribute, row[field], value)
+      )
+        continue
 
       const error = draft.fields[field]?.error
       next = reduceDraft(next, {
@@ -536,8 +571,14 @@ export function newRecord(ports: NewRecordPorts): FormController {
       transfer: undefined,
       dismiss: dismiss && consent(() => dismissed(now, dismiss)),
       retry: undefined,
+      notTransferable: NONE,
+      serverUnknown: NONE,
+      leftOut: [],
+      acknowledge: undefined,
       reread:
-        now.stage === "checking" && now.read === "failed"
+        now.stage === "checking" &&
+        // Схований рядок наслідку не каже: людина може спитати ще раз.
+        (now.read === "failed" || (now.read === "answered" && hidden))
           ? consent(() => {
               void read(now)
               return true
@@ -600,9 +641,7 @@ function shownState(
   return attempt
 }
 
+const NONE: ReadonlySet<string> = new Set()
+
 const isViewsLimit = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "data.views-limit"
-
-/** Whether two values of a field are written the same. */
-const same = (a: unknown, b: unknown) =>
-  Object.is(a, b) || JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
