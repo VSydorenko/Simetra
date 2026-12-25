@@ -22,6 +22,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   SCOPE_KIND_ID,
+  catalogEntry,
+  catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { SUBJECT, clientCatalog, ok } from "../../__tests__/support"
@@ -42,6 +44,7 @@ import {
   S,
   seed,
   settle,
+  task,
   taskValues,
 } from "../../store/__tests__/core-support"
 import { createFakeSignalTransport } from "../../store/testing/fake-signal-transport"
@@ -1787,5 +1790,61 @@ describe("useRow without a key", () => {
     )
     expect(probe.frames).toHaveLength(1)
     expect(probe.last()).toMatchObject(silent)
+  })
+})
+
+describe("useRow with include", () => {
+  it("a changed include is another view: the targets come with the row", async () => {
+    const clientId = "00000000-0000-4000-8000-000000000301"
+    const client = catalogEntry({
+      id: clientId,
+      name: "Client",
+      kindLabel: "client",
+      table: { schema: "public", name: "client" },
+      tabularSections: [],
+    })
+    const { fake, runtime } = makeRuntime({
+      objects: [
+        {
+          ...task,
+          attributes: [
+            ...task.attributes,
+            catalogEntryAttribute({
+              id: "00000000-0000-4000-8000-000000000320",
+              name: "client",
+              column: "client_id",
+              type: "Ref",
+              required: false,
+              maxLength: undefined,
+              ref: { object: clientId, constraint: "task_client_id_fkey" },
+            }),
+          ],
+        },
+        ...OBJECTS.slice(1),
+        client,
+      ],
+    })
+    fake.insert("Catalog.Client", {
+      ref: key(2),
+      org: S,
+      title: "Alpha",
+      notes: "",
+    })
+    seed(fake, 1, 1)
+    fake.edit(TASK, key(1), { client: key(2) })
+    let include: string[] | undefined
+    const card = mount(createRuntimeHolder(runtime), () =>
+      useRow({ object: TASK, id: key(1), include })
+    )
+    await flush()
+    include = ["client"]
+    card.rerender()
+    await flush()
+    // Рядок уже в сховищі, тож новий вигляд сам не читає: цілі несе читання.
+    card.last().refresh()
+    await flush()
+    expect(card.last().row).toMatchObject({
+      refs: { client: { key: key(2) } },
+    })
   })
 })

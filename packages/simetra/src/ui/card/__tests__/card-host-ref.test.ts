@@ -136,7 +136,8 @@ async function opened(options: Options = {}) {
       ...task.attributes,
       reference("client", CLIENT_ID, { update }),
       reference("contract", CONTRACT_ID, { update }),
-      reference("invoice", INVOICE_ID, { update }),
+      // Ліниве посилання: картка читає й показує його, тож і ціль — із нею.
+      reference("invoice", INVOICE_ID, { update, load: "lazy" }),
     ],
     ...options.task,
   })
@@ -240,10 +241,6 @@ describe("CardHost — ціль посилання разом із рядком"
     // Числовий номер вибором не знаходять: лише показ.
     expect(shown("invoice")).toBe("42")
     expect(screen.queryByRole("combobox", { name: "invoice" })).toBeNull()
-    console.log(
-      JSON.stringify(o.targetReads()),
-      JSON.stringify(o.fake.log.map((r) => r.query))
-    )
     expect(o.targetReads()).toEqual([])
     for (const frame of o.frames) expect(frame).not.toContain(key(11))
   })
@@ -301,6 +298,29 @@ describe("CardHost — ціль посилання разом із рядком"
     expect(document.querySelector('[data-server="client"]')!.textContent).toBe(
       "Foreign"
     )
+    expect(combobox("client").value).toBe("Beta")
+  })
+
+  it("a choice over an empty value keeps its label while the card re-reads", async () => {
+    const o = await opened({ values: { client: null } })
+    await open("client")
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("option", { name: "Beta" }))
+    )
+    await flush()
+    o.fake.edit(TASK, key(1), { title: "other" })
+    o.fake.mode = "manual"
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    )
+    await flush()
+    // Перечитування конфлікту тримає сервер, а показаний рядок цілі не має.
+    expect(o.fake.pending).toHaveLength(1)
+    expect(
+      document.querySelector('[data-status="status"]')!.textContent
+    ).toContain("Updating")
     expect(combobox("client").value).toBe("Beta")
   })
 
