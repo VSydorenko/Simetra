@@ -62,6 +62,7 @@ function standardColumns(
       // номерів (`simetra.numbers`), а унікальний індекс шапки блокував би
       // вставку рядків ТЧ (`docs/architecture/numbering.md` «Лічильник і реєстр
       // номерів»). Пошук за номером без власного індексу — так задумано.
+      identifier: true,
       title: { uk: "Номер", en: "Number" },
     },
     {

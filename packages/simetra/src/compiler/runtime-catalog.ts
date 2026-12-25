@@ -168,11 +168,16 @@ function factsOf(model: CompiledModel): Facts {
         return undefined
       }
       const { values } = target.data as {
-        values: { name: string; physicalName?: string }[]
+        values: {
+          name: string
+          physicalName?: string
+          title?: LocalizedString
+        }[]
       }
       return values.map((v) => ({
         name: v.name,
         label: must(v.physicalName, `${target.name}.${v.name}`),
+        ...(v.title === undefined ? {} : { title: v.title }),
       }))
     },
     objectRef: (table) => {
@@ -1305,6 +1310,10 @@ function attributes(
       // Носій скоупу й копію прав веде платформа: людині їх не показують.
       ...(copy || field.scopeKindId !== undefined
         ? { service: true as const }
+        : {}),
+      ...(field.standard?.identifier === true &&
+      (value?.type === "Integer" || value?.type === "BigInt")
+        ? { identifier: true as const }
         : {}),
       ...(enumValues === undefined ? {} : { enumValues }),
       ...(field.columns.length === 2

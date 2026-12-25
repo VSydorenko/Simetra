@@ -116,6 +116,8 @@ export interface StandardColumnDef {
    * form); without it the default of the value type applies.
    */
   maxBytes?: number
+  /** Код чи номер запису: цифри числа — ім'я, а не величина. */
+  identifier?: true
   title: LocalizedString
 }
 

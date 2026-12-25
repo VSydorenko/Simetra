@@ -79,6 +79,7 @@ function standardColumns(
       ...(codeCheck === undefined ? {} : { check: codeCheck }),
       indexed: true,
       // Унікальність коду дає нумератор, тож власного `unique` немає.
+      identifier: true,
       title: { uk: "Код", en: "Code" },
     })
   }
