@@ -1,0 +1,357 @@
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react"
+import {
+  createElement,
+  memo,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type ReactElement,
+} from "react"
+import { isUnknownValue } from "simetra/data"
+import {
+  sectionLineFields,
+  type CatalogEntrySection,
+  type CommandError,
+} from "simetra/model"
+import type {
+  DraftLine,
+  FormChange,
+  FormSection,
+  MessageKey,
+} from "simetra/ui/model"
+import { useCatalogIndex } from "../catalog"
+import {
+  HostFieldEditor,
+  RefView,
+  cardFields,
+  isEditableType,
+  type FieldColumn,
+  type HostTarget,
+  type RowScope,
+} from "../fields"
+import { useTexts } from "../messages"
+import { Button } from "../primitives/button"
+import { NoticeBand, stateTone } from "../primitives/notice"
+import { RefusalText } from "../refusal"
+import {
+  SectionBox,
+  SectionTable,
+  cellProps,
+  columnId,
+  useLineTargets,
+} from "./section-frame"
+import { ValueBox } from "./value-box"
+
+/** What a row of the table asks for; the same object in every frame. */
+interface LineActs {
+  enter(
+    rowId: string,
+    attribute: string,
+    value: unknown,
+    error?: CommandError
+  ): void
+  /** Moves the line one place up (`-1`) or down (`1`). */
+  move(rowId: string, by: -1 | 1): void
+  remove(rowId: string): void
+}
+
+interface LineProps {
+  section: string
+  headingId: string
+  columns: readonly FieldColumn[]
+  /** The columns with an editor. */
+  editable: ReadonlySet<string>
+  line: DraftLine
+  /** The place on the screen, from 1; it never goes to the server. */
+  place: number
+  last: boolean
+  errors: FormSection["lineErrors"][string] | undefined
+  blocked: boolean
+  rowScope: RowScope | null | undefined
+  /** The targets of the references by column. */
+  targets: Readonly<Record<string, HostTarget | undefined>>
+  acts: LineActs
+}
+
+const NO_TARGETS: LineProps["targets"] = {}
+
+const sameTargets = (a: LineProps["targets"], b: LineProps["targets"]) =>
+  Object.keys({ ...a, ...b }).every((name) => a[name] === b[name])
+
+/** Набір в одній клітинці малює один рядок: решта має ті самі властивості. */
+const sameLine = (before: LineProps, after: LineProps) =>
+  (Object.keys(after) as (keyof LineProps)[]).every((name) =>
+    name === "targets"
+      ? sameTargets(before.targets, after.targets)
+      : Object.is(before[name], after[name])
+  )
+
+const Line = memo(function Line(props: LineProps): ReactElement {
+  const { section, headingId, columns, editable, line, place, last } = props
+  const { errors, blocked, rowScope, targets, acts } = props
+  const { message } = useTexts()
+  const id = `${headingId}-${line.key}`
+  const act = (
+    name: string,
+    label: MessageKey,
+    icon: typeof ArrowUp,
+    onClick: () => void,
+    disabled = false
+  ) =>
+    createElement(
+      Button,
+      { variant: "ghost", "data-do": name, disabled, onClick },
+      createElement(icon, { size: "1em", "aria-hidden": true }),
+      createElement(
+        "span",
+        { className: "simetra-hidden-text" },
+        `${message(label)} ${place}`
+      )
+    )
+  return createElement(
+    "tr",
+    { "data-line-key": line.key },
+    createElement("th", { id, scope: "row" }, place),
+    ...columns.map((column) => {
+      const { name, attribute } = column
+      const error = errors?.[name]
+      const errorId = `${id}-${name}-error`
+      const edits = !blocked && editable.has(name)
+      const value = line.values[name]
+      const target = targets[name]
+      return createElement(
+        "td",
+        cellProps(column),
+        createElement(
+          ValueBox,
+          { attribute, view: !edits },
+          edits
+            ? createElement(HostFieldEditor, {
+                id: `${id}-${name}`,
+                name: `${section}.${line.key}.${name}`,
+                "aria-labelledby": `${columnId(headingId, column)} ${id}`,
+                "aria-describedby": error === undefined ? undefined : errorId,
+                "aria-invalid": error === undefined ? undefined : true,
+                attribute,
+                value,
+                rowScope,
+                target,
+                onChange: (next, refused) =>
+                  acts.enter(line.key, name, next, refused),
+              })
+            : createElement(RefView, {
+                attribute,
+                value,
+                unknown: isUnknownValue(line.values, name),
+                rowScope,
+                target,
+              })
+        ),
+        error === undefined
+          ? null
+          : createElement(
+              "div",
+              { id: errorId, className: "simetra-field__error" },
+              createElement(
+                "span",
+                { "data-field-error": error.code },
+                createElement(RefusalText, { error })
+              )
+            )
+      )
+    }),
+    createElement(
+      "td",
+      null,
+      blocked
+        ? null
+        : createElement(
+            "div",
+            { className: "simetra-card__line-actions" },
+            act(
+              "lineUp",
+              "action.lineUp",
+              ArrowUp,
+              () => acts.move(line.key, -1),
+              place === 1
+            ),
+            act(
+              "lineDown",
+              "action.lineDown",
+              ArrowDown,
+              () => acts.move(line.key, 1),
+              last
+            ),
+            act("removeLine", "action.removeLine", Trash2, () =>
+              acts.remove(line.key)
+            )
+          )
+    )
+  )
+}, sameLine)
+
+/**
+ * The lines of a tabular section that are being entered: a view of one
+ * {@link FormSection}. It holds no copy of the lines, so they leave the page in
+ * the frame the state stops giving them. While the section is `blocked` it only
+ * shows them and says why.
+ */
+export function LinesTable(props: {
+  /** Logical object name `"<kind>.<name>"`. */
+  object: string
+  section: CatalogEntrySection
+  shown: FormSection
+  /** The scope of the record: it narrows the targets of the references. */
+  rowScope: RowScope | null | undefined
+  /** `change` of the state on the screen; the caller tells what was not taken. */
+  change(changes: readonly FormChange[]): void
+}): ReactElement {
+  const { object, section, shown, change } = props
+  const { lines, blocked, lineErrors, error } = shown
+  const { message } = useTexts()
+  const catalog = useCatalogIndex()
+  const headingId = useId()
+  const columns = useMemo(() => cardFields(section), [section])
+  // Поля поза цим переліком запис не бере: редактор обіцяв би зайве.
+  const editable = useMemo(() => {
+    const written = new Set(sectionLineFields(section).map(({ name }) => name))
+    return new Set(
+      columns
+        .filter(
+          ({ name, attribute }) =>
+            written.has(name) && isEditableType(attribute, catalog)
+        )
+        .map(({ name }) => name)
+    )
+  }, [section, columns, catalog])
+  // Картка складає скоуп щокадру: інший об'єкт перемалював би всі рядки.
+  const { rowScope: given } = props
+  const rowScope = useMemo(
+    () => given,
+    [given === null, given?.kind, given?.value]
+  )
+  const targetOf = useLineTargets(columns, lines)
+
+  const now = useRef({ change, lines, name: section.name })
+  useLayoutEffect(() => {
+    now.current = { change, lines, name: section.name }
+  })
+  const acts = useMemo<LineActs>(() => {
+    const edit = (one: LineEditOf) =>
+      now.current.change([{ section: now.current.name, ...one }])
+    return {
+      enter: (rowId, attribute, value, refused) =>
+        edit({
+          type: "cell",
+          rowId,
+          attribute,
+          value,
+          ...(refused === undefined ? {} : { error: refused }),
+        }),
+      move(rowId, by) {
+        const rowIds = now.current.lines.map(({ key }) => key)
+        const from = rowIds.indexOf(rowId)
+        rowIds.splice(from, 1)
+        rowIds.splice(from + by, 0, rowId)
+        edit({ type: "order", rowIds })
+      },
+      remove: (rowId) => edit({ type: "remove", rowId }),
+    }
+  }, [])
+
+  return createElement(
+    SectionBox,
+    { object, section, headingId },
+    createElement(NoticeBand, {
+      tone: error === undefined ? undefined : stateTone("failed"),
+      code: error?.code,
+      // Регіон стоїть завжди: диктор оголошує зміну наявного.
+      children: createElement(
+        "div",
+        { "aria-live": "assertive" },
+        error === undefined
+          ? null
+          : createElement(
+              "span",
+              { "data-section-error": error.code },
+              createElement(RefusalText, { error })
+            )
+      ),
+    }),
+    createElement(
+      "div",
+      { "aria-live": "polite", className: "simetra-card__section-note" },
+      blocked === undefined
+        ? null
+        : createElement(
+            "span",
+            { "data-blocked": blocked },
+            message(`lines.${blocked}`)
+          )
+    ),
+    createElement(
+      SectionTable,
+      { object, section, headingId, columns, entry: true },
+      lines.map((line, index) =>
+        createElement(Line, {
+          key: line.key,
+          section: section.name,
+          headingId,
+          columns,
+          editable,
+          line,
+          place: index + 1,
+          last: index === lines.length - 1,
+          errors: lineErrors[line.key],
+          blocked: blocked !== undefined,
+          rowScope,
+          targets: targetsOf(columns, (column) =>
+            targetOf(column, line.values)
+          ),
+          acts,
+        })
+      )
+    ),
+    lines.length > 0
+      ? null
+      : createElement(
+          "p",
+          { "data-hint": "no-lines", className: "simetra-card__section-note" },
+          message("state.emptyList")
+        ),
+    blocked === undefined
+      ? createElement(
+          "div",
+          { className: "simetra-card__section-actions" },
+          createElement(
+            Button,
+            {
+              "data-do": "addLine",
+              onClick: () => change([{ section: section.name, type: "add" }]),
+            },
+            createElement(Plus, { size: "1em", "aria-hidden": true }),
+            message("action.addLine")
+          )
+        )
+      : null
+  )
+}
+
+type LineEditOf =
+  Extract<FormChange, { readonly section: string }> extends infer Change
+    ? Change extends unknown
+      ? Omit<Change, "section" | "field">
+      : never
+    : never
+
+function targetsOf(
+  columns: readonly FieldColumn[],
+  targetOf: (column: FieldColumn) => HostTarget | undefined
+): LineProps["targets"] {
+  const found = columns.flatMap((column) => {
+    const target = targetOf(column)
+    return target === undefined ? [] : [[column.name, target] as const]
+  })
+  return found.length === 0 ? NO_TARGETS : Object.fromEntries(found)
+}

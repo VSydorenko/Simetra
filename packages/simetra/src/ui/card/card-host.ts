@@ -42,6 +42,7 @@ import {
   draftOwner,
   isTabularTooLarge,
   type CardDraftState,
+  type FormChange,
   type FormController,
   type FormStage,
   type FormState,
@@ -63,6 +64,7 @@ import { stateMessageKey, type DisplayState } from "../list/state-cell"
 import { useCardForm } from "./use-card-form"
 import { ExitDialog } from "./exit-dialog"
 import { takeFocus } from "./focus-handover"
+import { LinesTable } from "./lines-table"
 import {
   SectionBox,
   SectionTable,
@@ -374,28 +376,9 @@ function Section(props: {
   )
 }
 
-/** The place of a tabular section of a new record. */
-function NewSection(props: {
-  object: string
-  section: CatalogEntrySection
-}): ReactElement {
-  const { object, section } = props
-  const { title } = useTexts()
-  return createElement(
-    "div",
-    { className: "simetra-card__section" },
-    createElement(
-      "h2",
-      { className: "simetra-card__section-title" },
-      title(`catalog.${object}.${section.name}`, section.title, section.name)
-    ),
-    createElement(
-      "p",
-      { "data-section": section.name, "data-section-state": "new" },
-      createElement(Text, { messageKey: "state.linesLater" })
-    )
-  )
-}
+/** The lines of the section as the form holds them; `undefined` — it has none. */
+const sectionOf = (draft: FormState, { name }: CatalogEntrySection) =>
+  Object.hasOwn(draft.sections, name) ? draft.sections[name] : undefined
 
 /** What the buttons do in this frame; `undefined` — the form does not offer it. */
 type CardActs = Pick<
@@ -595,11 +578,14 @@ function Status(
     refusal: FormState["error"]
     /** The title of the field it is about, when the card shows the field. */
     refusalField: string | undefined
+    /** The titles of the sections that show the refusal above their table. */
+    refusedSections: readonly string[]
     /** The last input was not taken. */
     inputLost: boolean
   }
 ): ReactElement {
   const { card, draft, entry, refusal, refusalField, inputLost } = props
+  const { refusedSections } = props
   const { row } = card
   const { shown } = draft
   const state: CardStateEntry = CARD_STATES[draft.state]
@@ -637,7 +623,10 @@ function Status(
       } as const)
     : ({
         ...card,
-        error: entry.tabularSections.some((s) => isTooLarge(card.error, s))
+        // Таблиця введених рядків помилки читання не показує.
+        error: entry.tabularSections.some(
+          (s) => sectionOf(draft, s) === undefined && isTooLarge(card.error, s)
+        )
           ? undefined
           : card.error,
         status:
@@ -677,7 +666,15 @@ function Status(
       // Рядок новіший за базу правки: база не рухається, тож збереження дасть
       // `conflict`.
       draft.storeAhead ? hint("store-ahead", "state.storeAhead") : null,
-      inputLost ? hint("input-lost", "state.inputLost") : null
+      inputLost ? hint("input-lost", "state.inputLost") : null,
+      refusedSections.length === 0
+        ? null
+        : createElement(
+            "span",
+            { "data-hint": "refused-lines" },
+            createElement(Text, { messageKey: "lines.refused" }),
+            ` ${refusedSections.join(", ")}`
+          )
     ),
   })
 }
@@ -826,12 +823,10 @@ export function CardScreen(props: {
   const refsReading = useRefsReading(card.status)
   // Відмову вводу людина мусить побачити: поле на той час уже показує інше.
   const [inputLost, setInputLost] = useState(false)
-  const onInput = (field: string, value: unknown, error?: CommandError) => {
-    const [answer] = draft.change([
-      { field, value, ...(error === undefined ? {} : { error }) },
-    ])
-    setInputLost(answer !== "ok")
-  }
+  const change = (changes: readonly FormChange[]) =>
+    setInputLost(draft.change(changes).some((answer) => answer !== "ok"))
+  const onInput = (field: string, value: unknown, error?: CommandError) =>
+    change([{ field, value, ...(error === undefined ? {} : { error }) }])
   const { error, fieldErrors } = draft
   const refusedFields = fields.filter(
     (column) =>
@@ -841,6 +836,14 @@ export function CardScreen(props: {
   const atField =
     error !== undefined &&
     refusedFields.some(({ name }) => fieldErrors[name] === error)
+
+  // Відмову ТЧ каже її таблиця.
+  const refusedSections =
+    error === undefined
+      ? []
+      : entry.tabularSections.filter(
+          (section) => sectionOf(draft, section)?.error === error
+        )
 
   // Поле видно, а редактора немає: відмову каже смуга, тож вона називає й поле.
   const refusedView =
@@ -910,7 +913,10 @@ export function CardScreen(props: {
         card,
         draft,
         entry,
-        refusal: atField ? undefined : error,
+        refusal: atField || refusedSections.length > 0 ? undefined : error,
+        refusedSections: refusedSections.map((s) =>
+          title(`catalog.${object}.${s.name}`, s.title, s.name)
+        ),
         inputLost,
         refusalField:
           refusedView &&
@@ -956,8 +962,20 @@ export function CardScreen(props: {
         ),
     !withFields
       ? null
-      : entry.tabularSections.map((section) =>
-          createElement(creating ? NewSection : Section, {
+      : entry.tabularSections.map((section) => {
+          const lines = sectionOf(draft, section)
+          if (lines !== undefined)
+            return createElement(LinesTable, {
+              key: section.name,
+              object,
+              section,
+              shown: lines,
+              rowScope,
+              change,
+            })
+          // Кінцева форма рядків не показує: читати їх не можна.
+          if (creating) return null
+          return createElement(Section, {
             key: section.name,
             object,
             section,
@@ -965,7 +983,7 @@ export function CardScreen(props: {
             card,
             rowScope,
           })
-        ),
+        }),
     question.asking
       ? createElement(ExitDialog, {
           onStay: question.stay,
