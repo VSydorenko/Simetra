@@ -1899,6 +1899,7 @@ export async function runModelOn(
   const erasures = queueErasures({
     fake,
     slots: () => objectOf(TASK).rows,
+    applies: () => !staled.has(TASK) && !inspect.versionEpochs().unavailable,
     queues: writes,
     classifier: judges,
   })
@@ -4968,6 +4969,16 @@ export async function runModelOn(
             holderPresent: (target) =>
               target.kind === "view" &&
               subs[SPECS.indexOf(target.spec)] !== undefined,
+            leftAt: (target) => {
+              if (target.kind !== "view") return undefined
+              const v = SPECS.indexOf(target.spec)
+              return subs[v] === undefined ? unsubAt.get(v) : undefined
+            },
+            viewShows: (target, k) =>
+              target.kind === "view" &&
+              handles[SPECS.indexOf(target.spec)]
+                ?.getSnapshot()
+                .rows.some((row) => row.key === k) === true,
             purgedView: (target) =>
               target.kind === "view" &&
               handles[SPECS.indexOf(target.spec)]?.getSnapshot().status ===
@@ -5175,6 +5186,7 @@ export async function runModelOn(
     if (!core.visible) core.resume()
     const phaseStart = clock
     const o3 = createO3()
+    const pausedUntil = new Map<number, number>()
     const views = (): O3View[] =>
       SPECS.flatMap((spec, v): O3View[] => {
         const sub = internals.registry.find(spec)
@@ -5207,6 +5219,7 @@ export async function runModelOn(
             id: sub.targetId,
             objects,
             state,
+            pausedUntil: pausedUntil.get(sub.targetId),
             truth: () => {
               o3Reach(spec, snap)
               return o3Truth(v)
@@ -5259,6 +5272,11 @@ export async function runModelOn(
     }
     await settle("o3 start")
     if (closed !== undefined) return
+    // Пауза після відкинутих перечитувань, у якій вигляд увійшов у фазу: її кінець
+    // каже саме ядро. База вже чинна, тож нової паузи не буде: пізнішу О3 не прощає.
+    for (const [view, state] of syncedViews())
+      if (state.deferral === "paused" && state.due !== undefined)
+        pausedUntil.set(view, state.due)
     judge()
     const end = o3LastBound(input())
     for (const at of o3Checkpoints(input())) {
