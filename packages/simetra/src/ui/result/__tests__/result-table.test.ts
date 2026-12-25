@@ -53,7 +53,7 @@ afterEach(() => {
 
 const nav = () => ({
   openCard: vi.fn<NavigationAdapter["openCard"]>(),
-  openList: vi.fn(),
+  list: vi.fn(),
   newCard: () => undefined,
   useExitGuard: () => {},
 })

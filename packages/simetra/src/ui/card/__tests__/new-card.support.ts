@@ -137,7 +137,7 @@ export async function opened(
             {
               adapter: {
                 openCard,
-                openList,
+                list: (object: string) => () => openList(object),
                 newCard: () => undefined,
                 useExitGuard: (guard: ExitGuard) => void guards.push(guard),
               },

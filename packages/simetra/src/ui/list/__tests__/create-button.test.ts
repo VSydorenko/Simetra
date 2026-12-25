@@ -109,7 +109,7 @@ async function opened(
             {
               adapter: {
                 openCard: vi.fn(),
-                openList: vi.fn(),
+                list: vi.fn(),
                 newCard: () => (route ? open : undefined),
                 useExitGuard: () => {},
               },

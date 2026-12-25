@@ -46,8 +46,11 @@ export interface NavigationAdapter {
    * application has no such route, so no host offers to create one.
    */
   newCard(object: string): (() => void) | undefined
-  /** Opens the list of `object`. */
-  openList(object: string): void
+  /**
+   * What opens the list of `object`, with the address the person left it with;
+   * `undefined` — the application has no such route, so no host offers it.
+   */
+  list(object: string): (() => void) | undefined
   /**
    * Asks `guard` before every move away while the calling component is
    * mounted. A hook; pass the same `guard` object on every render.

@@ -12,7 +12,13 @@ type RouteLike = {
 // момент перевірки типів), а тут шлях — рядок, знайдений за `staticData`.
 function go(
   router: AnyRouter,
-  options: { to: string; params?: Record<string, string>; replace?: boolean }
+  options: {
+    to: string
+    params?: Record<string, string>
+    search?: object
+    state?: ListBehind
+    replace?: boolean
+  }
 ): void {
   void router.navigate(options as never)
 }
@@ -28,6 +34,28 @@ function findRoute(
     const data = route.options.staticData
     return data?.[field] !== undefined && data.simetraObject === object
   })
+}
+
+/**
+ * Адреса списку, з якого відкрито картку, — у записі історії самої картки:
+ * перезавантаження її не губить, а дві вкладки одна одній не заважають.
+ */
+interface ListBehind {
+  simetraList?: { object: string; search: object }
+}
+
+function listBehind(router: AnyRouter, object: string): ListBehind {
+  // `latestLocation` і маршрут за її шляхом: `state.matches` під час переходу ще
+  // тримає попередню сторінку.
+  const { pathname, search, state } = router.latestLocation
+  const [, , current] = router.getMatchedRoutes(pathname)
+  const data = (current as RouteLike | undefined)?.options.staticData
+  const onList =
+    data?.simetraList !== undefined && data.simetraObject === object
+  if (onList) return { simetraList: { object, search: search as object } }
+  // Збережений новий запис стає карткою: список за ним той самий.
+  const { simetraList } = state as ListBehind
+  return simetraList?.object === object ? { simetraList } : {}
 }
 
 /**
@@ -77,7 +105,12 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
       if (route === undefined) {
         throw new Error(`routerNavigation: no card route for ${object}`)
       }
-      const to = { to: route.fullPath, params: { id: key }, replace }
+      const to = {
+        to: route.fullPath,
+        params: { id: key },
+        state: listBehind(router, object),
+        replace,
+      }
       if (still === undefined) return go(router, to)
       // Спершу код і дані картки: після зміни адреси стара форма ще стояла б у
       // DOM, доки вони їдуть, і набране в ній зникло б без питання. Збій
@@ -101,14 +134,17 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
             "A saved record opens in its card, so an application gives both. " +
             "Add a route with entityCardRoute of the object, or remove the one with entityNewRoute. (shell.card-route-missing)"
         )
-      return () => go(router, { to: route.fullPath })
+      return () =>
+        go(router, { to: route.fullPath, state: listBehind(router, object) })
     },
-    openList(object) {
+    list(object) {
       const route = findRoute(router, "simetraList", object)
-      if (route === undefined) {
-        throw new Error(`routerNavigation: no list route for ${object}`)
-      }
-      go(router, { to: route.fullPath })
+      if (route === undefined) return undefined
+      return () =>
+        go(router, {
+          to: route.fullPath,
+          search: listBehind(router, object).simetraList?.search ?? {},
+        })
     },
     useExitGuard(guard) {
       // Блокувальник ставиться раз на картку: відповідь дає сторож у мить

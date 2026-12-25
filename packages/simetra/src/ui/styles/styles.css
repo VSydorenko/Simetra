@@ -1057,6 +1057,20 @@
     outline-offset: -2px;
   }
 
+  .simetra-card__back {
+    padding: calc(var(--spacing) * 2) var(--spacing-page-x) 0;
+  }
+
+  /* Текст посилання стоїть на лінії заголовка, а не його кнопка. */
+  .simetra-card__back .simetra-button {
+    margin-inline-start: calc(var(--spacing) * -2);
+    padding-inline: calc(var(--spacing) * 2);
+  }
+
+  .simetra-card__back + .simetra-card__heading {
+    padding-top: calc(var(--spacing) * 1);
+  }
+
   .simetra-card__heading {
     display: grid;
     margin: 0;
