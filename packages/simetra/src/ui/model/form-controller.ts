@@ -238,7 +238,6 @@ export function createFormController(ports: {
     }
     const transfer =
       view.serverRead &&
-      snapshot.editable &&
       view.edited.size > 0 &&
       seen !== undefined &&
       [...view.edited].every((field) => snapshot.fieldWritable(field) === "ok")

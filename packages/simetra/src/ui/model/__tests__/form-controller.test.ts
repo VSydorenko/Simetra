@@ -345,7 +345,10 @@ describe("дії згоди", () => {
       "змінене ліниве поле ще не прочитано",
       { fieldWritable: (field) => (field === "title" ? "stale-field" : "ok") },
     ],
-    ["рядок не редагований", { editable: false }],
+    [
+      "рядок не редагований",
+      { editable: false, fieldWritable: () => "needs-refresh" },
+    ],
   ])("перенесення недоступне: %s", async (_, patch) => {
     const { reader, form } = await conflicted()
     reader.show(snapshot(live(2), patch))
