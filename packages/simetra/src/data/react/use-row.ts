@@ -3,6 +3,7 @@ import {
   cardStore,
   type CardActions,
   type CardInput,
+  type CardReader,
   type CardSnapshot,
 } from "../card-reader"
 import { useCoreSource } from "./provider"
@@ -23,13 +24,17 @@ export interface UseRowInput extends Omit<CardInput, "id"> {
 /** The facts of the card in this frame, and its actions. */
 export interface UseRowResult extends CardSnapshot, CardActions {}
 
-/** One card: the header row and the requested tabular sections. */
-export function useRow(input: UseRowInput): UseRowResult {
+/**
+ * The reader of the card {@link useRow} shows, for a form controller: the same
+ * views, so a second consumer sends no request. It is not subscribed here. It
+ * belongs to the runtime of this frame; another runtime gives another reader.
+ */
+export function useCardReader(input: UseRowInput): CardReader {
   const source = useCoreSource()
   const { core } = source
   const reason = core === undefined ? source.reason : undefined
   const { object, id, tabularSections, include } = input
-  const store = useMemo(
+  return useMemo(
     // Хендли ядра мемоізовані за формою, тож повторне створення сховища
     // (StrictMode, відкинутий `useMemo`) нового вигляду й запиту не дає.
     () => cardStore(core, reason, { object, id, tabularSections, include }),
@@ -40,6 +45,11 @@ export function useRow(input: UseRowInput): UseRowResult {
       JSON.stringify([object, id, tabularSections ?? [], include ?? []]),
     ]
   )
+}
+
+/** One card: the header row and the requested tabular sections. */
+export function useRow(input: UseRowInput): UseRowResult {
+  const store = useCardReader(input)
   const card = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
