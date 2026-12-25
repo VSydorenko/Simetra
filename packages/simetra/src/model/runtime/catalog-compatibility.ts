@@ -100,7 +100,7 @@ const registers = (
 
 /**
  * Звіти хоста — у застосованому за `id` з тією самою міткою (на ній гранти),
- * скоупом, джерелами й `readHash`. Нові звіти допустимі.
+ * скоупом і джерелами. Нові звіти допустимі.
  */
 const reports = (
   host: readonly RuntimeReport[] | undefined,
@@ -225,18 +225,19 @@ export const OBJECT_COMPATIBILITY_RULES = {
 } as const satisfies Record<keyof RuntimeObject, NestedFieldRule>
 
 /**
- * The rules of the fields of a runtime report. What shapes the result is in
- * `readHash`; titles and variants are offered by the host's own catalog and
- * the database does not know them.
+ * The rules of the fields of a runtime report. The database holds only the
+ * grants of a report and its registers (judged in their own section): the
+ * host computes the rest from its own catalog, so a changed formula, field or
+ * variant does not stop an older host (ADR-0159).
  */
 export const REPORT_COMPATIBILITY_RULES = {
   id: "equal",
   name: "equal",
   kindLabel: "equal",
   scopeKind: "equal",
-  readHash: "equal",
-  // Ознака публічного читання — факт прав, не форми: у хеші її немає.
+  // Тут і ознака публічного читання: хост із нею не питає права на регістр.
   sources: "equal",
+  readHash: "notJudged",
   fields: "notJudged",
   measures: "notJudged",
   variants: "notJudged",

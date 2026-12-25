@@ -21,7 +21,6 @@ import type { CompiledModel, SourceObject } from "../compile"
 import type { RegisterContract } from "../contracts"
 import { compareStrings, toPointer } from "../diagnostics"
 import { present } from "../present"
-import { opensEveryRow } from "../rights/public-read"
 import { sha256HexSync } from "../sha256"
 
 // Розділ `reports` каталогу. Будівник іде раніше за перевірки звіту (каталог
@@ -163,6 +162,19 @@ type ShapeOf = (
 ) => unknown
 
 /**
+ * Факти, які виводить `runtime-catalog` для об'єктів і регістрів: звіт бере
+ * ті самі, а не виводить удруге.
+ */
+export interface CatalogFacts {
+  shapeOf: ShapeOf
+  /** Роль, якій регістр відкрито на читання всім рядками. */
+  publicReadOf: (
+    objectId: string,
+    table: RegisterContract["movements"]
+  ) => unknown
+}
+
+/**
  * Хеш форми результату: джерела, колонки полів і показників, дерева формул,
  * `onlyBy` і масштаб. Назви, підписи й варіанти не входять: варіант — лише
  * пропозиція налаштувань, застосовані вертаються в результаті.
@@ -214,7 +226,7 @@ function reportOf(
   model: CompiledModel,
   object: SourceObject,
   registers: ReadonlyMap<string, RuntimeRegister>,
-  shapeOf: ShapeOf
+  facts: CatalogFacts
 ): RuntimeReport {
   const report = object.data as Report & { kindLabel?: string }
   const references = fileReferences(model, object.file)
@@ -231,12 +243,6 @@ function reportOf(
     const table = known(register.virtualTables.find((t) => t.kind === kind))
     // Носій скоупу — колонка з ім'ям виду скоупу.
     const scope = model.scopeKinds.find((k) => k.id === register.scopeKind)
-    const access = model.contracts.access.find(
-      (a) =>
-        a.objectId === registerId &&
-        a.table.schema === contract.movements.schema &&
-        a.table.name === contract.movements.name
-    )
     return {
       id: source.id!,
       name: source.name,
@@ -246,7 +252,8 @@ function reportOf(
       scope,
       scopeColumn:
         scope && known(table.columns.find((c) => c.name === scope.name)).column,
-      publicRead: access !== undefined && opensEveryRow(access),
+      publicRead:
+        facts.publicReadOf(registerId, contract.movements) !== undefined,
     }
   })
   const sourceOf = (id: string) => known(sources.find((s) => s.id === id))
@@ -356,7 +363,7 @@ function reportOf(
   return {
     ...described,
     readHash: reportReadHashOf(described, (source, column) =>
-      shapeOf(
+      facts.shapeOf(
         known(sourceOf(source).table.columns.find((c) => c.column === column))
       )
     ),
@@ -367,14 +374,14 @@ function reportOf(
 export function reportSection(
   model: CompiledModel,
   registers: readonly RuntimeRegister[],
-  shapeOf: ShapeOf
+  facts: CatalogFacts
 ): Pick<RuntimeCatalog, "reports"> {
   const byId = new Map(registers.map((r) => [r.id, r]))
   const reports = model.objects
     .filter((object) => KIND_REGISTRY[object.kind].report === true)
     .flatMap((object) => {
       try {
-        return [reportOf(model, object, byId, shapeOf)]
+        return [reportOf(model, object, byId, facts)]
       } catch (error) {
         if (error instanceof Unresolved) return []
         throw error

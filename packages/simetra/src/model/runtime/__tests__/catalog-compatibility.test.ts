@@ -1048,7 +1048,6 @@ const REPORT_CHANGES: {
   name: { name: "Flow" },
   kindLabel: { kindLabel: "flow" },
   scopeKind: { scopeKind: OTHER_ID },
-  readHash: { readHash: "1".repeat(64) },
   sources: { sources: [{ ...report.sources[0]!, publicRead: true }] },
 }
 
@@ -1071,6 +1070,30 @@ describe("reports section", () => {
             period: { named: "today" },
             rows: [{ groups: [] }],
             measures: [OTHER_ID],
+          },
+        ],
+      }),
+    ],
+    [
+      "a changed declaration the database does not hold",
+      withReports(report),
+      withReports({
+        ...report,
+        readHash: "1".repeat(64),
+        fields: [
+          {
+            id: OTHER_ID,
+            name: "item",
+            from: [
+              { source: REPORT_SOURCE_ID, attribute: "item", column: "item" },
+            ],
+          },
+        ],
+        measures: [
+          {
+            id: OTHER_ID,
+            name: "twice",
+            formula: { type: "number", value: "2" },
           },
         ],
       }),

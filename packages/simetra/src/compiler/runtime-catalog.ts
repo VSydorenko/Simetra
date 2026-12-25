@@ -226,7 +226,11 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
     scopeKinds: hasPinReader(model.project),
     ...rightsDeclarationsOf(model),
     ...registers,
-    ...reportSection(model, registers.registers ?? [], readShapeOf),
+    ...reportSection(model, registers.registers ?? [], {
+      shapeOf: readShapeOf,
+      publicReadOf: (objectId, table) =>
+        publicReadOf(model, objectId, table).publicRead,
+    }),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
       if (contract === undefined) return []

@@ -167,6 +167,15 @@ describe("reports section of the runtime catalog", () => {
     })
   })
 
+  it("leaves the flag off a register that is not read publicly", async () => {
+    const closed = await reportOf({
+      stock: (s) => {
+        delete s.publicRead
+      },
+    })
+    expect(closed.sources[0]).not.toHaveProperty("publicRead")
+  })
+
   it("gives a field without a title the title of its dimension", async () => {
     const titled = await reportOf({
       stock: (s) => {
