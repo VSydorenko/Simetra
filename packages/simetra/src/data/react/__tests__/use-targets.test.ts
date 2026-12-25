@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from "@testing-library/react"
-import { createElement } from "react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { createElement, StrictMode } from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { createRuntimeHolder } from "../../runtime/holder"
 import { runtimeHandleOf } from "../../runtime/handle"
 import type { DataRuntime } from "../../runtime/runtime"
 import { inspectCore } from "../../store/core"
+import { REJOIN_JITTER_MS } from "../../store/receiver"
 import {
   OBJECTS,
   ORG,
@@ -53,7 +54,16 @@ function mount(
     rows = 10,
     denied = false,
     runtime = true,
-  }: { rows?: number; denied?: boolean; runtime?: boolean } = {}
+    strict = false,
+    twin = false,
+  }: {
+    rows?: number
+    denied?: boolean
+    runtime?: boolean
+    strict?: boolean
+    /** Поруч другий хост тих самих цілей. */
+    twin?: boolean
+  } = {}
 ) {
   const fake = createFakeSource({ objects: RIGHTS, epoch: "e".repeat(64) })
   seed(fake, 1, rows)
@@ -99,18 +109,25 @@ function mount(
     )
     return null
   }
+  const Twin = ({ input }: { input: readonly UseTargetsInput[] }) => {
+    useTargets(input)
+    return null
+  }
   /** Список вибору поруч: тримає ті самі рядки, доки відкритий. */
   const Picker = () => {
     useRows({ object: TASK, residency: "window" })
     return null
   }
-  const tree = (input: readonly UseTargetsInput[], picker: boolean) =>
-    createElement(
+  const tree = (input: readonly UseTargetsInput[], picker: boolean) => {
+    const body = createElement(
       DataRuntimeProvider,
       { holder },
       createElement(Probe, { key: "probe", input }),
+      twin ? createElement(Twin, { key: "twin", input }) : null,
       picker ? createElement(Picker, { key: "picker" }) : null
     )
+    return strict ? createElement(StrictMode, null, body) : body
+  }
   const view = render(tree(first, false))
   const { core } = runtimeHandleOf(made.runtime)
   return {
@@ -127,6 +144,7 @@ function mount(
     },
     show: (input: readonly UseTargetsInput[], picker = false) =>
       view.rerender(tree(input, picker)),
+    unmount: () => view.unmount(),
     views: () =>
       inspectCore(core)
         .sync()
@@ -336,5 +354,184 @@ describe("useTargets", () => {
     )
     for (const frame of seen) expect(frame).toEqual({ [key(1)]: null })
     expect(seen.length).toBeGreaterThan(0)
+  })
+})
+
+// Склад `keys`-вигляду береже список, який людина бачить; у цілей його не видно.
+describe("useTargets — рядок, що з'явився пізніше", () => {
+  beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true }))
+  /** Наступна хвиля перечитування йде не раніше ніж за `REJOIN_JITTER_MS`. */
+  const nextWave = () =>
+    act(() => vi.advanceTimersByTimeAsync(REJOIN_JITTER_MS + 100))
+  /** Системне перечитування виглядів об'єкта: воно й бачить новий рядок. */
+  const reread = async (o: ReturnType<typeof mount>, object = TASK) => {
+    await act(async () => {
+      await o.events.channelLost(object)
+      await o.events.channelRejoined(object)
+    })
+    await flush()
+    await nextWave()
+  }
+  /** Перечитування проходить, а читання, яке воно спричинило, стоїть. */
+  const rereadAndHold = async (o: ReturnType<typeof mount>) => {
+    let reads = 0
+    await act(async () => {
+      await o.events.channelLost(TASK)
+      o.fake.hold = () => reads++ > 0
+      await o.events.channelRejoined(TASK)
+    })
+    await flush()
+    expect(reads).toBe(2)
+  }
+  const late = (o: ReturnType<typeof mount>) =>
+    o.fake.insert(TASK, taskValues(50, { title: "late" }))
+
+  it.each([false, true])(
+    "дістає назву, одним читанням; решта не блимає (StrictMode: %s)",
+    async (strict) => {
+      const o = mount(tasks(key(1), key(50), key(99)), { strict })
+      await flush()
+      const before = o.reads()
+      await reread(o)
+      const wave = o.reads() - before
+      expect(o.last()).toEqual({
+        [key(1)]: "t1",
+        [key(50)]: null,
+        [key(99)]: null,
+      })
+      late(o)
+      const from = o.reads()
+      const seen = await o.framesOf(() => reread(o))
+      expect(o.last()).toEqual({
+        [key(1)]: "t1",
+        [key(50)]: "late",
+        [key(99)]: null,
+      })
+      expect(o.reads() - from).toBe(wave + 1)
+      expect(seen.length).toBeGreaterThan(1)
+      for (const frame of seen) {
+        expect(frame).toMatchObject({ [key(1)]: "t1", [key(99)]: null })
+        expect(frame[key(50)]).not.toBe("reading")
+      }
+    }
+  )
+
+  it("рядок другого об'єкта дістає назву так само", async () => {
+    const o = mount([
+      { object: ORG, keys: [S] },
+      { object: TASK, keys: [key(1), key(50)] },
+    ])
+    await flush()
+    late(o)
+    await reread(o)
+    expect(o.last()).toEqual({ [S]: S, [key(1)]: "t1", [key(50)]: "late" })
+  })
+
+  it("два хости з тими самими цілями — одне читання", async () => {
+    const o = mount(tasks(key(1), key(50)), { twin: true })
+    await flush()
+    const before = o.reads()
+    await reread(o)
+    const wave = o.reads() - before
+    late(o)
+    const from = o.reads()
+    await reread(o)
+    expect(o.last()[key(50)]).toBe("late")
+    expect(o.reads() - from).toBe(wave + 1)
+  })
+
+  it("сервер рядка вже не віддає: одне читання, далі тиша до нового сигналу", async () => {
+    const o = mount(tasks(key(1), key(50)))
+    await flush()
+    late(o)
+    await rereadAndHold(o)
+    // Рядок бачило лише перечитування: до читання набору його вже немає.
+    o.fake.remove(TASK, key(50))
+    await act(() => o.events.release())
+    await flush()
+    expect(o.last()).toEqual({ [key(1)]: "t1", [key(50)]: null })
+    const quiet = o.reads()
+    for (let i = 0; i < 5; i++) {
+      o.show(tasks(key(1), key(50)))
+      await flush()
+    }
+    expect(o.reads()).toBe(quiet)
+  })
+
+  it("читання нового рядка впало: читань не ллється, а назва приходить, коли ядро прочитає вигляд знову", async () => {
+    const o = mount(tasks(key(1), key(50)))
+    await flush()
+    late(o)
+    await rereadAndHold(o)
+    const seen = await o.framesOf(() =>
+      act(async () => {
+        o.fake.take().fail("command.unavailable")
+        await settle()
+      })
+    )
+    expect(seen.length).toBeGreaterThan(0)
+    expect(o.last()).toEqual({ [key(1)]: "t1", [key(50)]: null })
+    const failed = o.reads()
+    for (let i = 0; i < 5; i++) {
+      o.show(tasks(key(1), key(50)))
+      await flush()
+    }
+    expect(o.reads()).toBe(failed)
+    await act(() => o.events.release())
+    // Пауза ядра після збою.
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    await flush()
+    expect(o.last()).toEqual({ [key(1)]: "t1", [key(50)]: "late" })
+  })
+
+  it("розмонтовано, доки читається новий рядок: виглядів і читань більше немає", async () => {
+    const o = mount(tasks(key(1), key(50)))
+    await flush()
+    late(o)
+    await rereadAndHold(o)
+    const reads = o.reads()
+    o.unmount()
+    await act(() => o.events.release())
+    await act(() => vi.advanceTimersByTimeAsync(3_000))
+    expect([o.views(), o.reads()]).toEqual([0, reads])
+  })
+
+  it("доступ до одного рядка забрали й повернули: назва на місці", async () => {
+    const o = mount(tasks(key(1), key(2)))
+    await flush()
+    // Сервер рядка більше не віддає, сигналу про нього немає.
+    o.fake.remove(TASK, key(2))
+    await reread(o)
+    expect(o.last()).toEqual({ [key(1)]: "t1", [key(2)]: "removed" })
+    o.fake.insert(TASK, taskValues(2))
+    await reread(o)
+    expect(o.last()).toEqual({ [key(1)]: "t1", [key(2)]: "t2" })
+  })
+
+  it("доступ до всього забрали й повернули: назви на місці", async () => {
+    const o = mount(tasks(key(1), key(900)))
+    await flush()
+    let back: () => Promise<void> = async () => {}
+    await act(async () => void (back = await o.events.accessLost()))
+    await flush()
+    for (const shown of Object.values(o.last()))
+      expect(String(shown)).not.toMatch(/t1|other/)
+    await act(() => back())
+    await flush()
+    expect(o.last()).toEqual({ [key(1)]: "t1", [key(900)]: "other" })
+  })
+
+  it("один скоуп забрали й повернули: його назва на місці, сусідня не блимає", async () => {
+    const o = mount(tasks(key(1), key(900)))
+    await flush()
+    const all = o.fake.rightsSnapshot
+    o.fake.rightsSnapshot = readGrant(RIGHTS)
+    await act(() => o.events.rightsNarrowed())
+    await flush()
+    expect(o.last()).toEqual({ [key(1)]: "t1", [key(900)]: null })
+    o.fake.rightsSnapshot = all
+    await act(() => o.events.rightsNarrowed())
+    await flush()
+    expect(o.last()).toEqual({ [key(1)]: "t1", [key(900)]: "other" })
   })
 })

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import type { CoreSession } from "../store/core"
 import type { RowView, ViewSnapshot, ViewSpec } from "../store/types"
 import { useCoreSource } from "./provider"
@@ -55,7 +55,9 @@ const sameKeys = (a: readonly string[] | undefined, b: readonly string[]) =>
  * When the keys change, the rows already read stay until the new set is read,
  * and a row the store has, such as one just picked from a list, is there at
  * once. The rows come from the store on every render: one the user may no
- * longer see is gone in the same frame.
+ * longer see is gone in the same frame. A row that appears later, or that the
+ * user may see again, is taken by the hook itself: there is no "show new rows"
+ * for the host to offer.
  */
 export function useTargets(input: readonly UseTargetsInput[]): TargetOf {
   const source = useCoreSource()
@@ -75,7 +77,18 @@ export function useTargets(input: readonly UseTargetsInput[]): TargetOf {
     // `plan` описує `planKey`.
     [core, planKey]
   )
-  const { snapshots } = useViews(source, () => specs, planKey)
+  const { snapshots, handles } = useViews(source, () => specs, planKey)
+
+  // `keys`-вигляд нового рядка сам не бере, щоб не міняти списку під рукою
+  // людини; тут списку немає, і без цього ціль лишилась би ключем.
+  useEffect(() => {
+    for (const handle of handles) {
+      // Знімок саме зараз: дію міг уже почати інший хост цих цілей. Після
+      // збою чекаємо, доки вигляд знову прочитається, а не повторюємо самі.
+      const { status, hasNewRows } = handle.getSnapshot()
+      if (hasNewRows && status === "ready") handle.showNew()
+    }
+  }, [handles, snapshots])
 
   // Перші вигляди — бажані набори, по одному на об'єкт плану.
   const arrived =
@@ -124,8 +137,11 @@ export function useTargets(input: readonly UseTargetsInput[]): TargetOf {
   }, [core, planKey, specs, snapshots])
 }
 
+// Під `hasNewRows` набір уже прочитано: ключ без рядка так і стоїть ключем,
+// доки читаються нові рядки, а не блимає.
 const isReading = (snapshot: ViewSnapshot | undefined) =>
-  snapshot?.status === "loading" || snapshot?.status === "refreshing"
+  snapshot?.status === "loading" ||
+  (snapshot?.status === "refreshing" && !snapshot.hasNewRows)
 
 function specsOf(
   core: CoreSession,

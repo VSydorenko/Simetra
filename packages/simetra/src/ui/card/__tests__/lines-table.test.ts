@@ -505,6 +505,68 @@ describe("таблиця рядків — показ прихованого", ()
     expect(o.input("client")!.value).toBe(key(12))
     expect(document.body.innerHTML).not.toContain("Alpha")
   })
+
+  /** Поле шапки й клітинка з однією ціллю. */
+  const same = async (target: string) => {
+    const o = await open()
+    await fill([{ client: target }])
+    act(() =>
+      expect(
+        form!.getState().change([{ field: "client", value: target }])
+      ).toEqual(["ok"])
+    )
+    await flush()
+    return {
+      o,
+      /** Системне перечитування цілей. */
+      reread: async () => {
+        await act(async () => {
+          await o.events.channelLost(CLIENT)
+          await o.events.channelRejoined(CLIENT)
+        })
+        await flush()
+      },
+      both: () => [o.input("client")!.value, o.shown("client")[0]],
+    }
+  }
+
+  it("доступ до об'єкта-цілі повернули: у клітинці й полі та сама назва", async () => {
+    const { o, both } = await same(key(11))
+    expect(both()).toEqual(["Alpha", "Alpha"])
+    let back: () => Promise<void> = async () => {}
+    await act(async () => void (back = await o.events.accessLost()))
+    await flush()
+    expect(both()).toEqual([key(11), key(11)])
+    await act(() => back())
+    await flush()
+    expect(both()).toEqual(["Alpha", "Alpha"])
+  })
+
+  it("рядок цілі з'явився після першого читання: у клітинці й полі та сама назва", async () => {
+    const { o, both, reread } = await same(key(14))
+    expect(both()).toEqual([key(14), key(14)])
+    o.fake.insert(CLIENT, { ref: key(14), org: S, title: "Late" })
+    await reread()
+    expect(both()).toEqual(["Late", "Late"])
+  })
+
+  it("доступ до одного рядка забрали й повернули: у клітинці й полі та сама назва", async () => {
+    const { o, both, reread } = await same(key(11))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      // Сервер рядка більше не віддає, сигналу про нього немає.
+      o.fake.remove(CLIENT, key(11))
+      await reread()
+      expect(both()).toEqual([key(11), key(11)])
+      o.fake.insert(CLIENT, { ref: key(11), org: S, title: "Alpha" })
+      // Наступна хвиля йде не раніше ніж за `REJOIN_JITTER_MS`.
+      await act(() => vi.advanceTimersByTimeAsync(3_000))
+      await reread()
+      expect(both()).toEqual(["Alpha", "Alpha"])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe("таблиця рядків — посилання", () => {
