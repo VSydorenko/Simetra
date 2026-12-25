@@ -31,7 +31,6 @@ const REQUIRED_KEYS = [
   "action.retry",
   "action.cancel",
   "action.takeServer",
-  "action.overwrite",
   "action.transfer",
   "action.remove",
   "action.showNew",

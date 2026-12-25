@@ -15,6 +15,7 @@ import {
   DataRuntimeProvider,
   useRow,
   useRows,
+  useWriter,
   type UseRowResult,
 } from "simetra/data/react"
 import { failedWrite } from "../../../data/__tests__/support"
@@ -47,7 +48,13 @@ import {
   type TestRuntimeInit,
 } from "../../../data/store/testing/test-runtime"
 import { CatalogProvider } from "../../catalog"
-import { en, uk, type MessageKey } from "simetra/ui/model"
+import {
+  draftOwner,
+  en,
+  uk,
+  type CardDraftState,
+  type MessageKey,
+} from "simetra/ui/model"
 import { MessagesProvider } from "../../messages"
 import {
   NavigationProvider,
@@ -58,11 +65,7 @@ import {
 import { pressEscape, stubDialog } from "../../__tests__/dialog-stub"
 import { installStyles } from "../../__tests__/stylesheet"
 import { CardHost } from "../card-host"
-import {
-  useCardDraft,
-  type CardDraft,
-  type CardDraftState,
-} from "../use-card-draft"
+import { useFormProbe, type FormProbe } from "./form-probe"
 
 // Картка тестується над справжнім рантаймом T4: читання — адаптером
 // фейкового сервера, запис — справжнім `useWriter` через транспорт до того
@@ -156,21 +159,20 @@ async function opened(
   // Кадр — commit піддерева картки (як у тесті списку): DOM уже змінено.
   const frames: string[] = []
   const box = { current: null as HTMLDivElement | null }
-  const draft = { current: undefined as unknown as CardDraft }
+  const draft = { current: undefined as unknown as FormProbe }
   // Кожен рендер хука: ефект скидання чистить останній кадр, тож витік видно
   // лише в проміжних.
-  const drafts: CardDraft[] = []
+  const drafts: FormProbe[] = []
   const read = { current: undefined as unknown as UseRowResult }
-  // Підміна відповіді `useRow` для стану, якого сервер фейка не дає.
-  const patch = { current: {} as Partial<UseRowResult> }
+  // Власник чернетки — ключ компонента, як у `CardHost`.
+  function OwnedProbe(props: { id: string }) {
+    const key = draftOwner(useWriter(), TASK, props.id)
+    return createElement(Probe, { key, id: props.id })
+  }
   function Probe(props: { id: string }) {
     const row = useRow({ object: TASK, id: props.id })
     read.current = row
-    draft.current = useCardDraft({
-      object: TASK,
-      id: props.id,
-      card: { ...row, ...patch.current },
-    })
+    draft.current = useFormProbe({ object: TASK, id: props.id })
     drafts.push(draft.current)
     return null
   }
@@ -212,7 +214,7 @@ async function opened(
                 Suspense,
                 { fallback: null },
                 options.probe === true
-                  ? createElement(Probe, { id })
+                  ? createElement(OwnedProbe, { id })
                   : createElement(CardHost, { object, id }),
                 createElement(Sibling, { id })
               )
@@ -246,7 +248,6 @@ async function opened(
     draft,
     drafts,
     read,
-    patch,
     reopen,
     navigate,
   }
@@ -407,7 +408,7 @@ const BLOCKERS: [string, (o: Opened) => Promise<void>][] = [
   ],
 ]
 
-const WRITES: MessageKey[] = ["action.save", "action.overwrite", "action.retry"]
+const WRITES: MessageKey[] = ["action.save", "action.transfer", "action.retry"]
 const enabledWrites = (c: HTMLElement) =>
   WRITES.filter((k) => button(c, k)?.disabled === false)
 
@@ -791,7 +792,7 @@ describe("CardHost — показ", () => {
   )
 })
 
-describe("useCardDraft — запис", () => {
+describe("картка — запис", () => {
   it("«Зберегти» шле лише змінені атрибути з expectedVersion = база; правка блокує навігацію", async () => {
     const o = await opened()
     const v = versionOf(o)
@@ -900,6 +901,26 @@ describe("useCardDraft — запис", () => {
     const { o, own } = await editedWhileSaving("status")
     await foreignChange(o, { title: "theirs" })
     await expectConflict(o, own)
+  })
+
+  it("введене, якого форма не прийняла, не зникає мовчки: картка каже про це до наступного прийнятого", async () => {
+    const o = await opened()
+    const lost = () =>
+      o.c.querySelector('[data-status="status"] [data-hint="input-lost"]')
+        ?.textContent ?? null
+    type(o.c, "title", "mine")
+    expect(lost()).toBeNull()
+    act(() => {
+      // Ядро вже чекає перечитування, а нового кадру ще немає: людина пише в
+      // старий.
+      void o.events.refreshNeeded(TASK, K)
+      fireEvent.change(input(o.c, "notes")!, { target: { value: "typed" } })
+    })
+    expect(lost()).toBe(text("state.inputLost"))
+    expect(input(o.c, "title")?.value).toBe("mine")
+    // Поле, яке чернетка вже тримає, приймає правку й тепер.
+    type(o.c, "title", "mine too")
+    expect(lost()).toBeNull()
   })
 
   it("друге «Зберегти» тієї самої події не шле запису вдруге", async () => {
@@ -1017,7 +1038,7 @@ describe("useCardDraft — запис", () => {
     click(o.c, "action.save")
     await flush()
     expect(runs(o)[0]!.expectedVersion).toBe(v5)
-    // Далі говорить сам `conflict`, а після «Перезаписати» — нова база.
+    // Далі говорить сам `conflict`, а після «Перенести мої зміни» — нова база.
     const quiet = () =>
       expect(
         o.frames.slice(warned).every((f) => !f.includes("store-ahead"))
@@ -1036,8 +1057,12 @@ describe("useCardDraft — запис", () => {
     expect(status(o.c)).toBe("")
     expect(reason(o.c)).toBe(text("outcome.conflict"))
     expect(button(o.c, "action.takeServer")).toBeDefined()
-    // «Перезаписати» — нова база з поточного серверного рядка.
-    click(o.c, "action.overwrite")
+    // «Перенести мої зміни» — нова база з поточного серверного рядка.
+    const sent = runs(o).length
+    click(o.c, "action.transfer")
+    await flush()
+    expect(runs(o)).toHaveLength(sent)
+    click(o.c, "action.save")
     await flush()
     expect(runs(o)[1]!.expectedVersion).toBe(v6)
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "mine" })
@@ -1176,9 +1201,9 @@ describe("useCardDraft — запис", () => {
     )
     await save()
     expect(o.draft.current.state).toBe("failed")
-    expect(o.draft.current.canRetry).toBe(false)
+    expect(o.draft.current.retry).toBeUndefined()
     const sent = runs(o).length
-    act(() => o.draft.current.retry())
+    act(() => o.draft.current.retry?.())
     await flush()
     expect(runs(o)).toHaveLength(sent)
     expect(o.draft.current.state).toBe("failed")
@@ -1205,7 +1230,7 @@ describe("useCardDraft — запис", () => {
   })
 })
 
-describe("useCardDraft — одна охорона запису: save, overwrite, retry", () => {
+describe("картка — одна охорона запису: «Зберегти», перенесення, повтор", () => {
   describe.each(["conflict", "failed"] as const)("%s", (state) => {
     it.each(BLOCKERS)(
       "%s — жодна дія запису не ввімкнена",
@@ -1223,7 +1248,7 @@ describe("useCardDraft — одна охорона запису: save, overwrite
     )
 
     it.each(BLOCKERS)(
-      "%s — save(), overwrite() і retry() хука нічого не шлють",
+      "%s — «Зберегти», перенесення й повтор форми нічого не шлють",
       async (_, block) => {
         const o = await opened({ probe: true })
         await reach(o, state, "probe")
@@ -1232,8 +1257,8 @@ describe("useCardDraft — одна охорона запису: save, overwrite
         const sent = runs(o).length
         act(() => {
           o.draft.current.save()
-          o.draft.current.overwrite()
-          o.draft.current.retry()
+          o.draft.current.transferAndSave()
+          o.draft.current.retry?.()
         })
         await flush()
         expect(runs(o)).toHaveLength(sent)
@@ -1247,7 +1272,7 @@ describe("useCardDraft — одна охорона запису: save, overwrite
       const sent = runs(o).length
       act(() =>
         state === "conflict"
-          ? o.draft.current.overwrite()
+          ? o.draft.current.transferAndSave()
           : o.draft.current.save()
       )
       await flush()
@@ -1268,7 +1293,7 @@ describe("useCardDraft — одна охорона запису: save, overwrite
     expect(button(o.c, "action.cancel")?.disabled).toBe(false)
   })
 
-  it("conflict до перечитування — без серверного значення й «Перезаписати»; після — обидва з новою версією", async () => {
+  it("conflict до перечитування — без серверного значення й «Перенести мої зміни»; після — обидва з новою версією", async () => {
     const { gate, adapter } = gated()
     const o = await opened({ adapter })
     type(o.c, "title", "mine")
@@ -1280,7 +1305,7 @@ describe("useCardDraft — одна охорона запису: save, overwrite
     await flush()
     expect(draftState(o.c)).toBe("conflict")
     expect(o.c.querySelector("[data-server]")).toBeNull()
-    expect(button(o.c, "action.overwrite")?.disabled).not.toBe(false)
+    expect(button(o.c, "action.transfer")?.disabled).not.toBe(false)
     // «Взяти серверне» — те саме «Скасувати»: перечитування не чекає.
     expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
     expect(status(o.c)).toBe(text("state.refreshing"))
@@ -1291,17 +1316,21 @@ describe("useCardDraft — одна охорона запису: save, overwrite
     ).toBe("theirs")
     expect(status(o.c)).toBe("")
     expect(reason(o.c)).toBe(text("outcome.conflict"))
-    expect(button(o.c, "action.overwrite")?.disabled).toBe(false)
+    expect(button(o.c, "action.transfer")?.disabled).toBe(false)
     expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
-    click(o.c, "action.overwrite")
+    const sent = runs(o).length
+    click(o.c, "action.transfer")
+    await flush()
+    expect(runs(o)).toHaveLength(sent)
+    click(o.c, "action.save")
     await flush()
     expect(runs(o)[1]!.expectedVersion).toBe(v6)
     expect(draftState(o.c)).toBe("idle")
   })
 })
 
-describe("useCardDraft — перечитування і відмова стану запису", () => {
-  it("перечитування після conflict упало, і власне читання картки теж — «Повторити»; після нього серверне й «Перезаписати» з новою версією", async () => {
+describe("картка — перечитування і відмова стану запису", () => {
+  it("перечитування після conflict упало, і власне читання картки теж — «Повторити»; після нього серверне й «Перенести мої зміни» з новою версією", async () => {
     const { gate, adapter } = gated()
     const o = await opened({ adapter })
     type(o.c, "title", "mine")
@@ -1324,7 +1353,11 @@ describe("useCardDraft — перечитування і відмова стан
     ).toBe("theirs")
     expect(button(o.c, "action.refreshCard")).toBeUndefined()
     expect(input(o.c, "title")?.value).toBe("mine")
-    click(o.c, "action.overwrite")
+    const sent = runs(o).length
+    click(o.c, "action.transfer")
+    await flush()
+    expect(runs(o)).toHaveLength(sent)
+    click(o.c, "action.save")
     await flush()
     expect(runs(o).at(-1)!.expectedVersion).toBe(v6)
     expect(draftState(o.c)).toBe("idle")
@@ -1423,7 +1456,7 @@ describe("useCardDraft — перечитування і відмова стан
   })
 })
 
-describe("useCardDraft — закриття, сховування, несумісний клієнт", () => {
+describe("картка — закриття, сховування, несумісний клієнт", () => {
   it("purged скидає чернетку в тому самому кадрі й показує причину", async () => {
     const o = await opened()
     type(o.c, "title", "mine")
@@ -1657,21 +1690,6 @@ describe("useCardDraft — закриття, сховування, несумі�
     expect(o.draft.current.edited).toEqual(new Set())
   })
 
-  it("purged над живим рядком — хук не показує нічого", async () => {
-    const o = await opened({ probe: true })
-    act(() => o.draft.current.setValue("title", "mine"))
-    expect(o.draft.current.values).toMatchObject({ title: "mine" })
-    const before = o.drafts.length
-    o.patch.current = { status: "purged" }
-    o.reopen(K)
-    // Позитивний контроль: рядок зі значеннями на місці, ховає лише статус.
-    expect(o.read.current.row?.state).toBe("synced")
-    const drafts = o.drafts.slice(before)
-    expect(drafts.length).toBeGreaterThan(0)
-    for (const { shown, values } of drafts)
-      expect({ shown, values }).toEqual({ shown: undefined, values: {} })
-  })
-
   it("isStale (несумісний клієнт) — «Потрібне оновлення застосунку» замість «Зберегти», ні значень рядка, ні чернетки в DOM", async () => {
     const o = await opened()
     type(o.c, "title", "mine-draft")
@@ -1727,7 +1745,7 @@ function otherRuntime() {
 // Чернетка належить парі (рантайм, рядок): пряма заміна рантайму (інший
 // суб'єкт, SSR-знімок) не проходить через `purged`, тож чернетка A інакше
 // лягла б на рядок B і пішла б його транспортом.
-describe("useCardDraft — заміна рантайму чи рядка скидає чернетку", () => {
+describe("картка — заміна рантайму чи рядка скидає чернетку", () => {
   it.each([
     ["видима чернетка", false],
     ["чернетка під hidden", true],
@@ -1822,7 +1840,7 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
     expect(input(o.c, "title")?.value).toBe("t1")
   })
 
-  it("перемонтована картка над conflict з журналу — «Взяти серверне» знімає його; «Перезаписати» без правок вимкнено", async () => {
+  it("перемонтована картка над conflict з журналу — «Взяти серверне» знімає його; «Перенести мої зміни» без правок вимкнено", async () => {
     const o = await opened()
     seed(o.fake, 2, 2)
     await reach(o, "conflict", "host")
@@ -1837,7 +1855,7 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
       expect(status(o.c)).toBe("")
       expect(reason(o.c)).toBe(text("outcome.conflict"))
       expect(button(o.c, "action.refreshCard")).toBeUndefined()
-      expect(button(o.c, "action.overwrite")?.disabled).toBe(true)
+      expect(button(o.c, "action.transfer")?.disabled).toBe(true)
       expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
     }
     refusal()
@@ -1846,7 +1864,7 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
     type(o.c, "notes", "later")
     expect(draftState(o.c)).toBe("idle")
     expect(button(o.c, "action.save")?.disabled).toBe(false)
-    expect(button(o.c, "action.overwrite")).toBeUndefined()
+    expect(button(o.c, "action.transfer")).toBeUndefined()
     expect(button(o.c, "action.takeServer")).toBeUndefined()
     click(o.c, "action.cancel")
     await flush()

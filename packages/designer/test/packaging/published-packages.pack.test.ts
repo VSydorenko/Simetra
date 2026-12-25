@@ -688,8 +688,7 @@ describe("simetra/data", () => {
       expect(exported).toContain("CardHost")
       expect(exported).toContain("useExitQuestion")
       expect(exported).not.toContain("ExitDialog")
-      expect(exported).not.toContain("useCardDraft")
-      expect(exported).not.toContain("UseCardDraftInput")
+      expect(exported).not.toContain("useCardForm")
     }
   })
 

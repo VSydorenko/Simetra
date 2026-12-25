@@ -1,17 +1,11 @@
 import { useState, useSyncExternalStore } from "react"
+import type { CardInput } from "simetra/data"
 import { useCardReader, useWriter } from "simetra/data/react"
 import {
   createFormController,
   type FormController,
   type FormState,
 } from "simetra/ui/model"
-
-export interface CardFormInput {
-  /** Logical object name `"<kind>.<name>"`. */
-  readonly object: string
-  /** The row key. */
-  readonly id: string
-}
 
 export interface CardForm {
   /**
@@ -28,10 +22,13 @@ export interface CardForm {
  * The form controller of one row in React: the ports over the runtime of the
  * provider and a subscription, no rule of its own. The controller lives as long
  * as the mounted component, so the owner of the draft (`draftOwner`) must be
- * the `key` of that component.
+ * the `key` of that component. `input` is that of the `useRow` beside it, whole:
+ * another `include` is a second view, read twice, and without the tabular
+ * sections the form would not hear that the row may be written again.
  */
-export function useCardForm({ object, id }: CardFormInput): CardForm {
-  const reader = useCardReader({ object, id })
+export function useCardForm(input: CardInput): CardForm {
+  const { object, id } = input
+  const reader = useCardReader(input)
   const writer = useWriter()
   // `useState`, а не `useMemo`: скинутий кеш стер би введене. Порти першого
   // кадру чинні весь час життя: інший рантайм чи рядок — інший екземпляр.

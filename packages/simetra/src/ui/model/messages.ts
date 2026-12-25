@@ -12,6 +12,8 @@ export const en = {
   "state.stale": "May be out of date",
   "state.storeAhead":
     "The row has changed since you started editing. Saving will show a conflict.",
+  "state.inputLost":
+    "The last input was not taken: the data changed. Check the field and enter it again.",
   "state.onServer": "On the server now:",
   "state.hidden": "Access changed — values hidden, checking",
   "state.removed": "Row unavailable",
@@ -33,7 +35,6 @@ export const en = {
   "action.retry": "Retry",
   "action.cancel": "Cancel",
   "action.takeServer": "Take server version",
-  "action.overwrite": "Overwrite",
   "action.transfer": "Transfer my changes",
   "action.remove": "Remove",
   "action.showNew": "New rows — show",
@@ -108,6 +109,8 @@ export const uk: Record<MessageKey, string> = {
   "state.stale": "Може бути застарілим",
   "state.storeAhead":
     "Рядок змінився, відколи почалась правка. Збереження покаже конфлікт.",
+  "state.inputLost":
+    "Останнє введене не прийнято: дані змінились. Перевірте поле й введіть ще раз.",
   "state.onServer": "Зараз на сервері:",
   "state.hidden": "Доступ змінився — значення приховано, перевіряємо",
   "state.removed": "Рядок недоступний",
@@ -129,7 +132,6 @@ export const uk: Record<MessageKey, string> = {
   "action.retry": "Повторити",
   "action.cancel": "Скасувати",
   "action.takeServer": "Взяти серверне",
-  "action.overwrite": "Перезаписати",
   "action.transfer": "Перенести мої зміни",
   "action.remove": "Прибрати",
   "action.showNew": "Є нові рядки — показати",
