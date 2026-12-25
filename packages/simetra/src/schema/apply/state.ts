@@ -51,7 +51,7 @@ export const APPLY_STATE_FORMAT = 1
 
 const SCHEMA = quoteIdent(PLATFORM_SCHEMA)
 const MARKER = `${SCHEMA}.${quoteIdent("marker")}`
-const LEDGER = `${SCHEMA}.${quoteIdent("ledger")}`
+export const LEDGER = `${SCHEMA}.${quoteIdent("ledger")}`
 const SNAPSHOT_HASH_SIGNATURE = `${SCHEMA}.${quoteIdent(APPLIED_SNAPSHOT_HASH_FUNCTION_NAME)}()`
 const RUNTIME_CATALOG_SIGNATURE = `${SCHEMA}.${quoteIdent(APPLIED_RUNTIME_CATALOG_FUNCTION_NAME)}()`
 const VERSION_EPOCH = `${SCHEMA}.${quoteIdent("version_epoch")}`

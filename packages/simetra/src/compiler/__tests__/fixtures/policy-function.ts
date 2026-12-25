@@ -55,12 +55,14 @@ export function policyFiles(sql: string, debt?: readonly string[]) {
   return metaFiles({
     "project.meta.json": project(),
     "custom-tables/Docs/Docs.meta.json": customTable("Docs", {
+      id: uuid(7000),
       physicalName: "docs",
       rowLevelSecurity: "enabled",
       columns: [column(7001, "id"), column(7002, "team_id")],
       primaryKey: { name: "docs_pkey", columns: ["id"] },
     }),
     "custom-tables/Members/Members.meta.json": customTable("Members", {
+      id: uuid(7010),
       physicalName: "members",
       columns: [
         column(7011, "id"),
@@ -70,6 +72,7 @@ export function policyFiles(sql: string, debt?: readonly string[]) {
       primaryKey: { name: "members_pkey", columns: ["id"] },
     }),
     "catalogs/Users/Users.meta.json": catalog("Users", {
+      id: uuid(7020),
       physicalName: "users",
       role: "users",
       scope: "none",
