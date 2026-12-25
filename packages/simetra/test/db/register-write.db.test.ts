@@ -26,6 +26,7 @@ import {
 } from "./connection"
 import { deploy, describeTransaction, insert, type Seed } from "./rights-seed"
 import {
+  APPROVE_ID,
   BANNER_TABLE,
   GLOBAL_BANNER_TABLE,
   LIMIT_ID,
@@ -1042,6 +1043,31 @@ describe("record set kernel", () => {
       expect(await signals("j", keep(records()))).toEqual([PRICE()])
     })
 
+    // Записів немає, тож право над записом не судить нічого: відмову дає лише
+    // право режиму в скоупі.
+    it.each<[string, () => WriteCall]>([
+      [
+        "a member without the right",
+        () => ({ ...keep([]), table: LIMIT_TABLE }),
+      ],
+      [
+        "a user of another tenant",
+        () => ({ ...keep([]), filter: { org_id: ids.foreign } }),
+      ],
+      [
+        "a user without the right of an unscoped register",
+        () => ({ ...keep([]), filter: {}, table: GLOBAL_BANNER_TABLE }),
+      ],
+    ])("keepExisting of no records by %s is refused", async (_, call) => {
+      expect(await signals("j", call())).toEqual(NO_RIGHT)
+    })
+
+    it("keepExisting by the right of a dimension alone is accepted", async () => {
+      expect(
+        await signals("j", keep([{ region_id: ids.r1, period: FREE }]))
+      ).toEqual([PRICE()])
+    })
+
     describe("case 16: a row written past the kernel", () => {
       const BY_POLICY: Refusal = {
         code: "42501",
@@ -1070,6 +1096,12 @@ describe("record set kernel", () => {
       >([
         ["own channel under write", WRITE, own, true],
         ["own channel under append", { ...WRITE, action: "append" }, own, true],
+        [
+          "own channel under a custom action",
+          { ...WRITE, action: APPROVE_ID },
+          own,
+          false,
+        ],
         ["own channel without a context", undefined, own, false],
         [
           "own channel under another register",

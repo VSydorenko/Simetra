@@ -56,6 +56,8 @@ const REGION = { dimension: "region" }
 export const LIMIT_TABLE = "region_limit"
 export const TAG_TABLE = "region_tag"
 export const BANNER_TABLE = "org_banner"
+/** Власна дія регістра цін: у контексті команди вона пишуча, а ядра не має. */
+export const APPROVE_ID = uuid(9919)
 /** Одинак без скоупу: його ключ порожній. */
 export const GLOBAL_BANNER_TABLE = "global_banner"
 export const LIMIT_ID = uuid(9930)
@@ -201,6 +203,13 @@ export async function registerWriteModel(
         {
           [SUBJECT_PRICE_FILE]: {
             access: [{ attribute: "region", dimension: "region" }],
+            customActions: [
+              {
+                id: APPROVE_ID,
+                name: "approve",
+                effects: { header: ["comment"] },
+              },
+            ],
             attributes: [
               ...price.attributes,
               refAttribute(

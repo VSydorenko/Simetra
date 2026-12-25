@@ -420,9 +420,16 @@ function writeFunction(
         ]),
   ])
 
-  const scopeRight = rowFreeGrants(rights, "write", table)
-    .map((condition) => `(${renderCondition(condition, "v_filter")})`)
-    .join(" OR ")
+  /**
+   * Право режиму хоч в одному обсязі скоупу з `filter`, зокрема лише за
+   * виміром: суд над записами порожнього виклику не відмовляє нікому.
+   */
+  const scopeRight = (action: string) => {
+    const held = rowFreeGrants(rights, action, table)
+      .map((condition) => `(${renderCondition(condition, "v_filter")})`)
+      .join(" OR ")
+    return ifThen(`(${held}) IS NOT TRUE`, [noRight])
+  }
   // `trim_scale`: `1.0` і `1.00` рівні, а їхній текст — ні.
   const lockValues = key.flatMap((c) => {
     const value = `v_filter.${q(c.name)}`
@@ -729,14 +736,15 @@ function writeFunction(
       ...readRows(RECORDS, E.invalid.records, "v_rows"),
       ...readExpected,
       `IF ${MODE} = 'keepExisting' THEN`,
-      // Право судить ключ, а не наявність: відповідь для зайнятого ключа та
-      // сама, що для вільного.
-      ...indent(judge("v_rows", "append", "insert")),
+      ...indent([
+        ...scopeRight("append"),
+        // Право судить ключ, а не наявність: відповідь для зайнятого ключа та
+        // сама, що для вільного.
+        ...judge("v_rows", "append", "insert"),
+      ]),
       "ELSE",
       ...indent([
-        // До читання: порожня заміна інакше відповіла б і тому, хто права
-        // запису не має зовсім.
-        ...ifThen(`(${scopeRight}) IS NOT TRUE`, [noRight]),
+        ...scopeRight("write"),
         ...readVisible,
         ...judge("v_olds", "write", "update"),
         ...judge("v_rows", "write", "update"),
