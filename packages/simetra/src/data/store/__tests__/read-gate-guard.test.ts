@@ -823,6 +823,8 @@ const PLACES: readonly Group[] = [
     sites: [
       "core.ts::createCore.core.visible gate.tabHidden",
       "subsets.ts::createRegistry.idleSnapshot staleObjects via RegistryContext.isStale",
+      // Втрата права не вертає застарілий результат у `loading`.
+      "subsets.ts::createRegistry.loseResults staleObjects via RegistryContext.isStale",
       "overlay.ts::createOverlay.judge staleObjects via createOverlay.isStale",
       "overlay.ts::createOverlay.judge token",
       "subsets.ts::createRegistry.view isClosed",

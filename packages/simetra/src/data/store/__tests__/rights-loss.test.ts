@@ -287,6 +287,21 @@ describe("a replaced rights snapshot", () => {
     expect(reads(h)).toBe(2)
   })
 
+  it("a stale register does not go back to loading", async () => {
+    const { h, core, fake, handle } = await opened()
+    fake.registerHashes[fake.index.registerByRef.get(STOCK)!.id] = "f".repeat(
+      64
+    )
+    core.requestVersion()
+    await settle()
+    const stale = { status: "ready", isStale: true, rows: [] }
+    expect(handle.getSnapshot()).toMatchObject(stale)
+    const before = reads(h)
+    await loseRows(core, fake)
+    expect(handle.getSnapshot()).toMatchObject(stale)
+    expect(reads(h)).toBe(before)
+  })
+
   it("a confirmed snapshot is no loss", async () => {
     const { h, core } = await opened()
     const losses = listen(h)
@@ -342,6 +357,36 @@ describe("the first rights snapshot", () => {
     h.fake.take().answer()
     await settle()
     expect(handle.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
+  })
+
+  it("clears the shown rows while their refresh is still in flight", async () => {
+    const { h, handle, seen } = await before({ answered: true })
+    handle.refresh()
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    seen.length = 0
+    await loseRows(h.core, h.fake)
+    expect(h.fake.pending).toHaveLength(1)
+    expect(seen[0]?.rows).toEqual([])
+    expect(heldRows(h)).toEqual([])
+    h.fake.hold = undefined
+    h.fake.take().answer()
+    await settle()
+    expect(handle.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
+  })
+
+  it("that comes with a hydrated page is a loss for a consumer that listened before", async () => {
+    const server = harness()
+    await grantFirst(server)
+    const h = harness()
+    const losses = listen(h)
+    const { lost } = h.core.rightsLosses
+    const start = coreInternals(h.core).epochs.now()
+    h.core.hydrate(server.core.dehydrate())
+    expect(h.core.rights()).toBeDefined()
+    expect(losses.map((x) => x.registers)).toEqual(["all"])
+    expect(lost(STOCK, start, 1)).toBe(true)
+    expect(lost(STOCK, losses[0]!.since, 1)).toBe(false)
   })
 
   it("ends the pause of a read that failed before it", async () => {

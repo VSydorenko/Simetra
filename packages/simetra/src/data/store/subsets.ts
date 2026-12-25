@@ -2196,6 +2196,9 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         if (!isResult(s)) continue
         const { register } = s.result
         if (registers !== "all" && !registers.has(register)) continue
+        // Застарілий регістр рядків уже не показує й не читається: `loading`
+        // тут не скінчився б до перезавантаження.
+        if (ctx.isStale(register)) continue
         if (!spares) {
           dropResult(s, since)
           resolveWaiters(s)
