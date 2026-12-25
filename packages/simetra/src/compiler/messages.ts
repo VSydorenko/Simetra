@@ -3567,8 +3567,47 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.kind} "${p.name}" має ${p.feature}, що посилається на довідник користувачів, але жоден довідник не має ролі users`,
     hint: {
-      en: "Add a catalog with role users, or remove the field.",
-      uk: "Додайте довідник із роллю users або приберіть поле.",
+      en: (p) =>
+        `Add a catalog with role users, or remove ${p.role === undefined ? "the field" : "this catalog or its role"}.`,
+      uk: (p) =>
+        `Додайте довідник із роллю users або приберіть ${p.role === undefined ? "поле" : "цей довідник чи його role"}.`,
+    },
+  },
+
+  "catalog.role-duplicate": {
+    en: (p) =>
+      `Catalog "${p.name}" is a second catalog with role ${p.role}: "${p.firstFile}" already has it`,
+    uk: (p) =>
+      `Довідник "${p.name}" — другий із роллю ${p.role}: її вже має "${p.firstFile}"`,
+    hint: {
+      en: "A project has at most one catalog with this role: one catalog holds the rows of every kind of document. Delete this catalog, or remove its role.",
+      uk: "У проєкті щонайбільше один довідник із цією роллю: він тримає рядки всіх видів документів. Видаліть цей довідник або приберіть його role.",
+    },
+  },
+  "catalog.role-file-key": {
+    en: (p) =>
+      p.expected !== undefined
+        ? `Catalog "${p.name}" with role ${p.role} must have ${p.key} "${p.expected}"`
+        : `Catalog "${p.name}" with role ${p.role} cannot have "${p.key}"`,
+    uk: (p) =>
+      p.expected !== undefined
+        ? `Довідник "${p.name}" з роллю ${p.role} мусить мати ${p.key} "${p.expected}"`
+        : `Довідник "${p.name}" з роллю ${p.role} не може мати "${p.key}"`,
+    hint: {
+      en: (p) =>
+        `The role itself fixes the columns, the owner and the rights of the rows, so its file allows only the keys ${p.allowed}. ${p.expected !== undefined ? `Set ${p.key} to "${p.expected}"` : `Remove "${p.key}", even with an empty value`}; keep application data in a separate catalog.`,
+      uk: (p) =>
+        `Роль сама задає колонки, власника й права рядків, тож її файл дозволяє лише ключі ${p.allowed}. ${p.expected !== undefined ? `Задайте ${p.key} "${p.expected}"` : `Приберіть "${p.key}", навіть із порожнім значенням`}; дані застосунку тримайте в окремому довіднику.`,
+    },
+  },
+  "catalog.role-reference": {
+    en: (p) =>
+      `${p.pointer} refers to catalog "${p.name}" with role ${p.role} (${p.reference}), which other metadata cannot use`,
+    uk: (p) =>
+      `${p.pointer} посилається на довідник "${p.name}" з роллю ${p.role} (${p.reference}), а іншим метаданим його використовувати не можна`,
+    hint: {
+      en: "Rows of this catalog are visible to their owner only, so only grants of roles and rights sets, selfSignUpAccepted and items of a subsystem may name it. Remove the reference; to link application data, refer to a catalog of the application.",
+      uk: "Рядки цього довідника бачить лише їхній власник, тож називати його можуть лише гранти ролей і наборів прав, selfSignUpAccepted та пункти підсистеми. Приберіть посилання; щоб зв'язати дані застосунку, посилайтеся на довідник застосунку.",
     },
   },
 
@@ -4534,16 +4573,38 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "rights.extent-unsupported": {
     en: (p) =>
-      p.extent === "own"
-        ? `${p.object} has no ownership, so it has no own extent`
-        : `${p.object} has no mapping to access dimension "${p.extent}"`,
+      p.roleExtents !== undefined
+        ? `${p.object} has no extent "${p.extent}": its catalog role fixes the extents to ${p.roleExtents}`
+        : p.extent === "own"
+          ? `${p.object} has no ownership, so it has no own extent`
+          : `${p.object} has no mapping to access dimension "${p.extent}"`,
     uk: (p) =>
-      p.extent === "own"
-        ? `${p.object} не має власності, тож не має обсягу own`
-        : `${p.object} не має мапінгу на вимір доступу "${p.extent}"`,
+      p.roleExtents !== undefined
+        ? `${p.object} не має обсягу "${p.extent}": роль довідника задає обсяги ${p.roleExtents}`
+        : p.extent === "own"
+          ? `${p.object} не має власності, тож не має обсягу own`
+          : `${p.object} не має мапінгу на вимір доступу "${p.extent}"`,
     hint: {
-      en: "Declare ownership or an access mapping on the object, or grant another extent.",
-      uk: "Оголосіть власність чи мапінг access на об'єкті або дайте інший обсяг.",
+      en: (p) =>
+        p.roleExtents !== undefined
+          ? `Set extent of the entry to ${p.roleExtents}.`
+          : "Declare ownership or an access mapping on the object, or grant another extent.",
+      uk: (p) =>
+        p.roleExtents !== undefined
+          ? `Задайте extent запису: ${p.roleExtents}.`
+          : "Оголосіть власність чи мапінг access на об'єкті або дайте інший обсяг.",
+    },
+  },
+  "rights.role-grant-missing": {
+    en: (p) =>
+      `Roles of the everyUser level do not grant ${p.actions} with extent ${p.extent} on ${p.object}, so users cannot work with their own rows`,
+    uk: (p) =>
+      `Ролі рівня everyUser не дають ${p.actions} з обсягом ${p.extent} на ${p.object}, тож користувачі не можуть працювати зі своїми рядками`,
+    hint: {
+      en: (p) =>
+        `A catalog with role ${p.role} needs this grant after deny is applied: the platform gives no rights by itself. Remove a deny of these actions, and add to grants of a Role with assignedOn everyUser: ${p.entry}`,
+      uk: (p) =>
+        `Довідник із роллю ${p.role} потребує цього гранту після застосування deny: платформа сама прав не дає. Приберіть deny на ці дії й додайте в grants ролі (Role) з assignedOn everyUser: ${p.entry}`,
     },
   },
   "rights.requires-missing": {

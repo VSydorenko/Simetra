@@ -50,6 +50,7 @@ import {
   keyCodeFunctionName,
   totalsFunctionName,
 } from "./totals-names"
+import { bodyFormatNames, bodyFormatTables } from "./body-format-units"
 import { languageStateNames, languageStateTables } from "./language-state-units"
 import { carrierFunctions } from "./rights/carrier-units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
@@ -452,6 +453,13 @@ export interface AccessContract {
   users: boolean
   /** Контракт прав об'єкта таблиці — основної, ТЧ чи похідної. */
   rights?: { objectId: string }
+  /**
+   * Усі обсяги контракту прав — лише `own`: рядок бачить тільки його власник,
+   * тож канал сигналу об'єкта не відтворив би межі читання.
+   */
+  ownOnly?: true
+  /** Рядки закриті для запиту з `act` (факт ролі): політика й ядра. */
+  closedToAct?: true
   /**
    * Запис ролі команд (`docs/architecture/rights.md` «Політики запису й ядро
    * команди») — лише таблиць об'єкта з ядром команд: фізичні колонки вставки й
@@ -1288,6 +1296,17 @@ export function derivedFunctions(
       object,
       languageStateNames(table).fn,
       `language state check of ${table.schema}.${table.name}`
+    )
+  }
+  // Функція версії формату тіла — так само згенерована одиниця з іменем від
+  // таблиці.
+  for (const { table } of bodyFormatTables(physical, objects, attributeCase)) {
+    const object = byId.get(table.origin.objectId)
+    if (object === undefined) continue
+    add(
+      object,
+      bodyFormatNames(table).fn,
+      `body format check of ${table.schema}.${table.name}`
     )
   }
   // Функція тригера підсумків і функція коду ключа (регістри «Таблиці й правила компілятора») —

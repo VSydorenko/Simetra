@@ -86,6 +86,7 @@ import {
 import { selfSignUpWarnings } from "./rights/self-sign-up-warning"
 import {
   rootCreatedByCommand,
+  missingRoleGrants,
   rootCreatorAdminWarnings,
   rootCreatorUnreachableWarnings,
 } from "./rights/role-checks"
@@ -108,6 +109,7 @@ import { buildSignalUnits } from "./signal/units"
 import { buildStorageUnits } from "./platform/storage"
 import { buildRightsSignalUnits } from "./rights/signal-triggers"
 import { buildHierarchyUnits } from "./hierarchy-units"
+import { buildBodyFormatUnits } from "./body-format-units"
 import { buildLanguageStateUnits } from "./language-state-units"
 import { buildNumberingUnits } from "./numbering-units"
 import { buildMovementFunctionUnits, buildPostingUnits } from "./posting-units"
@@ -463,7 +465,8 @@ export async function runStages(
       { ...stage3, physical },
       stage1.project,
       sql.units,
-      numberings
+      numberings,
+      stage1.functionsFiles
     ),
     ...checkDeclaredExpressions(
       stage1.objects,
@@ -515,10 +518,17 @@ export async function runStages(
     roles,
     stage1.project
   )
-  if (projection.diagnostics.length > 0) {
+  const projected = [
+    ...projection.diagnostics,
+    ...missingRoleGrants(
+      { roles, rightsProjection: projection.rows },
+      stage1.objects
+    ),
+  ]
+  if (projected.length > 0) {
     return {
       ok: false,
-      diagnostics: sortDiagnostics([...staged, ...projection.diagnostics]),
+      diagnostics: sortDiagnostics([...staged, ...projected]),
     }
   }
   // Вид скоупу, об'єктів якого не читає жодна роль
@@ -948,6 +958,13 @@ export async function runStages(
       parse
     ),
     ...buildLanguageStateUnits(
+      physical,
+      stage1.objects,
+      stage1.project.naming.attributeCase,
+      module,
+      parse
+    ),
+    ...buildBodyFormatUnits(
       physical,
       stage1.objects,
       stage1.project.naming.attributeCase,

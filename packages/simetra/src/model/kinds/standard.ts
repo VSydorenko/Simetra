@@ -1,6 +1,7 @@
-import type { KindAction, RightsExtentForm } from "./actions"
+import type { KindAction, RightsExtentForm, StandardAction } from "./actions"
 import type { z } from "zod"
 import type { Attribute } from "../schemas/attribute"
+import type { CatalogRoleName } from "../schemas/catalog"
 import type { FkAction } from "../schemas/custom-table"
 import {
   NUMBER_INTEGER_LENGTH,
@@ -105,6 +106,16 @@ export interface StandardColumnDef {
    * вмикає сам застосунок (`trackAuthor`).
    */
   onlyWithTarget?: true
+  /**
+   * The column is left out of list reads and loaded with a single row, so a
+   * large value does not travel with every list page.
+   */
+  load?: "lazy"
+  /**
+   * The byte limit of a command input value (UTF-8 bytes of its JSON wire
+   * form); without it the default of the value type applies.
+   */
+  maxBytes?: number
   title: LocalizedString
 }
 
@@ -497,6 +508,12 @@ export interface RoleFixedColumns {
   update: readonly string[]
 }
 
+/** The grant that roles of the everyUser level must give on the object. */
+export interface RoleEveryUserGrant {
+  actions: readonly StandardAction[]
+  extent: "own"
+}
+
 /**
  * Читання опублікованих рядків (Р-B2-5): колонка стану й логічні імена колонок,
  * які бачить гість; решта колонок гостю закрита.
@@ -532,6 +549,15 @@ export interface RoleLanguageState {
   /** Опублікований стан: лише в ньому основна мова й читання гостем. */
   publishedState: string
   transitions: readonly { from: string; to: string }[]
+}
+
+/**
+ * Тіло JSON з версією формату, яка не знижується: логічне ім'я колонки й ключ
+ * версії в тілі. Нижчу версію відмовляє тригер.
+ */
+export interface RoleBodyFormat {
+  bodyColumn: string
+  formatKey: string
 }
 
 /**
@@ -692,6 +718,11 @@ export interface KindDefinition {
    */
   search?: true
   /**
+   * Object of a searchable kind that has no search all the same: neither the
+   * default fields nor a normalised column and index.
+   */
+  searchDisabled?(obj: unknown): boolean
+  /**
    * Головний реквізит об'єкта (спека звітів §5.5): логічне ім'я стандартного
    * реквізиту, яким показується посилання на нього; `undefined` — об'єкт
    * такого реквізиту не має. Один факт для каталогу рантайму й типового пошуку.
@@ -802,6 +833,40 @@ export interface KindDefinition {
   codeForm?(obj: unknown): RoleCodeForm | undefined
   /** Колонки поза грантами ролі команд (Р-B2-3). */
   fixedColumns?(obj: unknown): RoleFixedColumns | undefined
+  /**
+   * Row owners the role fixes, replacing `ownership` of the file: logical names
+   * of standard columns; `undefined` — the role fixes none.
+   */
+  roleOwnership?(obj: unknown): readonly string[] | undefined
+  /**
+   * The only extent forms a grant on the object may use, narrowing
+   * `rightsExtents` of the kind; `undefined` — the role does not narrow them.
+   */
+  roleExtents?(obj: unknown): readonly RightsExtentForm[] | undefined
+  /** The system role of the object; `undefined` — an ordinary object. */
+  catalogRole?(obj: unknown): CatalogRoleName | undefined
+  /** Рядки закриті для запиту з `act`: агент їх не читає й не пише. */
+  closedToAct?(obj: unknown): boolean
+  /**
+   * Рядки роль дозволяє стирати дією `delete`: без факту команда їх лише
+   * позначає.
+   */
+  erasable?(obj: unknown): boolean
+  /** Версія формату тіла, яку тримає тригер. */
+  bodyFormat?(obj: unknown): RoleBodyFormat | undefined
+  /** The project may have at most one catalog with this role. */
+  roleOncePerProject?(obj: unknown): boolean
+  /**
+   * The grant that roles of the everyUser level must give on the object;
+   * `undefined` — the role demands none.
+   */
+  roleEveryUserGrant?(obj: unknown): RoleEveryUserGrant | undefined
+  /**
+   * The only top-level keys the object file may carry; `undefined` — every key
+   * of the kind schema. Other metadata may refer to an object with such a list
+   * only from grants, `selfSignUpAccepted` and subsystem items.
+   */
+  allowedFileKeys?(obj: unknown): readonly string[] | undefined
   /** Читання опублікованих рядків гостем, користувачем і ролью команд (Р-B2-5). */
   publishedRead?(obj: unknown): RolePublishedRead | undefined
   /** Передвизначений рядок, який засіває apply (Р-B2-7). */
@@ -1243,6 +1308,23 @@ function carrierStepTarget(
     return host.owners[0]
   }
   return undefined
+}
+
+/**
+ * Посилання носіїв власності, які задає роль, а не файл: власної назви у файлі
+ * вони не мають, а стиль імен проєкту T0 не знає, тож посилання йде в обох
+ * стилях на тому самому вказівнику (форма `publicationReferences`).
+ */
+export function roleOwnershipReferences(
+  columns: readonly string[]
+): FoundElementReference[] {
+  return columns.flatMap((column, index) =>
+    [...new Set([column, toSnakeCase(column)])].map((name) => ({
+      pointer: `/ownership/${index}`,
+      name,
+      role: "rights.carrier" as const,
+    }))
+  )
 }
 
 /** Носії `ownership` об'єкта. */
