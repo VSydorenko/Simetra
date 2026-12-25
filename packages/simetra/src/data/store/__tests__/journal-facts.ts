@@ -380,7 +380,8 @@ export const answeredKeys = (
 interface ErasedQueues {
   readonly eraseKeys: (keys: Iterable<Key>) => void
   readonly eraseScope: (scope: string | null) => void
-  readonly mayErase: (key: Key) => void
+  /** `noRow` — крок приніс відповідь, у якій рядка ключа немає. */
+  readonly mayErase: (key: Key, noRow: boolean) => void
   readonly removedSlot: (key: Key) => void
 }
 
@@ -457,7 +458,7 @@ export function queueErasures(deps: {
       for (const [key, removed] of now) {
         if (!removed) continue
         if (before.get(key) !== true) queues.eraseKeys([key])
-        queues.mayErase(key)
+        queues.mayErase(key, absent.get(key) === "erased")
         queues.removedSlot(key)
       }
       // Ключ без власника слота `removed` не тримає: перехід і зникнення
@@ -465,7 +466,7 @@ export function queueErasures(deps: {
       for (const key of before.keys()) {
         if (now.has(key)) continue
         if (absent.get(key) === "erased") queues.eraseKeys([key])
-        else if (absent.has(key)) queues.mayErase(key)
+        else if (absent.has(key)) queues.mayErase(key, false)
       }
       before = now
     },

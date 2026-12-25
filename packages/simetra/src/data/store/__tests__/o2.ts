@@ -122,6 +122,24 @@ export interface O2Exception {
   readonly boundMs?: (input: O2Context) => number | undefined
 }
 
+/**
+ * Чи може вигляд тримати рядок ключа. Вигляд за ключами, картка й ТЧ називають
+ * свої ключі самі; що тримають `full` і вікно, форма не каже, тож вони лишаються
+ * тримачами кожного рядка об'єкта.
+ */
+const mayHold = (spec: ViewSpec, key: string): boolean => {
+  switch (spec.kind) {
+    case "keys":
+      return spec.keys.includes(key)
+    case "card":
+      return spec.key === key
+    case "section":
+      return spec.owner === key
+    default:
+      return true
+  }
+}
+
 export const O2_EXCEPTIONS: readonly O2Exception[] = [
   // Рядок 6: строк знімка прав вимагає рядків у сховищі.
   {
@@ -149,6 +167,7 @@ export const O2_EXCEPTIONS: readonly O2Exception[] = [
         (s) =>
           s.target.kind === "view" &&
           s.target.object === target.object &&
+          mayHold(s.target.spec, target.key) &&
           input.holderVisible!(s.target)
       )
       return visible.length > 0 ? "bounded" : true
