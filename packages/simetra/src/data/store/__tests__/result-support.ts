@@ -82,7 +82,7 @@ export function watchResult(handle: ResultHandle) {
   return { seen, unsubscribe }
 }
 
-export const hours = (snapshot: ResultSnapshot) =>
+export const hours = (snapshot: Pick<ResultSnapshot, "rows">) =>
   snapshot.rows.map((row) => row.values.hours)
 
 /** Інший знімок сервера: рядок регістра зник, права об'єктів не змінились. */
