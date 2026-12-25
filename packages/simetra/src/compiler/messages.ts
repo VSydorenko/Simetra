@@ -1589,11 +1589,23 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "report.duplicate": {
-    en: (p) => `"${p.name ?? "?"}" is repeated in the variant`,
-    uk: (p) => `"${p.name ?? "?"}" повторюється у варіанті`,
+    en: (p) =>
+      p.first === undefined
+        ? `"${p.name ?? "?"}" is repeated in the variant`
+        : `Field "${p.name}" takes the same from as field "${p.first}"`,
+    uk: (p) =>
+      p.first === undefined
+        ? `"${p.name ?? "?"}" повторюється у варіанті`
+        : `Поле "${p.name}" бере той самий from, що й поле "${p.first}"`,
     hint: {
-      en: "Measures, group fields and order members are each listed once: remove the repeated entry.",
-      uk: "Показники, поля груп і члени order називають по одному разу: приберіть повторний запис.",
+      en: (p) =>
+        p.first === undefined
+          ? "Measures, group fields and order members are each listed once: remove the repeated entry."
+          : `Each field of a report has its own from: keep one field, "${p.first}", remove "${p.name}" and name "${p.first}" wherever it was used.`,
+      uk: (p) =>
+        p.first === undefined
+          ? "Показники, поля груп і члени order називають по одному разу: приберіть повторний запис."
+          : `Кожне поле звіту має власний from: лишіть одне поле, "${p.first}", приберіть "${p.name}" і називайте "${p.first}" всюди, де було воно.`,
     },
   },
   "form.nesting": {

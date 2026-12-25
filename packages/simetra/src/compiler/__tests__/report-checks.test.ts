@@ -6,6 +6,7 @@ import {
   type ElementTarget,
 } from "simetra/compiler"
 import { SUM_MAX } from "simetra/model"
+import { reportFieldKey } from "../reports/checks"
 import { buildRuntimeCatalog, registerDescriptions } from "../runtime-catalog"
 import { REPORT_FILE, stockReportFiles } from "./fixtures/stock-report"
 import { uuid } from "./helpers"
@@ -256,6 +257,33 @@ describe("report checks", () => {
         }
       )
     ).toEqual([at("report.field-type", "/fields/1/from/stock")])
+  })
+
+  // Два поля з одним ключем дали б у групуванні одну колонку двічі; назви
+  // полів різні, тож їх не рятують ні ім'я, ні підписи.
+  it("a second field with the same from is refused at the second", async () => {
+    expect(
+      await refusals((r) => {
+        r.fields.push({
+          id: uuid(700_031),
+          name: "again",
+          title: { en: "Another title" },
+          description: { en: "Another description" },
+          from: { stock: "product" },
+        } as Report["fields"][number])
+      })
+    ).toEqual([at("report.duplicate", "/fields/3/from")])
+  })
+
+  // Шлях через реквізит і кілька джерел компілятор поки не приймає, тож
+  // ключ судиться сам.
+  it("the key of a field is its whole from, whatever the order of sources", () => {
+    const key = (from: Record<string, string | string[]>) =>
+      reportFieldKey({ from })
+    expect(key({ a: "x", b: "y" })).toBe(key({ b: "y", a: "x" }))
+    expect(key({ a: "x", b: "y" })).not.toBe(key({ a: "x", b: "z" }))
+    expect(key({ a: "x" })).not.toBe(key({ a: ["x"] }))
+    expect(key({ a: ["x", "y"] })).not.toBe(key({ a: ["y", "x"] }))
   })
 
   it("each measure of a cycle is named", async () => {

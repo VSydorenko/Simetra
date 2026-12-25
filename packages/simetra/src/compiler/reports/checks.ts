@@ -194,6 +194,38 @@ function aggregateLimitDiagnostics(
 }
 
 /**
+ * Ключ поля — усе, що визначає, за чим воно групує; назви й описи не входять.
+ * Р8 додає сюди одиницю періоду.
+ */
+export function reportFieldKey(field: {
+  from: Record<string, string | string[]>
+}): string {
+  // Порядок джерел у `from` — справа автора, не зміст ключа.
+  return JSON.stringify(
+    Object.entries(field.from).sort(([a], [b]) => (a < b ? -1 : 1))
+  )
+}
+
+/** Два поля з одним ключем дали б одну колонку групування двічі. */
+function duplicateFieldDiagnostics(file: string, report: Report): Diagnostic[] {
+  const first = new Map<string, string>()
+  return report.fields.flatMap((field, i) => {
+    const key = reportFieldKey(field)
+    const earlier = first.get(key)
+    if (earlier === undefined) {
+      first.set(key, field.name)
+      return []
+    }
+    return [
+      diagnostic("report.duplicate", file, `/fields/${i}/from`, {
+        name: field.name,
+        first: earlier,
+      }),
+    ]
+  })
+}
+
+/**
  * Поля звіту над регістром-джерелом і відбори варіантів над цими полями: лист
  * називає поле, а судить його опис виміру чи носія скоупу.
  */
@@ -273,6 +305,7 @@ function reportOf(
     ...formulaDiagnostics(file, report),
     ...measureDiagnostics(file, report, components),
     ...aggregateLimitDiagnostics(file, report, targets, components),
+    ...duplicateFieldDiagnostics(file, report),
   ]
 
   const [sourceId] = targets("/sources/0/object", "report.source")
