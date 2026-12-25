@@ -20,6 +20,7 @@
         "reporter": "vitest-json",
         "packages": ["simetra", "designer", "template", "e2e"],
         "timeout": 900,
+        "changedLimit": 0,
         "ci": true
       },
       "db": {
@@ -27,6 +28,7 @@
         "reporter": "vitest-json",
         "packages": ["simetra", "designer", "e2e"],
         "timeout": 5100,
+        "changedLimit": 0,
         "ci": true
       },
       "e2e": {
@@ -86,6 +88,9 @@
       ".agents/skills/*/SKILL.md",
       "packages/*/README.md"
     ]
+  },
+  "worktrees": {
+    "scratchSetup": ["pnpm", "install", "--prefer-offline", "--frozen-lockfile"]
   },
   "private": {
     "kept": ["simetra-private"]
