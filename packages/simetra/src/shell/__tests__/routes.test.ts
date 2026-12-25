@@ -350,18 +350,20 @@ describe("routerNavigation", () => {
     expect(router.state.location.href).toBe("/tasks")
   })
 
-  it("the way back to the list keeps its address, through a new record too", async () => {
+  // Списків об'єкта два: вертатись треба в другий, а не в перший знайдений.
+  it("the way back leads to the very list and address, through a new record too", async () => {
     const { app, runtime, events, holder } = harness()
     const preload = vi.spyOn(runtime, "preload")
     const entity = app.object(task)
     const LIST =
-      "/tasks?sort=-title&filter=%7B%22title%22%3A%7B%22eq%22%3A%22t2%22%7D%7D"
+      "/tasks/mine?sort=-title&filter=%7B%22title%22%3A%7B%22eq%22%3A%22t2%22%7D%7D"
     const { router, navigation, element } = memoryRouter({
       app,
       data: holder,
       initial: LIST,
       routes: (root) => [
         route(root, "/tasks", entityListRoute(entity)),
+        route(root, "/tasks/mine", entityListRoute(entity)),
         route(root, "/tasks/new", {
           component: () => null,
           staticData: { simetraNew: entity.id, simetraObject: TASK },
@@ -391,7 +393,7 @@ describe("routerNavigation", () => {
     navigation.openCard(TASK, key(1), { replace: true })
     await at(`/tasks/${key(1)}`)
     navigation.list(TASK)!()
-    await at("/tasks")
+    await at("/tasks/mine")
     expect(router.state.location.href).toBe(LIST)
   })
 })

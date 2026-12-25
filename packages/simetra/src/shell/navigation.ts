@@ -15,7 +15,6 @@ function go(
   options: {
     to: string
     params?: Record<string, string>
-    search?: object
     state?: ListBehind
     replace?: boolean
   }
@@ -41,18 +40,18 @@ function findRoute(
  * перезавантаження її не губить, а дві вкладки одна одній не заважають.
  */
 interface ListBehind {
-  simetraList?: { object: string; search: object }
+  simetraList?: { object: string; href: string }
 }
 
 function listBehind(router: AnyRouter, object: string): ListBehind {
   // `latestLocation` і маршрут за її шляхом: `state.matches` під час переходу ще
   // тримає попередню сторінку.
-  const { pathname, search, state } = router.latestLocation
+  const { pathname, publicHref, state } = router.latestLocation
   const [, , current] = router.getMatchedRoutes(pathname)
   const data = (current as RouteLike | undefined)?.options.staticData
   const onList =
     data?.simetraList !== undefined && data.simetraObject === object
-  if (onList) return { simetraList: { object, search: search as object } }
+  if (onList) return { simetraList: { object, href: publicHref } }
   // Збережений новий запис стає карткою: список за ним той самий.
   const { simetraList } = state as ListBehind
   return simetraList?.object === object ? { simetraList } : {}
@@ -140,11 +139,13 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
     list(object) {
       const route = findRoute(router, "simetraList", object)
       if (route === undefined) return undefined
-      return () =>
-        go(router, {
-          to: route.fullPath,
-          search: listBehind(router, object).simetraList?.search ?? {},
-        })
+      return () => {
+        // Списків об'єкта може бути кілька: вертаємось у той, з якого прийшли, а
+        // перший маршрут — лише для входу без попереднього списку.
+        const behind = listBehind(router, object).simetraList
+        if (behind === undefined) go(router, { to: route.fullPath })
+        else router.history.push(behind.href)
+      }
     },
     useExitGuard(guard) {
       // Блокувальник ставиться раз на картку: відповідь дає сторож у мить
