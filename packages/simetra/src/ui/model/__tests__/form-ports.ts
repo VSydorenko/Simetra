@@ -31,6 +31,20 @@ export const live = (version: number, values: Values = SERVER): RowView => ({
 export const HIDDEN: RowView = { key: KEY, state: "hidden" }
 export const REMOVED: RowView = { key: KEY, state: "removed" }
 
+type Section = CardSnapshot["tabularSections"][string]
+type Lines = Section["lines"]
+
+/** ТЧ картки, яку читач віддав. */
+export const section = (lines: Lines = [], complete = true): Section => ({
+  lines,
+  complete,
+  ownerState: "synced",
+})
+
+/**
+ * Картка, чий читач бере й ТЧ об'єкта: як у ядрі, її запис є в кожному знімку,
+ * доки доступ не відкликано; повна вона лише над живим рядком.
+ */
 export const snapshot = (
   row: RowView | undefined,
   patch: Partial<CardSnapshot> = {}
@@ -40,7 +54,7 @@ export const snapshot = (
   const answer: WritableAnswer = version === undefined ? "hidden" : "ok"
   return {
     row,
-    tabularSections: {},
+    tabularSections: { lines: section([], version !== undefined) },
     version,
     writable: answer,
     fieldWritable: () => answer,
@@ -55,6 +69,7 @@ export const snapshot = (
 export const PURGED = snapshot(undefined, {
   status: "purged",
   reason: "signed-out",
+  tabularSections: {},
 })
 
 export function fakeReader() {

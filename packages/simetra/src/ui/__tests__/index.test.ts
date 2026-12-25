@@ -2,26 +2,28 @@ import ts from "typescript"
 import { fileURLToPath } from "node:url"
 import { expect, it } from "vitest"
 
-const ENTRY = fileURLToPath(new URL("../index.ts", import.meta.url))
-
-// Перелік навмисно повний: зайве ім'я — нова публічна обіцянка пакета, яку
-// застосунки візьмуть у роботу. Примітивів тут рівно три (ADR-0196). Імена бере
-// перевіряльник типів, бо типи — теж частина обіцянки, а в модулі їх не видно.
-it("simetra/ui exports exactly the public names, types included", () => {
-  const program = ts.createProgram([ENTRY], {
+/** The names an entry file exports; types are seen only by the type checker. */
+function exportedNames(path: string): string[] {
+  const file = fileURLToPath(new URL(path, import.meta.url))
+  const program = ts.createProgram([file], {
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     noLib: true,
     types: [],
   })
   const checker = program.getTypeChecker()
-  const entry = checker.getSymbolAtLocation(program.getSourceFile(ENTRY)!)!
-  expect(
-    checker
-      .getExportsOfModule(entry)
-      .map((symbol) => symbol.name)
-      .sort()
-  ).toEqual([
+  const entry = checker.getSymbolAtLocation(program.getSourceFile(file)!)!
+  return checker
+    .getExportsOfModule(entry)
+    .map((symbol) => symbol.name)
+    .sort()
+}
+
+// Перелік навмисно повний: зайве ім'я — нова публічна обіцянка пакета, яку
+// застосунки візьмуть у роботу. Примітивів тут рівно три (ADR-0196). Імена бере
+// перевіряльник типів, бо типи — теж частина обіцянки, а в модулі їх не видно.
+it("simetra/ui exports exactly the public names, types included", () => {
+  expect(exportedNames("../index.ts")).toEqual([
     "Button",
     "ButtonProps",
     "CardHost",
@@ -68,5 +70,60 @@ it("simetra/ui exports exactly the public names, types included", () => {
     "useCatalogEntry",
     "useExitQuestion",
     "useNavigation",
+  ])
+})
+
+// Власний екран застосунку будує форму лише з цього входу: ім'я, якого тут
+// бракує, він інакше виводив би з полів стану.
+it("simetra/ui/model exports exactly the public names, types included", () => {
+  expect(exportedNames("../model/index.ts")).toEqual([
+    "CardDraftState",
+    "CardWriteError",
+    "ConsequenceText",
+    "DraftBase",
+    "DraftLine",
+    "ExitAnswer",
+    "ExitFacts",
+    "ExitKind",
+    "ExitRisk",
+    "FormAnswer",
+    "FormBase",
+    "FormChange",
+    "FormController",
+    "FormFieldChange",
+    "FormLineChange",
+    "FormReader",
+    "FormSection",
+    "FormStage",
+    "FormState",
+    "FormWriter",
+    "LeftOut",
+    "Line",
+    "LineChange",
+    "LineFieldChange",
+    "LinesBlock",
+    "LinesComparison",
+    "MessageKey",
+    "NewRecordContent",
+    "NewRecordPorts",
+    "NewRecordTarget",
+    "NewRecordWriter",
+    "ServerLines",
+    "ShowFacts",
+    "ShownRow",
+    "TextOptions",
+    "Translate",
+    "atRisk",
+    "consequenceText",
+    "createFormController",
+    "draftOwner",
+    "en",
+    "errorCodeOf",
+    "exitAnswer",
+    "isTabularTooLarge",
+    "offersReadRetry",
+    "resolveText",
+    "resolveTitle",
+    "uk",
   ])
 })

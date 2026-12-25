@@ -18,6 +18,7 @@ import {
   K,
   cardOf,
   harness,
+  holdReads,
   mounted,
   rowOf,
   type Harness,
@@ -190,6 +191,39 @@ describe("the input does not outlive the loss of access", () => {
     await settle()
     expect(cancelled()).toEqual([undefined])
   })
+})
+
+// Спека рядків ТЧ §5.1: `beforeWrite` міг змінити рядки, тож послані — не доказ.
+it("a create that succeeded puts no lines into the section store: only a read does", async () => {
+  const h = opened()
+  holdReads(h.fake)
+  // Картка читає й ліниве поле, тож новий рядок мусить його мати.
+  const m = h.core.perform(
+    TASK,
+    "create",
+    { new: true, key: K },
+    { ...CONTENT, values: { ...VALUES, notes: "long" } }
+  )
+  expect(await m.settled).toMatchObject({ ok: true, key: K })
+  await settle()
+  expect(h.fake.linesOf(TASK, K, "lines")).toEqual(LINES)
+  // Новий вигляд показує те, що вже є в сховищі.
+  const section = h.core.view({
+    kind: "section",
+    object: TASK,
+    owner: K,
+    section: "lines",
+  })
+  watch(section)
+  await settle()
+  const lines = () => section.getSnapshot().section?.lines ?? []
+  expect(lines()).toEqual([])
+  h.fake.hold = undefined
+  h.fake.deliverAll()
+  await settle()
+  expect(lines()).toMatchObject(
+    LINES.map((line) => ({ key: line.ref, values: line }))
+  )
 })
 
 /*
