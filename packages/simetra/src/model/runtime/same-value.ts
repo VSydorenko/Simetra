@@ -22,5 +22,9 @@ export function sameValue(left: unknown, right: unknown): boolean {
   const l = left as Record<string, unknown>
   const r = right as Record<string, unknown>
   const keys = new Set([...Object.keys(l), ...Object.keys(r)])
-  return [...keys].every((key) => sameValue(l[key], r[key]))
+  // Лише власні ключі: `__proto__` з JSON інакше порівнявся б із прототипом
+  // другого об'єкта, і `{"__proto__":{}}` дорівнювало б `{}`.
+  const own = (from: Record<string, unknown>, key: string) =>
+    Object.hasOwn(from, key) ? from[key] : undefined
+  return [...keys].every((key) => sameValue(own(l, key), own(r, key)))
 }

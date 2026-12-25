@@ -1,6 +1,8 @@
 import { compareDecimals, normalDateTime } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
 import type { FilterFieldType } from "./filter-operators"
+import { sameValue } from "./same-value"
+import { encodeItemValue } from "./values"
 
 /*
  * Канонічна форма значення поля й порівняння форм за типом — одне правило для
@@ -20,6 +22,7 @@ export type Kind =
   | "moment"
   | "lexical"
   | "pair"
+  | "json"
 
 export function kindOf(field: {
   readonly type: FilterFieldType
@@ -43,6 +46,9 @@ export function kindOf(field: {
       return "boolean"
     case "DateTime":
       return "moment"
+    case "Json":
+    case "RichText":
+      return "json"
     default:
       // Решта з порядком чи рівністю — рядки фіксованої форми, де порядок
       // кодових одиниць — порядок бази.
@@ -101,10 +107,74 @@ export function compareForms(
       const y = b as Pair
       return x.type === y.type && x.id === y.id ? 0 : 1
     }
+    case "json":
+      // Теж лише рівність: порядку таблиця не дає.
+      return sameValue(a, b) ? 0 : 1
     default: {
       const x = a as string | bigint
       const y = b as string | bigint
       return x < y ? -1 : x > y ? 1 : 0
     }
+  }
+}
+
+/** Рівність двох канонічних форм; `null` — елемент масиву без значення. */
+function sameForm(kind: Kind, a: unknown, b: unknown): boolean {
+  if (a === null || b === null) return a === b
+  // Рядки — точно: колатор бази визнав би рівними різні введені тексти.
+  return kind === "text" ? a === b : compareForms(kind, a, b) === 0
+}
+
+/**
+ * Канонічні форми значення, яке прийняв кодек: масив — поелементно, решта —
+ * одна форма. `undefined` — значення не цього типу.
+ */
+function formsOf(
+  attribute: CatalogEntryAttribute,
+  kind: Kind,
+  value: unknown
+): readonly unknown[] | undefined {
+  const encoded = encodeItemValue(attribute, value, "", "structural")
+  // Без цієї відмови порівняння форм сказало б «рівні» про нерозібране.
+  if ("error" in encoded) return undefined
+  // Перерахування й пара кодуються мітками бази, а порівнюються іменами.
+  const source = kind === "name" || kind === "pair" ? value : encoded.value
+  const items = attribute.array === true ? (source as unknown[]) : [source]
+  return items.map((item) => (item === null ? null : canonical(kind, item)))
+}
+
+/**
+ * Whether two values of a field are one value, by the type of the attribute.
+ * `undefined` is `null`. Strings match exactly; `Numeric` and `BigInt` by
+ * value (`"10"` is `"10.00"`); `DateTime` by the moment; `UUID`, `Ref`, the id
+ * of a pair and `Bytes` ignore letter case; an enumeration by its logical
+ * name; an array element by element, in order; `Json` and `RichText` by
+ * structure, whatever the order of keys.
+ *
+ * A doubt is `false`: an unknown type and a value the codec
+ * ({@link encodeItemValue}) refuses — a `Numeric` finer than the scale of its
+ * column too — differ from everything, themselves included. It never throws.
+ */
+// Хибне «різні» лише покаже зайву відмінність, а хибне «рівні» мовчки
+// загубило б введене.
+export function sameFieldValue(
+  attribute: CatalogEntryAttribute,
+  a: unknown,
+  b: unknown
+): boolean {
+  const left = a ?? null
+  const right = b ?? null
+  if (left === null || right === null) return left === right
+  try {
+    const kind = kindOf({ type: attribute.type, attribute })
+    const x = formsOf(attribute, kind, left)
+    const y = formsOf(attribute, kind, right)
+    if (x === undefined || y === undefined) return false
+    return (
+      x.length === y.length && x.every((item, i) => sameForm(kind, item, y[i]))
+    )
+  } catch {
+    // Геттер, що кидає, чи глибина понад стек: значення не порівняти.
+    return false
   }
 }
