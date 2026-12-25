@@ -49,6 +49,21 @@ function shownRows(
   return shown
 }
 
+/**
+ * Повторений ключ — помилка хоста, але дорога: React лишив би на екрані рядок,
+ * який хост уже прибрав, разом із його значеннями.
+ */
+function refuseRepeatedKeys(rows: readonly ResultTableRow[]): void {
+  const seen = new Set<string>()
+  rows.forEach(({ key }, i) => {
+    if (seen.has(key))
+      throw new Error(
+        `Row ${i} of a result table repeats the key of an earlier row. Every row has its own key: a repeated one would leave withdrawn values on the screen. Build \`key\` from the whole chain of groups, or from the key of the record. [result-table.repeated-key]`
+      )
+    seen.add(key)
+  })
+}
+
 /** Ключі рядків, за якими стоять глибші: лише їх є сенс згортати. */
 function parentKeys(rows: readonly ResultTableRow[]): ReadonlySet<string> {
   const parents = new Set<string>()
@@ -90,7 +105,11 @@ function HeaderRow(props: {
         "data-group": group === undefined ? undefined : "",
         style: group === undefined ? undefined : pinnedAt(group),
       },
-      column.title
+      createElement(
+        "span",
+        { className: "simetra-result__title", title: column.title },
+        column.title
+      )
     )
   return createElement(
     "div",
@@ -214,7 +233,7 @@ function StateBand(props: { state: ResultTableState; hasRows: boolean }) {
           state.type === "failed" && state.retry !== undefined
             ? createElement(
                 Button,
-                { onClick: state.retry },
+                { onClick: () => state.retry?.() },
                 message("action.retry")
               )
             : null,
@@ -268,8 +287,20 @@ export function ResultTable(props: ResultTableProps): ReactElement {
         (openLevels === undefined || levelOf(row) < openLevels)),
     [changed, openLevels]
   )
-  const parents = useMemo(() => parentKeys(rows), [rows])
+  const parents = useMemo(() => {
+    refuseRepeatedKeys(rows)
+    return parentKeys(rows)
+  }, [rows])
   const shown = useMemo(() => shownRows(rows, isOpen), [rows, isOpen])
+
+  // Інша сторінка починається згори: жоден її рядок не з попередньої. Лише
+  // ключі: самих рядків таблиця не тримає.
+  const keys = useMemo(() => new Set(rows.map((row) => row.key)), [rows])
+  const [page, setPage] = useState({ keys, chain: 0 })
+  if (page.keys !== keys) {
+    const kept = [...keys].some((key) => page.keys.has(key))
+    setPage({ keys, chain: kept ? page.chain : page.chain + 1 })
+  }
 
   const region = useRef<HTMLDivElement | null>(null)
   // Кнопка зникла разом із рядком чи правом на нього: фокус лишається на тому
@@ -304,6 +335,8 @@ export function ResultTable(props: ResultTableProps): ReactElement {
           header,
           contentWidth: `calc(${groupColumns.length} * var(--spacing-result-group) + ${columns.length} * var(--spacing-result-cell))`,
           focusable: true,
+          chain: page.chain,
+          target: "start",
           renderRow: (row, index) =>
             createElement(ResultRow, {
               ...{ row, index, groupColumns, columns },
@@ -349,6 +382,7 @@ export function ResultTable(props: ResultTableProps): ReactElement {
         ref: region,
         role: groupColumns.length === 0 ? "grid" : "treegrid",
         "aria-label": props.label,
+        "data-groups": groupColumns.length,
         "aria-busy": state.type === "reading" || undefined,
         // У DOM лише вікно рядків, тож число каже сітка.
         "aria-rowcount": rows.length === 0 ? undefined : shown.length + 1,

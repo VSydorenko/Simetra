@@ -1,6 +1,7 @@
 import {
   createElement,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -78,6 +79,10 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
   // Подія виходу з поля йде тим самим ходом, що й остання зміна дати, раніше за
   // рендер: межі читаються звідси, а не зі стану.
   const latest = useRef(draft)
+  // Не в рендері: рендер, який React відкинув, забрав би набране.
+  useLayoutEffect(() => {
+    latest.current = draft
+  }, [draft])
   const keep = (next: Draft) => {
     latest.current = next
     setDraft(next)
@@ -87,9 +92,7 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
     setGiven(keyOf(value))
     setDates(!("named" in value))
     setReversed(false)
-    const next = draftOf(value, resolved)
-    latest.current = next
-    setDraft(next)
+    setDraft(draftOf(value, resolved))
   }
 
   const commit = () => {
@@ -140,6 +143,8 @@ export function PeriodPicker(props: PeriodPickerProps): ReactElement {
           disabled,
           value: draft[name],
           onChange: (next, unfinished) => {
+            // Попередня відмова була про інші межі.
+            setReversed(false)
             const rest = { ...latest.current.unfinished }
             delete rest[name]
             keep({

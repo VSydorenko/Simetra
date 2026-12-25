@@ -512,9 +512,11 @@
 
   /*
    * `clip`, а не `hidden`: із `hidden` слот сам став би областю прокрутки, і
-   * закріплена в рядку комірка поїхала б разом із рядком.
+   * закріплена в рядку комірка поїхала б разом із рядком. `flow-root` — бо
+   * `clip` не тримає зовнішнього відступу вмісту, і той зсунув би слот.
    */
   .simetra-virtual__slot {
+    display: flow-root;
     height: var(--spacing-row);
     overflow: clip;
   }
@@ -896,6 +898,7 @@
     min-width: 0;
   }
 
+  .simetra-result__title,
   .simetra-result__text,
   .simetra-result__open {
     overflow: hidden;
@@ -969,9 +972,27 @@
     font-size: var(--text-sm);
   }
 
-  /* Вузький контейнер: закріплено лише першу колонку, інакше даним немає місця */
+  /*
+   * Усі колонки груп закріплено, лише коли поруч із ними видно ще одну колонку
+   * даних; інакше — тільки першу. Межа — ширина груп, їх не більше за
+   * `GROUP_BY_MAX`, плюс 219 px.
+   */
   @container simetra-result (max-width: 619px) {
     .simetra-result__cell[data-group]:nth-child(n + 2) {
+      position: static;
+    }
+  }
+
+  @container simetra-result (max-width: 819px) {
+    .simetra-result__grid[data-groups="3"]
+      .simetra-result__cell[data-group]:nth-child(n + 2) {
+      position: static;
+    }
+  }
+
+  @container simetra-result (max-width: 1019px) {
+    .simetra-result__grid[data-groups="4"]
+      .simetra-result__cell[data-group]:nth-child(n + 2) {
       position: static;
     }
   }

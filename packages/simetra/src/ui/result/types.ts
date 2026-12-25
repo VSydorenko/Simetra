@@ -47,7 +47,10 @@ export interface ResultColumn {
 }
 
 export interface ResultTableRow {
-  /** The same for the same row of every result: collapsing is remembered by it. */
+  /**
+   * Its own for every row of a result, and the same for the same row of the next
+   * one: collapsing is remembered by it. A repeated key throws.
+   */
   readonly key: string
   /**
    * The chain of groups from the root: `groups[i]` stands in `groupColumns[i]`,

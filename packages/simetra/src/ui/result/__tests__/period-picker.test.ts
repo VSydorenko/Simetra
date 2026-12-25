@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
-import { createElement, useState } from "react"
+import { createElement, startTransition, Suspense, use, useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { PeriodSelection } from "simetra/model"
 import { MessagesProvider } from "../../messages"
@@ -140,6 +140,61 @@ describe("PeriodPicker: dates", () => {
     expect(shown()).toEqual(["2026-01-10", "2026-01-31"])
     put({ from: "2026-05-01", to: null })
     expect(shown()).toEqual(["2026-05-01", ""])
+  })
+
+  it("an unfinished date after reversed ones says its own reason only", () => {
+    const { c, given, inputs, type, leave, error } = mount(JANUARY)
+    type(0, "2026-03-01")
+    leave(0)
+    expect(error()).toBe(en["value.periodReversed"])
+    Object.defineProperty(inputs()[1]!, "validity", {
+      value: { badInput: true },
+    })
+    type(1, "")
+    leave(1)
+    expect(error()).toBe("")
+    const reason = c.querySelector(
+      `[id="${inputs()[1]!.getAttribute("aria-describedby")}"]`
+    )
+    expect(reason?.textContent).toBe(en["value.dateUnfinished"])
+    expect(given).not.toHaveBeenCalled()
+  })
+
+  // React відкинув рендер з іншим значенням: набране ще на екрані, тож діє воно.
+  it("a render React dropped does not take the typed date", () => {
+    const given = vi.fn()
+    let move = () => {}
+    const never = new Promise<void>(() => {})
+    function Later(props: { wait: boolean }) {
+      if (props.wait) use(never)
+      return null
+    }
+    function Host() {
+      const [moved, setMoved] = useState(false)
+      move = () => setMoved(true)
+      return createElement(
+        Suspense,
+        null,
+        createElement(PeriodPicker, {
+          label: "Period",
+          value: moved ? { from: "2026-05-01", to: null } : JANUARY,
+          onChange: given,
+        }),
+        createElement(Later, { wait: moved })
+      )
+    }
+    const { container } = render(
+      createElement(MessagesProvider, { locale: "en" }, createElement(Host))
+    )
+    const input = container.querySelector<HTMLInputElement>("input[type=date]")!
+    act(() => void fireEvent.change(input, { target: { value: "2026-01-10" } }))
+    act(() => startTransition(() => move()))
+    expect(input.value).toBe("2026-01-10")
+    act(() => void fireEvent.blur(input))
+    expect(given).toHaveBeenCalledExactlyOnceWith({
+      from: "2026-01-10",
+      to: "2026-01-31",
+    })
   })
 
   it("a draft goes with the picker", () => {

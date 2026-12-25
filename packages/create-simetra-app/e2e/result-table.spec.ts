@@ -48,6 +48,49 @@ createRoot(document.getElementById("table")).render(
 createRoot(document.getElementById("period")).render(createElement(Period))
 `
 
+const MORE = `
+import { createElement as h, useState } from "react"
+import { createRoot } from "react-dom/client"
+import { ResultTable, VirtualList } from "simetra/ui"
+
+const text = (value) => ({ type: "text", text: value })
+const column = (id) => ({ id, title: id, align: "start" })
+createRoot(document.getElementById("paragraphs")).render(
+  h(VirtualList, {
+    rows: Array.from({ length: 200 }, (_, i) => ({ key: "p" + i })),
+    height: 320,
+    renderRow: (row) => h("p", null, row.key),
+  })
+)
+createRoot(document.getElementById("four")).render(
+  h(ResultTable, {
+    label: "Four groups",
+    groupColumns: ["a", "b", "c", "d"].map(column),
+    columns: ["x", "y", "z"].map(column),
+    rows: [{
+      key: "r", groups: ["1", "2", "3", "4"].map(text),
+      cells: ["5", "6", "7"].map(text),
+    }],
+    state: { type: "ready" }, height: 200,
+  })
+)
+function Pages() {
+  const [page, setPage] = useState(1)
+  return h(ResultTable, {
+    label: "Pages", groupColumns: [], columns: [column("n")],
+    rows: Array.from({ length: 50 }, (_, i) => ({
+      key: page + "-" + i, groups: [], cells: [text(page + "-" + i)],
+    })),
+    state: { type: "ready" }, height: 200,
+    paging: {
+      hasPrevious: page > 1, hasNext: true, atLimit: false,
+      onPrevious: () => setPage(page - 1), onNext: () => setPage(page + 1),
+    },
+  })
+}
+createRoot(document.getElementById("pages")).render(h(Pages))
+`
+
 let script: Promise<string> | undefined
 
 async function open(page: Page, width: number): Promise<Locator> {
@@ -239,4 +282,45 @@ test("a half-typed date is refused, an emptied one opens the bound", async ({
   expect(await state()).toEqual({ value: "", unfinished: false })
   await input.blur()
   expect(await given()).toEqual([{ from: null, to: "2026-12-31" }])
+})
+
+test("margins, many groups and pages", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.setContent(
+    `<style>${await compileCss(PLATFORM)}</style><div id="paragraphs"></div>` +
+      `<div id="four" style="width: 800px"></div><div id="pages"></div>`
+  )
+  await page.addScriptTag({ content: await pageScript(MORE) })
+
+  // Зовнішній відступ вмісту рядка не сміє зсунути слот: лік іде за висотою.
+  const paragraphs = page.locator("#paragraphs [data-scroll=list]")
+  await expect(paragraphs.locator("[data-row-key=p3]")).toBeAttached()
+  expect(
+    await paragraphs.evaluate((node) => {
+      const top = node.getBoundingClientRect().top
+      return [...node.querySelectorAll("[data-row-key]")]
+        .slice(0, 4)
+        .map((slot) => slot.getBoundingClientRect().top - top)
+    })
+  ).toEqual([0, 40, 80, 120])
+
+  // Чотири закріплені колонки зайняли б усі 800 px: даних не було б видно ніде.
+  const four = page.locator("#four [data-scroll=list]")
+  await four.evaluate((node) => {
+    node.scrollLeft = node.scrollWidth
+  })
+  const seen = await layout(four)
+  expect(seen.row.map((cell) => cell.onTop).slice(-3)).toEqual([
+    ...[true, true, true],
+  ])
+  expect(seen.row[0]!.left).toBe(0)
+
+  const pages = page.locator("#pages [data-scroll=list]")
+  await pages.evaluate((node) => {
+    node.scrollTop = node.scrollHeight
+  })
+  await expect(page.locator('#pages [data-row-key="1-49"]')).toBeAttached()
+  await page.locator("#pages").getByRole("button", { name: "Next" }).click()
+  await expect(page.locator('#pages [data-row-key="2-0"]')).toBeInViewport()
+  expect(await pages.evaluate((node) => node.scrollTop)).toBe(0)
 })

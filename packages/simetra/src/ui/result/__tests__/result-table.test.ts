@@ -142,13 +142,24 @@ describe("only the rows of this render are on the screen", () => {
   })
 })
 
+it("refuses rows with one key: React would leave the withdrawn one on the screen", () => {
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => {})
+  try {
+    const twice = [report.rows[1]!, report.rows[1]!]
+    expect(() => mount({ ...report, rows: twice })).toThrow(
+      "[result-table.repeated-key]"
+    )
+  } finally {
+    quiet.mockRestore()
+  }
+})
+
 describe("cells", () => {
   it("shows a number as it came, past the precision of a JS number too", () => {
     const { row } = mount(register)
     expect(row('["r-1",1]').textContent).toContain(
       "12345678901234567890.123456789"
     )
-    expect(row('["r-2",1]').textContent).toContain("0")
   })
 
   it("tells zero, an empty value, an unknown one, a closed one and every missing one apart", () => {
@@ -205,6 +216,15 @@ describe("cells", () => {
   })
 })
 
+it("a title cut by its column can be read whole", () => {
+  const { c } = mount(report)
+  const titles = [
+    ...c.querySelectorAll<HTMLElement>(".simetra-result__title"),
+  ].map((e) => [e.textContent, e.title])
+  expect(titles).toHaveLength(6)
+  for (const [shown, whole] of titles) expect(whole).toBe(shown)
+})
+
 describe("levels", () => {
   const all = report.rows.map((row) => row.key)
 
@@ -246,6 +266,15 @@ describe("levels", () => {
       rows: [report.rows[0]!, added, ...report.rows.slice(1)],
     })
     expect(keys()).toEqual(["total", "w-0", "w-1", "w-2", "w-2/-", "s-3"])
+  })
+
+  it("only the group of the row itself collapses, not a repeated parent", () => {
+    const { row } = mount(report)
+    const toggles = (key: string) =>
+      row(key).querySelectorAll("[aria-expanded][aria-label]").length
+    expect(
+      ["total", "w-1", "w-1/g-1", "w-1/g-1/b-1", "w-1/g-2"].map(toggles)
+    ).toEqual([0, 1, 1, 0, 0])
   })
 
   it("flat rows are a grid without levels", () => {
