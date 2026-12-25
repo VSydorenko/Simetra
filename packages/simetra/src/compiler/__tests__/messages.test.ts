@@ -2374,6 +2374,18 @@ describe("messages catalog", () => {
       { kind: "Catalog", name: "Membership", objectId: "m-1" },
     ],
     [
+      "plan.kind-label-reused",
+      {
+        kind: "Catalog",
+        name: "Offer",
+        objectId: "o-2",
+        label: "deal",
+        previousKind: "Document",
+        previousName: "Deal",
+        previousId: "o-1",
+      },
+    ],
+    [
       "plan.rights-orphans",
       { customRoles: "r1, d1", assignments: "a1", more: 3 },
     ],

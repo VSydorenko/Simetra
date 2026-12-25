@@ -712,7 +712,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         const again = settleTarget(s, f, outcome, failure, {
           tabHidden: ctx.tabHidden,
           ...(entry.report === undefined ? {} : { report: entry.report }),
-          ...(outcome === "applied" ? { covered: coveredBy(s) } : {}),
+          // Сторінка підтверджує лише себе: ключ шапки вигляд тримає, та її
+          // відповідь шапки могла не нести (спека ядра §5.2).
+          ...(outcome === "applied" && f.kind !== "page"
+            ? { covered: coveredBy(s) }
+            : {}),
         })
         if (outcome === "applied") verdict.again = again
       },
