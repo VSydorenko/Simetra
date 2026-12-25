@@ -1323,10 +1323,14 @@ describe("useCardDraft — перечитування і відмова стан
     expect(storeAhead(o.c)).toBeNull()
     expect(button(o.c, "action.refreshCard")).toBeUndefined()
     gate.failing = false
+    // Новіша шапка приходить на одне читання раніше, ніж картка знімає збій:
+    // його знімає перечитування ключа, яке йде слідом.
     await act(() =>
-      vi.waitFor(() => expect(storeAhead(o.c)).not.toBeNull(), 10_000)
+      vi.waitFor(() => {
+        expect(storeAhead(o.c)).not.toBeNull()
+        expect(o.c.querySelector("[data-error]")).toBeNull()
+      }, 10_000)
     )
-    expect(o.c.querySelector("[data-error]")).toBeNull()
     expect(button(o.c, "action.refreshCard")).toBeUndefined()
     expect(input(o.c, "title")?.value).toBe("mine")
     expect(button(o.c, "action.save")?.disabled).toBe(false)
