@@ -3,6 +3,7 @@ import {
   CommandFailure,
   LIMIT_REASONS,
   REOPEN_WITHOUT_POST,
+  UUID_TEXT,
   catalogIndex,
   encodeRow,
   errorToWire,
@@ -77,6 +78,11 @@ import type { Key, ObjectName, ServerRow, Values } from "../types"
  */
 
 type RunRequest = Parameters<ServerPort["run"]>[0]
+/** Операції, які фейк виконує. */
+type ServedOperation = Extract<
+  Operation,
+  { action: "create" | "update" | "markDeletion" | "post" | "unpost" }
+>
 
 /** An object as the fake takes it: a reference or `"<kind>.<name>"`. */
 export type FakeObject = MetadataRef | ObjectName
@@ -886,6 +892,34 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     }
   }
 
+  // Масив ТЧ — повна заміна: рядок поза масивом зникає (`server-command.md` «Повні масиви ТЧ»). Наявний
+  // рядок зберігає колонку, якої елемент не несе, як `UPDATE` ядра бази.
+  const writeSections = (
+    object: MetadataRef,
+    owner: Key,
+    version: number,
+    sections: Readonly<Record<string, readonly Values[]>> = {}
+  ) => {
+    const entry = entryOf(object)
+    for (const [section, rows] of Object.entries(sections)) {
+      const id = linesId(nameOf(entry), owner, section)
+      const history = lines.get(id) ?? []
+      const keyName = entry.tabularSections.find(
+        (t) => t.name === section
+      )!.keyName
+      const before = (history.length > 0 ? valueAt(history, clock) : null) ?? []
+      history.push({
+        at: version,
+        value: rows.map((line) => ({
+          ...before.find((old) => old[keyName] === line[keyName]),
+          ...line,
+        })),
+      })
+      lines.set(id, history)
+      rollback.push(() => history.pop())
+    }
+  }
+
   /**
    * Запис `create`: id дає клієнт, а для кореня виду скоупу — сервер (спека
    * П4 §6.13). `creatorMember` лише приймається (мапінг дроту пускає його
@@ -906,6 +940,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       // Як ядро запису: другого рядка ключ не дає.
       throw new CommandFailure({ code: "command.conflict", reason: "exists" })
     const version = write(op.object, id, { ...op.values })
+    writeSections(op.object, id, version, op.tabularSections)
     return answerOf(op.object, id, version, "create", null)
   }
 
@@ -1029,20 +1064,46 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     if (request.kernels[entry.id] !== entry.kernelHash) {
       throw new CommandFailure({ code: "command.stale-client" })
     }
+    if (!("tabularSections" in op) || op.tabularSections === undefined)
+      return op as ServedOperation
+    const tabularSections: Record<string, Values[]> = {}
     // Рядок ТЧ сервер звіряє з ключами вставки (ключ і реквізити з `insert`,
     // `server/compatibility.ts`): інша колонка — застарілий клієнт.
-    for (const [name, rows] of Object.entries(
-      "tabularSections" in op ? (op.tabularSections ?? {}) : {}
-    )) {
+    for (const [name, rows] of Object.entries(op.tabularSections)) {
       const section = entry.tabularSections.find((t) => t.name === name)!
       const allowed = new Set(sectionLineFields(section).map((f) => f.name))
       if (rows.some((line) => Object.keys(line).some((f) => !allowed.has(f))))
         throw new CommandFailure({ code: "command.stale-client" })
+      tabularSections[name] = keyedLines(name, section.keyName, rows)
     }
-    return op as Extract<
-      Operation,
-      { action: "create" | "update" | "markDeletion" | "post" | "unpost" }
-    >
+    return { ...op, tabularSections } as ServedOperation
+  }
+
+  /**
+   * Ключі рядків ТЧ за правилом сервера: форму судить `encodeRows`
+   * (`server/values.ts`), повтор — ядро `save` як uuid, а Postgres віддає
+   * ключ малими літерами.
+   */
+  const keyedLines = (
+    section: string,
+    keyName: string,
+    rows: readonly Values[]
+  ): Values[] => {
+    const refuse = (path: string) =>
+      new CommandFailure({
+        code: "command.invalid",
+        path,
+        pathKind: "attribute",
+      })
+    const keyed = rows.map((line, at) => {
+      const key = line[keyName]
+      if (typeof key !== "string" || !UUID_TEXT.test(key))
+        throw refuse(`${section}.${at}.${keyName}`)
+      return { ...line, [keyName]: key.toLowerCase() }
+    })
+    if (new Set(keyed.map((line) => line[keyName])).size < keyed.length)
+      throw refuse(section)
+    return keyed
   }
 
   /** Одна операція пакета: звірка версії й стану, потім запис. */
@@ -1122,25 +1183,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       // Повторне відкриття: проводить знову `post` далі в пакеті.
       ...(posted ? { [column]: false } : {}),
     })
-    // Масив ТЧ — повна заміна: рядок поза масивом зникає (`server-command.md` «Повні масиви ТЧ»). Наявний
-    // рядок зберігає колонку, якої елемент не несе, як `UPDATE` ядра бази.
-    for (const [section, rows] of Object.entries(op.tabularSections ?? {})) {
-      const id = linesId(nameOf(entry), op.id, section)
-      const history = lines.get(id) ?? []
-      const keyName = entry.tabularSections.find(
-        (t) => t.name === section
-      )!.keyName
-      const before = (history.length > 0 ? valueAt(history, clock) : null) ?? []
-      history.push({
-        at: version,
-        value: rows.map((line) => ({
-          ...before.find((old) => old[keyName] === line[keyName]),
-          ...(line as Values),
-        })),
-      })
-      lines.set(id, history)
-      rollback.push(() => history.pop())
-    }
+    writeSections(op.object, op.id, version, op.tabularSections)
     return answerOf(
       op.object,
       op.id,

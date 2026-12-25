@@ -259,4 +259,70 @@ describe("a lost answer of a posting command of the client", () => {
     expect(await stored()).toEqual(once)
     data.dispose()
   })
+
+  it("[create, post] with lines: the repeat with the same keys is refused exists; each line and movement is there once", async () => {
+    const { data, writer, runs, port } = client("w")
+    const place = await region()
+    const key = randomUUID()
+    const { keyName } = objectOf(env, REPORT).tabularSections.find(
+      (s) => s.name === "lines"
+    )!
+    const lines = ["10", "5"].map((spent) => ({
+      [keyName]: randomUUID(),
+      spent,
+      region: place,
+    }))
+    const make = () =>
+      writer.perform(
+        "Document.TaskReport",
+        "post",
+        { new: true, key },
+        {
+          values: { org: env.users.org, date: "2031-01-01T00:00:00.000Z" },
+          tabularSections: { lines },
+        }
+      ).settled
+    // Усе — за власним `Region`: другий документ чи рядок теж потрапив би сюди.
+    const stored = () =>
+      Promise.all([
+        text(
+          "SELECT count(*) || ':' || bool_and(posted) AS v FROM public.task_report WHERE id IN (SELECT parent_id FROM public.task_report_lines WHERE region_id = $1)",
+          place
+        ),
+        text(
+          "SELECT string_agg(id || '=' || spent, ' ' ORDER BY line_number) AS v FROM public.task_report_lines WHERE region_id = $1",
+          place
+        ),
+        text(
+          "SELECT count(*) || ':' || sum(hours) AS v FROM public.task_hours WHERE region_id = $1",
+          place
+        ),
+        text(
+          "SELECT sum(hours)::text AS v FROM public.task_hours_totals WHERE region_id = $1",
+          place
+        ),
+      ])
+    port.lose = true
+    expect(await make()).toMatchObject({
+      ok: false,
+      error: { fate: "unknown" },
+    })
+    expect(runs.map((run) => run.batch?.map((op) => op.action))).toEqual([
+      ["create", "post"],
+    ])
+    const once = [
+      "1:true",
+      `${lines[0]![keyName]}=10.0000 ${lines[1]![keyName]}=5.0000`,
+      "2:15.00",
+      "15.00",
+    ]
+    expect(await stored()).toEqual(once)
+    expect(await make()).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "exists" },
+    })
+    expect(runs).toHaveLength(2)
+    expect(await stored()).toEqual(once)
+    data.dispose()
+  })
 })
