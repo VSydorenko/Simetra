@@ -47,6 +47,20 @@
       "grant": {
         "objects": [
           {
+            "kind": "Catalog",
+            "name": "Client"
+          }
+        ],
+        "actions": [
+          "read"
+        ],
+        "extent": "any"
+      }
+    },
+    {
+      "grant": {
+        "objects": [
+          {
             "kind": "AccumulationRegister",
             "name": "Stock"
           }
