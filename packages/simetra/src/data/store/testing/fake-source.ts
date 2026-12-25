@@ -201,7 +201,9 @@ export interface FakeSource {
    * is served whole or not at all; an operation without `expectedVersion`
    * takes the version the earlier one left on its key. An object whose
    * catalog entry has the `post` operation is posted and unposted by the state
-   * rules of the server; its movements are not modelled.
+   * rules of the server: `markDeletion` with `mark: true` of a posted row also
+   * unposts it, in the same operation, and with `mark: false` is refused
+   * `posted`; its movements are not modelled.
    */
   readonly server: Omit<ServerPort, "run"> & {
     run(request: RunRequest): Promise<unknown>

@@ -1,4 +1,6 @@
 import {
+  SIGNAL_INVALIDATE_FUNCTION_NAME,
+  SIGNAL_MODE_SETTING,
   runtimeCatalogSchema,
   type ObjectModule,
   type HookOperation,
@@ -297,6 +299,34 @@ describe("markDeletion of a document unposts it itself (#1409)", () => {
       { id: ID, version: 12, operation: "markDeletion" },
     ])
     expect(changes).toHaveLength(1)
+  })
+
+  // Скасування — сигнальна фаза (docs/architecture/realtime.md «Злиття»), хоч
+  // запису в наборі змін і не дає: на порозі 1 режим злиття вмикає вже воно,
+  // тож пару повідомляє `invalidate` після ядра позначки.
+  it("the unposting counts as a signal phase, the lock does not", async () => {
+    const w = world({ version: 10, posted: true })
+    const { db, runtime } = await setup(w.override, {
+      catalog: docCatalog,
+      signalMergeThreshold: 1,
+    })
+    await runtime.run(session, act("markDeletion", 10))
+    const order = phases(db).flatMap(({ text }) => {
+      const kernel = /"public"\."doc_(\w+)"/.exec(text)?.[1]
+      if (kernel !== undefined) return [kernel]
+      if (text.includes(SIGNAL_MODE_SETTING)) return ["merge"]
+      return text.includes(SIGNAL_INVALIDATE_FUNCTION_NAME)
+        ? ["invalidate"]
+        : []
+    })
+    expect(doc.signal).toBe(true)
+    expect(order).toEqual([
+      "mark_lock",
+      "unpost",
+      "merge",
+      "mark_deletion",
+      "invalidate",
+    ])
   })
 
   it("an unposted row: the lock, then the mark", async () => {
