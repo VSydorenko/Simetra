@@ -155,13 +155,15 @@ export async function mount(options: Options = {}) {
   const host: {
     show?: (next: boolean) => void
     open?: (next: string | null) => void
+    aim?: (next: string) => void
   } = {}
   function Host() {
     const [listed, show] = useState(options.listed !== false)
     const [id, open] = useState(
       options.opened === undefined ? null : key(options.opened)
     )
-    Object.assign(host, { show, open })
+    const [target, aim] = useState(TARGET)
+    Object.assign(host, { show, open, aim })
     seen.doc = useSettingsDocument({ kind: NOTE, id })
     seen.states.push(seen.doc.state)
     seen.actions = useSettingsDocumentActions()
@@ -169,7 +171,7 @@ export async function mount(options: Options = {}) {
     if (!listed) return null
     if (options.chosen === true)
       return createElement(DefaultVariant, {
-        target: TARGET,
+        target,
         children: (choice) => {
           seen.choice = choice
           return null
@@ -219,6 +221,11 @@ export async function mount(options: Options = {}) {
     },
     show: async (next: boolean) => {
       await act(async () => host.show!(next))
+      await flush()
+    },
+    /** Той самий екран для іншої цілі (типовий варіант). */
+    aim: async (next: string) => {
+      await act(async () => host.aim!(next))
       await flush()
     },
     open: async (n: number | null) => {

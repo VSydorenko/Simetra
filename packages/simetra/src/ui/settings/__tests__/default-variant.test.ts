@@ -7,6 +7,9 @@ import {
   key,
   settle,
 } from "../../../data/store/__tests__/core-support"
+import { runtimeHandleOf } from "../../../data/runtime/handle"
+import { staleKernel } from "../../../data/store/testing/server-transport"
+import { VARIANTS_ID } from "../../../compiler/__tests__/fixtures/personal-variants"
 import { OBJECT } from "./documents.support"
 import {
   OTHER,
@@ -249,6 +252,52 @@ describe("clearing the default variant", () => {
       error: { code: "command.unavailable" },
     })
     expect(marked(o, 1)).toEqual([false])
+  })
+
+  it("a call whose target was changed before the list was read is refused", async () => {
+    const o = await withDefaults([1, chosen("a")])
+    o.fake.hold = isPage
+    const pending = o.choose((c) => c.clear())
+    await held(o)
+    o.fake.hold = undefined
+    await o.aim(OTHER)
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: { code: "command.unavailable" },
+    })
+    expect(marked(o, 1)).toEqual([false])
+  })
+
+  // Перелік несумісного об'єкта не читається, тож порожній він нічого не каже.
+  it("a build the server no longer accepts is refused, not told there is nothing to clear", async () => {
+    const o = await mount()
+    staleKernel(o.fake, VARIANTS_ID)
+    await act(async () => {
+      runtimeHandleOf(o.runtime).core!.requestVersion()
+      await settle(1_000)
+    })
+    expect(current(o)).toMatchObject({ state: "failed" })
+    expect(await o.choose((c) => c.clear())).toMatchObject({
+      ok: false,
+      error: { code: "command.stale-client" },
+    })
+  })
+
+  it("a reading that began before the call is not taken for a new one", async () => {
+    const o = await withDefaults([1, chosen("a")])
+    await o.show(false)
+    o.fake.hold = isPage
+    await o.show(true)
+    expect(o.fake.pending).toHaveLength(1)
+    const pending = o.choose((c) => c.clear())
+    await settle(50)
+    o.fake.take().answer()
+    o.seed(2, chosen("newer"))
+    await held(o)
+    o.fake.hold = undefined
+    o.fake.deliverAll()
+    expect(await pending).toEqual({ ok: true })
+    expect(marked(o, 1, 2)).toEqual([true, true])
   })
 
   it("marks every document, the one in force last", async () => {
