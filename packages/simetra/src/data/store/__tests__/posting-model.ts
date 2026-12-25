@@ -287,6 +287,10 @@ export async function runPosting(steps: readonly PostingStep[]) {
         : {}),
       ...("mark" in wire ? { mark: wire.mark } : {}),
     }))
+    // Склад за рядком, старішим за версію викликача, — за станом, якого вже
+    // немає: спершу перечитування.
+    if (call.action === "update" && (over?.version ?? 0) < call.sends)
+      flag(`${at}: composed over version ${over?.version}, sends ${call.sends}`)
     const want = expected(call, over)
     if (JSON.stringify(got) !== JSON.stringify(want))
       flag(`${at}: sent ${JSON.stringify(got)}, not ${JSON.stringify(want)}`)

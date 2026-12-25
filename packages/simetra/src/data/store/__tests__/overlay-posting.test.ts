@@ -18,6 +18,7 @@ import {
 import {
   EPOCH,
   K,
+  OTHER_EPOCH,
   cardOf,
   harness,
   rowOf,
@@ -200,6 +201,31 @@ describe("the package is built at the start of the attempt", () => {
     expect(await codeOf(save)).toBe("ok")
     expect(readsOf(h.fake, TASK).filter(isCard)).toHaveLength(1)
     expect(h.port.requests.map(actionsOf)).toEqual([["update", "post"]])
+  })
+
+  // Сховище ще тримає проведений рядок, а викликач назвав новішу версію, де
+  // проведення вже скасовано: склад за старим рядком провів би документ знову.
+  it("a stored row older than the version of the caller is read again first", async () => {
+    const t = await opened(true)
+    const version = t.fake.edit(TASK, K, { posted: false })
+    const save = t.perform(
+      "update",
+      { title: "new" },
+      { key: K, expectedVersion: version }
+    )
+    expect(await codeOf(save)).toBe("ok")
+    expect(t.wire()).toEqual([["update"]])
+    expect(t.stored().values).toMatchObject({ title: "new", posted: false })
+  })
+
+  // Після відновлення бази номери починаються спочатку: більший номер старої
+  // епохи не означає новішого рядка, і перечитування його ніколи не наздожене.
+  it("a higher version of another epoch is an honest conflict, not a missing row", async () => {
+    const t = await opened(true)
+    const at = { key: K, expectedVersion: 50, versionEpoch: OTHER_EPOCH }
+    const save = t.perform("update", { title: "new" }, at)
+    expect(await codeOf(save)).toBe("command.conflict")
+    expect(t.stored().values).toMatchObject({ title: "t1", posted: true })
   })
 
   it("no row in the answer: failed without a run", async () => {
@@ -496,6 +522,39 @@ describe("post of a new row", () => {
       expect(await codeOf(made)).toBe("ok")
       expect(statusOf(refused).state, older).toBe("settled")
     }
+  })
+})
+
+describe("access lost while a package is in flight", () => {
+  it("the answer gives no row of any operation, and the view shows no values", async () => {
+    const t = await opened(false)
+    t.port.hold = true
+    const post = t.perform("post", { title: "new" })
+    await settle()
+    t.core.commit((w) => w.purge(TASK, { scope: S }), t.core.token())
+    t.port.release()
+    const result = await post.settled
+    await settle()
+    expect(result).toMatchObject({ ok: true, rows: [undefined, undefined] })
+    expect(result.ok && result.writtenVersions).toHaveLength(2)
+    const row = t.card.getSnapshot().rows[0]
+    expect(row === undefined || !("values" in row)).toBe(true)
+  })
+
+  it("a closed runtime drops the mutation, its fate unknown", async () => {
+    const t = await opened(false)
+    t.port.hold = true
+    const post = t.perform("post", { title: "new" })
+    await settle()
+    t.core.close("disposed")
+    expect(await post.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.unavailable", fate: "unknown" },
+    })
+    expect(statusOf(post).state).toBe("dropped")
+    t.port.release()
+    await settle()
+    expect(statusOf(post).state).toBe("dropped")
   })
 })
 

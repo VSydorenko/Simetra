@@ -33,7 +33,12 @@ import {
   type PerformableAction,
 } from "./command-package"
 import { NO_DEFECTS, type Defects } from "./defects"
-import { heldEpoch, isVersionEpoch, markedSince } from "./epoch"
+import {
+  differentEpochs,
+  heldEpoch,
+  isVersionEpoch,
+  markedSince,
+} from "./epoch"
 import {
   outside,
   outsideStatus,
@@ -92,7 +97,7 @@ interface Base {
   readonly version: number
   /** The version epoch `version` belongs to; `null` — not known. */
   readonly epoch: string | null
-  /** Підтверджені значення рядка; `undefined` — підтвердженого рядка немає. */
+  /** Підтверджені значення рядка, не старішого за версію викликача; `undefined` — такого немає. */
   readonly row?: Values
 }
 
@@ -1585,7 +1590,14 @@ export function createOverlay(deps: {
       epoch: entry.callEpoch,
     }
     if (row === undefined) return caller
-    if (entry.cells.size === 0) return { ...caller, row: row.values }
+    // Рядок, старіший за версію викликача, — стан, якого вже немає: пакет за ним
+    // провів би документ, проведення якого тим часом скасовано. Номери різних
+    // епох не порівнянні, тож їх судить сервер: він відмовить за епохою.
+    if (entry.cells.size === 0)
+      return row.version < entry.expectedVersion &&
+        !differentEpochs(row.versionEpoch, entry.callEpoch)
+        ? caller
+        : { ...caller, row: row.values }
     let checked = 0
     for (const [field, cell] of entry.cells) {
       if (!Object.hasOwn(row.values, field) || !fresh(field)) continue
