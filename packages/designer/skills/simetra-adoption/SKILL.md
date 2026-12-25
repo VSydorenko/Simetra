@@ -15,8 +15,8 @@ Adoption is a one-time onboarding: the database already exists, and the
 metadata is derived from it. `introspect` reads the database into metadata;
 `diff` compares the database with the metadata through a throwaway shadow
 database. Neither ever writes to the database. Run the CLI from the project root
-as `pnpm exec simetra …`; every command defaults to `./metadata`. The same tools
-are served by `simetra mcp` with the same input.
+as `pnpm exec simetra …`; every command defaults to `./metadata`. The same tools are served by `simetra mcp` with the same input.
+After a platform upgrade regenerate the catalogs (`pnpm generate` of the template) and apply the schema (`simetra plan`, `simetra apply`): a catalog without the project `timezone` is refused.
 
 ## The connection
 
@@ -491,8 +491,8 @@ export const Route = createFileRoute("/clients/$id")(entityCardRoute(Client))
   tabular sections for the `id` path parameter and renders `CardHost`. Both
   set `ssr: true`, so the first paint already carries the user's own rows.
 - `entityListRoute(entity, { where, orderBy, include })`: `where` is constant; one per user
-  takes your own route: the same `where` in `listQuery` and `ListHost`, context `selectedScope`
-  in `listQuery`. One scope of many: `{ <kind>: <key> }` in `SelectedScopeProvider` and there.
+  takes your own route: the same `where` in `listQuery(entry, catalogIndex(catalog.objects), …)`
+  and `ListHost`, context `selectedScope` in `listQuery`. One scope of many: `{ <kind>: <key> }` in `SelectedScopeProvider` and there.
 - Do not add a data-fetching loader, a query or a store by hand: the data
   runtime of the request is already in the router context, and the route
   helpers use it.

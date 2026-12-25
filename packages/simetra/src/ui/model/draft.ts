@@ -5,7 +5,6 @@ import {
   type MutationStatus,
   type RowMutation,
   type RowView,
-  type WritableAnswer,
 } from "simetra/data"
 import type { CommandError } from "simetra/model"
 import { valueShow, type ShowFacts, type ShownRow } from "./basis"
@@ -79,7 +78,7 @@ export type DraftEvent =
       /** The version the own write left, when known: from its result, not from a row. */
       readonly base: DraftBase | undefined
     }
-  /** «Overwrite»: the user accepted the shown server row as the new base. */
+  /** «Transfer my changes»: the user accepted the shown server row as the new base. */
   | { readonly type: "rebase"; readonly base: DraftBase }
   /** Drops every edit and starts a new generation. */
   | { readonly type: "reset" }
@@ -93,13 +92,14 @@ const pairOf = (
 })
 
 /** The pair as a whole: without a number an epoch is no base. */
-const baseOf = (
+export const draftBase = (
   version: number | undefined,
   versionEpoch: string | undefined
 ): DraftBase | undefined =>
   version === undefined ? undefined : pairOf(version, versionEpoch)
 
-const freshDraft = (generation: number): Draft => ({
+/** An empty draft of `generation`. */
+export const freshDraft = (generation: number): Draft => ({
   fields: {},
   base: undefined,
   revision: 0,
@@ -156,140 +156,6 @@ export function draftValues(draft: Draft): Record<string, unknown> {
   )
 }
 
-/** An edit of one field. */
-export interface DraftEdit {
-  readonly field: string
-  readonly value: unknown
-  /** The confirmed row version the user sees: the base of a new draft. */
-  readonly version: number | undefined
-  /** The row version epoch of {@link version}: `useRow().versionEpoch`. */
-  readonly versionEpoch: string | undefined
-  /** The answer of the core for this field: `useRow().fieldWritable(field)`. */
-  readonly writable: WritableAnswer
-  /** The codec refusal of the input, if any. */
-  readonly error?: CommandError
-}
-
-/** What an attempt of a draft writes. */
-export interface DraftWrite {
-  /** Every edited field. */
-  readonly values: Readonly<Record<string, unknown>>
-  /** The base of the draft: pass both, a number is comparable only within its epoch. */
-  readonly expectedVersion: number
-  /**
-   * Pass it on to the writer: without it the core falls back to the epoch of
-   * the stored row and may not see a foreign row of a new epoch, so the save
-   * would overwrite it. Absent only when the base has no epoch.
-   */
-  readonly versionEpoch?: string
-}
-
-/** One attempt of a draft: what it writes and which edits it carries. */
-export interface DraftAttempt {
-  readonly write: DraftWrite
-  /** An opaque mark for {@link DraftStore.confirmed}. */
-  readonly mark: object
-}
-
-/** Holds the edits of one draft; a transition is applied at once: the next call sees it. */
-export interface DraftStore {
-  /** An opaque snapshot, stable between transitions; read the draft through {@link view}. */
-  getState(): object
-  /** Calls `listener` after a change; returns the unsubscribe function. */
-  subscribe(listener: () => void): () => void
-  /** What a host may show and do now, over `facts`. */
-  view(facts: DraftFacts): DraftView
-  /**
-   * Records an edit and returns `"ok"`, or refuses it and returns the reason
-   * of {@link DraftEdit.writable}: the user does not see the value of this
-   * version, so a save over it could erase a newer value without `conflict`.
-   * Show the reason and take the edit again when the core answers `"ok"`. A
-   * field the draft already holds is always accepted: its base is as old as
-   * its value.
-   */
-  edit(edit: DraftEdit): WritableAnswer
-  /** An attempt leaves with every edit made so far; `undefined` — the draft has no base, nothing leaves. */
-  sent(): DraftAttempt | undefined
-  /**
-   * An attempt succeeded: drops the edits it carried. `version` and
-   * `versionEpoch` are the pair the write itself left: `writtenVersions` and
-   * `versionEpoch` of its `MutationResult`, never those of a row, which may
-   * already carry a change of another user. Without a `version` the base of
-   * the remaining edits does not move. A mark of another store changes
-   * nothing.
-   */
-  confirmed(
-    mark: object,
-    version: number | undefined,
-    versionEpoch: string | undefined
-  ): void
-  /**
-   * «Overwrite»: the user accepted the shown server row as the new base. Pass
-   * both fields of the row; `versionEpoch: undefined` only when the row has
-   * none.
-   */
-  rebase(row: {
-    readonly version: number
-    readonly versionEpoch: string | undefined
-  }): void
-  /** Drops every edit; an answer to an older attempt is ignored from now on. */
-  reset(): void
-}
-
-/** A store with an empty draft. */
-export function createDraftStore(): DraftStore {
-  let draft = freshDraft(0)
-  const listeners = new Set<() => void>()
-  // Ревізії спроби — поза міткою: форма стану чернетки не контракт (Р-475а-2б).
-  const attempts = new WeakMap<object, Pick<Draft, "generation" | "sent">>()
-  const apply = (event: DraftEvent) => {
-    const next = reduceDraft(draft, event)
-    if (next === draft) return
-    draft = next
-    for (const listener of [...listeners]) listener()
-  }
-  return {
-    getState: () => draft,
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => void listeners.delete(listener)
-    },
-    view: (facts) => draftView(draft, facts),
-    edit({ writable, version, versionEpoch, ...edit }) {
-      // Виняток — лише саме поле (#1156): інше поле чернетки могло взяти базою
-      // вже нову версію, значення якої для цього поля людина не бачила.
-      if (writable !== "ok" && !Object.hasOwn(draft.fields, edit.field))
-        return writable
-      apply({ type: "edit", ...edit, base: baseOf(version, versionEpoch) })
-      return "ok"
-    },
-    sent() {
-      const { base } = draft
-      if (base === undefined) return undefined
-      apply({ type: "sent" })
-      const { version: expectedVersion, ...epoch } = base
-      const mark = Object.freeze({})
-      attempts.set(mark, { generation: draft.generation, sent: draft.sent })
-      return {
-        write: { values: draftValues(draft), expectedVersion, ...epoch },
-        mark,
-      }
-    },
-    confirmed(mark, version, versionEpoch) {
-      const carried = attempts.get(mark)
-      if (carried !== undefined)
-        apply({
-          type: "confirmed",
-          ...carried,
-          base: baseOf(version, versionEpoch),
-        })
-    },
-    rebase: ({ version, versionEpoch }) =>
-      apply({ type: "rebase", base: pairOf(version, versionEpoch) }),
-    reset: () => apply({ type: "reset" }),
-  }
-}
-
 /** The mutation a draft shows: its own one, or the row's mutation. */
 export type ShownMutation = MutationStatus | RowMutation
 
@@ -344,7 +210,7 @@ export interface DraftView {
   /**
    * The confirmed version the draft is based on, with its epoch: those of the
    * row when the draft started. `expectedVersion` and `versionEpoch` of a
-   * save; the pair moves only with an own success or «Overwrite», never with
+   * save; the pair moves only with an own success or «Transfer my changes», never with
    * a newer store version. `undefined` without {@link shown}; the draft keeps
    * its base for the write.
    */
@@ -366,7 +232,10 @@ export interface DraftView {
    * with a `path` from the server.
    */
   readonly fieldErrors: Readonly<Record<string, CommandError>>
-  /** The refusal of the last save, when it has one. */
+  /**
+   * The refusal of the last save, when it has one; none once the field it is
+   * about was edited after that save.
+   */
   readonly error?: CardWriteError
   /** «Save» is allowed now. */
   readonly canSave: boolean
@@ -384,8 +253,6 @@ export interface DraftView {
    * base to wait for.
    */
   readonly serverRead: boolean
-  /** «Overwrite» is allowed now. */
-  readonly canOverwrite: boolean
   /**
    * `failed` without edits: the core gives a `retry` of the mutation of the
    * row, which this draft did not send. It sends the old values and needs no
@@ -453,10 +320,17 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   for (const [name, { error }] of Object.entries(draft.fields))
     if (error !== undefined) codecErrors[name] = error
   // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
-  const serverErrors =
+  // Правка після спроби знімає проблему поля з показу: сервер судив не її.
+  const field =
     failure?.code === "command.invalid" && failure.pathKind === "attribute"
-      ? { [failure.path]: failure }
-      : {}
+      ? failure.path
+      : undefined
+  const corrected =
+    field !== undefined && (draft.fields[field]?.revision ?? 0) > draft.sent
+  const serverErrors =
+    field === undefined || failure?.code !== "command.invalid" || corrected
+      ? {}
+      : { [field]: failure }
 
   const state: CardDraftState = show.state === "shown" ? attempt : show.state
 
@@ -481,7 +355,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   const newer =
     shown !== undefined && base !== undefined && rowNewerThanBase(shown, base)
   // `conflict` настає раніше за перечитування (оверлей T4 спершу віддає стан):
-  // доти сховище тримає базовий рядок, і «Перезаписати» взяло б стару базу.
+  // доти сховище тримає базовий рядок, і перенесення взяло б стару базу.
   // Без правок бази немає (відмову дала мутація рядка), тож і чекати нічого.
   const serverRead =
     state === "conflict" && shown !== undefined && (base === undefined || newer)
@@ -495,13 +369,13 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
       shown === undefined ? {} : { ...shown.values, ...draftValues(draft) },
     edited,
     fieldErrors: shown === undefined ? {} : { ...serverErrors, ...codecErrors },
-    ...(shown === undefined || failure === undefined ? {} : { error: failure }),
+    ...(shown === undefined || failure === undefined || corrected
+      ? {}
+      : { error: failure }),
     canSave,
     // У `saving` версію міг підняти власний запис; `conflict` каже це сам.
     storeAhead: newer && state !== "conflict" && state !== "saving",
     serverRead,
-    // «Перезаписати» шле правки чернетки: без них перезаписувати нічого.
-    canOverwrite: serverRead && canWrite && dirty,
     canRetry: state === "failed" && !dirty && actions.retry !== undefined,
     // Наслідок `unknown` невідомий: скидання викинуло б правки, яких на
     // сервері може не бути. Судить спроба, а не `state`: на `hidden` вона та сама.

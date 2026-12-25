@@ -32,9 +32,11 @@ import {
   taskValues,
 } from "../../../data/store/__tests__/core-support"
 import { createFakeSource } from "../../../data/store/testing/fake-source"
-import { writerOf } from "simetra/data"
+import { cardReader, writerOf } from "simetra/data"
 import { DataRuntimeProvider, type RowView } from "simetra/data/react"
 import {
+  catalogEntryAttribute,
+  catalogEntry,
   ORGANIZATION_ID,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
@@ -668,6 +670,55 @@ describe("ListHost", () => {
     vi.unstubAllGlobals()
   })
 
+  // #1437: власний рядок лягає й у список, що не завантажився. Край такого
+  // списку видно одразу, а сторінка від нього показала б частину як усе.
+  it("перше читання збійнуло: помилка лишається поряд із власним рядком, список сторінок не просить, «Повторити» читає з початку", async () => {
+    const { fake, runtime, catalog } = makeRuntime()
+    fake.epoch = "e".repeat(64)
+    seed(fake, 1, 6)
+    // Прочитаний рядок поруч: ядро вже знає епоху версій бази.
+    const off = cardReader(runtime, { object: TASK, id: key(6) }).subscribe(
+      () => {}
+    )
+    await flush()
+    fake.hold = () => true
+    const { container } = mount(createRuntimeHolder(runtime), catalog)
+    await flush()
+    act(() => fake.take().fail("command.unavailable"))
+    await flush()
+    fake.hold = undefined
+    const reads = fake.log.length
+    await act(async () => {
+      await writerOf(runtime).create(
+        TASK,
+        { org: S, title: "own" },
+        {
+          key: key(500),
+        }
+      ).settled
+    })
+    await flush()
+    expect(rowOf(container, 500)).not.toBeNull()
+    // Список коротший за область: браузер сам тримає прокрутку на нулі й
+    // показує край, а jsdom чекає події.
+    const area = container.querySelector<HTMLElement>("[data-scroll]")!
+    for (let i = 0; i < 3; i++) {
+      area.scrollTop = 0
+      fireEvent.scroll(area)
+      await flush()
+    }
+    const failed = () => container.querySelector("[data-error]")
+    expect(failed()?.getAttribute("data-error")).toBe("command.unavailable")
+    expect(fake.log).toHaveLength(reads)
+
+    fireEvent.click(button(panel(container), text("action.retry"))!)
+    await flush()
+    expect(failed()).toBeNull()
+    for (const n of [1, 2, 3, 4, 5, 6, 500])
+      expect(rowOf(container, n), String(n)).not.toBeNull()
+    off()
+  })
+
   it.each([
     ["несумісний клієнт", { code: "command.unavailable" }, true],
     [
@@ -1144,5 +1195,89 @@ describe("edgeLoader", () => {
     expect(view.loadBefore).toHaveBeenCalledOnce()
     expect(view.loadAfter).not.toHaveBeenCalled()
     expect(view.setVisibleRange).toHaveBeenCalled()
+  })
+})
+
+describe("межі include списку", () => {
+  const CLIENT = "Catalog.Client"
+  const clientId = "00000000-0000-4000-8000-000000000301"
+  const client = catalogEntry({
+    id: clientId,
+    name: "Client",
+    kindLabel: "client",
+    table: { schema: "public", name: "client" },
+    presentation: { attribute: "title" },
+    tabularSections: [],
+  })
+  const reference = (name: string, id: string, object = clientId) =>
+    catalogEntryAttribute({
+      id,
+      name,
+      column: `${name}_id`,
+      type: "Ref",
+      required: false,
+      maxLength: undefined,
+      ref: { object, constraint: `task_${name}_id_fkey` },
+    })
+  const many = Array.from(
+    { length: 17 },
+    (_, i) => `r${String(i + 1).padStart(2, "0")}`
+  )
+
+  it("17 посилань і ціль поза каталогом: список читається, решта — ключ, вигляду цілей немає", async () => {
+    const entry = {
+      ...task,
+      attributes: [
+        ...task.attributes,
+        reference(
+          "assignee",
+          "00000000-0000-4000-8000-000000000320",
+          "00000000-0000-4000-8000-000000000399"
+        ),
+        ...many.map((name, i) =>
+          reference(
+            name,
+            `00000000-0000-4000-8000-0000000005${String(i).padStart(2, "0")}`
+          )
+        ),
+      ],
+    }
+    const objects = [entry, ...OBJECTS.slice(1), client]
+    const harness = makeRuntime({ objects })
+    harness.fake.insert(CLIENT, {
+      ref: key(9),
+      org: S,
+      title: "Alpha",
+      notes: "",
+    })
+    // Ціль сімнадцятої колонки не приносить ніхто інший, тож будь-який вигляд
+    // цілі мусив би її прочитати: читання рахують вигляди без доступу до ядра.
+    harness.fake.insert(CLIENT, {
+      ref: key(7),
+      org: S,
+      title: "Beta",
+      notes: "",
+    })
+    seed(harness.fake, 1, 1)
+    harness.fake.edit(TASK, key(1), {
+      assignee: key(8),
+      ...Object.fromEntries(many.map((name) => [name, key(9)])),
+      r17: key(7),
+    })
+    const view = mount(
+      createRuntimeHolder(harness.runtime),
+      harness.catalog,
+      navigation()
+    )
+    await flush()
+    const columns = headerColumns(entry).map((c) => c.name)
+    const cells = rowOf(view.container, 1).querySelectorAll('[role="gridcell"]')
+    const cell = (name: string) => cells[columns.indexOf(name)]!.textContent
+    expect(cell("r01")).toBe("Alpha")
+    expect(cell("r16")).toBe("Alpha")
+    expect(cell("r17")).toBe(key(7))
+    expect(cell("assignee")).toBe(key(8))
+    // Список цілей сам не читає.
+    expect(harness.events.viewRequests(CLIENT)).toHaveLength(0)
   })
 })

@@ -421,6 +421,8 @@ export function coreJournalJudges(deps: CoreJudgesDeps): CoreJudges {
       },
       arrive: (request) => {
         const run = wm.arrive(request)
+        // Датує стирання до звірки журналу: `run` приходить посеред кроку.
+        observe()
         bases.sync()
         arrivals.push({ run, judged: false })
         return run

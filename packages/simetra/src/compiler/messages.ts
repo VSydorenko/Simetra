@@ -1841,11 +1841,13 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
   "project.timezone-unknown": {
-    en: (p) => `Unknown time zone "${p.timezone}"`,
-    uk: (p) => `Невідомий часовий пояс "${p.timezone}"`,
+    en: (p) =>
+      `Time zone "${p.timezone}" is not a known region name "Area/City" or "UTC"`,
+    uk: (p) =>
+      `Часовий пояс "${p.timezone}" — не відоме ім'я регіону "Area/City" і не "UTC"`,
     hint: {
-      en: "Use an IANA time zone name such as UTC or Europe/Kyiv.",
-      uk: "Вкажіть ім'я поясу IANA, наприклад UTC чи Europe/Kyiv.",
+      en: 'The project "timezone" is an IANA region name or "UTC": the database and the client read short names (EET, IST, CST) and offsets differently. Set "timezone" in project.meta.json to a name such as "Europe/Kyiv", or to "UTC".',
+      uk: 'Пояс проєкту "timezone" — ім\'я регіону IANA або "UTC": короткі імена (EET, IST, CST) і зсуви база й клієнт читають по-різному. Вкажіть у "timezone" файлу project.meta.json ім\'я на кшталт "Europe/Kyiv" або "UTC".',
     },
   },
   "file.unknown-path": {

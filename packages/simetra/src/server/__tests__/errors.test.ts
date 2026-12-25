@@ -83,6 +83,7 @@ const mirror: RuntimeObject = runtimeObjectSchema.parse({
 const catalog: RuntimeCatalog = {
   format: 1,
   sortLanguage: "en-US",
+  timezone: "UTC",
   platformVersion: "0.0.0-test",
   snapshotHash: "hash",
   scopeKinds: false,

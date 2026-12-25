@@ -105,16 +105,18 @@ export type MutationResult =
        */
       readonly key: Key | undefined
       /**
-       * One row per operation: the confirmed row, or `undefined` when the
+       * One row per operation of the command (`perform` may send two in one
+       * package): the confirmed row, or `undefined` when the
        * answer carried none that could be shown — over the budget, a key with a
        * tombstone or a mark newer than the attempt, a re-read that failed,
        * or a store slot of the row that is `hidden` or `removed` at the
-       * moment of the settle (the same rule as `RowView`).
+       * moment of the settle (the same rule as `RowView`). After a re-read only
+       * the last element may carry a row.
        */
       readonly rows: readonly (ServerRow | undefined)[]
       /**
        * Per operation, next to `rows`: the version this own write left on its
-       * row — the base of the next save. `rows` may carry a newer row, with a
+       * row; the last one is the base of the next save. `rows` may carry a newer row, with a
        * foreign change the user has not seen, and is not a base. `undefined` —
        * nothing was sent (a local `noop`), the action leaves no row with a
        * version, or the server answered in another row version epoch than the
@@ -122,8 +124,8 @@ export type MutationResult =
        */
       readonly writtenVersions: readonly (number | undefined)[]
       /**
-       * The row version epoch of `writtenVersions`, one per result: together
-       * they are the pair the next save passes as `expectedVersion` and
+       * The row version epoch of `writtenVersions`, one per result: with the
+       * last of them it is the pair the next save passes as `expectedVersion` and
        * `versionEpoch`. `undefined` — no written version is known, by the same
        * conditions.
        */
@@ -131,8 +133,8 @@ export type MutationResult =
     }
   /**
    * A refusal: of the server or the transport (`CommandError`), or of the
-   * write state before the transport — `DataError` `data.journal-full`
-   * (`docs/architecture/client-write.md`).
+   * write state before the transport — `DataError` `data.journal-full` or
+   * `data.key-busy` (`docs/architecture/client-write.md`).
    */
   | {
       readonly ok: false
@@ -298,7 +300,7 @@ export type FieldMutation =
  *   actions of its state (as {@link RowMutation}), whether or not the row
  *   shows it;
  * - `refused` — refused before the journal: `DataError`
- *   `data.journal-full`, or the close error of a closed runtime;
+ *   `data.journal-full` or `data.key-busy`, or the close error of a closed runtime;
  * - `dropped` — left the journal without a user action: `DataError`
  *   `data.mutation-erased`, or the close error of the runtime (after
  *   `close()` the close error, even over an older refusal of the server);
@@ -314,7 +316,8 @@ export type ClosedError = CommandError & {
 }
 
 /** The error of a `refused` mutation: a closed set. */
-export type RefusedError = DataError<"data.journal-full"> | ClosedError
+export type RefusedError =
+  DataError<"data.journal-full" | "data.key-busy"> | ClosedError
 
 /** The error of a `dropped` mutation: a closed set. */
 export type DroppedError = DataError<"data.mutation-erased"> | ClosedError

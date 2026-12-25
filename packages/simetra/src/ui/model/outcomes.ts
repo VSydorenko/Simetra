@@ -38,6 +38,7 @@ const OUTCOMES = {
   "principal.invalid-key": "outcome.accessKey",
   "data.full-too-large": "outcome.tooMuchData",
   "data.journal-full": "outcome.journalFull",
+  "data.key-busy": "outcome.keyBusy",
   "data.mutation-erased": "outcome.erased",
 } as const satisfies Record<CommandErrorCode | DataStateCode, OutcomeKey>
 
