@@ -1,4 +1,4 @@
-import type { Filter, OrderBy } from "./read"
+import { filterWithinLimits, type Filter, type OrderBy } from "./read"
 
 /*
  * Keyset-умова сторінки (`docs/architecture/client-data.md` «Публічний API читання»): для порядку
@@ -183,4 +183,32 @@ export function keysetNodesMax(orderBy: OrderBy): number {
     }
   }
   return max
+}
+
+/**
+ * Whether a view of `where` in this order can be read page by page: the filter
+ * and the worst keyset condition of the order ({@link keysetNodesMax}) stay
+ * together within the limits of a read. `orderBy` may end with the key.
+ */
+// За найгіршою умовою, а не за курсором першої сторінки: інакше сторінка з
+// іншим курсором відмовила б на сервері. Умова глибиною ≤ 5 не обмежує `and` над
+// `where`, тож досить заглушки з тим самим числом вузлів.
+export function filterFitsPages(
+  where: Filter,
+  orderBy: OrderBy,
+  keyName: string
+): boolean {
+  const keyset =
+    orderBy.at(-1)?.attribute === keyName ? orderBy.slice(0, -1) : orderBy
+  return filterWithinLimits({
+    and: [
+      where,
+      {
+        or: Array.from({ length: keysetNodesMax(keyset) - 1 }, () => ({
+          attribute: keyName,
+          op: "isNull" as const,
+        })),
+      },
+    ],
+  })
 }

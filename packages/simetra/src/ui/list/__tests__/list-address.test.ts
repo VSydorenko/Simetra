@@ -171,15 +171,19 @@ describe("list address", () => {
     expect(writeListAddress(address)).toEqual({})
   })
 
-  it("conditions past the limit of a read fall out", () => {
-    const fixed = Array.from({ length: 62 }, () => ({
+  // Читання сторінками додає до умови власну: її розмір залежить від порядку.
+  it.each([
+    ["the sort of the address", { sort: "-day" }, []],
+    ["the usual order", {}, [{ attribute: "day", direction: "asc" as const }]],
+  ])("conditions past the limit of a read fall out: %s", (_, sort, usual) => {
+    const fixed = Array.from({ length: 50 }, () => ({
       attribute: "title",
       op: "isNull" as const,
     }))
     const address = readListAddress(
       COLUMNS,
-      { filter: { active: { eq: true }, code: { eq: A } } },
-      { timezone: "UTC", fixed }
+      { ...sort, filter: { active: { eq: true }, code: { eq: A } } },
+      { timezone: "UTC", fixed, usual, keyName: "id" }
     )
     expect(address.conditions).toHaveLength(1)
     expect(address.dropped).toEqual(["code"])

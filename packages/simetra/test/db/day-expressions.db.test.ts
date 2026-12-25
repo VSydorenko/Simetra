@@ -110,10 +110,11 @@ describe("day expressions in the project time zone", () => {
       await client.query("SET LOCAL TimeZone = 'America/New_York'")
       const days = [
         ...DAY_STARTS.map(([date, start]) => ["Europe/Kyiv", date, start]),
+        // Минулі роки: майбутні переходи в базі й у Node залежать від їхніх tzdata.
         // Північ двічі: 01:00 назад на 00:00.
-        ["America/Havana", "2026-11-01", "2026-11-01T04:00:00.000Z"],
+        ["America/Havana", "2020-11-01", "2020-11-01T04:00:00.000Z"],
         // Півночі немає: 00:00 вперед на 01:00.
-        ["America/Havana", "2026-03-08", "2026-03-08T05:00:00.000Z"],
+        ["America/Havana", "2025-03-09", "2025-03-09T05:00:00.000Z"],
       ] as const
       for (const [zone, date, start] of days) {
         const { rows } = await client.query<{ start: Date }>(

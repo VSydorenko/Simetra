@@ -5,7 +5,7 @@ import {
   fieldOrderable,
   filterCollator,
   filterOperatorAllowed,
-  filterWithinLimits,
+  filterFitsPages,
   isDate,
   isPlainObject,
   zonedDayStart,
@@ -195,7 +195,7 @@ const JUDGE = filterCollator("en")
 function accepted(
   columns: readonly FieldColumn[],
   own: readonly Filter[],
-  fixed: readonly Filter[]
+  fits: (own: readonly Filter[]) => boolean
 ): boolean {
   try {
     compileFilter(
@@ -207,8 +207,7 @@ function accepted(
     if (error instanceof CommandFailure) return false
     throw error
   }
-  // Незмінні умови не судимо: вони можуть називати й не колонки.
-  return filterWithinLimits({ and: [...fixed, ...own] })
+  return fits(own)
 }
 
 function readSort(
@@ -236,12 +235,28 @@ export function readListAddress(
     timezone: string
     /** The conditions the read carries besides the address. */
     fixed?: readonly Filter[]
+    /** The order of the read without a sort in the address. */
+    usual?: OrderBy
+    /** The key of the object, the last field of any order. */
+    keyName?: string
   }
 ): ListAddress {
-  const { timezone, fixed = [] } = options
+  const { timezone, fixed = [], usual = [], keyName = "" } = options
+  // Незмінні умови не судимо за полями: вони можуть називати й не колонки.
+  const fitsIn = (orderBy: OrderBy) => (own: readonly Filter[]) =>
+    filterFitsPages({ and: [...fixed, ...own] }, orderBy, keyName)
   const dropped: string[] = []
   const filter = new Map<string, ListCondition>()
   const conditions: Filter[] = []
+
+  // Порядок — перший: від нього залежить, скільки умов вміщає читання. Умова
+  // застосунку, що вміщалась у типовому порядку, вміщається і в вибраному.
+  const wanted = readSort(columns, search.sort)
+  const sort =
+    wanted !== undefined && (fixed.length === 0 || fitsIn([wanted])([]))
+      ? wanted
+      : undefined
+  const fits = fitsIn(sort === undefined ? usual : [sort])
 
   if (isPlainObject(search.filter)) {
     for (const [name, raw] of Object.entries(search.filter)) {
@@ -256,7 +271,7 @@ export function readListAddress(
           : undefined
       if (
         own === undefined ||
-        !accepted(columns, own, [...fixed, ...conditions])
+        !accepted(columns, own, (one) => fits([...conditions, ...one]))
       ) {
         dropped.push(name)
         continue
@@ -268,7 +283,6 @@ export function readListAddress(
     dropped.push("filter")
   }
 
-  const sort = readSort(columns, search.sort)
   if (sort === undefined && search.sort !== undefined) {
     dropped.push(
       typeof search.sort === "string" ? search.sort.replace(/^-/, "") : "sort"

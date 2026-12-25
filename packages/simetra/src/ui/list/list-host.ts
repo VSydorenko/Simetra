@@ -111,10 +111,15 @@ export function resolveList(
     selectedScopeFilter(entry, options.selectedScope ?? {}),
     options.where,
   ].filter((condition) => condition !== undefined)
+  const usual: OrderBy = options.orderBy ?? [
+    { attribute: entry.keyName, direction: "asc" },
+  ]
   const address = readListAddress(columns, options.address?.search ?? {}, {
     // Без адреси поясу ніхто не читає.
     timezone: options.address?.timezone ?? "UTC",
     fixed,
+    usual,
+    keyName: entry.keyName,
   })
   const [first, ...rest] = [...fixed, ...address.conditions]
   return {
@@ -122,8 +127,7 @@ export function resolveList(
       ...(first === undefined
         ? {}
         : { where: rest.length === 0 ? first : { and: [first, ...rest] } }),
-      orderBy: address.orderBy ??
-        options.orderBy ?? [{ attribute: entry.keyName, direction: "asc" }],
+      orderBy: address.orderBy ?? usual,
       ...(include.length === 0 ? {} : { include }),
     },
     address,
@@ -382,6 +386,7 @@ export function ListHost(props: ListHostProps): ReactElement {
         change(
           resolveList(entry, catalog, {
             where: props.where,
+            orderBy: props.orderBy,
             selectedScope,
             address: { search: latest, timezone },
           }).address
