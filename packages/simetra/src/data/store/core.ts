@@ -18,6 +18,7 @@ import {
   type CreateOptions,
   type MarkDeletionOptions,
   type JournalInspection,
+  type MutationContent,
   type UpdateOptions,
 } from "./overlay"
 import { createSectionStore } from "./section-store"
@@ -646,6 +647,8 @@ export interface CoreInspection {
   sync(): readonly SyncState[]
   /** The mutations in the journal of own mutations, each key queue in order. */
   mutations(): JournalInspection[]
+  /** Readers of the content of each mutation in the journal now (`Overlay.contents`). */
+  mutationContents(): (() => MutationContent | undefined)[]
   /** Whether an attempt holds the key: a new mutation of it waits in its queue. */
   keyBusy(object: ObjectName, key: Key): boolean
   /** Whether the key holds an own mutation or an own write awaiting its judge. */
@@ -3772,6 +3775,7 @@ export function createCore(options: {
     },
     sync: syncState,
     mutations: () => overlay.entries(),
+    mutationContents: () => overlay.contents(),
     keyBusy: (object, key) => overlay.keyBusy(object, key),
     ownPending: (object, key) => overlay.ownPending(object, key),
     schedulerPlans: () => scheduler.plans(),
