@@ -2760,6 +2760,118 @@ describe("reverseGenerate", () => {
     ])
   })
 
+  /** Межа агента на `app.<table>` у формі, яку друкує каталог. */
+  const boundary = (name: string) => {
+    const open =
+      "( SELECT (NOT COALESCE(((NULLIF(current_setting('request.jwt.claims'::text, true), ''::text))::jsonb ? 'act'::text), false)))"
+    return `CREATE POLICY ${name}_act_closed ON app.${name} AS RESTRICTIVE FOR ALL TO simetra_anon, simetra_command, simetra_user USING (${open}) WITH CHECK (${open});`
+  }
+  const AUTHOR_READ =
+    "CREATE POLICY note_read ON app.note FOR SELECT TO simetra_user USING (true);"
+  const withPolicies = (sql: string, mode: "enabled" | "forced" | "off") =>
+    model({
+      tables: [table("app", "note", { rowLevelSecurity: mode })],
+      units: units(sql),
+    })
+
+  describe("the agent boundary of an adopted table", () => {
+    it.each([
+      ["an empty folder, RLS enabled", "enabled", undefined],
+      ["an empty folder, RLS forced", "forced", undefined],
+      [
+        "only project.meta.json",
+        "enabled",
+        { "project.meta.json": SNAKE_PROJECT },
+      ],
+    ] as const)(
+      "is the platform's, the author's policy beside it is written: %s",
+      async (_, mode, files) => {
+        const catalog = withPolicies(
+          [boundary("note"), AUTHOR_READ].join("\n"),
+          mode
+        )
+        const result = await reverseGenerate(
+          catalog,
+          options(files === undefined ? new Map() : metaFiles(files))
+        )
+        expect(result.diagnostics).toEqual([])
+        const sidecar = result.files.get("custom-tables/Note/Note.sql")
+        expect(sidecar).toContain("CREATE POLICY note_read")
+        expect([...result.files.values()].join("\n")).not.toContain(
+          "act_closed"
+        )
+        expect(json(result, "sql-debt.json").units).toEqual([
+          "policy:app.note.note_read",
+        ])
+        const second = await reverseGenerate(catalog, options(result.files))
+        expect(second.diagnostics).toEqual([])
+        expect(second.changes).toEqual([])
+      }
+    )
+
+    it("is the platform's over a kept folder that does not describe the table yet", async () => {
+      const kept = keptCatalog()
+      const reference = await renderedFolder(kept)
+      const own = withPolicies(
+        [boundary("note"), AUTHOR_READ].join("\n"),
+        "enabled"
+      )
+      const result = await reverseGenerate(
+        model({
+          tables: [...reference.tables, ...own.tables],
+          units: [...reference.units, ...own.units],
+        }),
+        options(kept, { reference })
+      )
+      expect(result.diagnostics).toEqual([])
+      const written = result.changes.map((c) => c.content ?? "").join("\n")
+      expect(written).toContain("CREATE POLICY note_read")
+      expect(written).not.toContain("act_closed")
+    })
+
+    it("a policy of the same name with another body is refused, not dropped", async () => {
+      const result = await reverseGenerate(
+        withPolicies(
+          "CREATE POLICY note_act_closed ON app.note FOR SELECT TO simetra_user USING (true);",
+          "enabled"
+        ),
+        options()
+      )
+      expect(errors(result).map((d) => d.code)).toEqual(["sql.unit-duplicate"])
+      expect(result.files.get("custom-tables/Note/Note.sql")).toContain(
+        "CREATE POLICY note_act_closed"
+      )
+      expect(result.changes).toEqual([])
+    })
+
+    it("a table without RLS has no boundary: the same policy is the author's", async () => {
+      const result = await reverseGenerate(
+        withPolicies(boundary("note"), "off"),
+        options()
+      )
+      expect(errors(result)).toEqual([])
+      expect(result.files.get("custom-tables/Note/Note.sql")).toContain(
+        "CREATE POLICY note_act_closed"
+      )
+    })
+
+    it("on a kind table that the folder does not close it is a foreign unit", async () => {
+      const kept = keptCatalog()
+      const reference = await renderedFolder(kept)
+      const policy = units(boundary("currency"))
+      expect(reference.units.map((u) => u.identity)).not.toContain(
+        policy[0]!.identity
+      )
+      const result = await reverseGenerate(
+        { ...reference, units: [...reference.units, ...policy] },
+        options(kept, { reference })
+      )
+      expect(errors(result).map((d) => [d.code, d.params?.identity])).toEqual([
+        ["sql.kind-table-verbatim", policy[0]!.identity],
+      ])
+    })
+  })
+
   it("a layer function with another body in the database goes to the folder", async () => {
     // Шар упізнається лише за вмістом: функція механіки з іншим тілом під
     // тим самим ім'ям — чужий SQL і без теки
