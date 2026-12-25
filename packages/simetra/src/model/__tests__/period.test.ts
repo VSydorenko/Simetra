@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import {
   dateInZone,
+  firstInstantOf,
+  lastInstantOf,
   qualifiedDayStartFrom,
   truncatedPeriodExpression,
 } from "simetra/model"
@@ -35,6 +37,18 @@ describe("day expressions", () => {
   it("builds the date of an instant in the zone", () => {
     expect(dateInZone("now()", "'Europe/Kyiv'")).toBe(
       "(now() AT TIME ZONE 'Europe/Kyiv')::date"
+    )
+  })
+
+  // Значення на переходах часу доводить `report-access.db.test.ts`.
+  it("takes the first of two midnights and ends a date before the next one", () => {
+    const start = (date: string) => {
+      const midnight = `((${date})::pg_catalog.timestamp AT TIME ZONE 'UTC')`
+      return `(${midnight} - ((${midnight} - interval '1 microsecond') AT TIME ZONE 'UTC' + interval '1 microsecond' - (${date})::timestamp))`
+    }
+    expect(firstInstantOf("$1", "'UTC'")).toBe(start("$1"))
+    expect(lastInstantOf("$1", "'UTC'")).toBe(
+      `(${start("$1 + 1")} - interval '1 microsecond')`
     )
   })
 })

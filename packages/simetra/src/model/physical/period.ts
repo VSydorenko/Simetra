@@ -55,6 +55,28 @@ export function qualifiedDayStartFrom(date: string, zone: string): string {
 }
 
 /**
+ * Перша мить дати в поясі проєкту — точна межа періоду. Коли північ
+ * повторюється (перехід о 01:00 назад на 00:00), `AT TIME ZONE` бере другу, і
+ * перша година дня відійшла б до попередньої дати, всупереч `dateInZone` і
+ * місяцю похідних таблиць. Мить перед північчю показує на годиннику, скільки
+ * дня вже минуло: без повтору це нуль. Північ, якої немає (перехід о 00:00
+ * вперед), — сама мить переходу.
+ */
+export function firstInstantOf(date: string, zone: string): string {
+  const midnight = qualifiedDayStartFrom(date, zone)
+  const before = `(${midnight} - interval '1 microsecond') AT TIME ZONE ${zone}`
+  return `(${midnight} - (${before} + interval '1 microsecond' - (${date})::timestamp))`
+}
+
+/**
+ * Остання мікросекунда дати в поясі проєкту. Від початку наступної дати, а не
+ * «початок + 24 години»: доба переходу часу має 23 чи 25 годин.
+ */
+export function lastInstantOf(date: string, zone: string): string {
+  return `(${firstInstantOf(`${date} + 1`, zone)} - interval '1 microsecond')`
+}
+
+/**
  * Дата моменту в поясі проєкту («сьогодні», коли мить — `now()`):
  * `now()::date` читав би пояс сесії, а не домену. Мить — фрагмент, щоб перехід
  * часу доводився на літеральних митях.

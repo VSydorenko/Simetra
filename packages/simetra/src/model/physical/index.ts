@@ -7,6 +7,8 @@ export {
 } from "./pg-types"
 export {
   dateInZone,
+  firstInstantOf,
+  lastInstantOf,
   periodFrom,
   qualifiedDayStartFrom,
   qualifiedPeriodFrom,
