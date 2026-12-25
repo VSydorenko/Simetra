@@ -822,6 +822,7 @@ describe("таблиця рядків — фокус після дії", () => {
         ],
       },
     })
+    expect(focused()).toBe("body")
     o.press("addLine")
     expect(focused()).toBe("0.removeLine")
   })
@@ -829,6 +830,7 @@ describe("таблиця рядків — фокус після дії", () => {
   it("видалений рядок: те саме місце наступного, інакше попереднього, інакше «Додати»", async () => {
     const o = await open()
     for (const qty of ["1", "2", "3", "4"]) o.add(qty)
+    expect(focused()).toBe("3.qty")
     o.press("removeLine", 1)
     expect(o.shown("qty")).toEqual(["1", "3", "4"])
     expect(focused()).toBe("1.removeLine")
