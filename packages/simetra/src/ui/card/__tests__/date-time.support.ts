@@ -73,6 +73,7 @@ export async function openMoment(
   const nav = {
     openCard: vi.fn(),
     openList: vi.fn(),
+    newCard: () => undefined,
     useExitGuard: () => {},
   }
   const holder = createRuntimeHolder(runtime)
