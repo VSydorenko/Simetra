@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { AttemptEvent } from "../attempts"
+import type { ViewSpec } from "../types"
 import type { SyncState, SyncTarget } from "../core"
 import type { RequirementKind } from "../sync/vocabulary"
 import { createFakeSource } from "../testing/fake-source"
@@ -769,6 +770,31 @@ describe("O2 self-check", () => {
             input({ states, revalidateMs: 1_000, holderVisible: () => visible })
           )
         ).toMatch(/no promise/)
+      }
+    )
+
+    // Видимий вигляд інших ключів того самого об'єкта рядка не читає: межа
+    // тримача для такого рядка не лічиться.
+    it.each<[string, ViewSpec, boolean]>([
+      ["keys of it", { kind: "keys", object: OBJECT, keys: ["k"] }, true],
+      ["other keys", { kind: "keys", object: OBJECT, keys: ["x"] }, false],
+      ["its card", { kind: "card", object: OBJECT, key: "k" }, true],
+      ["another card", { kind: "card", object: OBJECT, key: "x" }, false],
+      ["the full list", { kind: "full", object: OBJECT }, true],
+    ])(
+      "a row without a promise beside a visible view of %s",
+      (_, spec, holds) => {
+        const row: SyncTarget = { kind: "row", object: OBJECT, key: "k" }
+        const states = [
+          state({ kind: "view", object: OBJECT, spec, id: 1 }),
+          state(row, { requirements: [{ kind: "version-epoch-switched" }] }),
+        ]
+        const seen = { states, holderVisible: () => true, revalidateMs: 100 }
+        const o2 = createO2()
+        expect(o2.step(input({ ...seen, now: 0 }))).toBeUndefined()
+        const late = o2.step(input({ ...seen, now: 201 }))
+        if (holds) expect(late).toMatch(/no promise/)
+        else expect(late).toBeUndefined()
       }
     )
 
