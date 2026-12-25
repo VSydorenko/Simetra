@@ -6039,8 +6039,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.count} функцій не можна перевірити після кроків (інша процедурна мова, немає EXECUTE для ролі застосування або plpgsql_check їх пропускає): ${p.functions}`,
     hint: {
-      en: "The check does not see these function bodies: review them by hand against the plan's changes.",
-      uk: "Перевірка не бачить тіл цих функцій: перегляньте їх вручну проти змін плану.",
+      en: "The check does not see these function bodies: review them by hand against the plan's changes. Do not grant EXECUTE on a function outside the folder for the sake of this check: plan would refuse it with plan.foreign-function-executable.",
+      uk: "Перевірка не бачить тіл цих функцій: перегляньте їх вручну проти змін плану. Функції поза текою не повертайте EXECUTE заради цієї перевірки: plan відмовить кодом plan.foreign-function-executable.",
     },
   },
   "apply.deferred-constraint-failed": {
