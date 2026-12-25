@@ -2,12 +2,25 @@ import { randomUUID } from "node:crypto"
 import type pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
-import { COMMAND_CORE_ERRORS } from "simetra/model"
-import { SUBJECT_PRICE_TABLE } from "../../src/compiler/__tests__/fixtures/rights"
+import {
+  COMMAND_CORE_ERRORS,
+  SIGNAL_OUTBOX,
+  ZERO_UUID,
+  type CommandContext,
+} from "simetra/model"
+import {
+  GLOBAL_BANNER_ID,
+  ORG_BANNER_ID,
+  ORG_KIND_ID,
+  SUBJECT_PRICE_ID,
+  SUBJECT_PRICE_TABLE,
+} from "../../src/compiler/__tests__/fixtures/rights"
+import { uuid } from "../../src/compiler/__tests__/helpers"
 import { REGISTER_WRITE_LOCK_SPACE } from "../../src/compiler/register-write-units"
 import {
   asStackSuperuser,
   claimsFor,
+  commandAs,
   commandSteps,
   type Refusal,
 } from "./connection"
@@ -15,12 +28,19 @@ import { deploy, describeTransaction, insert, type Seed } from "./rights-seed"
 import {
   BANNER_TABLE,
   GLOBAL_BANNER_TABLE,
+  LIMIT_ID,
   LIMIT_TABLE,
+  TAG_ID,
   TAG_TABLE,
+  invalidateRow,
   kernelCall,
+  outboxInsert,
   registerWriteModel,
   seedRegisterWrite,
+  signalsOf,
   writeAs,
+  type Mode,
+  type SignalRow,
   type WriteCall,
 } from "./register-write.support"
 
@@ -68,6 +88,8 @@ const LATE = "2031-01-02T21:00:00Z"
 /** Наступний день у Києві, але в UTC — той самий, що `LATE`. */
 const NEXT = "2031-01-02T22:30:00Z"
 const FREE = "2033-05-05T10:00:00Z"
+/** Регістр накопичення домену: ядра запису не має. */
+const TASK_HOURS_ID = uuid(6530)
 
 type Node = Record<string, unknown> & { Plans?: Node[] }
 const nodesOf = (node: Node): Node[] => [
@@ -129,6 +151,9 @@ describe("record set kernel", () => {
     const client = await tx.open()
     await deploy(client, model)
     ids = await seedRegisterWrite(client)
+    // Тенант, у якому жоден користувач не учасник.
+    ids.foreign = randomUUID()
+    await insert(client, "organization", { id: ids.foreign })
     const table = model.physical.tables.find(
       (t) => t.name === SUBJECT_PRICE_TABLE
     )!
@@ -948,6 +973,207 @@ describe("record set kernel", () => {
     })
   })
 
+  // Рядки outbox дає лише Postgres: вставку судить політика ролі команд.
+  describe("the change signal", () => {
+    const signals = (user: string, ...calls: WriteCall[]) =>
+      signalsOf(tx.client(), ids[user]!, ...calls)
+    const PRICE = (scope = "A") =>
+      invalidateRow(ORG_KIND_ID, ids[scope]!, SUBJECT_PRICE_ID)
+
+    it.each<[string, () => WriteCall]>([
+      ["merge of a changed record", () => merge([{ period: EARLY, price: 6 }])],
+      ["merge of a new record", () => merge([{ period: FREE, price: 6 }])],
+      ["replace that only deletes", () => replace({ region_id: ids.r1 })],
+      [
+        "replace that deletes, changes and inserts",
+        () =>
+          replace({ period: EARLY }, [
+            { region_id: ids.r1, price: 11 },
+            { price: 6 },
+            { region_id: ids.r1, subject_type: "project", subject_id: ids.PA },
+          ]),
+      ],
+    ])("case 16: %s sends one", async (_, call) => {
+      expect(await signals("w", call())).toEqual([PRICE()])
+    })
+
+    it.each<[string, () => WriteCall]>([
+      ["merge of no records", () => merge([])],
+      [
+        "merge of a record with only its key",
+        () => merge([{ region_id: ids.r1, period: EARLY }]),
+      ],
+      [
+        "merge of the same values",
+        () =>
+          merge([
+            { region_id: ids.r1, period: EARLY, price: "10.0", comment: "one" },
+            { period: EARLY, price: 5 },
+          ]),
+      ],
+      [
+        "replace by the same set",
+        () =>
+          replace({ region_id: ids.r1 }, [
+            { period: EARLY, price: 10, comment: "one", project_id: ids.PA },
+          ]),
+      ],
+      ["replace of an empty set", () => replace({ period: FREE })],
+    ])("case 16: %s sends none", async (_, call) => {
+      expect(await signals("w", call())).toEqual([])
+    })
+
+    it("sends one per operation to the channel of its own scope", async () => {
+      expect(
+        await signals("w", merge([{ period: FREE, price: 1 }]), {
+          filter: { org_id: ids.B },
+          records: [{ period: FREE, price: 1 }],
+          mode: "merge",
+        })
+      ).toEqual([PRICE("A"), PRICE("B")])
+    })
+
+    // `j` має лише `append`: сигнал не каже йому, чи ключ зайнятий.
+    it.each<[string, () => unknown[]]>([
+      ["a free key", () => [{ region_id: ids.r1, period: NEXT, price: 2 }]],
+      ["a taken key", () => [{ region_id: ids.r1, period: EARLY, price: 2 }]],
+      ["no records", () => []],
+    ])("case 12: keepExisting of %s sends the same one", async (_, records) => {
+      expect(await signals("j", keep(records()))).toEqual([PRICE()])
+    })
+
+    describe("case 16: a row written past the kernel", () => {
+      const BY_POLICY: Refusal = {
+        code: "42501",
+        message: `new row violates row-level security policy for table "${SIGNAL_OUTBOX.name}"`,
+      }
+      const WRITE = { action: "write", object: SUBJECT_PRICE_TABLE }
+      const own = () => PRICE()
+      const change = () => ({
+        ...PRICE(),
+        data: {
+          object: SUBJECT_PRICE_ID,
+          op: "update",
+          keys: { id: randomUUID() },
+          row_ver: 1,
+        },
+      })
+      const other = (object: string) => () =>
+        invalidateRow(ORG_KIND_ID, ids.A!, object)
+      it.each<
+        [
+          string,
+          Pick<CommandContext, "action" | "object"> | undefined,
+          () => SignalRow,
+          boolean,
+        ]
+      >([
+        ["own channel under write", WRITE, own, true],
+        ["own channel under append", { ...WRITE, action: "append" }, own, true],
+        ["own channel without a context", undefined, own, false],
+        [
+          "own channel under another register",
+          { ...WRITE, object: LIMIT_TABLE },
+          own,
+          false,
+        ],
+        [
+          "own channel under an object",
+          { action: "update", object: "project" },
+          own,
+          false,
+        ],
+        ["the channel of another register", WRITE, other(LIMIT_ID), false],
+        [
+          "the channel of an accumulation register",
+          WRITE,
+          other(TASK_HOURS_ID),
+          false,
+        ],
+        ["a row change in the own channel", WRITE, change, false],
+        [
+          "an extra field in the own channel",
+          WRITE,
+          () => ({ ...own(), data: { ...own().data, region_id: ids.r1 } }),
+          false,
+        ],
+        [
+          "own channel of a foreign tenant",
+          WRITE,
+          () => invalidateRow(ORG_KIND_ID, ids.foreign!, SUBJECT_PRICE_ID),
+          false,
+        ],
+      ])("%s", async (_, context, signal, allowed) => {
+        const step = outboxInsert(signal())
+        const { completed, refusal } = await commandSteps(
+          tx.client(),
+          claimsFor("user", ids.w!),
+          [
+            {
+              ...step,
+              ...(context === undefined
+                ? {}
+                : { context: { ...context, root: ZERO_UUID } }),
+            },
+          ]
+        )
+        expect(refusal).toEqual(allowed ? undefined : BY_POLICY)
+        expect(completed).toHaveLength(allowed ? 1 : 0)
+      })
+    })
+  })
+
+  describe("case 19: the register context gives no right of an object root", () => {
+    const REGISTER: CommandContext = {
+      action: "write",
+      object: GLOBAL_BANNER_TABLE,
+      root: ZERO_UUID,
+    }
+
+    it("the root of an object label is NULL, of the register the zero one", async () => {
+      const roots = await commandAs(
+        tx.client(),
+        claimsFor("user", ids.g!),
+        REGISTER,
+        "SELECT simetra.command_root('organization') AS object, simetra.command_root($1) AS register",
+        { params: [GLOBAL_BANNER_TABLE] }
+      )
+      expect(roots).toEqual({ rows: [{ object: null, register: ZERO_UUID }] })
+    })
+
+    // Право створити організацію `g` має, тож відмову дає лише корінь.
+    it("a scope root with the zero id is inserted only under its own context", async () => {
+      const add = (context: CommandContext) =>
+        commandAs(
+          tx.client(),
+          claimsFor("user", ids.g!),
+          context,
+          "INSERT INTO public.organization (id) VALUES ($1)",
+          { params: [ZERO_UUID] }
+        )
+      expect(
+        await add({ action: "create", object: "organization", root: ZERO_UUID })
+      ).toEqual({ rows: [] })
+      expect(await add(REGISTER)).toEqual({
+        code: "42501",
+        message:
+          'new row violates row-level security policy for table "organization"',
+      })
+    })
+
+    it("the kernel of an object refuses it", async () => {
+      expect(
+        await commandAs(
+          tx.client(),
+          claimsFor("user", ids.w!),
+          { ...REGISTER, object: SUBJECT_PRICE_TABLE },
+          "SELECT public.project_save($1::jsonb, NULL::bigint, NULL::jsonb)",
+          { params: [JSON.stringify({ id: ZERO_UUID, org_id: ids.A })] }
+        )
+      ).toEqual(CONTEXT)
+    })
+  })
+
   describe("case 23: a subscription handler", () => {
     it.each<Case>([
       [
@@ -1403,9 +1629,28 @@ describe("record set kernel of registers of other forms", () => {
     })
   })
 
+  // Ключ — лише носій скоупу; без полів зміни — самі вставки й видалення.
+  it("signals the scope of a register with no dimension or no field", async () => {
+    const signals = (table: string, records: unknown[], mode: Mode) =>
+      signalsOf(tx.client(), ids.w!, { filter: a(), records, mode, table })
+    const banner = [invalidateRow(ORG_KIND_ID, ids.A!, ORG_BANNER_ID)]
+    expect(await signals(BANNER_TABLE, [{ text: "x" }], "merge")).toEqual(
+      banner
+    )
+    expect(await signals(BANNER_TABLE, [], "merge")).toEqual([])
+    const tag = [invalidateRow(ORG_KIND_ID, ids.A!, TAG_ID)]
+    const record = { region_id: ids.r1, tag: "x" }
+    const client = tx.client()
+    expect(await signals(TAG_TABLE, [record], "merge")).toEqual(tag)
+    await seeded(client, async () => {
+      await insert(client, TAG_TABLE, { org_id: ids.A, ...record })
+      expect(await signals(TAG_TABLE, [record], "merge")).toEqual([])
+      expect(await signals(TAG_TABLE, [], "replace")).toEqual(tag)
+    })
+  })
+
   // Порожній ключ: жодна умова, групування чи з'єднання ядра колонок не має.
   describe("a register with an empty key", () => {
-    type Mode = "merge" | "replace" | "keepExisting"
     const call = (
       mode: Mode,
       records: unknown[],
@@ -1445,6 +1690,23 @@ describe("record set kernel of registers of other forms", () => {
       expect(await banner(mode, [])).toEqual([])
       await stored(async () => {
         expect(await banner(mode, [])).toEqual(left)
+      })
+    })
+
+    // Скоупу немає: вид і скоуп каналу — нулі, як в оракулі.
+    it("signals the zero scope only for a change", async () => {
+      const signals = (...args: Parameters<typeof call>) =>
+        signalsOf(tx.client(), ids.g!, call(...args))
+      const one = [invalidateRow(ZERO_UUID, ZERO_UUID, GLOBAL_BANNER_ID)]
+      expect(await signals("merge", [])).toEqual([])
+      expect(await signals("replace", [])).toEqual([])
+      expect(await signals("merge", [{ text: "new" }])).toEqual(one)
+      expect(await signals("keepExisting", [{ text: "new" }])).toEqual(one)
+      await stored(async () => {
+        expect(await signals("merge", [{ text: "old" }])).toEqual([])
+        expect(await signals("replace", [{ text: "new" }])).toEqual(one)
+        expect(await signals("replace", [])).toEqual(one)
+        expect(await signals("keepExisting", [{ text: "new" }])).toEqual(one)
       })
     })
 

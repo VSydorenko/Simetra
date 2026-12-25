@@ -25,6 +25,8 @@ import {
 import { compareStrings } from "../diagnostics"
 import { CURRENT_USER } from "../membership-functions"
 import { dollarTag } from "../movement-functions"
+import type { RegisterWriteContract } from "../register-write-units"
+import { COMMAND_FUNCTIONS } from "../rights/command-units"
 import { hasRightsFunctions, uuidLiteral, call } from "../rights/functions"
 import {
   renderCondition,
@@ -59,6 +61,9 @@ const USER_TOPIC = `^simetra-user:(${TOPIC_UUID_PATTERN})$`
 /** Операції сигналу зміни рядка (схема відправки реалтайм «Формат сигналу»). */
 const CHANGE_OPS = ["create", "update", "markDeletion", "delete"] as const
 
+/** Дії контексту ядра запису регістра: `keepExisting` — `append`, решта — `write`. */
+const REGISTER_WRITE_ACTIONS = ["write", "append"] as const
+
 export interface SignalInput {
   contracts: Pick<
     Contracts,
@@ -70,6 +75,11 @@ export interface SignalInput {
     | "users"
     | "membershipSources"
   >
+  /** Регістри з ядром запису: лише їхній канал відкрито ролі команд. */
+  registerWrites: readonly Pick<
+    RegisterWriteContract,
+    "objectId" | "kindLabel"
+  >[]
   physical: PhysicalSnapshot
   module: string
   /** Одиниці інших генераторів: функції, які кличе тіло, — ребра `requires`. */
@@ -95,8 +105,7 @@ interface SignalFacts {
   readGrants: RightsCondition[]
   /**
    * Колонка єдиного ключа UUID основної таблиці. Немає — канал регістра
-   * (`docs/architecture/registers.md` «Сигнал»): рядкових змін він не несе, а
-   * `invalidate` у нього пише лише привілейований шлях.
+   * (`docs/architecture/registers.md` «Сигнал»): рядкових змін він не несе.
    */
   keyColumn?: string
 }
@@ -122,7 +131,7 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
   })
   const topic = topicAllowedFunction(facts, kinds)
   const topicUnit = unit(topic, bodyRequires(topic, input))
-  const payload = payloadAllowedFunction(facts)
+  const payload = payloadAllowedFunction(facts, input.registerWrites)
   const payloadUnit = unit(
     payload,
     bodyRequires(payload, { ...input, units: [...input.units, topicUnit] })
@@ -363,19 +372,28 @@ function topicAllowedFunction(
  * `simetra.signal_payload_allowed(p_payload)` — умова політики `INSERT` outbox
  * (реалтайм «Авторизація каналу», Р15): канал за оракулом у режимі відправки,
  * точна форма `data` за `op`, `object` = об'єкт топіка, рівно один ключ з ім'ям
- * колонки ключа об'єкта й UUID; канал регістра — відмова (регістри
- * «Сигнал»). Правило форми — лише тут. `id` у `data` ставить тригер штампа до
- * перевірки політики, а звіряє з рядком `CHECK` таблиці, тож тут він не
- * судиться. `SECURITY INVOKER`: імена колонок — сталі компіляції, прав власника
+ * колонки ключа об'єкта й UUID; канал регістра — лише `invalidate` з ядра
+ * запису цього регістра, а без ядра — відмова (регістри «Сигнал»). Правило
+ * форми — лише тут. `id` у `data` ставить тригер штампа до перевірки політики,
+ * а звіряє з рядком `CHECK` таблиці, тож тут він не судиться. `SECURITY INVOKER`: імена колонок — сталі компіляції, прав власника
  * не треба.
  */
-function payloadAllowedFunction(facts: readonly SignalFacts[]): string {
+function payloadAllowedFunction(
+  facts: readonly SignalFacts[],
+  registerWrites: SignalInput["registerWrites"]
+): string {
   const keyed = facts.flatMap((fact) =>
     fact.keyColumn === undefined
       ? []
       : [{ objectId: fact.objectId, keyColumn: fact.keyColumn }]
   )
-  const privileged = facts.filter((fact) => fact.keyColumn === undefined)
+  const labels = new Map(registerWrites.map((w) => [w.objectId, w.kindLabel]))
+  const registers = facts.filter((fact) => fact.keyColumn === undefined)
+  const privileged = registers.filter((fact) => !labels.has(fact.objectId))
+  const written = registers.flatMap((fact) => {
+    const label = labels.get(fact.objectId)
+    return label === undefined ? [] : [{ objectId: fact.objectId, label }]
+  })
   const keyColumn =
     keyed.length === 0
       ? "NULL"
@@ -400,6 +418,7 @@ function payloadAllowedFunction(facts: readonly SignalFacts[]): string {
       "  v_data jsonb;",
       "  v_keys jsonb;",
       "  v_key text;",
+      ...(written.length === 0 ? [] : ["  v_register text;"]),
       "BEGIN",
       "  IF jsonb_typeof(p_payload -> 'channel') IS DISTINCT FROM 'string'",
       "    OR jsonb_typeof(p_payload -> 'data') IS DISTINCT FROM 'object' THEN",
@@ -409,9 +428,9 @@ function payloadAllowedFunction(facts: readonly SignalFacts[]): string {
       "    RETURN false;",
       "  END IF;",
       `  v_parts := regexp_match(p_payload ->> 'channel', ${sqlLiteral(CHANGES_TOPIC)});`,
-      // Канал регістра — до гілки `invalidate`, яка інакше пропустила б
-      // `{ object, op }`: його пише лише функція рухів від власника, а роль
-      // команд не підробляє сигнал регістра (регістри «Сигнал»).
+      // Канал регістра без ядра запису — до гілки `invalidate`, яка інакше
+      // пропустила б `{ object, op }`: його пише лише функція рухів від
+      // власника, а роль команд його не підробляє (регістри «Сигнал»).
       ...(privileged.length === 0
         ? []
         : [
@@ -425,6 +444,19 @@ function payloadAllowedFunction(facts: readonly SignalFacts[]): string {
       "    OR jsonb_typeof(v_data -> 'op') IS DISTINCT FROM 'string' THEN",
       "    RETURN false;",
       "  END IF;",
+      // Регістр з ядром: сигнал шле лише команда запису цього самого регістра.
+      // `command_current`, а не сувора поверхня: без контексту це звичайна
+      // відмова політики.
+      ...(written.length === 0
+        ? []
+        : [
+            `  v_register := CASE v_parts[3]::uuid ${written.map((w) => `WHEN ${uuidLiteral(w.objectId)} THEN ${sqlLiteral(w.label)}`).join(" ")} END;`,
+            "  IF v_register IS NOT NULL THEN",
+            `    IF (v_data ->> 'op') <> 'invalidate' OR NOT EXISTS (SELECT 1 FROM ${qualified(COMMAND_FUNCTIONS.current)}() AS c WHERE c.object = v_register AND c.action IN (${REGISTER_WRITE_ACTIONS.map(sqlLiteral).join(", ")})) THEN`,
+            "      RETURN false;",
+            "    END IF;",
+            "  END IF;",
+          ]),
       "  IF (v_data ->> 'op') = 'invalidate' THEN",
       `    RETURN ${exact(["object", "op"])};`,
       "  END IF;",

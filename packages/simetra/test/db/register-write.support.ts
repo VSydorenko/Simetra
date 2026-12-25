@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto"
 import type pg from "pg"
 import { expect } from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
-import { ZERO_UUID, type CommandContext } from "simetra/model"
+import {
+  SIGNAL_OUTBOX,
+  ZERO_UUID,
+  channelTopic,
+  type CommandContext,
+} from "simetra/model"
 import { uuid } from "../../src/compiler/__tests__/helpers"
 import { compileWithCodeNames } from "../../src/compiler/__tests__/fixtures/name-scope"
 import {
@@ -21,7 +26,13 @@ import {
   type HandlerFixture,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
-import { claimsFor, commandAs } from "./connection"
+import {
+  claimsFor,
+  commandAs,
+  commandSteps,
+  type CommandStep,
+  type Refusal,
+} from "./connection"
 import {
   assignmentRow,
   insert,
@@ -47,6 +58,8 @@ export const TAG_TABLE = "region_tag"
 export const BANNER_TABLE = "org_banner"
 /** Одинак без скоупу: його ключ порожній. */
 export const GLOBAL_BANNER_TABLE = "global_banner"
+export const LIMIT_ID = uuid(9930)
+export const TAG_ID = uuid(9940)
 const GLOBAL_WRITER_ID = uuid(9950)
 const OTHERS = objects(
   ["InformationRegister", "RegionLimit"],
@@ -251,6 +264,9 @@ export async function registerWriteModel(
                   ["read", "append", "write"],
                   "any"
                 ),
+                // Право кореня виду скоупу: під контекстом регістра воно не
+                // діє.
+                grant(objects(["Catalog", "Organization"]), ["create"], "any"),
               ],
             }
           ),
@@ -270,7 +286,7 @@ export async function registerWriteModel(
  * Засів: тенанти A і B, проєкти PA і PB, регіони r1, r2 (A) і rB (B). `w` — Writer в
  * обох тенантах; `n` — Narrow, `b` — Blind, `j` — Journal в A з регіоном r1;
  * `wide` — Blind з дельтою `allow write any`, тобто `write` ширший за `read`;
- * `g` пише лише одинак без скоупу.
+ * `g` пише одинак без скоупу й може створити організацію.
  */
 export async function seedRegisterWrite(client: pg.Client): Promise<Seed> {
   const ids: Seed = {}
@@ -375,4 +391,52 @@ export function writeAs(
     ...options,
     params,
   })
+}
+
+export interface SignalRow {
+  channel: string
+  data: Record<string, unknown>
+}
+
+/** Рядок `invalidate` каналу об'єкта: `data` рівно `{ object, op }`. */
+export const invalidateRow = (
+  scopeKindId: string,
+  scope: string,
+  object: string
+): SignalRow => ({
+  channel: channelTopic({ kind: "changes", scopeKindId, scope, object }),
+  data: { object, op: "invalidate" },
+})
+
+/** Вставка рядка outbox від ролі команд — повз ядро. */
+export const outboxInsert = (row: SignalRow): CommandStep => ({
+  sql: `INSERT INTO ${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name} (method, payload) VALUES ('publish', $1::jsonb)`,
+  params: [JSON.stringify(row)],
+})
+
+/**
+ * Рядки outbox, які дописали виклики ядра однієї команди, без `id` штампа;
+ * відмова — нею самою.
+ */
+export async function signalsOf(
+  client: pg.Client,
+  user: string,
+  ...calls: WriteCall[]
+): Promise<SignalRow[] | Refusal> {
+  const outbox: CommandStep = {
+    check: async (c) =>
+      (
+        await c.query<SignalRow>(
+          `SELECT o.payload ->> 'channel' AS channel, (o.payload -> 'data') - 'id' AS data FROM ${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name} o ORDER BY o.id`
+        )
+      ).rows,
+  }
+  const { completed, refusal } = await commandSteps(
+    client,
+    claimsFor("user", user),
+    [outbox, ...calls.map(kernelCall), outbox]
+  )
+  if (refusal !== undefined) return refusal
+  const before = completed[0] as SignalRow[]
+  return (completed.at(-1) as SignalRow[]).slice(before.length)
 }

@@ -156,6 +156,29 @@ describe("buildRegisterWriteUnits", () => {
     }
   })
 
+  // Умова — одна на весь набір, тож сигнал не залежить від числа записів.
+  it("signals once, after the write and outside its exception block", () => {
+    const sql = kernelOf("subject_price")
+    const calls = [...sql.matchAll(/simetra\.signal_invalidate\(/g)]
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.index).toBeGreaterThan(
+      sql.indexOf("EXCEPTION WHEN unique_violation")
+    )
+    expect(calls[0]!.index).toBeGreaterThan(sql.lastIndexOf("RAISE;"))
+  })
+
+  it("requires the unit of the signal function", () => {
+    for (const table of ["subject_price", "global_banner"])
+      expect(
+        model.sqlUnits.find((u) =>
+          u.identity.startsWith(`function:public.${table}_write(`)
+        )!.requires
+      ).toContainEqual({
+        type: "unit",
+        identity: "function:simetra.signal_invalidate(uuid,uuid,uuid)",
+      })
+  })
+
   // Повтор лікує лише гонку за ключем: у одинака ключ — сам первинний.
   it.each([
     [

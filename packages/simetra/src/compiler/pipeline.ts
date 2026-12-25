@@ -1170,9 +1170,9 @@ export async function runStages(
     : []
   // Оракул каналу, відправка сигналу й політика `INSERT` outbox — за тією самою
   // умовою, що ядро: сигнали шле лише воно (реалтайм «Ядро команди»). Першими:
-  // ядро кличе `simetra.signal`, а функції рухів — `simetra.signal_invalidate`
-  // (регістри «Сигнал»), і ребро `requires` бере її одиницю: збудовані
-  // після них, вони лишили б функції рухів без ребра.
+  // ядро об'єкта кличе `simetra.signal`, а ядро запису регістра й функції
+  // рухів — `simetra.signal_invalidate` (регістри «Сигнал»), і ребро `requires`
+  // бере її одиницю: збудовані після них, вони лишили б функції рухів без ребра.
   const signalUnits = buildSignalUnits({
     contracts: {
       access,
@@ -1183,6 +1183,7 @@ export async function runStages(
       membership,
       membershipSources: sources.membershipSources,
     },
+    registerWrites,
     physical,
     module,
     units: baseUnits,

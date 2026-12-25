@@ -43,6 +43,8 @@ import { ifThen, indent, local, readCommittedOnly } from "./plpgsql-text"
 import { recordMoment } from "./record-period"
 import { uuidLiteral } from "./rights/functions"
 import { renderCondition, rowFreeGrants } from "./rights/predicates"
+import { must } from "./rights/references"
+import { SIGNAL_FUNCTIONS } from "./signal/names"
 import { executeGrants } from "./sql/execute-grants"
 import type { SqlParser } from "./sql/parse"
 import type { PlpgsqlParser } from "./sql/plpgsql"
@@ -656,6 +658,22 @@ function writeFunction(
     "END IF;",
   ]
 
+  const [signalKind, signalScope] =
+    carrier === undefined
+      ? [uuidLiteral(ZERO_UUID), uuidLiteral(ZERO_UUID)]
+      : [
+          uuidLiteral(must(carrier.origin.scopeKindId)),
+          `v_filter.${q(carrier.name)}`,
+        ]
+  // `keepExisting` шле сигнал завжди: інакше сигнал видавав би зайнятий ключ
+  // тому, хто читає вужчий обсяг.
+  const signal = ifThen(
+    `${MODE} = 'keepExisting' OR v_deleted + cardinality(v_updated) + v_inserted > 0`,
+    [
+      `PERFORM ${relation(SIGNAL_FUNCTIONS.invalidate)}(${uuidLiteral(contract.objectId)}, ${signalKind}, ${signalScope});`,
+    ]
+  )
+
   const guard = (action: string) =>
     contextGuard(label, action, uuidLiteral(ZERO_UUID))
   return coreFunction(
@@ -742,6 +760,7 @@ function writeFunction(
         "RAISE;",
       ]),
       "END;",
+      ...signal,
     ],
     "void",
     // Узагальнений план не згортає прапорців поєднання, і набір ішов би за
