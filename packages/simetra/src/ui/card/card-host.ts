@@ -21,6 +21,7 @@ import type {
   CatalogIndex,
   CommandError,
 } from "simetra/model"
+import { isUnknownValue } from "simetra/data"
 import { useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   FieldView,
@@ -36,7 +37,6 @@ import {
   refInclude,
   refPresentation,
   rowScopeOf,
-  shownValue,
   type FieldColumn,
   type RowScope,
 } from "../fields"
@@ -131,7 +131,7 @@ function Field(props: {
   const { title } = useTexts()
   const unread = isUnread(column, draft)
   const editable = hasEditor(column, card, draft, useCatalogIndex())
-  const value = shownValue(draft.values, name)
+  const value = draft.values[name]
   // Без контрола відмову ні з чим зв'язати: її каже наполегливий регіон.
   const error = editable ? draft.fieldErrors[name] : undefined
   const long = isLongText(attribute)
@@ -189,7 +189,15 @@ function Field(props: {
                   onChange: (next, codec) => onInput(name, next, codec),
                 })
               )
-          : box(createElement(RefView, { attribute, value, rowScope, target })),
+          : box(
+              createElement(RefView, {
+                attribute,
+                value,
+                unknown: isUnknownValue(draft.values, name),
+                rowScope,
+                target,
+              })
+            ),
     }),
     shown.staleFields.includes(name)
       ? createElement(
@@ -220,6 +228,7 @@ function Field(props: {
                 createElement(RefView, {
                   attribute,
                   value: shown.values[name],
+                  unknown: isUnknownValue(shown.values, name),
                   rowScope,
                   // Рядок цілі з іншим ключем поле відкидає саме.
                   target,
@@ -340,7 +349,8 @@ function Section(props: {
                   cell(c),
                   createElement(FieldView, {
                     attribute: c.attribute,
-                    value: shownValue(line.values, c.name),
+                    value: line.values[c.name],
+                    unknown: isUnknownValue(line.values, c.name),
                   })
                 )
               )

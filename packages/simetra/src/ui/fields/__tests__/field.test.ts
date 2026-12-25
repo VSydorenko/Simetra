@@ -16,7 +16,7 @@ import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
-import { FieldEditor, FieldView, HostFieldView, shownValue } from "../field"
+import { FieldEditor, FieldView, HostFieldView } from "../field"
 
 afterEach(cleanup)
 
@@ -33,8 +33,14 @@ const PAIR = {
 }
 const NUMERIC = { type: "Numeric" as const, precision: 12, scale: 2 }
 
-const shown = (attribute: CatalogEntryAttribute, value: unknown) => {
-  const { container } = render(createElement(FieldView, { attribute, value }))
+const shown = (
+  attribute: CatalogEntryAttribute,
+  value: unknown,
+  unknown?: boolean
+) => {
+  const { container } = render(
+    createElement(FieldView, { attribute, value, unknown })
+  )
   return container.textContent
 }
 
@@ -90,17 +96,22 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
     ["масив", { type: "Ref", enumValues: ENUM, array: true }],
     ["пара", { type: "Ref", pair: PAIR }],
   ])("невідоме каталогу значення названо: %s", (_, overrides) => {
-    expect(shown(attr(overrides), undefined)).toBe(
+    expect(shown(attr(overrides), undefined, true)).toBe(
       "Unknown to this version, reload the page"
     )
   })
 
-  it("поле, якого в рядку немає, порожнє, а не невідоме", () => {
-    const status = attr({ type: "Ref", enumValues: ENUM })
-    expect(shown(status, shownValue({}, "f"))).toBe("")
-    expect(shown(status, shownValue({ f: undefined }, "f"))).toBe(
-      "Unknown to this version, reload the page"
+  // Саме значення не каже, чи поле прочитано: новий запис теж дає `undefined`.
+  it("`undefined` без ознаки — порожньо: у показі й у полі без редактора", () => {
+    expect(shown(attr({ type: "Ref", enumValues: ENUM }), undefined)).toBe("")
+    const { container } = render(
+      createElement(FieldEditor, {
+        attribute: attr({ type: "UUID" }),
+        value: undefined,
+        onChange: () => {},
+      })
     )
+    expect(container.textContent).toBe("")
   })
 
   it("Ref на об'єкт показує представлення цілі", () => {

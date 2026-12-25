@@ -15,7 +15,6 @@ export {
   isLongText,
   isNumeric,
   labelBy,
-  shownValue,
   type FieldEditorProps,
   type FieldViewProps,
 } from "./field"

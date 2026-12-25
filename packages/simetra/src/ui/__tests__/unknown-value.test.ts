@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react"
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { createElement, type ReactElement } from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { DataRuntimeProvider } from "simetra/data/react"
@@ -120,6 +120,30 @@ describe("показ значення, якого каталог клієнта 
       )
     }
   )
+
+  // Екран самого сценарію #1467: серверне значення конфлікту назване, а не
+  // порожнє, і «Перенести» не натиснути.
+  it("конфлікт: «Зараз на сервері» каже про невідоме", async () => {
+    const { fake, at } = await mount(card(), "en", {})
+    const trigger = at('[data-field-slot="status"] [role=combobox]')
+    await act(async () => void fireEvent.click(trigger, { detail: 0 }))
+    const closed = [...document.querySelectorAll("[role=option]")].find(
+      (option) => option.textContent === "closed"
+    )!
+    await act(async () => void fireEvent.keyDown(closed, { key: "Enter" }))
+    fake.edit(TASK, K, { status: "Fresh" })
+    const button = (key: "action.save" | "action.transfer") =>
+      [...at('[data-region="card-actions"]').querySelectorAll("button")].find(
+        (b) => b.textContent === en[key]
+      )!
+    await act(async () => {
+      fireEvent.click(button("action.save"))
+      await settle()
+    })
+    expect(at('[data-server="status"]').textContent).toBe(en["value.unknown"])
+    expect(button("action.transfer").getAttribute("aria-disabled")).toBe("true")
+    expect(fake.row(TASK, K)!.values).toMatchObject({ status: "Fresh" })
+  })
 
   it("порожнє (`null`) лишається порожнім редактором", async () => {
     const { at } = await mount(card(), "en", { status: null })

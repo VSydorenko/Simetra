@@ -109,12 +109,15 @@ export function labelBy(attribute: CatalogEntryAttribute): "for" | "id" {
 
 export interface FieldViewProps {
   attribute: CatalogEntryAttribute
-  /**
-   * A logical value of the row, as the store holds it. `null` shows as empty;
-   * `undefined` is a value the client catalog does not know and shows as
-   * unknown, so pass `null` for a field the row does not have.
-   */
+  /** A logical value of the row, as the store holds it. */
   value: unknown
+  /**
+   * The client catalog does not know the value (`isUnknownValue` of
+   * `simetra/data` over the values of the row): a text says so instead of the
+   * value. Without it `undefined` shows as empty, because the value alone does
+   * not tell a field the row does not have.
+   */
+  unknown?: boolean
   /**
    * The target of a `Ref` to an object: its row (from `refs`) and catalog entry.
    * A missing, hidden or removed row (`null` or its state) shows the key.
@@ -135,15 +138,16 @@ export const FieldView: (props: FieldViewProps) => ReactElement = HostFieldView
 export function HostFieldView({
   attribute,
   value,
+  unknown,
   target,
 }: HostViewProps): ReactElement {
   const { message } = useTexts()
   const kind = fieldKind(attribute)
   let text: string
   // Першим: «порожньо» чи «не показується» сховали б, що треба оновити сторінку.
-  if (value === undefined) text = message("value.unknown")
+  if (unknown === true) text = message("value.unknown")
   else if (kind === "unsupported") text = message("value.notInSlice")
-  else if (value === null) text = ""
+  else if (value === null || value === undefined) text = ""
   else if (kind === "boolean")
     text = message(value === true ? "value.yes" : "value.no")
   else if (kind === "enum") {
@@ -166,16 +170,7 @@ export function HostFieldView({
   )
 }
 
-/**
- * The value of a field for {@link FieldView}: a field the row does not have is
- * empty there, an own `undefined` stays.
- */
-export const shownValue = (
-  values: Readonly<Record<string, unknown>>,
-  name: string
-): unknown => (Object.hasOwn(values, name) ? values[name] : null)
-
-type RefViewProps = Pick<FieldViewProps, "attribute" | "value"> &
+type RefViewProps = Pick<FieldViewProps, "attribute" | "value" | "unknown"> &
   Pick<HostEditorProps, "rowScope" | "target">
 
 // Стан «ціль ще читається» знає лише хост цього шару: публічний контракт
@@ -190,7 +185,7 @@ type HostEditorProps = Omit<FieldEditorProps, "target"> & {
  * its target, not the key.
  */
 export function RefView(props: RefViewProps): ReactElement {
-  const { attribute, value } = props
+  const { attribute, value, unknown } = props
   const catalog = useCatalogIndex()
   const entry =
     fieldKind(attribute) === "object" && attribute.ref !== undefined
@@ -199,7 +194,7 @@ export function RefView(props: RefViewProps): ReactElement {
   return entry?.presentation === undefined ||
     typeof value !== "string" ||
     value === ""
-    ? createElement(FieldView, { attribute, value })
+    ? createElement(FieldView, { attribute, value, unknown })
     : createElement(RefLabel, { ...props, entry })
 }
 
