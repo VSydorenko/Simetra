@@ -49,7 +49,9 @@ export type DefaultVariantChoice =
       set(variant: string): Promise<DefaultVariantAnswer>
       /**
        * Leaves the target without a default variant. After a refusal the
-       * default variant is the one it was: show the error and offer a repeat.
+       * default variant is the one it was, except with `error.fate`
+       * `"unknown"`: then it may be cleared already. Show the error and offer a
+       * repeat.
        */
       clear(): Promise<DefaultVariantAnswer>
     }
@@ -71,8 +73,9 @@ const UNAVAILABLE = {
  * clears it. Take `current` once to open the screen, and then only to show
  * which variant is the default one: it goes through `reading` after an own
  * `set`. Keep the component at the level of the screen, not of a menu that
- * closes on a click: `set` and `clear` read before they write, and one whose
- * component is gone by then ends with a refusal. They go one at a time, in the
+ * closes on a click: `set` and `clear` read the list before they write, and one
+ * whose component is gone before that reading ends with a refusal. Gone later,
+ * it may still write and resolve with `ok`. They go one at a time, in the
  * order of the calls; the promise resolves with the refusal too. A choice made
  * in another tab comes with the next reading. Needs `CatalogProvider` and
  * `DataRuntimeProvider`.
@@ -85,6 +88,13 @@ const UNAVAILABLE = {
  *       {(choice) => {
  *         if (!choice.available) return null
  *         const { current } = choice
+ *         if (current.state === "failed")
+ *           return (
+ *             <>
+ *               <RefusalText error={current.error} />
+ *               {current.retry && <Button onClick={current.retry}>Retry</Button>}
+ *             </>
+ *           )
  *         const isDefault =
  *           current.state === "ready" && current.variant === props.variant
  *         const toggle = async () => {
