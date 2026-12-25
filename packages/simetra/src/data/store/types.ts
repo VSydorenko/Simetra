@@ -1012,12 +1012,22 @@ export type PerformTarget =
     }
   | readonly PerformRow[]
 
+/** The lines a command writes: a section name to its whole array of lines. */
+export type SectionLines = Readonly<Record<string, readonly Values[]>>
+
 /**
  * The payload of `DataWriter.perform`; a field the action does not take is
  * ignored.
  */
 export interface PerformPayload {
   readonly values?: Values
-  readonly tabularSections?: unknown
+  /**
+   * The lines of a new document, taken by `create` and by `post` of a new row:
+   * a section name to its whole array in the shown order. A line carries its
+   * key and the attributes the write takes, by logical names; it carries
+   * neither its number, which is its place in the array, nor its owner. A
+   * section left out is not written; an empty array means no lines.
+   */
+  readonly tabularSections?: SectionLines
   readonly mark?: boolean
 }

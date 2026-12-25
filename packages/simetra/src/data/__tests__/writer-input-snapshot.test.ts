@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { catalogIndex, type CatalogEntry } from "simetra/model"
 import { createWriter, writerOf } from "../data-writer"
 import type { CoreSession } from "../store/core"
+import { mutationStatus } from "../store/mutation-status"
 import { runtimeHandleOf } from "../runtime/handle"
 import type { DataRuntime } from "../runtime/runtime"
 import {
@@ -14,6 +15,7 @@ import {
   bigTask,
   ROOT_OBJECTS,
   ORG,
+  S,
   TASK,
   key,
   seed,
@@ -999,4 +1001,126 @@ describe("a field is compared with its base in the wire form of its type", () =>
       expect(result).toMatchObject({ ok: false })
     }
   )
+})
+
+/*
+ * Рядки ТЧ беруть ту саму межу, що й `values`: у журнал іде повна копія, тож
+ * правка масиву викликачем після виклику не міняє ні `run`, ні повтору.
+ */
+describe("the lines of perform are a full copy", () => {
+  const perform = (h: { writer: ReturnType<typeof stub>["writer"] }) => ({
+    with: (tabularSections: unknown) =>
+      h.writer.perform(TASK, "create", { new: true, key: key(9) }, {
+        values: { org: S, title: "x" },
+        tabularSections,
+      } as never),
+  })
+
+  it("a later change of the array, a line or a value inside reaches neither the run nor the retry", async () => {
+    const h = await opened()
+    h.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
+    const lines = [
+      { ref: key(12), comment: "b" },
+      { ref: key(11), comment: "a" },
+    ]
+    const sent = structuredClone(lines)
+    const sections: Record<string, unknown> = { lines }
+    const m = perform(h).with(sections)
+    lines[0]!.comment = "changed"
+    lines.pop()
+    sections.lines = []
+    expect(await m.settled).toMatchObject({ ok: false })
+    await settle()
+    const status = mutationStatus(m)
+    if (status.state !== "failed") throw new Error(status.state)
+    expect(await status.retry!()!.settled).toMatchObject({ ok: true })
+    const runs = JSON.parse(h.sent()) as { operation: object }[]
+    expect(runs).toHaveLength(2)
+    expect(runs[0]!.operation).toHaveProperty("tabularSections")
+    expect(runs[1]!.operation).toEqual(runs[0]!.operation)
+    expect(h.fake.linesOf(TASK, key(9), "lines")).toEqual(sent)
+  })
+
+  it("the copy is frozen at every level and each getter is read once", () => {
+    const { writer, got } = stub()
+    const line = flip({ ref: key(11) }, "comment")
+    perform({ writer }).with({ lines: [line] })
+    const { tabularSections } = got[0]![3] as {
+      tabularSections: { lines: Record<string, unknown>[] }
+    }
+    const { lines } = tabularSections
+    expect(lines).toEqual([{ ref: key(11), comment: "first-read" }])
+    for (const level of [tabularSections, lines, lines[0]])
+      expect(Object.isFrozen(level)).toBe(true)
+  })
+
+  const SECRET = "SECRET-5f1c"
+  const thrower = (name: string) =>
+    Object.defineProperty({}, name, {
+      enumerable: true,
+      get: () => {
+        throw new Error(SECRET)
+      },
+    })
+  it.each<[string, unknown, string]>([
+    [
+      "a value in a line",
+      { lines: [{ comment: "a" }, { comment: new Date(0), text: SECRET }] },
+      "tabularSections.lines has no full copy of comment.",
+    ],
+    [
+      "a getter of a line",
+      { lines: [thrower("comment")] },
+      "tabularSections.lines has no full copy of comment.",
+    ],
+    [
+      "a value in an unknown field",
+      { lines: [{ [SECRET]: new Date(0) }] },
+      "tabularSections.lines has no full copy of a field outside the attributes.",
+    ],
+    [
+      "a value in an unknown section",
+      { [SECRET]: [{ comment: new Date(0) }] },
+      "a section outside the object in tabularSections has no full copy of a field outside the attributes.",
+    ],
+    [
+      "a getter of a section",
+      thrower("lines"),
+      "tabularSections.lines is not an array of lines, each a plain object of fields.",
+    ],
+    [
+      "a line that is an array",
+      { lines: [Object.assign([], { comment: "a" })] },
+      "tabularSections.lines is not an array of lines, each a plain object of fields.",
+    ],
+    [
+      "a section that is an object",
+      { lines: { 0: { comment: "a" } } },
+      "tabularSections.lines is not an array of lines, each a plain object of fields.",
+    ],
+    [
+      "sections that are an array",
+      Object.assign([], { lines: [] }),
+      "tabularSections is not a plain object of fields.",
+    ],
+  ])("%s has no copy: refused at the call", (_, sections, text) => {
+    const { writer, got } = stub()
+    const call = () => perform({ writer }).with(sections)
+    expect(call).toThrow(NOT_COPYABLE)
+    expect(call).toThrow(`perform on ${TASK}: ${text}`)
+    expect(call).not.toThrow(SECRET)
+    expect(got).toEqual([])
+  })
+
+  it("a hole in the array of lines is refused before the journal", async () => {
+    const h = await opened()
+    // eslint-disable-next-line no-sparse-arrays
+    const lines = [{ ref: key(11) }, , { ref: key(12) }]
+    expect(() => perform(h).with({ lines })).toThrow(
+      expect.objectContaining({ code: "data.perform-payload-invalid" })
+    )
+    expect(h.sent()).toBe("[]")
+  })
 })

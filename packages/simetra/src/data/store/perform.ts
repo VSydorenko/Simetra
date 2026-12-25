@@ -81,8 +81,8 @@ export function createPerform(context: PerformContext) {
         ...(creatorMember === undefined ? {} : { creatorMember }),
       }
       return action === "post"
-        ? overlay.postNew(name, values, options)
-        : overlay.create(name, values, options)
+        ? overlay.postNew(name, values, options, payload.tabularSections)
+        : overlay.create(name, values, options, payload.tabularSections)
     }
     const { key, expectedVersion, versionEpoch } = target
     const pair = { expectedVersion, versionEpoch }
@@ -142,7 +142,7 @@ export function createPerform(context: PerformContext) {
         what`perform got the action ${ident(performable)}, which ${ident(o.name)} does not have`
       )
     // Перевірка виклику — раз, до мапи цілей: порожній вибір теж її проходить.
-    checkCall(performable, target, payload as CommandPayload | undefined)
+    checkCall(o.entry, performable, target, payload)
     const given = (payload ?? {}) as CommandPayload
     if (Array.isArray(target)) {
       // Усі цілі перевіряються до першої мутації (`client-write.md` «Пакет команди»).

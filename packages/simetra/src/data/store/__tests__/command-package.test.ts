@@ -4,6 +4,11 @@ import {
   type MetadataRef,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
+import {
+  catalogEntry,
+  catalogEntryAttribute,
+  catalogEntrySection,
+} from "../../../model/runtime/__tests__/entries"
 import { DataError, ident } from "../../errors"
 import {
   MARK_COLUMN,
@@ -22,6 +27,8 @@ const object = { kind: "Document", name: "Item" } as unknown as MetadataRef
 const row = { key: "k1", expectedVersion: 3 }
 const over = { object, id: "k1", expectedVersion: 3 }
 const values = { title: "x" }
+const document = catalogEntry()
+const line = { ref: "l1", qty: 1 }
 
 /*
  * Склад — таблиця спеки пакета §5.2, рядок за рядком. Версію викликача несе
@@ -43,6 +50,21 @@ describe("command package: the composition", () => {
       "post of a new row",
       { action: "post", object, id: "k1", expectedVersion: undefined, values },
       [{ action: "create", object, id: "k1", values }, post],
+    ],
+    // Рядки несе лише створення: `post` над тим самим ключем їх не повторює.
+    [
+      "post of a new row with lines",
+      {
+        ...{ action: "post", object, id: "k1", expectedVersion: undefined },
+        ...{ values, tabularSections: { lines: [line], notes: [] } },
+      },
+      [
+        {
+          ...{ action: "create", object, id: "k1", values },
+          tabularSections: { lines: [line], notes: [] },
+        },
+        post,
+      ],
     ],
     [
       "update over a posted row",
@@ -136,21 +158,93 @@ describe("command package: DataErrors", () => {
 
   it("markDeletion without a boolean mark", () => {
     for (const payload of [undefined, {}, { mark: "yes" }])
-      expect(code(() => checkCall("markDeletion", row, payload))).toBe(
-        "data.perform-mark-required"
-      )
+      expect(
+        code(() => checkCall(document, "markDeletion", row, payload))
+      ).toBe("data.perform-mark-required")
   })
 
-  it("the actions with values refuse tabularSections, the others ignore them", () => {
-    const payload = { tabularSections: {}, mark: true }
+  it("the lines go only to a new row; the actions without values ignore them", () => {
+    const payload = { tabularSections: { lines: [line] }, mark: true }
     const pending = "data.perform-tabular-sections-pending"
-    expect(code(() => checkCall("update", row, payload))).toBe(pending)
-    expect(code(() => checkCall("post", row, payload))).toBe(pending)
-    expect(code(() => checkCall("create", { new: true }, payload))).toBe(
-      pending
-    )
+    for (const action of ["update", "post"] as const)
+      for (const target of [row, [row], []])
+        expect(code(() => checkCall(document, action, target, payload))).toBe(
+          pending
+        )
+    const fresh = { new: true, key: "k1" }
+    for (const action of ["create", "post"] as const)
+      expect(
+        code(() => checkCall(document, action, fresh, payload))
+      ).toBeUndefined()
     for (const action of ["markDeletion", "unpost"] as const)
-      expect(code(() => checkCall(action, row, payload))).toBeUndefined()
+      expect(
+        code(() => checkCall(document, action, row, payload))
+      ).toBeUndefined()
+  })
+
+  it.each<[string, unknown, string | undefined]>([
+    ["no section", {}, undefined],
+    ["an empty array", { lines: [] }, undefined],
+    ["a line of its key alone", { lines: [{ ref: "l1" }] }, undefined],
+    ["null", null, "data.perform-payload-invalid"],
+    ["an array of sections", [], "data.perform-payload-invalid"],
+    ["one line, no array", { lines: line }, "data.perform-payload-invalid"],
+    ["a null line", { lines: [line, null] }, "data.perform-payload-invalid"],
+    ["an unknown section", { other: [] }, "data.unknown-section"],
+    [
+      "a line without its key",
+      { lines: [line, { qty: 1 }] },
+      "data.line-key-required",
+    ],
+    [
+      "a key of another name",
+      { lines: [{ id: "l1" }] },
+      "data.line-key-required",
+    ],
+    ["an empty key", { lines: [{ ref: "" }] }, "data.line-key-required"],
+    [
+      "an unknown field",
+      { lines: [line, { ...line, other: 1 }] },
+      "data.unknown-attribute",
+    ],
+    // Шлях на дріт ці два імена знає, а сервер відмовив би за списком вставки.
+    [
+      "the line number",
+      { lines: [{ ...line, lineNumber: 1 }] },
+      "data.unknown-attribute",
+    ],
+    [
+      "the owner",
+      { lines: [{ ...line, parent: "k1" }] },
+      "data.unknown-attribute",
+    ],
+    [
+      "an attribute without the insert grant",
+      { lines: [{ ...line, stamp: "s" }] },
+      "data.unknown-attribute",
+    ],
+  ])("the lines of a new row: %s", (_, tabularSections, expected) => {
+    const stamp = { name: "stamp", column: "stamp", insert: false }
+    const section = catalogEntrySection()
+    const entry = catalogEntry({
+      tabularSections: [
+        {
+          ...section,
+          attributes: [...section.attributes, catalogEntryAttribute(stamp)],
+        },
+      ],
+    })
+    expect(
+      code(() => checkCall(entry, "create", { new: true }, { tabularSections }))
+    ).toBe(expected)
+  })
+
+  it("a new scope kind root takes no lines", () => {
+    const root = catalogEntry({ rootCreate: true })
+    const payload = { tabularSections: { lines: [line] } }
+    expect(code(() => checkCall(root, "create", { new: true }, payload))).toBe(
+      "data.perform-root-tabular-sections"
+    )
   })
 
   // `post` нового рядка без ключа: повтор після втраченої відповіді провів би
@@ -170,7 +264,9 @@ describe("command package: DataErrors", () => {
     for (const [action, fits] of Object.entries(taken))
       for (const [name, target] of Object.entries(targets))
         expect(
-          code(() => checkCall(action as keyof typeof taken, target, payload)),
+          code(() =>
+            checkCall(document, action as keyof typeof taken, target, payload)
+          ),
           `${action} over ${name}`
         ).toBe(
           (fits as readonly string[]).includes(name) ? undefined : mismatch

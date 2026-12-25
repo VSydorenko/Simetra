@@ -273,6 +273,14 @@ const performOn =
   () =>
     freshCore().perform(object, action, target as never, payload as never)
 
+/** Створення рядка з ключем-сторожем і рядками ТЧ. */
+const createWith = (p: Probe, tabularSections: unknown) =>
+  performOn(
+    "create",
+    { new: true, key: p.key("rowKey") },
+    { tabularSections }
+  )()
+
 /** Ядро-обв'язка журналу з рядком, чий ключ — сторож. */
 async function mountedAt(h: Harness, k: string) {
   h.fake.insert(TASK, taskValues(1, { ref: k }))
@@ -622,6 +630,15 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
           section: p.text("name"),
         }),
     },
+    {
+      site: "store/command-package.ts",
+      channels: ["name", "rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) =>
+        createWith(p, {
+          [p.text("name")]: [{ ref: p.key("rowKey"), qty: p.text("payload") }],
+        }),
+    },
   ],
   "data.view-spec-invalid": [
     {
@@ -655,6 +672,17 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
       delivery: "thrown",
       run: (p) =>
         freshCore().create(TASK, { [p.text("name")]: p.text("values") }),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["name", "rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) =>
+        createWith(p, {
+          lines: [
+            { ref: p.key("rowKey"), [p.text("name")]: p.text("payload") },
+          ],
+        }),
     },
   ],
   "data.include-not-ref": [
@@ -756,6 +784,24 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
           ORG,
           {},
           { creatorMember: { user: new Set([p.key("creatorMember")]) } }
+        ),
+    },
+    {
+      site: "data-writer.ts",
+      channels: ["rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) =>
+        writerOf(runtimeWith()).perform(
+          TASK,
+          "create",
+          { new: true, key: p.key("rowKey") },
+          {
+            tabularSections: {
+              lines: [
+                { ref: p.key("rowKey"), qty: new Set([p.text("payload")]) },
+              ],
+            },
+          }
         ),
     },
   ],
@@ -1210,6 +1256,40 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
         performOn("update", { key: p.key("rowKey"), expectedVersion: 1 }, [
           p.text("payload"),
         ])(),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => createWith(p, [p.text("payload")]),
+    },
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => createWith(p, { lines: [p.text("payload")] }),
+    },
+  ],
+  "data.perform-root-tabular-sections": [
+    {
+      site: "store/command-package.ts",
+      channels: ["payload"],
+      delivery: "thrown",
+      run: (p) =>
+        coreOf(ROOT_OBJECTS).core.perform(
+          ORG,
+          "create",
+          { new: true },
+          { tabularSections: { lines: [{ comment: p.text("payload") }] } }
+        ),
+    },
+  ],
+  "data.line-key-required": [
+    {
+      site: "store/command-package.ts",
+      channels: ["rowKey", "payload"],
+      delivery: "thrown",
+      run: (p) => createWith(p, { lines: [{ comment: p.text("payload") }] }),
     },
   ],
   "data.perform-tabular-sections-pending": [

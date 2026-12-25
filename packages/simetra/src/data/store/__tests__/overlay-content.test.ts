@@ -6,13 +6,22 @@ import {
   POSTING_OBJECTS,
   S,
   TASK,
+  isCard,
   key,
   mutationOf,
+  readsOf,
   settle,
   watch,
   type AnyMutationStatus,
 } from "./core-support"
-import { K, cardOf, harness, rowOf, type Harness } from "./overlay-harness"
+import {
+  K,
+  cardOf,
+  harness,
+  mounted,
+  rowOf,
+  type Harness,
+} from "./overlay-harness"
 
 /*
  * Строк життя введеного в журналі (`docs/architecture/client-write.md`):
@@ -25,10 +34,14 @@ const BUSY: CommandError = { code: "command.busy", fate: "not_applied" }
 const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
 
 const VALUES = { org: S, title: "mine" }
-const CONTENT = { values: VALUES }
+const LINES = [
+  { ref: key(12), qty: 2 },
+  { ref: key(11), qty: 1 },
+]
+const CONTENT = { values: VALUES, tabularSections: { lines: LINES } }
 
 const create = (h: Harness, k = K): Mutation =>
-  h.core.perform(TASK, "create", { new: true, key: k }, { ...CONTENT })
+  h.core.perform(TASK, "create", { new: true, key: k }, CONTENT)
 
 const opened = () => harness({}, { objects: POSTING_OBJECTS })
 
@@ -105,6 +118,27 @@ describe("the input of a mutation that is over is let go", () => {
     expect(contents()).toEqual([undefined])
   })
 
+  // Відмову покрила правка в черзі: вміст пішов, а форма перечитування — ні.
+  it("a refusal replaced as it settles still re-reads its lazy field", async () => {
+    const h = opened()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    const edit = (notes: string) =>
+      h.core.update(TASK, K, { notes }, { expectedVersion: version })
+    const older = edit("a")
+    edit("b")
+    await settle()
+    const [read] = h.inspect.mutationContents()
+    expect(read!()).toEqual({ values: { notes: "a" } })
+    const from = readsOf(h.fake, TASK).length
+    h.port.refuse = { code: "command.forbidden", fate: "not_applied" }
+    h.port.release()
+    expect(await older.settled).toMatchObject({ ok: false })
+    await settle()
+    expect(read!()).toBeUndefined()
+    expect(readsOf(h.fake, TASK).slice(from).map(isCard)).toEqual([true])
+  })
+
   it("cancelled in flight: kept until its late answer, which writes nothing", async () => {
     const h = opened()
     const { m, contents } = await cancelledInFlight(h)
@@ -155,5 +189,70 @@ describe("the input does not outlive the loss of access", () => {
     h.port.release()
     await settle()
     expect(cancelled()).toEqual([undefined])
+  })
+})
+
+/*
+ * Повтор створення: на сервері один документ, кожен рядок раз. Оракул — рядки
+ * фейкового сервера й `run` на дроті, а не журнал.
+ */
+describe("a repeat of a create neither doubles nor loses lines", () => {
+  const operationOf = (request: Harness["port"]["requests"][number]) =>
+    request.operation
+  const linesIn = (h: Harness) => h.fake.linesOf(TASK, K, "lines")
+
+  it.each(["create", "post"] as const)(
+    "%s: retry of a refusal sends the same lines",
+    async (action) => {
+      const h = opened()
+      h.port.refuse = BUSY
+      const m = h.core.perform(TASK, action, { new: true, key: K }, CONTENT)
+      expect(await m.settled).toMatchObject({ ok: false })
+      await settle()
+      expect(linesIn(h)).toEqual([])
+      h.port.refuse = undefined
+      const again = statusOf(m).retry!()!
+      expect(await again.settled).toMatchObject({ ok: true, key: K })
+      const [first, second] = h.port.requests
+      expect(h.port.requests).toHaveLength(2)
+      const { operation, batch } = second!
+      const creation = operation ?? batch![0]
+      expect(creation).toHaveProperty("tabularSections")
+      expect({ operation, batch }).toEqual({
+        operation: first!.operation,
+        batch: first!.batch,
+      })
+      expect(linesIn(h)).toEqual(LINES)
+    }
+  )
+
+  it("the answer is lost after the write: the repeat with the same key is refused, the lines stand once", async () => {
+    const h = opened()
+    h.fake.afterWrite = "unknown"
+    const first = create(h)
+    expect(await first.settled).toMatchObject({ ok: false })
+    expect(statusOf(first).state).toBe("unknown")
+    await settle()
+    h.fake.afterWrite = undefined
+    const again = create(h)
+    expect(await again.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "exists" },
+    })
+    const [one, two] = h.port.requests.map(operationOf)
+    expect(one).toHaveProperty("tabularSections")
+    expect(two).toEqual(one)
+    expect(linesIn(h)).toEqual(LINES)
+  })
+
+  it("the request is lost before the write: the repeat writes every line once", async () => {
+    const h = opened()
+    const first = await refused(h, LOST)
+    expect(statusOf(first).state).toBe("unknown")
+    expect(linesIn(h)).toEqual([])
+    expect(await create(h).settled).toMatchObject({ ok: true })
+    const [one, two] = h.port.requests.map(operationOf)
+    expect(two).toEqual(one)
+    expect(linesIn(h)).toEqual(LINES)
   })
 })

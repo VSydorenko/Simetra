@@ -78,6 +78,7 @@ import type {
   MutationStatus,
   ObjectName,
   RowMutation,
+  SectionLines,
   ServerRow,
   Values,
   WritePolicy,
@@ -238,8 +239,16 @@ export interface Overlay {
    * `creatorMembership`, `data.create-key-invalid` for a key that is not a
    * lowercase UUID or is given for a scope kind root, `data.create-key-busy`
    * while a mutation of the key has not settled.
+   *
+   * `tabularSections` — the lines of the row, only from `perform`, whose
+   * `checkCall` has judged them.
    */
-  create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
+  create(
+    object: ObjectName,
+    values: Values,
+    options?: CreateOptions,
+    tabularSections?: SectionLines
+  ): Mutation
   /**
    * Starts a `markDeletion` with the `await` policy (`docs/architecture/client-write.md`): by id
    * and version, no cells (the version path only); an own write it waited
@@ -274,7 +283,12 @@ export interface Overlay {
     options: MarkDeletionOptions
   ): Mutation
   /** Creates a row and posts it in one package; otherwise as {@link create}. */
-  postNew(object: ObjectName, values: Values, options: CreateOptions): Mutation
+  postNew(
+    object: ObjectName,
+    values: Values,
+    options: CreateOptions,
+    tabularSections?: SectionLines
+  ): Mutation
   /** Starts an `unpost`: by id and version, through the key queue. */
   unpost(object: ObjectName, key: Key, options: MarkDeletionOptions): Mutation
   /** The mutation a row view of the entry shows (`createRowViews`). */
@@ -459,6 +473,8 @@ export interface MutationContent {
    * those equal to their base (`client-write.md` «`update`: база — клітинки й версія»).
    */
   readonly values: Values
+  /** The lines of a new row, checked and copied before the journal. */
+  readonly tabularSections?: SectionLines | undefined
 }
 
 /** A mutation in the journal. */
@@ -1779,6 +1795,7 @@ export function createOverlay(deps: {
         ? { expectedValues: Object.fromEntries(entry.cells) }
         : {}),
       creatorMember: entry.creatorMember,
+      tabularSections: entry.content?.tabularSections,
       mark: entry.mark,
       row: attempt.row,
     })
@@ -2760,7 +2777,8 @@ export function createOverlay(deps: {
     action: "create" | "post",
     object: ObjectName,
     values: Values,
-    options?: CreateOptions
+    options: CreateOptions | undefined,
+    tabularSections: SectionLines | undefined
   ): Mutation {
     const o = objectOf(object)
     const on = ident(o.name)
@@ -2833,7 +2851,7 @@ export function createOverlay(deps: {
       action,
       creates: true,
       root,
-      content: Object.freeze({ values: sent }),
+      content: Object.freeze({ values: sent, tabularSections }),
       creatorMember:
         creatorMember === undefined
           ? undefined
@@ -2868,14 +2886,14 @@ export function createOverlay(deps: {
     update: (object, key, values, options, performed = false) =>
       save("update", object, key, values, options, performed),
 
-    create: (object, values, options) =>
-      insert("create", object, values, options),
+    create: (object, values, options, tabularSections) =>
+      insert("create", object, values, options, tabularSections),
 
     post: (object, key, values, options) =>
       save("post", object, key, values, options, false),
 
-    postNew: (object, values, options) =>
-      insert("post", object, values, options),
+    postNew: (object, values, options, tabularSections) =>
+      insert("post", object, values, options, tabularSections),
 
     unpost(object, key, options) {
       const o = objectOf(object)
