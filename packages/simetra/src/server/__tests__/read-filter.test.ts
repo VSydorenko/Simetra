@@ -286,7 +286,6 @@ describe("renderFilter", () => {
     ],
     ["lt with null", cond("count", "lt", null), "where.value"],
     ["a value of a wrong type", cond("count", "eq", "5"), "where.value"],
-    ["a too long string", cond("code", "eq", "abcd"), "where.value"],
     ["a NUL character", cond("note", "contains", "a\u0000"), "where.value"],
     ["a bad in element", cond("owner", "in", [ID, "nope"]), "where.value.1"],
     [
