@@ -13,7 +13,7 @@ the workspace one.
 
 ```bash
 pnpm install
-pnpm generate     # compile metadata/ → generated/ (runtime and client catalogs, interface code names)
+pnpm generate     # compile metadata/ → generated/ (runtime and client catalogs, interface code names, entity types)
 pnpm db:setup     # prepare the development database (see below)
 pnpm build
 ```
@@ -110,9 +110,12 @@ SIMETRA_DB_SETUP_ALLOW=drift pnpm db:setup
 A new user has only the roles assigned to every user. The first global role of a
 new database comes from the maintenance tool, once; it refuses with
 `maintenance.not-first` when a global assignment exists. Take the id of the user
-from `app.users` and connect as the login that applied the plan:
+from `app.users` and connect as the login that applied the plan. With the
+development stack, load `.env.dev` first; otherwise set
+`SIMETRA_OWNER_DATABASE_URL` yourself:
 
 ```bash
+set -a; . ./.env.dev; set +a # development stack only
 SIMETRA_DATABASE_URL="$SIMETRA_OWNER_DATABASE_URL" pnpm exec simetra rights-maintenance \
   '{"action":"firstGlobalAssignment","user":"<user id>","role":"Administrator"}' metadata --yes
 ```
@@ -120,7 +123,8 @@ SIMETRA_DATABASE_URL="$SIMETRA_OWNER_DATABASE_URL" pnpm exec simetra rights-main
 `Administrator` has full access. It gives every other global role, such as
 `WarehouseKeeper`, with a `create` command on the `GlobalRoleAssignments`
 catalog: `subject` is the user id, `archetype` is the role id from
-`metadata/roles/`.
+`metadata/roles/`. After `strip-demo.mjs` the project has neither role: declare a
+global role of your own first.
 
 ## Try the warehouse sample
 
