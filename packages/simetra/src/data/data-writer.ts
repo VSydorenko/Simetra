@@ -253,8 +253,10 @@ export interface DataWriter {
    * The initial values of a new row of the object: the literals and `empty`
    * of its attributes' `defaultValue`, and the attributes that carry the
    * owning user, filled with the current user's id (none before the rights
-   * snapshot arrives). Values the database computes (`now`, `today`,
-   * `newUuid`) stay out. A fresh object every call; `data.unknown-object` for a
+   * snapshot arrives). Only the fields a `create` writes: the author
+   * (`createdBy`) is set by the server. A number of a `Numeric` or `BigInt`
+   * attribute is a decimal string. Values the database computes (`now`,
+   * `today`, `newUuid`) stay out. A fresh object every call; `data.unknown-object` for a
    * name outside the catalog.
    */
   defaults(object: ObjectName): Values

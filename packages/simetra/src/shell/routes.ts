@@ -138,8 +138,8 @@ export function entityCardRoute(entity: EntityDescriptor) {
  * and the `staticData` by which the list finds the route and offers to create.
  * An application without this route offers no creation of the object. Needs the
  * card route of the object: a saved record opens there. Use it as
- * `createFileRoute("/clients/new")(entityNewRoute(Client))`. Tabular sections
- * are not entered here yet, so give no such route to a document.
+ * `createFileRoute("/clients/new")(entityNewRoute(Client))`. The lines of the
+ * tabular sections are entered in the same form and saved with the record.
  */
 export function entityNewRoute(entity: EntityDescriptor) {
   entryOf(entity)

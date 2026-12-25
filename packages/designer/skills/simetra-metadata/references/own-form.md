@@ -69,7 +69,7 @@ update of the screen:
 
 ```ts
 state.change([{ field: "comment", value: "urgent" }])
-state.change([{ section: "lines", type: "add" }])
+state.change([{ section: "lines", type: "add", values: { qty: 1 } }])
 state.change([
   { section: "lines", type: "cell", rowId, attribute: "qty", value: 2 },
 ])
@@ -77,12 +77,21 @@ state.change([{ section: "lines", type: "remove", rowId }])
 state.change([{ section: "lines", type: "order", rowIds: [second, first] }])
 ```
 
-`add` appends an empty line. The form gives its key, and every retry of the save
-sends the same one, so a repeated save never doubles a line. The answer of `add`
-is `"ok"`, not the key; after it the new line is the last one:
+`add` appends a line. It starts with the `defaultValue` of its attributes, by the
+same rule as the header of a new record; a `fill` is left to the database.
+`values` go over the defaults, also `null`, and the form keeps its own copy of
+them. An attribute no write takes, or the line key, in `values` gives the answer
+`"fixed"`, and no line is added. So a line with quantity 1 is one call, not `add`
+and then `cell`.
+
+The form gives the key of the line, and every retry of the save sends the same
+one, so a repeated save never doubles a line. The answer of `add` is `"ok"`, not
+the key; after it the new line is the last one:
 
 ```ts
-const [answer] = form.getState().change([{ section: "lines", type: "add" }])
+const [answer] = form
+  .getState()
+  .change([{ section: "lines", type: "add", values: { qty: 1 } }])
 if (answer === "ok") {
   const rowId = form.getState().sections.lines!.lines.at(-1)!.key
 }
@@ -165,11 +174,6 @@ if (names.length > 0)
 
 ## Known limits
 
-- A new line holds no default values of its attributes: the database fills them.
-  When a document found after a lost answer is compared with the form, its lines
-  can show a false difference although they are saved
-  (https://github.com/VSydorenko/Simetra/issues/476). Put the values in with
-  `change` when you add the line.
 - The lines of a saved record cannot be edited in a form yet
   (https://github.com/VSydorenko/Simetra/issues/1385).
 - Entered lines cannot be transferred over the server ones yet

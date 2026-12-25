@@ -1,0 +1,98 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/documents.schema.json",
+  "id": "6fd8706c-4643-4910-a9f7-ea6eb732e24a",
+  "kind": "Document",
+  "name": "Order",
+  "physicalName": "order",
+  "kindLabel": "order",
+  "scope": "none",
+  "title": {
+    "en": "Orders"
+  },
+  "trackAuthor": true,
+  "ownership": [
+    "createdBy"
+  ],
+  "attributes": [
+    {
+      "id": "06b610e4-79b0-47c5-b8a4-72d33d491b43",
+      "name": "client",
+      "physicalName": "client_id",
+      "title": {
+        "en": "Client"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Client"
+      }
+    },
+    {
+      "id": "e0873d73-7474-4f89-8e9c-3b6738a9ae1c",
+      "name": "comment",
+      "physicalName": "comment",
+      "title": {
+        "en": "Comment"
+      },
+      "type": "String",
+      "length": 200
+    }
+  ],
+  "tabularSections": [
+    {
+      "id": "4a503b1f-3ead-4d25-9493-416627611b58",
+      "name": "lines",
+      "physicalName": "order_lines",
+      "title": {
+        "en": "Lines"
+      },
+      "attributes": [
+        {
+          "id": "452383c9-61ae-4ff0-be4f-c7c8193748ac",
+          "name": "product",
+          "physicalName": "product_id",
+          "title": {
+            "en": "Product"
+          },
+          "type": "Ref",
+          "ref": {
+            "kind": "Catalog",
+            "name": "Product"
+          },
+          "required": true
+        },
+        {
+          "id": "faf62471-07c3-425b-a715-f5bbe032a991",
+          "name": "quantity",
+          "physicalName": "quantity",
+          "title": {
+            "en": "Quantity"
+          },
+          "type": "Numeric",
+          "precision": 15,
+          "scale": 3,
+          "defaultValue": 1
+        },
+        {
+          "id": "5dc70260-54b6-4c52-b414-d88353f1c92a",
+          "name": "deliverOn",
+          "physicalName": "deliver_on",
+          "title": {
+            "en": "Deliver on"
+          },
+          "type": "Date"
+        },
+        {
+          "id": "8001fe36-f968-43ee-ade4-2492d05e6a8a",
+          "name": "note",
+          "physicalName": "note",
+          "title": {
+            "en": "Note"
+          },
+          "type": "String",
+          "length": 200
+        }
+      ]
+    }
+  ]
+}

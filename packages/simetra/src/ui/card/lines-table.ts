@@ -1,0 +1,526 @@
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react"
+import {
+  createElement,
+  memo,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react"
+import { isUnknownValue } from "simetra/data"
+import {
+  sectionLineFields,
+  type CatalogEntrySection,
+  type CommandError,
+} from "simetra/model"
+import type {
+  DraftLine,
+  FormChange,
+  FormSection,
+  MessageKey,
+} from "simetra/ui/model"
+import { useCatalogIndex } from "../catalog"
+import {
+  HostFieldEditor,
+  RefView,
+  cardFields,
+  isEditableType,
+  type FieldColumn,
+  type HostTarget,
+  type RowScope,
+} from "../fields"
+import { useTexts } from "../messages"
+import { Button } from "../primitives/button"
+import { NoticeBand, stateTone } from "../primitives/notice"
+import { RefusalText } from "../refusal"
+import { useReturnFocus } from "../return-focus"
+import {
+  SectionBox,
+  SectionTable,
+  cellProps,
+  columnId,
+  useLineTargets,
+} from "./section-frame"
+import { ValueBox } from "./value-box"
+
+/** A control of the table by the line and its marker, never by its place. */
+interface Spot {
+  /** The key of the line; none — the control stands under the table. */
+  readonly rowId?: string | undefined
+  /** `field` — the editor of a column, `do` — a button. */
+  readonly by: "field" | "do"
+  readonly name: string
+}
+
+const ADD: Spot = { by: "do", name: "addLine" }
+
+const rowKeyOf = (element: Element) =>
+  element.closest<HTMLElement>("[data-line-key]")?.dataset.lineKey
+
+function spotOf(element: Element): Spot | undefined {
+  const marked = element.closest<HTMLElement>("[data-field], [data-do]")
+  if (marked === null) return undefined
+  const { field, do: act } = marked.dataset
+  const rowId = rowKeyOf(marked)
+  return field === undefined
+    ? { rowId, by: "do", name: act! }
+    : { rowId, by: "field", name: field }
+}
+
+const elementAt = (section: Element | null, { rowId, by, name }: Spot) =>
+  [...(section?.querySelectorAll<HTMLElement>(`[data-${by}]`) ?? [])].find(
+    (one) => one.dataset[by] === name && rowKeyOf(one) === rowId
+  )
+
+/**
+ * Whether `Enter` belongs to the table: it was pressed in a one-line input of
+ * a cell, and the input has no use of its own for it.
+ */
+// Перелік дозволеного: кнопка, перемикач, багаторядковий текст і пункт списку
+// в порталі, чиї події React веде сюди ж, вживають Enter самі.
+function isFreeEnter(event: KeyboardEvent): boolean {
+  const { key, target, nativeEvent } = event
+  return (
+    key === "Enter" &&
+    !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) &&
+    // Затиснута клавіша додавала б рядок за рядком.
+    !event.repeat &&
+    // Enter, що завершує набір IME, Safari шле вже після нього, з кодом 229.
+    !nativeEvent.isComposing &&
+    event.keyCode !== 229 &&
+    !nativeEvent.defaultPrevented &&
+    (target as Element).matches(
+      'input[data-field]:not([type="checkbox"], [aria-expanded="true"])'
+    )
+  )
+}
+
+/** What a row of the table asks for; the same object in every frame. */
+interface LineActs {
+  enter(
+    rowId: string,
+    attribute: string,
+    value: unknown,
+    error?: CommandError
+  ): void
+  /** Moves the line one place up (`-1`) or down (`1`). */
+  move(rowId: string, by: -1 | 1): void
+  remove(rowId: string): void
+}
+
+interface LineProps {
+  section: string
+  headingId: string
+  columns: readonly FieldColumn[]
+  /** The columns with an editor. */
+  editable: ReadonlySet<string>
+  line: DraftLine
+  /** The place on the screen, from 1; it never goes to the server. */
+  place: number
+  last: boolean
+  errors: FormSection["lineErrors"][string] | undefined
+  blocked: boolean
+  rowScope: RowScope | null | undefined
+  /** The targets of the references by column. */
+  targets: Readonly<Record<string, HostTarget | undefined>>
+  acts: LineActs
+}
+
+const NO_TARGETS: LineProps["targets"] = {}
+
+const sameTargets = (a: LineProps["targets"], b: LineProps["targets"]) =>
+  Object.keys({ ...a, ...b }).every((name) => a[name] === b[name])
+
+/** Набір в одній клітинці малює один рядок: решта має ті самі властивості. */
+const sameLine = (before: LineProps, after: LineProps) =>
+  (Object.keys(after) as (keyof LineProps)[]).every((name) =>
+    name === "targets"
+      ? sameTargets(before.targets, after.targets)
+      : Object.is(before[name], after[name])
+  )
+
+const Line = memo(function Line(props: LineProps): ReactElement {
+  const { section, headingId, columns, editable, line, place, last } = props
+  const { errors, blocked, rowScope, targets, acts } = props
+  const { message } = useTexts()
+  const id = `${headingId}-${line.key}`
+  const act = (
+    name: string,
+    label: MessageKey,
+    icon: typeof ArrowUp,
+    onClick: () => void,
+    disabled = false
+  ) =>
+    createElement(
+      Button,
+      { variant: "ghost", "data-do": name, disabled, onClick },
+      createElement(icon, { size: "1em", "aria-hidden": true }),
+      createElement(
+        "span",
+        { className: "simetra-hidden-text" },
+        `${message(label)} ${place}`
+      )
+    )
+  return createElement(
+    "tr",
+    { "data-line-key": line.key },
+    createElement("th", { id, scope: "row" }, place),
+    ...columns.map((column) => {
+      const { name, attribute } = column
+      const error = errors?.[name]
+      const errorId = `${id}-${name}-error`
+      const edits = !blocked && editable.has(name)
+      const value = line.values[name]
+      const target = targets[name]
+      return createElement(
+        "td",
+        cellProps(column),
+        createElement(
+          ValueBox,
+          { attribute, view: !edits },
+          edits
+            ? createElement(HostFieldEditor, {
+                id: `${id}-${name}`,
+                name: `${section}.${line.key}.${name}`,
+                "aria-labelledby": `${columnId(headingId, column)} ${id}`,
+                "aria-describedby": error === undefined ? undefined : errorId,
+                "aria-invalid": error === undefined ? undefined : true,
+                attribute,
+                value,
+                rowScope,
+                target,
+                onChange: (next, refused) =>
+                  acts.enter(line.key, name, next, refused),
+              })
+            : createElement(RefView, {
+                attribute,
+                value,
+                unknown: isUnknownValue(line.values, name),
+                rowScope,
+                target,
+              })
+        ),
+        error === undefined
+          ? null
+          : createElement(
+              "div",
+              { id: errorId, className: "simetra-field__error" },
+              createElement(
+                "span",
+                { "data-field-error": error.code },
+                createElement(RefusalText, { error })
+              )
+            )
+      )
+    }),
+    createElement(
+      "td",
+      null,
+      blocked
+        ? null
+        : createElement(
+            "div",
+            { className: "simetra-card__line-actions" },
+            act(
+              "lineUp",
+              "action.lineUp",
+              ArrowUp,
+              () => acts.move(line.key, -1),
+              place === 1
+            ),
+            act(
+              "lineDown",
+              "action.lineDown",
+              ArrowDown,
+              () => acts.move(line.key, 1),
+              last
+            ),
+            act("removeLine", "action.removeLine", Trash2, () =>
+              acts.remove(line.key)
+            )
+          )
+    )
+  )
+}, sameLine)
+
+/**
+ * The lines of a tabular section that are being entered: a view of one
+ * {@link FormSection}. It holds no copy of the lines, so they leave the page in
+ * the frame the state stops giving them. While the section is `blocked` it only
+ * shows them and says why.
+ */
+export function LinesTable(props: {
+  /** Logical object name `"<kind>.<name>"`. */
+  object: string
+  section: CatalogEntrySection
+  shown: FormSection
+  /** The scope of the record: it narrows the targets of the references. */
+  rowScope: RowScope | null | undefined
+  /**
+   * `change` of the state on the screen: whether it was taken. The caller tells
+   * what was not.
+   */
+  change(changes: readonly FormChange[]): boolean
+}): ReactElement {
+  const { object, section, shown, change } = props
+  const { lines, blocked, lineErrors, error } = shown
+  const { message } = useTexts()
+  const catalog = useCatalogIndex()
+  const headingId = useId()
+  const columns = useMemo(() => cardFields(section), [section])
+  // Поля поза цим переліком запис не бере: редактор обіцяв би зайве.
+  const editable = useMemo(() => {
+    const written = new Set(sectionLineFields(section).map(({ name }) => name))
+    return new Set(
+      columns
+        .filter(
+          ({ name, attribute }) =>
+            written.has(name) && isEditableType(attribute, catalog)
+        )
+        .map(({ name }) => name)
+    )
+  }, [section, columns, catalog])
+  // Картка складає скоуп щокадру: інший об'єкт перемалював би всі рядки.
+  const { rowScope: given } = props
+  const rowScope = useMemo(
+    () => given,
+    [given === null, given?.kind, given?.value]
+  )
+  const targetOf = useLineTargets(columns, lines)
+
+  const now = useRef({ change, lines, name: section.name })
+  useLayoutEffect(() => {
+    now.current = { change, lines, name: section.name }
+  })
+
+  const place = useRef<HTMLDivElement>(null)
+  /** Куди стане фокус після дії над рядками; `added` — у новий рядок. */
+  const next = useRef<Spot | "added">(undefined)
+  /** Де стояв фокус, коли контрол зник; фокус тим часом на рамці таблиці. */
+  const left = useRef<Spot>(undefined)
+  const frame = () =>
+    place.current?.querySelector<HTMLElement>('[role="region"]')
+  // Перед `useReturnFocus`: фокус іде одразу на місце, а не через рамку.
+  useLayoutEffect(() => {
+    const goal = next.current
+    next.current = undefined
+    if (blocked !== undefined) return
+    const back = left.current
+    left.current = undefined
+    if (goal !== undefined) {
+      const first = columns.find(({ name }) => editable.has(name))
+      const spot =
+        goal !== "added"
+          ? goal
+          : {
+              rowId: lines.at(-1)?.key,
+              ...(first === undefined
+                ? { by: "do" as const, name: "removeLine" }
+                : { by: "field" as const, name: first.name }),
+            }
+      elementAt(place.current, spot)?.focus()
+      // Хто за час збереження пішов деінде, там і лишається.
+    } else if (back !== undefined && document.activeElement === frame())
+      elementAt(place.current, back)?.focus()
+  })
+  const onFocus = useReturnFocus((focused) => {
+    const spot = spotOf(focused)
+    return () => {
+      left.current = spot
+      return [frame()]
+    }
+  })
+
+  // Номер — нове місце рядка; `turn` дає новий вузол: однакове двічі підряд
+  // диктор інакше промовчав би.
+  const [said, setSaid] = useState<{
+    what: MessageKey
+    line: number
+    turn: number
+  }>()
+
+  const acts = useMemo<LineActs & { add(): void }>(() => {
+    const edit = (one: LineEditOf) =>
+      now.current.change([{ section: now.current.name, ...one }])
+    const done = (what: MessageKey, line: number, spot: Spot | "added") => {
+      next.current = spot
+      setSaid((before) => ({ what, line, turn: (before?.turn ?? 0) + 1 }))
+    }
+    return {
+      add() {
+        const { length } = now.current.lines
+        if (edit({ type: "add" })) done("lines.added", length + 1, "added")
+      },
+      enter(rowId, attribute, value, refused) {
+        edit({
+          type: "cell",
+          rowId,
+          attribute,
+          value,
+          ...(refused === undefined ? {} : { error: refused }),
+        })
+      },
+      move(rowId, by) {
+        const rowIds = now.current.lines.map(({ key }) => key)
+        const from = rowIds.indexOf(rowId)
+        rowIds.splice(from, 1)
+        rowIds.splice(from + by, 0, rowId)
+        if (edit({ type: "order", rowIds }))
+          done("lines.moved", from + by + 1, {
+            rowId,
+            by: "do",
+            name: by === -1 ? "lineUp" : "lineDown",
+          })
+      },
+      remove(rowId) {
+        const { lines: before } = now.current
+        const at = before.findIndex(({ key }) => key === rowId)
+        const neighbour = before[at + 1] ?? before[at - 1]
+        // Диктор тисне кнопку, не переносячи фокуса: він може стояти в полі.
+        const focused = document.activeElement
+        const from = focused === null ? undefined : spotOf(focused)
+        if (edit({ type: "remove", rowId }))
+          done(
+            "lines.removed",
+            at + 1,
+            neighbour === undefined
+              ? ADD
+              : {
+                  ...(from?.rowId === rowId
+                    ? from
+                    : { by: "do", name: "removeLine" }),
+                  rowId: neighbour.key,
+                }
+          )
+      },
+    }
+  }, [])
+
+  // Людина перейшла в інший контрол: повернення на рамку — вже її вибір.
+  const onBlur = ({ relatedTarget }: FocusEvent) => {
+    if (relatedTarget !== null) left.current = undefined
+  }
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (
+      blocked !== undefined ||
+      !isFreeEnter(event) ||
+      rowKeyOf(event.target as Element) !== lines.at(-1)?.key
+    )
+      return
+    // Рядок додано: форма навколо картки цим Enter не відправляється.
+    event.preventDefault()
+    acts.add()
+  }
+
+  return createElement(
+    SectionBox,
+    { object, section, headingId, place, onFocus, onBlur, onKeyDown },
+    createElement(NoticeBand, {
+      tone: error === undefined ? undefined : stateTone("failed"),
+      code: error?.code,
+      // Регіон стоїть завжди: диктор оголошує зміну наявного.
+      children: createElement(
+        "div",
+        { "aria-live": "assertive" },
+        error === undefined
+          ? null
+          : createElement(
+              "span",
+              { "data-section-error": error.code },
+              createElement(RefusalText, { error })
+            )
+      ),
+    }),
+    createElement(
+      "div",
+      { "aria-live": "polite", className: "simetra-card__section-note" },
+      blocked === undefined
+        ? null
+        : createElement(
+            "span",
+            { "data-blocked": blocked },
+            message(`lines.${blocked}`)
+          )
+    ),
+    createElement(
+      "div",
+      { "aria-live": "polite", className: "simetra-hidden-text" },
+      said === undefined
+        ? null
+        : createElement(
+            "span",
+            { key: said.turn, "data-said": said.what },
+            `${message(said.what)} ${said.line}`
+          )
+    ),
+    createElement(
+      SectionTable,
+      {
+        ...{ object, section, headingId, columns, entry: true },
+        controls:
+          blocked === undefined && lines.length > 0 && editable.size > 0,
+      },
+      lines.map((line, index) =>
+        createElement(Line, {
+          key: line.key,
+          section: section.name,
+          headingId,
+          columns,
+          editable,
+          line,
+          place: index + 1,
+          last: index === lines.length - 1,
+          errors: lineErrors[line.key],
+          blocked: blocked !== undefined,
+          rowScope,
+          targets: targetsOf(columns, (column) =>
+            targetOf(column, line.values)
+          ),
+          acts,
+        })
+      )
+    ),
+    lines.length > 0
+      ? null
+      : createElement(
+          "p",
+          { "data-hint": "no-lines", className: "simetra-card__section-note" },
+          message("state.emptyList")
+        ),
+    blocked === undefined
+      ? createElement(
+          "div",
+          { className: "simetra-card__section-actions" },
+          createElement(
+            Button,
+            { "data-do": ADD.name, onClick: acts.add },
+            createElement(Plus, { size: "1em", "aria-hidden": true }),
+            message("action.addLine")
+          )
+        )
+      : null
+  )
+}
+
+type LineEditOf =
+  Extract<FormChange, { readonly section: string }> extends infer Change
+    ? Change extends unknown
+      ? Omit<Change, "section" | "field">
+      : never
+    : never
+
+function targetsOf(
+  columns: readonly FieldColumn[],
+  targetOf: (column: FieldColumn) => HostTarget | undefined
+): LineProps["targets"] {
+  const found = columns.flatMap((column) => {
+    const target = targetOf(column)
+    return target === undefined ? [] : [[column.name, target] as const]
+  })
+  return found.length === 0 ? NO_TARGETS : Object.fromEntries(found)
+}

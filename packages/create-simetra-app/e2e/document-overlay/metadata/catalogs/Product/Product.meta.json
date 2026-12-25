@@ -1,0 +1,13 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/catalogs.schema.json",
+  "id": "2baca0ba-56dd-462e-9cc0-9d46359effbb",
+  "kind": "Catalog",
+  "name": "Product",
+  "physicalName": "product",
+  "kindLabel": "product",
+  "scope": "none",
+  "title": {
+    "en": "Products"
+  },
+  "publicRead": "authenticated"
+}

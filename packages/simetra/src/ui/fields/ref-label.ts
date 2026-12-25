@@ -4,10 +4,13 @@ import type { CatalogEntry } from "simetra/model"
 import { refPresentation } from "./ref-presentation"
 
 /**
- * The target of a reference as its host knows it: its row, `null` — there is no
- * row, or `"reading"` — the host's own read of it is still on the way.
+ * The target of a reference as its host knows it: its row, `null` — the
+ * read of the host brought none, `"reading"` — the host's own read of it is
+ * still on the way, or `"absent"` — the host reads all its targets and has no
+ * such row. Under `null` the field reads the target itself, under the last two
+ * it never does.
  */
-export type HostTarget = RowView | null | "reading"
+export type HostTarget = RowView | null | "reading" | "absent"
 
 /**
  * The text of a filled reference, one rule for the field, the read-only view
@@ -20,6 +23,7 @@ export function refLabel(
   entry: CatalogEntry
 ): string {
   if (target === "reading") return ""
+  if (target === "absent") return key
   // Відсутній і видалений рядок представлення не мають; схований дає ключ сам.
   return refPresentation(target, entry) || key
 }

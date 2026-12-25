@@ -15,6 +15,7 @@ export {
   type UseResultResult,
 } from "./use-result"
 export type { ResultRow } from "../store/result-view"
+export { useTargets, type TargetOf, type UseTargetsInput } from "./use-targets"
 export { useMutation } from "./use-mutation"
 export { useWriter } from "./use-writer"
 export { useCan } from "./use-can"

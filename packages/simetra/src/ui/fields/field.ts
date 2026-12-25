@@ -189,6 +189,8 @@ type RefViewProps = Pick<FieldViewProps, "attribute" | "value" | "unknown"> &
 // `FieldEditor` його не несе.
 type HostEditorProps = Omit<FieldEditorProps, "target"> & {
   target?: HostTarget
+  /** The name of the control; a host of many rows gives each row its own. */
+  name?: string
 }
 
 /**
@@ -292,6 +294,7 @@ export function HostFieldEditor({
   disabled,
   rowScope,
   target,
+  name = attribute.name,
   ...control
 }: HostEditorProps): ReactNode {
   const { message } = useTexts()
@@ -316,7 +319,7 @@ export function HostFieldEditor({
     "aria-labelledby": control["aria-labelledby"],
     "aria-describedby": control["aria-describedby"],
     "aria-invalid": control["aria-invalid"],
-    name: attribute.name,
+    name,
     "data-field": attribute.name,
     disabled,
   }
@@ -325,6 +328,7 @@ export function HostFieldEditor({
     case "object":
       return createElement(RefField, {
         ...control,
+        name,
         attribute,
         value,
         onChange: emit,

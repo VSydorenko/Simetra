@@ -26,7 +26,6 @@ export const en = {
   "state.createdUnseen": "The record was created, but it cannot be shown here",
   "state.chooseScope": "To create a record, first choose",
   "state.checkingRights": "Checking your rights…",
-  "state.linesLater": "Lines cannot be entered here yet",
   "state.notTransferable":
     "This field is written only when the record is created. The entered value will not be transferred.",
   "state.notWritten": "Not saved. You entered:",
@@ -41,6 +40,10 @@ export const en = {
   "lines.saving":
     "The lines are being saved. They can be edited after the saved ones are read.",
   "lines.existing": "The lines of a saved record cannot be edited here yet.",
+  "lines.refused": "The reason stands above the table:",
+  "lines.added": "Added line",
+  "lines.removed": "Removed line",
+  "lines.moved": "Moved, now line",
   "lines.transferBlocked":
     "Your changes cannot be transferred: you have also changed the lines. “Take server version” will replace your lines with the server ones in:",
   "ref.noMatches": "Nothing found",
@@ -60,6 +63,10 @@ export const en = {
   "action.takeServer": "Take server version",
   "action.transfer": "Transfer my changes",
   "action.remove": "Remove",
+  "action.addLine": "Add a line",
+  "action.lineUp": "Move up line",
+  "action.lineDown": "Move down line",
+  "action.removeLine": "Remove line",
   "action.showNew": "New rows — show",
   "action.refreshList": "The list changed — refresh",
   "action.refreshCard": "The card changed — refresh",
@@ -180,7 +187,6 @@ export const uk: Record<MessageKey, string> = {
   "state.createdUnseen": "Запис створено, але показати його тут не можна",
   "state.chooseScope": "Щоб створити запис, спершу виберіть",
   "state.checkingRights": "Перевіряємо права…",
-  "state.linesLater": "Рядки тут ще не вводяться",
   "state.notTransferable":
     "Це поле записують лише під час створення. Введене не перенесеться.",
   "state.notWritten": "Не записано. Ви ввели:",
@@ -195,6 +201,10 @@ export const uk: Record<MessageKey, string> = {
   "lines.saving":
     "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",
   "lines.existing": "Рядки збереженого запису тут ще не можна правити.",
+  "lines.refused": "Причину сказано над таблицею:",
+  "lines.added": "Додано рядок",
+  "lines.removed": "Видалено рядок",
+  "lines.moved": "Пересунуто, тепер рядок",
   "lines.transferBlocked":
     "Перенести зміни не можна: ви змінили й рядки. «Взяти серверне» замінить ваші рядки серверними в:",
   "ref.noMatches": "Нічого не знайдено",
@@ -214,6 +224,10 @@ export const uk: Record<MessageKey, string> = {
   "action.takeServer": "Взяти серверне",
   "action.transfer": "Перенести мої зміни",
   "action.remove": "Прибрати",
+  "action.addLine": "Додати рядок",
+  "action.lineUp": "Вище: рядок",
+  "action.lineDown": "Нижче: рядок",
+  "action.removeLine": "Видалити рядок",
   "action.showNew": "Є нові рядки — показати",
   "action.refreshList": "Список змінився — оновити",
   "action.refreshCard": "Картка змінилась — оновити",
