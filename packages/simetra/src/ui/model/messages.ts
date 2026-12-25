@@ -33,6 +33,10 @@ export const en = {
   "card.new": "new record",
   "state.problemRows": "Rows with a problem",
   "state.copied": "Copied",
+  "state.documentNewer":
+    "A newer version of the app saved this document. Reload the page.",
+  "state.documentDamaged":
+    "The document is damaged and cannot be shown. You can rename or delete it.",
   "lines.root": "Save the new record first: it takes no lines before that.",
   "lines.saving":
     "The lines are being saved. They can be edited after the saved ones are read.",
@@ -183,6 +187,10 @@ export const uk: Record<MessageKey, string> = {
   "card.new": "новий запис",
   "state.problemRows": "Рядки з проблемою",
   "state.copied": "Скопійовано",
+  "state.documentNewer":
+    "Цей документ збережено новішою версією застосунку. Оновіть сторінку.",
+  "state.documentDamaged":
+    "Документ пошкоджено: показати його не можна. Його можна перейменувати чи видалити.",
   "lines.root": "Спершу збережіть новий запис: до того рядків він не приймає.",
   "lines.saving":
     "Рядки зберігаються. Правити їх можна, щойно прочитано збережене.",

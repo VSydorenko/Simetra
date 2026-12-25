@@ -1,44 +1,25 @@
 import { randomUUID } from "node:crypto"
-import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
   CommandFailure,
-  PLATFORM_ROLES,
   type MetadataRef,
   type Operation,
   type ReadQuery,
-  type RuntimeCatalog,
   type SessionClaims,
 } from "simetra/model"
 import {
   createAgentToolCatalog,
   createCommandRuntime,
   fromPgPool,
-  readRoleOf,
   type CommandRuntime,
   type CommandRuntimeOptions,
 } from "simetra/server"
+import { VARIANTS } from "../../../simetra/src/compiler/__tests__/fixtures/personal-variants"
+import { seedUnderMaintenance, sessionOf } from "./support/db"
 import {
-  VARIANTS,
-  VARIANTS_FILE,
-  personalVariants,
-} from "../../../simetra/src/compiler/__tests__/fixtures/personal-variants"
-import {
-  EVERYONE_ID,
-  grant,
-  role,
-  singleTenantRights,
-  USERS_FILE,
-} from "../../../simetra/src/compiler/__tests__/fixtures/rights"
-import { ROLE_FILE, signUp } from "../../../simetra/test/support"
-import {
-  heldResource,
-  seedUnderMaintenance,
-  sessionOf,
-  withModelTarget,
-  withRuntimeLogin,
-} from "./support/db"
+  heldPersonalVariants,
+  type PersonalVariantsEnv,
+} from "./personal-variants.support"
 
 /**
  * Особистий документ (#1405) крізь справжній рантайм: суд тіла, відмова
@@ -52,63 +33,8 @@ const UNKNOWN: MetadataRef = { kind: "Catalog", name: "NoSuchObject" }
 const KIND = "defaultVariant"
 const SECRET = "secret-value-91"
 
-function files(): Map<string, string> {
-  return singleTenantRights({
-    [VARIANTS_FILE]: personalVariants(),
-    [ROLE_FILE("Everyone")]: role(EVERYONE_ID, "Everyone", "everyUser", {
-      grants: [
-        grant([VARIANTS], ["read", "create", "update", "markDeletion"], "own"),
-      ],
-    }),
-    [USERS_FILE]: {},
-  })
-}
-
-interface Env {
-  catalog: RuntimeCatalog
-  owner: pg.Client
-  pool: pg.Pool
-  user: string
-}
-
-const heldEnv = () =>
-  heldResource<Env>(async (use) => {
-    const result = await compile(files())
-    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
-    const model = result.model!
-    await withModelTarget(model, async (url) => {
-      const owner = new pg.Client({ connectionString: url })
-      await owner.connect()
-      try {
-        let user = ""
-        await seedUnderMaintenance(owner, async () => {
-          user = await signUp(owner)
-        })
-        await withRuntimeLogin(
-          url,
-          [PLATFORM_ROLES.command, readRoleOf()!],
-          async (login) => {
-            const pool = new pg.Pool({ connectionString: login })
-            try {
-              await use({
-                catalog: buildRuntimeCatalog(model),
-                owner,
-                pool,
-                user,
-              })
-            } finally {
-              await pool.end()
-            }
-          }
-        )
-      } finally {
-        await owner.end()
-      }
-    })
-  })
-
-const target = heldEnv()
-let env: Env
+const target = heldPersonalVariants()
+let env: PersonalVariantsEnv
 let session: SessionClaims
 
 beforeAll(async () => {
