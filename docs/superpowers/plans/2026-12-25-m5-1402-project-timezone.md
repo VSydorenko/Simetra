@@ -1,8 +1,9 @@
 # План: пояс проєкту в інтерфейсі (#1402)
 
-- **План приймає:** `lead-app`. PR зливає `chief-architect`. Старт коду — після малого PR #1451: спільний файл `ui/fields/field.ts`.
+- **План приймає:** `lead-app`. PR зливає `chief-architect`. Два PR: PR 1 — задача 1, починати одразу (на пояс у каталозі чекає рушій звітів #508), `Refs #1402`; PR 2 — задача 2, після #1451, `Closes #1402`.
 - **Ready form:** правила «проміжок» і «повтор» — як у Temporal; самого Temporal у Node 24 немає, тож беремо `Intl.DateTimeFormat`.
 - **Лише CI:** повні рівні, `e2e`, `lint`, `test:packaging`. Локально — `--filter <файл>`.
+- **Guards:** PR 1 — `run-tests unit --filter generated-fresh`, `--filter skill-examples`, `--filter init-skills`, `--filter guard`, `--filter tier-boundary`; PR 2 — ще `--filter theme`, `--filter list-host`, `--filter interface-lint`.
 
 ## Мета
 
@@ -34,9 +35,10 @@
 
 | Поняття | Механізм |
 | --- | --- |
-| факт проєкту на клієнті | наявний шлях `sortLanguage`: `compiler/client-catalog.ts` → `CatalogProvider` |
+| пояс у каталозі | наявний шлях `sortLanguage`: рантайм-каталог → `compiler/client-catalog.ts` |
+| пояс у T5 | новий: `CatalogProvider` віддає лише перелік об'єктів, тож дістає ще значення `timezone`. `DateTime` без провайдера — явна помилка, як у `useCatalogIndex`, а не чужий пояс (PR 2) |
 | момент ↔ місцевий час | новий, T0 `model/runtime`; SQL-двійник `dateInZone` лишається: базі потрібен вираз, а не функція JS |
-| відмова біля поля | наявна: `onChange(value, error)` і словник |
+| відмова біля поля | наявна: `onChange(value, error)` і словник. Незавершене введення браузер віддає як порожній рядок: поле відрізняє його за `validity.badInput` і дає відмову, а не `null` (PR 2) |
 
 ## Інваріанти
 
@@ -59,7 +61,7 @@
 
 `field.ts` без `Date`-арифметики; показ у `FieldView`; відмова, зсув і назва поясу, словник `uk` і `en`; `page-hosts.md`. Лінт-правило для `src/ui`: методи `Date` місцевого часу й `toLocale*` заборонені, з негативним тестом. DB-тест: процес із `TZ=America/New_York`, проєкт у `Europe/Kyiv`, «2026-12-31 23:30» через функцію поля → проведення → рух і місяць 31 грудня. e2e: Playwright `timezoneId` іншого поясу, та сама дата в HTML сервера, після гідратації й після перезавантаження. **Готово:** решта інваріантів. Перевірка: `run-tests unit --filter field`, `--filter list-host`, `run-tests db --filter <новий файл>`. Вага: стандартна.
 
-Один PR. Реквізит для введення в e2e, якщо шаблон його не має, — у тестовій накладці.
+Реквізит для введення в e2e, якщо шаблон його не має, — у тестовій накладці.
 
 ## Обмеження
 
