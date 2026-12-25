@@ -359,7 +359,10 @@ describe("the names of the targets", () => {
       h.core.commit((w) => {
         w.purge(TASK, { scope: S })
       }, h.core.token())
-      return { ...h, h, handle, seen }
+      const atOnce = [...seen]
+      // Читання картки нижче мусить піти своїм запитом.
+      await settle()
+      return { ...h, h, handle, atOnce }
     }
     const heldElsewhere = async ({
       core,
@@ -374,15 +377,17 @@ describe("the names of the targets", () => {
     }
 
     it("takes its name at once, leaves the rows and does not bring it back", async () => {
-      const { h, core, fake, handle, seen } = await purged(true)
-      expect(seen).toHaveLength(1)
-      expect(hours(seen[0]!)).toEqual(["1"])
-      expect(seen[0]!.rows[0]!.refs.task).toBeNull()
-      const before = registerReads(fake, STOCK).length
+      const { h, core, fake, handle, atOnce } = await purged(true)
+      expect(atOnce).toHaveLength(1)
+      expect(hours(atOnce[0]!)).toEqual(["1"])
+      expect(atOnce[0]!.rows[0]!.refs.task).toBeNull()
+      // Читання після прибирання вже пішло, і другого не буде.
+      const reads = registerReads(fake, STOCK).length
+      expect(reads).toBe(3)
       await heldElsewhere(h)
       fake.deliverAll()
       await advance(1)
-      expect(registerReads(fake, STOCK)).toHaveLength(before + 1)
+      expect(registerReads(fake, STOCK)).toHaveLength(reads)
       expect(handle.getSnapshot().status).toBe("ready")
       expect(hours(handle.getSnapshot())).toEqual(["1"])
       expect(titles({ handle })).toEqual([null])
