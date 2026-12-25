@@ -16,7 +16,13 @@ import {
 // контексту, тож колонки є й тоді, коли рантайму даних ще чи вже немає.
 const CatalogContext = createContext<CatalogIndex | null>(null)
 
-/** Provides the client catalog (`client-catalog.json`) to T5 hosts. */
+// Пояс проєкту — окремим значенням: показ дати не потребує переліку об'єктів.
+const TimeZoneContext = createContext<string | null>(null)
+
+/**
+ * Provides the client catalog (`client-catalog.json`) to T5 hosts, with the
+ * `timezone` of the project every `DateTime` is shown and entered in.
+ */
 export function CatalogProvider(props: {
   catalog: ClientCatalog
   children?: ReactNode
@@ -28,8 +34,26 @@ export function CatalogProvider(props: {
   return createElement(
     CatalogContext.Provider,
     { value: index },
-    props.children
+    createElement(
+      TimeZoneContext.Provider,
+      { value: props.catalog.timezone },
+      props.children
+    )
   )
+}
+
+/** Пояс проєкту для дати з часом; не публічний API. */
+export function useTimeZone(): string {
+  const zone = useContext(TimeZoneContext)
+  // Запасного поясу немає: чужий пояс мовчки показав би інший день.
+  if (zone === null) {
+    throw new Error(
+      "A DateTime is shown or edited with no CatalogProvider above it. " +
+        "A moment is shown and entered in the timezone of the client catalog, never in the zone of the browser or the server. " +
+        "Render FieldView and FieldEditor inside CatalogProvider of simetra/ui with the generated client catalog (ui.time-zone-missing)"
+    )
+  }
+  return zone
 }
 
 /** Внутрішній доступ хостів до цілей `Ref` за id; не публічний API. */

@@ -19,6 +19,7 @@ import { TextArea, TextInput } from "../primitives/input"
 import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
+import { DateTimeText } from "./date-time"
 import { RefField, useRefLabel } from "./ref-field"
 import { refLabel, type HostTarget } from "./ref-label"
 import { pickableTarget, type RowScope } from "./ref-search"
@@ -124,7 +125,11 @@ type HostViewProps = Omit<FieldViewProps, "target"> & {
   target?: { row: HostTarget; entry: CatalogEntry }
 }
 
-/** Shows a value by the logical type of its attribute, without styling. */
+/**
+ * Shows a value by the logical type of its attribute, without styling. A
+ * `DateTime` is shown in the time zone of the project and needs
+ * `CatalogProvider` above it.
+ */
 export const FieldView: (props: FieldViewProps) => ReactElement = HostFieldView
 
 /** {@link FieldView} for a host that reads the targets with its rows. */
@@ -135,8 +140,10 @@ export function HostFieldView({
 }: HostViewProps): ReactElement {
   const { message } = useTexts()
   const kind = fieldKind(attribute)
-  let text: string
+  let text: ReactNode
   if (kind === "unsupported") text = message("value.notInSlice")
+  // До порожнього: без провайдера падає й поле, у якому значення ще немає.
+  else if (kind === "dateTime") text = createElement(DateTimeText, { value })
   else if (value === null || value === undefined) text = ""
   else if (kind === "boolean")
     text = message(value === true ? "value.yes" : "value.no")

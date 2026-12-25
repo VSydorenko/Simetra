@@ -56,12 +56,6 @@ describe("FieldView — таблиця спеки П4-D §5.3", () => {
     ["Boolean ні", { type: "Boolean" }, false, "No"],
     ["Date", { type: "Date" }, "2026-01-31", "2026-01-31"],
     [
-      "DateTime",
-      { type: "DateTime" },
-      "2026-01-31T10:00:00Z",
-      "2026-01-31T10:00:00Z",
-    ],
-    [
       "Ref на перерахування — мітка",
       { type: "Ref", enumValues: ENUM },
       "Closed",
