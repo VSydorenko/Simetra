@@ -18,6 +18,7 @@ import {
   MEMBER_FILE,
   ORGANIZATION_FILE,
   PROJECT_CATALOG_FILE,
+  TASK_FILE,
   PROJECT_FILE,
   REGION_FILE,
   adminRoles,
@@ -279,6 +280,24 @@ describe("presentation of a client entry", () => {
     expect(byName("TaskComment").presentation).toEqual({ attribute: "code" })
     expect(byName("OrgMember").presentation).toBeUndefined()
   })
+
+  // Числовий номер стає текстом у показі, а не в каталозі: тип лишається.
+  it.each([
+    ["String", 5, "String"],
+    ["Number", 5, "Integer"],
+    ["Number", 15, "BigInt"],
+  ])(
+    "документ: номер %s(%i) — presentation",
+    async (numberType, numberLength, type) => {
+      const files = policyDomain({
+        [TASK_FILE]: { numbering: { numberType, numberLength } },
+      })
+      const client = clientOf(await compiled(files))
+      const task = client.objects.find((o) => o.name === "Task")!
+      expect(task.presentation).toEqual({ attribute: "number" })
+      expect(task.attributes.find((a) => a.name === "number")?.type).toBe(type)
+    }
+  )
 })
 
 // Очікування — літерали: оракул на `operationFactsOf` повторив би код збірки.

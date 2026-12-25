@@ -1,6 +1,5 @@
 import {
   CAST_TYPES,
-  DEFAULT_MAIN_PRESENTATION,
   KIND_REGISTRY,
   PLATFORM_VERSION,
   effectiveMaxBytes,
@@ -373,7 +372,8 @@ function registersOf(
           {
             ...attribute,
             name:
-              vt.kind === "balanceAndTurnovers" && c.source.measure !== "net"
+              vt.kind === "balanceAndTurnovers" &&
+              c.source.measure !== "turnover"
                 ? measureLogicalName(field.name, c.source.measure, style)
                 : attribute.name,
             column: c.name,
@@ -690,7 +690,7 @@ function runtimeObject(
     ...publicReadOf(facts.model, object.id, table),
     ...storageOf(object),
     ...rightsOf(object.id, header, contract, facts),
-    ...presentationOf(block, fields),
+    ...presentationOf(object, fields),
     saveMode: effectiveSaveMode(
       object.kind,
       object.data as { saveMode?: SaveMode }
@@ -1068,17 +1068,15 @@ function rootCreate(rootId: string, model: CompiledModel): RuntimeRootCreate {
   return creator === undefined ? {} : { membership: creator.membership }
 }
 
-// Основне представлення — з блоку подання (`mainPresentation`, типово
-// `Description`) і стандартних колонок виду, а не з імені реквізиту: власний
-// реквізит `description` у виду без стандартного найменування його не підміняє.
+// Основне представлення — головний реквізит виду серед стандартних колонок, а
+// не реквізит із таким самим іменем: власний реквізит `description` у виду без
+// стандартного найменування його не підміняє.
 function presentationOf(
-  block: PresentationBlock | undefined,
+  object: SourceObject,
   fields: readonly EntityField[]
 ): { presentation?: { attribute: string } } {
-  const logicalName =
-    (block?.mainPresentation ?? DEFAULT_MAIN_PRESENTATION) === "Code"
-      ? "code"
-      : "description"
+  const logicalName = KIND_REGISTRY[object.kind].mainAttribute?.(object.data)
+  if (logicalName === undefined) return {}
   const attribute = fields.find(
     (f) => f.standard?.logicalName === logicalName
   )?.name
