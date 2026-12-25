@@ -71,7 +71,11 @@ const ownScreen: Open = (runtime) => {
     value: (field) => frame().values[field],
     server: (field) => {
       const { serverRead, edited, shown } = frame()
-      return serverRead && edited.has(field) ? shown?.values[field] : undefined
+      if (!serverRead || !edited.has(field)) return undefined
+      // Застаріле значення — не те, що зараз на сервері.
+      return shown?.staleFields.includes(field)
+        ? undefined
+        : shown?.values[field]
     },
     type: (field, value) =>
       expect(frame().change([{ field, value }])).toEqual(["ok"]),
@@ -157,7 +161,12 @@ async function opened(open: Open, screens = 1) {
   const objects = OBJECTS.map((o) => ({ ...o, rights: catalogRights() }))
   const fake = createFakeSource({ objects, epoch: EPOCH })
   seed(fake, 1, 1)
-  const made = createTestRuntime({ fake, catalog: testCatalog(objects) })
+  const made = createTestRuntime({
+    fake,
+    catalog: testCatalog(objects),
+    // Збійне читання картка повторює за десяту частку інтервалу.
+    limits: { revalidateIntervalMs: 2_000 },
+  })
   runtimes.push(made.runtime)
   const all = Array.from({ length: screens }, () =>
     open(made.runtime, made.catalog)
@@ -234,6 +243,34 @@ describe.each(SCREENS)("форма наявного рядка: %s", (_, open) =
     await flush()
     expect(o.runs()).toHaveLength(2)
     expect(o.server()).toMatchObject({ title: "mine" })
+  })
+
+  it("перенести можна лише тоді, коли серверне значення стоїть біля кожного зміненого поля", async () => {
+    const o = await opened(open)
+    o.screen.type("title", "mine")
+    o.screen.type("notes", "my notes")
+    await o.foreign({ title: "theirs", notes: "their notes" })
+    o.screen.press("save")
+    await flush()
+    expect(o.screen.server("title")).toBe("theirs")
+    expect(o.screen.server("notes")).toBe("their notes")
+    expect(o.screen.offers()).toContain("transfer")
+    // Новіша шапка вже тут, а довге поле ще читається.
+    await act(() =>
+      o.events.fieldStale(TASK, K, { title: "newer", notes: "newer notes" })
+    )
+    expect(o.screen.server("title")).toBe("newer")
+    expect(o.screen.server("notes")).toBeUndefined()
+    expect(o.screen.offers()).not.toContain("transfer")
+    await act(async () => {
+      await o.events.release()
+      await vi.waitFor(
+        () => expect(o.screen.server("notes")).toBe("newer notes"),
+        10_000
+      )
+    })
+    expect(o.screen.value("notes")).toBe("my notes")
+    expect(o.screen.offers()).toContain("transfer")
   })
 
   it("конфлікт, «Взяти серверне»: правок немає, чуже значення ціле", async () => {
