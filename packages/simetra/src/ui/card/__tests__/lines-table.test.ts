@@ -507,8 +507,11 @@ describe("таблиця рядків — показ прихованого", ()
   })
 
   /** Поле шапки й клітинка з однією ціллю. */
-  const same = async (target: string) => {
-    const o = await open()
+  const same = async (
+    target: string,
+    options: Parameters<typeof open>[0] = {}
+  ) => {
+    const o = await open(options)
     await fill([{ client: target }])
     act(() =>
       expect(
@@ -538,6 +541,29 @@ describe("таблиця рядків — показ прихованого", ()
     await flush()
     expect(both()).toEqual([key(11), key(11)])
     await act(() => back())
+    await flush()
+    expect(both()).toEqual(["Alpha", "Alpha"])
+  })
+
+  it("доступ до цілей одного скоупу забрали й повернули: у клітинці й полі та сама назва", async () => {
+    // Скоупи людини ті самі: забирають лише право читати цілі в одному з них.
+    const rights = (scopes: string[]) =>
+      snapshotOf(
+        scopes.map((scope) => readRow(scope, { object: CLIENTS.kindLabel }))
+      )
+    const { o, both } = await same(key(11), {
+      seed: (fake) => {
+        clients(fake)
+        fake.rightsSnapshot = rights([S, T])
+      },
+    })
+    expect(both()).toEqual(["Alpha", "Alpha"])
+    o.fake.rightsSnapshot = rights([T])
+    await act(() => o.events.rightsNarrowed())
+    await flush()
+    expect(both()).toEqual([key(11), key(11)])
+    o.fake.rightsSnapshot = rights([S, T])
+    await act(() => o.events.rightsNarrowed())
     await flush()
     expect(both()).toEqual(["Alpha", "Alpha"])
   })
