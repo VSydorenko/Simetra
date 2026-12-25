@@ -977,8 +977,9 @@ describe("the call event", () => {
         code: "catalog.invalid-input",
         agent: { tool: "describe", inputHash: HMAC("5") },
       })
-      // Числовий код JSON-RPC в подію не йде
-      expect(JSON.stringify(event)).not.toMatch(/-32\d{3}/)
+      // Числовий код JSON-RPC в подію не йде. Перед дефісом коду немає
+      // шістнадцяткової цифри: інакше збіглася б група випадкового UUID події
+      expect(JSON.stringify(event)).not.toMatch(/(?<![0-9a-f])-32\d{3}/)
       expect(h.calls).toEqual([])
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(h.events).toHaveLength(1)

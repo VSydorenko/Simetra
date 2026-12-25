@@ -1774,6 +1774,9 @@ export async function revalidateViews(
       })
       if (outcome === "applied" && again)
         entry.verdict.again = repeatOf(flight, "R18")
+      // Мутація самотесту: збій повторюється без паузи й без кінця.
+      if (outcome === "failed" && ctx.defects.has("failure-repeats-at-once"))
+        entry.verdict.again = repeatOf(flight, "R16")
     },
     sweep: (scope) => ctx.ops.sweep(scope),
     // Вигляд, що дійшов до відповіді, перемальовується: ревізію рухає

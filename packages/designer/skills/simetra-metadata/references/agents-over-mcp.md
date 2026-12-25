@@ -81,7 +81,9 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
   `{ row, previousVersion, writtenVersion }` per operation, in input order.
   `row` has the shape of a card read (the tabular sections that the operation
   wrote come under `row.tabularSections.<name>`) and is `null` for an operation
-  without a visible row. `previousVersion` is the version before the operation,
+  without a visible row. When a section you sent in an `update` of a posted
+  document is absent, a hook changed the row after the save: read the row
+  again before you send its lines. `previousVersion` is the version before the operation,
   `writtenVersion` the one the operation left; each is `null` when there is
   none. Migrating from the old result:
   `{ rows, previousVersions, reconciliation, changes, epoch }`

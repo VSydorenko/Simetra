@@ -5,6 +5,7 @@ import {
 } from "simetra/model"
 import fc from "fast-check"
 import { vi } from "vitest"
+import { coreInternals } from "../core"
 import { mutationStatus } from "../mutation-status"
 import type { ServerPort } from "../source"
 import {
@@ -279,6 +280,19 @@ export async function runPosting(steps: readonly PostingStep[]) {
     }
   }
 
+  /**
+   * Рядок, який ядро справді застосувало: доставлену відповідь воно могло й
+   * відкинути, а пакет складає за своїм рядком. Ключа без власника сховище не
+   * тримає — тоді судить остання відповідь.
+   */
+  const applied = (id: Key): Seen | undefined => {
+    const entry = coreInternals(h.core).objects.get(TASK)?.rows.get(id)
+    const posted = entry?.row?.values.posted
+    return entry !== undefined && typeof posted === "boolean"
+      ? { version: entry.version, posted }
+      : undefined
+  }
+
   // `run` іде ще всередині виклику, до повернення мутації: його прив'язують
   // після кроку, а рядок, над яким його складено, — у мить надходження.
   const arrived: (Pick<Held, "request" | "resolve" | "reject"> & {
@@ -288,7 +302,7 @@ export async function runPosting(steps: readonly PostingStep[]) {
   const arrive: ServerPort["run"] = (request) => {
     const first = (request.batch ?? [request.operation])[0]!
     const id = "id" in first ? first.id! : ""
-    const over = seen.get(id)
+    const over = applied(id) ?? seen.get(id)
     const beside = [...(read.get(id) ?? [])]
     return new Promise((resolve, reject) =>
       arrived.push({ request, resolve, reject, over, beside })
@@ -347,7 +361,8 @@ export async function runPosting(steps: readonly PostingStep[]) {
         : {}),
       ...("mark" in wire ? { mark: wire.mark } : {}),
     }))
-    // Останній рядок або сусідній того самого ходу, за яким склад сходиться.
+    // Останній рядок або сусідній того самого ходу, за яким склад сходиться:
+    // єдине місце, де досить доставленого рядка, а не застосованого.
     const over =
       beside.find(
         (row) =>
@@ -709,6 +724,20 @@ export async function runPosting(steps: readonly PostingStep[]) {
       if (current(c).result === undefined)
         flag(`call ${c.seq}: still unsettled after the drain`)
     if (violations.length > 0) throw new Error(violations.join("\n"))
+    // Пакет судять за рядком, який ядро застосувало, тож відкинуту ним новішу
+    // відповідь склад не видасть: сховище звіряємо з сервером окремо.
+    for (const card of cards) card.refresh()
+    await settle()
+    h.fake.deliverAll()
+    await settle()
+    for (const id of KEYS.slice(0, VIEWED)) {
+      const mine = applied(id)
+      const { version, values } = h.fake.row(TASK, id)!
+      if (mine?.version !== version || mine.posted !== values.posted)
+        throw new Error(
+          `${id}: the store holds ${JSON.stringify(mine)}, the server ${version} ${String(values.posted)}`
+        )
+    }
     // Оракул O1 — після кожного прогону: його `afterEach` судив би всі прогони
     // разом і тримав би їхні ядра в пам'яті до кінця пошуку.
     await settle()

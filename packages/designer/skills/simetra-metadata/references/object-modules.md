@@ -48,7 +48,10 @@ export const client = defineObjectModule<Catalogs.Client>({
 - `ctx.additionalProperties` is shared by the hooks of one phase only.
 - `ctx.run(operation)` runs a phase of another object in the same
   transaction, with its own rights check and hooks, and returns the written
-  row in the same shape as `onWrite` sees it; `ctx.read(query)` reads in
+  row in the same shape as `onWrite` sees it; when a tabular section the
+  operation named is absent from the row of an `update` that posted the
+  document again, a hook changed the row after the save: read the row again,
+  never send a full array built from the old lines. `ctx.read(query)` reads in
   that transaction. It takes the query of `data-read` and returns `{ rows }`,
   `{ count, capped? }` or `{ groups }`, e.g.
   `ctx.read({ object, where: { attribute: "code", op: "eq", value }, limit: 1 })`.
@@ -81,6 +84,14 @@ transaction, and a failure rolls back everything, movements included.
 
 - `ctx.action` is `post` or `unpost` in them; the other operations of the
   document keep `create`, `update` and `markDeletion`.
+- An `update` of a posted document posts it again itself, in the same
+  operation: `beforeWrite`, the save, `onWrite`, then `posting`;
+  `undoPosting` does not run. The user needs the rights `update`, `unpost` and
+  `post`. Send `update` alone; `[update, post]` also works and posts once. If
+  `posting` rejects, nothing is saved. To save without posting, send
+  `[unpost, update]`, and to mark the changed document
+  `[unpost, update, markDeletion]`: an `unpost` or a mark after the `update` of
+  a posted document is `command.invalid` `reason: "reopen-without-post"`.
 - Marking a posted document for deletion unposts it first, in the same
   operation: `undoPosting` runs before `beforeWrite` of the mark, and the user
   needs the right `unpost` as well. Removing the mark does not post it again.
@@ -108,8 +119,7 @@ transaction, and a failure rolls back everything, movements included.
   ```
 
   The read runs in the command's transaction under the lock of the document, so
-  it sees the lines an earlier operation of the same `run([update, post])`
-  saved. It applies the rights of the user; to check stock, use `ctx.balances`.
+  it sees the lines the same command saved before posting. It applies the rights of the user; to check stock, use `ctx.balances`.
 - `ctx.balances(register, { at? })` is available only in `posting` and
   `undoPosting`. `register` is a balance register from the document's
   `registerMovements` (its logical name or a `MetadataRef`), otherwise the
@@ -123,9 +133,11 @@ transaction, and a failure rolls back everything, movements included.
   resource, key }` reports a negative balance in a structured way (`register`
   is a `MetadataRef`, `resource` a logical name, `key` the key columns by
   logical names); the platform puts no balance values into the error.
-- `ctx.run` in `posting` or `undoPosting` must not change the document being
-  posted: reopening it without `post` is refused early with `command.invalid`
-  `reason: "reopen-without-post"`.
+- `ctx.run` in `posting` must not `update` the document being posted, also not
+  through the events of another document: it is refused with `command.invalid`
+  `reason: "posting-in-progress"`. Change the row in `beforeWrite`, or write
+  the movements by the movement query of the document. An `update` of another
+  posted document posts that one again.
 - A `ctx` method works only while its hook runs. Never keep `ctx` for later:
   a late call fails the command (`command.internal`).
 - A failure the hook catches still fails the command; await every `ctx.run`.
