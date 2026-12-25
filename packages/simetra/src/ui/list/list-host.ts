@@ -38,6 +38,11 @@ import {
 import { LIST_HEIGHT } from "./geometry"
 import { viewMarkers } from "../view-markers"
 import { CreateButton } from "./create-button"
+import {
+  readListAddress,
+  type ListAddress,
+  type ListSearch,
+} from "./list-address"
 import { SelectionPanel } from "./selection-panel"
 import { StateCell } from "./state-cell"
 import { VirtualList } from "./virtual-list"
@@ -58,32 +63,63 @@ export interface ListHostProps {
   include?: readonly string[]
 }
 
+/** What {@link listQuery} and the host build the read from. */
+export type ListQueryOptions = Pick<
+  ListHostProps,
+  "where" | "orderBy" | "include"
+> & {
+  /** The value the application gives to `SelectedScopeProvider`. */
+  selectedScope?: SelectedScope
+  /** The filter and the sort of the page address; `timezone` — of the catalog. */
+  address?: { search: ListSearch; timezone: string }
+}
+
+/** Запит списку й те, що з адреси діє: хост показує друге, читає перше. */
+export function resolveList(
+  entry: CatalogEntry,
+  catalog: CatalogIndex,
+  options: ListQueryOptions
+): {
+  query: { where?: Filter; orderBy: OrderBy; include?: readonly string[] }
+  address: ListAddress
+} {
+  const columns = headerColumns(entry)
+  const include = options.include ?? refInclude(columns, catalog)
+  const fixed = [
+    selectedScopeFilter(entry, options.selectedScope ?? {}),
+    options.where,
+  ].filter((condition) => condition !== undefined)
+  const address = readListAddress(columns, options.address?.search ?? {}, {
+    // Без адреси поясу ніхто не читає.
+    timezone: options.address?.timezone ?? "UTC",
+    fixed,
+  })
+  const [first, ...rest] = [...fixed, ...address.conditions]
+  return {
+    query: {
+      ...(first === undefined
+        ? {}
+        : { where: rest.length === 0 ? first : { and: [first, ...rest] } }),
+      orderBy: address.orderBy ??
+        options.orderBy ?? [{ attribute: entry.keyName, direction: "asc" }],
+      ...(include.length === 0 ? {} : { include }),
+    },
+    address,
+  }
+}
+
 /**
- * The read of a list: the selected scope and the condition of the application
- * together, sort order and `include`. One function for the host and the route loader (P4-D spec §6), so
- * the view a loader preloads is the view the host subscribes to.
+ * The read of a list: the selected scope, the condition of the application and
+ * the filter of the page address together, sort order and `include`. One
+ * function for the host and the route loader (P4-D spec §6), so the view a
+ * loader preloads is the view the host subscribes to.
  */
 export function listQuery(
   entry: CatalogEntry,
   catalog: CatalogIndex,
-  options: Pick<ListHostProps, "where" | "orderBy" | "include"> & {
-    /** The value the application gives to `SelectedScopeProvider`. */
-    selectedScope?: SelectedScope
-  } = {}
+  options: ListQueryOptions = {}
 ): { where?: Filter; orderBy: OrderBy; include?: readonly string[] } {
-  const include = options.include ?? refInclude(headerColumns(entry), catalog)
-  const scope = selectedScopeFilter(entry, options.selectedScope ?? {})
-  const where =
-    scope === undefined || options.where === undefined
-      ? (scope ?? options.where)
-      : { and: [scope, options.where] }
-  return {
-    ...(where === undefined ? {} : { where }),
-    orderBy: options.orderBy ?? [
-      { attribute: entry.keyName, direction: "asc" },
-    ],
-    ...(include.length === 0 ? {} : { include }),
-  }
+  return resolveList(entry, catalog, options).query
 }
 
 /** What {@link edgeLoader} reads from `useRows`. */

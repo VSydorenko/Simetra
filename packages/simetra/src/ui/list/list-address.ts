@@ -1,0 +1,302 @@
+import {
+  CommandFailure,
+  compileFilter,
+  fieldInfoOfColumns,
+  fieldOrderable,
+  filterCollator,
+  filterOperatorAllowed,
+  filterWithinLimits,
+  isDate,
+  isPlainObject,
+  zonedDayStart,
+  type CatalogEntryAttribute,
+  type Filter,
+  type FilterOperator,
+  type OrderBy,
+} from "simetra/model"
+import type { FieldColumn } from "../fields/columns"
+
+/*
+ * Адреса списку ↔ запит читання (спека моделі інтерфейсу §5.5): чисті функції
+ * без React і маршрутизатора. Адреса — чужий вхід: хибна частина відпадає з
+ * назвою поля, решта діє.
+ */
+
+/** The part of a page address a list owns: what a route gives, not yet judged. */
+export interface ListSearch {
+  /** The name of a column; `-` before it — descending. */
+  sort?: unknown
+  /** One condition for a column: `{ "<column>": ListCondition }`. */
+  filter?: unknown
+}
+
+/**
+ * One condition on one column. `from` and `to` are both included; those of a
+ * `DateTime` are days of the time zone of the project.
+ */
+export type ListCondition =
+  | { readonly eq: unknown }
+  | { readonly in: readonly unknown[] }
+  | { readonly contains: string }
+  | { readonly starts: string }
+  | { readonly from?: unknown; readonly to?: unknown }
+  | { readonly empty: true }
+
+export type ConditionKind =
+  "contains" | "starts" | "eq" | "in" | "range" | "empty"
+
+export interface ListSort {
+  readonly attribute: string
+  readonly direction: "asc" | "desc"
+}
+
+/** What of the address is in force. */
+export interface ListSelection {
+  readonly sort?: ListSort
+  readonly filter: ReadonlyMap<string, ListCondition>
+}
+
+export interface ListAddress extends ListSelection {
+  readonly conditions: readonly Filter[]
+  readonly orderBy?: OrderBy
+  /** Names from the address that are not in force: unknown ones too. */
+  readonly dropped: readonly string[]
+}
+
+const NEEDS: Record<ConditionKind, readonly FilterOperator[]> = {
+  contains: ["contains"],
+  starts: ["startsWith"],
+  eq: ["eq"],
+  in: ["in"],
+  range: ["gte", "lte"],
+  empty: ["isNull"],
+}
+
+/** Види умови, які мають сенс для типу; дозвіл дає таблиця операторів T0. */
+function kindsOfType(attribute: CatalogEntryAttribute): ConditionKind[] {
+  switch (attribute.type) {
+    case "String":
+    case "Text":
+      return ["contains", "starts", "eq"]
+    case "Integer":
+    case "SmallInt":
+    case "BigInt":
+    case "Numeric":
+    case "Date":
+      return ["range", "eq"]
+    case "DateTime":
+      return ["range"]
+    case "Boolean":
+    case "UUID":
+      return ["eq"]
+    case "Ref":
+      // Пару «тип і запис» редактор не вибирає.
+      return attribute.pair === undefined ? ["in"] : []
+    default:
+      return []
+  }
+}
+
+/** The kinds of condition a column takes, the usual one first. */
+export function conditionKinds(
+  attribute: CatalogEntryAttribute
+): ConditionKind[] {
+  const kinds = kindsOfType(attribute)
+  if (attribute.notNull !== true) kinds.push("empty")
+  return kinds.filter((kind) =>
+    NEEDS[kind].every((op) => filterOperatorAllowed(attribute, op))
+  )
+}
+
+export function conditionKind(condition: ListCondition): ConditionKind {
+  if ("empty" in condition) return "empty"
+  if ("eq" in condition) return "eq"
+  if ("in" in condition) return "in"
+  if ("contains" in condition) return "contains"
+  if ("starts" in condition) return "starts"
+  return "range"
+}
+
+/** Умова відомої форми; `null` — нічого не звужує; `undefined` — хибна. */
+function readCondition(raw: unknown): ListCondition | null | undefined {
+  if (!isPlainObject(raw)) return undefined
+  const keys = Object.keys(raw)
+  if (keys.every((key) => key === "from" || key === "to")) {
+    const bounds = Object.fromEntries(
+      Object.entries(raw).filter(([, bound]) => bound !== null)
+    )
+    return Object.keys(bounds).length === 0 ? null : bounds
+  }
+  if (keys.length !== 1) return undefined
+  const [key] = keys
+  const value = raw[key!]
+  switch (key) {
+    case "eq":
+      return { eq: value }
+    case "in":
+      if (!Array.isArray(value)) return undefined
+      return value.length === 0 ? null : { in: value }
+    case "contains":
+    case "starts":
+      if (typeof value !== "string") return undefined
+      if (value === "") return null
+      return key === "contains" ? { contains: value } : { starts: value }
+    case "empty":
+      return value === true ? { empty: true } : undefined
+    default:
+      return undefined
+  }
+}
+
+/** Межі діапазону; `undefined` — межі не прочитати. */
+function rangeFilters(
+  { name: attribute, attribute: { type } }: FieldColumn,
+  { from, to }: { readonly from?: unknown; readonly to?: unknown },
+  timezone: string
+): Filter[] | undefined {
+  if (type !== "DateTime") {
+    return [
+      ...(from === undefined
+        ? []
+        : [{ attribute, op: "gte" as const, value: from }]),
+      ...(to === undefined
+        ? []
+        : [{ attribute, op: "lte" as const, value: to }]),
+    ]
+  }
+  const filters: Filter[] = []
+  for (const [day, op, later] of [
+    [from, "gte", 0],
+    // Останній день включно: до першої миті наступного.
+    [to, "lt", 1],
+  ] as const) {
+    if (day === undefined) continue
+    const value =
+      typeof day === "string" && isDate(day)
+        ? zonedDayStart(day, timezone, later)
+        : undefined
+    if (value === undefined) return undefined
+    filters.push({ attribute, op, value })
+  }
+  return filters
+}
+
+function filtersOf(
+  column: FieldColumn,
+  condition: ListCondition,
+  timezone: string
+): Filter[] | undefined {
+  const attribute = column.name
+  if ("empty" in condition) return [{ attribute, op: "isNull" }]
+  if ("eq" in condition) return [{ attribute, op: "eq", value: condition.eq }]
+  if ("in" in condition) return [{ attribute, op: "in", value: condition.in }]
+  if ("contains" in condition)
+    return [{ attribute, op: "contains", value: condition.contains }]
+  if ("starts" in condition)
+    return [{ attribute, op: "startsWith", value: condition.starts }]
+  return rangeFilters(column, condition, timezone)
+}
+
+// Мова не впливає на те, чи прийме умову обчислювач, — лише на його відповідь.
+const JUDGE = filterCollator("en")
+
+/** Чи прийме читання ці умови разом: той самий суддя, що в ядра й сервера. */
+function accepted(
+  columns: readonly FieldColumn[],
+  own: readonly Filter[],
+  fixed: readonly Filter[]
+): boolean {
+  try {
+    compileFilter(
+      { and: [...own] },
+      fieldInfoOfColumns(columns.map((column) => column.attribute)),
+      JUDGE
+    )
+  } catch (error) {
+    if (error instanceof CommandFailure) return false
+    throw error
+  }
+  // Незмінні умови не судимо: вони можуть називати й не колонки.
+  return filterWithinLimits({ and: [...fixed, ...own] })
+}
+
+function readSort(
+  columns: readonly FieldColumn[],
+  raw: unknown
+): ListSort | undefined {
+  if (typeof raw !== "string") return undefined
+  const descending = raw.startsWith("-")
+  const attribute = descending ? raw.slice(1) : raw
+  const column = columns.find((one) => one.name === attribute)
+  return column !== undefined && fieldOrderable(column.attribute)
+    ? { attribute, direction: descending ? "desc" : "asc" }
+    : undefined
+}
+
+/**
+ * Judges the address of a list over its columns. A part the read would refuse
+ * is left out and named in `dropped`; the rest is in force.
+ */
+export function readListAddress(
+  columns: readonly FieldColumn[],
+  search: ListSearch,
+  options: {
+    /** `timezone` of the catalog. */
+    timezone: string
+    /** The conditions the read carries besides the address. */
+    fixed?: readonly Filter[]
+  }
+): ListAddress {
+  const { timezone, fixed = [] } = options
+  const dropped: string[] = []
+  const filter = new Map<string, ListCondition>()
+  const conditions: Filter[] = []
+
+  if (isPlainObject(search.filter)) {
+    for (const [name, raw] of Object.entries(search.filter)) {
+      const condition = readCondition(raw)
+      if (condition === null) continue
+      const column = columns.find((one) => one.name === name)
+      const own =
+        column !== undefined &&
+        condition !== undefined &&
+        conditionKinds(column.attribute).includes(conditionKind(condition))
+          ? filtersOf(column, condition, timezone)
+          : undefined
+      if (
+        own === undefined ||
+        !accepted(columns, own, [...fixed, ...conditions])
+      ) {
+        dropped.push(name)
+        continue
+      }
+      filter.set(name, condition!)
+      conditions.push(...own)
+    }
+  } else if (search.filter !== undefined) {
+    dropped.push("filter")
+  }
+
+  const sort = readSort(columns, search.sort)
+  if (sort === undefined && search.sort !== undefined) {
+    dropped.push(
+      typeof search.sort === "string" ? search.sort.replace(/^-/, "") : "sort"
+    )
+  }
+  return {
+    filter,
+    conditions,
+    dropped,
+    ...(sort === undefined ? {} : { sort, orderBy: [sort] }),
+  }
+}
+
+/** The address of a selection: what {@link readListAddress} reads back. */
+export function writeListAddress({ sort, filter }: ListSelection): ListSearch {
+  return {
+    ...(sort === undefined
+      ? {}
+      : { sort: `${sort.direction === "desc" ? "-" : ""}${sort.attribute}` }),
+    ...(filter.size === 0 ? {} : { filter: Object.fromEntries(filter) }),
+  }
+}

@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest"
 import {
   dateInZone,
+  firstInstantOf,
   momentToZonedTime,
   periodDates,
   qualifiedDayStartFrom,
+  zonedDayStart,
 } from "simetra/model"
 import { withRollback } from "./connection"
 
@@ -98,6 +100,29 @@ describe("day expressions in the project time zone", () => {
           periodDates({ named: "today" }, zone, instant),
           `today: ${zone} ${instant}`
         ).toEqual({ from: rows[0]!.date, to: rows[0]!.date })
+      }
+    })
+  })
+
+  // Межу дня списку рахує клієнт, межу звіту — база: дні без півночі й з двома.
+  it("the first instant of a day in T0 is the one the database takes", async () => {
+    await withRollback(async (client) => {
+      await client.query("SET LOCAL TimeZone = 'America/New_York'")
+      const days = [
+        ...DAY_STARTS.map(([date, start]) => ["Europe/Kyiv", date, start]),
+        // Північ двічі: 01:00 назад на 00:00.
+        ["America/Havana", "2026-11-01", "2026-11-01T04:00:00.000Z"],
+        // Півночі немає: 00:00 вперед на 01:00.
+        ["America/Havana", "2026-03-08", "2026-03-08T05:00:00.000Z"],
+      ] as const
+      for (const [zone, date, start] of days) {
+        const { rows } = await client.query<{ start: Date }>(
+          `SELECT ${firstInstantOf(`'${date}'::date`, `'${zone}'`)} AS start`
+        )
+        expect(rows[0]!.start.toISOString(), `${zone} ${date}`).toBe(start)
+        expect(zonedDayStart(date!, zone!), `${zone} ${date}`).toBe(
+          start!.replace(".000Z", "Z")
+        )
       }
     })
   })
