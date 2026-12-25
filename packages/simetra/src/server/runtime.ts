@@ -340,6 +340,14 @@ export interface CommandRuntime {
    * closed; `command.invalid` with the `path` in the request, `reason:
    * "too-many-groups"` over `REPORT_ROWS_MAX` rows; `command.timeout` past the
    * time budget of a read.
+   *
+   * Unfinished, and the shape of the answer will change (#1413). Not there yet:
+   * - names of references: `presentation` is always `null`, and a row hidden
+   *   from the reader is not told from a visible one;
+   * - the order of rows: `order` is checked but has no effect, rows come as the
+   *   database returns them;
+   * - `applied`: the settings, moments and scopes the numbers were formed with;
+   * - a call from the browser and the tool of an agent: server code only.
    */
   report(session: SessionClaims, request: ReportRequest): Promise<ReportNumbers>
   /**
