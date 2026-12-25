@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "a37f5887fa6e0daebc9fea030d196a074f8f5234f34798f30f4ed63b0ff8b010",
+  "snapshotHash": "0ad5b5de3abf0f21639e4ced45bcd0d8945d4ec1e5d2c4f856c94ee50b1a7062",
   "sortLanguage": "en-US",
   "timezone": "UTC",
   "rightsSnapshot": true,
@@ -30,6 +30,13 @@
       "id": "d5854996-3f68-4e32-828d-da650c176f76",
       "name": "ClientReader",
       "level": "global",
+      "assignable": true,
+      "fullAccess": false
+    },
+    {
+      "id": "bdf04c2c-2ab3-4db2-9e11-39e11ece8799",
+      "name": "PersonalVariantOwner",
+      "level": "everyUser",
       "assignable": true,
       "fullAccess": false
     }
@@ -629,6 +636,7 @@
         "en": "Global role assignments"
       },
       "kind": "Catalog",
+      "role": "roleAssignments",
       "kindLabel": "global_role_assignments",
       "table": {
         "schema": "app",
@@ -790,6 +798,7 @@
         "en": "Global roles"
       },
       "kind": "Catalog",
+      "role": "rightsRoles",
       "kindLabel": "global_roles",
       "table": {
         "schema": "app",
@@ -994,12 +1003,226 @@
       ]
     },
     {
+      "id": "b1746806-80e0-46ee-b321-d63aff891ec0",
+      "name": "PersonalVariants",
+      "title": {
+        "en": "Personal variants"
+      },
+      "kind": "Catalog",
+      "role": "personalVariants",
+      "kindLabel": "personal_variants",
+      "table": {
+        "schema": "app",
+        "name": "personal_variants"
+      },
+      "key": "id",
+      "keyName": "ref",
+      "versionColumn": "version",
+      "versionName": "version",
+      "operationFacts": {
+        "create": {
+          "right": "create"
+        },
+        "update": {
+          "right": "update"
+        },
+        "markDeletion": {
+          "right": "markDeletion"
+        },
+        "delete": {
+          "right": "delete"
+        }
+      },
+      "kernelHash": "bd5c25c753ecc2275e68c43ed9c06ce4545f5c02f9b04e6610569c56cc2e1525",
+      "signal": false,
+      "rights": {
+        "actions": [
+          {
+            "action": "read",
+            "extents": [
+              {
+                "form": "own"
+              }
+            ]
+          },
+          {
+            "action": "create",
+            "extents": [
+              {
+                "form": "own"
+              }
+            ]
+          },
+          {
+            "action": "update",
+            "extents": [
+              {
+                "form": "own"
+              }
+            ]
+          },
+          {
+            "action": "markDeletion",
+            "extents": [
+              {
+                "form": "own"
+              }
+            ]
+          },
+          {
+            "action": "delete",
+            "extents": [
+              {
+                "form": "own"
+              }
+            ]
+          }
+        ],
+        "ownership": [
+          {
+            "carrier": {
+              "attribute": "createdBy"
+            },
+            "owner": {
+              "users": true
+            }
+          }
+        ],
+        "access": [],
+        "readBoundary": [
+          "own"
+        ]
+      },
+      "presentation": {
+        "attribute": "description"
+      },
+      "saveMode": "autosave",
+      "attributes": [
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#description",
+          "name": "description",
+          "column": "description",
+          "type": "String",
+          "required": false,
+          "notNull": true,
+          "maxLength": 150,
+          "insert": true,
+          "update": true
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#deletionMark",
+          "name": "deletionMark",
+          "column": "deletion_mark",
+          "type": "Boolean",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#documentKind",
+          "name": "documentKind",
+          "column": "document_kind",
+          "type": "Text",
+          "required": true,
+          "notNull": true,
+          "insert": true,
+          "update": false,
+          "maxBytes": 65536
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#target",
+          "name": "target",
+          "column": "target_id",
+          "type": "UUID",
+          "required": true,
+          "notNull": true,
+          "insert": true,
+          "update": false
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#sharing",
+          "name": "sharing",
+          "column": "sharing",
+          "type": "Text",
+          "required": false,
+          "notNull": true,
+          "insert": true,
+          "update": false,
+          "maxBytes": 65536,
+          "defaultValue": "personal"
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#body",
+          "name": "body",
+          "column": "body",
+          "type": "Json",
+          "required": true,
+          "notNull": true,
+          "insert": true,
+          "update": true,
+          "load": "lazy",
+          "maxBytes": 65536
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#predefinedName",
+          "name": "predefinedName",
+          "column": "predefined_name",
+          "type": "Text",
+          "required": false,
+          "insert": false,
+          "update": false,
+          "maxBytes": 65536
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#createdAt",
+          "name": "createdAt",
+          "column": "created_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#updatedAt",
+          "name": "updatedAt",
+          "column": "updated_at",
+          "type": "DateTime",
+          "required": false,
+          "notNull": true,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#createdBy",
+          "name": "createdBy",
+          "column": "created_by_id",
+          "type": "UUID",
+          "required": false,
+          "insert": false,
+          "update": false
+        },
+        {
+          "id": "b1746806-80e0-46ee-b321-d63aff891ec0#updatedBy",
+          "name": "updatedBy",
+          "column": "updated_by_id",
+          "type": "UUID",
+          "required": false,
+          "insert": false,
+          "update": false
+        }
+      ],
+      "tabularSections": []
+    },
+    {
       "id": "1220b990-252c-48c4-88e8-bc46b4f9344d",
       "name": "Users",
       "title": {
         "en": "Users"
       },
       "kind": "Catalog",
+      "role": "users",
       "kindLabel": "users",
       "table": {
         "schema": "app",
@@ -1541,6 +1764,83 @@
             "212f0a7e-14da-420e-9791-3efb9931b2f0#description",
             "212f0a7e-14da-420e-9791-3efb9931b2f0#archetype",
             "212f0a7e-14da-420e-9791-3efb9931b2f0#order"
+          ],
+          "relatedLists": []
+        }
+      },
+      {
+        "id": "b1746806-80e0-46ee-b321-d63aff891ec0",
+        "form": {
+          "arrangement": "auto",
+          "threshold": 4,
+          "customizable": true,
+          "elements": [
+            {
+              "type": "field",
+              "attribute": "b1746806-80e0-46ee-b321-d63aff891ec0#description",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "b1746806-80e0-46ee-b321-d63aff891ec0#documentKind",
+              "pinned": true,
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "b1746806-80e0-46ee-b321-d63aff891ec0#target",
+              "pinned": true,
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "b1746806-80e0-46ee-b321-d63aff891ec0#sharing",
+              "movable": true
+            },
+            {
+              "type": "field",
+              "attribute": "b1746806-80e0-46ee-b321-d63aff891ec0#body",
+              "pinned": true,
+              "movable": true
+            }
+          ]
+        },
+        "commands": [
+          {
+            "id": "b1746806-80e0-46ee-b321-d63aff891ec0#command:create",
+            "operation": "create",
+            "right": "create"
+          },
+          {
+            "id": "b1746806-80e0-46ee-b321-d63aff891ec0#command:update",
+            "operation": "update",
+            "right": "update"
+          },
+          {
+            "id": "b1746806-80e0-46ee-b321-d63aff891ec0#command:markDeletion:mark",
+            "operation": "markDeletion",
+            "mark": true,
+            "right": "markDeletion"
+          },
+          {
+            "id": "b1746806-80e0-46ee-b321-d63aff891ec0#command:markDeletion:unmark",
+            "operation": "markDeletion",
+            "mark": false,
+            "right": "markDeletion"
+          },
+          {
+            "id": "b1746806-80e0-46ee-b321-d63aff891ec0#command:delete",
+            "operation": "delete",
+            "right": "delete"
+          }
+        ],
+        "elements": {
+          "attributes": [
+            "b1746806-80e0-46ee-b321-d63aff891ec0#description",
+            "b1746806-80e0-46ee-b321-d63aff891ec0#documentKind",
+            "b1746806-80e0-46ee-b321-d63aff891ec0#target",
+            "b1746806-80e0-46ee-b321-d63aff891ec0#sharing",
+            "b1746806-80e0-46ee-b321-d63aff891ec0#body"
           ],
           "relatedLists": []
         }
