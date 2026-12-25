@@ -52,6 +52,7 @@ function OpenButton(props: {
     {
       type: "button",
       className: "simetra-result__open",
+      title: props.text,
       style: props.style,
       onClick: () => openCard(object, key),
     },
@@ -79,7 +80,12 @@ export function CellContent(props: {
     })
   return createElement(
     "span",
-    { className: "simetra-result__text", "data-cell": cell.type },
+    // Колонка стала, тож довге обрізається: повний текст дає підказка.
+    {
+      className: "simetra-result__text",
+      "data-cell": cell.type,
+      title: text,
+    },
     text
   )
 }

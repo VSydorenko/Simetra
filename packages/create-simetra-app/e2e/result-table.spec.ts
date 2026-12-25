@@ -66,10 +66,10 @@ createRoot(document.getElementById("four")).render(
   h(ResultTable, {
     label: "Four groups",
     groupColumns: ["a", "b", "c", "d"].map(column),
-    columns: ["x", "y", "z"].map(column),
+    columns: ["x", "y", "z"].map((id) => ({ ...column(id), align: "end" })),
     rows: [{
       key: "r", groups: ["1", "2", "3", "4"].map(text),
-      cells: ["5", "6", "7"].map(text),
+      cells: ["5", "6", "12345678901234567890.123456789"].map(text),
     }],
     state: { type: "ready" }, height: 200,
   })
@@ -314,6 +314,26 @@ test("margins, many groups and pages", async ({ page }) => {
     ...[true, true, true],
   ])
   expect(seen.row[0]!.left).toBe(0)
+
+  // Довге число губить останні знаки, і саме там стоїть «…»: перші видно.
+  const long = await four
+    .locator("[role=gridcell]")
+    .last()
+    .evaluate((cell) => {
+      const text = cell.querySelector<HTMLElement>(".simetra-result__text")!
+      const [box, own] = [cell, text].map((e) => e.getBoundingClientRect())
+      return {
+        cut: text.scrollWidth > text.clientWidth,
+        mark: getComputedStyle(text).textOverflow,
+        inside: own!.left >= box!.left && own!.right <= box!.right,
+        scrolled: text.scrollLeft,
+        title: text.title,
+      }
+    })
+  expect(long).toEqual({
+    ...{ cut: true, mark: "ellipsis", inside: true, scrolled: 0 },
+    title: "12345678901234567890.123456789",
+  })
 
   const pages = page.locator("#pages [data-scroll=list]")
   await pages.evaluate((node) => {

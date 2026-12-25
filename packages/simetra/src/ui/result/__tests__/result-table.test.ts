@@ -216,6 +216,23 @@ describe("cells", () => {
   })
 })
 
+it("every cell can be read whole, a cell without a value by the same words", () => {
+  const long = "12345678901234567890.123456789"
+  const { row } = mount(register)
+  expect(row('["r-1",1]').querySelector(`[title="${long}"]`)).not.toBeNull()
+  cleanup()
+  const { c } = mount(report)
+  const cells = [
+    ...c.querySelectorAll<HTMLElement>(
+      ".simetra-result__text, .simetra-result__open"
+    ),
+  ]
+  expect(cells.length).toBeGreaterThan(20)
+  for (const cell of cells) expect(cell.title).toBe(cell.textContent)
+  // Ключ закритої групи людині не показуємо і в підказці.
+  expect(c.querySelector('[title="w-2"]')).toBeNull()
+})
+
 it("a title cut by its column can be read whole", () => {
   const { c } = mount(report)
   const titles = [
