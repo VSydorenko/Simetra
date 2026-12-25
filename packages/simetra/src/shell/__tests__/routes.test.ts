@@ -314,10 +314,56 @@ describe("routerNavigation", () => {
     await vi.waitFor(() =>
       expect(router.state.location.pathname).toBe(`/orgs/${key(3)}`)
     )
-    navigation.openList(TASK)
+    navigation.list(TASK)!()
     await vi.waitFor(() =>
       expect(router.state.location.pathname).toBe("/tasks")
     )
+    expect(navigation.list(ORG)).toBeUndefined()
+  })
+
+  it("the way back to the list keeps its address, through a new record too", async () => {
+    const { app, runtime, events, holder } = harness()
+    const preload = vi.spyOn(runtime, "preload")
+    const entity = app.object(task)
+    const LIST =
+      "/tasks?sort=-title&filter=%7B%22title%22%3A%7B%22eq%22%3A%22t2%22%7D%7D"
+    const { router, navigation, element } = memoryRouter({
+      app,
+      data: holder,
+      initial: LIST,
+      routes: (root) => [
+        route(root, "/tasks", entityListRoute(entity)),
+        route(root, "/tasks/new", {
+          component: () => null,
+          staticData: { simetraNew: entity.id, simetraObject: TASK },
+        }),
+        route(root, "/tasks/$id", {
+          component: () => null,
+          staticData: { simetraCard: entity.id, simetraObject: TASK },
+        }),
+      ],
+    })
+    await router.load()
+    // Завантажувач і хост читають той самий вигляд з адреси.
+    const loaded = events.viewRequests(TASK).length
+    render(element)
+    await flush()
+    expect(preload.mock.calls[0]![0]).toMatchObject({
+      where: { attribute: "title", op: "eq", value: "t2" },
+      orderBy: [{ attribute: "title", direction: "desc" }],
+    })
+    expect(loaded).toBeGreaterThan(0)
+    expect(events.viewRequests(TASK)).toHaveLength(loaded)
+
+    const at = (path: string) =>
+      vi.waitFor(() => expect(router.state.location.pathname).toBe(path))
+    navigation.newCard(TASK)!()
+    await at("/tasks/new")
+    navigation.openCard(TASK, key(1), { replace: true })
+    await at(`/tasks/${key(1)}`)
+    navigation.list(TASK)!()
+    await at("/tasks")
+    expect(router.state.location.href).toBe(LIST)
   })
 })
 

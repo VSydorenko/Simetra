@@ -5,13 +5,14 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type KeyboardEvent,
   type ReactElement,
 } from "react"
 import { useRows, type RowView, type UseRowsResult } from "simetra/data/react"
 import { isUnknownValue } from "simetra/data"
 import type { CatalogEntry, CatalogIndex, Filter, OrderBy } from "simetra/model"
-import { useCatalogEntry, useCatalogIndex } from "../catalog"
+import { useTimeZone, useCatalogEntry, useCatalogIndex } from "../catalog"
 import {
   HostFieldView,
   headerColumns,
@@ -59,6 +60,13 @@ export interface ListHostProps {
   where?: Filter
   /** Sort order; by the key by default. */
   orderBy?: OrderBy
+  /**
+   * The filter and the sort of the page address, for a list that is the page.
+   * Without `onSearch` the list keeps them itself.
+   */
+  search?: ListSearch
+  /** `replace` — in the place of the current history entry. */
+  onSearch?(search: ListSearch, options: { replace: boolean }): void
   /** `Ref` attributes whose targets come with the rows; by default every single-target `Ref` column. */
   include?: readonly string[]
 }
@@ -307,15 +315,29 @@ export function ListHost(props: ListHostProps): ReactElement {
   const titleId = useId()
   const columns = useMemo(() => headerColumns(entry), [entry])
   const selectedScope = useSelectedScope()
-  const query = useMemo(
+  const timezone = useTimeZone()
+  // Вбудований список адреси не має: відбір живе разом із ним.
+  const [ownSearch] = useState<ListSearch>({})
+  const search = props.onSearch === undefined ? ownSearch : props.search
+  const { query } = useMemo(
     () =>
-      listQuery(entry, catalog, {
+      resolveList(entry, catalog, {
         where: props.where,
         orderBy: props.orderBy,
         include: props.include,
         selectedScope,
+        address: { search: search ?? {}, timezone },
       }),
-    [entry, catalog, props.where, props.orderBy, props.include, selectedScope]
+    [
+      entry,
+      catalog,
+      props.where,
+      props.orderBy,
+      props.include,
+      selectedScope,
+      search,
+      timezone,
+    ]
   )
   const view = useRows({ object, ...query })
   // Хост той самий для іншої умови чи `include`: це інше читання.
