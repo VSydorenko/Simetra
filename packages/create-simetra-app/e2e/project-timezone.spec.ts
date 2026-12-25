@@ -119,6 +119,11 @@ test("the same date in the server HTML, after hydration, after a save and a relo
     await expect
       .poll(async () => (await stored(app, id)).due)
       .toBe("2026-12-30T21:45:00.000Z")
+    // Доки відповідь у дорозі, сторож виходу спинив би перезавантаження
+    await expect(list.locator("[data-region=card]")).toHaveAttribute(
+      "data-draft",
+      "idle"
+    )
     await list.reload()
     await list.waitForSelector("html[data-hydrated]")
     await expect(due(list)).toHaveValue("2026-12-30T23:45")
