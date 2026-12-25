@@ -1016,7 +1016,6 @@ export type WritableReason =
   | "stale-field"
   | "needs-refresh"
   | "stale-client"
-  | "section-incomplete"
 
 /** Whether a row or a field may be edited now: `"ok"` or the first reason. */
 export type WritableAnswer = "ok" | WritableReason
