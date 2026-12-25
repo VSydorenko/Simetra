@@ -19,8 +19,8 @@ import { TextArea, TextInput } from "../primitives/input"
 import { Skeleton } from "../primitives/skeleton"
 import { Select } from "../primitives/select"
 import { Switch } from "../primitives/switch"
-import { RefField, useRefLabel, type HostTarget } from "./ref-field"
-import { refPresentation } from "./ref-presentation"
+import { RefField, useRefLabel } from "./ref-field"
+import { refLabel, type HostTarget } from "./ref-label"
 import { pickableTarget, type RowScope } from "./ref-search"
 
 /** How a logical type is shown and edited in the slice (P4-D spec §5.3). */
@@ -111,16 +111,28 @@ export interface FieldViewProps {
   attribute: CatalogEntryAttribute
   /** A logical value of the row, as the store holds it. */
   value: unknown
-  /** The target of a `Ref` to an object: its row (from `refs`) and catalog entry. */
+  /**
+   * The target of a `Ref` to an object: its row (from `refs`) and catalog entry.
+   * A missing, hidden or removed row (`null` or its state) shows the key.
+   */
   target?: { row: RowView | null; entry: CatalogEntry }
 }
 
+// Стан «ціль ще читається» знає лише хост цього шару: публічний контракт
+// `FieldView` його не несе.
+type HostViewProps = Omit<FieldViewProps, "target"> & {
+  target?: { row: HostTarget; entry: CatalogEntry }
+}
+
 /** Shows a value by the logical type of its attribute, without styling. */
-export function FieldView({
+export const FieldView: (props: FieldViewProps) => ReactElement = HostFieldView
+
+/** {@link FieldView} for a host that reads the targets with its rows. */
+export function HostFieldView({
   attribute,
   value,
   target,
-}: FieldViewProps): ReactElement {
+}: HostViewProps): ReactElement {
   const { message } = useTexts()
   const kind = fieldKind(attribute)
   let text: string
@@ -136,7 +148,7 @@ export function FieldView({
     text =
       target === undefined
         ? String(value)
-        : refPresentation(target.row, target.entry)
+        : refLabel(String(value), target.row, target.entry)
   } else {
     // Рядок з бази як є: `Numeric` і `BigInt` не проходять через `number`.
     text = String(value)
