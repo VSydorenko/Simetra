@@ -334,7 +334,15 @@ export function mapDatabaseError(
     case E.forbidden.errcode:
       if (message === E.forbidden.message) {
         return detail !== undefined && FORBIDDEN_REASONS.includes(detail)
-          ? { code: "command.forbidden", reason: detail }
+          ? {
+              code: "command.forbidden",
+              reason: detail,
+              // Дія фази, а не команди: одна операція може пройти фази різних
+              // прав (позначка проведеного — ще й `unpost`).
+              ...(phase?.kind === "write"
+                ? { operation: phase.operation }
+                : {}),
+            }
           : INTERNAL
       }
       return rlsOf(catalog, phase, error.table)
