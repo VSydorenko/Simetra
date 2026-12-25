@@ -12,7 +12,7 @@ import { LEDGER_TABLE, heldPostingTarget } from "./posting-runtime.support"
 import { heldLogin, type Env } from "./tenant-creation.support"
 
 /**
- * Введене «31 грудня, 23:30» за Києвом дає рух 31 грудня, хоч процес живе в
+ * Введений місцевий час за Києвом дає рух того самого дня, хоч процес живе в
  * Нью-Йорку. DB, бо день руху й місяць підсумків рахує сама база: документ,
  * проведення й тригер підсумків.
  */
@@ -40,53 +40,71 @@ afterAll(async () => {
   }
 }, 60_000)
 
-it("a local time entered in another process zone posts to the day and the month of the project", async () => {
-  const region = randomUUID()
-  await env.owner.query(
-    "INSERT INTO public.region (id, org_id) VALUES ($1, $2)",
-    [region, env.users.org]
-  )
-  // Поруч із метаданими цілі: теку прибирає вона сама
-  const catalog = join(dirname(env.dir), "runtime-catalog.json")
-  await writeFile(catalog, JSON.stringify(env.catalog))
-  const input: MomentWriterInput = {
-    database: env.login,
-    catalog,
-    user: env.users.w!,
-    org: env.users.org!,
-    region,
+// Перший випадок у UTC — той самий день; другий у UTC — ще 31 грудня, тож лише
+// він відрізняє пояс проєкту від UTC. `processZone` доводить, що процес справді
+// жив в іншому поясі.
+it.each([
+  {
     local: "2026-12-31T23:30",
-  }
-  const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    ["--import", tsx, join(import.meta.dirname, "moment-writer.ts")],
-    {
-      env: {
-        ...process.env,
-        TZ: PROCESS_ZONE,
-        MOMENT_WRITER: JSON.stringify(input),
-      },
-      timeout: 60_000,
-    }
-  )
-  // `processZone` доводить, що процес справді жив в іншому поясі: там той самий
-  // текст — уже 1 січня за Києвом
-  expect(JSON.parse(stdout)).toEqual({
     moment: "2026-12-31T21:30:00Z",
     processZone: "2027-01-01T04:30:00.000Z",
-  })
+    day: "2026-12-31",
+    month: "2026-12-01",
+  },
+  {
+    local: "2027-01-01T00:30",
+    moment: "2026-12-31T22:30:00Z",
+    processZone: "2027-01-01T05:30:00.000Z",
+    day: "2027-01-01",
+    month: "2027-01-01",
+  },
+])(
+  "$local entered in another process zone posts to the day and the month of the project",
+  async ({ local, moment, processZone, day, month }) => {
+    const region = randomUUID()
+    await env.owner.query(
+      "INSERT INTO public.region (id, org_id) VALUES ($1, $2)",
+      [region, env.users.org]
+    )
+    // Поруч із метаданими цілі: теку прибирає вона сама
+    const catalog = join(dirname(env.dir), "runtime-catalog.json")
+    await writeFile(catalog, JSON.stringify(env.catalog))
+    const input: MomentWriterInput = {
+      database: env.login,
+      catalog,
+      user: env.users.w!,
+      org: env.users.org!,
+      region,
+      local,
+    }
+    const tsx = pathToFileURL(
+      createRequire(import.meta.url).resolve("tsx")
+    ).href
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ["--import", tsx, join(import.meta.dirname, "moment-writer.ts")],
+      {
+        env: {
+          ...process.env,
+          TZ: PROCESS_ZONE,
+          MOMENT_WRITER: JSON.stringify(input),
+        },
+        timeout: 60_000,
+      }
+    )
+    expect(JSON.parse(stdout)).toEqual({ moment, processZone })
 
-  const { rows: movements } = await env.owner.query(
-    `SELECT ${dateInZone("period", `'${PROJECT_ZONE}'`)}::text AS day
+    const { rows: movements } = await env.owner.query(
+      `SELECT ${dateInZone("period", `'${PROJECT_ZONE}'`)}::text AS day
        FROM public.${LEDGER_TABLE} WHERE place_id = $1`,
-    [region]
-  )
-  expect(movements).toEqual([{ day: "2026-12-31" }])
-  const { rows: months } = await env.owner.query(
-    `SELECT month::text, count_receipt::text AS receipt
+      [region]
+    )
+    expect(movements).toEqual([{ day }])
+    const { rows: months } = await env.owner.query(
+      `SELECT month::text, count_receipt::text AS receipt
        FROM public.${LEDGER_TABLE}_turnovers_month WHERE place_id = $1`,
-    [region]
-  )
-  expect(months).toEqual([{ month: "2026-12-01", receipt: "7" }])
-})
+      [region]
+    )
+    expect(months).toEqual([{ month, receipt: "7" }])
+  }
+)
