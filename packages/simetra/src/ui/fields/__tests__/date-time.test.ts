@@ -328,6 +328,45 @@ describe("назва поясу біля поля", () => {
     ).toBe("why")
   })
 
+  /** A browser that cannot tell its own zone: the engine then rejects it. */
+  function withBrowserZone(zone: string, run: () => void) {
+    const { DateTimeFormat } = Intl
+    class Unknown extends DateTimeFormat {
+      readonly #own: boolean
+      constructor(locale?: string, options?: Intl.DateTimeFormatOptions) {
+        super(locale, options)
+        this.#own = options?.timeZone === undefined
+      }
+      override resolvedOptions() {
+        const options = super.resolvedOptions()
+        return this.#own ? { ...options, timeZone: zone } : options
+      }
+    }
+    Intl.DateTimeFormat = Unknown as unknown as typeof DateTimeFormat
+    try {
+      run()
+    } finally {
+      Intl.DateTimeFormat = DateTimeFormat
+    }
+  }
+
+  it("браузер не знає свого поясу — назву поясу проєкту видно", () => {
+    withBrowserZone("Etc/Unknown", () =>
+      expect(note("Europe/Kyiv")?.textContent).toBe("Europe/Kyiv")
+    )
+  })
+
+  it("пояс проєкту, невідомий рушію, лишається помилкою", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {})
+    const empty = createElement(FieldEditor, {
+      attribute: AT,
+      value: null,
+      onChange: () => {},
+    })
+    expect(() => render(inZone(empty, "Mars/Olympus"))).toThrow(RangeError)
+    spy.mockRestore()
+  })
+
   it("немає, коли різниться лише написання", () => {
     // Історичне ім'я того самого поясу.
     expect(note("US/Eastern")).toBeNull()

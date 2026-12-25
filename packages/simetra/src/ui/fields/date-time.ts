@@ -250,14 +250,23 @@ interface WithTemporal {
  * (`Europe/Kyiv` → `Europe/Kiev`), рушій із ним може лишати їх як є, і тоді
  * рівність імен знає `Temporal`.
  */
-function isSameZone(a: string, b: string): boolean {
+function isSameZone(browser: string, project: string): boolean {
   const resolved = (timeZone: string) =>
     new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone
-  if (resolved(a) === resolved(b)) return true
+  // Пояс проєкту — першим і без перехоплення: невідомий рушію — помилка.
+  const expected = resolved(project)
+  try {
+    if (resolved(browser) === expected) return true
+  } catch (error) {
+    // Браузер, що не знає свого поясу, називає `Etc/Unknown`, і сам рушій це
+    // ім'я відхиляє: пояс тоді інший.
+    if (error instanceof RangeError) return false
+    throw error
+  }
   const { Temporal } = globalThis as WithTemporal
   if (Temporal === undefined) return false
   const { ZonedDateTime } = Temporal
-  return new ZonedDateTime(0n, a).equals(new ZonedDateTime(0n, b))
+  return new ZonedDateTime(0n, browser).equals(new ZonedDateTime(0n, project))
 }
 
 const never = () => () => {}
