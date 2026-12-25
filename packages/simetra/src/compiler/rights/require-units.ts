@@ -13,7 +13,8 @@ import {
   qualified,
   type AccessContract,
   type Contracts,
-  type RightsContract,
+  tableRights,
+  type TableRightsContract,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { dollarTag } from "../movement-functions"
@@ -131,7 +132,7 @@ function boundaries(
  * а `check` на invoker-функції — `sql.declaration-check-form`.
  */
 export function rowConditions(
-  contract: RightsContract,
+  contract: TableRightsContract,
   action: string,
   input: RowConditionInput
 ): string[] {
@@ -174,7 +175,7 @@ export function rowConditions(
 
 /** Гілка рядка пари: рядок `p_row`, над яким дія дозволена. */
 function rowBranch(
-  contract: RightsContract,
+  contract: TableRightsContract,
   action: string,
   input: RowConditionInput
 ): string {
@@ -197,7 +198,7 @@ function rowBranch(
  * скоуп з правом дії в обсязі `any`: `own` і вимір рядка без рядка не судять.
  */
 function scopeBranch(
-  contract: RightsContract,
+  contract: TableRightsContract,
   action: string,
   access: AccessContract
 ): string {
@@ -220,7 +221,7 @@ function resolved(
 ) {
   const check = must(declaration.check)
   const contract = must(
-    checkedContract(check, input.objects, input.contracts.rights)
+    checkedContract(check, input.objects, tableRights(input.contracts.rights))
   )
   return {
     contract,

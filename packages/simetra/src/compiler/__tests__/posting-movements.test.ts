@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
+import { tableRights } from "../contracts"
 import { COMMAND_CORE_ERRORS, objectTable } from "simetra/model"
 import { rightsCheck } from "../catalog-command/rights-check"
 import { buildMovementFunctionUnits } from "../posting-units"
@@ -85,7 +86,7 @@ const expectOrder = (order: number[]) => {
 }
 
 const rightsOf = (table: string) =>
-  model.contracts.rights.find(
+  tableRights(model.contracts.rights).find(
     (r) =>
       r.objectId ===
       objectTable(model.physical.tables.find((t) => t.name === table)!).origin

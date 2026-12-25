@@ -34,7 +34,7 @@ import {
   writableRegister,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../../src/compiler/__tests__/helpers"
-import { mainTableOf } from "../../src/compiler/contracts"
+import { tableRights, mainTableOf } from "../../src/compiler/contracts"
 import { SNAPSHOT_TABLES } from "../../src/compiler/rights/actor-snapshot"
 import {
   renderCondition,
@@ -355,7 +355,9 @@ describe("rights functions with a scope kind", () => {
     const client = await tx.open()
     await deploy(client, model)
     ids = await seedScopeKind(client)
-    const contract = model.contracts.rights.find((c) => c.objectId === TASK_ID)!
+    const contract = tableRights(model.contracts.rights).find(
+      (c) => c.objectId === TASK_ID
+    )!
     const main = mainTableOf(model.physical, TASK_ID)!
     const predicates = rightsPredicates(
       contract,

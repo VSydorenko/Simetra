@@ -57,6 +57,7 @@ export const WRITER_ACTIONS = {
   unpublish: { refuses: "not-performable" },
   acceptInvitation: { refuses: "not-performable" },
   provisionPrincipal: { refuses: "not-performable" },
+  use: { refuses: "not-performable" },
 } as const satisfies Record<StandardAction, ActionRow>
 
 /** An action the writer performs. */

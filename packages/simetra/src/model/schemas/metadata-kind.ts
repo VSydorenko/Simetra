@@ -20,6 +20,7 @@ export const METADATA_KINDS = [
   "Numerator",
   "InterfaceComponent",
   "Subsystem",
+  "Report",
 ] as const
 
 export const metadataKindSchema = z.enum(METADATA_KINDS).meta({

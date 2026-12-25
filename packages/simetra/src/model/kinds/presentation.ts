@@ -1,3 +1,4 @@
+import type { ConditionTree } from "../runtime/read"
 import { FORM_IDENTIFIED_TYPES, type FormElement } from "../schemas/form"
 import type { MetadataRef } from "../schemas/metadata-ref"
 import type { Presentation } from "../schemas/presentation"
@@ -106,10 +107,10 @@ export function formElements(
 }
 
 /** Leaves of a condition tree in document order, each with its JSON pointer under `pointer`. */
-export function conditionLeaves(
-  tree: VisibleWhen,
+export function conditionLeaves<L extends { attribute: string }>(
+  tree: ConditionTree<L>,
   pointer: string
-): { leaf: Extract<VisibleWhen, { attribute: string }>; pointer: string }[] {
+): { leaf: L; pointer: string }[] {
   if ("and" in tree) {
     return tree.and.flatMap((child, i) =>
       conditionLeaves(child, `${pointer}/and/${i}`)

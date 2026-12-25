@@ -6,7 +6,11 @@ import {
   rightsCheck,
   rightsCheckPredicates,
 } from "../catalog-command/rights-check"
-import { mainTableOf, type RightsContract } from "../contracts"
+import {
+  tableRights,
+  mainTableOf,
+  type TableRightsContract,
+} from "../contracts"
 import { loadShapeParsers, tree } from "./fixtures/sql-shape"
 import {
   COMMENT_TABLE,
@@ -93,9 +97,9 @@ const policyClauses = (sql: string) =>
 
 function objectOf(model: CompiledModel, table: string) {
   const access = model.contracts.access.find((a) => a.table.name === table)!
-  const contract: RightsContract = model.contracts.rights.find(
-    (c) => c.objectId === access.rights!.objectId
-  )!
+  const contract: TableRightsContract = tableRights(
+    model.contracts.rights
+  ).find((c) => c.objectId === access.rights!.objectId)!
   const main: ObjectTable = mainTableOf(model.physical, contract.objectId)!
   return { access, contract, main }
 }
@@ -242,7 +246,9 @@ describe("rightsCheck of the scope root create", () => {
 describe("rightsCheck without scope", () => {
   it("нескоуплений об'єкт — has_right", async () => {
     const model = await compiled(compileRights(singleTenantRights()))
-    const contract = model.contracts.rights.find((c) => c.objectId === TASK_ID)!
+    const contract = tableRights(model.contracts.rights).find(
+      (c) => c.objectId === TASK_ID
+    )!
     const main = mainTableOf(model.physical, TASK_ID)!
     expect(
       rightsCheckPredicates(contract, "read", main, "v_new", "select").map(
@@ -258,7 +264,9 @@ describe("rightsCheck without scope", () => {
 
   it("без предикатів — false", async () => {
     const model = await compiled(compileRights(singleTenantRights()))
-    const contract = model.contracts.rights.find((c) => c.objectId === TASK_ID)!
+    const contract = tableRights(model.contracts.rights).find(
+      (c) => c.objectId === TASK_ID
+    )!
     const main = mainTableOf(model.physical, TASK_ID)!
     builder.empty = true
     try {
