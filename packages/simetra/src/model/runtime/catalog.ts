@@ -393,6 +393,8 @@ export const catalogEntryRegisterSchema = z.strictObject({
   kind: metadataKindSchema,
   name: z.string(),
   kindLabel: z.string(),
+  /** Заголовок з метаданих, усі мови як є: ним відмова називає регістр людині. */
+  title: localizedStringSchema.optional(),
   /** Лише в виду, що його має (регістр накопичення: залишки чи оберти). */
   registerType: z.enum(["Balance", "Turnover"]).optional(),
   scopeKind: z.guid().optional(),

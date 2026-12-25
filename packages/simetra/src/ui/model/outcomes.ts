@@ -101,12 +101,23 @@ export function isTabularTooLarge(error: {
   return sizeOutcome(error) === "outcome.tabularTooLarge"
 }
 
+// Стан документа, у якому дія неможлива: порада коду «виправте значення» хибна.
+const STATE_OUTCOMES = new Map<string | undefined, OutcomeKey>([
+  ["posted", "outcome.posted"],
+  ["not-posted", "outcome.notPosted"],
+  ["deletion-marked", "outcome.deletionMarked"],
+])
+
 function codeOutcome(error: {
   readonly code: CommandErrorCode | DataErrorCode
   readonly reason?: string
 }): OutcomeKey {
-  const size = sizeOutcome(error)
-  if (size !== undefined) return size
+  const named =
+    sizeOutcome(error) ??
+    (error.code === "command.invalid"
+      ? STATE_OUTCOMES.get(error.reason)
+      : undefined)
+  if (named !== undefined) return named
   const { code } = error
   // Поза таблицею за типом — лише код викликача; незнайомий рядок із мережі
   // звужує `errorCodeOf`.

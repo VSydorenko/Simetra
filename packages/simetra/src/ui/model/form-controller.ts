@@ -381,8 +381,9 @@ interface OwnAttempt {
 const contentOf = (draft: Draft) =>
   hasEdits(draft) ? draftValues(draft) : undefined
 
+/** Neither base is newer: an edit made while the attempt flew stands over what it sent. */
 const sameBase = (a: DraftBase | undefined, b: DraftBase): boolean =>
-  a?.version === b.version && a.versionEpoch === b.versionEpoch
+  a === undefined || (!rowNewerThanBase(a, b) && !rowNewerThanBase(b, a))
 
 /** Whether every tabular section is read in the shown version of the row. */
 export const linesRead = (

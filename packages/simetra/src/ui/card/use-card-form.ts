@@ -7,6 +7,7 @@ import {
   type FormState,
 } from "simetra/ui/model"
 import { useCatalogEntry } from "../catalog"
+import { canBePosted } from "./posting"
 
 export interface CardForm {
   /**
@@ -31,7 +32,7 @@ export function useCardForm(input: CardInput): CardForm {
   const { object, id } = input
   const reader = useCardReader(input)
   const writer = useWriter()
-  const posts = useCatalogEntry(object).operationFacts?.post !== undefined
+  const posts = canBePosted(useCatalogEntry(object))
   // `useState`, а не `useMemo`: скинутий кеш стер би введене. Порти першого
   // кадру чинні весь час життя: інший рантайм чи рядок — інший екземпляр.
   const [form] = useState(() =>
