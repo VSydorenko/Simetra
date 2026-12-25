@@ -103,6 +103,66 @@ describe("core model regressions", () => {
     )
   })
 
+  // О2 (сид 655916405, #1397): епоха версій змінилась, і рядок нової епохи має
+  // меншу версію, ніж чекала вимога старої. Заміна вимоги й відповідь припали
+  // на одне вікно судді, і він порівнював версії різних епох.
+  it("a minimal version of the left version epoch goes with a row of the new one", async () => {
+    const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const steps: Step[] = [
+      { t: "markStale", k: 0, plus: 1 },
+      { t: "epoch", which: 2 },
+      { t: "hideSection", state: "mounted", then: "none", evict: false },
+      { t: "sub", v: 14 },
+      ...Array.from({ length: 4 }, () => answer),
+      { t: "sortEdit", org: true, k: 0, value: 0 },
+      { t: "revalidate", org: true, visibleOnly: false },
+      ...Array.from({ length: 6 }, () => answer),
+    ]
+    await withJitter(655916405, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
+  // О2 (сид 1758453570, #1424): хвиля приєднання спрацювала, коли вигляд ТЧ був
+  // `purged`. Складу він не мав і вимоги не дістав, а відкрито його вже після.
+  it("a rejoin wave owes nothing to a view purged when it fired", async () => {
+    const steps: Step[] = [
+      { t: "hideSection", state: "mounted", then: "none", evict: false },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "sub", v: 3 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "rights", what: "lose", object: 2, scope: 1 },
+      { t: "disconnect", channel: 0, join: true },
+      { t: "rights", what: "lose", object: 0, scope: 1 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "churn", v: 0, scroll: false },
+      { t: "rights", what: "regain", object: 0, scope: 1 },
+      { t: "hideSection", state: "flight", then: "none", evict: false },
+      { t: "answer", pick: 2, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "forbidden", at: 0 },
+    ]
+    await withJitter(1758453570, () =>
+      modelRun(
+        runModel(steps, false, "full", [], true, true, true, REVALIDATE_MS)
+      )
+    )
+  })
+
   // О2 (сид 469694644, #1431): сторінка вікна без рядка власника знімала вимогу
   // «ціль відстала від шапки» ТЧ, бо вікно тримає ключ власника.
   it("a page without the header keeps the header requirement of a section", async () => {

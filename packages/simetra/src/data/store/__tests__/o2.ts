@@ -332,6 +332,7 @@ interface Window {
   readonly log: Log
   readonly input: O2Input
   readonly rows: Map<string, number>
+  readonly epochBefore: string | null
 }
 
 /** Застосоване завантаження чи системне перечитування вигляду у вікні. */
@@ -452,6 +453,16 @@ const serviceAnswered = (w: Window, target: SyncTarget): boolean => {
   )
 }
 
+/** Епоха версій останньої відповіді, що її несла; `null` — такої не було. */
+const lastEpoch = (log: Log): string | null => {
+  let last:
+    { readonly epoch: string | null; readonly order: number } | undefined
+  for (const { answered } of log)
+    if (answered?.epoch != null && answered.order > (last?.order ?? -1))
+      last = answered
+  return last?.epoch ?? null
+}
+
 /** Відповідь у журналі несе рядок у версії не нижчій за `version`. */
 const carriesRow = (
   w: Window,
@@ -462,6 +473,22 @@ const carriesRow = (
   const got = w.rows.get(`${target.object}\u0000${target.key}`)
   return got !== undefined && got >= (version ?? -1)
 }
+
+/**
+ * Рядок принесла відповідь іншої епохи версій, ніж остання до вікна: версії
+ * різних епох не порівнюються, тож мінімальна версія старої епохи відпала.
+ */
+const carriesRowOfNewEpoch = (w: Window, target: SyncTarget): boolean =>
+  target.kind === "row" &&
+  w.log.some(
+    (entry) =>
+      entry.answered?.epoch != null &&
+      w.epochBefore != null &&
+      entry.answered.epoch !== w.epochBefore &&
+      deliveredRows([entry], w.input.fake.index).has(
+        `${target.object}\u0000${target.key}`
+      )
+  )
 
 /**
  * Таблиця доказів: по рядку на вид вимоги §5.2 спеки ядра, що `main` має. Доказ — те, що
@@ -493,7 +520,8 @@ export const PROOFS: Readonly<
   // несе ту саму частину.
   "owner-header": (w, t) => startedInWindow(w, t),
   // Позначка рядка: будь-яка відповідь, що несе рядок.
-  "min-version": (w, t, r) => carriesRow(w, t, r.version),
+  "min-version": (w, t, r) =>
+    carriesRow(w, t, r.version) || carriesRowOfNewEpoch(w, t),
   "value-hidden": (w, t) => carriesRow(w, t, undefined),
   "row-unfinished": (w, t) => carriesRow(w, t, undefined),
   "version-epoch-switched": (w, t) => carriesRow(w, t, undefined),
@@ -579,6 +607,8 @@ interface Snapshot {
   readonly events: number
   readonly attempts: number
   readonly log: number
+  readonly epoch: string | null
+  readonly purged: ReadonlySet<string>
   readonly lives: ReadonlyMap<string, number>
 }
 
@@ -1085,6 +1115,12 @@ export function createO2(): O2 {
       events: events.length,
       attempts: input.attempts.length,
       log: fake.log.length,
+      epoch: lastEpoch(fake.log),
+      purged: new Set(
+        states.flatMap((s) =>
+          input.purgedView?.(s.target) === true ? [targetKey(s.target)] : []
+        )
+      ),
       lives: new Map(
         states.flatMap((s) =>
           s.target.kind === "row"
@@ -1111,6 +1147,7 @@ export function createO2(): O2 {
             log,
             input,
             rows: deliveredRows(log, fake.index),
+            epochBefore: from.epoch,
           }
         }
         return window
@@ -1183,6 +1220,14 @@ export function createO2(): O2 {
               holderSince: undefined,
             })
           if (have.has(requirement.kind)) continue
+          // Знищений `purge` вигляд складу не має: відкритий знову, він
+          // читається з нуля, і хвиля приєднання вимоги йому не ставить.
+          if (
+            previous.purged.has(key) &&
+            (requirement.kind === "channel-rejoin" ||
+              requirement.kind === "composition-unconfirmed")
+          )
+            continue
           if (
             requirement.kind === "channel-rejoin" &&
             have.has("composition-unconfirmed")
