@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { AttemptEvent } from "../attempts"
 import type { SyncState, SyncTarget } from "../core"
+import type { RequirementKind } from "../sync/vocabulary"
 import { createFakeSource } from "../testing/fake-source"
 import { readPartToWire } from "simetra/model"
 import { OBJECTS, key, taskValues } from "./core-support"
@@ -1461,6 +1462,32 @@ describe("O2 self-check", () => {
       ).toMatch(/channel-rejoin disappeared with no proof/)
     })
 
+    it("F3: a composition requirement of a view purged at the step before needs no proof, of a live one it does", () => {
+      const run = (purgedBefore: boolean, kind: RequirementKind) => {
+        const o2 = createO2()
+        o2.step(
+          input({
+            states: [state(section, { requirements: [{ kind }] })],
+            holderPresent: () => true,
+            purgedView: () => purgedBefore,
+          })
+        )
+        return o2.step(
+          input({
+            now: 5,
+            states: [...alive, state(section)],
+            purgedView: () => false,
+          })
+        )
+      }
+      expect(run(true, "channel-rejoin")).toBeUndefined()
+      expect(run(false, "channel-rejoin")).toMatch(/disappeared with no proof/)
+      // Вимога шапки `purge` не знімає: їй доказ потрібен і тут.
+      expect(run(true, "target-behind-header")).toMatch(
+        /disappeared with no proof/
+      )
+    })
+
     it("F5: row 17 does not cover a list view", () => {
       const list = view(3)
       const states = [
@@ -1508,10 +1535,8 @@ describe("O2 self-check", () => {
 
     describe("proof table, one pair per row", () => {
       const row = hidden(key(1))
-      const answered = async (version = 5) => {
-        const f = createFakeSource({ objects: OBJECTS })
-        void version
-        f.insert(OBJECT, taskValues(1))
+      /** Читання рядка 1 за ключем і відповідь на нього. */
+      const readRow = async (f: typeof fake) => {
         const part = readPartToWire(f.index, {
           type: "query",
           query: {
@@ -1525,6 +1550,11 @@ describe("O2 self-check", () => {
         for (let i = 0; i < 50; i++) await Promise.resolve()
         f.deliverAll()
         await reading
+      }
+      const answered = async () => {
+        const f = createFakeSource({ objects: OBJECTS })
+        f.insert(OBJECT, taskValues(1))
+        await readRow(f)
         return f
       }
       const vanish = (
@@ -1565,6 +1595,34 @@ describe("O2 self-check", () => {
         const f = await answered()
         expect(vanish("min-version", f, 1)).toBeUndefined()
         expect(vanish("min-version", f, 10_000_000)).toMatch(/disappeared/)
+      })
+
+      it("min-version: a lower version proves it only in an answer of another version epoch", async () => {
+        const [A, B] = ["a".repeat(64), "b".repeat(64)]
+        const run = async (next: string) => {
+          const f = createFakeSource({ objects: OBJECTS, epoch: A })
+          f.insert(OBJECT, taskValues(1))
+          await readRow(f)
+          const o2 = createO2()
+          o2.step(
+            input({
+              states: [
+                state(row, {
+                  requirements: [{ kind: "min-version", version: 10_000_000 }],
+                  due: 5,
+                }),
+              ],
+              fake: f,
+            })
+          )
+          f.epoch = next
+          await readRow(f)
+          return o2.step(
+            input({ now: 5, states: alive, rowAlive: () => true, fake: f })
+          )
+        }
+        expect(await run(A)).toMatch(/min-version disappeared with no proof/)
+        expect(await run(B)).toBeUndefined()
       })
 
       it("min-version → version-epoch-switched is a replacement", () => {

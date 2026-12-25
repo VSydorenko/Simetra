@@ -1,6 +1,7 @@
 import {
   monthColumn,
   periodColumn,
+  qualifiedDayStartFrom,
   qualifiedPeriodFrom,
   quoteIdent,
   type AttributeCase,
@@ -204,7 +205,7 @@ function armsOf(sources: Sources) {
   // назовні. Зсув — над датою до `AT TIME ZONE`: `timestamptz ± interval`
   // залежав би від поясу сесії.
   const startOf = (date: string) =>
-    `((${date})::pg_catalog.timestamp AT TIME ZONE ${sqlLiteral(sources.timezone)})`
+    qualifiedDayStartFrom(date, sqlLiteral(sources.timezone))
   const afterMonthOf = (at: string) =>
     startOf(`${monthOf(at)} ${op("+")} '1 month 1 day'::pg_catalog.interval`)
   const beforeMonthOf = (at: string) =>
@@ -350,7 +351,7 @@ const MEASURE_SLOTS: Record<
   opening: ["balance"],
   receipt: ["receipt"],
   expense: ["expense"],
-  net: ["net"],
+  turnover: ["net"],
   // Залишок на кінець — залишок на початок плюс рух періоду; у таблиці
   // `balance` періоду немає, тож це сам залишок на момент.
   closing: ["balance", "receipt", "expense"],

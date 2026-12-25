@@ -18,6 +18,7 @@ import {
   pgEnumTypeName,
   pgTypeOf,
   quoteIdent,
+  dateInZone,
   searchColumnName,
   searchPrefixNormalization,
   singletonColumn,
@@ -2975,7 +2976,7 @@ function fillExpression(
       case "now":
         return "now()"
       case "today":
-        return `(now() AT TIME ZONE ${sqlLiteral(timezone)})::date`
+        return dateInZone("now()", sqlLiteral(timezone))
       case "newUuid":
         return "gen_random_uuid()"
     }

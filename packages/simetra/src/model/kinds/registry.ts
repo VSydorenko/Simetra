@@ -167,17 +167,18 @@ export interface EffectiveSearch {
 
 /**
  * Effective search fields of an object, the single source for the compiler
- * and the client. Declared `fields` win; otherwise the kind's default
- * presentation fields from the registry. `undefined` — the kind has no search
+ * and the client. Declared `fields` win; otherwise the object's main
+ * attribute from the registry. `undefined` — the kind has no search
  * or the object has no search fields at all.
  */
 export function effectiveSearch(
   kind: MetadataKind,
   obj: { search?: Search | undefined }
 ): EffectiveSearch | undefined {
-  const def = KIND_REGISTRY[kind].search
-  if (def === undefined) return undefined
-  const fields = obj.search?.fields ?? def.defaultFields(obj)
+  const def = KIND_REGISTRY[kind]
+  if (def.search === undefined) return undefined
+  const main = def.mainAttribute?.(obj)
+  const fields = obj.search?.fields ?? (main === undefined ? [] : [main])
   if (fields.length === 0) return undefined
   return { fields, mode: obj.search?.mode ?? DEFAULT_SEARCH_MODE }
 }
