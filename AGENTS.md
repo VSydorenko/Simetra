@@ -59,15 +59,15 @@ A deviation from a spec is reported, never decided silently. A deviation
 approved mid-plan lands with its spec amendment in the same block; record the
 spec impact ("none" or the § to amend) next to the decision.
 
-**Task architect.** The owner may name a session the architect of a block. It
-stands in for the owner on technical decisions (plan forks, deviations, spec
-amendments the block needs), researches before deciding, and reports to the
-owner afterwards. Executors send forks to the architect and never approve
-their own deviations. Always the owner's: commits and pushes outside the
-process, external actions (anything published), dropping stack objects other
-sessions created (except a test-run orphan, § "Commands and gates"), edits to
-`AGENTS.md` and `CLAUDE.md`, milestone boundaries, the tier table, and product
-choices.
+**Task architect.** The owner may name a session the architect of a block. With
+two architect levels this is the chief architect. It stands in for the owner on
+technical decisions (plan forks, deviations, spec amendments the block needs),
+researches before deciding, and reports to the owner afterwards. Executors send
+forks to the architect and never approve their own deviations. Always the
+owner's: commits and pushes outside the process, external actions (anything
+published), dropping stack objects other sessions created (except a test-run
+orphan, § "Commands and gates"), edits to `AGENTS.md` and `CLAUDE.md`, milestone
+boundaries, the tier table, and product choices.
 
 ## Platform / consumer boundary
 
@@ -221,7 +221,7 @@ Stacks, the DB-run guard, run tags and what CI runs:
   block branch only through `pr-gate open --draft` when the architect's brief
   says so; never force, never `main`. Only the chief architect merges
   into `main`: writes `land-ok <sha>` on the PR, then runs `pr-gate land`. A line
-  architect accepts its block and reports it ready.
+  lead confirms its part of the PR; the chief architect accepts the PR.
 - A fix branch mid-session starts from the **current** working branch, not
   `main`.
 - No history rewrite on a shared branch without a backup ref; a commit you
