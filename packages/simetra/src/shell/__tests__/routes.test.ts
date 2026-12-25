@@ -964,6 +964,9 @@ describe("entityNewRoute", () => {
       return served(request)
     }
     const entity = app.object(task)
+    /** Сторінка, що вантажиться, доки тест її не відпустить. */
+    let release = () => {}
+    const other = new Promise<void>((resolve) => (release = resolve))
     const history = browserHistory("/tasks")
     const { router, element } = memoryRouter({
       app,
@@ -974,6 +977,7 @@ describe("entityNewRoute", () => {
       routes: (root) => [
         route(root, "/tasks", entityListRoute(entity)),
         ...(withNew ? [route(root, "/tasks/new", entityNewRoute(entity))] : []),
+        route(root, "/other", { loader: () => other }),
         ...(withCard
           ? [route(root, "/tasks/$id", entityCardRoute(entity))]
           : []),
@@ -987,7 +991,17 @@ describe("entityNewRoute", () => {
         name.test(b.textContent ?? "")
       )
     const at = () => router.state.location
-    return { fake, runtime, wire, history, container, button, at }
+    return {
+      fake,
+      runtime,
+      wire,
+      history,
+      router,
+      release: () => release(),
+      container,
+      button,
+      at,
+    }
   }
 
   it("an application without the route offers no creation", async () => {
@@ -1066,6 +1080,47 @@ describe("entityNewRoute", () => {
     expect(title().value).toBe("second")
     o.history.destroy()
   })
+
+  it.each(["a link", "«Back»"])(
+    "the user leaves by %s while the saved card loads: the late card does not pull them back",
+    async (how) => {
+      const o = await opened()
+      act(() => void fireEvent.click(o.button(/^Create$/)!))
+      await flush()
+      fireEvent.change(o.container.querySelector('[data-field="title"]')!, {
+        target: { value: "first" },
+      })
+      // Повільно їде все: і картка запису, і сторінка, на яку людина пішла.
+      const preload = o.runtime.preload.bind(o.runtime)
+      const waiting: { kind: string; go: () => void }[] = []
+      vi.spyOn(o.runtime, "preload").mockImplementation(async (spec) => {
+        await new Promise<void>((go) => waiting.push({ kind: spec.kind, go }))
+        return preload(spec)
+      })
+      const arrive = async (card: boolean) => {
+        for (const { kind, go } of waiting)
+          if ((kind === "card" || kind === "section") === card) go()
+        await flush()
+        await act(() => new Promise((go) => setTimeout(go, 20)))
+      }
+      act(() => void fireEvent.click(o.button(/^Save$/)!))
+      await flush()
+      expect(waiting.some(({ kind }) => kind === "card")).toBe(true)
+      await act(async () => {
+        if (how === "a link") void o.router.navigate({ to: "/other" } as never)
+        else o.history.back()
+        await new Promise((go) => setTimeout(go, 20))
+      })
+      const target = how === "a link" ? "/other" : "/tasks"
+      expect(o.history.location.pathname).toBe(target)
+      await arrive(true)
+      expect(o.history.location.pathname).toBe(target)
+      o.release()
+      await arrive(false)
+      expect(o.at().pathname).toBe(target)
+      o.history.destroy()
+    }
+  )
 
   it("a route of a new record without a card route names the missing route at once, not after the save", async () => {
     vi.spyOn(console, "error").mockReturnValue()

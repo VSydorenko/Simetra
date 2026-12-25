@@ -82,11 +82,14 @@ export function routerNavigation(router: AnyRouter): NavigationAdapter {
       // Спершу код і дані картки: після зміни адреси стара форма ще стояла б у
       // DOM, доки вони їдуть, і набране в ній зникло б без питання. Збій
       // завантаження покаже сам перехід.
+      const from = router.latestLocation
       void router
         .preloadRoute(to as never)
         .catch(() => undefined)
         .then(() => {
-          if (still()) go(router, to)
+          // Людина вже пішла сама, хоча стара форма ще стоїть, доки вантажиться
+          // її сторінка: назад не повертаємо.
+          if (router.latestLocation === from && still()) go(router, to)
         })
     },
     newCard(object) {
