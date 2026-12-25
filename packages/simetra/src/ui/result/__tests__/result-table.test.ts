@@ -39,6 +39,10 @@ beforeAll(() => {
     get: () => 1000,
   })
 })
+// Докручування кнопки з фокусом без розкладки не має змісту: його доводить e2e.
+beforeAll(() => {
+  Element.prototype.scrollIntoView = () => {}
+})
 beforeEach(() => {
   uninstall = installStyles("simetra-virtual")
 })

@@ -18,7 +18,7 @@ const JANUARY = { from: "2026-01-01", to: "2026-01-31" }
 function mount(start: PeriodSelection, extra: Partial<PeriodPickerProps> = {}) {
   const given = vi.fn<(value: PeriodSelection) => void>()
   let rerender = () => {}
-  let put = (_: PeriodSelection) => {}
+  let put: (value: PeriodSelection) => void = () => {}
   function Host() {
     const [value, setValue] = useState(start)
     const [, tick] = useState(0)

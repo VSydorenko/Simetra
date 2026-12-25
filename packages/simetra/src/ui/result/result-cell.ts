@@ -31,6 +31,14 @@ export function useCellText(): (cell: ResultCell) => string {
   }
 }
 
+/**
+ * The room a button keeps from its start edge when it is scrolled into view:
+ * the pinned columns before it.
+ */
+export const clearOfPinned = (pinned: number): CSSProperties => ({
+  scrollMarginInlineStart: `calc(${pinned} * var(--spacing-result-group))`,
+})
+
 // Окремий компонент: адаптер навігації потрібен лише там, де є що відкрити.
 function OpenButton(props: {
   target: ResultTarget
@@ -67,9 +75,7 @@ export function CellContent(props: {
     return createElement(OpenButton, {
       target: cell.target,
       text,
-      style: {
-        scrollMarginInlineStart: `calc(${pinned} * var(--spacing-result-group))`,
-      },
+      style: clearOfPinned(pinned),
     })
   return createElement(
     "span",

@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent,
   type ReactElement,
   type ReactNode,
 } from "react"
@@ -15,7 +16,7 @@ import { EmptyState } from "../primitives/empty-state"
 import { NoticeBand } from "../primitives/notice"
 import { Skeleton } from "../primitives/skeleton"
 import { useReturnFocus } from "../return-focus"
-import { CellContent, useCellText } from "./result-cell"
+import { CellContent, clearOfPinned, useCellText } from "./result-cell"
 import type {
   ResultColumn,
   ResultPaging,
@@ -58,6 +59,16 @@ function parentKeys(rows: readonly ResultTableRow[]): ReadonlySet<string> {
       parents.add(row.key)
   })
   return parents
+}
+
+/**
+ * Кнопку, прикриту шапкою чи закріпленою колонкою лише частково, браузер на
+ * `Tab` вважає видимою й не докручує. Лише для клавіатури: зсув під указівником
+ * забрав би натиск.
+ */
+function showFocused({ target }: FocusEvent) {
+  if (target instanceof HTMLButtonElement && target.matches(":focus-visible"))
+    target.scrollIntoView({ block: "nearest", inline: "nearest" })
 }
 
 const pinnedAt = (index: number) => ({
@@ -109,6 +120,7 @@ function ResultRow(props: {
       {
         type: "button",
         className: "simetra-result__toggle",
+        style: clearOfPinned(own),
         "aria-expanded": open,
         // Платформа тексту з місцями не має: назва групи стоїть поруч.
         "aria-label": `${message(open === true ? "result.collapse" : "result.expand")}: ${cellText(row.groups[own]!)}`,
@@ -343,6 +355,7 @@ export function ResultTable(props: ResultTableProps): ReactElement {
         // Остання ціль фокусу, коли рядків не лишилось.
         tabIndex: -1,
         className: "simetra-result__grid",
+        onFocus: showFocused,
       },
       body
     ),
