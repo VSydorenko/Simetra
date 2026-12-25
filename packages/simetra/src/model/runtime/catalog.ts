@@ -899,6 +899,8 @@ export const runtimeCatalogSchema = z
     snapshotHash: z.string(),
     /** Мова сортування проєкту: нею створено базу й порівнює рядки клієнт. */
     sortLanguage: z.string(),
+    /** IANA-пояс проєкту: у ньому клієнт вводить і показує момент. */
+    timezone: z.string(),
     /** Проєкт має функції прав: клієнт шле `rights` і підписується на сигнали. */
     rightsSnapshot: z.literal(true).optional(),
     /** Проєкт дозволяє самореєстрацію: host відмовляє старту `open` без нього. */

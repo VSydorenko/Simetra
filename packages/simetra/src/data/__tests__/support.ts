@@ -25,6 +25,7 @@ export const SERVER_HASH = "server-hash"
 export const clientCatalog = (): ClientCatalog => ({
   format: 1,
   sortLanguage: "en-US",
+  timezone: "UTC",
   // Збігається з `serverHash` відповідей: збіг не викликає запиту `version`.
   snapshotHash: SERVER_HASH,
   objects: [catalogEntry()],

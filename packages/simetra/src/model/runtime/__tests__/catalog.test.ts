@@ -349,6 +349,7 @@ describe("runtimeCatalogSchema", () => {
     const parsed = runtimeCatalogSchema.parse({
       format: 1,
       sortLanguage: "en-US",
+      timezone: "UTC",
       platformVersion: "0.0.0-test",
       snapshotHash: "hash-1",
       scopeKinds: false,
@@ -412,6 +413,7 @@ describe("runtimeCatalogSchema: issueInvitation", () => {
   const catalog = (objects: RuntimeObject[], invitations?: true) => ({
     format: 1,
     sortLanguage: "en-US",
+    timezone: "UTC",
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
@@ -459,6 +461,7 @@ describe("operations.provisionPrincipal", () => {
   const catalogOf = (objects: RuntimeObject[]) => ({
     format: 1,
     sortLanguage: "en-US",
+    timezone: "UTC",
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
@@ -499,6 +502,7 @@ describe("operations.issuePrincipalKey and revokePrincipalKey", () => {
   const catalogOf = (objects: RuntimeObject[]) => ({
     format: 1,
     sortLanguage: "en-US",
+    timezone: "UTC",
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "hash-1",
@@ -590,6 +594,7 @@ describe("register entries of the catalogs", () => {
   const client = (register: unknown) => ({
     format: 1,
     sortLanguage: "en-US",
+    timezone: "UTC",
     snapshotHash: "hash-1",
     registers: [register],
     objects: [doc],
@@ -597,6 +602,7 @@ describe("register entries of the catalogs", () => {
   const runtime = (register: unknown) => ({
     format: 1,
     sortLanguage: "en-US",
+    timezone: "UTC",
     platformVersion: "0.0.0-test",
     snapshotHash: "hash-1",
     scopeKinds: false,
@@ -801,6 +807,7 @@ describe("client catalog: the rules of a catalog the data runtime relies on", ()
   const catalogOf = (...objects: unknown[]) => ({
     format: 1,
     sortLanguage: "en-US",
+    timezone: "UTC",
     snapshotHash: "hash-1",
     objects,
   })

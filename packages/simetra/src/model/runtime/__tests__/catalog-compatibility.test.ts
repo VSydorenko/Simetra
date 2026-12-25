@@ -149,6 +149,12 @@ describe("judgeCatalogCompatibility", () => {
       incompatible("sortLanguage"),
     ],
     [
+      "another timezone",
+      base,
+      runtimeCatalog({ timezone: "Europe/Kyiv" }),
+      incompatible("timezone"),
+    ],
+    [
       "rightsSnapshot missing in the applied catalog",
       base,
       without("rightsSnapshot"),
