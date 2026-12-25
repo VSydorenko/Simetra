@@ -652,6 +652,11 @@ export interface KindDefinition {
    */
   search?: true
   /**
+   * Object of a searchable kind that has no search all the same: neither the
+   * default fields nor a normalised column and index.
+   */
+  searchDisabled?(obj: unknown): boolean
+  /**
    * Головний реквізит об'єкта (спека звітів §5.5): логічне ім'я стандартного
    * реквізиту, яким показується посилання на нього; `undefined` — об'єкт
    * такого реквізиту не має. Один факт для каталогу рантайму й типового пошуку.

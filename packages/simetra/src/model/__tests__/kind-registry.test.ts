@@ -2,6 +2,7 @@ import { describe, it, expect, expectTypeOf } from "vitest"
 import { z } from "zod"
 import {
   KIND_REGISTRY,
+  effectiveSearch,
   expectsKindLabel,
   kindByDir,
   postsMovements,
@@ -1449,6 +1450,15 @@ describe("catalog role personalVariants", () => {
       expect(fact!(plain)).toBeUndefined()
     }
     expect(def.closedToAct!(plain)).toBe(false)
+  })
+
+  it("has a main attribute but no search, unlike a plain catalog", () => {
+    expect(def.mainAttribute!(variants)).toBe("description")
+    expect(effectiveSearch("Catalog", variants)).toBeUndefined()
+    expect(effectiveSearch("Catalog", plain)).toEqual({
+      fields: ["description"],
+      mode: "contains",
+    })
   })
 
   it("keeps the standard record actions of a catalog", () => {

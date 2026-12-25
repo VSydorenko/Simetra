@@ -578,6 +578,11 @@ interface CatalogRoleDefinition {
    * скільки рядків створили інші.
    */
   noCode?: true
+  /**
+   * Пошуку немає: перелік короткий і береться за видом документа та ціллю,
+   * тож нормалізована колонка й індекс над назвою нікому не потрібні.
+   */
+  noSearch?: true
   /** Колонки авторства є, хай що каже `trackAuthor` файлу. */
   authorship?: true
   /** Носії власності замість `ownership` файлу. */
@@ -662,6 +667,7 @@ const CATALOG_ROLES: Record<
     columns: personalVariantColumns,
     requiredScope: "none",
     noCode: true,
+    noSearch: true,
     authorship: true,
     ownership: ["createdBy"],
     extents: ["own"],
@@ -719,6 +725,7 @@ export const catalogKind: KindDefinition = {
   presentation: true,
   identifiedElements: presentationIdentifiedElements,
   search: true,
+  searchDisabled: (obj) => roleOf(obj).noSearch === true,
   mainAttribute(obj) {
     // Реквізит, який вказує `mainPresentation`; якщо його вимкнено нульовою
     // довжиною чи без нумерації, колонки немає.

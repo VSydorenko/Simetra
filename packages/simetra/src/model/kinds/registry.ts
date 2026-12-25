@@ -176,7 +176,9 @@ export function effectiveSearch(
   obj: { search?: Search | undefined }
 ): EffectiveSearch | undefined {
   const def = KIND_REGISTRY[kind]
-  if (def.search === undefined) return undefined
+  if (def.search === undefined || def.searchDisabled?.(obj) === true) {
+    return undefined
+  }
   const main = def.mainAttribute?.(obj)
   const fields = obj.search?.fields ?? (main === undefined ? [] : [main])
   if (fields.length === 0) return undefined
