@@ -658,24 +658,33 @@ function checkClosedCatalogs(
 }
 
 /**
- * Місця файлу, що називають таблицю фізично: пара рядків `schema` і `table`
- * поруч. Шукає за формою, а не за переліком полів, тож нове поле такої форми
- * судиться без зміни цього коду.
+ * Відомі місця, що називають таблицю фізично: зовнішня ціль FK і зовнішній
+ * корінь виду скоупу. Перелік, а не обхід файлу за формою: обхід читає кожне
+ * поле й осліплює ратчет «поле без споживача». Повноту переліку тримає тест
+ * схем (`personal-variants.test.ts`): нове місце червоніє там.
  */
 function physicalTableNames(
-  value: unknown,
-  path: readonly (string | number)[] = []
+  data: unknown
 ): { pointer: string; schema: string; table: string }[] {
-  if (typeof value !== "object" || value === null) return []
-  const { schema, table } = value as { schema?: unknown; table?: unknown }
-  return [
-    ...(typeof schema === "string" && typeof table === "string"
-      ? [{ pointer: toPointer(path), schema, table }]
-      : []),
-    ...Object.entries(value).flatMap(([key, child]) =>
-      physicalTableNames(child, [...path, key])
+  type Named = { external?: { schema: string; table: string } }
+  const { foreignKeys = [], scopeKinds = [] } = data as {
+    foreignKeys?: readonly { references: Named }[]
+    scopeKinds?: readonly { root: Named }[]
+  }
+  const places: (readonly [string, Named])[] = [
+    ...foreignKeys.map(
+      ({ references }, i) =>
+        [`/foreignKeys/${i}/references/external`, references] as const
+    ),
+    ...scopeKinds.map(
+      ({ root }, i) => [`/scopeKinds/${i}/root/external`, root] as const
     ),
   ]
+  return places.flatMap(([pointer, { external }]) =>
+    external === undefined
+      ? []
+      : [{ pointer, schema: external.schema, table: external.table }]
+  )
 }
 
 /**
