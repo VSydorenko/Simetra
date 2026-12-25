@@ -106,6 +106,11 @@ describe("compareLines: різні", () => {
       equal: false,
       enteredOnly: [line(A)],
     })
+    expect(compare(undefined, [line(A)])).toEqual({
+      ...SAME,
+      equal: false,
+      serverOnly: [line(A)],
+    })
   })
 
   it.each<[string, unknown, unknown]>([
