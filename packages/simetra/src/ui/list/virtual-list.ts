@@ -45,6 +45,11 @@ export interface VirtualListProps<Row extends VirtualListRow = RowView> {
    */
   header?: ReactNode
   /**
+   * The least width of the header and the rows, a CSS length; past the width of
+   * the scroll area they scroll sideways. Without it they are as wide as it is.
+   */
+  contentWidth?: string
+  /**
    * The scroll area is a Tab stop, so the arrow keys scroll rows that have
    * nothing to focus.
    */
@@ -286,14 +291,17 @@ function Scroller<Row extends VirtualListRow>(
       ? null
       : createElement(
           "div",
-          { className: "simetra-virtual__header" },
+          {
+            className: "simetra-virtual__header",
+            style: { minWidth: props.contentWidth },
+          },
           props.header
         ),
     createElement(
       "div",
       {
         className: "simetra-virtual__rows",
-        style: { height: rowsOf(count) },
+        style: { height: rowsOf(count), minWidth: props.contentWidth },
         ref: sizer,
       },
       // Рядки в потоці під одним зсувом: положення кожного дає CSS від
