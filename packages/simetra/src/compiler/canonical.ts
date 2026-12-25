@@ -176,6 +176,44 @@ const ELEMENT_KEY_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
 /** Індекс посилань одного файлу: pointer → посилання з нього. */
 export type FileReferences = ReadonlyMap<string, readonly ResolvedReference[]>
 
+/** Індекс посилань моделі: файл → його посилання за місцем. */
+export function referencesByFile(
+  model: Pick<CompiledModel, "references">
+): ReadonlyMap<string, FileReferences> {
+  const byFile = new Map<string, Map<string, ResolvedReference[]>>()
+  for (const reference of model.references) {
+    let byPointer = byFile.get(reference.from.file)
+    if (byPointer === undefined) {
+      byPointer = new Map()
+      byFile.set(reference.from.file, byPointer)
+    }
+    const list = byPointer.get(reference.from.pointer) ?? []
+    list.push(reference)
+    byPointer.set(reference.from.pointer, list)
+  }
+  return byFile
+}
+
+/**
+ * Id цілі за місцем і роллю; `undefined` — ім'я не розв'язалось. Токен
+ * потрібен лише виразу: в одному місці там кілька посилань тієї самої ролі.
+ */
+export function targetAt(
+  refs: FileReferences,
+  pointer: string,
+  role: ReferenceRole,
+  span?: Span
+): string | undefined {
+  return refs
+    .get(pointer)
+    ?.find(
+      (r) =>
+        r.role === role &&
+        (span === undefined ||
+          (r.span?.start === span.start && r.span.end === span.end))
+    )?.to.id
+}
+
 /**
  * Знімок моделі для хешу (спека П2 §8.3): усе, що визначає БД і контракти
  * наступних шарів, і нічого, що залежить від розкладки файлів чи
@@ -188,17 +226,7 @@ export type FileReferences = ReadonlyMap<string, readonly ResolvedReference[]>
  * цілі й так у знімку з її власним об'єктом.
  */
 export function canonicalSnapshot(model: Omit<CompiledModel, "hash">): unknown {
-  const refsByFile = new Map<string, Map<string, ResolvedReference[]>>()
-  for (const reference of model.references) {
-    let byPointer = refsByFile.get(reference.from.file)
-    if (byPointer === undefined) {
-      byPointer = new Map()
-      refsByFile.set(reference.from.file, byPointer)
-    }
-    const list = byPointer.get(reference.from.pointer) ?? []
-    list.push(reference)
-    byPointer.set(reference.from.pointer, list)
-  }
+  const refsByFile = referencesByFile(model)
   const kindById = new Map(model.objects.map((o) => [o.id, o.kind]))
   const titleById = new Map(
     model.project.scopeKinds.map((kind) => [kind.id, kind.title])
@@ -352,7 +380,7 @@ function canonicalData(
         // знімок лише не падає раніше за них.
         return parsed.ok
           ? canonicalExpr(parsed.expr, (role, token) =>
-              targetAt(refs, at, role, token)
+              requiredTargetAt(refs, at, role, token)
             )
           : value
       }
@@ -412,24 +440,14 @@ function canonicalData(
   }
 }
 
-/** Id цілі за місцем, роллю й токеном імені. */
-export function targetAt(
+/** Те саме для знімка: модель без помилок має кожну ціль. */
+function requiredTargetAt(
   refs: FileReferences,
   pointer: string,
   role: ReferenceRole,
   span?: Span
 ): string {
-  return must(
-    refs
-      .get(pointer)
-      ?.find(
-        (r) =>
-          r.role === role &&
-          r.span?.start === span?.start &&
-          r.span?.end === span?.end
-      )?.to.id,
-    `${role} at ${pointer}`
-  )
+  return must(targetAt(refs, pointer, role, span), `${role} at ${pointer}`)
 }
 
 /**
@@ -448,7 +466,7 @@ function canonicalMovement(
   const at = (...path: (string | number)[]) =>
     toPointer(["posting", "movements", index, ...path])
   const target = (pointer: string, role: ReferenceRole, span?: Span) =>
-    targetAt(refs, pointer, role, span)
+    requiredTargetAt(refs, pointer, role, span)
   const expression = (text: string, pointer: string) => {
     const parsed = parseExpression(text)
     // Модель існує лише без помилок, тож вираз уже розібрано стадією 1.

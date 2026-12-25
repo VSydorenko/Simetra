@@ -14,6 +14,7 @@ import {
 import {
   canonicalExpr,
   canonicalize,
+  referencesByFile,
   targetAt,
   type FileReferences,
 } from "../canonical"
@@ -36,30 +37,6 @@ export function reportTableOf(contract: RegisterContract) {
     contract.virtualTables.find((t) => t.kind === "balanceAndTurnovers") ??
     contract.virtualTables.find((t) => t.kind === "turnovers")
   )
-}
-
-/** Індекс посилань файлу за місцем — той самий, з якого читає знімок. */
-export function fileReferences(
-  model: CompiledModel,
-  file: string
-): FileReferences {
-  const found = new Map<string, CompiledModel["references"][number][]>()
-  for (const reference of model.references) {
-    if (reference.from.file !== file) continue
-    const list = found.get(reference.from.pointer) ?? []
-    list.push(reference)
-    found.set(reference.from.pointer, list)
-  }
-  return found
-}
-
-/** Id цілі посилання за місцем і роллю; `undefined` — ім'я не розв'язалось. */
-export function targetOf(
-  references: FileReferences,
-  pointer: string,
-  role: ReferenceRole
-): string | undefined {
-  return references.get(pointer)?.find((r) => r.role === role)?.to.id
 }
 
 /** Потрібне посилання: без нього звіту в розділі немає. */
@@ -230,13 +207,13 @@ function reportReadHashOf(
 function reportOf(
   model: CompiledModel,
   object: SourceObject,
+  references: FileReferences,
   registers: ReadonlyMap<string, RuntimeRegister>,
   facts: CatalogFacts
 ): RuntimeReport {
   const report = object.data as Report & { kindLabel?: string }
-  const references = fileReferences(model, object.file)
   const target: Lookup = (path, role) =>
-    known(targetOf(references, toPointer(path), role))
+    known(targetAt(references, toPointer(path), role))
 
   const sources = report.sources.map((source, i) => {
     const registerId = target(["sources", i, "object"], "report.source")
@@ -266,7 +243,7 @@ function reportOf(
   const fields = report.fields.map((field, i) => {
     const from = sources.flatMap((source) => {
       const pointer = toPointer(["fields", i, "from", source.name])
-      const element = targetOf(references, pointer, "report.dimension")
+      const element = targetAt(references, pointer, "report.dimension")
       if (element === undefined) return []
       // Вимір каталог називає id, носій скоупу — видом скоупу.
       const attribute = known(
@@ -315,7 +292,7 @@ function reportOf(
       return {
         ...header,
         formula: canonicalExpr(parsed.expr, (role, token) =>
-          targetAt(references, pointer, role, token)
+          known(targetAt(references, pointer, role, token))
         ) as CatalogReportFormula,
         ...present("scale", measure.scale),
       }
@@ -388,11 +365,20 @@ export function reportSection(
   facts: CatalogFacts
 ): Pick<RuntimeCatalog, "reports"> {
   const byId = new Map(registers.map((r) => [r.id, r]))
+  const references = referencesByFile(model)
   const reports = model.objects
     .filter((object) => KIND_REGISTRY[object.kind].report === true)
     .flatMap((object) => {
       try {
-        return [reportOf(model, object, byId, facts)]
+        return [
+          reportOf(
+            model,
+            object,
+            references.get(object.file) ?? new Map(),
+            byId,
+            facts
+          ),
+        ]
       } catch (error) {
         if (error instanceof Unresolved) return []
         throw error

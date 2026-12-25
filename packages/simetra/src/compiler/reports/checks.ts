@@ -13,11 +13,12 @@ import {
   type Report,
   type RuntimeRegister,
 } from "simetra/model"
+import { referencesByFile, type FileReferences } from "../canonical"
 import type { CompiledModel, CompiledScopeKind, SourceObject } from "../compile"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { conditionProblems } from "../interface/condition-checks"
 import { registerDescriptions } from "../runtime-catalog"
-import { fileReferences, reportTableOf } from "./catalog"
+import { reportTableOf } from "./catalog"
 
 // Перевірки оголошення звіту (спека звітів §5.1, §5.2). Межі форми бачить
 // схема T0, невідомі імена — стадія 2; тут те, що вимагає регістра-джерела чи
@@ -28,8 +29,7 @@ import { fileReferences, reportTableOf } from "./catalog"
 /** Id цілі посилання з `pointer`; формула має кілька посилань в одному місці. */
 type Targets = (pointer: string, role: ReferenceRole) => string[]
 
-function targetsOf(model: CompiledModel, file: string): Targets {
-  const references = fileReferences(model, file)
+function targetsOf(references: FileReferences): Targets {
   return (pointer, role) =>
     (references.get(pointer) ?? [])
       .filter((r) => r.role === role)
@@ -270,12 +270,13 @@ function fieldDiagnostics(
 function reportOf(
   model: CompiledModel,
   object: SourceObject,
+  references: FileReferences,
   registers: ReadonlyMap<string, RuntimeRegister>,
   collator: FilterCollator
 ): Diagnostic[] {
   const report = object.data as Report
   const { file } = object
-  const targets = targetsOf(model, file)
+  const targets = targetsOf(references)
   const components = componentsOf(report, targets)
   const found = [
     ...formulaDiagnostics(file, report),
@@ -348,8 +349,15 @@ export function reportDiagnostics(
   )
   if (reports.length === 0) return []
   const registers = new Map(registerDescriptions(model).map((r) => [r.id, r]))
+  const references = referencesByFile(model)
   const collator = filterCollator(sortLanguage)
   return reports.flatMap((object) =>
-    reportOf(model, object, registers, collator)
+    reportOf(
+      model,
+      object,
+      references.get(object.file) ?? new Map(),
+      registers,
+      collator
+    )
   )
 }
