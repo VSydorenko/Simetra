@@ -8,6 +8,7 @@ Contents:
 - Rights declarations
 - Rights sets and roles
 - Adopted membership and assignment sources
+- Personal documents (`personalVariants`)
 - Who reads what
 - Who writes what
 - Generated privileges
@@ -452,7 +453,7 @@ rows for good.
   `sharing` (only `"personal"`, the default) are set on create and never
   change; `description` is the name; `body` is JSON up to 64 KB.
 - `body` is `{ "kind": <documentKind>, "format": <number>, … }`, judged by the
-  server against the strict schema of that kind and format (today
+  server against the strict schema of that kind and format (for
   `defaultVariant`, format 1: `{ "kind": "defaultVariant", "format": 1,
   "variant": "<variant id>" }`). Refusals are `command.invalid` on `body` with
   `reason` `body-shape` or `format-unknown` (`detail` names the place inside the
