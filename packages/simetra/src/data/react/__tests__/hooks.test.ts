@@ -1832,7 +1832,7 @@ describe("useRow with include", () => {
     })
     seed(fake, 1, 1)
     fake.edit(TASK, key(1), { client: key(2) })
-    let include: string[] | undefined
+    let include: string[] = []
     const card = mount(createRuntimeHolder(runtime), () =>
       useRow({ object: TASK, id: key(1), include })
     )
