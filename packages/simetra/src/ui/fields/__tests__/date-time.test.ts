@@ -122,8 +122,13 @@ describe("поле DateTime: місцевий час ↔ момент", () => {
     const o = mounted(AT, "2026-07-15T10:00:07.123Z")
     expect(o.input().type).toBe("datetime-local")
     expect(o.input().value).toBe("2026-07-15T13:00:07.123")
+    // Правка хвилин не губить секунд і мілісекунд.
+    o.type("2026-07-15T13:05:07.123")
     o.type("2026-12-31T23:30")
-    expect(o.given).toEqual([["2026-12-31T21:30:00Z"]])
+    expect(o.given).toEqual([
+      ["2026-07-15T10:05:07.123Z"],
+      ["2026-12-31T21:30:00Z"],
+    ])
   })
 
   it.each([
