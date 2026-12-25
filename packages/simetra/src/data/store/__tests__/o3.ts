@@ -60,6 +60,8 @@ export interface O3View {
   readonly state: O3State
   /** Розбіжність показу з правдою сервера; `undefined` — збігається. Викликається лише в оцінці. */
   readonly truth: () => string | undefined
+  /** Кінець паузи перечитування за рахунком моделі, якщо вона є. */
+  readonly pausedUntil?: number | undefined
 }
 
 export interface O3Input {
@@ -99,9 +101,12 @@ export function changeBound(
   return bound
 }
 
-/** Межа вигляду: найпізніша з меж змін його об'єктів. */
+/**
+ * Межа вигляду: найпізніша з меж змін його об'єктів і кінця паузи, з якою він
+ * увійшов у фазу. Пауза межу зсуває, а не знімає.
+ */
 export function viewBound(view: O3View, input: O3Input): number {
-  let bound = input.phaseStart
+  let bound = Math.max(input.phaseStart, view.pausedUntil ?? 0)
   for (const change of input.changes)
     if (view.objects.includes(change.object))
       bound = Math.max(bound, changeBound(change, input))

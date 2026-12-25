@@ -349,6 +349,17 @@ export async function runModel(
   if (timers !== 0) fail("end", `${timers} timers after close`)
 }
 
+/**
+ * Читання, які пускає осідання польоту: крок часу осаджує політ межею часу
+ * читання, і вони йдуть тим самим кроком. Планувальник їх не починає, а на
+ * прихованій вкладці їх допускає сам шлюз (`sync/admission.ts`, рядки 1 і 13).
+ */
+const AFTER_FLIGHT: ReadonlySet<string> = new Set([
+  ...["R10", "R12", "R15", "R16", "R17"],
+])
+/** Кроки, які людина й застосунок не роблять: ланцюг повторів вони не починають. */
+const NO_ACTION: ReadonlySet<Step["t"]> = new Set(["time", "due", "answer"])
+
 export async function runModelOn(
   steps: readonly Step[],
   preloaded: boolean,
@@ -547,6 +558,8 @@ export async function runModelOn(
   // Спроби лише цього ядра: друге ядро (перегідратація) нумерує цілі з нуля, і
   // його спроби не підтверджують вимог першого.
   const ownAttempts: AttemptEvent[] = []
+  // Вигляди, які на прихованій вкладці вже прочитали за осілим польотом.
+  const hiddenTails = new Set<number>()
   const ownNumbers = new Set<number>()
   let joinMark: number | undefined
   const ownEventList: StampedEvent[] = []
@@ -1899,6 +1912,7 @@ export async function runModelOn(
   const erasures = queueErasures({
     fake,
     slots: () => objectOf(TASK).rows,
+    applies: () => !staled.has(TASK) && !inspect.versionEpochs().unavailable,
     queues: writes,
     classifier: judges,
   })
@@ -3532,6 +3546,8 @@ export async function runModelOn(
     const schedulerStep = s.t === "time" || s.t === "due" || s.t === "resume"
     const tickStep = schedulerStep || s.t === "exhaust"
     const readsAtStart = new Map<Subset, number>()
+    const attemptsAtStart = ownAttempts.length
+    if (!NO_ACTION.has(s.t)) hiddenTails.clear()
     // Вигляди в стані межі відкинутих (`client-data.md` «Сховища, власність рядка й версія», «Епоха версій»): планувальник їх не читає.
     const exhaustedAtStart = new Set<Subset>()
     const dueAtStart = new Map<Subset, DueFacts>()
@@ -4968,6 +4984,16 @@ export async function runModelOn(
             holderPresent: (target) =>
               target.kind === "view" &&
               subs[SPECS.indexOf(target.spec)] !== undefined,
+            leftAt: (target) => {
+              if (target.kind !== "view") return undefined
+              const v = SPECS.indexOf(target.spec)
+              return subs[v] === undefined ? unsubAt.get(v) : undefined
+            },
+            viewShows: (target, k) =>
+              target.kind === "view" &&
+              handles[SPECS.indexOf(target.spec)]
+                ?.getSnapshot()
+                .rows.some((row) => row.key === k) === true,
             purgedView: (target) =>
               target.kind === "view" &&
               handles[SPECS.indexOf(target.spec)]?.getSnapshot().status ===
@@ -5012,8 +5038,21 @@ export async function runModelOn(
         // кроку зараховано названому сигналом (бюджет приймача).
         if (bySignal(sub, false)) continue
         // Читання, яке запустив планувальник (чи `resume()`).
-        if (s.t !== "resume" && hiddenAtStart && !core.visible)
-          fail(label, "a read started by the scheduler on a hidden tab")
+        if (s.t !== "resume" && hiddenAtStart && !core.visible) {
+          const inStep = ownAttempts.slice(attemptsAtStart)
+          const settled = inStep.some((a) => a.phase === "settled")
+          for (const a of inStep) {
+            if (a.phase !== "started" || a.kind !== "reread") continue
+            if (a.target.id !== sub.targetId) continue
+            if (!settled || !AFTER_FLIGHT.has(a.site))
+              fail(label, "a read started by the scheduler on a hidden tab")
+            // Одне читання, що стояло за польотом, — законне; наступне без нової
+            // дії — ланцюг, який на прихованій вкладці не скінчиться ніколи.
+            if (hiddenTails.has(sub.targetId))
+              fail(label, "repeats follow one another on a hidden tab")
+            hiddenTails.add(sub.targetId)
+          }
+        }
         if (s.t !== "resume" && exhaustedAtStart.has(sub))
           fail(label, "a read started by the scheduler after the discard limit")
         const was = dueAtStart.get(sub)!
@@ -5175,6 +5214,7 @@ export async function runModelOn(
     if (!core.visible) core.resume()
     const phaseStart = clock
     const o3 = createO3()
+    const o3Paused = new Map<number, number>()
     const views = (): O3View[] =>
       SPECS.flatMap((spec, v): O3View[] => {
         const sub = internals.registry.find(spec)
@@ -5207,6 +5247,7 @@ export async function runModelOn(
             id: sub.targetId,
             objects,
             state,
+            pausedUntil: o3Paused.get(sub.targetId),
             truth: () => {
               o3Reach(spec, snap)
               return o3Truth(v)
@@ -5259,6 +5300,13 @@ export async function runModelOn(
     }
     await settle("o3 start")
     if (closed !== undefined) return
+    // Пауза після відкинутих перечитувань, у якій вигляд увійшов у фазу: її кінець
+    // рахує модель (`trackDiscardPauses`), а не строк, який показує ядро. База вже
+    // чинна, тож нової паузи не буде: пізнішу О3 не прощає.
+    for (const view of syncedViews().keys()) {
+      const until = pausedUntil(view)
+      if (until !== undefined) o3Paused.set(view, until)
+    }
     judge()
     const end = o3LastBound(input())
     for (const at of o3Checkpoints(input())) {

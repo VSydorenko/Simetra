@@ -952,7 +952,8 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
     /** One card read answered «no row» in each epoch; the slot leaves with the last. */
     const erasedBy = async (
       epochs: string[],
-      leaves: "before" | "with" | "never" = "with"
+      leaves: "before" | "with" | "never" = "with",
+      applies = true
     ) => {
       const fake = createFakeSource({ objects: OBJECTS, mode: "manual" })
       const slots = new Map<Key, { removed?: unknown }>([[TASK_ID, {}]])
@@ -960,6 +961,7 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
       const erasures = queueErasures({
         fake,
         slots: () => slots,
+        applies: () => applies,
         queues: {
           eraseKeys: (keys) => events.push(...[...keys].map(() => "erased")),
           eraseScope: () => events.push("scope"),
@@ -1005,6 +1007,12 @@ describe("the classifier of model facts (field-refusal spec §5.11): erased, kep
       },
     ])("$by: $events", async ({ epochs, events }) => {
       expect(await erasedBy(epochs)).toEqual(events)
+    })
+    // Застарілий об'єкт чи межа відкинутих: відповідь дійшла, ядро її не взяло.
+    it("an answer the core did not apply erases only by the core's journal", async () => {
+      expect(await erasedBy(["a"], "with", false)).toEqual([
+        "by the core's journal",
+      ])
     })
     // Вигляд відпущено до відповіді: слота вона вже не застала.
     it("a slot gone before the answer «no row» is not erased by it", async () => {
