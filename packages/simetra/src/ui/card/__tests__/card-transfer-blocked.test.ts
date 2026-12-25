@@ -1,15 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
-import { createElement, useSyncExternalStore } from "react"
+import { createElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { cardReader, writerOf, type DataRuntime } from "simetra/data"
+import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
-import {
-  createFormController,
-  en,
-  uk,
-  type FormController,
-} from "simetra/ui/model"
+import { en, uk } from "simetra/ui/model"
 import {
   OBJECTS,
   S,
@@ -25,34 +20,23 @@ import {
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
-import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { documentServer } from "../../model/__tests__/document-server"
 import { NavigationProvider } from "../../navigation"
+import { SelectedScopeProvider } from "../../selected-scope"
 import { stubDialog } from "../../__tests__/dialog-stub"
-import { CardHost } from "../card-host"
-import type { CardForm } from "../use-card-form"
+import { NewCardHost } from "../new-card-host"
 
-// Стандартна картка над справжнім контролером нового документа в `conflict`:
-// форма наявного рядка змінених ТЧ не тримає, а картка нового запису (#476)
-// дістане ту саму форму. Підставлено лише хук, який цю форму відкриває.
-
-let form: FormController
-vi.mock("../use-card-form", () => ({
-  useCardForm: (): CardForm => ({
-    form,
-    state: useSyncExternalStore(form.subscribe, form.getState),
-  }),
-}))
+// Картка нового запису в `conflict`. Рядків з екрана ще не ввести, тож ТЧ
+// різниться рядком, який додав `beforeWrite`: чернетка тоді тримає її порожньою,
+// і «Перенести» втратило б цю різницю так само, як і введені рядки.
 
 stubDialog()
 
 const runtimes: DataRuntime[] = []
-const releases: (() => void)[] = []
 afterEach(() => {
   cleanup()
-  for (const release of releases.splice(0)) release()
   for (const runtime of runtimes.splice(0)) runtime.dispose()
   vi.restoreAllMocks()
 })
@@ -61,7 +45,6 @@ afterEach(() => {
 async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
   const objects = OBJECTS.map((entry) => ({
     ...entry,
-    rights: catalogRights(),
     tabularSections: entry.tabularSections.map((section) => ({
       ...section,
       title: { en: "Goods", uk: "Товари" },
@@ -71,47 +54,12 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
   seed(fake, 1, 1)
   const made = createTestRuntime({ fake, catalog: testCatalog(objects) })
   runtimes.push(made.runtime)
-  releases.push(
-    cardReader(made.runtime, { object: TASK, id: key(1) }).subscribe(() => {})
-  )
+  // Людина прийшла зі списку: епоху версій сесія вже знає.
+  made.runtime.preload({ kind: "card", object: TASK, key: key(1) })
   await settle()
   const server = documentServer(made, TASK)
-  const writer = writerOf(made.runtime)
-  form = createFormController({
-    target: { new: true, entry: objects[0]!, scope: S },
-    open: (id) =>
-      cardReader(made.runtime, {
-        object: TASK,
-        id,
-        tabularSections: ["lines"],
-      }),
-    writer: {
-      create: (id, content) =>
-        writer.perform(TASK, "create", { new: true, key: id! }, content),
-      update: (id, values, base) => writer.update(TASK, id, values, base),
-      defaults: () => ({}),
-    },
-  })
-  releases.push(form.subscribe(() => {}))
-  form.getState().change([{ field: "title", value: "first" }])
-  server.loseAnswer()
-  fake.hold = isCard
-  form.save()
-  await settle()
-  form
-    .getState()
-    .change([
-      change === "lines"
-        ? { section: "lines", type: "add" }
-        : { field: "title", value: "second" },
-    ])
-  fake.hold = undefined
-  while (fake.pending.length > 0) {
-    fake.deliverAll()
-    await settle()
-  }
-  expect(form.getState().state).toBe("conflict")
-
+  if (change === "lines")
+    server.hook((lines) => [...lines, { id: key(77), qty: 7 }])
   const { container } = render(
     createElement(
       MessagesProvider,
@@ -125,49 +73,79 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
             adapter: {
               openCard: vi.fn(),
               openList: vi.fn(),
+              newCard: () => undefined,
               useExitGuard: () => {},
             },
           },
           createElement(
             DataRuntimeProvider,
             { holder: createRuntimeHolder(made.runtime) },
-            createElement(CardHost, {
-              object: TASK,
-              id: server.runs()[0]!.id!,
-            })
+            createElement(
+              SelectedScopeProvider,
+              { value: { org: S } },
+              createElement(NewCardHost, { object: TASK })
+            )
           )
         )
       )
     )
   )
-  await act(async () => void (await settle()))
-  const actions = container.querySelector('[data-region="card-actions"]')!
+  const flush = () => act(async () => void (await settle()))
+  await flush()
+  const actions = () => container.querySelector('[data-region="card-actions"]')!
   const button = (label: string) =>
-    [...actions.querySelectorAll("button")].find(
+    [...actions().querySelectorAll("button")].find(
       (b) => b.textContent === label
     )!
+  const type = (value: string) =>
+    act(
+      () =>
+        void fireEvent.change(
+          container.querySelector('[data-field="title"]')!,
+          { target: { value } }
+        )
+    )
+  const state = () =>
+    container.querySelector<HTMLElement>('[data-region="card"]')!.dataset.draft
+
+  type("first")
+  server.loseAnswer()
+  fake.hold = isCard
+  act(() => void fireEvent.click(button({ en, uk }[locale]["action.save"])))
+  await flush()
+  type("second")
+  fake.hold = undefined
+  while (fake.pending.length > 0) {
+    act(() => fake.deliverAll())
+    await flush()
+  }
+  expect(state()).toBe("conflict")
   return {
     server,
     button,
-    reason: () => actions.querySelector('[data-hint="transfer-blocked"]'),
+    state,
+    reason: () => actions().querySelector('[data-hint="transfer-blocked"]'),
   }
 }
 
-describe("стандартна картка: чому введених рядків не перенести", () => {
+describe("стандартна картка: чому змін не перенести", () => {
   it.each([
     ["en", en, "Goods"],
     ["uk", uk, "Товари"],
   ] as const)(
     "%s: причина й назва ТЧ стоять при діях до натискання",
     async (locale, texts, title) => {
-      const { server, button, reason } = await conflicted(locale, "lines")
+      const { server, button, reason, state } = await conflicted(
+        locale,
+        "lines"
+      )
       const text = `${texts["lines.transferBlocked"]} ${title}`
       expect(reason()?.textContent).toBe(text)
       expect(button(texts["action.transfer"]).ariaDisabled).toBe("true")
       expect(server.runs()).toHaveLength(1)
 
       act(() => void fireEvent.click(button(texts["action.takeServer"])))
-      expect(form.getState().state).toBe("idle")
+      expect(state()).toBe("idle")
       expect(reason()).toBeNull()
     }
   )

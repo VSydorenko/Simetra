@@ -2,10 +2,10 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { createElement, StrictMode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { DataRuntime } from "simetra/data"
+import { writerOf, type DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
 import type { CatalogEntry, CommandError, RightsSnapshot } from "simetra/model"
-import { en, type MessageKey } from "simetra/ui/model"
+import { en, type FormController, type MessageKey } from "simetra/ui/model"
 import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
@@ -36,6 +36,7 @@ import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider, type ExitGuard } from "../../navigation"
 import { SelectedScopeProvider, type SelectedScope } from "../../selected-scope"
+import { documentServer } from "../../model/__tests__/document-server"
 import { stubDialog } from "../../__tests__/dialog-stub"
 import { NewCardHost } from "../new-card-host"
 
@@ -50,6 +51,20 @@ const CREATE_RIGHTS = catalogRights({
   ],
 })
 const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
+
+// Хук справжній: тест лише бере його контролер, бо полів для рядків ТЧ на
+// екрані ще немає.
+let form: FormController | undefined
+vi.mock("../use-new-card-form", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../use-new-card-form")>()
+  return {
+    useNewCardForm: (input: Parameters<typeof real.useNewCardForm>[0]) => {
+      const made = real.useNewCardForm(input)
+      form = made.form
+      return made
+    },
+  }
+})
 
 stubDialog()
 
@@ -90,28 +105,11 @@ async function opened(
   seed(fake, 1, 1)
   if (rights !== undefined) grant(fake, rights)
   if (options.holdRights === true) fake.holdRights = true
-  const served = fake.server.run.bind(fake.server)
-  // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
-  const run: typeof served = (request) => {
-    const { operation } = request as unknown as {
-      operation: { object: string; values: object }
-    }
-    return served(
-      operation.object === task.id
-        ? ({
-            ...request,
-            operation: {
-              ...operation,
-              values: { notes: null, ...operation.values },
-            },
-          } as unknown as typeof request)
-        : request
-    )
-  }
-  fake.server.run = run
   const catalog = testCatalog(objects)
   const made = createTestRuntime({ fake, catalog })
   runtimes.push(made.runtime)
+  const server = documentServer(made, TASK)
+  const { run } = fake.server
   // Людина прийшла зі списку: епоху версій сесія вже знає.
   const release = made.runtime.preload({
     kind: "card",
@@ -164,6 +162,7 @@ async function opened(
     c,
     fake,
     holder,
+    runtime: made.runtime,
     /** Ще один живий рантайм того самого сервера: інший користувач. */
     another: () => {
       const next = createTestRuntime({ fake, catalog })
@@ -174,6 +173,8 @@ async function opened(
     shownScope: () =>
       c.querySelector<HTMLElement>('[data-region="card-scope"]')?.dataset.scope,
     wire: made.wire,
+    server,
+    form: () => form!,
     openCard,
     openList,
     run,
@@ -305,6 +306,40 @@ describe("NewCardHost — створення", () => {
     expect(b!.id).toBe(a!.id)
     expect(o.fake.row(TASK, a!.id)!.values).toMatchObject({ title: "good" })
   })
+})
+
+describe("NewCardHost — порт створення", () => {
+  const packets = ({ wire }: Pick<Opened, "wire">) =>
+    wire.calls.flatMap(({ request }) =>
+      request.type === "run" ? [request.operation] : []
+    )
+
+  it.each([
+    [TASK, { org: S }, { org: S, title: "first" }],
+    ["Catalog.Organization", {}, {}],
+  ] as const)(
+    "%s без рядків: пакет той самий, що в `create` записувача",
+    async (object, scope, values) => {
+      const o = await opened({ object, scope })
+      if (object === TASK) type(o, "title", "first")
+      await save(o)
+      const id = o.runs()[0]!.id as string | undefined
+      expect(id === undefined).toBe(object !== TASK)
+      await act(async () => {
+        writerOf(o.runtime).create(
+          object,
+          values,
+          id === undefined ? {} : { key: id }
+        )
+        await settle()
+      })
+      const [own, plain, ...rest] = packets(o)
+      expect(plain).toBeDefined()
+      expect(rest).toEqual([])
+      expect(own).toEqual(plain)
+      expect(own).not.toHaveProperty("tabularSections")
+    }
+  )
 })
 
 describe("NewCardHost — доки картка запису вантажиться", () => {
