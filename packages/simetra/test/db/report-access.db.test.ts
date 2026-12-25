@@ -233,6 +233,24 @@ beforeAll(async () => {
       hours,
     })
   }
+  // Рух нескоупленого регістра: порожня сума не відрізнила б відкритого джерела
+  // від рядків, схованих RLS.
+  const announcement = randomUUID()
+  await insert(client, "announcement", {
+    id: announcement,
+    date: "2026-03-01T00:00:00Z",
+    posted: true,
+  })
+  await insert(client, "views", {
+    period: "2026-03-09T10:00:00Z",
+    recorder_type: "announcement",
+    recorder_id: announcement,
+    line_number: 1,
+    active: true,
+    movement_type: "Receipt",
+    page: "home",
+    views: 7,
+  })
   for (const [user, roles] of Object.entries(USERS)) {
     ids[user] = await signUp(client)
     for (const org of ["A", "B"] as const) {
@@ -547,11 +565,11 @@ describe("a source that is not narrowed", () => {
   const platform = () => settingsOf(PLATFORM_REPORT_ID, ["tenant"], "receipt")
 
   it("7: an unscoped source takes read from another scope or a global role", async () => {
-    const empty = { scopes: undefined, sums: { total: null } }
+    const open = { scopes: undefined, sums: { home: "7", total: "7" } }
     expect(await form("viewsOtherScope", VIEWS_REPORT_ID, views())).toEqual(
-      empty
+      open
     )
-    expect(await form("viewsGlobal", VIEWS_REPORT_ID, views())).toEqual(empty)
+    expect(await form("viewsGlobal", VIEWS_REPORT_ID, views())).toEqual(open)
     expect(await form("viewsNone", VIEWS_REPORT_ID, views())).toEqual(
       refusal("AccumulationRegister", "Views")
     )
