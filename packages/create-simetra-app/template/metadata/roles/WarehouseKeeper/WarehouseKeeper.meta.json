@@ -1,0 +1,61 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/roles.schema.json",
+  "id": "52a3fa79-792e-4d40-ba00-7fb2bfdd9716",
+  "kind": "Role",
+  "name": "WarehouseKeeper",
+  "assignedOn": "global",
+  "grants": [
+    {
+      "grant": {
+        "objects": [
+          {
+            "kind": "Document",
+            "name": "GoodsReceipt"
+          },
+          {
+            "kind": "Document",
+            "name": "GoodsIssue"
+          }
+        ],
+        "actions": [
+          "read",
+          "create",
+          "update",
+          "post",
+          "unpost"
+        ],
+        "extent": "any"
+      }
+    },
+    {
+      "grant": {
+        "objects": [
+          {
+            "kind": "Catalog",
+            "name": "Product"
+          }
+        ],
+        "actions": [
+          "read",
+          "create",
+          "update"
+        ],
+        "extent": "any"
+      }
+    },
+    {
+      "grant": {
+        "objects": [
+          {
+            "kind": "AccumulationRegister",
+            "name": "Stock"
+          }
+        ],
+        "actions": [
+          "read"
+        ],
+        "extent": "any"
+      }
+    }
+  ]
+}

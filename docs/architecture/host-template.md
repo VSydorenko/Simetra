@@ -33,7 +33,7 @@ host». Рішення й причини:
 | файли: обробники двох маршрутів і `fileResponse`; ліміти host-а на завантаження; `FileStore` процесу; клієнт S3 (єдине місце шаблону з `@aws-sdk/*`); скрипти оператора `files:bind`, `files:reconcile` (`scripts/files-*.mjs`, обгортки над командами CLI `simetra files-bind` / `files-reconcile`); Garage у compose | `server/file-routes.ts`, `routes/api/files/`, `server/file-limits.ts`, `server/files.ts`, `server/s3-store.ts`; compose стенда розробки (профіль `files`, `pnpm db:dev up --files`) |
 | SSR і клієнт: роутер, область host-а, `RuntimeHolder`, видимість, шина вкладок | `router.tsx`, `host-scope.ts`, `host-session.ts`, `visibility.ts`, `tab-bus.ts` |
 
-Ціль збірки — Nitro `node-server`; демо host знає лише через `demo-config.ts`;
+Ціль збірки — Nitro `node-server`; демо host знає лише через `demo-config.ts` і `server/object-modules.ts`;
 шов інструментування — порожній модуль `#instrument`. `template/` не залежить
 від `test-host` і `simetra/*/testing`; e2e — у `packages/create-simetra-app/e2e/`.
 

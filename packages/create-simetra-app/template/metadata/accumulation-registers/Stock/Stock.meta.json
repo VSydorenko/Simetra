@@ -1,0 +1,55 @@
+{
+  "$schema": "../../../node_modules/simetra/schemas/accumulation-registers.schema.json",
+  "id": "0ed5e42c-a73a-41c3-b5a4-e6a50c3896d7",
+  "kind": "AccumulationRegister",
+  "name": "Stock",
+  "physicalName": "stock",
+  "kindLabel": "stock",
+  "scope": "none",
+  "title": {
+    "uk": "Залишки товарів",
+    "en": "Stock"
+  },
+  "registerType": "Balance",
+  "recorderTypes": [
+    {
+      "kind": "Document",
+      "name": "GoodsReceipt"
+    },
+    {
+      "kind": "Document",
+      "name": "GoodsIssue"
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "94c59cc4-22c9-48b4-9074-86e37d0c760e",
+      "name": "product",
+      "physicalName": "product_id",
+      "title": {
+        "uk": "Товар",
+        "en": "Product"
+      },
+      "type": "Ref",
+      "ref": {
+        "kind": "Catalog",
+        "name": "Product"
+      },
+      "required": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "b713bd0c-c87b-42d1-b18e-daeccf91bfa3",
+      "name": "quantity",
+      "physicalName": "quantity",
+      "title": {
+        "uk": "Кількість",
+        "en": "Quantity"
+      },
+      "type": "Numeric",
+      "precision": 15,
+      "scale": 3
+    }
+  ]
+}
