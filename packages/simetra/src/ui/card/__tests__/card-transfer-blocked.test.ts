@@ -155,11 +155,6 @@ async function conflicted(locale: "en" | "uk", change: "lines" | "header") {
     server,
     button,
     reason: () => actions.querySelector('[data-hint="transfer-blocked"]'),
-    /** Текст, який скринрідер каже разом із кнопкою. */
-    described: (label: string) => {
-      const id = button(label).getAttribute("aria-describedby")
-      return id === null ? undefined : document.getElementById(id)?.textContent
-    },
   }
 }
 
@@ -170,15 +165,10 @@ describe("стандартна картка: чому введених рядк�
   ] as const)(
     "%s: причина й назва ТЧ стоять при діях до натискання",
     async (locale, texts, title) => {
-      const { server, button, reason, described } = await conflicted(
-        locale,
-        "lines"
-      )
+      const { server, button, reason } = await conflicted(locale, "lines")
       const text = `${texts["lines.transferBlocked"]} ${title}`
       expect(reason()?.textContent).toBe(text)
       expect(button(texts["action.transfer"]).ariaDisabled).toBe("true")
-      for (const action of ["action.transfer", "action.takeServer"] as const)
-        expect(described(texts[action])).toBe(text)
       expect(server.runs()).toHaveLength(1)
 
       act(() => void fireEvent.click(button(texts["action.takeServer"])))
@@ -188,9 +178,8 @@ describe("стандартна картка: чому введених рядк�
   )
 
   it("різниться лише шапка: причини немає, перенести можна", async () => {
-    const { button, reason, described } = await conflicted("en", "header")
+    const { button, reason } = await conflicted("en", "header")
     expect(reason()).toBeNull()
     expect(button(en["action.transfer"]).ariaDisabled).not.toBe("true")
-    expect(described(en["action.takeServer"])).toBeUndefined()
   })
 })

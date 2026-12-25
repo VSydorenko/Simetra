@@ -368,8 +368,6 @@ type CardActs = Pick<FormState, "cancel" | "transfer" | "dismiss" | "retry"> & {
 }
 
 interface ItemProps {
-  /** The `id` of the text of {@link TransferBlocked}, while it is shown. */
-  blockedBy?: string | undefined
   object: string
   card: UseRowResult
   draft: FormState
@@ -384,11 +382,10 @@ const item = (messageKey: MessageKey, props: ButtonProps) =>
  * «Take server version» would drop: said before the user chooses.
  */
 function TransferBlocked(props: {
-  id: string
   object: string
   sections: FormState["transferBlockedBy"]
 }): ReactElement {
-  const { id, object, sections } = props
+  const { object, sections } = props
   const { message, title } = useTexts()
   const names = useCatalogEntry(object)
     .tabularSections.filter(({ name }) => sections.has(name))
@@ -398,7 +395,7 @@ function TransferBlocked(props: {
     { tone: "warning" },
     createElement(
       "span",
-      { id, "data-hint": "transfer-blocked" },
+      { "data-hint": "transfer-blocked" },
       `${message("lines.transferBlocked")} ${names.join(", ")}`
     )
   )
@@ -429,15 +426,11 @@ const ITEMS = {
   // «Взяти серверне» — те саме скидання чернетки й мутації, що й
   // «Скасувати»: поля повертаються до серверного рядка. Перечитування не
   // чекає: доти поля на мить показують стару базу.
-  takeServer: ({ acts, blockedBy }: ItemProps) =>
-    item("action.takeServer", {
-      "aria-describedby": blockedBy,
-      onClick: acts.cancel,
-    }),
+  takeServer: ({ acts }: ItemProps) =>
+    item("action.takeServer", { onClick: acts.cancel }),
   // Нічого не пише: правки переходять на показаний серверний рядок (ЗП-3).
-  transfer: ({ acts, blockedBy }: ItemProps) =>
+  transfer: ({ acts }: ItemProps) =>
     item("action.transfer", {
-      "aria-describedby": blockedBy,
       onClick: acts.transfer,
       disabled: acts.transfer === undefined,
     }),
@@ -485,9 +478,6 @@ export const CARD_STATES = {
 function Actions(
   props: ItemProps & { actionsRef: RefObject<HTMLDivElement | null> }
 ) {
-  const reasonId = useId()
-  const sections = props.draft.transferBlockedBy
-  const blockedBy = sections.size === 0 ? undefined : reasonId
   const { object, card, draft, acts, actionsRef } = props
   // `removed` — стан рядка, а не чернетки: її `purged` ділить із винятком
   // безпеки, чию дію дає смуга стану.
@@ -503,18 +493,14 @@ function Actions(
       "data-region": "card-actions",
       className: "simetra-card__actions",
     },
-    blockedBy === undefined
+    draft.transferBlockedBy.size === 0
       ? null
-      : createElement(TransferBlocked, { id: blockedBy, object, sections }),
+      : createElement(TransferBlocked, {
+          object,
+          sections: draft.transferBlockedBy,
+        }),
     items.map((name) =>
-      createElement(ITEMS[name], {
-        key: name,
-        object,
-        card,
-        draft,
-        acts,
-        blockedBy,
-      })
+      createElement(ITEMS[name], { key: name, object, card, draft, acts })
     )
   )
 }

@@ -8,8 +8,6 @@ export interface ButtonProps {
   disabled?: boolean
   type?: "button" | "submit"
   onClick?(): void
-  /** The `id` of the text that says why the button is disabled. */
-  "aria-describedby"?: string | undefined
   children?: ReactNode
   /** A marker of the application on the element. */
   [marker: `data-${string}`]: string | undefined
@@ -45,7 +43,6 @@ export function Button(props: ButtonProps): ReactElement {
       ...{ "data-variant": variant },
       className: "simetra-button",
       "aria-busy": busy || undefined,
-      "aria-describedby": props["aria-describedby"],
       disabled: busy || disabled,
       // Рідний `disabled` скинув би фокус на `body`, щойно кнопку вимкнено
       // після власного натиску (спека візуальної мови §5.10).
