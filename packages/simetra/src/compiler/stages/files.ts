@@ -407,14 +407,17 @@ function removedDatabase(value: unknown): string | undefined {
 }
 
 /**
- * Пояс проєкту — ім'я IANA (спека П2 §3): хибне впало б лише на DDL у П3.
- * Перевіряє конструктор `Intl.DateTimeFormat` (RangeError на невідоме ім'я),
- * а не перелік `Intl.supportedValuesOf`: у ньому немає `Europe/Kyiv`. Зсув на
- * кшталт `+05:00` рушій приймає, але це не ім'я поясу. Написання автора в
+ * Пояс проєкту — ім'я регіону `Area/City` або `UTC` (спека П2 §3). Короткі й
+ * старі імена (`EET`, `IST`, `Japan`) `Intl` теж знає, але Postgres читає
+ * скорочення своєю таблицею (`EET` — сталий +2, в `Intl` — пояс із літнім
+ * часом), і той самий момент припадає на різні дні. Існування імені перевіряє
+ * конструктор `Intl.DateTimeFormat` (RangeError на невідоме), а не перелік
+ * `Intl.supportedValuesOf`: у ньому немає `Europe/Kyiv`. Написання автора в
  * модель іде дослівно — канонізація ICU залежить від версії й дала б дрейф хеша.
  */
 function isKnownTimeZone(name: string): boolean {
-  if (OFFSET.test(name)) return false
+  if (name === "UTC") return true
+  if (!REGION_ZONE.test(name)) return false
   try {
     new Intl.DateTimeFormat(undefined, { timeZone: name })
     return true
@@ -423,7 +426,7 @@ function isKnownTimeZone(name: string): boolean {
   }
 }
 
-const OFFSET = /^[+-]/
+const REGION_ZONE = /^[^/]+(?:\/[^/]+)+$/
 
 function readObject(
   file: string,
