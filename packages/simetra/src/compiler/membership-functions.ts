@@ -233,7 +233,9 @@ export function buildMembershipFunctions(
  * Множина дослівних функцій видів під умовою виду `p_scope_kind` функції `fn`
  * і закріпленням (Р-F1-3): одне тіло для закритої обгортки й живого факту
  * `scopeSets` (`rights_scope_set_live`), з якого пишеться знімок. Дослівна
- * функція знає лише поточного користувача, тож варіанта `_of` немає.
+ * функція знає лише поточного користувача, тож варіанта `_of` немає. `NULL` з
+ * функції застосунку — не скоуп: межі він нічого не відкриває, а знімок прав
+ * клієнта з ним не проходить свою схему. Відсіяно тут, тож і для всіх читачів.
  */
 export function verbatimScopeSetBody(
   fn: QualifiedName,
@@ -246,6 +248,7 @@ export function verbatimScopeSetBody(
         `SELECT f.value`,
         `FROM ${qualified(set.fn)}() AS f(value)`,
         `WHERE ${quoteIdent(fn.name)}.p_scope_kind = ${sqlLiteral(set.scopeKindId)}::uuid`,
+        `  AND f.value IS NOT NULL`,
         `  AND ${withinPin("f.value")}`,
       ].join("\n")
     )

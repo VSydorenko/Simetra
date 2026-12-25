@@ -168,7 +168,8 @@
 (`scope.set-function-missing`), без аргументів, `RETURNS SETOF uuid`,
 `LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''`
 (`scope.set-function-signature`). Її вміст судять правила голів ([SQL
-застосунку](application-sql.md) «Голови»).
+застосунку](application-sql.md) «Голови»). `NULL` у її множині — не скоуп:
+платформа його відкидає (`membership-functions.ts::verbatimScopeSetBody`).
 
 ## Інваріанти межі тенанта
 
