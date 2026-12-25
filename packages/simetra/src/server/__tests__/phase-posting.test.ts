@@ -432,6 +432,141 @@ describe("update of a posted document posts it again itself (#1449)", () => {
     ])
   })
 
+  /** `save` відповідає й рядками ТЧ, `post` — лише шапкою, як у ядер. */
+  const withLines = (w: ReturnType<typeof world>): Override => {
+    return (text, params) => {
+      const answer = w.override(text, params) as
+        { rows?: { r: string }[] } | undefined
+      if (!text.includes('"doc_save"') || answer?.rows === undefined)
+        return answer as Answer | undefined
+      const row = JSON.parse(answer.rows[0]!.r) as object
+      const lines = [{ id: OTHER, line_number: 1, qty_col: 7 }]
+      return {
+        rows: [
+          { r: JSON.stringify({ ...row, tabular: { sample_lines: lines } }) },
+        ],
+      }
+    }
+  }
+  const LINES = { lines: [{ ref: OTHER, lineNumber: 1, qty: 7 }] }
+
+  it.each([true, false])(
+    "the answer has the saved lines, posted before: %s",
+    async (posted) => {
+      const w = world({ version: 10, posted })
+      const { result } = await run(
+        { ...w, override: withLines(w) },
+        upd() as Operation
+      )
+      const { operations } = await result
+      expect(operations[0]!.row).toEqual({
+        ref: ID,
+        version: posted ? 13 : 11,
+        posted,
+        code: "A",
+        company: COMPANY,
+        tabularSections: LINES,
+      })
+    }
+  )
+
+  it("ctx.run gives the same row: the header after the posting, the saved lines", async () => {
+    const w = world({ version: 10, posted: true })
+    const rows: unknown[] = []
+    const { runtime } = await setup(withLines(w), {
+      catalog: docCatalog,
+      objectModules: {
+        "Catalog.Client": {
+          async onWrite({ ctx }) {
+            rows.push(await ctx.run(upd()))
+          },
+        },
+      },
+    })
+    await runtime.run(session, {
+      action: "markDeletion",
+      object: { kind: "Catalog", name: "Client" },
+      id: OTHER,
+      mark: true,
+      expectedVersion: 1,
+    })
+    expect(rows).toMatchObject([
+      { posted: true, version: 13, tabularSections: LINES },
+    ])
+  })
+
+  // Рядок від замка тримає ця транзакція, тож змінити його міг лише її хук:
+  // проведення йде від його версії, а не від версії збереження.
+  it("onWrite that updates its own row: posted from the last own version, the answer has no lines", async () => {
+    const w = world({ version: 10, posted: true })
+    const { db, runtime } = await setup(withLines(w), {
+      catalog: docCatalog,
+      objectModules: {
+        "Document.Doc": {
+          async onWrite({ ctx, row }) {
+            const { version } = row as { version?: number }
+            if (version === 12) await ctx.run(upd({}, 12))
+          },
+        },
+      },
+    })
+    const { operations, changes } = await runtime.run(
+      session,
+      upd() as Operation
+    )
+    expect(w.log).toEqual([...REOPENED, "lock", "save", "post"])
+    expect(kernelParams(db, "post")).toEqual([[ID, "13"]])
+    expect(operations).toEqual([
+      {
+        row: {
+          ref: ID,
+          version: 14,
+          posted: true,
+          code: "A",
+          company: COMPANY,
+        },
+        previousVersion: 10,
+        writtenVersion: 14,
+      },
+    ])
+    // Запис операції стоїть раніше за вкладений і має пізнішу версію.
+    expect(changes.map((c) => [c.operation, c.version])).toEqual([
+      ["update", 14],
+      ["update", 13],
+    ])
+  })
+
+  // Рядок іншого об'єкта під тим самим id — не власна зміна документа.
+  it("onWrite that changes another row: posted from the save, the lines stay", async () => {
+    const w = world({ version: 10, posted: true })
+    const { db, runtime } = await setup(withLines(w), {
+      catalog: docCatalog,
+      objectModules: {
+        "Document.Doc": {
+          async onWrite({ ctx }) {
+            await ctx.run({
+              action: "markDeletion",
+              object: { kind: "Catalog", name: "Client" },
+              id: ID,
+              mark: true,
+              expectedVersion: 1,
+            })
+          },
+        },
+      },
+    })
+    const { operations, changes } = await runtime.run(
+      session,
+      upd() as Operation
+    )
+    expect(changes.map((c) => [c.object.name, c.id])).toEqual([
+      ["Doc", ID],
+      ["Client", ID],
+    ])
+    expect(kernelParams(db, "post")).toEqual([[ID, "12"]])
+    expect(operations[0]!.row).toMatchObject({ tabularSections: LINES })
+  })
+
   it.each([
     ["lock", "update"],
     ["reopen", "unpost"],
@@ -538,6 +673,23 @@ describe("update of a document whose posting runs (#1449)", () => {
     )
     await result
     expect(w.log).toEqual(["post", "lock", "reopen", "save", "post"])
+  })
+
+  // Забороняє лише `posting`: після скасування документ — чернетка, і зміна з
+  // `undoPosting` його не проводить.
+  it("undoPosting may update its own document", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, act("unpost", 10), {
+      "Document.Doc": {
+        async undoPosting({ ctx }) {
+          await ctx.run(upd({}, 11))
+        },
+      },
+    })
+    const { operations } = await result
+    expect(w.log).toEqual(["unpost", "lock", "save"])
+    expect(w.row).toEqual({ version: 12, posted: false })
+    expect(operations.map((o) => o.writtenVersion)).toEqual([11])
   })
 })
 
@@ -997,6 +1149,7 @@ describe("checkTabularRows without a version", () => {
     const op = {
       ...upd({ tabularSections: { lines: [{ ref: OTHER, qty: 1 }] } }, null),
       reconciliation: "version",
+      reposting: "now",
     } as PreparedOperation
     const found = { object: doc, target: operations.update! }
     await expect(

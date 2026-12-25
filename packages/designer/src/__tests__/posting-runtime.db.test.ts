@@ -5,6 +5,7 @@ import {
   type BalanceRow,
   type CommandContext,
   type CommandResult,
+  type HookOperation,
   type MetadataRef,
   type ObjectModule,
   type Operation,
@@ -787,6 +788,22 @@ describe("update of a posted document posts it again itself (#1449)", () => {
     totals: "7.00",
   })
 
+  /** ТЧ відповіді з одним рядком: повна форма рядка, без зайвих полів. */
+  const answered = (d: Doc, region: string, spent: string) => ({
+    lines: [
+      {
+        [lineKey()]: d.lines[0]!.id,
+        parent: d.id,
+        org: env.users.org,
+        lineNumber: 1,
+        spent,
+        region,
+        grade: null,
+        task_id_assignee_id: null,
+      },
+    ],
+  })
+
   it("by version: new movements and totals, posting once, one result and one change; the next save takes the version of the answer", async () => {
     const { x, d, snapshot, lines } = await given()
     const { calls, modules } = spy()
@@ -803,6 +820,17 @@ describe("update of a posted document posts it again itself (#1449)", () => {
       posted: true,
       [report().versionName]: after.version,
     })
+    // Рядки — ті, що записала операція, тієї ж форми, що й у чернетки
+    expect(row!.tabularSections).toEqual(answered(d, x, "7.0000"))
+    const e = await draft([line("5", x)])
+    const saved = (
+      await commands.run(
+        as("c"),
+        updateOp(e, [{ ...e.lines[0]!, spent: "7" }], e.version)
+      )
+    ).operations[0]!.row!
+    expect(saved.tabularSections).toEqual(answered(e, x, "7.0000"))
+    expect(Object.keys(row!).sort()).toEqual(Object.keys(saved).sort())
     expect(done.changes).toMatchObject([
       { id: d.id, version: after.version, operation: "update" },
     ])
@@ -1136,12 +1164,15 @@ describe("update of a posted document posts it again itself (#1449)", () => {
     const { x, d, snapshot, lines } = await given()
     const outer = await draft([line("1", null)])
     const events: string[] = []
+    let nested: Record<string, unknown> | null = null
     const done = await (
       await rt({
         "Document.TaskReport": {
           onWrite: async ({ ctx }) => {
             if (ctx.id === outer.id)
-              await ctx.run(updateOp(d, lines("7"), d.version) as never)
+              nested = await ctx.run(
+                updateOp(d, lines("7"), d.version) as HookOperation
+              )
           },
           posting: ({ ctx }) => {
             events.push(ctx.id)
@@ -1152,10 +1183,188 @@ describe("update of a posted document posts it again itself (#1449)", () => {
     expect(events).toEqual([d.id])
     const after = await snapshot()
     expect(after).toMatchObject(seven(x))
+    // Хук дістає рядок після проведення разом із записаними рядками ТЧ
+    expect(nested).toMatchObject({
+      posted: true,
+      [report().versionName]: after.version,
+    })
+    expect(nested!.tabularSections).toEqual(answered(d, x, "7.0000"))
     expect(done.changes.map((c) => [c.id, c.operation, c.version])).toEqual([
       [outer.id, "update", await storedVersion(outer.id)],
       [d.id, "update", after.version],
     ])
+  })
+
+  // Рядок від замка тримає ця транзакція, тож зміна хука — власна зміна
+  // команди, а не чужа: проведення йде від її версії, як збереження чернетки.
+  describe("onWrite changes a row by ctx.run", () => {
+    /** `onWrite`, що раз виконує операцію `change`. */
+    const once = (
+      change: (id: string, version: number) => Record<string, unknown>
+    ): Modules => {
+      let done = false
+      const { "Document.TaskReport": events } = spy().modules
+      return {
+        "Document.TaskReport": {
+          ...events,
+          onWrite: async ({ ctx, row }) => {
+            if (done) return
+            done = true
+            await ctx.run(
+              change(
+                ctx.id,
+                versionOf(row as Record<string, unknown>)
+              ) as HookOperation
+            )
+          },
+        },
+      }
+    }
+
+    it("a field: posted once by the final values, the next save takes the version of the answer", async () => {
+      const { x, d, snapshot, lines } = await given()
+      const { calls, modules } = spy()
+      const commands = await rt({
+        "Document.TaskReport": {
+          ...once((id, expectedVersion) =>
+            textOp({ id }, "hook", { expectedVersion })
+          )["Document.TaskReport"],
+          posting: modules["Document.TaskReport"]!.posting!,
+        },
+      })
+      const done = await commands.run(
+        as("c"),
+        updateOp(d, lines("7"), d.version)
+      )
+      const after = await snapshot()
+      expect(after).toMatchObject({ ...seven(x), notes: ["hook"] })
+      expect(calls.posting).toBe(1)
+      const { row, writtenVersion } = done.operations[0]!
+      expect(writtenVersion).toBe(after.version)
+      expect(row).toMatchObject({
+        posted: true,
+        text: "hook",
+        [report().versionName]: after.version,
+      })
+      const next = await commands.run(
+        as("c"),
+        updateOp(d, lines("9"), writtenVersion!)
+      )
+      expect(await snapshot()).toMatchObject({
+        movements: [{ hours: "9.00" }],
+        notes: ["hook"],
+        version: next.operations[0]!.writtenVersion,
+      })
+      expect(calls.posting).toBe(2)
+    })
+
+    it("the lines: posted by the lines of the hook, the answer has no lines", async () => {
+      const { x, d, snapshot, lines } = await given()
+      const done = await (
+        await rt(
+          once((_, version) => ({ ...updateOp(d, lines("8"), version) }))
+        )
+      ).run(as("c"), updateOp(d, lines("7"), d.version))
+      const after = await snapshot()
+      expect(after).toMatchObject({
+        header: { posted: true },
+        lines: [{ spent: "8.0000" }],
+        movements: [{ region_id: x, hours: "8.00" }],
+        totals: "8.00",
+      })
+      const { row, writtenVersion } = done.operations[0]!
+      expect(writtenVersion).toBe(after.version)
+      expect(row).toMatchObject({ posted: true })
+      // Рядки збереження (7) застаріли: зі свіжою версією їх повернути не можна
+      expect(row).not.toHaveProperty("tabularSections")
+    })
+
+    it("another document: not an own change, posted as usual, the lines stay", async () => {
+      const { x, d, snapshot, lines } = await given()
+      const other = await draft([line("1", null)])
+      const done = await (
+        await rt(
+          once(() => textOp(other, "hook", { expectedVersion: other.version }))
+        )
+      ).run(as("c"), updateOp(d, lines("7"), d.version))
+      expect(await snapshot()).toMatchObject(seven(x))
+      expect(done.changes.map((c) => c.id)).toEqual([d.id, other.id])
+      expect(done.operations[0]!.row!.tabularSections).toEqual(
+        answered(d, x, "7.0000")
+      )
+    })
+
+    it("the deletion mark: the posting is refused, nothing changes", async () => {
+      const { d, before, snapshot, lines } = await given()
+      expect(
+        await commandRefusal(
+          (
+            await rt(once((id, version) => ({ ...markOp({ id }, version) })))
+          ).run(as("c"), updateOp(d, lines("7"), d.version))
+        )
+      ).toEqual({
+        code: "command.invalid",
+        reason: "deletion-marked",
+        fate: "not_applied",
+      })
+      expect(await snapshot()).toEqual(before)
+    })
+
+    it("without an exit condition: the depth limit, as for a draft", async () => {
+      const { d, before, snapshot, lines } = await given()
+      const commands = await rt({
+        "Document.TaskReport": {
+          onWrite: async ({ ctx, row }) => {
+            await ctx.run(
+              textOp({ id: ctx.id }, "again", {
+                expectedVersion: versionOf(row as Record<string, unknown>),
+              }) as HookOperation
+            )
+          },
+        },
+      })
+      const e = await draft([line("5", null)])
+      const depth = { code: "command.depth", fate: "not_applied" }
+      expect(
+        await commandRefusal(
+          commands.run(as("c"), textOp(e, "", { expectedVersion: e.version }))
+        )
+      ).toEqual(depth)
+      expect(
+        await commandRefusal(
+          commands.run(as("c"), updateOp(d, lines("7"), d.version))
+        )
+      ).toEqual(depth)
+      expect(await snapshot()).toEqual(before)
+    })
+  })
+
+  // Заборона своєї зміни — лише в `posting`: після скасування документ уже
+  // чернетка, тож зміна з `undoPosting` нічого не проводить.
+  it("ctx.run: undoPosting may update its own document, it stays unposted", async () => {
+    const { d, snapshot } = await given()
+    const commands = await rt({
+      "Document.TaskReport": {
+        undoPosting: async ({ ctx, row }) => {
+          await ctx.run(
+            textOp({ id: ctx.id }, "undone", {
+              expectedVersion: versionOf(row as Record<string, unknown>),
+            }) as HookOperation
+          )
+        },
+      },
+    })
+    await commands.run(as("c"), op("unpost", d, d.version))
+    expect(await snapshot()).toMatchObject({
+      header: { posted: false },
+      movements: [],
+      totals: "0",
+    })
+    const { rows } = await env.owner.query(
+      "SELECT text FROM public.task_report WHERE id = $1",
+      [d.id]
+    )
+    expect(rows).toEqual([{ text: "undone" }])
   })
 
   it("ctx.run: an update of the document being posted is refused through a second document too", async () => {

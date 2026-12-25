@@ -83,7 +83,18 @@ interface Target {
  * Обидва id T3 генерує раз на `run`: повтор бере ті самі, тож
  * `ctx.id` хуків між спробами не змінюється.
  */
-export type PreparedOperation = Operation & {
+export type PreparedOperation = PreparedFacts &
+  (
+    | {
+        action: "update"
+        /** Хто проводить документ після `update`. */
+        reposting: Reposting
+      }
+    | { action: Exclude<ObjectOperation, "update">; reposting?: never }
+  )
+
+/** Операція до фактів пакета, яких ще не видно з неї самої. */
+type PreparedFacts = Operation & {
   id: string
   memberId?: string
   /**
@@ -91,8 +102,6 @@ export type PreparedOperation = Operation & {
    * обчислює лише `prepareInput`.
    */
   reconciliation: Reconciliation
-  /** Хто проводить документ після `update`; є лише в `update`. */
-  reposting?: Reposting
 }
 
 /**
@@ -437,7 +446,7 @@ export function prepareInput(
       const refused = provisionRefusal(catalog, found.object, op)
       if (refused !== undefined) fail(refused)
     }
-    const prepared: PreparedOperation = {
+    const prepared: PreparedFacts = {
       ...op,
       ...ids,
       reconciliation:
@@ -465,13 +474,11 @@ export function prepareInput(
     }
     return prepared
   })
-  prepared.forEach((op, i) => {
-    if (op.action !== "update") return
-    op.reposting = repostingOf(
-      prepared.filter((_, j) => j > i && keys[j] === keys[i])
-    )
+  return prepared.map((op, i): PreparedOperation => {
+    if (op.action !== "update") return op
+    const later = prepared.filter((_, j) => j > i && keys[j] === keys[i])
+    return { ...op, reposting: repostingOf(later) }
   })
-  return prepared
 }
 
 /**
@@ -1148,11 +1155,25 @@ export async function runPhase(
   const previousVersion =
     locked ?? (saved === undefined ? version : saved.previousVersion)
   if (op.reposting === "now" && ov!.takeOwedPosting()) {
+    // Від замка до `COMMIT` рядок тримає ця транзакція, тож змінити його міг лише
+    // її хук: проведення йде від останньої власної зміни, а не від `save`.
+    const last = tx.changes.filter((c) => sameRow(c, change)).at(-1)!
+    ov!.record(last.version)
+    // Після зміни хука рядки `save` могли застаріти, а версія відповіді свіжа:
+    // повний масив, складений з них, мовчки перекрив би цю зміну.
+    const { tabularSections } = last === change ? row.row : {}
     const reposted = await repost(tx, found, op, ov!, ordinal)
     // Операція одна, тож і запис один: місце в порядку — від збереження, а
     // версія — та, яку лишило проведення.
     change.version = reposted.writtenVersion!
-    return { ...reposted, previousVersion }
+    return {
+      ...reposted,
+      row: {
+        ...reposted.row,
+        ...(tabularSections === undefined ? {} : { tabularSections }),
+      },
+      previousVersion,
+    }
   }
   return {
     row: row.row,
@@ -1163,6 +1184,12 @@ export async function runPhase(
       : written,
   }
 }
+
+/** Чи зміни того самого рядка; обидва `id` — з рядка бази, регістр один. */
+const sameRow = (a: Change, b: Change): boolean =>
+  a.id === b.id &&
+  a.object.kind === b.object.kind &&
+  a.object.name === b.object.name
 
 /** Ядро фази над одним ключем: `(p_id, p_expected_version)`, рядок результату. */
 async function kernelPhase(
@@ -1189,7 +1216,6 @@ async function kernelPhase(
 type PostedStep = (
   tx: TransactionHandle,
   found: Target,
-  op: PreparedOperation,
   ov: OpVersion,
   ordinal: number
 ) => Promise<void>
@@ -1208,15 +1234,19 @@ function lockStepOf(
   { operations }: RuntimeObject,
   op: PreparedOperation
 ): LockStep | undefined {
-  const [lock, whenPosted] =
-    op.action === "update"
-      ? [operations?.update?.lock, reopenPosted]
-      : op.action === "markDeletion" && op.mark
-        ? [operations?.markDeletion?.lock, unpostPosted]
-        : []
-  return lock === undefined || whenPosted === undefined
-    ? undefined
-    : { lock, whenPosted }
+  const step = (
+    lock: RuntimeOperationTarget | undefined,
+    whenPosted: PostedStep
+  ) => (lock === undefined ? undefined : { lock, whenPosted })
+  if (op.action === "update")
+    return step(operations?.update?.lock, (tx, found, ov) =>
+      reopenPosted(tx, found, op, ov)
+    )
+  if (op.action === "markDeletion" && op.mark)
+    return step(operations?.markDeletion?.lock, (tx, found, ov, ordinal) =>
+      unpostPosted(tx, found, op, ov, ordinal)
+    )
+  return undefined
 }
 
 /**
@@ -1249,7 +1279,7 @@ async function runLockPhases(
   ov.record(lockedVersion)
   const posted = locked.row.posted
   if (typeof posted !== "boolean") coreAnomaly(tx, object)
-  if (posted) await whenPosted(tx, found, op, ov, ordinal)
+  if (posted) await whenPosted(tx, found, ov, ordinal)
   return lockedVersion
 }
 
@@ -1273,7 +1303,7 @@ const stepOf = (
 async function reopenPosted(
   tx: TransactionHandle,
   { object }: Target,
-  op: PreparedOperation,
+  op: Extract<PreparedOperation, { action: "update" }>,
   ov: OpVersion
 ): Promise<void> {
   if (op.reposting === "refused") {
@@ -1301,7 +1331,7 @@ async function reopenPosted(
 
 /**
  * Проведення після `update` проведеного документа: та сама фаза, що й в операції
- * `post`, — право, рухи, `posting`. Версію дає носій після збереження.
+ * `post`, — право, рухи, `posting`. Версію дає носій.
  */
 async function repost(
   tx: TransactionHandle,
