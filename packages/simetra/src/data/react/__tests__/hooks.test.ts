@@ -861,7 +861,7 @@ describe("useRow", () => {
     }
   )
 
-  it("is not editable while the header version differs from the lines version", async () => {
+  it("the header is editable while its lines are of an older version; a full array of them is not allowed", async () => {
     // Задача без лінивого поля: повторно застосована шапка не робить жодного
     // поля `stale`, тож `editable` залежить лише від збігу версій.
     const task = OBJECTS[0]!
@@ -902,9 +902,11 @@ describe("useRow", () => {
     ).toEqual([])
     expect(card.last().needsRefresh).toBe(false)
     expect(card.last().version).toBe(row.version)
-    expect(card.last().editable).toBe(false)
-    expect(core.writable(TASK, key(1))).toBe("section-incomplete")
-    expect(card.last().writable).toBe("section-incomplete")
+    // Рядки ще старі, і повного масиву з них не скласти; шапка від них не
+    // залежить.
+    expect(card.last().tabularSections.lines?.complete).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("ok")
+    expect(card.last().editable).toBe(true)
   })
 
   it("is not editable while the values are hidden", async () => {

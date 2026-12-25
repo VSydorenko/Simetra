@@ -26,6 +26,7 @@ import {
   OBJECTS,
   TASK,
   isCard,
+  isSection,
   key,
   seed,
   settle,
@@ -421,6 +422,7 @@ const tooLarge = (
   values: Record<string, unknown> = {}
 ) =>
   opened({
+    lines: [{ ref: key(11), qty: 1 }],
     before: async (_, fake) => void fake.edit(TASK, K, values),
     adapter: (fake) => ({
       capabilities: fake.adapter.capabilities,
@@ -619,7 +621,7 @@ describe("CardHost — показ", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("true")
   })
 
-  // Без ТЧ: недочитана ТЧ закриває кожне поле картки (`section-incomplete`).
+  // Без ТЧ: читання картки тут тримає сервер, і зайвих читань не треба.
   const withoutSections = [
     { ...task, tabularSections: [] },
     ...OBJECTS.slice(1),
@@ -677,12 +679,12 @@ describe("CardHost — показ", () => {
     expect(o.fake.row(TASK, K)!.values).toMatchObject({ notes: "mine" })
   })
 
-  it("поле, яке чернетка вже тримає, лишається редагованим, коли застаріло; решту закриває ТЧ старої версії", async () => {
+  it("поле, яке чернетка вже тримає, лишається редагованим, коли застаріло; недочитана ТЧ решти не закриває", async () => {
     const o = await opened()
     type(o.c, "notes", "mine")
     await act(() => o.events.fieldStale(TASK, K, { title: "newer" }))
     expect(input(o.c, "notes")?.value).toBe("mine")
-    expect(input(o.c, "title")).toBeNull()
+    expect(input(o.c, "title")?.value).toBe("newer")
     type(o.c, "notes", "mine too")
     expect(input(o.c, "notes")?.value).toBe("mine too")
   })
@@ -706,14 +708,14 @@ describe("CardHost — показ", () => {
     expect(button(o.c, "action.save")?.disabled).toBe(true)
   })
 
-  it("шапка новіша за ТЧ (і поле застаріле) — поля лише для показу", async () => {
+  it("шапка новіша за ТЧ: для показу лише застаріле поле, свіже редаговане", async () => {
     const o = await opened()
     expect(input(o.c, "title")).not.toBeNull()
     // Новіша шапка без лінивого `notes` приходить чужою зміною: поле `notes`
     // стає застарілим, а дочитування картки сервер тримає.
     await act(() => o.events.fieldStale(TASK, K, { title: "newer" }))
-    expect(input(o.c, "title")).toBeNull()
-    expect(slot(o.c, "title").textContent).toContain("newer")
+    expect(input(o.c, "title")?.value).toBe("newer")
+    expect(input(o.c, "notes")).toBeNull()
     expect(
       slot(o.c, "notes").querySelector('[data-hint="stale"]')
     ).not.toBeNull()
@@ -922,6 +924,58 @@ describe("картка — запис", () => {
     // Поле, яке чернетка вже тримає, приймає правку й тепер.
     type(o.c, "title", "mine too")
     expect(lost()).toBeNull()
+  })
+
+  /** Кожен запис ніс лише шапку, а рядок ТЧ на сервері лишився. */
+  const expectHeaderOnly = (o: Opened, titles: string[]) => {
+    expect(runs(o).map(({ values }) => values)).toEqual(
+      titles.map((title) => ({ title }))
+    )
+    for (const run of runs(o)) expect(run).not.toHaveProperty("tabularSections")
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: titles.at(-1) })
+    expect(o.fake.linesOf(TASK, K, "lines")).toMatchObject([{ qty: 1 }])
+  }
+
+  it("після збереження ТЧ ще перечитується: фокус лишається в полі, а шапку можна зберегти ще раз", async () => {
+    const o = await opened({
+      // Без лінивого поля: доки воно дочитується, «Зберегти» чекає саме його.
+      objects: [
+        {
+          ...task,
+          attributes: task.attributes.filter((a) => a.load !== "lazy"),
+        },
+        ...OBJECTS.slice(1),
+      ],
+      lines: [{ ref: key(11), qty: 1 }],
+    })
+    const title = input(o.c, "title")!
+    title.focus()
+    type(o.c, "title", "first")
+    o.fake.hold = isSection
+    click(o.c, "action.save")
+    await flush()
+    // Стан досягнуто: шапка вже нова, а рядки ще ні.
+    expect(o.fake.row(TASK, K)!.values).toMatchObject({ title: "first" })
+    expect(o.fake.pending.length).toBeGreaterThan(0)
+    expect(draftState(o.c)).toBe("idle")
+    expect(document.activeElement).toBe(title)
+    type(o.c, "title", "second")
+    expect(input(o.c, "title")).toBe(title)
+    expect(title.value).toBe("second")
+    // І зберегти можна, рядків не чекаючи: на дріт вони не йдуть.
+    click(o.c, "action.save")
+    await flush()
+    expect(o.fake.pending.length).toBeGreaterThan(0)
+    expectHeaderOnly(o, ["first", "second"])
+  })
+
+  it("ТЧ понад межу рядків: шапку правлять і зберігають, рядки на сервері цілі", async () => {
+    const o = await tooLarge({})
+    type(o.c, "title", "mine")
+    click(o.c, "action.save")
+    await flush()
+    expectHeaderOnly(o, ["mine"])
+    expect(draftState(o.c)).toBe("idle")
   })
 
   it("друге «Зберегти» тієї самої події не шле запису вдруге", async () => {
@@ -1244,7 +1298,13 @@ describe("картка — одна охорона запису: «Зберег�
         expect(draftState(o.c)).toBe(
           name.startsWith("isStale") ? "hidden" : state
         )
-        expect(enabledWrites(o.c)).toEqual([])
+        // Перенесення нічого не пише й судить лише змінене поле, а застаріле
+        // тут інше: «Зберегти» й після нього чекатиме дочитування.
+        expect(enabledWrites(o.c)).toEqual(
+          state === "conflict" && name.includes("поле шапки застаріле")
+            ? ["action.transfer"]
+            : []
+        )
       }
     )
 
@@ -2141,7 +2201,16 @@ describe("CardHost — стан, дії й фокус", () => {
     const remove = installStyles("simetra-card__value")
     try {
       const title = "Довга назва ".repeat(8).trim()
-      const o = await tooLarge({}, { title })
+      const o = await opened({
+        objects: [
+          {
+            ...task,
+            attributes: task.attributes.map((a) => ({ ...a, update: false })),
+          },
+          ...OBJECTS.slice(1),
+        ],
+        before: async (_, fake) => void fake.edit(TASK, K, { title }),
+      })
       const view = slot(o.c, "title").querySelector<HTMLElement>(
         '[data-field="title"]'
       )!
