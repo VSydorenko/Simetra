@@ -1,4 +1,4 @@
-import { createElement, Fragment, type ReactElement } from "react"
+import { createElement, Fragment, useId, type ReactElement } from "react"
 import { useCan } from "simetra/data/react"
 import type { CatalogEntry } from "simetra/model"
 import { useTexts } from "../messages"
@@ -17,13 +17,28 @@ export function CreateButton(props: {
 }): ReactElement | null {
   const { object, entry } = props
   const { message, title } = useTexts()
+  const reasonId = useId()
   const create = useNavigation().newCard(object)
   const { scope, missing } = useNewRecordScope(entry)
   const can = useCan("create", object, { scope: scope ?? null })
   if (create === undefined || entry.operationFacts?.create === undefined)
     return null
-  // Доки скоупу немає, право питати нема про що.
-  if (missing === undefined && can === "denied") return null
+  // Без скоупу відповідь — «вирішить сервер», тож тут «ні» завжди про скоуп
+  // рядка.
+  if (can === "denied") return null
+  const reason =
+    missing !== undefined
+      ? {
+          hint: "scope-missing",
+          text: `${message("state.chooseScope")}: ${title(
+            `catalog.${missing.kind}.${missing.name}`,
+            missing.title,
+            missing.name
+          )}`,
+        }
+      : can === "awaiting-snapshot"
+        ? { hint: "rights-reading", text: message("state.checkingRights") }
+        : undefined
   return createElement(
     Fragment,
     null,
@@ -31,21 +46,19 @@ export function CreateButton(props: {
       Button,
       {
         "data-action": "create",
-        disabled: missing !== undefined || can === "awaiting-snapshot",
+        disabled: reason !== undefined,
+        // Вимкнена кнопка бере фокус, тож диктор каже й причину.
+        "aria-describedby": reason && reasonId,
         onClick: create,
       },
       message("action.create")
     ),
-    missing === undefined
+    reason === undefined
       ? null
       : createElement(
           "span",
-          { "data-hint": "scope-missing" },
-          `${message("state.chooseScope")}: ${title(
-            `catalog.${missing.kind}.${missing.name}`,
-            missing.title,
-            missing.name
-          )}`
+          { id: reasonId, "data-hint": reason.hint },
+          reason.text
         )
   )
 }

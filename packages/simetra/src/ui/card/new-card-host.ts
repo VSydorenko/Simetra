@@ -1,6 +1,7 @@
 import {
   createElement,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useState,
@@ -49,16 +50,22 @@ export function NewCardHost(props: NewCardHostProps): ReactElement {
   const { open, reason } = useCardReaders()
   const selected = useNewRecordScope(entry)
   const [chosen, setChosen] = useState(selected.scope)
-  // Скоупу ще не вибирали: перший вибір відкриває форму.
-  if (chosen === undefined && selected.scope !== undefined)
-    setChosen(selected.scope)
   const can = useCan("create", object, { scope: chosen ?? null })
   const owner = draftOwner(writer, object, `new ${chosen ?? ""}`)
   // Право судить відкриття форми, а не її життя: перечитані права не сміють
   // прибрати введене з екрана. Збереження без права відмовить сервер.
   const [opened, setOpened] = useState<string>()
   const allowed = can === "allowed" || can === "server-decides"
-  if (open !== undefined && allowed && opened !== owner) setOpened(owner)
+  // Доки форми немає, екран іде за вибором: відмова одного скоупу не сміє
+  // лишитись на екрані для іншого.
+  if (opened !== owner && chosen !== selected.scope) setChosen(selected.scope)
+  else if (
+    open !== undefined &&
+    allowed &&
+    selected.missing === undefined &&
+    opened !== owner
+  )
+    setOpened(owner)
 
   if (open === undefined)
     return createElement(NoForm, {
@@ -105,10 +112,12 @@ function NoForm(props: {
   const { object, entry, status, reason, denied, missing } = props
   const { message, title } = useTexts()
   const navigation = useNavigation()
+  const headingId = useId()
   return createElement(
     "div",
     {
       role: "group",
+      "aria-labelledby": headingId,
       className: "simetra-card",
       "data-region": "card",
       "data-object": object,
@@ -116,7 +125,7 @@ function NoForm(props: {
     },
     createElement(
       "h1",
-      { className: "simetra-card__heading" },
+      { id: headingId, className: "simetra-card__heading" },
       title(`catalog.${object}`, entry.title, entry.name)
     ),
     createElement(HostStatus, {
@@ -221,7 +230,11 @@ function ScopeLine(props: {
   if (attribute === undefined) return null
   return createElement(
     "p",
-    { "data-region": "card-scope", className: "simetra-card__scope" },
+    {
+      "data-region": "card-scope",
+      "data-scope": scope,
+      className: "simetra-card__scope",
+    },
     createElement(
       "span",
       { className: "simetra-card__server-label" },

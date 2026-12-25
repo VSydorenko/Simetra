@@ -69,6 +69,8 @@ async function opened(
     strict?: boolean
     /** Знімок прав людини; без нього прав не судимо. */
     rights?: RightsSnapshot
+    /** Читання прав стоїть, доки тест його не відпустить. */
+    holdRights?: boolean
   } = {}
 ) {
   const { rights } = options
@@ -83,6 +85,7 @@ async function opened(
   const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
   seed(fake, 1, 1)
   if (rights !== undefined) grant(fake, rights)
+  if (options.holdRights === true) fake.holdRights = true
   const served = fake.server.run.bind(fake.server)
   // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
   const run: typeof served = (request) => {
@@ -157,6 +160,15 @@ async function opened(
     c,
     fake,
     holder,
+    /** Ще один живий рантайм того самого сервера: інший користувач. */
+    another: () => {
+      const next = createTestRuntime({ fake, catalog })
+      runtimes.push(next.runtime)
+      return next.runtime
+    },
+    /** Скоуп, назву якого видно над полями. */
+    shownScope: () =>
+      c.querySelector<HTMLElement>('[data-region="card-scope"]')?.dataset.scope,
     wire: made.wire,
     openCard,
     openList,
@@ -432,14 +444,35 @@ describe("NewCardHost — склад і скоуп", () => {
     type(edited, "title", "mine")
     await edited.select({ org: T })
     expect(edited.input("title")!.value).toBe("mine")
+    // Видно той скоуп, у який запис піде, а не щойно вибраний.
+    expect(edited.shownScope()).toBe(S)
     await save(edited)
     expect(edited.runs()[0]!.values).toMatchObject({ org_id: S })
 
     const empty = await opened()
     await empty.select({ org: T })
+    expect(empty.shownScope()).toBe(T)
     type(empty, "title", "mine")
     await save(empty)
     expect(empty.runs()[0]!.values).toMatchObject({ org_id: T })
+  })
+
+  it("вид скоупу з іменем `constructor`: успадковане — не вибір", async () => {
+    const o = await opened({
+      entry: { scopeKindName: "constructor" },
+      scope: {},
+    })
+    expect(o.input("title")).toBeNull()
+    expect(o.c.querySelector('[data-hint="scope-missing"]')).not.toBeNull()
+  })
+
+  it("рантайм замінено іншим живим: форма нова, введеного немає", async () => {
+    const o = await opened()
+    type(o, "title", "secret")
+    act(() => o.holder.replace(o.another()))
+    await flush()
+    expect(o.input("title")!.value).toBe("")
+    expect(o.leaves()).toBe("leave")
   })
 
   it("рантайм закрито: введеного на екрані немає", async () => {
@@ -462,6 +495,37 @@ describe("NewCardHost — права", () => {
     expect(o.c.querySelector('[data-hint="create-denied"]')).not.toBeNull()
     click(o, "action.openList")
     expect(o.openList).toHaveBeenCalledWith(TASK)
+  })
+
+  it("доки форми немає, екран іде за вибором: дозволений скоуп відкриває її, забраний вибір просить вибрати", async () => {
+    const o = await opened({
+      scope: { org: S },
+      rights: snapshotOf([readRow(T, { action: "create" })], [T]),
+    })
+    expect(o.input("title")).toBeNull()
+    await o.select({ org: T })
+    expect(o.input("title")).not.toBeNull()
+    expect(o.shownScope()).toBe(T)
+    // Порожня форма пішла за вибором у заборонений скоуп і назад.
+    await o.select({ org: S })
+    expect(o.c.querySelector('[data-hint="create-denied"]')).not.toBeNull()
+    await o.select({ org: T })
+    expect(o.input("title")).not.toBeNull()
+    await o.select({ org: S })
+    await o.select({})
+    expect(o.c.querySelector('[data-hint="scope-missing"]')).not.toBeNull()
+  })
+
+  it("доки прав не прочитано, форми немає: початкові значення не мали б власника", async () => {
+    const o = await opened({
+      rights: snapshotOf([readRow(S), readRow(S, { action: "create" })]),
+      holdRights: true,
+    })
+    expect(o.stage()).toBe("closed")
+    expect(o.input("title")).toBeNull()
+    act(() => o.fake.releaseRights())
+    await flush()
+    expect(o.stage()).toBe("new")
   })
 
   it("створювати можна, а читати ні: «створено», без значень і без помилки", async () => {

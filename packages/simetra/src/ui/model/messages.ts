@@ -25,6 +25,7 @@ export const en = {
   "state.createdUnread": "Saved, but the record could not be read",
   "state.createdUnseen": "The record was created, but it cannot be shown here",
   "state.chooseScope": "To create a record, first choose",
+  "state.checkingRights": "Checking your rights…",
   "state.linesLater": "Lines cannot be entered here yet",
   "state.notTransferable":
     "This field is written only when the record is created. The entered value will not be transferred.",
@@ -135,6 +136,7 @@ export const uk: Record<MessageKey, string> = {
   "state.createdUnread": "Збережено, але запис не вдалося прочитати",
   "state.createdUnseen": "Запис створено, але показати його тут не можна",
   "state.chooseScope": "Щоб створити запис, спершу виберіть",
+  "state.checkingRights": "Перевіряємо права…",
   "state.linesLater": "Рядки тут ще не вводяться",
   "state.notTransferable":
     "Це поле записують лише під час створення. Введене не перенесеться.",

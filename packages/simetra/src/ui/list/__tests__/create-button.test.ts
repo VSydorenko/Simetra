@@ -64,6 +64,7 @@ async function opened(
     mayCreate?: string[]
     /** Скоупи, до яких людина належить. */
     member?: string[]
+    holdRights?: boolean
   } = {}
 ) {
   const { object = TASK, rows = 1, route = true, mayCreate } = options
@@ -88,6 +89,7 @@ async function opened(
         options.member ?? [S, T]
       )
     )
+  if (options.holdRights === true) fake.holdRights = true
   const catalog = testCatalog(objects)
   const { runtime } = createTestRuntime({ fake, catalog })
   runtimes.push(runtime)
@@ -128,9 +130,10 @@ async function opened(
     button,
     open,
     disabled: button?.getAttribute("aria-disabled") === "true",
+    // Причину диктор читає з опису самої кнопки, а не з сусіднього тексту.
     reason:
-      container.querySelector('[data-hint="scope-missing"]')?.textContent ??
-      null,
+      document.getElementById(button?.getAttribute("aria-describedby") ?? "")
+        ?.textContent ?? null,
     press: () => act(() => void fireEvent.click(button!)),
   }
 }
@@ -171,6 +174,17 @@ describe("«Створити» у списку", () => {
     expect(o.reason).toBe(`${en["state.chooseScope"]}: ${org.name}`)
     o.press()
     expect(o.open).not.toHaveBeenCalled()
+  })
+
+  it("скоуп не вибрано, а права немає ніде: сказано вибрати, бо право питають у скоупі", async () => {
+    const o = await opened({ scope: {}, mayCreate: [] })
+    expect(o.reason).toContain(en["state.chooseScope"])
+  })
+
+  it("доки права читаються: вимкнена, причина — перевірка прав", async () => {
+    const o = await opened({ mayCreate: [S], holdRights: true })
+    expect(o.disabled).toBe(true)
+    expect(o.reason).toBe(en["state.checkingRights"])
   })
 
   it("корінь скоупу вибраного значення не потребує", async () => {

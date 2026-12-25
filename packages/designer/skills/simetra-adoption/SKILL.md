@@ -497,5 +497,4 @@ export const Route = createFileRoute("/clients/new")(entityNewRoute(Client))
   and `ListHost`, context `selectedScope` in `listQuery`. One scope of many: `{ <kind>: <key> }` in `SelectedScopeProvider` and there.
 - Do not add a data-fetching loader, a query or a store by hand: the route
   helpers use the data runtime of the request in the router context.
-- `entityNewRoute` makes the list offer "Create"; it needs the card route, and the record goes into the scope of `SelectedScopeProvider`.
-  Tabular sections are not edited in these screens: give no such route to a document.
+- `entityNewRoute` makes the list offer "Create"; it needs the card route; the scope is that of `SelectedScopeProvider`. No tabular sections yet: not for a document.

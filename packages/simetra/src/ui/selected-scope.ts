@@ -111,7 +111,11 @@ export function useNewRecordScope(entry: CatalogEntry): NewRecordScope {
     const { scopeKindId, scopeKindName: kind } = entry
     if (scopeKindId === undefined || scopeFieldOf(entry) === entry.keyName)
       return { scope: undefined, missing: undefined }
-    const scope = kind === undefined ? undefined : selected[kind]
+    // Власний ключ: `constructor` — допустиме ім'я виду.
+    const scope =
+      kind !== undefined && Object.hasOwn(selected, kind)
+        ? selected[kind]
+        : undefined
     if (scope !== undefined) return { scope, missing: undefined }
     const root = [...byRef.values()].find(
       (one) =>
