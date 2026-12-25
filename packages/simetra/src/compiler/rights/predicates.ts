@@ -11,6 +11,7 @@ import type {
   ProjectionExtent,
   QualifiedName,
   RightsContract,
+  TableRightsContract,
 } from "../contracts"
 import { rootFamilyKey } from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
@@ -122,7 +123,7 @@ interface Inner {
  * множину скоупів.
  */
 export function rightsPredicates(
-  contract: RightsContract,
+  contract: TableRightsContract,
   action: string | typeof COMMAND_ACTION,
   table: ObjectTable,
   main: ObjectTable,
@@ -251,7 +252,7 @@ export const judgedByRow = (predicate: RightsPredicate): boolean =>
  * and no container: a container right does not reach a whole scope.
  */
 export function rowFreeGrants(
-  contract: RightsContract,
+  contract: TableRightsContract,
   action: string,
   main: ObjectTable
 ): PredicateCondition[] {
@@ -329,7 +330,7 @@ function rootCreatePredicates(contract: RightsContract): RightsPredicate[] {
  * мовчазний предикат на чужій колонці.
  */
 export function carrierColumn(
-  contract: RightsContract,
+  contract: TableRightsContract,
   carrier: CarrierContract,
   table: ObjectTable,
   main: ObjectTable

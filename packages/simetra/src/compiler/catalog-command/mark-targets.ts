@@ -11,6 +11,7 @@ import {
   qualified,
   type QualifiedName,
   type RightsContract,
+  tableRights,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { dollarTag } from "../movement-functions"
@@ -351,7 +352,9 @@ function judge(
 
 const rightsOf = (contract: CatalogCommandContract, input: MarkTargetsInput) =>
   must(
-    input.contracts.rights.find((r) => r.objectId === contract.objectId),
+    tableRights(input.contracts.rights).find(
+      (r) => r.objectId === contract.objectId
+    ),
     `rights of ${contract.kindLabel}`
   )
 

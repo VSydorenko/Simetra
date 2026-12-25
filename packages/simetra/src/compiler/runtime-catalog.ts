@@ -40,7 +40,11 @@ import type {
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
 import { referenceResolver } from "./catalog-command/contracts"
-import type { VirtualTableColumn, VirtualTableContract } from "./contracts"
+import {
+  tableRights,
+  type VirtualTableColumn,
+  type VirtualTableContract,
+} from "./contracts"
 import { measureLogicalName } from "./measure-names"
 import type {
   CarrierContract,
@@ -67,6 +71,7 @@ import {
 } from "./rights/principal-names"
 import { hasRightsFunctions, hasVisibleUsers } from "./rights/functions"
 import { carrierColumn } from "./rights/predicates"
+import { reportSection } from "./reports/catalog"
 import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
 import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
@@ -138,18 +143,20 @@ function rightsDeclarationsOf(
 }
 
 /**
- * Каталог рантайму (`docs/architecture/metadata-pipeline.md` «Каталог
- * рантайму») — проєкція скомпільованої моделі: лише об'єкти з контрактом ядра
- * команд (`CompiledModel.catalogCommands`), у порядку `model.objects`. Поля —
- * тим самим обходом `entityFields`, що й тип сутності кодогену, тож рядок
- * рантайму й тип `defineObjectModule<Entity>` не розходяться; прапорці
- * `insert`/`update` — з ключів `p_item` контракту, тобто з гранту ролі команд.
+ * Записи всіх регістрів із джерелом читання, і тих, що клієнтського запису не
+ * мають (жоден реєстратор не є записом каталогу): перевірки звіту судять поля
+ * регістра-джерела тим самим описом, що й читання.
  */
-export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
-  const contracts = new Map(model.catalogCommands.map((c) => [c.objectId, c]))
+export function registerDescriptions(
+  model: CompiledModel
+): readonly RuntimeRegister[] {
+  return registersOf(model, factsOf(model), () => true).registers ?? []
+}
+
+function factsOf(model: CompiledModel): Facts {
   const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
   const byId = new Map(model.objects.map((o) => [o.id, o]))
-  const facts: Facts = {
+  return {
     model,
     checkColumns: new Map(
       model.checkColumns.map((c) => [checkKey(c.table, c.check), c.columns])
@@ -185,6 +192,23 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
         : table
     },
   }
+}
+
+/**
+ * Каталог рантайму (`docs/architecture/metadata-pipeline.md` «Каталог
+ * рантайму») — проєкція скомпільованої моделі: лише об'єкти з контрактом ядра
+ * команд (`CompiledModel.catalogCommands`), у порядку `model.objects`. Поля —
+ * тим самим обходом `entityFields`, що й тип сутності кодогену, тож рядок
+ * рантайму й тип `defineObjectModule<Entity>` не розходяться; прапорці
+ * `insert`/`update` — з ключів `p_item` контракту, тобто з гранту ролі команд.
+ */
+export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
+  const contracts = new Map(model.catalogCommands.map((c) => [c.objectId, c]))
+  const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
+  const facts = factsOf(model)
+  const registers = registersOf(model, facts, (ref) =>
+    contracts.has(byRef.get(refKey(ref))?.id ?? "")
+  )
   return {
     format: 1,
     platformVersion: PLATFORM_VERSION,
@@ -202,9 +226,12 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
     // вимагає закріплення рівно там, де база його читає.
     scopeKinds: hasPinReader(model.project),
     ...rightsDeclarationsOf(model),
-    ...registersOf(model, facts, (ref) =>
-      contracts.has(byRef.get(refKey(ref))?.id ?? "")
-    ),
+    ...registers,
+    ...reportSection(model, registers.registers ?? [], {
+      shapeOf: readShapeOf,
+      publicReadOf: (objectId, table) =>
+        publicReadOf(model, objectId, table).publicRead,
+    }),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
       if (contract === undefined) return []
@@ -846,7 +873,9 @@ function rightsOf(
 ): Pick<RuntimeObject, "rights"> {
   const { model } = facts
   const { contracts, objects } = model
-  const contract = contracts.rights.find((r) => r.objectId === objectId)
+  const contract = tableRights(contracts.rights).find(
+    (r) => r.objectId === objectId
+  )
   if (contract === undefined) return {}
   const main = command.table
   const carrierOf = (carrier: CarrierContract): CatalogRightsCarrier => {

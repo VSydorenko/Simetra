@@ -176,10 +176,9 @@ export interface ServiceTarget extends TargetOwner {
 }
 
 /** The part of a subset a reader's `apply` writes. */
-export interface ReaderTarget extends TargetOwner {
+export interface ReaderTarget extends IncludeOwner {
   readonly form: Form
   owned: Set<Key>
-  included: Map<ObjectName, Set<Key>>
   layout: readonly Key[]
   layoutSet: ReadonlySet<Key>
   strategy: "full" | "window" | undefined
@@ -228,6 +227,13 @@ export interface ReaderTarget extends TargetOwner {
    * repeats it; two pages rejected at the same epoch both see the fact, not a
    * change of the value.
    */
+  answerRejected: boolean
+}
+
+/** A view that owns the rows of its `include` targets. */
+export interface IncludeOwner extends TargetOwner {
+  included: Map<ObjectName, Set<Key>>
+  /** See {@link ReaderTarget.answerRejected}. */
   answerRejected: boolean
 }
 
@@ -389,7 +395,7 @@ function missed(
 export function applyIncluded(
   ctx: ReaderContext,
   scope: Scope,
-  s: ReaderTarget,
+  s: IncludeOwner,
   included: Included,
   readEpoch: number,
   keep = false
@@ -723,7 +729,7 @@ const sinceOf = (put: PutResult): number | undefined =>
   put.result === "rejected" ? put.since : undefined
 
 /** П15: the answer being applied cut the composition. */
-function requireSince(s: ReaderTarget, since: number | undefined) {
+function requireSince(s: IncludeOwner, since: number | undefined) {
   if (since === undefined) return
   requireConfirmation(s, since)
   s.answerRejected = true
@@ -738,7 +744,7 @@ function requireSince(s: ReaderTarget, since: number | undefined) {
  * tombstone.
  */
 function requireDropped(
-  s: ReaderTarget,
+  s: IncludeOwner,
   o: ObjectState,
   key: Key,
   put: PutResult

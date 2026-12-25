@@ -1,5 +1,5 @@
 import type { ObjectTable } from "simetra/model"
-import type { RightsContract } from "../contracts"
+import type { TableRightsContract } from "../contracts"
 import {
   judgedByRow,
   renderCondition,
@@ -29,7 +29,7 @@ export type RowQualifier = string
  * (`rowFreeGrants`).
  */
 export function rightsCheckPredicates(
-  contract: RightsContract,
+  contract: TableRightsContract,
   action: string,
   main: ObjectTable,
   row: RowQualifier,
@@ -50,7 +50,7 @@ export function rightsCheckPredicates(
  * `IF NOT (…)` пропустив би запис до сирого `42501` RLS.
  */
 export function rightsCheck(
-  contract: RightsContract,
+  contract: TableRightsContract,
   action: string,
   main: ObjectTable,
   row: RowQualifier,

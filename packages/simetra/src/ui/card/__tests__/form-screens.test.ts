@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
-import { createElement } from "react"
+import { createElement, type ReactElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { DataRuntime } from "simetra/data"
 import { DataRuntimeProvider } from "simetra/data/react"
@@ -10,24 +10,34 @@ import { failedWrite } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import {
   OBJECTS,
+  S,
   TASK,
   key,
   seed,
   settle,
+  task,
 } from "../../../data/store/__tests__/core-support"
+import {
+  grant,
+  readRow,
+  snapshotOf,
+} from "../../../data/store/__tests__/rights-support"
 import { createFakeSource } from "../../../data/store/testing/fake-source"
 import { serverEvents } from "../../../data/store/testing/server-events"
 import {
   createTestRuntime,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
+import { CommandFailure } from "../../../model/runtime"
 import { catalogRights } from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { MessagesProvider } from "../../messages"
 import { NavigationProvider } from "../../navigation"
 import { stubDialog } from "../../__tests__/dialog-stub"
+import { SelectedScopeProvider } from "../../selected-scope"
 import { CardHost } from "../card-host"
-import { openOwnScreen } from "./own-screen"
+import { NewCardHost } from "../new-card-host"
+import { openOwnNewScreen, openOwnScreen } from "./own-screen"
 
 // Один набір сценаріїв форми над двома екранами: стандартною карткою й власним
 // екраном застосунку. Оракул спільний — `run` на дроті й рядок сервера; з
@@ -54,8 +64,11 @@ interface Screen {
 
 type Open = (runtime: DataRuntime, catalog: ClientCatalog) => Screen
 
-const ownScreen: Open = (runtime) => {
-  const { frame, save, close } = openOwnScreen(runtime, TASK, K)
+const overForm = ({
+  frame,
+  save,
+  close,
+}: ReturnType<typeof openOwnScreen>): Screen => {
   closes.push(close)
   const actions = (): Record<Action, (() => boolean) | undefined> => {
     const { state, canSave, cancel, transfer, retry } = frame()
@@ -84,6 +97,16 @@ const ownScreen: Open = (runtime) => {
   }
 }
 
+const ownScreen: Open = (runtime) => overForm(openOwnScreen(runtime, TASK, K))
+const ownNewScreen: Open = (runtime, catalog) =>
+  overForm(
+    openOwnNewScreen(
+      runtime,
+      catalog.objects.find(({ id }) => id === task.id)!,
+      S
+    )
+  )
+
 const LABELS: Record<Action, MessageKey> = {
   save: "action.save",
   cancel: "action.cancel",
@@ -93,55 +116,65 @@ const LABELS: Record<Action, MessageKey> = {
 }
 const ACTIONS = Object.keys(LABELS) as Action[]
 
-const cardScreen: Open = (runtime, catalog) => {
-  const { container } = render(
-    createElement(
-      MessagesProvider,
-      { locale: "en" },
+const overHost =
+  (host: ReactElement): Open =>
+  (runtime, catalog) => {
+    const { container } = render(
       createElement(
-        CatalogProvider,
-        { catalog },
+        MessagesProvider,
+        { locale: "en" },
         createElement(
-          NavigationProvider,
-          {
-            adapter: {
-              openCard: vi.fn(),
-              openList: vi.fn(),
-              useExitGuard: () => {},
-            },
-          },
+          CatalogProvider,
+          { catalog },
           createElement(
-            DataRuntimeProvider,
-            { holder: createRuntimeHolder(runtime) },
-            createElement(CardHost, { object: TASK, id: K })
+            NavigationProvider,
+            {
+              adapter: {
+                openCard: vi.fn(),
+                openList: vi.fn(),
+                newCard: () => undefined,
+                useExitGuard: () => {},
+              },
+            },
+            createElement(
+              DataRuntimeProvider,
+              { holder: createRuntimeHolder(runtime) },
+              createElement(SelectedScopeProvider, { value: { org: S } }, host)
+            )
           )
         )
       )
     )
-  )
-  const input = (field: string) =>
-    container.querySelector<HTMLInputElement>(`[data-field="${field}"]`)
-  const button = (name: Action) =>
-    [...container.querySelectorAll("button")].find(
-      (b) =>
-        b.textContent === en[LABELS[name]] &&
-        b.getAttribute("aria-disabled") !== "true"
-    )
-  return {
-    value: (field) => input(field)?.value,
-    server: (field) =>
-      container.querySelector(`[data-server="${field}"]`)?.textContent ??
-      undefined,
-    type: (field, value) =>
-      act(() => void fireEvent.change(input(field)!, { target: { value } })),
-    offers: () => ACTIONS.filter((name) => button(name) !== undefined),
-    press: (name) => {
-      expect(button(name), name).toBeDefined()
-      act(() => void fireEvent.click(button(name)!))
-    },
+    const input = (field: string) =>
+      container.querySelector<HTMLInputElement>(`[data-field="${field}"]`)
+    const button = (name: Action) =>
+      [...container.querySelectorAll("button")].find(
+        (b) =>
+          b.textContent === en[LABELS[name]] &&
+          b.getAttribute("aria-disabled") !== "true"
+      )
+    return {
+      value: (field) => input(field)?.value,
+      server: (field) =>
+        container.querySelector(`[data-server="${field}"]`)?.textContent ??
+        undefined,
+      type: (field, value) =>
+        act(() => void fireEvent.change(input(field)!, { target: { value } })),
+      offers: () => ACTIONS.filter((name) => button(name) !== undefined),
+      press: (name) => {
+        expect(button(name), name).toBeDefined()
+        act(() => void fireEvent.click(button(name)!))
+      },
+    }
   }
-}
 
+const cardScreen = overHost(createElement(CardHost, { object: TASK, id: K }))
+const newCardScreen = overHost(createElement(NewCardHost, { object: TASK }))
+
+const NEW_SCREENS: [string, Open][] = [
+  ["стандартна картка", newCardScreen],
+  ["власний екран", ownNewScreen],
+]
 const SCREENS: [string, Open][] = [
   ["стандартна картка", cardScreen],
   ["власний екран", ownScreen],
@@ -157,9 +190,18 @@ afterEach(() => {
 
 const flush = () => act(async () => void (await settle()))
 
-async function opened(open: Open, screens = 1) {
-  const objects = OBJECTS.map((o) => ({ ...o, rights: catalogRights() }))
+async function opened(open: Open, screens = 1, title = "t1") {
+  const objects = OBJECTS.map((o) => ({
+    ...o,
+    rights: catalogRights({
+      actions: [
+        { action: "read", extents: [{ form: "any" }] },
+        { action: "create", extents: [{ form: "any" }] },
+      ],
+    }),
+  }))
   const fake = createFakeSource({ objects, epoch: EPOCH })
+  grant(fake, snapshotOf([readRow(S), readRow(S, { action: "create" })]))
   seed(fake, 1, 1)
   const made = createTestRuntime({
     fake,
@@ -172,10 +214,11 @@ async function opened(open: Open, screens = 1) {
     open(made.runtime, made.catalog)
   )
   await flush()
-  for (const screen of all) expect(screen.value("title")).toBe("t1")
+  for (const screen of all) expect(screen.value("title") ?? "").toBe(title)
   const events = serverEvents(made.runtime)
   return {
     all,
+    fake,
     screen: all[0]!,
     wire: made.wire,
     runtime: made.runtime,
@@ -352,5 +395,83 @@ describe.each(SCREENS)("форма наявного рядка: %s", (_, open) =
     expect(o.server()).toMatchObject({ title: "from a", notes: "body 1" })
     expect(b.value("notes")).toBe("from b")
     expect(b.offers()).toContain("transfer")
+  })
+})
+
+describe.each(NEW_SCREENS)("форма нового запису: %s", (_, open) => {
+  async function started() {
+    const o = await opened(open, 1, "")
+    const served = o.fake.server.run.bind(o.fake.server)
+    let lost = false
+    o.fake.server.run = async (request) => {
+      const { operation } = request as unknown as {
+        operation: { values: object }
+      }
+      // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
+      Object.assign(operation, { values: { notes: null, ...operation.values } })
+      const answer = await served(request)
+      if (!lost) return answer
+      lost = false
+      throw new CommandFailure({ code: "command.unavailable", fate: "unknown" })
+    }
+    /** Ключі всіх спроб створення. */
+    const keys = () =>
+      o.wire.calls.flatMap(({ request }) =>
+        request.type === "run" ? [(request.operation as { id: string }).id] : []
+      )
+    return {
+      ...o,
+      keys,
+      loseAnswer: () => void (lost = true),
+      row: () => o.fake.row(TASK, keys()[0]!)?.values,
+    }
+  }
+
+  it("«Зберегти» створює один рядок, і форма показує його", async () => {
+    const o = await started()
+    o.screen.type("title", "mine")
+    expect(o.screen.offers()).toEqual(["save", "cancel"])
+    o.screen.press("save")
+    await flush()
+    expect(o.keys()).toHaveLength(1)
+    expect(o.row()).toMatchObject({ title: "mine" })
+    expect(o.screen.value("title")).toBe("mine")
+  })
+
+  it("відповідь загублено, поле змінено: різницю видно, другого рядка немає", async () => {
+    const o = await started()
+    o.screen.type("title", "mine")
+    o.loseAnswer()
+    o.wire.hold = true
+    o.screen.press("save")
+    o.screen.type("title", "later")
+    await flush()
+    act(() => o.wire.release())
+    await flush()
+    expect(o.screen.value("title")).toBe("later")
+    expect(o.screen.server("title")).toBe("mine")
+    o.screen.press("transfer")
+    await flush()
+    expect(o.keys()).toHaveLength(1)
+    o.screen.press("save")
+    await flush()
+    expect(new Set(o.keys()).size).toBe(1)
+    expect(o.row()).toMatchObject({ title: "later" })
+  })
+
+  it("відмова: введене ціле, «Зберегти» шле той самий ключ", async () => {
+    const o = await started()
+    o.screen.type("title", "mine")
+    o.wire.replies.push(
+      failedWrite({ code: "command.busy", fate: "not_applied" })
+    )
+    o.screen.press("save")
+    await flush()
+    expect(o.screen.value("title")).toBe("mine")
+    o.screen.press("save")
+    await flush()
+    expect(new Set(o.keys()).size).toBe(1)
+    expect(o.keys()).toHaveLength(2)
+    expect(o.row()).toMatchObject({ title: "mine" })
   })
 })

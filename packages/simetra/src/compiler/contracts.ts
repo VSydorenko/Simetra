@@ -581,7 +581,12 @@ export function writesByCommandContract(rights: RightsContract): boolean {
 export interface RightsContract {
   objectId: string
   kindLabel: string
-  table: QualifiedName
+  /**
+   * Немає — вид без сховища (звіт): право судить сервер за міткою виду, а
+   * політик, тригерів і сигналів об'єкт не породжує. Кому таблиця потрібна,
+   * бере контракти з `tableRights`.
+   */
+  table?: QualifiedName
   /** Немає — об'єкт без скоупу. */
   scopeKindId?: string
   /**
@@ -629,6 +634,19 @@ export interface RightsContract {
    * і `withAction`, належить лише своєму рівню.
    */
   system?: RightsSystemCatalog
+}
+
+/** Контракт прав об'єкта з таблицею. */
+export type TableRightsContract = RightsContract & { table: QualifiedName }
+
+/**
+ * Контракти об'єктів з таблицею — єдине місце звуження: політики, тригери,
+ * ядра команд і сигнали беруть перелік звідси, а не перевіряють таблицю самі.
+ */
+export function tableRights(
+  rights: readonly RightsContract[]
+): TableRightsContract[] {
+  return rights.filter((c): c is TableRightsContract => c.table !== undefined)
 }
 
 /**

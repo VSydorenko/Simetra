@@ -63,18 +63,33 @@ export function conditionValueProblem(
   return value === undefined ? `${op} takes a value` : undefined
 }
 
-const conditionSchema = z
-  .strictObject({
-    attribute: z.string(),
-    op: z.enum(FILTER_OPERATORS),
-    value: z.unknown().optional(),
-  })
-  .superRefine((condition, ctx) => {
-    const message = conditionValueProblem(condition.op, condition.value)
-    if (message !== undefined) {
-      ctx.addIssue({ code: "custom", path: ["value"], message })
-    }
-  })
+/**
+ * The leaf of a filter tree with the operator rules of a read filter.
+ * `attribute` says what the leaf may name: an attribute of a read, a field of
+ * a report.
+ */
+export function filterConditionSchema(attribute: z.ZodType<string>) {
+  return z
+    .strictObject({
+      attribute,
+      op: z.enum(FILTER_OPERATORS),
+      value: z.unknown().optional(),
+    })
+    .superRefine((condition, ctx) => {
+      const message = conditionValueProblem(condition.op, condition.value)
+      if (message !== undefined) {
+        // Код бачить стадія 1 у файлах; `filterSchema` його не переносить.
+        ctx.addIssue({
+          code: "custom",
+          path: ["value"],
+          message,
+          params: { rule: "condition.value-invalid" },
+        })
+      }
+    })
+}
+
+const conditionSchema = filterConditionSchema(z.string())
 
 /**
  * Дерево `and`/`or`/`not` над листом: одна побудова для фільтра читання й

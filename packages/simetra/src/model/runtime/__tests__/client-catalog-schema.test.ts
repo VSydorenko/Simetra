@@ -54,7 +54,9 @@ function walk(
         down(child, at)
       }
       break
+    // Обгортки без власних ключів: судиться те, що всередині.
     case "optional":
+    case "nullable":
       down(def.innerType!)
       break
     case "array":

@@ -5,6 +5,7 @@ export * from "./errors"
 export * from "./limits"
 export * from "./session"
 export * from "./read"
+export * from "./report"
 export * from "./filter-operators"
 export * from "./filter-evaluator"
 export { sameFieldValue } from "./same-field-value"
@@ -12,6 +13,13 @@ export * from "./rights-snapshot"
 export * from "./keyset"
 export * from "./module"
 export * from "./catalog"
+export {
+  catalogEntryReportSchema,
+  runtimeReportSchema,
+  type CatalogEntryReport,
+  type CatalogReportFormula,
+  type RuntimeReport,
+} from "./catalog-report"
 export * from "./client-catalog"
 export * from "./interface-catalog"
 export * from "./values"

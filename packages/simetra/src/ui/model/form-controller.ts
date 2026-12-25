@@ -98,7 +98,12 @@ export interface FormState extends Pick<
   | "serverRead"
 > {
   readonly stage: FormStage
-  /** The key of the row, once the row is known to exist. */
+  /**
+   * The row is known to exist: a create that said so, or a row that was read.
+   * `false` in `final` — nobody knows whether the create wrote it.
+   */
+  readonly created: boolean
+  /** The key of the row, once the row is known to exist and its key is known. */
   readonly key: string | undefined
   /**
    * Records the changes as one transition and answers each by its place:
@@ -366,6 +371,7 @@ export function existingForm(
 
     const state: FormState = Object.freeze({
       stage: "existing",
+      created: true,
       key: snapshot.row?.key,
       state: view.state,
       unsent: view.unsent,

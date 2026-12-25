@@ -1,4 +1,8 @@
 import {
+  FILTER_OPERATORS,
+  GROUP_BY_MAX,
+  ORDER_BY_MAX,
+  SUM_MAX,
   OPERATOR_REASONS,
   PLATFORM_SCHEMA,
   PROVIDER_IDENTITY_SOURCES,
@@ -1130,6 +1134,24 @@ function kindTableVerbatimHint(p: Record<string, unknown>): {
   }
 }
 
+/** Що перевищило межу звіту, за ключем місця (`report.limits`). */
+const LIMITED_MEMBERS: Readonly<
+  Record<"en" | "uk", Readonly<Record<string, string>>>
+> = {
+  en: {
+    rows: "groups",
+    measures: "measures",
+    order: "order members",
+    aggregates: "different aggregates",
+  },
+  uk: {
+    rows: "груп",
+    measures: "показників",
+    order: "членів order",
+    aggregates: "різних агрегатів",
+  },
+}
+
 /**
  * Каталог текстів за кодом правила (спека П2 §8.4): англійські обов'язкові,
  * українські стоять поруч в одному записі. Тип `Record<RuleCode, …>` робить
@@ -1377,14 +1399,201 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Для null пишіть { "attribute": "x", "op": "isNull" }, для in — список, для решти операторів — один рядок, число чи логічне.',
     },
   },
+  "condition.operator-unknown": {
+    en: () => "A condition leaf names an operator the platform does not have",
+    uk: () => "Лист умови називає оператор, якого платформа не має",
+    hint: {
+      en: `Write "op" as one of ${FILTER_OPERATORS.join(", ")}.`,
+      uk: `Напишіть "op" одним із: ${FILTER_OPERATORS.join(", ")}.`,
+    },
+  },
   "condition.limits": {
     en: () =>
       "A condition tree exceeds 8 levels or 64 nodes (combinators included)",
     uk: () =>
       "Дерево умови перевищує 8 рівнів або 64 вузли (разом із and/or/not)",
     hint: {
-      en: "Flatten nested and/or/not or drop redundant conditions.",
-      uk: "Сплющіть вкладені and/or/not або приберіть зайві умови.",
+      en: "Flatten nested and/or/not or drop redundant conditions; the filters of a report variant are counted together, as one tree.",
+      uk: "Сплющіть вкладені and/or/not або приберіть зайві умови; відбори варіанта звіту рахуються разом, одним деревом.",
+    },
+  },
+  "report.name-unknown": {
+    en: (p) =>
+      p.declaredIn === undefined
+        ? `${p.owner} has no "${p.name}" in ${p.expected}`
+        : `"${p.name}" is declared in ${p.declaredIn} of ${p.owner}, and this place takes a name from ${p.expected}`,
+    uk: (p) =>
+      p.declaredIn === undefined
+        ? `${p.owner} не має "${p.name}" у ${p.expected}`
+        : `"${p.name}" оголошено в ${p.declaredIn} (${p.owner}), а це місце приймає ім'я з ${p.expected}`,
+    hint: {
+      // Зайняте в іншій колекції ім'я вдруге не оголосити
+      // (`identity.name-duplicate`).
+      en: (p) =>
+        `Every name in a report is a declared one of the right sort: ${p.known === undefined ? "" : `write one of ${p.known}, or `}${p.declaredIn === undefined ? `declare "${p.name}" in ${p.expected} of ${p.owner}` : `declare another name in ${p.expected} of ${p.owner} and write it here`}.`,
+      uk: (p) =>
+        `Кожне ім'я у звіті оголошене й потрібного роду: ${p.known === undefined ? "" : `пишіть одне з ${p.known} або `}${p.declaredIn === undefined ? `оголосіть "${p.name}" у ${p.expected} (${p.owner})` : `оголосіть у ${p.expected} (${p.owner}) інше ім'я й напишіть тут його`}.`,
+    },
+  },
+  "report.field-unknown": {
+    en: (p) =>
+      p.source === undefined
+        ? `The field takes "${p.name}", which is neither a dimension nor the scope carrier of ${p.owner}`
+        : `The field takes nothing from source "${p.source}"`,
+    uk: (p) =>
+      p.source === undefined
+        ? `Поле бере "${p.name}", а це не вимір і не носій скоупу ${p.owner}`
+        : `Поле нічого не бере з джерела "${p.source}"`,
+    hint: {
+      en: (p) =>
+        p.source !== undefined
+          ? `A field takes a dimension or the scope carrier of every source: add "${p.source}": "<dimension>" to from.`
+          : `A field takes only a dimension or the scope carrier (named by its scope kind) of the source: ${p.known === undefined ? "declare a dimension in the register first" : `write one of ${p.known} in from`}.`,
+      uk: (p) =>
+        p.source !== undefined
+          ? `Поле бере вимір або носій скоупу кожного джерела: додайте в from "${p.source}": "<вимір>".`
+          : `Поле бере лише вимір або носій скоупу джерела (його називає вид скоупу): ${p.known === undefined ? "спершу оголосіть вимір у регістрі" : `пишіть у from одне з ${p.known}`}.`,
+    },
+  },
+  "report.source-kind": {
+    en: (p) => `A report cannot read ${p.kind} "${p.name}"`,
+    uk: (p) => `Звіт не читає ${p.kind} "${p.name}"`,
+    hint: {
+      en: 'The source of a report is an accumulation register: set sources[].object to { "kind": "AccumulationRegister", "name": "<register>" }.',
+      uk: 'Джерело звіту — регістр накопичення: задайте в sources[].object { "kind": "AccumulationRegister", "name": "<регістр>" }.',
+    },
+  },
+  "report.source-scope": {
+    en: (p) =>
+      `The report has scope "${p.scope}" and its source ${p.name} has scope "${p.sourceScope}"`,
+    uk: (p) =>
+      `Скоуп звіту "${p.scope}", а скоуп його джерела ${p.name} — "${p.sourceScope}"`,
+    hint: {
+      en: (p) =>
+        `A scoped report reads a source of the same scope kind or an unscoped one: set "scope" of the report to "${p.sourceScope}" or to "none", or name another register.`,
+      uk: (p) =>
+        `Скоуплений звіт читає джерело того самого виду скоупу або нескоуплене: задайте "scope" звіту "${p.sourceScope}" чи "none" або назвіть інший регістр.`,
+    },
+  },
+  "report.field-type": {
+    en: (p) =>
+      `The field takes "${p.name}" of type ${p.type}, which cannot be grouped by`,
+    uk: (p) =>
+      `Поле бере "${p.name}" типу ${p.type}, а за ним групувати не можна`,
+    hint: {
+      en: 'A field is what a report groups and filters by, so its dimension takes "eq": no Bytes, Json, RichText or arrays. Take another dimension or remove the field.',
+      uk: 'За полем звіт групує й відбирає, тож його вимір приймає "eq": без Bytes, Json, RichText і масивів. Візьміть інший вимір або приберіть поле.',
+    },
+  },
+  "report.measure-value": {
+    en: (p) => `Register "${p.name}" has no value "${p.value}"`,
+    uk: (p) => `Регістр "${p.name}" не має значення "${p.value}"`,
+    hint: {
+      en: (p) => `Set "value" to one of ${p.values}.`,
+      uk: (p) => `Задайте "value" одним із: ${p.values}.`,
+    },
+  },
+  "report.name-reserved": {
+    en: (p) =>
+      `A measure cannot be named "${p.name}": it is a word of formulas`,
+    uk: (p) => `Показник не може зватися "${p.name}": це слово формул`,
+    hint: {
+      en: (p) =>
+        `A formula reads ${p.words} as its own words, without regard to case: rename the measure.`,
+      uk: (p) =>
+        `Формула читає ${p.words} як власні слова, без огляду на регістр: перейменуйте показник.`,
+    },
+  },
+  "report.formula-syntax": {
+    en: (p) =>
+      `Invalid formula at offset ${p.offset}: ${p.detail ?? "syntax error"}`,
+    uk: (p) =>
+      `Некоректна формула, зміщення ${p.offset}: ${p.detail ?? "синтаксична помилка"}`,
+    hint: {
+      en: 'A formula is arithmetic over the names of measures of this report: +, -, *, /, parentheses, a unary minus and numbers, for example "(closing - opening) / opening".',
+      uk: 'Формула — арифметика над іменами показників цього звіту: +, -, *, /, дужки, унарний мінус і числа, наприклад "(closing - opening) / opening".',
+    },
+  },
+  "report.formula-operation": {
+    en: (p) =>
+      `The formula has an operation a report does not take, at offset ${p.offset}`,
+    uk: (p) => `У формулі операція, якої звіт не приймає, зміщення ${p.offset}`,
+    hint: {
+      en: "A formula takes +, -, *, /, parentheses, a unary minus, numbers and names of measures; one side of * is a number, and the divisor is not a literal zero. Count anything else in the SQL of the application.",
+      uk: "Формула приймає +, -, *, /, дужки, унарний мінус, числа й імена показників; один бік * — число, а дільник — не літерал нуль. Решту рахуйте в SQL застосунку.",
+    },
+  },
+  "report.formula-cycle": {
+    en: (p) => `Measure "${p.name}" depends on itself`,
+    uk: (p) => `Показник "${p.name}" залежить від себе`,
+    hint: {
+      en: "A formula is computed from measures that are already computed: remove the name that leads back to this measure.",
+      uk: "Формула рахується з уже порахованих показників: приберіть ім'я, яке веде назад до цього показника.",
+    },
+  },
+  "report.formula-scale": {
+    en: () => "A formula with a division has no scale",
+    uk: () => "Формула з діленням не має scale",
+    hint: {
+      en: 'A quotient has no decimal places of its own: add "scale" to the measure, for example "scale": 4.',
+      uk: 'Частка не має власного числа знаків: додайте показнику "scale", наприклад "scale": 4.',
+    },
+  },
+  "report.source-count": {
+    en: () => "A report must have exactly one source",
+    uk: () => "Звіт має мати рівно одне джерело",
+    hint: {
+      en: "Leave one entry in sources; declare a second report for another register.",
+      uk: "Залиште в sources один запис; для іншого регістру оголосіть другий звіт.",
+    },
+  },
+  "report.rows-count": {
+    en: () => "A variant must have exactly one block of rows",
+    uk: () => "Варіант має мати рівно один блок рядків",
+    hint: {
+      en: 'Write rows as [{ "groups": [{ "field": "..." }] }]; an empty groups list gives the total only.',
+      uk: 'Пишіть rows як [{ "groups": [{ "field": "..." }] }]; порожній groups дає лише підсумок.',
+    },
+  },
+  "report.variant-empty": {
+    en: (p) =>
+      p.field === "measures"
+        ? "A variant shows no measures"
+        : "A report has no variants",
+    uk: (p) =>
+      p.field === "measures"
+        ? "Варіант не показує жодного показника"
+        : "Звіт не має жодного варіанта",
+    hint: {
+      en: "A report needs at least one variant with at least one measure: add it to variants[].measures.",
+      uk: "Звіту потрібен щонайменше один варіант зі щонайменше одним показником: додайте його в variants[].measures.",
+    },
+  },
+  "report.path-length": {
+    en: (p) =>
+      `The field takes a path through a dimension of source "${p.field ?? "?"}"`,
+    uk: (p) => `Поле бере з джерела "${p.field ?? "?"}" шлях через вимір`,
+    hint: {
+      en: 'A field names the dimension itself: write "from": { "<source>": "<dimension>" }, not a list.',
+      uk: 'Поле називає сам вимір: пишіть "from": { "<джерело>": "<вимір>" }, а не список.',
+    },
+  },
+  "report.limits": {
+    en: (p) =>
+      `A variant has too many ${LIMITED_MEMBERS.en[String(p.field)] ?? "members"}`,
+    uk: (p) =>
+      `Варіант перевищує межу ${LIMITED_MEMBERS.uk[String(p.field)] ?? "членів"}`,
+    hint: {
+      en: `A variant takes at most ${GROUP_BY_MAX} groups, ${SUM_MAX} measures (and as many different aggregates, those of its formulas included) and ${ORDER_BY_MAX} order members: remove the extra ones.`,
+      uk: `Варіант приймає щонайбільше груп: ${GROUP_BY_MAX}, показників: ${SUM_MAX} (і стільки ж різних агрегатів разом зі складниками формул), членів order: ${ORDER_BY_MAX}. Приберіть зайві.`,
+    },
+  },
+  "report.duplicate": {
+    en: (p) => `"${p.name ?? "?"}" is repeated in the variant`,
+    uk: (p) => `"${p.name ?? "?"}" повторюється у варіанті`,
+    hint: {
+      en: "Measures, group fields and order members are each listed once: remove the repeated entry.",
+      uk: "Показники, поля груп і члени order називають по одному разу: приберіть повторний запис.",
     },
   },
   "form.nesting": {
@@ -2922,9 +3131,13 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) => `${p.kind} "${p.name}" не оголошує свій скоуп`,
     hint: {
       en: (p) =>
-        `Once the project declares a scope kind, every scoped object sets "scope" to a kind name or "none".${p.kind === "CustomTable" ? ' With a kind name a CustomTable that is not the root also needs "scopeColumn": a uuid column that is the single column of a foreign key to the root key of the kind.' : ""}`,
+        p.choice === "readers"
+          ? `Set "scope" to choose who reads the report: a report for the employees of a scope names its kind, even over unscoped data; "none" leaves it to global roles.`
+          : `Once the project declares a scope kind, every scoped object sets "scope" to a kind name or "none".${p.kind === "CustomTable" ? ' With a kind name a CustomTable that is not the root also needs "scopeColumn": a uuid column that is the single column of a foreign key to the root key of the kind.' : ""}`,
       uk: (p) =>
-        `Щойно проєкт оголошує вид скоупу, кожен об'єкт задає "scope" як ім'я виду або "none".${p.kind === "CustomTable" ? ' З іменем виду CustomTable, що не є коренем, потребує ще "scopeColumn": колонки uuid, єдиної в зовнішньому ключі на ключ кореня виду.' : ""}`,
+        p.choice === "readers"
+          ? `Задайте "scope", щоб обрати, хто читає звіт: звіт для працівників скоупу називає його вид, навіть над нескоупленими даними; "none" лишає його глобальним ролям.`
+          : `Щойно проєкт оголошує вид скоупу, кожен об'єкт задає "scope" як ім'я виду або "none".${p.kind === "CustomTable" ? ' З іменем виду CustomTable, що не є коренем, потребує ще "scopeColumn": колонки uuid, єдиної в зовнішньому ключі на ключ кореня виду.' : ""}`,
     },
   },
   "scope.unknown-kind": {
@@ -3657,6 +3870,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "The platform keeps a copy of every rights carrier in each tabular section and of a path carrier in the object row under this name; rename the attribute that takes it.",
       uk: "Платформа тримає копію кожного носія прав у кожній ТЧ, а носія через шлях — і в рядку об'єкта, під цим ім'ям; перейменуйте реквізит, що його займає.",
+    },
+  },
+  "rights.check-not-row": {
+    en: (p) =>
+      `The check of ${p.function} names action "${p.action}" of ${p.kind} "${p.object}", which has no rows to judge`,
+    uk: (p) =>
+      `Перевірка ${p.function} називає дію "${p.action}" об'єкта ${p.kind} "${p.object}", який не має рядків, тож судити нічого`,
+    hint: {
+      en: "The check of an SQL function judges a row of a table; the right to open a report is judged by the server when the report runs. Name in check the object whose rows the function touches and an action of that object, or remove check and make the function SECURITY INVOKER.",
+      uk: "Перевірка SQL-функції судить рядок таблиці; право відкрити звіт судить сервер, коли звіт формують. Назвіть у check об'єкт, рядків якого торкається функція, і дію цього об'єкта, або приберіть check і зробіть функцію SECURITY INVOKER.",
     },
   },
   "rights.carrier-path-adopted": {

@@ -1333,3 +1333,29 @@ describe("answerOf: the four answers", () => {
     expect(answerOf(answer)).toBe(expected)
   })
 })
+
+describe("can: a report use row", () => {
+  // Дія `use` звіту приходить у тому самому знімку, що й права об'єктів, а
+  // відповідь об'єкта тримає лише порівняння мітки.
+  const use = row({ action: "use", object: "stock_flow" })
+  const global = row({
+    action: "use",
+    object: "platform_flow",
+    level: "global",
+    scope: null,
+  })
+
+  it.each(["read", "update", "use"])(
+    "leaves the %s answer of existing objects",
+    (action) => {
+      const before = snap([row()])
+      const after = snap([row(), use, global])
+      for (const entry of [scoped(), unscoped()]) {
+        const options = { scope: SCOPE }
+        expect(can(after, action, entry, options)).toBe(
+          can(before, action, entry, options)
+        )
+      }
+    }
+  )
+})
