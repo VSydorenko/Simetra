@@ -183,6 +183,12 @@ export interface DraftFacts extends ShowFacts {
   readonly editable: boolean
   /** The status of the draft's own mutation, while it holds one. */
   readonly own: MutationStatus | undefined
+  /**
+   * The edits differ from a row that may or may not come from this draft: a
+   * `conflict` no mutation of the journal stands for. Such a draft has no base
+   * until the user accepts the row.
+   */
+  readonly clash?: boolean
 }
 
 /** The actions the core gives on the mutation a draft shows; no values of the row. */
@@ -301,12 +307,40 @@ function mutationActions(mutation: ShownMutation | undefined): DraftActions {
   }
 }
 
+/** What to say about the values of `draft` after the refusal `failure`. */
+export function problemsOf(
+  draft: Draft,
+  failure: CardWriteError | undefined
+): {
+  readonly fieldErrors: Readonly<Record<string, CommandError>>
+  readonly error: CardWriteError | undefined
+  /** An entered value the codec refused: nothing can be sent. */
+  readonly codec: boolean
+} {
+  const codecErrors: Record<string, CommandError> = {}
+  for (const [name, { error }] of Object.entries(draft.fields))
+    if (error !== undefined) codecErrors[name] = error
+  const codec = Object.keys(codecErrors).length > 0
+  // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
+  if (failure?.code !== "command.invalid" || failure.pathKind !== "attribute")
+    return { fieldErrors: codecErrors, error: failure, codec }
+  // Правка після спроби знімає проблему поля з показу: сервер судив не її.
+  const { path } = failure
+  if ((draft.fields[path]?.revision ?? 0) > draft.sent)
+    return { fieldErrors: codecErrors, error: undefined, codec }
+  return {
+    fieldErrors: { [path]: failure, ...codecErrors },
+    error: failure,
+    codec,
+  }
+}
+
 /** The view of `draft` over `facts`; every value it gives comes through {@link DraftView.shown}. */
 export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   const { row, editable, own } = facts
   const edits = Object.keys(draft.fields).length > 0
   const mutation = shownMutation(own, row, edits)
-  const attempt = mutationState(mutation)
+  const attempt = facts.clash === true ? "conflict" : mutationState(mutation)
   const actions = mutationActions(mutation)
   // Єдина перевірка показу: сховане правами не потрапляє в DOM навіть
   // значенням чернетки, тож усе, що показує картка, виводиться звідси.
@@ -316,22 +350,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
 
   const failure: CardWriteError | undefined =
     mutation !== undefined && "error" in mutation ? mutation.error : undefined
-  const codecErrors: Record<string, CommandError> = {}
-  for (const [name, { error }] of Object.entries(draft.fields))
-    if (error !== undefined) codecErrors[name] = error
-  // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
-  // Правка після спроби знімає проблему поля з показу: сервер судив не її.
-  const field =
-    failure?.code === "command.invalid" && failure.pathKind === "attribute"
-      ? failure.path
-      : undefined
-  const corrected =
-    field !== undefined && (draft.fields[field]?.revision ?? 0) > draft.sent
-  const serverErrors =
-    field === undefined || failure?.code !== "command.invalid" || corrected
-      ? {}
-      : { [field]: failure }
-
+  const problems = problemsOf(draft, failure)
   const state: CardDraftState = show.state === "shown" ? attempt : show.state
 
   const edited = new Set(purged ? [] : Object.keys(draft.fields))
@@ -346,7 +365,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
   // Охорона кожного нового запису чернетки. `editable` уже несе `removed`,
   // `hidden`, застарілий рядок і несумісний клієнт; кодек лишається фактом
   // самої чернетки.
-  const canWrite = editable && Object.keys(codecErrors).length === 0
+  const canWrite = editable && !problems.codec
   const canSave =
     dirty &&
     (state === "idle" || state === "failed") &&
@@ -368,10 +387,10 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
     values:
       shown === undefined ? {} : { ...shown.values, ...draftValues(draft) },
     edited,
-    fieldErrors: shown === undefined ? {} : { ...serverErrors, ...codecErrors },
-    ...(shown === undefined || failure === undefined || corrected
+    fieldErrors: shown === undefined ? {} : problems.fieldErrors,
+    ...(shown === undefined || problems.error === undefined
       ? {}
-      : { error: failure }),
+      : { error: problems.error }),
     canSave,
     // У `saving` версію міг підняти власний запис; `conflict` каже це сам.
     storeAhead: newer && state !== "conflict" && state !== "saving",

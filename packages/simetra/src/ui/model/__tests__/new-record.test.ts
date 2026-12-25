@@ -1,0 +1,540 @@
+import { describe, expect, it } from "vitest"
+import type { CardSnapshot, Mutation, RereadAnswer } from "simetra/data"
+import type { CatalogEntry, CommandError } from "simetra/model"
+import {
+  createFormController,
+  type FormController,
+  type FormStage,
+} from "simetra/ui/model"
+import { DataError, what } from "../../../data/errors"
+import { catalogEntry } from "../../../model/runtime/__tests__/entries"
+import {
+  HIDDEN,
+  PURGED,
+  REMOVED,
+  fakeReader,
+  fakeWriter,
+  live,
+  snapshot,
+} from "./form-ports"
+
+// Миті нового запису, яких сервер фейка сам не дає: читання, що ще триває,
+// стара порожня картка, відкликаний доступ. Порти фейкові; рядок сервера й
+// кількість записів судить `new-record-core.test.ts`.
+
+const SCOPE = "00000000-0000-4000-8000-0000000000b1"
+const EMPTY = snapshot(undefined, { status: "ready" })
+const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
+
+function opened(entry: CatalogEntry = catalogEntry()) {
+  const reader = fakeReader()
+  reader.set(EMPTY)
+  const answers: ((answer: RereadAnswer) => void)[] = []
+  const writer = fakeWriter()
+  const keys: (string | undefined)[] = []
+  const form = createFormController({
+    target: { new: true, entry, scope: SCOPE },
+    open: () => ({
+      ...reader,
+      reread: () => new Promise((resolve) => void answers.push(resolve)),
+    }),
+    writer: {
+      update: (values, base) => writer.update(values, base),
+      create(key, values): Mutation {
+        keys.push(key)
+        return writer.update({ ...values }, { expectedVersion: 0 })
+      },
+      defaults: () => ({ status: "Open" }),
+    },
+  })
+  const states: ReturnType<FormController["getState"]>[] = []
+  const release = form.subscribe(() => void states.push(form.getState()))
+  /** Відповідає на останнє повторне читання над знімком `shown`. */
+  const read = async (answer: RereadAnswer, shown?: CardSnapshot) => {
+    if (shown !== undefined) reader.show(shown)
+    answers.at(-1)!(answer)
+    await Promise.resolve()
+    await Promise.resolve()
+  }
+  return { reader, writer, form, keys, states, answers, read, release }
+}
+type Opened = ReturnType<typeof opened>
+
+const type = (form: FormController, field: string, value: unknown) =>
+  expect(form.getState().change([{ field, value }])).toEqual(["ok"])
+
+/** Запис створено, рядка ще не прочитано. */
+async function created(version: number | undefined = 1): Promise<Opened> {
+  const o = opened()
+  type(o.form, "title", "sent")
+  o.form.save()
+  await o.writer.attempts[0]!.succeed(version)
+  expect(o.form.getState()).toMatchObject({
+    stage: "checking",
+    state: "idle",
+    key: expect.any(String),
+    values: { title: "sent", org: SCOPE },
+    canSave: false,
+  })
+  return o
+}
+/** Наслідок спроби невідомий, рядка ще не прочитано. */
+async function lost(): Promise<Opened> {
+  const o = opened()
+  type(o.form, "title", "sent")
+  o.form.save()
+  await o.writer.attempts[0]!.refuse("unknown", LOST)
+  expect(o.form.getState()).toMatchObject({ stage: "checking", key: undefined })
+  return o
+}
+
+/*
+ * Наслідок × чернетка змінилась × що сказало читання. Запис без випадку не
+ * компілюється: пропущена клітинка — невирішена доля введеного.
+ */
+type Outcome = "ok" | "unknown"
+type Edited = "та сама" | "змінена"
+type Read = "рядок" | "немає" | "не прочитано"
+interface Cell {
+  readonly stage: FormStage
+  readonly state: string
+  readonly title: unknown
+  readonly canSave: boolean
+  readonly risk: string
+}
+const TABLE: Record<Outcome, Record<Edited, Record<Read, Cell>>> = {
+  ok: {
+    "та сама": {
+      рядок: {
+        stage: "existing",
+        state: "idle",
+        title: "server",
+        canSave: false,
+        risk: "nothing",
+      },
+      немає: {
+        stage: "final",
+        state: "idle",
+        title: undefined,
+        canSave: false,
+        risk: "nothing",
+      },
+      "не прочитано": {
+        stage: "checking",
+        state: "idle",
+        title: "sent",
+        canSave: false,
+        risk: "nothing",
+      },
+    },
+    змінена: {
+      рядок: {
+        stage: "existing",
+        state: "idle",
+        title: "later",
+        canSave: true,
+        risk: "unsaved",
+      },
+      немає: {
+        stage: "final",
+        state: "idle",
+        title: "later",
+        canSave: false,
+        risk: "unsaved",
+      },
+      "не прочитано": {
+        stage: "checking",
+        state: "idle",
+        title: "later",
+        canSave: false,
+        risk: "unsaved",
+      },
+    },
+  },
+  unknown: {
+    "та сама": {
+      рядок: {
+        stage: "existing",
+        state: "idle",
+        title: "server",
+        canSave: false,
+        risk: "nothing",
+      },
+      немає: {
+        stage: "new",
+        state: "failed",
+        title: "sent",
+        canSave: true,
+        risk: "unsaved",
+      },
+      "не прочитано": {
+        stage: "checking",
+        state: "unknown",
+        title: "sent",
+        canSave: false,
+        risk: "unsaved",
+      },
+    },
+    змінена: {
+      рядок: {
+        stage: "existing",
+        state: "conflict",
+        title: "later",
+        canSave: false,
+        risk: "unsaved",
+      },
+      немає: {
+        stage: "new",
+        state: "failed",
+        title: "later",
+        canSave: true,
+        risk: "unsaved",
+      },
+      "не прочитано": {
+        stage: "checking",
+        state: "unknown",
+        title: "later",
+        canSave: false,
+        risk: "unsaved",
+      },
+    },
+  },
+}
+const CELLS = Object.entries(TABLE).flatMap(([outcome, edits]) =>
+  Object.entries(edits).flatMap(([edited, reads]) =>
+    Object.entries(reads).map(
+      ([read, cell]) => [outcome, edited, read, cell] as const
+    )
+  )
+)
+
+describe("наслідок першої спроби", () => {
+  it.each(CELLS)(
+    "%s, чернетка %s, рядок: %s",
+    async (outcome, edited, read, cell) => {
+      const o = opened()
+      type(o.form, "title", "sent")
+      o.form.save()
+      if (edited === "змінена") type(o.form, "title", "later")
+      if (outcome === "ok") await o.writer.attempts[0]!.succeed(1)
+      else await o.writer.attempts[0]!.refuse("unknown", LOST)
+      expect(o.answers).toHaveLength(1)
+      if (read === "не прочитано") await o.read("not-read")
+      else await o.read("read", read === "рядок" ? snapshot(live(1)) : EMPTY)
+      const { stage, state, values, canSave, reread } = o.form.getState()
+      expect({
+        stage,
+        state,
+        title: values.title,
+        canSave,
+        risk: o.form.atRisk(),
+      }).toEqual(cell)
+      expect(reread !== undefined).toBe(read === "не прочитано")
+      // Жодного запису, якого людина не просила.
+      expect(o.writer.attempts).toHaveLength(1)
+    }
+  )
+})
+
+describe("запис створено, рядка ще не прочитано", () => {
+  it.each([
+    ["порожня", EMPTY],
+    ["removed", snapshot(REMOVED)],
+  ])("стара %s картка введеного не стирає", async (_, old) => {
+    const o = await created()
+    type(o.form, "notes", "typed")
+    o.reader.show(old)
+    expect(o.form.getState()).toMatchObject({
+      stage: "checking",
+      values: { title: "sent", notes: "typed" },
+    })
+    await o.read("read", snapshot(live(1)))
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      values: { notes: "typed" },
+      base: { version: 1 },
+    })
+  })
+
+  it("доступ відкликано до першого «прочитано»: у тому самому сповіщенні значень немає", async () => {
+    const o = await created()
+    type(o.form, "notes", "typed")
+    const before = o.states.length
+    o.reader.show(PURGED)
+    const after = o.states.slice(before)
+    expect(after).toHaveLength(1)
+    expect(after[0]).toMatchObject({
+      state: "purged",
+      values: {},
+      edited: new Set(),
+      canSave: false,
+    })
+    expect(o.form.atRisk()).toBe("nothing")
+  })
+
+  it("hidden ховає значення одразу й нічого не стирає; форма не кінцева", async () => {
+    const o = await created()
+    type(o.form, "notes", "typed")
+    o.reader.show(snapshot(HIDDEN))
+    expect(o.form.getState()).toMatchObject({ state: "hidden", values: {} })
+    expect(o.form.getState().change([{ field: "notes", value: "x" }])).toEqual([
+      "hidden",
+    ])
+    await o.read("read")
+    expect(o.form.getState()).toMatchObject({ stage: "existing", values: {} })
+    o.reader.show(snapshot(live(1)))
+    expect(o.form.getState().values).toMatchObject({ notes: "typed" })
+  })
+
+  it("чужа зміна до «прочитано»: база — власний запис, тож форма попереджає", async () => {
+    const o = await created(1)
+    type(o.form, "notes", "typed")
+    await o.read("read", snapshot(live(2)))
+    expect(o.form.getState()).toMatchObject({
+      base: { version: 1 },
+      storeAhead: true,
+    })
+    o.form.save()
+    expect(o.writer.attempts[1]!.base).toEqual({ expectedVersion: 1 })
+  })
+
+  it("версії запису не дано, а правки є: конфлікт, базу ставить лише людина", async () => {
+    const o = opened()
+    type(o.form, "title", "sent")
+    o.form.save()
+    await o.writer.attempts[0]!.succeed()
+    type(o.form, "notes", "typed")
+    await o.read("read", snapshot(live(3)))
+    expect(o.form.getState()).toMatchObject({
+      state: "conflict",
+      serverRead: true,
+      canSave: false,
+      base: undefined,
+      edited: new Set(["notes"]),
+    })
+    // Чергова правка бази не дає.
+    type(o.form, "title", "more")
+    expect(o.form.getState()).toMatchObject({
+      state: "conflict",
+      base: undefined,
+    })
+    expect(o.form.getState().transfer?.()).toBe(true)
+    expect(o.form.getState()).toMatchObject({
+      state: "idle",
+      base: { version: 3 },
+      canSave: true,
+    })
+    expect(o.writer.attempts).toHaveLength(1)
+  })
+
+  it("«Взяти серверне» знімає розбіжність разом із правками", async () => {
+    const o = opened()
+    o.form.save()
+    await o.writer.attempts[0]!.succeed()
+    type(o.form, "notes", "typed")
+    await o.read("read", snapshot(live(3)))
+    expect(o.form.getState().cancel?.()).toBe(true)
+    expect(o.form.getState()).toMatchObject({
+      state: "idle",
+      edited: new Set(),
+    })
+  })
+
+  it("поле, яке пише лише create, після відправлення не приймається", async () => {
+    const entry = catalogEntry()
+    const o = opened({
+      ...entry,
+      attributes: entry.attributes.map((a) =>
+        a.name === "title" ? { ...a, update: false } : a
+      ),
+    })
+    type(o.form, "title", "sent")
+    const seen = o.form.getState()
+    o.form.save()
+    for (const state of [seen, o.form.getState()])
+      expect(state.change([{ field: "title", value: "x" }])).toEqual(["fixed"])
+    await o.writer.attempts[0]!.refuse("failed", {
+      code: "command.busy",
+      fate: "not_applied",
+    })
+    type(o.form, "title", "again")
+  })
+
+  it("введення зі старого стану форма приймає й після читання", async () => {
+    const o = await created()
+    const seen = o.form.getState()
+    await o.read("read", snapshot(live(1)))
+    expect(seen.change([{ field: "notes", value: "late" }])).toEqual(["ok"])
+    expect(o.form.getState()).toMatchObject({
+      base: { version: 1 },
+      values: { notes: "late" },
+    })
+  })
+})
+
+describe("наслідок невідомий", () => {
+  it("рядок знайдено: відмову з журналу знято після того, як форма взяла рядок, одним сповіщенням", async () => {
+    const o = await lost()
+    const before = o.states.length
+    o.reader.set(snapshot(live(1)))
+    await o.read("read")
+    expect(o.states.slice(before)).toHaveLength(1)
+    expect(o.writer.attempts[0]!.acted).toEqual(["dismiss"])
+  })
+
+  it("рядок схований: чия це версія, ще не видно — форма чекає, введене ціле", async () => {
+    const o = await lost()
+    await o.read("read", snapshot(HIDDEN))
+    expect(o.form.getState()).toMatchObject({
+      stage: "checking",
+      state: "hidden",
+      values: {},
+      canSave: false,
+    })
+    o.reader.show(EMPTY)
+    expect(o.form.getState()).toMatchObject({
+      stage: "new",
+      values: { title: "sent" },
+    })
+  })
+
+  it("друга спроба з іншою відмовою: рядка немає — показано її проблему", async () => {
+    const o = await lost()
+    await o.read("read", EMPTY)
+    type(o.form, "title", "second")
+    expect(o.form.save()).toBe(true)
+    expect(o.keys[1]).toBe(o.keys[0])
+    // Невідому заступає сама спроба: дій її форма не кличе.
+    expect(o.writer.attempts[0]!.acted).toEqual([])
+    const problem: CommandError = {
+      code: "command.invalid",
+      path: "title",
+      pathKind: "attribute",
+      fate: "not_applied",
+    }
+    await o.writer.attempts[1]!.refuse("failed", problem)
+    expect(o.form.getState()).toMatchObject({
+      stage: "checking",
+      canSave: false,
+    })
+    await o.read("read", EMPTY)
+    expect(o.form.getState()).toMatchObject({
+      stage: "new",
+      state: "failed",
+      error: problem,
+      fieldErrors: { title: problem },
+      values: { title: "second" },
+      canSave: true,
+    })
+  })
+
+  it("знайдений рядок після двох спроб: у правках кожна різниця, також початкове значення", async () => {
+    const o = await lost()
+    await o.read("read", EMPTY)
+    o.form.save()
+    await o.writer.attempts[1]!.refuse("unknown", LOST)
+    await o.read(
+      "read",
+      snapshot(live(4, { title: "theirs", status: "Closed", org: SCOPE }))
+    )
+    expect(o.form.getState()).toMatchObject({
+      state: "conflict",
+      edited: new Set(["title", "status"]),
+      values: { title: "sent", status: "Open" },
+    })
+  })
+
+  it("доля «записано»: лише читання; рядка не видно — форма кінцева", async () => {
+    const o = opened()
+    type(o.form, "title", "sent")
+    o.form.save()
+    await o.writer.attempts[0]!.refuse("unknown", {
+      code: "command.internal",
+      fate: "applied",
+    })
+    expect(o.form.getState()).toMatchObject({
+      stage: "checking",
+      key: expect.any(String),
+      canSave: false,
+    })
+    await o.read("read", EMPTY)
+    expect(o.form.getState()).toMatchObject({ stage: "final", canSave: false })
+    expect(o.form.save()).toBe(false)
+  })
+})
+
+describe("відмова до сервера", () => {
+  it.each([
+    ["refused", new DataError("data.journal-full", what`full`)],
+    ["dropped", new DataError("data.mutation-erased", what`erased`)],
+  ] as const)("%s лишає введене й дає зберегти знову", async (_, error) => {
+    const o = opened()
+    type(o.form, "title", "sent")
+    o.form.save()
+    await o.writer.attempts[0]!.refuse(
+      "failed",
+      error as unknown as CommandError
+    )
+    expect(o.form.getState()).toMatchObject({
+      stage: "new",
+      state: "failed",
+      values: { title: "sent" },
+      canSave: true,
+    })
+  })
+
+  it("«Скасувати» знімає відмову й повертає початкові значення; скоуп лишається", async () => {
+    const o = opened()
+    type(o.form, "title", "sent")
+    o.form.save()
+    await o.writer.attempts[0]!.refuse("failed", {
+      code: "command.busy",
+      fate: "not_applied",
+    })
+    const seen = o.form.getState()
+    expect(seen.cancel?.()).toBe(true)
+    expect(seen.cancel?.()).toBe(false)
+    expect(o.writer.attempts[0]!.acted).toEqual(["cancel"])
+    expect(o.form.getState()).toMatchObject({
+      state: "idle",
+      values: { status: "Open", org: SCOPE },
+      edited: new Set(),
+    })
+  })
+})
+
+describe("підписники", () => {
+  it("перевірка йде й без екрана, а картки після неї ніхто не тримає", async () => {
+    const o = opened()
+    o.form.save()
+    o.release()
+    await o.writer.attempts[0]!.succeed(1)
+    expect(o.reader.held()).toBe(1)
+    await o.read("read", snapshot(live(1)))
+    expect(o.reader.held()).toBe(0)
+    expect(o.form.getState().stage).toBe("existing")
+    const release = o.form.subscribe(() => {})
+    expect(o.reader.held()).toBe(1)
+    release()
+    expect(o.reader.held()).toBe(0)
+  })
+
+  it("об'єкт зі скоупом без скоупу: помилка викликача називає виправлення", () => {
+    const { writer } = opened()
+    expect(() =>
+      createFormController({
+        target: { new: true, entry: catalogEntry() },
+        open: () => {
+          throw new Error("not opened")
+        },
+        writer: {
+          update: writer.update,
+          create: () => {
+            throw new Error("not sent")
+          },
+          defaults: () => ({}),
+        },
+      })
+    ).toThrow(/ui\.new-record-scope-missing/)
+  })
+})

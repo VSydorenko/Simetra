@@ -1,0 +1,558 @@
+import {
+  mutationStatus,
+  onMutationStatus,
+  type CardReader,
+  type Mutation,
+} from "simetra/data"
+import { scopeFieldOf, type CatalogEntry } from "simetra/model"
+import {
+  draftBase,
+  draftValues,
+  freshDraft,
+  mutationState,
+  problemsOf,
+  reduceDraft,
+  type CardDraftState,
+  type Draft,
+  type DraftBase,
+  type DraftEvent,
+} from "./draft"
+import { atRisk } from "./exit"
+import {
+  existingForm,
+  type ExistingForm,
+  type FormAnswer,
+  type FormChange,
+  type FormController,
+  type FormReader,
+  type FormStage,
+  type FormState,
+  type FormWriter,
+} from "./form-controller"
+
+type Values = Readonly<Record<string, unknown>>
+
+/** What the form of a new record creates. */
+export interface NewRecordTarget {
+  readonly new: true
+  /** The object, as the client catalog describes it. */
+  readonly entry: CatalogEntry
+  /**
+   * The key of the scope the record is created in. The form keeps it whatever
+   * the user selects later, shows it in `values` and sends exactly it. Required
+   * for an object that belongs to a scope; a scope kind root and an object
+   * without a scope take none.
+   */
+  readonly scope?: string
+}
+
+/** How the form of a new record writes. */
+export interface NewRecordWriter extends FormWriter {
+  /**
+   * `create` of a data writer; `key` goes as `options.key`, `undefined` only for
+   * a scope kind root, whose key the server gives.
+   */
+  create(key: string | undefined, values: Values): Mutation
+  /** `defaults` of a data writer: the initial values. */
+  defaults(): Values
+}
+
+/** The ports of a new record. */
+export interface NewRecordPorts {
+  readonly target: NewRecordTarget
+  /**
+   * A `cardReader` of `simetra/data` for the row of `key`. The form calls it
+   * once, after an attempt: before it there is nothing to read.
+   */
+  open(key: string): FormReader & Pick<CardReader, "reread">
+  readonly writer: NewRecordWriter
+}
+
+type RowReader = ReturnType<NewRecordPorts["open"]>
+
+/** Where the record is; the transitions are the table of the spec §5.9 «Новий запис». */
+type Phase =
+  | { readonly stage: "new" }
+  | {
+      readonly stage: "checking"
+      readonly key: string
+      readonly reader: RowReader
+      /** The row was created for sure; otherwise the read has to tell. */
+      readonly created: boolean
+      /** `answered` — a read started after the attempt is applied. */
+      readonly read: "reading" | "failed" | "answered"
+    }
+  | { readonly stage: "existing"; readonly form: ExistingForm }
+  | {
+      readonly stage: "final"
+      readonly key?: string
+      /** The runtime was closed or the access withdrawn: nothing is shown. */
+      readonly purged?: true
+    }
+
+/** The form of a new record; once the row is read it is the form of that row. */
+export function newRecord(ports: NewRecordPorts): FormController {
+  const { target, open, writer } = ports
+  const { entry, scope } = target
+  const scopeField = scopeFieldOf(entry)
+  const root = scopeField !== undefined && scopeField === entry.keyName
+  const carrier = root ? undefined : scopeField
+  if (carrier !== undefined && scope === undefined)
+    throw new TypeError(
+      `createFormController: the new record of "${entry.kind}.${entry.name}" has no scope. ` +
+        "A record of an object that belongs to a scope is created in one scope, fixed when the form opens. " +
+        "Pass its key as target.scope, or do not offer the form while no scope is chosen. (ui.new-record-scope-missing)"
+    )
+  // Один ключ на всі спроби: первинний ключ не дасть другого рядка, хоч би чим
+  // скінчилась перша.
+  const key: string | undefined = root ? undefined : crypto.randomUUID()
+  const initial: Values = {
+    ...writer.defaults(),
+    ...(carrier === undefined ? {} : { [carrier]: scope }),
+  }
+  const updatable = new Set(
+    entry.attributes.filter((a) => a.update).map((a) => a.name)
+  )
+
+  let phase: Phase = { stage: "new" }
+  let draft = freshDraft(0)
+  // Що стоїть під правками: початкові значення, а після успіху — послані.
+  let under = initial
+  let own: Mutation | undefined
+  // Відповідь власної спроби вже розібрано; доти її стан показувати рано:
+  // невідома відмова на мить виглядала б як звичайна.
+  let judged = true
+  // Якась спроба могла записати рядок, і доказу протилежного немає.
+  let unsure = false
+  let attempts = 0
+  /** The version the own create left; the base of the edits made after it. */
+  let created: DraftBase | undefined
+  const listeners = new Set<() => void>()
+
+  const statusNow = () => own && mutationStatus(own)
+  const apply = (event: DraftEvent) => {
+    draft = reduceDraft(draft, event)
+  }
+
+  let version = 0
+  let last:
+    { readonly by: readonly unknown[]; readonly state: FormState } | undefined
+  function getState(): FormState {
+    if (phase.stage === "existing") return phase.form.getState()
+    const card =
+      phase.stage === "checking" ? phase.reader.getSnapshot() : undefined
+    const by = [
+      phase,
+      draft,
+      version,
+      statusNow(),
+      card?.row?.state,
+      card?.status === "purged",
+    ]
+    if (last === undefined || by.some((fact, i) => fact !== last!.by[i]))
+      last = { by, state: stateOf(phase) }
+    return last.state
+  }
+
+  let depth = 0
+  let heard: FormState | undefined
+  function transition<T>(run: () => T): T {
+    depth++
+    try {
+      return run()
+    } finally {
+      depth--
+      emit()
+    }
+  }
+  function emit() {
+    if (depth > 0 || listeners.size === 0) return
+    const state = getState()
+    if (state === heard) return
+    heard = state
+    for (const listener of [...listeners]) listener()
+  }
+
+  let unwatch: (() => void) | undefined
+  let release: (() => void) | undefined
+  let held: object | undefined
+  // Картку тримає екран, а доки йде перевірка — вона сама: без підписника
+  // відповідь читання нічого не довела б.
+  function follow() {
+    unwatch?.()
+    unwatch =
+      own === undefined || listeners.size === 0
+        ? undefined
+        : onMutationStatus(own, emit)
+    const next =
+      phase.stage === "existing"
+        ? listeners.size > 0
+          ? phase.form
+          : undefined
+        : phase.stage === "checking" &&
+            (listeners.size > 0 || phase.read === "reading")
+          ? phase.reader
+          : undefined
+    if (next === held) return
+    held = next
+    const before = release
+    release = next?.subscribe(() => {
+      look()
+      emit()
+    })
+    before?.()
+  }
+  function enterPhase(next: Phase) {
+    phase = next
+    follow()
+  }
+  function hold(mutation: Mutation | undefined) {
+    own = mutation
+    version++
+    follow()
+  }
+
+  /** Takes the own refusal out of the journal: its fate is settled. */
+  function forget() {
+    const status = statusNow()
+    hold(undefined)
+    if (status === undefined) return
+    if ("dismiss" in status) status.dismiss()
+    else if ("cancel" in status) status.cancel?.()
+  }
+
+  function purge() {
+    apply({ type: "reset" })
+    under = {}
+    hold(undefined)
+    enterPhase({ stage: "final", purged: true })
+  }
+
+  async function read(from: Omit<Phase & { stage: "checking" }, "read">) {
+    const reading = { ...from, read: "reading" } as const
+    enterPhase(reading)
+    const answer = await from.reader.reread()
+    if (phase !== reading) return
+    transition(() => {
+      if (answer === "closed") return purge()
+      enterPhase({
+        ...from,
+        read: answer === "read" ? "answered" : "failed",
+      })
+      look()
+    })
+  }
+
+  /** Judges the row, once it may be judged. */
+  function look() {
+    if (phase.stage !== "checking") return
+    const { reader, read, key } = phase
+    const snapshot = reader.getSnapshot()
+    if (snapshot.status === "purged") return transition(purge)
+    // Порожня картка до застосованого читання могла бути старою.
+    if (read !== "answered") return
+    const { row } = snapshot
+    if (row === undefined || row.state === "removed") {
+      transition(() => {
+        if (phase.stage !== "checking") return
+        if (!phase.created) return enterPhase({ stage: "new" })
+        // Читати рядок не можна: послані значення тепер — чужі дані.
+        under = {}
+        forget()
+        enterPhase({ stage: "final", key })
+      })
+      return
+    }
+    // Схований рядок не каже, чи він від цієї чернетки: чекаємо значень.
+    if (!phase.created && row.state === "hidden") return
+    const seed = phase.created
+      ? {
+          draft,
+          clash: created === undefined && Object.keys(draft.fields).length > 0,
+        }
+      : found("values" in row ? row.values : {})
+    transition(() => {
+      enterPhase({
+        stage: "existing",
+        form: existingForm({ reader, writer }, seed),
+      })
+      forget()
+    })
+  }
+
+  /** The edits over a row that an attempt of unknown fate may have written. */
+  function found(row: Values): { draft: Draft; clash: boolean } {
+    const later = Object.values(draft.fields).some(
+      ({ revision }) => revision > draft.sent
+    )
+    // Єдина спроба, і чернетка від неї не змінилась: рядок — її.
+    if (attempts === 1 && !later)
+      return { draft: freshDraft(draft.generation + 1), clash: false }
+    let next = freshDraft(draft.generation + 1)
+    for (const [field, value] of Object.entries({
+      ...initial,
+      ...draftValues(draft),
+    })) {
+      if (!updatable.has(field) || field === carrier) continue
+      if (Object.hasOwn(row, field) && same(row[field], value)) continue
+      const error = draft.fields[field]?.error
+      next = reduceDraft(next, {
+        type: "edit",
+        field,
+        value,
+        ...(error === undefined ? {} : { error }),
+        base: undefined,
+      })
+    }
+    return { draft: next, clash: Object.keys(next.fields).length > 0 }
+  }
+
+  function send() {
+    const refused = statusNow()
+    // Невідому заступає сама нова спроба з тим самим ключем.
+    if (refused !== undefined && refused.state !== "unknown") forget()
+    else hold(undefined)
+    apply({ type: "sent" })
+    const { generation, sent } = draft
+    const values = { ...initial, ...draftValues(draft) }
+    const mutation = writer.create(key, values)
+    attempts++
+    judged = false
+    hold(mutation)
+    void mutation.settled.then((result) => {
+      if (own !== mutation) return
+      transition(() => {
+        judged = true
+        version++
+        if (result.ok) {
+          // Спроба скінчилась: виходу вона вже не затримує.
+          hold(undefined)
+          created = draftBase(
+            result.writtenVersions.at(-1),
+            result.versionEpoch
+          )
+          return wrote(result.key, { generation, sent, values })
+        }
+        const status = mutationStatus(mutation)
+        const { error } = result
+        const fate = "fate" in error ? error.fate : undefined
+        // Рантайм закрито: відмова поза журналом із кодом сервера.
+        if (
+          (status.state === "refused" || status.state === "dropped") &&
+          error.code.startsWith("command.")
+        )
+          return purge()
+        if (fate === "applied")
+          return wrote(undefined, { generation, sent, values })
+        if (status.state === "unknown") {
+          unsure = true
+          if (key === undefined) return enterPhase({ stage: "final" })
+        }
+        const exists = "reason" in error && error.reason === "exists"
+        if (key !== undefined && (unsure || exists)) check(false)
+      })
+    })
+  }
+
+  /** «Dismiss»: the user saw that the fate of the last attempt is not known. */
+  function dismissed(now: Phase, dismiss: () => boolean): boolean {
+    const { generation, sent } = draft
+    if (!dismiss()) return false
+    // Повторити в кінцевій формі нічого: послане лишається на екрані, але
+    // виходу вже не затримує. Пізніші правки людина ще може скопіювати.
+    if (now.stage === "final") {
+      const carried = Object.entries(draft.fields).filter(
+        ([, field]) => field.revision <= sent
+      )
+      under = {
+        ...under,
+        ...Object.fromEntries(
+          carried.map(([name, { value }]) => [name, value])
+        ),
+      }
+      apply({ type: "confirmed", generation, sent, base: undefined })
+    }
+    return true
+  }
+
+  /** The create is known to have written the row. */
+  function wrote(
+    answered: string | undefined,
+    attempt: { generation: number; sent: number; values: Values }
+  ) {
+    const { generation, sent, values } = attempt
+    apply({ type: "confirmed", generation, sent, base: created })
+    const known = key ?? answered
+    if (known === undefined) {
+      under = {}
+      forget()
+      return enterPhase({ stage: "final" })
+    }
+    under = values
+    check(true, known)
+  }
+
+  function check(wasCreated: boolean, of = key) {
+    if (of === undefined) return
+    void read({
+      stage: "checking",
+      key: of,
+      reader: readerOf(of),
+      created: wasCreated,
+    })
+  }
+  let opened: RowReader | undefined
+  const readerOf = (of: string) => (opened ??= open(of))
+
+  function change(changes: readonly FormChange[]): readonly FormAnswer[] {
+    return transition(() => {
+      if (phase.stage === "existing") return phase.form.enter(created, changes)
+      return changes.map(({ field, value, error }): FormAnswer => {
+        if (phase.stage === "final") return "stale-row"
+        if (
+          phase.stage === "checking" &&
+          phase.reader.getSnapshot().row?.state === "hidden"
+        )
+          return "hidden"
+        const sending = own !== undefined && !judged
+        if (
+          field === carrier ||
+          // Після `create` це поле записати вже нічим.
+          ((phase.stage === "checking" || sending) && !updatable.has(field))
+        )
+          return "fixed"
+        apply({
+          type: "edit",
+          field,
+          value,
+          ...(error === undefined ? {} : { error }),
+          base: created,
+        })
+        return "ok"
+      })
+    })
+  }
+
+  function stateOf(now: Exclude<Phase, { stage: "existing" }>): FormState {
+    const status = statusNow()
+    const card = now.stage === "checking" ? now.reader.getSnapshot() : undefined
+    const purged =
+      card?.status === "purged" ||
+      (now.stage === "final" && now.purged === true)
+    const hidden = card?.row?.state === "hidden"
+    const attempt =
+      own !== undefined && !judged ? "saving" : mutationState(status)
+    const problems = problemsOf(
+      draft,
+      judged && status !== undefined && "error" in status
+        ? status.error
+        : undefined
+    )
+    const fields = Object.values(draft.fields)
+    const unsent = fields.some(
+      ({ revision }) => revision > (attempt === "saving" ? draft.sent : 0)
+    )
+    const consent = (run: () => boolean) => () =>
+      getState() === state && transition(run)
+
+    const canCancel =
+      now.stage === "new" &&
+      attempt !== "saving" &&
+      (fields.length > 0 || attempt !== "idle")
+    const dismiss =
+      now.stage !== "checking" && status !== undefined && "dismiss" in status
+        ? status.dismiss
+        : undefined
+    const state: FormState = Object.freeze({
+      stage: now.stage satisfies FormStage,
+      key:
+        now.stage === "checking"
+          ? now.created
+            ? now.key
+            : undefined
+          : now.stage === "final"
+            ? now.key
+            : undefined,
+      state: purged ? "purged" : hidden ? "hidden" : shownState(now, attempt),
+      unsent,
+      base: undefined,
+      shown: undefined,
+      values: purged || hidden ? {} : { ...under, ...draftValues(draft) },
+      edited: new Set(Object.keys(draft.fields)),
+      fieldErrors: hidden ? {} : problems.fieldErrors,
+      ...(hidden || problems.error === undefined
+        ? {}
+        : { error: problems.error }),
+      canSave: now.stage === "new" && attempt !== "saving" && !problems.codec,
+      storeAhead: false,
+      serverRead: false,
+      change,
+      cancel: canCancel
+        ? consent(() => {
+            forget()
+            apply({ type: "reset" })
+            return true
+          })
+        : undefined,
+      transfer: undefined,
+      dismiss: dismiss && consent(() => dismissed(now, dismiss)),
+      retry: undefined,
+      reread:
+        now.stage === "checking" && now.read === "failed"
+          ? consent(() => {
+              void read(now)
+              return true
+            })
+          : undefined,
+    })
+    return state
+  }
+
+  return {
+    getState,
+    subscribe(listener) {
+      const entry = () => listener()
+      const first = listeners.size === 0
+      listeners.add(entry)
+      if (first) {
+        follow()
+        look()
+        heard = getState()
+      }
+      return () => {
+        if (listeners.delete(entry) && listeners.size === 0) follow()
+      }
+    },
+    save() {
+      if (phase.stage === "existing") return phase.form.save()
+      if (!getState().canSave) return false
+      transition(send)
+      return true
+    },
+    atRisk() {
+      if (phase.stage === "existing") return phase.form.atRisk()
+      const { state, unsent } = getState()
+      return atRisk({
+        draft: { state, unsent },
+        own: statusNow(),
+        row: undefined,
+      })
+    },
+  }
+}
+
+/** The attempt as the stage lets it be seen. */
+function shownState(
+  now: Exclude<Phase, { stage: "existing" }>,
+  attempt: CardDraftState
+): CardDraftState {
+  if (now.stage === "checking") return now.created ? "idle" : "unknown"
+  // Рядка на сервері немає — доведено читанням: наслідок спроби вже відомий.
+  if (now.stage === "new" && (attempt === "unknown" || attempt === "conflict"))
+    return "failed"
+  return attempt
+}
+
+/** Whether two values of a field are written the same. */
+const same = (a: unknown, b: unknown) =>
+  Object.is(a, b) || JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
