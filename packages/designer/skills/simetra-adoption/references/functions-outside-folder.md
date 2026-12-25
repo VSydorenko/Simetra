@@ -27,7 +27,7 @@ the right.
 | the source of the right is `UNDERIVED` | move the function into the folder and report it as a platform defect |
 | a range | recreate it without `SUBTYPE_DIFF` and `CANONICAL`, or with built-in functions there |
 | an operator | `ALTER OPERATOR … SET (RESTRICT = NONE, JOIN = NONE)`, as its owner or a superuser |
-| a cast | if no other program uses it, `DROP CAST (a AS b)`, as the owner of one of the two types or a superuser. To move its function into the folder is not enough: the platform does not manage casts, and `plan` refuses with `engine.unmodeled-class` |
+| a cast | `DROP CAST (a AS b)`, as the owner of one of the two types or a superuser, without `CASCADE`. A program or an object that uses the cast must first call the function by name; the function stays. Where a conversion through text is enough, run `CREATE CAST … WITH INOUT` in the same transaction. To move its function into the folder is not enough: the platform does not manage casts, and `plan` refuses with `engine.unmodeled-class` |
 
 The check guards the functions that the SQL of the folder names itself or pulls
 in through a type, an operator, a view or a domain. How a foreign object reacts

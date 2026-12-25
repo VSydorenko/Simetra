@@ -152,6 +152,14 @@ interface Exit {
 const RANGE = (diff: string) =>
   `CREATE TYPE ${OPS}."Rng" AS RANGE (SUBTYPE = integer, SUBTYPE_DIFF = ${diff});`
 
+const CAST = `CREATE TYPE ${OPS}.${LVL} AS ENUM ('a');
+  CREATE FUNCTION ${OPS}.${FN}(${OPS}.${LVL}) RETURNS integer
+    LANGUAGE sql IMMUTABLE AS 'SELECT 1';
+  REVOKE EXECUTE ON FUNCTION ${OPS}.${FN}(${OPS}.${LVL}) FROM PUBLIC;
+  ALTER FUNCTION ${OPS}.${FN}(${OPS}.${LVL}) OWNER TO ${STRANGER};
+  CREATE CAST (${OPS}.${LVL} AS integer) WITH FUNCTION ${OPS}.${FN}(${OPS}.${LVL});
+  ALTER TYPE ${OPS}.${LVL} OWNER TO ${STRANGER};`
+
 const EXITS: Exit[] = [
   {
     name: "PUBLIC",
@@ -249,13 +257,15 @@ const EXITS: Exit[] = [
   {
     name: "a cast: the owner of its type drops it",
     because: "CAST",
-    setup: `CREATE TYPE ${OPS}.${LVL} AS ENUM ('a');
-      CREATE FUNCTION ${OPS}.${FN}(${OPS}.${LVL}) RETURNS integer
-        LANGUAGE sql IMMUTABLE AS 'SELECT 1';
-      REVOKE EXECUTE ON FUNCTION ${OPS}.${FN}(${OPS}.${LVL}) FROM PUBLIC;
-      ALTER FUNCTION ${OPS}.${FN}(${OPS}.${LVL}) OWNER TO ${STRANGER};
-      CREATE CAST (${OPS}.${LVL} AS integer) WITH FUNCTION ${OPS}.${FN}(${OPS}.${LVL});
-      ALTER TYPE ${OPS}.${LVL} OWNER TO ${STRANGER};`,
+    setup: CAST,
+    as: STRANGER,
+  },
+  {
+    // Обидві команди — один запит, тож і одна транзакція
+    name: "a cast through text, with no function in it",
+    because: "CAST",
+    setup: CAST,
+    words: `DROP CAST (${OPS}.${LVL} AS integer); CREATE CAST (${OPS}.${LVL} AS integer) WITH INOUT;`,
     as: STRANGER,
   },
 ]

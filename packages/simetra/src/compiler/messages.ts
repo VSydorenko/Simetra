@@ -72,8 +72,8 @@ const FOREIGN_EXECUTE_EXITS: readonly {
   },
   {
     param: "casts",
-    en: "If no other program uses these casts, drop them, as the owner of one of the two types or a superuser. To move the function into the folder is not enough: the platform does not manage casts, so plan refuses one that calls a function of the folder",
-    uk: "Якщо жодна інша програма цих приведень не використовує, видаліть їх, від власника одного з двох типів або суперкористувача. Перенести функцію в теку не досить: приведень платформа не веде, тож plan відмовляє тому, що кличе функцію теки",
+    en: "Drop these casts, as the owner of one of the two types or a superuser, without CASCADE: it would drop objects of other programs. A program or an object that uses the cast must first call the function by name; the function stays. Where a conversion through text is enough, create the cast again WITH INOUT in the same transaction. To move the function into the folder is not enough: the platform does not manage casts, so plan refuses one that calls a function of the folder",
+    uk: "Видаліть ці приведення, від власника одного з двох типів або суперкористувача, без CASCADE: воно видалило б об'єкти інших програм. Програму чи об'єкт, що використовує приведення, спершу переведіть на виклик функції за назвою; сама функція лишається. Де досить перетворення через текст, створіть приведення знову WITH INOUT у тій самій транзакції. Перенести функцію в теку не досить: приведень платформа не веде, тож plan відмовляє тому, що кличе функцію теки",
   },
   {
     param: "manual",
