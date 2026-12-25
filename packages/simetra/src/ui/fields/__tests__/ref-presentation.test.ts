@@ -36,6 +36,16 @@ describe("refPresentation", () => {
     ).toBe(expected)
   })
 
+  // Числовий код чи номер: рядок несе `number` (Integer) або `bigint`.
+  it.each([
+    [42, "42"],
+    [0, "0"],
+    [1234567, "1234567"],
+    [9007199254740993n, "9007199254740993"],
+  ])("числове представлення %s — точний текст", (code, expected) => {
+    expect(refPresentation(row({ code }), target("code"))).toBe(expected)
+  })
+
   it("порожнє основне значення — ключ", () => {
     expect(
       refPresentation(
@@ -43,6 +53,7 @@ describe("refPresentation", () => {
         target("description")
       )
     ).toBe(KEY)
+    expect(refPresentation(row({ code: null }), target("code"))).toBe(KEY)
   })
 
   it("рядок, якого немає чи прибрано, — порожній текст", () => {

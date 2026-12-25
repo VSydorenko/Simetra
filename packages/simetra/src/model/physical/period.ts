@@ -44,3 +44,21 @@ export function qualifiedPeriodFrom(
 ): string {
   return `pg_catalog.date_trunc(${unit}, (${value} AT TIME ZONE ${zone}))::pg_catalog.date`
 }
+
+/**
+ * Момент початку дати в поясі проєкту — для тіл без `search_path`. Дата
+ * приводиться до `timestamp` без поясу до `AT TIME ZONE`, інакше результат
+ * залежав би від поясу сесії.
+ */
+export function qualifiedDayStartFrom(date: string, zone: string): string {
+  return `((${date})::pg_catalog.timestamp AT TIME ZONE ${zone})`
+}
+
+/**
+ * Дата моменту в поясі проєкту («сьогодні», коли мить — `now()`):
+ * `now()::date` читав би пояс сесії, а не домену. Мить — фрагмент, щоб перехід
+ * часу доводився на літеральних митях.
+ */
+export function dateInZone(instant: string, zone: string): string {
+  return `(${instant} AT TIME ZONE ${zone})::date`
+}
