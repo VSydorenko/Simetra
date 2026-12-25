@@ -7,6 +7,7 @@ import type {
   WritableAnswer,
 } from "simetra/data"
 import type { CommandError } from "simetra/model"
+import { DataError, what } from "../../../data/errors"
 import { trackedMutation } from "../../../data/store/mutation-status"
 import type { FormBase } from "simetra/ui/model"
 
@@ -58,13 +59,17 @@ export const PURGED = snapshot(undefined, {
 
 export function fakeReader() {
   let now = snapshot(live(1))
+  let full = false
   const listeners = new Set<() => void>()
   return {
     getSnapshot: () => now,
     subscribe(listener: () => void) {
+      if (full) throw new DataError("data.views-limit", what`full`)
       listeners.add(listener)
       return () => void listeners.delete(listener)
     },
+    /** Межа виглядів: `true` — тримати картку ніде. */
+    full: (value: boolean) => void (full = value),
     now: () => ({ row: now.row, purged: now.status === "purged" }),
     /** Міняє знімок, як ядро: спершу знімок, далі слухачі. */
     show(next: CardSnapshot) {
@@ -90,6 +95,8 @@ export interface Attempt {
     error: CommandError
   ): Promise<void>
   succeed(version?: number, versionEpoch?: string): Promise<void>
+  /** Успіх без ключа рядка. */
+  succeedKeyless(): Promise<void>
 }
 
 export function fakeWriter() {
@@ -152,6 +159,16 @@ export function fakeWriter() {
               : { cancel: act("cancel", at) }),
           } as MutationStatus)
           settle({ ok: false, error } as MutationResult)
+          await settled
+        },
+        async succeedKeyless() {
+          const result = {
+            ok: true,
+            rows: [undefined],
+            writtenVersions: [undefined],
+          } as unknown as MutationResult
+          put({ id, state: "settled", result } as MutationStatus)
+          settle(result)
           await settled
         },
         async succeed(version, versionEpoch) {

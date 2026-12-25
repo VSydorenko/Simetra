@@ -1,0 +1,424 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { cardReader, writerOf, type DataRuntime } from "simetra/data"
+import { createFormController, type FormController } from "simetra/ui/model"
+import type { CommandError } from "simetra/model"
+import {
+  ORG,
+  ROOT_OBJECTS,
+  S,
+  TASK,
+  isCard,
+  key,
+  seed,
+  settle,
+  task,
+} from "../../../data/store/__tests__/core-support"
+import { CommandFailure } from "../../../model/runtime"
+import { failedWrite } from "../../../data/__tests__/support"
+import { T } from "../../../data/store/__tests__/rights-support"
+import { createFakeSource } from "../../../data/store/testing/fake-source"
+import { serverEvents } from "../../../data/store/testing/server-events"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
+import { catalogRights } from "../../../model/runtime/__tests__/entries"
+
+// Новий запис над справжнім ядром; порти — лише з публічного входу
+// `simetra/data`, як у чужому екрані. Оракул — `run` на дроті й рядки сервера.
+
+const TASK_ID = task.id
+const EPOCH = "e".repeat(64)
+const runtimes: DataRuntime[] = []
+const releases: (() => void)[] = []
+afterEach(() => {
+  for (const release of releases.splice(0)) release()
+  for (const runtime of runtimes.splice(0)) runtime.dispose()
+  vi.restoreAllMocks()
+})
+
+const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
+
+async function opened(object = TASK) {
+  // Рядок кореня видно лише за правами на нього; тут їх не судимо.
+  const objects = ROOT_OBJECTS.map((o) =>
+    o.name === "Organization" ? o : { ...o, rights: catalogRights() }
+  )
+  const fake = createFakeSource({ objects, epoch: EPOCH })
+  seed(fake, 1, 1)
+  const made = createTestRuntime({ fake, catalog: testCatalog(objects) })
+  runtimes.push(made.runtime)
+  // Людина прийшла зі списку: епоху версій сесія вже знає.
+  releases.push(
+    cardReader(made.runtime, { object: TASK, id: key(1) }).subscribe(() => {})
+  )
+  await settle()
+  const cards = fake.log.filter(isCard).length
+  const writer = writerOf(made.runtime)
+  const entry = objects.find((o) => `${o.kind}.${o.name}` === object)!
+  const form = createFormController({
+    target: { new: true, entry, ...(object === TASK ? { scope: S } : {}) },
+    open: (id) => cardReader(made.runtime, { object, id }),
+    writer: {
+      create: (id, values) =>
+        writer.create(object, values, id === undefined ? {} : { key: id }),
+      update: () => {
+        throw new Error("unexpected update of a row with no key")
+      },
+      defaults: () => writer.defaults(object),
+    },
+  })
+  const heard: string[] = []
+  releases.push(
+    form.subscribe(() => {
+      const { stage, state } = form.getState()
+      heard.push(`${stage}/${state}`)
+    })
+  )
+  await settle()
+  const served = fake.server.run.bind(fake.server)
+  let written = 0
+  const run: typeof served = async (request) => {
+    // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
+    const { operation } = request as unknown as {
+      operation: { action: string; object: string; values: object }
+    }
+    const filled =
+      operation.object === TASK_ID
+        ? { ...operation, values: { notes: null, ...operation.values } }
+        : operation
+    const value = await served({
+      ...request,
+      operation: filled,
+    } as typeof request)
+    written++
+    return value
+  }
+  fake.server.run = run
+  const runs = () =>
+    made.wire.calls.flatMap(({ request }) =>
+      request.type === "run"
+        ? [
+            request.operation as {
+              id?: string
+              values: Record<string, unknown>
+            },
+          ]
+        : []
+    )
+  type Request = Parameters<typeof run>[0]
+  const once = (answer: (request: Request) => Promise<unknown>) =>
+    vi.spyOn(fake.server, "run").mockImplementationOnce(answer as typeof run)
+  return {
+    fake,
+    form,
+    /** Читань картки до відкриття форми. */
+    cards,
+    heard,
+    wire: made.wire,
+    runtime: made.runtime,
+    events: serverEvents(made.runtime),
+    /** Сервер записав, а відповідь загубилась. */
+    loseAnswer: () =>
+      once(async (request) => {
+        await run(request)
+        throw new CommandFailure(LOST)
+      }),
+    /** Загубився сам запит. */
+    loseRequest: () =>
+      once(async () => {
+        throw new CommandFailure(LOST)
+      }),
+    refuse: (error: Parameters<typeof failedWrite>[0]) =>
+      made.wire.replies.push(failedWrite(error)),
+    runs,
+    /** Рядки сервера з ключами всіх спроб: другий ключ дав би другий рядок. */
+    rows: () =>
+      [...new Set(runs().map(({ id }) => id!))].flatMap(
+        (id) => fake.row(object, id) ?? []
+      ),
+    /** Скільки записів виконав сервер: ключ кореня клієнт не шле. */
+    written: () => written,
+    async save() {
+      expect(form.save()).toBe(true)
+      await settle()
+    },
+  }
+}
+const type = (form: FormController, field: string, value: unknown) =>
+  expect(form.getState().change([{ field, value }])).toEqual(["ok"])
+
+describe("новий запис", () => {
+  it("щойно відкритий: значення є, виходу не затримує, картки не читає", async () => {
+    const o = await opened()
+    expect(o.form.getState()).toMatchObject({
+      stage: "new",
+      state: "idle",
+      key: undefined,
+      values: { org: S },
+      edited: new Set(),
+      canSave: true,
+    })
+    expect(o.form.atRisk()).toBe("nothing")
+    expect(o.fake.log.filter(isCard)).toHaveLength(o.cards)
+  })
+
+  it("успіх: один рядок у своєму скоупі, далі та сама форма править його від версії запису", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    expect(o.form.atRisk()).toBe("unsaved")
+    await o.save()
+    expect(o.runs()).toMatchObject([{ values: { org_id: S, title: "first" } }])
+    const { id } = o.runs()[0]!
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "idle",
+      key: id,
+      values: { title: "first" },
+      edited: new Set(),
+    })
+    expect(o.form.atRisk()).toBe("nothing")
+  })
+
+  it("подвійне «Зберегти» шле один запис; правка під час польоту лишається правкою", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    o.wire.hold = true
+    expect(o.form.save()).toBe(true)
+    expect(o.form.save()).toBe(false)
+    type(o.form, "notes", "later")
+    await settle()
+    o.wire.release()
+    await settle()
+    expect(o.runs()).toHaveLength(1)
+    expect(o.rows()).toHaveLength(1)
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "idle",
+      base: { version: o.rows()[0]!.version },
+      values: { title: "first", notes: "later" },
+      edited: new Set(["notes"]),
+      canSave: true,
+    })
+  })
+
+  it("носій скоупу з форми не міняється", async () => {
+    const { form } = await opened()
+    expect(form.getState().change([{ field: "org", value: T }])).toEqual([
+      "fixed",
+    ])
+    expect(form.getState().values).toMatchObject({ org: S })
+  })
+
+  it("відмова: введене ціле, повтор іде з тим самим ключем", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    o.refuse({ code: "command.busy", fate: "not_applied" })
+    await o.save()
+    expect(o.form.getState()).toMatchObject({
+      stage: "new",
+      state: "failed",
+      error: { code: "command.busy" },
+      values: { title: "first" },
+      canSave: true,
+    })
+    expect(o.form.atRisk()).toBe("unsaved")
+    type(o.form, "title", "second")
+    await o.save()
+    const ids = o.runs().map(({ id }) => id)
+    expect(ids[0]).toBeDefined()
+    expect(ids).toEqual([ids[0], ids[0]])
+    expect(o.rows()).toHaveLength(1)
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      values: { title: "second" },
+    })
+  })
+})
+
+describe("невідомий наслідок", () => {
+  it.each(["чернетка та сама", "чернетку змінено"])(
+    "відповідь загублено, рядок видно, %s",
+    async (name) => {
+      const changed = name === "чернетку змінено"
+      const o = await opened()
+      type(o.form, "title", "first")
+      o.loseAnswer()
+      o.wire.hold = true
+      o.form.save()
+      if (changed) type(o.form, "title", "second")
+      await settle()
+      o.wire.release()
+      await settle()
+      expect(o.rows()).toHaveLength(1)
+      expect(o.runs()).toHaveLength(1)
+      if (!changed) {
+        expect(o.form.getState()).toMatchObject({
+          stage: "existing",
+          state: "idle",
+          edited: new Set(),
+          values: { title: "first" },
+        })
+        expect(o.form.atRisk()).toBe("nothing")
+        return
+      }
+      expect(o.form.getState()).toMatchObject({
+        stage: "existing",
+        state: "conflict",
+        edited: new Set(["title"]),
+        values: { title: "second" },
+        shown: { values: { title: "first" } },
+        canSave: false,
+      })
+      expect(o.form.atRisk()).toBe("unsaved")
+      // Чужої відмови в журналі не лишилось.
+      expect(o.form.getState().shown).not.toHaveProperty("mutation")
+      expect(o.form.getState().transfer?.()).toBe(true)
+      expect(o.form.getState()).toMatchObject({
+        state: "idle",
+        canSave: true,
+        base: { version: o.rows()[0]!.version },
+      })
+    }
+  )
+
+  it.each(["та сама", "змінена"])(
+    "запит загублено, рядка немає, чернетка %s: «Зберегти» шле той самий ключ, рядок один",
+    async (name) => {
+      const o = await opened()
+      type(o.form, "title", "first")
+      o.loseRequest()
+      await o.save()
+      expect(o.rows()).toHaveLength(0)
+      expect(o.form.getState()).toMatchObject({
+        stage: "new",
+        state: "failed",
+        error: { fate: "unknown" },
+        canSave: true,
+        values: { title: "first" },
+      })
+      const title = name === "змінена" ? "second" : "first"
+      type(o.form, "title", title)
+      await o.save()
+      const [a, b] = o.runs()
+      expect(b!.id).toBe(a!.id)
+      expect(o.rows()).toHaveLength(1)
+      expect(o.form.getState()).toMatchObject({
+        stage: "existing",
+        state: "idle",
+        values: { title },
+      })
+    }
+  )
+
+  it("доки рядок читається, зберегти не можна; читання не вдалось — «прочитати ще раз»", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    o.loseAnswer()
+    o.fake.hold = isCard
+    await o.save()
+    expect(o.form.getState()).toMatchObject({
+      stage: "checking",
+      state: "unknown",
+      key: undefined,
+      canSave: false,
+      values: { title: "first" },
+    })
+    expect(o.form.getState().reread).toBeUndefined()
+    expect(o.form.save()).toBe(false)
+    for (let i = 0; i < 5 && o.form.getState().reread === undefined; i++) {
+      if (o.fake.pending.length > 0)
+        o.fake.take(isCard).fail("command.unavailable")
+      await settle()
+    }
+    const failed = o.form.getState()
+    expect(failed).toMatchObject({ stage: "checking", canSave: false })
+    expect(o.form.atRisk()).toBe("unsaved")
+    o.fake.hold = undefined
+    expect(failed.reread?.()).toBe(true)
+    expect(failed.reread?.()).toBe(false)
+    await settle()
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      values: { title: "first" },
+    })
+    expect(o.runs()).toHaveLength(1)
+  })
+
+  it("друга спроба дістала «ключ зайнято»: той самий рядок і різниця, а не відмова", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    // Записано, але перше читання рядка ще не бачить.
+    o.loseAnswer()
+    o.fake.hold = isCard
+    await o.save()
+    const { id } = o.runs()[0]!
+    const row = o.rows()[0]!
+    o.fake.remove(TASK, id!)
+    o.fake.hold = undefined
+    await o.events.release()
+    await settle()
+    expect(o.form.getState().stage).toBe("new")
+    o.fake.insert(TASK, { ...(row.values as object), id, title: "first" })
+    type(o.form, "title", "second")
+    await o.save()
+    expect(o.runs().map((r) => r.id)).toEqual([id, id])
+    expect(o.rows()).toHaveLength(1)
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "conflict",
+      values: { title: "second" },
+      shown: { values: { title: "first" } },
+    })
+  })
+})
+
+describe("закриття рантайму", () => {
+  it("після відмови: введене зникає в самому сповіщенні про закриття", async () => {
+    const o = await opened()
+    type(o.form, "title", "secret")
+    o.refuse({ code: "command.busy", fate: "not_applied" })
+    await o.save()
+    o.runtime.dispose()
+    expect(o.heard.at(-1)).toBe("final/purged")
+    expect(o.form.getState()).toMatchObject({ values: {}, canSave: false })
+  })
+
+  it("під час запису: теж", async () => {
+    const o = await opened()
+    type(o.form, "title", "secret")
+    o.wire.hold = true
+    o.form.save()
+    o.runtime.dispose()
+    await settle()
+    expect(o.form.getState()).toMatchObject({ state: "purged", values: {} })
+  })
+})
+
+describe("корінь скоупу", () => {
+  it("ключ дає сервер: після успіху форма працює з ним", async () => {
+    const o = await opened(ORG)
+    await o.save()
+    expect(o.runs()[0]).not.toHaveProperty("id")
+    expect(o.written()).toBe(1)
+    expect(o.form.getState()).toMatchObject({ stage: "existing" })
+    expect(o.form.getState().key).toEqual(expect.any(String))
+  })
+
+  it("невідомий наслідок — форма кінцева, також після «Скасувати показ»", async () => {
+    const o = await opened(ORG)
+    o.loseAnswer()
+    await o.save()
+    expect(o.form.getState()).toMatchObject({
+      stage: "final",
+      state: "unknown",
+      canSave: false,
+    })
+    expect(o.form.getState().dismiss?.()).toBe(true)
+    expect(o.form.getState()).toMatchObject({ stage: "final", canSave: false })
+    expect(o.form.save()).toBe(false)
+    expect(o.form.atRisk()).toBe("nothing")
+    expect(o.runs()).toHaveLength(1)
+    expect(o.written()).toBe(1)
+  })
+})

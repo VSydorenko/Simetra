@@ -16,11 +16,13 @@ import {
   freshDraft,
   reduceDraft,
   type Draft,
+  type DraftBase,
   type DraftEvent,
   type DraftFacts,
   type DraftView,
 } from "./draft"
 import { atRisk, type ExitRisk } from "./exit"
+import { newRecord, type NewRecordPorts } from "./new-record"
 
 /** What a form reads: a `cardReader` of `simetra/data` for the same row. */
 export type FormReader = Pick<CardReader, "getSnapshot" | "subscribe" | "now">
@@ -39,6 +41,22 @@ export interface FormBase {
 export interface FormWriter {
   update(values: Readonly<Record<string, unknown>>, base: FormBase): Mutation
 }
+
+/**
+ * Whether an input was taken. `"fixed"` — a new record will not take this field
+ * from the form: the scope is chosen when the form opens, and an attribute that
+ * only a create may write is closed once the create has left.
+ */
+export type FormAnswer = WritableAnswer | "fixed"
+
+/**
+ * What the form edits. `new` — a row that is not on the server, as far as is
+ * known; `checking` — a create left the row there or may have, and the row is
+ * not read yet: nothing can be saved; `existing` — the row is read; `final` —
+ * the form saves nothing any more: the row was created but the user may not see
+ * it, or its key is not known.
+ */
+export type FormStage = "new" | "checking" | "existing" | "final"
 
 /** One entered value. */
 export interface FormChange {
@@ -69,6 +87,9 @@ export interface FormState extends Pick<
   | "storeAhead"
   | "serverRead"
 > {
+  readonly stage: FormStage
+  /** The key of the row, once the row is known to exist. */
+  readonly key: string | undefined
   /**
    * Records the changes as one transition and answers each by its place:
    * `"ok"`, or why it was not taken (the others stay). An older state is no
@@ -77,7 +98,7 @@ export interface FormState extends Pick<
    * an overwrite. A state that showed no row takes no new field: nobody saw the
    * value the edit replaces.
    */
-  change(changes: readonly FormChange[]): readonly WritableAnswer[]
+  change(changes: readonly FormChange[]): readonly FormAnswer[]
   /**
    * «Cancel» and «Take server version»: drops every edit and takes the refusal
    * out of the journal.
@@ -98,6 +119,8 @@ export interface FormState extends Pick<
    * has none: a save sends the current values.
    */
   readonly retry: (() => boolean) | undefined
+  /** «Read again»: `checking`, when the read of the row did not succeed. */
+  readonly reread: (() => boolean) | undefined
 }
 
 /**
@@ -127,13 +150,35 @@ export interface FormController {
 const unseen = (writable: WritableAnswer): WritableAnswer =>
   writable === "ok" ? "stale-row" : writable
 
-/** A controller with no edits over `reader`. */
-export function createFormController(ports: {
-  readonly reader: FormReader
-  readonly writer: FormWriter
-}): FormController {
+/** The form of an existing row, as the form of a new record goes on with it. */
+export interface ExistingForm extends FormController {
+  /** Takes input of a state that showed the row of version `seen`. */
+  enter(
+    seen: DraftBase | undefined,
+    changes: readonly FormChange[]
+  ): readonly FormAnswer[]
+}
+
+/** What the form of an existing row starts with. */
+export interface FormSeed {
+  readonly draft: Draft
+  /** The edits differ from the row, and no base says who is newer. */
+  readonly clash: boolean
+  /**
+   * The fields no update may write: `change` refuses them, and an edit of one
+   * is only shown as a difference, then dropped.
+   */
+  readonly fixed: ReadonlySet<string>
+}
+
+/** The form of an existing row; `seed` — the edits it starts with. */
+export function existingForm(
+  ports: { readonly reader: FormReader; readonly writer: FormWriter },
+  seed: FormSeed = { draft: freshDraft(0), clash: false, fixed: new Set() }
+): ExistingForm {
   const { reader, writer } = ports
-  let draft = freshDraft(0)
+  const { fixed } = seed
+  let { draft, clash } = seed
   // Лише посилання на власну спробу: її стан і дії дає журнал ядра.
   let own: Mutation | undefined
   const listeners = new Set<() => void>()
@@ -147,11 +192,13 @@ export function createFormController(ports: {
     purged: snapshot.status === "purged",
     editable: snapshot.editable,
     own: status,
+    clash,
   })
 
   let last:
     | {
         readonly draft: Draft
+        readonly clash: boolean
         readonly snapshot: ReturnType<FormReader["getSnapshot"]>
         readonly status: MutationStatus | undefined
         readonly state: FormState
@@ -163,10 +210,17 @@ export function createFormController(ports: {
     if (
       last === undefined ||
       last.draft !== draft ||
+      last.clash !== clash ||
       last.snapshot !== snapshot ||
       last.status !== status
     )
-      last = { draft, snapshot, status, state: stateOf(snapshot, status) }
+      last = {
+        draft,
+        clash,
+        snapshot,
+        status,
+        state: stateOf(snapshot, status),
+      }
     return last.state
   }
 
@@ -195,6 +249,7 @@ export function createFormController(ports: {
   }
   function drop() {
     apply({ type: "reset" })
+    clash = false
     hold(undefined)
   }
 
@@ -242,8 +297,10 @@ export function createFormController(ports: {
       seen !== undefined &&
       [...view.edited].every((field) => snapshot.fieldWritable(field) === "ok")
         ? () => {
-            if (actions.cancel === undefined || !actions.cancel()) return false
-            apply({ type: "rebase", base: seen })
+            // Розбіжність без відмови в журналі знімати нічого.
+            if (!clash && actions.cancel?.() !== true) return false
+            clash = false
+            apply({ type: "rebase", base: seen, drop: fixed })
             hold(undefined)
             return true
           }
@@ -251,6 +308,8 @@ export function createFormController(ports: {
     const { dismiss, retry } = actions
 
     const state: FormState = Object.freeze({
+      stage: "existing",
+      key: snapshot.row?.key,
       state: view.state,
       unsent: view.unsent,
       base: view.base,
@@ -263,32 +322,7 @@ export function createFormController(ports: {
       storeAhead: view.storeAhead,
       serverRead: view.serverRead,
       change: (changes: readonly FormChange[]) =>
-        transition(() =>
-          changes.map(({ field, value, error }) => {
-            const now = reader.getSnapshot()
-            const held = Object.hasOwn(draft.fields, field)
-            const { state: show } = valueShow(factsOf(now, undefined))
-            // Ядро судить рядок сховища, а не цей вигляд: закритому вигляду воно
-            // може відповісти `ok`, хоча приймати правку нікуди.
-            if (show !== "shown") return unseen(now.fieldWritable(field))
-            if (!held) {
-              const answer = now.fieldWritable(field)
-              if (answer !== "ok") return answer
-              // Стан не показував рядка: значення, яке правка замінює, людина
-              // не бачила, і бази в такої правки немає.
-              if (seen === undefined) return unseen(snapshot.writable)
-              keepSeen(seen, now)
-            }
-            apply({
-              type: "edit",
-              field,
-              value,
-              ...(error === undefined ? {} : { error }),
-              base: seen,
-            })
-            return "ok"
-          })
-        ),
+        enter(seen, changes, unseen(snapshot.writable)),
       cancel: view.canCancel ? consent(cancel) : undefined,
       transfer: transfer && consent(transfer),
       dismiss: dismiss && consent(dismiss),
@@ -296,8 +330,44 @@ export function createFormController(ports: {
         view.canRetry && retry !== undefined
           ? consent(() => retry() !== undefined)
           : undefined,
+      reread: undefined,
     })
     return state
+  }
+
+  function enter(
+    seen: DraftBase | undefined,
+    changes: readonly FormChange[],
+    unseenAnswer: WritableAnswer = "stale-row"
+  ): readonly FormAnswer[] {
+    return transition(() =>
+      changes.map(({ field, value, error }) => {
+        const now = reader.getSnapshot()
+        const held = Object.hasOwn(draft.fields, field)
+        const { state: show } = valueShow(factsOf(now, undefined))
+        // Ядро судить рядок сховища, а не цей вигляд: закритому вигляду воно
+        // може відповісти `ok`, хоча приймати правку нікуди.
+        if (show !== "shown") return unseen(now.fieldWritable(field))
+        if (fixed.has(field)) return "fixed"
+        if (!held) {
+          const answer = now.fieldWritable(field)
+          if (answer !== "ok") return answer
+          // Стан не показував рядка: значення, яке правка замінює, людина
+          // не бачила, і бази в такої правки немає.
+          if (seen === undefined) return unseenAnswer
+          keepSeen(seen, now)
+        }
+        apply({
+          type: "edit",
+          field,
+          value,
+          ...(error === undefined ? {} : { error }),
+          // Базу розбіжності дає лише згода людини, а не чергова правка.
+          base: clash ? undefined : seen,
+        })
+        return "ok"
+      })
+    )
   }
 
   /*
@@ -341,7 +411,10 @@ export function createFormController(ports: {
     hold(mutation)
     void mutation.settled.then((result) => {
       // Відмову з її діями показує журнал; успіх — бухгалтерія чернетки.
-      if (!result.ok) return
+      if (!result.ok) {
+        if (own === mutation) transition(() => apply({ type: "refused" }))
+        return
+      }
       transition(() => {
         // База — версія й епоха власного запису, а не показаного рядка: той міг
         // уже нести чужу зміну (#1150, #1176). Базу, яку під час запису
@@ -352,7 +425,7 @@ export function createFormController(ports: {
           sent,
           base:
             draft.base === sentBase
-              ? draftBase(result.writtenVersions[0], result.versionEpoch)
+              ? draftBase(result.writtenVersions.at(-1), result.versionEpoch)
               : undefined,
         })
         if (own === mutation) hold(undefined)
@@ -362,6 +435,7 @@ export function createFormController(ports: {
 
   return {
     getState,
+    enter,
     subscribe(listener) {
       const entry = () => listener()
       if (listeners.size === 0) {
@@ -393,4 +467,16 @@ export function createFormController(ports: {
       return atRisk({ ...now, draft: draftView(draft, { ...now, editable }) })
     },
   }
+}
+
+/**
+ * A controller with no edits: of an existing row over its `reader`, or of a new
+ * record, see {@link NewRecordPorts}.
+ */
+export function createFormController(
+  ports:
+    | { readonly reader: FormReader; readonly writer: FormWriter }
+    | NewRecordPorts
+): FormController {
+  return "target" in ports ? newRecord(ports) : existingForm(ports)
 }
