@@ -133,6 +133,9 @@ describe("prepareReport: the resolved form", () => {
   }
 
   it("a variant by id and the same full settings resolve to one form", () => {
+    // Без відборів і порядку у варіанті їх пропуск лишився б непоміченим.
+    expect(variantBody().filters).not.toHaveLength(0)
+    expect(variantBody().order).not.toHaveLength(0)
     const byId = prepareReport(compiled, "user", {
       report: reportOf(compiled).id,
       variant: variantId(),

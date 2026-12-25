@@ -250,15 +250,6 @@ export const reportSettingsSchema = z.strictObject({
 
 export type ReportSettings = z.infer<typeof reportSettingsSchema>
 
-/**
- * The request of `runtime.report`: the report by `id` and either the `id` of a
- * declared variant or full settings, never both.
- */
-export type ReportRequest = { report: string } & (
-  | { variant: string; settings?: never }
-  | { settings: ReportSettings; variant?: never }
-)
-
 const refValue = {
   ref: metadataRefSchema.nullable(),
   id: z.guid(),
