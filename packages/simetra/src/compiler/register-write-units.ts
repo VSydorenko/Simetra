@@ -28,6 +28,7 @@ import {
   inputLines,
   invalid,
   noRight,
+  actBranches,
   referenceViolations,
   rowJson,
 } from "./catalog-command/units"
@@ -568,9 +569,10 @@ function writeFunction(
   ]
   // Без старого запису його значення порожні, тож новим є кожне. Один оператор
   // на колонку, а не на запис: права на ціль під RLS тоді рахуються раз.
-  const checkReferences = references
-    .flatMap((reference) =>
+  const checkReferences = references.flatMap((reference) =>
+    actBranches(reference, (hidden) =>
       referenceViolations(reference, {
+        hidden,
         value: (c) => `(x.o).${q(c)}`,
         old: (c) => `(y.o).${q(c)}`,
         ...(carrier === undefined
@@ -581,16 +583,16 @@ function writeFunction(
                 ? {}
                 : { scopeKindId: carrier.origin.scopeKindId }),
             }),
-      })
+      }).flatMap(({ column, condition }) => [
+        `SELECT p.a INTO v_index FROM ${pairs("v_rows", "v_olds")} JOIN ${numbered("v_rows")} x ON x.n = p.a LEFT JOIN ${numbered("v_olds")} y ON y.n = p.b WHERE ${condition} ORDER BY p.a LIMIT 1;`,
+        ...ifThen("v_index IS NOT NULL", [
+          invalid(
+            `${sqlLiteral(`${E.invalid.records}.`)} || (v_index - 1) || ${sqlLiteral(`.${column}`)}`
+          ),
+        ]),
+      ])
     )
-    .flatMap(({ column, condition }) => [
-      `SELECT p.a INTO v_index FROM ${pairs("v_rows", "v_olds")} JOIN ${numbered("v_rows")} x ON x.n = p.a LEFT JOIN ${numbered("v_olds")} y ON y.n = p.b WHERE ${condition} ORDER BY p.a LIMIT 1;`,
-      ...ifThen("v_index IS NOT NULL", [
-        invalid(
-          `${sqlLiteral(`${E.invalid.records}.`)} || (v_index - 1) || ${sqlLiteral(`.${column}`)}`
-        ),
-      ]),
-    ])
+  )
 
   /**
    * Поле, назване саме чи другою колонкою своєї пари: пара пишеться цілою, як
