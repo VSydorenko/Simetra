@@ -1,21 +1,33 @@
+import { decimalText } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
+
+type Defaulted = Pick<CatalogEntryAttribute, "name" | "type" | "defaultValue">
 
 /**
  * The initial values a client gives new data by the `defaultValue` of its
- * attributes: the literal, or a new empty array or object for `empty`. An
- * attribute without one is absent, also one with `fill`: the client catalog
- * does not carry it, because the database computes it on insert. The header of
- * a new record and a new line of a tabular section take their values by this
- * one rule.
+ * attributes: the literal, or a new empty array or object for `empty`. Each is
+ * in the form a write takes: a number of a `Numeric` or `BigInt` attribute is a
+ * decimal string. An attribute without a default is absent, also one with
+ * `fill`: the client catalog does not carry it, because the database computes
+ * it on insert. The header of a new record and a new line of a tabular section
+ * take their values by this one rule.
  */
 export function attributeDefaults(
-  attributes: readonly Pick<CatalogEntryAttribute, "name" | "defaultValue">[]
+  attributes: readonly Defaulted[]
 ): Record<string, unknown> {
   const values: Record<string, unknown> = {}
-  for (const { name, defaultValue: value } of attributes) {
-    if (value === undefined) continue
-    values[name] =
-      typeof value !== "object" ? value : value.empty === "object" ? {} : []
-  }
+  for (const { name, type, defaultValue } of attributes)
+    if (defaultValue !== undefined) values[name] = valueOf(type, defaultValue)
   return values
+}
+
+function valueOf(
+  type: Defaulted["type"],
+  value: NonNullable<Defaulted["defaultValue"]>
+): unknown {
+  if (typeof value === "object") return value.empty === "object" ? {} : []
+  // Метадані дозволяють цим типам число JSON, а кодек бере лише рядок.
+  return typeof value === "number" && (type === "Numeric" || type === "BigInt")
+    ? decimalText(value)
+    : value
 }

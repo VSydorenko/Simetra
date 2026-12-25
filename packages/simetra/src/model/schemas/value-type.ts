@@ -690,6 +690,18 @@ function decimalParts(value: number | string): { int: bigint; exp: number } {
 }
 
 /**
+ * Число JSON десятковим текстом без експоненти: те саме значення, що база
+ * читає з `DEFAULT` (`1e-7`), але у формі, яку бере кодек. Внутрішнє для T0:
+ * у `simetra/model` не реекспортується.
+ */
+export function decimalText(value: number): string {
+  const { int, exp } = decimalParts(value)
+  if (exp >= 0) return String(int * 10n ** BigInt(exp))
+  const digits = String(int < 0n ? -int : int).padStart(1 - exp, "0")
+  return `${int < 0n ? "-" : ""}${digits.slice(0, exp)}.${digits.slice(exp)}`
+}
+
+/**
  * Точне порівняння десяткових чисел і їхніх рядків. Внутрішнє для T0:
  * у `simetra/model` не реекспортується.
  */
