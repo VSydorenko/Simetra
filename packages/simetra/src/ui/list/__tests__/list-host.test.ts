@@ -32,7 +32,7 @@ import {
   taskValues,
 } from "../../../data/store/__tests__/core-support"
 import { createFakeSource } from "../../../data/store/testing/fake-source"
-import { writerOf } from "simetra/data"
+import { cardReader, writerOf } from "simetra/data"
 import { DataRuntimeProvider, type RowView } from "simetra/data/react"
 import {
   ORGANIZATION_ID,
@@ -666,6 +666,55 @@ describe("ListHost", () => {
     })
     expect(writeText).toHaveBeenCalledExactlyOnceWith("command.forbidden")
     vi.unstubAllGlobals()
+  })
+
+  // #1437: власний рядок лягає й у список, що не завантажився. Край такого
+  // списку видно одразу, а сторінка від нього показала б частину як усе.
+  it("перше читання збійнуло: помилка лишається поряд із власним рядком, список сторінок не просить, «Повторити» читає з початку", async () => {
+    const { fake, runtime, catalog } = makeRuntime()
+    fake.epoch = "e".repeat(64)
+    seed(fake, 1, 6)
+    // Прочитаний рядок поруч: ядро вже знає епоху версій бази.
+    const off = cardReader(runtime, { object: TASK, id: key(6) }).subscribe(
+      () => {}
+    )
+    await flush()
+    fake.hold = () => true
+    const { container } = mount(createRuntimeHolder(runtime), catalog)
+    await flush()
+    act(() => fake.take().fail("command.unavailable"))
+    await flush()
+    fake.hold = undefined
+    const reads = fake.log.length
+    await act(async () => {
+      await writerOf(runtime).create(
+        TASK,
+        { org: S, title: "own" },
+        {
+          key: key(500),
+        }
+      ).settled
+    })
+    await flush()
+    expect(rowOf(container, 500)).not.toBeNull()
+    // Список коротший за область: браузер сам тримає прокрутку на нулі й
+    // показує край, а jsdom чекає події.
+    const area = container.querySelector<HTMLElement>("[data-scroll]")!
+    for (let i = 0; i < 3; i++) {
+      area.scrollTop = 0
+      fireEvent.scroll(area)
+      await flush()
+    }
+    const failed = () => container.querySelector("[data-error]")
+    expect(failed()?.getAttribute("data-error")).toBe("command.unavailable")
+    expect(fake.log).toHaveLength(reads)
+
+    fireEvent.click(button(panel(container), text("action.retry"))!)
+    await flush()
+    expect(failed()).toBeNull()
+    for (const n of [1, 2, 3, 4, 5, 6, 500])
+      expect(rowOf(container, n), String(n)).not.toBeNull()
+    off()
   })
 
   it.each([

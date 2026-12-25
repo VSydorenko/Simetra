@@ -68,6 +68,41 @@ const withJitter = async (jitter: Jitter, replay: () => Promise<unknown>) => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // О2 (сид 618982177, #1437): перше читання вікна збійнуло, власне створення
+  // лягло в нього, і успіх сторінки зробив вигляд готовим без базового
+  // читання: далі його не читав уже ніхто.
+  it("a page does not make ready a window whose first read failed", async () => {
+    const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const steps: Step[] = [
+      { t: "sub", v: 12 },
+      { t: "answer", pick: 0, how: "unavailable", at: 0 },
+      { t: "ownFirst", scope: 0 },
+      { t: "page", w: 1, dir: "after" },
+      { t: "sub", v: 15 },
+      ...Array.from({ length: 4 }, () => answer),
+      { t: "edit", k: 0, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      ...Array.from({ length: 7 }, () => answer),
+      { t: "join", ch: 0, recovered: false },
+    ]
+    await withJitter(618982177, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
   // О2 (сид 469694644, #1431): сторінка вікна без рядка власника знімала вимогу
   // «ціль відстала від шапки» ТЧ, бо вікно тримає ключ власника.
   it("a page without the header keeps the header requirement of a section", async () => {
