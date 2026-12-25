@@ -230,6 +230,11 @@ interface CommandErrorFields {
   code: CommandErrorCode
   reason?: string
   object?: MetadataRef
+  /**
+   * The operation of the phase that refused, not of the command: marking a
+   * posted document runs an `unpost` phase first. A refused right of a write
+   * and `ctx.reject` of a hook carry it.
+   */
   operation?: ObjectOperation
   detail?: string
   currentVersion?: number

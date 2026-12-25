@@ -201,14 +201,17 @@ export interface FakeSource {
    * is served whole or not at all; an operation without `expectedVersion`
    * takes the version the earlier one left on its key. An object whose
    * catalog entry has the `post` operation is posted and unposted by the state
-   * rules of the server; its movements are not modelled.
+   * rules of the server: `markDeletion` with `mark: true` of a posted row also
+   * unposts it, in the same operation, and with `mark: false` is refused
+   * `posted`; its movements are not modelled.
    */
   readonly server: Omit<ServerPort, "run"> & {
     run(request: RunRequest): Promise<unknown>
   }
   /**
-   * The posting hook of the application refuses every `post` and `unpost`
-   * with `shortage` (the fake has no balances to judge). Default `false`.
+   * The posting hook of the application refuses every `post` and `unpost`,
+   * also the unposting a deletion mark starts, with `shortage` (the fake has
+   * no balances to judge). Default `false`.
    */
   postingRefuses: boolean
   /**
@@ -1149,6 +1152,13 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     const posts = entry.operationFacts?.post !== undefined
     const posted = posts && current[column] === true
     const { posted: isPosted, notPosted, deletionMarked } = COMMAND_CORE_ERRORS
+    const judgeHook = () => {
+      if (fake.postingRefuses)
+        throw new CommandFailure({
+          code: "command.rejected",
+          reason: "shortage",
+        })
+    }
     if (op.action === "post" || op.action === "unpost") {
       if (op.action === "post" && posted)
         throw invalid(isPosted.reason, op.object)
@@ -1156,27 +1166,25 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         throw invalid(deletionMarked.reason, op.object)
       if (op.action === "unpost" && !posted)
         throw invalid(notPosted.reason, op.object)
-      if (fake.postingRefuses)
-        throw new CommandFailure({
-          code: "command.rejected",
-          reason: "shortage",
-        })
+      judgeHook()
       const version = write(op.object, op.id, {
         ...current,
         [column]: op.action === "post",
       })
       return answerOf(op.object, op.id, version, op.action, currentVersion)
     }
-    if (posted && op.action === "markDeletion")
-      throw invalid(isPosted.reason, op.object)
-    if (posted && !postFollows) throw invalid(REOPEN_WITHOUT_POST, op.object)
     if (op.action === "markDeletion") {
+      // Зняття позначки проведення не скасовує: проведеному — відмова ядра.
+      if (posted && !op.mark) throw invalid(isPosted.reason, op.object)
+      if (posted) judgeHook()
       const marked = write(op.object, op.id, {
         ...current,
+        ...(posted ? { [column]: false } : {}),
         deletionMark: op.mark,
       })
       return answerOf(op.object, op.id, marked, "markDeletion", currentVersion)
     }
+    if (posted && !postFollows) throw invalid(REOPEN_WITHOUT_POST, op.object)
     const version = write(op.object, op.id, {
       ...current,
       ...op.values,

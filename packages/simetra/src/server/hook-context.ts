@@ -272,6 +272,8 @@ function contextOf(tx: TransactionHandle, phase: HookPhase, scope: Scope) {
       const base: CommandError = {
         code: "command.rejected",
         reason: code,
+        // Дія фази хука, а не команди: `undoPosting` позначки — це `unpost`.
+        operation: op.action,
         ...(shortage === undefined ? {} : { shortage }),
       }
       tx.abort(
