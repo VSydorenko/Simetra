@@ -126,7 +126,10 @@ const element = (of: object) => ({
   ...of,
 })
 const accepts = (of: object) => attributeSchema.safeParse(element(of)).success
-/** Типи, чий масив схема приймає з порожнім типовим. */
+/**
+ * Типи, чий масив схема приймає з порожнім типовим. Масиву поліморфних
+ * посилань тут немає: кодек не бере жодного його значення, і порожнього теж.
+ */
 const ARRAYS: readonly Case[] = LOGICAL_TYPES.map((type) => ({
   type,
   ...parameters(type),
