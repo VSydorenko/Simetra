@@ -1,81 +1,25 @@
 import { describe, expect, it } from "vitest"
-import type {
-  CardSnapshot,
-  Mutation,
-  RereadAnswer,
-  RowView,
-} from "simetra/data"
-import type { CatalogEntry, CommandError } from "simetra/model"
-import {
-  createFormController,
-  type FormController,
-  type FormStage,
-} from "simetra/ui/model"
+import type { CardSnapshot, RowView } from "simetra/data"
+import type { CommandError } from "simetra/model"
+import { createFormController, type FormStage } from "simetra/ui/model"
 import { DataError, what } from "../../../data/errors"
 import {
   catalogEntry,
   catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
+import { HIDDEN, PURGED, REMOVED, live, snapshot } from "./form-ports"
 import {
-  HIDDEN,
-  PURGED,
-  REMOVED,
-  fakeReader,
-  fakeWriter,
-  live,
-  snapshot,
-} from "./form-ports"
+  EMPTY,
+  LOST,
+  SCOPE,
+  opened,
+  type,
+  type Opened,
+} from "./new-record-ports"
 
 // Миті нового запису, яких сервер фейка сам не дає: читання, що ще триває,
 // стара порожня картка, відкликаний доступ. Порти фейкові; рядок сервера й
 // кількість записів судить `new-record-core.test.ts`.
-
-const SCOPE = "00000000-0000-4000-8000-0000000000b1"
-const EMPTY = snapshot(undefined, { status: "ready" })
-const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
-
-function opened(entry: CatalogEntry = catalogEntry()) {
-  const reader = fakeReader()
-  reader.set(EMPTY)
-  const answers: ((answer: RereadAnswer) => void)[] = []
-  const writer = fakeWriter()
-  const keys: (string | undefined)[] = []
-  /** Ключ кожного запису наявного рядка. */
-  const updated: string[] = []
-  const form = createFormController({
-    target: { new: true, entry, scope: SCOPE },
-    open: () => ({
-      ...reader,
-      reread: () =>
-        new Promise<RereadAnswer>((resolve) => void answers.push(resolve)),
-    }),
-    writer: {
-      update(key, values, base) {
-        updated.push(key)
-        return writer.update({ ...values }, base)
-      },
-      create(key, values): Mutation {
-        keys.push(key)
-        return writer.update({ ...values }, { expectedVersion: 0 })
-      },
-      defaults: () => ({ status: "Open" }),
-    },
-  })
-  const states: ReturnType<FormController["getState"]>[] = []
-  const release = form.subscribe(() => void states.push(form.getState()))
-  /** Відповідає на останнє повторне читання над знімком `shown`. */
-  const read = async (answer: RereadAnswer, shown?: CardSnapshot) => {
-    if (shown !== undefined) reader.show(shown)
-    answers.at(-1)!(answer)
-    await Promise.resolve()
-    await Promise.resolve()
-  }
-  return { reader, writer, form, keys, updated, states, answers, read, release }
-}
-type Opened = ReturnType<typeof opened>
-
-const type = (form: FormController, field: string, value: unknown) =>
-  expect(form.getState().change([{ field, value }])).toEqual(["ok"])
 
 /** Запис створено, рядка ще не прочитано. */
 async function created(version: number | undefined = 1): Promise<Opened> {

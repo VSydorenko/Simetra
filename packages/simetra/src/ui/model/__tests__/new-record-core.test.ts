@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { cardReader, writerOf, type DataRuntime } from "simetra/data"
 import { createFormController, type FormController } from "simetra/ui/model"
-import type { CommandError } from "simetra/model"
+import type { CatalogEntry, CommandError } from "simetra/model"
 import {
   ORG,
   ROOT_OBJECTS,
   S,
   TASK,
   isCard,
+  isSection,
   key,
   seed,
   settle,
@@ -22,7 +23,10 @@ import {
   createTestRuntime,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
-import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import {
+  SECTION_ID,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
 
 // Новий запис над справжнім ядром; порти — лише з публічного входу
 // `simetra/data`, як у чужому екрані. Оракул — `run` на дроті й рядки сервера.
@@ -39,10 +43,12 @@ afterEach(() => {
 
 const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
 
-async function opened(object = TASK) {
+async function opened(object = TASK, instead?: CatalogEntry) {
   // Рядок кореня видно лише за правами на нього; тут їх не судимо.
   const objects = ROOT_OBJECTS.map((o) =>
-    o.name === "Organization" ? o : { ...o, rights: catalogRights() }
+    o.name === "Organization"
+      ? (instead ?? o)
+      : { ...o, rights: catalogRights() }
   )
   const fake = createFakeSource({ objects, epoch: EPOCH })
   seed(fake, 1, 1)
@@ -58,10 +64,20 @@ async function opened(object = TASK) {
   const entry = objects.find((o) => `${o.kind}.${o.name}` === object)!
   const form = createFormController({
     target: { new: true, entry, ...(object === TASK ? { scope: S } : {}) },
-    open: (id) => cardReader(made.runtime, { object, id }),
+    open: (id) =>
+      cardReader(made.runtime, {
+        object,
+        id,
+        tabularSections: entry.tabularSections.map(({ name }) => name),
+      }),
     writer: {
-      create: (id, values) =>
-        writer.create(object, values, id === undefined ? {} : { key: id }),
+      create: (id, values, tabularSections) =>
+        writer.perform(
+          object,
+          "create",
+          { new: true, ...(id === undefined ? {} : { key: id }) },
+          { values, tabularSections }
+        ),
       update: (id, values, base) => writer.update(object, id, values, base),
       defaults: () => writer.defaults(object),
     },
@@ -76,14 +92,31 @@ async function opened(object = TASK) {
   await settle()
   const served = fake.server.run.bind(fake.server)
   let written = 0
+  /** Рядки ТЧ, які `beforeWrite` сервера дописує в запис. */
+  let hook: readonly Record<string, unknown>[] = []
   const run: typeof served = async (request) => {
     // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
     const { operation } = request as unknown as {
-      operation: { action: string; object: string; values: object }
+      operation: {
+        action: string
+        object: string
+        values: object
+        tabularSections?: Record<string, object[]>
+      }
     }
+    const lines = [
+      ...(operation.tabularSections?.[SECTION_ID] ?? []),
+      ...hook,
+    ].map((line) => ({ comment: null, ...line }))
     const filled =
       operation.object === TASK_ID
-        ? { ...operation, values: { notes: null, ...operation.values } }
+        ? {
+            ...operation,
+            values: { notes: null, ...operation.values },
+            ...(lines.length === 0
+              ? {}
+              : { tabularSections: { [SECTION_ID]: lines } }),
+          }
         : operation
     const value = await served({
       ...request,
@@ -100,6 +133,7 @@ async function opened(object = TASK) {
             request.operation as {
               id?: string
               values: Record<string, unknown>
+              tabularSections?: Record<string, Record<string, unknown>[]>
             },
           ]
         : []
@@ -116,6 +150,11 @@ async function opened(object = TASK) {
     wire: made.wire,
     runtime: made.runtime,
     events: serverEvents(made.runtime),
+    hook: (lines: typeof hook) => void (hook = lines),
+    /** Рядки ТЧ, які несла кожна спроба. */
+    sent: () => runs().map((run) => run.tabularSections?.[SECTION_ID]),
+    /** Рядки єдиного документа на сервері. */
+    lines: () => fake.linesOf(object, runs()[0]!.id!, "lines"),
     /** Сервер записав, а відповідь загубилась. */
     loseAnswer: () =>
       once(async (request) => {
@@ -391,6 +430,300 @@ describe("невідомий наслідок", () => {
       shown: { values: { title: "first" } },
     })
   })
+})
+
+const linesOf = (form: FormController) => form.getState().sections.lines!
+/** Додає рядок із кількістю й повертає його ключ. */
+const add = (form: FormController, qty: number) => {
+  const { change } = form.getState()
+  expect(change([{ section: "lines", type: "add" }])).toEqual(["ok"])
+  const { key } = linesOf(form).lines.at(-1)!
+  expect(change([cell(key, qty)])).toEqual(["ok"])
+  return key
+}
+const cell = (rowId: string, qty: number) =>
+  ({
+    section: "lines",
+    type: "cell",
+    rowId,
+    attribute: "qty",
+    value: qty,
+  }) as const
+const shownLines = (form: FormController) =>
+  linesOf(form).lines.map(({ key: id, values }) => [id, values.qty])
+const HOOKED = { id: key(77), qty: 7 }
+
+describe("рядки ТЧ нового запису", () => {
+  it("документ і рядки йдуть одним записом; далі рядки — серверні й лише для читання", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    const [a, b] = [add(o.form, 1), add(o.form, 2)]
+    const c = add(o.form, 3)
+    expect(
+      o.form.getState().change([
+        { section: "lines", type: "remove", rowId: c },
+        { section: "lines", type: "order", rowIds: [b, a] },
+      ])
+    ).toEqual(["ok", "ok"])
+    expect(linesOf(o.form)).toMatchObject({ edited: true, blocked: undefined })
+    expect(o.form.atRisk()).toBe("unsaved")
+    await o.save()
+    expect(o.sent()).toEqual([
+      [
+        { id: b, qty: 2 },
+        { id: a, qty: 1 },
+      ],
+    ])
+    expect(o.rows()).toHaveLength(1)
+    expect(o.lines()).toMatchObject([
+      { ref: b, qty: 2 },
+      { ref: a, qty: 1 },
+    ])
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "idle",
+    })
+    expect(linesOf(o.form)).toMatchObject({
+      edited: false,
+      blocked: "existing",
+    })
+    expect(shownLines(o.form)).toEqual([
+      [b, 2],
+      [a, 1],
+    ])
+    expect(o.form.atRisk()).toBe("nothing")
+  })
+
+  it("без рядків запис ТЧ не несе, і порожню — теж", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    const id = add(o.form, 1)
+    o.form.getState().change([{ section: "lines", type: "remove", rowId: id }])
+    expect(linesOf(o.form)).toMatchObject({ edited: true, lines: [] })
+    await o.save()
+    expect(o.runs()[0]).not.toHaveProperty("tabularSections")
+  })
+
+  it.each(["запит", "відповідь"])(
+    "%s загублено: один документ, кожен рядок раз, ключі рядків ті самі",
+    async (name) => {
+      const o = await opened()
+      type(o.form, "title", "first")
+      const ids = [add(o.form, 1), add(o.form, 2)]
+      if (name === "запит") o.loseRequest()
+      else {
+        // Записано, але перше читання рядка ще не бачить.
+        o.loseAnswer()
+        o.fake.hold = isCard
+      }
+      await o.save()
+      if (name === "відповідь") {
+        const { id } = o.runs()[0]!
+        const [values] = o.rows()
+        const lines = o.lines()
+        o.fake.remove(TASK, id!)
+        o.fake.hold = undefined
+        await o.events.release()
+        await settle()
+        expect(o.form.getState().stage).toBe("new")
+        o.fake.insert(TASK, { ...(values!.values as object), id })
+        o.fake.setLines(TASK, id!, "lines", lines)
+      }
+      expect(o.form.getState()).toMatchObject({ stage: "new", state: "failed" })
+      expect(shownLines(o.form)).toEqual([
+        [ids[0], 1],
+        [ids[1], 2],
+      ])
+      await o.save()
+      const [first, second] = o.sent()
+      expect(first!.map(({ id }) => id)).toEqual(ids)
+      expect(second).toEqual(first)
+      expect(o.runs()[1]!.id).toBe(o.runs()[0]!.id)
+      expect(o.rows()).toHaveLength(1)
+      expect(o.lines().map(({ ref }) => ref)).toEqual(ids)
+      expect(o.form.getState()).toMatchObject({
+        stage: "existing",
+        state: "idle",
+      })
+      expect(o.runs()).toHaveLength(2)
+    }
+  )
+
+  it("рядок, який додав сервер, не затерто: доки його не прочитано, ТЧ не правиться", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    o.hook([HOOKED])
+    const before = o.form.getState()
+    const both = [
+      { section: "lines", type: "add" },
+      { field: "notes", value: "lost?" },
+    ] as const
+    o.wire.hold = true
+    o.form.save()
+    // Спроба несла лише шапку, а не правиться вся ТЧ, і зі старого стану теж.
+    for (const state of [before, o.form.getState()])
+      expect(state.change(both)).toEqual(["saving", "saving"])
+    expect(linesOf(o.form)).toMatchObject({ lines: [], blocked: "saving" })
+    await settle()
+    o.fake.hold = isSection
+    o.wire.release()
+    await settle()
+    expect(o.runs()).toHaveLength(1)
+    expect(o.form.getState()).toMatchObject({ canSave: false })
+    expect(o.form.getState().change(both)).toEqual(["saving", "saving"])
+    expect(linesOf(o.form)).toMatchObject({ lines: [], blocked: "saving" })
+    expect(o.form.getState().values.notes ?? null).toBeNull()
+    o.fake.hold = undefined
+    while (o.fake.pending.length > 0) {
+      o.fake.deliverAll()
+      await settle()
+    }
+    expect(shownLines(o.form)).toEqual([[HOOKED.id, 7]])
+    expect(linesOf(o.form)).toMatchObject({
+      edited: false,
+      blocked: "existing",
+    })
+    expect(o.runs()).toHaveLength(1)
+  })
+
+  it("після успіху послані рядки не йдуть удруге: другий запис несе лише шапку", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    const id = add(o.form, 1)
+    o.wire.hold = true
+    o.form.save()
+    type(o.form, "notes", "later")
+    await settle()
+    o.wire.release()
+    await settle()
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      canSave: true,
+      edited: new Set(["notes"]),
+    })
+    await o.save()
+    expect(o.runs()).toHaveLength(2)
+    expect(o.runs()[1]).toMatchObject({
+      action: "update",
+      values: { notes: "later" },
+    })
+    expect(o.runs()[1]).not.toHaveProperty("tabularSections")
+    expect(o.lines()).toMatchObject([{ ref: id, qty: 1 }])
+    // Рядки тепер старіші за шапку й перечитані: показано ті самі.
+    expect(shownLines(o.form)).toEqual([[id, 1]])
+    expect(linesOf(o.form).blocked).toBe("existing")
+  })
+
+  it("рядок видалено після втраченої відповіді: він у різниці, а не повертається мовчки", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    const id = add(o.form, 1)
+    o.loseAnswer()
+    o.fake.hold = isCard
+    await o.save()
+    expect(o.form.getState()).toMatchObject({
+      stage: "checking",
+      state: "unknown",
+    })
+    expect(
+      o.form
+        .getState()
+        .change([{ section: "lines", type: "remove", rowId: id }])
+    ).toEqual(["ok"])
+    o.fake.hold = undefined
+    while (o.fake.pending.length > 0) {
+      o.fake.deliverAll()
+      await settle()
+    }
+    expect(o.form.getState()).toMatchObject({
+      stage: "existing",
+      state: "conflict",
+      edited: new Set(),
+      transfer: undefined,
+      transferBlockedBy: new Set(["lines"]),
+      canSave: false,
+    })
+    expect(linesOf(o.form)).toMatchObject({
+      lines: [],
+      edited: true,
+      blocked: "existing",
+      server: {
+        read: true,
+        lines: [{ key: id }],
+        differences: { equal: false, serverOnly: [{ ref: id }] },
+      },
+    })
+    expect(o.form.atRisk()).toBe("unsaved")
+    expect(o.runs()).toHaveLength(1)
+    expect(o.form.getState().cancel?.()).toBe(true)
+    expect(o.form.getState()).toMatchObject({
+      state: "idle",
+      transferBlockedBy: new Set(),
+    })
+    expect(shownLines(o.form)).toEqual([[id, 1]])
+    expect(o.form.atRisk()).toBe("nothing")
+    expect(o.lines()).toMatchObject([{ ref: id }])
+  })
+
+  it("різниться лише шапка, рядки рівні: перенести можна, рядків запис не несе", async () => {
+    const o = await opened()
+    type(o.form, "title", "first")
+    const id = add(o.form, 1)
+    o.loseAnswer()
+    o.fake.hold = isCard
+    await o.save()
+    type(o.form, "title", "second")
+    o.fake.hold = undefined
+    while (o.fake.pending.length > 0) {
+      o.fake.deliverAll()
+      await settle()
+    }
+    expect(o.form.getState()).toMatchObject({
+      state: "conflict",
+      edited: new Set(["title"]),
+      transferBlockedBy: new Set(),
+    })
+    expect(linesOf(o.form)).toMatchObject({ edited: false, server: undefined })
+    expect(o.form.getState().transfer?.()).toBe(true)
+    await o.save()
+    expect(o.runs()[1]).not.toHaveProperty("tabularSections")
+    expect(o.lines()).toMatchObject([{ ref: id, qty: 1 }])
+  })
+
+  it("новий корінь скоупу рядків не приймає й створюється без них", async () => {
+    const o = await opened(ORG, {
+      ...ROOT_OBJECTS[1]!,
+      tabularSections: task.tabularSections,
+    })
+    expect(
+      o.form.getState().change([
+        { section: "lines", type: "add" },
+        { field: "title", value: "x" },
+      ])
+    ).toEqual(["root", "root"])
+    expect(o.form.getState()).toMatchObject({ edited: new Set() })
+    expect(linesOf(o.form)).toMatchObject({ lines: [], blocked: "root" })
+    await o.save()
+    expect(o.written()).toBe(1)
+  })
+
+  it.each(["після відмови", "між успіхом і «прочитано»"])(
+    "рантайм закрито %s: рядків немає",
+    async (name) => {
+      const o = await opened()
+      type(o.form, "title", "secret")
+      const id = add(o.form, 1)
+      if (name === "після відмови")
+        o.refuse({ code: "command.busy", fate: "not_applied" })
+      else o.fake.hold = isCard
+      await o.save()
+      expect(shownLines(o.form)).toEqual([[id, 1]])
+      o.runtime.dispose()
+      await settle()
+      expect(o.form.getState().state).toBe("purged")
+      expect(o.form.getState().sections).toEqual({})
+    }
+  )
 })
 
 describe("закриття рантайму", () => {
