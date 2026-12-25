@@ -189,6 +189,11 @@ describe("a signal of the register", () => {
     h.transport.join(CHANNEL, false)
     await advance(10_000)
     expect(h.reads()).toBe(before)
+    // Вимоги, якої вже ніхто не прочитає, вигляд не має.
+    const state = h.inspect
+      .sync()
+      .find(({ target }) => target.kind === "result" && target.object === STOCK)
+    expect(state?.requirements).toEqual([])
   })
 })
 
