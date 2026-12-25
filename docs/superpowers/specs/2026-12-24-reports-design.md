@@ -128,11 +128,12 @@ Mechanisms touched: [Читання даних](../../architecture/data-read.md)
 | `report.source-count` | джерел не рівно одне (до Р4б) |
 | `report.source-kind` | `object` джерела — не регістр накопичення (до Р9) |
 | `report.source-scope` | звіт і джерело скоуплені, а види скоупу різні |
-| `report.field-unknown` | поле називає не вимір і не носій скоупу джерела |
+| `report.field-unknown` | поле називає не вимір і не носій скоупу джерела або не бере з джерела нічого |
 | `report.field-type` | за типом виміру не можна групувати (предикат T0 форми груп) |
 | `report.measure-value` | регістр цього типу такого `value` не має |
 | `report.name-unknown` | ім'я не оголошено або воно іншого роду: показник замість поля чи навпаки; повтор імені ловить наявний `identity.name-duplicate`: простір імен один |
 | `interface.condition-operator`, `interface.condition-value` | оператор чи значення листа не пасує типу поля; наявна перевірка умов |
+| `condition.operator-unknown` | лист відбору називає оператор, якого платформа не має |
 | `report.name-reserved` | показник має ім'я-слово граматики (`sum`, `count`, `doc`, `row`, `true`, `false`, `null`, `and`, `or`, `not`) |
 | `report.formula-syntax` | розбір не вдався; місце — зміщення у формулі |
 | `report.formula-operation` | операція поза §5.2 |
