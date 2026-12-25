@@ -17,6 +17,7 @@ import type { CompiledModel, CompiledScopeKind, SourceObject } from "../compile"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { conditionProblems } from "../interface/condition-checks"
 import { registerDescriptions } from "../runtime-catalog"
+import { fileReferences, reportTableOf } from "./catalog"
 
 // Перевірки оголошення звіту (спека звітів §5.1, §5.2). Межі форми бачить
 // схема T0, невідомі імена — стадія 2; тут те, що вимагає регістра-джерела чи
@@ -28,13 +29,11 @@ import { registerDescriptions } from "../runtime-catalog"
 type Targets = (pointer: string, role: ReferenceRole) => string[]
 
 function targetsOf(model: CompiledModel, file: string): Targets {
-  const found = new Map<string, string[]>()
-  for (const { from, to, role } of model.references) {
-    if (from.file !== file) continue
-    const key = `${role} ${from.pointer}`
-    found.set(key, [...(found.get(key) ?? []), to.id])
-  }
-  return (pointer, role) => found.get(`${role} ${pointer}`) ?? []
+  const references = fileReferences(model, file)
+  return (pointer, role) =>
+    (references.get(pointer) ?? [])
+      .filter((r) => r.role === role)
+      .map((r) => r.to.id)
 }
 
 /** Значення регістра — міри його віртуальної таблиці за період (§5.1). */
@@ -45,9 +44,7 @@ function measureValuesOf(
   const contract = model.contracts.registers.find(
     (r) => r.registerId === registerId
   )
-  const table =
-    contract?.virtualTables.find((t) => t.kind === "balanceAndTurnovers") ??
-    contract?.virtualTables.find((t) => t.kind === "turnovers")
+  const table = contract && reportTableOf(contract)
   if (table === undefined) return undefined
   return [
     ...new Set(

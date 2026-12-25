@@ -12,6 +12,13 @@ export * from "./rights-snapshot"
 export * from "./keyset"
 export * from "./module"
 export * from "./catalog"
+export {
+  catalogEntryReportSchema,
+  runtimeReportSchema,
+  type CatalogEntryReport,
+  type CatalogReportFormula,
+  type RuntimeReport,
+} from "./catalog-report"
 export * from "./client-catalog"
 export * from "./interface-catalog"
 export * from "./values"

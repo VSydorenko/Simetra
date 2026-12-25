@@ -1,0 +1,314 @@
+import { beforeAll, describe, expect, it } from "vitest"
+import {
+  applyChanges,
+  buildClientCatalog,
+  buildRuntimeCatalog,
+  compile,
+  renameElement,
+  type ElementTarget,
+} from "simetra/compiler"
+import {
+  clientCatalogSchema,
+  runtimeCatalogSchema,
+  type ClientCatalog,
+  type RuntimeCatalog,
+  type RuntimeReport,
+} from "simetra/model"
+import { kitchenSink } from "./fixtures/kitchen-sink"
+import { stockReportFiles } from "./fixtures/stock-report"
+
+// Розділ `reports` каталогу (спека звітів §5.4) і `readHash` (§5.5). Звіт
+// повної фікстури: каталог регістрів буває лише з функціями прав.
+
+const REPORT_FILE = "reports/StockFlow/StockFlow.meta.json"
+const STOCK_FILE = "accumulation-registers/Stock/Stock.meta.json"
+
+type Json = Record<string, unknown>
+interface Loose extends Json {
+  title: Json
+  fields: Json[]
+  measures: Json[]
+  variants: Json[]
+}
+interface Stock extends Json {
+  dimensions: Json[]
+  resources: Json[]
+}
+interface Change {
+  report?: (report: Loose) => void
+  stock?: (stock: Stock) => void
+}
+
+function files({ report, stock }: Change = {}): Map<string, string> {
+  const found = kitchenSink()
+  const edit = <T>(file: string, change: ((data: T) => void) | undefined) => {
+    if (change === undefined) return
+    const data = JSON.parse(found.get(file)!) as T
+    change(data)
+    found.set(file, JSON.stringify(data))
+  }
+  edit(REPORT_FILE, report)
+  edit(STOCK_FILE, stock)
+  return found
+}
+
+async function catalogs(found: Map<string, string>) {
+  const result = await compile(found)
+  expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+  const server = buildRuntimeCatalog(result.model!)
+  return { server, client: buildClientCatalog(server, result.model!) }
+}
+
+const reportOf = async (change: Change = {}): Promise<RuntimeReport> =>
+  (await catalogs(files(change))).server.reports![0]!
+
+let server: RuntimeCatalog
+let client: ClientCatalog
+let report: RuntimeReport
+beforeAll(async () => {
+  ;({ server, client } = await catalogs(files()))
+  report = server.reports![0]!
+})
+
+const stock = () => server.registers!.find((r) => r.name === "Stock")!
+const idOf = (list: readonly { id: string; name: string }[], name: string) =>
+  list.find((e) => e.name === name)!.id
+const field = (name: string) => idOf(report.fields, name)
+const measure = (name: string) => idOf(report.measures, name)
+const named = (name: string) => ({ type: "name", elementId: measure(name) })
+
+describe("reports section of the runtime catalog", () => {
+  it("describes the source by its register and virtual table", () => {
+    expect(report).toMatchObject({
+      name: "StockFlow",
+      kindLabel: "stock_flow",
+      scopeKind: stock().scopeKind,
+    })
+    expect(report.sources).toEqual([
+      {
+        id: report.sources[0]!.id,
+        name: "stock",
+        register: stock().id,
+        virtualTable: "balanceAndTurnovers",
+        scopeColumn: "org_id",
+        publicRead: true,
+      },
+    ])
+  })
+
+  it("names the column each field and aggregate takes", () => {
+    const source = report.sources[0]!.id
+    expect(report.fields.map((f) => f.from)).toEqual([
+      [{ source, attribute: "item", column: "item_id" }],
+      // Носій скоупу.
+      [{ source, attribute: "org", column: "org_id" }],
+    ])
+    const qty = stock().fields.find((f) => f.name === "qty")!.id
+    expect(report.measures.slice(0, 2)).toMatchObject([
+      { source, resource: qty, value: "opening", column: "qty_opening" },
+      {
+        source,
+        value: "closing",
+        column: "qty_closing",
+        onlyBy: [field("item")],
+      },
+    ])
+  })
+
+  it("carries a formula as a tree over measure ids", () => {
+    // (closing - opening) / -opening * 100
+    expect(report.measures[2]).toMatchObject({
+      scale: 2,
+      formula: {
+        type: "binary",
+        op: "*",
+        left: {
+          type: "binary",
+          op: "/",
+          left: {
+            type: "binary",
+            op: "-",
+            left: named("closing"),
+            right: named("opening"),
+          },
+          right: { type: "unary", op: "-", operand: named("opening") },
+        },
+        right: { type: "number", value: "100" },
+      },
+    })
+  })
+
+  it("carries variants as settings over ids, in the declared order", () => {
+    const item = field("item")
+    const company = field("company")
+    const isNull = (attribute: string) => ({ attribute, op: "isNull" })
+    expect(report.variants.map((v) => v.name)).toEqual(["main", "range"])
+    expect(report.variants[0]).toMatchObject({
+      period: { named: "thisMonth" },
+      rows: [{ groups: [{ field: company }, { field: item }] }],
+      measures: ["opening", "closing", "growth"].map(measure),
+      filters: [
+        {
+          where: {
+            attribute: company,
+            op: "eq",
+            value: "00000000-0000-4000-8000-000000000001",
+          },
+        },
+        { where: { and: [isNull(item)] } },
+        { where: { or: [isNull(item), isNull(company)] } },
+        { where: { not: isNull(company) } },
+      ],
+      order: [{ by: measure("closing"), direction: "desc" }],
+    })
+    expect(report.variants[1]!.period).toEqual({
+      from: "2026-01-01",
+      to: null,
+    })
+  })
+
+  it("gives a field without a title the title of its dimension", async () => {
+    const titled = await reportOf({
+      stock: (s) => {
+        s.dimensions[0]!.title = { en: "Goods" }
+      },
+    })
+    expect(titled.fields[0]!.title).toEqual({ en: "Goods" })
+    // Власна назва поля сильніша за назву носія.
+    expect(titled.fields[1]!.title).toEqual(report.fields[1]!.title)
+    // Ресурс фікстури має назву, а показник без власної її не бере.
+    expect(titled.measures[0]).not.toHaveProperty("title")
+  })
+
+  it("keeps SQL names, the public flag and descriptions out of the client catalog", () => {
+    const text = JSON.stringify(client.reports)
+    for (const key of [
+      "column",
+      "scopeColumn",
+      "virtualTable",
+      "publicRead",
+      "description",
+    ]) {
+      expect(text).not.toContain(`"${key}"`)
+    }
+    expect(text).not.toContain("qty_opening")
+    expect(client.reports![0]!.measures).toHaveLength(3)
+    expect(client.reports![0]!.readHash).toBe(report.readHash)
+  })
+
+  it("refuses a report whose source register is not in the catalog", () => {
+    const path = "reports.0.sources.0.register"
+    for (const [schema, catalog] of [
+      [runtimeCatalogSchema, server],
+      [clientCatalogSchema, client],
+    ] as const) {
+      const refused = schema.safeParse({ ...catalog, registers: [] })
+      expect(refused.error?.issues.map((i) => i.path.join("."))).toContain(path)
+    }
+  })
+
+  it("has no section in a project without rights functions", async () => {
+    // Там регістр залишків не читається з каталогу, а звіт відмовляється до бази.
+    const result = await compile(stockReportFiles())
+    expect(buildRuntimeCatalog(result.model!)).not.toHaveProperty("reports")
+  })
+})
+
+describe("readHash of a report", () => {
+  const hashOf = async (change: Change) => (await reportOf(change)).readHash
+
+  it.each<[string, Change]>([
+    [
+      "the formula",
+      {
+        report: (r) => {
+          r.measures[2]!.formula = "closing - opening"
+        },
+      },
+    ],
+    [
+      "the scale",
+      {
+        report: (r) => {
+          r.measures[2]!.scale = 4
+        },
+      },
+    ],
+    [
+      "onlyBy",
+      {
+        report: (r) => {
+          r.measures[1]!.onlyBy = ["company"]
+        },
+      },
+    ],
+    [
+      "the value of an aggregate",
+      {
+        report: (r) => {
+          r.measures[0]!.value = "receipt"
+        },
+      },
+    ],
+    [
+      "the dimension of a field",
+      {
+        report: (r) => {
+          r.fields[0]!.from = { stock: "placeSku" }
+        },
+      },
+    ],
+  ])("changes with %s", async (_, change) => {
+    expect(await hashOf(change)).not.toBe(report.readHash)
+  })
+
+  it("changes with the type of a column a field takes", async () => {
+    const onSku = (r: Loose) => {
+      r.fields[0]!.from = { stock: "placeSku" }
+    }
+    const widened = await hashOf({
+      report: onSku,
+      stock: (s) => {
+        s.dimensions.find((d) => d.name === "placeSku")!.length = 20
+      },
+    })
+    expect(widened).not.toBe(await hashOf({ report: onSku }))
+  })
+
+  it.each<[string, Change]>([
+    [
+      "titles",
+      {
+        report: (r) => {
+          r.title = { en: "Flow" }
+          r.fields[0]!.title = { en: "Goods" }
+          r.measures[2]!.title = { en: "Growth" }
+        },
+      },
+    ],
+    [
+      "a variant",
+      {
+        report: (r) => {
+          r.variants[0]!.period = { named: "today" }
+        },
+      },
+    ],
+  ])("stays with %s", async (_, change) => {
+    expect(await hashOf(change)).toBe(report.readHash)
+  })
+
+  it("stays after a rename of a measure that formulas name", async () => {
+    const source = files()
+    const target: ElementTarget = {
+      kind: "Report",
+      name: "StockFlow",
+      element: ["opening"],
+    }
+    const renamed = await renameElement(source, { target, newName: "start" })
+    const changed = applyChanges(source, renamed.changes)
+    expect(changed.get(REPORT_FILE)).toContain('"start"')
+    const found = await catalogs(changed)
+    expect(found.server.reports![0]!.readHash).toBe(report.readHash)
+  })
+})

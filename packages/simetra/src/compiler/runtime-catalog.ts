@@ -71,6 +71,7 @@ import {
 } from "./rights/principal-names"
 import { hasRightsFunctions, hasVisibleUsers } from "./rights/functions"
 import { carrierColumn } from "./rights/predicates"
+import { reportSection } from "./reports/catalog"
 import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
 import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
@@ -204,6 +205,9 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
   const contracts = new Map(model.catalogCommands.map((c) => [c.objectId, c]))
   const byRef = new Map(model.objects.map((o) => [refKey(o), o]))
   const facts = factsOf(model)
+  const registers = registersOf(model, facts, (ref) =>
+    contracts.has(byRef.get(refKey(ref))?.id ?? "")
+  )
   return {
     format: 1,
     platformVersion: PLATFORM_VERSION,
@@ -221,9 +225,8 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
     // вимагає закріплення рівно там, де база його читає.
     scopeKinds: hasPinReader(model.project),
     ...rightsDeclarationsOf(model),
-    ...registersOf(model, facts, (ref) =>
-      contracts.has(byRef.get(refKey(ref))?.id ?? "")
-    ),
+    ...registers,
+    ...reportSection(model, registers.registers ?? [], readShapeOf),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
       if (contract === undefined) return []

@@ -7,6 +7,7 @@ import {
   type RuntimeRegister,
   type RuntimeSection,
 } from "./catalog"
+import type { RuntimeReport } from "./catalog-report"
 import { objectColumns } from "./columns"
 import { sameValue } from "./same-value"
 
@@ -97,6 +98,26 @@ const registers = (
   return undefined
 }
 
+/**
+ * Звіти хоста — у застосованому за `id` з тією самою міткою (на ній гранти),
+ * скоупом, джерелами й `readHash`. Нові звіти допустимі.
+ */
+const reports = (
+  host: readonly RuntimeReport[] | undefined,
+  applied: readonly RuntimeReport[] | undefined
+): Mismatch | undefined => {
+  for (const report of host ?? []) {
+    const match = applied?.find((a) => a.id === report.id)
+    if (
+      match === undefined ||
+      !recordFits(report, match, REPORT_COMPATIBILITY_RULES)
+    ) {
+      return { id: report.id }
+    }
+  }
+  return undefined
+}
+
 /** A rule for every top-level catalog field, typed by that field. */
 // `Required` дає обов'язковий рядок і опційному полю, а тип правила бере поле
 // з `undefined`: відсутність прапорця — теж значення, яке правило судить.
@@ -127,6 +148,7 @@ export const CATALOG_COMPATIBILITY_RULES = {
   roles: sameByIdWithoutTitle,
   rightsSets: sameByIdWithoutTitle,
   registers,
+  reports,
   objects,
 } satisfies CatalogRules
 
@@ -201,6 +223,26 @@ export const OBJECT_COMPATIBILITY_RULES = {
   tabularSections: "tabularSections",
   constraints: "constraints",
 } as const satisfies Record<keyof RuntimeObject, NestedFieldRule>
+
+/**
+ * The rules of the fields of a runtime report. What shapes the result is in
+ * `readHash`; titles and variants are offered by the host's own catalog and
+ * the database does not know them.
+ */
+export const REPORT_COMPATIBILITY_RULES = {
+  id: "equal",
+  name: "equal",
+  kindLabel: "equal",
+  scopeKind: "equal",
+  readHash: "equal",
+  // Ознака публічного читання — факт прав, не форми: у хеші її немає.
+  sources: "equal",
+  fields: "notJudged",
+  measures: "notJudged",
+  variants: "notJudged",
+  title: "notJudged",
+  description: "notJudged",
+} as const satisfies Record<keyof RuntimeReport, NestedFieldRule>
 
 /** The rules of the fields of a runtime tabular section. */
 export const SECTION_COMPATIBILITY_RULES = {

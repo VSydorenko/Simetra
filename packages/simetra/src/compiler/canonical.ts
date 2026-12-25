@@ -174,7 +174,7 @@ const ELEMENT_KEY_ROLES: ReadonlySet<ReferenceRole> = new Set<ReferenceRole>([
 ])
 
 /** Індекс посилань одного файлу: pointer → посилання з нього. */
-type FileReferences = ReadonlyMap<string, readonly ResolvedReference[]>
+export type FileReferences = ReadonlyMap<string, readonly ResolvedReference[]>
 
 /**
  * Знімок моделі для хешу (спека П2 §8.3): усе, що визначає БД і контракти
@@ -413,7 +413,7 @@ function canonicalData(
 }
 
 /** Id цілі за місцем, роллю й токеном імені. */
-function targetAt(
+export function targetAt(
   refs: FileReferences,
   pointer: string,
   role: ReferenceRole,
@@ -499,7 +499,7 @@ function canonicalMovement(
 /** Запис індексу — за роллю й токеном імені, як його поклала стадія 2. */
 type Resolve = (role: ReferenceRole, token: Span) => string
 
-function canonicalExpr(expr: Expr, resolve: Resolve): unknown {
+export function canonicalExpr(expr: Expr, resolve: Resolve): unknown {
   switch (expr.type) {
     case "field":
       return {
