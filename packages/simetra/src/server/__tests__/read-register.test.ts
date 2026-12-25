@@ -1,6 +1,12 @@
 import { READ_COUNT_CAP } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import { executeRead, prepareRead } from "../read"
+import {
+  executeLevels,
+  executeRead,
+  prepareRead,
+  prepareRegisterLevels,
+  type RegisterLevelsQuery,
+} from "../read"
 import { ID, OTHER } from "./fixtures"
 import {
   DOC,
@@ -660,5 +666,170 @@ describe("groups of a register", () => {
     expect(await run(byRecorder, rows)).toEqual(
       invalid("groupBy", "too-many-groups")
     )
+  })
+})
+
+/**
+ * План груп із рівнями (`docs/superpowers/specs/2026-12-24-reports-design.md`
+ * §5.4 «Один оператор»): форма `GROUPING SETS`, рівень рядка за числом
+ * `GROUPING(…)` і межа рядків. Порядок бітів доводить DB-кейс
+ * `read-groups.db.test.ts`.
+ */
+describe("groups of a register with levels", () => {
+  const by = (...names: string[]) => names.map((attribute) => ({ attribute }))
+  const query: RegisterLevelsQuery = {
+    register: STOCK,
+    source: "movements",
+    where: { attribute: "item", op: "eq", value: OTHER },
+    groupBy: by("recorder", "item"),
+    sum: ["quantity", "lineNumber"],
+    levels: [["recorder", "item"], ["item"], []],
+    max: 3,
+  }
+  const planOf = (extra: Partial<RegisterLevelsQuery> = {}) => {
+    const prepared = prepareRegisterLevels(registerCatalog, {
+      ...query,
+      ...extra,
+    })
+    if ("error" in prepared) throw new Error(prepared.error.code)
+    return prepared
+  }
+  const run = (
+    rows: Record<string, unknown>[],
+    extra?: Partial<RegisterLevelsQuery>
+  ) => {
+    const { object, plan } = planOf(extra)
+    return executeLevels(object, plan, () => Promise.resolve(rows))
+  }
+  const row = (level: string | undefined, key: object, qty: string | null) => ({
+    key: JSON.stringify({
+      recorder_type: null,
+      recorder_id: null,
+      item_id: null,
+      ...key,
+    }),
+    n: "2",
+    sum: JSON.stringify({ qty, line_number: "9007199254740993" }),
+    level,
+  })
+
+  it("one statement groups by every level and names the level of a row, a pair by one bit", () => {
+    expect(planOf().plan.statement).toEqual({
+      text:
+        `SELECT jsonb_build_object('recorder_type', t."recorder_type",` +
+        ` 'recorder_id', t."recorder_id", 'item_id', t."item_id")::text AS key,` +
+        ` count(*) AS n, jsonb_build_object('qty', sum(t."qty")::text,` +
+        ` 'line_number', sum(t."line_number")::text)::text AS sum,` +
+        ` GROUPING(t."recorder_id", t."item_id")::text AS level` +
+        ` ${MOVEMENTS} WHERE t."item_id" = $1::uuid GROUP BY GROUPING SETS` +
+        ` ((t."recorder_id", t."recorder_type", t."item_id"), (t."item_id"), ())` +
+        ` LIMIT $2`,
+      params: [OTHER, "4"],
+    })
+  })
+
+  it("one level is the statement of groupBy", () => {
+    const { register, source, where, groupBy, sum } = query
+    const read = prepareRead(registerCatalog, {
+      register,
+      source,
+      where,
+      groupBy,
+      sum,
+    })
+    if ("error" in read) throw new Error(read.error.code)
+    // Порядок імен рівня не важить: рівень — підмножина, а не перелік.
+    expect(
+      planOf({ levels: [["item", "recorder"]], max: 1000 }).plan.statement
+    ).toEqual(read.plan.statement)
+  })
+
+  it("the key of a row holds the attributes of its level: a null there is a value", async () => {
+    const pair = { recorder_type: "doc", recorder_id: ID }
+    expect(
+      await run([
+        row("0", pair, "1.50"),
+        row("2", {}, "9007199254740993.1200"),
+        row("3", {}, null),
+      ])
+    ).toEqual([
+      {
+        level: ["recorder", "item"],
+        key: { recorder: { type: "Document.Doc", id: ID }, item: null },
+        count: 2,
+        sum: { quantity: "1.50", lineNumber: "9007199254740993" },
+      },
+      {
+        level: ["item"],
+        key: { item: null },
+        count: 2,
+        sum: {
+          quantity: "9007199254740993.1200",
+          lineNumber: "9007199254740993",
+        },
+      },
+      {
+        level: [],
+        key: {},
+        count: 2,
+        sum: { quantity: null, lineNumber: "9007199254740993" },
+      },
+    ])
+  })
+
+  it.each([["1"], [undefined]])(
+    "a row of level %s outside the plan is an anomaly",
+    async (level) => {
+      await expect(run([row(level, {}, "1")])).rejects.toThrow(
+        "read level is not in the plan"
+      )
+    }
+  )
+
+  it("rows of all levels up to the bound are an answer, one more is too-many-groups", async () => {
+    const rows = [row("0", {}, "1"), row("2", {}, "1"), row("3", {}, "1")]
+    expect(await run(rows)).toHaveLength(3)
+    expect(await run([...rows, row("0", { item_id: ID }, "1")])).toEqual(
+      invalid("groupBy", "too-many-groups")
+    )
+  })
+
+  it.each<[string, string[][], string]>([
+    [
+      "a repeated level",
+      [["recorder", "item"], ["item"], ["item"]],
+      "repeated",
+    ],
+    [
+      "a level outside groupBy",
+      [["recorder", "item"], ["lineNumber"]],
+      "outside groupBy",
+    ],
+    ["an attribute no level has", [["item"], []], "in no level"],
+    ["no levels", [], "in no level"],
+  ])("%s is a defect of the caller", (_, levels, message) => {
+    expect(() => planOf({ levels })).toThrow(message)
+  })
+
+  it("refuses like groupBy, naming the register", () => {
+    expect(
+      prepareRegisterLevels(registerCatalog, {
+        ...query,
+        source: { virtualTable: "balance" },
+        groupBy: by("item", "lineNumber"),
+      })
+    ).toEqual(invalid("groupBy.1.attribute"))
+  })
+
+  it.each([
+    ["levels", { levels: query.levels }],
+    ["a bound", { max: 3 }],
+  ])("a request cannot name %s", (_, extra) => {
+    const { register, source, groupBy } = query
+    const request = { register, source, groupBy }
+    expect(prepareRead(registerCatalog, request)).toHaveProperty("plan")
+    expect(prepareRead(registerCatalog, { ...request, ...extra })).toEqual({
+      error: { code: "command.invalid" },
+    })
   })
 })

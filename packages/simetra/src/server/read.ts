@@ -28,6 +28,7 @@ import {
   type KnownMarker,
   type KnownVersions,
   type OrderBy,
+  type ReadGroup,
   type ReadGroups,
   type ReadPartValue,
   type ReadQuery,
@@ -110,11 +111,8 @@ interface ReadPlanResult {
    * `groups` — a row per group: `key` and `sum` text columns and `n`.
    */
   result: "rows" | "lines" | "count" | "groups"
-  /** The grouped and the summed attributes of a groups form. */
-  groups?: {
-    keys: readonly RuntimeAttribute[]
-    sums: readonly RuntimeAttribute[]
-  }
+  /** How the rows of a groups form become groups. */
+  groups?: GroupsShape
   /** Sections the `tabular` column carries, keyed by their table name. */
   sections?: RuntimeSection[]
   /** A count of one owner's lines: not capped. */
@@ -553,6 +551,36 @@ function binder() {
 type GroupsQuery = Extract<ServerReadQuery, { groupBy: unknown }>
 
 /**
+ * The levels of a groups plan, given by the server and never by a request: each
+ * is a subset of the names in `groupBy`, the empty one is the grand total.
+ * `max` bounds the rows of all levels together; past it the read is refused.
+ */
+export interface GroupLevels {
+  levels: readonly (readonly string[])[]
+  max: number
+}
+
+/** Рівень плану: ключі, за якими він згортає, і його число `GROUPING(…)`. */
+interface GroupLevel {
+  keys: readonly RuntimeAttribute[]
+  grouping: string
+}
+
+/** The grouped and the summed attributes, the levels and the row bound. */
+interface GroupsShape {
+  keys: readonly RuntimeAttribute[]
+  sums: readonly RuntimeAttribute[]
+  levels: readonly GroupLevel[]
+  max: number
+}
+
+/** The statement of a groups form and how its rows become groups. */
+export interface GroupsPlan {
+  statement: ReadStatement
+  groups: GroupsShape
+}
+
+/**
  * Реквізит, який називає `groupBy` чи `sum`: правило судить предикат T0, тож
  * ключ і версія, що реквізиту не мають, відмовляють. Лінивість — окремо, бо
  * лише вона має причину.
@@ -571,19 +599,57 @@ function aggregated(
 }
 
 /**
+ * Рівні плану з їхніми числами `GROUPING(…)`: перший аргумент — старший біт,
+ * одиниця — ключ згорнуто. Рівні складає сервер, тож хибний перелік — дефект
+ * виклику, а не відмова: повторений рівень Postgres віддав би двічі, і суми
+ * подвоїлись би мовчки.
+ */
+function groupLevels(
+  keys: readonly RuntimeAttribute[],
+  levels: GroupLevels["levels"]
+): GroupLevel[] {
+  const planned = levels.map((names) => {
+    if (names.some((name) => !keys.some((key) => key.name === name))) {
+      throw new Error("a level names an attribute outside groupBy")
+    }
+    return {
+      keys: keys.filter((key) => names.includes(key.name)),
+      grouping: String(
+        keys.reduce((n, key) => n * 2 + (names.includes(key.name) ? 0 : 1), 0)
+      ),
+    }
+  })
+  if (new Set(planned.map((l) => l.grouping)).size !== planned.length) {
+    throw new Error("a level is repeated")
+  }
+  if (
+    planned.length === 0 ||
+    keys.some((key) => !planned.some((level) => level.keys.includes(key)))
+  ) {
+    throw new Error("an attribute of groupBy is in no level")
+  }
+  return planned
+}
+
+/**
  * План груп — спільний для об'єкта й джерела регістра: ті самі `from`, `where`
  * і параметри, що й у списку чи сторінки. `GROUP BY` — за самими колонками, а
  * текст лише в проєкції: за текстом `1.0` і `1.00` стали б двома групами. Пара —
- * дві колонки. Межа — на одну групу більша за `READ_GROUPS_MAX`: зайва група
- * каже, що межу перейдено.
+ * дві колонки. Межа — на один рядок більша за `max`: зайвий рядок каже, що межу
+ * перейдено. Кілька рівнів рахує той самий оператор через `GROUPING SETS`, і
+ * рівень рядка каже `GROUPING(…)`: `NULL` ключа — це й порожнє значення.
  */
 function groupsPlan(
-  query: GroupsQuery,
+  query: Pick<GroupsQuery, "groupBy" | "sum">,
   from: string,
   where: string,
   columns: ReadonlyMap<string, FilterColumn>,
-  { params, bind }: ReturnType<typeof binder>
-): ReadPlan | { error: CommandError } {
+  { params, bind }: ReturnType<typeof binder>,
+  { levels: names, max }: GroupLevels = {
+    levels: [query.groupBy.map(({ attribute }) => attribute)],
+    max: READ_GROUPS_MAX,
+  }
+): GroupsPlan | { error: CommandError } {
   const keys: RuntimeAttribute[] = []
   for (const [i, { attribute: name }] of query.groupBy.entries()) {
     const path = `groupBy.${i}.attribute`
@@ -610,20 +676,35 @@ function groupsPlan(
             ({ column }) => `${literal(column)}, sum(t.${ident(column)})::text`
           )
         )}::text AS sum`
-  const grouped = keys.flatMap(columnsOf)
-  // Без `GROUP BY` порожня вибірка дає один рядок підсумку, а не жодного.
-  const groupBy =
-    grouped.length === 0
-      ? ""
-      : ` GROUP BY ${grouped.map((column) => `t.${ident(column)}`).join(", ")}`
-  const limit = bind(String(READ_GROUPS_MAX + 1))
-  const text = `SELECT ${key} AS key, count(*) AS n${sum} FROM ${from}${where}${groupBy} LIMIT ${limit}`
-  return {
-    statement: { text, params },
-    result: "groups",
-    groups: { keys, sums },
+  const levels = groupLevels(keys, names)
+  const columnList = (attributes: readonly RuntimeAttribute[]) =>
+    attributes
+      .flatMap(columnsOf)
+      .map((column) => `t.${ident(column)}`)
+      .join(", ")
+  let level = ""
+  let groupBy = ""
+  if (levels.length > 1) {
+    // Пара — один біт: обидві її колонки згортаються разом.
+    const bits = keys.map(({ column }) => `t.${ident(column)}`).join(", ")
+    level = `, GROUPING(${bits})::text AS level`
+    groupBy = ` GROUP BY GROUPING SETS (${levels
+      .map((l) => `(${columnList(l.keys)})`)
+      .join(", ")})`
+  } else if (keys.length > 0) {
+    // Без `GROUP BY` порожня вибірка дає один рядок підсумку, а не жодного.
+    groupBy = ` GROUP BY ${columnList(keys)}`
   }
+  const limit = bind(String(max + 1))
+  const text = `SELECT ${key} AS key, count(*) AS n${sum}${level} FROM ${from}${where}${groupBy} LIMIT ${limit}`
+  return { statement: { text, params }, groups: { keys, sums, levels, max } }
 }
+
+/** `groupBy` читання: план груп з одним рівнем — самим ключем. */
+const groupsRead = (
+  plan: GroupsPlan | { error: CommandError }
+): ReadPlan | { error: CommandError } =>
+  "error" in plan ? plan : { ...plan, result: "groups" }
 
 type ObjectQuery = Exclude<ReadQuery, { tabularSection: string }>
 type SectionQuery = Extract<ReadQuery, { tabularSection: string }>
@@ -726,7 +807,7 @@ function buildObjectPlan(
     where = ` WHERE ${rendered.sql}`
   }
   if ("groupBy" in query) {
-    return groupsPlan(query, `${table} t`, where, columns, binding)
+    return groupsRead(groupsPlan(query, `${table} t`, where, columns, binding))
   }
   if ("count" in query) {
     // Межа `READ_COUNT_CAP + 1` усередині: лічильник не сканує понад неї, а
@@ -981,22 +1062,26 @@ const resultColumns = (
     { name: column },
   ])
 
+/** `FROM` і `WHERE` джерела регістра та його колонки. */
+interface RegisterSelection {
+  from: string
+  where: string
+  columns: readonly RuntimeAttribute[]
+  filterColumns: ReadonlyMap<string, FilterColumn>
+  key: readonly string[]
+}
+
 /**
- * План читання регістра (регістри «Серверне читання»): `FROM` основної таблиці чи
- * функції віртуальної таблиці з аргументами лише зв'язаними параметрами;
- * фільтр і порядок — над колонками джерела тим самим будівником, що й
- * у об'єкта; сторінка — з ключем джерела (`docs/architecture/registers.md`), лічильник — з межею
- * `READ_COUNT_CAP`, групи — {@link groupsPlan}. Рядок — `sourceRowProjection`,
- * декодер — `decodeValues`.
+ * Вибірка джерела регістра, спільна для кожної форми його читання: `FROM`
+ * основної таблиці чи функції віртуальної таблиці з аргументами лише
+ * зв'язаними параметрами й фільтр над колонками джерела.
  */
-function buildRegisterPlan(
+function registerSelection(
   catalog: RuntimeCatalog,
   register: RuntimeRegister,
-  query: RegisterReadQuery
-): ReadPlan | { error: CommandError } {
-  const binding = binder()
-  const { params, bind } = binding
-  const { source } = query
+  { source, where: filter }: Pick<RegisterReadQuery, "source" | "where">,
+  bind: ReturnType<typeof binder>["bind"]
+): RegisterSelection | { error: CommandError } {
   const table = registerSource(register, source)
   if (table === undefined) {
     return invalid(
@@ -1021,13 +1106,33 @@ function buildRegisterPlan(
   const { columns, key } = table
   const filterColumns = attributeColumns(columns)
   let where = ""
-  if (query.where !== undefined) {
-    const rendered = renderFilter(query.where, filterColumns, bind, "where")
+  if (filter !== undefined) {
+    const rendered = renderFilter(filter, filterColumns, bind, "where")
     if ("error" in rendered) return rendered
     where = ` WHERE ${rendered.sql}`
   }
+  return { from, where, columns, filterColumns, key }
+}
+
+/**
+ * План читання регістра (регістри «Серверне читання»): вибірка —
+ * {@link registerSelection}, порядок — над колонками джерела тим самим
+ * будівником, що й у об'єкта; сторінка — з ключем джерела (`docs/architecture/registers.md`), лічильник — з межею
+ * `READ_COUNT_CAP`, групи — {@link groupsPlan}. Рядок — `sourceRowProjection`,
+ * декодер — `decodeValues`.
+ */
+function buildRegisterPlan(
+  catalog: RuntimeCatalog,
+  register: RuntimeRegister,
+  query: RegisterReadQuery
+): ReadPlan | { error: CommandError } {
+  const binding = binder()
+  const { params, bind } = binding
+  const selection = registerSelection(catalog, register, query, bind)
+  if ("error" in selection) return selection
+  const { from, where, columns, filterColumns, key } = selection
   if ("groupBy" in query) {
-    return groupsPlan(query, from, where, filterColumns, binding)
+    return groupsRead(groupsPlan(query, from, where, filterColumns, binding))
   }
   if ("count" in query) {
     const limit = bind(String(READ_COUNT_CAP + 1))
@@ -1167,15 +1272,17 @@ export async function executeRead(
 }
 
 /**
- * Групи об'єкта чи регістра. Кількість групи точна, без межі лічильника списку;
- * ключ і суми судить суворий `decodeGroup` T0, як відповідь у клієнта.
+ * Групи плану з їхніми рівнями. Рівень — лише за числом `GROUPING(…)` рядка, і
+ * колонки ключів, яких рівень не має, з ключа йдуть геть: їхній `NULL` не
+ * значення. Кількість групи точна, без межі лічильника списку; ключ і суми
+ * судить суворий `decodeGroup` T0, як відповідь у клієнта.
  */
-function groupsResult(
+function decodeGroups(
   target: ReadTarget,
-  { keys, sums }: NonNullable<ReadPlan["groups"]>,
+  { keys, sums, levels, max }: GroupsShape,
   rows: readonly Record<string, unknown>[]
-): ReadGroups | { error: CommandError } {
-  if (rows.length > READ_GROUPS_MAX) {
+): { level: GroupLevel; group: ReadGroup }[] | { error: CommandError } {
+  if (rows.length > max) {
     const { error } = invalid(
       "groupBy",
       "structural",
@@ -1183,15 +1290,82 @@ function groupsResult(
     )
     return { error: withObject(error, target) }
   }
-  return {
-    groups: rows.map((row) =>
-      decodeGroup(keys, sums, {
-        key: parse(textOf(row.key, "key")),
-        count: decodeSafeInteger(row.n),
-        ...(sums.length === 0 ? {} : { sum: parse(textOf(row.sum, "sum")) }),
-      } as WireReadGroup)
-    ),
-  }
+  return rows.map((row) => {
+    // Один рівень оператор не називає: він — увесь ключ.
+    const level =
+      levels.length === 1
+        ? levels[0]
+        : levels.find((l) => l.grouping === row.level)
+    if (level === undefined) throw new Error("read level is not in the plan")
+    const collapsed = keys
+      .filter((key) => !level.keys.includes(key))
+      .flatMap(columnsOf)
+    const raw = parse(textOf(row.key, "key"))
+    const key = isPlainObject(raw)
+      ? Object.fromEntries(
+          Object.entries(raw).filter(([column]) => !collapsed.includes(column))
+        )
+      : raw
+    const group = decodeGroup(level.keys, sums, {
+      key,
+      count: decodeSafeInteger(row.n),
+      ...(sums.length === 0 ? {} : { sum: parse(textOf(row.sum, "sum")) }),
+    } as WireReadGroup)
+    return { level, group }
+  })
+}
+
+function groupsResult(
+  target: ReadTarget,
+  shape: GroupsShape,
+  rows: readonly Record<string, unknown>[]
+): ReadGroups | { error: CommandError } {
+  const groups = decodeGroups(target, shape, rows)
+  return "error" in groups
+    ? groups
+    : { groups: groups.map(({ group }) => group) }
+}
+
+/**
+ * One row of a groups plan with levels. `level` names the attributes the row
+ * is grouped by, in the order of `groupBy`; `key` holds exactly them, so a
+ * `null` there is an empty value. Sums are decimal text, `null` without values.
+ */
+export interface LevelGroup {
+  level: readonly string[]
+  key: ReadGroup["key"]
+  count: number
+  sum?: Record<string, string | null>
+}
+
+/**
+ * Runs a plan of {@link prepareRegisterLevels} in the caller's transaction;
+ * more rows than its `max` are an `error`. Throws like {@link executeRead},
+ * also on a level the plan does not have.
+ */
+export async function executeLevels(
+  target: ReadTarget,
+  { statement, groups: shape }: GroupsPlan,
+  run: ReadStatementRunner
+): Promise<LevelGroup[] | { error: CommandError }> {
+  const groups = decodeGroups(target, shape, await run(statement, target))
+  if ("error" in groups) return groups
+  return groups.map(({ level, group: { key, count, sum } }) => ({
+    level: level.keys.map((attribute) => attribute.name),
+    key,
+    count,
+    ...(sum === undefined
+      ? {}
+      : {
+          sum: Object.fromEntries(
+            Object.entries(sum).map(([name, value]) => [
+              name,
+              // Сума цілих декодована як `bigint`: назад — той самий текст.
+              value === null ? null : String(value),
+            ])
+          ),
+        }),
+  }))
 }
 
 function countResult(
@@ -1452,21 +1626,51 @@ function prepareRegisterRead(
   known: unknown
 ): { object: RuntimeRegister; plan: ReadPlan } | { error: CommandError } {
   const register = registerOf(catalog, query.register)
-  if (register === undefined) {
-    return {
-      error: {
-        code: "command.invalid",
-        path: "register",
-        pathKind: "structural",
-      },
-    }
-  }
+  if (register === undefined) return invalid("register", "structural")
   // Форма регістра `known` не має (`knownFormAllowed`): відмова `known-form`.
   const versions = checkKnown(query, known)
   if (versions !== undefined && "error" in versions) {
     return { error: withObject(versions.error, register) }
   }
   const plan = buildRegisterPlan(catalog, register, query)
+  return "error" in plan
+    ? { error: withObject(plan.error, register) }
+    : { object: register, plan }
+}
+
+/** Groups of a register source with levels: `source` and `where` of a read. */
+export type RegisterLevelsQuery = Extract<
+  RegisterReadQuery,
+  { groupBy: unknown }
+> &
+  GroupLevels
+
+/**
+ * The groups plan of a register source with several levels in one statement:
+ * the same selection and the same rules of `groupBy` and `sum` as a read, run
+ * by {@link executeLevels}. Only the server calls it: a request has no levels.
+ * Throws on a level outside `groupBy`, a repeated level and a `groupBy`
+ * attribute no level has.
+ */
+export function prepareRegisterLevels(
+  catalog: RuntimeCatalog,
+  query: RegisterLevelsQuery
+): { object: RuntimeRegister; plan: GroupsPlan } | { error: CommandError } {
+  const register = registerOf(catalog, query.register)
+  if (register === undefined) return invalid("register", "structural")
+  const binding = binder()
+  const selection = registerSelection(catalog, register, query, binding.bind)
+  const plan =
+    "error" in selection
+      ? selection
+      : groupsPlan(
+          query,
+          selection.from,
+          selection.where,
+          selection.filterColumns,
+          binding,
+          query
+        )
   return "error" in plan
     ? { error: withObject(plan.error, register) }
     : { object: register, plan }

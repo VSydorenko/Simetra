@@ -12,6 +12,12 @@ import {
   type SessionClaims,
 } from "simetra/model"
 import { fromPgPool, type CommandRuntime } from "simetra/server"
+import {
+  executeLevels,
+  prepareRegisterLevels,
+  type RegisterLevelsQuery,
+} from "../../../simetra/src/server/read"
+import { asRole } from "../../../simetra/test/db/connection"
 import { wireRead } from "./posting-runtime.support"
 import { seedMember, sessionOf } from "./support/db"
 import {
@@ -415,7 +421,7 @@ describe("read groups over a register", () => {
     session: SessionClaims,
     org: string,
     date: string,
-    lines: readonly [region: string, good: string, qty: string][]
+    lines: readonly [region: string | null, good: string | null, qty: string][]
   ) {
     const object = objectOf(env, SHIPMENT)
     const line = object.tabularSections.find((s) => s.name === "lines")!.keyName
@@ -556,5 +562,124 @@ describe("read groups over a register", () => {
       [nut, 1, "3.00"],
     ])
     await check("no right", none.user, null, "good", [])
+  })
+
+  /** Рівні плану груп під роллю запиту `session`, як їх читає сервер. */
+  async function levelsOf(session: SessionClaims, query: RegisterLevelsQuery) {
+    const prepared = prepareRegisterLevels(env.catalog, query)
+    if ("error" in prepared) throw new Error(prepared.error.code)
+    await env.owner.query("BEGIN")
+    try {
+      await asRole(env.owner, "user", session)
+      return await executeLevels(
+        prepared.object,
+        prepared.plan,
+        async ({ text, params }) => (await env.owner.query(text, params)).rows
+      )
+    } finally {
+      await env.owner.query("ROLLBACK")
+    }
+  }
+
+  // Кейс 3 спеки звітів (`docs/superpowers/specs/2026-12-24-reports-design.md`
+  // §5.7) над самим планом груп. DB, бо число `GROUPING(…)` і рядки
+  // `GROUPING SETS` дає Postgres. Мутації: рівень за `NULL` ключа; зворотний
+  // порядок бітів; рівень підсумку випав з оператора; межа без зайвого рядка.
+  it("8: one statement counts every level, and an empty dimension is not its total", async () => {
+    const a = await newOrganization(env.owner)
+    const b = await newOrganization(env.owner)
+    const writer = await seedMember(env.owner, [a, b], [SHIPMENT_WRITER_ID])
+    const reader = await seedMember(env.owner, [a], [SHIPPED_READER_ID])
+    const north = await insertRow(env.owner, "region", { org_id: a })
+    const south = await insertRow(env.owner, "region", { org_id: a })
+    const bolt = await insertRow(env.owner, "good", {})
+    const session = sessionOf(writer.user)
+    const date = "2026-01-20T10:00:00+00:00"
+    // Кожен рух — свій розряд: зайвий чи втрачений видно з самого числа.
+    await ship(session, a, date, [
+      [north, bolt, "1"],
+      [north, null, "10"],
+      [south, bolt, "100"],
+      [south, null, "1000"],
+    ])
+    await ship(session, a, date, [[null, null, "10000"]])
+    await ship(session, b, date, [[null, null, "100000"]])
+    const { rows } = await env.owner.query(
+      `SELECT org_id AS org, region_id AS region, good_id AS good, qty::text AS qty
+         FROM public.shipped WHERE org_id = ANY($1::uuid[]) ORDER BY qty`,
+      [[a, b]]
+    )
+    expect(rows).toEqual([
+      { org: a, region: north, good: bolt, qty: "1.00" },
+      { org: a, region: north, good: null, qty: "10.00" },
+      { org: a, region: south, good: bolt, qty: "100.00" },
+      { org: a, region: south, good: null, qty: "1000.00" },
+      { org: a, region: null, good: null, qty: "10000.00" },
+      { org: b, region: null, good: null, qty: "100000.00" },
+    ])
+
+    const query: RegisterLevelsQuery = {
+      register: SHIPPED,
+      source: { virtualTable: "turnovers", from: null, to: null },
+      groupBy: by("region", "good"),
+      sum: ["qty"],
+      levels: [["region", "good"], ["region"], ["good"], []],
+      max: 11,
+    }
+    const of = (
+      level: string[],
+      key: Record<string, unknown>,
+      count: number,
+      qty: string | null
+    ) => ({ level, key, count, sum: { qty } })
+    const both = ["region", "good"]
+    const answer = await levelsOf(sessionOf(reader.user), query)
+    expect(answer).toHaveLength(11)
+    expect(answer).toEqual(
+      expect.arrayContaining([
+        of(both, { region: north, good: bolt }, 1, "1.00"),
+        of(both, { region: north, good: null }, 1, "10.00"),
+        of(both, { region: south, good: bolt }, 1, "100.00"),
+        of(both, { region: south, good: null }, 1, "1000.00"),
+        of(both, { region: null, good: null }, 1, "10000.00"),
+        of(["region"], { region: north }, 2, "11.00"),
+        of(["region"], { region: south }, 2, "1100.00"),
+        of(["region"], { region: null }, 1, "10000.00"),
+        of(["good"], { good: bolt }, 2, "101.00"),
+        of(["good"], { good: null }, 3, "11010.00"),
+        of([], {}, 5, "11111.00"),
+      ])
+    )
+    // Рядків рівно межа — відповідь вище; на один більше — відмова.
+    expect(
+      await levelsOf(sessionOf(reader.user), { ...query, max: 10 })
+    ).toMatchObject({ error: { reason: "too-many-groups" } })
+
+    // Пара — один біт рівня, хоч у ключі дві колонки.
+    const recorders = await levelsOf(sessionOf(reader.user), {
+      ...query,
+      source: "movements",
+      groupBy: by("recorder", "good"),
+      levels: [["recorder"], ["good"], []],
+    })
+    const pair = { type: "Document.Shipment", id: expect.any(String) }
+    expect(recorders).toHaveLength(5)
+    expect(recorders).toEqual(
+      expect.arrayContaining([
+        of(["recorder"], { recorder: pair }, 4, "1111.00"),
+        of(["recorder"], { recorder: pair }, 1, "10000.00"),
+        of(["good"], { good: bolt }, 2, "101.00"),
+        of(["good"], { good: null }, 3, "11010.00"),
+        of([], {}, 5, "11111.00"),
+      ])
+    )
+
+    // Порожня вибірка має лише загальний підсумок.
+    expect(
+      await levelsOf(sessionOf(reader.user), {
+        ...query,
+        where: { attribute: "qty", op: "eq", value: "7" },
+      })
+    ).toEqual([of([], {}, 0, null)])
   })
 })
