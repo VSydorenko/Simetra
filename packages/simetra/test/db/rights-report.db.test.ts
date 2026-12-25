@@ -283,9 +283,11 @@ describe("the right to use a report", () => {
     })
   })
 
-  // Довідник членства судить правило запису, а не фільтр у фактах
-  // (`docs/architecture/rights-administration.md` «Ролі, дельти й рядки
-  // членства»): рядка в чужому скоупі службовий користувач не дістає.
+  // Довідники платформи судить правило запису, а не фільтр у фактах
+  // (`docs/architecture/rights-administration.md` «Прийняті джерела: що
+  // запобіжник не бачить», абзац про `serviceLevelFilter`; саме правило —
+  // «Ролі, дельти й рядки членства»): рядка в чужому скоупі службовий
+  // користувач не дістає.
   it("a service user keeps use in its own scope only", async () => {
     ids["service@B"] = randomUUID()
     ids["user@B"] = randomUUID()
