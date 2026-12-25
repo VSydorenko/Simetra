@@ -518,6 +518,13 @@ describe("reread — закрито", () => {
     }
   )
 
+  it("ключа немає: читати нічого, тож не «прочитано»", async () => {
+    const h = harness()
+    const none = cardStore(h.core, undefined, { object: TASK, id: null })
+    expect(await none.reread()).toBe("not-read")
+    expect(h.cards()).toBe(0)
+  })
+
   it("рантайм уже закрито або його немає", async () => {
     const h = harness()
     const { reader } = await h.loaded()

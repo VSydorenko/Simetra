@@ -2,7 +2,7 @@
 
 Issue: #208 — статус у GitHub (`track`), не в цьому файлі
 Glossary: [політика дії](../../GLOSSARY.md), [жива мутація](../../GLOSSARY.md), [відмова поля](../../GLOSSARY.md) · ADR: [ADR-0169](../../adr/0169-save-mode-kind-fact-autosave-by-field.md) (політика дії; замінила ADR-0081), [ADR-0096](../../adr/0096-cas-by-fields-in-kernel.md), [ADR-0168](../../adr/0168-writer-perform-by-action-name.md), [ADR-0091](../../adr/0091-m3-thin-slice-scale-later.md)
-Mechanisms touched: журнал запису й черга ключа (`data/store/overlay.ts`), знімок рядка (`data/store/snapshot.ts`), пакет команди (`data/store/command-package.ts`), клієнтський каталог (T0 `model/runtime/catalog.ts`, T1 `compiler/runtime-catalog.ts`), чернетка картки (T5 `ui/card/use-card-draft.ts`); [ядро даних клієнта](../../architecture/client-data.md) «Запис», «Стани рядка й правило стабільності», «Сховища, власність рядка й версія»; модель журналу (`data/store/__tests__/journal-model.ts`)
+Mechanisms touched: журнал запису й черга ключа (`data/store/overlay.ts`), знімок рядка (`data/store/snapshot.ts`), пакет команди (`data/store/command-package.ts`), клієнтський каталог (T0 `model/runtime/catalog.ts`, T1 `compiler/runtime-catalog.ts`), чернетка картки (T5 `ui/model/form-controller.ts`); [ядро даних клієнта](../../architecture/client-data.md) «Запис», «Стани рядка й правило стабільності», «Сховища, власність рядка й версія»; модель журналу (`data/store/__tests__/journal-model.ts`)
 
 ## 1. Мета
 
