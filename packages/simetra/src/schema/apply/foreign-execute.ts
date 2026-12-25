@@ -72,6 +72,8 @@ const roleSql = (oid: string): string =>
  * - Функції діапазону й оператора судяться без суб'єктів: Postgres кличе їх,
  *   не звіряючи `EXECUTE`. Пара оператора — бо планувальник підставляє її
  *   функцію замість його власної.
+ * - Функцію тимчасової схеми, і чужої сесії теж, рахуємо навмисно: прямий виклик
+ *   спиняє `USAGE`, але вже розібраний вираз його не звіряє, а `EXECUTE` звіряє.
  */
 const CENSUS_SQL = `
 WITH RECURSIVE nsp AS (
@@ -158,6 +160,23 @@ export async function foreignExecute(
   return rows.map((r) => r.row as ForeignExecuteRow)
 }
 
+/** Символи, що ділять рядок тексту або ховають його частину. */
+const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/gu
+
+const escaped = (name: string): string =>
+  name.replace(
+    CONTROL,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`
+  )
+
+const escapedRow = <T extends ForeignExecuteRow>(row: T): T =>
+  Object.fromEntries(
+    Object.entries(row).map(([key, value]: [string, unknown]) => [
+      key,
+      typeof value === "string" ? escaped(value) : value,
+    ])
+  ) as unknown as T
+
 /** Унікальні рядки `lines`, по одному на рядок тексту. */
 const block = (lines: readonly string[]): string =>
   [...new Set(lines)].join("\n")
@@ -179,9 +198,17 @@ export function foreignExecuteDiagnostic(
   severity: Severity
 ): EngineDiagnostic | undefined {
   if (rows.length === 0) return undefined
+  // Назву вибирає той, хто створив об'єкт: з переносом рядка вона поділила б
+  // команду, і окремий її рядок був би чужою командою. Тож назви в тексті
+  // екрановано, а команди для такого рядка перепису немає
+  const shown = rows.map(escapedRow)
+  const ready = rows.filter(
+    (r) =>
+      !Object.values(r).some((v) => typeof v === "string" && v !== escaped(v))
+  )
   // Назви й слова SQL однакові для кожної мови, тож перелік збирається тут
   const objects = new Map<string, Set<string>>()
-  for (const r of rows) {
+  for (const r of shown) {
     const [object, reason] =
       r.kind === "function"
         ? [
@@ -192,11 +219,13 @@ export function foreignExecuteDiagnostic(
     const key = `${r.kind.toUpperCase()} ${object}`
     objects.set(key, (objects.get(key) ?? new Set()).add(reason))
   }
-  const functions = rows.filter((r) => r.kind === "function")
-  const of = (source: ExecuteSource) =>
-    functions.filter((r) => r.source === source)
-  const objectsOf = (kind: ForeignCallRow["kind"]) =>
-    rows.flatMap((r) => (r.kind === kind ? [r.object] : []))
+  const of = (source: ExecuteSource, from = ready) =>
+    from.filter(
+      (r): r is ForeignFunctionRow =>
+        r.kind === "function" && r.source === source
+    )
+  const objectsOf = (kind: ForeignCallRow["kind"], from = ready) =>
+    from.flatMap((r) => (r.kind === kind ? [r.object] : []))
   // Функцію самої `pg_database_owner` власник бази має як власник: `REVOKE` у
   // неї забрав би право й замінювати функцію
   const byDatabaseOwner = of("pg_database_owner")
@@ -230,13 +259,18 @@ export function foreignExecuteDiagnostic(
       owned.map((r) => `ALTER ROUTINE ${r.function} OWNER TO <new owner>;`)
     ),
     definers: block(owned.filter((r) => r.definer).map((r) => r.function)),
-    superusers: block(of("superuser").map((r) => r.subject)),
-    underived: block(of("underived").map((r) => r.function)),
-    ranges: block(objectsOf("range")),
+    superusers: block(of("superuser", shown).map((r) => r.subject)),
+    underived: block(of("underived", shown).map((r) => r.function)),
+    ranges: block(objectsOf("range", shown)),
     operators: block(
       objectsOf("operator").map(
         (o) => `ALTER OPERATOR ${o} SET (RESTRICT = NONE, JOIN = NONE);`
       )
+    ),
+    manual: block(
+      shown
+        .filter((_, i) => !ready.includes(rows[i]!))
+        .map((r) => (r.kind === "function" ? r.function : r.object))
     ),
   })
 }

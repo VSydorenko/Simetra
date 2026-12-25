@@ -89,6 +89,7 @@ describe("messages catalog", () => {
       underived: "",
       ranges: "",
       operators: "",
+      manual: "",
     }
     for (const locale of ["en", "uk"] as const) {
       const { message, hint } = localize(

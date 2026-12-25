@@ -87,8 +87,13 @@ const scenario = (
 describe("subjects of the census", () => {
   it("counts the platform, request and provider login roles, the owners and the role that applies", () =>
     scenario(
-      ["t", "v", "f", "agg", "platform", "applier", "stranger", "ext"],
-      async (client, [t, v, f, agg, platform, applier, stranger, ext]) => {
+      [
+        ...["t", "part", "fdw", "mat", "v", "f", "agg", "platform", "applier"],
+        ...["stranger", "ext"],
+      ],
+      async (client, roles) => {
+        const [t, part, fdw, mat, v, f, agg, platform, applier, stranger, ext] =
+          roles
         expect(
           [
             ...Object.values(PLATFORM_ROLES),
@@ -104,12 +109,21 @@ describe("subjects of the census", () => {
           CREATE FUNCTION simetra.f() RETURNS integer LANGUAGE sql AS 'SELECT 1';
           ALTER FUNCTION simetra.f() OWNER TO ${platform};
           CREATE TABLE fx_app.t (id integer);
+          CREATE TABLE fx_app.part (id integer) PARTITION BY RANGE (id);
+          CREATE FOREIGN DATA WRAPPER ${fdw};
+          CREATE SERVER ${fdw} FOREIGN DATA WRAPPER ${fdw};
+          CREATE FOREIGN TABLE fx_app.fdw (id integer) SERVER ${fdw};
+          CREATE MATERIALIZED VIEW fx_app.mat AS SELECT 1 AS x;
           CREATE VIEW fx_app.v AS SELECT 1 AS x;
           CREATE FUNCTION fx_app.f() RETURNS integer LANGUAGE sql AS 'SELECT 1';
           CREATE AGGREGATE fx_app.agg(integer) (SFUNC = int4pl, STYPE = integer);
           CREATE TABLE fx_app.ext_t (id integer);
           CREATE FUNCTION fx_app.ext_f() RETURNS integer LANGUAGE sql AS 'SELECT 1';
           ALTER TABLE fx_app.t OWNER TO ${t};
+          ALTER TABLE fx_app.part OWNER TO ${part};
+          GRANT USAGE ON FOREIGN SERVER ${fdw} TO ${fdw};
+          ALTER FOREIGN TABLE fx_app.fdw OWNER TO ${fdw};
+          ALTER MATERIALIZED VIEW fx_app.mat OWNER TO ${mat};
           ALTER VIEW fx_app.v OWNER TO ${v};
           ALTER FUNCTION fx_app.f() OWNER TO ${f};
           ALTER AGGREGATE fx_app.agg(integer) OWNER TO ${agg};
@@ -119,7 +133,10 @@ describe("subjects of the census", () => {
           ALTER EXTENSION plpgsql ADD FUNCTION fx_app.ext_f();`)
         const rows = facts(await census(client, applier))
         expect(rows.map(([, subject]) => subject).sort()).toEqual(
-          [...CLUSTER_SUBJECTS, t, v, f, agg, platform, applier].sort()
+          [
+            ...CLUSTER_SUBJECTS,
+            ...[t, part, fdw, mat, v, f, agg, platform, applier],
+          ].sort()
         )
         expect(new Set(rows.map(([, , source]) => source))).toEqual(
           new Set(["public"])
@@ -137,14 +154,20 @@ describe("sources of the right", () => {
           GRANT ${group} TO ${middle} WITH INHERIT TRUE;
           GRANT ${middle} TO ${applier} WITH INHERIT TRUE;
           GRANT ${switched} TO ${applier} WITH INHERIT FALSE, SET TRUE;
-          ${["grant", "member", "switched", "own", "none"].map((n) => closed(`by_${n}`, n === "own" ? applier! : stranger!)).join("")}
+          ${["grant", "member", "switched", "own", "none"].map((n) => closed(`by_${n}`, n === "own" ? applier! : stranger!, n === "own" ? "SECURITY DEFINER" : "")).join("")}
           GRANT EXECUTE ON FUNCTION fx_ops.by_grant() TO ${applier};
           GRANT EXECUTE ON FUNCTION fx_ops.by_member() TO ${group};
           GRANT EXECUTE ON FUNCTION fx_ops.by_switched() TO ${switched};`)
-        expect(facts(await census(client, applier))).toEqual([
+        const rows = await census(client, applier)
+        expect(facts(rows)).toEqual([
           ["fx_ops.by_grant()", applier, "grant", null],
           ["fx_ops.by_member()", applier, "membership", middle],
           ["fx_ops.by_own()", applier, "owner", null],
+        ])
+        expect(rows.map((r) => r.kind === "function" && r.definer)).toEqual([
+          false,
+          false,
+          true,
         ])
       }
     ))
@@ -261,6 +284,25 @@ describe("functions outside the folder", () => {
         "fx_ops.win()",
       ])
       expect(rows.filter((r) => r.kind !== "function")).toEqual([])
+    }))
+})
+
+describe("functions of a temporary schema", () => {
+  // Функція належить іншій сесії, доки та жива; тут вистачає власної
+  it("are counted", () =>
+    scenario(["stranger", "applier"], async (client, [stranger, applier]) => {
+      await client.query(`
+        CREATE FUNCTION pg_temp.probe() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+        REVOKE EXECUTE ON FUNCTION pg_temp.probe() FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION pg_temp.probe() TO ${applier};
+        ALTER FUNCTION pg_temp.probe() OWNER TO ${stranger};`)
+      const { rows } = await client.query<{ schema: string }>(
+        "SELECT pg_my_temp_schema()::regnamespace::text AS schema"
+      )
+      expect(rows[0]!.schema).toMatch(/^pg_temp_\d+$/)
+      expect(facts(await census(client, applier))).toEqual([
+        [`${rows[0]!.schema}.probe()`, applier, "grant", null],
+      ])
     }))
 })
 

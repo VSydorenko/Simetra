@@ -27,6 +27,7 @@ const EMPTY = {
   underived: "",
   ranges: "",
   operators: "",
+  manual: "",
 }
 
 const paramsOf = (...rows: ForeignExecuteRow[]) =>
@@ -116,6 +117,48 @@ describe("foreignExecuteDiagnostic", () => {
     ],
   ])("groups the way out of %s", (_name, row, expected) => {
     expect(paramsOf(row)).toMatchObject({ ...EMPTY, ...expected })
+  })
+
+  // Назву вибирає автор об'єкта: перенос рядка в ній зробив би з решти назви
+  // окрему команду в тексті, який виконує суперкористувач
+  it.each<[string, string, ForeignExecuteRow]>([
+    ["a function", "public", fn({ function: 'ops."a\nGRANT x;"()' })],
+    ["a grantee", "grants", fn({ source: "grant", subject: '"a\rb"' })],
+    [
+      "a role of the membership",
+      "memberships",
+      fn({ source: "membership", via: '"a\u2028b"' }),
+    ],
+    ["an owner", "owners", fn({ source: "owner", owner: '"a\u0085b"' })],
+    [
+      "an operator",
+      "operators",
+      { kind: "operator", object: '"a\nb".=', owner: "boss", function: "f()" },
+    ],
+  ])(
+    "prints no command for a control character in the name of %s",
+    (_name, group, row) => {
+      const { objects, manual, ...rest } = paramsOf(row)
+      expect(rest[group]).toBe("")
+      expect(manual).not.toBe("")
+      for (const text of [objects, manual])
+        expect(text).not.toMatch(/[\p{Cc}\u2028]/u)
+      expect(objects).toMatch(/\\u(000a|000d|2028|0085)/)
+      // Сусідній об'єкт зі звичайною назвою команду має
+      const both = paramsOf(row, fn({ function: "ops.g()" }))
+      expect(both.public).toContain("ON ROUTINE ops.g() FROM PUBLIC;")
+    }
+  )
+
+  it("escapes a control character in the groups without commands", () => {
+    const name = '"a\nb"'
+    const params = paramsOf(
+      fn({ source: "superuser", subject: name, grantor: null }),
+      fn({ source: "underived", function: name, grantor: null }),
+      { kind: "range", object: name, owner: "boss", function: "ops.a()" }
+    )
+    for (const group of ["superusers", "underived", "ranges"])
+      expect(params[group], group).toBe('"a\\u000ab"')
   })
 
   it("puts one object on one line and one command once for many subjects", () => {

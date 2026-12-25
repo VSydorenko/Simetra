@@ -70,6 +70,11 @@ const FOREIGN_EXECUTE_EXITS: readonly {
     en: "Remove the estimators of these operators, as the owner of the operator or a superuser",
     uk: "Зніміть в операторів функції оцінки, від власника оператора чи суперкористувача",
   },
+  {
+    param: "manual",
+    en: "A name above has a control character, shown as \\uXXXX, so no command is printed for these objects. Write it by hand, with the real name: revoke EXECUTE or the membership, give the function another owner, or set RESTRICT and JOIN of the operator to NONE",
+    uk: "Назва вище має керівний символ, показаний як \\uXXXX, тож готової команди для цих об'єктів немає. Складіть її вручну зі справжньою назвою: відкличте EXECUTE чи членство, передайте функцію іншому власнику або поставте RESTRICT і JOIN оператора в NONE",
+  },
 ]
 
 const foreignExecuteExits = (p: DiagnosticParams, locale: "en" | "uk") =>
