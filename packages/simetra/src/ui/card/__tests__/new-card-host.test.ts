@@ -342,6 +342,31 @@ describe("NewCardHost — порт створення", () => {
   )
 })
 
+describe("NewCardHost — у чернетці лише рядки ТЧ", () => {
+  it("вибраний скоуп змінили: рядок лишається й пишеться зі своїм скоупом", async () => {
+    const o = await opened()
+    act(() => {
+      const added = o
+        .form()
+        .getState()
+        .change([{ section: "lines", type: "add" }])
+      expect(added).toEqual(["ok"])
+    })
+    const { edited, sections } = o.form().getState()
+    expect(edited.size).toBe(0)
+    const { key: line } = sections.lines!.lines[0]!
+    expect(o.leaves()).toBe("stay")
+    await o.select({ org: T })
+    expect(o.shownScope()).toBe(S)
+    await save(o)
+    expect(o.runs()).toMatchObject([{ values: { org_id: S } }])
+    expect(o.server.sent()).toMatchObject([[{ id: line }]])
+    expect(o.server.lines()).toMatchObject([{ ref: line }])
+    // Рядки записано й прочитано: втрачати нічого, картка стає на місце.
+    expect(o.openCard).toHaveBeenCalledWith(TASK, o.runs()[0]!.id, REPLACE)
+  })
+})
+
 describe("NewCardHost — доки картка запису вантажиться", () => {
   it("набране в цей час лишає форму на місці; після збереження перехід питають знову", async () => {
     const o = await opened()
