@@ -504,9 +504,19 @@
     inset: 0 0 auto;
   }
 
+  .simetra-virtual__header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+
+  /*
+   * `clip`, а не `hidden`: із `hidden` слот сам став би областю прокрутки, і
+   * закріплена в рядку комірка поїхала б разом із рядком.
+   */
   .simetra-virtual__slot {
     height: var(--spacing-row);
-    overflow: hidden;
+    overflow: clip;
   }
 
   /*

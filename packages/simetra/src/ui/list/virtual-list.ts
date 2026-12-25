@@ -17,9 +17,14 @@ import type { RowView } from "simetra/data/react"
 import { useReturnFocus } from "../return-focus"
 import { createRowHeight, slotHeight } from "./row-height"
 
-export interface VirtualListProps {
-  /** `rows` of `useRows`. */
-  rows: readonly RowView[]
+/** What the list needs of a row: a key that stays with it. */
+export interface VirtualListRow {
+  readonly key: string
+}
+
+export interface VirtualListProps<Row extends VirtualListRow = RowView> {
+  /** `rows` of `useRows`, or any rows with a stable key. */
+  rows: readonly Row[]
   /** Window only (`useRows`): the edges not reached show a loading slot. */
   atStart?: boolean
   atEnd?: boolean
@@ -27,12 +32,25 @@ export interface VirtualListProps {
   chain?: number
   /** Window only (`useRows`): where a new chain is positioned. */
   target?: "start" | "end" | "keep"
-  /** `setVisibleRange` of `useRows`: indices into `rows`, inclusive. */
-  setVisibleRange(range: { first: number; last: number }): void
+  /**
+   * `setVisibleRange` of `useRows`: indices into `rows`, inclusive. Rows that
+   * are all here need none.
+   */
+  setVisibleRange?(range: { first: number; last: number }): void
   /** The content of a row slot; `removed` and `hidden` rows come too. */
-  renderRow(row: RowView, index: number): ReactNode
+  renderRow(row: Row, index: number): ReactNode
+  /**
+   * A header inside the scroll area: it keeps the top and scrolls sideways with
+   * the rows. `height` includes it.
+   */
+  header?: ReactNode
+  /**
+   * The scroll area is a Tab stop, so the arrow keys scroll rows that have
+   * nothing to focus.
+   */
+  focusable?: boolean
   /** The `data-state` of a row slot (P4-D spec §5.5: on the `[data-row-key]` element). */
-  rowState?(row: RowView): string
+  rowState?(row: Row): string
   /** Visible height of the scroll area, px; also the server-side viewport. */
   height: number
 }
@@ -63,7 +81,9 @@ const noopSubscribe = () => () => {}
  * `target`. When scrolling takes the focused row out of the page, the focus moves
  * to the scroll area, so the scroll keys go on working.
  */
-export function VirtualList(props: VirtualListProps): ReactNode {
+export function VirtualList<Row extends VirtualListRow = RowView>(
+  props: VirtualListProps<Row>
+): ReactNode {
   // Новий ланцюжок (перехід, нове сортування) монтує список наново з
   // `initialOffset` цілі: склад і прокрутка змінюються одним commit.
   // `keep` (оновлення) — без перемонтування, місце тримає `anchorTo`.
@@ -78,14 +98,16 @@ export function VirtualList(props: VirtualListProps): ReactNode {
       chain: props.chain ?? 0,
       target: props.target ?? "start",
     }
-  return createElement(Scroller, {
+  return createElement(Scroller<Row>, {
     ...props,
     key: reset.current.chain,
     startAt: reset.current.target,
   })
 }
 
-function Scroller(props: VirtualListProps & { startAt: string }) {
+function Scroller<Row extends VirtualListRow>(
+  props: VirtualListProps<Row> & { startAt: string }
+) {
   const { rows, height, setVisibleRange } = props
   const before = props.atStart === false ? 1 : 0
   const after = props.atEnd === false ? 1 : 0
@@ -209,7 +231,7 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
   }
   useEffect(() => {
     if (active && first !== undefined && last !== undefined)
-      setVisibleRange({ first, last })
+      setVisibleRange?.({ first, last })
   }, [setVisibleRange, first, last, active])
 
   // Висота слота, загальна висота й зсув — вирази CSS від змінної, тож
@@ -252,11 +274,21 @@ function Scroller(props: VirtualListProps & { startAt: string }) {
       "data-scroll": "list",
       className: "simetra-virtual",
       style: { height },
-      // Поза порядком Tab: лише ціль для фокусу рядка, який пішов за вікно.
-      tabIndex: -1,
+      // Типово поза порядком Tab: лише ціль для фокусу рядка, який пішов за
+      // вікно.
+      tabIndex: props.focusable === true ? 0 : -1,
       onFocus,
       onScroll: active ? undefined : rowHeights.activate,
     },
+    // Липка шапка стоїть у потоці перед рядками, тож рядок на місці прокрутки
+    // `s` видно одразу під нею, і лік віртуалізатора той самий, що без неї.
+    props.header === undefined
+      ? null
+      : createElement(
+          "div",
+          { className: "simetra-virtual__header" },
+          props.header
+        ),
     createElement(
       "div",
       {
