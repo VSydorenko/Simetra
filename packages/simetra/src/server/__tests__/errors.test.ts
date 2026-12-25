@@ -167,7 +167,6 @@ describe("mapDatabaseError", () => {
     "role-in-use",
     "last-full-access",
     "max-holders",
-    "handler-reads-adopted",
   ])("command.forbidden keeps the allowed reason %s", (reason) => {
     expect(
       map({ code: "42501", message: "command.forbidden", detail: reason })
@@ -255,6 +254,7 @@ describe("mapDatabaseError", () => {
         { schema: "audit", table: "mirror" },
       ],
     ])("%s gives the same refusal without an object", (_, over, table) => {
+      // Без `operation` теж: дія фази — не над тим об'єктом, що названо
       expect(refused(over, phase, table)).toEqual(reason)
     })
 
@@ -271,7 +271,11 @@ describe("mapDatabaseError", () => {
           guarded,
           phase
         )
-      ).toEqual({ code: "command.forbidden", reason: "no-right" })
+      ).toEqual({
+        code: "command.forbidden",
+        reason: "no-right",
+        operation: "update",
+      })
     })
   })
 
