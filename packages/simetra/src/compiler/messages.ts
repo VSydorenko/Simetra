@@ -750,8 +750,8 @@ const DEBT_PLATFORM_WRITE_HINT = {
 const debtNonLiteral = (p: DiagnosticParams) =>
   p.unit === "debt" && p.form === "nonLiteral"
 const DEBT_NON_LITERAL_HINT = {
-  en: "The compiler cannot see which setting a computed name changes, and debt SQL must not write the platform settings (simetra.*). Replace the name with a literal: set_config('<setting>', <value>, true); if the name is chosen from several, write one call with a literal per setting. Replace an aggregate over set_config with such calls.",
-  uk: "Компілятор не бачить, яке налаштування змінює обчислена назва, а борговий SQL не пише налаштувань платформи (simetra.*). Замініть назву літералом: set_config('<налаштування>', <значення>, true); коли назву обирають з кількох, напишіть окремий виклик із літералом на кожне налаштування. Агрегат над set_config замініть такими викликами.",
+  en: "The compiler cannot see which setting a computed name changes, and debt SQL must not write the platform settings (simetra.*). Replace the name with a literal: set_config('<setting>', <value>, true); if the name is chosen from several, write one call with a literal per setting.",
+  uk: "Компілятор не бачить, яке налаштування змінює обчислена назва, а борговий SQL не пише налаштувань платформи (simetra.*). Замініть назву літералом: set_config('<налаштування>', <значення>, true); коли назву обирають з кількох, напишіть окремий виклик із літералом на кожне налаштування.",
 }
 /**
  * Конструкція SQL голови поза межею (`sql.head-not-allowed`): мапа повна за
@@ -4440,12 +4440,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "rights.full-access-deny": {
     en: (p) =>
-      `Role ${p.role} has fullAccess, so this deny removes nothing: full access grants every right of the role level after the denials`,
+      `Role ${p.role} has fullAccess, so its deny cannot narrow it: full access is expanded after the denials`,
     uk: (p) =>
-      `Роль ${p.role} має fullAccess, тож цей deny нічого не знімає: повні права дають усі права рівня ролі вже після заборон`,
+      `Роль ${p.role} має fullAccess, тож її deny не може його звузити: повні права розгортаються після заборон`,
     hint: {
-      en: "Either remove the deny, or remove fullAccess and list the grants of the role; to narrow full access for some users only, assign them a custom role of this archetype whose delta denies the right.",
-      uk: "Приберіть deny або приберіть fullAccess і перелічіть гранти ролі; щоб звузити повні права лише частині користувачів, призначте їм кастомну роль цього архетипу, чия дельта забороняє право.",
+      en: "Remove fullAccess and list the grants of the role, or remove the deny if the role should keep the right; a denied right that comes from an included set (create of a scope root) goes away only with that set or its grant. To narrow full access for some users only, assign them a custom role of this archetype whose delta denies the right.",
+      uk: "Приберіть fullAccess і перелічіть гранти ролі або приберіть deny, якщо право має лишитися; право з включеного набору (create кореня скоупу) зникає лише разом із цим набором чи його грантом. Щоб звузити повні права лише частині користувачів, призначте їм кастомну роль цього архетипу, чия дельта забороняє право.",
     },
   },
   "rights.root-creator-level": {
