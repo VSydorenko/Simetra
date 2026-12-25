@@ -17,6 +17,7 @@ import {
 import {
   asSessionLogin,
   rollbackDatabase,
+  runTag,
   testDatabaseName,
   testRoleName,
   testSuperuserUrl,
@@ -469,4 +470,57 @@ describe("the commands of the refusal", () => {
         expect(await census(client, applier)).toEqual([])
       }
     ))
+
+  // Роль із такою назвою не можна зафіксувати на стеку: прибиральник не впізнав
+  // би її як свою. Тож тут судить сам перепис, а не `plan`, який відкрив би
+  // іншу сесію; `plan` після виходів — `foreign-execute-exits.db.test.ts`
+  it("hit the named objects when every name needs quotes and the path leads to namesakes", () =>
+    scenario([], async (client) => {
+      const role = (label: string) => `${label}.${runTag()} "Q's"`
+      const names = ["Applier", "Owner", "Group", "Grantor", "Heir"].map(role)
+      const applier = names[0]!
+      const [app, owner, group, grantor, heir] = names.map(quoteIdent)
+      const fn = (schema: string, name: string) =>
+        `${quoteIdent(schema)}.${quoteIdent(`${name}.it's "now"`)}`
+      const functions = ["Open", "Grant", "Member", "Own"]
+      for (const name of names)
+        await client.query(`CREATE ROLE ${quoteIdent(name)} NOLOGIN`)
+      for (const schema of ['Ops."x"', "namesakes"]) {
+        await client.query(`
+          CREATE SCHEMA ${quoteIdent(schema)};
+          GRANT USAGE ON SCHEMA ${quoteIdent(schema)} TO PUBLIC;`)
+        for (const name of functions)
+          await client.query(`
+            CREATE FUNCTION ${fn(schema, name)}() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+            REVOKE EXECUTE ON FUNCTION ${fn(schema, name)}() FROM PUBLIC;
+            ALTER FUNCTION ${fn(schema, name)}() OWNER TO ${owner};`)
+      }
+      const target = (name: string) => fn('Ops."x"', name)
+      await client.query(`
+        GRANT EXECUTE ON FUNCTION ${target("Open")}() TO PUBLIC;
+        GRANT EXECUTE ON FUNCTION ${target("Grant")}() TO ${grantor} WITH GRANT OPTION;
+        GRANT EXECUTE ON FUNCTION ${target("Member")}() TO ${group};
+        GRANT ${group} TO ${grantor} WITH ADMIN TRUE;
+        GRANT ${group} TO ${app} WITH INHERIT TRUE GRANTED BY ${grantor};
+        ALTER FUNCTION ${target("Own")}() OWNER TO ${app};`)
+      await asSessionLogin(client, names[3]!, () =>
+        client.query(`GRANT EXECUTE ON FUNCTION ${target("Grant")}() TO ${app}`)
+      )
+      const rows = await census(client, applier)
+      expect(
+        facts(rows)
+          .filter(([, subject]) => subject === app)
+          .map(([, , source]) => source)
+          .sort()
+      ).toEqual(["grant", "membership", "owner", "public"])
+      const { params } = foreignExecuteDiagnostic(rows, "error")!
+      await client.query("SET LOCAL search_path = namesakes")
+      for (const key of ["public", "grants", "memberships", "owners"])
+        await client.query(
+          String(params![key])
+            .replaceAll("<role of that program>", heir!)
+            .replaceAll("<new owner>", heir!)
+        )
+      expect(await census(client, applier)).toEqual([])
+    }))
 })
