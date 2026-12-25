@@ -79,6 +79,7 @@ describe("форма над значенням, якого каталог клі
     const runs = o.runs()
     const state = o.form.getState()
     expect(state.shown!.values).toHaveProperty("status", undefined)
+    expect(state.serverUnknown).toEqual(new Set(["status"]))
     expect(state.transfer).toBeUndefined()
     expect(state.canSave).toBe(false)
     expect(o.form.save()).toBe(false)
@@ -118,6 +119,7 @@ describe("форма над значенням, якого каталог клі
     expect(writable).toBe("ok")
     expect(fieldWritable("title")).toBe("ok")
     expect(fieldWritable("status")).toBe("stale-client")
+    expect(o.form.getState().serverUnknown).toEqual(new Set(["status"]))
     expect(o.form.getState().transfer).toBeUndefined()
   })
 

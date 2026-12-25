@@ -164,6 +164,7 @@ import {
 } from "./writer"
 import {
   DEFAULT_CORE_LIMITS,
+  isUnknownValue,
   type ActiveView,
   type CloseReason,
   type CoreLimits,
@@ -3397,11 +3398,7 @@ export function createCore(options: {
         return "stale-field"
       // Прислане, але невідоме каталогу значення показати нема як: правка
       // затерла б те, чого людина не бачила. Лише це поле, не рядок.
-      if (
-        field !== undefined &&
-        Object.hasOwn(row.values, field) &&
-        row.values[field] === undefined
-      )
+      if (field !== undefined && isUnknownValue(row.values, field))
         return "stale-client"
       // Вигляди ключа: картки ключа й розділи власника з наявного списку
       // тримачів; нового індексу чи полів знімка немає.

@@ -18,6 +18,17 @@ export type Key = string
 /** Column values of a row, by logical field name. */
 export type Values = Readonly<Record<string, unknown>>
 
+/**
+ * Whether the server sent a value of `field` the loaded client catalog does not
+ * know: a new enumeration label or a new target type of a reference. A field of
+ * a row has three states: no key — not read (`false`); an own key with
+ * `undefined` — unknown (`true`); `null` — empty (`false`). Do not write such a
+ * field and show it as unknown: only a reload of the page brings the catalog
+ * that knows the value.
+ */
+export const isUnknownValue = (values: Values, field: string): boolean =>
+  Object.hasOwn(values, field) && values[field] === undefined
+
 /** A confirmed server row: key and version are taken from its values. */
 export interface ServerRow {
   readonly key: Key
@@ -414,9 +425,9 @@ interface RowWithValues {
    * An own key with `undefined` — the server sent a value the loaded client
    * catalog does not know (a new enumeration value, a new target type of a
    * reference): show it as unknown, not as empty, and do not write the field;
-   * reloading the page brings the new catalog. `null` — empty. Tell the first
-   * two apart with `Object.hasOwn(values, field)`; `values[field] ?? null`
-   * takes an unknown value for an empty one.
+   * reloading the page brings the new catalog. `null` — empty. Ask
+   * {@link isUnknownValue}: `values[field] ?? null` takes an unknown value for
+   * an empty one.
    */
   readonly values: Values
   /** The lazy fields read with an older row version (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»). */

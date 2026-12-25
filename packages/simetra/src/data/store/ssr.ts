@@ -28,21 +28,22 @@ import {
   type WindowLower,
   type WindowState,
 } from "./window"
-import type {
-  CoreLimits,
-  CoreSnapshot,
-  CursorSnapshot,
-  Key,
-  LowerSnapshot,
-  ObjectName,
-  ObjectSnapshot,
-  RowSlot,
-  RowSlotExtra,
-  SectionLine,
-  SectionSnapshot,
-  SubsetSnapshot,
-  Values,
-  WindowSnapshot,
+import {
+  isUnknownValue,
+  type CoreLimits,
+  type CoreSnapshot,
+  type CursorSnapshot,
+  type Key,
+  type LowerSnapshot,
+  type ObjectName,
+  type ObjectSnapshot,
+  type RowSlot,
+  type RowSlotExtra,
+  type SectionLine,
+  type SectionSnapshot,
+  type SubsetSnapshot,
+  type Values,
+  type WindowSnapshot,
 } from "./types"
 
 /*
@@ -145,7 +146,7 @@ function windowSnapshot(w: WindowState): WindowSnapshot {
 
 // Поля з невідомим каталогу значенням: JSON губить власний `undefined`.
 const unknownFields = (values: Values): string[] =>
-  Object.keys(values).filter((name) => values[name] === undefined)
+  Object.keys(values).filter((name) => isUnknownValue(values, name))
 
 function slotOf(
   o: ObjectState,
