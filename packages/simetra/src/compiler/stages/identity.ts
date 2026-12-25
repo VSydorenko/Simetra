@@ -687,6 +687,7 @@ export function checkIdentity(
     resolveElementReferences(
       object,
       objectsByName,
+      scopeOf,
       style,
       targets,
       references,
@@ -1055,11 +1056,13 @@ function namespacesOf(
  * таблиці звітує стадія 4 (`reference.not-referenceable`), а невідома ціль —
  * `reference.unresolved`. Посилання на елемент моделі (`model`: подання,
  * ключ запиту читання) читають таблицю імен моделі (`modelNames`), фізичні
- * ролі — таблицю колонок (`columnTable`) до #906.
+ * ролі — таблицю колонок (`columnTable`) до #906. Елемент названих колекцій
+ * (`among`) таблиці власника не потребує.
  */
 function resolveElementReferences(
   object: ParsedObject,
   objectsByName: ReadonlyMap<string, ParsedObject>,
+  scopeOf: ReadonlyMap<ParsedObject, ScopeKind>,
   style: AttributeCase | undefined,
   targets: StandardRefTargets,
   references: ResolvedReference[],
@@ -1101,6 +1104,8 @@ function resolveElementReferences(
     of,
     required,
     model,
+    among,
+    span,
   } of found) {
     const target =
       owner === undefined
@@ -1110,8 +1115,58 @@ function resolveElementReferences(
           : objectsByName.get(objectKey(owner.kind, owner.name))
     if (
       target === undefined ||
-      KIND_REGISTRY[target.kind].materializes !== "table"
+      (among === undefined &&
+        KIND_REGISTRY[target.kind].materializes !== "table")
     ) {
+      continue
+    }
+    const resolve = (to: ResolvedReference["to"]) => {
+      if (object.id === undefined) return
+      references.push({
+        from: { file: object.file, pointer, objectId: object.id },
+        to,
+        role,
+        ...(span === undefined
+          ? {}
+          : { span: { start: span.start, end: span.end } }),
+      })
+    }
+    if (among !== undefined) {
+      const elements = collectionNames(target, among.collections)
+      if (elements === undefined) continue
+      if (elements.has(name)) {
+        const id = elements.get(name)
+        if (id !== undefined) resolve({ kind: "Element", id })
+        continue
+      }
+      const { scope } = target.data as { scope?: string }
+      const carrier =
+        among.scopeCarrier === true && scope !== NO_SCOPE ? scope : undefined
+      if (carrier === name) {
+        const id = scopeOf.get(target)?.id
+        // Вид, якого немає в проєкті, звітує оголошення скоупу цілі.
+        if (id !== undefined) resolve({ kind: "ScopeKind", id })
+        continue
+      }
+      const declaredIn = elementCollections(target).find((collection) =>
+        elementsAt(target.data as Element, collection).some(
+          ({ element }) => element.name === name
+        )
+      )
+      const known = [
+        ...elements.keys(),
+        ...(carrier === undefined ? [] : [carrier]),
+      ]
+      diagnostics.push(
+        diagnostic(among.unknown, object.file, pointer, {
+          name,
+          owner: `${target.kind} ${target.name}`,
+          expected: among.collections.join(", "),
+          ...(known.length === 0 ? {} : { known: known.join(", ") }),
+          ...(declaredIn === undefined ? {} : { declaredIn }),
+          ...(span === undefined ? {} : { offset: span.start }),
+        })
+      )
       continue
     }
     // Ціль-вид FK називає ключем, а не колонками (`docs/architecture/rights.md`
@@ -1195,13 +1250,39 @@ function resolveElementReferences(
       continue
     }
     const id = table.get(name)
-    if (id === undefined || object.id === undefined) continue
-    references.push({
-      from: { file: object.file, pointer, objectId: object.id },
-      to: { kind: "Element", id },
-      role,
-    })
+    if (id !== undefined) resolve({ kind: "Element", id })
   }
+}
+
+/** Колекції іменованих елементів виду: колонкові й елементи з самим `id`. */
+function elementCollections(object: ParsedObject): readonly string[] {
+  const def = KIND_REGISTRY[object.kind]
+  return [...def.columnFields, ...(def.idElementFields ?? [])]
+}
+
+/**
+ * Імена елементів названих колекцій об'єкта → id; `undefined` — вид такої
+ * колекції не має.
+ */
+function collectionNames(
+  object: ParsedObject,
+  collections: readonly string[]
+): Map<string, string | undefined> | undefined {
+  const own = elementCollections(object)
+  if (!collections.every((collection) => own.includes(collection))) {
+    return undefined
+  }
+  return new Map(
+    collections.flatMap((collection) =>
+      elementsAt(object.data as Element, collection).map(
+        ({ element }) =>
+          [
+            String(element.name),
+            typeof element.id === "string" ? element.id : undefined,
+          ] as const
+      )
+    )
+  )
 }
 
 /** Імена елементів моделі об'єкта за роллю в поданні → id елемента. */

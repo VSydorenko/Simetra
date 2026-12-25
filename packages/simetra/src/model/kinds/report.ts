@@ -1,6 +1,144 @@
-import { reportSchema, type Report } from "../schemas/report"
+import { parseExpression, walkExpr } from "../posting"
+import {
+  REPORT_FORMULA_FORMS,
+  reportSchema,
+  type Report,
+} from "../schemas/report"
+import { conditionLeaves } from "./presentation"
 import { rightsDeclarationFacts } from "./rights-set"
-import { keyOrderOf, type KindDefinition } from "./standard"
+import {
+  keyOrderOf,
+  type FoundElementReference,
+  type FoundFormula,
+  type KindDefinition,
+  type ReferenceRole,
+} from "./standard"
+
+const among = (...collections: string[]) => ({
+  collections,
+  unknown: "report.name-unknown" as const,
+})
+const SOURCES = among("sources")
+const FIELDS = among("fields")
+const MEASURES = among("measures")
+
+function formulas(obj: unknown): FoundFormula[] {
+  return (obj as Report).measures.flatMap((measure, index) =>
+    "formula" in measure
+      ? [
+          {
+            pointer: `/measures/${index}/formula`,
+            text: measure.formula,
+            forms: REPORT_FORMULA_FORMS,
+          },
+        ]
+      : []
+  )
+}
+
+/**
+ * Усі імена звіту: власні джерела, поля й показники, виміри й ресурси
+ * регістра-джерела. Ім'я регістра без оголошеного джерела не йде: шукати його
+ * ніде, а причину називає посилання на саме джерело.
+ */
+function elementReferences(obj: unknown): FoundElementReference[] {
+  const report = obj as Report
+  const found: FoundElementReference[] = []
+  const add = (
+    pointer: string,
+    name: string,
+    role: ReferenceRole,
+    names: FoundElementReference["among"],
+    extra: Pick<FoundElementReference, "owner" | "span"> = {}
+  ) => {
+    found.push({ pointer, name, role, among: names, ...extra })
+  }
+  const objectOf = (source: string) =>
+    report.sources.find((s) => s.name === source)?.object
+
+  report.fields.forEach((field, index) => {
+    for (const [source, from] of Object.entries(field.from)) {
+      const pointer = `/fields/${index}/from/${source}`
+      add(pointer, source, "report.fieldSource", SOURCES)
+      const owner = objectOf(source)
+      // Шлях масивом схема відхиляє (`report.path-length`).
+      if (owner === undefined || typeof from !== "string") continue
+      add(
+        pointer,
+        from,
+        "report.dimension",
+        {
+          collections: ["dimensions"],
+          scopeCarrier: true,
+          unknown: "report.field-unknown",
+        },
+        { owner, span: { start: 0, end: from.length } }
+      )
+    }
+  })
+  report.measures.forEach((measure, index) => {
+    if ("formula" in measure) return
+    const at = `/measures/${index}`
+    add(`${at}/source`, measure.source, "report.measureSource", SOURCES)
+    const owner = objectOf(measure.source)
+    if (owner !== undefined) {
+      add(
+        `${at}/resource`,
+        measure.resource,
+        "report.resource",
+        among("resources"),
+        { owner }
+      )
+    }
+    measure.onlyBy?.forEach((name, i) => {
+      add(`${at}/onlyBy/${i}`, name, "report.onlyBy", FIELDS)
+    })
+  })
+  for (const { pointer, text, forms } of formulas(report)) {
+    const parsed = parseExpression(text, forms)
+    // Формула, що не розбирається, має власну діагностику перевірок звіту.
+    if (!parsed.ok) continue
+    walkExpr(parsed.expr, (node) => {
+      if (node.type !== "name") return
+      add(pointer, node.name, "report.formulaMeasure", MEASURES, {
+        span: node.nameSpan,
+      })
+    })
+  }
+  report.variants.forEach((variant, index) => {
+    const at = `/variants/${index}`
+    variant.rows.forEach((block, b) => {
+      block.groups.forEach((group, g) => {
+        add(
+          `${at}/rows/${b}/groups/${g}/field`,
+          group.field,
+          "report.group",
+          FIELDS
+        )
+      })
+    })
+    variant.measures.forEach((name, i) => {
+      add(`${at}/measures/${i}`, name, "report.variantMeasure", MEASURES)
+    })
+    variant.filters?.forEach(({ where }, i) => {
+      for (const { leaf, pointer } of conditionLeaves(
+        where,
+        `${at}/filters/${i}/where`
+      )) {
+        add(`${pointer}/attribute`, leaf.attribute, "report.filter", FIELDS)
+      }
+    })
+    variant.order?.forEach(({ by }, i) => {
+      add(
+        `${at}/order/${i}/by`,
+        by,
+        "report.order",
+        among("fields", "measures")
+      )
+    })
+  })
+  return found
+}
 
 /**
  * Звіт — вид без сховища (спека звітів §5.1): факти «без таблиці» спільні з
@@ -28,4 +166,6 @@ export const reportKind: KindDefinition = {
       pair: false,
       polymorphic: false,
     })),
+  elementReferences,
+  formulas,
 }

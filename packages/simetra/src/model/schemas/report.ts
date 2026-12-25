@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { ExprForm } from "../posting"
 import { reportBodyShape } from "../runtime/report"
 import {
   elementNameSchema,
@@ -56,6 +57,14 @@ export const reportFieldSchema = z.strictObject({
       "For each source (by name): the dimension or the scope carrier the field takes.",
   }),
 })
+
+/** Forms a formula of a report measure may use (spec of reports §5.2). */
+export const REPORT_FORMULA_FORMS: ReadonlySet<ExprForm> = new Set([
+  "name",
+  "number",
+  "arithmetic",
+  "negation",
+])
 
 export const reportAggregateMeasureSchema = z.strictObject({
   ...elementShape,

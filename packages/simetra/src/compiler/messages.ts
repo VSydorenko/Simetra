@@ -1390,6 +1390,34 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Сплющіть вкладені and/or/not або приберіть зайві умови.",
     },
   },
+  "report.name-unknown": {
+    en: (p) =>
+      p.declaredIn === undefined
+        ? `${p.owner} has no "${p.name}" in ${p.expected}`
+        : `"${p.name}" is declared in ${p.declaredIn} of ${p.owner}, and this place takes a name from ${p.expected}`,
+    uk: (p) =>
+      p.declaredIn === undefined
+        ? `${p.owner} не має "${p.name}" у ${p.expected}`
+        : `"${p.name}" оголошено в ${p.declaredIn} (${p.owner}), а це місце приймає ім'я з ${p.expected}`,
+    hint: {
+      en: (p) =>
+        `Every name in a report is a declared one of the right sort: ${p.known === undefined ? "" : `write one of ${p.known}, or `}declare "${p.name}" in ${p.expected} of ${p.owner}.`,
+      uk: (p) =>
+        `Кожне ім'я у звіті оголошене й потрібного роду: ${p.known === undefined ? "" : `пишіть одне з ${p.known} або `}оголосіть "${p.name}" у ${p.expected} (${p.owner}).`,
+    },
+  },
+  "report.field-unknown": {
+    en: (p) =>
+      `The field takes "${p.name}", which is neither a dimension nor the scope carrier of ${p.owner}`,
+    uk: (p) =>
+      `Поле бере "${p.name}", а це не вимір і не носій скоупу ${p.owner}`,
+    hint: {
+      en: (p) =>
+        `A field takes only a dimension or the scope carrier (named by its scope kind) of the source: ${p.known === undefined ? "declare a dimension in the register first" : `write one of ${p.known} in from`}.`,
+      uk: (p) =>
+        `Поле бере лише вимір або носій скоупу джерела (його називає вид скоупу): ${p.known === undefined ? "спершу оголосіть вимір у регістрі" : `пишіть у from одне з ${p.known}`}.`,
+    },
+  },
   "report.source-count": {
     en: () => "A report must have exactly one source",
     uk: () => "Звіт має мати рівно одне джерело",

@@ -89,6 +89,8 @@ export const COMPILER_RULES = [
   "identity.name-reserved",
   "reference.unresolved",
   "reference.ambiguous",
+  "report.name-unknown",
+  "report.field-unknown",
   "form.element-duplicate",
   "form.standard-section-column",
   "form.required-missing",

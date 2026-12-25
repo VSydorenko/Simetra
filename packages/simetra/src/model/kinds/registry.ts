@@ -83,6 +83,7 @@ export {
   tabularParentColumn,
   versionColumn,
   type FoundElementReference,
+  type FoundFormula,
   type FoundProjectReference,
   type FoundReference,
   type IdentifiedElement,
