@@ -1,7 +1,9 @@
-import type {
-  CatalogEntry,
-  CatalogEntryAttribute,
-  CatalogEntrySection,
+import {
+  INCLUDE_MAX,
+  type CatalogEntry,
+  type CatalogEntryAttribute,
+  type CatalogEntrySection,
+  type CatalogIndex,
 } from "simetra/model"
 
 /**
@@ -62,4 +64,31 @@ export function cardFields(
   entry: CatalogEntry | CatalogEntrySection
 ): FieldColumn[] {
   return columnsOf(entry, () => true)
+}
+
+/** A `Ref` column that points to objects of one catalog entry. */
+export const isObjectRef = (attribute: CatalogEntryAttribute): boolean =>
+  attribute.type === "Ref" &&
+  attribute.ref !== undefined &&
+  attribute.enumValues === undefined &&
+  attribute.pair === undefined
+
+/**
+ * The `include` of a read: the `Ref` columns whose targets come with the rows.
+ * One choice for the list and the card. A target outside the client catalog is
+ * left out, and so is every column past `INCLUDE_MAX`: the read refuses both.
+ */
+export function refInclude(
+  columns: readonly FieldColumn[],
+  catalog: CatalogIndex
+): string[] {
+  return columns
+    .filter(
+      ({ attribute }) =>
+        isObjectRef(attribute) &&
+        // Ціль без контракту — законний вихід компілятора.
+        catalog.byId.has(attribute.ref!.object)
+    )
+    .slice(0, INCLUDE_MAX)
+    .map((column) => column.name)
 }

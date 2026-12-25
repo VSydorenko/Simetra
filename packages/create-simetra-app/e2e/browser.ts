@@ -217,7 +217,7 @@ export function expectedHydrationObjects(
 ): string[] {
   const entry = index.byRef.get(objectRef)
   if (entry === undefined) throw new Error(`no ${objectRef} in the catalog`)
-  const targets = (listQuery(entry, { orderBy }).include ?? [])
+  const targets = (listQuery(entry, index, { orderBy }).include ?? [])
     .filter((attribute) => new RegExp(`[{,]${attribute}:"`).test(snapshotHtml))
     .map((attribute) => {
       const target = entry.attributes.find((a) => a.name === attribute)?.ref
