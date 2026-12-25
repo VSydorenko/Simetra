@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ReactElement,
   type RefObject,
 } from "react"
@@ -113,8 +114,10 @@ function Field(props: {
   card: UseRowResult
   draft: CardDraft
   rowScope: RowScope | null | undefined
+  /** The card was read at least once: a target it lacks now is not on the way. */
+  wasRead: boolean
 }): ReactElement {
-  const { object, column, shown, card, draft, rowScope } = props
+  const { object, column, shown, card, draft, rowScope, wasRead } = props
   const { attribute, name } = column
   const { title } = useTexts()
   const unread = isUnread(column, draft)
@@ -124,13 +127,14 @@ function Field(props: {
   const error = editable ? draft.fieldErrors[name] : undefined
   const long = isLongText(attribute)
   // Ціль читається разом із рядком; щойно вибраний ключ поле читає саме.
-  // Перечитування ядра несе рядок раніше за цілі, тож `null` під ним — ще не
-  // «немає». Воно говорить лише про показане значення, а не про правку.
+  // Перше читання картки несе рядок раніше за цілі, тож `null` під ним — ще не
+  // «немає». Пізніші перечитування його не гасять: ключ відсутньої цілі
+  // блимав би на кожному збереженні.
   const known = shown.refs?.[name]
   const target =
     known === null &&
-    (card.status === "loading" || card.status === "refreshing") &&
-    value === shown.values[name]
+    !wasRead &&
+    (card.status === "loading" || card.status === "refreshing")
       ? "reading"
       : known
   // Найменша висота слота однакова для контрола, показу й скелетона: зміна
@@ -217,8 +221,8 @@ function Field(props: {
                   attribute,
                   value: shown.values[name],
                   rowScope,
-                  // Під правкою `target` про значення з сервера не говорить.
-                  target: known,
+                  // Рядок цілі з іншим ключем поле відкидає саме.
+                  target,
                 })
               )
         )
@@ -625,6 +629,8 @@ function CardBody(props: CardHostProps): ReactElement {
   const row = card.row
   const shown = draft.shown
   const rowScope = rowScopeOf(entry, id, draft.values)
+  const [wasRead, setWasRead] = useState(false)
+  if (!wasRead && card.status === "ready") setWasRead(true)
   const { error, fieldErrors } = draft
   const refusedFields = fields.filter(
     (column) =>
@@ -729,6 +735,7 @@ function CardBody(props: CardHostProps): ReactElement {
               card,
               draft,
               rowScope,
+              wasRead,
             })
           )
         ),

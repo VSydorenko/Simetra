@@ -301,37 +301,24 @@ describe("CardHost — ціль посилання разом із рядком"
     expect(combobox("client").value).toBe("Beta")
   })
 
-  it("a choice over an empty value keeps its label while the card re-reads", async () => {
-    const o = await opened({ values: { client: null } })
-    await open("client")
+  it("a target that is not there keeps its key through a save", async () => {
+    const o = await opened({ values: { client: key(19) } })
+    const before = o.frames.length
     await act(
       async () =>
-        void fireEvent.click(screen.getByRole("option", { name: "Beta" }))
+        void fireEvent.change(
+          document.querySelector('input[data-field="title"]')!,
+          { target: { value: "other" } }
+        )
     )
-    await flush()
-    o.fake.edit(TASK, key(1), { title: "other" })
-    o.fake.mode = "manual"
     await act(
       async () =>
         void fireEvent.click(screen.getByRole("button", { name: "Save" }))
     )
     await flush()
-    // Картку перечитують, а сервер відповідь тримає; показаний рядок цілі не має.
-    await act(
-      async () =>
-        void fireEvent.click(
-          screen.getByRole("button", {
-            name: "The card changed — refresh",
-          })
-        )
-    )
-    await flush()
-    expect(
-      document
-        .querySelector('[data-region="card"]')!
-        .getAttribute("data-view-state")
-    ).toBe("refreshing")
-    expect(combobox("client").value).toBe("Beta")
+    const frames = [...o.frames.slice(before), o.snapshot()]
+    expect(o.fake.row(TASK, key(1))!.values.title).toBe("other")
+    for (const frame of frames) expect(frame).toContain(key(19))
   })
 
   it("a chosen and saved target never shows its key", async () => {

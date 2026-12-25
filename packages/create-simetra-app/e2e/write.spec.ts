@@ -385,6 +385,10 @@ test.describe("reference field of the card", () => {
   ] as const)
     test(`keyboard, then mouse, in ${name}`, async ({ app, browser }) => {
       const { id } = await rowOfB(app, ROW)
+      const [before] = await app.query<{ country_id: string | null }>(
+        "SELECT country_id FROM app.client WHERE id = $1",
+        [id]
+      )
       const { context, page } = await openCard(app, browser, id, ROW)
       try {
         await page.setViewportSize(viewport)
@@ -400,10 +404,10 @@ test.describe("reference field of the card", () => {
         await saveAndReload(app, page, id, "Country 248")
       } finally {
         await context.close()
-        await app.query(
-          "UPDATE app.client SET country_id = NULL WHERE id = $1",
-          [id]
-        )
+        await app.query("UPDATE app.client SET country_id = $1 WHERE id = $2", [
+          before?.country_id ?? null,
+          id,
+        ])
       }
     })
 })
