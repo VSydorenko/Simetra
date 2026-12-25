@@ -6,6 +6,7 @@ import { resultViews } from "../subsets"
 import type { FakeRead } from "../testing/fake-source"
 import { isPage } from "./core-support"
 import {
+  S,
   TASK,
   key,
   readsOf,
@@ -331,6 +332,76 @@ describe("the names of the targets", () => {
     watchResult(h.handle)
     await settle()
     expect(h.reads()).toBe(before + 1)
+  })
+
+  describe.each([
+    ["the page", ofRegister],
+    ["the targets", (read: FakeRead) => read.object === TASK],
+  ])("a target purged while %s still fly", (_name, inFlight) => {
+    /** Рядок прибрано, його вже тримає інший вигляд, а людина його не бачить. */
+    async function purged(watched: boolean) {
+      const h = harness({ registers: [named] })
+      h.fake.setRegisterRows(STOCK, "movements", rowsOf(1))
+      seed(h.fake, 1, 1)
+      h.core.requestRights()
+      await settle()
+      const handle = h.core.result(movements({ include: ["task"] }))
+      const { seen, unsubscribe } = watchResult(handle)
+      await settle()
+      expect(titles({ handle })).toEqual(["t1"])
+      h.fake.hold = inFlight
+      await turn(() => handle.refresh())
+      expect(h.fake.pending).toHaveLength(1)
+      if (!watched) unsubscribe()
+      // Нове читання сторінки чекає, доки рядок зникне для людини.
+      h.fake.hold = ofRegister
+      seen.length = 0
+      h.core.commit((w) => {
+        w.purge(TASK, { scope: S })
+      }, h.core.token())
+      return { ...h, h, handle, seen }
+    }
+    const heldElsewhere = async ({
+      core,
+      fake,
+    }: ReturnType<typeof harness>) => {
+      const card1 = core.view(card(1))
+      watch(card1)
+      await settle()
+      expect(card1.getSnapshot().rows[0]?.state).toBe("synced")
+      fake.remove(TASK, key(1))
+      fake.hold = undefined
+    }
+
+    it("takes its name at once, leaves the rows and does not bring it back", async () => {
+      const { h, core, fake, handle, seen } = await purged(true)
+      expect(seen).toHaveLength(1)
+      expect(hours(seen[0]!)).toEqual(["1"])
+      expect(seen[0]!.rows[0]!.refs.task).toBeNull()
+      const before = registerReads(fake, STOCK).length
+      await heldElsewhere(h)
+      fake.deliverAll()
+      await advance(1)
+      expect(registerReads(fake, STOCK)).toHaveLength(before + 1)
+      expect(handle.getSnapshot().status).toBe("ready")
+      expect(hours(handle.getSnapshot())).toEqual(["1"])
+      expect(titles({ handle })).toEqual([null])
+      expect(coreInternals(core).registry.find(card(1))).toBeDefined()
+      expect(h.inspect.violations()).toEqual([])
+    })
+
+    it("of a result nobody watches waits for it to be opened", async () => {
+      const { h, fake, handle } = await purged(false)
+      const before = registerReads(fake, STOCK).length
+      await heldElsewhere(h)
+      fake.deliverAll()
+      await advance(1)
+      expect(registerReads(fake, STOCK)).toHaveLength(before)
+      watchResult(handle)
+      await settle()
+      expect(registerReads(fake, STOCK)).toHaveLength(before + 1)
+      expect(titles({ handle })).toEqual([null])
+    })
   })
 
   it("leave the store with the page, a lost right and the view", async () => {
