@@ -36,7 +36,10 @@ import { newRecord, type NewRecordPorts } from "./new-record"
 import { postingFacts } from "./posting"
 
 /** What a form reads: a `cardReader` of `simetra/data` for the same row. */
-export type FormReader = Pick<CardReader, "getSnapshot" | "subscribe" | "now">
+export type FormReader = Pick<
+  CardReader,
+  "object" | "getSnapshot" | "subscribe" | "now"
+>
 
 /** The base of a save: pass both on, a number is comparable only within its epoch. */
 export interface FormBase {
@@ -431,6 +434,7 @@ export function existingForm(
     editable: snapshot.editable,
     own: status,
     clash,
+    object: reader.object,
     ...(names === undefined ? {} : { names }),
   })
 

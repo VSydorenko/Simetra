@@ -401,6 +401,8 @@ export interface DraftFacts extends ShowFacts {
   readonly clash?: boolean
   /** The names a refusal of the server may give, where they are known. */
   readonly names?: ObjectNames
+  /** The object of the row, `"<kind>.<name>"`: a refusal about another one names no field of it. */
+  readonly object?: string
 }
 
 /** The actions the core gives on the mutation a draft shows; no values of the row. */
@@ -582,11 +584,21 @@ function fieldAt(failure: CardWriteError | undefined): string | undefined {
   return name?.includes(".") === true ? undefined : name
 }
 
+const isForeign = (
+  failure: CardWriteError | undefined,
+  object: string
+): boolean => {
+  const about =
+    failure !== undefined && "object" in failure ? failure.object : undefined
+  return about !== undefined && `${about.kind}.${about.name}` !== object
+}
+
 /** What to say about the values of `draft` after the refusal `failure`. */
 export function problemsOf(
   draft: Draft,
   failure: CardWriteError | undefined,
-  names: ObjectNames = NO_NAMES
+  names: ObjectNames = NO_NAMES,
+  object?: string
 ): {
   readonly fieldErrors: Readonly<Record<string, CommandError>>
   readonly sectionErrors: Readonly<Record<string, CardWriteError>>
@@ -604,6 +616,10 @@ export function problemsOf(
     )
   const { refused } = draft
   const none = { fieldErrors: codecErrors, sectionErrors: {}, codec }
+  // Хук пише й інші об'єкти, а шлях рахується від об'єкта відмови: однойменне
+  // поле цієї форми ні до чого.
+  if (object !== undefined && isForeign(failure, object))
+    return { ...none, error: failure }
   const section = sectionAt(failure, names)
   if (failure !== undefined && section !== undefined) {
     const { revision = 0 } = entryOf(draft.sections, section) ?? {}
@@ -641,7 +657,7 @@ export function draftView(draft: Draft, facts: DraftFacts): DraftView {
 
   const failure: CardWriteError | undefined =
     mutation !== undefined && "error" in mutation ? mutation.error : undefined
-  const problems = problemsOf(draft, failure, facts.names)
+  const problems = problemsOf(draft, failure, facts.names, facts.object)
   const state: CardDraftState = show.state === "shown" ? attempt : show.state
 
   const edited = new Set(purged ? [] : Object.keys(draft.fields))

@@ -969,6 +969,7 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
       code: "command.constraint",
       kind: "notNull",
       attributes: ["title"],
+      object: { kind: "Catalog", name: "Task" },
     }
     const facts = factsOver(rowAt(5), {
       own: { id: "m1", state: "failed", error, retry: undefined, cancel: noop },
@@ -978,6 +979,11 @@ describe("вигляд чернетки зі зміненою ТЧ", () => {
     store.apply({ type: "sent" })
     store.apply({ type: "refused" })
     expect(store.view(facts).fieldErrors).toEqual({ title: error })
+    // Хук писав інший об'єкт: його однойменне поле — не поле цієї форми.
+    expect(store.view({ ...facts, object: "Catalog.Other" })).toMatchObject({
+      fieldErrors: {},
+      error,
+    })
     edit(store, "title", "mine", 5)
     expect(store.view(facts)).toMatchObject({ fieldErrors: {} })
     expect(store.view(facts).error).toBeUndefined()

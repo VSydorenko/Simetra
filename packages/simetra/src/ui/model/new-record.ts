@@ -726,7 +726,8 @@ export function newRecord(ports: NewRecordPorts): FormController {
       judged && status !== undefined && "error" in status
         ? status.error
         : undefined,
-      names
+      names,
+      `${entry.kind}.${entry.name}`
     )
     const unsent = hasEdits(draft, attempt === "saving" ? draft.sent : 0)
     const blocked = linesBlock()

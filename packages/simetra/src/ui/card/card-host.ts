@@ -729,9 +729,16 @@ function Status(
       { "data-hint": name },
       createElement(Text, { messageKey })
     )
+  // «Заповніть це поле» без назви поля нічого не каже: лишається загальний текст.
+  const said =
+    refusal?.code === "command.constraint" &&
+    refusalField === undefined &&
+    place === undefined
+      ? { ...refusal, kind: undefined }
+      : refusal
   return createElement(HostStatus, {
     view,
-    refusal,
+    refusal: said,
     refusalField: refusalField ?? place,
     refusalLead: refusalLead(refusal, draft),
     refusalDetail:
