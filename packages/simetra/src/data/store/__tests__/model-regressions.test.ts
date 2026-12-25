@@ -126,6 +126,331 @@ describe("core model regressions", () => {
     )
   })
 
+  // О2 (сид 1473111459, #1477): `refresh()` вікна прибрав із нього рядок, якого на
+  // сервері немає, і тримачем лишився невидимий розділ. Суддя вважав вікно
+  // тримачем кожного рядка об'єкта.
+  it("a row that left the window waits for no read of the window", async () => {
+    const steps: Step[] = [
+      { t: "hideSection", state: "mounted", then: "none", evict: false },
+      { t: "sub", v: 11 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "visible", v: 4, on: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "epoch", which: 2 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "write", k: 0, lazy: true, base: 0, based: true, same: false },
+      { t: "mark", k: 0, mark: true, base: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "refresh", v: 11, showNew: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      {
+        t: "signal",
+        org: false,
+        k: 0,
+        op: "update",
+        ch: 0,
+        ver: 0,
+        change: false,
+      },
+      { t: "race", group: 0, settle: "now" },
+      { t: "race", group: 0, settle: "now" },
+      {
+        t: "signal",
+        org: false,
+        k: 0,
+        op: "update",
+        ch: 0,
+        ver: 0,
+        change: false,
+      },
+      { t: "churn", v: 0, scroll: true },
+      {
+        t: "signal",
+        org: false,
+        k: 0,
+        op: "update",
+        ch: 0,
+        ver: 0,
+        change: false,
+      },
+    ]
+    await withJitter(1473111459, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false }
+        )
+      )
+    )
+  })
+
+  // Ж3 (сид 437562864, #1475): відповідь «рядка немає» прийшла на застарілий
+  // об'єкт, і ядро її не застосувало. Суддя взяв її за доказ стирання черги.
+  it("an answer «no row» of a stale object erases no queue", async () => {
+    const steps: Step[] = [
+      { t: "write", k: 0, lazy: true, base: 0, based: true, same: false },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "mark", k: 0, mark: true, base: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "mark", k: 0, mark: false, base: 0 },
+      { t: "stale", org: false },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "sub", v: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "time", ms: 500 },
+      { t: "suspend" },
+      { t: "hide", org: false, k: 0 },
+      { t: "hide", org: false, k: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "page", w: 0, dir: "after" },
+    ]
+    await withJitter(437562864, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+    )
+  })
+
+  // Ж3 (сид 681384269, #1353): те саме за межею відкинутих відповідей сесії.
+  it("an answer «no row» past the discard bound erases no queue", async () => {
+    const steps: Step[] = [
+      { t: "onMutation", pick: 0, what: "remove" },
+      { t: "time", ms: 5000 },
+      { t: "closeInFlight" },
+      { t: "write", k: 1, lazy: false, base: 0, based: true, same: false },
+      { t: "gap", k: 1, remove: true },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "connAuth", final: false },
+      { t: "sub", v: 0 },
+      { t: "follow", pick: 3 },
+      { t: "slow", v: 0 },
+      {
+        t: "signal",
+        org: false,
+        k: 0,
+        op: "update",
+        ch: 0,
+        ver: 0,
+        change: false,
+      },
+      { t: "follow", pick: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "epoch", which: 0 },
+      { t: "transport", ch: 0 },
+    ]
+    await withJitter(681384269, () =>
+      modelRun(
+        runModel(
+          steps,
+          true,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+    )
+  })
+
+  // О3 (сид 1038970541, #1483): база вернулась до чинної епохи, а перечитування
+  // чекає кінця паузи після відкинутих. Суддя знав паузу лише завантаження.
+  it("a view in the pause after discarded re-reads is judged when the pause ends", async () => {
+    const steps: Step[] = [
+      { t: "epoch", which: 1 },
+      { t: "sub", v: 11 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "epoch", which: 2 },
+      { t: "hideSection", state: "mounted", then: "none", evict: true },
+      { t: "unsub", v: 4, release: false },
+      { t: "answer", pick: 0, how: "missing", at: 2 },
+      { t: "epoch", which: 1 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "onMutation", pick: 0, what: "remove" },
+      { t: "unsub", v: 0, release: true },
+      { t: "refresh", v: 0, showNew: false },
+      { t: "move", k: 0 },
+      { t: "answer", pick: 1, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "disconnect", channel: 0, join: false },
+      { t: "churn", v: 0, scroll: false },
+      { t: "purgeScope", org: false, scope: 0 },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "hideSection", state: "held", then: "none", evict: true },
+      { t: "act", k: 0, act: "retry" },
+    ]
+    await withJitter(1038970541, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "scroll",
+          [],
+          true,
+          false,
+          false,
+          REVALIDATE_MS,
+          true
+        )
+      )
+    )
+  })
+
+  // О2 (сид 1391551301, #1487): підписник розділу пішов раніше за строк, і ядро
+  // строку вже не веде. Суддя чекав читання для вигляду, якого ніхто не бачить.
+  it("a view its subscriber left before the deadline owes a read on the return only", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 4 },
+      { t: "answer", pick: 0, how: "unavailable", at: 0 },
+      { t: "hideSection", state: "held", then: "none", evict: false },
+      { t: "time", ms: 500 },
+      { t: "version" },
+      { t: "lines", qty: 0 },
+      { t: "answer", pick: 0, how: "unavailable", at: 0 },
+      { t: "onMutation", pick: 0, what: "edit" },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "churn", v: 0, scroll: false },
+      { t: "answer", pick: 0, how: "unavailable", at: 0 },
+      { t: "sub", v: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+    ]
+    await withJitter(1391551301, () =>
+      modelRun(runModel(steps, true, "scroll"))
+    )
+    const back: Step[] = [
+      { t: "sub", v: 4 },
+      { t: "answer", pick: 0, how: "unavailable", at: 0 },
+      { t: "hideSection", state: "held", then: "none", evict: false },
+      { t: "time", ms: 500 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "sub", v: 4 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      // Без читання після повернення межа правила спокою тут спливає.
+      { t: "time", ms: 5000 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+    ]
+    await withJitter(1391551301, () => modelRun(runModel(back, true, "scroll")))
+  })
+
+  // Планувальник (сиди 1637095554 і 1150051401, #1371): крок часу перейшов межу
+  // часу читання, політ осів, і за ним пішло те, що чекало: повтор після `purge`
+  // чи хвіст явного `revalidate`. Суддя приписував ці читання планувальнику.
+  it("a repeat after a flight timed out on a hidden tab is not a read of the scheduler", async () => {
+    const steps: Step[] = [
+      { t: "hide", org: false, k: 0 },
+      { t: "churn", v: 0, scroll: true },
+      { t: "churn", v: 0, scroll: true },
+      { t: "suspend" },
+      { t: "purgeKey", org: false, k: 0 },
+      { t: "time", ms: 5000 },
+      { t: "time", ms: 5000 },
+    ]
+    await withJitter(1637095554, () => modelRun(runModel(steps, true, "full")))
+  })
+
+  it("a tail after a flight timed out on a hidden tab is not a read of the scheduler", async () => {
+    const steps: Step[] = [
+      { t: "race", group: 0, settle: "now" },
+      { t: "time", ms: 5000 },
+      { t: "suspend" },
+      { t: "churn", v: 0, scroll: true },
+      { t: "churn", v: 0, scroll: true },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "update", k: 0, lazy: false, base: 0 },
+      { t: "unsub", v: 0, release: false },
+      { t: "time", ms: 500 },
+      { t: "time", ms: 5000 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "race", group: 0, settle: "now" },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+    ]
+    await withJitter(1150051401, () =>
+      modelRun(runModel(steps, true, "full", [], true, true))
+    )
+  })
+
+  it("holders of hidden values re-read after a flight timed out on a hidden tab are not reads of the scheduler", async () => {
+    // Сид 748179930, широкі вигляди: політ, що осів, пустив читання R10.
+    const steps: Step[] = [
+      { t: "slow", v: 0 },
+      { t: "churn", v: 0, scroll: true },
+      { t: "rights", what: "narrow", object: 0, scope: 0 },
+      { t: "suspend" },
+      { t: "time", ms: 5000 },
+      { t: "onMutation", pick: 0, what: "edit" },
+      { t: "sub", v: 15 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "edit", k: 0, title: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "refresh", v: 0, showNew: false },
+      { t: "churn", v: 0, scroll: true },
+      { t: "time", ms: 5000 },
+    ]
+    await withJitter(748179930, () =>
+      modelRun(
+        runModel(
+          steps,
+          false,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          { beforeWrite: false, wide: {} }
+        )
+      )
+    )
+  })
+
   // Ж3 й І-поле (сид 489014929, #1442): рядок зник, і стерту відмову покрила
   // новіша правка. `run` іншого ключа прийшов у тому самому кроці, і обидва
   // судді звіряли журнал раніше, ніж датували стирання.

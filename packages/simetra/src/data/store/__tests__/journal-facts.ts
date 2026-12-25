@@ -389,10 +389,10 @@ interface ErasedQueues {
  * Which event erased the queue of which key (field-refusal spec §5.11), one
  * derivation for Ж1–Ж4 of both runners and the classifier; the unit is the
  * key queue. The causes: a purge of keys; a purge of a pair or a rights pass;
- * the slot going `removed`; an answer «no row» of an epoch not abandoned that
- * found the slot stored and took it away. Two facts stay with the core's
+ * the slot going `removed`; an answer «no row» the core applied (`applies`, an
+ * epoch not abandoned) that found the slot stored and took it away. Two facts stay with the core's
  * journal (`mayErase`): a repeated answer «no row» of a `removed` slot, and a
- * slot gone with an answer of an abandoned epoch. A slot gone without an
+ * slot gone with an answer the core did not apply. A slot gone without an
  * answer erases nothing.
  *
  * The slots are core state, so only Ж1–Ж4 hear them: the classifier gets the
@@ -405,6 +405,12 @@ export function queueErasures(deps: {
     keys(): Iterable<Key>
     get(key: Key): { readonly removed?: unknown } | undefined
   }
+  /**
+   * Whether the core applies row answers now: it takes none for a stale object
+   * and none past the discard bound of the session. An answer it did not apply
+   * is no evidence, like one of an abandoned epoch.
+   */
+  readonly applies: () => boolean
   readonly queues: ErasedQueues
   readonly classifier?:
     | {
@@ -450,11 +456,12 @@ export function queueErasures(deps: {
       const now = new Map(
         [...slots.keys()].map((k) => [k, slots.get(k)?.removed !== undefined])
       )
-      const absent = new Map<Key, "erased" | "abandoned">()
+      const absent = new Map<Key, "erased" | "unapplied">()
+      const applies = deps.applies()
       for (const a of answered())
         for (const key of absentKeys(a))
-          if (a.abandoned !== true) absent.set(key, "erased")
-          else if (!absent.has(key)) absent.set(key, "abandoned")
+          if (applies && a.abandoned !== true) absent.set(key, "erased")
+          else if (!absent.has(key)) absent.set(key, "unapplied")
       for (const [key, removed] of now) {
         if (!removed) continue
         if (before.get(key) !== true) queues.eraseKeys([key])
