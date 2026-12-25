@@ -4,7 +4,13 @@ import { createElement, type ComponentProps } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { CatalogEntryAttribute } from "simetra/model"
 import { en, type FormController } from "simetra/ui/model"
-import { S, TASK, key, task } from "../../../data/store/__tests__/core-support"
+import {
+  S,
+  TASK,
+  isCard,
+  key,
+  task,
+} from "../../../data/store/__tests__/core-support"
 import {
   T,
   readRow,
@@ -420,6 +426,57 @@ describe("таблиця рядків — збереження", () => {
     })
     expect(o.editors()).toBe(0)
     expect(o.text("[data-blocked]")).toBe(en["lines.root"])
+  })
+})
+
+describe("таблиця рядків — документ на сервері інший, ніж введено", () => {
+  /** Відповідь про запис загублено, і рядок змінено, доки документ читався. */
+  const conflicted = async () => {
+    const o = await open()
+    o.add("1")
+    o.add("2")
+    o.server.loseAnswer()
+    o.fake.hold = isCard
+    await save(o)
+    o.enter(0, "qty", "5")
+    o.enter(1, "comment", "mine")
+    o.fake.hold = undefined
+    while (o.fake.pending.length > 0) {
+      act(() => o.fake.deliverAll())
+      await flush()
+    }
+    expect(
+      o.c.querySelector<HTMLElement>('[data-region="card"]')!.dataset.draft
+    ).toBe("conflict")
+    expect(o.server.lines()).toMatchObject([
+      { qty: 1, comment: "new" },
+      { qty: 2, comment: "new" },
+    ])
+    return o
+  }
+
+  it("введені рядки лишаються в таблиці, а не заміняються серверними", async () => {
+    const o = await conflicted()
+    expect(o.shown("qty")).toEqual(["5", "2"])
+    expect(o.shown("comment")).toEqual(["new", "mine"])
+  })
+
+  it("ціну вибору з назвою ТЧ сказано при діях до натискання", async () => {
+    const o = await conflicted()
+    expect(
+      o.text('[data-region="card-actions"] [data-hint="transfer-blocked"]')
+    ).toBe(`${en["lines.transferBlocked"]} lines`)
+  })
+
+  it("«Перенести» недоступне: натиск рядків не чіпає і нічого не шле", async () => {
+    const o = await conflicted()
+    const sent = o.server.runs().length
+    expect(o.enabled("action.transfer")).toBe(false)
+    expect(o.button("action.transfer")).toBeDefined()
+    click(o, "action.transfer")
+    await flush()
+    expect(o.shown("qty")).toEqual(["5", "2"])
+    expect(o.server.runs()).toHaveLength(sent)
   })
 })
 
@@ -1005,6 +1062,17 @@ describe("таблиця рядків — фокус під час збереж�
     expect(o.stage()).toBe("new")
     expect(o.editors()).toBeGreaterThan(0)
     expect(focused()).toBe("title")
+  })
+
+  it("людина пішла в шапку й повернулась на рамку: після відмови фокус лишається на рамці", async () => {
+    const o = await saving("1.price")
+    focus(o.input("title")!, "title")
+    focus(o.c.querySelector<HTMLElement>('[role="region"]')!, "table")
+    refuse(o)
+    await answer(o)
+    expect(o.stage()).toBe("new")
+    expect(o.editors()).toBeGreaterThan(0)
+    expect(focused()).toBe("table")
   })
 
   it("збережено: фокус на таблиці, а картка запису забирає його на себе", async () => {

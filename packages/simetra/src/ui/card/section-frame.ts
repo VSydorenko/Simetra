@@ -31,14 +31,19 @@ export function SectionBox(props: {
   /** Gets the element of the section. */
   place?: Ref<HTMLDivElement>
   onFocus?(event: FocusEvent): void
+  onBlur?(event: FocusEvent): void
   onKeyDown?(event: KeyboardEvent): void
   children?: ReactNode
 }): ReactElement {
-  const { object, section, headingId, place, onFocus, onKeyDown } = props
+  const { object, section, headingId, place } = props
+  const { onFocus, onBlur, onKeyDown } = props
   const { title } = useTexts()
   return createElement(
     "div",
-    { ref: place, className: "simetra-card__section", onFocus, onKeyDown },
+    {
+      ...{ ref: place, className: "simetra-card__section" },
+      ...{ onFocus, onBlur, onKeyDown },
+    },
     createElement(
       "h2",
       { id: headingId, className: "simetra-card__section-title" },

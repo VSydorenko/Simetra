@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent,
   type KeyboardEvent,
   type ReactElement,
 } from "react"
@@ -399,6 +400,11 @@ export function LinesTable(props: {
     }
   }, [])
 
+  // Людина перейшла в інший контрол: повернення на рамку — вже її вибір.
+  const onBlur = ({ relatedTarget }: FocusEvent) => {
+    if (relatedTarget !== null) left.current = undefined
+  }
+
   const onKeyDown = (event: KeyboardEvent) => {
     if (
       blocked !== undefined ||
@@ -413,7 +419,7 @@ export function LinesTable(props: {
 
   return createElement(
     SectionBox,
-    { object, section, headingId, place, onFocus, onKeyDown },
+    { object, section, headingId, place, onFocus, onBlur, onKeyDown },
     createElement(NoticeBand, {
       tone: error === undefined ? undefined : stateTone("failed"),
       code: error?.code,
