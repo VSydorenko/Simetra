@@ -309,7 +309,8 @@ export interface CoreSession {
    * The initial values of a new row (`docs/architecture/client-write.md`, `create`): the
    * literals and `empty` of the attributes' `defaultValue`, and the
    * attributes whose owner carrier is the user, filled with the `userId` of
-   * the rights snapshot (not without a snapshot). `fill` stays the
+   * the rights snapshot (not without a snapshot); only the fields a `create`
+   * writes. `fill` stays the
    * database's. `DataError` `data.unknown-object` for a name outside the catalog.
    */
   defaults(object: ObjectName): Values
