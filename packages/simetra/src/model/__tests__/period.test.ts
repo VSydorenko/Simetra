@@ -44,7 +44,7 @@ describe("day expressions", () => {
   it("takes the first of two midnights and ends a date before the next one", () => {
     const start = (date: string) => {
       const midnight = `((${date})::pg_catalog.timestamp AT TIME ZONE 'UTC')`
-      return `(${midnight} - ((${midnight} - interval '1 microsecond') AT TIME ZONE 'UTC' + interval '1 microsecond' - (${date})::timestamp))`
+      return `(${midnight} - greatest((${midnight} - interval '1 microsecond') AT TIME ZONE 'UTC' + interval '1 microsecond' - (${date})::timestamp, interval '0'))`
     }
     expect(firstInstantOf("$1", "'UTC'")).toBe(start("$1"))
     expect(lastInstantOf("$1", "'UTC'")).toBe(
