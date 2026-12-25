@@ -1451,6 +1451,16 @@ describe("catalog role personalVariants", () => {
     expect(def.closedToAct!(plain)).toBe(false)
   })
 
+  it("keeps the standard record actions of a catalog", () => {
+    expect(def.actions(variants).map((a) => a.name)).toEqual([
+      "read",
+      "create",
+      "update",
+      "markDeletion",
+      "delete",
+    ])
+  })
+
   it("keeps the code and the unauthored columns of a plain catalog", () => {
     const names = def
       .standardColumns(plain, undefined)
