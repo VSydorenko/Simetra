@@ -1415,7 +1415,7 @@ describe("catalog role personalVariants", () => {
       load: "lazy",
       maxBytes: 65536,
       check:
-        "(body ->> 'kind' = document_kind AND jsonb_typeof(body -> 'format') = 'number' AND body ->> 'format' ~ '^[1-9][0-9]*$') IS TRUE",
+        "(jsonb_typeof(body -> 'kind') = 'string' AND body ->> 'kind' = document_kind AND jsonb_typeof(body -> 'format') = 'number' AND body ->> 'format' ~ '^[1-9][0-9]*$') IS TRUE",
     })
   })
 

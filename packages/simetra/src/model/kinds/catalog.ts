@@ -476,9 +476,10 @@ const PERSONAL_BODY_MAX_BYTES = 64 * 1024
 
 /**
  * Колонки особистого документа (спека налаштувань інтерфейсу §5.7). CHECK тіла
- * тримає рівність виду й цілу версію формату, тож сервер судить тіло, не
- * читаючи рядка; `IS TRUE` — бо CHECK пропускає `NULL`. Приведення типу немає:
- * воно кинуло б іншу помилку чи округлило б дріб.
+ * тримає рівність виду (рядка, а не числа з тим самим текстом) й цілу версію
+ * формату, тож сервер судить тіло, не читаючи рядка; `IS TRUE` — бо CHECK
+ * пропускає `NULL`. Приведення типу немає: воно кинуло б іншу помилку чи
+ * округлило б дріб.
  */
 function personalVariantColumns(): StandardColumnDef[] {
   return [
@@ -512,7 +513,7 @@ function personalVariantColumns(): StandardColumnDef[] {
       type: { type: "Json" },
       notNull: true,
       check:
-        "(body ->> 'kind' = document_kind AND jsonb_typeof(body -> 'format') = 'number' AND body ->> 'format' ~ '^[1-9][0-9]*$') IS TRUE",
+        "(jsonb_typeof(body -> 'kind') = 'string' AND body ->> 'kind' = document_kind AND jsonb_typeof(body -> 'format') = 'number' AND body ->> 'format' ~ '^[1-9][0-9]*$') IS TRUE",
       load: "lazy",
       maxBytes: PERSONAL_BODY_MAX_BYTES,
       title: { uk: "Тіло", en: "Body" },
