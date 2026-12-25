@@ -63,6 +63,7 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   name: o.name,
   ...present("title", o.title),
   kind: o.kind,
+  ...present("role", o.role),
   kindLabel: o.kindLabel,
   table: o.table,
   key: o.key,

@@ -474,6 +474,9 @@ function readObject(
   }
 
   const data = parsed.data as { name: string; id?: string }
+  if (raw !== undefined) {
+    result.diagnostics.push(...closedFileKeys(file, def, raw, parsed.data))
+  }
   if (folderName !== data.name || fileBase !== data.name) {
     result.diagnostics.push(
       diagnostic("file.name-mismatch", file, "/name", { name: data.name })
@@ -485,6 +488,37 @@ function readObject(
     file,
     ...(data.id !== undefined ? { id: data.id } : {}),
     data,
+  })
+}
+
+/**
+ * Ключі файлу поза переліком ролі довідника (`allowedFileKeys`). Судить сирий
+ * файл: схема дописує типові значення, і після розбору написаний ключ не
+ * відрізнити від відсутнього. Обов'язковий скоуп ролі — та сама відмова.
+ */
+function closedFileKeys(
+  file: string,
+  def: KindDefinition,
+  raw: Record<string, unknown>,
+  data: unknown
+): Diagnostic[] {
+  const allowed = def.allowedFileKeys?.(data)
+  if (allowed === undefined) return []
+  const { name, role } = data as { name: string; role: string }
+  const refuse = (key: string, expected?: string) =>
+    diagnostic("catalog.role-file-key", file, toPointer([key]), {
+      name,
+      role,
+      key,
+      allowed: allowed.join(", "),
+      ...(expected === undefined ? {} : { expected }),
+    })
+  const scope = def.requiredScope?.(data)
+  return Object.keys(raw).flatMap((key) => {
+    if (!allowed.includes(key)) return [refuse(key)]
+    return key === "scope" && scope !== undefined && raw.scope !== scope
+      ? [refuse(key, scope)]
+      : []
   })
 }
 
