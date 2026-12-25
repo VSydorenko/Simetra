@@ -116,6 +116,24 @@ describe("an action over the default variant always settles", () => {
     await nextGoes(o)
   })
 
+  it("a click while the shown list already waits for that pause", async () => {
+    const o = await mount()
+    await discarding(o)
+    const before = o.pages()
+    await o.show(false)
+    await o.show(true)
+    // Читання показу відкинуто, повтор — після паузи.
+    expect(o.pages()).toBe(before + 1)
+    const action = start(o, { set: "b" })
+    await pass(50)
+    expect(o.pages()).toBe(before + 1)
+    expect(action.answer()).toBeUndefined()
+    o.fake.epoch = NEXT_EPOCH
+    expect(await action.within(1_000)).toEqual(OK)
+    expect(variant(o)).toBe("b")
+    await nextGoes(o)
+  })
+
   it("the core reads no more until a new session", async () => {
     const o = await mount()
     await discarding(o)
