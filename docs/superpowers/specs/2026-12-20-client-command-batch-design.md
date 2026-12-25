@@ -133,9 +133,8 @@ Mechanisms touched: функція пакета й диспетчер `perform` 
 | `update` | об'єкт з повторним відкриттям (`operations.unpost.reopen`), колонка переходу `post` у `to` | `[update, post]` |
 | будь-яка інша | будь-який | одна операція |
 
-Правило «проведений + `update` ⇒ `post`» сервер судить тим самим фактом
-(`runLockPhases`, `packages/simetra/src/server/phase.ts`). Функція пакета
-лише не шле пакета, якому сервер відмовив би `reopen-without-post`.
+`update` проведеного без `post` сервер проводить знову сам ([ADR-0216](../../adr/0216-update-reposts-document.md)), тож `post` у
+цьому пакеті нічого не змінює: проведення одне.
 
 **`markDeletion` — завжди одна операція.** Проведення проведеного документа
 разом із позначкою скасовує сервер ([ADR-0215](../../adr/0215-deletion-mark-unposts.md)),
