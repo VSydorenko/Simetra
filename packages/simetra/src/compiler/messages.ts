@@ -3389,8 +3389,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.pointer} посилається на довідник "${p.name}" з роллю ${p.role} (${p.reference}), а іншим метаданим його використовувати не можна`,
     hint: {
-      en: "Rows of this catalog are visible to their owner only, so only grants of roles and rights sets and items of a subsystem may name it. Remove the reference; to link application data, refer to a catalog of the application.",
-      uk: "Рядки цього довідника бачить лише їхній власник, тож називати його можуть лише гранти ролей і наборів прав та пункти підсистеми. Приберіть посилання; щоб зв'язати дані застосунку, посилайтеся на довідник застосунку.",
+      en: "Rows of this catalog are visible to their owner only, so only grants of roles and rights sets, selfSignUpAccepted and items of a subsystem may name it. Remove the reference; to link application data, refer to a catalog of the application.",
+      uk: "Рядки цього довідника бачить лише їхній власник, тож називати його можуть лише гранти ролей і наборів прав, selfSignUpAccepted та пункти підсистеми. Приберіть посилання; щоб зв'язати дані застосунку, посилайтеся на довідник застосунку.",
     },
   },
 

@@ -443,26 +443,6 @@ const REFERENCES: [role: string, layer: Layer, file: string, at: string][] = [
     TASK_FILE,
     "/presentation/form/elements/0/object",
   ],
-  [
-    // Прийняття самореєстрації теж поза переліком дозволених посилань.
-    "selfSignUp.accepted",
-    {
-      [PROJECT_FILE]: {
-        selfSignUpAccepted: {
-          grants: [
-            {
-              role: { kind: "Role", name: "Everyone" },
-              object: VARIANTS,
-              actions: REQUIRED,
-              extent: "own",
-            },
-          ],
-        },
-      },
-    },
-    PROJECT_FILE,
-    "/selfSignUpAccepted/grants/0/object",
-  ],
 ]
 
 describe("personalVariants role: references", () => {
@@ -503,6 +483,34 @@ describe("personalVariants role: references", () => {
       },
     })
     expect(errors(result)).toEqual([])
+  })
+
+  it("lets selfSignUpAccepted accept the mandatory grant", async () => {
+    const compileAccepting = (actions: string[]) =>
+      compileVariants({
+        [PROJECT_FILE]: {
+          selfSignUp: true,
+          selfSignUpAccepted: {
+            grants: [
+              {
+                role: { kind: "Role", name: "Everyone" },
+                object: VARIANTS,
+                actions,
+                extent: "own",
+              },
+            ],
+          },
+        },
+      })
+    const partial = await compileAccepting(["read", "create", "update"])
+    expect(errors(partial)).toEqual([])
+    expect(
+      paramsOf(partial, "project.self-sign-up").map((d) => d.params?.roles)
+    ).toEqual(["Everyone: PersonalVariants.markDeletion (own)"])
+    const full = await compileAccepting(REQUIRED)
+    expect(errors(full)).toEqual([])
+    expect(paramsOf(full, "project.self-sign-up")).toEqual([])
+    expect(paramsOf(full, "project.self-sign-up-stale")).toEqual([])
   })
 })
 

@@ -784,7 +784,7 @@ export interface KindDefinition {
   /**
    * The only top-level keys the object file may carry; `undefined` — every key
    * of the kind schema. Other metadata may refer to an object with such a list
-   * only from grants and subsystem items.
+   * only from grants, `selfSignUpAccepted` and subsystem items.
    */
   allowedFileKeys?(obj: unknown): readonly string[] | undefined
   /** Читання опублікованих рядків гостем, користувачем і ролью команд (Р-B2-5). */
