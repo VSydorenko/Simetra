@@ -316,11 +316,21 @@ describe("CardHost — ціль посилання разом із рядком"
         void fireEvent.click(screen.getByRole("button", { name: "Save" }))
     )
     await flush()
-    // Перечитування конфлікту тримає сервер, а показаний рядок цілі не має.
-    expect(o.fake.pending).toHaveLength(1)
+    // Картку перечитують, а сервер відповідь тримає; показаний рядок цілі не має.
+    await act(
+      async () =>
+        void fireEvent.click(
+          screen.getByRole("button", {
+            name: "The card changed — refresh",
+          })
+        )
+    )
+    await flush()
     expect(
-      document.querySelector('[data-status="status"]')!.textContent
-    ).toContain("Updating")
+      document
+        .querySelector('[data-region="card"]')!
+        .getAttribute("data-view-state")
+    ).toBe("refreshing")
     expect(combobox("client").value).toBe("Beta")
   })
 
