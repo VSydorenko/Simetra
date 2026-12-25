@@ -32,8 +32,8 @@ const FOREIGN_EXECUTE_EXITS: readonly {
   },
   {
     param: "grants",
-    en: "For a right through a grant, revoke that grant. If Postgres answers that dependent privileges exist, the role passed the right on: first grant EXECUTE to those other roles as the owner of the function, then run the REVOKE with CASCADE",
-    uk: "Право через грант: відкличте саме його. Якщо Postgres відповідає dependent privileges exist, роль передала право далі: спершу дайте EXECUTE тим іншим ролям від власника функції, потім виконайте REVOKE з CASCADE",
+    en: "For a right through a grant, revoke that grant. If Postgres answers that dependent privileges exist, the role passed the right on: first grant EXECUTE, as the owner of the function, to every role that got the right from it, also through another role, but not to a role listed above; then run the REVOKE with CASCADE",
+    uk: "Право через грант: відкличте саме його. Якщо Postgres відповідає dependent privileges exist, роль передала право далі: спершу від власника функції дайте EXECUTE кожній ролі, що дістала право від неї, також через іншу роль, крім ролей із переліку вище; потім виконайте REVOKE з CASCADE",
   },
   {
     param: "memberships",
