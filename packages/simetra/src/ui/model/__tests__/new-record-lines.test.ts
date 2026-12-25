@@ -14,6 +14,7 @@ import {
 import { DataError, what } from "../../../data/errors"
 import {
   catalogEntry,
+  catalogEntryAttribute,
   catalogEntrySection,
 } from "../../../model/runtime/__tests__/entries"
 import {
@@ -521,6 +522,81 @@ describe("правка рядків", () => {
     expect(o.form.getState().cancel?.()).toBe(true)
     expect(linesOf(o.form)).toMatchObject({ lines: [], edited: false })
     expect(o.form.atRisk()).toBe("nothing")
+  })
+})
+
+describe("`add` зі значеннями", () => {
+  const [qty, comment] = catalogEntrySection().attributes
+  const entry = catalogEntry({
+    tabularSections: [
+      catalogEntrySection({
+        attributes: [
+          // Реквізит із `DEFAULT` каталог обов'язковим не називає.
+          { ...qty!, required: false, defaultValue: 3 },
+          { ...comment!, defaultValue: "none" },
+          catalogEntryAttribute({
+            name: "meta",
+            type: "Json",
+            required: false,
+            defaultValue: { empty: "object" },
+          }),
+          catalogEntryAttribute({ name: "rank", insert: false }),
+        ],
+      }),
+    ],
+  })
+  const change = (o: Opened, values?: Readonly<Record<string, unknown>>) =>
+    o.form.getState().change([{ section: "lines", type: "add", values }])
+  const values = (o: Opened) => linesOf(o.form).lines.map((l) => l.values)
+
+  it("дане перекриває типове, зокрема `null`; `undefined` — не дано", () => {
+    const o = opened(entry)
+    const before = o.states.length
+    expect(change(o, { qty: 1, comment: null, meta: undefined })).toEqual([
+      "ok",
+    ])
+    // Рядок зі значеннями — один перехід.
+    expect(o.states).toHaveLength(before + 1)
+    const { key } = linesOf(o.form).lines[0]!
+    expect(values(o)).toStrictEqual([
+      { ref: key, qty: 1, comment: null, meta: {} },
+    ])
+  })
+
+  it.each([
+    ["ключ рядка", "ref"],
+    ["реквізит без права вставки", "rank"],
+    ["номер рядка", "lineNumber"],
+    ["невідоме ім'я", "nope"],
+  ])("%s: `fixed`, рядка немає, решта змін виклику стає", (_, name) => {
+    const o = opened(entry)
+    expect(
+      o.form.getState().change([
+        { section: "lines", type: "add", values: { qty: 1, [name]: OTHER } },
+        { field: "title", value: "t" },
+      ])
+    ).toEqual(["fixed", "ok"])
+    expect(linesOf(o.form)).toMatchObject({ lines: [], edited: false })
+    expect(o.form.getState().values.title).toBe("t")
+  })
+
+  it("пізніша зміна масиву чи об'єкта викликачем рядка не міняє", () => {
+    const o = opened(entry)
+    const given = { list: [1], deep: { a: 1 } }
+    change(o, { meta: given })
+    given.list.push(2)
+    given.deep.a = 2
+    expect(values(o)).toMatchObject([{ meta: { list: [1], deep: { a: 1 } } }])
+  })
+
+  it("порожнє типове двох рядків — два об'єкти", () => {
+    const o = opened(entry)
+    change(o)
+    change(o)
+    const [a, b] = values(o)
+    expect(a!.meta).toEqual({})
+    expect(b!.meta).toEqual({})
+    expect(a!.meta).not.toBe(b!.meta)
   })
 })
 
