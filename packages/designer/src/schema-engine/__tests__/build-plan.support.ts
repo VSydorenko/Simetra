@@ -207,11 +207,15 @@ export const codes = (outcome: PlanOutcome): string[] =>
 export const errors = (outcome: PlanOutcome): string[] =>
   outcome.diagnostics.filter((d) => d.severity === "error").map((d) => d.code)
 
-/** Застосовує артефакт так само, як інструмент `apply`. */
+/**
+ * Застосовує артефакт так само, як інструмент `apply`; `diagnostics` — точний
+ * перелік, якого чекає тест.
+ */
 export async function applyArtifact(
   url: string,
   artifact: PlanArtifact,
-  model: CompiledModel
+  model: CompiledModel,
+  diagnostics: readonly unknown[] = []
 ): Promise<void> {
   const outcome = await executePlan(writer, { url }, artifact, {
     mode: "apply",
@@ -220,7 +224,7 @@ export async function applyArtifact(
     snapshot: canonicalSnapshot(model),
     runtimeCatalog: buildRuntimeCatalog(model),
   })
-  expect(outcome.diagnostics).toEqual([])
+  expect(outcome.diagnostics).toEqual(diagnostics)
   expect(outcome.status).toBe("committed")
 }
 
