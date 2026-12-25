@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { cardReader, writerOf, type DataRuntime } from "simetra/data"
 import { createFormController, type FormController } from "simetra/ui/model"
-import type { CatalogEntry, CommandError } from "simetra/model"
+import type { CatalogEntry } from "simetra/model"
 import {
   ORG,
   ROOT_OBJECTS,
@@ -14,8 +14,6 @@ import {
   settle,
   task,
 } from "../../../data/store/__tests__/core-support"
-import { CommandFailure } from "../../../model/runtime"
-import { failedWrite } from "../../../data/__tests__/support"
 import { T } from "../../../data/store/__tests__/rights-support"
 import { createFakeSource } from "../../../data/store/testing/fake-source"
 import { serverEvents } from "../../../data/store/testing/server-events"
@@ -23,15 +21,12 @@ import {
   createTestRuntime,
   testCatalog,
 } from "../../../data/store/testing/test-runtime"
-import {
-  SECTION_ID,
-  catalogRights,
-} from "../../../model/runtime/__tests__/entries"
+import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import { documentServer } from "./document-server"
 
 // Новий запис над справжнім ядром; порти — лише з публічного входу
 // `simetra/data`, як у чужому екрані. Оракул — `run` на дроті й рядки сервера.
 
-const TASK_ID = task.id
 const EPOCH = "e".repeat(64)
 const runtimes: DataRuntime[] = []
 const releases: (() => void)[] = []
@@ -40,8 +35,6 @@ afterEach(() => {
   for (const runtime of runtimes.splice(0)) runtime.dispose()
   vi.restoreAllMocks()
 })
-
-const LOST: CommandError = { code: "command.unavailable", fate: "unknown" }
 
 async function opened(object = TASK, instead?: CatalogEntry) {
   // Рядок кореня видно лише за правами на нього; тут їх не судимо.
@@ -90,57 +83,11 @@ async function opened(object = TASK, instead?: CatalogEntry) {
     })
   )
   await settle()
-  const served = fake.server.run.bind(fake.server)
-  let written = 0
-  /** Рядки ТЧ, які `beforeWrite` сервера дописує в запис. */
-  let hook: readonly Record<string, unknown>[] = []
-  const run: typeof served = async (request) => {
-    // Поле, якого не дали, база заповнює сама; фейк колонок не знає.
-    const { operation } = request as unknown as {
-      operation: {
-        action: string
-        object: string
-        values: object
-        tabularSections?: Record<string, object[]>
-      }
-    }
-    const lines = [
-      ...(operation.tabularSections?.[SECTION_ID] ?? []),
-      ...hook,
-    ].map((line) => ({ comment: null, ...line }))
-    const filled =
-      operation.object === TASK_ID
-        ? {
-            ...operation,
-            values: { notes: null, ...operation.values },
-            ...(lines.length === 0
-              ? {}
-              : { tabularSections: { [SECTION_ID]: lines } }),
-          }
-        : operation
-    const value = await served({
-      ...request,
-      operation: filled,
-    } as typeof request)
-    written++
-    return value
-  }
-  fake.server.run = run
-  const runs = () =>
-    made.wire.calls.flatMap(({ request }) =>
-      request.type === "run"
-        ? [
-            request.operation as {
-              id?: string
-              values: Record<string, unknown>
-              tabularSections?: Record<string, Record<string, unknown>[]>
-            },
-          ]
-        : []
-    )
-  type Request = Parameters<typeof run>[0]
-  const once = (answer: (request: Request) => Promise<unknown>) =>
-    vi.spyOn(fake.server, "run").mockImplementationOnce(answer as typeof run)
+  const server = documentServer(
+    made,
+    object,
+    object === TASK ? { notes: null } : {}
+  )
   return {
     fake,
     form,
@@ -150,32 +97,7 @@ async function opened(object = TASK, instead?: CatalogEntry) {
     wire: made.wire,
     runtime: made.runtime,
     events: serverEvents(made.runtime),
-    hook: (lines: typeof hook) => void (hook = lines),
-    /** Рядки ТЧ, які несла кожна спроба. */
-    sent: () => runs().map((run) => run.tabularSections?.[SECTION_ID]),
-    /** Рядки єдиного документа на сервері. */
-    lines: () => fake.linesOf(object, runs()[0]!.id!, "lines"),
-    /** Сервер записав, а відповідь загубилась. */
-    loseAnswer: () =>
-      once(async (request) => {
-        await run(request)
-        throw new CommandFailure(LOST)
-      }),
-    /** Загубився сам запит. */
-    loseRequest: () =>
-      once(async () => {
-        throw new CommandFailure(LOST)
-      }),
-    refuse: (error: Parameters<typeof failedWrite>[0]) =>
-      made.wire.replies.push(failedWrite(error)),
-    runs,
-    /** Рядки сервера з ключами всіх спроб: другий ключ дав би другий рядок. */
-    rows: () =>
-      [...new Set(runs().map(({ id }) => id!))].flatMap(
-        (id) => fake.row(object, id) ?? []
-      ),
-    /** Скільки записів виконав сервер: ключ кореня клієнт не шле. */
-    written: () => written,
+    ...server,
     async save() {
       expect(form.save()).toBe(true)
       await settle()
@@ -552,7 +474,7 @@ describe("рядки ТЧ нового запису", () => {
   it("рядок, який додав сервер, не затерто: доки його не прочитано, ТЧ не правиться", async () => {
     const o = await opened()
     type(o.form, "title", "first")
-    o.hook([HOOKED])
+    o.hook((lines) => [...lines, HOOKED])
     const before = o.form.getState()
     const both = [
       { section: "lines", type: "add" },
