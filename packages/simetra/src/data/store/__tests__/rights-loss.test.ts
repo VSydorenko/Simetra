@@ -229,6 +229,32 @@ describe("a replaced rights snapshot", () => {
     }
   )
 
+  it("lost on a hidden tab, the discard limit after it: the return shows an error", async () => {
+    const [A, B] = ["a".repeat(64), "b".repeat(64)]
+    const { h, core, fake, handle } = await opened({ epoch: A })
+    watch(core.view(card(1)))
+    await settle()
+    fake.epoch = B
+    handle.refresh()
+    await settle()
+    core.suspend()
+    await loseRows(core, fake)
+    fake.epoch = A
+    core.view(card(1)).refresh()
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+    expect(coreInternals(core).source.settledPastBound()).toBe(true)
+    expect(handle.getSnapshot().status).toBe("loading")
+    const before = reads(h)
+    core.resume()
+    await settle()
+    expect(handle.getSnapshot()).toMatchObject({
+      status: "error",
+      error: { code: "command.unavailable" },
+      rows: [],
+    })
+    expect(reads(h)).toBe(before)
+  })
+
   it("in the pause of a discarded answer starts one read, and the pause starts none", async () => {
     const [A, B] = ["a".repeat(64), "b".repeat(64)]
     const { h, core, fake, handle } = await opened({ epoch: A })
