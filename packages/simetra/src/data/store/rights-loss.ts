@@ -16,7 +16,10 @@ import type { ObjectName } from "./types"
 export interface RightsLoss {
   /** `"all"` — a change of the rights snapshot, whatever facts changed. */
   readonly registers: "all" | ReadonlySet<ObjectName>
-  /** The epoch of the loss: a read that started before it is void. */
+  /**
+   * The epoch of the loss: a read that started before it is void. `Infinity` —
+   * the core closed: no read of its session may be shown any more.
+   */
   readonly since: number
 }
 
@@ -56,7 +59,7 @@ export function createRightsLosses(
   let lostAll: number | undefined
   let spared: number | undefined
   const single = new Map<ObjectName, number>()
-  const listeners = new Set<(loss: RightsLoss) => void>()
+  const listeners = new Set<{ readonly hear: (loss: RightsLoss) => void }>()
   return {
     record({ registers, since }, except) {
       if (registers === "all") {
@@ -67,7 +70,7 @@ export function createRightsLosses(
     notify(loss) {
       for (const listener of [...listeners]) {
         try {
-          listener(loss)
+          listener.hear(loss)
         } catch (error) {
           onError(error)
         }
@@ -79,9 +82,11 @@ export function createRightsLosses(
       return spared === undefined || request !== spared
     },
     subscribe(listener) {
-      listeners.add(listener)
+      // Кожна підписка — окремий споживач, навіть з тим самим слухачем.
+      const held = { hear: listener }
+      listeners.add(held)
       return () => {
-        listeners.delete(listener)
+        listeners.delete(held)
       }
     },
     watched: () => listeners.size > 0,

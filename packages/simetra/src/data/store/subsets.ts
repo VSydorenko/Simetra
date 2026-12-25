@@ -2054,6 +2054,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   // Рядки, яких людина більше не бачить, зникають разом із доказом читання.
   function hideResult(s: ResultView) {
     s.held = undefined
+    // Невидимому вигляду знімка ніхто не перебудує, а старий тримав би рядки.
+    s.snapshot = undefined
     s.loaded = false
     s.status = "loading"
     s.error = undefined
@@ -2199,13 +2201,21 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           resolveWaiters(s)
           continue
         }
-        // Перший знімок щадить відповідь власного запиту, а чий запит у
-        // польоті, видно лише з його відповіді: політ лишається, і суд — тоді.
-        const { held } = s
-        if (held === undefined) continue
-        if (!ctx.losses.lost(register, held.start, held.request)) continue
-        if (s.targetState.flight === undefined) dropResult(s, since)
-        else hideResult(s)
+        // Перший знімок щадить відповідь власного запиту.
+        const { held, targetState } = s
+        if (
+          held !== undefined &&
+          !ctx.losses.lost(register, held.start, held.request)
+        )
+          continue
+        // Чий запит у польоті, видно лише з його відповіді: політ лишається, і
+        // суд — тоді. Пауза збою чи відкинутої відповіді нікого не чекає.
+        const answering =
+          targetState.flight !== undefined && targetState.retryAt === undefined
+        if (!answering) {
+          dropResult(s, since)
+          resolveWaiters(s)
+        } else if (held !== undefined) hideResult(s)
       }
     },
 
@@ -2307,7 +2317,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       for (const s of subsets.values()) {
         if (isResult(s)) {
           const marked = ctx.dirtyObjects().has(s.result.register)
-          if (marked) s.held = undefined
+          if (marked) s.held = s.snapshot = undefined
           if (!closing && snapshotFresh(s) && !marked) continue
           if (snapshotFresh(s))
             s.targetState = derivedInputChanged(s.targetState, "affected")

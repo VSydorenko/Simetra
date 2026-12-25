@@ -2979,6 +2979,26 @@ export function createCore(options: {
     scheduler.request()
   }
 
+  // Перший інтерес без знімка — вимога «знімка немає» (спека ядра §5.8).
+  // Вимога, що стоїть, його вже дасть. Читання в польоті — теж, якщо
+  // осяде успіхом: вимога бере епоху його допуску, тож успіх її знімає
+  // без другого читання, а збій лишає з паузою повтору.
+  function askFirstSnapshot(): boolean {
+    const state = services.rights.targetState
+    if (
+      rights !== undefined ||
+      requirementOf(state, "rights-unconfirmed") !== undefined
+    )
+      return false
+    requireRights(
+      now(),
+      false,
+      (inFlight(state) ? rightsFlight?.epoch : undefined) ??
+        session.epochs.next()
+    )
+    return true
+  }
+
   // `cause` — чому знімок потрібен: вимога чи строк такту (рядок S2).
   function requestRightsFor(cause: ReadCause) {
     if (!rightsEnabled) return
@@ -3071,7 +3091,9 @@ export function createCore(options: {
       lost: losses.lost,
       subscribe(listener) {
         const unsubscribe = losses.subscribe(listener)
-        // Слухач — новий інтерес до знімка прав: його інтервал дістає строк.
+        // Слухач — новий інтерес до знімка прав: без знімка він його просить, а
+        // далі дістає строк інтервалу.
+        askFirstSnapshot()
         scheduler.request()
         return unsubscribe
       },
@@ -3332,7 +3354,10 @@ export function createCore(options: {
       source.close()
       overlay.close(reason)
       // Закрите ядро відповідає `unknown`: знімок цього користувача вже не
-      // діє.
+      // діє, і прочитане за ним теж: сесія могла змінити користувача.
+      const loss = { registers: "all", since: Infinity } as const
+      losses.record(loss)
+      losses.notify(loss)
       notifyRights()
       // Приймач, спинений хуком закриття, стоїть уже після останнього flush.
       if (liveChanged) notifyLiveUpdates()
@@ -3417,22 +3442,7 @@ export function createCore(options: {
       // Кожна підписка — окремий утримувач, навіть з тим самим слухачем.
       const held = () => listener()
       rightsListeners.add(held)
-      // Перший інтерес без знімка — вимога «знімка немає» (спека ядра §5.8).
-      // Вимога, що стоїть, його вже дасть. Читання в польоті — теж, якщо
-      // осяде успіхом: вимога бере епоху його допуску, тож успіх її знімає
-      // без другого читання, а збій лишає з паузою повтору.
-      const state = services.rights.targetState
-      if (
-        rights === undefined &&
-        rightsListeners.size === 1 &&
-        requirementOf(state, "rights-unconfirmed") === undefined
-      ) {
-        requireRights(
-          now(),
-          false,
-          (inFlight(state) ? rightsFlight?.epoch : undefined) ??
-            session.epochs.next()
-        )
+      if (rightsListeners.size === 1 && askFirstSnapshot()) {
         // Підписка — поза `commit`: читання заплановане, відповідь класу
         // «вирішить знімок» тепер чекає й для самого нового слухача.
         notifyRights()

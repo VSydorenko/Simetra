@@ -90,6 +90,7 @@ describe("a replaced rights snapshot", () => {
     expect(losses).toHaveLength(1)
     expect(views(h)).toHaveLength(1)
     expect(heldRows(h)).toEqual([])
+    expect(views(h)[0]!.snapshot).toBeUndefined()
     expect(reads(h)).toBe(1)
     watchResult(handle)
     await settle()
@@ -317,6 +318,17 @@ describe("the first rights snapshot", () => {
     expect(handle.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
   })
 
+  it("ends the pause of a read that failed before it", async () => {
+    const { h, handle, read } = await before({ answered: false })
+    read.fail("command.unavailable")
+    await settle()
+    expect(handle.getSnapshot().status).toBe("error")
+    h.fake.hold = undefined
+    await grantFirst(h)
+    expect(hours(handle.getSnapshot())).toEqual(["10"])
+    expect(reads(h)).toBe(2)
+  })
+
   it("drops an answer of another request that comes after it, only in its own view", async () => {
     const { h, handle, read, seen } = await before({ answered: false })
     const clock = h.fake.clock
@@ -399,6 +411,38 @@ it("a listener without a view keeps the snapshot fresh until it leaves", async (
   leave()
   await vi.advanceTimersByTimeAsync(300_000)
   expect(h.fake.rightsReads.length).toBe(before + 1)
+})
+
+it("a consumer without a view asks for the first snapshot itself", async () => {
+  const h = harness()
+  const losses = listen(h)
+  await vi.advanceTimersByTimeAsync(1)
+  await settle()
+  expect(h.core.rights()).toBeDefined()
+  expect(losses).toHaveLength(1)
+})
+
+it("a closed core is a loss: nothing of its session may be shown", async () => {
+  const h = harness()
+  await grantFirst(h)
+  const losses = listen(h)
+  const { lost } = h.core.rightsLosses
+  const now = coreInternals(h.core).epochs.now()
+  expect(lost(STOCK, now, 1)).toBe(false)
+  h.core.close("session-changed")
+  expect(losses).toEqual([{ registers: "all", since: Infinity }])
+  expect(lost(STOCK, now, 1)).toBe(true)
+})
+
+it("two subscriptions of one listener are two consumers", async () => {
+  const h = harness()
+  await grantFirst(h)
+  const heard = vi.fn()
+  const leave = h.core.rightsLosses.subscribe(heard)
+  h.core.rightsLosses.subscribe(heard)
+  leave()
+  await loseRows(h.core, h.fake)
+  expect(heard).toHaveBeenCalledTimes(1)
 })
 
 it("a listener that fails does not stop the others", async () => {
