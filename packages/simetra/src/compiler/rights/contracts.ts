@@ -30,6 +30,7 @@ import {
   type RightsExtent,
   type RightsProjectionRow,
   type RoleContract,
+  type TableRightsContract,
 } from "../contracts"
 import { compareStrings, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
@@ -162,11 +163,25 @@ function rightsContract(
   bindings: ModelStageResult["bindings"],
   targets: PlatformActionTargets
 ): RightsContract {
-  const { references, physical } = ctx
-  const def = KIND_REGISTRY[object.kind]
   // За реєстром, а не за відсутністю таблиці: втрачена таблиця виду зі
   // сховищем лишається внутрішньою помилкою.
-  if (def.materializes === "none") return tablelessContract(object, references)
+  return KIND_REGISTRY[object.kind].materializes === "none"
+    ? tablelessContract(object, ctx.references)
+    : storedContract(object, ctx, bindings, targets)
+}
+
+/**
+ * Контракт об'єкта зі сховищем. Тип результату вимагає таблицю: контракт без
+ * неї `tableRights` мовчки викинув би, і об'єкт лишився б без політик.
+ */
+function storedContract(
+  object: ParsedObject,
+  ctx: CarrierContext,
+  bindings: ModelStageResult["bindings"],
+  targets: PlatformActionTargets
+): TableRightsContract {
+  const { references, physical } = ctx
+  const def = KIND_REGISTRY[object.kind]
   const objectId = must(object.id)
   const table = must(mainTableOf(physical, objectId))
   const columnsOf = elementColumns(
