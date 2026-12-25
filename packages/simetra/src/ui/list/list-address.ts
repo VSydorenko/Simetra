@@ -15,6 +15,7 @@ import {
   type OrderBy,
 } from "simetra/model"
 import type { FieldColumn } from "../fields/columns"
+import { fieldKind, type FieldKind } from "../fields/kind"
 
 /*
  * Адреса списку ↔ запит читання (спека моделі інтерфейсу §5.5): чисті функції
@@ -72,37 +73,27 @@ const NEEDS: Record<ConditionKind, readonly FilterOperator[]> = {
   empty: ["isNull"],
 }
 
-/** Види умови, які мають сенс для типу; дозвіл дає таблиця операторів T0. */
-function kindsOfType(attribute: CatalogEntryAttribute): ConditionKind[] {
-  switch (attribute.type) {
-    case "String":
-    case "Text":
-      return ["contains", "starts", "eq"]
-    case "Integer":
-    case "SmallInt":
-    case "BigInt":
-    case "Numeric":
-    case "Date":
-      return ["range", "eq"]
-    case "DateTime":
-      return ["range"]
-    case "Boolean":
-    case "UUID":
-      return ["eq"]
-    case "Ref":
-      // Пару «тип і запис» редактор не вибирає.
-      return attribute.pair === undefined ? ["in"] : []
-    default:
-      return []
-  }
+/** Види умови, які мають сенс для поля; дозвіл дає таблиця операторів T0. */
+const SUITED: Partial<Record<FieldKind, readonly ConditionKind[]>> = {
+  text: ["contains", "starts", "eq"],
+  longText: ["contains", "starts", "eq"],
+  integer: ["range", "eq"],
+  decimal: ["range", "eq"],
+  date: ["range", "eq"],
+  dateTime: ["range"],
+  boolean: ["eq"],
+  enum: ["in"],
+  object: ["in"],
 }
 
 /** The kinds of condition a column takes, the usual one first. */
 export function conditionKinds(
   attribute: CatalogEntryAttribute
 ): ConditionKind[] {
-  const kinds = kindsOfType(attribute)
-  if (attribute.notNull !== true) kinds.push("empty")
+  const kinds: ConditionKind[] = [
+    ...(SUITED[fieldKind(attribute)] ?? []),
+    ...(attribute.notNull === true ? [] : ["empty" as const]),
+  ]
   return kinds.filter((kind) =>
     NEEDS[kind].every((op) => filterOperatorAllowed(attribute, op))
   )
@@ -150,11 +141,11 @@ function readCondition(raw: unknown): ListCondition | null | undefined {
 
 /** Межі діапазону; `undefined` — межі не прочитати. */
 function rangeFilters(
-  { name: attribute, attribute: { type } }: FieldColumn,
+  { name: attribute, attribute: field }: FieldColumn,
   { from, to }: { readonly from?: unknown; readonly to?: unknown },
   timezone: string
 ): Filter[] | undefined {
-  if (type !== "DateTime") {
+  if (fieldKind(field) !== "dateTime") {
     return [
       ...(from === undefined
         ? []

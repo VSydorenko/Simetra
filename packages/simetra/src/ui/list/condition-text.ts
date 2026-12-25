@@ -5,6 +5,7 @@ import {
   type ReactNode,
 } from "react"
 import { RefView, type FieldColumn } from "../fields"
+import { fieldKind } from "../fields/kind"
 import type { RowScope } from "../fields/ref-search"
 import { useTexts } from "../messages"
 import type { ListCondition } from "./list-address"
@@ -22,7 +23,7 @@ export function ConditionText(props: {
   const { message } = useTexts()
   // Межі дати-часу — дні, а не моменти.
   const attribute =
-    column.attribute.type === "DateTime"
+    fieldKind(column.attribute) === "dateTime"
       ? { ...column.attribute, type: "Date" as const }
       : column.attribute
   const value = (one: unknown): ReactNode =>

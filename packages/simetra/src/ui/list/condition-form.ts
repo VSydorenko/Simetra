@@ -17,6 +17,7 @@ import {
   isObjectRef,
   type FieldColumn,
 } from "../fields"
+import { fieldKind } from "../fields/kind"
 import { pickableTarget, type RowScope } from "../fields/ref-search"
 import { useTexts } from "../messages"
 import { Button } from "../primitives/button"
@@ -78,10 +79,10 @@ function draftOf(condition: ListCondition | undefined): Draft {
   }
 }
 
-const isDay = ({ attribute: { type } }: FieldColumn) =>
-  type === "Date" || type === "DateTime"
-const isText = ({ attribute: { type } }: FieldColumn) =>
-  type === "String" || type === "Text"
+const isDay = ({ attribute }: FieldColumn) =>
+  ["date", "dateTime"].includes(fieldKind(attribute))
+const isText = ({ attribute }: FieldColumn) =>
+  ["text", "longText"].includes(fieldKind(attribute))
 
 /** What the draft says; `undefined` — nothing is entered yet. */
 function conditionOf(
@@ -371,7 +372,7 @@ function ConditionValue(props: {
           editor(message("period.end"), draft.to, (to) => change({ to }))
         )
   }
-  if (attribute.type === "Boolean") {
+  if (fieldKind(attribute) === "boolean") {
     return createElement(Field, {
       label: title,
       labelBy: "id",
