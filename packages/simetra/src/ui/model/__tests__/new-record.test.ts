@@ -739,6 +739,24 @@ describe("краї", () => {
     ).toEqual(["fixed", "fixed", "ok"])
   })
 
+  it("носія скоупу форма не править і тоді, коли каталог це дозволяє", async () => {
+    const entry = catalogEntry()
+    const o = opened({
+      ...entry,
+      attributes: entry.attributes.map((a) => ({ ...a, update: true })),
+    })
+    o.form.save()
+    await o.writer.attempts[0]!.succeed(1)
+    await o.read("read", snapshot(live(1)))
+    expect(o.form.getState().stage).toBe("existing")
+    expect(
+      o.form.getState().change([
+        { field: "org", value: "x" },
+        { field: "title", value: "x" },
+      ])
+    ).toEqual(["fixed", "ok"])
+  })
+
   it("підписка, що кинула, слухача не лишає: наступна читає рядок", async () => {
     const o = await created()
     await o.read("read", snapshot(live(1)))
