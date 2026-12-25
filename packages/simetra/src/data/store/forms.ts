@@ -111,7 +111,7 @@ function filterFields(node: Filter): string[] {
 }
 
 // Канонічний JSON: рівні фільтри з різним порядком полів — одна форма.
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
   if (typeof value === "object" && value !== null) {
     const record = value as Record<string, unknown>
@@ -121,6 +121,9 @@ function canonical(value: unknown): string {
       .map((k) => `${JSON.stringify(k)}:${canonical(record[k])}`)
       .join(",")}}`
   }
+  // Операнд і ключова колонка регістра бувають `bigint`: ключ форми й рядка
+  // бере його цілим текстом.
+  if (typeof value === "bigint") return JSON.stringify(String(value))
   return JSON.stringify(value) ?? "null"
 }
 

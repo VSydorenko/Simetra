@@ -49,25 +49,38 @@ describe("project sort language", () => {
 })
 
 describe("project timezone", () => {
-  it("unknown timezone", async () => {
-    for (const timezone of ["Mars/Olympus", "+05:00", "Etc/GMT+5:30"]) {
+  // `EET`, `IST`, `GMT`, `Japan` `Intl` знає, але це не ім'я регіону: Postgres
+  // читає скорочення своєю таблицею, і день моменту розходиться.
+  it.each([
+    "Mars/Olympus",
+    "+05:00",
+    "+02:00",
+    "Etc/GMT+5:30",
+    "EET",
+    "IST",
+    "GMT",
+    "Japan",
+    "utc",
+  ])("refuses %j", async (timezone) => {
+    const result = await compileWith({
+      "project.meta.json": project({ timezone }),
+    })
+    expect(codes(result)).toEqual([
+      ["project.timezone-unknown", "project.meta.json", "/timezone"],
+    ])
+    expect(result.diagnostics[0]!.params).toEqual({ timezone })
+  })
+
+  it.each(["UTC", "Europe/Kyiv", "America/Argentina/Buenos_Aires"])(
+    "accepts %j and keeps it verbatim",
+    async (timezone) => {
       const result = await compileWith({
         "project.meta.json": project({ timezone }),
       })
-      expect(codes(result), timezone).toEqual([
-        ["project.timezone-unknown", "project.meta.json", "/timezone"],
-      ])
-      expect(result.diagnostics[0]!.params).toEqual({ timezone })
+      expect(result.diagnostics).toEqual([])
+      expect(result.model?.project.timezone).toBe(timezone)
     }
-  })
-
-  it("Europe/Kyiv is accepted and kept verbatim", async () => {
-    const result = await compileWith({
-      "project.meta.json": project({ timezone: "Europe/Kyiv" }),
-    })
-    expect(result.diagnostics).toEqual([])
-    expect(result.model?.project.timezone).toBe("Europe/Kyiv")
-  })
+  )
 
   it("UTC and Europe/Kyiv are accepted", async () => {
     for (const timezone of [

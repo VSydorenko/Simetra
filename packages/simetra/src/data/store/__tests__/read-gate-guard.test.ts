@@ -823,15 +823,21 @@ const PLACES: readonly Group[] = [
     sites: [
       "core.ts::createCore.core.visible gate.tabHidden",
       "subsets.ts::createRegistry.idleSnapshot staleObjects via RegistryContext.isStale",
+      // Втрата права не вертає застарілий результат у `loading`.
+      "subsets.ts::createRegistry.loseResults staleObjects via RegistryContext.isStale",
       "overlay.ts::createOverlay.judge staleObjects via createOverlay.isStale",
       "overlay.ts::createOverlay.judge token",
       "subsets.ts::createRegistry.view isClosed",
-      "subsets.ts::createRegistry.makeHandle.subscribe isClosed ×2",
+      "subsets.ts::createRegistry.makeHandle.subscribe isClosed",
+      "subsets.ts::createRegistry.makeResultHandle.subscribe isClosed",
+      // Відписка однієї підписки: закрите ядро звільнення не планує.
+      "subsets.ts::createRegistry.hold isClosed",
       "overlay.ts::createOverlay.refusedNew closed",
       // Обгортка публічного знімка закриття для `view` і `subscribe`.
       "subsets.ts::createRegistry.isClosed closed",
       "subsets.ts::createRegistry.closedHandle.getSnapshot closed",
       "subsets.ts::createRegistry.makeHandle.getSnapshot closed",
+      "subsets.ts::createRegistry.makeResultHandle.getSnapshot closed",
     ],
   },
   {
@@ -865,6 +871,8 @@ const PLACES: readonly Group[] = [
     sites: [
       "core.ts::createCore.dropDeferredWhenUnavailable gate.settledPastBound",
       "receiver.ts::createReceiver.halted gate.settledPastBound via StoreSource.settledPastBound",
+      // Відмова прочитати прибраний результат: помилка замість вічного `loading`.
+      "subsets.ts::createRegistry.load gate.settledPastBound via StoreSource.settledPastBound",
       "subsets.ts::createRegistry.load.attempt gate.settledPastBound via StoreSource.settledPastBound",
       "writer.ts::revalidateViews gate.settledPastBound via StoreSource.settledPastBound",
     ],
@@ -952,6 +960,7 @@ const PLACES: readonly Group[] = [
       "readers.ts::applyIncluded staleObjects via ReaderContextBase.isStale",
       "subsets.ts::createRegistry.computeSnapshot gate.tabHidden via RegistryContext.tabHidden",
       "subsets.ts::createRegistry.computeSnapshot staleObjects via RegistryContext.isStale",
+      "subsets.ts::createRegistry.resultSnapshotOf staleObjects via RegistryContext.isStale",
       "subsets.ts::createRegistry.computeSnapshot closed",
     ],
   },

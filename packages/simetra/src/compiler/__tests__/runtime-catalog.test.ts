@@ -12,6 +12,7 @@ import {
 } from "simetra/compiler"
 import {
   objectColumns,
+  clientCatalogSchema,
   runtimeCatalogSchema,
   standardElementId,
   objectTable,
@@ -1700,6 +1701,29 @@ describe("buildRuntimeCatalog: rights snapshot fields", () => {
     }
     expect(languages("uk")).toEqual(["uk", "uk"])
     expect(languages()).toEqual(["en-US", "en-US"])
+  })
+
+  it("carries the time zone of the project into both catalogs", () => {
+    const changed = {
+      ...model,
+      project: { ...model.project, timezone: "Europe/Kyiv" },
+    }
+    const runtime = buildRuntimeCatalog(changed)
+    expect([
+      runtime.timezone,
+      buildClientCatalog(runtime, changed).timezone,
+    ]).toEqual(["Europe/Kyiv", "Europe/Kyiv"])
+    // Каталог, зібраний до появи поля, — явна відмова, а не тихий UTC.
+    for (const [schema, built] of [
+      [runtimeCatalogSchema, runtime],
+      [clientCatalogSchema, buildClientCatalog(runtime, changed)],
+    ] as const) {
+      const old: Record<string, unknown> = { ...built }
+      delete old.timezone
+      expect(
+        schema.safeParse(old).error?.issues.map((issue) => issue.path)
+      ).toEqual([["timezone"]])
+    }
   })
 
   it("rightsSnapshot is set when the project has rights functions", () => {

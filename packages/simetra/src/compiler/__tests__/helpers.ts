@@ -131,6 +131,7 @@ export function project(overrides: Record<string, unknown> = {}) {
 export const STUB_RUNTIME_CATALOG: RuntimeCatalog = {
   format: 1,
   sortLanguage: "en-US",
+  timezone: "UTC",
   platformVersion: PLATFORM_VERSION,
   snapshotHash: "stub",
   scopeKinds: false,
@@ -271,7 +272,7 @@ export function metaFiles(
     const sql = [...new Set(names)]
       .map(
         (name) =>
-          `CREATE FUNCTION ${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT NULL::uuid $$;`
+          `CREATE FUNCTION ${name}() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT NULL::uuid WHERE false $$;`
       )
       .join("\n")
     if (sql !== "") files.set(SCOPE_FUNCTIONS_FILE, sql)

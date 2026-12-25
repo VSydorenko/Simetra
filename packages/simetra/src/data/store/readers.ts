@@ -705,7 +705,7 @@ export function cancelPages(
  * Raises the view's requirement «composition not confirmed since `since`»
  * (`client-data.md` «Ціль і вимога»): never lowers a newer one.
  */
-export function requireConfirmation(s: ReaderTarget, since: number) {
+export function requireConfirmation(s: TargetOwner, since: number) {
   const stands = requirementOf(s.targetState, "composition-unconfirmed")
   s.targetState = addRequirement(s.targetState, {
     kind: "composition-unconfirmed",

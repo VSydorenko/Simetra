@@ -54,6 +54,7 @@ import {
   viewDueAt,
   type Subset,
   type SubsetRegistry,
+  type ResultView,
 } from "./subsets"
 import {
   changeVisibility,
@@ -1355,6 +1356,28 @@ export function viewDue(ctx: WriterContext, s: Subset): number | undefined {
   if (requirementPending(s)) return ctx.now()
   const at = dueOf(ctx, s)
   // Вигляд, що ще не читався чи чия вимога чекає сторінки, строку не має.
+  return Number.isFinite(at) ? at : undefined
+}
+
+/**
+ * The due time of a result view: visible, not in flight, not out of the
+ * discard limit; a failure waits for its pause, with rows on the screen or
+ * without. `ageMs` — as `minAgeMs` of `revalidate`.
+ */
+export function resultDue(
+  ctx: WriterContext,
+  s: ResultView,
+  ageMs?: number
+): number | undefined {
+  if (
+    !s.alive ||
+    !targetVisible(s.targetState) ||
+    targetInFlight(s.targetState) ||
+    (s.status === "error" && s.error === EPOCH_UNAVAILABLE)
+  )
+    return undefined
+  if (requirementPending(s)) return ctx.now()
+  const at = viewDueAt(s.targetState, ctx.limits.revalidateIntervalMs, ageMs)
   return Number.isFinite(at) ? at : undefined
 }
 

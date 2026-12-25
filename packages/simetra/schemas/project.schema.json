@@ -65,7 +65,7 @@
     },
     "timezone": {
       "default": "UTC",
-      "description": "IANA time zone in which the platform determines day, month, quarter and year.",
+      "description": "IANA time zone in which the platform determines day, month, quarter and year: a region name \"Area/City\" (for example \"Europe/Kyiv\") or \"UTC\".",
       "type": "string",
       "minLength": 1
     },

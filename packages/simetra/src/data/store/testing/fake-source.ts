@@ -147,6 +147,8 @@ export interface FakePart {
   readonly type: "query" | "rights" | "version"
   /** The logical query of an object `query` part, when the wire query decoded. */
   readonly query: ReadQuery | undefined
+  /** The query of a register page; `query` is `undefined` then. */
+  readonly register?: RegisterPageQuery
 }
 
 /** A read held by the fake transport until the test delivers it. */
@@ -1285,7 +1287,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
             !("groupBy" in served)
               ? { register: served }
               : {}
-          partsHere[slot] = { type: item.type, query }
+          partsHere[slot] = { type: item.type, query, ...register }
           if (item.type === "version") {
             // Версія каталогу відповідає сама, не чекаючи читань пакета.
             slots[slot] = {

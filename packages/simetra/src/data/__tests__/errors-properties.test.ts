@@ -578,6 +578,16 @@ const SCENARIOS: Record<DataErrorCode, readonly Scenario[]> = {
   ),
   "data.unknown-object": [
     {
+      site: "store/result-view.ts",
+      channels: ["name"],
+      delivery: "thrown",
+      run: (p) =>
+        freshCore().result({
+          ...{ kind: "result", object: p.text("name") },
+          ...{ source: "movements", limit: 1 },
+        }),
+    },
+    {
       site: "store/core.ts",
       channels: ["name", "rowKey", "values"],
       delivery: "thrown",
