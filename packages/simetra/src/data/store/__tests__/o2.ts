@@ -90,6 +90,10 @@ export interface O2Input {
    * перечитується (рядок 17 §5.14 спеки ядра).
    */
   readonly holderPresent?: (target: SyncTarget) => boolean
+  /** Мить, коли пішов останній підписник вигляду; `undefined` — підписник є. */
+  readonly leftAt?: (target: SyncTarget) => number | undefined
+  /** Чи стоїть рядок у публічному знімку вигляду. */
+  readonly viewShows?: (target: SyncTarget, key: string) => boolean
   /** Інтервал збіжності й межа паузи збоїв моделі: строк винятків з межею. */
   readonly revalidateMs?: number
   /** Сховище не тримає жодного рядка (виняток рядка 6: строк знімка прав). */
@@ -124,10 +128,15 @@ export interface O2Exception {
 
 /**
  * Чи може вигляд тримати рядок ключа. Вигляд за ключами, картка й ТЧ називають
- * свої ключі самі; що тримають `full` і вікно, форма не каже, тож вони лишаються
- * тримачами кожного рядка об'єкта.
+ * свої ключі самі; що тримають `full` і вікно, форма не каже, а каже їхній
+ * публічний знімок ({@link O2Input.viewShows}).
  */
-const mayHold = (spec: ViewSpec, key: string): boolean => {
+const mayHold = (
+  target: SyncTarget & { readonly spec: ViewSpec },
+  key: string,
+  input: O2Input
+): boolean => {
+  const spec = target.spec
   switch (spec.kind) {
     case "keys":
       return spec.keys.includes(key)
@@ -136,7 +145,7 @@ const mayHold = (spec: ViewSpec, key: string): boolean => {
     case "section":
       return spec.owner === key
     default:
-      return true
+      return input.viewShows?.(target, key) ?? true
   }
 }
 
@@ -167,7 +176,7 @@ export const O2_EXCEPTIONS: readonly O2Exception[] = [
         (s) =>
           s.target.kind === "view" &&
           s.target.object === target.object &&
-          mayHold(s.target.spec, target.key) &&
+          mayHold(s.target, target.key, input) &&
           input.holderVisible!(s.target)
       )
       return visible.length > 0 ? "bounded" : true
@@ -969,6 +978,16 @@ export function createO2(): O2 {
         // Рядок 19: строк рядка виконував тримач, який відписався до строку;
         // читання за строком інших тримачів його тепер не виправдовує, а
         // обіцянка зникла разом з тримачем.
+        obligations.delete(key)
+      } else if (
+        now >= promise.due &&
+        state.due === undefined &&
+        (input.leftAt?.(state.target) ?? promise.due) < promise.due
+      ) {
+        // Підписник пішов раніше за строк: показувати вигляд нікому, і ядро
+        // строку не веде (той, що ядро ще показує, судиться як звичайно). Вимога стоїть далі, тож із поверненням підписника її
+        // судить правило спокою нижче. Хто пішов після строку, пропущеного
+        // читання не прощає.
         obligations.delete(key)
       } else if (now >= promise.due) {
         problems.push(

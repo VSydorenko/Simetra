@@ -535,6 +535,22 @@ describe("core: the epoch switch", () => {
     ])
   })
 
+  // Малий розкид: читання мусить прийти за строком перемикання, а не разом із
+  // черговою свіжістю вигляду, яка дочитала б його й без цього строку.
+  it("A → B with a small jitter: re-read at its own time, before the interval", async () => {
+    const h = await loaded()
+    h.fake.edit(TASK, key(1), { title: "b1" })
+    h.fake.epoch = EB
+    h.handle.refresh()
+    vi.spyOn(Math, "random").mockReturnValue(0.05)
+    await deliver(h)
+    await settle()
+    expect(h.fake.pending).toHaveLength(0)
+    vi.advanceTimersByTime(0.05 * INTERVAL)
+    await settle()
+    expect(h.fake.pending.filter(isKeys)).toHaveLength(1)
+  })
+
   it("a stale-client object is not re-read after the switch and keeps isStale", async () => {
     const h = await loaded()
     h.fake.insert(ORG, { ref: S })

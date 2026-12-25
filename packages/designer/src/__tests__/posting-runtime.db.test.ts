@@ -633,6 +633,32 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
       { region_id: y, hours: "10.00" },
     ])
   })
+
+  // Клієнт складає `[update, post]` за рядком, який показує: проведеним. Поки
+  // людина правила, проведення скасував інший: збереження не сміє провести
+  // документ знову.
+  it("a save over a posted row whose posting another user cancelled is refused and posts nothing", async () => {
+    const x = await region()
+    const d = await posted([line("10", x)])
+    await (await rt()).run(as("c"), op("unpost", d, d.version))
+    const before = await stateOf(d.id)
+    const version = await storedVersion(d.id)
+    expect(before).toMatchObject({ header: { posted: false }, movements: [] })
+
+    const { calls, modules } = spy()
+    await expect(
+      (await rt(modules)).run(as("c"), [
+        updateOp(d, [{ ...d.lines[0]!, spent: "7" }], d.version),
+        op("post", d),
+      ])
+    ).rejects.toMatchObject({
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(await stateOf(d.id)).toEqual(before)
+    expect(await storedVersion(d.id)).toBe(version)
+    expect(await sumOf("task_hours", x)).toBe("0")
+    expect(calls).toEqual({ posting: 0, undoPosting: 0 })
+  })
 })
 
 /** Відмова `update` документа, чия подія `posting` ще триває. */

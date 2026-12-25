@@ -720,6 +720,27 @@ describe("journal model: Ж1–Ж4 on header steps", () => {
     }
   )
 
+  // Сид 573333971 (#1480): стерту відмову покрила новіша позначка, і тим самим
+  // кроком «Скасувати» забрало позначку. Суддя датував стирання лише наприкінці
+  // кроку й новішої відмови вже не знаходив.
+  it("Ж3 dates an erasure before the user cancels the refusal that covers it", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    const values = { title: "a", notes: "x" }
+    await runHeader(
+      [
+        { t: "remove", k: 0 },
+        { t: "holdReads", on: true },
+        { t: "fields", k: 0, values },
+        { t: "fields", k: 1, values },
+        { t: "mark", k: 0, mark: false },
+        { t: "act", back: 0, act: "retry", from: "now", source: "status" },
+        { t: "mark", k: 0, mark: false },
+        { t: "tick" },
+      ],
+      false
+    )
+  })
+
   // К3 без вигляду: перечитування «рядка немає» стирає чергу ключа, і слот
   // зникає без переходу в `removed` — Ж3 бачить стирання з цієї відповіді.
   it("Ж3 sees a queue an answer «no row» erased on a key no view holds", async () => {
