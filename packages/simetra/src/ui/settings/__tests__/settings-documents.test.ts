@@ -14,6 +14,8 @@ import { EPOCH, OTHER, TARGET, conflict, flush, mount } from "./port.support"
 
 /** Документи порту над справжнім ядром даних (#1406). */
 
+type Port = Awaited<ReturnType<typeof mount>>
+
 describe("the list of documents", () => {
   it("shows the documents of the kind and target, the latest changed first, without the bodies", async () => {
     const o = await mount()
@@ -215,21 +217,85 @@ describe("the base of an action", () => {
     expect(o.stored(1).body).toEqual(note("foreign"))
   })
 
-  // Черга дій — у межах одного екземпляра: другий свою базу не пересуває.
-  it("a second instance of the actions gets a conflict, nothing is lost", async () => {
+  // Номер версії після відновлення бази збігається: чужий вміст видно лише за
+  // епохою.
+  it.each<[string, (o: Port, base: SettingsBodyBase) => Promise<unknown>]>([
+    [
+      "save",
+      (o, base) =>
+        o.run((a) => a.save({ id: key(1), base, body: note("mine") })),
+    ],
+    ["deletion", (o, base) => o.run((a) => a.remove({ id: key(1), base }))],
+  ])(
+    "a %s after the database was restored under the same version is a conflict",
+    async (_, act) => {
+      const o = await mount({ opened: 1 })
+      const { base } = o.ready()
+      const version = o.fake.restore("f".repeat(64), OBJECT, key(1), {
+        body: note("restored"),
+      })
+      expect(version).toBe(base.version)
+      await o.refresh()
+      await o.refresh()
+      const before = o.stored(1)
+      expect(await act(o, base)).toMatchObject(conflict)
+      expect(o.stored(1)).toEqual(before)
+    }
+  )
+
+  it("three actions called together from one base all succeed", async () => {
     const o = await mount({ opened: 1 })
     const { base } = o.ready()
-    const [renamed, saved] = await o.run((a) =>
-      Promise.all([
-        a.rename({ id: key(1), base, name: "New" }),
-        o.seen.others!.save({ id: key(1), base, body: note("mine") }),
-      ])
-    )
-    expect(renamed).toMatchObject({ ok: true })
-    expect(saved).toMatchObject(conflict)
+    expect(
+      await o.run((a) =>
+        Promise.all([
+          a.rename({ id: key(1), base, name: "Second" }),
+          a.rename({ id: key(1), base, name: "Third" }),
+          a.save({ id: key(1), base, body: note("new") }),
+        ])
+      )
+    ).toMatchObject([{ ok: true }, { ok: true }, { ok: true }])
     expect(o.stored(1)).toMatchObject({
-      description: "New",
-      body: note("text 1"),
+      description: "Third",
+      body: note("new"),
+    })
+  })
+
+  // Черга дій — у межах одного екземпляра: база другого не рухається.
+  describe("of two instances of the actions", () => {
+    it("the second change from one base is a conflict, nothing is lost", async () => {
+      const o = await mount({ opened: 1 })
+      const { base } = o.ready()
+      const [renamed, saved] = await o.run((a) =>
+        Promise.all([
+          a.rename({ id: key(1), base, name: "New" }),
+          o.seen.others!.save({ id: key(1), base, body: note("mine") }),
+        ])
+      )
+      expect(renamed).toMatchObject({ ok: true })
+      expect(saved).toMatchObject(conflict)
+      expect(o.stored(1)).toMatchObject({
+        description: "New",
+        body: note("text 1"),
+      })
+    })
+
+    // Відоме обмеження: новий текст лишається в позначеному документі.
+    it("a deletion after a save from one base succeeds, and the text stays under the mark", async () => {
+      const o = await mount({ opened: 1 })
+      const { base } = o.ready()
+      const [saved, removed] = await o.run((a) =>
+        Promise.all([
+          a.save({ id: key(1), base, body: note("mine") }),
+          o.seen.others!.remove({ id: key(1), base }),
+        ])
+      )
+      expect(saved).toMatchObject({ ok: true })
+      expect(removed).toMatchObject({ ok: true })
+      expect(o.stored(1)).toMatchObject({
+        body: note("mine"),
+        deletionMark: true,
+      })
     })
   })
 
