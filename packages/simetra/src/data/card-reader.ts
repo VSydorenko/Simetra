@@ -122,9 +122,11 @@ export interface CardReader extends CardActions {
    */
   subscribe(listener: () => void): () => void
   /**
-   * Reads the card anew and says what came of it; always settles, never
-   * rejects. `read` — an answer to a read started after this call is applied
-   * to every view of the card, and nothing waits for a confirmation: only then
+   * Reads the card anew and says what came of it; never rejects. While the
+   * server does not answer, it settles only when `limits.readTimeoutMs` is
+   * below `limits.revalidateIntervalMs`, and after several read limits.
+   * `read` — an answer to a read started after this call is applied to every
+   * view of the card, and nothing waits for a confirmation: only then
    * a missing or `removed` row means the server shows none (`hidden` never
    * does). `not-read` — a failure, a discarded or refused read, a view nobody
    * holds: it says nothing about the row. `read` does not promise that nothing newer is known: a

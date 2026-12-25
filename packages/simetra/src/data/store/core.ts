@@ -224,8 +224,10 @@ export interface CoreSession {
   /**
    * `refresh()` of the views of one card with one outcome: whether, at one
    * moment when none of them reads, each has applied an answer to a read
-   * started after this call and needs no confirmation. Always settles, never
-   * rejects; `false` too when nobody holds one of the views or the core closes.
+   * started after this call and needs no confirmation. Never rejects;
+   * `false` too when nobody holds one of the views or the core closes. While
+   * the server does not answer, it settles only when `readTimeoutMs` is below
+   * `revalidateIntervalMs` (#1501).
    */
   reread(specs: readonly ViewSpec[]): Promise<boolean>
   /**
