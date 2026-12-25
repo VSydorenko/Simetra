@@ -215,6 +215,24 @@ describe("the base of an action", () => {
     expect(o.stored(1).body).toEqual(note("foreign"))
   })
 
+  // Черга дій — у межах одного екземпляра: другий свою базу не пересуває.
+  it("a second instance of the actions gets a conflict, nothing is lost", async () => {
+    const o = await mount({ opened: 1 })
+    const { base } = o.ready()
+    const [renamed, saved] = await o.run((a) =>
+      Promise.all([
+        a.rename({ id: key(1), base, name: "New" }),
+        o.seen.others!.save({ id: key(1), base, body: note("mine") }),
+      ])
+    )
+    expect(renamed).toMatchObject({ ok: true })
+    expect(saved).toMatchObject(conflict)
+    expect(o.stored(1)).toMatchObject({
+      description: "New",
+      body: note("text 1"),
+    })
+  })
+
   it("a document deleted in another tab is not written over", async () => {
     const o = await mount({ opened: 1 })
     const { base } = o.ready()
