@@ -42,6 +42,9 @@ jobs:
           - name: journal model
             file: src/data/store/__tests__/journal-oracle.test.ts
             runs: 5000
+          - name: posting model
+            file: src/data/store/__tests__/posting-model.test.ts
+            runs: 40000
           - name: receiver model
             file: src/data/store/__tests__/receiver-model.test.ts
             runs: 10000

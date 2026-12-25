@@ -286,8 +286,8 @@ export const wideDemands = {
 export const LONG_INTERVAL_MS = 600_000
 
 /**
- * Rounds of answers to the reads of one step. The reads queued behind the
- * limiter come one per freed slot; past this bound the core asks without end.
+ * Раунди відповідей на читання одного кроку. Читання з черги обмежувача
+ * приходять по одному на звільнене місце; за цією межею ядро питає без кінця.
  */
 const ANSWER_ROUNDS = 200
 
@@ -3337,10 +3337,10 @@ export async function runModelOn(
   }
 
   /**
-   * Answers every read sent since `from` — the reads of this step — until none
-   * is left. A freed slot is taken by the next queued read only after `flush`,
-   * so the step ends on a `flush` that brought no read of its own: leaving
-   * earlier shows the model a free limiter with reads still in its queue.
+   * Відповідає на кожне читання, надіслане від `from`, — читання цього кроку, —
+   * доки їх не лишиться. Звільнене місце наступне читання черги бере лише після
+   * `flush`, тож крок закінчує `flush` без власних читань: вийти раніше —
+   * показати моделі вільний обмежувач, у черзі якого ще стоять читання.
    */
   const answerFrom = async (from: number, label: string) => {
     for (let round = 0; round < ANSWER_ROUNDS; round++) {

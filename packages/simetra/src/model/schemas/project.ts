@@ -557,12 +557,12 @@ export const projectSchema = z
       .meta({ description: "Naming rules of the application." }),
     /**
      * IANA-пояс, у якому платформа визначає день, місяць, квартал і рік
-     * моменту (спека П2 §3). Існування імені перевіряє компілятор
-     * (`project.timezone-unknown`) за переліком поясів рушія.
+     * моменту (спека П2 §3): ім'я регіону `Area/City` або `UTC`. Форму й
+     * існування імені перевіряє компілятор (`project.timezone-unknown`).
      */
     timezone: z.string().min(1).default("UTC").meta({
       description:
-        "IANA time zone in which the platform determines day, month, quarter and year.",
+        'IANA time zone in which the platform determines day, month, quarter and year: a region name "Area/City" (for example "Europe/Kyiv") or "UTC".',
     }),
     // Мова, якою база й клієнт порівнюють рядки (спека профілю §3.4). Без
     // дефолту, як `selfSignUp`: він змінив би хеш кожного проєкту; значення

@@ -1,6 +1,7 @@
 import { vi } from "vitest"
 import type {
   CatalogEntry,
+  CatalogEntryRegister,
   CatalogEntryAttribute,
   CommandError,
   ReadQuery,
@@ -67,6 +68,30 @@ export const org: CatalogEntry = catalogEntry({
   tabularSections: [],
 })
 export const OBJECTS = [task, org]
+
+const stateFlag = (name: string, column: string): CatalogEntryAttribute => ({
+  ...{ name, column, type: "Boolean" as const },
+  ...{ required: false, insert: false, update: false },
+})
+/**
+ * Завдання з проведенням і повторним відкриттям. Журнал читає факти каталогу,
+ * а не вид, тож вид лишається той самий, що в інших тестах.
+ */
+export const postedTask: CatalogEntry = catalogEntry({
+  attributes: [
+    ...task.attributes,
+    stateFlag("posted", "posted"),
+    stateFlag("deletionMark", "deletion_mark"),
+  ],
+  operationFacts: {
+    create: { right: "create" },
+    update: { right: "update" },
+    markDeletion: { right: "markDeletion" },
+    post: { right: "post" },
+    unpost: { right: "unpost", reopen: true },
+  },
+})
+export const POSTING_OBJECTS = [postedTask, org]
 
 /**
  * A nullable `Integer` sort field: of the task fields only the required `title`
@@ -136,6 +161,8 @@ export function setup(
     reverseRows?: boolean
     /** The catalog of the fake server and the core; default `OBJECTS`. */
     objects?: readonly CatalogEntry[]
+    /** The registers of the catalog; their rows come from `setRegisterRows`. */
+    registers?: readonly CatalogEntryRegister[]
     /** The adapter over the fake; default the fake's own (or `reverseRows`). */
     adapter?: (fake: FakeSource) => SourceAdapter
     /** The server port over the fake; default the fake's own. */
@@ -158,6 +185,9 @@ export function setup(
 ): CoreHarness {
   const fake = createFakeSource({
     objects: options.objects ?? OBJECTS,
+    ...(options.registers === undefined
+      ? {}
+      : { registers: options.registers }),
     mode: options.mode,
     ...(options.epoch === undefined ? {} : { epoch: options.epoch }),
     ...(options.beforeWrite === undefined
@@ -294,6 +324,16 @@ export const isPage = (read: { query: ReadQuery | undefined }) =>
   "limit" in read.query &&
   !("tabularSection" in read.query) &&
   keysOf(read.query).length === 0
+
+/** The answered and pending reads of a register: `readsOf` counts only objects. */
+export const registerReads = (fake: FakeSource, name: string) =>
+  fake.requestParts
+    .flat()
+    .filter(
+      ({ register: query }) =>
+        query !== undefined &&
+        `${query.register.kind}.${query.register.name}` === name
+    )
 
 export const readsOf = (fake: FakeSource, object: string) =>
   fake.log.filter(

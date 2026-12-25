@@ -393,7 +393,7 @@ const { createCommandRuntime } = await import("simetra/server")
 const { createCentrifugoTokens } = await import("simetra/server/signals")
 const USER = "44444444-4444-4444-8444-444444444444"
 const CHANNEL = "simetra-gate"
-const CATALOG = { format: 1, sortLanguage: "en-US", platformVersion: "0.0.0-test", snapshotHash: "gate", scopeKinds: false, objects: [] }
+const CATALOG = { format: 1, sortLanguage: "en-US", timezone: "UTC", platformVersion: "0.0.0-test", snapshotHash: "gate", scopeKinds: false, objects: [] }
 const FACTS = ["owner", "superuser", "bypassrls", "createrole", "server_files", "read_all_data", "write_all_data", "database_owner", "provider_login"]
 const rowsOf = (text) =>
   text.includes("AS function_exists") ? [{ schema_exists: "t", function_exists: "t" }]
@@ -544,6 +544,7 @@ const runtime = createDataRuntime({
   catalog: {
     format: 1,
     sortLanguage: "en-US",
+    timezone: "UTC",
     platformVersion: "0.0.0-test",
     scopeKinds: false,
     snapshotHash: "gate",
@@ -688,8 +689,7 @@ describe("simetra/data", () => {
       expect(exported).toContain("CardHost")
       expect(exported).toContain("useExitQuestion")
       expect(exported).not.toContain("ExitDialog")
-      expect(exported).not.toContain("useCardDraft")
-      expect(exported).not.toContain("UseCardDraftInput")
+      expect(exported).not.toContain("useCardForm")
     }
   })
 

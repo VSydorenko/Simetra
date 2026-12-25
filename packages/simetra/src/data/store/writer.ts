@@ -46,6 +46,7 @@ import {
 } from "./source"
 import {
   EPOCH_UNAVAILABLE,
+  failView,
   required,
   requirementHold,
   requirementPending,
@@ -53,6 +54,7 @@ import {
   viewDueAt,
   type Subset,
   type SubsetRegistry,
+  type ResultView,
 } from "./subsets"
 import {
   changeVisibility,
@@ -1357,6 +1359,28 @@ export function viewDue(ctx: WriterContext, s: Subset): number | undefined {
   return Number.isFinite(at) ? at : undefined
 }
 
+/**
+ * The due time of a result view: visible, not in flight, not out of the
+ * discard limit; a failure waits for its pause, with rows on the screen or
+ * without. `ageMs` — as `minAgeMs` of `revalidate`.
+ */
+export function resultDue(
+  ctx: WriterContext,
+  s: ResultView,
+  ageMs?: number
+): number | undefined {
+  if (
+    !s.alive ||
+    !targetVisible(s.targetState) ||
+    targetInFlight(s.targetState) ||
+    (s.status === "error" && s.error === EPOCH_UNAVAILABLE)
+  )
+    return undefined
+  if (requirementPending(s)) return ctx.now()
+  const at = viewDueAt(s.targetState, ctx.limits.revalidateIntervalMs, ageMs)
+  return Number.isFinite(at) ? at : undefined
+}
+
 /** Whether the tick reads the composition requirement of the view now. */
 export const requirementDue = (ctx: WriterContext, s: Subset): boolean =>
   requirementPending(s) && (viewDue(ctx, s) ?? Infinity) <= ctx.now()
@@ -1704,8 +1728,7 @@ export async function revalidateViews(
     discarded: ({ s, flight, verdict }) => {
       requireConfirmation(s, required(flight.epoch, "its start epoch"))
       if (session.versions.unavailable()) {
-        s.status = "error"
-        s.error = EPOCH_UNAVAILABLE
+        failView(s, EPOCH_UNAVAILABLE, "view")
       } else verdict.discarded = true
     },
     apply: (e, scope) => required(e.read, "its answer").write(scope, e.report),
@@ -1770,8 +1793,7 @@ export async function revalidateViews(
       () => {
         for (const { s } of discarded) {
           if (!s.alive || s.purged) continue
-          s.status = "error"
-          s.error = EPOCH_UNAVAILABLE
+          failView(s, EPOCH_UNAVAILABLE, "view")
           s.targetState = derivedInputChanged(s.targetState, "registry-flag")
         }
       },

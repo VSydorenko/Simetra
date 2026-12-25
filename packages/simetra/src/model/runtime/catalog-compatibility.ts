@@ -118,6 +118,7 @@ export const CATALOG_COMPATIBILITY_RULES = {
   snapshotHash: notJudged,
   platformVersion: equal,
   sortLanguage: equal,
+  timezone: equal,
   rightsSnapshot: equal,
   selfSignUp: equal,
   invitations: equal,

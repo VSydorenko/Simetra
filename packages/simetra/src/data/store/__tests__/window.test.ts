@@ -12,11 +12,13 @@ import { createCoreSource, createReadLimiter } from "../source"
 import { createCore, inspectCore } from "../core"
 import { createFakeSource } from "../testing/fake-source"
 import { DEFAULT_CORE_LIMITS, type ViewSnapshot, type ViewSpec } from "../types"
-import { DISCARD_PAUSE_MS } from "../session"
+import { DISCARD_PAUSE_MS, DISCARDS_MAX } from "../session"
+import { EPOCH_UNAVAILABLE, failView } from "../subsets"
 import { derivedInputChanged } from "../sync/target-state"
 import { reversedOrder } from "../window"
 import {
   OBJECTS,
+  S,
   TASK,
   isPage,
   key,
@@ -1093,5 +1095,233 @@ describe("a full over its limit", () => {
     })
     expect(handle.getSnapshot()).not.toHaveProperty("chain")
     expect(handle.getSnapshot().rows).toHaveLength(110)
+  })
+})
+
+// Сторінка підтверджує лише себе: ні готовності вигляду, ні чужої помилки її
+// успіх не дає (#1437; вимога шапки — `owner-header.test.ts`, #1431).
+describe("a page over a window whose own read did not succeed", () => {
+  const OWN = key(500)
+
+  /** Перше читання вікна утримано; поруч стоїть прочитаний вигляд (епоха відома). */
+  async function firstRead(settleFirst: "fails" | "flies") {
+    const h = setup({ epoch: EA })
+    seed(h.fake, 1, 6)
+    watch(h.core.view({ kind: "keys", object: TASK, keys: [key(6)] }))
+    await settle()
+    h.fake.mode = "manual"
+    const handle = h.core.view(win)
+    const seen = watch(handle)
+    await settle()
+    if (settleFirst === "fails") {
+      h.fake.take().fail("command.unavailable")
+      await settle()
+    }
+    const made = h.core.create(TASK, { title: "own", org: S }, { key: OWN })
+    await settle()
+    expect((await made.settled).ok).toBe(true)
+    expect(keysIn(handle.getSnapshot())).toEqual([OWN])
+    return { ...h, handle, seen }
+  }
+
+  it("a failed first read stays an error, scrolling reads nothing, and a refresh reads the list from its start", async () => {
+    const { fake, handle, inspect } = await firstRead("fails")
+    const shown = handle.getSnapshot()
+    expect(shown).toMatchObject({
+      status: "error",
+      error: { code: "command.unavailable" },
+      atEnd: false,
+    })
+    fake.mode = "auto"
+    const reads = pageReads(fake).length
+    for (let i = 0; i < 5; i++) {
+      handle.loadAfter()
+      handle.loadBefore()
+      await settle()
+    }
+    // Той самий знімок: список, що питає край на кожен показ, колом не ходить.
+    expect(handle.getSnapshot()).toBe(shown)
+    expect(pageReads(fake)).toHaveLength(reads)
+
+    handle.refresh()
+    await settle()
+    expect(pageReads(fake).at(-1)!.query).not.toHaveProperty("where")
+    expect(handle.getSnapshot()).toMatchObject({ status: "ready", atEnd: true })
+    expect(keysIn(handle.getSnapshot())).toEqual([...range(1, 6), OWN])
+    expect(inspect.violations()).toEqual([])
+  })
+
+  it("scrolling does not cancel the retry of the failed first read after its pause", async () => {
+    const { fake, handle } = await firstRead("fails")
+    fake.mode = "auto"
+    handle.loadAfter()
+    await vi.advanceTimersByTimeAsync(
+      2 * DEFAULT_CORE_LIMITS.revalidateIntervalMs
+    )
+    await settle()
+    expect(handle.getSnapshot().status).toBe("ready")
+    expect(keysIn(handle.getSnapshot())).toEqual([...range(1, 6), OWN])
+  })
+
+  it("a first read in flight takes no page beside it", async () => {
+    const { fake, handle } = await firstRead("flies")
+    const reads = pageReads(fake).length
+    handle.loadAfter()
+    handle.loadBefore()
+    await settle()
+    expect(pageReads(fake)).toHaveLength(reads)
+    fake.mode = "auto"
+    fake.deliverAll()
+    await settle()
+    expect(handle.getSnapshot().status).toBe("ready")
+    expect(keysIn(handle.getSnapshot())).toEqual(
+      expect.arrayContaining(range(1, 6))
+    )
+  })
+
+  it.each(["re-read", "refresh"] as const)(
+    "a page read after a failed %s of the loaded window keeps the error of the view",
+    async (how) => {
+      const { core, fake } = setup({ limits: { windowPage: 2 } })
+      seed(fake, 1, 6)
+      const handle = core.view(win)
+      watch(handle)
+      await settle()
+      fake.mode = "manual"
+      if (how === "refresh") handle.refresh()
+      else void core.revalidate(TASK, { visibleOnly: true }).catch(() => {})
+      await settle()
+      while (fake.pending.length > 0) {
+        fake.take().fail("command.unavailable")
+        await settle()
+      }
+      expect(handle.getSnapshot().status).toBe("error")
+      fake.mode = "auto"
+      handle.loadAfter()
+      await settle()
+      expect(keysIn(handle.getSnapshot())).toEqual(range(1, 4))
+      expect(handle.getSnapshot()).toMatchObject({
+        status: "error",
+        error: { code: "command.unavailable" },
+      })
+      handle.refresh()
+      await settle()
+      expect(handle.getSnapshot().status).toBe("ready")
+    }
+  )
+
+  it("the error of a page goes with the next successful page, but not over an error of the view", async () => {
+    const { core, fake } = setup({ limits: { windowPage: 2 } })
+    seed(fake, 1, 6)
+    const handle = core.view(win)
+    watch(handle)
+    await settle()
+    const page = async (ok: boolean) => {
+      fake.mode = "manual"
+      handle.loadAfter()
+      await settle()
+      if (ok) fake.take().answer()
+      else fake.take().fail("command.unavailable")
+      await settle()
+    }
+    await page(false)
+    expect(handle.getSnapshot().status).toBe("error")
+    await page(true)
+    expect(handle.getSnapshot().status).toBe("ready")
+
+    handle.refresh()
+    await settle()
+    fake.take().fail("command.busy")
+    await settle()
+    await page(false)
+    await page(true)
+    expect(handle.getSnapshot()).toMatchObject({
+      status: "error",
+      error: { code: "command.busy" },
+    })
+  })
+
+  // Межу відкинутих ставить сесія, і після неї сторінка вже не застосується:
+  // тут справжній шлях доводить, чия помилка стоїть, а наступний випадок — що
+  // такої помилки успіх сторінки не знімає.
+  it.each([
+    ["refresh", "before the answer"],
+    ["refresh", "by the answer"],
+    ["re-read", "before the answer"],
+    ["re-read", "by the answer"],
+  ] as const)(
+    "after a failed page the discard limit of a %s, reached %s, is an error of the view",
+    async (how, reached) => {
+      const { core, fake, inspect } = setup({
+        epoch: EB,
+        limits: { windowPage: 2, revalidateIntervalMs: 10_000_000 },
+      })
+      const pass = (e: string) =>
+        core.commit(
+          (w) =>
+            void w.apply(TASK, { rows: [], absent: [] }, core.readEpoch(), e),
+          core.token()
+        )
+      pass(EA)
+      pass(EB)
+      seed(fake, 1, 6)
+      const handle = core.view(win)
+      watch(handle)
+      await settle()
+      fake.mode = "manual"
+      handle.loadAfter()
+      await settle()
+      fake.take().fail("command.busy")
+      await settle()
+      expect(handle.getSnapshot()).toMatchObject({
+        status: "error",
+        error: { code: "command.busy" },
+      })
+      expect(subsetOf(core).errorOfPage).toBe(true)
+
+      // Прохід рахує лише відповідь на читання, що стартувало після
+      // попереднього: останнім проходом є або ця відповідь, або чужий прохід.
+      for (let i = 1; i < DISCARDS_MAX; i++) pass(EA)
+      if (how === "refresh") handle.refresh()
+      else void core.revalidate(TASK, { visibleOnly: true }).catch(() => {})
+      await settle()
+      expect(fake.pending.length).toBeGreaterThan(0)
+      if (reached === "before the answer") pass(EA)
+      expect(inspect.versionEpochs().unavailable).toBe(
+        reached === "before the answer"
+      )
+      fake.epoch = EA
+      fake.deliverAll()
+      await settle()
+      expect(inspect.versionEpochs().unavailable).toBe(true)
+      expect(handle.getSnapshot()).toMatchObject({
+        status: "error",
+        error: { code: "command.unavailable" },
+      })
+      expect(subsetOf(core).errorOfPage).toBe(false)
+    }
+  )
+
+  it("a failed page, then the discard limit: a successful page keeps the error", async () => {
+    const { core, fake } = setup({ limits: { windowPage: 2 } })
+    seed(fake, 1, 6)
+    const handle = core.view(win)
+    watch(handle)
+    await settle()
+    fake.mode = "manual"
+    handle.loadAfter()
+    await settle()
+    fake.take().fail("command.busy")
+    await settle()
+    failView(subsetOf(core), EPOCH_UNAVAILABLE, "view")
+    handle.loadAfter()
+    await settle()
+    fake.take().answer()
+    await settle()
+    expect(keysIn(handle.getSnapshot())).toEqual(range(1, 4))
+    expect(handle.getSnapshot()).toMatchObject({
+      status: "error",
+      error: { code: "command.unavailable" },
+    })
   })
 })

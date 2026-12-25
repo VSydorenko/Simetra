@@ -7,6 +7,7 @@ import {
 import {
   catalogIndex,
   type CatalogEntry,
+  type CatalogIndex,
   type ClientCatalog,
   type MetadataRef,
 } from "simetra/model"
@@ -23,15 +24,24 @@ export interface EntityDescriptor {
 // Запис каталогу не входить у публічну форму дескриптора `{ ref, id }`
 // (спека §6): маршрути беруть його з каталогу додатка, а не з пам'яті
 // викликача, і цей WeakMap — єдиний шлях до нього.
-const entries = new WeakMap<EntityDescriptor, CatalogEntry>()
+const entries = new WeakMap<
+  EntityDescriptor,
+  { entry: CatalogEntry; catalog: CatalogIndex }
+>()
 
-/** The catalog entry behind a descriptor made by `simetraApp(...).object`. */
-export function entryOf(entity: EntityDescriptor): CatalogEntry {
-  const entry = entries.get(entity)
-  if (entry === undefined) {
+/**
+ * The catalog entry behind a descriptor made by `simetraApp(...).object`, with
+ * the catalog of that app.
+ */
+export function entryOf(entity: EntityDescriptor): {
+  entry: CatalogEntry
+  catalog: CatalogIndex
+} {
+  const found = entries.get(entity)
+  if (found === undefined) {
     throw new TypeError("not a descriptor made by simetraApp(catalog).object")
   }
-  return entry
+  return found
 }
 
 export interface SimetraApp {
@@ -60,7 +70,7 @@ export function simetraApp(catalog: ClientCatalog): SimetraApp {
         throw new TypeError(`simetraApp: unknown object ${name}`)
       }
       const entity: EntityDescriptor = { ref: name, id: entry.id }
-      entries.set(entity, entry)
+      entries.set(entity, { entry, catalog: index })
       return entity
     },
     createRuntime: (options) => createDataRuntime({ ...options, catalog }),
