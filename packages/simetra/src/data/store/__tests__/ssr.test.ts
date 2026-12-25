@@ -6,6 +6,7 @@ import {
   type CoreSession,
 } from "../core"
 import type { ServerFunctionAdapter } from "../../adapter"
+import { sectionConfirmed } from "../section-store"
 import { createCoreSource, createReadLimiter } from "../source"
 import type { FakeSource } from "../testing/fake-source"
 import {
@@ -464,8 +465,9 @@ describe("an owner header held by a view that is not ready", () => {
   })
 })
 
-// Сам клієнт суду сервера над рядками не повторить без шапки у знімку чи без
-// відомої поточної епохи версій, тож вигляд ТЧ несе його (`linesConfirmed`).
+// `complete` судить одне правило над тим, що клієнт має сам. Без шапки у знімку
+// чи без відомої поточної епохи версій клієнт каже `false` там, де сервер сказав
+// `true`; навпаки — ніколи: масив зі старих рядків стер би чужі зміни.
 describe("complete of a section view over a hydration", () => {
   const EPOCH = "e".repeat(64)
   const OTHER = "f".repeat(64)
@@ -494,20 +496,35 @@ describe("complete of a section view over a hydration", () => {
     await settle()
   }
 
-  it.each<[string, boolean, (h: Harness) => Promise<void>]>([
-    [
-      "the card and the section are ready",
-      true,
-      async ({ core }) => {
-        watch(core.view(card(1)))
-        watch(core.view(section(1)))
-        await settle()
-      },
-    ],
-    ["the section alone", true, sectionAlone],
+  /** The view as it shows, without the one fact each side judges by itself. */
+  const besidesComplete = (core: CoreSession) => {
+    const { section: shown, ...rest } = core.view(section(1)).getSnapshot()
+    return { ...rest, section: { ...shown, complete: undefined } }
+  }
+  /** `true` over lines the held header does not confirm: what must never show. */
+  const falselyComplete = (core: CoreSession) => {
+    const header = headerOf(core)
+    const held = coreInternals(core)
+      .objects.get(TASK)!
+      .sections.get(key(1), "lines")
+    return (
+      completeOf(core) === true &&
+      !sectionConfirmed(header, held, header?.versionEpoch ?? null)
+    )
+  }
+  const cardAndSection = async ({ core }: Harness) => {
+    watch(core.view(card(1)))
+    watch(core.view(section(1)))
+    await settle()
+  }
+
+  const cases: [string, boolean, boolean, (h: Harness) => Promise<void>][] = [
+    ["the card and the section are ready", true, true, cardAndSection],
+    ["the section alone", true, false, sectionAlone],
     [
       "the card is being re-read",
       true,
+      false,
       async ({ core, fake }) => {
         const header = core.view(card(1))
         watch(header)
@@ -521,6 +538,7 @@ describe("complete of a section view over a hydration", () => {
     [
       "the snapshot holds rows of two version epochs",
       true,
+      false,
       async ({ core, fake }) => {
         fake.epoch = OTHER
         await core.preload(keysView(2), { ttlMs: 600_000 })
@@ -542,6 +560,7 @@ describe("complete of a section view over a hydration", () => {
     [
       "every row is of an older epoch than the lines, their header is absent",
       true,
+      false,
       async ({ core, fake }) => {
         fake.epoch = OTHER
         await core.preload(keysView(2), { ttlMs: 600_000 })
@@ -559,6 +578,7 @@ describe("complete of a section view over a hydration", () => {
     [
       "the lines were read without a version epoch",
       true,
+      false,
       async ({ core, fake }) => {
         fake.epoch = null
         watch(core.view(section(1)))
@@ -583,6 +603,7 @@ describe("complete of a section view over a hydration", () => {
     [
       "the lines are older than the header",
       false,
+      false,
       async ({ core, fake }) => {
         const header = core.view(card(1))
         watch(header)
@@ -597,37 +618,95 @@ describe("complete of a section view over a hydration", () => {
         await settle()
       },
     ],
-  ])("is the same on both sides: %s", async (_, complete, act) => {
-    const { core, next } = await pages(act)
-    expect(completeOf(core)).toBe(complete)
-    expectSameViews(core, next.core, [section(1)])
-  })
+    // Шапка підтверджена, тож `false` тримає лише позначка самих рядків.
+    [
+      "the header is confirmed, the lines are marked by an epoch switch",
+      false,
+      false,
+      async ({ core, fake }) => {
+        fake.epoch = OTHER
+        await core.preload(section(1), { ttlMs: 600_000 })
+        fake.epoch = EPOCH
+        const header = core.view(card(1))
+        watch(header)
+        await settle()
+        header.refresh()
+        core.view(section(1)).refresh()
+        await settle()
+        fake.epoch = null
+        core.view(section(1)).refresh()
+        await settle()
+        fake.epoch = EPOCH
+        header.refresh()
+        await settle()
+        const { objects, sections } = core.dehydrate()
+        expect(objects[TASK]!.slots).toHaveLength(1)
+        expect(sections[TASK]).toMatchObject([{ stale: true }])
+      },
+    ],
+  ]
 
-  it("a newer header ends the judgement of the server, also after it left the store", async () => {
-    const { fake, next } = await pages(sectionAlone)
-    expect(headerOf(next.core)).toBeUndefined()
+  it.each(cases)(
+    "the client judges the lines by what it holds: %s",
+    async (_, server, client, act) => {
+      const { core, next } = await pages(act)
+      expect(completeOf(core)).toBe(server)
+      expect(completeOf(next.core)).toBe(client)
+      expect(falselyComplete(next.core)).toBe(false)
+      expect(besidesComplete(next.core)).toEqual(besidesComplete(core))
+    }
+  )
+
+  it.each(cases)(
+    "the re-read after the hydration makes it true by itself: %s",
+    async (_, _server, _client, act) => {
+      const { fake, next } = await pages(act)
+      fake.hold = undefined
+      watch(next.core.view(section(1)))
+      next.core.endHydration()
+      await settle()
+      expect(completeOf(next.core)).toBe(true)
+      expect(falselyComplete(next.core)).toBe(false)
+    }
+  )
+
+  // Першу епоху сесії приносить чужа відповідь: записів сховища вона не чіпає.
+  it.each(cases)(
+    "an unrelated answer before the re-read does not leave it false: %s",
+    async (_, _server, _client, act) => {
+      const { fake, next } = await pages(act)
+      fake.hold = undefined
+      watch(next.core.view(card(1)))
+      watch(next.core.view(section(1)))
+      watch(next.core.view(keysView(2)))
+      await settle()
+      expect(falselyComplete(next.core)).toBe(false)
+      next.core.endHydration()
+      await settle()
+      expect(completeOf(next.core)).toBe(true)
+    }
+  )
+
+  it("a newer header makes it false until the lines are read again", async () => {
+    const { fake, next } = await pages(cardAndSection)
     expect(completeOf(next.core)).toBe(true)
     fake.edit(TASK, key(1), { title: "newer" })
     fake.hold = isLines
-    const header = watch(next.core.view(card(1)))
-    await settle()
-    expect(headerOf(next.core)).toBeDefined()
-    expect(completeOf(next.core)).toBe(false)
-    header.unsubscribe()
-    vi.advanceTimersByTime(RELEASE)
-    await settle()
-    expect(headerOf(next.core)).toBeUndefined()
-    expect(completeOf(next.core)).toBe(false)
-    // Перечитані рядки знову повні.
-    fake.hold = undefined
+    const header = next.core.view(card(1))
+    watch(header)
     watch(next.core.view(section(1)))
+    header.refresh()
+    await settle()
+    expect(completeOf(next.core)).toBe(false)
+    fake.hold = undefined
+    while (fake.pending.length > 0) fake.take().answer()
     next.core.endHydration()
     await settle()
     expect(completeOf(next.core)).toBe(true)
   })
 
-  // Версії шапки, якої сховище не тримає, вигляд ТЧ не бачить: після кінця
-  // гідратації суд сервера лишив би `true` над рядками, старішими за неї.
+  // Версії шапки, якої сховище не тримає, вигляд ТЧ не бачить, тож
+  // без шапки `true` стояло б над рядками, старішими за неї.
   it.each<[string, (h: Pick<Harness, "core" | "fake">) => Promise<void>]>([
     [
       "an own update of the owner",
@@ -650,11 +729,11 @@ describe("complete of a section view over a hydration", () => {
         await settle()
       },
     ],
-  ])("the end of the hydration ends it before %s", async (_, raise) => {
+  ])("without the header it stays false after %s", async (_, raise) => {
     const { fake, next } = await pages(sectionAlone)
     watch(next.core.view(section(1)))
     fake.hold = (read) => typeof read.query === "object"
-    expect(completeOf(next.core)).toBe(true)
+    expect(completeOf(next.core)).toBe(false)
     next.core.endHydration()
     expect(completeOf(next.core)).toBe(false)
     await raise({ ...next, fake })
@@ -662,38 +741,21 @@ describe("complete of a section view over a hydration", () => {
     expect(completeOf(next.core)).toBe(false)
   })
 
-  it("the first answer of another version epoch ends it too", async () => {
-    const { fake, next } = await pages(sectionAlone)
+  it("an answer of another version epoch makes it false until the lines are read again", async () => {
+    const { fake, next } = await pages(cardAndSection)
     expect(completeOf(next.core)).toBe(true)
     fake.epoch = OTHER
+    fake.hold = isLines
     watch(next.core.view(keysView(2)))
     await settle()
-    expect(headerOf(next.core)).toBeUndefined()
     expect(completeOf(next.core)).toBe(false)
+    fake.hold = undefined
+    while (fake.pending.length > 0) fake.take().answer()
+    watch(next.core.view(section(1)))
+    next.core.endHydration()
+    await settle()
+    expect(completeOf(next.core)).toBe(true)
   })
-
-  it.each([
-    ["a view of another kind", keysView(2), true],
-    ["a value other than true", section(1), false],
-  ])(
-    "a confirmation of lines on %s is data.snapshot-invalid",
-    async (_, spec, linesConfirmed) => {
-      const { core, fake } = setup({ epoch: EPOCH })
-      seed(fake, 1, 2)
-      fake.setLines(TASK, key(1), "lines", lines(3))
-      watch(core.view(spec))
-      await settle()
-      const snapshot = through(core.dehydrate())
-      const next = coreOver(fake)
-      expect(() =>
-        next.core.hydrate({
-          ...snapshot,
-          subsets: snapshot.subsets.map((sub) => ({ ...sub, linesConfirmed })),
-        } as CoreSnapshot)
-      ).toThrow(expect.objectContaining({ code: "data.snapshot-invalid" }))
-      expect(heldSpecs(next.core)).toEqual([])
-    }
-  )
 })
 
 describe("hydrate", () => {

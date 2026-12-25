@@ -703,14 +703,6 @@ export interface SubsetSnapshot {
    * that is not ready), so `ownerState` is the same on both sides.
    */
   readonly ownerState?: RowState
-  /**
-   * Section views only: the lines were confirmed against the header the store
-   * of the server held (`section-store.ts::sectionConfirmed`), so `complete`
-   * of the view is the same on both sides, also when the snapshot carries no
-   * header or rows of two version epochs. `SectionSnapshot.complete` is another fact: the store
-   * read all the lines, whatever the header.
-   */
-  readonly linesConfirmed?: true
 }
 
 /**

@@ -30,7 +30,7 @@ Node.js 24 or newer. The package is ESM only.
 | `simetra/compiler` | The compiler: metadata files in, contracts and diagnostics out |
 | `simetra/schema` | Desired database state and the schema-engine port |
 | `simetra/server` | The command runtime: `createCommandRuntime` over a database port, `fromPgPool` for a `pg` pool |
-| `simetra/ui` | The standard screens `ListHost` and `CardHost`, and the primitives for forms of the application: `Button`, `TextField`, `Notice`; needs the stylesheet and the peers of "Styles and theme" |
+| `simetra/ui` | The standard screens `ListHost` and `CardHost`, the primitives for forms of the application: `Button`, `TextField`, `Notice`, and `ResultTable` with `PeriodPicker` for a report or a page of a register; needs the stylesheet and the peers of "Styles and theme" |
 | `simetra/shell/agent-oauth` | The authorization server for AI agents: `createAgentOauth`, `withAgentOauth`, `agentOauthKeys`, and the tables in `simetra/shell/agent-oauth/schema.sql`; needs `oidc-provider` and `srvx` installed beside the package, in the exact versions of its `peerDependencies`. Without its two key variables `agentOauthKeys` refuses to start, unless the host allows keys made by the process: `agentOauthKeys(process.env, { processKeys: process.env.NODE_ENV !== "production" })`. Allow them in development only: after a restart the clients have to connect again. Keep `process.env.NODE_ENV` as this literal: a bundler inlines only that expression |
 | `simetra/eslint` | ESLint rules for application interface code: `simetraInterface` (flat config) and `simetraPlugin`; needs `eslint` |
 | `simetra/schemas/*` | JSON Schema files for editor support of metadata files |
