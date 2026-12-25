@@ -974,7 +974,13 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       const answer = runOne(op, {
         chain,
         owed,
-        reposting: repostingOf(ops.slice(at + 1).filter((o) => o.id === op.id)),
+        reposting: repostingOf(
+          ops
+            .slice(at + 1)
+            .filter(
+              (o) => o.id === op.id && nameOf(o.object) === nameOf(op.object)
+            )
+        ),
       })
       const { id, version } = answer.changes[0]!
       chain.set(`${op.object.kind}.${op.object.name}:${id}`, version)

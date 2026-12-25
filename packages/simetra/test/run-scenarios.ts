@@ -217,6 +217,14 @@ export const RUN_SCENARIOS: readonly RunScenario[] = [
     expected: { refusal: invalid("reopen-without-post") },
   },
   {
+    // Зняття позначки нікого не проводить і не скасовує: `update` уже провів
+    // документ знову, і проведеному відмовляє ядро позначки.
+    name: "[update, markDeletion mark:false] of a posted document",
+    given: "posted",
+    batch: [update, unmark],
+    expected: { refusal: invalid("posted") },
+  },
+  {
     name: "[update, markDeletion] of a draft",
     given: "draft",
     batch: [update, mark],
