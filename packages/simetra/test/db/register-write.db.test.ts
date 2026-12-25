@@ -262,6 +262,12 @@ describe("record set kernel", () => {
     it.each<Case>([
       ["no mode", "w", () => ({ ...merge([]), mode: null }), INVALID("mode")],
       [
+        "an unknown mode",
+        "w",
+        () => ({ ...merge([]), mode: "upsert" }),
+        INVALID("mode"),
+      ],
+      [
         "filter is not an object",
         "w",
         () => ({ ...merge([]), filter: [] }),

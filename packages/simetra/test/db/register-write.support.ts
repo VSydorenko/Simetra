@@ -362,7 +362,8 @@ export interface WriteCall {
   filter: unknown
   records: unknown
   expected?: unknown
-  mode: Mode | null
+  /** Рядок поза `Mode` — вхід, який ядро мусить відмовити. */
+  mode: Mode | (string & {}) | null
   context?: Partial<CommandContext>
   /** Регістр; типово — ціни. */
   table?: string

@@ -114,6 +114,7 @@ const RACE = "40001 register-write.race"
 const SKIPPED = "42501 command.forbidden skipped"
 const NO_RIGHT = "42501 command.forbidden no-right"
 const CONFLICT = "P0001 command.conflict fields"
+const ISOLATION = "0A000 register-write.isolation"
 
 /** Команда з повтором оболонки: результати спроб, остання — кінцева. */
 async function command(
@@ -645,4 +646,27 @@ describe("record set kernel: concurrent sessions", () => {
     expect(new Set(left).size).toBe(1)
     expect(left[0]).toMatch(/^r1 [78]\.00 null$/)
   }, 30_000)
+
+  // Замок набору серіалізує заміни лише тоді, коли оператор після нього бачить
+  // закомічене; `READ COMMITTED` — контроль того самого виклику.
+  it.each([
+    ["REPEATABLE READ", ISOLATION],
+    ["SERIALIZABLE", ISOLATION],
+    ["READ COMMITTED", "done"],
+  ])("under %s: %s", async (level, outcome) => {
+    const { period } = newDay()
+    const client = sessions[0]!
+    await client.query(`BEGIN ISOLATION LEVEL ${level}`)
+    try {
+      expect(
+        await call(
+          client,
+          "w",
+          replace(period, [{ region_id: ids.r1, price: 1 }])
+        )
+      ).toBe(outcome)
+    } finally {
+      await client.query("ROLLBACK")
+    }
+  })
 })
