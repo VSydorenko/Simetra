@@ -718,6 +718,33 @@ function changedSlot(state: TargetState, change: SlotChange): TargetState {
 }
 
 // ---------------------------------------------------------------------------
+// Перехід «втрата права»
+// ---------------------------------------------------------------------------
+
+/**
+ * Право на прочитане втрачено (`rights-loss.ts`): ціль стоїть, як до першого
+ * читання, і має вимогу з епохи втрати. На відміну від `supersede`, місце
+ * польоту звільняється одразу й черги немає: невидимий вигляд читає лише
+ * вимога, коли його відкриють. Лік збоїв скидається: пауза належала читанню зі
+ * старими правами.
+ */
+export function rightsLost(state: TargetState, since: number): TargetState {
+  return withRevision(state, {
+    ...changedSlot(state, { kind: "freed", alive: true }),
+    gen: state.gen + 1,
+    answerPending: false,
+    okReadEpoch: undefined,
+    refreshedAt: undefined,
+    failures: 0,
+    failedAt: undefined,
+    requirements: [
+      ...state.requirements.filter((r) => r.kind !== "composition-unconfirmed"),
+      { kind: "composition-unconfirmed", since },
+    ],
+  })
+}
+
+// ---------------------------------------------------------------------------
 // Лише самотест (дефекти `defects.ts`)
 // ---------------------------------------------------------------------------
 

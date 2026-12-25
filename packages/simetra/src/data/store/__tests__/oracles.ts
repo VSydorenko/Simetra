@@ -118,6 +118,15 @@ function mismatch(
     return part.type === target.service
       ? undefined
       : `target is the service ${target.service}, the part is ${part.type}`
+  // Регістр читає лише завантаження вигляду результату: ключів і сторінок
+  // вікна він не має.
+  if (part.register !== undefined) {
+    const { register } = part.register
+    const name = `${register.kind}.${register.name}`
+    return target.kind === "view" && name === target.object
+      ? undefined
+      : `target is ${target.kind} of ${target.object}, the part reads the register ${name}`
+  }
   if (part.type !== "query" || part.query === undefined)
     return `target is ${target.kind} of ${target.object}, the part is ${part.type}`
   const object = objectName(part.query)

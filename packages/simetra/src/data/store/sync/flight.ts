@@ -1,6 +1,6 @@
 import type { DefectFlag } from "../defects"
 import type { WriteLease } from "../source"
-import type { Subset } from "../subsets"
+import type { HeldTarget } from "../subsets"
 import type { Scope } from "../session"
 import type { GenerationToken, ObjectName, ServerRow } from "../types"
 import type { FlightKind } from "./flight-kinds"
@@ -45,7 +45,7 @@ export type ReadRecord = ReadCause & {
  * дроту політ не йде.
  */
 export type Flight = ReadRecord & {
-  readonly caller?: Subset
+  readonly caller?: HeldTarget
   readonly lease?: WriteLease
   /**
    * Вид польоту з `FLIGHT_KIND_RULES` (ядро даних «Осідання»); ставить шлях,
@@ -127,7 +127,7 @@ export interface FlightExtras {
    */
   readonly epoch?: number
   readonly attempt?: number
-  readonly caller?: Subset
+  readonly caller?: HeldTarget
   readonly lease?: WriteLease
   readonly kind?: FlightKind
   readonly token?: GenerationToken
