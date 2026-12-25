@@ -28,7 +28,13 @@ export interface ServerRow {
    * absent or `null` — the database has none, so versions compare as usual.
    */
   readonly versionEpoch?: string | null
-  /** Read only: frozen at every level (`frozenValues`). */
+  /**
+   * Read only: frozen at every level (`frozenValues`). A field has three
+   * states: no key — not sent (a lazy field, or one outside the read), so the
+   * store keeps what it has; an own key with `undefined` — sent, but the
+   * client catalog does not know the value, so it replaces the old one;
+   * `null` — empty.
+   */
   readonly values: FrozenValues
   /**
    * Set on a row a `known` marker stands for (`docs/architecture/client-data.md`
@@ -52,8 +58,8 @@ export interface KnownSnapshot {
 export interface SectionLine {
   readonly key: Key
   /**
-   * Read only: frozen at every level, as {@link RowView.values}. Change a copy
-   * (`structuredClone(value)`).
+   * Read only: frozen at every level, as {@link RowView.values}, with the same
+   * three states of a field. Change a copy (`structuredClone(value)`).
    */
   readonly values: FrozenValues
 }
@@ -403,6 +409,14 @@ interface RowWithValues {
    * The confirmed values. Read only: frozen at every level, so an in-place
    * change (`values.tags.push(x)`) throws a `TypeError`. Change a copy
    * (`structuredClone(value)`) and pass it to `DataWriter.update`.
+   *
+   * A field has three states. No key — not read (a lazy field of a list row).
+   * An own key with `undefined` — the server sent a value the loaded client
+   * catalog does not know (a new enumeration value, a new target type of a
+   * reference): show it as unknown, not as empty, and do not write the field;
+   * reloading the page brings the new catalog. `null` — empty. Tell the first
+   * two apart with `Object.hasOwn(values, field)`; `values[field] ?? null`
+   * takes an unknown value for an empty one.
    */
   readonly values: Values
   /** The lazy fields read with an older row version (`client-data.md` «Сховища, власність рядка й версія», «Часткове злиття»). */
@@ -591,6 +605,11 @@ export interface RowSlotExtra {
   readonly lazyIn?: Readonly<Record<string, string | null>>
   /** The row is known to be outdated (the epochs of the marks stay on the server). */
   readonly stale?: true
+  /**
+   * The fields sent with a value the catalog does not know: JSON drops their
+   * own `undefined`, and a field without a key would read as not sent.
+   */
+  readonly unknown?: readonly string[]
 }
 
 /** The rows of one object in a core snapshot. */
@@ -606,6 +625,8 @@ export interface SectionSnapshot {
   readonly section: string
   /** The values of the lines, in order; a line key is the section's key field. */
   readonly lines: readonly Values[]
+  /** By line key: the fields of `unknown` of {@link RowSlotExtra}, for a line that has them. */
+  readonly unknown?: Readonly<Record<Key, readonly string[]>>
   readonly ownerVersion: number
   readonly epoch: string | null
   readonly complete: boolean

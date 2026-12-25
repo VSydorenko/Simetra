@@ -1,0 +1,461 @@
+import { describe, expect, it } from "vitest"
+import { catalogIndex, type CatalogEntry } from "simetra/model"
+import { createCore, inspectCore } from "../core"
+import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
+import { createFakeSource } from "../testing/fake-source"
+import {
+  DEFAULT_CORE_LIMITS,
+  type CoreSnapshot,
+  type ViewHandle,
+  type ViewSpec,
+} from "../types"
+import {
+  ORG,
+  S,
+  TASK,
+  isCard,
+  isValued,
+  key,
+  readsOf,
+  settle,
+  watch,
+} from "./core-support"
+import { EPOCH } from "./overlay-harness"
+import {
+  KNOWN,
+  NEW_OBJECTS,
+  OLD_OBJECTS,
+  UNKNOWN,
+  knownTask,
+  type UnknownField,
+} from "./unknown-support"
+
+/*
+ * Значення, прислане, але невідоме каталогу клієнта (#1467). Сервер має новий
+ * каталог, ядро — старий. Втрата мовчазна, тож кожен випадок спершу доводить,
+ * що в сховищі стояло старе значення, а після відповіді — що його там немає.
+ */
+
+const K = key(1)
+const FIELDS = Object.keys(UNKNOWN) as UnknownField[]
+const EAGER = FIELDS.filter((field) => field !== "stage")
+
+const CARD: ViewSpec = { kind: "card", object: TASK, key: K }
+const LIST: ViewSpec = {
+  kind: "window",
+  object: TASK,
+  orderBy: [{ attribute: "title", direction: "asc" }],
+}
+const WITH_ORG: ViewSpec = {
+  kind: "card",
+  object: TASK,
+  key: K,
+  include: ["org"],
+}
+const LINES: ViewSpec = {
+  kind: "section",
+  object: TASK,
+  owner: K,
+  section: "lines",
+}
+
+function coreOver(
+  fake: ReturnType<typeof createFakeSource>,
+  objects: readonly CatalogEntry[]
+) {
+  const index = catalogIndex(objects)
+  const port = { runs: 0, before: undefined as (() => void) | undefined }
+  const server: ServerPort = {
+    read: fake.server.read,
+    async run(request) {
+      port.runs++
+      port.before?.()
+      return fake.server.run(request)
+    },
+  }
+  const core = createCore({
+    subject: "u1",
+    sortLanguage: "en-US",
+    source: createCoreSource(
+      () => fake.adapter,
+      index,
+      createReadLimiter(DEFAULT_CORE_LIMITS.readParallel),
+      server
+    ),
+    index,
+    log: () => {},
+  })
+  return { core, port, inspect: inspectCore(core) }
+}
+
+function setup(epoch: string | null = EPOCH) {
+  const fake = createFakeSource({ objects: NEW_OBJECTS, epoch })
+  fake.insert(ORG, { ref: S, ...without(KNOWN, "stage") })
+  fake.insert(TASK, knownTask(1))
+  return { fake, ...coreOver(fake, OLD_OBJECTS) }
+}
+
+const without = (values: Record<string, unknown>, name: string) =>
+  Object.fromEntries(Object.entries(values).filter(([k]) => k !== name))
+
+/** The values the first row of the view shows; `undefined` without a row. */
+const valuesOf = (handle: ViewHandle) => {
+  const row = handle.getSnapshot().rows[0]
+  return isValued(row) ? row.values : undefined
+}
+/** The values of the include target of the first row. */
+const targetOf = (handle: ViewHandle) => {
+  const row = handle.getSnapshot().rows[0]
+  const target = isValued(row) ? row.refs?.org : undefined
+  return target != null && isValued(target) ? target.values : undefined
+}
+
+/** Own `undefined`: neither a missing key nor `null`. */
+const expectUnknown = (
+  values: Readonly<Record<string, unknown>> | undefined,
+  field: string
+) => {
+  expect(values).toBeDefined()
+  expect(Object.hasOwn(values!, field)).toBe(true)
+  expect(values![field]).toBeUndefined()
+}
+
+const versionOf = (handle: ViewHandle) => {
+  const row = handle.getSnapshot().rows[0]
+  if (!isValued(row)) throw new Error("no row")
+  return row.version
+}
+
+describe("an unknown value replaces the old one in the store", () => {
+  const places: {
+    place: string
+    spec: ViewSpec
+    fields: readonly UnknownField[]
+    object: string
+    key: string
+    read: (handle: ViewHandle) => Readonly<Record<string, unknown>> | undefined
+  }[] = [
+    {
+      place: "card",
+      spec: CARD,
+      fields: FIELDS,
+      object: TASK,
+      key: K,
+      read: valuesOf,
+    },
+    {
+      place: "list",
+      spec: LIST,
+      fields: EAGER,
+      object: TASK,
+      key: K,
+      read: valuesOf,
+    },
+    {
+      place: "include",
+      spec: WITH_ORG,
+      fields: EAGER,
+      object: ORG,
+      key: S,
+      read: targetOf,
+    },
+  ]
+  const cases = places.flatMap(({ fields, ...place }) =>
+    fields.flatMap((field) =>
+      (["newer", "equal"] as const).map((version) => ({
+        ...place,
+        field,
+        version,
+      }))
+    )
+  )
+  it.each(cases)(
+    "$place, $field, $version version",
+    async ({ spec, object, key: k, read, field, version }) => {
+      // Без епохи версій ядро не шле `known`, тож за рівної версії сервер
+      // віддає повний рядок, а не маркер, який значень не несе.
+      const { fake, core } = setup(version === "equal" ? null : EPOCH)
+      const handle = core.view(spec)
+      watch(handle)
+      await settle()
+      expect(read(handle)).toHaveProperty(field, KNOWN[field])
+      const before = fake.row(object, k)!.version
+      if (version === "newer") fake.edit(object, k, { [field]: UNKNOWN[field] })
+      else fake.restore(null, object, k, { [field]: UNKNOWN[field] })
+      expect(fake.row(object, k)!.version > before).toBe(version === "newer")
+      handle.refresh()
+      await settle()
+      expectUnknown(read(handle), field)
+    }
+  )
+
+  it.each(EAGER)("the answer of an own write: %s", async (field) => {
+    const { fake, core, port } = setup()
+    const card = core.view(CARD)
+    watch(card)
+    await settle()
+    expect(valuesOf(card)).toHaveProperty(field, KNOWN[field])
+    // Чужий запис стає між показом і власним: поля різні, тож сервер приймає.
+    port.before = () => fake.edit(TASK, K, { [field]: UNKNOWN[field] })
+    // Лише write-back: перечитування дало б те саме значення саме.
+    fake.hold = () => true
+    const m = core.update(
+      TASK,
+      K,
+      { title: "mine" },
+      { expectedVersion: versionOf(card), baseValues: { title: "t1" } }
+    )
+    expect(await m.settled).toMatchObject({ ok: true })
+    expect(valuesOf(card)).toHaveProperty("title", "mine")
+    expectUnknown(valuesOf(card), field)
+    expect(fake.row(TASK, K)!.values).toMatchObject({ [field]: UNKNOWN[field] })
+  })
+
+  it("a line of a tabular section", async () => {
+    const { fake, core } = setup()
+    fake.setLines(TASK, K, "lines", [
+      { ref: key(901), status: "Open", lineNumber: 1 },
+    ])
+    const handle = core.view(LINES)
+    watch(handle)
+    await settle()
+    const line = () => handle.getSnapshot().section!.lines[0]!.values
+    expect(line()).toHaveProperty("status", "Open")
+    fake.setLines(TASK, K, "lines", [
+      { ref: key(901), status: "Fresh", lineNumber: 1 },
+    ])
+    handle.refresh()
+    await settle()
+    expectUnknown(line(), "status")
+  })
+
+  it("null stays empty and a value that became known replaces the unknown one", async () => {
+    const { fake, core } = setup()
+    const card = core.view(CARD)
+    watch(card)
+    await settle()
+    for (const [sent, shown] of [
+      ["Fresh", undefined],
+      [null, null],
+      ["Fresh", undefined],
+      ["Closed", "Closed"],
+    ] as const) {
+      fake.edit(TASK, K, { status: sent })
+      card.refresh()
+      await settle()
+      expect(valuesOf(card)).toHaveProperty("status", shown)
+      expect(core.writable(TASK, K, "status")).toBe(
+        shown === undefined ? "stale-client" : "ok"
+      )
+    }
+  })
+})
+
+describe("an unknown value and the freshness of a row", () => {
+  it("an unknown lazy field counts as read: the card does not read it again", async () => {
+    const { fake, core } = setup()
+    fake.edit(TASK, K, { stage: "Fresh" })
+    const card = core.view(CARD)
+    watch(card)
+    await settle()
+    expectUnknown(valuesOf(card), "stage")
+    const reads = readsOf(fake, TASK).filter(isCard).length
+    expect(reads).toBe(1)
+    // Кожен новий утримувач і видимість питають, чи картка застаріла.
+    core.setVisible(CARD, false)
+    core.setVisible(CARD, true)
+    watch(core.view(CARD))
+    await settle()
+    expect(readsOf(fake, TASK).filter(isCard)).toHaveLength(reads)
+    expect(card.getSnapshot().status).toBe("ready")
+    expect(core.writable(TASK, K, "stage")).toBe("stale-client")
+  })
+
+  it("a known marker over a row with an unknown value confirms it", async () => {
+    const { fake, core } = setup()
+    fake.edit(TASK, K, { status: "Fresh" })
+    const list = core.view(LIST)
+    watch(list)
+    await settle()
+    const from = fake.log.length
+    await core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    const again = fake.log.slice(from)
+    expect(again.map((r) => r.known?.keys)).toEqual([[K]])
+    expect(again[0]!.response).toMatchObject({ rows: [0] })
+    expectUnknown(valuesOf(list), "status")
+  })
+})
+
+describe("writable of a field with an unknown value", () => {
+  it("stale-client for this field only; the row and its other fields stay ok", async () => {
+    const { fake, core } = setup()
+    fake.edit(TASK, K, { status: "Fresh" })
+    const card = core.view(CARD)
+    watch(card)
+    await settle()
+    expect(card.getSnapshot().isStale).not.toBe(true)
+    expect(core.writable(TASK, K)).toBe("ok")
+    expect(core.writable(TASK, K, "status")).toBe("stale-client")
+    for (const field of ["title", "notes", "subject", "labels", "stage"])
+      expect(core.writable(TASK, K, field)).toBe("ok")
+  })
+
+  it("an unsent lazy field stays stale-field", async () => {
+    const { core } = setup()
+    watch(core.view(LIST))
+    await settle()
+    expect(core.writable(TASK, K, "stage")).toBe("stale-field")
+  })
+})
+
+describe("a write over a base the client no longer knows", () => {
+  const conflict = {
+    ok: false,
+    error: { code: "command.conflict", reason: "fields", fate: "not_applied" },
+  }
+
+  it.each(EAGER)(
+    "%s: the old cell against the stored unknown value is a conflict without a run",
+    async (field) => {
+      const { fake, core, port } = setup()
+      const card = core.view(CARD)
+      watch(card)
+      await settle()
+      const expectedVersion = versionOf(card)
+      fake.edit(TASK, K, { [field]: UNKNOWN[field] })
+      card.refresh()
+      await settle()
+      const m = core.update(
+        TASK,
+        K,
+        { [field]: null },
+        { expectedVersion, baseValues: { [field]: KNOWN[field] } }
+      )
+      expect(await m.settled).toMatchObject(conflict)
+      expect(port.runs).toBe(0)
+      expect(fake.row(TASK, K)!.values).toMatchObject({
+        [field]: UNKNOWN[field],
+      })
+    }
+  )
+
+  // `undefined` у клітинці — те, що дало б автозбереження, яке взяло базу з
+  // показаного рядка: два невідомих не доводять, що це те саме значення.
+  it.each([
+    ["the stored row", true],
+    ["the row a re-read answered", false],
+  ])(
+    "an undefined cell never equals an unknown value of %s",
+    async (_, held) => {
+      const { fake, core, port } = setup()
+      fake.edit(TASK, K, { status: "Fresh" })
+      if (held) {
+        watch(core.view(CARD))
+        await settle()
+        expectUnknown(valuesOf(core.view(CARD)), "status")
+      }
+      const m = core.update(
+        TASK,
+        K,
+        { status: "Closed" },
+        {
+          expectedVersion: fake.row(TASK, K)!.version,
+          baseValues: { status: undefined },
+        }
+      )
+      const from = readsOf(fake, TASK).length
+      expect(await m.settled).toMatchObject(conflict)
+      if (!held) expect(readsOf(fake, TASK).length).toBeGreaterThan(from)
+      expect(port.runs).toBe(0)
+      expect(fake.row(TASK, K)!.values).toMatchObject({ status: "Fresh" })
+    }
+  )
+
+  it("an undefined cell against a known value is a conflict too", async () => {
+    const { fake, core, port } = setup()
+    const card = core.view(CARD)
+    watch(card)
+    await settle()
+    const m = core.update(
+      TASK,
+      K,
+      { status: "Closed" },
+      { expectedVersion: versionOf(card), baseValues: { status: undefined } }
+    )
+    expect(await m.settled).toMatchObject(conflict)
+    expect(port.runs).toBe(0)
+    expect(fake.row(TASK, K)!.values).toMatchObject({ status: "Open" })
+  })
+})
+
+describe("an unknown value in the SSR snapshot", () => {
+  /** What the browser gets: the snapshot goes through JSON, as through HTML. */
+  const through = (snapshot: CoreSnapshot): CoreSnapshot =>
+    JSON.parse(JSON.stringify(snapshot)) as CoreSnapshot
+
+  async function served() {
+    const made = setup()
+    const { fake, core } = made
+    fake.setLines(TASK, K, "lines", [
+      { ref: key(901), status: "Fresh", lineNumber: 1 },
+      { ref: key(902), status: "Open", lineNumber: 2 },
+    ])
+    fake.edit(ORG, S, without(UNKNOWN, "stage"))
+    fake.edit(TASK, K, UNKNOWN)
+    for (const spec of [WITH_ORG, LIST, LINES]) watch(core.view(spec))
+    await settle()
+    return { ...made, snapshot: through(core.dehydrate()) }
+  }
+
+  it("every field, target and line keeps its three states before the first read", async () => {
+    const { fake, snapshot } = await served()
+    expect(snapshot.format).toBe(1)
+    // Читання стоять: повне перечитування вернуло б загублений ключ саме.
+    fake.hold = () => true
+    const { core } = coreOver(fake, OLD_OBJECTS)
+    core.hydrate(snapshot)
+    const card = core.view(WITH_ORG)
+    for (const field of FIELDS) {
+      expectUnknown(valuesOf(card), field)
+      expect(core.writable(TASK, K, field)).toBe("stale-client")
+    }
+    for (const field of EAGER) {
+      expectUnknown(targetOf(card), field)
+      expectUnknown(valuesOf(core.view(LIST)), field)
+    }
+    const [first, second] = core.view(LINES).getSnapshot().section!.lines
+    expectUnknown(first!.values, "status")
+    expect(second!.values).toHaveProperty("status", "Open")
+  })
+
+  it("a field nobody read stays without a key", async () => {
+    const { fake, core } = setup()
+    watch(core.view(LIST))
+    await settle()
+    const snapshot = through(core.dehydrate())
+    expect(JSON.stringify(snapshot)).not.toContain('"unknown"')
+    fake.hold = () => true
+    const next = coreOver(fake, OLD_OBJECTS)
+    next.core.hydrate(snapshot)
+    expect(valuesOf(next.core.view(LIST))).not.toHaveProperty("stage")
+    expect(next.core.writable(TASK, K, "stage")).toBe("stale-field")
+  })
+
+  it.each<[string, unknown]>([
+    ["not a list", "status"],
+    ["a name outside the object", ["nothing"]],
+    ["the key", ["ref"]],
+    ["a field the slot has a value of", ["title"]],
+  ])("refuses a list of unknown fields: %s", async (_, unknown) => {
+    const { fake, snapshot } = await served()
+    const edited = structuredClone(snapshot) as unknown as {
+      objects: Record<string, { slots: [unknown, Record<string, unknown>][] }>
+    }
+    edited.objects[TASK]!.slots[0]![1].unknown = unknown
+    const { core } = coreOver(fake, OLD_OBJECTS)
+    expect(() => core.hydrate(edited as unknown as CoreSnapshot)).toThrow(
+      expect.objectContaining({ code: "data.snapshot-invalid" }) as Error
+    )
+  })
+})

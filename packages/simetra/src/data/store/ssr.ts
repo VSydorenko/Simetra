@@ -2,6 +2,7 @@ import {
   frozenValues,
   plainCopy,
   rightsValueSchema,
+  type CatalogEntryAttribute,
   type FrozenValues,
   type RightsSnapshot,
 } from "simetra/model"
@@ -40,6 +41,7 @@ import type {
   SectionLine,
   SectionSnapshot,
   SubsetSnapshot,
+  Values,
   WindowSnapshot,
 } from "./types"
 
@@ -141,6 +143,10 @@ function windowSnapshot(w: WindowState): WindowSnapshot {
   }
 }
 
+// Поля з невідомим каталогу значенням: JSON губить власний `undefined`.
+const unknownFields = (values: Values): string[] =>
+  Object.keys(values).filter((name) => values[name] === undefined)
+
 function slotOf(
   o: ObjectState,
   key: Key,
@@ -175,6 +181,7 @@ function slotOf(
     const own = e.lazyEpochs.get(field) ?? null
     if (own !== e.versionEpoch) lazyIn[field] = own
   }
+  const unknown = unknownFields(values)
   const extra: RowSlotExtra = {
     ...(e.versionEpoch === epoch ? {} : { epoch: e.versionEpoch }),
     ...(e.lazyVersions.size === 0 ? {} : { lazy }),
@@ -183,6 +190,7 @@ function slotOf(
     // належать серверній сесії; рядок іде з однією
     // ознакою «відомо, що є новіше»; розрив каналу її не ставить.
     ...(rowOutdated(e) ? { stale: true as const } : {}),
+    ...(unknown.length === 0 ? {} : { unknown }),
   }
   return Object.keys(extra).length === 0 ? [values] : [values, extra]
 }
@@ -233,10 +241,17 @@ export function dehydrate(ctx: SsrContext): CoreSnapshot {
       if (entry !== undefined && shown) {
         const list = sections[o.name] ?? []
         sections[o.name] = list
+        const unknown = entry.lines.flatMap((line) => {
+          const fields = unknownFields(line.values)
+          return fields.length === 0 ? [] : [[line.key, fields] as const]
+        })
         list.push({
           owner: spec.owner,
           section: spec.section,
           lines: entry.lines.map((line) => line.values),
+          ...(unknown.length === 0
+            ? {}
+            : { unknown: Object.fromEntries(unknown) }),
           ownerVersion: entry.ownerVersion,
           epoch: entry.versionEpoch,
           complete: entry.complete,
@@ -408,11 +423,25 @@ export interface ParsedSnapshot {
 
 /**
  * The values of a snapshot row as the store keeps them. The snapshot belongs
- * to the application, so the store freezes a copy; `undefined` — no full copy.
+ * to the application, so the store freezes a copy; `undefined` — no full copy,
+ * or `unknown` is not a list of `attributes` without a value. Its fields get
+ * back the own `undefined` the serialization dropped.
  */
-function ownValues(values: Record<string, unknown>): FrozenValues | undefined {
-  const copy = plainCopy(values)
-  return copy && frozenValues(copy.value as Record<string, unknown>)
+function ownValues(
+  attributes: readonly CatalogEntryAttribute[],
+  values: Record<string, unknown>,
+  unknown: unknown = []
+): FrozenValues | undefined {
+  const copy = plainCopy(values)?.value as Record<string, unknown> | undefined
+  if (copy === undefined || !Array.isArray(unknown)) return undefined
+  const restored: Record<string, unknown> = { ...copy }
+  for (const name of unknown as unknown[]) {
+    const known = attributes.some((a) => a.name === name)
+    // Перелік не сміє стерти прислане: ключ, версію чи значення.
+    if (!known || restored[name as string] !== undefined) return undefined
+    restored[name as string] = undefined
+  }
+  return frozenValues(restored)
 }
 
 function parseSlot(
@@ -428,7 +457,7 @@ function parseSlot(
     const version = values[versionName]
     if (typeof key !== "string" || typeof version !== "number")
       return bad(what`a row without its key or version`)
-    const frozen = ownValues(values)
+    const frozen = ownValues(o.entry.attributes, values, extra.unknown)
     if (frozen === undefined) return bad(what`a row slot`)
     const own = extra.epoch === undefined ? epoch : extra.epoch
     if (!isEpoch(own)) return bad(what`a row epoch`)
@@ -689,6 +718,8 @@ export function parseSnapshot(
       )
         return bad(what`a section`)
       const owner = raw.owner
+      const unknown = raw.unknown ?? {}
+      if (!isRecord(unknown)) return bad(what`a section`)
       // Рядки ТЧ без вигляду, що їх тримає, лишились би в сховищі назавжди.
       const held = [...forms.values()].some(
         ({ form: { spec } }) =>
@@ -702,7 +733,11 @@ export function parseSnapshot(
         const key = isRecord(values) ? values[section.keyName] : undefined
         if (!isRecord(values) || typeof key !== "string")
           return bad(what`a section line`)
-        const frozen = ownValues(values)
+        const frozen = ownValues(
+          section.attributes,
+          values,
+          Object.hasOwn(unknown, key) ? unknown[key] : undefined
+        )
         if (frozen === undefined) return bad(what`a section line`)
         return Object.freeze({ key, values: frozen })
       })
