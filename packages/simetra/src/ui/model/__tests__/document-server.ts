@@ -1,4 +1,4 @@
-import type { CommandError } from "simetra/model"
+import type { CatalogEntryAttribute, CommandError } from "simetra/model"
 import { vi } from "vitest"
 import { failedWrite } from "../../../data/__tests__/support"
 import { CommandFailure } from "../../../model/runtime"
@@ -30,15 +30,18 @@ export const LOST: CommandError = {
 export function documentServer(
   { fake, wire }: Pick<ReturnType<typeof createTestRuntime>, "fake" | "wire">,
   /** Логічне ім'я об'єкта, який створює форма. */
-  object: string,
-  /** Колонки шапки, які база заповнює сама. */
-  filled: Record<string, unknown> = {}
+  object: string
 ) {
   const entry = fake.index.byRef.get(object)!
   const section = entry.tabularSections.find(({ id }) => id === SECTION_ID)
-  const empty = Object.fromEntries(
-    (section?.attributes ?? []).map(({ column }) => [column, null])
-  )
+  // Колонка, якої запис не дав, у базі — NULL, а не відсутня.
+  const empty = (attributes: readonly CatalogEntryAttribute[] = []) =>
+    Object.fromEntries(
+      attributes.flatMap(({ column, pair }) => [
+        [column, null],
+        ...(pair === undefined ? [] : [[pair.typeColumn, null]]),
+      ])
+    )
   const served = fake.server.run.bind(fake.server)
   type Run = typeof fake.server.run
   let written = 0
@@ -48,14 +51,20 @@ export function documentServer(
     const { operation } = request as unknown as { operation: WrittenOperation }
     const lines = beforeWrite(
       operation.tabularSections?.[SECTION_ID] ?? []
-    ).map((line) => ({ ...empty, ...line }))
+    ).map((line) => ({ ...empty(section?.attributes), ...line }))
     const value = await served({
       ...request,
       operation:
         operation.object === entry.id
           ? {
               ...operation,
-              values: { ...filled, ...operation.values },
+              values: {
+                // Зміна чужих колонок не чіпає.
+                ...(operation.action === "create"
+                  ? empty(entry.attributes)
+                  : {}),
+                ...operation.values,
+              },
               ...(lines.length === 0
                 ? {}
                 : { tabularSections: { [SECTION_ID]: lines } }),

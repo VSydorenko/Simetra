@@ -83,11 +83,7 @@ async function opened(object = TASK, instead?: CatalogEntry) {
     })
   )
   await settle()
-  const server = documentServer(
-    made,
-    object,
-    object === TASK ? { notes: null } : {}
-  )
+  const server = documentServer(made, object)
   return {
     fake,
     form,
